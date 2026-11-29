@@ -212,3 +212,9 @@ These amendments describe candidate implementation, not acceptance on main. Cite
 | File | Contract basis | Owner | Candidate scope and acceptance boundary |
 |---|---|---|---|
 | `docs/specs/panels/graph-layout.md` | WB2 G6 layout amendment | `callgraph/layout.py`, `callgraph/panel_data.py`, `callgraph/panel_qt.py`, `gui/graph_view.py` and `gui/qt/canvas.py` | Bounded deterministic layered layout, directed routes, font-scaled rendering and stale-result refusal for the Calls panel. Existing graph evidence and export remain authoritative; exact-source hosted, native Windows DPI and accessibility acceptance remain separate. |
+
+## PW-01 recovered implementation contract (2026-11-27)
+
+| File | Alias | Owner | Scope |
+|---|---|---|---|
+| `docs/specs/kb-file-inventory-csv.md` | PW-01 | KB correlation inventory adapters | Bounded CSV and inert support links, immutable original-source replay, explicit filename selection, CLI and Qt. Synthetic acceptance does not establish live-source or release acceptance. |
