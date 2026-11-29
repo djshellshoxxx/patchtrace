@@ -205,3 +205,11 @@ These entries describe the separate follow-up candidate and do not establish acc
 | `docs/specs/ci-pip-command-audit.md` | SPEC-CI-PIP-AUDIT-01 (proposed; cite by path) | `tools/ci_pip_install_audit.py` and its source-only tests | Parse actual workflow steps and audit explicit pip command boundaries; parser uncertainty is a hard failure. Broad CODEX-5 hash closure and hosted/native qualification remain separate. |
 | `docs/specs/pilot-evaluation-tooling-hashes.md` | SPEC-CI-PILOT-HASHES-01 (proposed; cite by path) | `.github/workflows/pilot-eval.yml` and `tools/calibration/pilot/requirements-ci.lock` | Complete seven-wheel tooling closure for Linux CPython 3.12, selected from successful main QA. Separate editable application install, historical pilot acceptance, hosted/native and release gates remain open. |
 | `docs/specs/sigstore-tooling-hashes.md` | SPEC-CI-SIGSTORE-HASHES-01 (proposed; cite by path) | `.github/workflows/backend-bundle.yml` vrfy and `tools/requirements-sigstore-ci.lock` | Same-version 31-wheel Linux CPython 3.12 tooling closure from an actual successful verifier install, with normal dependency and extra resolution. Signature operations, other installers, hosted/native and release gates remain separate. |
+
+## 9. Panel completion specification registration, 2026-11-28
+
+These amendments describe candidate implementation, not acceptance on main. Cite them by path; no new numeric SPEC aliases are allocated. The historical panel entries above remain unchanged.
+
+| File | Contract basis | Owner | Candidate scope and acceptance boundary |
+|---|---|---|---|
+| `docs/specs/panels/strings-composition.md` | WB3 composition amendment | `strings/compose.py`, `strings/cli.py`, `strings/panel.py`, `strings/qt_panel.py` and `intelligence/tools/snapshot.py` | Shared CLI/dock comparison, explicit stored-source and anchor choices, owner-thread capture and atomic displayed-result ownership. Existing evidence and export contracts remain unchanged; exact-source hosted and native Windows accessibility acceptance remain separate. |
