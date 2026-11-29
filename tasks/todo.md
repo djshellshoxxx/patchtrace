@@ -104,6 +104,19 @@ The four implementation slices are complete and independently reviewed; the comb
 
 See [layout recovery evidence](../docs/engineering/callgraph-layout-recovery-20261127.md).
 
+## November 27 desktop context completion
+
+- [x] Reproduce and repair stored signal navigation before mode/cursor mutation.
+- [x] Fill registered names, combo/table children and unique repeated-control IDs.
+- [x] Complete independent review and the affected combined-source selection.
+- [ ] Qualify exact publication-head hosted and native accessibility behavior.
+
+[Plan and evidence](../docs/engineering/desktop-context-recovery-20261127.md).
+
+## Pilot final affected qualification (2026-11-27)
+
+Both independently reproduced admission/display-ownership defects are corrected and the implementation is approved at `30ca3f90`. After the common packaging follow-up merge, the complete affected 50-module selection passed **2,070 tests, zero skips**. See `docs/engineering/pilot-recovery-20261127.md` and its retained final command/log. Current-head full application, hosted/native/platform acceptance and guarded merge remain open.
+
 ## PW-01 full-application gate attempt (2026-11-27)
 
 The clean integrated inventory source reached 41% of full offscreen pytest before SIGKILL (-9), after 930.203 seconds. No failure marker was reported before termination; no final summary exists. The signal origin is unestablished and this gate remains incomplete. The earlier attempt hit ENOSPC in its verification harness. Exact source/command/progress/memory evidence is retained in `docs/engineering/evidence/inventory-recovery-20261127/`; see the full explanation in `docs/engineering/inventory-recovery-20261127.md`. Current-head hosted/native qualification is still required.
@@ -2024,3 +2037,29 @@ Owner/branch: `codex/patchtrace-linux-frozen-cli-smoke-20261121`; handoff
 - [x] LBL-31: correct stale parent workflow census; retain the original failure,
   139 passing affected tests and unchanged strict dependency-closure xfail.
 - [ ] Requalify the corrected LBL-31 PR head with hosted full/platform gates.
+
+## Pilot retained-context continuation — 2026-11-28
+
+- [x] Bound retained advisory sidecar reads and preserve unowned staging entries;
+  red 10 failed/10 passed, green 84 passed.
+- [x] Complete shared current-input freshness across CLI, desktop publication and
+  navigation, and report/2: red 34 failed/10 passed; green 257 passed. Preserve the
+  unsuccessful intermediate source-transfer run and its correction.
+- [x] Complete conservative retained CVRF collection and shared identity with
+  current saved-scope/source admission preserved: red 60 failed/57 passed; focused
+  152 passed; combined affected selection 2,058 passed, no skips; whole-tree Ruff
+  and whitespace clean. Counts overlap.
+- [ ] Obtain independent review and full current-head/native/hosted qualification
+  through the integration owner before a guarded main merge.
+
+Evidence and plan: `docs/engineering/pilot-recovery-20261127.md`.
+
+- [x] Pilot independent-review strict JSON correction: reject duplicate retained
+  object members before semantic interpretation, preserve common storage and
+  evidence; red 6 failed/7 passed, focused green 148 passed.
+- [x] Pilot independent-review desktop correction: bind outgoing navigation to
+  the displayed model/row, refuse missing receipts and pending replacements, and
+  reject late build/row callbacks. Eight failing controls now pass within a
+  130-case focused green selection; whole-tree Ruff and preservation checks pass.
+- [ ] Obtain independent UI re-review and root's full/platform gates before
+  publication. Strict-JSON corrective source has independent approval.
