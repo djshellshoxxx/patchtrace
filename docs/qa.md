@@ -1,3 +1,212 @@
+## Local full-suite follow-up — 2026-11-28 session
+
+The running original full suite reports failures and receives no acceptance credit. Six Search failures reproduce missing declared RapidFuzz; the complete-environment unchanged and adjacent lane passes 692 cases with zero skips. AF_UNIX is executor-denied; the graph full-run traceback remains pending despite 21 and 36 original checks and 32 bounded stars passing. See the current integration record and retained follow-up receipts. No assertions, skips, deadlines or native acceptance requirements were changed.
+
+## Integration blockers: reviewed corrections and combined qualification
+
+PR #370 is merged at `609be82437883ef5116c8f9b48f1b2184a1bcb00` with an exactly qualified tree. Registry, CLI help, Windows cleanup/path, HTTP ownership and inventory identifier corrections are implemented, locally tested, independently reviewed and published on existing branches. The preserved-ancestry combination has independent source clearance; its full local run and fresh complete-tree hosted/artifact qualification remain separate. No combined merge or release acceptance is claimed.
+
+See the current [integration record](engineering/integration-blockers-20261128.md). All prior entries follow unchanged.
+
+## PW-02 local cabinet source inspection
+
+The Windows AMD64 `package-source` command checks the selected file's size,
+identity, MSCF prefix and complete SHA-256 before returning. Seven packaged
+smoke controls cover matching output, wrong digests, a missing signature state,
+a wrong basename, warnings, stderr and changed input. Windows QA exercises the
+real source handles, the SDK declarations, Cabinet.dll and the packaged command.
+
+On Linux the expanded regression selection passed 660 tests with 11 skips. The
+source, decoder and packaging smoke selection passed 116 tests with three native
+skips. A stress run completed 256 complete file hashes with eight workers and
+eight sizes, including the chunk boundaries. Each operation checked the digest,
+rewind and byte count. An independent libarchive read decoded the authored
+MSZIP cabinet to its expected 39-byte text. The full suite and actual Windows
+job report separately. A complete package import still needs member staging
+and end-to-end acceptance.
+
+## PW-02 Windows QA follow-up
+
+Windows run [46097542948](https://github.com/djshellshoxxx/patchtrace/actions/runs/46097542948)
+failed in backup-fixture deletion and stalled HTTP response handling. Five of six
+new deterministic timeout controls failed on the previous branch head. After the
+repairs the two affected modules passed all 32 cases. The expanded package,
+handle, network and replay selection passed 512 tests on Linux and skipped
+seven Windows handle tests. The Windows job now runs the authored AMD64 FDI
+signature and layout probe against its installed SDK. Actual native results
+belong to the hosted run; this change does not establish decoder availability.
+
+## November 27 PW-02 supervised handle transfer
+
+The 39-case baseline reproduced the missing borrowed-handle API and unrestricted
+Windows startup. The bounded API and exact stdio/duplicate inheritance list now
+preserve caller originals and Job-before-resume. The final supervisor selection
+passes **189 tests / 13 Windows-only skips / 0 failures**, with whole-tree Ruff
+and whitespace clean. Seven skipped cases are new native object/file/concurrent
+process controls; they are explicitly **BLOCKED on Linux**, not qualified by
+portable pointer values or injected Win32 calls. Independent source review and
+actual Windows gates remain open. [Contract, evidence and limitations](engineering/local-package-process-ownership-20261127.md).
+
+## November 27 PW-02 ABI checker output totals
+
+Independent review confirmed pinned ABI declarations but reproduced two accepted
+output-overflow receipts. Final stdout/stderr totals and complete probe byte
+retention are now checked after process completion. The 26-case corrective lane
+passes without skips, with unchanged independent controls retained. Native
+Windows SDK/DLL/extraction qualification remains pending; see the PW-02 recovery
+record for exact portable scope and original failures.
+
+## November 27 PW-02 decoder ABI slice
+
+Pinned Win32 widths/cdecl/AMD64 layout and a separately supervised authored SDK
+probe are implemented. Original 18 missing-module failures are retained; the
+combined portable package lane passes 353 tests without skips. Actual Windows
+SDK compilation, held I/O, system decoder, supervised extraction and KB/frozen
+pair admission remain pending. This is not a working-extractor or native-pass
+claim. See docs/engineering/local-package-recovery-20261127.md.
+
+## November 27 PW-02 foundation recovery
+
+The isolated portable package contracts/name/budget/worker-accounting foundation
+reproduced 171 failures plus four collection errors before recovery, then passed
+335 tests without skips. Schemas, whole-tree Ruff and whitespace pass. This does
+not supply a native extractor or claim a working package intake feature; Windows
+held I/O, supervised FDI, KB admission and native/frozen qualification remain open.
+[Incremental plan and preserved evidence](engineering/local-package-recovery-20261127.md).
+
+## November 27 retained Winbindex replay completion
+
+Original source retention and offline resolver replay are implemented and
+independently reviewed. Author lane: 616 passed / one native Windows skip; root
+independent lane: 74 passed / zero skipped. These overlap. After normal integration
+with inventory head `f301d54b`, the combined exact source `ea80552e` passed 2,408
+cases / three native Windows skips across 92 modules plus independent controls.
+Schema drift, whole-tree Ruff and whitespace checks passed. No live provider or
+target was executed. Exact-head hosted full/native/package gates remain open.
+[Plan, original failures and evidence](engineering/winbindex-replay-recovery-20261127.md).
+
+## November 27 LBL-31 independent managed-handoff review
+
+Runtime `ee2210bb` was independently reviewed with no blocker. Ten extra consumer,
+exact-credit, linked-path and actual-exit controls plus the affected transport,
+shard, workflow and CI modules passed **198 tests, zero skips**. The existing
+producer, managed output store and training implementation remain unchanged.
+See `docs/engineering/tier-r-transfer-recovery-20261128.md` for original failures,
+retained logs and limits. Exact publication-head hosted/native/full qualification
+and explicit hosted `train=true` smoke acceptance remain open.
+
+## LBL-31 complete local handoff and unlocked smoke wiring (2026-11-28)
+
+The affected selection passed **496 tests, zero skipped** after the new workflow
+and actual CLI/report journey controls. The first broad run exposed one stale
+upload-path assertion; its replacement checks every restricted artifact path.
+A final destination-ancestor control exposed and fixed creation through a linked
+parent before refusal; the final-source transport/shard/CI lane passed **149 tests,
+zero skipped**. Whole-tree Ruff and whitespace passed. The six broad-lane legacy
+warnings are confined to existing explicit legacy fixtures. Exact low-data training
+exit `1` is retained and accepted only as a verified minimum-lineage halt, with
+all gates still insufficient-data. Independent/full/platform and actual hosted
+artifact/producer/smoke-report qualification remain pending. Evidence and limits:
+`docs/engineering/tier-r-transfer-recovery-20261128.md`.
+
+## LBL-31 shard and managed merge handoff (2026-11-28)
+
+After 29 baseline and 4 additional admission/coverage failures, the transport,
+shard, merge and adjacent completion/outcome selection passed **383 tests, zero
+skipped**. Targeted Ruff and whitespace passed. Actual evaluator CLI controls use
+authored providers; they establish exact retained-byte transfer and report
+ownership, not native engine or accuracy acceptance. Workflow and unlocked
+training/report execution remain in progress. Details and raw log locations:
+`docs/engineering/tier-r-transfer-recovery-20261128.md`.
+
+## LBL-31 bounded transfer foundation (2026-11-28)
+
+The new managed artifact exporter/verifier passed **170 focused and adjacent tests,
+zero skipped** after retained red controls for the missing handoff, changed data,
+foreign credit ownership and manifest preflight. Three expected legacy warnings
+belong to existing negative tests; new transport uses verified managed credit.
+Targeted Ruff and whitespace passed. Shard/merge/workflow integration is still in
+progress; no hosted/native/training-accuracy acceptance is claimed. Evidence:
+`docs/engineering/tier-r-transfer-recovery-20261128.md`.
+
+## Recipe controls and truthful shard outcomes (2026-11-27)
+
+The four implementation slices are complete and independently reviewed; the combined Tier R/calibration selection passed **847 tests with 11 skips**. Three optional scikit-learn reference checks subsequently passed in the verified primary runtime; eight native-toolchain checks remain blocked. Whole-tree Ruff passed. See `docs/engineering/recipe-controls-recovery-20261127.md` for the plan, observed red/green controls and exact scope. Full/current-head hosted acceptance and guarded merge remain pending; card planning is not native recipe or accuracy qualification.
+
+## November 27 bounded callgraph layout recovery
+
+The new pure layout lane first failed with two missing-module collection errors;
+after selective recovery and bounded-work controls it passes 57 tests without
+skips. The route port/rendering lane first failed 19 tests, then passed 100 new and
+existing canvas/isolation checks without skips. Worker/panel regressions first
+failed 13 tests; after integration, the focused lane passes 63 and the complete
+affected callgraph/canvas/task lane passes **674**, with no skips (overlapping
+selections, not additive). Whole-tree Ruff and whitespace checks pass. Independent
+review of exact source `4448f4a9` passed 349 distinct controls without failures
+or skips and found no blocker (overlaps the author lane). The committed review
+records include offscreen rendering, stale-worker and geometry controls.
+Current-head combined/native qualification remains pending. See
+[the source-specific plan and evidence](engineering/callgraph-layout-recovery-20261127.md).
+
+## November 27 desktop independent pairing correction
+
+Combined desktop/Pilot/evidence/inspection/graph/Strings verification at `e8692010`
+passed **738 tests without skips**. Independent persisted/reopened review then
+reproduced a valid location belonging to a different pairing changing the display
+before refusal (**1 failed, 1 passed**). The action now requires current pairing
+ownership before the existing shared location validator and presentation changes.
+The corrective signal, independent boundary and actual-window accessibility lane
+passed **27 tests without skips**. Original failures and exact scope remain in
+[the recovery record](engineering/desktop-context-recovery-20261127.md). Independent
+corrective review, current-head hosted and native accessibility gates remain open.
+
+## November 27 desktop accessible names and identifiers
+
+Actual-window regressions reproduced five failures before naming integration;
+the partial fix left two genuine control/identifier gaps. All are repaired in the
+126-pass helper/state/layout/window lane with no skips. Existing explicit names,
+label announcements and dock restoration object names are preserved; generated
+names and automation identifiers distinguish repeated controls within each actual
+Qt window. This is offscreen property acceptance, not native screen-reader proof.
+[Plan, original failures and scope](engineering/desktop-context-recovery-20261127.md).
+
+## November 27 stored signal navigation recovery
+
+Twelve stored/reopened navigation regressions failed before the live validation
+boundary, while three valid controls passed. The repaired action plus current
+enrichment desktop and tooltip lanes pass 37 checks without skips. Unsupported
+representations and stale/foreign locations preserve the current mode/cursor;
+valid address zero still navigates. Final combined/independent/platform gates
+remain pending. [Plan and evidence](engineering/desktop-context-recovery-20261127.md).
+
+
+## November 27 stored-evidence Search independent approval
+
+Runtime `c4898ffb` is independently approved: 13 independent and 229 maintained
+integration controls passed without skips; author's affected lane passed 1,035.
+Counts overlap. Production stored sources, failed-capture coverage, invalidation
+and displayed-receipt freshness are verified with authored data. Exact-head
+hosted/full/combined and Windows/package/native gates remain pending. See
+`docs/engineering/search-stored-evidence-recovery-20261128.md`.
+
+## Production stored-source Search qualification (2026-11-28)
+
+The normal CLI and desktop now use bounded captured stored-tool, advisory and
+CVE sources. The final affected selection passed **1,035 tests, zero skips**, in
+35.65 seconds; whole-tree Ruff, whitespace and **22** separate GUI/core isolation
+controls passed. Coverage includes per-side refusal, current admission and cache
+provenance, strict bounded sidecars, source changes without revision changes,
+rollback, worker ownership, visible-row navigation, and superseded callbacks.
+Four pre-freeze controls reproduced failed retained sources being omitted from
+default-query status; captured required groups now preserve partial coverage.
+See `engineering/search-stored-evidence-recovery-20261128.md` for the exact
+command, original failures and test-fixture corrections. Independent final-source,
+combined, hosted/native and packaged acceptance remain open.
+
+## Pilot final affected qualification (2026-11-27)
+
+Both independently reproduced admission/display-ownership defects are corrected and the implementation is approved at `30ca3f90`. After the common packaging follow-up merge, the complete affected 50-module selection passed **2,070 tests, zero skips**. See `docs/engineering/pilot-recovery-20261127.md` and its retained final command/log. Current-head full application, hosted/native/platform acceptance and guarded merge remain open.
+
 ## PW-01 full-application gate attempt (2026-11-27)
 
 The clean integrated inventory source reached 41% of full offscreen pytest before SIGKILL (-9), after 930.203 seconds. No failure marker was reported before termination; no final summary exists. The signal origin is unestablished and this gate remains incomplete. The earlier attempt hit ENOSPC in its verification harness. Exact source/command/progress/memory evidence is retained in `docs/engineering/evidence/inventory-recovery-20261127/`; see the full explanation in `docs/engineering/inventory-recovery-20261127.md`. Current-head hosted/native qualification is still required.
@@ -2564,3 +2773,138 @@ filter cases with zero skips in 3.14 s, plus focused Ruff and the full feature
 whitespace check. The reviewer closed the output-admission finding with no
 remaining consumer-scope blocker. Exact-head hosted/full/package qualification
 remains pending; the retained producer remains a separate scope.
+
+
+### PW-02 process seam independently reviewed — November 27, 2026
+
+Root approved runtime `003d97c0`; five extra ownership/lifetime/refusal controls
+and affected Windows-launch tests passed 108 tests with three native-only skips.
+No source blocker remains. Native Windows/full gates are still pending. See
+`engineering/local-package-process-ownership-20261127.md` and retained receipts.
+
+### LBL-31 parent workflow census correction — November 27, 2026
+
+Corrected only the stale corpus workflow source census to `(23, 7, 7)`;
+protected invocations and strict dependency-closure expected failures remain.
+Original failing control retained; affected audit/CI-summary/workflow selection
+passed 139 tests with one unchanged strict xfail. Required Ruff passed.
+See `engineering/tier-r-transfer-recovery-20261128.md`. Hosted gates remain.
+
+## Pilot storage recovery — 2026-11-28
+
+The isolated Pilot continuation established 10 failed/10 passed authored storage
+controls before code changes, then 84 passing focused/adjacent controls after
+bounded advisory reads and successful-creation staging ownership. See
+`engineering/pilot-recovery-20261127.md` for source, commands and remaining gates.
+No live-provider, native Windows or target-execution claim is made.
+
+## Pilot current-input freshness recovery — 2026-11-28
+
+The new current-store regressions failed 34 cases and passed 10 on storage-slice
+source `c2cb06de23d48ba0c7c9973ed3541b62ada6e7cc`. Shared owner-thread freshness now
+checks production reads/publication, CLI history, desktop action-time navigation
+and report/2 omissions. An incomplete source transfer initially omitted the
+unchanged desktop rendering method (58 failed/199 passed); restoring that method
+exactly resolved the integration failure. The complete focused selection then
+passed 257 cases with no skips in 32.43 s. Ruff and whitespace passed. Logs and
+commands are recorded in `engineering/pilot-recovery-20261127.md`; the failed
+intermediate run is preserved. Retained CVRF integration and full/platform gates
+remain pending.
+
+## Pilot retained CVRF integration — 2026-11-28
+
+Spec-first context/current-input/port controls produced 60 failures and 57 passes
+on `9c187dd9c1fb91ecd5f53e0c969839f644ee62e5`, including the real authored KB route
+returning no advisory and stale retained context remaining current. The final
+reviewed donor bridge was selectively composed with current ownership, saved-scope
+and source-admission seams. The focused retained-context/key selection passed
+152 cases, including all additional metadata-byte and SQLite storage-class guards.
+The complete affected Pilot/Leads/report/advisory/KB contract selection then passed
+2,058 cases, no skips, in 110.45 s. Whole-tree Ruff and whitespace passed. Counts
+overlap earlier slices. Existing shared storage/admission and newer CSAF transport
+remain unchanged. Evidence and commands: `engineering/pilot-recovery-20261127.md`.
+Independent review and full/native/hosted acceptance remain open with the integration
+owner; no live source retrieval, target execution or remote writes were performed.
+
+## Pilot review correction: retained JSON — 2026-11-27 America/Vancouver
+
+Independent review of `f7337f5f5cbb6f27bddbd8d7756f0381d3f526cb` found duplicate
+JSON members accepted by permissive row/model decoding. The unchanged reviewer
+controls plus maintained root/nested/escaped-member controls produced 6 failures
+and 7 passes before the bridge began strict validation of its original bounded
+body. The focused retained-context/current-input/report selection then passed
+148 tests, no skips, in 13.69 s; targeted Ruff and whitespace passed. Existing
+shared enrichment storage is unchanged; refusal preserves original row bytes and
+checksum. Evidence is recorded in `engineering/pilot-recovery-20261127.md`.
+The independent asynchronous desktop model/receipt finding remains open and
+publication is held until its correction and re-review.
+
+## Pilot review correction: displayed model ownership — 2026-11-27 America/Vancouver
+
+The independent deferred-build regression and maintained action/receipt/late-row
+controls failed seven cases on `fe36e09fe5010ac4ac49268f67f511864faa71b8`; a separate
+late-build-after-failed-reload control also failed. The controller now binds
+navigation to the displayed assessment and its loaded receipt, refuses unmatched
+or unavailable ownership, and drops callbacks belonging to earlier views. The
+fresh replacement receipt stays current, copying remains available, and navigation
+resumes when its model arrives. The focused UI and current-input suites passed
+130 tests, no skips, in 17.00 s. Whole-tree Ruff, whitespace and seven preserved
+common-module checks passed. Full commands and raw log names are recorded in
+`engineering/pilot-recovery-20261127.md`. Independent UI re-review and root's
+full/platform gates remain pending; strict JSON has independent approval.
+
+Desktop corrective review at `47465823` is independently approved: 27 tests
+passed without skips in 22.73 seconds. Exact-head hosted/native gates remain open.
+
+# Strings composition recovery (2026-11-27, America/Vancouver)
+
+Shared CLI/dock context slice: corrected red baseline 4 failed/1 passed; final
+focused suite 116 passed with no skips, plus focused Ruff and whitespace checks.
+Synthetic PE bytes and in-process scans only. The initial unchanged-import fixture
+assumption and corrected baseline are recorded in
+[`engineering/strings-composition-recovery-20261128.md`](engineering/strings-composition-recovery-20261128.md).
+Stored-source UI integration is complete: explicit automatic/FLOSS/built-in
+selection, bounded owner-thread capture, original cache provenance, strict local
+anchor input and source/anchor supersession guards. Genuine red controls exposed
+same-project notifications clearing input staleness and modal choices returning
+after project switch/shutdown; both are fixed. The first broad lane was 772
+passed/1 stale tooltip-inventory assertion. Its additive correction preserves
+every existing help assertion; the final focused lane passes **776 tests, no
+skips**, in 154.76 seconds. Whole-tree Ruff and whitespace checks pass.
+
+Actual 1100 by 650 offscreen renders at 9-point and 13.5-point fonts show the new
+controls without clipping. The existing non-focusable table-header audit exception
+remains; no new exception was added. The engineering record distinguishes runtime
+regressions from corrected test-authoring errors and retains all raw receipt names.
+Independent exact-source review, combined-source/hosted tests and native Windows,
+packaged GUI, assistive-technology and real FLOSS gates remain separate. No target
+or native extractor was executed; existing tool-run tests use authored fake tools.
+
+### Strings displayed-receipt correction
+
+Independent review of `f8f169f6` reproduced two failures: pending or failed view
+preparation could leave an earlier visible offset backed by a replacement
+comparison. The controller now keeps a candidate separate until its filtered
+table is ready, publishes the displayed receipt together, and rejects stale view
+arrivals or mismatched synchronous reset actions. Earlier details, copy, footer
+and navigation data survive preparation failure/cancellation.
+
+The corrected authored red baseline was 11 failed/5 passed; the engineering
+record distinguishes the initial cancel-token/copy fixture mistakes and the later
+implementation-neutral reset assertion from product findings. The final narrow
+selection, including the original six independent controls unchanged, passes
+**97 tests, no skips** (JUnit 9.694 s). Whole-tree Ruff and whitespace checks pass.
+This overlaps the earlier 776-test selection and does not requalify that complete
+lane at the corrective source. Independent exact-source re-review and root's
+combined-source/hosted/native gates remain pending.
+
+
+
+### Strings corrective source independently approved — November 27, 2026
+
+Exact runtime `ea40cb5d` passed 11 independent publication/cancellation controls,
+10 maintained display controls and 118 adjacent controls. Original failing
+receipts and fixture errors remain retained. The author passed 97 corrective
+tests; its earlier 776-test lane predates the display correction. See
+`engineering/strings-composition-recovery-20261128.md` and its evidence index.
+Required Ruff/whitespace pass; native/full hosted gates remain pending.

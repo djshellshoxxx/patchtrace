@@ -1,0 +1,1 @@
+search-runtime: ok sqlite=3.53.1 fts5=True unicode61=True trigram=True rapidfuzz=3.14.6/cpp-avx2

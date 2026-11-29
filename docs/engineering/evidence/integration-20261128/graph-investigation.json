@@ -1,0 +1,87 @@
+{
+  "finding": "Full-suite failure at collected item2642 was reported by root; independent frozen-source investigation found no standalone regression.",
+  "source_commit": "b3ddb249a2da826174f2b639cc97737a61b7e81e",
+  "source_tree": "af33a719edc526693cde0521e6173a50754d0224",
+  "source_sha256": "37f9c58d8b8966772f8b7b45e5a6450ddc6a82b63a31fa096b3c032778711641",
+  "runtime_edits": false,
+  "test_edits": false,
+  "original_lanes": [
+    {
+      "file": "graph-original-module.xml",
+      "passed": 21,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "sha256": "cbbd0e6bf3a25979564b6a3a816fd6a30a1341413e6be7f453e465cbdec7ae89"
+    },
+    {
+      "file": "graph-original-bounds.xml",
+      "passed": 36,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "sha256": "21556a263b19f965a0a3b634a977e1c8573bf73839073db6a319c2c603cb78a8"
+    }
+  ],
+  "authored_star_profile": [
+    {
+      "nodes": 500,
+      "successes": 8,
+      "failures": 0,
+      "wall_min_seconds": 0.005326090999005828,
+      "wall_max_seconds": 0.011139936999825295,
+      "cpu_max_seconds": 0.011142910999999978,
+      "distinct_successful_geometries": 1
+    },
+    {
+      "nodes": 1000,
+      "successes": 8,
+      "failures": 0,
+      "wall_min_seconds": 0.010574253999948269,
+      "wall_max_seconds": 0.017132843000581488,
+      "cpu_max_seconds": 0.017136127999999973,
+      "distinct_successful_geometries": 1
+    },
+    {
+      "nodes": 1500,
+      "successes": 8,
+      "failures": 0,
+      "wall_min_seconds": 0.01647904700075742,
+      "wall_max_seconds": 0.025218653998308582,
+      "cpu_max_seconds": 0.025226103000000055,
+      "distinct_successful_geometries": 1
+    },
+    {
+      "nodes": 2000,
+      "successes": 8,
+      "failures": 0,
+      "wall_min_seconds": 0.025103751999267843,
+      "wall_max_seconds": 0.04957985700093559,
+      "cpu_max_seconds": 0.04958681099999995,
+      "distinct_successful_geometries": 1
+    }
+  ],
+  "instrumented_profile": {
+    "outcome": "success",
+    "nodes": 2000,
+    "edges": 1999,
+    "notes": [],
+    "wall_seconds": 0.09661861199856503,
+    "cpu_seconds": 0.09660916600000014,
+    "guard_checks": 44001
+  },
+  "attribution": {
+    "raw_node_input": 2000,
+    "hard_node_cap": 2000,
+    "requested_visible_nodes": 1000000,
+    "effective_visible_nodes": 2000,
+    "raw_edges": 1999,
+    "edge_cap": 8000,
+    "dummy_nodes": 0,
+    "default_deadline_ms": 400,
+    "clock_preserved": true,
+    "result": "Exact full-size star is admitted without truncation in all controls. Original default time deadline and typed cancellation/cap failure behavior remain active. No cap mismatch or excessive work was observed."
+  },
+  "classification": "Unreproduced full-suite failure; pending actual traceback. No source correction is justified by current evidence. Do not raise the deadline/caps, weaken assertions or introduce a skip. A wall-clock pause/GC/resource-contention explanation is possible but has not been established.",
+  "remaining": "Inspect the original completed-suite traceback and re-run applicable qualification with corrected declared environment dependencies. A subsequent pass does not erase the retained original failure."
+}

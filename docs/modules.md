@@ -1,7 +1,41 @@
 # Module index
 
+## PW-02 local-package completion (2026-11-27)
+
+Plan: recover and qualify pure package contracts, logical member names, shared budgets and serial worker receipts from the audited donor, then add native held I/O/FDI supervision and existing KB project admission. This module registration does not advertise a working extractor or native acceptance. Contract: `docs/specs/local-package-intake.md`.
+
+## Desktop context completion (2026-11-27)
+
+- `gui/access_names.py` supplies bounded registered names; `gui/tips.py` preserves explicit names and names combo children without importing Qt. Dock tabs and repeated notice/state/chip/copy controls use unique identifiers within their actual window, preserving dock restoration object names. Contract: SPEC-45.
+- `ui_signal_navigation.py` validates current stored signal ownership, representation and excerpt before the existing desktop mode/cursor action. Contract: SPEC-07 P2-NAV-1.
+- Acceptance uses `test_signal_location_navigation.py`, `test_gui_a11y_window.py` and current tooltip/UI controls. Native assistive technology remains a separate gate.
+
+## Production stored-source Search recovery (2026-11-28)
+
+Plan and evidence: `engineering/search-stored-evidence-recovery-20261128.md`.
+
 | Module | Responsibility | Verification seam |
 |---|---|---|
+| `intelligence/tools/snapshot.py` | Bounded owner-thread row/sidecar capture, current stored-tool admission and independent source values shared by Search and Strings | Authored real SQLite records; quota, identity, strict JSON, cache-origin and held-file controls |
+| `search/wiring.py` | Bind current tool/advisory/CVE source ports to normal CLI and desktop search without passing stores to workers | CLI/build/coverage and owner-thread Qt integration, unavailable coverage and freshness controls |
+| `search/qt_panel.py` | Capture bounded project/source values before background work and recheck the displayed result's receipt before activation | Actual default controller, pending-input changes, late build/coverage callbacks and visible-row navigation |
+
+## Pilot retained-context recovery (2026-11-28)
+
+Current integration plan and evidence: `engineering/pilot-recovery-20261127.md`.
+
+| Module | Responsibility | Current qualification |
+|---|---|---|
+| `intelligence/storage.py`, `pilot/store.py` | Bounded retained advisory sidecar reads and cleanup only after exclusive staging creation; preserve current cache and project ownership semantics | 84 focused storage/durability checks passed; full/native integration gates pending |
+| `pilot/current_inputs.py` | Immutable owner-thread capture of project revision, checked evidence identities and local rule versions, shared by CLI, desktop and report readers | 257 focused freshness/CLI/desktop/store/report checks and the combined 2,058-case selection passed; retained-context identity is shared with collection |
+| `pilot/sources/kb_context.py` | Bounded retained CVRF context admission and CSAF-first composition, exact field references and shared freshness identity | 152 context/key controls and the combined 2,058-case selection passed; existing KB context/saved-scope contracts remain authoritative; independent/platform gates pending |
+
+| Module | Responsibility | Verification seam |
+|---|---|---|
+| `jobs.py` transient Windows handle transfer | Bounded named borrowed HANDLEs, same-access owned launch duplicates, exact standard-I/O/duplicate inheritance list, existing Job-before-resume supervision; no persisted handle records | Portable validation/injected Win32 cleanup controls and authored native Windows inheritance/ownership tests; native Linux gate blocked |
+| `acquisition/package_source.py`, `acquisition/package_cli.py`, `cli_commands/package_source.py` | Read-only identity and whole-file hashing for local Windows cabinet sources | Portable stream/budget controls and native Windows source ownership tests |
+| `tools/check_package_fdi_decoder.py` | Supervised Windows system FDI known-answer check with one authored compressed text member | Portable fixture control and real Windows decoder test |
+| `acquisition/package_fdi_abi.py`, `tools/check_package_fdi_abi.py`, `tools/native/package_fdi_abi.cpp` | Pinned fixed-width AMD64 FDI declarations and separately supervised installed-SDK layout/signature proof; no decoder load or extraction claim | Portable callback round trips/refusal tests; actual Windows SDK probe is an explicit native gate |
 | `tools/frozen_smoke.py` packaged version acceptance | Reuse the bounded build-record checker after archive extraction or installation; `--version-only` runs with stdlib and `-S`, reads and rechecks the package record, and keeps host Python paths out of the executable environment | `test_frozen_version_smoke.py`, `test_package_buildinfo.py`, `test_windows_downloaded_artifacts.py`; native downloaded Windows/Linux execution remains an exact-source hosted gate |
 | `buildinfo.py`, `version_cli.py`, `cli_commands/version.py` | Bounded read-only source/build observations through the lazy headless `version` verb; unknown provenance remains explicit | `test_buildinfo.py`, `test_buildinfo_git_root.py`, `test_version_cli.py`, `test_version_git_filters.py`; authored local files/Git only |
 | `tools/package_buildinfo.py` | Build-only source observations, exclusive packaged metadata installation and bounded frozen JSON verification before archiving; source identity remains distinct from authenticity | `test_package_buildinfo.py`, builder-order controls; authored filesystem/process fixtures, native package acceptance remains separate |
@@ -526,8 +560,10 @@ K4a notes: `kbcorrelation/cli.py` gained `engine=` and `kev=` ports on `main`/`C
 
 | Module | Responsibility | Depends on | Tests |
 |---|---|---|---|
-| `kbcorrelation/acquisition_evidence.py` | Strict, bounded `AcquisitionEvidence` snapshot: full index proposal/window, two normalized delivery rows and entry hashes, v2 consent digest, conservative verified manual pair and download receipts; content identity and attachment ownership validation. No network or file access. | kbcorrelation contracts | `test_kbc_acquisition_evidence.py`, generated schema controls |
-| `kbcorrelation/{acquire,service,store,recovery,ports,wiring}.py` | Freeze approved source metadata before staging; carry optional evidence through existing two-phase attachment, immutable `kb/acquisitions/<id>.json` and `kb-acquisition:<id>` row; repair checks the journal's operation/content identity, backup uses existing `kb/` inclusion. `RealProjectPort.write_acquisition_sidecar` binds the owned publisher and validates project/artifact ownership. Legacy imports and journals remain valid. | acquisition ports, project enrichment port, owned_publication (wiring only) | `test_kbc_acquisition_evidence.py`, acquire CLI, pair binding, recovery |
+| `kbcorrelation/acquisition_evidence.py` | Strict, bounded `AcquisitionEvidence`: full proposal/window, two delivery rows and entry hashes, conservative inspected pair and receipts; v1 normalized evidence/v2 consent stay byte-compatible, while v2 raw-backed evidence/v3 consent also bind complete index replay. Content and attachment ownership validation; no network/file access. | kbcorrelation contracts, index_replay | `test_kbc_acquisition_evidence.py`, `test_kbc_raw_index_acquisition.py`, generated schema controls |
+| `kbcorrelation/index_replay.py` | Strict complete-index reference, immutable captured rows, exact resolver endpoint membership and replay bindings; preserves raw SHA/length, parser losses and full input/result digests independently of normalized acquisition metadata. Pure, no network/filesystem. | contracts, lineage, resolver | `test_kbc_index_replay.py`, raw replay integration controls |
+| `kbcorrelation/cli_acquire.py`, `KbService.replay_acquisition`, `RealProjectPort.replay_acquisition` | `kb acquisition replay --project DIR --evidence SHA`: owner-checked, bounded project-local source replay; reports reproduction, unavailable historical capability, missing/damaged input or unsupported processing versions. No workspace reread, network, target execution or evidence rewrite. | existing CLI/service/project ports, index_replay | `test_kbc_acquisition_replay_cli.py` |
+| `kbcorrelation/{acquire,service,store,recovery,ports,wiring}.py` | Capture one held index for resolution/delivery, retain its approved bytes before staging and recheck before project creation. Carry optional evidence through existing two-phase attachment, immutable `kb/acquisitions/<id>.json`, separate `kb/winbindex/<sha>.bin`, and `kb-acquisition:<id>` row. Repair binds the journal identity and reads retained objects; existing `kb/` backup inclusion preserves replay. Owned publication/reads and project/artifact checks stay in `RealProjectPort`; legacy imports/journals remain valid. | acquisition ports, project enrichment port, owned_publication (wiring only) | `test_kbc_acquisition_evidence.py`, `test_kbc_raw_index_acquisition.py`, acquire CLI, pair binding, recovery |
 
 2026-11-18 certainty update: selected-machine timelines use valid UTC chronology;
 equal instants require stated builds from the same numeric family. Unordered
@@ -572,6 +608,18 @@ S8 notes: integrator wires `SearchService(extra_specs=lambda req: tool_specs(Too
 |---|---|---|---|---|
 | calibration scope | src/patchtrace/calibration/{scope,ledger,context}.py | closed `ScopeId` vocabulary, fixed copy, `TIER_R_CLAIM`; pure `notice(level, ledger, artifacts)` (untested / tested-synthetic / tested-windows / degraded / expired); strict `validation-ledger/1` loader (<= 64 KiB, <= 64 entries, digest, expiry; any problem degrades to all `unvalidated`, `PT-CALIB-LEDGER`); `context_from_tools` (signature-certain DiE toolchain only, else `unknown`) | calibration.artifact, features | tests/test_calibration_scope.py |
 | calibration domain scope | artifact.py `Domain.{evidence_tiers,windows_system_binaries,scope_ids}`, policy.py | additive fields; a non-`experimental` artifact needs `tier-w`, windows coverage and no `no-windows-system-binaries`; a Tier R-only artifact cannot be promoted and `artifact_display_level` stays `ordinal`; `ValidationLedger.json` schema via `tools/calibration/schemas.py` | - | test_tier_r_only_artifact_cannot_be_promoted, test_scope_copy_sweep |
+### LBL-31 managed training artifact handoff (2026-11-28; hosted qualification pending)
+
+`tools/calibration/tier_r/training_artifacts.py` owns bounded, strict JSON label/output
+transport, shard/report ownership manifests and fresh managed consolidation. It reuses
+`output_store` credit/read/publication contracts; `shard.py` and `corpus-tier-r.yml` wire
+the handoff to opt-in unlocked smoke training. It also verifies the actual unlocked
+smoke result without masking leakage or other failures. Full function tables stay
+outside aggregate shard JSON. Source: LBL-DATA integration plan section 2.0.
+`test_tier_r_training_{artifacts,handoff,workflow}.py` distinguish authored transport,
+actual CLI/report replay and Linux workflow shell behavior from hosted source-specific
+producer and training acceptance.
+
 ### LBL-15 Tier R training run and shift ladder (2026-10-15; synthetic corpus only, dev-only, never ships)
 | module | files | responsibility | depends on | tests |
 |---|---|---|---|---|
@@ -811,7 +859,7 @@ F4 notes: `prepare_table` takes `columns` because they may change with every tab
 |---|---|---|---|---|
 | graph view | src/patchtrace/gui/graph_view.py | Qt-free `GraphNodeView`, `GraphEdgeView`, `GraphTooLargeError` (PT-GUI-GRAPH-TOO-LARGE), `validate_graph`, `check_ceilings`, zoom clamp, `detail_level`, `nearest_in_direction`, `first_node`, `adjacency` | gui.registry, gui.state, gui.text | tests/test_gui_graph_view.py, tests/test_gui_core_isolation.py |
 | graph canvas | src/patchtrace/gui/qt/canvas.py | `GraphCanvas(QGraphicsView)`: stock items only, scene swap with deleteLater, level of detail by zoom, keyboard, polite announcements, click and double click | graph_view, qt.metrics, qt.theme; PySide6 | tests/test_gui_qt_canvas.py |
-F6b notes: `setMinimumRenderSize` is a `QGraphicsScene` method, set on every new scene. The optional minimap is not built. Edges are straight centre-to-centre lines; the feature supplies the layout and the textual adjacency table. Dangling edges and duplicate keys raise `ValueError`.
+F6b notes: `setMinimumRenderSize` is a `QGraphicsScene` method, set on every new scene. The Calls feature owns its existing minimap. Edges default to straight centre-to-centre lines; optional bounded finite route points use stock path items. `node_dimensions()` exposes the actual font-derived box size for feature scaling. The feature supplies the layout and textual adjacency table. Dangling edges, duplicate keys and malformed routes raise `ValueError`.
 
 ### [F6a:codediff]
 - gui/pair_text.py (pure, Qt-free): PairHunk, PairText (aligned older/newer text, hunks as aligned rows, per-side original-line -> row maps), align_pair(old_lines, new_lines, opcodes) over half-open opcodes (the shape of alignment.diff_hunks and difflib). Home of the `PairText` named in plan 8.4.
@@ -1187,11 +1235,33 @@ Audit of `unified/` and `tools/unified/` (`docs/audits/20261015-unified-audit.md
 `search/panel.py` (pure `PANEL`, factory loads Qt lazily), `search/qt_panel.py` (`SearchController`: query, side/scope/mode/sort, paged rows over `view_model.ResultsBuffer`, detail, Go to code, Other side, Copy, index build, cancel), `search/tooltip_entries.py` (`TooltipEntry` form of `tooltip_data` plus `search.cancel`). Tests: `tests/test_ui_search_panel.py`.
 
 ### [WB2-G5G6:calls-panel]
-Calls panel (id graph): `callgraph/panel.py` (PanelSpec), `panel_qt.py` (widgets and controller), `panel_data.py` (Qt-free worker side), `tooltip_entries.py`. Tests `tests/test_ui_graph_panel.py`. Not built yet: DOT export, call-site reveal, settings persistence, minimap.
+Calls panel (id graph): `callgraph/panel.py` (PanelSpec), `panel_qt.py` (widgets and controller), `panel_data.py` (Qt-free worker side), `tooltip_entries.py`. DOT, call-site reveal and minimap are implemented under `docs/specs/panels/graph-inspection.md`. Tests `tests/test_ui_graph_panel.py`, `tests/test_callgraph_inspection.py` and the inspection UI lane. Settings persistence remains separate.
+
+### [WB2-G6:bounded-layout] 2026-11-27
+
+`callgraph/layout.py` (pure normalized boxes and caller-to-callee routes) and layout budgets in `callgraph/limits.py`; worker integration in `panel_data.py`, font scaling and presentation in `panel_qt.py`. Optional bounded immutable route points extend `gui/graph_view.py` and stock path rendering extends `gui/qt/canvas.py`. Existing minimap, keyboard and export modules retain ownership. Specification: `docs/specs/panels/graph-layout.md`. Tests: `test_callgraph_layout.py`, `test_callgraph_layout_bounds.py`, `test_gui_graph_routes.py`, `test_gui_qt_routes.py`, `test_callgraph_layout_panel.py`, `test_ui_graph_layout.py`. Evidence: `docs/engineering/callgraph-layout-recovery-20261127.md`.
 
 ### [WB3-S7b:strings-panel]
 
-`strings/panel.py` declares the Strings `PanelSpec`; `strings/qt_panel.py` is the Qt controller (StateView states, VirtualTable, TaskRunner channels `strings-scan` and `strings-view`, generation and project-key guard). The default loader is the built-in scan with no function pairing; FLOSS, probe, export, rescan and settings are not built yet.
+`strings/panel.py` declares the Strings `PanelSpec`; `strings/qt_panel.py` is the Qt controller (StateView states,
+VirtualTable, TaskRunner channels `strings-scan` and `strings-view`, generation and project-key guard). The built-in
+loader uses the shared CLI comparison and current function-pairing adapter. Stored-source controls are covered by
+the composition amendment below; tool setup/probe, export UI, native tool reruns and settings remain separate
+capabilities.
+
+### [WB3:strings-composition] 2026-11-27
+
+`strings/compose.py` owns the shared Qt-free CLI/dock comparison, source-table conversion and bounded explicit
+anchor-file reader. Current pairing, basis, cues, section regions, redaction and anchor joins keep their existing
+owners. Stored FLOSS selection consumes the shared owner-thread tool snapshot; no competing extractor or store
+reader is introduced. The dock carries captured evidence and a deep project snapshot to the comparison worker.
+Explicit automatic/FLOSS/built-in and local-anchor controls preserve accepted rows and invalidate superseded
+requests; the file chooser, task results and navigation stay bound to the current project key.
+The displayed comparison, row lookup and prepared table publish together after view preparation; a pending or
+failed replacement retains the earlier display receipt for details, copying and navigation.
+Contract and qualification scope: `docs/specs/panels/strings-composition.md`. Focused tests:
+`test_strings_composition.py`, `test_ui_strings_composition.py`, `test_ui_strings_display_ownership.py` and
+existing source-admission/publication lanes.
 
 ### [CAP-6:capabilities-panel]
 | Part | Files | Notes |

@@ -1,0 +1,220 @@
+{
+  "reviewer": "Worker B, independent combined-runtime overlap functional review",
+  "completed_at": "2026-11-29T02:51:28.297704+00:00",
+  "decision": "CLEAR for the reviewed ordinary UI/source-ownership overlap scope on the exact frozen combined source; no confirmed correctness or quality finding remains. Not hosted/native/merge acceptance.",
+  "frozen_head": "b3ddb249a2da826174f2b639cc97737a61b7e81e",
+  "frozen_tree": "af33a719edc526693cde0521e6173a50754d0224",
+  "source_clean_before_and_after": true,
+  "expected_five_blobs_match": true,
+  "before_receipt": "final-overlap-source-before.json",
+  "after_receipt": "final-overlap-source-after.json",
+  "environment": {
+    "python": "/workspace/scratch/64a8cb56262c/venv-b375/bin/python",
+    "version": "3.12.14",
+    "patchtrace": "/workspace/scratch/64a8cb56262c/worktrees/integration/src/patchtrace/__init__.py",
+    "module_origins": {
+      "patchtrace.callgraph.panel_qt": "/workspace/scratch/64a8cb56262c/worktrees/integration/src/patchtrace/callgraph/panel_qt.py",
+      "patchtrace.search.qt_panel": "/workspace/scratch/64a8cb56262c/worktrees/integration/src/patchtrace/search/qt_panel.py",
+      "patchtrace.strings.qt_panel": "/workspace/scratch/64a8cb56262c/worktrees/integration/src/patchtrace/strings/qt_panel.py",
+      "patchtrace.ui_leads": "/workspace/scratch/64a8cb56262c/worktrees/integration/src/patchtrace/ui_leads.py"
+    },
+    "versions": {
+      "patchtrace": "0.1.0",
+      "pytest": "9.2.0",
+      "pytest-qt": "4.5.0",
+      "PySide6": "6.12.0",
+      "ruff": "0.17.6",
+      "pydantic": "2.14.2"
+    }
+  },
+  "environment_setup": {
+    "authorized_idle_env": "venv-b375",
+    "command": "python -m pip install --no-deps --no-build-isolation -e /workspace/scratch/64a8cb56262c/worktrees/integration",
+    "setup_log": "final-overlap-setup.log",
+    "source_binding": "python -I import patchtrace plus find_spec for all four runtime overlap modules resolves exactly to integration/src",
+    "dependency_check": "No broken requirements found."
+  },
+  "whole_tree_ruff": "All checks passed!",
+  "tests": [
+    {
+      "group": "graph",
+      "started_at": "2026-11-29T02:49:12.174140+00:00",
+      "finished_at": "2026-11-29T02:49:19.286179+00:00",
+      "duration_seconds": 7.112,
+      "returncode": 0,
+      "command": [
+        "/workspace/scratch/64a8cb56262c/venv-b375/bin/python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_callgraph_layout.py",
+        "tests/test_callgraph_layout_bounds.py",
+        "tests/test_callgraph_layout_panel.py",
+        "tests/test_gui_graph_routes.py",
+        "tests/test_ui_graph_layout.py",
+        "tests/test_ui_graph_panel.py",
+        "tests/test_ui_graph_inspection.py",
+        "--junitxml=/workspace/scratch/64a8cb56262c/evidence-worker-b/final-overlap-graph.xml",
+        "--basetemp=/workspace/scratch/64a8cb56262c/evidence-worker-b/tmp-final-overlap-graph"
+      ],
+      "log": "final-overlap-graph.log",
+      "junit": "final-overlap-graph.xml",
+      "max_child_rss_kib_so_far": 131480,
+      "counts": {
+        "tests": 141,
+        "errors": 0,
+        "failures": 0,
+        "skipped": 0
+      },
+      "junit_sha256": "56e81d60791640b4b2b9017cb7cb1b868650d98429781fe4dc6594fa71432be2",
+      "junit_size_bytes": 19036,
+      "log_sha256": "9a867119e1879af6d3acc6aca5bc83a668a0adf18cee02d1d40756030dd16a33"
+    },
+    {
+      "group": "search",
+      "started_at": "2026-11-29T02:49:19.286763+00:00",
+      "finished_at": "2026-11-29T02:49:33.842145+00:00",
+      "duration_seconds": 14.555,
+      "returncode": 0,
+      "command": [
+        "/workspace/scratch/64a8cb56262c/venv-b375/bin/python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_search_wiring.py",
+        "tests/test_search_wiring_boundaries.py",
+        "tests/test_ui_search_panel.py",
+        "tests/test_ui_search_saved.py",
+        "tests/test_search_saved_workflow.py",
+        "tests/test_intel_tools_snapshot.py",
+        "--junitxml=/workspace/scratch/64a8cb56262c/evidence-worker-b/final-overlap-search.xml",
+        "--basetemp=/workspace/scratch/64a8cb56262c/evidence-worker-b/tmp-final-overlap-search"
+      ],
+      "log": "final-overlap-search.log",
+      "junit": "final-overlap-search.xml",
+      "max_child_rss_kib_so_far": 172508,
+      "counts": {
+        "tests": 163,
+        "errors": 0,
+        "failures": 0,
+        "skipped": 0
+      },
+      "junit_sha256": "31d5b44fe83d8acf97403921d0a95a92241b765436e48e15528af08c1fd2da27",
+      "junit_size_bytes": 23745,
+      "log_sha256": "6a38e20f38cf6407b28025af21a853e7bce4a5e9f332c7e1d388c5349ff1ade4"
+    },
+    {
+      "group": "strings",
+      "started_at": "2026-11-29T02:49:33.842628+00:00",
+      "finished_at": "2026-11-29T02:49:40.566532+00:00",
+      "duration_seconds": 6.724,
+      "returncode": 0,
+      "command": [
+        "/workspace/scratch/64a8cb56262c/venv-b375/bin/python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_strings_composition.py",
+        "tests/test_ui_strings_composition.py",
+        "tests/test_ui_strings_display_ownership.py",
+        "tests/test_strings_stored_source_admission.py",
+        "--junitxml=/workspace/scratch/64a8cb56262c/evidence-worker-b/final-overlap-strings.xml",
+        "--basetemp=/workspace/scratch/64a8cb56262c/evidence-worker-b/tmp-final-overlap-strings"
+      ],
+      "log": "final-overlap-strings.log",
+      "junit": "final-overlap-strings.xml",
+      "max_child_rss_kib_so_far": 172508,
+      "counts": {
+        "tests": 60,
+        "errors": 0,
+        "failures": 0,
+        "skipped": 0
+      },
+      "junit_sha256": "1c3bb90cd6d6bf54764326bc81620ae5dd784be83cf0a877ff38c1da501f4b70",
+      "junit_size_bytes": 8829,
+      "log_sha256": "6c4f1730042d9c919dd481dc4232090fc965057065d7904c282cc139a1d17468"
+    },
+    {
+      "group": "desktop_ownership",
+      "started_at": "2026-11-29T02:49:40.567173+00:00",
+      "finished_at": "2026-11-29T02:49:54.130739+00:00",
+      "duration_seconds": 13.564,
+      "returncode": 0,
+      "command": [
+        "/workspace/scratch/64a8cb56262c/venv-b375/bin/python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_desktop_independent_boundaries.py",
+        "tests/test_ui_leads.py",
+        "tests/test_ui_leads_display_ownership.py",
+        "tests/test_ui_leads_freshness.py",
+        "tests/test_spec_registry.py",
+        "tests/test_help_docs.py",
+        "--junitxml=/workspace/scratch/64a8cb56262c/evidence-worker-b/final-overlap-desktop_ownership.xml",
+        "--basetemp=/workspace/scratch/64a8cb56262c/evidence-worker-b/tmp-final-overlap-desktop_ownership"
+      ],
+      "log": "final-overlap-desktop_ownership.log",
+      "junit": "final-overlap-desktop_ownership.xml",
+      "max_child_rss_kib_so_far": 211448,
+      "counts": {
+        "tests": 415,
+        "errors": 0,
+        "failures": 0,
+        "skipped": 0
+      },
+      "junit_sha256": "2bcbe7cf6e6aaceead85b4a0efe677db8eb2e104c6d5b91007b2f436a13e5520",
+      "junit_size_bytes": 55728,
+      "log_sha256": "706ad9989540874b106868c133e0e7ba856f1680091b9963e68bc4f284d5cda8"
+    },
+    {
+      "group": "desktop_identifiers_navigation",
+      "started_at": "2026-11-29T02:50:16.411363+00:00",
+      "finished_at": "2026-11-29T02:50:32.324997+00:00",
+      "duration_seconds": 15.914,
+      "returncode": 0,
+      "command": [
+        "/workspace/scratch/64a8cb56262c/venv-b375/bin/python",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_gui_a11y_window.py",
+        "tests/test_signal_location_navigation.py",
+        "--junitxml=/workspace/scratch/64a8cb56262c/evidence-worker-b/final-overlap-desktop_identifiers_navigation.xml",
+        "--basetemp=/workspace/scratch/64a8cb56262c/evidence-worker-b/tmp-final-overlap-desktop_identifiers_navigation"
+      ],
+      "log": "final-overlap-desktop_identifiers_navigation.log",
+      "junit": "final-overlap-desktop_identifiers_navigation.xml",
+      "max_child_rss_kib_so_far": 315328,
+      "counts": {
+        "tests": 25,
+        "errors": 0,
+        "failures": 0,
+        "skipped": 0
+      },
+      "junit_sha256": "100d05ecfa1b428c30c662dd34aa27b77830a73f7b12c473330e4b97f2073e0b",
+      "junit_size_bytes": 3975,
+      "log_sha256": "0d6ee78872162ebd7dc1a54a7a0081fe2ec70654221dbad1e9fb633e99fb3a45"
+    }
+  ],
+  "total_distinct_testcases": 804,
+  "total_failures": 0,
+  "total_errors": 0,
+  "total_skips": 0,
+  "max_observed_child_rss_kib": 315328,
+  "execution": "Serial pytest groups, QT_QPA_PLATFORM=offscreen, MALLOC_ARENA_MAX=2; synthetic/authored application fixtures only. No target or native tool execution.",
+  "covered_invariants": [
+    "Bounded routed graph layout; randomized cyclic inputs and order/hash stability; cancellation/deadline/project switch; font rescaling and diagram-only failure clearing.",
+    "Stored-source Search owner-thread capture; copied values; changed source or sidecar invalidation; stale callback/navigation refusal; saved queries and required-group coverage.",
+    "Strings source/anchor composition; cache origin and per-side admission; value-only worker inputs; candidate/display receipt atomicity; stale/failed/cancelled/reordered publication.",
+    "Whole-window accessible identifiers/names and dock identity lifecycle; valid and invalid stored-location navigation; Leads visible-receipt and current-input ownership.",
+    "Specification registry and exact CLI help completeness remain passing."
+  ],
+  "review_basis": "Prior read-only overlap-review.json plus exact five-blob checks and fresh maintained regression execution on the frozen combined tree.",
+  "source_or_remote_mutations": false,
+  "remaining_acceptance": [
+    "Root full combined suite and independent complementary reviews remain separate.",
+    "Fresh hosted checks and independently downloaded package/QA artifact verification must bind to the exact final integrated tree.",
+    "Manual native Windows accessibility, disconnected non-admin runtime, signing/trust, dependency closure and broader accuracy acceptance remain open."
+  ]
+}

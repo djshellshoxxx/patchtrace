@@ -1,0 +1,19 @@
+{
+  "bundle": "local-verified-commits.bundle",
+  "sha256": "ff2073314d790fb234e4047be37af98cd639129e88999803b1997989133e2a66",
+  "bytes": 30560,
+  "verify_exit": 0,
+  "verification": "The bundle contains these 8 refs:\nfd2692a2dddf95ce16ef8f846ecb08fa8cb3e64a refs/heads/repair/integration-373-20261128\nfd56594f09f7828378d1b5f421ebda79dc340cf6 refs/heads/repair/integration-374-20261128\ne07dac59bf191af748ec3971139638e066aefe31 refs/heads/repair/integration-375-20261128\n4b8a9b2d288517b7b8028cb94f926b3ba18b6dff refs/heads/repair/integration-376-20261128\n1ebd4c1015cd07f51e7caf0642dfa518f4541005 refs/heads/repair/integration-378-20261128\n193868aa6e2eb153596d6e929e6d28805eab1563 refs/heads/repair/integration-379-20261128\nb3ddb249a2da826174f2b639cc97737a61b7e81e refs/heads/repair/integration-combined-20261128\nb3ddb249a2da826174f2b639cc97737a61b7e81e refs/heads/repair/integration-records-20261128\nThe bundle requires these 14 refs:\nb8a4a989d6e74441c7a43031a623aa0ca3deb3f4 \n6e324c1d27075292a1e6f46410c1176b3f0cd5fe \n7f49fdd7fe0a82ba437acf26b43b0f7a42ef3b91 \neadb7c459aae6cde7d61f1c1b1cc65eacae87819 \nc9e4d7d94600b99eaae9d6df50df87629b43fce3 \nfc6746ded4997c50b5d7a5a8ae6b212a60495497 \n922339c0db418181d039074899f80ec1a1c2feff \nf5899efc8ba625553fdd4b5cc1b0fe85e95d7b07 \n4daa039bdbbfb4c56c150da0339c64a92a50e1f7 \na815c100d584f17559ef756a821ac3d4eb8f1d39 \n9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b \nbd88df46d603148093a9f0fe82975106090dee16 \n609be82437883ef5116c8f9b48f1b2184a1bcb00 \n2ac6432ad0c567db734a76ecb5be02e2a97266d0 \nThe bundle uses this hash algorithm: sha1\n/workspace/scratch/64a8cb56262c/local-verified-commits.bundle is okay\n",
+  "heads": "fd2692a2dddf95ce16ef8f846ecb08fa8cb3e64a refs/heads/repair/integration-373-20261128\nfd56594f09f7828378d1b5f421ebda79dc340cf6 refs/heads/repair/integration-374-20261128\ne07dac59bf191af748ec3971139638e066aefe31 refs/heads/repair/integration-375-20261128\n4b8a9b2d288517b7b8028cb94f926b3ba18b6dff refs/heads/repair/integration-376-20261128\n1ebd4c1015cd07f51e7caf0642dfa518f4541005 refs/heads/repair/integration-378-20261128\n193868aa6e2eb153596d6e929e6d28805eab1563 refs/heads/repair/integration-379-20261128\nb3ddb249a2da826174f2b639cc97737a61b7e81e refs/heads/repair/integration-combined-20261128\nb3ddb249a2da826174f2b639cc97737a61b7e81e refs/heads/repair/integration-records-20261128\n",
+  "base_remote_commits": [
+    "609be82437883ef5116c8f9b48f1b2184a1bcb00",
+    "2ac6432ad0c567db734a76ecb5be02e2a97266d0",
+    "4daa039bdbbfb4c56c150da0339c64a92a50e1f7",
+    "c9e4d7d94600b99eaae9d6df50df87629b43fce3",
+    "f5899efc8ba625553fdd4b5cc1b0fe85e95d7b07",
+    "a815c100d584f17559ef756a821ac3d4eb8f1d39",
+    "bd88df46d603148093a9f0fe82975106090dee16",
+    "fc6746ded4997c50b5d7a5a8ae6b212a60495497"
+  ],
+  "purpose": "Preserve local authored and normal-merge commits, alongside exact-tree GitHub publication mappings; all referenced remote prerequisites and donor branches are retained."
+}

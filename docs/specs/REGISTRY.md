@@ -49,6 +49,7 @@ Cite a spec as **repository path plus canonical alias**, for example `docs/specs
 | `docs/specs/byte-representations.md` | SPEC-26 requirement B (title) | SPEC-26-B | partial | representations/, raw_view.py, artifact_bytes.py | Hex, Binary and Base64 built; open: verified function extents, async paging, persisted results |
 | `docs/specs/pe-overview.md` | SPEC-26 requirement D (title) | SPEC-26-D | partial | pe_overview/ (authenticode.py is Windows-only); artifact_inspection.py | Preliminary PE inspection built; open: signed and trusted Windows acceptance, version info, persistence keyed by hash |
 | `docs/specs/patch-intent-localization-engine.md` | SPEC-30 (title); cites SPEC-28, SPEC-29 | SPEC-30 | partial | pilot/ (contracts, sources, rules, fusion, quality, tiers, ranking, why, service) | PIL-A1/A2/A3/B1/B2 built as pilot/1 (docs/modules.md); advisory side uses intelligence/; open: GUI, calibration gate, reports |
+| `docs/specs/program-e/pilot-retained-cvrf-context.md` | none (PIL amendment) | SPEC-30 retained-context amendment | approved | pilot/sources/kb_context.py, pilot/current_inputs.py and existing collector/reader adapters | Current-source candidate locally qualified, 2026-11-28; exact field provenance, bounded retained rows, CSAF precedence and stale-result handling; independent/full/platform gates pending, no schema migration or live attribution claim |
 | `docs/specs/csaf-cve-interpretation-engine.md` | SPEC-28 (title) | SPEC-35 (renamed) | partial | intelligence/ (anchors, explain, hypotheses, lexicon, reports, storage, cli); intelligence/csaf/ (contracts, discovery, transport, validate, normalize, applicability, identity) | 28a/28b contract built in intelligence/csaf/; other modules under intelligence/ present; open: items the spec defers |
 | `docs/specs/three-tool-evidence-adapters.md` | SPEC-29 (title) | SPEC-36 (renamed) | partial | intelligence/tools/ (common, capa, floss, diec, normalize, delta, process, runner, store, cli, pins); tools/provision_intel_tools.py | tool-evidence/1: contracts, parsers, normalize, delta, runner, store, CLI and provisioning built; open: live runs, DiE value gate (no false-lead-reduction claim) |
 | `docs/specs/calibration-corpus-and-model.md` | "SPEC-28 (proposed number)" (title) | SPEC-39 (proposed; collision) | draft | calibration/ (runtime, ships); tools/calibration/ (dev, never ships) | "DRAFT methodology"; C9-0 ratification open |
@@ -205,8 +206,18 @@ These entries describe the separate follow-up candidate and do not establish acc
 | `docs/specs/pilot-evaluation-tooling-hashes.md` | SPEC-CI-PILOT-HASHES-01 (proposed; cite by path) | `.github/workflows/pilot-eval.yml` and `tools/calibration/pilot/requirements-ci.lock` | Complete seven-wheel tooling closure for Linux CPython 3.12, selected from successful main QA. Separate editable application install, historical pilot acceptance, hosted/native and release gates remain open. |
 | `docs/specs/sigstore-tooling-hashes.md` | SPEC-CI-SIGSTORE-HASHES-01 (proposed; cite by path) | `.github/workflows/backend-bundle.yml` vrfy and `tools/requirements-sigstore-ci.lock` | Same-version 31-wheel Linux CPython 3.12 tooling closure from an actual successful verifier install, with normal dependency and extra resolution. Signature operations, other installers, hosted/native and release gates remain separate. |
 
+## 9. Panel completion specification registration, 2026-11-28
+
+These amendments describe candidate implementation, not acceptance on main. Cite them by path; no new numeric SPEC aliases are allocated. The historical panel entries above remain unchanged.
+
+| File | Contract basis | Owner | Candidate scope and acceptance boundary |
+|---|---|---|---|
+| `docs/specs/panels/graph-layout.md` | WB2 G6 layout amendment | `callgraph/layout.py`, `callgraph/panel_data.py`, `callgraph/panel_qt.py`, `gui/graph_view.py` and `gui/qt/canvas.py` | Bounded deterministic layered layout, directed routes, font-scaled rendering and stale-result refusal for the Calls panel. Existing graph evidence and export remain authoritative; exact-source hosted, native Windows DPI and accessibility acceptance remain separate. |
+| `docs/specs/panels/strings-composition.md` | WB3 composition amendment | `strings/compose.py`, `strings/cli.py`, `strings/panel.py`, `strings/qt_panel.py` and `intelligence/tools/snapshot.py` | Shared CLI/dock comparison, explicit stored-source and anchor choices, owner-thread capture and atomic displayed-result ownership. Existing evidence and export contracts remain unchanged; exact-source hosted and native Windows accessibility acceptance remain separate. |
+
 ## PW-01 recovered implementation contract (2026-11-27)
 
 | File | Alias | Owner | Scope |
 |---|---|---|---|
 | `docs/specs/kb-file-inventory-csv.md` | PW-01 | KB correlation inventory adapters | Bounded CSV and inert support links, immutable original-source replay, explicit filename selection, CLI and Qt. Synthetic acceptance does not establish live-source or release acceptance. |
+| `docs/specs/local-package-intake.md` | PW-02 under SPEC-31-D | acquisition/package_* | Pure strict records/name/budget/worker accounting first; native FDI, held I/O, service admission and frozen acceptance remain explicit pending gates. |

@@ -242,7 +242,7 @@ class InventoryDialog(QDialog):
         self.tabs = QTabWidget()
         self._tip(self.tabs, 'tabs')
         self.tabs.tabBar().setObjectName('kb.inventory.tabs.bar')
-        apply_tip(self.tabs.tabBar(), 'kb.inventory.tabs')
+        apply_tip(self.tabs.tabBar(), 'kb.inventory.tabs', name='kb.inventory.tabs.bar')
         self.tabs.tabBar().setAccessibleName('Inventory workflow tabs')
         root.addWidget(self.tabs, 1)
         self._build_import()
