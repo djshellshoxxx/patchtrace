@@ -1,3 +1,17 @@
+## Primary environment default recovery (2026-11-28 Pacific)
+
+- [x] Recover only PR #311 default-policy/spec/test hunks onto current main,
+  preserving its original branch and unrelated #307 parent history.
+- [x] Reproduce the default inheritance failure and pass the current-source
+  359-case affected lane, with three existing native Windows skips retained.
+- [x] Complete the missing native H7 sentinel/Linux acceptance wiring and obtain
+  independent final-source review.
+- [ ] Qualify the actual published head with full hosted, native and package
+  checks; merge only after applicable gates and integration ownership are clear.
+
+Source, exact local evidence and remaining gates:
+`docs/engineering/primary-environment-recovery-20261129.md`.
+
 ## PW-01 full-application gate attempt (2026-11-27)
 
 The clean integrated inventory source reached 41% of full offscreen pytest before SIGKILL (-9), after 930.203 seconds. No failure marker was reported before termination; no final summary exists. The signal origin is unestablished and this gate remains incomplete. The earlier attempt hit ENOSPC in its verification harness. Exact source/command/progress/memory evidence is retained in `docs/engineering/evidence/inventory-recovery-20261127/`; see the full explanation in `docs/engineering/inventory-recovery-20261127.md`. Current-head hosted/native qualification is still required.

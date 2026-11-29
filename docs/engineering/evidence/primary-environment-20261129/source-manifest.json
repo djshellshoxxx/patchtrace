@@ -1,0 +1,103 @@
+{
+  "baseline_main": "609be82437883ef5116c8f9b48f1b2184a1bcb00",
+  "donor_pr": 311,
+  "donor_head": "09b032f205f4ffa1838bef56007ebdb7a2308420",
+  "donor_base": "58fc130631f602b6e907bb054d30c21d810551d4",
+  "scope": "Selective default-policy recovery; donor parent stack and old status files not merged",
+  "source_paths": {
+    "src/patchtrace/backend.py": {
+      "sha256": "86e704549dee90dd6f24408d8a5eadbb09f7b755676ad20395d854b4a5130e7f",
+      "git_blob": "871aa7324971fb6f6920ae5389855632e1ea2d0c"
+    },
+    "src/patchtrace/ui.py": {
+      "sha256": "469f5b8a205b3abb24e5c6844b87663cb8528ed2137d52bcd2f3169106e81eca",
+      "git_blob": "6de8d32d47a3e08c63ec5d32ddc5e62c7f3515c4"
+    },
+    "src/patchtrace/tooltips.py": {
+      "sha256": "361652660340fb75d18a578790c468ab8735ee6f570173d23f112222c23d4b84",
+      "git_blob": "4628e078161e333a571d26c91f6393d8048494c5"
+    },
+    "tests/test_primary_environment_defaults.py": {
+      "sha256": "e2cfc4b3444d517b2d3c2b3c0c88efe148bdcd8e4975636c56a84aebd2ee2d9e",
+      "git_blob": "25ec63604fa53f9a41ade32bee6e68335df46766"
+    },
+    "tests/test_child_env.py": {
+      "sha256": "545afb7097e6f110f016f416047b9d5588f71562158c298f53d640976a87b388",
+      "git_blob": "c18777484410a17e2e94b28db74987a0f427ac0e"
+    },
+    "tests/test_network_consent_secrets.py": {
+      "sha256": "0a7f01becdeade5c6d36111479fb37b112d60babd0aae152cf950551ee324afa",
+      "git_blob": "81e6837662d9111c6ce9f3b313d6d2dd7f7d5e02"
+    },
+    "tests/test_unified_extract_runner.py": {
+      "sha256": "76ee76ea9055e9e8b8a55f32442fb98e2729c957780ef8239fe3b54f46814bcd",
+      "git_blob": "1c3ad72fc090974a75f942930e4e1efc2d8e8029"
+    }
+  },
+  "source_checkout": "/workspace/scratch/56b664df01ac/patchtrace-env-defaults",
+  "python": "/workspace/scratch/56b664df01ac/patchtrace-env-defaults-venv/bin/python",
+  "baseline_regression": {
+    "runtime_source": "unchanged main",
+    "test_source": "donor tests/test_primary_environment_defaults.py",
+    "passed": 4,
+    "failed": 9,
+    "elapsed_seconds": 4.45,
+    "exit_code": 1
+  },
+  "default_regression": {
+    "passed": 13,
+    "failed": 0,
+    "elapsed_seconds": 3.19,
+    "exit_code": 0
+  },
+  "static_checks": [
+    "python -m ruff check src tests tools: passed",
+    "git diff --check: passed",
+    "python -m pip check: passed",
+    "python -I import path bound to intended checkout: passed"
+  ],
+  "native_limit": "No analyzed target binary, live native engine or real credential executed; H7 native Linux/Windows, cache and sentinel acceptance remains unverified.",
+  "affected_regression": {
+    "passed": 359,
+    "skipped": 3,
+    "failed": 0,
+    "elapsed_seconds": 80.61,
+    "exit_code": 0,
+    "skipped_cases": [
+      "tests.test_jobs::test_windows_containment_failure_fails_closed",
+      "tests.test_jobs::test_windows_assignment_denial_terminates_suspended_child",
+      "tests.test_jobs::test_ghidra_output_path_rejects_overlong_windows_path"
+    ],
+    "note": "Includes the 13 dedicated default controls; overlapping counts are not additive."
+  },
+  "evidence": {
+    "affected-command.json": {
+      "bytes": 1371,
+      "sha256": "4d04a68075fa24a6eb9ab40015c95c58788bb8a61169178a1f59c7d514b66b07"
+    },
+    "affected.log": {
+      "bytes": 522,
+      "sha256": "7b1e2a2e175b03b804c474990ac93ae5f3698cc8c0fe761167edc3511608b45b"
+    },
+    "affected.xml": {
+      "bytes": 45829,
+      "sha256": "610ac57e97c3dcef4363e401f8f08cfc5c971677034557fdfef60193597e07c6"
+    },
+    "defaults-green.log": {
+      "bytes": 99,
+      "sha256": "767e72619cde9467f3f9331c54f3e507b9e8ddd915d1c902a51222636190b72b"
+    },
+    "defaults-green.xml": {
+      "bytes": 2242,
+      "sha256": "3934a5b14ad8497843c687aab931a2cba3044981caa411060c8556bf97a0ee60"
+    },
+    "defaults-red.log": {
+      "bytes": 17061,
+      "sha256": "796047bc2f55d8ec8b4b7ff2ade8a1027be6d0800d1cac7acd16b1cd57fb312a"
+    },
+    "defaults-red.xml": {
+      "bytes": 21307,
+      "sha256": "bd48a9826ec00e85810bbda981a798861d832e3815364734cada0965837a1d1f"
+    }
+  }
+}

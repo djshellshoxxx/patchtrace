@@ -1,3 +1,21 @@
+## Primary environment default recovery (2026-11-28 Pacific)
+
+The bounded recovery of PR #311 onto main `609be824` is recorded in
+`docs/engineering/primary-environment-recovery-20261129.md`. Runtime commit
+`665b4c80` reproduces nine baseline failures with four positive controls and passes
+the recovered 13-case control file. Its 17-module affected lane passes 359 tests
+with three existing Windows-native skips; the selections overlap. Required Ruff,
+dependency consistency, whitespace and isolated source binding pass. The original
+donor and unmerged #307 parent remain preserved. Current-source native H7 Linux
+and Windows, raw-cache/sentinel, full hosted and package qualification remain
+required. The missing H7 Linux matrix and authored-child sentinel wiring is now
+implemented and independently reviewed: the author reports 82 passed and ten
+existing no-PowerShell skips; the reviewer passed nine independent control groups,
+including four actual authored probe children. Runtime review also passed twelve
+controls, including six authored children. Counts overlap and are not additive.
+These local controls do not replace actual current-candidate native/full/package
+jobs. See the recovery record for exact author/reviewer source identities.
+
 ## PW-01 full-application gate attempt (2026-11-27)
 
 The clean integrated inventory source reached 41% of full offscreen pytest before SIGKILL (-9), after 930.203 seconds. No failure marker was reported before termination; no final summary exists. The signal origin is unestablished and this gate remains incomplete. The earlier attempt hit ENOSPC in its verification harness. Exact source/command/progress/memory evidence is retained in `docs/engineering/evidence/inventory-recovery-20261127/`; see the full explanation in `docs/engineering/inventory-recovery-20261127.md`. Current-head hosted/native qualification is still required.
