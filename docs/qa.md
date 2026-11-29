@@ -123,6 +123,21 @@ progress; no hosted/native/training-accuracy acceptance is claimed. Evidence:
 
 The four implementation slices are complete and independently reviewed; the combined Tier R/calibration selection passed **847 tests with 11 skips**. Three optional scikit-learn reference checks subsequently passed in the verified primary runtime; eight native-toolchain checks remain blocked. Whole-tree Ruff passed. See `docs/engineering/recipe-controls-recovery-20261127.md` for the plan, observed red/green controls and exact scope. Full/current-head hosted acceptance and guarded merge remain pending; card planning is not native recipe or accuracy qualification.
 
+## November 27 bounded callgraph layout recovery
+
+The new pure layout lane first failed with two missing-module collection errors;
+after selective recovery and bounded-work controls it passes 57 tests without
+skips. The route port/rendering lane first failed 19 tests, then passed 100 new and
+existing canvas/isolation checks without skips. Worker/panel regressions first
+failed 13 tests; after integration, the focused lane passes 63 and the complete
+affected callgraph/canvas/task lane passes **674**, with no skips (overlapping
+selections, not additive). Whole-tree Ruff and whitespace checks pass. Independent
+review of exact source `4448f4a9` passed 349 distinct controls without failures
+or skips and found no blocker (overlaps the author lane). The committed review
+records include offscreen rendering, stale-worker and geometry controls.
+Current-head combined/native qualification remains pending. See
+[the source-specific plan and evidence](engineering/callgraph-layout-recovery-20261127.md).
+
 ## PW-01 full-application gate attempt (2026-11-27)
 
 The clean integrated inventory source reached 41% of full offscreen pytest before SIGKILL (-9), after 930.203 seconds. No failure marker was reported before termination; no final summary exists. The signal origin is unestablished and this gate remains incomplete. The earlier attempt hit ENOSPC in its verification harness. Exact source/command/progress/memory evidence is retained in `docs/engineering/evidence/inventory-recovery-20261127/`; see the full explanation in `docs/engineering/inventory-recovery-20261127.md`. Current-head hosted/native qualification is still required.
