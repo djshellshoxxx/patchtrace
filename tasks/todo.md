@@ -65,6 +65,34 @@ claim. See docs/engineering/local-package-recovery-20261127.md.
 
 [Source-specific plan and limits](../docs/engineering/winbindex-replay-recovery-20261127.md).
 
+## November 27 LBL-31 independent managed-handoff review
+
+Runtime `ee2210bb` was independently reviewed with no blocker. Ten extra consumer,
+exact-credit, linked-path and actual-exit controls plus the affected transport,
+shard, workflow and CI modules passed **198 tests, zero skips**. The existing
+producer, managed output store and training implementation remain unchanged.
+See `docs/engineering/tier-r-transfer-recovery-20261128.md` for original failures,
+retained logs and limits. Exact publication-head hosted/native/full qualification
+and explicit hosted `train=true` smoke acceptance remain open.
+
+## LBL-31 artifact and training handoff (2026-11-28)
+
+- [x] Specify/index bounded transport and implement exact managed export/replay;
+  170 focused/adjacent checks passed after meaningful red admission controls.
+- [x] Carry artifact sets out of shard scratch and verify complete shard/report
+  ownership before fresh managed merge consolidation; 383 focused/adjacent checks
+  passed, including strict shard admission and truthful collection failure.
+- [x] Wire pinned separate artifact roots and dispatch-only unlocked smoke
+  training; verify the actual consumer/report route and failure gates. Affected
+  selection: 496 passed; final destination-ownership lane: 149 passed. Both have
+  zero local skips; authored providers are not native/hosted evidence.
+- [ ] Independent review, combined/full/platform qualification and hosted producer
+  plus smoke-training evidence; no accuracy or final-lock qualification yet.
+
+## Recipe-control feature qualification (2026-11-27)
+
+The four implementation slices are complete and independently reviewed; the combined Tier R/calibration selection passed **847 tests with 11 skips**. Three optional scikit-learn reference checks subsequently passed in the verified primary runtime; eight native-toolchain checks remain blocked. Whole-tree Ruff passed. See `docs/engineering/recipe-controls-recovery-20261127.md` for the plan, observed red/green controls and exact scope. Full/current-head hosted acceptance and guarded merge remain pending; card planning is not native recipe or accuracy qualification.
+
 ## PW-01 full-application gate attempt (2026-11-27)
 
 The clean integrated inventory source reached 41% of full offscreen pytest before SIGKILL (-9), after 930.203 seconds. No failure marker was reported before termination; no final summary exists. The signal origin is unestablished and this gate remains incomplete. The earlier attempt hit ENOSPC in its verification harness. Exact source/command/progress/memory evidence is retained in `docs/engineering/evidence/inventory-recovery-20261127/`; see the full explanation in `docs/engineering/inventory-recovery-20261127.md`. Current-head hosted/native qualification is still required.
@@ -1981,3 +2009,7 @@ Owner/branch: `codex/patchtrace-linux-frozen-cli-smoke-20261121`; handoff
 - [x] PW-02 process ownership: independently review exact source and retain five
   extra controls with 108 affected passes / three native-only skips.
 - [ ] Run seven authored native handle/Job tests on Windows at the published head.
+
+- [x] LBL-31: correct stale parent workflow census; retain the original failure,
+  139 passing affected tests and unchanged strict dependency-closure xfail.
+- [ ] Requalify the corrected LBL-31 PR head with hosted full/platform gates.
