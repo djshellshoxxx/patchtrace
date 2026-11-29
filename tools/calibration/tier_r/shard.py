@@ -470,7 +470,8 @@ def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner:
                     report_doc = None
                     if artifacts_dir is not None:
                         try:
-                            if parsed.get('outputs') != str(output_path) or parsed.get('report') != str(report_path):
+                            if (parsed.get('outputs') != output_path.as_posix()
+                                    or parsed.get('report') != report_path.as_posix()):
                                 raise TA.ArtifactError('evaluation summary does not identify the requested scratch outputs')
                             report_doc = TA.read_document(report_path, maximum=MAX_SHARD_BYTES)
                             load_report(canonical_json(report_doc))

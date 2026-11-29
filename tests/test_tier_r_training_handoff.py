@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import io
 import json
+import os
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -228,6 +229,8 @@ def evaluator_runner(monkeypatch, *, case_status='findings', damage=None, scopes
             (Path(summary['outputs']) / OS.CREDIT_FILE).unlink()
         elif damage == 'reported-output':
             summary['outputs'] = str(scope.parent / 'foreign-output')
+        elif damage == 'reported-report':
+            summary['report'] = (scope.parent / 'foreign-report.json').as_posix()
         return rc, json.dumps(summary), None
 
     return run
@@ -245,7 +248,47 @@ def test_shard_exports_actual_cli_outputs_before_temporary_scratch_is_removed(tm
     assert len(train.load_outputs(destination / 'outputs', allow_legacy=False)) == 1
 
 
-@pytest.mark.parametrize('damage', ['credit', 'reported-output'])
+def test_native_path_text_and_cli_json_paths_identify_the_same_collected_files(tmp_path, monkeypatch):
+    """Exercise the real producer with Windows-style argv text on every test host."""
+    class NativeTextPath(type(Path())):
+        def __str__(self):
+            return super().__str__().replace('/', '\\')
+
+        def __fspath__(self):
+            return super().__str__()
+
+        def as_posix(self):
+            return Path(super().__str__()).as_posix()
+
+    actual_call = S._call
+
+    def call_with_native_arguments(runner, argv, timeout, env):
+        # The authored runner executes the actual CLI in this process. Translate
+        # only its OS-path arguments; its JSON result remains the real CLI output.
+        argv, env = list(argv), dict(env)
+        env['PATCHTRACE_CALIB_ROOT'] = env['PATCHTRACE_CALIB_ROOT'].replace('\\', '/')
+        for flag in ('--outputs', '--out'):
+            if flag in argv:
+                index = argv.index(flag) + 1
+                assert '\\' in argv[index]
+                argv[index] = argv[index].replace('\\', '/')
+        return actual_call(runner, argv, timeout, env)
+
+    monkeypatch.setattr(S, 'Path', NativeTextPath)
+    monkeypatch.setattr(S, '_call', call_with_native_arguments)
+    scopes = set()
+    destination = tmp_path / 'canonical-path-training'
+    document = S.run_shard(authored_plan(), 0, runner=evaluator_runner(monkeypatch, scopes=scopes),
+                           artifacts_dir=destination)
+    assert not any(case['status'] == 'failed' for case in document['cases'])
+    manifest = transfer().verify_training_artifacts(document, destination)
+    assert all('\\' not in item['path'] for item in manifest['files'])
+    assert scopes and all(not scope.exists() for scope in scopes)
+    assert len(train.load_outputs(destination / 'outputs', allow_legacy=False)) == 1
+    assert os.fspath(NativeTextPath(destination)) == os.fspath(destination)
+
+
+@pytest.mark.parametrize('damage', ['credit', 'reported-output', 'reported-report'])
 def test_requested_collection_failure_is_a_failed_case_and_cli_exit_one(tmp_path, monkeypatch, damage):
     monkeypatch.setattr(S, 'default_runner', evaluator_runner(monkeypatch, damage=damage))
     plan_path = tmp_path / 'plan.json'
