@@ -1,5 +1,11 @@
 ## Primary environment default recovery (2026-11-28 Pacific)
 
+## November 29 — PR #380 qualification follow-up
+
+- [x] Identify and correct the stale `live-backend.yml` tuple in the exact CODEX-5 workflow census after the H7 matrix addition (source review and hosted red evidence; no local test execution).
+- [ ] Verify corrected candidate with independent review, full Linux/Windows QA, applicable Qt/native/package and artifact-consumer checks. Preserve the original failed run 46239561620 and outstanding native byte-integrity checks. Broader CODEX-5 hash closure remains open; donor #311 stays open until qualified main integration.
+
+
 - [x] Recover only PR #311 default-policy/spec/test hunks onto current main,
   preserving its original branch and unrelated #307 parent history.
 - [x] Reproduce the default inheritance failure and pass the current-source

@@ -1,5 +1,10 @@
 ## Primary environment default recovery (2026-11-28 Pacific)
 
+## November 29 — PR #380 workflow census regression
+
+Hosted Linux QA run [46239561620](https://github.com/djshellshoxxx/patchtrace/actions/runs/46239561620), job 141273062440, actual checkout `64bfecaca15c9af309683105fb1a2aa9b1bf0fec`: 1 failed / 25,444 passed / 56 skipped / 4 xfailed. The sole failure was the exact workflow census in `test_codex5_command_audit_20261121.py`, which expected `live-backend.yml` (8, 1, 1) instead of (16, 2, 2). Reviewed source and the hosted assertion agree: H7 added eight run scalars including one additional unprotected install. The correction updates that tuple alone, retaining the strict hash-closure xfails, all protected-command checks, and workflow/runtime bytes. No local pytest or Ruff execution in this checkpoint (checkout DNS and required development dependencies unavailable). Fresh hosted qualification and independent review remain required; prior native and Qt results are source-specific, not a pass for this corrective commit.
+
+
 The bounded recovery of PR #311 onto main `609be824` is recorded in
 `docs/engineering/primary-environment-recovery-20261129.md`. Runtime commit
 `665b4c80` reproduces nine baseline failures with four positive controls and passes

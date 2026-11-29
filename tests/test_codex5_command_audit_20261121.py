@@ -211,7 +211,7 @@ def test_actual_workflow_scan_matches_reviewed_source_census() -> None:
     expected = {
         "backend-bundle.yml": (26, 3, 2), "codex-cloud.yml": (1, 0, 0),
         "corpus-tier-r.yml": (19, 6, 6), "diff-and-score.yml": (6, 1, 1),
-        "live-backend.yml": (8, 1, 1), "live-bindiff.yml": (6, 1, 1),
+        "live-backend.yml": (16, 2, 2), "live-bindiff.yml": (6, 1, 1),
         "live-capa.yml": (5, 1, 1), "live-intel-tools.yml": (10, 2, 2),
         "live-kbc.yml": (3, 1, 1), "live-kev.yml": (3, 1, 1),
         "live-nvd.yml": (3, 1, 1), "live-rizin.yml": (7, 1, 1),
