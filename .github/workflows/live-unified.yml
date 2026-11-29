@@ -93,31 +93,7 @@ jobs:
             exit 1
           fi
           ghidra_root="${ghidra_roots[0]%/}"
-          if [[ -L "$ghidra_root" || "$ghidra_root" == *
-      - run: python -m pip install -e . "pyghidra==3.0.2" "$GHIDRIFF_PIN"
-      - name: Live extraction on the Windows-built DLLs, CI fixture pair
-        run: python tools/live_unified_check.py --old windows/fx/ci_old.dll --new windows/fx/ci_new.dll --ghidra-dir "$GHIDRA_INSTALL_DIR" --out live-out --tag ci-pair --other-results windows/live-out/live-unified-ci-pair-windows.json
-      - name: Live extraction on the Windows-built DLLs, probe pair
-        run: python tools/live_unified_check.py --old windows/fx/probe_old.dll --new windows/fx/probe_new.dll --ghidra-dir "$GHIDRA_INSTALL_DIR" --out live-out --tag probe-pair --other-results windows/live-out/live-unified-probe-pair-windows.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: live-unified-linux
-          if-no-files-found: ignore
-          path: live-out/*.json
-\n'* || "$ghidra_root" == *
-      - run: python -m pip install -e . "pyghidra==3.0.2" "$GHIDRIFF_PIN"
-      - name: Live extraction on the Windows-built DLLs, CI fixture pair
-        run: python tools/live_unified_check.py --old windows/fx/ci_old.dll --new windows/fx/ci_new.dll --ghidra-dir "$GHIDRA_INSTALL_DIR" --out live-out --tag ci-pair --other-results windows/live-out/live-unified-ci-pair-windows.json
-      - name: Live extraction on the Windows-built DLLs, probe pair
-        run: python tools/live_unified_check.py --old windows/fx/probe_old.dll --new windows/fx/probe_new.dll --ghidra-dir "$GHIDRA_INSTALL_DIR" --out live-out --tag probe-pair --other-results windows/live-out/live-unified-probe-pair-windows.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: live-unified-linux
-          if-no-files-found: ignore
-          path: live-out/*.json
-\r'* ]]; then
+          if [[ -L "$ghidra_root" || "$ghidra_root" == *$'\n'* || "$ghidra_root" == *$'\r'* ]]; then
             echo "::error::Unsafe Ghidra extraction directory" >&2
             exit 1
           fi
