@@ -213,3 +213,9 @@ These amendments describe candidate implementation, not acceptance on main. Cite
 | File | Contract basis | Owner | Candidate scope and acceptance boundary |
 |---|---|---|---|
 | `docs/specs/panels/strings-composition.md` | WB3 composition amendment | `strings/compose.py`, `strings/cli.py`, `strings/panel.py`, `strings/qt_panel.py` and `intelligence/tools/snapshot.py` | Shared CLI/dock comparison, explicit stored-source and anchor choices, owner-thread capture and atomic displayed-result ownership. Existing evidence and export contracts remain unchanged; exact-source hosted and native Windows accessibility acceptance remain separate. |
+
+## PW-01 recovered implementation contract (2026-11-27)
+
+| File | Alias | Owner | Scope |
+|---|---|---|---|
+| `docs/specs/kb-file-inventory-csv.md` | PW-01 | KB correlation inventory adapters | Bounded CSV and inert support links, immutable original-source replay, explicit filename selection, CLI and Qt. Synthetic acceptance does not establish live-source or release acceptance. |
