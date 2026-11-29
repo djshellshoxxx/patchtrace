@@ -1,3 +1,18 @@
+## Local full-suite follow-up — 2026-11-28 session
+
+The running original full suite reports failures and receives no acceptance credit. Six Search failures reproduce missing declared RapidFuzz; the complete-environment unchanged and adjacent lane passes 692 cases with zero skips. AF_UNIX is executor-denied; the graph full-run traceback remains pending despite 21 and 36 original checks and 32 bounded stars passing. See the current integration record and retained follow-up receipts. No assertions, skips, deadlines or native acceptance requirements were changed.
+
+## Integration continuation: 2026-11-28
+
+- [x] Resolve and publish the scoped corrections without changing existing assertions or historical evidence.
+- [x] Merge #370 with exact tested-tree equivalence and both actual merge-message holds.
+- [x] Assemble compatible current candidates, preserve every donor and obtain independent source review.
+- [ ] Complete final-source hosted Linux/Windows/Qt/native/package acceptance and independent artifact bytes.
+- [ ] Guard any eligible merge by the refreshed PR head and verify actual main tree, ancestry and suppression.
+- [ ] Keep manual accessibility, disconnected runtime, signing/trust, dependency closure and broad accuracy acceptance open.
+
+See the current [integration record](../docs/engineering/integration-blockers-20261128.md). All prior entries follow unchanged.
+
 ## PW-02 source inspection and native cabinet checks
 
 - [x] Add the read-only Windows CLI, hold and recheck source identity, test

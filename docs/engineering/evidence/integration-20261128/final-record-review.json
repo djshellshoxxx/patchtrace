@@ -1,0 +1,2031 @@
+{
+  "reviewer": "Worker B independent assembled-record reviewer",
+  "status": "CLEAR_FOR_RECORDED_EVIDENCE_AND_PRESERVATION_SCOPE",
+  "reviewed_staged_tree": "445e1017ad30fe205db394340db120a3d7d44085",
+  "initial_staged_tree": "38f936dd107d7553cdea127b8d35ff51eb5c2334",
+  "source_base": "b3ddb249a2da826174f2b639cc97737a61b7e81e",
+  "started_at": "2026-11-29T03:01:29.078047+00:00",
+  "findings": [
+    {
+      "id": "record-current-review-status",
+      "severity": "blocking record inconsistency",
+      "initial_finding": "New combined task said B rerun pending / D review active despite completed CLEAR receipts.",
+      "resolution": "Root replaced current statuses and preserved original values under initial_combined_review_status_at_draft.",
+      "status": "resolved and verified in final staged tree 445e1017ad30fe205db394340db120a3d7d44085"
+    },
+    {
+      "id": "record-current-ownership-status",
+      "severity": "current ownership inconsistency",
+      "initial_finding": "ownership.worker_d_e still states combined package/process review active although B/D are clear.",
+      "status": "resolved and verified in final staged tree 445e1017ad30fe205db394340db120a3d7d44085",
+      "resolution": "Root corrected ownership.worker_d_e, the combined task owner, and local_source review status in the ledger and mirrored record; initial values retained explicitly as history."
+    }
+  ],
+  "checks": {
+    "ledger_preservation": {
+      "original_sha256": "6a944a35e704da75cae695216d448adfb2c61b74170f5c67e0377198750083a6",
+      "original_tasks_unchanged": 130,
+      "original_notes_unchanged": 46,
+      "original_workers_unchanged": 51,
+      "original_qualification_entries_unchanged": 3,
+      "added_tasks": 9,
+      "added_notes": 3,
+      "added_qualification_entries": 1,
+      "before_image_fields": [
+        "updated_at",
+        "integration_branch",
+        "checkpoint_local_commit",
+        "local_integration_branch",
+        "current_qualification",
+        "current_handoff"
+      ],
+      "all_other_original_top_level_values_unchanged": true
+    },
+    "record_only_changes": {
+      "changed_paths": [
+        "docs/engineering/evidence/integration-20261128/final-combined-review.json",
+        "docs/engineering/evidence/integration-20261128/final-overlap-review.json",
+        "docs/engineering/evidence/integration-20261128/integration-record.json",
+        "docs/engineering/evidence/integration-20261128/ledger-preservation.json",
+        "docs/engineering/evidence/integration-20261128/open-pr-dependencies.json",
+        "docs/engineering/evidence/integration-20261128/publication-mappings.json",
+        "docs/engineering/evidence/integration-20261128/qualification-manifest.json",
+        "docs/engineering/evidence/integration-20261128/receipt-index.json",
+        "docs/engineering/evidence/integration-20261128/receipts.tar.gz",
+        "docs/engineering/evidence/integration-20261128/repository-gates.json",
+        "docs/engineering/evidence/integration-20261128/source-job-evidence.json",
+        "docs/engineering/integration-blockers-20261128.md",
+        "docs/engineering/task-ledger.json",
+        "docs/qa.md",
+        "tasks/todo.md"
+      ],
+      "unchanged_source_subtrees": {
+        "src": "fa62c234721b94357dd1b92d09104651c9d37de5",
+        "tests": "4243585aae832863192a2de755c525d8fa58f263",
+        "tools": "35819e1205a761c116ec973c07c720c6d1f491d4",
+        ".github": "7956dea967166d6314d2b4bdb81a9abdb2079e6f",
+        "docs/specs": "a3fb3eaf6d9ae822a55be1dc59884a0176116b87",
+        "docs/help": "0db9ab50d6483d0eebbafc49c1c8178c91065315"
+      },
+      "qa_and_todo_original_bytes_retained_as_suffix": true
+    },
+    "task_status_separation": {
+      "task_ids": [
+        "integration-20261128-pr370-source-binding-and-qualified-merge",
+        "integration-20261128-pr373-graph-layout-registry",
+        "integration-20261128-pr374-backup-replay-fixture-cleanup",
+        "integration-20261128-pr375-canonical-artifact-handoff-paths",
+        "integration-20261128-pr376-desktop-inventory-accessible-identifiers",
+        "integration-20261128-pr378-strings-composition-registry",
+        "integration-20261128-pr378-http-timeout-owner-and-cleanup",
+        "integration-20261128-pr379-package-source-cli-help",
+        "integration-20261128-combined-candidate-qualification"
+      ],
+      "only_370_merged": true,
+      "other_tasks_final_gates_pending": true,
+      "corrected_current_combined_review_status": {
+        "B": "CLEAR: 804 passing maintained UI/ownership cases; exact frozen tree and expected overlap blobs verified.",
+        "D": "CLEAR: 1004 passes with16 explicit native-Windows skips plus112 composition passes; native skips receive no acceptance credit."
+      },
+      "prior_review_status_explicitly_historical": true,
+      "record_tree_qualification": {
+        "implementation": "complete for the scoped corrections and normal merge reconciliation",
+        "local_regressions": "passed with all original assertion and native boundaries preserved",
+        "independent_reviews": "clear; 804 UI/ownership cases and separate 1004+112 package/process/composition cases; selections overlap",
+        "full_local_suite": "running on the immutable reviewed code tree; no completed full pass claimed in this checkpoint",
+        "final_hosted_qualification": "required on the complete publication tree including these records",
+        "final_artifact_verification": "pending actual completed final-tree artifacts",
+        "combined_main_merge": "not performed",
+        "fully_accepted": false
+      }
+    },
+    "receipt_archive": {
+      "bytes": 2528191,
+      "sha256": "cd99c805a8c624542dcfe403d6c8f2237ee7873bd962ec13143ce4a7b9fd187c",
+      "indexed_regular_members": 265,
+      "all_member_sizes_and_sha256_match": true,
+      "gzip_eof_crc_and_size": "passed",
+      "tar_header_checksums": "passed",
+      "no_duplicate_or_unsafe_member_paths": true,
+      "uncompressed_bytes": 37447680,
+      "current_workspace_originals_match": 264,
+      "original_paths_not_present": [],
+      "root_namespace_origin_mappings": [
+        {
+          "archive_path": "root/baseline-main.xml",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/baseline-main.xml"
+        },
+        {
+          "archive_path": "root/combined-merge373-review.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/combined-merge373-review.json"
+        },
+        {
+          "archive_path": "root/combined-merge373.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/combined-merge373.log"
+        },
+        {
+          "archive_path": "root/combined-merge375-review.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/combined-merge375-review.json"
+        },
+        {
+          "archive_path": "root/combined-merge375-whitespace-inherited.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/combined-merge375-whitespace-inherited.json"
+        },
+        {
+          "archive_path": "root/combined-merge375-whitespace-inherited.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/combined-merge375-whitespace-inherited.log"
+        },
+        {
+          "archive_path": "root/combined-merge375.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/combined-merge375.log"
+        },
+        {
+          "archive_path": "root/combined-merge376-review.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/combined-merge376-review.json"
+        },
+        {
+          "archive_path": "root/combined-merge376.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/combined-merge376.log"
+        },
+        {
+          "archive_path": "root/combined-merge377-history-review.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/combined-merge377-history-review.json"
+        },
+        {
+          "archive_path": "root/combined-merge377-structure-review.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/combined-merge377-structure-review.json"
+        },
+        {
+          "archive_path": "root/combined-merge377.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/combined-merge377.log"
+        },
+        {
+          "archive_path": "root/combined-merge378-history-review.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/combined-merge378-history-review.json"
+        },
+        {
+          "archive_path": "root/combined-merge378-structure-review.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/combined-merge378-structure-review.json"
+        },
+        {
+          "archive_path": "root/combined-merge378.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/combined-merge378.log"
+        },
+        {
+          "archive_path": "root/original-ledger.json",
+          "verified_origin": "b3ddb249:docs/engineering/task-ledger.json"
+        },
+        {
+          "archive_path": "root/pr370-env-packages.txt",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr370-env-packages.txt"
+        },
+        {
+          "archive_path": "root/pr370-root-review.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr370-root-review.log"
+        },
+        {
+          "archive_path": "root/pr370-root-review.xml",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr370-root-review.xml"
+        },
+        {
+          "archive_path": "root/pr373-conflict-review.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr373-conflict-review.json"
+        },
+        {
+          "archive_path": "root/pr373-integrated-ruff.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr373-integrated-ruff.log"
+        },
+        {
+          "archive_path": "root/pr373-integrated.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr373-integrated.log"
+        },
+        {
+          "archive_path": "root/pr373-integrated.xml",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr373-integrated.xml"
+        },
+        {
+          "archive_path": "root/pr373-main-merge.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr373-main-merge.log"
+        },
+        {
+          "archive_path": "root/pr373-unscoped-ruff-reproduction.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr373-unscoped-ruff-reproduction.json"
+        },
+        {
+          "archive_path": "root/pr375-conflict-review.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr375-conflict-review.json"
+        },
+        {
+          "archive_path": "root/pr375-integrated-selection-error.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr375-integrated-selection-error.log"
+        },
+        {
+          "archive_path": "root/pr375-integrated.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr375-integrated.log"
+        },
+        {
+          "archive_path": "root/pr375-integrated.xml",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr375-integrated.xml"
+        },
+        {
+          "archive_path": "root/pr375-main-merge.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr375-main-merge.log"
+        },
+        {
+          "archive_path": "root/pr378-conflict-review.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr378-conflict-review.json"
+        },
+        {
+          "archive_path": "root/pr378-green-combined.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr378-green-combined.log"
+        },
+        {
+          "archive_path": "root/pr378-green-combined.xml",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr378-green-combined.xml"
+        },
+        {
+          "archive_path": "root/pr378-http-red.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr378-http-red.log"
+        },
+        {
+          "archive_path": "root/pr378-http-red.xml",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr378-http-red.xml"
+        },
+        {
+          "archive_path": "root/pr378-integrated-ruff.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr378-integrated-ruff.log"
+        },
+        {
+          "archive_path": "root/pr378-integrated.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr378-integrated.log"
+        },
+        {
+          "archive_path": "root/pr378-integrated.xml",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr378-integrated.xml"
+        },
+        {
+          "archive_path": "root/pr378-main-merge.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr378-main-merge.log"
+        },
+        {
+          "archive_path": "root/pr378-unscoped-ruff-reproduction.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/pr378-unscoped-ruff-reproduction.json"
+        },
+        {
+          "archive_path": "root/publication-mappings-complete.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/publication-mappings-complete.json"
+        },
+        {
+          "archive_path": "root/publication-mappings.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/publication-mappings.json"
+        },
+        {
+          "archive_path": "root/retired-completed-dependency-environments.json",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/retired-completed-dependency-environments.json"
+        },
+        {
+          "archive_path": "root/retired-evidence-worker-a-env378-requirements.txt",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/retired-evidence-worker-a-env378-requirements.txt"
+        },
+        {
+          "archive_path": "root/retired-venv-b374-requirements.txt",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/retired-venv-b374-requirements.txt"
+        },
+        {
+          "archive_path": "root/setup-integration.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/setup-integration.log"
+        },
+        {
+          "archive_path": "root/setup-pr370.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/setup-pr370.log"
+        },
+        {
+          "archive_path": "root/setup.log",
+          "verified_origin": "/workspace/scratch/64a8cb56262c/setup.log"
+        }
+      ],
+      "all_265_original_sources_independently_matched": true,
+      "original_ledger_exact_git_before_image_match": true
+    },
+    "artifacts": [
+      {
+        "artifact_id": 15249543079,
+        "name": "PatchTrace-linux-x86_64",
+        "workflow_run": {
+          "id": 46090406445,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/kb-file-inventory-completion-20261127",
+          "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+        },
+        "bytes": 220055987,
+        "sha256": "88eb213235cc7b87a52152fa3ac17ec92624add9f8a207ae11746c971134bcd5",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "PatchTrace-0.1.0-linux-x86_64.tar.gz",
+            "bytes": 220629633,
+            "sha256": "2a843e78dae751514ff0510a4ea953013d14144368e19967c779d3827f8c29f1",
+            "crc32": "3eb85775",
+            "nested_gzip_crc_size_and_tar_headers": "passed",
+            "build_source": {
+              "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+              "tree": "063b04fb60416aef16f62a0573c701cf7535b123"
+            }
+          },
+          {
+            "name": "PatchTrace-0.1.0-linux-x86_64.tar.gz.sha256",
+            "bytes": 103,
+            "sha256": "764ae70b4cf1cfbf78dc3eac865e4f7f0cf093ec253610e6bb3396aabf4ee1dd",
+            "crc32": "eda1789b"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15245647607,
+        "name": "qa-Windows",
+        "workflow_run": {
+          "id": 46090406445,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/kb-file-inventory-completion-20261127",
+          "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+        },
+        "bytes": 453783,
+        "sha256": "561251ce55602cc548b4821a50ecca0c4fe986e61f1b5a6f9b3ba29456eb1b0d",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "pair-publication-results.xml",
+            "bytes": 18297,
+            "sha256": "23ba9b0e9d8dd735f01c9a95deeac73c5a751676a7dc49f821070002295b5d30",
+            "crc32": "a35f6af7",
+            "junit": {
+              "testcases": 110,
+              "failures": 0,
+              "errors": 0,
+              "skipped_including_xfail": 3,
+              "xfail": 0,
+              "passed": 107
+            }
+          },
+          {
+            "name": "windows-project-results.xml",
+            "bytes": 12559,
+            "sha256": "ae5adad8293cd70d86c25c16b1fb1774a5d0c0f3afa2342b184cbd4e35279608",
+            "crc32": "bfcafd53",
+            "junit": {
+              "testcases": 81,
+              "failures": 0,
+              "errors": 0,
+              "skipped_including_xfail": 1,
+              "xfail": 0,
+              "passed": 80
+            }
+          },
+          {
+            "name": "qa-results.xml",
+            "bytes": 3566138,
+            "sha256": "0bd4a0557dc428e79de94403d697b5f2197d37b1ccc3efe222f05b3a8fb0df54",
+            "crc32": "204e5448",
+            "junit": {
+              "testcases": 25476,
+              "failures": 0,
+              "errors": 0,
+              "skipped_including_xfail": 194,
+              "xfail": 3,
+              "passed": 25282
+            }
+          },
+          {
+            "name": "qa-leg-result.txt",
+            "bytes": 8,
+            "sha256": "81b2bd4ea98c8db66554fbc8d7637a1a69a130f331feb732b75caab4c4868fd5",
+            "crc32": "17d7d4ec"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15245519541,
+        "name": "PatchTrace-windows-x64",
+        "workflow_run": {
+          "id": 46090406445,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/kb-file-inventory-completion-20261127",
+          "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+        },
+        "bytes": 382521322,
+        "sha256": "4de84ab335407899a0e9076ac5cd623a60f130e817ba64cb73d02f910b526f9a",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "PatchTrace-0.1.0-windows-x64.zip",
+            "bytes": 192660551,
+            "sha256": "2ba7a74a60abd7badd1251cfa85d77516f02eb8701ff4ca778234db0c370611f",
+            "crc32": "32220175",
+            "nested_crc": "passed",
+            "build_source": {
+              "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+              "tree": "063b04fb60416aef16f62a0573c701cf7535b123"
+            }
+          },
+          {
+            "name": "PatchTrace-0.1.0-windows-x64.zip.sha256",
+            "bytes": 99,
+            "sha256": "ff82d81036b53be8584cbb5616a36c28145a25f0526641eb8de8f7d022ff7647",
+            "crc32": "0404cf61"
+          },
+          {
+            "name": "PatchTrace-Windows-x64-Setup.exe",
+            "bytes": 190767495,
+            "sha256": "4f845fd3a43ff0e0660626ca19016a1389c74b77d57c108d35611f62430a9f04",
+            "crc32": "4d271d1f"
+          },
+          {
+            "name": "PatchTrace-Windows-x64-Setup.exe.sha256",
+            "bytes": 99,
+            "sha256": "f0068971b7ae97902dda74a523f223a857730cf245ea832c607be126c10051c5",
+            "crc32": "53e2c4c3"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15245327056,
+        "name": "qa-Linux",
+        "workflow_run": {
+          "id": 46090406445,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/kb-file-inventory-completion-20261127",
+          "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+        },
+        "bytes": 437911,
+        "sha256": "afb4d871f13d0164d129e834d3db1cd707af7e9efeb55f845ca33ce44c63b568",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "pair-publication-results.xml",
+            "bytes": 18109,
+            "sha256": "cc61d824a4cd02f2b7a87f58ef2db5a369da8a4f89002d175709d59b4f7b4af2",
+            "crc32": "4d07a022",
+            "junit": {
+              "testcases": 110,
+              "failures": 0,
+              "errors": 0,
+              "skipped_including_xfail": 2,
+              "xfail": 0,
+              "passed": 108
+            }
+          },
+          {
+            "name": "qa-leg-result.txt",
+            "bytes": 8,
+            "sha256": "81b2bd4ea98c8db66554fbc8d7637a1a69a130f331feb732b75caab4c4868fd5",
+            "crc32": "17d7d4ec"
+          },
+          {
+            "name": "qa-results.xml",
+            "bytes": 3538465,
+            "sha256": "48cc652a044056988697fbcb397afd80ffc7c777ec8d7d24332a344b698dadf2",
+            "crc32": "1291f7ff",
+            "junit": {
+              "testcases": 25476,
+              "failures": 0,
+              "errors": 0,
+              "skipped_including_xfail": 60,
+              "xfail": 4,
+              "passed": 25416
+            }
+          }
+        ]
+      },
+      {
+        "artifact_id": 15243417539,
+        "name": "native-static-acceptance-patchtrace-seeded-store-no-adjacent-pdb",
+        "workflow_run": {
+          "id": 46090406446,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/kb-file-inventory-completion-20261127",
+          "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+        },
+        "bytes": 96549,
+        "sha256": "0f0e2169da90d6b7f3e83394c76b639e9ce493e7064ba2c7900d69155459997f",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "live-project/runs/49d1c993-b5f3-48f4-86bd-54a2adfd174e/analysis.log",
+            "bytes": 35267,
+            "sha256": "343e9141d41fcf8fda812177a8803e32ace9d1b0aa7b0cc643b7342677ebf2b9",
+            "crc32": "38175cf3"
+          },
+          {
+            "name": "live-project/runs/49d1c993-b5f3-48f4-86bd-54a2adfd174e/backend-execution.json",
+            "bytes": 639,
+            "sha256": "9f8f6cda54fb40517bec93ce29aed732582768f04b4035ef8c98b065efb25c5b",
+            "crc32": "8d0065b5"
+          },
+          {
+            "name": "live-project/runs/49d1c993-b5f3-48f4-86bd-54a2adfd174e/raw/7c3cc6faa7ec55aa4b3d22786864ff035f9486cf4f93a26e8e1324028d035c2b.bin-3cbf2163f701cc130b67e362c805bf64f546d0e341af269465f58948babba80e.bin.ghidriff.md",
+            "bytes": 23358,
+            "sha256": "e5ec1f76b918641767d137710a0f55d535953236aa5d4eb0517e0faaab4a136d",
+            "crc32": "9f904086"
+          },
+          {
+            "name": "live-project/runs/49d1c993-b5f3-48f4-86bd-54a2adfd174e/raw/ghidriff.log",
+            "bytes": 40694,
+            "sha256": "bf041df57c7d0173bba247682b733c8cd9a4388225583fdedb0bf8eb597b8526",
+            "crc32": "e696ada6"
+          },
+          {
+            "name": "live-project/runs/49d1c993-b5f3-48f4-86bd-54a2adfd174e/raw/json/7c3cc6faa7ec55aa4b3d22786864ff035f9486cf4f93a26e8e1324028d035c2b.bin-3cbf2163f701cc130b67e362c805bf64f546d0e341af269465f58948babba80e.bin.ghidriff.json",
+            "bytes": 727779,
+            "sha256": "e9c01a7919bc37a10890c54b3f1c36c8dde5a14e3bc355073144fba0f477c31f",
+            "crc32": "b6761e52"
+          },
+          {
+            "name": "live-project/runs/49d1c993-b5f3-48f4-86bd-54a2adfd174e/raw/json/7c3cc6faa7ec55aa4b3d22786864ff035f9486cf4f93a26e8e1324028d035c2b.bin-3cbf2163f701cc130b67e362c805bf64f546d0e341af269465f58948babba80e.bin.ghidriff.matches.json",
+            "bytes": 625972,
+            "sha256": "dca5aba87818faffa238e4bcd98eb3d80276c7ab2ea866581eb26d14a0331144",
+            "crc32": "c1ed139b"
+          },
+          {
+            "name": "live-project/project.sqlite3",
+            "bytes": 24576,
+            "sha256": "8acf2a7635c82a6c5d180c049d82213090034527f3478fccfad7714afe0c3b4a",
+            "crc32": "f7885b8a"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15242710154,
+        "name": "native-static-acceptance-raw-cache-hit",
+        "workflow_run": {
+          "id": 46090406446,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/kb-file-inventory-completion-20261127",
+          "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+        },
+        "bytes": 2937,
+        "sha256": "26e2a5bfbf96318b5921eefe952a0aa45eec975647d41ed1118f4df749492be2",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "live-cache-diagnostics/result.json",
+            "bytes": 94,
+            "sha256": "641dac5aba235a8a2125c49f86f254ca1029999f07af0e3aa5a98692322fc4d6",
+            "crc32": "b0e96317"
+          },
+          {
+            "name": "live-cache-diagnostics/first.json",
+            "bytes": 11163,
+            "sha256": "5e5f57419ca9e50ac3bd804ff4bc8efc7e4a8b450fd70dbe8522ed6732be0f21",
+            "crc32": "b45f1e5c"
+          },
+          {
+            "name": "live-cache-diagnostics/second.json",
+            "bytes": 1851,
+            "sha256": "5f0c743d01eee4d0916778ddfbe643a6d7581e162a6b1732a9bc4175bd90a4f2",
+            "crc32": "595efd7a"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15242221363,
+        "name": "native-static-acceptance-patchtrace-seeded-store",
+        "workflow_run": {
+          "id": 46090406446,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/kb-file-inventory-completion-20261127",
+          "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+        },
+        "bytes": 96579,
+        "sha256": "4ceadc2676e66ed25797cbe6d3aade4a17c7284a5670a37768f3af00114ee8d4",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "live-project/runs/33df8aa8-e6ea-45f5-9198-57db27e9de25/analysis.log",
+            "bytes": 35268,
+            "sha256": "afadfb8583d7eacdd50bb135e10e2e74ec4ee89f782d3c7462052b0021a0a592",
+            "crc32": "6d8a1234"
+          },
+          {
+            "name": "live-project/runs/33df8aa8-e6ea-45f5-9198-57db27e9de25/backend-execution.json",
+            "bytes": 639,
+            "sha256": "7a340edf9eb22c0d191b6274ddd4978e1ce79b9450a9200c06864e5560aef1c5",
+            "crc32": "390c8592"
+          },
+          {
+            "name": "live-project/runs/33df8aa8-e6ea-45f5-9198-57db27e9de25/raw/5af5312597daad589586755d27c5bdaab83d742097ef32590590ccba59509602.bin-923cea4093c50e01a45ede18ac4653f916cb91f3281638df0732fe4caf2439d1.bin.ghidriff.md",
+            "bytes": 23359,
+            "sha256": "f78680ea513331f3c114e91c7e257ee1d11b5d75c5b2b0c9927ad865a6290832",
+            "crc32": "0cabf056"
+          },
+          {
+            "name": "live-project/runs/33df8aa8-e6ea-45f5-9198-57db27e9de25/raw/ghidriff.log",
+            "bytes": 40695,
+            "sha256": "97fdeed594ee20535ea00e1174503e1ca45f86e92c197e4abc1ba3684d8e2b7e",
+            "crc32": "630d9a3b"
+          },
+          {
+            "name": "live-project/runs/33df8aa8-e6ea-45f5-9198-57db27e9de25/raw/json/5af5312597daad589586755d27c5bdaab83d742097ef32590590ccba59509602.bin-923cea4093c50e01a45ede18ac4653f916cb91f3281638df0732fe4caf2439d1.bin.ghidriff.json",
+            "bytes": 727780,
+            "sha256": "e9666dcd6479cb1e618dac92770c5a723449b31713ea58f23e4673b6fb8873d3",
+            "crc32": "a32f848b"
+          },
+          {
+            "name": "live-project/runs/33df8aa8-e6ea-45f5-9198-57db27e9de25/raw/json/5af5312597daad589586755d27c5bdaab83d742097ef32590590ccba59509602.bin-923cea4093c50e01a45ede18ac4653f916cb91f3281638df0732fe4caf2439d1.bin.ghidriff.matches.json",
+            "bytes": 625972,
+            "sha256": "a89e84165bcb9a2731b2b70a289beb36f584c69519da06497e2e9f112a4c4dc9",
+            "crc32": "b2c1eb8c"
+          },
+          {
+            "name": "live-project/project.sqlite3",
+            "bytes": 24576,
+            "sha256": "ddbd89232c17199d5b4ef2774d1e62d444b168764c4f1a9ec851a5fe3a0c5875",
+            "crc32": "862aea0e"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15241548545,
+        "name": "native-static-acceptance-patchtrace-clean",
+        "workflow_run": {
+          "id": 46090406446,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/kb-file-inventory-completion-20261127",
+          "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+        },
+        "bytes": 96765,
+        "sha256": "1b255e311332be3c126fe8053567585bc9bf34315c41ddcfdc80539e1d2d89e2",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "live-project/runs/2824f33e-eccd-4cac-9040-78a3c9365757/raw/01809991f010107cfe750a26db27c34c20e2cb7f2687590cf61ca667aee79183.bin-0105f20491b446fefc7c7e1e1a5284d0b16429ecd58b0d804d75304e33315e9c.bin.ghidriff.md",
+            "bytes": 23358,
+            "sha256": "56ac989f2a9d4733c965ded3bb052c27eaa74d67a7340dd223e81147204fb890",
+            "crc32": "d798815e"
+          },
+          {
+            "name": "live-project/runs/2824f33e-eccd-4cac-9040-78a3c9365757/analysis.log",
+            "bytes": 35470,
+            "sha256": "d77a473a229c5f19b3a030bec0c6454c539e9980b1fc2ff8751f14e3e4a3b7d7",
+            "crc32": "36efc20c"
+          },
+          {
+            "name": "live-project/runs/2824f33e-eccd-4cac-9040-78a3c9365757/backend-execution.json",
+            "bytes": 640,
+            "sha256": "b103c30f131b3beec2e7a8db7a4e3debc3f6413eb964fc515fae6326a4bab2c5",
+            "crc32": "1983867e"
+          },
+          {
+            "name": "live-project/runs/2824f33e-eccd-4cac-9040-78a3c9365757/raw/ghidriff.log",
+            "bytes": 41400,
+            "sha256": "107d513d88cab7c38bc02bc7461ec1f82f802136966da500db2c297c54b7f5b8",
+            "crc32": "613b0697"
+          },
+          {
+            "name": "live-project/runs/2824f33e-eccd-4cac-9040-78a3c9365757/raw/json/01809991f010107cfe750a26db27c34c20e2cb7f2687590cf61ca667aee79183.bin-0105f20491b446fefc7c7e1e1a5284d0b16429ecd58b0d804d75304e33315e9c.bin.ghidriff.json",
+            "bytes": 727781,
+            "sha256": "a92acc9f23405e57f5b9d302ec6b2f76b16bef6e092a2404b338bc399b88d9d3",
+            "crc32": "79515818"
+          },
+          {
+            "name": "live-project/runs/2824f33e-eccd-4cac-9040-78a3c9365757/raw/json/01809991f010107cfe750a26db27c34c20e2cb7f2687590cf61ca667aee79183.bin-0105f20491b446fefc7c7e1e1a5284d0b16429ecd58b0d804d75304e33315e9c.bin.ghidriff.matches.json",
+            "bytes": 625972,
+            "sha256": "c7d0b887ae5ddc64466e9becdacec5e735805bfe7b70ffc65ac3ecf417a956db",
+            "crc32": "ae8d310d"
+          },
+          {
+            "name": "live-project/project.sqlite3",
+            "bytes": 24576,
+            "sha256": "08f7cd42feb6dae1450290aaa3881f5424c0873754ec85960f60eeb6d8e3beec",
+            "crc32": "36271056"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15250443264,
+        "name": "PatchTrace-linux-x86_64",
+        "workflow_run": {
+          "id": 46094287772,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/desktop-context-completion-20261128",
+          "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+        },
+        "bytes": 219927738,
+        "sha256": "8eea835fea56ab2db851cce4099992f1c1c23ece6298e14236ba6204bfb27a2a",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "PatchTrace-0.1.0-linux-x86_64.tar.gz",
+            "bytes": 220491486,
+            "sha256": "b2a3cd723b62cb1d88a1e1276d264d1566167ff235d7bde0023772b61ff52ba6",
+            "crc32": "faaadc47",
+            "nested_gzip_crc_size_and_tar_headers": "passed",
+            "build_source": {
+              "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+              "tree": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+            }
+          },
+          {
+            "name": "PatchTrace-0.1.0-linux-x86_64.tar.gz.sha256",
+            "bytes": 103,
+            "sha256": "07e46a3d41a69e87ce4bd968002a4a1a90932128579d7c9c034a69402f38e461",
+            "crc32": "d5cc7946"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15249941007,
+        "name": "PatchTrace-windows-x64",
+        "workflow_run": {
+          "id": 46094287772,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/desktop-context-completion-20261128",
+          "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+        },
+        "bytes": 382256783,
+        "sha256": "9ae48bb6cc153a54ebd2a2dd3625fbf95fb16901c0af0f7f15a87314460f20df",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "PatchTrace-0.1.0-windows-x64.zip",
+            "bytes": 192535318,
+            "sha256": "8542c8a6bcb4d9a070569cc074787af12de0fac583f7d7d54ee4cfd192e95cd6",
+            "crc32": "79bebf8d",
+            "nested_crc": "passed",
+            "build_source": {
+              "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+              "tree": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+            }
+          },
+          {
+            "name": "PatchTrace-Windows-x64-Setup.exe",
+            "bytes": 190630558,
+            "sha256": "cc9831cec71468cae3c100f405004c41c91b1d5302315fc84e28e3c0b0dc3257",
+            "crc32": "a93ad2d6"
+          },
+          {
+            "name": "PatchTrace-0.1.0-windows-x64.zip.sha256",
+            "bytes": 99,
+            "sha256": "1243166b7ef0ba6e34b4824eba75077876d2c0eb16d6f78167eedecd3d6c509a",
+            "crc32": "226386e6"
+          },
+          {
+            "name": "PatchTrace-Windows-x64-Setup.exe.sha256",
+            "bytes": 99,
+            "sha256": "308c39fd2bdbe70549ca808f24d7ed9c8d72eb53bd825de4755d15d081ed8d0e",
+            "crc32": "38df9584"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15249831516,
+        "name": "qa-Windows",
+        "workflow_run": {
+          "id": 46094287772,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/desktop-context-completion-20261128",
+          "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+        },
+        "bytes": 444957,
+        "sha256": "79877e9c889da93883ea6b1ccbd91fa13e01d1245542c2e92e294d474188d4fb",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "pair-publication-results.xml",
+            "bytes": 18297,
+            "sha256": "e75e8e909397b3e25b2727e2ee2a692ed42b4ac09a87cca54c57588e6bddd136",
+            "crc32": "f826249b",
+            "junit": {
+              "testcases": 110,
+              "failures": 0,
+              "errors": 0,
+              "skipped_including_xfail": 3,
+              "xfail": 0,
+              "passed": 107
+            }
+          },
+          {
+            "name": "windows-project-results.xml",
+            "bytes": 12559,
+            "sha256": "eca6d869c72b05f851af20c343da5f3f97aea403238268ebd7f61588e5e0be0c",
+            "crc32": "ec9f5da5",
+            "junit": {
+              "testcases": 81,
+              "failures": 0,
+              "errors": 0,
+              "skipped_including_xfail": 1,
+              "xfail": 0,
+              "passed": 80
+            }
+          },
+          {
+            "name": "qa-results.xml",
+            "bytes": 3485759,
+            "sha256": "7e42d625e3ab5031fc76225128745055b2b5f9bd156ad372b213c972e27dac53",
+            "crc32": "e2cc05ee",
+            "junit": {
+              "testcases": 24963,
+              "failures": 0,
+              "errors": 0,
+              "skipped_including_xfail": 193,
+              "xfail": 3,
+              "passed": 24770
+            }
+          },
+          {
+            "name": "qa-leg-result.txt",
+            "bytes": 8,
+            "sha256": "81b2bd4ea98c8db66554fbc8d7637a1a69a130f331feb732b75caab4c4868fd5",
+            "crc32": "17d7d4ec"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15246134544,
+        "name": "qa-Linux",
+        "workflow_run": {
+          "id": 46094287772,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/desktop-context-completion-20261128",
+          "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+        },
+        "bytes": 429627,
+        "sha256": "417cfacb5ee90b1962c3c120d33aa0660ada868334b9827cd6d266ace8eb7910",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "pair-publication-results.xml",
+            "bytes": 18108,
+            "sha256": "7f4f6e5db66014bc863c351504e3825135bb0ccc8e2ed976ec4078eaee2a7cbe",
+            "crc32": "99b289d0",
+            "junit": {
+              "testcases": 110,
+              "failures": 0,
+              "errors": 0,
+              "skipped_including_xfail": 2,
+              "xfail": 0,
+              "passed": 108
+            }
+          },
+          {
+            "name": "qa-results.xml",
+            "bytes": 3458404,
+            "sha256": "52dfe5b8b916b8774fbad58e8984957167317dbd5fbcfcc60d7ef4999d0df659",
+            "crc32": "626239eb",
+            "junit": {
+              "testcases": 24963,
+              "failures": 0,
+              "errors": 0,
+              "skipped_including_xfail": 59,
+              "xfail": 4,
+              "passed": 24904
+            }
+          },
+          {
+            "name": "qa-leg-result.txt",
+            "bytes": 8,
+            "sha256": "81b2bd4ea98c8db66554fbc8d7637a1a69a130f331feb732b75caab4c4868fd5",
+            "crc32": "17d7d4ec"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15249525132,
+        "name": "native-static-acceptance-patchtrace-seeded-store-no-adjacent-pdb",
+        "workflow_run": {
+          "id": 46094287747,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/desktop-context-completion-20261128",
+          "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+        },
+        "bytes": 96552,
+        "sha256": "78cdea2b9f2eec7b9df296f7bb1c465eb1c7a0cd1a4399bc3d8986ff35713d55",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "live-project/runs/d5c2a65c-8e01-40a5-b11e-3a7c807c22dd/analysis.log",
+            "bytes": 35268,
+            "sha256": "c27a416b36b3f2f9b5102bcb683ed01fe0697fbac8fb089e2bf93b984cb8e1b2",
+            "crc32": "de3cf525"
+          },
+          {
+            "name": "live-project/runs/d5c2a65c-8e01-40a5-b11e-3a7c807c22dd/backend-execution.json",
+            "bytes": 639,
+            "sha256": "61c9a70b3966a4a6a325ef402cfa77284aa93afda91507eb11c8d083ed3697ae",
+            "crc32": "3eba4ba9"
+          },
+          {
+            "name": "live-project/runs/d5c2a65c-8e01-40a5-b11e-3a7c807c22dd/raw/a0f4222a6d488872ae955b05138807193ac0b3826fbdba616757fe2a38e4cd0f.bin-ca615c11fa6498e2f5fab1335ae752fe15a85e2c9490555804936b4672854365.bin.ghidriff.md",
+            "bytes": 23359,
+            "sha256": "6eee82dbdcdd12ba326dcd301b9e1816dd8f2beec20da86da3dca22492fa56af",
+            "crc32": "3b7d4e08"
+          },
+          {
+            "name": "live-project/runs/d5c2a65c-8e01-40a5-b11e-3a7c807c22dd/raw/ghidriff.log",
+            "bytes": 40695,
+            "sha256": "01a404f0f40f019dcc481909ccde9237c84adada5c9833cd4faf74a29a08e8e9",
+            "crc32": "3637007a"
+          },
+          {
+            "name": "live-project/runs/d5c2a65c-8e01-40a5-b11e-3a7c807c22dd/raw/json/a0f4222a6d488872ae955b05138807193ac0b3826fbdba616757fe2a38e4cd0f.bin-ca615c11fa6498e2f5fab1335ae752fe15a85e2c9490555804936b4672854365.bin.ghidriff.json",
+            "bytes": 727779,
+            "sha256": "620a3306090e33d34318e65a9cbe16fb202a679c8eb2e7d2bc530ec6176dd303",
+            "crc32": "2199f02f"
+          },
+          {
+            "name": "live-project/runs/d5c2a65c-8e01-40a5-b11e-3a7c807c22dd/raw/json/a0f4222a6d488872ae955b05138807193ac0b3826fbdba616757fe2a38e4cd0f.bin-ca615c11fa6498e2f5fab1335ae752fe15a85e2c9490555804936b4672854365.bin.ghidriff.matches.json",
+            "bytes": 625972,
+            "sha256": "7206f4d405afd5e90e258ecc74097a027d0bf602ffdce55a709d64a83fdd267a",
+            "crc32": "bb66c54d"
+          },
+          {
+            "name": "live-project/project.sqlite3",
+            "bytes": 24576,
+            "sha256": "cc9f2b3c57c1e089b59f053ba129a0a3a6205b5b48012edd54a85caaefd8dff6",
+            "crc32": "2f032daf"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15247993957,
+        "name": "native-static-acceptance-patchtrace-seeded-store",
+        "workflow_run": {
+          "id": 46094287747,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/desktop-context-completion-20261128",
+          "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+        },
+        "bytes": 96593,
+        "sha256": "42ce5b742a202222625c5254ed52c3eeec79e75e22bd92b787cc58347d452e99",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "live-project/runs/37578ff4-b74b-4ad2-9a2d-f1af49e150eb/analysis.log",
+            "bytes": 35269,
+            "sha256": "72dd667eeff35814954ae2b8ed62e419462755b61c16d4c120ca5fa736d6dd6b",
+            "crc32": "3d15fbdf"
+          },
+          {
+            "name": "live-project/runs/37578ff4-b74b-4ad2-9a2d-f1af49e150eb/backend-execution.json",
+            "bytes": 640,
+            "sha256": "3474f31067b84e96d7a782eb3cb6dcc272dd4693345f1388552653d94dce0831",
+            "crc32": "cf954d44"
+          },
+          {
+            "name": "live-project/runs/37578ff4-b74b-4ad2-9a2d-f1af49e150eb/raw/7bae01ea9575cdd49ae39538225af89ec2fd487c0496ea475436fb2e3e514ab4.bin-98182bfacafdbc8baa10669b947cad54059321a0f83880cce46ef180946ce1f8.bin.ghidriff.md",
+            "bytes": 23359,
+            "sha256": "2354a996fb422084538ec49cdedb56e5841f3328de0310662b9df1c870ec2968",
+            "crc32": "8bbb3d78"
+          },
+          {
+            "name": "live-project/runs/37578ff4-b74b-4ad2-9a2d-f1af49e150eb/raw/ghidriff.log",
+            "bytes": 40696,
+            "sha256": "b79221bbce9980c70075b1ee205cc4b098fdd66687659a42cac15c1ec2dc1b43",
+            "crc32": "3071391f"
+          },
+          {
+            "name": "live-project/runs/37578ff4-b74b-4ad2-9a2d-f1af49e150eb/raw/json/7bae01ea9575cdd49ae39538225af89ec2fd487c0496ea475436fb2e3e514ab4.bin-98182bfacafdbc8baa10669b947cad54059321a0f83880cce46ef180946ce1f8.bin.ghidriff.json",
+            "bytes": 727778,
+            "sha256": "c93157cff5f65431fe65dde512e8ff65791e1cb696f8c7b864473c81bdcae8dc",
+            "crc32": "901b4afe"
+          },
+          {
+            "name": "live-project/runs/37578ff4-b74b-4ad2-9a2d-f1af49e150eb/raw/json/7bae01ea9575cdd49ae39538225af89ec2fd487c0496ea475436fb2e3e514ab4.bin-98182bfacafdbc8baa10669b947cad54059321a0f83880cce46ef180946ce1f8.bin.ghidriff.matches.json",
+            "bytes": 625972,
+            "sha256": "f1ec8746b1853743943d8fb91af59cba8b0a56019682d69390d0523ebe034fc8",
+            "crc32": "4b706191"
+          },
+          {
+            "name": "live-project/project.sqlite3",
+            "bytes": 24576,
+            "sha256": "cee2804b6b9867ab6bd9ae0844cf6c02a7bf129e7de32a21a98f83311a633f3e",
+            "crc32": "9a8189ad"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15247362739,
+        "name": "native-static-acceptance-raw-cache-hit",
+        "workflow_run": {
+          "id": 46094287747,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/desktop-context-completion-20261128",
+          "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+        },
+        "bytes": 2966,
+        "sha256": "d9fe1f82b6f140b0fdcd077c2a3773429af8d0d4bceed46d4ac0b44a58334e0b",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "live-cache-diagnostics/first.json",
+            "bytes": 11163,
+            "sha256": "dc7bf7347d3b82f1d876fbc4a761e8d1ab79dd20c85a49488225db591da38489",
+            "crc32": "561a4209"
+          },
+          {
+            "name": "live-cache-diagnostics/result.json",
+            "bytes": 94,
+            "sha256": "641dac5aba235a8a2125c49f86f254ca1029999f07af0e3aa5a98692322fc4d6",
+            "crc32": "b0e96317"
+          },
+          {
+            "name": "live-cache-diagnostics/second.json",
+            "bytes": 1852,
+            "sha256": "72e6e25f064614b821208da70700df368392841d8b36ed8f2d36c9c640918b6a",
+            "crc32": "db5ddd28"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15245913677,
+        "name": "native-static-acceptance-patchtrace-clean",
+        "workflow_run": {
+          "id": 46094287747,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/desktop-context-completion-20261128",
+          "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+        },
+        "bytes": 96761,
+        "sha256": "d303ed72a923a6bbf765a5fcd09af99515a5ebd85f09d8d76da4d3105185d7f2",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "live-project/runs/d1b94b30-016d-4e41-9798-23647fdb093f/backend-execution.json",
+            "bytes": 614,
+            "sha256": "b745445a181465fe3cc0837d3240302ea11486bfc07b4e9351eda26532f6dd9a",
+            "crc32": "3f3b689f"
+          },
+          {
+            "name": "live-project/runs/d1b94b30-016d-4e41-9798-23647fdb093f/analysis.log",
+            "bytes": 35471,
+            "sha256": "83f1f06aaa9be39ea903764a16001bcdc6566b58c924204fd6c11e8f31dc6853",
+            "crc32": "c46c38d8"
+          },
+          {
+            "name": "live-project/runs/d1b94b30-016d-4e41-9798-23647fdb093f/raw/02d35ead89ae39c6c31ef2e7ded486d520ac24399bee45ecc3b50ef1fb704199.bin-1cec12b41804bd94707679c1626e9af471f53841085a8bc9ee790a3f69e2fb7c.bin.ghidriff.md",
+            "bytes": 23358,
+            "sha256": "b2853f556554cd8192d47282a9f0594442ee6ca3e45932068f84946196d566f1",
+            "crc32": "dbb119f7"
+          },
+          {
+            "name": "live-project/runs/d1b94b30-016d-4e41-9798-23647fdb093f/raw/ghidriff.log",
+            "bytes": 41401,
+            "sha256": "404bdf94194cd3ba3f2bcf7fea1a9d9b002fb5d6c73e058e18d23b179692324c",
+            "crc32": "bc4fa2ef"
+          },
+          {
+            "name": "live-project/runs/d1b94b30-016d-4e41-9798-23647fdb093f/raw/json/02d35ead89ae39c6c31ef2e7ded486d520ac24399bee45ecc3b50ef1fb704199.bin-1cec12b41804bd94707679c1626e9af471f53841085a8bc9ee790a3f69e2fb7c.bin.ghidriff.json",
+            "bytes": 727779,
+            "sha256": "546122a31b3fb400540181b35f384a68d3fadee4f174610c49139ca7dfdc6a1b",
+            "crc32": "8aed6eed"
+          },
+          {
+            "name": "live-project/runs/d1b94b30-016d-4e41-9798-23647fdb093f/raw/json/02d35ead89ae39c6c31ef2e7ded486d520ac24399bee45ecc3b50ef1fb704199.bin-1cec12b41804bd94707679c1626e9af471f53841085a8bc9ee790a3f69e2fb7c.bin.ghidriff.matches.json",
+            "bytes": 625972,
+            "sha256": "07a0f7a16e55470125bea8e1951aeceb3f10bc903fd62fd04870a209e017f240",
+            "crc32": "01781c64"
+          },
+          {
+            "name": "live-project/project.sqlite3",
+            "bytes": 24576,
+            "sha256": "2803b25df97e9771b5691bdf6cad4593ec5347f3e6c3ed25aada5717bd5902d4",
+            "crc32": "b66e110d"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15246406051,
+        "name": "live-intel-tools-windows",
+        "workflow_run": {
+          "id": 46094287812,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/desktop-context-completion-20261128",
+          "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+        },
+        "bytes": 5748,
+        "sha256": "6b2a18a9fa154580e162a190bb0c2fbba61b293b4bb173d40b808762e403c2b5",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "intel-tools-capa.json",
+            "bytes": 5647,
+            "sha256": "98e1a470e3e7fd37ac4ebb704b1d4bdb96a767bab9664e92cab00ade1780104c",
+            "crc32": "b30fc9b4"
+          },
+          {
+            "name": "intel-tools-floss-offline.json",
+            "bytes": 151,
+            "sha256": "0dfea2eee65947d4a18476873b053f2ebdb4bdbca8a118a08a81fbf8fc8d96b2",
+            "crc32": "50940125"
+          },
+          {
+            "name": "intel-tools-diec.json",
+            "bytes": 3726,
+            "sha256": "f3cfca0af809a160cc46777fd9164aea9409dc1a495014c35a1f3a61f41d7b8b",
+            "crc32": "4f76b811"
+          },
+          {
+            "name": "intel-tools-floss.json",
+            "bytes": 5667,
+            "sha256": "8708316ae445959c2b3476d12f7123c484880c5e55b88caa55d89859cef4ff71",
+            "crc32": "691c2f30"
+          },
+          {
+            "name": "intel-tools-provision.json",
+            "bytes": 455,
+            "sha256": "fa343328da0bed89601a987c0576068495becd6688655bb2fd94276c0ae82a53",
+            "crc32": "1903cf1a"
+          }
+        ]
+      },
+      {
+        "artifact_id": 15243397374,
+        "name": "live-intel-tools-linux",
+        "workflow_run": {
+          "id": 46094287812,
+          "repository_id": 1413730581,
+          "head_repository_id": 1413730581,
+          "head_branch": "feature/desktop-context-completion-20261128",
+          "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+        },
+        "bytes": 5650,
+        "sha256": "b5d0a1fc68f924c2790f76ee65ac771d67b8d550f0c7f086faa6c8c7da49e6a6",
+        "outer_crc_all_members": "passed",
+        "members": [
+          {
+            "name": "intel-tools-capa.json",
+            "bytes": 5497,
+            "sha256": "a01849d63cf0f1ad96755eb1ed4f53cff54facc6b5e0fc4d5fc9b85718fd1bfc",
+            "crc32": "c7317cc1"
+          },
+          {
+            "name": "intel-tools-diec.json",
+            "bytes": 3586,
+            "sha256": "6a2bc50f61a4c20f511b1569c3db9f70755265b085ce65146b99fce43a6cb71c",
+            "crc32": "8676b2de"
+          },
+          {
+            "name": "intel-tools-floss-offline.json",
+            "bytes": 155,
+            "sha256": "e9cc8e24fd7d0a7e48100f5b78ac794d0a289b65f313a537f15afa415c40b755",
+            "crc32": "cdad0783"
+          },
+          {
+            "name": "intel-tools-floss.json",
+            "bytes": 5064,
+            "sha256": "c833d6e437cb7b06a999f57e6d300384db62801ad9841f8a7ae0a6be82770d3d",
+            "crc32": "3b471177"
+          },
+          {
+            "name": "intel-tools-provision.json",
+            "bytes": 444,
+            "sha256": "b1d854f0b3576d1eb969a56563efb4af1745f9aed3a1b5fc1c022b5a5b9746bc",
+            "crc32": "07991cee"
+          }
+        ]
+      }
+    ],
+    "artifact_total_bytes": 1207125208,
+    "job_source_bindings": {
+      "checked_job_logs": [
+        {
+          "run_id": 46090406445,
+          "attempt": 1,
+          "job_id": 140809784935,
+          "job_name": "qt-gate (ubuntu-latest, 20, 3/4)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 52282,
+          "log_sha256": "3dd1b47861cbf4bc59bb9381ffaf1f9d65909f884b4b831600089841fe4b7e90"
+        },
+        {
+          "run_id": 46090406445,
+          "attempt": 1,
+          "job_id": 140809785125,
+          "job_name": "qa (ubuntu-latest)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 90084,
+          "log_sha256": "735c09f21dd6c696ff8a9c63bd771e4aa5627a147ef138e4767189d8e967a2b5"
+        },
+        {
+          "run_id": 46090406445,
+          "attempt": 1,
+          "job_id": 140809785127,
+          "job_name": "qt-gate (ubuntu-latest, 20, 2/4)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 56102,
+          "log_sha256": "38c11aba2dab6f0d5327b7656ec1fd3241dfa04357ced84273fd131897534fcd"
+        },
+        {
+          "run_id": 46090406445,
+          "attempt": 1,
+          "job_id": 140809785150,
+          "job_name": "qt-gate (ubuntu-latest, 20, 1/4)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 60691,
+          "log_sha256": "5a6bc8bfed024a94eaac4d741eefe29093008f261dc4f89a7fc302fdc61e2f38"
+        },
+        {
+          "run_id": 46090406445,
+          "attempt": 1,
+          "job_id": 140809785155,
+          "job_name": "qt-gate (ubuntu-latest, 20, 4/4)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 50639,
+          "log_sha256": "d4d61b12bfa72c4e8075810a833801ec129da1f5d92c63e16ebb54dbd3e87766"
+        },
+        {
+          "run_id": 46090406445,
+          "attempt": 1,
+          "job_id": 140809785197,
+          "job_name": "qt-gate (windows-latest, 5, 1/1)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 50499,
+          "log_sha256": "2465f80ea8a3d8d6fcc91c5e20206d5291c54ad23d9ef83eb8ffd548030ed859"
+        },
+        {
+          "run_id": 46090406445,
+          "attempt": 1,
+          "job_id": 140809785227,
+          "job_name": "qa (windows-latest)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 127197,
+          "log_sha256": "5b65efb64d0537e3faf462dd90a74562e6700a941c0b44fe56fcb775a02b76af"
+        },
+        {
+          "run_id": 46090406445,
+          "attempt": 1,
+          "job_id": 140848146205,
+          "job_name": "windows-validate",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 25877,
+          "log_sha256": "8bc8958a3c00fc1eb492a593dd7215538a1658ec7299d5eda07a4d3adea255c5"
+        },
+        {
+          "run_id": 46090406445,
+          "attempt": 1,
+          "job_id": 140848146333,
+          "job_name": "linux-package",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 64898,
+          "log_sha256": "e99e83763c8845f8c178225aaa166b71bb03a24f821345e326eb9173172a2c3a"
+        },
+        {
+          "run_id": 46090406445,
+          "attempt": 1,
+          "job_id": 140874298451,
+          "job_name": "linux-smoke (ubuntu-22.04)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 57189,
+          "log_sha256": "acf4a90bd3cd2023c9c5110e47718a5f6956a9def592e23a805113867997c797"
+        },
+        {
+          "run_id": 46090406445,
+          "attempt": 1,
+          "job_id": 140874298472,
+          "job_name": "linux-smoke (ubuntu-24.04)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 57628,
+          "log_sha256": "0d38810a16e514394366e9a62407a87d4cefd4fa1b23a9bece00ca1189c3120f"
+        },
+        {
+          "run_id": 46090406446,
+          "attempt": 1,
+          "job_id": 140809738115,
+          "job_name": "native (patchtrace-seeded-store)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 174395,
+          "log_sha256": "c63898fdd6e659201761de567ad6d3132e1f7b3e804dd3acb0168e7e408cf043"
+        },
+        {
+          "run_id": 46090406446,
+          "attempt": 1,
+          "job_id": 140809738249,
+          "job_name": "native (patchtrace-clean)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 158084,
+          "log_sha256": "c01e23849f42a0568c83361bb8b872e2c67efc637e69dd16f3d9119d29ebf168"
+        },
+        {
+          "run_id": 46090406446,
+          "attempt": 1,
+          "job_id": 140809738323,
+          "job_name": "native (raw-cache-hit)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 131807,
+          "log_sha256": "1cb1875d6a65b570f615bf3fceefe15f2044c476adce160f80ceab2293c521a1"
+        },
+        {
+          "run_id": 46090406446,
+          "attempt": 1,
+          "job_id": 140809738423,
+          "job_name": "native (patchtrace-seeded-store-no-adjacent-pdb)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 192413,
+          "log_sha256": "ee63b4696827b4bd47c10a4f6692ee4950c23fd9288a3d22d819bf05b01c106b"
+        },
+        {
+          "run_id": 46090406446,
+          "attempt": 1,
+          "job_id": 140809738532,
+          "job_name": "native (repro-plain-ghidriff)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8"
+          ],
+          "complete_trees": {
+            "7efeb9d01553b5935e05d54eb09d97c2ad0563c8": "063b04fb60416aef16f62a0573c701cf7535b123"
+          },
+          "log_bytes": 154372,
+          "log_sha256": "c3d27a647d67a275ac90d8ba1749795f01d13c177c269af4f74ae9f034838bfd"
+        },
+        {
+          "run_id": 46094287772,
+          "attempt": 1,
+          "job_id": 140821986647,
+          "job_name": "qa (ubuntu-latest)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 89175,
+          "log_sha256": "86c9a6fecdf8985286497854028447b18e510cb08cd06a41086a066c21a4d4dd"
+        },
+        {
+          "run_id": 46094287772,
+          "attempt": 1,
+          "job_id": 140821986865,
+          "job_name": "qt-gate (windows-latest, 5, 1/1)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 50499,
+          "log_sha256": "1757db78d99aed12e41889acf0324bc35fffd98a8a3538a60ee9e2dbf9409d0e"
+        },
+        {
+          "run_id": 46094287772,
+          "attempt": 1,
+          "job_id": 140821986891,
+          "job_name": "qt-gate (ubuntu-latest, 20, 4/4)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 51186,
+          "log_sha256": "bc443ecd58ca262e8f7171d6824c4579c14b40d16d61b70c8ca9bd2990a6c0be"
+        },
+        {
+          "run_id": 46094287772,
+          "attempt": 1,
+          "job_id": 140821986927,
+          "job_name": "qa (windows-latest)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 126434,
+          "log_sha256": "c1d51662c7cf0606973082e7adca0326aba2a549f4a5c1679d2b2c247c14791a"
+        },
+        {
+          "run_id": 46094287772,
+          "attempt": 1,
+          "job_id": 140821986949,
+          "job_name": "qt-gate (ubuntu-latest, 20, 1/4)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 52935,
+          "log_sha256": "22a9c97a9c471af6fadc79f12b9e865ce3581d9dc5e4edc468a07526dadcc900"
+        },
+        {
+          "run_id": 46094287772,
+          "attempt": 1,
+          "job_id": 140821986992,
+          "job_name": "qt-gate (ubuntu-latest, 20, 2/4)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 60425,
+          "log_sha256": "f0c33d73dc5eff02086447043bb9ca1963ccb22055aa3b0a34d3ec7d554fc5bf"
+        },
+        {
+          "run_id": 46094287772,
+          "attempt": 1,
+          "job_id": 140821987245,
+          "job_name": "qt-gate (ubuntu-latest, 20, 3/4)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 54791,
+          "log_sha256": "866c137ee35e5c8bd7d5c0e982f28d19d949eed2405cc8a5fe413d55cbb005a8"
+        },
+        {
+          "run_id": 46094287772,
+          "attempt": 1,
+          "job_id": 140875050643,
+          "job_name": "windows-validate",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 25567,
+          "log_sha256": "b3f41a3e285a176456213c8cd183eb002defd378322b598e929bfa673cb962ba"
+        },
+        {
+          "run_id": 46094287772,
+          "attempt": 1,
+          "job_id": 140875050659,
+          "job_name": "linux-package",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 64913,
+          "log_sha256": "ece7a51690473b4040c46879c9f9f017a959a40ced4f0e7102474e2f1692f3e1"
+        },
+        {
+          "run_id": 46094287772,
+          "attempt": 1,
+          "job_id": 140882525767,
+          "job_name": "linux-smoke (ubuntu-22.04)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 57185,
+          "log_sha256": "1cd29363e7fcb13ed71c87733fa5b01b29ed7025abf9701e1e95170f99fa8c5b"
+        },
+        {
+          "run_id": 46094287772,
+          "attempt": 1,
+          "job_id": 140882525833,
+          "job_name": "linux-smoke (ubuntu-24.04)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 57623,
+          "log_sha256": "c5110b4908d448b089e4e341b53218d8368c9332fda9c623e910762ebbcfe365"
+        },
+        {
+          "run_id": 46094287747,
+          "attempt": 1,
+          "job_id": 140821987968,
+          "job_name": "native (repro-plain-ghidriff)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 153812,
+          "log_sha256": "42c23628e55525a6edbe23fa7946dc4704f535a65d749f41ff02ce54a034a6e5"
+        },
+        {
+          "run_id": 46094287747,
+          "attempt": 1,
+          "job_id": 140821988154,
+          "job_name": "native (patchtrace-clean)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 159222,
+          "log_sha256": "8f1a86a46a0699b9292c04ffc09d06268bfb46836962282196ec191c66f12ca2"
+        },
+        {
+          "run_id": 46094287747,
+          "attempt": 1,
+          "job_id": 140821988194,
+          "job_name": "native (raw-cache-hit)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 133778,
+          "log_sha256": "aee8adcada12a4e7c4745700de327f48fdab6c25daa1e359cfb38eb8023481d4"
+        },
+        {
+          "run_id": 46094287747,
+          "attempt": 1,
+          "job_id": 140821988276,
+          "job_name": "native (patchtrace-seeded-store-no-adjacent-pdb)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 190182,
+          "log_sha256": "cfb8eb8a18c3ae1427dcec598c11d6416cfa315dc96211fab66a83d522293780"
+        },
+        {
+          "run_id": 46094287747,
+          "attempt": 1,
+          "job_id": 140821988279,
+          "job_name": "native (patchtrace-seeded-store)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 180324,
+          "log_sha256": "17938a8daf21d945f23288dc732b6ffd622574aebe538cf15cb4393d38bb8bc8"
+        },
+        {
+          "run_id": 46094287812,
+          "attempt": 1,
+          "job_id": 140821988406,
+          "job_name": "live intel tools (windows-latest)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 40723,
+          "log_sha256": "b66ddf1c0b91310e9811f80b094fcb2e9655a8879786024e47607c669a55fcfa"
+        },
+        {
+          "run_id": 46094287812,
+          "attempt": 1,
+          "job_id": 140821988614,
+          "job_name": "live intel tools (ubuntu-22.04)",
+          "conclusion": "success",
+          "actual_checkout": [
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222"
+          ],
+          "complete_trees": {
+            "ec8a49c6cd0fd3eee14cbcf9da22423691a99222": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe"
+          },
+          "log_bytes": 51016,
+          "log_sha256": "2fa76dbdcec367f08aff0f3b86b433038a5eb6a254653f7d7a711a0d3d8c2a2d"
+        }
+      ],
+      "source_equivalence_triples": [
+        {
+          "pr": 370,
+          "head": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf",
+          "tested_commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "candidate": "b7b0ab67ef75b701179664f9361246edd2c3d2f8",
+          "complete_tree": "063b04fb60416aef16f62a0573c701cf7535b123",
+          "all_three_trees_identical": true
+        },
+        {
+          "pr": 376,
+          "head": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b",
+          "tested_commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "candidate": "2cbfe089eabc9b32331f20d500a8397aeaf1a82e",
+          "complete_tree": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe",
+          "all_three_trees_identical": true
+        }
+      ],
+      "source_metadata_method": "Actual Git log -1 output parsed from all 34 retained job logs; byte hashes matched manifest. Historical checkout/candidate trees compared across retained GitHub git/commits responses; published head trees additionally checked from local Git objects.",
+      "all_18_artifact_heads_and_workflow_ids_match_source_job_inventory": true,
+      "pr370_substantive_success_count": 16,
+      "excluded_jobs": [
+        {
+          "job_id": 140809785695,
+          "name": "release-gate",
+          "conclusion": "skipped",
+          "status": "completed",
+          "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf",
+          "run_attempt": 1,
+          "started_at": "2026-11-28T00:54:59Z",
+          "completed_at": "2026-11-28T00:54:58Z",
+          "checkouts": null,
+          "run_id": 46090406445
+        },
+        {
+          "job_id": 140881134435,
+          "name": "release",
+          "conclusion": "skipped",
+          "status": "completed",
+          "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf",
+          "run_attempt": 1,
+          "started_at": "2026-11-28T05:41:05Z",
+          "completed_at": "2026-11-28T05:41:04Z",
+          "checkouts": null,
+          "run_id": 46090406445
+        },
+        {
+          "job_id": 140821988326,
+          "name": "release-gate",
+          "conclusion": "skipped",
+          "status": "completed",
+          "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b",
+          "run_attempt": 1,
+          "started_at": "2026-11-28T01:40:28Z",
+          "completed_at": "2026-11-28T01:40:28Z",
+          "checkouts": null,
+          "run_id": 46094287772
+        },
+        {
+          "job_id": 140883818270,
+          "name": "release",
+          "conclusion": "skipped",
+          "status": "completed",
+          "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b",
+          "run_attempt": 1,
+          "started_at": "2026-11-28T05:52:49Z",
+          "completed_at": "2026-11-28T05:52:49Z",
+          "checkouts": null,
+          "run_id": 46094287772
+        },
+        {
+          "job_id": 140821989762,
+          "name": "live build environment (ubuntu-22.04)",
+          "conclusion": "skipped",
+          "status": "completed",
+          "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b",
+          "run_attempt": 1,
+          "started_at": "2026-11-28T01:40:29Z",
+          "completed_at": "2026-11-28T01:40:28Z",
+          "checkouts": null,
+          "run_id": 46094287812
+        }
+      ],
+      "old_376_results_not_applied_to_new_tree": {
+        "historical_tree": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe",
+        "current_tree": "d12aff287384472239f26cf21109f3003fd5eddb",
+        "fresh_results_required": true
+      }
+    },
+    "publications_and_merge": {
+      "six_exact_local_remote_tree_mappings": {
+        "373": {
+          "current": {
+            "local": "fd2692a2dddf95ce16ef8f846ecb08fa8cb3e64a",
+            "remote": "4daa039bdbbfb4c56c150da0339c64a92a50e1f7",
+            "exact_tree": "3418215862de44dae3c9446cb2ad79f1fe0c1563"
+          },
+          "history": [
+            {
+              "local": "aad75259033367656013a6d1e68e68db697a658a",
+              "remote": "4755c44bfde4795d12c1b8ca44fe14f3c3b9a6ad",
+              "exact_tree": "2eee5cb63c12b131aecdc4cc179db337e6f9e3bd"
+            },
+            {
+              "local": "fd2692a2dddf95ce16ef8f846ecb08fa8cb3e64a",
+              "remote": "4daa039bdbbfb4c56c150da0339c64a92a50e1f7",
+              "exact_tree": "3418215862de44dae3c9446cb2ad79f1fe0c1563"
+            }
+          ]
+        },
+        "374": {
+          "current": {
+            "local": "fd56594f09f7828378d1b5f421ebda79dc340cf6",
+            "remote": "c9e4d7d94600b99eaae9d6df50df87629b43fce3",
+            "exact_tree": "675f08a0e31423a79bf24b657aebd586f7dd7ac8"
+          },
+          "history": [
+            {
+              "local": "69bea00822839f86b39e824b0993162b33d778f6",
+              "remote": "8fb1f2f3bb894b46827dd7819804cec77ef819cb",
+              "exact_tree": "675f08a0e31423a79bf24b657aebd586f7dd7ac8"
+            },
+            {
+              "local": "fd56594f09f7828378d1b5f421ebda79dc340cf6",
+              "remote": "c9e4d7d94600b99eaae9d6df50df87629b43fce3",
+              "exact_tree": "675f08a0e31423a79bf24b657aebd586f7dd7ac8"
+            }
+          ]
+        },
+        "375": {
+          "current": {
+            "local": "e07dac59bf191af748ec3971139638e066aefe31",
+            "remote": "f5899efc8ba625553fdd4b5cc1b0fe85e95d7b07",
+            "exact_tree": "6216dd0c6cc2da40fb9f29c3b9877420b9392985"
+          },
+          "history": [
+            {
+              "local": "d8c3019d94cfeb3a85ba4cc5802648544929fb88",
+              "remote": "812dd05cc869ccb17382144a284b00f7b4608bb7",
+              "exact_tree": "349c46f9b03406eb28ef7aad1f879cc9f9d59dfd"
+            },
+            {
+              "local": "e07dac59bf191af748ec3971139638e066aefe31",
+              "remote": "f5899efc8ba625553fdd4b5cc1b0fe85e95d7b07",
+              "exact_tree": "6216dd0c6cc2da40fb9f29c3b9877420b9392985"
+            }
+          ]
+        },
+        "376": {
+          "current": {
+            "local": "4b8a9b2d288517b7b8028cb94f926b3ba18b6dff",
+            "remote": "a815c100d584f17559ef756a821ac3d4eb8f1d39",
+            "exact_tree": "d12aff287384472239f26cf21109f3003fd5eddb"
+          },
+          "history": [
+            {
+              "local": "4b8a9b2d288517b7b8028cb94f926b3ba18b6dff",
+              "remote": "a815c100d584f17559ef756a821ac3d4eb8f1d39",
+              "exact_tree": "d12aff287384472239f26cf21109f3003fd5eddb"
+            }
+          ]
+        },
+        "378": {
+          "current": {
+            "local": "1ebd4c1015cd07f51e7caf0642dfa518f4541005",
+            "remote": "bd88df46d603148093a9f0fe82975106090dee16",
+            "exact_tree": "2afbef0c7ff7d2a7a36515f652d8d6c92c3bad09"
+          },
+          "history": [
+            {
+              "local": "a7d586c868dd8e65a1be8baf92aef45d03a03b72",
+              "remote": "e8f2f6c68ec9e9994bfc4372845fa7f2a5665269",
+              "exact_tree": "28c7cd4d79930d24343bd5c14aecd34d5c086927"
+            },
+            {
+              "local": "1ebd4c1015cd07f51e7caf0642dfa518f4541005",
+              "remote": "bd88df46d603148093a9f0fe82975106090dee16",
+              "exact_tree": "2afbef0c7ff7d2a7a36515f652d8d6c92c3bad09"
+            }
+          ]
+        },
+        "379": {
+          "current": {
+            "local": "193868aa6e2eb153596d6e929e6d28805eab1563",
+            "remote": "fc6746ded4997c50b5d7a5a8ae6b212a60495497",
+            "exact_tree": "3d8e3b37a8e7e3bf865c6ba47f008a9e9f25b92c"
+          },
+          "history": [
+            {
+              "local": "193868aa6e2eb153596d6e929e6d28805eab1563",
+              "remote": "fc6746ded4997c50b5d7a5a8ae6b212a60495497",
+              "exact_tree": "3d8e3b37a8e7e3bf865c6ba47f008a9e9f25b92c"
+            }
+          ]
+        }
+      },
+      "all_historical_and_current_mapping_count": 10,
+      "main370_actual_commit_title_body_parents_tree_match": true,
+      "main370_sha": "609be82437883ef5116c8f9b48f1b2184a1bcb00",
+      "main370_tree": "063b04fb60416aef16f62a0573c701cf7535b123",
+      "title_and_body_both_hold_markers": true,
+      "all_other_candidates_unmerged_in_record": true,
+      "final_record_tree_hosted_qualification_explicitly_pending": true
+    },
+    "wording_scan_at_previous_stage": [
+      {
+        "path": "/milestones/8/owner",
+        "value": "root integration coordinator; Worker B focused review and Worker D package/process review active"
+      },
+      {
+        "path": "/milestones/8/local_source/worker_b_overlap_review",
+        "value": "Expected overlap blobs reviewed; fresh focused rerun pending at coordinator update."
+      },
+      {
+        "path": "/milestones/8/initial_combined_review_status_at_draft/B",
+        "value": "Overlap blobs reviewed; focused rerun pending"
+      },
+      {
+        "path": "/milestones/8/initial_combined_review_status_at_draft/D",
+        "value": "Package/process review active"
+      },
+      {
+        "path": "/ownership/worker_d_e",
+        "value": "Earlier source/artifact and docs/HTTP/reliability/UI reviews completed; combined package/process review active."
+      }
+    ],
+    "windows_downloaded_validation_digest_crosscheck": [
+      {
+        "job_id": 140848146205,
+        "run_id": 46090406445,
+        "artifact_id": 15245519541,
+        "verified_downloaded_inner_hashes": {
+          "PatchTrace-0.1.0-windows-x64.zip": "2ba7a74a60abd7badd1251cfa85d77516f02eb8701ff4ca778234db0c370611f",
+          "PatchTrace-Windows-x64-Setup.exe": "4f845fd3a43ff0e0660626ca19016a1389c74b77d57c108d35611f62430a9f04"
+        }
+      },
+      {
+        "job_id": 140875050643,
+        "run_id": 46094287772,
+        "artifact_id": 15249941007,
+        "verified_downloaded_inner_hashes": {
+          "PatchTrace-0.1.0-windows-x64.zip": "8542c8a6bcb4d9a070569cc074787af12de0fac583f7d7d54ee4cfd192e95cd6",
+          "PatchTrace-Windows-x64-Setup.exe": "cc9831cec71468cae3c100f405004c41c91b1d5302315fc84e28e3c0b0dc3257"
+        }
+      }
+    ],
+    "acceptance_wording": {
+      "skipped_or_cancelled_jobs_never_counted_as_substantive_acceptance": true,
+      "manual_windows_accessibility_UIA_AT_keyboard_DPI_open": true,
+      "disconnected_nonadmin_runtime_open": true,
+      "signing_trust_open": true,
+      "broader_dependency_closure_open": true,
+      "broader_L1_L2_L3_accuracy_and_live_compatibility_open": true,
+      "native_JVM_identity_unverified": true,
+      "new_record_complete_tree_requires_new_hosted_qualification": true,
+      "full_local_suite_remains_no_completed_result_at_checkpoint": true,
+      "guarded_merge_requires_refreshed_main_head_protection_and_exclusive_root_owner": true,
+      "both_merge_title_and_body_require_no_release_no_deploy": true,
+      "postmerge_suppression_must_be_observed": true,
+      "no_manual_dispatch_release_deploy_tag_force_push_branch_deletion_or_automation_changes": true,
+      "package_source_inspection_not_complete_extraction": true,
+      "known_unqualified_attempts_have_no_qualification_credit": true
+    },
+    "final_revision_recheck": {
+      "tree": "445e1017ad30fe205db394340db120a3d7d44085",
+      "index_matches_reviewed_tree": true,
+      "worktree_matches_index": true,
+      "changes_since_prior_audit": [
+        "docs/engineering/evidence/integration-20261128/integration-record.json",
+        "docs/engineering/task-ledger.json"
+      ],
+      "all_original_ledger_objects_still_exact": true,
+      "all_previously_verified_artifact_and_receipt_records_unchanged": true,
+      "all_source_test_tool_workflow_spec_help_trees_still_unchanged": true,
+      "current_review_status_contradictions_remaining": []
+    }
+  },
+  "review_tooling_events": [
+    {
+      "result": "reviewer harness exited1 before completion",
+      "reason": "Initial mapping loop expected a mapping object; actual publication-mappings.json preserves a list of historical mappings per PR.",
+      "remediation": "Read the existing history lists and verify every historical/current local tree, remote tree and remote parent list without modifying repository records.",
+      "qualification_credit": false
+    }
+  ],
+  "observations": [
+    {
+      "kind": "later_full_suite_observation",
+      "source": "Coordinator message received during this review",
+      "detail": "Root reports one failure marker during the ongoing original b3ddb249 full suite at about69%; node identification/reproduction is in progress. No publication until reproduced/fixed.",
+      "effect": "The reviewed records are a timestamped earlier checkpoint and explicitly claim no full-suite completion or combined merge eligibility. The later failure/result and any correction need an appended record/review before publication; this review grants no source acceptance or permission to merge."
+    },
+    {
+      "kind": "advisory_evidence_classification",
+      "detail": "Live Intel workflow observations and retained artifacts are additional advisory evidence; workflow-level advisory designation and Windows continue-on-error prevent treating those green jobs as substantive acceptance. They are not among the16 credited PR370 QA/native jobs. No final combined qualification is claimed."
+    },
+    {
+      "kind": "subsequent_evidence_changes",
+      "detail": "Root plans a compact Git bundle preserving local authored/merge history after this review. It is outside the reviewed staged tree and requires its own byte/integrity/source verification before publication."
+    }
+  ],
+  "decision": "No unresolved record-preservation, artifact-byte, source-binding or current ownership/status finding remains in the reviewed staged tree. Clear for this timestamped engineering record only; final source/hosted/manual acceptance remains open.",
+  "reviewed_tree_history": [
+    "38f936dd107d7553cdea127b8d35ff51eb5c2334",
+    "aa5fe1502ae7d873caa7d7b2c642a8995f29886c",
+    "445e1017ad30fe205db394340db120a3d7d44085"
+  ],
+  "completed_at": "2026-11-29T03:07:35.228690+00:00",
+  "source_remote_or_index_mutations": false,
+  "tests_run_in_this_record_review": "None. All source/test/tool/workflow/spec/help subtree identities were compared directly; prior804 functional tests remain bound only to b3ddb249/af33a719. No test result was transferred to the new complete record tree.",
+  "written_files": [
+    "evidence-worker-b/final-record-review.json"
+  ]
+}

@@ -1,0 +1,194 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="7" skipped="0" tests="38" time="4.118" timestamp="2026-11-28T19:07:42.197327-08:00" hostname="8fa3f09da066"><testcase classname="tests.test_search_capability" name="test_probe_reports_this_runtime" time="0.159" /><testcase classname="tests.test_search_capability" name="test_probe_is_false_when_fts5_creation_fails" time="0.001" /><testcase classname="tests.test_search_capability" name="test_require_names_the_missing_tokenizer[trigram]" time="0.001" /><testcase classname="tests.test_search_capability" name="test_require_names_the_missing_tokenizer[unicode61]" time="0.000" /><testcase classname="tests.test_search_capability" name="test_rapidfuzz_backend_names[avx2]" time="0.001"><failure message="ModuleNotFoundError: No module named 'rapidfuzz'">monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fb281c5dbb0&gt;
+module = 'rapidfuzz.fuzz_cpp_avx2', expected = 'cpp-avx2'
+
+    @pytest.mark.parametrize('module,expected', [
+        ('rapidfuzz.fuzz_cpp_avx2', 'cpp-avx2'), ('rapidfuzz.fuzz_cpp', 'cpp'),
+        ('rapidfuzz.fuzz_py', 'python'), ('rapidfuzz.other', 'unknown')], ids=['avx2', 'cpp', 'py', 'other'])
+    def test_rapidfuzz_backend_names(monkeypatch, module, expected):
+        class Stub:
+            class ratio:
+                __module__ = module
+    
+&gt;       monkeypatch.setattr('rapidfuzz.fuzz', Stub, raising=False)
+
+tests/test_search_capability.py:60: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+../../root-integration-env/lib/python3.12/site-packages/_pytest/monkeypatch.py:107: in derive_importpath
+    target = resolve(module)
+             ^^^^^^^^^^^^^^^
+../../root-integration-env/lib/python3.12/site-packages/_pytest/monkeypatch.py:70: in resolve
+    found: object = importlib.import_module(used)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+&lt;frozen importlib._bootstrap&gt;:1387: in _gcd_import
+    ???
+&lt;frozen importlib._bootstrap&gt;:1360: in _find_and_load
+    ???
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+name = 'rapidfuzz', import_ = &lt;function _gcd_import at 0x7fb28a27c0e0&gt;
+
+&gt;   ???
+E   ModuleNotFoundError: No module named 'rapidfuzz'
+
+&lt;frozen importlib._bootstrap&gt;:1324: ModuleNotFoundError</failure></testcase><testcase classname="tests.test_search_capability" name="test_rapidfuzz_backend_names[cpp]" time="0.001"><failure message="ModuleNotFoundError: No module named 'rapidfuzz'">monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fb281c5e690&gt;
+module = 'rapidfuzz.fuzz_cpp', expected = 'cpp'
+
+    @pytest.mark.parametrize('module,expected', [
+        ('rapidfuzz.fuzz_cpp_avx2', 'cpp-avx2'), ('rapidfuzz.fuzz_cpp', 'cpp'),
+        ('rapidfuzz.fuzz_py', 'python'), ('rapidfuzz.other', 'unknown')], ids=['avx2', 'cpp', 'py', 'other'])
+    def test_rapidfuzz_backend_names(monkeypatch, module, expected):
+        class Stub:
+            class ratio:
+                __module__ = module
+    
+&gt;       monkeypatch.setattr('rapidfuzz.fuzz', Stub, raising=False)
+
+tests/test_search_capability.py:60: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+../../root-integration-env/lib/python3.12/site-packages/_pytest/monkeypatch.py:107: in derive_importpath
+    target = resolve(module)
+             ^^^^^^^^^^^^^^^
+../../root-integration-env/lib/python3.12/site-packages/_pytest/monkeypatch.py:70: in resolve
+    found: object = importlib.import_module(used)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+&lt;frozen importlib._bootstrap&gt;:1387: in _gcd_import
+    ???
+&lt;frozen importlib._bootstrap&gt;:1360: in _find_and_load
+    ???
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+name = 'rapidfuzz', import_ = &lt;function _gcd_import at 0x7fb28a27c0e0&gt;
+
+&gt;   ???
+E   ModuleNotFoundError: No module named 'rapidfuzz'
+
+&lt;frozen importlib._bootstrap&gt;:1324: ModuleNotFoundError</failure></testcase><testcase classname="tests.test_search_capability" name="test_rapidfuzz_backend_names[py]" time="0.001"><failure message="ModuleNotFoundError: No module named 'rapidfuzz'">monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fb281c5f4a0&gt;
+module = 'rapidfuzz.fuzz_py', expected = 'python'
+
+    @pytest.mark.parametrize('module,expected', [
+        ('rapidfuzz.fuzz_cpp_avx2', 'cpp-avx2'), ('rapidfuzz.fuzz_cpp', 'cpp'),
+        ('rapidfuzz.fuzz_py', 'python'), ('rapidfuzz.other', 'unknown')], ids=['avx2', 'cpp', 'py', 'other'])
+    def test_rapidfuzz_backend_names(monkeypatch, module, expected):
+        class Stub:
+            class ratio:
+                __module__ = module
+    
+&gt;       monkeypatch.setattr('rapidfuzz.fuzz', Stub, raising=False)
+
+tests/test_search_capability.py:60: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+../../root-integration-env/lib/python3.12/site-packages/_pytest/monkeypatch.py:107: in derive_importpath
+    target = resolve(module)
+             ^^^^^^^^^^^^^^^
+../../root-integration-env/lib/python3.12/site-packages/_pytest/monkeypatch.py:70: in resolve
+    found: object = importlib.import_module(used)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+&lt;frozen importlib._bootstrap&gt;:1387: in _gcd_import
+    ???
+&lt;frozen importlib._bootstrap&gt;:1360: in _find_and_load
+    ???
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+name = 'rapidfuzz', import_ = &lt;function _gcd_import at 0x7fb28a27c0e0&gt;
+
+&gt;   ???
+E   ModuleNotFoundError: No module named 'rapidfuzz'
+
+&lt;frozen importlib._bootstrap&gt;:1324: ModuleNotFoundError</failure></testcase><testcase classname="tests.test_search_capability" name="test_rapidfuzz_backend_names[other]" time="0.001"><failure message="ModuleNotFoundError: No module named 'rapidfuzz'">monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fb281cdb590&gt;
+module = 'rapidfuzz.other', expected = 'unknown'
+
+    @pytest.mark.parametrize('module,expected', [
+        ('rapidfuzz.fuzz_cpp_avx2', 'cpp-avx2'), ('rapidfuzz.fuzz_cpp', 'cpp'),
+        ('rapidfuzz.fuzz_py', 'python'), ('rapidfuzz.other', 'unknown')], ids=['avx2', 'cpp', 'py', 'other'])
+    def test_rapidfuzz_backend_names(monkeypatch, module, expected):
+        class Stub:
+            class ratio:
+                __module__ = module
+    
+&gt;       monkeypatch.setattr('rapidfuzz.fuzz', Stub, raising=False)
+
+tests/test_search_capability.py:60: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+../../root-integration-env/lib/python3.12/site-packages/_pytest/monkeypatch.py:107: in derive_importpath
+    target = resolve(module)
+             ^^^^^^^^^^^^^^^
+../../root-integration-env/lib/python3.12/site-packages/_pytest/monkeypatch.py:70: in resolve
+    found: object = importlib.import_module(used)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+&lt;frozen importlib._bootstrap&gt;:1387: in _gcd_import
+    ???
+&lt;frozen importlib._bootstrap&gt;:1360: in _find_and_load
+    ???
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+name = 'rapidfuzz', import_ = &lt;function _gcd_import at 0x7fb28a27c0e0&gt;
+
+&gt;   ???
+E   ModuleNotFoundError: No module named 'rapidfuzz'
+
+&lt;frozen importlib._bootstrap&gt;:1324: ModuleNotFoundError</failure></testcase><testcase classname="tests.test_search_capability" name="test_rapidfuzz_absent_reports_empty_backend" time="0.000" /><testcase classname="tests.test_search_capability" name="test_error_codes_have_exit_codes" time="0.000" /><testcase classname="tests.test_search_capability" name="test_limits_match_the_spec_table" time="0.000" /><testcase classname="tests.test_search_capability" name="test_runtime_check_tool_json" time="0.002" /><testcase classname="tests.test_search_capability" name="test_runtime_check_tool_requires_native_rapidfuzz" time="0.001" /><testcase classname="tests.test_search_synergy" name="test_container_size_beats_each_channel" time="0.041" /><testcase classname="tests.test_search_synergy" name="test_no_numeric_score_anywhere" time="0.039" /><testcase classname="tests.test_search_synergy" name="test_order_is_independent_of_document_order[s1]" time="0.068" /><testcase classname="tests.test_search_synergy" name="test_order_is_independent_of_document_order[s2]" time="0.068" /><testcase classname="tests.test_search_synergy" name="test_order_is_independent_of_document_order[s3]" time="0.079" /><testcase classname="tests.test_search_synergy" name="test_each_channel_alone_fails" time="0.051" /><testcase classname="tests.test_search_synergy" name="test_advisory_is_not_fused_to_the_function" time="0.030" /><testcase classname="tests.test_search_synergy" name="test_name_tiers[words]" time="0.013" /><testcase classname="tests.test_search_synergy" name="test_name_tiers[exact]" time="0.012" /><testcase classname="tests.test_search_synergy" name="test_name_tiers[camel]" time="0.013" /><testcase classname="tests.test_search_synergy" name="test_name_tiers[substring]" time="0.013" /><testcase classname="tests.test_search_synergy" name="test_name_tiers[prefix]" time="0.012" /><testcase classname="tests.test_search_synergy" name="test_exact_hash_and_secret_redaction" time="0.027" /><testcase classname="tests.test_search_synergy" name="test_filters_modes_and_scope" time="0.061" /><testcase classname="tests.test_search_synergy" name="test_in_signature_scans_signatures" time="0.022" /><testcase classname="tests.test_search_synergy" name="test_pages_use_a_bound_cursor" time="0.016" /><testcase classname="tests.test_search_synergy" name="test_too_broad_is_capped_and_unranked" time="0.011" /><testcase classname="tests.test_search_synergy" name="test_unbuilt_index_reports_indexing_and_cancel" time="0.003" /><testcase classname="tests.test_search_synergy" name="test_result_round_trips_and_locators_validate" time="0.024" /><testcase classname="tests.test_search_synergy" name="test_typo_suggestions_and_rapidfuzz_absence" time="0.025"><failure message="AssertionError: assert [] == [('FormatLine', 1)]&#10;  &#10;  Right contains one more item: ('FormatLine', 1)&#10;  Use -v to get more diff">service = &lt;patchtrace.search.service.SearchService object at 0x7fb281b02510&gt;
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fb281b011f0&gt;
+
+    def test_typo_suggestions_and_rapidfuzz_absence(service, monkeypatch):
+        result = service.search(ask('FromatLine'))
+&gt;       assert [(s.name, s.edits) for s in result.suggestions][:1] == [('FormatLine', 1)]
+E       AssertionError: assert [] == [('FormatLine', 1)]
+E         
+E         Right contains one more item: ('FormatLine', 1)
+E         Use -v to get more diff
+
+tests/test_search_synergy.py:194: AssertionError</failure></testcase><testcase classname="tests.test_search_synergy" name="test_similar_mode_lists_suggestions_not_hits" time="0.023"><failure message="AssertionError: assert (() == ()&#10;  &#10;  Use -v to get more diff and [] == ['FormatLine']&#10;  &#10;  Right contains one more item: 'FormatLine'&#10;  Use -v to get more diff)">service = &lt;patchtrace.search.service.SearchService object at 0x7fb281b3be00&gt;
+
+    def test_similar_mode_lists_suggestions_not_hits(service):
+        result = service.search(ask('FormatLin', mode='similar'))
+&gt;       assert result.hits == () and [s.name for s in result.suggestions] == ['FormatLine']
+E       AssertionError: assert (() == ()
+E         
+E         Use -v to get more diff and [] == ['FormatLine']
+E         
+E         Right contains one more item: 'FormatLine'
+E         Use -v to get more diff)
+
+tests/test_search_synergy.py:205: AssertionError</failure></testcase><testcase classname="tests.test_search_synergy" name="test_auto_names_are_never_suggested" time="0.024" /><testcase classname="tests.test_search_synergy" name="test_snippet_and_span_helpers" time="0.001" /><testcase classname="tests.test_search_synergy" name="test_hundred_thousand_documents_answer_inside_the_timeout" time="2.617" /><testcase classname="tests.test_network_consent_guard" name="test_a_local_unix_socket_is_not_network" time="0.001"><failure message="PermissionError: [Errno 1] Operation not permitted">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-39/test_a_local_unix_socket_is_no0')
+
+    @pytest.mark.skipif(not hasattr(socket, 'AF_UNIX'), reason='this platform has no AF_UNIX sockets')
+    def test_a_local_unix_socket_is_not_network(tmp_path):
+        path = str(tmp_path / 's')
+&gt;       with socket.socket(socket.AF_UNIX) as server, socket.socket(socket.AF_UNIX) as client:
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_network_consent_guard.py:147: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;socket.socket fd=-1, family=0, type=0, proto=0&gt;
+family = &lt;AddressFamily.AF_UNIX: 1&gt;, type = &lt;SocketKind.SOCK_STREAM: 1&gt;
+proto = 0, fileno = None
+
+    def __init__(self, family=-1, type=-1, proto=-1, fileno=None):
+        # For user code address family and type values are IntEnum members, but
+        # for the underlying _socket.socket they're just integers. The
+        # constructor of _socket.socket converts the given argument to an
+        # integer automatically.
+        if fileno is None:
+            if family == -1:
+                family = AF_INET
+            if type == -1:
+                type = SOCK_STREAM
+            if proto == -1:
+                proto = 0
+&gt;       _socket.socket.__init__(self, family, type, proto, fileno)
+E       PermissionError: [Errno 1] Operation not permitted
+
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/socket.py:233: PermissionError</failure></testcase></testsuite></testsuites>

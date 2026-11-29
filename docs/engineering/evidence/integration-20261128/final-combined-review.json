@@ -1,0 +1,94 @@
+{
+  "reviewer": "Worker D / independent Worker E",
+  "verdict": "CLEAR for reviewed implementation and combined-source preservation; fresh complete-tree hosted qualification is still required before merge.",
+  "blocking_findings": [],
+  "source": {
+    "commit": "b3ddb249a2da826174f2b639cc97737a61b7e81e",
+    "complete_tree": "af33a719edc526693cde0521e6173a50754d0224",
+    "clean_checkout": true,
+    "workspace": "/workspace/scratch/64a8cb56262c/worktrees/integration"
+  },
+  "environment": {
+    "python": "/workspace/scratch/64a8cb56262c/evidence-worker-c/env376/bin/python",
+    "editable_rebinding_authorized_by": "root integration coordinator; previous C owner idle",
+    "isolated_binding_check": "python -I explicitly confirmed patchtrace, jobs and package_source imports under worktrees/integration",
+    "pip_check": "No broken requirements found.",
+    "ruff_src_tests_tools": "All checks passed!"
+  },
+  "reviews": [
+    {
+      "scope": "#379 source inspection and CLI",
+      "result": "Windows AMD64 prerequisite occurs before native access. Source ancestors and leaf are held with no-reparse rooted opens; existing leaf access is read-only and denies write/delete sharing. CRT transfer closes the native handle on transfer failure, then exactly one CRT owner retires it. Full-byte hashing checks original budget/deadline/cancellation, captured size and EOF; held parent/name/native identity are rechecked before inspect_source returns. CLI emits success only after context exit. Help describes only this limited source record; it makes no extraction, structure validation, import, signature, applicability or chronology claim."
+    },
+    {
+      "scope": "#379 process ownership",
+      "result": "Borrowed mappings are bounded/captured and validated before launch. Caller originals are neither closed nor reflagged; only same-access owned duplicates join the explicit STARTUPINFOEX inheritance list with owned stdio. Attribute storage survives CreateProcess; Job configuration/assignment precedes resume. Owned transient duplicates, stdio child ends and attributes retire within the spawn lock on success or setup failure. Existing cancellation/timeout/output/memory supervision remains required; native controls are retained, not substituted with portable injections."
+    },
+    {
+      "scope": "#379 ABI and decoder qualification helpers",
+      "result": "Production ABI module performs no DLL load/package read. SDK checker compiles only the maintained authored layout/signature fixture; output-total and strict receipt checks are preserved. Decoder checker accepts only its fixed authored in-memory text cabinet and malformed-header control, with a trusted system library and supervised resource limits. These limited probes do not implement or qualify general package extraction, held output staging, KB pair admission or a frozen full-PE user journey."
+    },
+    {
+      "scope": "Combined runtime preservation",
+      "result": "All unilateral/unchanged paths match the relevant parent at all six normal merges. All eight donor/main commits remain ancestors. 34 critical blobs match reviewed donors. All seven donor registries preserve their prior table rows/statuses. All 24 QA/todo parent file sequences remain in order. Five overlapping runtime/test paths were inspected: combined workflow command census preserves both exact counts; Calls retains bounded layout plus unique accessibility names; Strings equals current composition donor; Leads retains newer unique chip IDs; Search equals qualified donor."
+    },
+    {
+      "scope": "Registry/help/history acceptance wording",
+      "result": "The graph-layout and Strings registrations coexist; help page 85 keeps the exact command heading. Package, Windows/manual accessibility, disconnected non-admin runtime, signing/trust, dependency closure and broader accuracy acceptance requirements remain open. Preserved historical failures and skips are not credited as successful acceptance."
+    }
+  ],
+  "local_regression_lanes": [
+    {
+      "file": "/workspace/scratch/64a8cb56262c/evidence-worker-d/final-review-package-process.xml",
+      "sha256": "30519e24cab21eea6205e230a7c7942d7c5456859b690221ae52ce47433a903e",
+      "testcases": 1020,
+      "passed": 1004,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 16,
+      "skip_reasons": {
+        "native Windows file identity and sharing": 1,
+        "native Windows size limit and handle cleanup": 1,
+        "installed Windows system cabinet library": 1,
+        "Windows Job Object platform acceptance": 1,
+        "Windows suspended-child failure cleanup": 1,
+        "Windows Ghidra path-length preflight": 1,
+        "Windows Job Object handles": 1,
+        "CreateProcessW runs .cmd launchers through cmd.exe only on Windows": 2,
+        "BLOCKED: native Windows handle inheritance/Job qualification": 7
+      }
+    },
+    {
+      "file": "/workspace/scratch/64a8cb56262c/evidence-worker-d/final-review-composition.xml",
+      "sha256": "33a126565105e39da6116924a07b922978a8777e88db1f4f2640cd76e277704e",
+      "testcases": 112,
+      "passed": 112,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "skip_reasons": {}
+    }
+  ],
+  "harness_issue": {
+    "file": "final-review-isolated-harness-error.log",
+    "junit": "final-review-isolated-harness-error.xml",
+    "result": "Initial pytest run with python -I removed checkout namespace helper imports and raised nine collection errors. Retained without alteration. Corrected normal python -m pytest invocation ran unchanged tests using the already independently verified editable checkout. No product correction or assertion change was made."
+  },
+  "evidence": {
+    "source_preservation": "combined-source-preservation.json",
+    "critical_identity": "combined-critical-identity.json",
+    "history_preservation": "combined-history-preservation.json",
+    "package_process_log": "final-review-package-process.log",
+    "composition_log": "final-review-composition.log",
+    "ruff": "final-review-ruff.log",
+    "setup": "final-review-setup.log"
+  },
+  "remaining_acceptance": [
+    "Fresh Linux and Windows full QA, all five Qt gates, native platform lanes, Windows package/installer and downloaded artifact validation, Linux package and Ubuntu 22.04/24.04 consumers for the final complete tree.",
+    "Actual native Windows evidence for 16 intentionally skipped controls in the local package/process lane; Linux portable injections do not satisfy them.",
+    "Manual Windows accessibility/UIA/assistive-technology and high-DPI acceptance; disconnected non-admin runtime; signing/trust; dependency closure; broader accuracy acceptance.",
+    "PW-02 general extraction, supervised worker/output ownership, nested/malformed/budget/cancel scenarios and frozen full-PE pair admission remain unimplemented or unverified as documented.",
+    "Root will add records on a separate checkout; resulting complete-tree hosted qualification must use that exact final tree even if runtime/test blobs are unchanged."
+  ],
+  "merge_status": "Unmerged assembled candidate at time of independent review. Root owns integration."
+}

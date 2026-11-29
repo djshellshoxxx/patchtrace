@@ -1,0 +1,15 @@
+{
+  "original_sha256": "6a944a35e704da75cae695216d448adfb2c61b74170f5c67e0377198750083a6",
+  "original_tasks": 130,
+  "original_notes": 46,
+  "original_workers": 51,
+  "original_qualification_history": 3,
+  "new_tasks": 140,
+  "new_notes": 49,
+  "new_qualification_history": 4,
+  "all_original_objects_preserved": true,
+  "prior_current_metadata_preserved": true,
+  "receipt_files": 265,
+  "bundle_sha256": "cd99c805a8c624542dcfe403d6c8f2237ee7873bd962ec13143ce4a7b9fd187c",
+  "supplemental_records": "Added after the independently checked 265-member archive; individual follow-up files remain separate and explicitly source-bound."
+}

@@ -1,0 +1,2408 @@
+{
+  "schema": "patchtrace-integration-qualification/1",
+  "repository": "djshellshoxxx/patchtrace",
+  "observed_at_utc": "2026-11-29T02:22:16.759Z",
+  "read_only": true,
+  "payload_execution": false,
+  "source_equivalence": [
+    {
+      "pr": 370,
+      "head": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf",
+      "tested_commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+      "candidate": "b7b0ab67ef75b701179664f9361246edd2c3d2f8",
+      "complete_tree": "063b04fb60416aef16f62a0573c701cf7535b123",
+      "all_three_trees_identical": true
+    },
+    {
+      "pr": 376,
+      "head": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b",
+      "tested_commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+      "candidate": "2cbfe089eabc9b32331f20d500a8397aeaf1a82e",
+      "complete_tree": "1575c10777779a6f91ea6aab534d8f9c7ce37fbe",
+      "all_three_trees_identical": true
+    }
+  ],
+  "base": "d90f88d27a0bab803b54dc5a0540e5dd85dbce64",
+  "source_differences": "No source differences within either triple. Merge ancestry changed from base 151a3869 to d90f88d2; every complete Git tree matches exactly. Trees of the two different PRs are not equal.",
+  "checks_method": "Independent local stream SHA-256, exact bytes, ZIP member CRC, nested ZIP CRC or gzip EOF CRC/ISIZE and tar headers; sidecar payload digests; JUnit case-level inspection. No payload was executed.",
+  "artifacts": [
+    {
+      "artifact_id": 15249543079,
+      "name": "PatchTrace-linux-x86_64",
+      "workflow_run": {
+        "id": 46090406445,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/kb-file-inventory-completion-20261127",
+        "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+      },
+      "actual_bytes": 220055987,
+      "reported_bytes": 220055987,
+      "size_matches": true,
+      "actual_sha256": "88eb213235cc7b87a52152fa3ac17ec92624add9f8a207ae11746c971134bcd5",
+      "reported_digest": "sha256:88eb213235cc7b87a52152fa3ac17ec92624add9f8a207ae11746c971134bcd5",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "PatchTrace-0.1.0-linux-x86_64.tar.gz",
+          "bytes": 220629633,
+          "sha256": "2a843e78dae751514ff0510a4ea953013d14144368e19967c779d3827f8c29f1",
+          "zip_crc32": "3eb85775",
+          "sidecar_verified": true,
+          "nested_archive": {
+            "type": "tar.gz",
+            "members": 3070,
+            "gzip_uncompressed_bytes": 402862080,
+            "gzip_crc_and_size": "passed",
+            "tar_header_checksums": "passed",
+            "duplicate_names": false,
+            "delivered_build_records": {
+              "PatchTrace/dependency-versions.json": {
+                "Python": "3.12.16",
+                "platform": "linux-x86_64",
+                "PySide6": "6.12.0",
+                "PySide6_Essentials": "6.12.0",
+                "PySide6_Addons": "6.12.0",
+                "shiboken6": "6.12.0",
+                "pydantic": "2.14.2",
+                "pydantic_core": "2.50.2",
+                "PyInstaller": "6.22.3",
+                "annotated-types": "0.8.0",
+                "typing_extensions": "4.16.0",
+                "typing-inspection": "0.4.5",
+                "protobuf": "7.36.2",
+                "rapidfuzz": "3.14.6",
+                "yara-x": "1.21.0",
+                "iced-x86": "1.21.0"
+              },
+              "PatchTrace/_internal/patchtrace/build-info.json": {
+                "built_utc": "2026-11-28T05:10:36Z",
+                "dirty": null,
+                "frozen": true,
+                "git_commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+                "git_describe": "7efeb9d",
+                "pyinstaller": "6.22.3",
+                "pyside6": "6.12.0",
+                "python": "3.12.16",
+                "source_sha256": "a9d8abc66e61b6a0c91bf8fd46f1566df3f29fcd65e2edbe5e86706ea476511c",
+                "version": "0.1.0"
+              }
+            }
+          }
+        },
+        {
+          "name": "PatchTrace-0.1.0-linux-x86_64.tar.gz.sha256",
+          "bytes": 103,
+          "sha256": "764ae70b4cf1cfbf78dc3eac865e4f7f0cf093ec253610e6bb3396aabf4ee1dd",
+          "zip_crc32": "eda1789b"
+        }
+      ]
+    },
+    {
+      "artifact_id": 15245647607,
+      "name": "qa-Windows",
+      "workflow_run": {
+        "id": 46090406445,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/kb-file-inventory-completion-20261127",
+        "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+      },
+      "actual_bytes": 453783,
+      "reported_bytes": 453783,
+      "size_matches": true,
+      "actual_sha256": "561251ce55602cc548b4821a50ecca0c4fe986e61f1b5a6f9b3ba29456eb1b0d",
+      "reported_digest": "sha256:561251ce55602cc548b4821a50ecca0c4fe986e61f1b5a6f9b3ba29456eb1b0d",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "pair-publication-results.xml",
+          "bytes": 18297,
+          "sha256": "23ba9b0e9d8dd735f01c9a95deeac73c5a751676a7dc49f821070002295b5d30",
+          "zip_crc32": "a35f6af7",
+          "junit": {
+            "suites": [
+              {
+                "name": "pytest",
+                "errors": "0",
+                "failures": "0",
+                "skipped": "3",
+                "tests": "110",
+                "time": "2.107",
+                "timestamp": "2026-11-28T02:02:38.551633+00:00",
+                "hostname": "runnervmop6rv"
+              }
+            ],
+            "testcases": 110,
+            "failures": 0,
+            "errors": 0,
+            "skipped_including_xfail": 3,
+            "xfail": 0,
+            "passed": 107,
+            "failed_cases": []
+          }
+        },
+        {
+          "name": "windows-project-results.xml",
+          "bytes": 12559,
+          "sha256": "ae5adad8293cd70d86c25c16b1fb1774a5d0c0f3afa2342b184cbd4e35279608",
+          "zip_crc32": "bfcafd53",
+          "junit": {
+            "suites": [
+              {
+                "name": "pytest",
+                "errors": "0",
+                "failures": "0",
+                "skipped": "1",
+                "tests": "81",
+                "time": "10.062",
+                "timestamp": "2026-11-28T02:02:26.427739+00:00",
+                "hostname": "runnervmop6rv"
+              }
+            ],
+            "testcases": 81,
+            "failures": 0,
+            "errors": 0,
+            "skipped_including_xfail": 1,
+            "xfail": 0,
+            "passed": 80,
+            "failed_cases": []
+          }
+        },
+        {
+          "name": "qa-results.xml",
+          "bytes": 3566138,
+          "sha256": "0bd4a0557dc428e79de94403d697b5f2197d37b1ccc3efe222f05b3a8fb0df54",
+          "zip_crc32": "204e5448",
+          "junit": {
+            "suites": [
+              {
+                "name": "pytest",
+                "errors": "0",
+                "failures": "0",
+                "skipped": "194",
+                "tests": "25476",
+                "time": "4563.120",
+                "timestamp": "2026-11-28T02:02:41.900489+00:00",
+                "hostname": "runnervmop6rv"
+              }
+            ],
+            "testcases": 25476,
+            "failures": 0,
+            "errors": 0,
+            "skipped_including_xfail": 194,
+            "xfail": 3,
+            "passed": 25282,
+            "failed_cases": []
+          }
+        },
+        {
+          "name": "qa-leg-result.txt",
+          "bytes": 8,
+          "sha256": "81b2bd4ea98c8db66554fbc8d7637a1a69a130f331feb732b75caab4c4868fd5",
+          "zip_crc32": "17d7d4ec",
+          "text": "success"
+        }
+      ]
+    },
+    {
+      "artifact_id": 15245519541,
+      "name": "PatchTrace-windows-x64",
+      "workflow_run": {
+        "id": 46090406445,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/kb-file-inventory-completion-20261127",
+        "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+      },
+      "actual_bytes": 382521322,
+      "reported_bytes": 382521322,
+      "size_matches": true,
+      "actual_sha256": "4de84ab335407899a0e9076ac5cd623a60f130e817ba64cb73d02f910b526f9a",
+      "reported_digest": "sha256:4de84ab335407899a0e9076ac5cd623a60f130e817ba64cb73d02f910b526f9a",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "PatchTrace-0.1.0-windows-x64.zip",
+          "bytes": 192660551,
+          "sha256": "2ba7a74a60abd7badd1251cfa85d77516f02eb8701ff4ca778234db0c370611f",
+          "zip_crc32": "32220175",
+          "sidecar_verified": true,
+          "nested_archive": {
+            "type": "zip",
+            "members": 3017,
+            "uncompressed_bytes": 312679804,
+            "crc_bad_member": null,
+            "duplicate_names": false,
+            "delivered_build_records": {
+              "PatchTrace/dependency-versions.json": {
+                "Python": "3.12.10",
+                "PatchTrace": "0.1.0-dev.1184",
+                "PatchTrace commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+                "PySide6": "6.12.0",
+                "PySide6_Essentials": "6.12.0",
+                "PySide6_Addons": "6.12.0",
+                "PySide6_WebEngine": "6.12.0.140",
+                "PySide6_Pdf": "6.12.0.140",
+                "shiboken6": "6.12.0",
+                "pydantic": "2.14.2",
+                "pydantic_core": "2.50.2",
+                "PyInstaller": "6.22.3",
+                "annotated-types": "0.8.0",
+                "typing_extensions": "4.16.0",
+                "typing-inspection": "0.4.5",
+                "protobuf": "7.36.2",
+                "rapidfuzz": "3.14.6",
+                "yara-x": "1.21.0",
+                "iced-x86": "1.21.0"
+              },
+              "PatchTrace/_internal/patchtrace/build-info.json": {
+                "built_utc": "2026-11-28T03:19:12Z",
+                "dirty": null,
+                "frozen": true,
+                "git_commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+                "git_describe": "7efeb9d",
+                "pyinstaller": "6.22.3",
+                "pyside6": "6.12.0",
+                "python": "3.12.10",
+                "source_sha256": "f040f82c1153ace52fee7e0ca564e6839bffa912c8ca386dfdd945da988a95db",
+                "version": "0.1.0"
+              }
+            }
+          }
+        },
+        {
+          "name": "PatchTrace-0.1.0-windows-x64.zip.sha256",
+          "bytes": 99,
+          "sha256": "ff82d81036b53be8584cbb5616a36c28145a25f0526641eb8de8f7d022ff7647",
+          "zip_crc32": "0404cf61"
+        },
+        {
+          "name": "PatchTrace-Windows-x64-Setup.exe",
+          "bytes": 190767495,
+          "sha256": "4f845fd3a43ff0e0660626ca19016a1389c74b77d57c108d35611f62430a9f04",
+          "zip_crc32": "4d271d1f",
+          "sidecar_verified": true
+        },
+        {
+          "name": "PatchTrace-Windows-x64-Setup.exe.sha256",
+          "bytes": 99,
+          "sha256": "f0068971b7ae97902dda74a523f223a857730cf245ea832c607be126c10051c5",
+          "zip_crc32": "53e2c4c3"
+        }
+      ]
+    },
+    {
+      "artifact_id": 15245327056,
+      "name": "qa-Linux",
+      "workflow_run": {
+        "id": 46090406445,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/kb-file-inventory-completion-20261127",
+        "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+      },
+      "actual_bytes": 437911,
+      "reported_bytes": 437911,
+      "size_matches": true,
+      "actual_sha256": "afb4d871f13d0164d129e834d3db1cd707af7e9efeb55f845ca33ce44c63b568",
+      "reported_digest": "sha256:afb4d871f13d0164d129e834d3db1cd707af7e9efeb55f845ca33ce44c63b568",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "pair-publication-results.xml",
+          "bytes": 18109,
+          "sha256": "cc61d824a4cd02f2b7a87f58ef2db5a369da8a4f89002d175709d59b4f7b4af2",
+          "zip_crc32": "4d07a022",
+          "junit": {
+            "suites": [
+              {
+                "name": "pytest",
+                "errors": "0",
+                "failures": "0",
+                "skipped": "2",
+                "tests": "110",
+                "time": "1.308",
+                "timestamp": "2026-11-28T02:22:56.888247+00:00",
+                "hostname": "ip-10-0-142-95"
+              }
+            ],
+            "testcases": 110,
+            "failures": 0,
+            "errors": 0,
+            "skipped_including_xfail": 2,
+            "xfail": 0,
+            "passed": 108,
+            "failed_cases": []
+          }
+        },
+        {
+          "name": "qa-leg-result.txt",
+          "bytes": 8,
+          "sha256": "81b2bd4ea98c8db66554fbc8d7637a1a69a130f331feb732b75caab4c4868fd5",
+          "zip_crc32": "17d7d4ec",
+          "text": "success"
+        },
+        {
+          "name": "qa-results.xml",
+          "bytes": 3538465,
+          "sha256": "48cc652a044056988697fbcb397afd80ffc7c777ec8d7d24332a344b698dadf2",
+          "zip_crc32": "1291f7ff",
+          "junit": {
+            "suites": [
+              {
+                "name": "pytest",
+                "errors": "0",
+                "failures": "0",
+                "skipped": "60",
+                "tests": "25476",
+                "time": "1930.981",
+                "timestamp": "2026-11-28T02:22:59.035636+00:00",
+                "hostname": "ip-10-0-142-95"
+              }
+            ],
+            "testcases": 25476,
+            "failures": 0,
+            "errors": 0,
+            "skipped_including_xfail": 60,
+            "xfail": 4,
+            "passed": 25416,
+            "failed_cases": []
+          }
+        }
+      ]
+    },
+    {
+      "artifact_id": 15243417539,
+      "name": "native-static-acceptance-patchtrace-seeded-store-no-adjacent-pdb",
+      "workflow_run": {
+        "id": 46090406446,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/kb-file-inventory-completion-20261127",
+        "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+      },
+      "actual_bytes": 96549,
+      "reported_bytes": 96549,
+      "size_matches": true,
+      "actual_sha256": "0f0e2169da90d6b7f3e83394c76b639e9ce493e7064ba2c7900d69155459997f",
+      "reported_digest": "sha256:0f0e2169da90d6b7f3e83394c76b639e9ce493e7064ba2c7900d69155459997f",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "live-project/runs/49d1c993-b5f3-48f4-86bd-54a2adfd174e/analysis.log",
+          "bytes": 35267,
+          "sha256": "343e9141d41fcf8fda812177a8803e32ace9d1b0aa7b0cc643b7342677ebf2b9",
+          "zip_crc32": "38175cf3"
+        },
+        {
+          "name": "live-project/runs/49d1c993-b5f3-48f4-86bd-54a2adfd174e/backend-execution.json",
+          "bytes": 639,
+          "sha256": "9f8f6cda54fb40517bec93ce29aed732582768f04b4035ef8c98b065efb25c5b",
+          "zip_crc32": "8d0065b5",
+          "backend_execution": {
+            "contract": "patchtrace-backend-execution/1",
+            "elapsed_seconds": 97.93700000000001,
+            "last_observed_stage": "enhancing function/symbol details",
+            "last_output_age_seconds": 0.5469999999999118,
+            "process_state": "stopped",
+            "returncode": 0,
+            "run_id": "49d1c993-b5f3-48f4-86bd-54a2adfd174e",
+            "runtime_versions": {
+              "ghidra": "12.0.4",
+              "ghidriff": "1.0.0",
+              "jvm": "unverified",
+              "patchtrace": "0.1.0",
+              "pyghidra": "3.2.0",
+              "python": "3.12.10"
+            },
+            "started_at": "2026-11-28T01:55:14.193261+00:00",
+            "stop_reason": "exited",
+            "stopped_at": "2026-11-28T01:56:52.143799+00:00",
+            "timeout_seconds": 900
+          }
+        },
+        {
+          "name": "live-project/runs/49d1c993-b5f3-48f4-86bd-54a2adfd174e/raw/7c3cc6faa7ec55aa4b3d22786864ff035f9486cf4f93a26e8e1324028d035c2b.bin-3cbf2163f701cc130b67e362c805bf64f546d0e341af269465f58948babba80e.bin.ghidriff.md",
+          "bytes": 23358,
+          "sha256": "e5ec1f76b918641767d137710a0f55d535953236aa5d4eb0517e0faaab4a136d",
+          "zip_crc32": "9f904086"
+        },
+        {
+          "name": "live-project/runs/49d1c993-b5f3-48f4-86bd-54a2adfd174e/raw/ghidriff.log",
+          "bytes": 40694,
+          "sha256": "bf041df57c7d0173bba247682b733c8cd9a4388225583fdedb0bf8eb597b8526",
+          "zip_crc32": "e696ada6"
+        },
+        {
+          "name": "live-project/runs/49d1c993-b5f3-48f4-86bd-54a2adfd174e/raw/json/7c3cc6faa7ec55aa4b3d22786864ff035f9486cf4f93a26e8e1324028d035c2b.bin-3cbf2163f701cc130b67e362c805bf64f546d0e341af269465f58948babba80e.bin.ghidriff.json",
+          "bytes": 727779,
+          "sha256": "e9c01a7919bc37a10890c54b3f1c36c8dde5a14e3bc355073144fba0f477c31f",
+          "zip_crc32": "b6761e52"
+        },
+        {
+          "name": "live-project/runs/49d1c993-b5f3-48f4-86bd-54a2adfd174e/raw/json/7c3cc6faa7ec55aa4b3d22786864ff035f9486cf4f93a26e8e1324028d035c2b.bin-3cbf2163f701cc130b67e362c805bf64f546d0e341af269465f58948babba80e.bin.ghidriff.matches.json",
+          "bytes": 625972,
+          "sha256": "dca5aba87818faffa238e4bcd98eb3d80276c7ab2ea866581eb26d14a0331144",
+          "zip_crc32": "c1ed139b"
+        },
+        {
+          "name": "live-project/project.sqlite3",
+          "bytes": 24576,
+          "sha256": "8acf2a7635c82a6c5d180c049d82213090034527f3478fccfad7714afe0c3b4a",
+          "zip_crc32": "f7885b8a"
+        }
+      ]
+    },
+    {
+      "artifact_id": 15242710154,
+      "name": "native-static-acceptance-raw-cache-hit",
+      "workflow_run": {
+        "id": 46090406446,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/kb-file-inventory-completion-20261127",
+        "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+      },
+      "actual_bytes": 2937,
+      "reported_bytes": 2937,
+      "size_matches": true,
+      "actual_sha256": "26e2a5bfbf96318b5921eefe952a0aa45eec975647d41ed1118f4df749492be2",
+      "reported_digest": "sha256:26e2a5bfbf96318b5921eefe952a0aa45eec975647d41ed1118f4df749492be2",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "live-cache-diagnostics/result.json",
+          "bytes": 94,
+          "sha256": "641dac5aba235a8a2125c49f86f254ca1029999f07af0e3aa5a98692322fc4d6",
+          "zip_crc32": "b0e96317",
+          "receipt": {
+            "contract": "native-cache-diagnostics/1",
+            "phase": "acceptance",
+            "status": "passed"
+          }
+        },
+        {
+          "name": "live-cache-diagnostics/first.json",
+          "bytes": 11163,
+          "sha256": "5e5f57419ca9e50ac3bd804ff4bc8efc7e4a8b450fd70dbe8522ed6732be0f21",
+          "zip_crc32": "b45f1e5c"
+        },
+        {
+          "name": "live-cache-diagnostics/second.json",
+          "bytes": 1851,
+          "sha256": "5f0c743d01eee4d0916778ddfbe643a6d7581e162a6b1732a9bc4175bd90a4f2",
+          "zip_crc32": "595efd7a"
+        }
+      ]
+    },
+    {
+      "artifact_id": 15242221363,
+      "name": "native-static-acceptance-patchtrace-seeded-store",
+      "workflow_run": {
+        "id": 46090406446,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/kb-file-inventory-completion-20261127",
+        "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+      },
+      "actual_bytes": 96579,
+      "reported_bytes": 96579,
+      "size_matches": true,
+      "actual_sha256": "4ceadc2676e66ed25797cbe6d3aade4a17c7284a5670a37768f3af00114ee8d4",
+      "reported_digest": "sha256:4ceadc2676e66ed25797cbe6d3aade4a17c7284a5670a37768f3af00114ee8d4",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "live-project/runs/33df8aa8-e6ea-45f5-9198-57db27e9de25/analysis.log",
+          "bytes": 35268,
+          "sha256": "afadfb8583d7eacdd50bb135e10e2e74ec4ee89f782d3c7462052b0021a0a592",
+          "zip_crc32": "6d8a1234"
+        },
+        {
+          "name": "live-project/runs/33df8aa8-e6ea-45f5-9198-57db27e9de25/backend-execution.json",
+          "bytes": 639,
+          "sha256": "7a340edf9eb22c0d191b6274ddd4978e1ce79b9450a9200c06864e5560aef1c5",
+          "zip_crc32": "390c8592",
+          "backend_execution": {
+            "contract": "patchtrace-backend-execution/1",
+            "elapsed_seconds": 80.45299999999997,
+            "last_observed_stage": "enhancing function/symbol details",
+            "last_output_age_seconds": 0.5159999999999627,
+            "process_state": "stopped",
+            "returncode": 0,
+            "run_id": "33df8aa8-e6ea-45f5-9198-57db27e9de25",
+            "runtime_versions": {
+              "ghidra": "12.0.4",
+              "ghidriff": "1.0.0",
+              "jvm": "unverified",
+              "patchtrace": "0.1.0",
+              "pyghidra": "3.2.0",
+              "python": "3.12.10"
+            },
+            "started_at": "2026-11-28T01:22:58.986955+00:00",
+            "stop_reason": "exited",
+            "stopped_at": "2026-11-28T01:24:19.440548+00:00",
+            "timeout_seconds": 900
+          }
+        },
+        {
+          "name": "live-project/runs/33df8aa8-e6ea-45f5-9198-57db27e9de25/raw/5af5312597daad589586755d27c5bdaab83d742097ef32590590ccba59509602.bin-923cea4093c50e01a45ede18ac4653f916cb91f3281638df0732fe4caf2439d1.bin.ghidriff.md",
+          "bytes": 23359,
+          "sha256": "f78680ea513331f3c114e91c7e257ee1d11b5d75c5b2b0c9927ad865a6290832",
+          "zip_crc32": "0cabf056"
+        },
+        {
+          "name": "live-project/runs/33df8aa8-e6ea-45f5-9198-57db27e9de25/raw/ghidriff.log",
+          "bytes": 40695,
+          "sha256": "97fdeed594ee20535ea00e1174503e1ca45f86e92c197e4abc1ba3684d8e2b7e",
+          "zip_crc32": "630d9a3b"
+        },
+        {
+          "name": "live-project/runs/33df8aa8-e6ea-45f5-9198-57db27e9de25/raw/json/5af5312597daad589586755d27c5bdaab83d742097ef32590590ccba59509602.bin-923cea4093c50e01a45ede18ac4653f916cb91f3281638df0732fe4caf2439d1.bin.ghidriff.json",
+          "bytes": 727780,
+          "sha256": "e9666dcd6479cb1e618dac92770c5a723449b31713ea58f23e4673b6fb8873d3",
+          "zip_crc32": "a32f848b"
+        },
+        {
+          "name": "live-project/runs/33df8aa8-e6ea-45f5-9198-57db27e9de25/raw/json/5af5312597daad589586755d27c5bdaab83d742097ef32590590ccba59509602.bin-923cea4093c50e01a45ede18ac4653f916cb91f3281638df0732fe4caf2439d1.bin.ghidriff.matches.json",
+          "bytes": 625972,
+          "sha256": "a89e84165bcb9a2731b2b70a289beb36f584c69519da06497e2e9f112a4c4dc9",
+          "zip_crc32": "b2c1eb8c"
+        },
+        {
+          "name": "live-project/project.sqlite3",
+          "bytes": 24576,
+          "sha256": "ddbd89232c17199d5b4ef2774d1e62d444b168764c4f1a9ec851a5fe3a0c5875",
+          "zip_crc32": "862aea0e"
+        }
+      ]
+    },
+    {
+      "artifact_id": 15241548545,
+      "name": "native-static-acceptance-patchtrace-clean",
+      "workflow_run": {
+        "id": 46090406446,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/kb-file-inventory-completion-20261127",
+        "head_sha": "f301d54b2d38b93c41c2215aebb8a73fb719dbcf"
+      },
+      "actual_bytes": 96765,
+      "reported_bytes": 96765,
+      "size_matches": true,
+      "actual_sha256": "1b255e311332be3c126fe8053567585bc9bf34315c41ddcfdc80539e1d2d89e2",
+      "reported_digest": "sha256:1b255e311332be3c126fe8053567585bc9bf34315c41ddcfdc80539e1d2d89e2",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "live-project/runs/2824f33e-eccd-4cac-9040-78a3c9365757/raw/01809991f010107cfe750a26db27c34c20e2cb7f2687590cf61ca667aee79183.bin-0105f20491b446fefc7c7e1e1a5284d0b16429ecd58b0d804d75304e33315e9c.bin.ghidriff.md",
+          "bytes": 23358,
+          "sha256": "56ac989f2a9d4733c965ded3bb052c27eaa74d67a7340dd223e81147204fb890",
+          "zip_crc32": "d798815e"
+        },
+        {
+          "name": "live-project/runs/2824f33e-eccd-4cac-9040-78a3c9365757/analysis.log",
+          "bytes": 35470,
+          "sha256": "d77a473a229c5f19b3a030bec0c6454c539e9980b1fc2ff8751f14e3e4a3b7d7",
+          "zip_crc32": "36efc20c"
+        },
+        {
+          "name": "live-project/runs/2824f33e-eccd-4cac-9040-78a3c9365757/backend-execution.json",
+          "bytes": 640,
+          "sha256": "b103c30f131b3beec2e7a8db7a4e3debc3f6413eb964fc515fae6326a4bab2c5",
+          "zip_crc32": "1983867e",
+          "backend_execution": {
+            "contract": "patchtrace-backend-execution/1",
+            "elapsed_seconds": 102.28099999999998,
+            "last_observed_stage": "enhancing function/symbol details",
+            "last_output_age_seconds": 0.5469999999999686,
+            "process_state": "stopped",
+            "returncode": 0,
+            "run_id": "2824f33e-eccd-4cac-9040-78a3c9365757",
+            "runtime_versions": {
+              "ghidra": "12.0.4",
+              "ghidriff": "1.0.0",
+              "jvm": "unverified",
+              "patchtrace": "0.1.0",
+              "pyghidra": "3.2.0",
+              "python": "3.12.10"
+            },
+            "started_at": "2026-11-28T01:25:49.849394+00:00",
+            "stop_reason": "exited",
+            "stopped_at": "2026-11-28T01:27:32.130404+00:00",
+            "timeout_seconds": 900
+          }
+        },
+        {
+          "name": "live-project/runs/2824f33e-eccd-4cac-9040-78a3c9365757/raw/ghidriff.log",
+          "bytes": 41400,
+          "sha256": "107d513d88cab7c38bc02bc7461ec1f82f802136966da500db2c297c54b7f5b8",
+          "zip_crc32": "613b0697"
+        },
+        {
+          "name": "live-project/runs/2824f33e-eccd-4cac-9040-78a3c9365757/raw/json/01809991f010107cfe750a26db27c34c20e2cb7f2687590cf61ca667aee79183.bin-0105f20491b446fefc7c7e1e1a5284d0b16429ecd58b0d804d75304e33315e9c.bin.ghidriff.json",
+          "bytes": 727781,
+          "sha256": "a92acc9f23405e57f5b9d302ec6b2f76b16bef6e092a2404b338bc399b88d9d3",
+          "zip_crc32": "79515818"
+        },
+        {
+          "name": "live-project/runs/2824f33e-eccd-4cac-9040-78a3c9365757/raw/json/01809991f010107cfe750a26db27c34c20e2cb7f2687590cf61ca667aee79183.bin-0105f20491b446fefc7c7e1e1a5284d0b16429ecd58b0d804d75304e33315e9c.bin.ghidriff.matches.json",
+          "bytes": 625972,
+          "sha256": "c7d0b887ae5ddc64466e9becdacec5e735805bfe7b70ffc65ac3ecf417a956db",
+          "zip_crc32": "ae8d310d"
+        },
+        {
+          "name": "live-project/project.sqlite3",
+          "bytes": 24576,
+          "sha256": "08f7cd42feb6dae1450290aaa3881f5424c0873754ec85960f60eeb6d8e3beec",
+          "zip_crc32": "36271056"
+        }
+      ]
+    },
+    {
+      "artifact_id": 15250443264,
+      "name": "PatchTrace-linux-x86_64",
+      "workflow_run": {
+        "id": 46094287772,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/desktop-context-completion-20261128",
+        "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+      },
+      "actual_bytes": 219927738,
+      "reported_bytes": 219927738,
+      "size_matches": true,
+      "actual_sha256": "8eea835fea56ab2db851cce4099992f1c1c23ece6298e14236ba6204bfb27a2a",
+      "reported_digest": "sha256:8eea835fea56ab2db851cce4099992f1c1c23ece6298e14236ba6204bfb27a2a",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "PatchTrace-0.1.0-linux-x86_64.tar.gz",
+          "bytes": 220491486,
+          "sha256": "b2a3cd723b62cb1d88a1e1276d264d1566167ff235d7bde0023772b61ff52ba6",
+          "zip_crc32": "faaadc47",
+          "sidecar_verified": true,
+          "nested_archive": {
+            "type": "tar.gz",
+            "members": 3069,
+            "gzip_uncompressed_bytes": 402647040,
+            "gzip_crc_and_size": "passed",
+            "tar_header_checksums": "passed",
+            "duplicate_names": false,
+            "delivered_build_records": {
+              "PatchTrace/dependency-versions.json": {
+                "Python": "3.12.16",
+                "platform": "linux-x86_64",
+                "PySide6": "6.12.0",
+                "PySide6_Essentials": "6.12.0",
+                "PySide6_Addons": "6.12.0",
+                "shiboken6": "6.12.0",
+                "pydantic": "2.14.2",
+                "pydantic_core": "2.50.2",
+                "PyInstaller": "6.22.3",
+                "annotated-types": "0.8.0",
+                "typing_extensions": "4.16.0",
+                "typing-inspection": "0.4.5",
+                "protobuf": "7.36.2",
+                "rapidfuzz": "3.14.6",
+                "yara-x": "1.21.0",
+                "iced-x86": "1.21.0"
+              },
+              "PatchTrace/_internal/patchtrace/build-info.json": {
+                "built_utc": "2026-11-28T05:45:39Z",
+                "dirty": null,
+                "frozen": true,
+                "git_commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+                "git_describe": "ec8a49c",
+                "pyinstaller": "6.22.3",
+                "pyside6": "6.12.0",
+                "python": "3.12.16",
+                "source_sha256": "07f00a2ac0d9aa72a86a2cd43f53b4c0276f4ba9610305037faca166a60d929d",
+                "version": "0.1.0"
+              }
+            }
+          }
+        },
+        {
+          "name": "PatchTrace-0.1.0-linux-x86_64.tar.gz.sha256",
+          "bytes": 103,
+          "sha256": "07e46a3d41a69e87ce4bd968002a4a1a90932128579d7c9c034a69402f38e461",
+          "zip_crc32": "d5cc7946"
+        }
+      ]
+    },
+    {
+      "artifact_id": 15249941007,
+      "name": "PatchTrace-windows-x64",
+      "workflow_run": {
+        "id": 46094287772,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/desktop-context-completion-20261128",
+        "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+      },
+      "actual_bytes": 382256783,
+      "reported_bytes": 382256783,
+      "size_matches": true,
+      "actual_sha256": "9ae48bb6cc153a54ebd2a2dd3625fbf95fb16901c0af0f7f15a87314460f20df",
+      "reported_digest": "sha256:9ae48bb6cc153a54ebd2a2dd3625fbf95fb16901c0af0f7f15a87314460f20df",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "PatchTrace-0.1.0-windows-x64.zip",
+          "bytes": 192535318,
+          "sha256": "8542c8a6bcb4d9a070569cc074787af12de0fac583f7d7d54ee4cfd192e95cd6",
+          "zip_crc32": "79bebf8d",
+          "sidecar_verified": true,
+          "nested_archive": {
+            "type": "zip",
+            "members": 3016,
+            "uncompressed_bytes": 312467199,
+            "crc_bad_member": null,
+            "duplicate_names": false,
+            "delivered_build_records": {
+              "PatchTrace/dependency-versions.json": {
+                "Python": "3.12.10",
+                "PatchTrace": "0.1.0-dev.1189",
+                "PatchTrace commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+                "PySide6": "6.12.0",
+                "PySide6_Essentials": "6.12.0",
+                "PySide6_Addons": "6.12.0",
+                "PySide6_WebEngine": "6.12.0.140",
+                "PySide6_Pdf": "6.12.0.140",
+                "shiboken6": "6.12.0",
+                "pydantic": "2.14.2",
+                "pydantic_core": "2.50.2",
+                "PyInstaller": "6.22.3",
+                "annotated-types": "0.8.0",
+                "typing_extensions": "4.16.0",
+                "typing-inspection": "0.4.5",
+                "protobuf": "7.36.2",
+                "rapidfuzz": "3.14.6",
+                "yara-x": "1.21.0",
+                "iced-x86": "1.21.0"
+              },
+              "PatchTrace/_internal/patchtrace/build-info.json": {
+                "built_utc": "2026-11-28T05:11:27Z",
+                "dirty": null,
+                "frozen": true,
+                "git_commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+                "git_describe": "ec8a49c",
+                "pyinstaller": "6.22.3",
+                "pyside6": "6.12.0",
+                "python": "3.12.10",
+                "source_sha256": "41910d6cc89744937b6b05710a36d31f0e7730b9a096f7eda19552ad9b36f1b8",
+                "version": "0.1.0"
+              }
+            }
+          }
+        },
+        {
+          "name": "PatchTrace-Windows-x64-Setup.exe",
+          "bytes": 190630558,
+          "sha256": "cc9831cec71468cae3c100f405004c41c91b1d5302315fc84e28e3c0b0dc3257",
+          "zip_crc32": "a93ad2d6",
+          "sidecar_verified": true
+        },
+        {
+          "name": "PatchTrace-0.1.0-windows-x64.zip.sha256",
+          "bytes": 99,
+          "sha256": "1243166b7ef0ba6e34b4824eba75077876d2c0eb16d6f78167eedecd3d6c509a",
+          "zip_crc32": "226386e6"
+        },
+        {
+          "name": "PatchTrace-Windows-x64-Setup.exe.sha256",
+          "bytes": 99,
+          "sha256": "308c39fd2bdbe70549ca808f24d7ed9c8d72eb53bd825de4755d15d081ed8d0e",
+          "zip_crc32": "38df9584"
+        }
+      ]
+    },
+    {
+      "artifact_id": 15249831516,
+      "name": "qa-Windows",
+      "workflow_run": {
+        "id": 46094287772,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/desktop-context-completion-20261128",
+        "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+      },
+      "actual_bytes": 444957,
+      "reported_bytes": 444957,
+      "size_matches": true,
+      "actual_sha256": "79877e9c889da93883ea6b1ccbd91fa13e01d1245542c2e92e294d474188d4fb",
+      "reported_digest": "sha256:79877e9c889da93883ea6b1ccbd91fa13e01d1245542c2e92e294d474188d4fb",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "pair-publication-results.xml",
+          "bytes": 18297,
+          "sha256": "e75e8e909397b3e25b2727e2ee2a692ed42b4ac09a87cca54c57588e6bddd136",
+          "zip_crc32": "f826249b",
+          "junit": {
+            "suites": [
+              {
+                "name": "pytest",
+                "errors": "0",
+                "failures": "0",
+                "skipped": "3",
+                "tests": "110",
+                "time": "3.045",
+                "timestamp": "2026-11-28T04:03:10.753610+00:00",
+                "hostname": "runnervmop6rv"
+              }
+            ],
+            "testcases": 110,
+            "failures": 0,
+            "errors": 0,
+            "skipped_including_xfail": 3,
+            "xfail": 0,
+            "passed": 107,
+            "failed_cases": []
+          }
+        },
+        {
+          "name": "windows-project-results.xml",
+          "bytes": 12559,
+          "sha256": "eca6d869c72b05f851af20c343da5f3f97aea403238268ebd7f61588e5e0be0c",
+          "zip_crc32": "ec9f5da5",
+          "junit": {
+            "suites": [
+              {
+                "name": "pytest",
+                "errors": "0",
+                "failures": "0",
+                "skipped": "1",
+                "tests": "81",
+                "time": "14.743",
+                "timestamp": "2026-11-28T04:02:53.766067+00:00",
+                "hostname": "runnervmop6rv"
+              }
+            ],
+            "testcases": 81,
+            "failures": 0,
+            "errors": 0,
+            "skipped_including_xfail": 1,
+            "xfail": 0,
+            "passed": 80,
+            "failed_cases": []
+          }
+        },
+        {
+          "name": "qa-results.xml",
+          "bytes": 3485759,
+          "sha256": "7e42d625e3ab5031fc76225128745055b2b5f9bd156ad372b213c972e27dac53",
+          "zip_crc32": "e2cc05ee",
+          "junit": {
+            "suites": [
+              {
+                "name": "pytest",
+                "errors": "0",
+                "failures": "0",
+                "skipped": "193",
+                "tests": "24963",
+                "time": "4068.947",
+                "timestamp": "2026-11-28T04:03:15.018244+00:00",
+                "hostname": "runnervmop6rv"
+              }
+            ],
+            "testcases": 24963,
+            "failures": 0,
+            "errors": 0,
+            "skipped_including_xfail": 193,
+            "xfail": 3,
+            "passed": 24770,
+            "failed_cases": []
+          }
+        },
+        {
+          "name": "qa-leg-result.txt",
+          "bytes": 8,
+          "sha256": "81b2bd4ea98c8db66554fbc8d7637a1a69a130f331feb732b75caab4c4868fd5",
+          "zip_crc32": "17d7d4ec",
+          "text": "success"
+        }
+      ]
+    },
+    {
+      "artifact_id": 15246134544,
+      "name": "qa-Linux",
+      "workflow_run": {
+        "id": 46094287772,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/desktop-context-completion-20261128",
+        "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+      },
+      "actual_bytes": 429627,
+      "reported_bytes": 429627,
+      "size_matches": true,
+      "actual_sha256": "417cfacb5ee90b1962c3c120d33aa0660ada868334b9827cd6d266ace8eb7910",
+      "reported_digest": "sha256:417cfacb5ee90b1962c3c120d33aa0660ada868334b9827cd6d266ace8eb7910",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "pair-publication-results.xml",
+          "bytes": 18108,
+          "sha256": "7f4f6e5db66014bc863c351504e3825135bb0ccc8e2ed976ec4078eaee2a7cbe",
+          "zip_crc32": "99b289d0",
+          "junit": {
+            "suites": [
+              {
+                "name": "pytest",
+                "errors": "0",
+                "failures": "0",
+                "skipped": "2",
+                "tests": "110",
+                "time": "1.525",
+                "timestamp": "2026-11-28T02:57:41.354310+00:00",
+                "hostname": "runnervm3lb7s"
+              }
+            ],
+            "testcases": 110,
+            "failures": 0,
+            "errors": 0,
+            "skipped_including_xfail": 2,
+            "xfail": 0,
+            "passed": 108,
+            "failed_cases": []
+          }
+        },
+        {
+          "name": "qa-results.xml",
+          "bytes": 3458404,
+          "sha256": "52dfe5b8b916b8774fbad58e8984957167317dbd5fbcfcc60d7ef4999d0df659",
+          "zip_crc32": "626239eb",
+          "junit": {
+            "suites": [
+              {
+                "name": "pytest",
+                "errors": "0",
+                "failures": "0",
+                "skipped": "59",
+                "tests": "24963",
+                "time": "2229.929",
+                "timestamp": "2026-11-28T02:57:43.960979+00:00",
+                "hostname": "runnervm3lb7s"
+              }
+            ],
+            "testcases": 24963,
+            "failures": 0,
+            "errors": 0,
+            "skipped_including_xfail": 59,
+            "xfail": 4,
+            "passed": 24904,
+            "failed_cases": []
+          }
+        },
+        {
+          "name": "qa-leg-result.txt",
+          "bytes": 8,
+          "sha256": "81b2bd4ea98c8db66554fbc8d7637a1a69a130f331feb732b75caab4c4868fd5",
+          "zip_crc32": "17d7d4ec",
+          "text": "success"
+        }
+      ]
+    },
+    {
+      "artifact_id": 15249525132,
+      "name": "native-static-acceptance-patchtrace-seeded-store-no-adjacent-pdb",
+      "workflow_run": {
+        "id": 46094287747,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/desktop-context-completion-20261128",
+        "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+      },
+      "actual_bytes": 96552,
+      "reported_bytes": 96552,
+      "size_matches": true,
+      "actual_sha256": "78cdea2b9f2eec7b9df296f7bb1c465eb1c7a0cd1a4399bc3d8986ff35713d55",
+      "reported_digest": "sha256:78cdea2b9f2eec7b9df296f7bb1c465eb1c7a0cd1a4399bc3d8986ff35713d55",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "live-project/runs/d5c2a65c-8e01-40a5-b11e-3a7c807c22dd/analysis.log",
+          "bytes": 35268,
+          "sha256": "c27a416b36b3f2f9b5102bcb683ed01fe0697fbac8fb089e2bf93b984cb8e1b2",
+          "zip_crc32": "de3cf525"
+        },
+        {
+          "name": "live-project/runs/d5c2a65c-8e01-40a5-b11e-3a7c807c22dd/backend-execution.json",
+          "bytes": 639,
+          "sha256": "61c9a70b3966a4a6a325ef402cfa77284aa93afda91507eb11c8d083ed3697ae",
+          "zip_crc32": "3eba4ba9",
+          "backend_execution": {
+            "contract": "patchtrace-backend-execution/1",
+            "elapsed_seconds": 83.32799999999997,
+            "last_observed_stage": "enhancing function/symbol details",
+            "last_output_age_seconds": 0.5149999999999864,
+            "process_state": "stopped",
+            "returncode": 0,
+            "run_id": "d5c2a65c-8e01-40a5-b11e-3a7c807c22dd",
+            "runtime_versions": {
+              "ghidra": "12.0.4",
+              "ghidriff": "1.0.0",
+              "jvm": "unverified",
+              "patchtrace": "0.1.0",
+              "pyghidra": "3.2.0",
+              "python": "3.12.10"
+            },
+            "started_at": "2026-11-28T04:49:59.663451+00:00",
+            "stop_reason": "exited",
+            "stopped_at": "2026-11-28T04:51:22.984650+00:00",
+            "timeout_seconds": 900
+          }
+        },
+        {
+          "name": "live-project/runs/d5c2a65c-8e01-40a5-b11e-3a7c807c22dd/raw/a0f4222a6d488872ae955b05138807193ac0b3826fbdba616757fe2a38e4cd0f.bin-ca615c11fa6498e2f5fab1335ae752fe15a85e2c9490555804936b4672854365.bin.ghidriff.md",
+          "bytes": 23359,
+          "sha256": "6eee82dbdcdd12ba326dcd301b9e1816dd8f2beec20da86da3dca22492fa56af",
+          "zip_crc32": "3b7d4e08"
+        },
+        {
+          "name": "live-project/runs/d5c2a65c-8e01-40a5-b11e-3a7c807c22dd/raw/ghidriff.log",
+          "bytes": 40695,
+          "sha256": "01a404f0f40f019dcc481909ccde9237c84adada5c9833cd4faf74a29a08e8e9",
+          "zip_crc32": "3637007a"
+        },
+        {
+          "name": "live-project/runs/d5c2a65c-8e01-40a5-b11e-3a7c807c22dd/raw/json/a0f4222a6d488872ae955b05138807193ac0b3826fbdba616757fe2a38e4cd0f.bin-ca615c11fa6498e2f5fab1335ae752fe15a85e2c9490555804936b4672854365.bin.ghidriff.json",
+          "bytes": 727779,
+          "sha256": "620a3306090e33d34318e65a9cbe16fb202a679c8eb2e7d2bc530ec6176dd303",
+          "zip_crc32": "2199f02f"
+        },
+        {
+          "name": "live-project/runs/d5c2a65c-8e01-40a5-b11e-3a7c807c22dd/raw/json/a0f4222a6d488872ae955b05138807193ac0b3826fbdba616757fe2a38e4cd0f.bin-ca615c11fa6498e2f5fab1335ae752fe15a85e2c9490555804936b4672854365.bin.ghidriff.matches.json",
+          "bytes": 625972,
+          "sha256": "7206f4d405afd5e90e258ecc74097a027d0bf602ffdce55a709d64a83fdd267a",
+          "zip_crc32": "bb66c54d"
+        },
+        {
+          "name": "live-project/project.sqlite3",
+          "bytes": 24576,
+          "sha256": "cc9f2b3c57c1e089b59f053ba129a0a3a6205b5b48012edd54a85caaefd8dff6",
+          "zip_crc32": "2f032daf"
+        }
+      ]
+    },
+    {
+      "artifact_id": 15247993957,
+      "name": "native-static-acceptance-patchtrace-seeded-store",
+      "workflow_run": {
+        "id": 46094287747,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/desktop-context-completion-20261128",
+        "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+      },
+      "actual_bytes": 96593,
+      "reported_bytes": 96593,
+      "size_matches": true,
+      "actual_sha256": "42ce5b742a202222625c5254ed52c3eeec79e75e22bd92b787cc58347d452e99",
+      "reported_digest": "sha256:42ce5b742a202222625c5254ed52c3eeec79e75e22bd92b787cc58347d452e99",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "live-project/runs/37578ff4-b74b-4ad2-9a2d-f1af49e150eb/analysis.log",
+          "bytes": 35269,
+          "sha256": "72dd667eeff35814954ae2b8ed62e419462755b61c16d4c120ca5fa736d6dd6b",
+          "zip_crc32": "3d15fbdf"
+        },
+        {
+          "name": "live-project/runs/37578ff4-b74b-4ad2-9a2d-f1af49e150eb/backend-execution.json",
+          "bytes": 640,
+          "sha256": "3474f31067b84e96d7a782eb3cb6dcc272dd4693345f1388552653d94dce0831",
+          "zip_crc32": "cf954d44",
+          "backend_execution": {
+            "contract": "patchtrace-backend-execution/1",
+            "elapsed_seconds": 128.46900000000005,
+            "last_observed_stage": "enhancing function/symbol details",
+            "last_output_age_seconds": 0.5310000000000628,
+            "process_state": "stopped",
+            "returncode": 0,
+            "run_id": "37578ff4-b74b-4ad2-9a2d-f1af49e150eb",
+            "runtime_versions": {
+              "ghidra": "12.0.4",
+              "ghidriff": "1.0.0",
+              "jvm": "unverified",
+              "patchtrace": "0.1.0",
+              "pyghidra": "3.2.0",
+              "python": "3.12.10"
+            },
+            "started_at": "2026-11-28T04:23:56.024145+00:00",
+            "stop_reason": "exited",
+            "stopped_at": "2026-11-28T04:26:04.496520+00:00",
+            "timeout_seconds": 900
+          }
+        },
+        {
+          "name": "live-project/runs/37578ff4-b74b-4ad2-9a2d-f1af49e150eb/raw/7bae01ea9575cdd49ae39538225af89ec2fd487c0496ea475436fb2e3e514ab4.bin-98182bfacafdbc8baa10669b947cad54059321a0f83880cce46ef180946ce1f8.bin.ghidriff.md",
+          "bytes": 23359,
+          "sha256": "2354a996fb422084538ec49cdedb56e5841f3328de0310662b9df1c870ec2968",
+          "zip_crc32": "8bbb3d78"
+        },
+        {
+          "name": "live-project/runs/37578ff4-b74b-4ad2-9a2d-f1af49e150eb/raw/ghidriff.log",
+          "bytes": 40696,
+          "sha256": "b79221bbce9980c70075b1ee205cc4b098fdd66687659a42cac15c1ec2dc1b43",
+          "zip_crc32": "3071391f"
+        },
+        {
+          "name": "live-project/runs/37578ff4-b74b-4ad2-9a2d-f1af49e150eb/raw/json/7bae01ea9575cdd49ae39538225af89ec2fd487c0496ea475436fb2e3e514ab4.bin-98182bfacafdbc8baa10669b947cad54059321a0f83880cce46ef180946ce1f8.bin.ghidriff.json",
+          "bytes": 727778,
+          "sha256": "c93157cff5f65431fe65dde512e8ff65791e1cb696f8c7b864473c81bdcae8dc",
+          "zip_crc32": "901b4afe"
+        },
+        {
+          "name": "live-project/runs/37578ff4-b74b-4ad2-9a2d-f1af49e150eb/raw/json/7bae01ea9575cdd49ae39538225af89ec2fd487c0496ea475436fb2e3e514ab4.bin-98182bfacafdbc8baa10669b947cad54059321a0f83880cce46ef180946ce1f8.bin.ghidriff.matches.json",
+          "bytes": 625972,
+          "sha256": "f1ec8746b1853743943d8fb91af59cba8b0a56019682d69390d0523ebe034fc8",
+          "zip_crc32": "4b706191"
+        },
+        {
+          "name": "live-project/project.sqlite3",
+          "bytes": 24576,
+          "sha256": "cee2804b6b9867ab6bd9ae0844cf6c02a7bf129e7de32a21a98f83311a633f3e",
+          "zip_crc32": "9a8189ad"
+        }
+      ]
+    },
+    {
+      "artifact_id": 15247362739,
+      "name": "native-static-acceptance-raw-cache-hit",
+      "workflow_run": {
+        "id": 46094287747,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/desktop-context-completion-20261128",
+        "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+      },
+      "actual_bytes": 2966,
+      "reported_bytes": 2966,
+      "size_matches": true,
+      "actual_sha256": "d9fe1f82b6f140b0fdcd077c2a3773429af8d0d4bceed46d4ac0b44a58334e0b",
+      "reported_digest": "sha256:d9fe1f82b6f140b0fdcd077c2a3773429af8d0d4bceed46d4ac0b44a58334e0b",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "live-cache-diagnostics/first.json",
+          "bytes": 11163,
+          "sha256": "dc7bf7347d3b82f1d876fbc4a761e8d1ab79dd20c85a49488225db591da38489",
+          "zip_crc32": "561a4209"
+        },
+        {
+          "name": "live-cache-diagnostics/result.json",
+          "bytes": 94,
+          "sha256": "641dac5aba235a8a2125c49f86f254ca1029999f07af0e3aa5a98692322fc4d6",
+          "zip_crc32": "b0e96317",
+          "receipt": {
+            "contract": "native-cache-diagnostics/1",
+            "phase": "acceptance",
+            "status": "passed"
+          }
+        },
+        {
+          "name": "live-cache-diagnostics/second.json",
+          "bytes": 1852,
+          "sha256": "72e6e25f064614b821208da70700df368392841d8b36ed8f2d36c9c640918b6a",
+          "zip_crc32": "db5ddd28"
+        }
+      ]
+    },
+    {
+      "artifact_id": 15245913677,
+      "name": "native-static-acceptance-patchtrace-clean",
+      "workflow_run": {
+        "id": 46094287747,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/desktop-context-completion-20261128",
+        "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+      },
+      "actual_bytes": 96761,
+      "reported_bytes": 96761,
+      "size_matches": true,
+      "actual_sha256": "d303ed72a923a6bbf765a5fcd09af99515a5ebd85f09d8d76da4d3105185d7f2",
+      "reported_digest": "sha256:d303ed72a923a6bbf765a5fcd09af99515a5ebd85f09d8d76da4d3105185d7f2",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "live-project/runs/d1b94b30-016d-4e41-9798-23647fdb093f/backend-execution.json",
+          "bytes": 614,
+          "sha256": "b745445a181465fe3cc0837d3240302ea11486bfc07b4e9351eda26532f6dd9a",
+          "zip_crc32": "3f3b689f",
+          "backend_execution": {
+            "contract": "patchtrace-backend-execution/1",
+            "elapsed_seconds": 100.875,
+            "last_observed_stage": "enhancing function/symbol details",
+            "last_output_age_seconds": 0.5,
+            "process_state": "stopped",
+            "returncode": 0,
+            "run_id": "d1b94b30-016d-4e41-9798-23647fdb093f",
+            "runtime_versions": {
+              "ghidra": "12.0.4",
+              "ghidriff": "1.0.0",
+              "jvm": "unverified",
+              "patchtrace": "0.1.0",
+              "pyghidra": "3.2.0",
+              "python": "3.12.10"
+            },
+            "started_at": "2026-11-28T03:36:54.103723+00:00",
+            "stop_reason": "exited",
+            "stopped_at": "2026-11-28T03:38:34.985628+00:00",
+            "timeout_seconds": 900
+          }
+        },
+        {
+          "name": "live-project/runs/d1b94b30-016d-4e41-9798-23647fdb093f/analysis.log",
+          "bytes": 35471,
+          "sha256": "83f1f06aaa9be39ea903764a16001bcdc6566b58c924204fd6c11e8f31dc6853",
+          "zip_crc32": "c46c38d8"
+        },
+        {
+          "name": "live-project/runs/d1b94b30-016d-4e41-9798-23647fdb093f/raw/02d35ead89ae39c6c31ef2e7ded486d520ac24399bee45ecc3b50ef1fb704199.bin-1cec12b41804bd94707679c1626e9af471f53841085a8bc9ee790a3f69e2fb7c.bin.ghidriff.md",
+          "bytes": 23358,
+          "sha256": "b2853f556554cd8192d47282a9f0594442ee6ca3e45932068f84946196d566f1",
+          "zip_crc32": "dbb119f7"
+        },
+        {
+          "name": "live-project/runs/d1b94b30-016d-4e41-9798-23647fdb093f/raw/ghidriff.log",
+          "bytes": 41401,
+          "sha256": "404bdf94194cd3ba3f2bcf7fea1a9d9b002fb5d6c73e058e18d23b179692324c",
+          "zip_crc32": "bc4fa2ef"
+        },
+        {
+          "name": "live-project/runs/d1b94b30-016d-4e41-9798-23647fdb093f/raw/json/02d35ead89ae39c6c31ef2e7ded486d520ac24399bee45ecc3b50ef1fb704199.bin-1cec12b41804bd94707679c1626e9af471f53841085a8bc9ee790a3f69e2fb7c.bin.ghidriff.json",
+          "bytes": 727779,
+          "sha256": "546122a31b3fb400540181b35f384a68d3fadee4f174610c49139ca7dfdc6a1b",
+          "zip_crc32": "8aed6eed"
+        },
+        {
+          "name": "live-project/runs/d1b94b30-016d-4e41-9798-23647fdb093f/raw/json/02d35ead89ae39c6c31ef2e7ded486d520ac24399bee45ecc3b50ef1fb704199.bin-1cec12b41804bd94707679c1626e9af471f53841085a8bc9ee790a3f69e2fb7c.bin.ghidriff.matches.json",
+          "bytes": 625972,
+          "sha256": "07a0f7a16e55470125bea8e1951aeceb3f10bc903fd62fd04870a209e017f240",
+          "zip_crc32": "01781c64"
+        },
+        {
+          "name": "live-project/project.sqlite3",
+          "bytes": 24576,
+          "sha256": "2803b25df97e9771b5691bdf6cad4593ec5347f3e6c3ed25aada5717bd5902d4",
+          "zip_crc32": "b66e110d"
+        }
+      ]
+    },
+    {
+      "artifact_id": 15246406051,
+      "name": "live-intel-tools-windows",
+      "workflow_run": {
+        "id": 46094287812,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/desktop-context-completion-20261128",
+        "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+      },
+      "actual_bytes": 5748,
+      "reported_bytes": 5748,
+      "size_matches": true,
+      "actual_sha256": "6b2a18a9fa154580e162a190bb0c2fbba61b293b4bb173d40b808762e403c2b5",
+      "reported_digest": "sha256:6b2a18a9fa154580e162a190bb0c2fbba61b293b4bb173d40b808762e403c2b5",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "intel-tools-capa.json",
+          "bytes": 5647,
+          "sha256": "98e1a470e3e7fd37ac4ebb704b1d4bdb96a767bab9664e92cab00ade1780104c",
+          "zip_crc32": "b30fc9b4",
+          "receipt": {
+            "engine": "intel-tools-capa",
+            "input": "synthetic",
+            "mocked": false,
+            "probe_diagnostics": {
+              "contract": "intel-version-probes/1",
+              "probes": [
+                {
+                  "argv": [
+                    "capa.exe",
+                    "--version"
+                  ],
+                  "command_truncated": false,
+                  "elapsed_ms": 2108,
+                  "oversize": false,
+                  "reason": null,
+                  "reason_truncated": false,
+                  "returncode": 0,
+                  "spawn_error": null,
+                  "spawn_error_truncated": false,
+                  "stderr": "",
+                  "stderr_chars": 0,
+                  "stderr_truncated": false,
+                  "stdout": "capa.exe 9.4.0\r\n",
+                  "stdout_chars": 16,
+                  "stdout_truncated": false
+                },
+                {
+                  "argv": [
+                    "capa.exe",
+                    "--help"
+                  ],
+                  "command_truncated": false,
+                  "elapsed_ms": 1828,
+                  "oversize": false,
+                  "reason": null,
+                  "reason_truncated": false,
+                  "returncode": 0,
+                  "spawn_error": null,
+                  "spawn_error_truncated": false,
+                  "stderr": "",
+                  "stderr_chars": 0,
+                  "stderr_truncated": false,
+                  "stdout": "RESTRICT_TO_PROCESSES]\r\n                [--os {auto,linux,macos,windows}] [-r RULES] [-s SIGNATURES]\r\n                [-t TAG] [-j]\r\n                input_file\r\n\r\nThe FLARE team's open-source tool to identify capabilities in executable files.\r\n\r\npositional arguments:\r\n  input_file            path to file to analyze\r\n\r\noptions:\r\n  -h, --help            show this help message and exit\r\n  --version             show program's version number and exit\r\n  -v, --verbose         enable verbose result document (no effect with --json)\r\n  -vv, --vverbose       enable very verbose result document (no effect with\r\n                        --json)\r\n  -d, --debug           enable debugging output on STDERR\r\n  -q, --quiet           disable all output but errors\r\n  --color {auto,always,never}\r\n                        enable ANSI color codes in results, default: only\r\n                        during interactive session\r\n  -f {auto,pe,dotnet,elf,sc32,sc64,cape,drakvuf,vmray,freeze,binexport2,binja_database}, --format {auto,pe,dotnet,elf,sc32,sc64,cape,drakvuf,vmray,freeze,binexport2,binja_database}\r\n                        select input format, auto: (default) detect file type\r\n                        automatically, pe: Windows PE file, dotnet: .NET PE\r\n                        file, elf: Executable and Linkable Format, sc32:\r\n                        32-bit shellcode, sc64: 64-bit shellcode, cape: CAPE\r\n                        sandbox report, drakvuf: DRAKVUF sandbox report,\r\n                        vmray: VMRay sandbox report, freeze: features\r\n                        previously frozen by capa, binexport2: BinExport2,\r\n                        binja_database: Binary Ninja Database\r\n  -b {auto,vivisect,ida,pefile,binja,dotnet,binexport2,ghidra,freeze,cape,drakvuf,vmray}, --backend {auto,vivisect,ida,pefile,binja,dotnet,binexport2,ghidra,freeze,cape,drakvuf,vmray}\r\n                        select backend, auto: (default) detect appropriate\r\n                        backend automatically, vivisect: vivisect, ida: IDA\r\n                        via idalib, pefile: pefile (file features only),\r\n                        binja: Binary Ninja, dotnet: .NET, binexport2:\r\n                        BinExport2, ghidra: Ghidra, freeze: capa freeze, cape:\r\n                        CAPE, drakvuf: DRAKVUF, vmray: VMRay\r\n  --restrict-to-functions RESTRICT_TO_FUNCTIONS\r\n                        provide a list of comma-separated function virtual\r\n                        addresses to analyze (static analysis).\r\n  --restrict-to-processes RESTRICT_TO_PROCESSES\r\n                        provide a list of comma-separated process IDs to\r\n                        analyze (dynamic analysis).\r\n  --os {auto,linux,macos,windows}\r\n                        select sample OS: auto (detect OS automatically -\r\n                        default), linux, macos, windows\r\n  -r RULES, --rules RULES\r\n                        path to rule file or directory, use embedded rules by\r\n                        default\r\n  -s SIGNATURES, --signatures SIGNATURES\r\n                        path to .sig/.pat file or directory used to identify\r\n                        library functions, use embedded signatures by default\r\n  -t TAG, --tag TAG     filter on rule meta field values\r\n  -j, --json            emit JSON instead of text\r\n\r\nBy default, capa uses a default set of embedded rules.\r\nYou can see the rule set here:\r\n  https://github.com/mandiant/capa-rules\r\n\r\nYou can load capa JSON output to capa Explorer Web:\r\n  https://github.com/mandiant/capa/explorer\r\n\r\nTo provide your own rule set, use the `-r` flag:\r\n  capa  --rules /path/to/rules  suspicious.exe\r\n  capa  -r      /path/to/rules  suspicious.exe\r\n\r\nexamples:\r\n  identify capabilities in a binary\r\n    capa suspicious.exe\r\n\r\n  identify capabilities in 32-bit shellcode, see `-f` for all supported formats\r\n    capa -f sc32 shellcode.bin\r\n\r\n  report match locations\r\n    capa -v suspicious.exe\r\n\r\n  report all feature match details\r\n    capa -vv suspicious.exe\r\n\r\n  filter rules by meta fields, e.g. rule name or namespace\r\n    capa -t \"create TCP socket\" suspicious.exe\r\n",
+                  "stdout_chars": 4515,
+                  "stdout_truncated": true
+                }
+              ],
+              "probes_omitted": 0
+            },
+            "reason": "pinned 9.4.0 reproduced the goldens on the synthetic pair",
+            "status": "passed",
+            "version": "9.4.0"
+          }
+        },
+        {
+          "name": "intel-tools-floss-offline.json",
+          "bytes": 151,
+          "sha256": "0dfea2eee65947d4a18476873b053f2ebdb4bdbca8a118a08a81fbf8fc8d96b2",
+          "zip_crc32": "50940125",
+          "receipt": {
+            "engine": "intel-tools-floss-offline",
+            "mocked": false,
+            "reason": "unshare -rn is unavailable on this platform",
+            "status": "blocked"
+          }
+        },
+        {
+          "name": "intel-tools-diec.json",
+          "bytes": 3726,
+          "sha256": "f3cfca0af809a160cc46777fd9164aea9409dc1a495014c35a1f3a61f41d7b8b",
+          "zip_crc32": "4f76b811",
+          "receipt": {
+            "engine": "intel-tools-diec",
+            "input": "synthetic",
+            "mocked": false,
+            "probe_diagnostics": {
+              "contract": "intel-version-probes/1",
+              "probes": [
+                {
+                  "argv": [
+                    "diec.exe",
+                    "--version"
+                  ],
+                  "command_truncated": false,
+                  "elapsed_ms": 62,
+                  "oversize": false,
+                  "reason": null,
+                  "reason_truncated": false,
+                  "returncode": 0,
+                  "spawn_error": null,
+                  "spawn_error_truncated": false,
+                  "stderr": "",
+                  "stderr_chars": 0,
+                  "stderr_truncated": false,
+                  "stdout": "die 3.21\r\n",
+                  "stdout_chars": 10,
+                  "stdout_truncated": false
+                },
+                {
+                  "argv": [
+                    "diec.exe",
+                    "--help"
+                  ],
+                  "command_truncated": false,
+                  "elapsed_ms": 62,
+                  "oversize": false,
+                  "reason": null,
+                  "reason_truncated": false,
+                  "returncode": 0,
+                  "spawn_error": null,
+                  "spawn_error_truncated": false,
+                  "stderr": "",
+                  "stderr_chars": 0,
+                  "stderr_truncated": false,
+                  "stdout": "Usage: D:\\a\\patchtrace\\patchtrace\\build\\intel-tools\\diec\\die\\diec.exe [options] target\r\nDetect It Easy v3.21\r\nCopyright(C) 2006-2008 Hellsp@wn 2012-2026 hors<horsicq@gmail.com> Web: http://ntinfo.biz\r\n\r\n\r\nOptions:\r\n  -?, -h, --help               Displays help on commandline options.\r\n  --help-all                   Displays help including Qt specific options.\r\n  -v, --version                Displays version information.\r\n  -r, --recursivescan          Scan directories recursively\r\n  -d, --deepscan               Enable deep scanning for thorough analysis\r\n  -u, --heuristicscan          Enable heuristic scanning methods\r\n  -b, --verbose                Show verbose output with detailed information\r\n  -g, --aggressivecscan        Enable aggressive scanning mode\r\n  -a, --alltypes               Scan all file types\r\n  -f, --format                 Format the output result\r\n  -l, --profiling              Profile signatures during scan\r\n  -M, --messages               Display scan messages and warnings\r\n  -U, --hideunknown            Hide unknown file types from results\r\n  -e, --entropy                Display file entropy information\r\n  -i, --info                   Display file information\r\n  -S, --struct <struct>        Show special file information using specified\r\n                               structure (e.g., 'Hash' or 'Hash#MD5')\r\n  -x, --xml                    Output results in XML format\r\n  -j, --json                   Output results in JSON format\r\n  -c, --csv                    Output results in CSV format\r\n  -t, --tsv                    Output results in TSV format\r\n  -p, --plaintext              Output results as plain text\r\n  -D, --database <path>        Set database path\r\n  -E, --extradatabase <path>   Set extra database path\r\n  -C, --customdatabase <path>  Set custom database path\r\n  -s, --showdatabase           Show database information\r\n  -w, --showstructs            Display all available special structures for the\r\n                               file\r\n  --test <directory>           Test signatures in specified directory\r\n  --addtest <filename>         Add test case with filename, detect string, and\r\n                               directory\r\n\r\nArguments:\r\n  target                       The file or directory to open.\r\n",
+                  "stdout_chars": 2262,
+                  "stdout_truncated": false
+                }
+              ],
+              "probes_omitted": 0
+            },
+            "reason": "pinned 3.21 reproduced the goldens on the synthetic pair",
+            "status": "passed",
+            "version": "3.21"
+          }
+        },
+        {
+          "name": "intel-tools-floss.json",
+          "bytes": 5667,
+          "sha256": "8708316ae445959c2b3476d12f7123c484880c5e55b88caa55d89859cef4ff71",
+          "zip_crc32": "691c2f30",
+          "receipt": {
+            "engine": "intel-tools-floss",
+            "input": "synthetic",
+            "mocked": false,
+            "probe_diagnostics": {
+              "contract": "intel-version-probes/1",
+              "probes": [
+                {
+                  "argv": [
+                    "floss.exe",
+                    "--version"
+                  ],
+                  "command_truncated": false,
+                  "elapsed_ms": 952,
+                  "oversize": false,
+                  "reason": null,
+                  "reason_truncated": false,
+                  "returncode": 0,
+                  "spawn_error": null,
+                  "spawn_error_truncated": false,
+                  "stderr": "",
+                  "stderr_chars": 0,
+                  "stderr_truncated": false,
+                  "stdout": "floss.exe v3.1.1-0-g3cd3ee6\r\n",
+                  "stdout_chars": 29,
+                  "stdout_truncated": false
+                },
+                {
+                  "argv": [
+                    "floss.exe",
+                    "-H"
+                  ],
+                  "command_truncated": false,
+                  "elapsed_ms": 812,
+                  "oversize": false,
+                  "reason": null,
+                  "reason_truncated": false,
+                  "returncode": 0,
+                  "spawn_error": null,
+                  "spawn_error_truncated": false,
+                  "stderr": "",
+                  "stderr_chars": 0,
+                  "stderr_truncated": false,
+                  "stdout": ",decoded} [{static,stack,tight,decoded} ...]]\r\n                 [--only {static,stack,tight,decoded} [{static,stack,tight,decoded} ...]]\r\n                 [-f {auto,pe,sc32,sc64}] [--language {go,rust,dotnet,none}]\r\n                 [-l] [--functions FUNCTIONS [FUNCTIONS ...]]\r\n                 [--disable-progress] [--signatures SIGNATURES] [-L]\r\n                 [--version] [--install-right-click-menu]\r\n                 [--uninstall-right-click-menu] [-j] [-v] [-d] [-q]\r\n                 [--color {auto,always,never}]\r\n                 sample\r\n\r\nThe FLARE team's open-source tool to extract ALL strings from malware.\r\n  floss.exe v3.1.1-0-g3cd3ee6 - https://github.com/mandiant/flare-floss/\r\n\r\nFLOSS extracts the following string types:\r\n 1. static strings:  \"regular\" ASCII and UTF-16LE strings\r\n 2. stack strings:   strings constructed on the stack at run-time\r\n 3. tight strings:   special form of stack strings, decoded on the stack\r\n 4. decoded strings: strings decoded in a function\r\n\r\nLanguage-specific strings:\r\n 1. Go:   strings from binaries written in Go\r\n 2. Rust: strings from binaries written in Rust\r\n\r\npositional arguments:\r\n  sample                path to sample to analyze\r\n\r\noptional arguments:\r\n  -h, --help            show this help message and exit\r\n  -H                    show advanced options and exit\r\n  -n MIN_LENGTH, --minimum-length MIN_LENGTH\r\n                        minimum string length\r\n\r\nanalysis arguments:\r\n  --no {static,stack,tight,decoded} [{static,stack,tight,decoded} ...]\r\n                        do not extract specified string type(s)\r\n  --only {static,stack,tight,decoded} [{static,stack,tight,decoded} ...]\r\n                        only extract specified string type(s)\r\n\r\nadvanced arguments:\r\n  -f {auto,pe,sc32,sc64}, --format {auto,pe,sc32,sc64}\r\n                        select sample format, auto: (default) detect file type\r\n                        automatically, pe: Windows PE file, sc32: 32-bit\r\n                        shellcode, sc64: 64-bit shellcode\r\n  --language {go,rust,dotnet,none}\r\n                        use language-specific string extraction, auto-detect\r\n                        language by default, disable using 'none'\r\n  -l, --load            load from existing FLOSS results document\r\n  --functions FUNCTIONS [FUNCTIONS ...]\r\n                        only analyze the specified functions, hex-encoded like\r\n                        0x401000, space-separate multiple functions\r\n  --disable-progress    disable all progress bars\r\n  --signatures SIGNATURES\r\n                        path to .sig/.pat file or directory used to identify\r\n                        library functions, use embedded signatures by default\r\n  -L, --large-file      allow processing files larger than 16 MB\r\n  --version             show program's version number and exit\r\n  --install-right-click-menu\r\n                        install FLOSS to the right-click context menu for\r\n                        Windows Explorer and exit\r\n  --uninstall-right-click-menu\r\n                        uninstall FLOSS from the right-click context menu for\r\n                        Windows Explorer and exit\r\n\r\nrendering arguments:\r\n  -j, --json            emit JSON instead of text\r\n  -v, --verbose         enable verbose results, e.g. including function\r\n                        offsets (does not affect JSON output)\r\n\r\nlogging arguments:\r\n  -d, --debug           enable debugging output on STDERR, specify multiple\r\n                        times to increase verbosity\r\n  -q, --quiet           disable all status output on STDOUT except fatal\r\n                        errors\r\n  --color {auto,always,never}\r\n                        enable ANSI color codes in results, default: only\r\n                        during interactive session\r\n\r\nexamples:\r\n  extract all strings from 32-bit shellcode\r\n    floss -f sc32 shellcode.bin\r\n\r\n  only decode strings from the specified functions\r\n    floss --functions 0x401000 0x401100 suspicious.exe\r\n\r\n  extract strings from a binary written in Go (if automatic language identification fails)\r\n    floss --language go program.exe\r\n",
+                  "stdout_chars": 4182,
+                  "stdout_truncated": true
+                }
+              ],
+              "probes_omitted": 0
+            },
+            "reason": "pinned 3.1.1 reproduced the goldens on the synthetic pair",
+            "status": "passed",
+            "version": "3.1.1"
+          }
+        },
+        {
+          "name": "intel-tools-provision.json",
+          "bytes": 455,
+          "sha256": "fa343328da0bed89601a987c0576068495becd6688655bb2fd94276c0ae82a53",
+          "zip_crc32": "1903cf1a",
+          "receipt": {
+            "engine": "intel-tools-provision",
+            "mocked": false,
+            "os": "windows",
+            "reason": "all pinned tools provisioned",
+            "status": "passed",
+            "tools": [
+              {
+                "engine": "capa",
+                "version": "9.4.0"
+              },
+              {
+                "engine": "floss",
+                "version": "3.1.1"
+              },
+              {
+                "database": "D:\\a\\patchtrace\\patchtrace\\build\\intel-tools\\diec\\die\\db",
+                "engine": "diec",
+                "version": "3.21"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "artifact_id": 15243397374,
+      "name": "live-intel-tools-linux",
+      "workflow_run": {
+        "id": 46094287812,
+        "repository_id": 1413730581,
+        "head_repository_id": 1413730581,
+        "head_branch": "feature/desktop-context-completion-20261128",
+        "head_sha": "9f383ff2b96a02271d5e2ac2ae0d73f7de3c588b"
+      },
+      "actual_bytes": 5650,
+      "reported_bytes": 5650,
+      "size_matches": true,
+      "actual_sha256": "b5d0a1fc68f924c2790f76ee65ac771d67b8d550f0c7f086faa6c8c7da49e6a6",
+      "reported_digest": "sha256:b5d0a1fc68f924c2790f76ee65ac771d67b8d550f0c7f086faa6c8c7da49e6a6",
+      "digest_matches": true,
+      "crc_bad_member": null,
+      "duplicate_names": false,
+      "members": [
+        {
+          "name": "intel-tools-capa.json",
+          "bytes": 5497,
+          "sha256": "a01849d63cf0f1ad96755eb1ed4f53cff54facc6b5e0fc4d5fc9b85718fd1bfc",
+          "zip_crc32": "c7317cc1",
+          "receipt": {
+            "engine": "intel-tools-capa",
+            "input": "synthetic",
+            "mocked": false,
+            "probe_diagnostics": {
+              "contract": "intel-version-probes/1",
+              "probes": [
+                {
+                  "argv": [
+                    "capa",
+                    "--version"
+                  ],
+                  "command_truncated": false,
+                  "elapsed_ms": 703,
+                  "oversize": false,
+                  "reason": null,
+                  "reason_truncated": false,
+                  "returncode": 0,
+                  "spawn_error": null,
+                  "spawn_error_truncated": false,
+                  "stderr": "",
+                  "stderr_chars": 0,
+                  "stderr_truncated": false,
+                  "stdout": "capa 9.4.0\n",
+                  "stdout_chars": 11,
+                  "stdout_truncated": false
+                },
+                {
+                  "argv": [
+                    "capa",
+                    "--help"
+                  ],
+                  "command_truncated": false,
+                  "elapsed_ms": 753,
+                  "oversize": false,
+                  "reason": null,
+                  "reason_truncated": false,
+                  "returncode": 0,
+                  "spawn_error": null,
+                  "spawn_error_truncated": false,
+                  "stderr": "",
+                  "stderr_chars": 0,
+                  "stderr_truncated": false,
+                  "stdout": "        [--restrict-to-functions RESTRICT_TO_FUNCTIONS]\n            [--restrict-to-processes RESTRICT_TO_PROCESSES]\n            [--os {auto,linux,macos,windows}] [-r RULES] [-s SIGNATURES]\n            [-t TAG] [-j]\n            input_file\n\nThe FLARE team's open-source tool to identify capabilities in executable files.\n\npositional arguments:\n  input_file            path to file to analyze\n\noptions:\n  -h, --help            show this help message and exit\n  --version             show program's version number and exit\n  -v, --verbose         enable verbose result document (no effect with --json)\n  -vv, --vverbose       enable very verbose result document (no effect with\n                        --json)\n  -d, --debug           enable debugging output on STDERR\n  -q, --quiet           disable all output but errors\n  --color {auto,always,never}\n                        enable ANSI color codes in results, default: only\n                        during interactive session\n  -f {auto,pe,dotnet,elf,sc32,sc64,cape,drakvuf,vmray,freeze,binexport2,binja_database}, --format {auto,pe,dotnet,elf,sc32,sc64,cape,drakvuf,vmray,freeze,binexport2,binja_database}\n                        select input format, auto: (default) detect file type\n                        automatically, pe: Windows PE file, dotnet: .NET PE\n                        file, elf: Executable and Linkable Format, sc32:\n                        32-bit shellcode, sc64: 64-bit shellcode, cape: CAPE\n                        sandbox report, drakvuf: DRAKVUF sandbox report,\n                        vmray: VMRay sandbox report, freeze: features\n                        previously frozen by capa, binexport2: BinExport2,\n                        binja_database: Binary Ninja Database\n  -b {auto,vivisect,ida,pefile,binja,dotnet,binexport2,ghidra,freeze,cape,drakvuf,vmray}, --backend {auto,vivisect,ida,pefile,binja,dotnet,binexport2,ghidra,freeze,cape,drakvuf,vmray}\n                        select backend, auto: (default) detect appropriate\n                        backend automatically, vivisect: vivisect, ida: IDA\n                        via idalib, pefile: pefile (file features only),\n                        binja: Binary Ninja, dotnet: .NET, binexport2:\n                        BinExport2, ghidra: Ghidra, freeze: capa freeze, cape:\n                        CAPE, drakvuf: DRAKVUF, vmray: VMRay\n  --restrict-to-functions RESTRICT_TO_FUNCTIONS\n                        provide a list of comma-separated function virtual\n                        addresses to analyze (static analysis).\n  --restrict-to-processes RESTRICT_TO_PROCESSES\n                        provide a list of comma-separated process IDs to\n                        analyze (dynamic analysis).\n  --os {auto,linux,macos,windows}\n                        select sample OS: auto (detect OS automatically -\n                        default), linux, macos, windows\n  -r RULES, --rules RULES\n                        path to rule file or directory, use embedded rules by\n                        default\n  -s SIGNATURES, --signatures SIGNATURES\n                        path to .sig/.pat file or directory used to identify\n                        library functions, use embedded signatures by default\n  -t TAG, --tag TAG     filter on rule meta field values\n  -j, --json            emit JSON instead of text\n\nBy default, capa uses a default set of embedded rules.\nYou can see the rule set here:\n  https://github.com/mandiant/capa-rules\n\nYou can load capa JSON output to capa Explorer Web:\n  https://github.com/mandiant/capa/explorer\n\nTo provide your own rule set, use the `-r` flag:\n  capa  --rules /path/to/rules  suspicious.exe\n  capa  -r      /path/to/rules  suspicious.exe\n\nexamples:\n  identify capabilities in a binary\n    capa suspicious.exe\n\n  identify capabilities in 32-bit shellcode, see `-f` for all supported formats\n    capa -f sc32 shellcode.bin\n\n  report match locations\n    capa -v suspicious.exe\n\n  report all feature match details\n    capa -vv suspicious.exe\n\n  filter rules by meta fields, e.g. rule name or namespace\n    capa -t \"create TCP socket\" suspicious.exe\n",
+                  "stdout_chars": 4393,
+                  "stdout_truncated": true
+                }
+              ],
+              "probes_omitted": 0
+            },
+            "reason": "pinned 9.4.0 reproduced the goldens on the synthetic pair",
+            "status": "passed",
+            "version": "9.4.0"
+          }
+        },
+        {
+          "name": "intel-tools-diec.json",
+          "bytes": 3586,
+          "sha256": "6a2bc50f61a4c20f511b1569c3db9f70755265b085ce65146b99fce43a6cb71c",
+          "zip_crc32": "8676b2de",
+          "receipt": {
+            "engine": "intel-tools-diec",
+            "input": "synthetic",
+            "mocked": false,
+            "probe_diagnostics": {
+              "contract": "intel-version-probes/1",
+              "probes": [
+                {
+                  "argv": [
+                    "diec",
+                    "--version"
+                  ],
+                  "command_truncated": false,
+                  "elapsed_ms": 50,
+                  "oversize": false,
+                  "reason": null,
+                  "reason_truncated": false,
+                  "returncode": 0,
+                  "spawn_error": null,
+                  "spawn_error_truncated": false,
+                  "stderr": "",
+                  "stderr_chars": 0,
+                  "stderr_truncated": false,
+                  "stdout": "die 3.21\n",
+                  "stdout_chars": 9,
+                  "stdout_truncated": false
+                },
+                {
+                  "argv": [
+                    "diec",
+                    "--help"
+                  ],
+                  "command_truncated": false,
+                  "elapsed_ms": 50,
+                  "oversize": false,
+                  "reason": null,
+                  "reason_truncated": false,
+                  "returncode": 0,
+                  "spawn_error": null,
+                  "spawn_error_truncated": false,
+                  "stderr": "",
+                  "stderr_chars": 0,
+                  "stderr_truncated": false,
+                  "stdout": "Usage: /home/runner/work/patchtrace/patchtrace/build/intel-tools/diec/usr/bin/diec [options] target\nDetect It Easy v3.21\nCopyright(C) 2006-2008 Hellsp@wn 2012-2026 hors<horsicq@gmail.com> Web: http://ntinfo.biz\n\n\nOptions:\n  -h, --help                   Displays help on commandline options.\n  --help-all                   Displays help including Qt specific options.\n  -v, --version                Displays version information.\n  -r, --recursivescan          Scan directories recursively\n  -d, --deepscan               Enable deep scanning for thorough analysis\n  -u, --heuristicscan          Enable heuristic scanning methods\n  -b, --verbose                Show verbose output with detailed information\n  -g, --aggressivecscan        Enable aggressive scanning mode\n  -a, --alltypes               Scan all file types\n  -f, --format                 Format the output result\n  -l, --profiling              Profile signatures during scan\n  -M, --messages               Display scan messages and warnings\n  -U, --hideunknown            Hide unknown file types from results\n  -e, --entropy                Display file entropy information\n  -i, --info                   Display file information\n  -S, --struct <struct>        Show special file information using specified\n                               structure (e.g., 'Hash' or 'Hash#MD5')\n  -x, --xml                    Output results in XML format\n  -j, --json                   Output results in JSON format\n  -c, --csv                    Output results in CSV format\n  -t, --tsv                    Output results in TSV format\n  -p, --plaintext              Output results as plain text\n  -D, --database <path>        Set database path\n  -E, --extradatabase <path>   Set extra database path\n  -C, --customdatabase <path>  Set custom database path\n  -s, --showdatabase           Show database information\n  -w, --showstructs            Display all available special structures for the\n                               file\n  --test <directory>           Test signatures in specified directory\n  --addtest <filename>         Add test case with filename, detect string, and\n                               directory\n\nArguments:\n  target                       The file or directory to open.\n",
+                  "stdout_chars": 2235,
+                  "stdout_truncated": false
+                }
+              ],
+              "probes_omitted": 0
+            },
+            "reason": "pinned 3.21 reproduced the goldens on the synthetic pair",
+            "status": "passed",
+            "version": "3.21"
+          }
+        },
+        {
+          "name": "intel-tools-floss-offline.json",
+          "bytes": 155,
+          "sha256": "e9cc8e24fd7d0a7e48100f5b78ac794d0a289b65f313a537f15afa415c40b755",
+          "zip_crc32": "cdad0783",
+          "receipt": {
+            "engine": "intel-tools-floss-offline",
+            "mocked": false,
+            "reason": "FLOSS static strings ran in an empty network namespace",
+            "status": "passed"
+          }
+        },
+        {
+          "name": "intel-tools-floss.json",
+          "bytes": 5064,
+          "sha256": "c833d6e437cb7b06a999f57e6d300384db62801ad9841f8a7ae0a6be82770d3d",
+          "zip_crc32": "3b471177",
+          "receipt": {
+            "engine": "intel-tools-floss",
+            "input": "synthetic",
+            "mocked": false,
+            "probe_diagnostics": {
+              "contract": "intel-version-probes/1",
+              "probes": [
+                {
+                  "argv": [
+                    "floss",
+                    "--version"
+                  ],
+                  "command_truncated": false,
+                  "elapsed_ms": 753,
+                  "oversize": false,
+                  "reason": null,
+                  "reason_truncated": false,
+                  "returncode": 0,
+                  "spawn_error": null,
+                  "spawn_error_truncated": false,
+                  "stderr": "",
+                  "stderr_chars": 0,
+                  "stderr_truncated": false,
+                  "stdout": "floss v3.1.1-0-g3cd3ee6\n",
+                  "stdout_chars": 24,
+                  "stdout_truncated": false
+                },
+                {
+                  "argv": [
+                    "floss",
+                    "-H"
+                  ],
+                  "command_truncated": false,
+                  "elapsed_ms": 703,
+                  "oversize": false,
+                  "reason": null,
+                  "reason_truncated": false,
+                  "returncode": 0,
+                  "spawn_error": null,
+                  "spawn_error_truncated": false,
+                  "stderr": "",
+                  "stderr_chars": 0,
+                  "stderr_truncated": false,
+                  "stdout": "usage: floss [-h] [-H] [-n MIN_LENGTH]\n             [--no {static,stack,tight,decoded} [{static,stack,tight,decoded} ...]]\n             [--only {static,stack,tight,decoded} [{static,stack,tight,decoded} ...]]\n             [-f {auto,pe,sc32,sc64}] [--language {go,rust,dotnet,none}] [-l]\n             [--functions FUNCTIONS [FUNCTIONS ...]] [--disable-progress]\n             [--signatures SIGNATURES] [-L] [--version] [-j] [-v] [-d] [-q]\n             [--color {auto,always,never}]\n             sample\n\nThe FLARE team's open-source tool to extract ALL strings from malware.\n  floss v3.1.1-0-g3cd3ee6 - https://github.com/mandiant/flare-floss/\n\nFLOSS extracts the following string types:\n 1. static strings:  \"regular\" ASCII and UTF-16LE strings\n 2. stack strings:   strings constructed on the stack at run-time\n 3. tight strings:   special form of stack strings, decoded on the stack\n 4. decoded strings: strings decoded in a function\n\nLanguage-specific strings:\n 1. Go:   strings from binaries written in Go\n 2. Rust: strings from binaries written in Rust\n\npositional arguments:\n  sample                path to sample to analyze\n\noptional arguments:\n  -h, --help            show this help message and exit\n  -H                    show advanced options and exit\n  -n MIN_LENGTH, --minimum-length MIN_LENGTH\n                        minimum string length\n\nanalysis arguments:\n  --no {static,stack,tight,decoded} [{static,stack,tight,decoded} ...]\n                        do not extract specified string type(s)\n  --only {static,stack,tight,decoded} [{static,stack,tight,decoded} ...]\n                        only extract specified string type(s)\n\nadvanced arguments:\n  -f {auto,pe,sc32,sc64}, --format {auto,pe,sc32,sc64}\n                        select sample format, auto: (default) detect file type\n                        automatically, pe: Windows PE file, sc32: 32-bit\n                        shellcode, sc64: 64-bit shellcode\n  --language {go,rust,dotnet,none}\n                        use language-specific string extraction, auto-detect\n                        language by default, disable using 'none'\n  -l, --load            load from existing FLOSS results document\n  --functions FUNCTIONS [FUNCTIONS ...]\n                        only analyze the specified functions, hex-encoded like\n                        0x401000, space-separate multiple functions\n  --disable-progress    disable all progress bars\n  --signatures SIGNATURES\n                        path to .sig/.pat file or directory used to identify\n                        library functions, use embedded signatures by default\n  -L, --large-file      allow processing files larger than 16 MB\n  --version             show program's version number and exit\n\nrendering arguments:\n  -j, --json            emit JSON instead of text\n  -v, --verbose         enable verbose results, e.g. including function\n                        offsets (does not affect JSON output)\n\nlogging arguments:\n  -d, --debug           enable debugging output on STDERR, specify multiple\n                        times to increase verbosity\n  -q, --quiet           disable all status output on STDOUT except fatal\n                        errors\n  --color {auto,always,never}\n                        enable ANSI color codes in results, default: only\n                        during interactive session\n\nexamples:\n  extract all strings from 32-bit shellcode\n    floss -f sc32 shellcode.bin\n\n  only decode strings from the specified functions\n    floss --functions 0x401000 0x401100 suspicious.exe\n\n  extract strings from a binary written in Go (if automatic language identification fails)\n    floss --language go program.exe\n",
+                  "stdout_chars": 3653,
+                  "stdout_truncated": false
+                }
+              ],
+              "probes_omitted": 0
+            },
+            "reason": "pinned 3.1.1 reproduced the goldens on the synthetic pair",
+            "status": "passed",
+            "version": "3.1.1"
+          }
+        },
+        {
+          "name": "intel-tools-provision.json",
+          "bytes": 444,
+          "sha256": "b1d854f0b3576d1eb969a56563efb4af1745f9aed3a1b5fc1c022b5a5b9746bc",
+          "zip_crc32": "07991cee",
+          "receipt": {
+            "engine": "intel-tools-provision",
+            "mocked": false,
+            "os": "linux",
+            "reason": "all pinned tools provisioned",
+            "status": "passed",
+            "tools": [
+              {
+                "engine": "capa",
+                "version": "9.4.0"
+              },
+              {
+                "engine": "floss",
+                "version": "3.1.1"
+              },
+              {
+                "database": "/home/runner/work/patchtrace/patchtrace/build/intel-tools/diec/usr/lib/die/db",
+                "engine": "diec",
+                "version": "3.21"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "job_log_receipts": [
+    {
+      "run_id": 46090406445,
+      "run_attempt": 1,
+      "job_id": 140809784935,
+      "job_name": "qt-gate (ubuntu-latest, 20, 3/4)",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 52282,
+      "sha256": "3dd1b47861cbf4bc59bb9381ffaf1f9d65909f884b4b831600089841fe4b7e90",
+      "path": "logs/140809784935.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46090406445,
+      "run_attempt": 1,
+      "job_id": 140809785125,
+      "job_name": "qa (ubuntu-latest)",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 90084,
+      "sha256": "735c09f21dd6c696ff8a9c63bd771e4aa5627a147ef138e4767189d8e967a2b5",
+      "path": "logs/140809785125.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46090406445,
+      "run_attempt": 1,
+      "job_id": 140809785127,
+      "job_name": "qt-gate (ubuntu-latest, 20, 2/4)",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 56102,
+      "sha256": "38c11aba2dab6f0d5327b7656ec1fd3241dfa04357ced84273fd131897534fcd",
+      "path": "logs/140809785127.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46090406445,
+      "run_attempt": 1,
+      "job_id": 140809785150,
+      "job_name": "qt-gate (ubuntu-latest, 20, 1/4)",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 60691,
+      "sha256": "5a6bc8bfed024a94eaac4d741eefe29093008f261dc4f89a7fc302fdc61e2f38",
+      "path": "logs/140809785150.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46090406445,
+      "run_attempt": 1,
+      "job_id": 140809785155,
+      "job_name": "qt-gate (ubuntu-latest, 20, 4/4)",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 50639,
+      "sha256": "d4d61b12bfa72c4e8075810a833801ec129da1f5d92c63e16ebb54dbd3e87766",
+      "path": "logs/140809785155.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46090406445,
+      "run_attempt": 1,
+      "job_id": 140809785197,
+      "job_name": "qt-gate (windows-latest, 5, 1/1)",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 50499,
+      "sha256": "2465f80ea8a3d8d6fcc91c5e20206d5291c54ad23d9ef83eb8ffd548030ed859",
+      "path": "logs/140809785197.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46090406445,
+      "run_attempt": 1,
+      "job_id": 140809785227,
+      "job_name": "qa (windows-latest)",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 127197,
+      "sha256": "5b65efb64d0537e3faf462dd90a74562e6700a941c0b44fe56fcb775a02b76af",
+      "path": "logs/140809785227.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46090406445,
+      "run_attempt": 1,
+      "job_id": 140848146205,
+      "job_name": "windows-validate",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 25877,
+      "sha256": "8bc8958a3c00fc1eb492a593dd7215538a1658ec7299d5eda07a4d3adea255c5",
+      "path": "logs/140848146205.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46090406445,
+      "run_attempt": 1,
+      "job_id": 140848146333,
+      "job_name": "linux-package",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 64898,
+      "sha256": "e99e83763c8845f8c178225aaa166b71bb03a24f821345e326eb9173172a2c3a",
+      "path": "logs/140848146333.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46090406445,
+      "run_attempt": 1,
+      "job_id": 140874298451,
+      "job_name": "linux-smoke (ubuntu-22.04)",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 57189,
+      "sha256": "acf4a90bd3cd2023c9c5110e47718a5f6956a9def592e23a805113867997c797",
+      "path": "logs/140874298451.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46090406445,
+      "run_attempt": 1,
+      "job_id": 140874298472,
+      "job_name": "linux-smoke (ubuntu-24.04)",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 57628,
+      "sha256": "0d38810a16e514394366e9a62407a87d4cefd4fa1b23a9bece00ca1189c3120f",
+      "path": "logs/140874298472.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46090406446,
+      "run_attempt": 1,
+      "job_id": 140809738115,
+      "job_name": "native (patchtrace-seeded-store)",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 174395,
+      "sha256": "c63898fdd6e659201761de567ad6d3132e1f7b3e804dd3acb0168e7e408cf043",
+      "path": "logs/140809738115.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46090406446,
+      "run_attempt": 1,
+      "job_id": 140809738249,
+      "job_name": "native (patchtrace-clean)",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 158084,
+      "sha256": "c01e23849f42a0568c83361bb8b872e2c67efc637e69dd16f3d9119d29ebf168",
+      "path": "logs/140809738249.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46090406446,
+      "run_attempt": 1,
+      "job_id": 140809738323,
+      "job_name": "native (raw-cache-hit)",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 131807,
+      "sha256": "1cb1875d6a65b570f615bf3fceefe15f2044c476adce160f80ceab2293c521a1",
+      "path": "logs/140809738323.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46090406446,
+      "run_attempt": 1,
+      "job_id": 140809738423,
+      "job_name": "native (patchtrace-seeded-store-no-adjacent-pdb)",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 192413,
+      "sha256": "ee63b4696827b4bd47c10a4f6692ee4950c23fd9288a3d22d819bf05b01c106b",
+      "path": "logs/140809738423.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46090406446,
+      "run_attempt": 1,
+      "job_id": 140809738532,
+      "job_name": "native (repro-plain-ghidriff)",
+      "checkouts": [
+        {
+          "commit": "7efeb9d01553b5935e05d54eb09d97c2ad0563c8",
+          "pr": 370
+        }
+      ],
+      "bytes": 154372,
+      "sha256": "c3d27a647d67a275ac90d8ba1749795f01d13c177c269af4f74ae9f034838bfd",
+      "path": "logs/140809738532.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287772,
+      "run_attempt": 1,
+      "job_id": 140821986647,
+      "job_name": "qa (ubuntu-latest)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 89175,
+      "sha256": "86c9a6fecdf8985286497854028447b18e510cb08cd06a41086a066c21a4d4dd",
+      "path": "logs/140821986647.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287772,
+      "run_attempt": 1,
+      "job_id": 140821986865,
+      "job_name": "qt-gate (windows-latest, 5, 1/1)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 50499,
+      "sha256": "1757db78d99aed12e41889acf0324bc35fffd98a8a3538a60ee9e2dbf9409d0e",
+      "path": "logs/140821986865.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287772,
+      "run_attempt": 1,
+      "job_id": 140821986891,
+      "job_name": "qt-gate (ubuntu-latest, 20, 4/4)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 51186,
+      "sha256": "bc443ecd58ca262e8f7171d6824c4579c14b40d16d61b70c8ca9bd2990a6c0be",
+      "path": "logs/140821986891.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287772,
+      "run_attempt": 1,
+      "job_id": 140821986927,
+      "job_name": "qa (windows-latest)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 126434,
+      "sha256": "c1d51662c7cf0606973082e7adca0326aba2a549f4a5c1679d2b2c247c14791a",
+      "path": "logs/140821986927.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287772,
+      "run_attempt": 1,
+      "job_id": 140821986949,
+      "job_name": "qt-gate (ubuntu-latest, 20, 1/4)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 52935,
+      "sha256": "22a9c97a9c471af6fadc79f12b9e865ce3581d9dc5e4edc468a07526dadcc900",
+      "path": "logs/140821986949.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287772,
+      "run_attempt": 1,
+      "job_id": 140821986992,
+      "job_name": "qt-gate (ubuntu-latest, 20, 2/4)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 60425,
+      "sha256": "f0c33d73dc5eff02086447043bb9ca1963ccb22055aa3b0a34d3ec7d554fc5bf",
+      "path": "logs/140821986992.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287772,
+      "run_attempt": 1,
+      "job_id": 140821987245,
+      "job_name": "qt-gate (ubuntu-latest, 20, 3/4)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 54791,
+      "sha256": "866c137ee35e5c8bd7d5c0e982f28d19d949eed2405cc8a5fe413d55cbb005a8",
+      "path": "logs/140821987245.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287772,
+      "run_attempt": 1,
+      "job_id": 140875050643,
+      "job_name": "windows-validate",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 25567,
+      "sha256": "b3f41a3e285a176456213c8cd183eb002defd378322b598e929bfa673cb962ba",
+      "path": "logs/140875050643.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287772,
+      "run_attempt": 1,
+      "job_id": 140875050659,
+      "job_name": "linux-package",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 64913,
+      "sha256": "ece7a51690473b4040c46879c9f9f017a959a40ced4f0e7102474e2f1692f3e1",
+      "path": "logs/140875050659.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287772,
+      "run_attempt": 1,
+      "job_id": 140882525767,
+      "job_name": "linux-smoke (ubuntu-22.04)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 57185,
+      "sha256": "1cd29363e7fcb13ed71c87733fa5b01b29ed7025abf9701e1e95170f99fa8c5b",
+      "path": "logs/140882525767.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287772,
+      "run_attempt": 1,
+      "job_id": 140882525833,
+      "job_name": "linux-smoke (ubuntu-24.04)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 57623,
+      "sha256": "c5110b4908d448b089e4e341b53218d8368c9332fda9c623e910762ebbcfe365",
+      "path": "logs/140882525833.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287747,
+      "run_attempt": 1,
+      "job_id": 140821987968,
+      "job_name": "native (repro-plain-ghidriff)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 153812,
+      "sha256": "42c23628e55525a6edbe23fa7946dc4704f535a65d749f41ff02ce54a034a6e5",
+      "path": "logs/140821987968.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287747,
+      "run_attempt": 1,
+      "job_id": 140821988154,
+      "job_name": "native (patchtrace-clean)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 159222,
+      "sha256": "8f1a86a46a0699b9292c04ffc09d06268bfb46836962282196ec191c66f12ca2",
+      "path": "logs/140821988154.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287747,
+      "run_attempt": 1,
+      "job_id": 140821988194,
+      "job_name": "native (raw-cache-hit)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 133778,
+      "sha256": "aee8adcada12a4e7c4745700de327f48fdab6c25daa1e359cfb38eb8023481d4",
+      "path": "logs/140821988194.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287747,
+      "run_attempt": 1,
+      "job_id": 140821988276,
+      "job_name": "native (patchtrace-seeded-store-no-adjacent-pdb)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 190182,
+      "sha256": "cfb8eb8a18c3ae1427dcec598c11d6416cfa315dc96211fab66a83d522293780",
+      "path": "logs/140821988276.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287747,
+      "run_attempt": 1,
+      "job_id": 140821988279,
+      "job_name": "native (patchtrace-seeded-store)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 180324,
+      "sha256": "17938a8daf21d945f23288dc732b6ffd622574aebe538cf15cb4393d38bb8bc8",
+      "path": "logs/140821988279.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287812,
+      "run_attempt": 1,
+      "job_id": 140821988406,
+      "job_name": "live intel tools (windows-latest)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 40723,
+      "sha256": "b66ddf1c0b91310e9811f80b094fcb2e9655a8879786024e47607c669a55fcfa",
+      "path": "logs/140821988406.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    },
+    {
+      "run_id": 46094287812,
+      "run_attempt": 1,
+      "job_id": 140821988614,
+      "job_name": "live intel tools (ubuntu-22.04)",
+      "checkouts": [
+        {
+          "commit": "ec8a49c6cd0fd3eee14cbcf9da22423691a99222",
+          "pr": 376
+        }
+      ],
+      "bytes": 51016,
+      "sha256": "2fa76dbdcec367f08aff0f3b86b433038a5eb6a254653f7d7a711a0d3d8c2a2d",
+      "path": "logs/140821988614.log",
+      "format": "decoded GitHub job log, line endings normalized to LF"
+    }
+  ],
+  "specification_and_help_junit": [
+    {
+      "artifact_id": 15245647607,
+      "tests": 333,
+      "nonpassing": [],
+      "classes": [
+        "tests.test_help_docs",
+        "tests.test_spec_registry"
+      ]
+    },
+    {
+      "artifact_id": 15245327056,
+      "tests": 333,
+      "nonpassing": [],
+      "classes": [
+        "tests.test_help_docs",
+        "tests.test_spec_registry"
+      ]
+    },
+    {
+      "artifact_id": 15249831516,
+      "tests": 332,
+      "nonpassing": [],
+      "classes": [
+        "tests.test_help_docs",
+        "tests.test_spec_registry"
+      ]
+    },
+    {
+      "artifact_id": 15246134544,
+      "tests": 332,
+      "nonpassing": [],
+      "classes": [
+        "tests.test_help_docs",
+        "tests.test_spec_registry"
+      ]
+    }
+  ],
+  "open_acceptance": [
+    "Manual Windows accessibility and UI Automation/assistive-technology acceptance",
+    "Disconnected non-admin runtime",
+    "Signing/trust",
+    "Broader dependency closure",
+    "Broader L1/L2/L3 accuracy; unverified facts cannot be scored",
+    "Native JVM identity remains unverified in retained runtime_versions",
+    "Current qualification must be recalculated after any substantive integration tree change"
+  ],
+  "merge_status": "not merged by this read-only worker; root owns exclusive integration",
+  "repository_gates_file": "repository-gates.json",
+  "source_job_details_file": "source-job-evidence.json"
+}

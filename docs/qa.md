@@ -1,3 +1,13 @@
+## Local full-suite follow-up — 2026-11-28 session
+
+The running original full suite reports failures and receives no acceptance credit. Six Search failures reproduce missing declared RapidFuzz; the complete-environment unchanged and adjacent lane passes 692 cases with zero skips. AF_UNIX is executor-denied; the graph full-run traceback remains pending despite 21 and 36 original checks and 32 bounded stars passing. See the current integration record and retained follow-up receipts. No assertions, skips, deadlines or native acceptance requirements were changed.
+
+## Integration blockers: reviewed corrections and combined qualification
+
+PR #370 is merged at `609be82437883ef5116c8f9b48f1b2184a1bcb00` with an exactly qualified tree. Registry, CLI help, Windows cleanup/path, HTTP ownership and inventory identifier corrections are implemented, locally tested, independently reviewed and published on existing branches. The preserved-ancestry combination has independent source clearance; its full local run and fresh complete-tree hosted/artifact qualification remain separate. No combined merge or release acceptance is claimed.
+
+See the current [integration record](engineering/integration-blockers-20261128.md). All prior entries follow unchanged.
+
 ## PW-02 local cabinet source inspection
 
 The Windows AMD64 `package-source` command checks the selected file's size,

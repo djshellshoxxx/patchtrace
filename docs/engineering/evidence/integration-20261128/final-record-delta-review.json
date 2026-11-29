@@ -1,0 +1,277 @@
+{
+  "reviewer": "Worker B independent record-delta review",
+  "status": "CLEAR_RECORD_DELTA_FOR_QUALIFICATION_PUBLICATION",
+  "reviewed_staged_tree": "463cb59152e03366e04179b90e166b7dd5785887",
+  "prior_reviewed_tree": "445e1017ad30fe205db394340db120a3d7d44085",
+  "source_base": "b3ddb249a2da826174f2b639cc97737a61b7e81e",
+  "original_objects_preserved": {
+    "tasks": 130,
+    "notes": 46,
+    "workers": 51,
+    "qualification_history": 3,
+    "prior_current_metadata_before_images": true
+  },
+  "new_task_count": 10,
+  "total_tasks": 140,
+  "unchanged_source_subtrees": {
+    "src": "fa62c234721b94357dd1b92d09104651c9d37de5",
+    "tests": "4243585aae832863192a2de755c525d8fa58f263",
+    "tools": "35819e1205a761c116ec973c07c720c6d1f491d4",
+    ".github": "7956dea967166d6314d2b4bdb81a9abdb2079e6f",
+    "docs/specs": "a3fb3eaf6d9ae822a55be1dc59884a0176116b87",
+    "docs/help": "0db9ab50d6483d0eebbafc49c1c8178c91065315"
+  },
+  "prior265_member_archive_and_index_unchanged": true,
+  "prior_clear_receipt_copied_byte_identically": true,
+  "original_full_progress": {
+    "snapshot_bytes": 25322,
+    "sha256": "dc60e388a8b7e974d91006a2ef0be8d3d7507f667f734b538da42a9dcf6f5059",
+    "reported_cases": 22794,
+    "collection_cases": 26675,
+    "matched_failure_nodes": [
+      "tests/test_callgraph_layout.py::test_hard_node_cap_cannot_be_raised",
+      "tests/test_network_consent_guard.py::test_a_local_unix_socket_is_not_network",
+      "tests/test_search_capability.py::test_rapidfuzz_backend_names[avx2]",
+      "tests/test_search_capability.py::test_rapidfuzz_backend_names[cpp]",
+      "tests/test_search_capability.py::test_rapidfuzz_backend_names[py]",
+      "tests/test_search_capability.py::test_rapidfuzz_backend_names[other]",
+      "tests/test_search_synergy.py::test_typo_suggestions_and_rapidfuzz_absence",
+      "tests/test_search_synergy.py::test_similar_mode_lists_suggestions_not_hits"
+    ],
+    "original_running_log_prefix_matches": true,
+    "attribution_remains_collection_order_not_completed_traceback": true
+  },
+  "environment_red": {
+    "tests": 38,
+    "passed": 31,
+    "failed": 7,
+    "errors": 0,
+    "skipped": 0
+  },
+  "complete_environment_green": {
+    "tests": 692,
+    "passed": 692,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "same_six_search_cases_preserved_in_green": true,
+  "unix_socket_failure_remains_open": true,
+  "raw_root_receipts_byte_identical": [
+    {
+      "name": "combined-environment-red.log",
+      "bytes": 10831,
+      "sha256": "c2968eb0ff8dd872b743370d682a9923a62f309e11a6c96cf3fdd303fe209fbf"
+    },
+    {
+      "name": "combined-environment-red.xml",
+      "bytes": 14823,
+      "sha256": "4c28d1e82d9e20e4d432f553c77f71969648831461642839e8e635c2bbdd34fb"
+    },
+    {
+      "name": "combined-complete-env-green.log",
+      "bytes": 821,
+      "sha256": "e9d30d677350efeb29f15d303ba4ba2a31843019d17e88c920b52495a09e5438"
+    },
+    {
+      "name": "combined-complete-env-green.xml",
+      "bytes": 89429,
+      "sha256": "fc332d48dbafbde246c4a085b60ff32a35d92009422943135584797529cf0797"
+    },
+    {
+      "name": "ci-complete-environment-packages.txt",
+      "bytes": 917,
+      "sha256": "5269f839a5a5e88de12d6872546deacf70fd6df22680557a9042c8e7430053ba"
+    },
+    {
+      "name": "ci-protobuf-runtime.log",
+      "bytes": 49,
+      "sha256": "00ebc0b5ecfb2d924ffa6d2fbddaff0738bd64108b6777e7abf6a12c1cb3b983"
+    },
+    {
+      "name": "ci-search-runtime.log",
+      "bytes": 97,
+      "sha256": "7b2f72ccf5fda976bc1fbdf0bb382d69fb3b6d78cc881d5d6574d3e1308de457"
+    },
+    {
+      "name": "setup-ci-complete.log",
+      "bytes": 9499,
+      "sha256": "6736c41ebe652050a0c37a5adcdd29efca8907e8122d17aa2849aaaef5240794"
+    },
+    {
+      "name": "setup-ci-site.log",
+      "bytes": 1562,
+      "sha256": "cab9afbff6e3d289f3773bb910ed0b56835f3dab84d1021e2c96bf638aded67c"
+    }
+  ],
+  "graph": {
+    "original_module_passed": 21,
+    "bounds_deadline_passed": 36,
+    "authored_star_successes": 32,
+    "original_deadline_ms": 400,
+    "source_sha256": "37f9c58d8b8966772f8b7b45e5a6450ddc6a82b63a31fa096b3c032778711641",
+    "runtime_and_tests_unchanged": true,
+    "original_full_traceback_pending": true
+  },
+  "bundle": {
+    "bytes": 30560,
+    "sha256": "ff2073314d790fb234e4047be37af98cd639129e88999803b1997989133e2a66",
+    "git_bundle_verify_exit": 0,
+    "advertised_heads": [
+      "fd2692a2dddf95ce16ef8f846ecb08fa8cb3e64a refs/heads/repair/integration-373-20261128",
+      "fd56594f09f7828378d1b5f421ebda79dc340cf6 refs/heads/repair/integration-374-20261128",
+      "e07dac59bf191af748ec3971139638e066aefe31 refs/heads/repair/integration-375-20261128",
+      "4b8a9b2d288517b7b8028cb94f926b3ba18b6dff refs/heads/repair/integration-376-20261128",
+      "1ebd4c1015cd07f51e7caf0642dfa518f4541005 refs/heads/repair/integration-378-20261128",
+      "193868aa6e2eb153596d6e929e6d28805eab1563 refs/heads/repair/integration-379-20261128",
+      "b3ddb249a2da826174f2b639cc97737a61b7e81e refs/heads/repair/integration-combined-20261128",
+      "b3ddb249a2da826174f2b639cc97737a61b7e81e refs/heads/repair/integration-records-20261128"
+    ],
+    "prerequisite_count": 14,
+    "dependent_bundle_not_standalone": true,
+    "strict_index_pack_exit": 0,
+    "verify_pack_exit": 0,
+    "pack_object_count": 148,
+    "all_advertised_head_commits_present_in_pack": true
+  },
+  "six_combined_source_mappings": [
+    {
+      "local": "7b4e11fae5fecb717ddd1ad335e796b2cedd87c2",
+      "remote": "31c61e2fa7643da6d722eddd40afe39ee4dfad1d",
+      "tree": "3d8e3b37a8e7e3bf865c6ba47f008a9e9f25b92c",
+      "parents": [
+        "fc6746ded4997c50b5d7a5a8ae6b212a60495497",
+        "c9e4d7d94600b99eaae9d6df50df87629b43fce3"
+      ]
+    },
+    {
+      "local": "f4f0ca6f7c7a20f5697f1ff720c6bc10c6d4dd3b",
+      "remote": "ee63340556c6b6c5ccbadbeb16a4ae08da6d6eec",
+      "tree": "2deba706a29fa057e385bcfd5052e8bd9bf49156",
+      "parents": [
+        "31c61e2fa7643da6d722eddd40afe39ee4dfad1d",
+        "f5899efc8ba625553fdd4b5cc1b0fe85e95d7b07"
+      ]
+    },
+    {
+      "local": "79e8a55f3529c2b7d6e9c66307e4de24d47c3dff",
+      "remote": "153d81ec6e08289b8c41468ad41d72c25a6ce43c",
+      "tree": "e6ec41619215300b85dfe353cf13afb99e3ec580",
+      "parents": [
+        "ee63340556c6b6c5ccbadbeb16a4ae08da6d6eec",
+        "4daa039bdbbfb4c56c150da0339c64a92a50e1f7"
+      ]
+    },
+    {
+      "local": "9a6ce05d1fe53fdceab2044363eb7bcc4910e6e5",
+      "remote": "c0f7c6132377a18d428c5ac217e0bf0e67059f90",
+      "tree": "ccf76018212e392a0065f7f3c38cb4030bac898a",
+      "parents": [
+        "153d81ec6e08289b8c41468ad41d72c25a6ce43c",
+        "a815c100d584f17559ef756a821ac3d4eb8f1d39"
+      ]
+    },
+    {
+      "local": "1595cdbe75912fab9fff3c214a9379b7f358b244",
+      "remote": "6c5a4a200726ac7f629127a5240196822b163701",
+      "tree": "3c5074d73bd382e958c5244a5fda89f6695877e0",
+      "parents": [
+        "c0f7c6132377a18d428c5ac217e0bf0e67059f90",
+        "bd88df46d603148093a9f0fe82975106090dee16"
+      ]
+    },
+    {
+      "local": "b3ddb249a2da826174f2b639cc97737a61b7e81e",
+      "remote": "7d631863a831f60a08f9da03ba919b8051a38bed",
+      "tree": "af33a719edc526693cde0521e6173a50754d0224",
+      "parents": [
+        "6c5a4a200726ac7f629127a5240196822b163701",
+        "2ac6432ad0c567db734a76ecb5be02e2a97266d0"
+      ]
+    }
+  ],
+  "acceptance": {
+    "publication_to_request_automatic_CI_is_not_merge_acceptance": true,
+    "main_merge_eligible": false,
+    "release_ready": false,
+    "fully_accepted": false,
+    "full_local_result_still_unqualified": true,
+    "new_complete_record_tree_requires_fresh_hosted_artifacts": true,
+    "manual_native_signing_dependency_accuracy_holds_retained": true
+  },
+  "findings": [],
+  "source_index_or_remote_mutations": false,
+  "tests_executed_by_this_reviewer_in_delta_review": false,
+  "completed_at": "2026-11-29T03:20:42.972465+00:00",
+  "initial_delta_tree": "ef3572321ef0088b0b0ef682ba04d690852b1420",
+  "final_wording_correction": {
+    "description": "Coordinator corrected durable-evidence task count from nine to ten.",
+    "only_change_since_initial_delta_tree": true
+  },
+  "fresh_github_commit_metadata": {
+    "method": "GitHub git/commits endpoints fetched read-only during this review",
+    "commits": [
+      {
+        "sha": "31c61e2fa7643da6d722eddd40afe39ee4dfad1d",
+        "tree": "3d8e3b37a8e7e3bf865c6ba47f008a9e9f25b92c",
+        "parents": [
+          "fc6746ded4997c50b5d7a5a8ae6b212a60495497",
+          "c9e4d7d94600b99eaae9d6df50df87629b43fce3"
+        ]
+      },
+      {
+        "sha": "ee63340556c6b6c5ccbadbeb16a4ae08da6d6eec",
+        "tree": "2deba706a29fa057e385bcfd5052e8bd9bf49156",
+        "parents": [
+          "31c61e2fa7643da6d722eddd40afe39ee4dfad1d",
+          "f5899efc8ba625553fdd4b5cc1b0fe85e95d7b07"
+        ]
+      },
+      {
+        "sha": "153d81ec6e08289b8c41468ad41d72c25a6ce43c",
+        "tree": "e6ec41619215300b85dfe353cf13afb99e3ec580",
+        "parents": [
+          "ee63340556c6b6c5ccbadbeb16a4ae08da6d6eec",
+          "4daa039bdbbfb4c56c150da0339c64a92a50e1f7"
+        ]
+      },
+      {
+        "sha": "c0f7c6132377a18d428c5ac217e0bf0e67059f90",
+        "tree": "ccf76018212e392a0065f7f3c38cb4030bac898a",
+        "parents": [
+          "153d81ec6e08289b8c41468ad41d72c25a6ce43c",
+          "a815c100d584f17559ef756a821ac3d4eb8f1d39"
+        ]
+      },
+      {
+        "sha": "6c5a4a200726ac7f629127a5240196822b163701",
+        "tree": "3c5074d73bd382e958c5244a5fda89f6695877e0",
+        "parents": [
+          "c0f7c6132377a18d428c5ac217e0bf0e67059f90",
+          "bd88df46d603148093a9f0fe82975106090dee16"
+        ]
+      },
+      {
+        "sha": "7d631863a831f60a08f9da03ba919b8051a38bed",
+        "tree": "af33a719edc526693cde0521e6173a50754d0224",
+        "parents": [
+          "6c5a4a200726ac7f629127a5240196822b163701",
+          "2ac6432ad0c567db734a76ecb5be02e2a97266d0"
+        ]
+      }
+    ],
+    "all_six_tree_and_ordered_parent_mappings_exact": true
+  },
+  "index_and_worktree_match_reviewed_tree": true,
+  "decision": "The supplemental records truthfully retain failures, distinguish confirmed environment repair from the unreproduced graph result, preserve all original history and source, and verify the local commit bundle and exact remote counterpart mappings. Clear to record/publish this qualification candidate under existing authorization; no main merge or final acceptance is approved.",
+  "remaining_acceptance": [
+    "Obtain and retain the original full-suite traceback; original full result remains unqualified.",
+    "AF_UNIX executor denial remains an explicit failed local control; no skip or permission bypass is authorized by this review.",
+    "The graph original full-run failure remains unreproduced and unclassified; passing standalone controls do not erase it.",
+    "Every applicable final-tree hosted gate, independent artifact-byte verification and required review must complete before main integration.",
+    "Manual Windows accessibility, disconnected non-admin runtime, signing/trust, dependency closure and broader accuracy requirements remain open."
+  ],
+  "written_files": [
+    "evidence-worker-b/final-record-delta-review.json"
+  ]
+}

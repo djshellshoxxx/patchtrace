@@ -1,0 +1,553 @@
+{
+  "source": "/workspace/scratch/64a8cb56262c/worktrees/integration/src/patchtrace/callgraph/layout.py",
+  "source_sha256": "37f9c58d8b8966772f8b7b45e5a6450ddc6a82b63a31fa096b3c032778711641",
+  "budget_ms": 400,
+  "hard_nodes": 2000,
+  "edge_cap": 8000,
+  "observations": [
+    {
+      "nodes": 500,
+      "repetition": 0,
+      "outcome": "success",
+      "wall_seconds": 0.006202091000886867,
+      "cpu_seconds": 0.006205189999999999,
+      "geometry_sha256": "a7262d94879ccee797a6cc6227f03eb9047cbff5072dadb891f7424db4003c95"
+    },
+    {
+      "nodes": 500,
+      "repetition": 1,
+      "outcome": "success",
+      "wall_seconds": 0.005326090999005828,
+      "cpu_seconds": 0.005328841000000001,
+      "geometry_sha256": "a7262d94879ccee797a6cc6227f03eb9047cbff5072dadb891f7424db4003c95"
+    },
+    {
+      "nodes": 500,
+      "repetition": 2,
+      "outcome": "success",
+      "wall_seconds": 0.005499211998539977,
+      "cpu_seconds": 0.005501507000000017,
+      "geometry_sha256": "a7262d94879ccee797a6cc6227f03eb9047cbff5072dadb891f7424db4003c95"
+    },
+    {
+      "nodes": 500,
+      "repetition": 3,
+      "outcome": "success",
+      "wall_seconds": 0.005466202001116471,
+      "cpu_seconds": 0.0054687479999999955,
+      "geometry_sha256": "a7262d94879ccee797a6cc6227f03eb9047cbff5072dadb891f7424db4003c95"
+    },
+    {
+      "nodes": 500,
+      "repetition": 4,
+      "outcome": "success",
+      "wall_seconds": 0.005824382998980582,
+      "cpu_seconds": 0.005826899999999996,
+      "geometry_sha256": "a7262d94879ccee797a6cc6227f03eb9047cbff5072dadb891f7424db4003c95"
+    },
+    {
+      "nodes": 500,
+      "repetition": 5,
+      "outcome": "success",
+      "wall_seconds": 0.005374595002649585,
+      "cpu_seconds": 0.005376752000000012,
+      "geometry_sha256": "a7262d94879ccee797a6cc6227f03eb9047cbff5072dadb891f7424db4003c95"
+    },
+    {
+      "nodes": 500,
+      "repetition": 6,
+      "outcome": "success",
+      "wall_seconds": 0.0056850610017136205,
+      "cpu_seconds": 0.005688244000000009,
+      "geometry_sha256": "a7262d94879ccee797a6cc6227f03eb9047cbff5072dadb891f7424db4003c95"
+    },
+    {
+      "nodes": 500,
+      "repetition": 7,
+      "outcome": "success",
+      "wall_seconds": 0.011139936999825295,
+      "cpu_seconds": 0.011142910999999978,
+      "geometry_sha256": "a7262d94879ccee797a6cc6227f03eb9047cbff5072dadb891f7424db4003c95"
+    },
+    {
+      "nodes": 1000,
+      "repetition": 0,
+      "outcome": "success",
+      "wall_seconds": 0.011289522997685708,
+      "cpu_seconds": 0.011291691999999992,
+      "geometry_sha256": "e6b5dadc49cad3afe05ccff8d35f46b1039e692fab6469beb5d4c96110d4edd4"
+    },
+    {
+      "nodes": 1000,
+      "repetition": 1,
+      "outcome": "success",
+      "wall_seconds": 0.017132843000581488,
+      "cpu_seconds": 0.017136127999999973,
+      "geometry_sha256": "e6b5dadc49cad3afe05ccff8d35f46b1039e692fab6469beb5d4c96110d4edd4"
+    },
+    {
+      "nodes": 1000,
+      "repetition": 2,
+      "outcome": "success",
+      "wall_seconds": 0.011309022000205005,
+      "cpu_seconds": 0.011311651000000034,
+      "geometry_sha256": "e6b5dadc49cad3afe05ccff8d35f46b1039e692fab6469beb5d4c96110d4edd4"
+    },
+    {
+      "nodes": 1000,
+      "repetition": 3,
+      "outcome": "success",
+      "wall_seconds": 0.011055178998503834,
+      "cpu_seconds": 0.011058245999999994,
+      "geometry_sha256": "e6b5dadc49cad3afe05ccff8d35f46b1039e692fab6469beb5d4c96110d4edd4"
+    },
+    {
+      "nodes": 1000,
+      "repetition": 4,
+      "outcome": "success",
+      "wall_seconds": 0.01177627699871664,
+      "cpu_seconds": 0.011780616999999993,
+      "geometry_sha256": "e6b5dadc49cad3afe05ccff8d35f46b1039e692fab6469beb5d4c96110d4edd4"
+    },
+    {
+      "nodes": 1000,
+      "repetition": 5,
+      "outcome": "success",
+      "wall_seconds": 0.016740721002861392,
+      "cpu_seconds": 0.01674464800000003,
+      "geometry_sha256": "e6b5dadc49cad3afe05ccff8d35f46b1039e692fab6469beb5d4c96110d4edd4"
+    },
+    {
+      "nodes": 1000,
+      "repetition": 6,
+      "outcome": "success",
+      "wall_seconds": 0.010946975999104325,
+      "cpu_seconds": 0.010949905999999954,
+      "geometry_sha256": "e6b5dadc49cad3afe05ccff8d35f46b1039e692fab6469beb5d4c96110d4edd4"
+    },
+    {
+      "nodes": 1000,
+      "repetition": 7,
+      "outcome": "success",
+      "wall_seconds": 0.010574253999948269,
+      "cpu_seconds": 0.01057667200000001,
+      "geometry_sha256": "e6b5dadc49cad3afe05ccff8d35f46b1039e692fab6469beb5d4c96110d4edd4"
+    },
+    {
+      "nodes": 1500,
+      "repetition": 0,
+      "outcome": "success",
+      "wall_seconds": 0.01929766700050095,
+      "cpu_seconds": 0.01930008600000005,
+      "geometry_sha256": "39f00e321e06763efcf87ef8be194de2e5f18234297af9e4f5d15c1df1e62b3b"
+    },
+    {
+      "nodes": 1500,
+      "repetition": 1,
+      "outcome": "success",
+      "wall_seconds": 0.017278823001106502,
+      "cpu_seconds": 0.017283345000000006,
+      "geometry_sha256": "39f00e321e06763efcf87ef8be194de2e5f18234297af9e4f5d15c1df1e62b3b"
+    },
+    {
+      "nodes": 1500,
+      "repetition": 2,
+      "outcome": "success",
+      "wall_seconds": 0.017061726000974886,
+      "cpu_seconds": 0.017064070000000042,
+      "geometry_sha256": "39f00e321e06763efcf87ef8be194de2e5f18234297af9e4f5d15c1df1e62b3b"
+    },
+    {
+      "nodes": 1500,
+      "repetition": 3,
+      "outcome": "success",
+      "wall_seconds": 0.01647904700075742,
+      "cpu_seconds": 0.016481807000000015,
+      "geometry_sha256": "39f00e321e06763efcf87ef8be194de2e5f18234297af9e4f5d15c1df1e62b3b"
+    },
+    {
+      "nodes": 1500,
+      "repetition": 4,
+      "outcome": "success",
+      "wall_seconds": 0.016788975000963546,
+      "cpu_seconds": 0.016791736000000057,
+      "geometry_sha256": "39f00e321e06763efcf87ef8be194de2e5f18234297af9e4f5d15c1df1e62b3b"
+    },
+    {
+      "nodes": 1500,
+      "repetition": 5,
+      "outcome": "success",
+      "wall_seconds": 0.025218653998308582,
+      "cpu_seconds": 0.025226103000000055,
+      "geometry_sha256": "39f00e321e06763efcf87ef8be194de2e5f18234297af9e4f5d15c1df1e62b3b"
+    },
+    {
+      "nodes": 1500,
+      "repetition": 6,
+      "outcome": "success",
+      "wall_seconds": 0.016884718999790493,
+      "cpu_seconds": 0.016888970999999975,
+      "geometry_sha256": "39f00e321e06763efcf87ef8be194de2e5f18234297af9e4f5d15c1df1e62b3b"
+    },
+    {
+      "nodes": 1500,
+      "repetition": 7,
+      "outcome": "success",
+      "wall_seconds": 0.022114314000646118,
+      "cpu_seconds": 0.022105144999999937,
+      "geometry_sha256": "39f00e321e06763efcf87ef8be194de2e5f18234297af9e4f5d15c1df1e62b3b"
+    },
+    {
+      "nodes": 2000,
+      "repetition": 0,
+      "outcome": "success",
+      "wall_seconds": 0.03331507299662917,
+      "cpu_seconds": 0.033319231999999976,
+      "geometry_sha256": "e1f9ef6c841968647e0f62f9443ef859e55dc2b08ff7e22d2211d902260bcb77"
+    },
+    {
+      "nodes": 2000,
+      "repetition": 1,
+      "outcome": "success",
+      "wall_seconds": 0.025229020000551827,
+      "cpu_seconds": 0.02523607700000008,
+      "geometry_sha256": "e1f9ef6c841968647e0f62f9443ef859e55dc2b08ff7e22d2211d902260bcb77"
+    },
+    {
+      "nodes": 2000,
+      "repetition": 2,
+      "outcome": "success",
+      "wall_seconds": 0.025103751999267843,
+      "cpu_seconds": 0.025108236999999978,
+      "geometry_sha256": "e1f9ef6c841968647e0f62f9443ef859e55dc2b08ff7e22d2211d902260bcb77"
+    },
+    {
+      "nodes": 2000,
+      "repetition": 3,
+      "outcome": "success",
+      "wall_seconds": 0.031744715000968426,
+      "cpu_seconds": 0.031730787000000094,
+      "geometry_sha256": "e1f9ef6c841968647e0f62f9443ef859e55dc2b08ff7e22d2211d902260bcb77"
+    },
+    {
+      "nodes": 2000,
+      "repetition": 4,
+      "outcome": "success",
+      "wall_seconds": 0.03392658600205323,
+      "cpu_seconds": 0.03393449500000001,
+      "geometry_sha256": "e1f9ef6c841968647e0f62f9443ef859e55dc2b08ff7e22d2211d902260bcb77"
+    },
+    {
+      "nodes": 2000,
+      "repetition": 5,
+      "outcome": "success",
+      "wall_seconds": 0.03882565200183308,
+      "cpu_seconds": 0.03883451900000001,
+      "geometry_sha256": "e1f9ef6c841968647e0f62f9443ef859e55dc2b08ff7e22d2211d902260bcb77"
+    },
+    {
+      "nodes": 2000,
+      "repetition": 6,
+      "outcome": "success",
+      "wall_seconds": 0.04957985700093559,
+      "cpu_seconds": 0.04958681099999995,
+      "geometry_sha256": "e1f9ef6c841968647e0f62f9443ef859e55dc2b08ff7e22d2211d902260bcb77"
+    },
+    {
+      "nodes": 2000,
+      "repetition": 7,
+      "outcome": "success",
+      "wall_seconds": 0.027397780999308452,
+      "cpu_seconds": 0.026140559000000008,
+      "geometry_sha256": "e1f9ef6c841968647e0f62f9443ef859e55dc2b08ff7e22d2211d902260bcb77"
+    }
+  ],
+  "summary": [
+    {
+      "nodes": 500,
+      "successes": 8,
+      "failures": 0,
+      "wall_min_seconds": 0.005326090999005828,
+      "wall_max_seconds": 0.011139936999825295,
+      "cpu_max_seconds": 0.011142910999999978,
+      "distinct_successful_geometries": 1
+    },
+    {
+      "nodes": 1000,
+      "successes": 8,
+      "failures": 0,
+      "wall_min_seconds": 0.010574253999948269,
+      "wall_max_seconds": 0.017132843000581488,
+      "cpu_max_seconds": 0.017136127999999973,
+      "distinct_successful_geometries": 1
+    },
+    {
+      "nodes": 1500,
+      "successes": 8,
+      "failures": 0,
+      "wall_min_seconds": 0.01647904700075742,
+      "wall_max_seconds": 0.025218653998308582,
+      "cpu_max_seconds": 0.025226103000000055,
+      "distinct_successful_geometries": 1
+    },
+    {
+      "nodes": 2000,
+      "successes": 8,
+      "failures": 0,
+      "wall_min_seconds": 0.025103751999267843,
+      "wall_max_seconds": 0.04957985700093559,
+      "cpu_max_seconds": 0.04958681099999995,
+      "distinct_successful_geometries": 1
+    }
+  ],
+  "profiled_with_real_budget": {
+    "outcome": "success",
+    "nodes": 2000,
+    "edges": 1999,
+    "notes": [],
+    "wall_seconds": 0.09661861199856503,
+    "cpu_seconds": 0.09660916600000014,
+    "guard_checks": 44001
+  },
+  "profile_functions": [
+    {
+      "function": "layout_graph",
+      "line": 112,
+      "calls": 1,
+      "self_seconds": 0.004821144,
+      "cumulative_seconds": 0.095084688
+    },
+    {
+      "function": "_build",
+      "line": 237,
+      "calls": 1,
+      "self_seconds": 0.003980916,
+      "cumulative_seconds": 0.059536885000000005
+    },
+    {
+      "function": "_coordinates",
+      "line": 328,
+      "calls": 1,
+      "self_seconds": 0.007636873000000001,
+      "cumulative_seconds": 0.032761781000000004
+    },
+    {
+      "function": "_assign_layers",
+      "line": 157,
+      "calls": 1,
+      "self_seconds": 0.004163298,
+      "cumulative_seconds": 0.014959591000000001
+    },
+    {
+      "function": "_separate",
+      "line": 356,
+      "calls": 8,
+      "self_seconds": 0.007813800000000001,
+      "cumulative_seconds": 0.014261703
+    },
+    {
+      "function": "_emit",
+      "line": 372,
+      "calls": 1,
+      "self_seconds": 0.0006992760000000001,
+      "cumulative_seconds": 0.010950092000000002
+    },
+    {
+      "function": "check",
+      "line": 89,
+      "calls": 44001,
+      "self_seconds": 0.006936684,
+      "cumulative_seconds": 0.010931623000000001
+    },
+    {
+      "function": "_bfs",
+      "line": 178,
+      "calls": 2,
+      "self_seconds": 0.00222833,
+      "cumulative_seconds": 0.006306744
+    },
+    {
+      "function": "_order",
+      "line": 264,
+      "calls": 1,
+      "self_seconds": 0.000664204,
+      "cumulative_seconds": 0.0060157000000000006
+    },
+    {
+      "function": "<genexpr>",
+      "line": 384,
+      "calls": 2000,
+      "self_seconds": 0.000478269,
+      "cumulative_seconds": 0.0050870310000000005
+    },
+    {
+      "function": "_crossings",
+      "line": 303,
+      "calls": 1,
+      "self_seconds": 0.0027868380000000002,
+      "cumulative_seconds": 0.004984576
+    },
+    {
+      "function": "_bounded",
+      "line": 102,
+      "calls": 2,
+      "self_seconds": 0.0017092980000000002,
+      "cumulative_seconds": 0.004659506
+    },
+    {
+      "function": "_edge",
+      "line": 391,
+      "calls": 1999,
+      "self_seconds": 0.002433283,
+      "cumulative_seconds": 0.004608762000000001
+    },
+    {
+      "function": "<genexpr>",
+      "line": 130,
+      "calls": 2000,
+      "self_seconds": 0.001054271,
+      "cumulative_seconds": 0.0030095340000000003
+    },
+    {
+      "function": "<genexpr>",
+      "line": 382,
+      "calls": 2001,
+      "self_seconds": 0.0011274380000000001,
+      "cumulative_seconds": 0.0028636710000000004
+    },
+    {
+      "function": "_drop_long_edges",
+      "line": 191,
+      "calls": 1,
+      "self_seconds": 0.000134654,
+      "cumulative_seconds": 0.002848385
+    },
+    {
+      "function": "__init__",
+      "line": 215,
+      "calls": 1,
+      "self_seconds": 0.002787683,
+      "cumulative_seconds": 0.002787683
+    },
+    {
+      "function": "<genexpr>",
+      "line": 199,
+      "calls": 2000,
+      "self_seconds": 0.000500463,
+      "cumulative_seconds": 0.0025630870000000004
+    },
+    {
+      "function": "cost",
+      "line": 195,
+      "calls": 1999,
+      "self_seconds": 0.000798485,
+      "cumulative_seconds": 0.0020626240000000003
+    },
+    {
+      "function": "link",
+      "line": 228,
+      "calls": 1999,
+      "self_seconds": 0.000726872,
+      "cumulative_seconds": 0.001763943
+    },
+    {
+      "function": "half",
+      "line": 233,
+      "calls": 5996,
+      "self_seconds": 0.000903342,
+      "cumulative_seconds": 0.001351975
+    },
+    {
+      "function": "<genexpr>",
+      "line": 350,
+      "calls": 23992,
+      "self_seconds": 0.00134558,
+      "cumulative_seconds": 0.00134558
+    },
+    {
+      "function": "<lambda>",
+      "line": 147,
+      "calls": 2000,
+      "self_seconds": 0.001163301,
+      "cumulative_seconds": 0.001267193
+    },
+    {
+      "function": "<genexpr>",
+      "line": 377,
+      "calls": 2001,
+      "self_seconds": 0.00043749,
+      "cumulative_seconds": 0.0010232610000000001
+    },
+    {
+      "function": "<genexpr>",
+      "line": 131,
+      "calls": 5997,
+      "self_seconds": 0.000795042,
+      "cumulative_seconds": 0.001016917
+    },
+    {
+      "function": "<lambda>",
+      "line": 166,
+      "calls": 2000,
+      "self_seconds": 0.000733474,
+      "cumulative_seconds": 0.0008500350000000001
+    },
+    {
+      "function": "<genexpr>",
+      "line": 123,
+      "calls": 2001,
+      "self_seconds": 0.000254141,
+      "cumulative_seconds": 0.000361014
+    },
+    {
+      "function": "_positions",
+      "line": 286,
+      "calls": 1,
+      "self_seconds": 0.00027279100000000004,
+      "cumulative_seconds": 0.00027324200000000004
+    },
+    {
+      "function": "<lambda>",
+      "line": 384,
+      "calls": 1999,
+      "self_seconds": 0.00016226900000000001,
+      "cumulative_seconds": 0.00016226900000000001
+    },
+    {
+      "function": "<genexpr>",
+      "line": 255,
+      "calls": 1999,
+      "self_seconds": 0.00011064700000000001,
+      "cumulative_seconds": 0.00011064700000000001
+    },
+    {
+      "function": "<lambda>",
+      "line": 383,
+      "calls": 2000,
+      "self_seconds": 9.2769e-05,
+      "cumulative_seconds": 9.2769e-05
+    },
+    {
+      "function": "_budget",
+      "line": 96,
+      "calls": 5,
+      "self_seconds": 7.551e-06,
+      "cumulative_seconds": 9.433000000000001e-06
+    },
+    {
+      "function": "__init__",
+      "line": 84,
+      "calls": 1,
+      "self_seconds": 5.088e-06,
+      "cumulative_seconds": 8.353000000000001e-06
+    },
+    {
+      "function": "<genexpr>",
+      "line": 154,
+      "calls": 1,
+      "self_seconds": 3.1e-07,
+      "cumulative_seconds": 3.1e-07
+    }
+  ],
+  "limitation": "Profiling and guard instrumentation add overhead. No time/work cap was raised, frozen or removed. No artificial concurrent CPU load was introduced into the shared full-suite workspace."
+}
