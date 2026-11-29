@@ -213,6 +213,7 @@ These amendments describe candidate implementation, not acceptance on main. Cite
 | File | Contract basis | Owner | Candidate scope and acceptance boundary |
 |---|---|---|---|
 | `docs/specs/panels/graph-layout.md` | WB2 G6 layout amendment | `callgraph/layout.py`, `callgraph/panel_data.py`, `callgraph/panel_qt.py`, `gui/graph_view.py` and `gui/qt/canvas.py` | Bounded deterministic layered layout, directed routes, font-scaled rendering and stale-result refusal for the Calls panel. Existing graph evidence and export remain authoritative; exact-source hosted, native Windows DPI and accessibility acceptance remain separate. |
+| `docs/specs/panels/strings-composition.md` | WB3 composition amendment | `strings/compose.py`, `strings/cli.py`, `strings/panel.py`, `strings/qt_panel.py` and `intelligence/tools/snapshot.py` | Shared CLI/dock comparison, explicit stored-source and anchor choices, owner-thread capture and atomic displayed-result ownership. Existing evidence and export contracts remain unchanged; exact-source hosted and native Windows accessibility acceptance remain separate. |
 
 ## PW-01 recovered implementation contract (2026-11-27)
 
