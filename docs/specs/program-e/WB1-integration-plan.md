@@ -47,10 +47,26 @@ Workers receive copied project/root/source values only. Project, orientation,
 row and filesystem changes invalidate reusable captures; a sidecar-dependent
 capture is revalidated before reuse even when no database row changed.
 Late callbacks cannot replace newer state or activate a stale locator.
+Desktop project copies are bounded before allocation to 100,000 visited values,
+64 levels and 16 MiB of conservative text/byte storage. Unsupported values or a
+limit refuse submission with a typed Search error. Every submitted operation
+captures its project/source receipt; the result callback rechecks that receipt
+on the owner thread. A changed source, project or selected service drops the
+completion and requests a fresh search. The receipt bound to visible rows stays
+separate from a pending replacement request and is checked again at navigation.
+Existing cancellation, saved-query generation and project-switch behavior stay
+in force. Store-owning objects cannot be reachable from a worker request.
 
 Unavailable or incomplete sources carry explicit group coverage. An unreadable
 advisory/CVE row cannot become a partial searchable set that implies missing
-text; tool absence claims still require comparable admitted runs and complete
+text. Production capture failures participate in overall status even when the
+query has no kind filter: a failed relevant retained source makes the result
+partial, including when other sources contain hits. Optional sources that have
+never produced output keep their existing explicit coverage entry; they are
+not promoted to checked empty evidence. Explicit kind filters retain their
+existing relevant-source coverage rule. The generic service accepts captured
+required-group names so this production rule does not change its existing
+core-only/injected source population. Tool absence claims still require comparable admitted runs and complete
 group coverage. Secret redaction and source-specific segment identities remain
 in force. Verification uses authored stored records and synthetic PE bytes,
 including real SQLite and offscreen Qt journeys; native Windows and packaged
