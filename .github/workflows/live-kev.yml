@@ -23,6 +23,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   live-kev:
+    permissions:
+      contents: read
+      id-token: write
     name: live KEV probe (ubuntu-latest)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -35,6 +38,7 @@ jobs:
           python-version: '3.12'
       - run: "python -m pip install --only-binary=:all: -e ."
       - name: Probe the sources through the CLI
+        id: mergify_check_1
         shell: bash
         env:
           PROBE_SOURCES: ${{ inputs.sources }}
@@ -52,3 +56,18 @@ jobs:
           name: live-kev
           path: build/live-status/kev-catalog.json
           if-no-files-found: warn
+      - name: Prepare coarse Mergify check results
+        id: mergify_checks
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (steps.mergify_check_1.outcome == 'success' || steps.mergify_check_1.outcome == 'failure')
+        env:
+          MERGIFY_CHECK_SUITE: live-kev checks
+          MERGIFY_CHECKS: >-
+            [{"name":"Live KEV probe","outcome":"${{ steps.mergify_check_1.outcome }}","evidence":{"path":"build/live-status/kev-catalog.json","kind":"status"}}]
+        run: python tools/ci/mergify_junit.py --output build/mergify/checks.xml
+      - name: Upload check results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && steps.mergify_checks.outputs.has_report == 'true' && hashFiles('build/mergify/checks.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/checks.xml
+          test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}
+          job_name: live-kev checks

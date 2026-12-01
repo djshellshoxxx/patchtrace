@@ -9,9 +9,11 @@ the shared application `tests/conftest.py`, whose automatic KEV fixture imports
 application modules. A clean site-only environment therefore fails before a
 site test runs because `pydantic` is absent.
 
-This change applies only to the Pages dependency-install and site-test commands.
-Action references, push/path triggers, permissions, artifact upload, deployment
-environment, and the `[no deploy]` condition retain their existing behavior.
+This contract applies to the Pages dependency installation and isolated site tests.
+Mergify reporting additionally grants `id-token: write` to the build job alongside
+`contents: read`; deployment permissions remain separate. Action references,
+push/path triggers, artifact upload, deployment environment, and the `[no deploy]`
+condition retain their existing behavior.
 The application's ordinary test invocation and shared fixtures stay unchanged.
 
 ## Dependency installation
@@ -48,6 +50,26 @@ The existing screenshot-regeneration test requires the application GUI and
 may report its existing PySide6-unavailable skip in a site-only environment.
 This is separate from the site build and must remain visible in results;
 site-only execution does not establish native GUI or screen-reader acceptance.
+
+## Mergify result reporting
+
+The unchanged site-test command receives only
+`PYTEST_ADDOPTS=--junitxml=build/mergify/pages-build.xml` on its own step.
+Pytest's built-in JUnit reporter works with plugin autoloading disabled and
+adds no test-client dependency. The native Mergify pytest plugin can apply
+remote quarantine, team-skips and retry policy; a report uploaded after pytest
+finishes preserves the owner's requirement that test selection and outcomes
+remain unchanged.
+
+The subsequent SHA-pinned `mergifyio/gha-mergify-ci` v33 action installs its
+Mergify CLI 2026.11.26 and uploads this report under `pages/build`. It runs after
+success or failure only when the report exists and the run is not a fork pull
+request, and receives the original test-step outcome. No `continue-on-error`,
+token input or `MERGIFY_TOKEN` is added. The action exchanges the job's GitHub
+ID token; uploads require a matching Mergify trust policy and Test Engine
+enabled for this repository. Original dependency locks, installation command,
+runtime, test command, deployment gate and deploy-job permissions remain
+unchanged.
 
 ## Verification
 

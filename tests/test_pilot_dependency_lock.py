@@ -58,6 +58,7 @@ def test_pilot_bootstrap_requires_hashes_and_keeps_dependency_resolution():
     assert not installs[1].has_boundary
     workflow = yaml.safe_load(source)
     job = workflow['jobs']['evaluate']
+    assert job['permissions'] == {'contents': 'read', 'id-token': 'write'}
     first_install = next(step for step in job['steps'] if 'run' in step)
     assert set(first_install) == {'run'}
     assert 'env' not in workflow and 'env' not in job
@@ -72,11 +73,26 @@ def test_pilot_keeps_manual_advisory_scope_and_existing_evaluation_commands():
     assert set(workflow['jobs']) == {'evaluate'}
     job = workflow['jobs']['evaluate']
     assert job['runs-on'] == 'ubuntu-latest' and job['timeout-minutes'] == 30
-    assert len(job['steps']) == 8 and len(runs) == 5
+    assert len(job['steps']) == 9 and len(runs) == 5
     assert runs[1] == 'python -m pip install -e .'
     assert runs[2] == ('mkdir -p out\n'
                        'sha256sum docs/plans/pilot-preregistration-v1.md | tee out/prereg.sha256\n')
     assert runs[3] == ('python -m pytest tests/test_pilot_eval_metrics.py '
                        'tests/test_pilot_eval_gate.py -q -p no:cacheprovider')
     assert "gate={'status': 'not-evaluated', 'conditions': {}}" in runs[4]
+    tests = job['steps'][5]
+    assert tests['id'] == 'tests'
+    assert tests['env'] == {'PYTEST_ADDOPTS': '--junitxml=build/mergify/pilot-evaluate.xml'}
+    upload = job['steps'][6]
+    assert upload['uses'] == 'mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b'
+    assert upload['with'] == {
+        'report_path': 'build/mergify/pilot-evaluate.xml',
+        'test_step_outcome': '${{ steps.tests.outcome }}',
+        'job_name': 'pilot-eval/evaluate',
+    }
+    assert upload['if'] == (
+        '(success() || failure()) && (!github.event.pull_request || '
+        'github.event.pull_request.head.repo.full_name == github.repository) && '
+        "hashFiles('build/mergify/pilot-evaluate.xml') != ''")
+    assert all('continue-on-error' not in step for step in job['steps'])
     assert job['steps'][-1]['with'] == {'name': 'pilot-eval', 'path': 'out/'}

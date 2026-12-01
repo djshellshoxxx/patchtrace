@@ -20,6 +20,7 @@ ALLOWED_ACTIONS = {
     'actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065',
     'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
     'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093',
+    'mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b',
 }
 JOBS = ('corpus', 'bench-windows', 'report')
 
@@ -55,7 +56,11 @@ def test_it_is_advisory_the_windows_leg_cannot_fail_the_run_and_the_report_is_ne
 
 def test_least_privilege_and_bounded_runs(doc):
     assert doc['permissions'] == {'contents': 'read'}
-    assert not [j for j, job in doc['jobs'].items() if 'permissions' in job]
+    scoped = {name: job['permissions'] for name, job in doc['jobs'].items() if 'permissions' in job}
+    assert scoped == {
+        'corpus': {'contents': 'read', 'id-token': 'write'},
+        'bench-windows': {'contents': 'read', 'id-token': 'write'},
+    }
     assert all(job['timeout-minutes'] <= 180 for job in doc['jobs'].values())
 
 

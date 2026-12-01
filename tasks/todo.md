@@ -1,3 +1,16 @@
+## Mergify Test Engine reporting (2026-12-01)
+
+- [x] Inventory every fixed pytest, indirect Qt, custom assertion/fuzz and packaged acceptance job.
+- [x] Add post-test JUnit uploads with per-job OIDC and pinned CLI 2026.11.26, preserving original execution and outcomes.
+- [x] Complete focused validation and independent comparison against main `9cb7eff21aaf8fc2aca5cf9899a9ce693593f49f`.
+- [ ] Record full-suite and exact-head hosted outcomes in the setup pull request; receipt is not implied by green tests.
+- [ ] Confirm repository-scoped Mergify OIDC trust and Test Engine activation, then classify every changed leg as received, not run, failed upload, or nothing sent.
+
+Branch: `mergify/test-engine-setup`. No release, deployment or main merge is requested.
+Discretionary Codex agent commands have no fixed test contract and cannot be
+guaranteed by this integration. Existing pure acquisition/build-data/report and
+publication jobs retain their original behavior. [Contract](../docs/specs/mergify-check-reporting.md).
+
 ## PW-01 full-application gate attempt (2026-11-27)
 
 The clean integrated inventory source reached 41% of full offscreen pytest before SIGKILL (-9), after 930.203 seconds. No failure marker was reported before termination; no final summary exists. The signal origin is unestablished and this gate remains incomplete. The earlier attempt hit ENOSPC in its verification harness. Exact source/command/progress/memory evidence is retained in `docs/engineering/evidence/inventory-recovery-20261127/`; see the full explanation in `docs/engineering/inventory-recovery-20261127.md`. Current-head hosted/native qualification is still required.

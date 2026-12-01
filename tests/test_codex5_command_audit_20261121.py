@@ -208,17 +208,18 @@ def test_missing_yaml_dependency_is_an_import_failure(monkeypatch: pytest.Monkey
 
 
 def test_actual_workflow_scan_matches_reviewed_source_census() -> None:
+    # Mergify adds only stdlib report converters; installer commands and boundaries stay unchanged.
     expected = {
-        "backend-bundle.yml": (26, 3, 2), "codex-cloud.yml": (1, 0, 0),
-        "corpus-tier-r.yml": (19, 6, 6), "diff-and-score.yml": (6, 1, 1),
-        "live-backend.yml": (8, 1, 1), "live-bindiff.yml": (6, 1, 1),
+        "backend-bundle.yml": (30, 3, 2), "codex-cloud.yml": (1, 0, 0),
+        "corpus-tier-r.yml": (22, 6, 6), "diff-and-score.yml": (7, 1, 1),
+        "live-backend.yml": (9, 1, 1), "live-bindiff.yml": (6, 1, 1),
         "live-capa.yml": (5, 1, 1), "live-intel-tools.yml": (10, 2, 2),
-        "live-kbc.yml": (3, 1, 1), "live-kev.yml": (3, 1, 1),
-        "live-nvd.yml": (3, 1, 1), "live-rizin.yml": (7, 1, 1),
-        "live-unified.yml": (9, 2, 2), "nightly-fuzz.yml": (5, 2, 2),
-        "optional-deps.yml": (2, 1, 1), "pages.yml": (3, 1, 0),
-        "pilot-eval.yml": (5, 2, 1), "qa-windows.yml": (37, 4, 4),
-        "unified-corpus.yml": (17, 3, 3), "unified-live-gates.yml": (26, 7, 7),
+        "live-kbc.yml": (4, 1, 1), "live-kev.yml": (4, 1, 1),
+        "live-nvd.yml": (4, 1, 1), "live-rizin.yml": (8, 1, 1),
+        "live-unified.yml": (11, 2, 2), "nightly-fuzz.yml": (7, 2, 2),
+        "optional-deps.yml": (3, 1, 1), "pages.yml": (3, 1, 0),
+        "pilot-eval.yml": (5, 2, 1), "qa-windows.yml": (41, 4, 4),
+        "unified-corpus.yml": (19, 3, 3), "unified-live-gates.yml": (29, 7, 7),
         "winbindex-pairs.yml": (3, 1, 1),
     }
     actual = {}

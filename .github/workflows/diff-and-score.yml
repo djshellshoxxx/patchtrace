@@ -193,6 +193,10 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
   score:
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     name: score and receipts
     needs: [plan, diff]
     if: ${{ always() && needs.plan.result == 'success' }}
@@ -246,8 +250,24 @@ jobs:
           retention-days: 90
           if-no-files-found: ignore
       - name: Fail when scoring failed or was blocked
+        id: mergify_score_verdict
         if: ${{ steps.score.outputs.rc != '0' }}
         shell: bash
         env:
           RC: ${{ steps.score.outputs.rc }}
         run: exit "${RC:-2}"
+      - name: Prepare coarse Mergify check results
+        id: mergify_checks
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (steps.score.outcome == 'success' || steps.score.outcome == 'failure' || steps.mergify_score_verdict.outcome == 'failure')
+        env:
+          MERGIFY_CHECK_SUITE: score checks (L3)
+          MERGIFY_CHECKS: >-
+            [{"name":"L3 scored-case acceptance (BLOCKED excluded)","outcome":"${{ steps.mergify_score_verdict.outcome == 'failure' && 'failure' || steps.score.outcome }}","evidence":{"path":"build/receipts/scorerun-results.json","kind":"scorerun"}}]
+        run: python tools/ci/mergify_junit.py --output build/mergify/checks.xml
+      - name: Upload check results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && steps.mergify_checks.outputs.has_report == 'true' && hashFiles('build/mergify/checks.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/checks.xml
+          test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}
+          job_name: score checks (L3)

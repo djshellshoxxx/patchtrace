@@ -16,6 +16,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   live-rizin:
+    permissions:
+      contents: read
+      id-token: write
     name: live rz-diff (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -82,6 +85,7 @@ jobs:
           cl /nologo /LD /Od /GS- tests\fixtures\old.c /Fo:pe\ /Fe:pe\old.dll
           cl /nologo /LD /Od /GS- tests\fixtures\new.c /Fo:pe\ /Fe:pe\new.dll
       - name: Run live rz-diff check
+        id: mergify_check_1
         shell: bash
         run: >-
           python tools/live_rzdiff_check.py "$RZ_DIFF" pe/old.dll pe/new.dll "live-rzdiff-${{ runner.os }}.json"
@@ -98,3 +102,18 @@ jobs:
           name: live-rzdiff-${{ runner.os }}
           path: live-rzdiff-${{ runner.os }}.json
           if-no-files-found: warn
+      - name: Prepare coarse Mergify check results
+        id: mergify_checks
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (steps.mergify_check_1.outcome == 'success' || steps.mergify_check_1.outcome == 'failure')
+        env:
+          MERGIFY_CHECK_SUITE: live-rizin checks (${{ matrix.os }})
+          MERGIFY_CHECKS: >-
+            [{"name":"Live rz-diff acceptance","outcome":"${{ steps.mergify_check_1.outcome }}","evidence":{"path":"live-rzdiff-${{ runner.os }}.json","kind":"status"}}]
+        run: python tools/ci/mergify_junit.py --output build/mergify/checks.xml
+      - name: Upload check results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && steps.mergify_checks.outputs.has_report == 'true' && hashFiles('build/mergify/checks.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/checks.xml
+          test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}
+          job_name: live-rizin checks (${{ matrix.os }})

@@ -21,6 +21,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   live-bindiff:
+    permissions:
+      contents: read
+      id-token: write
     name: live BinDiff (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -62,9 +65,21 @@ jobs:
         shell: bash
         run: python tools/provision_bindiff.py --os ${{ matrix.pin_os }} ${{ matrix.provision_flags }} --github-env "$GITHUB_ENV"
       - name: Live BinDiff tests (records passed / failed / blocked)
+        id: live-tests
         continue-on-error: ${{ matrix.advisory }}
         shell: bash
+        env:
+          PYTEST_ADDOPTS: --junitxml=build/mergify/live-bindiff.xml
         run: python -m pytest -m live_bindiff -rA tests/test_live_bindiff.py
+      - name: Upload live BinDiff results to Mergify
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && hashFiles('build/mergify/live-bindiff.xml') != ''
+        # Match the original test step so advisory Windows failures stay advisory.
+        continue-on-error: ${{ matrix.advisory }}
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/live-bindiff.xml
+          job_name: live-bindiff (${{ matrix.os }})
+          test_step_outcome: ${{ steps.live-tests.outcome }}
       - name: Live status summary
         if: always()
         shell: bash

@@ -210,3 +210,9 @@ These entries describe the separate follow-up candidate and do not establish acc
 | File | Alias | Owner | Scope |
 |---|---|---|---|
 | `docs/specs/kb-file-inventory-csv.md` | PW-01 | KB correlation inventory adapters | Bounded CSV and inert support links, immutable original-source replay, explicit filename selection, CLI and Qt. Synthetic acceptance does not establish live-source or release acceptance. |
+
+## CI result reporting (2026-12-01)
+
+| File | Alias | Owner | Scope |
+|---|---|---|---|
+| `docs/specs/mergify-check-reporting.md` | SPEC-CI-MERGIFY-REPORTING-01 (proposed; cite by path) | GitHub Actions test jobs and `tools/ci/mergify_junit.py` | Post-test JUnit uploads through repository-scoped OIDC, preserving original test commands, selection, runtimes and outcomes; custom harness cases are explicitly coarse, and hosted receipt remains a separate verification gate. |

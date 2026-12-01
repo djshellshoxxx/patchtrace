@@ -93,11 +93,11 @@ def test_every_job_has_timeout():
     assert not missing, missing
 
 
-def test_pages_build_has_read_only_permissions():
+def test_pages_build_has_read_only_contents_and_reporting_oidc_permissions():
     source = (WORKFLOWS / 'pages.yml').read_text(encoding='utf-8')
     build = job_blocks(source)['build']
-    assert re.search(r'^    permissions:\n      contents: read\s*$', build, re.MULTILINE)
-    assert not re.search(r'^      (?:pages|id-token): write', build, re.MULTILINE)
+    assert re.search(r'^    permissions:\n      contents: read\n      id-token: write\s*$', build, re.MULTILINE)
+    assert not re.search(r'^      pages: write', build, re.MULTILINE)
 
 
 def test_workflows_declare_permissions():

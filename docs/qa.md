@@ -1,3 +1,33 @@
+# Mergify Test Engine reporting setup (2026-12-01)
+
+Branch `mergify/test-engine-setup` starts at main
+`9cb7eff21aaf8fc2aca5cf9899a9ce693593f49f`. The integration covers 35 existing
+test-bearing job definitions in 19 workflows, including indirect Qt sessions,
+embedded package smoke checks, custom fuzz/native/corpus assertions and manual
+evaluation. It uses post-test JUnit uploads with the v33 action pinned to
+`2b8ec4bcd7ef231030755a0283008321e878fa4b` (default CLI 2026.11.26). The native
+pytest client was evaluated but excluded because it can apply remote skips and
+quarantine during execution. Test commands, selected suites, runtimes,
+dependency manifests and lockfiles are unchanged.
+
+Independent parsed comparison preserved all 376 original steps across the 47
+job definitions in the changed workflows; reporting additions leave original
+failure/advisory policies intact. Local focused verification: **347 passed,
+17 skipped, 2 existing strict CODEX-5 expected failures, 24 subtests passed**.
+Whole-tree Ruff and `git diff --check` passed. Isolated Pages tests matched with
+and without JUnit (248 passed, one existing GUI skip); the original pilot
+evaluation matched at 19 passed. Generated XML counts agree with those results.
+Custom report tests cover failed/blocked/missing evidence, process outcomes,
+bounded regular-file reads, no stale reports and no raw evidence serialization.
+
+The full offscreen application suite and exact-head hosted receipts are separate
+gates; the pull request records their actual outcomes. No Mergify policy or
+dashboard state is inferred from a green test. Organization OIDC trust and Test
+Engine enablement must permit uploads, and every changed matrix leg needs its
+own receipt or an explicit did-not-run explanation. No CLI authentication,
+secret creation, main merge, release or deployment is part of this setup.
+See [reporting contract](specs/mergify-check-reporting.md) for scope and limits.
+
 ## PW-01 full-application gate attempt (2026-11-27)
 
 The clean integrated inventory source reached 41% of full offscreen pytest before SIGKILL (-9), after 930.203 seconds. No failure marker was reported before termination; no final summary exists. The signal origin is unestablished and this gate remains incomplete. The earlier attempt hit ENOSPC in its verification harness. Exact source/command/progress/memory evidence is retained in `docs/engineering/evidence/inventory-recovery-20261127/`; see the full explanation in `docs/engineering/inventory-recovery-20261127.md`. Current-head hosted/native qualification is still required.

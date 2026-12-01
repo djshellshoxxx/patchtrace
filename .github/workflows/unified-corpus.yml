@@ -22,6 +22,9 @@ permissions:
   contents: read
 jobs:
   corpus:
+    permissions:
+      contents: read
+      id-token: write
     name: corpus build, A/A, mutants, bench and integrity tests (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -41,6 +44,7 @@ jobs:
       - name: Toolchain report (exit 3 means BLOCKED)
         run: python -m tools.unified.corpus toolchain
       - name: Offline catalogue check
+        id: mergify_check_1
         run: python -m tools.unified.corpus check
       - name: Fetch the pinned sources and verify their digests
         env:
@@ -59,11 +63,20 @@ jobs:
       - name: Corpus manifest
         run: python -m tools.unified.corpus manifest --out out/unified-corpus-manifest.json
       - name: G-U5 bench on the Linux runner
+        id: mergify_check_2
         env:
           BENCH_SIZES: ${{ inputs.bench_sizes }}
         run: python -m tools.unified.bench --sizes "$BENCH_SIZES" --out out/bench-linux.json
       - name: G-U8 integrity tests as JUnit
+        id: mergify_pytest
         run: python -m pytest tests/test_unified_pipeline.py tests/test_unified_store.py tests/test_unified_contracts.py tests/test_unified_ghidra_script.py -q -p no:cacheprovider --junitxml=out/junit.xml
+      - name: Upload pytest results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && hashFiles('out/junit.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: out/junit.xml
+          test_step_outcome: ${{ steps.mergify_pytest.outcome }}
+          job_name: corpus pytest (ubuntu-latest)
       - name: Collect the label documents
         if: always()
         run: mkdir -p out/labels && cp "$PATCHTRACE_CALIB_ROOT"/known-answer/labels/*.json out/labels/
@@ -76,7 +89,25 @@ jobs:
             out/*.json
             out/*.xml
             out/labels/*.json
+      - name: Prepare coarse Mergify check results
+        id: mergify_checks
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (steps.mergify_check_1.outcome == 'success' || steps.mergify_check_1.outcome == 'failure' || steps.mergify_check_2.outcome == 'success' || steps.mergify_check_2.outcome == 'failure')
+        env:
+          MERGIFY_CHECK_SUITE: corpus checks (ubuntu-latest)
+          MERGIFY_CHECKS: >-
+            [{"name":"Offline corpus catalogue integrity","outcome":"${{ steps.mergify_check_1.outcome }}"},{"name":"Unified benchmark acceptance gates","outcome":"${{ steps.mergify_check_2.outcome }}","evidence":{"path":"out/bench-linux.json","kind":"bench"}}]
+        run: python tools/ci/mergify_junit.py --output build/mergify/checks.xml
+      - name: Upload check results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && steps.mergify_checks.outputs.has_report == 'true' && hashFiles('build/mergify/checks.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/checks.xml
+          test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}
+          job_name: corpus checks (ubuntu-latest)
   bench-windows:
+    permissions:
+      contents: read
+      id-token: write
     name: G-U5 bench on the Windows runner (advisory)
     runs-on: windows-latest
     continue-on-error: true
@@ -88,6 +119,7 @@ jobs:
           python-version: '3.12'
       - run: "python -m pip install --only-binary=:all: -e '.[dev]'"
       - name: G-U5 bench on the Windows runner
+        id: mergify_check_1
         shell: bash
         env:
           BENCH_SIZES: ${{ inputs.bench_sizes }}
@@ -98,6 +130,21 @@ jobs:
           name: unified-corpus-bench-windows
           if-no-files-found: ignore
           path: out/bench-windows.json
+      - name: Prepare coarse Mergify check results
+        id: mergify_checks
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (steps.mergify_check_1.outcome == 'success' || steps.mergify_check_1.outcome == 'failure')
+        env:
+          MERGIFY_CHECK_SUITE: benchmark checks (windows-latest)
+          MERGIFY_CHECKS: >-
+            [{"name":"Unified benchmark acceptance gates","outcome":"${{ steps.mergify_check_1.outcome }}","evidence":{"path":"out/bench-windows.json","kind":"bench"}}]
+        run: python tools/ci/mergify_junit.py --output build/mergify/checks.xml
+      - name: Upload check results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && steps.mergify_checks.outputs.has_report == 'true' && hashFiles('build/mergify/checks.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/checks.xml
+          test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}
+          job_name: benchmark checks (windows-latest)
   report:
     name: gate report (advisory, never strict)
     needs: [corpus, bench-windows]

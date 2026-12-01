@@ -53,7 +53,8 @@ def test_downloaded_artifact_job_uses_a_fresh_windows_runner_and_this_runs_bytes
     steps = job["steps"]
     # A same-run named download follows checkout. The later checker gets only a
     # host interpreter; application dependencies must remain absent on this runner.
-    assert len(steps) == 6
+    assert len(steps) == 8
+    assert job['permissions'] == {'contents': 'read', 'id-token': 'write'}
     assert steps[0] == {
         "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
         "with": {"persist-credentials": False},
@@ -73,7 +74,8 @@ def test_downloaded_artifact_job_uses_a_fresh_windows_runner_and_this_runs_bytes
 
 
 def test_both_downloaded_checksums_precede_required_portable_and_installer_smokes():
-    steps = validation_job()["steps"]
+    # The final two steps report the original outcomes; acceptance itself stays required.
+    steps = validation_job()["steps"][:6]
     assert steps[2]["id"] == "verify-artifacts"
     assert all(step["shell"] == "pwsh" for step in steps if "run" in step)
     assert all("if" not in step and "continue-on-error" not in step for step in steps)

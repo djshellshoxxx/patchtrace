@@ -1,7 +1,7 @@
 name: Pilot evaluation (advisory)
 # PIL-D2. Patch-intent localization evaluation, manual dispatch, Linux only, advisory (never a required check).
 # Runs the hermetic evaluation tests and records the preregistration hash that every report must carry.
-# Uploads aggregate metrics only: no binaries, no Microsoft-derived data, no tokens.
+# Artifacts contain aggregate metrics; Mergify receives test results, never binaries or tokens.
 on:
   workflow_dispatch:
 permissions:
@@ -11,6 +11,9 @@ jobs:
     name: evaluate
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -23,7 +26,17 @@ jobs:
           mkdir -p out
           sha256sum docs/plans/pilot-preregistration-v1.md | tee out/prereg.sha256
       - name: Evaluation tests
+        id: tests
+        env:
+          PYTEST_ADDOPTS: --junitxml=build/mergify/pilot-evaluate.xml
         run: python -m pytest tests/test_pilot_eval_metrics.py tests/test_pilot_eval_gate.py -q -p no:cacheprovider
+      - name: Upload evaluation test results to Mergify
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && hashFiles('build/mergify/pilot-evaluate.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/pilot-evaluate.xml
+          test_step_outcome: ${{ steps.tests.outcome }}
+          job_name: pilot-eval/evaluate
       - name: Write the report
         run: >-
           python -c "import json; from tools.calibration.pilot.report import build_report, prereg_sha256;

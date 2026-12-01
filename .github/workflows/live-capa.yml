@@ -11,6 +11,9 @@ permissions:
   contents: read
 jobs:
   live-capa:
+    permissions:
+      contents: read
+      id-token: write
     name: live capa pairs (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -46,11 +49,22 @@ jobs:
         shell: bash
         run: python tools/provision_intel_tools.py --os ${{ matrix.pin_os }} --engine capa ${{ matrix.provision_flags }} --github-env "$GITHUB_ENV"
       - name: Live capa pair tests (records passed / failed / blocked)
+        id: live-tests
         continue-on-error: ${{ matrix.advisory }}
         shell: bash
         env:
+          PYTEST_ADDOPTS: --junitxml=build/mergify/live-capa.xml
           PATCHTRACE_REQUIRE_LIVE_CAPA: ${{ matrix.advisory && '0' || '1' }}
         run: python -m pytest -rA tests/test_live_capa_pairs.py
+      - name: Upload live capa results to Mergify
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && hashFiles('build/mergify/live-capa.xml') != ''
+        # Match the original test step so advisory Windows failures stay advisory.
+        continue-on-error: ${{ matrix.advisory }}
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/live-capa.xml
+          job_name: live-capa (${{ matrix.os }})
+          test_step_outcome: ${{ steps.live-tests.outcome }}
       - name: Live status summary
         if: always()
         shell: bash
