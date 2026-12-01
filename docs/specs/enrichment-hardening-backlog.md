@@ -270,3 +270,26 @@ linear I/O cost in backup size; it is a deliberate durability boundary, not a
 metadata-only performance shortcut or a lock against arbitrary later writers.
 
 The cached trust-only path may reject a known failed verdict or already-ineligible project/snapshot/table facts without reading the bytes. This is refusal only: every eligible verdict must still pass the complete fresh byte hash before it authorizes deletion. Preparatory verification remains able to inspect a changed candidate and establish a new verdict.
+
+## H7 default-isolation recovery amendment — 2026-11-29
+
+Recover PR #311's bounded default policy onto current main: `BackendConfig.restrict_env`
+defaults to `True`, with the same absent-key default in both desktop readers.
+Reuse the existing pure allowlist without adding names. Normal external primary
+analysis, dependency/JVM probes and unified extraction then omit unrelated inherited
+credentials and injection variables. Automatic proxy/CA inheritance still requires
+explicit online symbol mode. This minimizes the child environment; it is not a
+network sandbox or proof of a native engine's offline behavior.
+
+Preserve explicit saved `False`, direct `restrict_env=False`, validated named
+passthrough and external-only `PATCHTRACE_CHILD_ENV=inherit` compatibility choices.
+Bundle mode still forces restriction despite full-inheritance switches. Existing
+saved `False` cannot be distinguished from an intentional choice and is not
+rewritten. Discovery and default reads write no settings; project/assessment
+schemas are unchanged.
+
+This amendment permits building and testing the candidate before promotion. Merge
+still requires native Linux and Windows primary-engine qualification on the actual
+candidate, including raw-cache hit and authored secret/injection sentinel probes.
+Fake-engine/offscreen tests cannot close those gates. Repair missing-variable
+compatibility from native evidence rather than restoring implicit full inheritance.

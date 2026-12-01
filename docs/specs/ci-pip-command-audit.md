@@ -107,3 +107,15 @@ without the audited boundary. The Windows QA workflow has 37 run scalars and
 four unprotected installs; the pilot workflow has five run scalars, two installs
 and one unprotected install. Preserve both strict repository-wide CODEX-5
 expected failures and the historical source-specific counts above.
+
+## November 29 H7 workflow census correction
+
+The H7 Windows sentinel/shared-fixture and Linux native matrix additions on PR
+#380 change only `live-backend.yml` in the workflow census: 8 run scalars / 1
+install / 1 unprotected becomes 16 / 2 / 2. The exact candidate workflow blob
+`40fecf4100846d4c16dc3bc63bbb86ff3fccf2eb` contains two explicit editable/VCS
+pip installs without an audited boundary. The pinned VCS revision is not
+hash-closed dependency installation. The new expected census is 21 workflows,
+212 run scalars, 43 installs, three protected and 40 unprotected.
+The previous source-specific counts remain historical. All parser, boundary,
+strict expected-failure and protected-command assertions remain intact.
