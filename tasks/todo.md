@@ -1,3 +1,12 @@
+## December 1, 2026 — adapter identity follow-up
+
+- [x] Recover the missing Ghidriff and Rizin input-identity guards from retained PR #307 after reproducing both baseline failures.
+- [x] Restore contracts first, preserve original donor blobs, complete independent cross-review and pass 701 research checks with two native Windows skips.
+- [ ] Qualify the exact follow-up head and its parent #380, then retarget/integrate with an expected-head REST guard and both publication holds.
+- [ ] Keep #307 open for its other QA and evidence dispositions; do not infer whole-proposal equivalence from this recovery.
+
+[Exact-source handoff and evidence](../docs/engineering/adapter-identity-recovery-20261201.md).
+
 ## December 1 consolidation and feature completion
 
 - [x] Combine six existing candidates with current main on the #380 continuation,
