@@ -71,7 +71,7 @@ def file_fingerprint(path: Path) -> tuple:
         get_info = ctypes.WinDLL('kernel32', use_last_error=True).GetFileInformationByHandleEx
         get_info.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
         get_info.restype = wintypes.BOOL
-        with path.open('rb') as stream:
+        with preserve_primary(path.open('rb'), 'PT-INPUT: input reader cleanup failed') as stream:
             stat = os.fstat(stream.fileno())
             if not get_info(msvcrt.get_osfhandle(stream.fileno()), 0, ctypes.byref(info), ctypes.sizeof(info)):
                 raise OSError(ctypes.get_last_error(), 'Cannot query immutable file change time')

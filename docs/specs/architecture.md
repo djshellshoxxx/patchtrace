@@ -212,7 +212,8 @@ service save-failure reconciliation and its refusal of later writes when the
 committed outcome cannot be reloaded.
 
 An active primary failure also survives secondary `BaseException` failures from
-file-context exit, temporary-stage unlink, transaction rollback, connection close,
+file-context exit (including Windows metadata fingerprinting), temporary-stage
+unlink, transaction rollback, connection close,
 owned-file cleanup or store close. Add only fixed bounded notes, without secondary
 exception text or paths. File/SQLite context cleanup may not suppress an active
 stop. Diagnostic attachment is best effort and cannot replace the primary. A

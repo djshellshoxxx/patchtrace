@@ -1,8 +1,12 @@
 """Real file/SQLite cleanup failures cannot replace an active creation failure."""
 from __future__ import annotations
 
+import ctypes
+import os
 import sqlite3
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -79,6 +83,49 @@ def test_reader_exit_keeps_active_primary_after_real_read_and_close(tmp_path, mo
             ingestion.validate_pe(path)
     assert caught.value is primary and closed == [True]
     notes_are_bounded(primary)
+
+
+@pytest.mark.parametrize('metadata_fails', [False, True])
+@pytest.mark.parametrize('secondary_type', [OSError, KeyboardInterrupt])
+def test_windows_fingerprint_context_preserves_query_failure(tmp_path, monkeypatch, metadata_fails, secondary_type):
+    """Portable fault coverage of the Windows branch; native metadata API acceptance is separate."""
+    path = source(tmp_path)
+    secondary = secondary_type('private Windows reader cleanup /secret/path')
+    original_open = Path.open
+    body_failures, queried, closed = [], [], []
+
+    class FailingExit(FileProxy):
+        def __exit__(self, kind, value, traceback):
+            self.stream.__exit__(kind, value, traceback)
+            closed.append(self.stream.closed)
+            if value is not None:
+                body_failures.append(value)
+            raise secondary
+
+    def open_file(candidate, mode='r', *args, **kwargs):
+        stream = original_open(candidate, mode, *args, **kwargs)
+        return FailingExit(stream) if candidate == path and mode == 'rb' else stream
+
+    def query(handle, _kind, _info, _size):
+        queried.append(os.fstat(handle).st_size)
+        return 0 if metadata_fails else 1
+
+    with monkeypatch.context() as patch:
+        # Replace only the module binding, never the process-wide os.name used by pathlib.
+        patch.setattr(ingestion, 'os', SimpleNamespace(name='nt', fstat=os.fstat))
+        patch.setitem(sys.modules, 'msvcrt', SimpleNamespace(get_osfhandle=lambda descriptor: descriptor))
+        patch.setattr(ctypes, 'WinDLL', lambda *a, **k: SimpleNamespace(GetFileInformationByHandleEx=query), raising=False)
+        patch.setattr(ctypes, 'get_last_error', lambda: 5, raising=False)
+        patch.setattr(Path, 'open', open_file)
+        with pytest.raises(BaseException) as caught:
+            ingestion.file_fingerprint(path)
+    assert queried == [path.stat().st_size] and closed == [True]
+    if metadata_fails:
+        assert len(body_failures) == 1 and caught.value is body_failures[0]
+        assert isinstance(caught.value, OSError) and caught.value.errno == 5
+        notes_are_bounded(caught.value)
+    else:
+        assert not body_failures and caught.value is secondary
 
 
 @pytest.mark.parametrize('secondary_type', [OSError, KeyboardInterrupt])
