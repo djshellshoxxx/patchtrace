@@ -1,0 +1,2859 @@
+{
+  "archive": {
+    "bytes": 3254957,
+    "compression_level": 9,
+    "file": "receipts.tar.gz",
+    "format": "USTAR within gzip",
+    "member_count": 178,
+    "normalized_metadata": {
+      "gid": 0,
+      "gname": "",
+      "gzip_filename": "",
+      "mode": "0644",
+      "mtime": 0,
+      "uid": 0,
+      "uname": ""
+    },
+    "ordering": "lexicographic POSIX relative paths",
+    "payload_bytes": 13607312,
+    "sha256": "0e364036ddc83a0aacffc4a7e5c1b29cf36c6bd8fc351daf09f020c189739441",
+    "tar_uncompressed_bytes": 13752320
+  },
+  "assembled_for": "2026-12-01",
+  "contract": "patchtrace-consolidation-qualification-index/1",
+  "credential_scan": {
+    "checks": [
+      "AWS/GitHub/Google signed URL query fields",
+      "unmasked Bearer/Basic values",
+      "GitHub token prefixes",
+      "AWS access-key prefixes",
+      "private-key PEM markers"
+    ],
+    "omitted_for_credentials": 0,
+    "raw_log_normalization": false,
+    "redacted_files": 0,
+    "reviewed_synthetic_fixture_occurrences": 116,
+    "scanned_documents_and_archive_members": 223,
+    "scope": "Selected originals and retained ZIP member contents; safe public API artifact IDs/digests/endpoints preserved.",
+    "signed_download_references_detected": 0,
+    "synthetic_fixture_review": {
+      "classification": "Authored parameterized test values only: repeated-character token strings, the AWS EXAMPLE fixture, a PEM begin marker without key material, and fake signed-query values consumed by mocked URL fetchers. All matches occur within the listed original test identifiers; no production credential or transient artifact download reference was observed.",
+      "contract": "patchtrace-parent-synthetic-fixture-review/1",
+      "documents": [
+        {
+          "bytes": 3784103,
+          "findings": [
+            {
+              "kind": "aws-access-key",
+              "occurrences": 1,
+              "value_sha256": "1a5d44a2dca19669d72edf4c4f1c27c4c1ca4b4408fbb17f6ce4ad452d78ddb3"
+            },
+            {
+              "kind": "aws-access-key",
+              "occurrences": 1,
+              "value_sha256": "295cfae3fd0324ea1396144155edf8813b15659a8bdac45ec865ba0e2b78be0a"
+            },
+            {
+              "kind": "aws-access-key",
+              "occurrences": 2,
+              "value_sha256": "457643f44d19aed85fd756aa50cc0cd6b57376d4e8f5a72f9f85972a522002a3"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 1,
+              "value_sha256": "010a54da119f09936d7b45b367b8dae82cabf8dceaacbb4bf8f76495cf434a16"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 2,
+              "value_sha256": "49e7237e11464693589bca95fe317f2fde5793bb7d70da9749f55641a5fff406"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 1,
+              "value_sha256": "4a15b04cb7d210f268a833cbc41da641367d9d633855742f33185b1041b3b2fe"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 2,
+              "value_sha256": "d80fb53a22d63da2e6d745d59e502ce62064beeaf3a8ad4e1bc51b739c94479b"
+            },
+            {
+              "kind": "private-key",
+              "occurrences": 2,
+              "value_sha256": "8bcac7908eb950419537b91e19adc83ce2c9cbfdacf4f81157fdadfec11f7017"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 4,
+              "value_sha256": "0b5c10805d485cbaa4a8b71ac47bb093d4393d995609b5c0ca6c95656287cebf"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 2,
+              "value_sha256": "19e0eac57e737728156c1f27d21724dcbf6e48bd91d28995d247990ce4d4e27d"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 1,
+              "value_sha256": "399134a06c1dac99eb10ea2b4543d057263e2ca4bfa5f425cf4f322158b0c928"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 3,
+              "value_sha256": "54f575c74b2d419a84e3f87d8ebeb1526f575675fc0f5b129b05de23cd6f8ace"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 2,
+              "value_sha256": "5d83ae4fdbed96a54ed6276eb295546c3a8e17fef28ba75bdfe86ac1dd94ed5d"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 3,
+              "value_sha256": "8bd75203214ac4d3fb6021782a763f5c8355ac187570d814d25a7bdef2a0401f"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 2,
+              "value_sha256": "96bc26e149bf9504e041c9ca3e4e2c1ea44dcfaaf94bfe331793888cb19e5a7b"
+            }
+          ],
+          "occurrences": 29,
+          "sha256": "e9fda0e3a70e13f8274ab6ef5f82e7e812a930523b1b92810b9185317114721b",
+          "source": "parent-local/full/results.xml",
+          "test_id_bases": [
+            "tests.test_audit_runtime::test_assignment_and_bare_tokens_redacted",
+            "tests.test_backend_progress::test_receipt_never_copies_credential_versions",
+            "tests.test_intel_tools_common::test_secret_patterns",
+            "tests.test_research_qualification_receipt::test_paths_and_secrets_never_appear",
+            "tests.test_research_qualification_winpairs_urls::test_cli_retains_malformed_redirect_as_missing_side_and_keeps_healthy_side",
+            "tests.test_research_qualification_winpairs_urls::test_invalid_initial_url_is_typed_and_refused_before_dispatch",
+            "tests.test_research_qualification_winpairs_urls::test_invalid_raw_redirect_is_refused_before_join_and_dispatch",
+            "tests.test_research_qualification_winpairs_urls::test_relative_and_signed_redirects_preserve_exact_approved_query"
+          ]
+        },
+        {
+          "bytes": 2360563,
+          "findings": [
+            {
+              "kind": "aws-access-key",
+              "occurrences": 1,
+              "value_sha256": "1a5d44a2dca19669d72edf4c4f1c27c4c1ca4b4408fbb17f6ce4ad452d78ddb3"
+            },
+            {
+              "kind": "aws-access-key",
+              "occurrences": 1,
+              "value_sha256": "295cfae3fd0324ea1396144155edf8813b15659a8bdac45ec865ba0e2b78be0a"
+            },
+            {
+              "kind": "aws-access-key",
+              "occurrences": 2,
+              "value_sha256": "457643f44d19aed85fd756aa50cc0cd6b57376d4e8f5a72f9f85972a522002a3"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 1,
+              "value_sha256": "010a54da119f09936d7b45b367b8dae82cabf8dceaacbb4bf8f76495cf434a16"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 2,
+              "value_sha256": "49e7237e11464693589bca95fe317f2fde5793bb7d70da9749f55641a5fff406"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 1,
+              "value_sha256": "4a15b04cb7d210f268a833cbc41da641367d9d633855742f33185b1041b3b2fe"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 2,
+              "value_sha256": "d80fb53a22d63da2e6d745d59e502ce62064beeaf3a8ad4e1bc51b739c94479b"
+            },
+            {
+              "kind": "private-key",
+              "occurrences": 2,
+              "value_sha256": "8bcac7908eb950419537b91e19adc83ce2c9cbfdacf4f81157fdadfec11f7017"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 4,
+              "value_sha256": "0b5c10805d485cbaa4a8b71ac47bb093d4393d995609b5c0ca6c95656287cebf"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 2,
+              "value_sha256": "19e0eac57e737728156c1f27d21724dcbf6e48bd91d28995d247990ce4d4e27d"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 3,
+              "value_sha256": "54f575c74b2d419a84e3f87d8ebeb1526f575675fc0f5b129b05de23cd6f8ace"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 2,
+              "value_sha256": "5d83ae4fdbed96a54ed6276eb295546c3a8e17fef28ba75bdfe86ac1dd94ed5d"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 3,
+              "value_sha256": "8bd75203214ac4d3fb6021782a763f5c8355ac187570d814d25a7bdef2a0401f"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 2,
+              "value_sha256": "96bc26e149bf9504e041c9ca3e4e2c1ea44dcfaaf94bfe331793888cb19e5a7b"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 1,
+              "value_sha256": "b81154cba6a40de4ff89fae8d39f78555a42c5d3c309efede05fe54244d88d8e"
+            }
+          ],
+          "occurrences": 29,
+          "sha256": "4ca65cd0e0619cbedbe92d8e568824026a4a99db4f2df8ae959407bfcdef0d07",
+          "source": "parent-local/full/collection.txt",
+          "test_id_bases": [
+            "tests/test_audit_runtime.py::test_assignment_and_bare_tokens_redacted",
+            "tests/test_backend_progress.py::test_receipt_never_copies_credential_versions",
+            "tests/test_intel_tools_common.py::test_secret_patterns",
+            "tests/test_research_qualification_receipt.py::test_paths_and_secrets_never_appear",
+            "tests/test_research_qualification_winpairs_urls.py::test_cli_retains_malformed_redirect_as_missing_side_and_keeps_healthy_side",
+            "tests/test_research_qualification_winpairs_urls.py::test_invalid_initial_url_is_typed_and_refused_before_dispatch",
+            "tests/test_research_qualification_winpairs_urls.py::test_invalid_raw_redirect_is_refused_before_join_and_dispatch",
+            "tests/test_research_qualification_winpairs_urls.py::test_relative_and_signed_redirects_preserve_exact_approved_query"
+          ]
+        },
+        {
+          "bytes": 3656893,
+          "findings": [
+            {
+              "kind": "aws-access-key",
+              "occurrences": 1,
+              "value_sha256": "1a5d44a2dca19669d72edf4c4f1c27c4c1ca4b4408fbb17f6ce4ad452d78ddb3"
+            },
+            {
+              "kind": "aws-access-key",
+              "occurrences": 1,
+              "value_sha256": "295cfae3fd0324ea1396144155edf8813b15659a8bdac45ec865ba0e2b78be0a"
+            },
+            {
+              "kind": "aws-access-key",
+              "occurrences": 2,
+              "value_sha256": "457643f44d19aed85fd756aa50cc0cd6b57376d4e8f5a72f9f85972a522002a3"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 1,
+              "value_sha256": "010a54da119f09936d7b45b367b8dae82cabf8dceaacbb4bf8f76495cf434a16"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 2,
+              "value_sha256": "49e7237e11464693589bca95fe317f2fde5793bb7d70da9749f55641a5fff406"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 1,
+              "value_sha256": "4a15b04cb7d210f268a833cbc41da641367d9d633855742f33185b1041b3b2fe"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 2,
+              "value_sha256": "d80fb53a22d63da2e6d745d59e502ce62064beeaf3a8ad4e1bc51b739c94479b"
+            },
+            {
+              "kind": "private-key",
+              "occurrences": 2,
+              "value_sha256": "8bcac7908eb950419537b91e19adc83ce2c9cbfdacf4f81157fdadfec11f7017"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 4,
+              "value_sha256": "0b5c10805d485cbaa4a8b71ac47bb093d4393d995609b5c0ca6c95656287cebf"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 2,
+              "value_sha256": "19e0eac57e737728156c1f27d21724dcbf6e48bd91d28995d247990ce4d4e27d"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 1,
+              "value_sha256": "399134a06c1dac99eb10ea2b4543d057263e2ca4bfa5f425cf4f322158b0c928"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 3,
+              "value_sha256": "54f575c74b2d419a84e3f87d8ebeb1526f575675fc0f5b129b05de23cd6f8ace"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 2,
+              "value_sha256": "5d83ae4fdbed96a54ed6276eb295546c3a8e17fef28ba75bdfe86ac1dd94ed5d"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 3,
+              "value_sha256": "8bd75203214ac4d3fb6021782a763f5c8355ac187570d814d25a7bdef2a0401f"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 2,
+              "value_sha256": "96bc26e149bf9504e041c9ca3e4e2c1ea44dcfaaf94bfe331793888cb19e5a7b"
+            }
+          ],
+          "occurrences": 29,
+          "sha256": "07ca6ae9074ad7da13907f0f4833f50846949c7d732b003c01e125ebad67bdcd",
+          "source": "hosted/46630940389/qa-windows-job142584983401.zip!qa-results.xml",
+          "test_id_bases": [
+            "tests.test_audit_runtime::test_assignment_and_bare_tokens_redacted",
+            "tests.test_backend_progress::test_receipt_never_copies_credential_versions",
+            "tests.test_intel_tools_common::test_secret_patterns",
+            "tests.test_research_qualification_receipt::test_paths_and_secrets_never_appear",
+            "tests.test_research_qualification_winpairs_urls::test_cli_retains_malformed_redirect_as_missing_side_and_keeps_healthy_side",
+            "tests.test_research_qualification_winpairs_urls::test_invalid_initial_url_is_typed_and_refused_before_dispatch",
+            "tests.test_research_qualification_winpairs_urls::test_invalid_raw_redirect_is_refused_before_join_and_dispatch",
+            "tests.test_research_qualification_winpairs_urls::test_relative_and_signed_redirects_preserve_exact_approved_query"
+          ]
+        },
+        {
+          "bytes": 3627845,
+          "findings": [
+            {
+              "kind": "aws-access-key",
+              "occurrences": 1,
+              "value_sha256": "1a5d44a2dca19669d72edf4c4f1c27c4c1ca4b4408fbb17f6ce4ad452d78ddb3"
+            },
+            {
+              "kind": "aws-access-key",
+              "occurrences": 1,
+              "value_sha256": "295cfae3fd0324ea1396144155edf8813b15659a8bdac45ec865ba0e2b78be0a"
+            },
+            {
+              "kind": "aws-access-key",
+              "occurrences": 2,
+              "value_sha256": "457643f44d19aed85fd756aa50cc0cd6b57376d4e8f5a72f9f85972a522002a3"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 1,
+              "value_sha256": "010a54da119f09936d7b45b367b8dae82cabf8dceaacbb4bf8f76495cf434a16"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 2,
+              "value_sha256": "49e7237e11464693589bca95fe317f2fde5793bb7d70da9749f55641a5fff406"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 1,
+              "value_sha256": "4a15b04cb7d210f268a833cbc41da641367d9d633855742f33185b1041b3b2fe"
+            },
+            {
+              "kind": "github-token",
+              "occurrences": 2,
+              "value_sha256": "d80fb53a22d63da2e6d745d59e502ce62064beeaf3a8ad4e1bc51b739c94479b"
+            },
+            {
+              "kind": "private-key",
+              "occurrences": 2,
+              "value_sha256": "8bcac7908eb950419537b91e19adc83ce2c9cbfdacf4f81157fdadfec11f7017"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 4,
+              "value_sha256": "0b5c10805d485cbaa4a8b71ac47bb093d4393d995609b5c0ca6c95656287cebf"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 2,
+              "value_sha256": "19e0eac57e737728156c1f27d21724dcbf6e48bd91d28995d247990ce4d4e27d"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 1,
+              "value_sha256": "399134a06c1dac99eb10ea2b4543d057263e2ca4bfa5f425cf4f322158b0c928"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 3,
+              "value_sha256": "54f575c74b2d419a84e3f87d8ebeb1526f575675fc0f5b129b05de23cd6f8ace"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 2,
+              "value_sha256": "5d83ae4fdbed96a54ed6276eb295546c3a8e17fef28ba75bdfe86ac1dd94ed5d"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 3,
+              "value_sha256": "8bd75203214ac4d3fb6021782a763f5c8355ac187570d814d25a7bdef2a0401f"
+            },
+            {
+              "kind": "signed-or-authenticated-url",
+              "occurrences": 2,
+              "value_sha256": "96bc26e149bf9504e041c9ca3e4e2c1ea44dcfaaf94bfe331793888cb19e5a7b"
+            }
+          ],
+          "occurrences": 29,
+          "sha256": "284f19873447c50d70f898d8da1f944c20eaad41608e91e9ae4a70b20ef6357f",
+          "source": "hosted/46630940389/qa-Linux.zip!qa-results.xml",
+          "test_id_bases": [
+            "tests.test_audit_runtime::test_assignment_and_bare_tokens_redacted",
+            "tests.test_backend_progress::test_receipt_never_copies_credential_versions",
+            "tests.test_intel_tools_common::test_secret_patterns",
+            "tests.test_research_qualification_receipt::test_paths_and_secrets_never_appear",
+            "tests.test_research_qualification_winpairs_urls::test_cli_retains_malformed_redirect_as_missing_side_and_keeps_healthy_side",
+            "tests.test_research_qualification_winpairs_urls::test_invalid_initial_url_is_typed_and_refused_before_dispatch",
+            "tests.test_research_qualification_winpairs_urls::test_invalid_raw_redirect_is_refused_before_join_and_dispatch",
+            "tests.test_research_qualification_winpairs_urls::test_relative_and_signed_redirects_preserve_exact_approved_query"
+          ]
+        }
+      ],
+      "qualified_checkout": "367b6c123e6497d6f4d269d660b7be53b357c1a4",
+      "scope": "Only these four exact document hashes and exact finding multisets are allowed. No metadata or other file is exempted.",
+      "source_files": [
+        {
+          "matches_qualified_checkout": true,
+          "path": "tests/test_audit_runtime.py",
+          "sha256": "d8b63fc2e87c9d52ac7cc00c5a926518fa7914bd6e37f84b8161829a4fe6c0bb"
+        },
+        {
+          "matches_qualified_checkout": true,
+          "path": "tests/test_backend_progress.py",
+          "sha256": "4816ce5df7a9f65a95c7ca1f5b811ce602b07911e753dbedc09c4e85bba1c1bb"
+        },
+        {
+          "matches_qualified_checkout": true,
+          "path": "tests/test_intel_tools_common.py",
+          "sha256": "dceaf93ba1ee380db352e418a80edbd4e20ee1c97c6171da2a13bbd264737028"
+        },
+        {
+          "matches_qualified_checkout": true,
+          "path": "tests/test_research_qualification_receipt.py",
+          "sha256": "f2bc21b73e0f3c1affd77e074f166e260adadbf0a210ebf3a6808e1c1116dbf0"
+        },
+        {
+          "matches_qualified_checkout": true,
+          "path": "tests/test_research_qualification_winpairs_urls.py",
+          "sha256": "10aebe43afa3d14bccb8d753c775a85b50cce9f734f06f5799b6811a6750412a"
+        }
+      ],
+      "verification": "Read frozen test source and verified its bytes against actual qualified checkout. Preserve report bytes; no redaction or execution."
+    },
+    "synthetic_fixture_review_sha256": "a31fb6e6a8c08e27e92d6071fefd9fd5b19c4be40457eb600e0b56fd955da56d",
+    "unreviewed_credential_candidates": 0
+  },
+  "exclusions": [
+    {
+      "bytes": 17925,
+      "kind": "selection-only-draft",
+      "reason": "Selection input only: the exact 17 original files are preserved; this draft and its superseded proposed destinations are not published.",
+      "sha256": "ca441220f547384cb713451d0df2d2cff0218f7e3dc1469050138c5c34695fb4",
+      "source": "qualification/creation-checkpoints/parent-local-evidence-draft.json"
+    },
+    {
+      "bytes": 445731,
+      "crc": "passed",
+      "included_archive": false,
+      "kind": "excluded-executable-fixture-archive",
+      "members": [
+        {
+          "bytes": 546816,
+          "crc32": "44aa963d",
+          "executable_payload": true,
+          "path": "old.dll",
+          "sha256": "984d5a24197abdaaffaa8c16bb2c0552adfc0fb51a266ea6e57f366b9e21cdec"
+        },
+        {
+          "bytes": 546816,
+          "crc32": "ac9be0f2",
+          "executable_payload": true,
+          "path": "new.dll",
+          "sha256": "870c544d65965c01b0bc069007f116cd08b06c8c8df7093b43dc7adf907333e4"
+        },
+        {
+          "bytes": 150,
+          "crc32": "81df3041",
+          "executable_payload": false,
+          "path": "native-fixture-sha256.txt",
+          "retained_as": "hosted/46630940312/native-env-fixtures-shared-manifest.txt",
+          "sha256": "35ef5ade2ea9e93bfc1eaa02d22bd4e5cb6a4dfc5ad2bb26268e51bd934a76a3"
+        }
+      ],
+      "reason": "Contains two fixture DLLs; exact text manifest and per-member hashes retained.",
+      "safe_unique_regular_paths": true,
+      "sha256": "9a061fbc46ec8da9e176827c73e791e35edaf6ea506b83eb567a1d1cbfc43015",
+      "source": "qualification/hosted/46630940312/native-env-fixtures-shared.zip"
+    },
+    {
+      "bytes": 13478,
+      "kind": "superseded-preparation-record",
+      "reason": "Intermediate queue snapshot; final case and workflow records retained.",
+      "sha256": "c827863a5db783a9cecd6322d9ad7cfa8318408ef159981c60257ff121d2ad29",
+      "source": "qualification/hosted/46630940312/native-repro-plain-ghidriff-job142584983102.native-jobs-snapshot.json"
+    },
+    {
+      "bytes": 2926,
+      "kind": "superseded-preparation-record",
+      "reason": "Intermediate queue snapshot; final unified workflow records retained.",
+      "sha256": "b05626e6a4c81c02de18c29fac204092a62c57baa8fce30f815b6f9f4c7d3af2",
+      "source": "qualification/hosted/46630940312/native-repro-plain-ghidriff-job142584983102.unified-jobs-snapshot.json"
+    },
+    {
+      "bytes": 216037,
+      "crc": "passed",
+      "included_archive": false,
+      "kind": "excluded-executable-fixture-archive",
+      "members": [
+        {
+          "bytes": 103936,
+          "crc32": "c8bfd9ba",
+          "executable_payload": true,
+          "path": "fx/ci_new.dll",
+          "sha256": "1e0927cf0efb9a52edf83aab1a3d4e8031571cb476d7a166034503c224eb83fc"
+        },
+        {
+          "bytes": 103936,
+          "crc32": "750b8ab6",
+          "executable_payload": true,
+          "path": "fx/ci_old.dll",
+          "sha256": "8d9c4b44f64d3189eb7d25404d2bdafb978c961c54955fd53118d3ae1a2c0e73"
+        },
+        {
+          "bytes": 104448,
+          "crc32": "e7f0006f",
+          "executable_payload": true,
+          "path": "fx/probe_new.dll",
+          "sha256": "9ed968538bc721e7db19d755c3351925256dd4165a01b500b9f42a921893f281"
+        },
+        {
+          "bytes": 104448,
+          "crc32": "654524dc",
+          "executable_payload": true,
+          "path": "fx/probe_old.dll",
+          "sha256": "2c9e6753c7c86e82a7edda15d1590d3e6bc74bdeab3dce3a06a63f19c163e396"
+        },
+        {
+          "bytes": 4566,
+          "crc32": "b911641e",
+          "executable_payload": false,
+          "path": "live-out/live-unified-ci-pair-windows.json",
+          "retained_as": "hosted/46630940428/unified-windows-results/live-out/live-unified-ci-pair-windows.json",
+          "sha256": "c5d4014ac53ecab080d064bbd7eb38df499b28e3f9659ab551f8769f80b12ecc"
+        },
+        {
+          "bytes": 4566,
+          "crc32": "2b83b5eb",
+          "executable_payload": false,
+          "path": "live-out/live-unified-probe-pair-windows.json",
+          "retained_as": "hosted/46630940428/unified-windows-results/live-out/live-unified-probe-pair-windows.json",
+          "sha256": "7caa5255dde0449ecb9cc855316d57f709ce1bb098fecb53665b719de51be139"
+        }
+      ],
+      "reason": "Contains four fixture DLLs; only its two raw JSON results and per-member hashes retained.",
+      "safe_unique_regular_paths": true,
+      "sha256": "4fe9ba445274cffdab9ff759adbe17d024422c9db5a78f3572512eb7621b246c",
+      "source": "qualification/hosted/46630940428/unified-windows-job142584983066.zip"
+    },
+    {
+      "bytes": 5906,
+      "kind": "superseded-preparation-record",
+      "reason": "Preparation-only note predating completed package verification; actual inspector and final receipts retained.",
+      "sha256": "f1296e11bdf5e9dcb4345c7bdaefeda2d65ea7e1596c1171ba90048d308db35d",
+      "source": "qualification/hosted/package-inspection-usage.md"
+    },
+    {
+      "artifact_id": 15490419305,
+      "artifact_name": "PatchTrace-windows-x64",
+      "bytes": 384453812,
+      "kind": "excluded-package-binary-archive",
+      "reason": "Package binary ZIP excluded; original metadata, manifests, logs and verification receipts retained.",
+      "sha256": "b9d2cce548f7757c7a212b9fae44fe798cad530e7035c8da2af813d0254433c4"
+    },
+    {
+      "artifact_id": 15492193520,
+      "artifact_name": "PatchTrace-linux-x86_64",
+      "bytes": 221020001,
+      "kind": "excluded-package-binary-archive",
+      "reason": "Package binary ZIP excluded; original metadata, manifests, logs and verification receipts retained.",
+      "sha256": "7893945f65fd93dcec0a4845c04a386a684c24477169a79fcd6d2e17660475c8"
+    },
+    {
+      "kind": "excluded-scope",
+      "reason": "Source publication payload is outside evidence scope.",
+      "source": "qualification/source-publication-payload"
+    },
+    {
+      "kind": "excluded-scope",
+      "reason": "Source publication assembly metadata is outside this evidence selection.",
+      "source": "qualification/publication.json"
+    },
+    {
+      "kind": "excluded-scope",
+      "reason": "Newer source/full-suite/feature evidence is separate; only the 17 manifest-selected parent files are included from their original locations.",
+      "source": "qualification/creation-checkpoints"
+    },
+    {
+      "kind": "excluded-scope",
+      "reason": "Pytest fixture trees are excluded.",
+      "source": "qualification/pytest-full"
+    },
+    {
+      "kind": "excluded-scope",
+      "reason": "Temporary test fixture trees are excluded.",
+      "source": "qualification/tmp"
+    },
+    {
+      "kind": "excluded-scope",
+      "reason": "Draft records and running checkpoints are excluded.",
+      "source": "drafts"
+    }
+  ],
+  "group_counts": {
+    "closure-preflight": 3,
+    "final-integration": 6,
+    "hosted": 149,
+    "hosted-extracted-json": 2,
+    "parent-local": 17,
+    "source-identity": 1
+  },
+  "limits": [
+    "Evidence retention does not promote failed/blocked/skipped/unverified observations to passes.",
+    "Earlier same-source API observations may show pending jobs; completed case/workflow receipts preserve final outcomes separately.",
+    "Excluded fixture/package executables were not copied or executed while assembling this archive.",
+    "Verifiers retain original workspace/source paths; excluded binary inputs are represented by hashes and original verification records.",
+    "No creation-checkpoint full-suite/feature evidence or source publication payload is included."
+  ],
+  "members": [
+    {
+      "archive_path": "closure-preflight-20261201-sources.json",
+      "bytes": 72930,
+      "group": "closure-preflight",
+      "preservation": "original bytes",
+      "role": "Original read-only closure preflight observation",
+      "sha256": "61974c690ff44dd91ad6d6b33d481a8e3e09f0e091739801580052ea3e7dfd70",
+      "source": "qualification/closure-preflight-20261201-sources.json"
+    },
+    {
+      "archive_path": "closure-preflight-20261201.json",
+      "bytes": 28141,
+      "group": "closure-preflight",
+      "preservation": "original bytes",
+      "role": "Original read-only closure preflight observation",
+      "sha256": "1545e8173df02ecf6f6a1dba4e7444089a8ce1d155deff6a8b8f278f1b31c54a",
+      "source": "qualification/closure-preflight-20261201.json"
+    },
+    {
+      "archive_path": "closure-preflight-ancestry-20261201.json",
+      "bytes": 33502,
+      "group": "closure-preflight",
+      "preservation": "original bytes",
+      "role": "Original read-only closure preflight observation",
+      "sha256": "66f9cc8de56e382c2782f07e00d784ac178e9cac18387a1f036b6b791c0eb89b",
+      "source": "qualification/closure-preflight-ancestry-20261201.json"
+    },
+    {
+      "archive_path": "expected-package-source.json",
+      "bytes": 976,
+      "group": "source-identity",
+      "preservation": "original bytes",
+      "role": "Frozen source fingerprint and platform scope",
+      "sha256": "85288215a3e8dcc321c85b840c4da55eecc117756d635d51bddb2c2b18527fb6",
+      "source": "qualification/expected-package-source.json"
+    },
+    {
+      "archive_path": "final-integration/donor-disposition-verification.json",
+      "bytes": 12220,
+      "group": "final-integration",
+      "preservation": "original bytes",
+      "role": "Final parent merge, donor or disposition record",
+      "sha256": "91a7822f72cdd12d101cd061c5519e9a4ec8bb7263e861814f84258020f45066",
+      "source": "qualification/final-integration/donor-disposition-verification.json"
+    },
+    {
+      "archive_path": "final-integration/pr380-merge-verification.json",
+      "bytes": 108133,
+      "group": "final-integration",
+      "preservation": "original bytes",
+      "role": "Final parent merge, donor or disposition record",
+      "sha256": "984d00259d127abc3c8ba8efa32ba0e13aaa6c0fc5e5dbb210bdd55d2d7cb5d5",
+      "source": "qualification/final-integration/pr380-merge-verification.json"
+    },
+    {
+      "archive_path": "final-integration/pr380-premerge.json",
+      "bytes": 503830,
+      "group": "final-integration",
+      "preservation": "original bytes",
+      "role": "Final parent merge, donor or disposition record",
+      "sha256": "93a957f4bdcd8a2f9c47517aefb96de0b6c2d1eb88584cd5fc62c63af5564cd8",
+      "source": "qualification/final-integration/pr380-premerge.json"
+    },
+    {
+      "archive_path": "final-integration/pr380-qualified-merged-body.md",
+      "bytes": 31775,
+      "group": "final-integration",
+      "preservation": "original bytes",
+      "role": "Final parent merge, donor or disposition record",
+      "sha256": "3b5ca107e4860c345fabaee799b15ee30942610d34af17ef0fcac8cc08c1984c",
+      "source": "qualification/final-integration/pr380-qualified-merged-body.md"
+    },
+    {
+      "archive_path": "final-integration/pr386-retarget.json",
+      "bytes": 49587,
+      "group": "final-integration",
+      "preservation": "original bytes",
+      "role": "Final parent merge, donor or disposition record",
+      "sha256": "e5681d9bac3a5ad8696f95299ac66800cdf7b02ff32a8449e3854515a71557e9",
+      "source": "qualification/final-integration/pr386-retarget.json"
+    },
+    {
+      "archive_path": "final-integration/superseded-closures.json",
+      "bytes": 198166,
+      "group": "final-integration",
+      "preservation": "original bytes",
+      "role": "Final parent merge, donor or disposition record",
+      "sha256": "6e9c78b4a144352f6595aa6b4479a34910c28a8955cd4df52e6d524bae93f67d",
+      "source": "qualification/final-integration/superseded-closures.json"
+    },
+    {
+      "archive_path": "hosted/46630940304/intel-linux-verified.json",
+      "bytes": 16269,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "5fd0d69b1db03065d28422ad418feabdf0d29fd5878c430624d0f184e5865e3c",
+      "source": "qualification/hosted/46630940304/intel-linux-verified.json"
+    },
+    {
+      "archive_path": "hosted/46630940304/intel-linux.log",
+      "bytes": 50925,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "e9851495170d2362e02ed0ddede3b4a44579ed06e3e4b631f5bb4a563fb76069",
+      "source": "qualification/hosted/46630940304/intel-linux.log"
+    },
+    {
+      "archive_path": "hosted/46630940304/intel-windows-archive-inspection.json",
+      "bytes": 18211,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "3fafc10c3a913e90517803db44a6bdd1f810b37ce2b1e83d39f64447b2a04c19",
+      "source": "qualification/hosted/46630940304/intel-windows-archive-inspection.json"
+    },
+    {
+      "archive_path": "hosted/46630940304/intel-windows-metadata.json",
+      "bytes": 9175,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "e946239e8d70c9caa695e65049dfe7ebfc44aa537fe9e5222222300d8b5994fc",
+      "source": "qualification/hosted/46630940304/intel-windows-metadata.json"
+    },
+    {
+      "archive_path": "hosted/46630940304/intel-windows-verified.json",
+      "bytes": 8790,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "87fa4147fe69f4f057927e87b44f6bf87cb8de934b27bba1e3a64c6616bac901",
+      "source": "qualification/hosted/46630940304/intel-windows-verified.json"
+    },
+    {
+      "archive_path": "hosted/46630940304/intel-windows.log",
+      "bytes": 43448,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "799e7a2718f2312afff05063d732567361e3f0ceca678a67954ee9656c7ef10d",
+      "source": "qualification/hosted/46630940304/intel-windows.log"
+    },
+    {
+      "archive_path": "hosted/46630940304/live-intel-tools-linux.zip",
+      "bytes": 5651,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "01f477735a6cd29859989c14f942d960da76e23b3e4b411c23bba8d5548531e1",
+      "source": "qualification/hosted/46630940304/live-intel-tools-linux.zip"
+    },
+    {
+      "archive_path": "hosted/46630940304/live-intel-tools-windows.zip",
+      "bytes": 5753,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "bce6abb4d503ba3b0ec6178aa224d7dbefc3985888f03257553755a986a773e2",
+      "source": "qualification/hosted/46630940304/live-intel-tools-windows.zip"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-clean-job142584983154.artifact.json",
+      "bytes": 795,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "d903c596e1c0ed4c0eb5a72afe6e89d145ca25c744e9cf567a0ae5614d54179f",
+      "source": "qualification/hosted/46630940312/native-clean-job142584983154.artifact.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-clean-job142584983154.checkout-commit.json",
+      "bytes": 2701,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "2a28fc3a4d59228317ccf8110f23f1525cf24b5072c75e67bd7db0f0696321c5",
+      "source": "qualification/hosted/46630940312/native-clean-job142584983154.checkout-commit.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-clean-job142584983154.job.json",
+      "bytes": 4192,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "1f839ec7589fedf7e6544d61ae60395510e0c5552a030c162cad47d910df83f8",
+      "source": "qualification/hosted/46630940312/native-clean-job142584983154.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-clean-job142584983154.log",
+      "bytes": 162712,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "d5a70d45ab8b09d7d9ff6df264ffc4f37dc7aa0268e9e12f1f351b5a5d8d047c",
+      "source": "qualification/hosted/46630940312/native-clean-job142584983154.log"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-clean-job142584983154.run.json",
+      "bytes": 14119,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "d1349b357e4fd8ba8cc7729ecec5308ef60336740c0274e6629ffb623ef58c0d",
+      "source": "qualification/hosted/46630940312/native-clean-job142584983154.run.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-clean-job142584983154.verification.json",
+      "bytes": 11210,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "7491dbd99ae7fc2fec59d68e10cc09fe2a9682b95d817f8ab3d2858ba42ac35e",
+      "source": "qualification/hosted/46630940312/native-clean-job142584983154.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-clean-job142584983154.verify.py",
+      "bytes": 15222,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "0681e70e13c12d0e84b24a4dd447a5c57e45b4862833c811326962006a0f84ab",
+      "source": "qualification/hosted/46630940312/native-clean-job142584983154.verify.py"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-clean-job142584983154.zip",
+      "bytes": 97837,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "497825e7d65ed7abefd1eaeb70134e91aedc97c26327e870736741eb2775bd0d",
+      "source": "qualification/hosted/46630940312/native-clean-job142584983154.zip"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-completion.jobs.json",
+      "bytes": 53209,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "4bc389d62d535d5f84e1c584417eff98cdad9e6101850db3e3dafc5ff99c8e12",
+      "source": "qualification/hosted/46630940312/native-completion.jobs.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-completion.run.json",
+      "bytes": 15673,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "31b91fe23521b9a36d39385575fbc639c84b36a39af6ef460fa099c5c56d9006",
+      "source": "qualification/hosted/46630940312/native-completion.run.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-env-fixtures-shared-archive-inspection.json",
+      "bytes": 2230,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "fd23df5fb2553a60a47187fca2674f38df25106875345e31329fc4bdfe18bf5c",
+      "source": "qualification/hosted/46630940312/native-env-fixtures-shared-archive-inspection.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-env-fixtures-shared-manifest.txt",
+      "bytes": 150,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "35ef5ade2ea9e93bfc1eaa02d22bd4e5cb6a4dfc5ad2bb26268e51bd934a76a3",
+      "source": "qualification/hosted/46630940312/native-env-fixtures-shared-manifest.txt"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-env-fixtures-shared-verified.json",
+      "bytes": 4339,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "a9a6a33bd9c24a87251b19b083aaf19c44d9d3ebe239f89ea6618e91bfdcb6ff",
+      "source": "qualification/hosted/46630940312/native-env-fixtures-shared-verified.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-linux-clean-job142657648826.artifact.json",
+      "bytes": 801,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "0f654515e6116d548def53af0419e6762aaab205508b7b28ed2eded50f5da872",
+      "source": "qualification/hosted/46630940312/native-linux-clean-job142657648826.artifact.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-linux-clean-job142657648826.checkout-commit.json",
+      "bytes": 2701,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "2a28fc3a4d59228317ccf8110f23f1525cf24b5072c75e67bd7db0f0696321c5",
+      "source": "qualification/hosted/46630940312/native-linux-clean-job142657648826.checkout-commit.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-linux-clean-job142657648826.job.json",
+      "bytes": 5782,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "aaebda985f4552f6cfec850a50783a79e3a383646416e713d60f7d94f9741a0d",
+      "source": "qualification/hosted/46630940312/native-linux-clean-job142657648826.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-linux-clean-job142657648826.log",
+      "bytes": 65749,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "701c0180512daf427bc0ffea917491febc4ac1b08b011d4ee96e333eee79c020",
+      "source": "qualification/hosted/46630940312/native-linux-clean-job142657648826.log"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-linux-clean-job142657648826.run.json",
+      "bytes": 15673,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "31b91fe23521b9a36d39385575fbc639c84b36a39af6ef460fa099c5c56d9006",
+      "source": "qualification/hosted/46630940312/native-linux-clean-job142657648826.run.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-linux-clean-job142657648826.verification.json",
+      "bytes": 15912,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "b94d6307b827bd2cd653e91c0bf9d54170aecd986cec4571ed660881f547a210",
+      "source": "qualification/hosted/46630940312/native-linux-clean-job142657648826.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-linux-clean-job142657648826.verify.py",
+      "bytes": 18763,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "14ade2cc82462c6c164ae5fdca2f26d137b2454fce860154832dfa03db8851c8",
+      "source": "qualification/hosted/46630940312/native-linux-clean-job142657648826.verify.py"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-linux-clean-job142657648826.zip",
+      "bytes": 94921,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "008feeec7d5b1a950e63cb8969abd233bdb9b0cc3ac38ac85084cf68669c393d",
+      "source": "qualification/hosted/46630940312/native-linux-clean-job142657648826.zip"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-repro-plain-ghidriff-job142584983102.artifact-query.json",
+      "bytes": 22,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "fb09a9699b26ad536855bb4263ff01baa31a107d9af48b348e96cb4a9eb2b8d9",
+      "source": "qualification/hosted/46630940312/native-repro-plain-ghidriff-job142584983102.artifact-query.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-repro-plain-ghidriff-job142584983102.checkout-commit.json",
+      "bytes": 2701,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "2a28fc3a4d59228317ccf8110f23f1525cf24b5072c75e67bd7db0f0696321c5",
+      "source": "qualification/hosted/46630940312/native-repro-plain-ghidriff-job142584983102.checkout-commit.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-repro-plain-ghidriff-job142584983102.job.json",
+      "bytes": 4196,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "5fff0c4035ce43c3b6789eb4941d9ff74d0944fb2e829b78c65d3b8702d0f3b8",
+      "source": "qualification/hosted/46630940312/native-repro-plain-ghidriff-job142584983102.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-repro-plain-ghidriff-job142584983102.log",
+      "bytes": 155425,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "b2bb8175af6ce90d97dc5624f486413987e57ab7d995509808a916ccfc84415e",
+      "source": "qualification/hosted/46630940312/native-repro-plain-ghidriff-job142584983102.log"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-repro-plain-ghidriff-job142584983102.run.json",
+      "bytes": 14119,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "a514629188b7c80a05d1e5924c1991ad2b70ec991e5b8a11952419a90927c0d6",
+      "source": "qualification/hosted/46630940312/native-repro-plain-ghidriff-job142584983102.run.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-repro-plain-ghidriff-job142584983102.verification.json",
+      "bytes": 5286,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "19202154c9e64f79a2bfa609fd79506629a6ed8984f4035827dbb2bc9525b19d",
+      "source": "qualification/hosted/46630940312/native-repro-plain-ghidriff-job142584983102.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-repro-plain-ghidriff-job142584983102.verify.py",
+      "bytes": 8280,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "bc6b1a1dff52ee7cd2003bc0988f1a929e54a0f381f6198fba666fd9669378ee",
+      "source": "qualification/hosted/46630940312/native-repro-plain-ghidriff-job142584983102.verify.py"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-repro-plain-ghidriff-job142584983102.workflow.yml",
+      "bytes": 10735,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "a30dd81731e2b839a471983fae7353f90e2032d0be09c765c3c32cb0bf9b0d3c",
+      "source": "qualification/hosted/46630940312/native-repro-plain-ghidriff-job142584983102.workflow.yml"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-no-pdb-job142584982716.artifact.json",
+      "bytes": 818,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "3662d59444afc6542653d146f7223601901763bf0618e9df06aa746917c2bf03",
+      "source": "qualification/hosted/46630940312/native-seeded-no-pdb-job142584982716.artifact.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-no-pdb-job142584982716.checkout-commit.json",
+      "bytes": 2701,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "2a28fc3a4d59228317ccf8110f23f1525cf24b5072c75e67bd7db0f0696321c5",
+      "source": "qualification/hosted/46630940312/native-seeded-no-pdb-job142584982716.checkout-commit.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-no-pdb-job142584982716.job.json",
+      "bytes": 4215,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "9e1e5e0b16551970f75470d860cd3df69dff958764b31d3d45a4e490284e0e35",
+      "source": "qualification/hosted/46630940312/native-seeded-no-pdb-job142584982716.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-no-pdb-job142584982716.log",
+      "bytes": 192672,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "62a849bf99b4cafbe8d2a584126091f4469fde034ede066ba7275b45cb4bbb19",
+      "source": "qualification/hosted/46630940312/native-seeded-no-pdb-job142584982716.log"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-no-pdb-job142584982716.run.json",
+      "bytes": 14119,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "a514629188b7c80a05d1e5924c1991ad2b70ec991e5b8a11952419a90927c0d6",
+      "source": "qualification/hosted/46630940312/native-seeded-no-pdb-job142584982716.run.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-no-pdb-job142584982716.verification.json",
+      "bytes": 9647,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "2d23f68d849d1516381065b880cc6768881e371dff306cd921bb2ada8ae0aba8",
+      "source": "qualification/hosted/46630940312/native-seeded-no-pdb-job142584982716.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-no-pdb-job142584982716.verify.py",
+      "bytes": 11469,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "f720c00f4c7d176ff0570369d1465e17e53adaf0bd01e48e77cf5f709e098fd0",
+      "source": "qualification/hosted/46630940312/native-seeded-no-pdb-job142584982716.verify.py"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-no-pdb-job142584982716.zip",
+      "bytes": 97611,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "dcaded20016a622ddb3daa599372cec448e1d3c22fd941c30de6346415652078",
+      "source": "qualification/hosted/46630940312/native-seeded-no-pdb-job142584982716.zip"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-store-job142584983549.artifact.json",
+      "bytes": 802,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "25feaace7c114cfd5381919159dec77a94595d2fc2277dd0c9ce65ad76d60515",
+      "source": "qualification/hosted/46630940312/native-seeded-store-job142584983549.artifact.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-store-job142584983549.checkout-commit.json",
+      "bytes": 2701,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "2a28fc3a4d59228317ccf8110f23f1525cf24b5072c75e67bd7db0f0696321c5",
+      "source": "qualification/hosted/46630940312/native-seeded-store-job142584983549.checkout-commit.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-store-job142584983549.job.json",
+      "bytes": 4199,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "30b2eb957fd084fa0e6a0f88c55190c8c29b6f838af2868afd4ff1a6eb83d232",
+      "source": "qualification/hosted/46630940312/native-seeded-store-job142584983549.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-store-job142584983549.log",
+      "bytes": 177065,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "aced1397c21d7505599614443940c97136c784dce0ac297c2b3679ab609afcc9",
+      "source": "qualification/hosted/46630940312/native-seeded-store-job142584983549.log"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-store-job142584983549.run.json",
+      "bytes": 14127,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "13dbd0c29e63cc4468123b2dbfe9147be10673fbd61dcfec83a2ce20eb35f123",
+      "source": "qualification/hosted/46630940312/native-seeded-store-job142584983549.run.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-store-job142584983549.verification.json",
+      "bytes": 12196,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "58f155a35169b50091c787d8b17d4dc1b590e3c16076b2633fb1e52cd7e45f73",
+      "source": "qualification/hosted/46630940312/native-seeded-store-job142584983549.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-store-job142584983549.verify.py",
+      "bytes": 15664,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "2ce23425755a2d3c875d0ef053874ead13078c05b996b067bc9ad5e79ff5b79c",
+      "source": "qualification/hosted/46630940312/native-seeded-store-job142584983549.verify.py"
+    },
+    {
+      "archive_path": "hosted/46630940312/native-seeded-store-job142584983549.zip",
+      "bytes": 97568,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "3573e56bae6665fcf2f5f6aeda0bb7ff43f38751c3b7cdaf36194970cd896fab",
+      "source": "qualification/hosted/46630940312/native-seeded-store-job142584983549.zip"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-linux-archive-inspection.json",
+      "bytes": 18589,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "7ed840616a6ecb7a85f0bddec5cd28acf6e00225bafb7578e9534adb578eaf9c",
+      "source": "qualification/hosted/46630940312/raw-cache-linux-archive-inspection.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-linux-metadata.json",
+      "bytes": 30577,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "03b6bff98774e848c1f907be2e73789627e17756afe6ad068bace97702fed922",
+      "source": "qualification/hosted/46630940312/raw-cache-linux-metadata.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-linux-verified.json",
+      "bytes": 7426,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "c4c9c3952669e2041cd9a1e669fbc652c0ca88b2fbfe44fec388be9feb116092",
+      "source": "qualification/hosted/46630940312/raw-cache-linux-verified.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-linux-verify.py",
+      "bytes": 11355,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "4a474d1d2ca5a6fa9d032c172a4e5171aef75d1d9ce07388f79443a234dab63d",
+      "source": "qualification/hosted/46630940312/raw-cache-linux-verify.py"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-linux.log",
+      "bytes": 47620,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "461db253b19a333695c93dfb17a473b9c56ee732329fc5bed8a820ad3742faa4",
+      "source": "qualification/hosted/46630940312/raw-cache-linux.log"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-linux.zip",
+      "bytes": 3404,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "dad08ff618e0a8fd8569f7d0cfa634ef000dc825823350087d6d597409b33845",
+      "source": "qualification/hosted/46630940312/raw-cache-linux.zip"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-windows-archive-inspection.json",
+      "bytes": 18094,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "c20061a692f361f49ac684e372c5c78782d7dbf35dd7b179f4d49af4f641b035",
+      "source": "qualification/hosted/46630940312/raw-cache-windows-archive-inspection.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-windows-current-artifact.json",
+      "bytes": 893,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "17a1f97fd8321b0a13216d5b80e84bee81ca89d5f591789afcf8d2f4339e20a2",
+      "source": "qualification/hosted/46630940312/raw-cache-windows-current-artifact.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-windows-metadata.json",
+      "bytes": 39686,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "6556315d93a76efe3f2d485355fe5b37cc35b3ec2ed5c8f7ffe7fd168905b3b6",
+      "source": "qualification/hosted/46630940312/raw-cache-windows-metadata.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-windows-source.json",
+      "bytes": 674,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "fc180b1b20a00988afe67301d324dba2224e422294b1b516bbd9a0773fdab7df",
+      "source": "qualification/hosted/46630940312/raw-cache-windows-source.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-windows-verified.json",
+      "bytes": 6320,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "a9c780f41e0f99c2d6cdcce5a1671de0df95ead6ee3e7c83450faf2417d1f89d",
+      "source": "qualification/hosted/46630940312/raw-cache-windows-verified.json"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-windows-verify.py",
+      "bytes": 9496,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "53ca583b4180ef35b3d4364efc28e7d442712cdc37ea425df325218f7b88a429",
+      "source": "qualification/hosted/46630940312/raw-cache-windows-verify.py"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-windows.live-cache-check.source.txt",
+      "bytes": 7550,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "ca6b7a8e7eac91815575948036a959a88068313f869e60711a0fd8c4446c2f25",
+      "source": "qualification/hosted/46630940312/raw-cache-windows.live-cache-check.source.txt"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-windows.live-child-env-check.source.txt",
+      "bytes": 7052,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "0d45ce0d68388ba59a052af0ec1a236ecbf3f683bc5aa84ca557a0fa4a537ff9",
+      "source": "qualification/hosted/46630940312/raw-cache-windows.live-child-env-check.source.txt"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-windows.log",
+      "bytes": 183625,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "d55e97c2523c8a75b353fd71a24725a9c3a9cf9ac3b36c545c6799904aea9bb8",
+      "source": "qualification/hosted/46630940312/raw-cache-windows.log"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-windows.workflow.yml",
+      "bytes": 10735,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "a30dd81731e2b839a471983fae7353f90e2032d0be09c765c3c32cb0bf9b0d3c",
+      "source": "qualification/hosted/46630940312/raw-cache-windows.workflow.yml"
+    },
+    {
+      "archive_path": "hosted/46630940312/raw-cache-windows.zip",
+      "bytes": 3541,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "ee05794186dfa7b0c8e360e1974840eac862b60b5e2b0e7e09d869682f2bbf20",
+      "source": "qualification/hosted/46630940312/raw-cache-windows.zip"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-consumer-expectations.json",
+      "bytes": 6146,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "ff2b9fdf178b76bf31a526f2931918995f210f0dc280ad20f547fedc2a77a5e5",
+      "source": "qualification/hosted/46630940389/linux-consumer-expectations.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-consumers-frozen-source-fingerprint.json",
+      "bytes": 160233,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "44f885f5744048db04e36a796a2292c1e1638b956d9fdc4a24f489eb7c67f978",
+      "source": "qualification/hosted/46630940389/linux-consumers-frozen-source-fingerprint.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-consumers.verify.py",
+      "bytes": 14849,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "49eaecf73aa9942355cef8ac25db729eee7704073b134d197efa3caff3abd540",
+      "source": "qualification/hosted/46630940389/linux-consumers.verify.py"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-package-job142669970318.artifact.json",
+      "bytes": 781,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "e42f70bfefbb15039b533a1b70cb4c37ae92a3ca6c20fb368cc4f33bc972ae74",
+      "source": "qualification/hosted/46630940389/linux-package-job142669970318.artifact.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-package-job142669970318.job.json",
+      "bytes": 3874,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "caa5dacf42a182b9569bd3c53d19f181d6cf623a3a144721dff0d8a5787c7116",
+      "source": "qualification/hosted/46630940389/linux-package-job142669970318.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-package-job142669970318.log",
+      "bytes": 64903,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "cfa5f0f2d8129576ad9e3251bf10653ce003601bbbc5e28851432b83ebabd5b4",
+      "source": "qualification/hosted/46630940389/linux-package-job142669970318.log"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-package-job142669970318.run.json",
+      "bytes": 15648,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "df70420bd7b8702192697271810372631bba64e1ba4f519542bf32c55048ff28",
+      "source": "qualification/hosted/46630940389/linux-package-job142669970318.run.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-package-job142669970318.verification.json",
+      "bytes": 9185,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "d58d482de075d61a8f95acb56b88e56b5d1818d3b3a79b1d47a594670f45d3e1",
+      "source": "qualification/hosted/46630940389/linux-package-job142669970318.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-package-static-verification.json",
+      "bytes": 736572,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "0c1e9644e5643891a6effd29615a288c5120002eab5b5f2193718d3a38c3306a",
+      "source": "qualification/hosted/46630940389/linux-package-static-verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-smoke-ubuntu2204-job142671658815.job.json",
+      "bytes": 5168,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "9890f7d222b79a6fa342532a33a59ba0babe506c313c5b25dda5ee1bca168146",
+      "source": "qualification/hosted/46630940389/linux-smoke-ubuntu2204-job142671658815.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-smoke-ubuntu2204-job142671658815.log",
+      "bytes": 57190,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "d70fe64121332fc7ea4d87227bf9bae0b446611f4fe895c3992b0052da8f2210",
+      "source": "qualification/hosted/46630940389/linux-smoke-ubuntu2204-job142671658815.log"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-smoke-ubuntu2204-job142671658815.steps.json",
+      "bytes": 2556,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "010d44cfdab437b2ef1519b56fd41d4fa18c38cfd2627c91c7987bcf90744e05",
+      "source": "qualification/hosted/46630940389/linux-smoke-ubuntu2204-job142671658815.steps.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-smoke-ubuntu2204-job142671658815.verification.json",
+      "bytes": 13944,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "fd0965fc156ea729c596131ee38929fe81cc6f8fea4ac30ec112ae41a89b02cd",
+      "source": "qualification/hosted/46630940389/linux-smoke-ubuntu2204-job142671658815.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-smoke-ubuntu2404-job142671658818.job.json",
+      "bytes": 5168,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "0d2eb53c46cfed32d96ec5ea2ca1fa3975b69e566e6e5fa6348698c8e3c8de10",
+      "source": "qualification/hosted/46630940389/linux-smoke-ubuntu2404-job142671658818.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-smoke-ubuntu2404-job142671658818.log",
+      "bytes": 57889,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "4ba0157462b93851a39125d5ae40d41f12dd3f7b34533209850e1b9d51806365",
+      "source": "qualification/hosted/46630940389/linux-smoke-ubuntu2404-job142671658818.log"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-smoke-ubuntu2404-job142671658818.steps.json",
+      "bytes": 2556,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "010d44cfdab437b2ef1519b56fd41d4fa18c38cfd2627c91c7987bcf90744e05",
+      "source": "qualification/hosted/46630940389/linux-smoke-ubuntu2404-job142671658818.steps.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/linux-smoke-ubuntu2404-job142671658818.verification.json",
+      "bytes": 13944,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "2a6c29ff26a50210da6bf1fdfbba3cb898ba46ac785959e9322f08c684e9d703",
+      "source": "qualification/hosted/46630940389/linux-smoke-ubuntu2404-job142671658818.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/package-windows-artifact15490419305.artifact.json",
+      "bytes": 780,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "20aa0efdb59a0c682e83dbbfe16163e250a31a0536ae633f67d93ca9510c371e",
+      "source": "qualification/hosted/46630940389/package-windows-artifact15490419305.artifact.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/package-windows-artifact15490419305.download.json",
+      "bytes": 350,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "eb69c3a1b9f76300c15b34a05190f0938e4d6d75251ee7d947e057d4e5563fff",
+      "source": "qualification/hosted/46630940389/package-windows-artifact15490419305.download.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/package-windows-artifact15490419305.eol-observation.json",
+      "bytes": 861,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "2d83a45452653bbc3d20473fd33f977944da5749f93d022324af30a5b34cb88b",
+      "source": "qualification/hosted/46630940389/package-windows-artifact15490419305.eol-observation.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/package-windows-artifact15490419305.static-verification.json",
+      "bytes": 722267,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "df6da1543ff13ed535370575577a3183b04b1b915b8abf8b1d8fb00615e88a66",
+      "source": "qualification/hosted/46630940389/package-windows-artifact15490419305.static-verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/package-windows-artifact15490419305.verification.json",
+      "bytes": 17807,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "c23806a2af57a99cf51f033b60a76989e0c4d4618ada040cfd795f4fd0e1f577",
+      "source": "qualification/hosted/46630940389/package-windows-artifact15490419305.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/package-windows-artifact15490419305.verify.py",
+      "bytes": 14568,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "caa10659d129c72329e11e25fa8d2a83e222c4caf70f2ead99683875023d8b6d",
+      "source": "qualification/hosted/46630940389/package-windows-artifact15490419305.verify.py"
+    },
+    {
+      "archive_path": "hosted/46630940389/qa-Linux.zip",
+      "bytes": 450256,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "6d586da0f0cb91fbc0d0d09405ab598221d328b20eea59e4fc08478020a60b9e",
+      "source": "qualification/hosted/46630940389/qa-Linux.zip"
+    },
+    {
+      "archive_path": "hosted/46630940389/qa-linux-verified.json",
+      "bytes": 13482,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "502ddedd94882b5f2e33a87d0cbd9f1336c6ab3821c9c1005e3fa97c418bdf13",
+      "source": "qualification/hosted/46630940389/qa-linux-verified.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qa-linux.log",
+      "bytes": 91072,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "052c1c811dd3a4bf2e0048a720c2dd3153c4261c810aafe224ba944528e67272",
+      "source": "qualification/hosted/46630940389/qa-linux.log"
+    },
+    {
+      "archive_path": "hosted/46630940389/qa-windows-job142584983401.artifact.json",
+      "bytes": 765,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "738b83d492651046a7a15b3bf91ab20673ed3b556cad7ed0ce712954d4a08f7a",
+      "source": "qualification/hosted/46630940389/qa-windows-job142584983401.artifact.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qa-windows-job142584983401.checkout-commit.json",
+      "bytes": 2701,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "2a28fc3a4d59228317ccf8110f23f1525cf24b5072c75e67bd7db0f0696321c5",
+      "source": "qualification/hosted/46630940389/qa-windows-job142584983401.checkout-commit.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qa-windows-job142584983401.job.json",
+      "bytes": 3993,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "a80099546c58df5ca7dd6c13725a18845ea0922bca1dafff301429cc2c132dde",
+      "source": "qualification/hosted/46630940389/qa-windows-job142584983401.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qa-windows-job142584983401.log",
+      "bytes": 129736,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "5697590a96013685feaef02195bb73251de641f1b52b4e402d48e07f6a86c309",
+      "source": "qualification/hosted/46630940389/qa-windows-job142584983401.log"
+    },
+    {
+      "archive_path": "hosted/46630940389/qa-windows-job142584983401.run.json",
+      "bytes": 14102,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "714472f4723c3712e025be44d3b9f13d36616f07d6afc86c567e70c86096d818",
+      "source": "qualification/hosted/46630940389/qa-windows-job142584983401.run.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qa-windows-job142584983401.verification.json",
+      "bytes": 145263,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "a131b7895249f47496ac7ed7490137ec1ffa88a5e5426b5a0f6258c498e86513",
+      "source": "qualification/hosted/46630940389/qa-windows-job142584983401.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qa-windows-job142584983401.zip",
+      "bytes": 466567,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "9a6a9e568e60427a63e4756484e4b7f90c0152a507a9612efe3270700e554306",
+      "source": "qualification/hosted/46630940389/qa-windows-job142584983401.zip"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-1-of-4-job142584983143.job.json",
+      "bytes": 3367,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "655fc71d4e4d3ef8de1d04e0db6eb48ae713f39c7464213a69295b0f003563ed",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-1-of-4-job142584983143.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-1-of-4-job142584983143.log",
+      "bytes": 59147,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "573be60d0230223c6718e083b9075eca1dd43865930885ce4151b0f22d1fb8bd",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-1-of-4-job142584983143.log"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-1-of-4-job142584983143.steps.json",
+      "bytes": 1485,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "502826c206b3150e07e515c72c09101d9e99c0ac170b45cfbdbecdad50990a5d",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-1-of-4-job142584983143.steps.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-1-of-4-job142584983143.verification.json",
+      "bytes": 6991,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "12a58392e8a88f20bc1bd8206bb9578156fb8d682700a912010b519a3df81e5c",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-1-of-4-job142584983143.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-2-of-4-job142584983412.job.json",
+      "bytes": 3367,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "aeccd9215affa7ee50ffcee7cb6fed23dcedd178a00f1abbf555e3a9d5ce1469",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-2-of-4-job142584983412.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-2-of-4-job142584983412.log",
+      "bytes": 57885,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "9ea65a6397d7393de0c469064ea39dc8decccd3a0e45e0f3c9b0df842625c2c6",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-2-of-4-job142584983412.log"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-2-of-4-job142584983412.steps.json",
+      "bytes": 1485,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "ab49226132d1c035d845d14c93300cf0ddda564cb9c4d16e48f7f8c9f702be08",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-2-of-4-job142584983412.steps.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-2-of-4-job142584983412.verification.json",
+      "bytes": 6953,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "ae8a7bf4a64a6a5edd5ef9e0958977ee96092baa32e6732aee3320fc0cd081d2",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-2-of-4-job142584983412.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-3-of-4-job142584983172.job.json",
+      "bytes": 3367,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "72eb9c94689e0949b74da27e0fc0ff04664c57895a47b78051f2a0dd06109069",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-3-of-4-job142584983172.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-3-of-4-job142584983172.log",
+      "bytes": 52389,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "d09089aa01a6e9eaace5351ca9d6bbba57271a588aa5f868493e0e352262ba65",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-3-of-4-job142584983172.log"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-3-of-4-job142584983172.steps.json",
+      "bytes": 1485,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "3789bc6b2def3f06901973525c932e934536d2524b7c5da7c034defff7fd6dec",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-3-of-4-job142584983172.steps.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-3-of-4-job142584983172.verification.json",
+      "bytes": 6979,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "969545b8e7d2940174591041a3093a37fb8b430cbf870bd7c0e50a700783133b",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-3-of-4-job142584983172.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-4-of-4-job142584983277.job.json",
+      "bytes": 3367,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "259ee636937e7df26db15835915b5df8029b733949822dd8b32fb980a633b765",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-4-of-4-job142584983277.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-4-of-4-job142584983277.log",
+      "bytes": 53340,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "d7e327af33e8d62508e24840b6db1508124c82c67a6cb0709cb3e05cb0f521b2",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-4-of-4-job142584983277.log"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-4-of-4-job142584983277.steps.json",
+      "bytes": 1485,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "5a20c810b3e3221a5cf5b9e4094ecf0e0cfed009eb9b674e23c973bb0dfa21d1",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-4-of-4-job142584983277.steps.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-linux-shard-4-of-4-job142584983277.verification.json",
+      "bytes": 7612,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "910f311fb2499852000744690a5a1838384cb915dc0e77b243275ba628288b3e",
+      "source": "qualification/hosted/46630940389/qt-linux-shard-4-of-4-job142584983277.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-shards-2-and-3-source-identity.json",
+      "bytes": 6994,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "b7e9e6375e30a52cd2a3bd7ab9bd2db306a99945dbf94add2c6d252533ff7901",
+      "source": "qualification/hosted/46630940389/qt-shards-2-and-3-source-identity.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-windows-5-repetitions-job142584983306.job.json",
+      "bytes": 3367,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "294ac8f2bef234d0cd1b336cfdd95cfc963b60f247c0ed6440fe3586525a276d",
+      "source": "qualification/hosted/46630940389/qt-windows-5-repetitions-job142584983306.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-windows-5-repetitions-job142584983306.log",
+      "bytes": 50861,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "e02a0128627d8a7f9f4221877148a4ac09b0ce1f75110837ce90a4b6782ef288",
+      "source": "qualification/hosted/46630940389/qt-windows-5-repetitions-job142584983306.log"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-windows-5-repetitions-job142584983306.steps.json",
+      "bytes": 1359,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "b6e1652348e09738add26e86a919dcfbbe10cd878fdd6e675f51a0ae1d6316e6",
+      "source": "qualification/hosted/46630940389/qt-windows-5-repetitions-job142584983306.steps.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-windows-5-repetitions-job142584983306.verification.json",
+      "bytes": 16031,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "577a3263def687f847b69c839a19b9ff551253e45cf81d313da2640e276ac362",
+      "source": "qualification/hosted/46630940389/qt-windows-5-repetitions-job142584983306.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/qt-windows-5-repetitions-job142584983306.verify.py",
+      "bytes": 10160,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "38e02e0d80a56c6e0c3ba02d3fbdcce73cf8051461dc2ce904047feb9f31195b",
+      "source": "qualification/hosted/46630940389/qt-windows-5-repetitions-job142584983306.verify.py"
+    },
+    {
+      "archive_path": "hosted/46630940389/windows-consumer-job142669970405.checkout-commit.json",
+      "bytes": 2701,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "2a28fc3a4d59228317ccf8110f23f1525cf24b5072c75e67bd7db0f0696321c5",
+      "source": "qualification/hosted/46630940389/windows-consumer-job142669970405.checkout-commit.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/windows-consumer-job142669970405.job.json",
+      "bytes": 1783,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "c612e1c6c3bfbbc6c22d9313827306d6743d4e03a2d6b9221678f0262bdace15",
+      "source": "qualification/hosted/46630940389/windows-consumer-job142669970405.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940389/windows-consumer-job142669970405.log",
+      "bytes": 26117,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "94427468bd85236b6b2268409f5a6274a13a60996a301b9716069e8450725fe6",
+      "source": "qualification/hosted/46630940389/windows-consumer-job142669970405.log"
+    },
+    {
+      "archive_path": "hosted/46630940389/windows-consumer-job142669970405.run.json",
+      "bytes": 14102,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "714472f4723c3712e025be44d3b9f13d36616f07d6afc86c567e70c86096d818",
+      "source": "qualification/hosted/46630940389/windows-consumer-job142669970405.run.json"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-completion.jobs.json",
+      "bytes": 10656,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "8c5b13f84c83834d5f47a28c79ff4a189bd3dab1ba040ed2af279edf8c39f307",
+      "source": "qualification/hosted/46630940428/unified-completion.jobs.json"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-completion.run.json",
+      "bytes": 15663,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "6e413223cf6efbf6d16a4cccbdc7a88a8e3fcca983e09c22e1f4b86793995d6a",
+      "source": "qualification/hosted/46630940428/unified-completion.run.json"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-linux-job142607228180.artifact.json",
+      "bytes": 771,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "17492eae7a028e1e0dc9878d7ebecb2c675874a740350019709942bf28c1a79e",
+      "source": "qualification/hosted/46630940428/unified-linux-job142607228180.artifact.json"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-linux-job142607228180.job.json",
+      "bytes": 4641,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "d271a8e9943da090a046dedc74bfc51853888dd5d78ddd86219bb01f26de1240",
+      "source": "qualification/hosted/46630940428/unified-linux-job142607228180.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-linux-job142607228180.log",
+      "bytes": 53957,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "caf6d51cb8fe990a8e198232bc0d9c325042c4cab2c5fb3053cf4b4e538ac10c",
+      "source": "qualification/hosted/46630940428/unified-linux-job142607228180.log"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-linux-job142607228180.run.json",
+      "bytes": 15663,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "6e413223cf6efbf6d16a4cccbdc7a88a8e3fcca983e09c22e1f4b86793995d6a",
+      "source": "qualification/hosted/46630940428/unified-linux-job142607228180.run.json"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-linux-job142607228180.steps.json",
+      "bytes": 2140,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "b2a808403438f9d73ff6bf45275eacc40fa3f09ba78dd3ca0d1c22afafaee073",
+      "source": "qualification/hosted/46630940428/unified-linux-job142607228180.steps.json"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-linux-job142607228180.verification.json",
+      "bytes": 36672,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "00d22a2d01b2fb16f250f89d0b7135f4109e7f263796f60c6404aa881bd74482",
+      "source": "qualification/hosted/46630940428/unified-linux-job142607228180.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-linux-job142607228180.verify.py",
+      "bytes": 14760,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "c7200111fbacfe14ba9b46e4cc362d6fcade78710973733ec96e26dd83c539ee",
+      "source": "qualification/hosted/46630940428/unified-linux-job142607228180.verify.py"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-linux-job142607228180.zip",
+      "bytes": 2342,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "8bfc0d7f65364a4eea11d7cf843c5d4e63f6caa67333d376940044c26708b957",
+      "source": "qualification/hosted/46630940428/unified-linux-job142607228180.zip"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-windows-job142584983066.artifact.json",
+      "bytes": 775,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "b62b3d0aba11d2025f8aa251774a2d6589bf835b5e0fd8b5aae8047158d8dccd",
+      "source": "qualification/hosted/46630940428/unified-windows-job142584983066.artifact.json"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-windows-job142584983066.checkout-commit.json",
+      "bytes": 2701,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "2a28fc3a4d59228317ccf8110f23f1525cf24b5072c75e67bd7db0f0696321c5",
+      "source": "qualification/hosted/46630940428/unified-windows-job142584983066.checkout-commit.json"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-windows-job142584983066.job.json",
+      "bytes": 2553,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "eea8ff220ca0adf65ef55b456b70e992530a64498cfca8394627d31ab639a9ea",
+      "source": "qualification/hosted/46630940428/unified-windows-job142584983066.job.json"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-windows-job142584983066.l6-reference.json",
+      "bytes": 4911,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "aadf9d0432464083965f84f9879ef0b61d9ef68e3dd7a14760e6a9202bd6544b",
+      "source": "qualification/hosted/46630940428/unified-windows-job142584983066.l6-reference.json"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-windows-job142584983066.log",
+      "bytes": 144161,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "61f21ea1736fc59307c3a0a4c8465e41c687f0f4e97d638815d53c97196c86ad",
+      "source": "qualification/hosted/46630940428/unified-windows-job142584983066.log"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-windows-job142584983066.run.json",
+      "bytes": 14109,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "4f641ee6a577d0118c38f51611453d25017b1a20bdac495bde99ace9c876a22c",
+      "source": "qualification/hosted/46630940428/unified-windows-job142584983066.run.json"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-windows-job142584983066.verification.json",
+      "bytes": 31269,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "c8543575a93287a8f4a1eb32baefb1d4b0180d79ad777bc5129573dc2c29353b",
+      "source": "qualification/hosted/46630940428/unified-windows-job142584983066.verification.json"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-windows-job142584983066.verify.py",
+      "bytes": 12868,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "4a7b1541499df5726917b0512cc15b4e0a1135ea56044e0640bff5d97aef2601",
+      "source": "qualification/hosted/46630940428/unified-windows-job142584983066.verify.py"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-windows-results/live-out/live-unified-ci-pair-windows.json",
+      "bytes": 4566,
+      "group": "hosted-extracted-json",
+      "preservation": "original bytes",
+      "role": "Original Windows unified raw result extracted without normalization",
+      "sha256": "c5d4014ac53ecab080d064bbd7eb38df499b28e3f9659ab551f8769f80b12ecc",
+      "source": "qualification/hosted/46630940428/unified-windows-job142584983066.zip!live-out/live-unified-ci-pair-windows.json",
+      "source_archive_sha256": "4fe9ba445274cffdab9ff759adbe17d024422c9db5a78f3572512eb7621b246c",
+      "source_member_crc32": "b911641e"
+    },
+    {
+      "archive_path": "hosted/46630940428/unified-windows-results/live-out/live-unified-probe-pair-windows.json",
+      "bytes": 4566,
+      "group": "hosted-extracted-json",
+      "preservation": "original bytes",
+      "role": "Original Windows unified raw result extracted without normalization",
+      "sha256": "7caa5255dde0449ecb9cc855316d57f709ce1bb098fecb53665b719de51be139",
+      "source": "qualification/hosted/46630940428/unified-windows-job142584983066.zip!live-out/live-unified-probe-pair-windows.json",
+      "source_archive_sha256": "4fe9ba445274cffdab9ff759adbe17d024422c9db5a78f3572512eb7621b246c",
+      "source_member_crc32": "2b83b5eb"
+    },
+    {
+      "archive_path": "hosted/inspect_package_artifact.py",
+      "bytes": 30636,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "891ae443d75bc0973d8d06edd88c3bf34fb49f45b2740418f109f6ba7c60a435",
+      "source": "qualification/hosted/inspect_package_artifact.py"
+    },
+    {
+      "archive_path": "hosted/verify_windows_qa.py",
+      "bytes": 12836,
+      "group": "hosted",
+      "preservation": "original bytes",
+      "role": "Hosted current parent-source evidence retained without alteration",
+      "sha256": "876cf65873af51018af7270a939cd6c9c2b8457e6a6f8f4f7f5cbe699216fde9",
+      "source": "qualification/hosted/verify_windows_qa.py"
+    },
+    {
+      "archive_path": "parent-local/failed-case-recovery/pytest.log",
+      "bytes": 2489,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Original recovery output, remaining AF_UNIX failure and 64-pass summary",
+      "sha256": "68690d70a94b2cc875845577bee82457ad5622792e6b3b2522a461f274739f7d",
+      "source": "qualification/failed-case-recovery/pytest.log"
+    },
+    {
+      "archive_path": "parent-local/failed-case-recovery/receipt.json",
+      "bytes": 7420,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Exact 65-node recovery command, corrected temporary layout, recorded source tree and exit status",
+      "sha256": "9aa91326deaa57919b93cde937ecb602b262df043f25b9d7057f34bde235cf47",
+      "source": "qualification/failed-case-recovery/receipt.json"
+    },
+    {
+      "archive_path": "parent-local/failed-case-recovery/results.xml",
+      "bytes": 10490,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Per-case recovery outcomes; permits exact set comparison with original affected nodes",
+      "sha256": "e1b52184c8aeda4c0dda6e3797ed0abbbb9bd8203dee3910b5af432352d0ff81",
+      "source": "qualification/failed-case-recovery/results.xml"
+    },
+    {
+      "archive_path": "parent-local/full/collection.txt",
+      "bytes": 2360563,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Original collection inventory used to map ongoing failure ordinals",
+      "sha256": "4ca65cd0e0619cbedbe92d8e568824026a4a99db4f2df8ae959407bfcdef0d07",
+      "source": "qualification/full/collection.txt"
+    },
+    {
+      "archive_path": "parent-local/full/failed-nodeids.json",
+      "bytes": 6389,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Exact 65 affected node IDs defining the recovery selection",
+      "sha256": "90b15f74a31e3acebaa0085f030a6b3bd7bf4e579e49926a7567369009dcfdf7",
+      "source": "qualification/full/failed-nodeids.json"
+    },
+    {
+      "archive_path": "parent-local/full/outcome-summary.json",
+      "bytes": 120254,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Original parsed failure/error records and collection/log/JUnit linkage",
+      "sha256": "104d581032a5c7f01f5f07ba70b1a906ba7cad40e35a0cfd252a741b575ebcf7",
+      "source": "qualification/full/outcome-summary.json"
+    },
+    {
+      "archive_path": "parent-local/full/pytest.log",
+      "bytes": 162848,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Unmodified full-run output, failures, teardown errors and terminal summary",
+      "sha256": "6e7b95ec0dbd86c04300c9d8118d458c626463cc990dabb97bc7525816fc2aaa",
+      "source": "qualification/full/pytest.log"
+    },
+    {
+      "archive_path": "parent-local/full/receipt.json",
+      "bytes": 897,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Original full-run command, environment, source HEAD/tree, timing and exit status",
+      "sha256": "a567ab1a6ac3b465627e51ec410cdb1cf7f8fc2fa3be7dbe62877e8c231349a9",
+      "source": "qualification/full/receipt.json"
+    },
+    {
+      "archive_path": "parent-local/full/results.xml",
+      "bytes": 3784103,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Original JUnit records and tracebacks; preserves failures and errors",
+      "sha256": "e9fda0e3a70e13f8274ab6ef5f82e7e812a930523b1b92810b9185317114721b",
+      "source": "qualification/full/results.xml"
+    },
+    {
+      "archive_path": "parent-local/harness-diagnostic/pytest.log",
+      "bytes": 2464,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Diagnostic raw output: KEV timing pass, KBC/Rules/research passes, AF_UNIX creation failure",
+      "sha256": "efd06ae198a808606af471831179136ba9427503fbcf066aeb0d85496b4517e6",
+      "source": "qualification/harness-diagnostic/pytest.log"
+    },
+    {
+      "archive_path": "parent-local/harness-diagnostic/receipt.json",
+      "bytes": 1060,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Five-case diagnostic command, shorter temporary layout and source-tree identity",
+      "sha256": "9f0107e259338c7bff0a734b49f9eb1c1edb398722585e124732ac39f0b37be7",
+      "source": "qualification/harness-diagnostic/receipt.json"
+    },
+    {
+      "archive_path": "parent-local/harness-diagnostic/results.xml",
+      "bytes": 2409,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Per-case diagnostic outcomes and original socket traceback",
+      "sha256": "1448c3d970ce149c737a9da90dc198112f2775124769cff18befa4f3a39428b9",
+      "source": "qualification/harness-diagnostic/results.xml"
+    },
+    {
+      "archive_path": "parent-local/retention-diagnostic/all.log",
+      "bytes": 98,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Original three passing cases under retain-all policy",
+      "sha256": "d41f1b2f43568ae582743ad24e21d38598ab64883e1813307e27cae058c15b57",
+      "source": "qualification/retention-diagnostic/all.log"
+    },
+    {
+      "archive_path": "parent-local/retention-diagnostic/all.xml",
+      "bytes": 710,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Successful paired retention-control JUnit records",
+      "sha256": "1f79b0e93f7b1a0736114cd0ba95abb2ebf8d4a64b3c6acef5e3659677a03d7f",
+      "source": "qualification/retention-diagnostic/all.xml"
+    },
+    {
+      "archive_path": "parent-local/retention-diagnostic/failed.log",
+      "bytes": 1800,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Original three passing bodies and three teardown errors under failed-only retention",
+      "sha256": "89357f6e12c56694ce3b083c3ee589450722f7b13928517a330f5e885b2b947c",
+      "source": "qualification/retention-diagnostic/failed.log"
+    },
+    {
+      "archive_path": "parent-local/retention-diagnostic/failed.xml",
+      "bytes": 2005,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Original teardown error records from the failed-only retention control",
+      "sha256": "5953df893304c016ad1715b534fae80f362f7c97425b70f0181a11f98111b84f",
+      "source": "qualification/retention-diagnostic/failed.xml"
+    },
+    {
+      "archive_path": "parent-local/retention-diagnostic/receipts.json",
+      "bytes": 1594,
+      "group": "parent-local",
+      "preservation": "original bytes",
+      "role": "Paired retention-policy commands, source tree and exit statuses",
+      "sha256": "74ef33feed5e5ff63304ebdfa9ecf4ed18570fe64f67911ef5c2ba3aef3d316c",
+      "source": "qualification/retention-diagnostic/receipts.json"
+    }
+  ],
+  "original_zip_integrity": [
+    {
+      "bytes": 5651,
+      "crc": "passed",
+      "included_archive": true,
+      "members": [
+        {
+          "bytes": 5497,
+          "crc32": "bdf27226",
+          "executable_payload": false,
+          "path": "intel-tools-capa.json",
+          "sha256": "29295fe0f892d0f33fd2804d58c38497e0fa4642c233517f5b8ce1faaf5f3830"
+        },
+        {
+          "bytes": 155,
+          "crc32": "cdad0783",
+          "executable_payload": false,
+          "path": "intel-tools-floss-offline.json",
+          "sha256": "e9cc8e24fd7d0a7e48100f5b78ac794d0a289b65f313a537f15afa415c40b755"
+        },
+        {
+          "bytes": 3586,
+          "crc32": "8676b2de",
+          "executable_payload": false,
+          "path": "intel-tools-diec.json",
+          "sha256": "6a2bc50f61a4c20f511b1569c3db9f70755265b085ce65146b99fce43a6cb71c"
+        },
+        {
+          "bytes": 5064,
+          "crc32": "6a27dacf",
+          "executable_payload": false,
+          "path": "intel-tools-floss.json",
+          "sha256": "94a66d83c730bfa56a3841d632f3da6f1a5dd698c15f8b4a0ae8f8b1d180456f"
+        },
+        {
+          "bytes": 444,
+          "crc32": "07991cee",
+          "executable_payload": false,
+          "path": "intel-tools-provision.json",
+          "sha256": "b1d854f0b3576d1eb969a56563efb4af1745f9aed3a1b5fc1c022b5a5b9746bc"
+        }
+      ],
+      "safe_unique_regular_paths": true,
+      "sha256": "01f477735a6cd29859989c14f942d960da76e23b3e4b411c23bba8d5548531e1",
+      "source": "qualification/hosted/46630940304/live-intel-tools-linux.zip"
+    },
+    {
+      "bytes": 5753,
+      "crc": "passed",
+      "included_archive": true,
+      "members": [
+        {
+          "bytes": 3726,
+          "crc32": "89b7ab17",
+          "executable_payload": false,
+          "path": "intel-tools-diec.json",
+          "sha256": "cc074d87a3a8b9e97a707ee85226949feab35e3c3ce61295d227f51be962d77b"
+        },
+        {
+          "bytes": 151,
+          "crc32": "50940125",
+          "executable_payload": false,
+          "path": "intel-tools-floss-offline.json",
+          "sha256": "0dfea2eee65947d4a18476873b053f2ebdb4bdbca8a118a08a81fbf8fc8d96b2"
+        },
+        {
+          "bytes": 5647,
+          "crc32": "b4a19992",
+          "executable_payload": false,
+          "path": "intel-tools-capa.json",
+          "sha256": "7b42b76e819947f4091034caf6dc49537872892504bd42271e269802df32e5e8"
+        },
+        {
+          "bytes": 5669,
+          "crc32": "267d6a0e",
+          "executable_payload": false,
+          "path": "intel-tools-floss.json",
+          "sha256": "ae9593ee8cf67e19bf3b1a7986015919c131d43e707c599022f441d4886e0dfa"
+        },
+        {
+          "bytes": 455,
+          "crc32": "1903cf1a",
+          "executable_payload": false,
+          "path": "intel-tools-provision.json",
+          "sha256": "fa343328da0bed89601a987c0576068495becd6688655bb2fd94276c0ae82a53"
+        }
+      ],
+      "safe_unique_regular_paths": true,
+      "sha256": "bce6abb4d503ba3b0ec6178aa224d7dbefc3985888f03257553755a986a773e2",
+      "source": "qualification/hosted/46630940304/live-intel-tools-windows.zip"
+    },
+    {
+      "bytes": 97837,
+      "crc": "passed",
+      "included_archive": true,
+      "members": [
+        {
+          "bytes": 60956,
+          "crc32": "2fa659d0",
+          "executable_payload": false,
+          "path": "live-project/runs/62e075f7-b5bf-4758-8556-c8788980bb41/analysis.log",
+          "sha256": "a8aa037edf24cda2887272df68e4b88f34e5b936ab3bc29e5453f01b2b2e15c2"
+        },
+        {
+          "bytes": 640,
+          "crc32": "dd97ed19",
+          "executable_payload": false,
+          "path": "live-project/runs/62e075f7-b5bf-4758-8556-c8788980bb41/backend-execution.json",
+          "sha256": "ec0003d1d8dda6dc0b0caaf358ec9e9b3ade5928c8770e22f5dd17a10876c1ac"
+        },
+        {
+          "bytes": 23359,
+          "crc32": "5f6b9df8",
+          "executable_payload": false,
+          "path": "live-project/runs/62e075f7-b5bf-4758-8556-c8788980bb41/raw/32a872c88a27d6551345ab88ce10623661f4fc8072ed34111e42232b6a638004.bin-0cc03264c2aaccbe7a51505d27cce0701e5402268eaa8565f0069823baa21369.bin.ghidriff.md",
+          "sha256": "91ddca194b381d6b45eef58a82b37433fb6d42696427910deeb546d1b579a4e3"
+        },
+        {
+          "bytes": 41402,
+          "crc32": "fba1a9fe",
+          "executable_payload": false,
+          "path": "live-project/runs/62e075f7-b5bf-4758-8556-c8788980bb41/raw/ghidriff.log",
+          "sha256": "27a61c00c198c8179d4d730cbe2d75af7ecea253954e74b2cbe88ea3b2c8edc2"
+        },
+        {
+          "bytes": 727782,
+          "crc32": "54c1e320",
+          "executable_payload": false,
+          "path": "live-project/runs/62e075f7-b5bf-4758-8556-c8788980bb41/raw/json/32a872c88a27d6551345ab88ce10623661f4fc8072ed34111e42232b6a638004.bin-0cc03264c2aaccbe7a51505d27cce0701e5402268eaa8565f0069823baa21369.bin.ghidriff.json",
+          "sha256": "a2c26e71ccec24f99039f1ec0a3db0566d377a4933fa34d570b04da767144d58"
+        },
+        {
+          "bytes": 625972,
+          "crc32": "8f6dab51",
+          "executable_payload": false,
+          "path": "live-project/runs/62e075f7-b5bf-4758-8556-c8788980bb41/raw/json/32a872c88a27d6551345ab88ce10623661f4fc8072ed34111e42232b6a638004.bin-0cc03264c2aaccbe7a51505d27cce0701e5402268eaa8565f0069823baa21369.bin.ghidriff.matches.json",
+          "sha256": "a01ca1676a7cbcba967b4fb1959a6da24a78effc981b7029b27fc2de8377559c"
+        },
+        {
+          "bytes": 24576,
+          "crc32": "60682e9d",
+          "executable_payload": false,
+          "path": "live-project/project.sqlite3",
+          "sha256": "a50ad18465c9dca9b39466471524b204f08521eed5481354edc09038e7422758"
+        }
+      ],
+      "safe_unique_regular_paths": true,
+      "sha256": "497825e7d65ed7abefd1eaeb70134e91aedc97c26327e870736741eb2775bd0d",
+      "source": "qualification/hosted/46630940312/native-clean-job142584983154.zip"
+    },
+    {
+      "bytes": 445731,
+      "crc": "passed",
+      "included_archive": false,
+      "members": [
+        {
+          "bytes": 546816,
+          "crc32": "44aa963d",
+          "executable_payload": true,
+          "path": "old.dll",
+          "sha256": "984d5a24197abdaaffaa8c16bb2c0552adfc0fb51a266ea6e57f366b9e21cdec"
+        },
+        {
+          "bytes": 546816,
+          "crc32": "ac9be0f2",
+          "executable_payload": true,
+          "path": "new.dll",
+          "sha256": "870c544d65965c01b0bc069007f116cd08b06c8c8df7093b43dc7adf907333e4"
+        },
+        {
+          "bytes": 150,
+          "crc32": "81df3041",
+          "executable_payload": false,
+          "path": "native-fixture-sha256.txt",
+          "retained_as": "hosted/46630940312/native-env-fixtures-shared-manifest.txt",
+          "sha256": "35ef5ade2ea9e93bfc1eaa02d22bd4e5cb6a4dfc5ad2bb26268e51bd934a76a3"
+        }
+      ],
+      "safe_unique_regular_paths": true,
+      "sha256": "9a061fbc46ec8da9e176827c73e791e35edaf6ea506b83eb567a1d1cbfc43015",
+      "source": "qualification/hosted/46630940312/native-env-fixtures-shared.zip"
+    },
+    {
+      "bytes": 94921,
+      "crc": "passed",
+      "included_archive": true,
+      "members": [
+        {
+          "bytes": 49336,
+          "crc32": "b3fc1752",
+          "executable_payload": false,
+          "path": "live-project/runs/86b578d6-ff0c-4da4-90b2-e869ac9f002f/analysis.log",
+          "sha256": "e289a6594e553f769739dbeade8360a5d6f25c9ae5baedfe55961bed2134f902"
+        },
+        {
+          "bytes": 635,
+          "crc32": "c7ea7e32",
+          "executable_payload": false,
+          "path": "live-project/runs/86b578d6-ff0c-4da4-90b2-e869ac9f002f/backend-execution.json",
+          "sha256": "1548e0707c4d790f93f4663c10dc0c61ebb716a87c144f314e5b3e8b4742a26b"
+        },
+        {
+          "bytes": 22318,
+          "crc32": "6e43af9b",
+          "executable_payload": false,
+          "path": "live-project/runs/86b578d6-ff0c-4da4-90b2-e869ac9f002f/raw/984d5a24197abdaaffaa8c16bb2c0552adfc0fb51a266ea6e57f366b9e21cdec.bin-870c544d65965c01b0bc069007f116cd08b06c8c8df7093b43dc7adf907333e4.bin.ghidriff.md",
+          "sha256": "48dfca9ef9dc606260d8f19dcc0376283f6b383d10f63172a5c12adf53c6c5bf"
+        },
+        {
+          "bytes": 30805,
+          "crc32": "3868243b",
+          "executable_payload": false,
+          "path": "live-project/runs/86b578d6-ff0c-4da4-90b2-e869ac9f002f/raw/ghidriff.log",
+          "sha256": "b5a8591f745c5aa5d4a76093f134932ad73f9ab412a80a111d7c2cf6bc1ae0c8"
+        },
+        {
+          "bytes": 689466,
+          "crc32": "a0f9de58",
+          "executable_payload": false,
+          "path": "live-project/runs/86b578d6-ff0c-4da4-90b2-e869ac9f002f/raw/json/984d5a24197abdaaffaa8c16bb2c0552adfc0fb51a266ea6e57f366b9e21cdec.bin-870c544d65965c01b0bc069007f116cd08b06c8c8df7093b43dc7adf907333e4.bin.ghidriff.json",
+          "sha256": "5828cb25e2f96f8d0f2dc66da1b3923115f35d674442e4a9f430f9cc970b8cf6"
+        },
+        {
+          "bytes": 588575,
+          "crc32": "adfa81b5",
+          "executable_payload": false,
+          "path": "live-project/runs/86b578d6-ff0c-4da4-90b2-e869ac9f002f/raw/json/984d5a24197abdaaffaa8c16bb2c0552adfc0fb51a266ea6e57f366b9e21cdec.bin-870c544d65965c01b0bc069007f116cd08b06c8c8df7093b43dc7adf907333e4.bin.ghidriff.matches.json",
+          "sha256": "46a918aa2640dd118da445b8b05c10be5fbc6b314a88d48db63cb647fc0ef4e8"
+        },
+        {
+          "bytes": 24576,
+          "crc32": "7a7e70fd",
+          "executable_payload": false,
+          "path": "live-project/project.sqlite3",
+          "sha256": "041d3f201bb9b5f5c35a0de32e2b5bd3d505761f9fb6a4dd61f8263d3aabe8a2"
+        },
+        {
+          "bytes": 1310,
+          "crc32": "abb291ad",
+          "executable_payload": false,
+          "path": "live-child-env.json",
+          "sha256": "692bda1be82fba1be49085fee2819a9e70db71d47c53003fd44a75c66d9a1968"
+        }
+      ],
+      "safe_unique_regular_paths": true,
+      "sha256": "008feeec7d5b1a950e63cb8969abd233bdb9b0cc3ac38ac85084cf68669c393d",
+      "source": "qualification/hosted/46630940312/native-linux-clean-job142657648826.zip"
+    },
+    {
+      "bytes": 97611,
+      "crc": "passed",
+      "included_archive": true,
+      "members": [
+        {
+          "bytes": 60752,
+          "crc32": "a4c2feed",
+          "executable_payload": false,
+          "path": "live-project/runs/472a85cd-0590-4717-94ff-a49d4489ae5f/analysis.log",
+          "sha256": "5c8e60b384c9b10a4cd9acc44d9a953861cb886dc163960395ffca1703cdbf91"
+        },
+        {
+          "bytes": 625,
+          "crc32": "350cdb83",
+          "executable_payload": false,
+          "path": "live-project/runs/472a85cd-0590-4717-94ff-a49d4489ae5f/backend-execution.json",
+          "sha256": "107ac81bce2d955b6a842ee4fb10e32339e66bdcf1c241fbf81e73b088a3f08a"
+        },
+        {
+          "bytes": 23359,
+          "crc32": "20a38ce9",
+          "executable_payload": false,
+          "path": "live-project/runs/472a85cd-0590-4717-94ff-a49d4489ae5f/raw/aa695232c472606661faae52f5455560c5259379756e1d175ed2384e3165b96e.bin-a558a9bb65491986a59186e5c7fe70eaae1f699f11b99e0010974c43ccdd0fcb.bin.ghidriff.md",
+          "sha256": "41f0653e15c69517523dcac0abb9cc6009fd49f77e4b71416c1140a4f8574d62"
+        },
+        {
+          "bytes": 40695,
+          "crc32": "645cba08",
+          "executable_payload": false,
+          "path": "live-project/runs/472a85cd-0590-4717-94ff-a49d4489ae5f/raw/ghidriff.log",
+          "sha256": "d8bba80283b444b87e308b410c2abfd67cc6b98bf5b117f54870d01429142c75"
+        },
+        {
+          "bytes": 24576,
+          "crc32": "c1e6e31b",
+          "executable_payload": false,
+          "path": "live-project/project.sqlite3",
+          "sha256": "53513e73e8fe659718452c5aec8e6a0deb9b2bb24f679e75615d4e34ab0ba8bf"
+        },
+        {
+          "bytes": 727783,
+          "crc32": "efa83028",
+          "executable_payload": false,
+          "path": "live-project/runs/472a85cd-0590-4717-94ff-a49d4489ae5f/raw/json/aa695232c472606661faae52f5455560c5259379756e1d175ed2384e3165b96e.bin-a558a9bb65491986a59186e5c7fe70eaae1f699f11b99e0010974c43ccdd0fcb.bin.ghidriff.json",
+          "sha256": "67db6bf2f88436e2698b6bb185eddc012eb47bb39452b7854965e3ba8828df72"
+        },
+        {
+          "bytes": 625972,
+          "crc32": "c6057043",
+          "executable_payload": false,
+          "path": "live-project/runs/472a85cd-0590-4717-94ff-a49d4489ae5f/raw/json/aa695232c472606661faae52f5455560c5259379756e1d175ed2384e3165b96e.bin-a558a9bb65491986a59186e5c7fe70eaae1f699f11b99e0010974c43ccdd0fcb.bin.ghidriff.matches.json",
+          "sha256": "225b94d0d1b44bee020f72f29ba7e41910b1de703fa5cb0fc20a795c136fb3ef"
+        }
+      ],
+      "safe_unique_regular_paths": true,
+      "sha256": "dcaded20016a622ddb3daa599372cec448e1d3c22fd941c30de6346415652078",
+      "source": "qualification/hosted/46630940312/native-seeded-no-pdb-job142584982716.zip"
+    },
+    {
+      "bytes": 97568,
+      "crc": "passed",
+      "included_archive": true,
+      "members": [
+        {
+          "bytes": 60752,
+          "crc32": "dbd658d0",
+          "executable_payload": false,
+          "path": "live-project/runs/4914a279-181c-4954-868d-15803641bea0/analysis.log",
+          "sha256": "f6f6f704429992f77f261dd69d9b5f89e252c4cd6a8ead06af9d766741816ef0"
+        },
+        {
+          "bytes": 614,
+          "crc32": "f06b657b",
+          "executable_payload": false,
+          "path": "live-project/runs/4914a279-181c-4954-868d-15803641bea0/backend-execution.json",
+          "sha256": "5adb41664f930434dcbf46c71d336bb8e7f7d87f6ddc1ac3a55ceb8df85132fb"
+        },
+        {
+          "bytes": 23359,
+          "crc32": "7b4ebed7",
+          "executable_payload": false,
+          "path": "live-project/runs/4914a279-181c-4954-868d-15803641bea0/raw/803b4e760f3c183cfc5ac97a5583b92f931ac89faa9dfd24e41c3308645d268b.bin-97beb59286ada9bc17971262409ba30d59fdc778f6e1fcbdfa3d7ffe4b24c542.bin.ghidriff.md",
+          "sha256": "24fc5a1348bff2530af0b540e55ebf3294ed2f5ce9cd6a93ee113f3b06ae7833"
+        },
+        {
+          "bytes": 40695,
+          "crc32": "81e073b8",
+          "executable_payload": false,
+          "path": "live-project/runs/4914a279-181c-4954-868d-15803641bea0/raw/ghidriff.log",
+          "sha256": "2d8921684c2c93ed5fcff599b69624961e49679e552f30a325ebcd76f4f6ef2b"
+        },
+        {
+          "bytes": 727782,
+          "crc32": "438f35cf",
+          "executable_payload": false,
+          "path": "live-project/runs/4914a279-181c-4954-868d-15803641bea0/raw/json/803b4e760f3c183cfc5ac97a5583b92f931ac89faa9dfd24e41c3308645d268b.bin-97beb59286ada9bc17971262409ba30d59fdc778f6e1fcbdfa3d7ffe4b24c542.bin.ghidriff.json",
+          "sha256": "de119121715394a5281f38d067576feedbf7a6bca24ffc151b3834e7eee56457"
+        },
+        {
+          "bytes": 625972,
+          "crc32": "b08041f2",
+          "executable_payload": false,
+          "path": "live-project/runs/4914a279-181c-4954-868d-15803641bea0/raw/json/803b4e760f3c183cfc5ac97a5583b92f931ac89faa9dfd24e41c3308645d268b.bin-97beb59286ada9bc17971262409ba30d59fdc778f6e1fcbdfa3d7ffe4b24c542.bin.ghidriff.matches.json",
+          "sha256": "db9d030727fcd7d2826097952f82d2addc80a2b5dcc6f78508d1c863ea195f02"
+        },
+        {
+          "bytes": 24576,
+          "crc32": "a40252fa",
+          "executable_payload": false,
+          "path": "live-project/project.sqlite3",
+          "sha256": "6a53e29eb968952aecc20a47eed2cd152dc2741eec1b4c50e0c878cc2242bfdc"
+        }
+      ],
+      "safe_unique_regular_paths": true,
+      "sha256": "3573e56bae6665fcf2f5f6aeda0bb7ff43f38751c3b7cdaf36194970cd896fab",
+      "source": "qualification/hosted/46630940312/native-seeded-store-job142584983549.zip"
+    },
+    {
+      "bytes": 3404,
+      "crc": "passed",
+      "included_archive": true,
+      "members": [
+        {
+          "bytes": 11040,
+          "crc32": "883b8f08",
+          "executable_payload": false,
+          "path": "live-cache-diagnostics/first.json",
+          "sha256": "b2756008b5d3a7fac4dd5270679fe0a88665c91e7bc5810d05cd650932bfd1db"
+        },
+        {
+          "bytes": 1795,
+          "crc32": "10026945",
+          "executable_payload": false,
+          "path": "live-cache-diagnostics/second.json",
+          "sha256": "3452adfb7421573d6586e4163d9e4c21c61ff0cf964a5b9d79fc71ee9754c19e"
+        },
+        {
+          "bytes": 94,
+          "crc32": "b0e96317",
+          "executable_payload": false,
+          "path": "live-cache-diagnostics/result.json",
+          "sha256": "641dac5aba235a8a2125c49f86f254ca1029999f07af0e3aa5a98692322fc4d6"
+        },
+        {
+          "bytes": 1310,
+          "crc32": "7eca22f9",
+          "executable_payload": false,
+          "path": "live-child-env.json",
+          "sha256": "d86a3222ba97b7121a72db11d65a40f14a4c527f03841fd72688bc3f183f494f"
+        }
+      ],
+      "safe_unique_regular_paths": true,
+      "sha256": "dad08ff618e0a8fd8569f7d0cfa634ef000dc825823350087d6d597409b33845",
+      "source": "qualification/hosted/46630940312/raw-cache-linux.zip"
+    },
+    {
+      "bytes": 3541,
+      "crc": "passed",
+      "included_archive": true,
+      "members": [
+        {
+          "bytes": 11151,
+          "crc32": "584d6321",
+          "executable_payload": false,
+          "path": "live-cache-diagnostics/first.json",
+          "sha256": "c8130897d1aa829c320dc335075e8add08c2bdd5ae971ca9267b744c86a13bcf"
+        },
+        {
+          "bytes": 1851,
+          "crc32": "eaaf853f",
+          "executable_payload": false,
+          "path": "live-cache-diagnostics/second.json",
+          "sha256": "a87ad4d8632d806f1322f2129be4a1bfe67e3ba7c790516f4771df87a112445b"
+        },
+        {
+          "bytes": 94,
+          "crc32": "b0e96317",
+          "executable_payload": false,
+          "path": "live-cache-diagnostics/result.json",
+          "sha256": "641dac5aba235a8a2125c49f86f254ca1029999f07af0e3aa5a98692322fc4d6"
+        },
+        {
+          "bytes": 1416,
+          "crc32": "001a33c9",
+          "executable_payload": false,
+          "path": "live-child-env.json",
+          "sha256": "976e636c14b7c75ccf45b8464763d070ca62651046cc76e8164fc6d47ca32d9a"
+        }
+      ],
+      "safe_unique_regular_paths": true,
+      "sha256": "ee05794186dfa7b0c8e360e1974840eac862b60b5e2b0e7e09d869682f2bbf20",
+      "source": "qualification/hosted/46630940312/raw-cache-windows.zip"
+    },
+    {
+      "bytes": 450256,
+      "crc": "passed",
+      "included_archive": true,
+      "members": [
+        {
+          "bytes": 18110,
+          "crc32": "66398ef2",
+          "executable_payload": false,
+          "path": "pair-publication-results.xml",
+          "sha256": "7c8266f0c2d2d1ab81bc14baf5f3232123671cad4a90613384e1711d9596a398"
+        },
+        {
+          "bytes": 3627845,
+          "crc32": "1421b41f",
+          "executable_payload": false,
+          "path": "qa-results.xml",
+          "sha256": "284f19873447c50d70f898d8da1f944c20eaad41608e91e9ae4a70b20ef6357f"
+        },
+        {
+          "bytes": 8,
+          "crc32": "17d7d4ec",
+          "executable_payload": false,
+          "path": "qa-leg-result.txt",
+          "sha256": "81b2bd4ea98c8db66554fbc8d7637a1a69a130f331feb732b75caab4c4868fd5"
+        }
+      ],
+      "safe_unique_regular_paths": true,
+      "sha256": "6d586da0f0cb91fbc0d0d09405ab598221d328b20eea59e4fc08478020a60b9e",
+      "source": "qualification/hosted/46630940389/qa-Linux.zip"
+    },
+    {
+      "bytes": 466567,
+      "crc": "passed",
+      "included_archive": true,
+      "members": [
+        {
+          "bytes": 18297,
+          "crc32": "00fe80d0",
+          "executable_payload": false,
+          "path": "pair-publication-results.xml",
+          "sha256": "b0e5a09806e71773e6a7cb87e19b8a171c39034d491764fdb1b00d4c92104f9a"
+        },
+        {
+          "bytes": 3656893,
+          "crc32": "8345e311",
+          "executable_payload": false,
+          "path": "qa-results.xml",
+          "sha256": "07ca6ae9074ad7da13907f0f4833f50846949c7d732b003c01e125ebad67bdcd"
+        },
+        {
+          "bytes": 12559,
+          "crc32": "0022d112",
+          "executable_payload": false,
+          "path": "windows-project-results.xml",
+          "sha256": "3214e688307d174f410a72be7e8464ec17a92c2735560f6477b6d56f633a63d6"
+        },
+        {
+          "bytes": 8,
+          "crc32": "17d7d4ec",
+          "executable_payload": false,
+          "path": "qa-leg-result.txt",
+          "sha256": "81b2bd4ea98c8db66554fbc8d7637a1a69a130f331feb732b75caab4c4868fd5"
+        }
+      ],
+      "safe_unique_regular_paths": true,
+      "sha256": "9a6a9e568e60427a63e4756484e4b7f90c0152a507a9612efe3270700e554306",
+      "source": "qualification/hosted/46630940389/qa-windows-job142584983401.zip"
+    },
+    {
+      "bytes": 2342,
+      "crc": "passed",
+      "included_archive": true,
+      "members": [
+        {
+          "bytes": 4565,
+          "crc32": "72cb7cd2",
+          "executable_payload": false,
+          "path": "live-unified-ci-pair-linux.json",
+          "sha256": "c8d2936b9b4b1e9f64a95b3e325685078a7dc91fa0b6e873e74c64b4274147b1"
+        },
+        {
+          "bytes": 4565,
+          "crc32": "27dcb1af",
+          "executable_payload": false,
+          "path": "live-unified-probe-pair-linux.json",
+          "sha256": "89df87b9dd0a4ab5892f5df38e441a0ce1786e6a74ee2e7adc57ea1cf3a03c46"
+        }
+      ],
+      "safe_unique_regular_paths": true,
+      "sha256": "8bfc0d7f65364a4eea11d7cf843c5d4e63f6caa67333d376940044c26708b957",
+      "source": "qualification/hosted/46630940428/unified-linux-job142607228180.zip"
+    },
+    {
+      "bytes": 216037,
+      "crc": "passed",
+      "included_archive": false,
+      "members": [
+        {
+          "bytes": 103936,
+          "crc32": "c8bfd9ba",
+          "executable_payload": true,
+          "path": "fx/ci_new.dll",
+          "sha256": "1e0927cf0efb9a52edf83aab1a3d4e8031571cb476d7a166034503c224eb83fc"
+        },
+        {
+          "bytes": 103936,
+          "crc32": "750b8ab6",
+          "executable_payload": true,
+          "path": "fx/ci_old.dll",
+          "sha256": "8d9c4b44f64d3189eb7d25404d2bdafb978c961c54955fd53118d3ae1a2c0e73"
+        },
+        {
+          "bytes": 104448,
+          "crc32": "e7f0006f",
+          "executable_payload": true,
+          "path": "fx/probe_new.dll",
+          "sha256": "9ed968538bc721e7db19d755c3351925256dd4165a01b500b9f42a921893f281"
+        },
+        {
+          "bytes": 104448,
+          "crc32": "654524dc",
+          "executable_payload": true,
+          "path": "fx/probe_old.dll",
+          "sha256": "2c9e6753c7c86e82a7edda15d1590d3e6bc74bdeab3dce3a06a63f19c163e396"
+        },
+        {
+          "bytes": 4566,
+          "crc32": "b911641e",
+          "executable_payload": false,
+          "path": "live-out/live-unified-ci-pair-windows.json",
+          "retained_as": "hosted/46630940428/unified-windows-results/live-out/live-unified-ci-pair-windows.json",
+          "sha256": "c5d4014ac53ecab080d064bbd7eb38df499b28e3f9659ab551f8769f80b12ecc"
+        },
+        {
+          "bytes": 4566,
+          "crc32": "2b83b5eb",
+          "executable_payload": false,
+          "path": "live-out/live-unified-probe-pair-windows.json",
+          "retained_as": "hosted/46630940428/unified-windows-results/live-out/live-unified-probe-pair-windows.json",
+          "sha256": "7caa5255dde0449ecb9cc855316d57f709ce1bb098fecb53665b719de51be139"
+        }
+      ],
+      "safe_unique_regular_paths": true,
+      "sha256": "4fe9ba445274cffdab9ff759adbe17d024422c9db5a78f3572512eb7621b246c",
+      "source": "qualification/hosted/46630940428/unified-windows-job142584983066.zip"
+    }
+  ],
+  "parent_local_selection": {
+    "draft_manifest_included": false,
+    "input_manifest_bytes": 17925,
+    "input_manifest_sha256": "ca441220f547384cb713451d0df2d2cff0218f7e3dc1469050138c5c34695fb4",
+    "input_manifest_source": "qualification/creation-checkpoints/parent-local-evidence-draft.json",
+    "original_bytes_and_hashes_match": true,
+    "outcome_preservation": "Original failed full run, recovery and diagnostics retain their original results/source fields; later passes are not substituted.",
+    "selected_bytes": 6467593,
+    "selected_files": 17
+  },
+  "repository_destination": "docs/engineering/evidence/consolidation-qualification-20261201",
+  "source_attribution": {
+    "actual_pr_ci_checkout": "367b6c123e6497d6f4d269d660b7be53b357c1a4",
+    "complete_tree": "994b3a993f6c041ed656d108807d3084ce34eb5c",
+    "merged_main_commit": "ccf5c370f35f44c1951b5c1b74912434a208c8ed",
+    "original_local_full_head": "13c550a55277b863e9a0388c2b6ef3b711ec25c5",
+    "published_parent_head": "4901acb9acb33a31f31459bb7493b90be4af907a",
+    "scope": "Parent #380 only; merged main has the qualified tree. Postmerge runs and creation-checkpoint evidence are separate."
+  },
+  "verification": {
+    "deterministic_second_build_identical": true,
+    "every_tar_member_byte_and_sha256_matches_index": true,
+    "excluded_executable_fixture_zip_count": 2,
+    "gzip_crc_and_isize": "passed",
+    "original_zip_crc_count": 13,
+    "python_version": "3.12.14",
+    "retained_analysis_only_zip_count": 11,
+    "tar_safe_unique_regular_members": true,
+    "zlib_version": "1.3.2"
+  }
+}

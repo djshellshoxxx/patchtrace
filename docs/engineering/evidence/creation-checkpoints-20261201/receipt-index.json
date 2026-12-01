@@ -1,0 +1,289 @@
+{
+  "schema": "patchtrace-creation-checkpoint-evidence/1",
+  "prepared_at": "2026-12-01T14:02:41.922113+00:00",
+  "phase": "authored-prepublication-checkpoint",
+  "reviewed_local_source": "da38252045f96215c39cf8de6c5c2796ef575db2",
+  "prepared_remote_equivalent": "558206b529c937d932baf66f41cc79aa94a3976b",
+  "source_tree": "c5148f9e5d5a66f8ebddb7f3907922cdf87140c4",
+  "qualified_parent_main": "ccf5c370f35f44c1951b5c1b74912434a208c8ed",
+  "archive": {
+    "filename": "receipts.tar.gz",
+    "repository_path": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+    "bytes": 495709,
+    "sha256": "b7368d5399b15b180f2b91c60189cf8b7d14855c651de3b2bf344356a2169b69",
+    "format": "gzip-compressed-tar",
+    "member_count": 40,
+    "uncompressed_member_bytes": 4301651
+  },
+  "verification": {
+    "all_original_bytes_match": true,
+    "all_member_hashes_match": true,
+    "gzip_roundtrip_and_trailer_verified": true,
+    "unique_casefolded_safe_relative_paths": true,
+    "regular_files_only": true,
+    "all_payloads_utf8": true,
+    "no_targets_executed": true,
+    "no_source_mutations": true
+  },
+  "members": [
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/adjacent.log",
+      "bytes": 260,
+      "sha256": "19172ea5b6894939e2737b2e7f24c95e049541b9b2d60909aae5aa165678ea1f",
+      "archive_member": "adjacent.log"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/adjacent.xml",
+      "bytes": 27368,
+      "sha256": "7ea7dfd21efa71a939ffa8ca9ef2dfffd181e1efcb47eedb834da84713301d48",
+      "archive_member": "adjacent.xml"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/full/full-review-site-recovery-summary.md",
+      "archive_member": "full/full-review-site-recovery-summary.md",
+      "bytes": 1777,
+      "sha256": "489697b2cfa42b1e5016268e94b7871d4e785b5afc756bc59795c838eb9e3abe"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/full/full-review-site-recovery.json",
+      "archive_member": "full/full-review-site-recovery.json",
+      "bytes": 7548,
+      "sha256": "fe29e95099398ffcc190cb9517365bf8ccf232c5a63d31e3b3bd5e4a78ac0a37"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/full/full-review-summary.md",
+      "archive_member": "full/full-review-summary.md",
+      "bytes": 4969,
+      "sha256": "e407d211372bfcd4a4197b5ea0988854b04df6aee335cd7849f0ac6d972c724d"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/full/full-review.json",
+      "archive_member": "full/full-review.json",
+      "bytes": 27302,
+      "sha256": "69884831905da5da3dd104f74111f15e2d51f2bc106ccee9cd8bc554a0cb93f3"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/full/pytest.log",
+      "bytes": 50804,
+      "sha256": "9eae09ba54d8177b93d3504b18ea1ece6d6baff96e836ca5b3af80e11abc9d02",
+      "archive_member": "full/pytest.log"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/full/receipt.json",
+      "bytes": 1521,
+      "sha256": "fa8b18144d48c4b034d22921c31b07591d4d1fd7cb0c227b8eb590d0449dd405",
+      "archive_member": "full/receipt.json"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/full/results.xml",
+      "bytes": 3687830,
+      "sha256": "2644cea78c28388ab04d50ee8dc408bbde6c912610243449d61a9db5062ab59c",
+      "archive_member": "full/results.xml"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/green.log",
+      "bytes": 99,
+      "sha256": "c735adf265a53b7ff9260b2c537f9fb0ef28ce02af3b249b1bf8af7851ccf76a",
+      "archive_member": "green.log"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/green.xml",
+      "bytes": 10711,
+      "sha256": "2281dc4270fb8c70e9cef228d18bb713722e678e38241b3b6aebca2386c869a1",
+      "archive_member": "green.xml"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/implementation-receipt.json",
+      "bytes": 5061,
+      "sha256": "1b2f00f7ae970ff5834f96706571d496648ed065488c7a699fa6bb5e3d02da18",
+      "archive_member": "implementation-receipt.json"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/independent/REVIEW-da382520.md",
+      "bytes": 5097,
+      "sha256": "45ea08549fb72e499884574d592a8e2f903ade2ecd7a8885f2f0d11d3758049e",
+      "archive_member": "independent/REVIEW-da382520.md"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/independent/peer-a8df83be.log",
+      "bytes": 99,
+      "sha256": "e1e7c05738de1958cb56efc46368627ec8c274a7c7e94db3a381fe6461f5f43c",
+      "archive_member": "independent/peer-a8df83be.log"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/independent/peer-a8df83be.receipt.json",
+      "bytes": 2530,
+      "sha256": "34867a337c8693e58caee22b247faaab0694111aa5d97e45e29a4005a0685e7e",
+      "archive_member": "independent/peer-a8df83be.receipt.json"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/independent/peer-a8df83be.xml",
+      "bytes": 1637,
+      "sha256": "d7c02ce7511d6389a26634b194f058450c939d09245192a06c7edf52943e16d8",
+      "archive_member": "independent/peer-a8df83be.xml"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/independent/peer-final-da382520.log",
+      "bytes": 99,
+      "sha256": "553a56c42689e9fe8a02a6c5ae09d28be9518d37f44a1a08f3a9cc0043d2dd9d",
+      "archive_member": "independent/peer-final-da382520.log"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/independent/peer-final-da382520.receipt.json",
+      "bytes": 5669,
+      "sha256": "543d61cbc940c708525282f1589ddb000dce5f789bdd98a99c9072ac56630a73",
+      "archive_member": "independent/peer-final-da382520.receipt.json"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/independent/peer-final-da382520.xml",
+      "bytes": 2263,
+      "sha256": "788ed57b44e77275cfb16bf4dac7a892acfb1539f94b142a269522d53335daf6",
+      "archive_member": "independent/peer-final-da382520.xml"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/independent/test_creation_checkpoint_peer.py",
+      "bytes": 15587,
+      "sha256": "b85603f916f9e2c80065492f838021d0fdb9fc10dbdfdc033173ef3691088ec4",
+      "archive_member": "independent/test_creation_checkpoint_peer.py"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/red-receipt.json",
+      "bytes": 998,
+      "sha256": "60f64e484f12efb9468941a6149ba06fd8e92ce41039dac315edf15e01cb59f6",
+      "archive_member": "red-receipt.json"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/red.log",
+      "bytes": 194064,
+      "sha256": "c4ec554bf7d556bd0e9d4c7c46d3459e99967395f5c0ce5ee960b2a0515d5bdf",
+      "archive_member": "red.log"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/red.xml",
+      "bytes": 205008,
+      "sha256": "2587b489d96a8db65ffff50f9a56ded54a8013febad86220d1ebc7c1aeb6d892",
+      "archive_member": "red.xml"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/remote-source-mapping.json",
+      "bytes": 660,
+      "sha256": "85e3d1b7193d08f64543a718f55f12534f16234b8b9ceff0085a134795985740",
+      "archive_member": "remote-source-mapping.json"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/remote-source-verification.json",
+      "archive_member": "remote-source-verification.json",
+      "bytes": 4968,
+      "sha256": "097edad666f4033dc3d25a8233e4c7c77eaca7b7056e2f8a3038ad1d02afd03e"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/ruff-all.log",
+      "bytes": 19,
+      "sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18",
+      "archive_member": "ruff-all.log"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/ruff-final.log",
+      "bytes": 19,
+      "sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18",
+      "archive_member": "ruff-final.log"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/ruff-focused.log",
+      "bytes": 19,
+      "sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18",
+      "archive_member": "ruff-focused.log"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/schema-generation.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "archive_member": "schema-generation.log"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/site-recovery/environment.json",
+      "archive_member": "site-recovery/environment.json",
+      "bytes": 1294,
+      "sha256": "06814521d986cd7fd67bfcbabc86e530f2a2eeb3ee673b215a5c01febd46c904"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/site-recovery/nodeids.json",
+      "archive_member": "site-recovery/nodeids.json",
+      "bytes": 832,
+      "sha256": "ccbb50d67a699de7a5e04a979faaba8626cf0893fdb3540e2452b81def05ed39"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/site-recovery/pip-check.log",
+      "archive_member": "site-recovery/pip-check.log",
+      "bytes": 30,
+      "sha256": "9261363b733079a641c2e4cc9bc46ffa1d8336945a87f807b6cf68847dbc9b09"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/site-recovery/pytest.log",
+      "archive_member": "site-recovery/pytest.log",
+      "bytes": 99,
+      "sha256": "28ce46c3300829f99f8d32a47ccb267a286815ac8cb6fc17195fda6ce2487d1c"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/site-recovery/receipt.json",
+      "archive_member": "site-recovery/receipt.json",
+      "bytes": 3588,
+      "sha256": "4866749929b65ade01af5082cb465b517561ca1e14580317c90e12b2f3ada242"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/site-recovery/results.xml",
+      "archive_member": "site-recovery/results.xml",
+      "bytes": 1463,
+      "sha256": "9778cbaa14df880fe70d3c540922e340f8d2a34fed2cd148a4bca65b5051962d"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/windows-fingerprint-green.log",
+      "bytes": 179,
+      "sha256": "1eb5bbbb1051df2cafd3b8a39921d6a6bf4e20d2ee24c621fc2ab450fbafdf90",
+      "archive_member": "windows-fingerprint-green.log"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/windows-fingerprint-green.xml",
+      "bytes": 12976,
+      "sha256": "23644cab1fa3bf4bccaa498d041d2cbb42f167be76f3a484a99e7aaf9104c3b3",
+      "archive_member": "windows-fingerprint-green.xml"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/windows-fingerprint-receipt.json",
+      "bytes": 3182,
+      "sha256": "f5df1012e74e4b29264481cd503dbcbd80250e9e926981437fbeace1c0a491b0",
+      "archive_member": "windows-fingerprint-receipt.json"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/windows-fingerprint-red.log",
+      "bytes": 6454,
+      "sha256": "2e6393feea98eb5ea40e8a6cf2b939f5da87d63cd02d8fd2835e7503cb9b2266",
+      "archive_member": "windows-fingerprint-red.log"
+    },
+    {
+      "source": "/workspace/scratch/ef8fbc43fb20/qualification/creation-checkpoints/windows-fingerprint-red.xml",
+      "bytes": 7568,
+      "sha256": "cdf18f531ba2faecbb49f5fe8b481cd48d7a30826d1f1a8b1e9e43f5c6668c58",
+      "archive_member": "windows-fingerprint-red.xml"
+    }
+  ],
+  "outcomes": {
+    "full_local": "non-green: 25966 passed, 172 skipped, 4 xfailed, 1 AF_UNIX constructor EPERM failure, 0 errors",
+    "new_authored_cases": "all 67 passed unskipped in the full run",
+    "site_recovery": "separate 11 passed, zero failed/errors/skips/xfails on unchanged source",
+    "uncredited_remaining_skips": 161,
+    "uncredited_xfails": 4,
+    "new_source_hosted_native": "pending; no credit transferred from parent",
+    "counts_additive": false
+  },
+  "exclusions": [
+    "source-publication-payload.json (redundant source payload)",
+    "target DLL/PDB or other target binary bytes",
+    "native and unified target fixture ZIPs",
+    "project databases and temporary fixture trees",
+    "virtual environments and cached wheels",
+    "package binaries",
+    "parent #380 evidence (retained separately)"
+  ],
+  "relocation_policy": "Original receipt bytes and absolute paths remain unchanged. Each index entry maps an original file to a safe archive member; no evidence is relabeled after relocation."
+}
