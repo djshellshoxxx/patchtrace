@@ -7,8 +7,9 @@ from types import SimpleNamespace
 import pytest
 from leads_support import FakeNav, FakeProject, FakeShell
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtWidgets import QDialog
+from PySide6.QtWidgets import QDialog, QDialogButtonBox
 
+from patchtrace import tooltips
 from patchtrace.enrichment.storage import EnrichmentStore
 from patchtrace.gui.qt.settings import PanelSettings
 from patchtrace.gui.qt.tasks import TaskRunner
@@ -55,6 +56,27 @@ def prepare(controller, text='read_item', mode='exact', side='older', scope='cha
         widget.setCurrentIndex(widget.findData(value))
     for widget in (panel.query, panel.mode, panel.side, panel.scope):
         widget.blockSignals(False)
+
+
+@pytest.mark.parametrize('control, tip_id', [
+    ('save', 'search.save'),
+    ('saved', 'search.saved'),
+    ('dialog_save', 'search.save'),
+])
+def test_each_saved_search_control_exposes_registry_help(rig, control, tip_id):
+    widgets = rig.controller.saved.widgets
+    if control == 'dialog_save':
+        buttons = widgets.name_dialog.findChild(QDialogButtonBox)
+        assert buttons is not None
+        widget = buttons.button(QDialogButtonBox.StandardButton.Save)
+    else:
+        widget = getattr(widgets, control)
+    assert widget is not None
+    # Check each actual control: the dialog's shared id must not cover a missing
+    # panel mapping, and an object name must not cover absent or incorrect help.
+    assert widget.objectName() == tip_id
+    assert widget.toolTip() == tooltips.tooltip(tip_id)
+    assert widget.whatsThis() == tooltips.plain_description(tip_id)
 
 
 def test_save_select_run_delete_and_recent_recall_are_explicit(rig, qtbot):

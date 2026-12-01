@@ -7,6 +7,8 @@ from ...tooltips import TooltipEntry
 SOURCE = 'Stored capa evidence and the current function pairing of this project.'
 SETUP_SOURCE = 'The capa program you chose and its own probe output.'
 LOCAL = 'Changes the local view only; nothing is run, stored or sent.'
+HEADER_EFFECT = 'Explains the column only; no analysis, navigation or result change occurs.'
+HEADER_AVAILABILITY = 'Available when the Capabilities table is prepared, including before results arrive.'
 
 
 def _tip(what: str, why: str, effect: str, source: str = SOURCE, availability: str = '') -> TooltipEntry:
@@ -26,6 +28,31 @@ TIPS = {
         'Capability changes between matched function pairs, grouped as you chose.',
         'Shows which recognised behaviours differ, and in which pair.',
         'Selecting a row fills the details below; Enter goes to the pair.'),
+    'capabilities.col.capability': _tip(
+        'The capa rule name attached to this stored observation.',
+        'Identifies a recognised behaviour or building-block rule; a match alone does not establish a defect or intent.',
+        HEADER_EFFECT, availability=HEADER_AVAILABILITY),
+    'capabilities.col.older': _tip(
+        'The stored capa observation for the older side of this function pair.',
+        'Distinguishes present match counts, absent observations, functions not evaluated, and no function.',
+        HEADER_EFFECT, availability=HEADER_AVAILABILITY),
+    'capabilities.col.newer': _tip(
+        'The stored capa observation for the newer side of this function pair.',
+        'Keeps newer-side coverage visible: not evaluated and no function are different from an absent observation.',
+        HEADER_EFFECT, availability=HEADER_AVAILABILITY),
+    'capabilities.col.change': _tip(
+        'The comparison label: Gained, Lost, Moved, Same or Not compared.',
+        'Describes recognised-behaviour changes; Same does not establish identical code, and missing coverage is not absence.',
+        HEADER_EFFECT, availability=HEADER_AVAILABILITY),
+    'capabilities.col.pair': _tip(
+        'The stored function pairing for this observation, shown from older to newer.',
+        'Keeps the observation tied to its pair or group; a group can contain several functions.',
+        'Reading help does not navigate; Go to pair needs a row with one stored match.',
+        availability=HEADER_AVAILABILITY),
+    'capabilities.col.group': _tip(
+        'The selected display group: namespace, function pair, ATT&CK or MBC label, or none.',
+        'Organises the view without changing evidence; one observation may appear under several labels.',
+        HEADER_EFFECT, availability=HEADER_AVAILABILITY),
     'capabilities.filter': _tip('Show only one kind of change.', 'Narrows a long list to the part you are reading.',
                                 LOCAL),
     'capabilities.group_by': _tip('Choose how rows are grouped.', 'Grouping by namespace or pair eases reading.',

@@ -130,6 +130,20 @@ navigation, or clipboard content. The actual-header coverage audit activates
 Search through the normal panel host and adds no registry exemptions. Native
 screen-reader acceptance remains separate.
 
+6.10 The Capabilities panel registers and assigns
+`capabilities.col.{capability,older,newer,change,pair,group}` to its six existing
+headers. Help is available on the prepared empty table and after results arrive;
+display and accessible labels remain `Capability`, `Older`, `Newer`, `Change`,
+`Function pair (older to newer)`, and `Group`. The text describes stored capa
+observations, including the distinction between absent, not evaluated, and no
+function; `Same` does not establish identical code, and rule or taxonomy labels
+do not establish a defect or intent. The pair may be a group of functions, and
+the selected grouping may repeat an observation under several labels. Escaped
+registry help changes only the header's `ToolTipRole`: cell roles, row identity,
+sorting, provenance copying, navigation and stored results remain unchanged.
+Host/model checks must observe all six registered tips without exemptions;
+native screen-reader and DPI acceptance remain separate.
+
 The older workspace slice also proposed Alt+Up/Down/Backspace table sorting and
 a 400-entry empty-query palette. Those behaviors are not part of this recovery:
 Alt+Up/Down remain reserved for Previous/Next difference (section 3.7 and GUI plan
