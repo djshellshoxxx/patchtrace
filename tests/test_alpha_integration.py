@@ -187,9 +187,11 @@ def test_entry_scope_maps_or_reports_unavailable_for_sample_functions(window, qt
     window.raw_scope.setCurrentIndex(1)
     # Sample .text: RVA 0x1000, 64 bytes virtual, file offset 0x200, image base 0x180000000.
     if select_match_with_older_address(window, '180001000'):
+        qtbot.waitUntil(lambda: window.views['older'].toPlainText().startswith('00000200  b8'), timeout=10000)
         assert window.views['older'].toPlainText().startswith('00000200  b8')
         assert 'function extent not determined' in window.match_label.toolTip()
     assert select_match_with_older_address(window, '180001600')
+    qtbot.waitUntil(lambda: 'unavailable' in window.views['older'].toPlainText().lower(), timeout=10000)
     assert 'unavailable' in window.views['older'].toPlainText().lower()
 
 
@@ -198,6 +200,7 @@ def test_binary_base64_goto_and_copy(window, qtbot):
     qtbot.waitUntil(lambda: window._raw_sides.get('older') is not None, timeout=10000)
     assert window.views['older'].toPlainText().startswith('00000000')
     window.mode.setCurrentIndex(5)
+    qtbot.waitUntil(lambda: window.views['older'].toPlainText().startswith('TVo'), timeout=10000)
     assert window.views['older'].toPlainText().startswith('TVo')  # base64 of b'MZ'
     window.raw_goto.setText('0x200')
     window.raw_goto_offset()
