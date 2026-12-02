@@ -121,6 +121,10 @@ controls, including six authored children. Counts overlap and are not additive.
 These local controls do not replace actual current-candidate native/full/package
 jobs. See the recovery record for exact author/reviewer source identities.
 
+## Recipe controls and truthful shard outcomes (2026-11-27)
+
+The four implementation slices are complete and independently reviewed; the combined Tier R/calibration selection passed **847 tests with 11 skips**. Three optional scikit-learn reference checks subsequently passed in the verified primary runtime; eight native-toolchain checks remain blocked. Whole-tree Ruff passed. See `docs/engineering/recipe-controls-recovery-20261127.md` for the plan, observed red/green controls and exact scope. Full/current-head hosted acceptance and guarded merge remain pending; card planning is not native recipe or accuracy qualification.
+
 ## November 27 bounded callgraph layout recovery
 
 The new pure layout lane first failed with two missing-module collection errors;

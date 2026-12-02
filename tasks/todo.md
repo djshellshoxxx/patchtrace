@@ -81,6 +81,10 @@ below remain source-specific history; consult current PR evidence for later stat
 Source, exact local evidence and remaining gates:
 `docs/engineering/primary-environment-recovery-20261129.md`.
 
+## Recipe-control feature qualification (2026-11-27)
+
+The four implementation slices are complete and independently reviewed; the combined Tier R/calibration selection passed **847 tests with 11 skips**. Three optional scikit-learn reference checks subsequently passed in the verified primary runtime; eight native-toolchain checks remain blocked. Whole-tree Ruff passed. See `docs/engineering/recipe-controls-recovery-20261127.md` for the plan, observed red/green controls and exact scope. Full/current-head hosted acceptance and guarded merge remain pending; card planning is not native recipe or accuracy qualification.
+
 ## November 27 callgraph layout completion
 
 - [x] Audit current panel against unmerged donor and specify the minimal closure.
