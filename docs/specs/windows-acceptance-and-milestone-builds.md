@@ -111,8 +111,8 @@ Pinned input and implementation references:
 The exact-source publication guard also requires the separate downloaded
 Windows artifact job and both Linux native acceptance variants on the same
 source commit. A successful builder does not replace those consumers. The
-reserved dependency/security scanner remains an intentional publication block
-until a reviewed workflow supplies its own exact-source evidence.
+dependency/security scanner supplies four native inventory profiles and a
+static job. Its source alone never supplies qualifying exact-head results.
 
 Recover the historical CI donor's separate `windows-validate` job without
 replacing the current build, full pytest, Qt repetition or frozen CLI gates.
@@ -222,14 +222,14 @@ artifact, created within the selected job's latest-attempt execution interval,
 with unmocked `passed` status and passed native subchecks. ZIP/JSON reads are
 bounded and never extracted or executed.
 
-Dependency vulnerability auditing and static security scanning are mandatory
-categories, reserved under `dependency-security.yml` jobs `dependency-audit` and
-`security-scan` with explicit audit steps. No such lane is qualified by this
-amendment. Its absence is a recorded publication blocker until a separately
-reviewed scanner/triage policy and exact-source execution exist. The available
-Ruff security-rule findings remain untriaged evidence, not confirmed
-vulnerabilities or a clean scan. No finding may be suppressed merely to clear the
-publication guard.
+Dependency vulnerability auditing and static security scanning are mandatory.
+`dependency-security.yml` has four `dependency-audit (<OS>, <profile>)` jobs
+covering Windows/Linux and runtime/packaging, plus `security-scan`; each has an
+explicit required step. The scanner contract is in
+`dependency-security-qualification.md`. A candidate workflow or its authored
+fixtures are not a clean hosted scan; a missing, stale, failed, or incomplete
+exact-source lane blocks publication. No finding may be suppressed merely to
+clear the publication guard.
 
 For a backend bundle, the selected platforms must additionally have successful
 build and disconnected acceptance jobs in the current bundle run. Before either
