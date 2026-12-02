@@ -1,9 +1,10 @@
 # SPEC-33: Tier W local-only Windows calibration corpus (Winbindex pairs, public-PDB labels)
 
-Status (2026-10-14, wave W1, synthetic and self-made validation only):
+Status: wave W1 established the local-only foundations in 2026-10. The offline CLI, review and symbols-hidden runner are implemented; live native-tool acceptance remains unverified.
 - **Built:** s2 layout and strict contracts; s3 catalogue, `resolve` and pair/manifest builder (library API, no CLI yet); s5.4 MSF reader; s6.3 relocation-masked body hash plus `.pdata` and export tables; s12 guard with its `corpus.py` hook; s13 self-made fixtures.
 - **Built (2026-10-15, LBL-20/21, fixture tests only):** s4 fetch library (`fetch.py`, `transport.py`); s5.3 symbol-map builder, s5.5 llvm-pdbutil adapter, s5.2 headless Ghidra script and driver. Still open: `pyghidra` mode, PDB-forcing pre-script and live Ghidra/msdl runs (owner or Windows runner).
-- **Deferred to the next wave:** s6.1/6.2/6.4 labels and tags, s7 audit, s9 runner, s10 evaluation, s11 CLI, and the runbook.
+- **Historical wave W1 deferral:** s6.1/6.2/6.4 labels and tags, s7 audit, s9 runner, s10 evaluation, s11 CLI, and the runbook were not built in the 2026-10-14 foundation.
+- **Offline workflow implementation:** the s11 JSON CLI wires local catalogue import, pairs, offline fetch preview, symbols, labels, audit/review, symbols-hidden s9 runner, evaluation and status using the existing Tier-W libraries. The `catalogue` network mode, `resolve` and `fetch` require explicit host consent and then return `BLOCKED` because their adapters are not wired. Symbols-visible runs also return `BLOCKED`; actual Ghidra/MSVC, symbol-server and Microsoft-data acceptance remain unverified. The separate saved fetch-plan execution module is not qualified by these offline CLI checks.
 - **Manual evidence:** one Ghidra 12.0.4 headless trial (Jython 2.7.4) force-loaded a self-made PDB with no symbol-server access. The function body sizes equalled the PDB code sizes. The trial was run by hand and is not a committed test.
 
 Winbindex and msdl.microsoft.com were unreachable from the build sandbox (egress proxy: CONNECT 403). No Microsoft file was fetched, parsed or labelled. Refines `calibration-corpus-and-model.md` (SPEC-28/C9) sections 3.1 Tier W, 3.2-3.4, 4.2, 5.2-5.5 and 14 (C9-2, C9-10). If the two documents disagree on Tier W, this file wins for tooling and C9 wins for methodology. Never shipped: `tools/` is excluded from every package.
@@ -158,6 +159,8 @@ Secondary engines (`--engine rz-diff`) run once per pair in the `h` project thro
 - Secondary: `SecondaryMatch` addresses, with the image base subtracted when `image_base_subtracted == 'no'`. Rows marked `unknown` are skipped and counted.
 
 The engine invoker is a Protocol, so tests run without Ghidra.
+
+Selected match rows are usable by `labels` and `evaluate` only when the sibling `run.json` identifies the selected corpus and its SHA-256 matches the exact `matches.jsonl` bytes. A label-selection receipt binds the selected run digest, sidecar, symbol maps and detail bytes; `evaluate` also checks that the current binaries still expose readable export tables. Invalid, incomplete or foreign selections fail closed before any derived output changes. Multi-file CLI publications (manifest plus pairs, each corpus's label files and receipt, and report plus aggregate exports) stage the complete generation, retain earlier files through recoverable backups, and expose a persistent incomplete marker across interruption. A failed publication restores the earlier generation; if restoration is interrupted, subsequent CLI stages refuse the incomplete selection until it is repaired.
 
 ## 10. Evaluation interface (shared with Tier R)
 ```python
