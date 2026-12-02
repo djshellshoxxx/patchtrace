@@ -1,12 +1,15 @@
 """Real acquired resources remain owned by the constructor until it returns."""
 from __future__ import annotations
 
+import os
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 
 from patchtrace import persistence
+from patchtrace.input_readers import InputReadError
 from patchtrace.persistence import ProjectLock, ProjectStore
 from patchtrace.sample import synthetic_pe
 from patchtrace.service import ProjectService
@@ -204,5 +207,149 @@ def test_unknown_database_refusal_preserves_foreign_bytes_and_releases_lock(tmp_
     with pytest.raises(ValueError, match='project database already exists'):
         ProjectStore(root, create=True)
     assert retained(root) == before
+    lock = ProjectLock(root)
+    lock.close()
+
+
+@pytest.mark.parametrize('note_state', ['hostile_method', 'invalid_notes'])
+@pytest.mark.parametrize('primary_kind', ['cancel', 'interrupt'])
+def test_constructor_diagnostic_failure_keeps_exact_admission_error_and_foreign_files(
+        tmp_path, monkeypatch, note_state, primary_kind):
+    root = tmp_path / 'project'
+    root.mkdir()
+    foreign = root / 'analyst.txt'
+    foreign.write_bytes(b'Retain analyst evidence')
+
+    class HostileStop(InputReadError):
+        def add_note(self, _note):
+            raise SystemExit('diagnostic handler failed')
+
+    primary = (HostileStop('cancelled') if primary_kind == 'cancel'
+               else KeyboardInterrupt('original stop'))
+    if note_state == 'invalid_notes':
+        primary.__notes__ = 'damaged note storage'
+    safe_path = persistence.safe_path
+    lock_close = ProjectLock.close
+
+    def refuse_database(directory, relative):
+        if relative == 'project.sqlite3':
+            raise primary
+        return safe_path(directory, relative)
+
+    def fail_after_lock_close(lock):
+        lock_close(lock)
+        raise OSError('private cleanup /secret/path')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(persistence, 'safe_path', refuse_database)
+        patch.setattr(ProjectLock, 'close', fail_after_lock_close)
+        with pytest.raises(BaseException) as caught:
+            ProjectStore(root, create=True)
+    assert caught.value is primary
+    assert foreign.read_bytes() == b'Retain analyst evidence'
+    assert not (root / 'project.sqlite3').exists()
+    lock = ProjectLock(root)
+    lock.close()
+
+
+@pytest.mark.parametrize('close_phase', ['before', 'after'])
+@pytest.mark.parametrize('replace_path', [False, True])
+def test_raw_database_descriptor_double_failure_retains_uncertain_and_replaced_files(
+        tmp_path, monkeypatch, close_phase, replace_path):
+    if replace_path and os.name == 'nt':
+        pytest.skip('Windows cannot rename this open reservation; other native close cases still run')
+    root = tmp_path / 'project'
+    root.mkdir()
+    foreign = root / 'analyst.txt'
+    foreign.write_bytes(b'Retain analyst evidence')
+    database = root / 'project.sqlite3'
+    displaced = root / 'original-reservation.sqlite3'
+    primary = InputReadError('cancelled')
+    secondary = KeyboardInterrupt('private close /secret/path')
+    real_open, real_close = os.open, os.close
+    reservation, failed = [], []
+    store = ProjectStore.__new__(ProjectStore)
+
+    def capture_open(path, flags, mode=0o777, *, dir_fd=None):
+        fd = (real_open(path, flags, mode) if dir_fd is None
+              else real_open(path, flags, mode, dir_fd=dir_fd))
+        if Path(path) == database:
+            reservation.append(fd)
+        return fd
+
+    def fail_close(fd):
+        if reservation and fd == reservation[0] and not failed:
+            failed.append(True)
+            if close_phase == 'after':
+                real_close(fd)
+            raise secondary
+        return real_close(fd)
+
+    def fail_admission(path):
+        if replace_path:
+            path.rename(displaced)
+            path.write_bytes(b'Foreign replacement database')
+        raise primary
+
+    with monkeypatch.context() as patch:
+        patch.setattr(persistence.os, 'open', capture_open)
+        patch.setattr(persistence.os, 'close', fail_close)
+        patch.setattr(persistence, '_creation_file', fail_admission)
+        try:
+            with pytest.raises(BaseException) as caught:
+                ProjectStore.__init__(store, root, create=True)
+        finally:
+            if reservation and close_phase == 'before':
+                real_close(reservation[0])  # release the test-owned descriptor after observing product behavior
+    assert reservation and failed and caught.value is primary
+    assert store.created_database is None
+    assert foreign.read_bytes() == b'Retain analyst evidence'
+    if replace_path:
+        assert database.read_bytes() == b'Foreign replacement database'
+        assert displaced.is_file() and displaced.stat().st_size == 0
+    else:
+        assert database.is_file() and database.stat().st_size == 0
+    lock = ProjectLock(root)
+    lock.close()
+
+
+@pytest.mark.parametrize('close_phase', ['before', 'after'])
+def test_raw_database_descriptor_close_only_failure_remains_visible_and_retains_file(
+        tmp_path, monkeypatch, close_phase):
+    root = tmp_path / 'project'
+    root.mkdir()
+    database = root / 'project.sqlite3'
+    secondary = OSError('private raw descriptor close /secret/path')
+    real_open, real_close = os.open, os.close
+    reservation, failed = [], []
+    store = ProjectStore.__new__(ProjectStore)
+
+    def capture_open(path, flags, mode=0o777, *, dir_fd=None):
+        fd = (real_open(path, flags, mode) if dir_fd is None
+              else real_open(path, flags, mode, dir_fd=dir_fd))
+        if Path(path) == database:
+            reservation.append(fd)
+        return fd
+
+    def fail_close(fd):
+        if reservation and fd == reservation[0] and not failed:
+            failed.append(True)
+            if close_phase == 'after':
+                real_close(fd)
+            raise secondary
+        return real_close(fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(persistence.os, 'open', capture_open)
+        patch.setattr(persistence.os, 'close', fail_close)
+        try:
+            with pytest.raises(BaseException) as caught:
+                ProjectStore.__init__(store, root, create=True)
+        finally:
+            if reservation and close_phase == 'before':
+                real_close(reservation[0])
+    assert reservation and failed and caught.value is secondary
+    assert store.created_database is None
+    assert database.is_file() and database.stat().st_size == 0
     lock = ProjectLock(root)
     lock.close()

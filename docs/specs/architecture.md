@@ -223,6 +223,16 @@ proven empty database has closed may independent ledger-owned cleanup continue.
 Always attempt store closure. Never expand ownership to reused, replaced,
 preexisting or foreign files, or remove the retained writer-lock inode.
 
+Constructor admission follows the same primary-preservation rule. If its
+diagnostic note cannot be attached, the original exception and existing SQLite
+error mapping remain authoritative. Closing a newly reserved raw database
+descriptor must not replace an admission failure. If that close raises, whether
+before or after the operating-system close, clear the exclusive-creation
+ownership token and conservatively retain the database file: the descriptor
+state is uncertain and later cleanup may not unlink its pathname. A close
+failure without an admission failure remains visible. The writer lock must still
+be released and preexisting or replacement files must not be changed.
+
 Qualification uses authored PE files, actual reads and real SQLite transactions:
 early refusal, copy/validation/reuse-hash/save stops, verified-cache checks,
 pre-COMMIT rollback, postcommit retained reopen, original-exception preservation

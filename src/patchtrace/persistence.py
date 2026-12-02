@@ -27,7 +27,7 @@ from pydantic import ValidationError
 from . import verified_backup
 from .directory_publication import publish_directory_no_replace as _publish_no_replace
 from .ingestion import file_fingerprint, safe_path, sha256_file, verify_artifact
-from .input_readers import ReadCheckpoint, preserve_primary
+from .input_readers import ReadCheckpoint, add_cleanup_note, preserve_primary
 from .models import ComparisonProject, now
 from .sqlite_paths import project_database_uri
 
@@ -467,8 +467,20 @@ class ProjectStore:
                                 or any(getattr(owned, field) != getattr(admitted, field) for field in physical)
                                 or any(getattr(owned, field) != getattr(after, field) for field in observed)):
                             raise ValueError('PT-STORAGE: project database changed during creation admission')
-                    finally:
-                        os.close(fd)
+                    except BaseException as primary:
+                        try:
+                            os.close(fd)
+                        except BaseException:
+                            # An uncertain close cannot authorize pathname cleanup.
+                            self.created_database = None
+                            add_cleanup_note(primary, 'PT-STORAGE: creation descriptor close failed; file may remain')
+                        raise
+                    else:
+                        try:
+                            os.close(fd)
+                        except BaseException:
+                            self.created_database = None
+                            raise
                 if not _same_creation_file(path, admitted):
                     raise ValueError('PT-STORAGE: project database changed during creation admission')
             if not create and not path.is_file():
@@ -513,7 +525,7 @@ class ProjectStore:
                 finally:
                     self.close()
             except BaseException:
-                failure.add_note('PT-STORAGE: project initialization cleanup failed; resources or files may remain')
+                add_cleanup_note(failure, 'PT-STORAGE: project initialization cleanup failed; resources or files may remain')
             if failure is not exc:
                 raise failure from exc
             raise
