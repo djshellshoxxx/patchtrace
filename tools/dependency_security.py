@@ -30,6 +30,7 @@ MAX_JSON = 16 * 1024 * 1024
 MAX_ITEMS = 5000
 MAX_DEPTH = 64
 PINS = {'pip-audit': '2.10.1', 'ruff': '0.17.5'}
+PROFILE_PIP_PIN = '26.2.0'
 WORKFLOW = '.github/workflows/dependency-security.yml'
 PLATFORMS = {'ubuntu-latest': 'Linux', 'windows-latest': 'Windows'}
 EXTRAS = {'runtime': ['search', 'rules'], 'packaging': ['dev', 'search', 'rules']}
@@ -186,6 +187,8 @@ def owned_origin(origin, root):
 def validate_inventory(inspect, root, project, profile, system, check_exit):
     require(type(check_exit) is int and check_exit == 0, 'pip check did not succeed')
     installed = distributions(inspect)
+    require('pip' in installed and installed['pip'][0] == PROFILE_PIP_PIN,
+            'profile pip is not the pinned audited version')
     environment = inspect.get('environment')
     require(isinstance(environment, dict) and environment.get('platform_system') == system,
             'installed inventory has a different platform')
@@ -431,6 +434,10 @@ def commands(out, root, project, profile):
     else:
         result.update({
             'profile-venv': [sys.executable, '-I', '-m', 'venv', str(out / 'profile-env')],
+            'profile-bootstrap-identity': [product, '-I', '-c', IDENTITY_CODE],
+            'profile-bootstrap-inspect': [product, '-I', '-m', 'pip', 'inspect', '--local'],
+            'profile-pip-upgrade': pip_install(product, out / 'profile-pip-upgrade.json',
+                                               [f'pip=={PROFILE_PIP_PIN}']),
             'build-install': pip_install(product, out / 'build-install.json', project['build-system']['requires']),
             'profile-install': pip_install(product, out / 'profile-install.json',
                 ['--no-build-isolation', '-e', f'{root}[{",".join(EXTRAS[profile])}]']),
@@ -454,7 +461,7 @@ def validate_interpreter(identity, python, system, inspect):
             'pip inspect interpreter metadata differs')
 
 
-def validate_installation(inspect, identity, reports, root, *, owned=False):
+def validate_installation(inspect, identity, reports, root, *, owned=False, upgraded_pip=False):
     installed, reported = distributions(inspect), {}
     for report in reports:
         require(isinstance(report, dict) and report.get('version') == '1' and
@@ -478,8 +485,10 @@ def validate_installation(inspect, identity, reports, root, *, owned=False):
                 require(isinstance(hashes, dict) and isinstance(hashes.get('sha256'), str) and
                         SHA256.fullmatch(hashes['sha256']), 'missing installed wheel digest')
             reported[name] = version
-    require('pip' in installed and installed['pip'][0] == identity.get('ensurepip'), 'bootstrap pip identity differs')
-    require(set(installed) == set(reported) | {'pip'}, 'installed distribution has no build/install origin receipt')
+    pip_version = PROFILE_PIP_PIN if upgraded_pip else identity.get('ensurepip')
+    require('pip' in installed and installed['pip'][0] == pip_version, 'installed pip identity differs')
+    expected_reported = set(installed) if upgraded_pip else set(installed) - {'pip'}
+    require(set(reported) == expected_reported, 'installed distribution has no build/install origin receipt')
 
 
 def requirements_text(inventory):
@@ -507,10 +516,28 @@ def validate_evidence(out, expected, root, project):
     inspect = read_json(out / 'profile-inspect.stdout')
     identity = read_json(out / 'profile-identity.stdout')
     validate_interpreter(identity, python_path(out, 'profile-env'), system, inspect)
+    bootstrap = read_json(out / 'profile-bootstrap-inspect.stdout')
+    bootstrap_identity = read_json(out / 'profile-bootstrap-identity.stdout')
+    validate_interpreter(bootstrap_identity, python_path(out, 'profile-env'), system, bootstrap)
+    bootstrap_pip = distributions(bootstrap).get('pip')
+    require(bootstrap_pip is not None and bootstrap_pip[0] == bootstrap_identity.get('ensurepip') and
+            bootstrap.get('pip_version') == bootstrap_pip[0] and
+            identity.get('ensurepip') == bootstrap_pip[0], 'bootstrap pip identity differs')
+    upgrade = read_json(out / 'profile-pip-upgrade.json')
+    require(isinstance(upgrade, dict) and upgrade.get('pip_version') == bootstrap_pip[0] and
+            isinstance(upgrade.get('install'), list) and len(upgrade['install']) == 1 and
+            package_id(upgrade['install'][0].get('metadata')) == ('pip', PROFILE_PIP_PIN),
+            'fixed pip upgrade report differs from bootstrap and final inventory')
+    build_report = read_json(out / 'build-install.json')
+    profile_report = read_json(out / 'profile-install.json')
+    require(inspect.get('pip_version') == PROFILE_PIP_PIN and
+            all(isinstance(report, dict) and report.get('pip_version') == PROFILE_PIP_PIN
+                for report in (build_report, profile_report)),
+            'product resolution did not use the pinned fixed pip')
     inventory = validate_inventory(inspect, root, project, profile, system,
                                    read_json(out / 'profile-check.process.json')['exit_code'])
-    validate_installation(inspect, identity, [read_json(out / 'build-install.json'),
-                                             read_json(out / 'profile-install.json')], root, owned=True)
+    validate_installation(inspect, identity, [upgrade, build_report, profile_report], root,
+                          owned=True, upgraded_pip=True)
     require(read_json(out / 'inventory.json') == inventory, 'derived inventory differs from raw installed evidence')
     require(read_bytes(out / 'audit-requirements.txt') == requirements_text(inventory).encode(),
             'audit requirements differ from complete installed closure')

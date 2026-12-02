@@ -39,10 +39,10 @@ def project():
 
 def inspected(root, *, packaging=False):
     packages = [('patchtrace', '0.1.0'), ('widget', '2.0'), ('finder', '1.2'),
-                ('rule-engine', '3.0'), ('pip', '26.0'), ('setuptools', '85.0')]
+                ('rule-engine', '3.0'), ('pip', '26.2.0'), ('setuptools', '85.0')]
     if packaging:
         packages.append(('builder', '6.2'))
-    result = {'version': '1', 'pip_version': '26.0',
+    result = {'version': '1', 'pip_version': '26.2.0',
               'environment': {'platform_system': 'Linux', 'python_version': '3.12'},
               'installed': [{'metadata': {'name': name, 'version': version}}
                             for name, version in packages]}
@@ -281,6 +281,20 @@ def test_scanner_commands_are_pinned_strict_and_have_no_suppression(scan, tmp_pa
     assert scan.PINS == {'pip-audit': '2.10.1', 'ruff': '0.17.5'}
 
 
+def test_profile_pip_upgrade_precedes_resolution_and_remains_audited(scan, tmp_path, project):
+    plan = scan.commands(tmp_path, tmp_path, project, 'runtime')
+    names = list(plan)
+    assert names.index('profile-bootstrap-identity') < names.index('profile-pip-upgrade')
+    assert names.index('profile-bootstrap-inspect') < names.index('profile-pip-upgrade')
+    assert names.index('profile-pip-upgrade') < names.index('build-install')
+    assert plan['profile-pip-upgrade'] == scan.pip_install(
+        scan.python_path(tmp_path, 'profile-env'), tmp_path / 'profile-pip-upgrade.json', ['pip==26.2.0'])
+    inventory = inspected(tmp_path)
+    inventory['installed'] = [row for row in inventory['installed'] if row['metadata']['name'] != 'pip']
+    with pytest.raises(scan.EvidenceError):
+        scan.validate_inventory(inventory, tmp_path, project, 'runtime', 'Linux', 0)
+
+
 def test_identity_does_not_accept_boolean_or_float_as_integer(scan):
     for changed in (True, 1.0):
         with pytest.raises(scan.EvidenceError):
@@ -317,14 +331,14 @@ def test_changed_command_raw_output_is_not_a_pass(scan, tmp_path):
         scan.process_receipt(tmp_path, 'authored', argv)
 
 
-def installation_report(packages, root):
+def installation_report(packages, root, *, pip_version='26.2.0'):
     rows = []
     for name, version in packages:
         info = ({'url': root.as_uri(), 'dir_info': {'editable': True}} if name == 'patchtrace' else
                 {'url': f'https://files.pythonhosted.org/packages/{name}-{version}-py3-none-any.whl',
                  'archive_info': {'hashes': {'sha256': 'f' * 64}}})
         rows.append({'metadata': {'name': name, 'version': version}, 'download_info': info, 'is_yanked': False})
-    return {'version': '1', 'pip_version': '26.0', 'install': rows}
+    return {'version': '1', 'pip_version': pip_version, 'install': rows}
 
 
 def authored_evidence(scan, out, root, project, *, static=False):
@@ -344,7 +358,7 @@ def authored_evidence(scan, out, root, project, *, static=False):
                              for name, version in [('pip', '26.0'), ('ruff', '0.17.5'), ('pip-audit', '2.10.1')]]}
     (out / 'scanner-inspect.stdout').write_bytes(encoded(tooling))
     (out / 'scanner-install.json').write_bytes(encoded(installation_report(
-        [('ruff', '0.17.5'), ('pip-audit', '2.10.1')], root)))
+        [('ruff', '0.17.5'), ('pip-audit', '2.10.1')], root, pip_version='26.0')))
     (out / 'unaudited.json').write_bytes(encoded(scan.UNAUDITED))
     (out / 'context.json').write_bytes(encoded(expected))
     environments = ['scanner'] if static else ['scanner', 'profile']
@@ -356,6 +370,14 @@ def authored_evidence(scan, out, root, project, *, static=False):
     if static:
         (out / 'static.stdout').write_bytes(b'[]')
     else:
+        bootstrap = {'version': '1', 'pip_version': '26.0',
+                     'environment': {'platform_system': 'Linux', 'python_version': '3.12'},
+                     'installed': [{'metadata': {'name': 'pip', 'version': '26.0'}}]}
+        (out / 'profile-bootstrap-inspect.stdout').write_bytes(encoded(bootstrap))
+        (out / 'profile-bootstrap-identity.stdout').write_bytes(
+            (out / 'profile-identity.stdout').read_bytes())
+        (out / 'profile-pip-upgrade.json').write_bytes(encoded(installation_report(
+            [('pip', '26.2.0')], root, pip_version='26.0')))
         inspect = inspected(root)
         inventory = scan.validate_inventory(inspect, root, project, 'runtime', 'Linux', 0)
         (out / 'profile-inspect.stdout').write_bytes(encoded(inspect))
@@ -383,6 +405,45 @@ def test_independent_validation_requires_all_raw_evidence(scan, tmp_path, projec
     expected = authored_evidence(scan, out, tmp_path, project, static=static)
     assert scan.validate_evidence(out, expected, tmp_path, project)['kind'] == ('static' if static else 'dependency')
     (out / 'scanner-install.json').unlink()
+    with pytest.raises(scan.EvidenceError):
+        scan.validate_evidence(out, expected, tmp_path, project)
+
+
+@pytest.mark.parametrize('mutation', [
+    'missing-upgrade', 'old-upgrade', 'foreign-wheel', 'old-resolution-pip',
+    'old-final-pip', 'wrong-bootstrap',
+])
+def test_profile_pip_upgrade_provenance_is_mandatory(scan, tmp_path, project, mutation):
+    out = tmp_path / 'evidence'
+    out.mkdir()
+    expected = authored_evidence(scan, out, tmp_path, project)
+
+    def rewrite(name, change, *, stdout=False):
+        path = out / name
+        data = json.loads(path.read_text())
+        change(data)
+        path.write_bytes(encoded(data))
+        if stdout:
+            receipt = out / name.replace('.stdout', '.process.json')
+            record = json.loads(receipt.read_text())
+            record['stdout_sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+            receipt.write_bytes(encoded(record))
+
+    if mutation == 'missing-upgrade':
+        (out / 'profile-pip-upgrade.json').unlink()
+    elif mutation == 'old-upgrade':
+        rewrite('profile-pip-upgrade.json', lambda data: data['install'][0]['metadata'].update(version='25.0.1'))
+    elif mutation == 'foreign-wheel':
+        rewrite('profile-pip-upgrade.json', lambda data: data['install'][0]['download_info'].update(
+            url='https://example.invalid/pip.whl'))
+    elif mutation == 'old-resolution-pip':
+        rewrite('build-install.json', lambda data: data.update(pip_version='25.0.1'))
+    elif mutation == 'old-final-pip':
+        rewrite('profile-inspect.stdout', lambda data: data['installed'][4]['metadata'].update(version='25.0.1'),
+                stdout=True)
+    else:
+        rewrite('profile-bootstrap-inspect.stdout',
+                lambda data: data['installed'][0]['metadata'].update(version='25.0.1'), stdout=True)
     with pytest.raises(scan.EvidenceError):
         scan.validate_evidence(out, expected, tmp_path, project)
 

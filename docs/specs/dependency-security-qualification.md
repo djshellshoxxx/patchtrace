@@ -40,6 +40,15 @@ Record the exact install command, pip installation report, interpreter identity,
 pip check outcome, and full pip inspect JSON. An installation report is evidence
 of that resolution; it is not treated as a lock file.
 
+The runner's isolated Python 3.12 environment can bootstrap a vulnerable pip.
+Before resolving any product requirements, capture that interpreter and pip
+inventory, then upgrade pip from the declared PyPI index to the fixed, pinned
+26.2.0 wheel. Retain its install command/report, provenance and both before/after
+inventories. Require the final pip identity and wheel digest to match that
+report, and include final pip in the complete dependency audit. The pre-upgrade
+bootstrap version is context, never a clean or excluded audit result; a missing
+upgrade receipt or residual old pip blocks qualification.
+
 Require all installed distributions, including transitive/bootstrap packages,
 to be uniquely represented. Only the one patchtrace distribution may be
 classified repository-owned, after its name/version and editable direct origin

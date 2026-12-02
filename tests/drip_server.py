@@ -1,4 +1,4 @@
-"""Loopback slow-drip HTTP server for deadline and cancellation tests (no external network)."""
+"""Loopback slow-drip socket server for deadline and cancellation tests (no external network)."""
 from __future__ import annotations
 
 import socket
@@ -38,4 +38,4 @@ def drip_server(total: int, gap: float) -> tuple[str, Callable[[], None]]:
         stop.set()
         thread.join(2)
         srv.close()
-    return f'http://127.0.0.1:{srv.getsockname()[1]}/drip', close
+    return f'https://127.0.0.1:{srv.getsockname()[1]}/drip', close
