@@ -204,6 +204,7 @@ def inventory(
         unmatched, equivalent = patches(git, candidate, tip)
         matched_prs = sorted(by_branch.get(branch, []), key=lambda pull: pull["number"])
         numbers = [pull["number"] for pull in matched_prs]
+        policy_numbers = [pull["number"] for pull in matched_prs if pull["head"]["sha"] == tip]
         in_main, in_candidate = tip in main_history, tip in candidate_history
         changed_files: set[str] = set()
         for sha in unmatched:
@@ -211,8 +212,8 @@ def inventory(
                 "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", sha,
             ).split("\0")))
         reviewed_port = REVIEWED_PORTS.get(tip) if candidate == REVIEWED_CANDIDATE else None
-        retained_stack = bool(set(numbers) & STACK_PRS and tip in survivor_history)
-        category = disposition(in_main, in_candidate, unmatched, numbers, branch, files=changed_files,
+        retained_stack = bool(set(policy_numbers) & STACK_PRS and tip in survivor_history)
+        category = disposition(in_main, in_candidate, unmatched, policy_numbers, branch, files=changed_files,
                                reviewed_port=bool(reviewed_port), retained_stack=retained_stack)
         detail = {
             "main": main, "candidate": candidate,
@@ -233,6 +234,19 @@ def inventory(
             } for pull in matched_prs],
             "scope": "ancestry and patch evidence only; semantic residue requires review; retain branch",
         }
+        if not in_candidate and not unmatched:
+            candidate_tree = git.read("rev-parse", "--verify", f"{candidate}^{{tree}}").strip()
+            tip_tree = git.read("rev-parse", "--verify", f"{tip}^{{tree}}").strip()
+            detail.update({
+                "candidate_merge_bases": sorted(git.read("merge-base", "--all", candidate, tip).splitlines()),
+                "candidate_unique_merge_commits": sorted(git.read(
+                    "rev-list", "--merges", f"{candidate}..{tip}",
+                ).splitlines()),
+                "candidate_tip_tree_equal": candidate_tree == tip_tree,
+                "candidate_tip_diff_files": [] if candidate_tree == tip_tree else sorted(filter(None, git.read(
+                    "diff", "--name-only", "-z", candidate, tip,
+                ).split("\0"))),
+            })
         if reviewed_port:
             detail["scoped_port_review"] = {
                 "pr": reviewed_port[0], "replacement_commit": reviewed_port[1],
