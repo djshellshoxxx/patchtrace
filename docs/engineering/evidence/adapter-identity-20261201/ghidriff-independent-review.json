@@ -1,0 +1,25 @@
+{
+  "reviewer": "/root/deadline_recovery",
+  "recorded_by": "root from delivered independent review",
+  "commit": "bc506f4ce1b31ee5d3044b1432eef90b9a1238ac",
+  "tree": "a0eb4ffbcdd02e2e0f124a64094e669e4709d038",
+  "verdict": "CLEAR",
+  "blocking_findings": [],
+  "test_execution": "No repeated execution; inspected the author baseline62failed/7passed and recovered224passed evidence.",
+  "verified": [
+    "Exact donor runtime/test blobs; clean unchanged worktree",
+    "Recursive JSON duplicate-key refusal",
+    "Both sides, names, addresses, change types and ranking ratios admitted before filtering unchanged records",
+    "Global normalized label ownership and per-side endpoint identity",
+    "Only complete canonical repeats within one collection deduplicate; raw records retain shared cap",
+    "Added/deleted rows and unchanged Markdown headings participate in identity checks",
+    "Old-only/name-only JSON and unknown addresses preserve explicit legacy limits",
+    "Markdown diff subsections matched to original decorated heading before normalization",
+    "ValueError to clean CLI exit2 and scorerun BLOCKED propagation"
+  ],
+  "limits": [
+    "Authored/retained inputs only",
+    "No native engine, target execution, acquisition, training or accuracy evaluation",
+    "New-source full/platform qualification remains separate"
+  ]
+}

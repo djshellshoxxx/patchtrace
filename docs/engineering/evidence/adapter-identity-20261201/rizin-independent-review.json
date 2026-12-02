@@ -1,0 +1,45 @@
+{
+  "verdict": "APPROVE_BOUNDED_RECOVERY",
+  "reviewer_task": "/root/pr_audit",
+  "candidate": "9799b41aa484d0cf8a39574b6cde38e7912e9d15",
+  "candidate_tree": "e5c7dfa3d37ef33e07046dc794fb5bb7f5aadb3b",
+  "base": "4901acb9acb33a31f31459bb7493b90be4af907a",
+  "contract_commit": "7a68b3673f47041498b1b88dc239fce5072ad416",
+  "method": "Independent read-only full adapter/test/contract review, exact donor-blob verification, CLI/scorerun ValueError boundary inspection, and retained author JUnit receipt inspection. No repeat tests or mutations.",
+  "verified_files": {
+    "tools/research_qualification/adapters/rizin.py": "3b68626b13a0281613b800978f89a7bba57ea02d",
+    "tests/test_research_qualification_rizin_identity.py": "449593580f4e0d23cb76ccbaacc1ecd9e2d4cf1c"
+  },
+  "findings": [],
+  "approved_invariants": [
+    "Duplicate-key refusal occurs during JSON object construction before overwrite.",
+    "Native markers, including orphan native type, select strict admission before legacy wrapper selection; mixed/wrapped native input refuses.",
+    "All side fields, sizes, names, addresses, match types and similarities validate before unchanged-row removal; both-null sides refuse.",
+    "Side-relative endpoint maps preserve raw name/size/counterpart/type/similarity identity; normalized labels belong to a single pair across both sides, including unchanged rows.",
+    "Exact repeats deduplicate after full validated record equality; valid uint64 extremes, Unicode distinctions and ranking order remain supported.",
+    "Raw native-record cap counts unchanged and repeated records before identity indexing.",
+    "CLI receives ValueError before any candidate output; scorerun records BLOCKED/unparseable_report and excludes refused cases from scoring.",
+    "Legacy flat/text compatibility remains explicitly unverified and cannot bypass production native admission; source truth and frozen accuracy outcomes are not claimed."
+  ],
+  "inspected_author_results": {
+    "baseline": {
+      "tests": 107,
+      "failed": 94,
+      "passed": 13,
+      "skipped": 0
+    },
+    "affected": {
+      "tests": 246,
+      "failed": 0,
+      "passed": 246,
+      "skipped": 0
+    },
+    "author_receipt": "/workspace/scratch/19cb7d1d6291/rizin-identity-evidence/receipt.json"
+  },
+  "limits": [
+    "Independent review did not re-execute tests.",
+    "No native engine, target binary or network/provider execution.",
+    "Root must integrate shared contracts before leaves and qualify combined/current-source gates.",
+    "This recovery does not establish whole-PR #307 semantic equivalence."
+  ]
+}

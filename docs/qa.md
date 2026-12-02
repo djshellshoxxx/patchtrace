@@ -1,3 +1,11 @@
+## December 2 — creation and research-adapter integration checkpoint
+
+PR #386 merged on main at `4be765667ba54c3cb9ed9874c6bc5df061ad8742`.
+The research-adapter qualification below and the ordinary creation-checkpoint
+qualification are source-specific. Their combined tree requires its own
+applicable gates before PR #387 can merge. The dated entries below retain the
+status each author actually observed at that checkpoint.
+
 ## December 1 — completed consolidation qualification and integration
 
 PR #380 merged at `ccf5c370f35f44c1951b5c1b74912434a208c8ed`, complete tree
@@ -59,6 +67,21 @@ hosted qualification for the eventual record-bearing source is pending. Parent
 22-job results qualify the base and do not test this new implementation.
 
 [Feature source, API boundaries and evidence](engineering/creation-checkpoints-20261201.md).
+
+## December 1, 2026 — research adapter identity recovery
+
+The Ghidriff and Rizin research adapter guards from retained PR #307 were missing
+on application candidate #380. Baseline donor regressions reproduced 62/7 and
+94/13 failed/passed results respectively. Specification-first recovery preserves
+the exact donor runtime/test blobs and existing clean-error/BLOCKED handling.
+Independent cross-review is clear. The combined complete research-qualification
+selection passed **701 tests with two native Windows skips**; whole-tree Ruff,
+dependency consistency and whitespace passed. The initial missing optional
+psutil dependency and its resolution are retained, not counted as native proof.
+
+Full application and actual-head hosted/platform qualification remain separate;
+no target, native engine, acquisition, training or accuracy evaluation ran.
+See [the source-specific report](engineering/adapter-identity-recovery-20261201.md).
 
 ## December 1 feature consolidation checkpoint
 

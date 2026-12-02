@@ -1,3 +1,12 @@
+## December 2 — current integration checkpoint
+
+- [x] Integrate #386 research adapter identities on main at `4be765667ba54c3cb9ed9874c6bc5df061ad8742`.
+- [ ] Qualify the combined #387 creation and #386 research-adapter source after
+  resolving the current main merge; earlier source-specific green jobs do not
+  qualify a changed tree.
+
+The dated sections below preserve their original checkpoint status.
+
 ## December 1 — consolidation integration completed
 
 - [x] Verify all 22 substantive PR jobs and applicable log/artifact/source identities for #380 head `4901acb9`, checkout `367b6c12`, tree `994b3a99`.
@@ -26,6 +35,15 @@ Earlier unchecked lines remain their historical checkpoint state.
 - [ ] Keep GUI/CLI cancellation/adoption, held readers, incomplete-project retry and broader #318/#320 contracts open for a separate complete slice.
 
 [Feature handoff](../docs/engineering/creation-checkpoints-20261201.md).
+
+## December 1, 2026 — adapter identity follow-up
+
+- [x] Recover the missing Ghidriff and Rizin input-identity guards from retained PR #307 after reproducing both baseline failures.
+- [x] Restore contracts first, preserve original donor blobs, complete independent cross-review and pass 701 research checks with two native Windows skips.
+- [ ] Qualify the exact follow-up head and its parent #380, then retarget/integrate with an expected-head REST guard and both publication holds.
+- [ ] Keep #307 open for its other QA and evidence dispositions; do not infer whole-proposal equivalence from this recovery.
+
+[Exact-source handoff and evidence](../docs/engineering/adapter-identity-recovery-20261201.md).
 
 ## December 1 consolidation and feature completion
 

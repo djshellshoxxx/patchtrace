@@ -1,0 +1,83 @@
+{
+  "schema": "patchtrace-adapter-recovery-qualification/1",
+  "date": "2026-12-01",
+  "base": "4901acb9acb33a31f31459bb7493b90be4af907a",
+  "base_tree": "994b3a993f6c041ed656d108807d3084ce34eb5c",
+  "parent_pr": 380,
+  "tested_source_commit": "78b9eb6c735521764009446cfe3f2d5b4d974f7f",
+  "tested_source_tree": "669d5256fc99adee1fc8f0f7b20daf480d3a6f0c",
+  "specification_first_commit": "7a68b3673f47041498b1b88dc239fce5072ad416",
+  "donor_pr": 307,
+  "donor_head": "58fc130631f602b6e907bb054d30c21d810551d4",
+  "source_blobs": {
+    "tools/research_qualification/adapters/ghidriff.py": "9080bdd0205fe5b2d14d26ec242b4e6e0710d8c2",
+    "tools/research_qualification/adapters/rizin.py": "3b68626b13a0281613b800978f89a7bba57ea02d",
+    "tests/test_research_qualification_ghidriff_identity.py": "e3169cba57657d1037707556594bcde08466bc25",
+    "tests/test_research_qualification_rizin_identity.py": "449593580f4e0d23cb76ccbaacc1ecd9e2d4cf1c"
+  },
+  "baseline": {
+    "ghidriff": {
+      "passed": 7,
+      "failed": 62
+    },
+    "rizin": {
+      "passed": 13,
+      "failed": 94
+    }
+  },
+  "combined": {
+    "command": "QT_QPA_PLATFORM=offscreen python -m pytest -q tests/test_research_qualification_*.py",
+    "python": "/workspace/scratch/19cb7d1d6291/patchtrace-env/bin/python",
+    "cwd": "/workspace/scratch/19cb7d1d6291/patchtrace-adapter-recovery",
+    "pythonpath": "/workspace/scratch/19cb7d1d6291/patchtrace-adapter-recovery/src:/workspace/scratch/19cb7d1d6291/patchtrace-adapter-recovery",
+    "tests": 703,
+    "passed": 701,
+    "failed": 0,
+    "errors": 0,
+    "skipped": [
+      {
+        "classname": "tests.test_research_qualification_winpairs_publication",
+        "name": "test_windows_held_ancestors_and_stage_block_replacement_and_writes",
+        "reason": "native Windows sharing/handle acceptance"
+      },
+      {
+        "classname": "tests.test_research_qualification_winpairs_publication",
+        "name": "test_windows_attribute_reparse_mutation_cannot_redirect_stage_creation",
+        "reason": "native Windows reparse mutation and rooted-open acceptance"
+      }
+    ],
+    "seconds": 12.43
+  },
+  "initial_combined": {
+    "passed": 700,
+    "skipped": 3,
+    "seconds": 11.52,
+    "missing_dependency": "psutil",
+    "resolution": "Installed psutil7.2.2 in the isolated environment; dependency consistency passed, and the unchanged full research selection then passed701 with two native Windows skips."
+  },
+  "independent_reviews": "Both leaves approved by the other implementation agent; source review only, no second execution claimed.",
+  "ruff": "passed",
+  "whitespace": "passed",
+  "schema_changes": false,
+  "counts_are_additive": false,
+  "full_application": "Not executed on adapter follow-up; existing parent full attempt belongs to its own source. Earlier unpublished subset full attempt was intentionally interrupted with exit130 and is not used as acceptance.",
+  "hosted_qualification": "Pending on published adapter head and parentPR380",
+  "release_ready": false,
+  "archives": {
+    "ghidriff-original-evidence.zip": {
+      "sha256": "841b0ffd3b63360748489136b018d65ed8d49a57aeb6deb1d985c9439487a51a",
+      "bytes": 15202,
+      "source": "ghidriff-identity-evidence"
+    },
+    "rizin-original-evidence.zip": {
+      "sha256": "ddb2e967d6cef6e4bfb4ccd2b8f803c44a4044d64ca46d38dbf66d5bfbf39211",
+      "bytes": 14751,
+      "source": "rizin-identity-evidence"
+    },
+    "combined-research-evidence.zip": {
+      "sha256": "baf394caf10e073fc5229c452bd3fcfb2b91d92c834ff4ed76cc7aca70c53b12",
+      "bytes": 21268,
+      "source": "adapter-combined-evidence"
+    }
+  }
+}
