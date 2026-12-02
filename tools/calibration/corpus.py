@@ -21,7 +21,8 @@ from pathlib import Path
 from .contracts import Binary, ContractError, CorpusManifest, load_manifest
 
 ROOT_ENV = 'PATCHTRACE_CALIB_ROOT'
-DEFAULT_ROOT = Path.home() / '.patchtrace-calibration'
+# Shard children have an explicit root and may have no home in their allow-listed environment.
+DEFAULT_ROOT = Path('~') / '.patchtrace-calibration'
 FIXTURE_ALLOW = ('tests/fixtures/',)
 MAX_DOWNLOAD = 512 * 1024 * 1024
 
