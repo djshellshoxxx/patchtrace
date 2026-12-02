@@ -1,3 +1,73 @@
+## December 2 — creation and research-adapter integration checkpoint
+
+PR #386 merged on main at `4be765667ba54c3cb9ed9874c6bc5df061ad8742`.
+The research-adapter qualification below and the ordinary creation-checkpoint
+qualification are source-specific. Their combined tree requires its own
+applicable gates before PR #387 can merge. The dated entries below retain the
+status each author actually observed at that checkpoint.
+
+## December 1 — completed consolidation qualification and integration
+
+PR #380 merged at `ccf5c370f35f44c1951b5c1b74912434a208c8ed`, complete tree
+`994b3a993f6c041ed656d108807d3084ce34eb5c`, after all 22 substantive source-bound
+PR jobs and applicable artifacts were verified. Hosted checkout `367b6c12` and
+published head `4901acb9` share that tree. Linux full QA: **26,016 passed / 56
+skipped / 4 xfailed**; Windows: **25,875 passed / 198 skipped / 3 xfailed**;
+neither has failures/errors. Repeated Qt, seven native contracts, two unified
+jobs, Intel, package producers and independent consumers retain their exact
+source/limit records. Windows FLOSS offline remains blocked; successful job
+conclusions do not replace per-tool outcomes or manual/release acceptance.
+
+The original local full result remains **62 failed / 25,849 passed calls / 161
+skipped / 4 xfailed / 3 teardown errors** on local `13c550a5` / tree `994b3a99`.
+Its 65-case controlled recovery remains **64 passed / 1 AF_UNIX failure**. The
+fresh hosted Linux full JUnit passes all 65 unchanged cases; the local host denial
+is not relabeled. Original logs, JUnit and harness/retention diagnostics survive.
+
+Six donor PRs (#372/#373/#374/#376/#377/#378) merged by ancestry; four
+(#310/#311/#313/#314) closed as superseded only after qualified main proof.
+Branches and original evidence remain. #386 now targets main with head
+`0367d9c8` unchanged and draft status retained. Actual merge title/body both carry
+`[no release] [no deploy]`. Post-merge push runs remain separately attributed.
+
+[Final parent record and retained evidence](engineering/consolidation-qualification-20261201.md).
+Earlier pending entries below are historical checkpoints, not rewritten outcomes.
+
+## December 1 — ordinary backend creation checkpoint review
+
+Local `a8df83be` then `da382520` implement optional byte-accounting read checkpoints,
+the final checkpoint inside the snapshot transaction before COMMIT, and cleanup
+that preserves a primary BaseException while retaining uncertain database state.
+No callback is retained or invoked after successful COMMIT. GUI/CLI cancellation,
+held readers/retry/adoption and original #318/#320 whole-scope completion remain
+separate. The spec and module index precede the implementation; schema generation
+has no generated diff.
+
+Original red controls: **62 failed / 1 passed**; first green: **63 passed**;
+adjacent regressions: **174 passed**. Windows fingerprint follow-up red:
+**2 failed / 2 passed**; final focused selection: **78 passed (67 new + 11 existing)**.
+Independent final review: **16 passed (12 independent + 4 authored Windows-branch)**.
+Selections overlap. Ruff, whitespace and isolated source binding pass. Portable
+metadata fault controls give no native Windows credit.
+
+At this authored prepublication checkpoint, prepared remote equivalents
+`1468586f` / `558206b5` are unreferenced objects based on qualified main
+`ccf5c370`; source tree is `c5148f9e`. The intended branch is
+`feature/creation-checkpoints-20261201`; actual record-bearing identity belongs
+in the associated PR body after publication. Full local session
+83599 completed on clean `da382520`: **26,143 collected, 25,966 passed, 172 skipped,
+4 xfailed, 1 AF_UNIX-constructor EPERM failure, zero errors**, exit 1. All 67 new
+cases pass. Pytest time is 3,091.06 seconds; the runner time is 3,100.193 seconds.
+This remains non-green. The 11 added skips are ten Pillow site/logo/render cases
+and one Segno QR case. After exact site-lock installation, those unchanged
+11 cases separately passed with zero skips/errors in 5.76 seconds on the same
+clean source. The original 172 skips and non-green full outcome are unchanged;
+161 other ordinary skips and four xfails remain uncredited. Applicable
+hosted qualification for the eventual record-bearing source is pending. Parent
+22-job results qualify the base and do not test this new implementation.
+
+[Feature source, API boundaries and evidence](engineering/creation-checkpoints-20261201.md).
+
 ## December 1, 2026 — research adapter identity recovery
 
 The Ghidriff and Rizin research adapter guards from retained PR #307 were missing

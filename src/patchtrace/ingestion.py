@@ -5,11 +5,13 @@ import hashlib
 import os
 import stat
 import struct
+import sys
 import tempfile
 from itertools import chain
 from pathlib import Path
 
 from .hostile_text import is_hostile
+from .input_readers import InputReadError, ReadCheckpoint, add_cleanup_note, preserve_primary
 from .models import Artifact
 from .offline_bundle import windows_unsafe_component
 
@@ -69,7 +71,7 @@ def file_fingerprint(path: Path) -> tuple:
         get_info = ctypes.WinDLL('kernel32', use_last_error=True).GetFileInformationByHandleEx
         get_info.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
         get_info.restype = wintypes.BOOL
-        with path.open('rb') as stream:
+        with preserve_primary(path.open('rb'), 'PT-INPUT: input reader cleanup failed') as stream:
             stat = os.fstat(stream.fileno())
             if not get_info(msvcrt.get_osfhandle(stream.fileno()), 0, ctypes.byref(info), ctypes.sizeof(info)):
                 raise OSError(ctypes.get_last_error(), 'Cannot query immutable file change time')
@@ -78,28 +80,50 @@ def file_fingerprint(path: Path) -> tuple:
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def sha256_file(path: Path) -> str:
+def _read(stream, size: int, checkpoint: ReadCheckpoint | None) -> bytes:
+    if checkpoint is not None:
+        checkpoint(0)
+    data = stream.read(size)
+    if type(data) is not bytes or len(data) > size:
+        raise InputReadError('invalid')
+    if checkpoint is not None:
+        checkpoint(len(data))
+    return data
+
+
+def _exact_read(stream, size: int, checkpoint: ReadCheckpoint | None) -> bytes:
+    data = _read(stream, size, checkpoint)
+    if len(data) != size:
+        raise ValueError('PT-INPUT: PE header or section table is truncated')
+    return data
+
+
+def sha256_file(path: Path, *, checkpoint: ReadCheckpoint | None = None) -> str:
+    if checkpoint is not None:
+        checkpoint(0)
     digest = hashlib.sha256()
-    with Path(path).open('rb') as stream:
-        for chunk in iter(lambda: stream.read(CHUNK_SIZE), b''):
+    with preserve_primary(Path(path).open('rb'), 'PT-INPUT: input reader cleanup failed') as stream:
+        for chunk in iter(lambda: _read(stream, CHUNK_SIZE, checkpoint), b''):
             digest.update(chunk)
     return digest.hexdigest()
 
 
-def validate_pe(path: Path) -> None:
+def validate_pe(path: Path, *, checkpoint: ReadCheckpoint | None = None) -> None:
     """Validate bounded DOS/PE headers; never load or execute the input."""
-    with Path(path).open('rb') as stream:
+    if checkpoint is not None:
+        checkpoint(0)
+    with preserve_primary(Path(path).open('rb'), 'PT-INPUT: input reader cleanup failed') as stream:
         size = os.fstat(stream.fileno()).st_size
         if size < 64 or size > MAX_ARTIFACT_BYTES:
             raise ValueError('PT-INPUT: PE input size is invalid (maximum 1 GiB)')
-        header = stream.read(64)
+        header = _exact_read(stream, 64, checkpoint)
         if header[:2] != b'MZ':
             raise ValueError('PT-INPUT: missing DOS MZ header')
         offset = struct.unpack_from('<I', header, 0x3C)[0]
         if offset < 64 or offset > size - 26:
             raise ValueError('PT-INPUT: PE header offset is out of bounds')
         stream.seek(offset)
-        pe = stream.read(26)
+        pe = _exact_read(stream, 26, checkpoint)
         if pe[:4] != b'PE\0\0':
             raise ValueError('PT-INPUT: missing PE signature')
         if struct.unpack_from('<H', pe, 4)[0] != 0x8664:
@@ -114,12 +138,12 @@ def validate_pe(path: Path) -> None:
         if section_count < 1 or section_offset + section_count * 40 > size:
             raise ValueError('PT-INPUT: PE section table is truncated or empty')
         stream.seek(offset + 24 + 108)
-        directories = struct.unpack('<I', stream.read(4))[0]
+        directories = struct.unpack('<I', _exact_read(stream, 4, checkpoint))[0]
         if directories > (optional_size - 112) // 8:
             raise ValueError('PT-INPUT: PE data directory count exceeds optional header')
         stream.seek(section_offset)
         for _ in range(section_count):
-            section = stream.read(40)
+            section = _exact_read(stream, 40, checkpoint)
             raw_size, raw_offset = struct.unpack_from('<II', section, 16)
             if raw_size and (raw_offset > size or raw_size > size - raw_offset):
                 raise ValueError('PT-INPUT: PE section raw data is out of bounds')
@@ -152,7 +176,11 @@ def _validate_pe_prefix(header: bytes, size: int) -> None:
 
 
 def inspect_artifact(path: Path, side: str, root: Path, *,
-                     created: list[tuple[Path, os.stat_result]] | None = None) -> Artifact:
+                     created: list[tuple[Path, os.stat_result]] | None = None,
+                     checkpoint: ReadCheckpoint | None = None) -> Artifact:
+    if checkpoint is not None:
+        checkpoint(0)
+    options = {} if checkpoint is None else {'checkpoint': checkpoint}
     if side not in {'older', 'newer'}:
         raise ValueError('PT-INPUT: explicit older/newer side required')
     source = Path(path)
@@ -162,11 +190,17 @@ def inspect_artifact(path: Path, side: str, root: Path, *,
         before = source.stat()
         if not stat.S_ISREG(before.st_mode):
             raise ValueError('PT-INPUT: input must be a regular file')
+        if checkpoint is not None:
+            checkpoint(0)
         before_fingerprint = file_fingerprint(source)
         if not 1 <= before.st_size <= MAX_ARTIFACT_BYTES:
             raise ValueError('PT-INPUT: input exceeds 1 GiB or is empty')
         destdir = safe_path(root, 'artifacts')
+        if checkpoint is not None:
+            checkpoint(0)
         destdir.parent.mkdir(parents=True, exist_ok=True)
+        if checkpoint is not None:
+            checkpoint(0)
         try:
             destdir.mkdir()
         except FileExistsError:
@@ -174,27 +208,36 @@ def inspect_artifact(path: Path, side: str, root: Path, *,
         else:
             if created is not None:
                 created.append((destdir, destdir.stat()))
+        if checkpoint is not None:
+            checkpoint(0)
         fd, temporary = tempfile.mkstemp(prefix='.input-', dir=destdir)
         stage = Path(temporary)
         digest = hashlib.sha256()
         copied = 0
-        with os.fdopen(fd, 'wb') as target, source.open('rb') as original:
+        with (preserve_primary(os.fdopen(fd, 'wb'), 'PT-INPUT: input copy cleanup failed') as target,
+              preserve_primary(source.open('rb'), 'PT-INPUT: input reader cleanup failed') as original):
             opened = os.fstat(original.fileno())
             if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns) != (
                 before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns
             ):
                 raise ValueError('PT-INPUT: source changed before copying')
-            header = original.read(65536)
+            header = _read(original, 65536, checkpoint)
             _validate_pe_prefix(header, opened.st_size)
-            for chunk in chain((header,), iter(lambda: original.read(CHUNK_SIZE), b'')):
+            for chunk in chain((header,), iter(lambda: _read(original, CHUNK_SIZE, checkpoint), b'')):
                 copied += len(chunk)
                 if copied > MAX_ARTIFACT_BYTES:
                     raise ValueError('PT-INPUT: source grew beyond 1 GiB while copying')
+                if checkpoint is not None:
+                    checkpoint(0)
                 digest.update(chunk)
                 target.write(chunk)
+            if checkpoint is not None:
+                checkpoint(0)
             target.flush()
             os.fsync(target.fileno())
             after_open = os.fstat(original.fileno())
+        if checkpoint is not None:
+            checkpoint(0)
         after = source.stat()
         def fingerprint(s):
             return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
@@ -203,23 +246,33 @@ def inspect_artifact(path: Path, side: str, root: Path, *,
             raise ValueError('PT-INPUT: source changed while copying; try again')
         if copied != before.st_size:
             raise ValueError('PT-INPUT: incomplete input copy')
-        validate_pe(stage)
+        validate_pe(stage, **options)
         sha = digest.hexdigest()
         relative = f'artifacts/{sha}.bin'
         destination = safe_path(root, relative)
         published = stage.stat()
+        if checkpoint is not None:
+            checkpoint(0)
         try:
             os.link(stage, destination)  # exclusive publication; never replace a concurrent file
         except FileExistsError:
             destination = safe_path(root, relative)
-            if destination.stat().st_size != copied or sha256_file(destination) != sha:
+            if checkpoint is not None:
+                checkpoint(0)
+            if destination.stat().st_size != copied or sha256_file(destination, **options) != sha:
                 raise ValueError('PT-STORAGE: existing immutable artifact has changed') from None
+            if checkpoint is not None:
+                checkpoint(0)
             stage.unlink()
         else:
             if created is not None:
                 created.append((destination, published))
+            if checkpoint is not None:
+                checkpoint(0)
             stage.unlink()
             stage = None
+            if checkpoint is not None:
+                checkpoint(0)
             destination.chmod(stat.S_IREAD | stat.S_IRGRP | stat.S_IROTH)
         stage = None
         return Artifact(side=side, name=display_text(source.name), sha256=sha, size=copied, relative_path=relative)
@@ -227,16 +280,26 @@ def inspect_artifact(path: Path, side: str, root: Path, *,
         raise ValueError(f'PT-INPUT: cannot read or preserve input: {exc.strerror or exc}') from exc
     finally:
         if stage is not None:
-            stage.unlink(missing_ok=True)
+            primary = sys.exception()
+            try:
+                stage.unlink(missing_ok=True)
+            except BaseException:
+                if primary is None:
+                    raise
+                add_cleanup_note(primary, 'PT-INPUT: temporary input cleanup failed; staged bytes may remain')
 
 
-def verify_artifact(artifact: Artifact, root: Path) -> None:
+def verify_artifact(artifact: Artifact, root: Path, *, checkpoint: ReadCheckpoint | None = None) -> None:
+    if checkpoint is not None:
+        checkpoint(0)
+    options = {} if checkpoint is None else {'checkpoint': checkpoint}
     path = safe_path(root, artifact.relative_path)
     if artifact.relative_path != f'artifacts/{artifact.sha256}.bin':
         raise ValueError('PT-STORAGE: artifact path does not match its content hash')
     try:
-        if not path.is_file() or path.stat().st_size != artifact.size or sha256_file(path) != artifact.sha256:
+        if (not path.is_file() or path.stat().st_size != artifact.size
+                or sha256_file(path, **options) != artifact.sha256):
             raise ValueError('PT-STORAGE: immutable input is missing or has changed')
-        validate_pe(path)
+        validate_pe(path, **options)
     except OSError as exc:
         raise ValueError('PT-STORAGE: immutable input is not readable') from exc

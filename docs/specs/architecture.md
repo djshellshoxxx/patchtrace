@@ -172,6 +172,76 @@ reserved database, and must preserve any preexisting retry database. If cleanup
 also fails, the primary failure keeps its original identity or SQLite error
 mapping and receives a bounded diagnostic about possible residual resources.
 
+### Ordinary creation read checkpoints (2026-12-01)
+
+`ProjectService.create(..., checkpoint=None)` accepts an optional keyword-only
+`ReadCheckpoint = Callable[[int], None]` for ordinary pathname inputs. Validate a
+supplied callback before resolving paths or acquiring the store. A zero count
+checks the caller's operation; a positive count accounts bytes actually read and
+checks that same operation. Check before each bounded read and charge its actual
+returned length afterward, including the initial copy prefix, existing-blob
+rehashing, full immutable verification and every PE header/section read. Requests
+remain at most 1 MiB. Check around metadata and before publication/mutation
+boundaries as well. These are cooperative checks, not interruption of an OS call,
+SQLite operation or pure model validation already in progress.
+
+The Qt-free `input_readers.py` supplies the checkpoint type and `InputReadError`
+with fixed, bounded reasons `cancelled`, `limited`, `changed`, `unavailable` and
+`invalid`. No callback, timer or budget is stored on a project or store. The
+caller owns the operation; this change adds no aggregate byte allowance or
+deadline. Positive counts measure read work, so validation rereads are counted
+again and copying an already-counted prefix into the destination is not charged
+twice. A neutral operation stop retains its exact exception object and reason.
+Existing mappings for unrelated input OS errors and SQLite errors remain.
+
+Forward the same callback through both artifact inspections and first save.
+`inspect_artifact`, `sha256_file`, `validate_pe`, `verify_artifact`,
+`ProjectStore._verify_files` and `ProjectStore.save` accept the optional keyword.
+Preserve full hash, PE, descriptor/path identity, verification-cache and ownership
+checks. Cache hits still check the operation but do not invent positive read
+counts. When the callback is omitted, invoke existing dependencies with their
+original argument shapes, without passing unnecessary `checkpoint=None` keywords.
+
+Save checks before verification, after serialization before starting its
+transaction, and immediately before leaving the existing snapshot transaction
+for COMMIT. A stop at that last checkpoint rolls back the first snapshot and
+history writes. There is no checkpoint after successful COMMIT, during deferred
+postcommit maintenance, or after `store.save` returns to creation. A later failure
+does not authorize deleting committed or uncertain state. Preserve the current
+service save-failure reconciliation and its refusal of later writes when the
+committed outcome cannot be reloaded.
+
+An active primary failure also survives secondary `BaseException` failures from
+file-context exit (including Windows metadata fingerprinting), temporary-stage
+unlink, transaction rollback, connection close,
+owned-file cleanup or store close. Add only fixed bounded notes, without secondary
+exception text or paths. File/SQLite context cleanup may not suppress an active
+stop. Diagnostic attachment is best effort and cannot replace the primary. A
+cleanup or commit failure without a primary remains observable. Unknown
+database state or unsuccessful connection close retains files; only after a
+proven empty database has closed may independent ledger-owned cleanup continue.
+Always attempt store closure. Never expand ownership to reused, replaced,
+preexisting or foreign files, or remove the retained writer-lock inode.
+
+Constructor admission follows the same primary-preservation rule. If its
+diagnostic note cannot be attached, the original exception and existing SQLite
+error mapping remain authoritative. Closing a newly reserved raw database
+descriptor must not replace an admission failure. If that close raises, whether
+before or after the operating-system close, clear the exclusive-creation
+ownership token and conservatively retain the database file: the descriptor
+state is uncertain and later cleanup may not unlink its pathname. A close
+failure without an admission failure remains visible. The writer lock must still
+be released and preexisting or replacement files must not be changed.
+
+Qualification uses authored PE files, actual reads and real SQLite transactions:
+early refusal, copy/validation/reuse-hash/save stops, verified-cache checks,
+pre-COMMIT rollback, postcommit retained reopen, original-exception preservation
+under secondary cleanup failures, and unchanged no-callback calls. This amendment
+recovers only the ordinary backend checkpoint seam from historical #318/#320.
+Held-reader capabilities, preallocated project IDs, checkpointed open/load,
+explicit incomplete-project retry and GUI/CLI cancellation/adoption wiring remain
+separate. Portable tests do not establish native Windows or package acceptance.
+
 ### Normalizer derived metadata boundary (2026-11-05)
 
 Enhanced upstream function records may not supply PatchTrace-reserved derived metadata keys `upstream_similarity`, `diff_types`, `upstream_name`, `instructions_hash`, `assembly_unavailable`, or `upstream_one_to_many`. The normalizer rejects their presence with `PT-SCHEMA` instead of accepting forged provenance, even when the supplied value is null. Ordinary upstream metadata remains preserved. Rejected imports preserve raw source bytes and prior committed results. This boundary does not introduce one-to-many normalization or change the stored schema.
