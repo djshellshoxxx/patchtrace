@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import pytest
+import yaml
 from kev_helpers import SYNTHETIC, document, entry, fixture_bytes, render, socket_guard
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -434,7 +435,7 @@ def test_the_workflow_is_advisory_scheduled_and_manual_only():
                      if not line.lstrip().startswith('#')) + '\n'
     triggers = re.search(r'^on:\n((?:  .*\n|    .*\n|\n)+?)(?=\S)', text, re.MULTILINE).group(1)
     assert re.findall(r'^  ([a-z_]+):', triggers, re.MULTILINE) == ['workflow_dispatch', 'schedule']
-    assert 'pull_request' not in text and 'push:' not in text
+    assert 'pull_request:' not in triggers and 'push:' not in triggers
     assert re.search(r'^permissions:\n  contents: read\n', text, re.MULTILINE)
     assert 'python tools/live_kev_probe.py --sources "$sources" --out build/live-status/kev-catalog.json' in text
     assert '--only-binary=:all:' in text and 'check_live_status.py' in text and 'if: always()' in text
@@ -443,7 +444,14 @@ def test_the_workflow_is_advisory_scheduled_and_manual_only():
 def test_the_workflow_passes_its_only_input_through_the_environment_and_maps_both_values():
     text = WORKFLOW.read_text(encoding='utf-8')
     expressions = [line.strip() for line in text.splitlines() if '${{' in line]
-    assert expressions == ['PROBE_SOURCES: ${{ inputs.sources }}']             # never inside a run: script
+    assert expressions == [
+        'PROBE_SOURCES: ${{ inputs.sources }}',
+        '[{"name":"Live KEV probe","outcome":"${{ steps.mergify_check_1.outcome }}",'
+        '"evidence":{"path":"build/live-status/kev-catalog.json","kind":"status"}}]',
+        'test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}',
+    ]
+    workflow = yaml.safe_load(text)
+    assert all('${{' not in step.get('run', '') for step in workflow['jobs']['live-kev']['steps'])
     assert re.search(r'options: \[both, mirror\]', text) and "= 'mirror'" in text
     assert "sources='cisa-site,cisa-github'" in text and "sources='cisa-github'" in text
     assert str(probe_mod.ENGINE) in text

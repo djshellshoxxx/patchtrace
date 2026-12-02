@@ -159,3 +159,10 @@ partial and entirely skipped jobs, invalid/missing evidence, empty results,
 path confinement, bounded reads, XML escaping, stale report removal, and absence
 of raw evidence in the serialized report. Compare workflow mappings to the
 pre-change source to prove original execution semantics stayed intact.
+
+Existing workflow contract tests must recognize only the exact reviewed
+reporting Action pin and trusted step-outcome expressions. Their checks for
+original triggers, test commands, and untrusted event data remain in force.
+Where a test freezes complete workflow bytes, review the additive reporting
+diff and freeze the resulting complete source; retain its separate installer
+and dependency assertions.

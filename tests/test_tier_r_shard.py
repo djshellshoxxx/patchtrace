@@ -429,6 +429,7 @@ REVIEWED_ACTIONS = {
     'actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3',
     'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093',
     'ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756',
+    'mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b',
 }
 
 

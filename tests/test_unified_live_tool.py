@@ -316,6 +316,7 @@ def test_workflow_is_read_only_pinned_to_known_actions_and_free_of_event_data():
             'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
             'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093',
             'ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756',
+            'mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b',
         }, action
     assert '${{ github.event' not in text and 'secrets.' not in text
     assert 'java-version: \'21\'' in text and text.count('tools/live_unified_check.py') >= 4

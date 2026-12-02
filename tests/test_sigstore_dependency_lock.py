@@ -101,11 +101,11 @@ def test_sigstore_installer_requires_hashes_and_normal_dependency_resolution():
 
 def test_sigstore_change_preserves_every_other_frozen_workflow_byte():
     source = WORKFLOW.read_text(encoding='utf-8')
-    assert len(list(run_scalars(source))) == 26  # Reject ambiguous/invalid YAML too.
+    assert len(list(run_scalars(source))) == 30  # Reject ambiguous/invalid YAML too.
     old = "        run: python -m pip install 'sigstore==4.5.0'"
     new = '        run: "python -m pip install --require-hashes --only-binary=:all: -r tools/requirements-sigstore-ci.lock"'
     assert source.count(old) + source.count(new) == 1
     normalized = source.replace(old, '        run: <reviewed-sigstore-tooling-installer>').replace(new, '        run: <reviewed-sigstore-tooling-installer>')
-    # Frozen f086 with only the installer line replaced: triggers, inputs, plans,
-    # permissions, Action pins, identity/artifact commands and other installs stay intact.
-    assert hashlib.sha256(normalized.encode('utf-8')).hexdigest() == '18a60705b63fe3242a2d2ddf7feebeb8048e9af40e66d56a7df96f6772391563'
+    # Exact reviewed Mergify reporting additions are included in this full-byte
+    # fingerprint. The Sigstore installer remains the only normalized run line.
+    assert hashlib.sha256(normalized.encode('utf-8')).hexdigest() == 'a953851108f5c94a79713efb214562c18c6d32a1a087090b62b340469669dba5'
