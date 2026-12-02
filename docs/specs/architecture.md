@@ -38,6 +38,8 @@ Domain models are immutable by convention except project aggregate changes in th
 
 Project directory: `project.sqlite3`, `.patchtrace.lock`, `artifacts/{sha256}.bin`, `runs/{run_id}/raw/`, `exports/`. Relative artifact paths cannot escape root. Each DB commit stores current validated aggregate plus history. Backup uses SQLite backup API and copied artifact/run files. Interrupted runs are marked failed on load. Future schema versions fail closed; v1 needs no legacy migration. Migrations require backup and explicit ordered transforms, never reinterpret future data.
 
+Project backup builds the complete copy in a private directory alongside the requested destination. Publication moves that directory to the final name in one operation that refuses every existing destination. Service and CLI resolve parent directory aliases, retain the requested final component, and refuse an existing final link even when its target is absent. A parent alias resolving into the source project also fails admission. Callers must control the parent and private stage through publication and cleanup. Windows uses `os.rename`. Linux requires libc `renameat2` with `RENAME_NOREPLACE` support on the destination filesystem. A macOS source checkout, another unsupported OS, or a Linux filesystem lacking the primitive receives a publication error. The operation retains an existing destination and the source project on error. [Windows rename semantics](https://docs.python.org/3.12/library/os.html#os.rename) · [Linux filesystem support](https://man7.org/linux/man-pages/man2/rename.2.html)
+
 Project writer-lock admission requires the opened `.patchtrace.lock` handle and its current non-symlink pathname to identify the same regular, singly linked file. Check this before buffered IO and again after acquiring the kernel lock, before writing ownership metadata. Reject observed hardlinks, special files and pathname substitutions as PT-STORAGE, closing all owned handles without changing their bytes. Use nonblocking open where available so a substituted special file cannot wait for a peer. Retain the persistent lock inode on release for safe retry. This is a cooperative filesystem lock: checks do not atomically prevent a noncooperating writer from replacing the path after the last check, and native Windows/filesystem qualification remains separate.
 
 ## Ingestion and worker contracts
@@ -68,7 +70,20 @@ Reanalysis, orientation swap, manual match change or settings change increments 
 ## Reports
 `export_project(project, format, destination, include_code=False, include_notes=True) -> ExportManifest`: stable ID ordering, JSON v1, Markdown escaped text and HTML escaped values with no network assets/scripts. Default excludes code and raw provider text. Include hashes/run versions, current/stale status, unknowns and limitations. Redact absolute source paths by default. Write to sibling temporary then replace. Failure leaves prior report intact. An existing destination whose bytes differ is first kept beside it as `<stem>.previous-<sha256[:8]><suffix>` (created exclusively, never overwritten, skipped when identical; an existing backup must be a regular non-symlink file with exactly the expected bytes before reuse, otherwise export is refused; a failed backup aborts the export before the replace and removes its own incomplete file when possible); an existing file larger than the report cap is refused, not read or replaced (2026-10-28). Manifest records SHA-256, selected finding IDs, flags and schema version. Reports derive only from persisted project snapshots.
 
+### Report staging cleanup (2026-11-19)
+
+Report publication consumes its temporary staging name after a successful
+replacement. Do not attempt to remove that consumed name or turn a completed
+export into a failure because of a later cleanup operation. If publication or
+previous-report preservation fails, attempt to remove the staging file. A
+secondary cleanup failure must preserve the original typed export failure or
+interruption, with a fixed diagnostic note that the temporary report remains
+for manual cleanup. Never report a failed cleanup as successful removal. The
+previous destination and any verified previous-report copy retain the existing
+failure-preservation guarantees. This changes no report bytes or wire schema.
+
 ## Error taxonomy
+
 PT-INPUT invalid/unreadable/changed/oversize/incompatible input; PT-SCHEMA unknown or malformed contract; PT-BACKEND missing/version/execution/timeout; use the pure `diagnostics.describe_backend_exit(code, sanitized_log_tail)` classifier for a *known* runtime failure (Ghidra dot-prefixed workspace, incompatible Java bytecode/JDK, missing Ghidriff module, Java heap exhaustion, full disk, permissions), and preserve original exit code and full bounded analysis log; unknown failures keep the generic error. Fixed category strings must not echo untrusted or secret-containing log text. PT-CANCEL cancellation; PT-PROVIDER transport/status/malformed/ungrounded; PT-STORAGE lock/corruption/disk-full; PT-EXPORT write failure. UI retains previous committed data, gives actionable message and recovery control. No silent empty success.
 
 ## Project-owned report destination protection (2026-11-01)
@@ -86,6 +101,146 @@ Committed report reads are non-mutating: `ProjectStore.load(*, recover_interrupt
 Before a first snapshot commits, `ProjectService.create` rolls back only files positively recorded as published by that attempt, while retaining the exclusive project lock until cleanup finishes. Ingestion has an optional Python-only `created` ledger of `(Path, os.stat_result)` values for newly created artifact directories and published files; it never records a reused content-addressed file. Publication links the validated same-directory stage exclusively into the content-addressed destination, never overwriting a concurrent destination. An existing destination must still match exact bytes before reuse. New artifact publication requires a hardlink-capable project filesystem (for example NTFS); unsupported filesystems fail closed with PT-INPUT rather than fall back to a non-atomic overwrite. Native Windows/filesystem compatibility remains a separate acceptance gate. The ledger records the staged inode before read-only chmod so a failure after publication remains recoverable.
 
 Cleanup verifies the recorded file identity, size and modification time and refuses observed symlinks/replacements; it may clear read-only only on those owned files. It removes recorded directories only when empty. It never recursively walks or deletes unfamiliar paths. The SQLite connection closes before deleting this attempt's matching database, with the project lock held; already committed first snapshots are retained even if the caller receives a later failure. Uncertain ownership or cleanup errors retain files and preserve the original exception. The persistent `.patchtrace.lock` file is deliberately retained: kernel lock release permits retry, and unlinking a lock inode can split ownership between concurrent writers. Existing/prior files, reused artifacts and foreign paths observed before the final ownership check retain their bytes and permissions. This follows the existing cooperative project kernel-lock model, not an OS filesystem sandbox: metadata checks are not an atomically conditional unlink. A noncooperating process can replace an owned pathname between its last check and unlink/chmod; that residual race is explicitly outside this bounded guarantee. A quarantine or native handle-based hardening design remains open. No wire/schema changes.
+
+### Admission of an incomplete database for creation retry (2026-11-18)
+
+`ProjectStore(create=True)` may recycle an existing database only after a bounded,
+read-only check under the existing exclusive project lock. A nonempty file must
+be a regular, singly linked file no larger than 1 MiB, have the current
+`user_version` and the default SQLite `application_id` of zero, and contain
+exactly the canonical `current_snapshot`, `history`
+and SQLite `sqlite_sequence` table definitions produced by current initialization.
+All three tables must be empty and the SQLite integrity check must succeed.
+Additional views, triggers, indexes, tables, columns or altered constraints are
+unrecognized schema and refuse reuse, even when both project tables have no rows.
+Nonempty databases with no schema, a changed version, retained sequence metadata,
+unreadable or damaged content, or exceeded validation budgets also refuse reuse.
+
+Retain the existing zero-byte regular-file retry when there are no SQLite
+companions. Any `-journal`, `-wal` or `-shm` entry refuses reuse before opening the
+database: an immutable read must not overlook data in a companion or cause
+recovery to mutate it. Validation opens only a read-only immutable connection,
+disables trusted schema, limits SQLite values to 1 MiB and SQL to 4 KiB, and bounds
+VM execution to 100,000 instructions with a 1,000-instruction callback interval.
+These are admission bounds, not a schema migration or a generic database repair.
+
+Refusal uses the existing `PT-STORAGE: project database already exists` result,
+releases the held lock, and preserves the original database, companion files and
+other project entries byte-for-byte. The lock holder record may change through
+ordinary lock acquisition, but its persistent inode remains. Positive checks
+must create and reopen a project through the real service using an exact current
+empty database and a zero-byte leftover. The current desktop and CLI destination
+preflights retain their existing stricter behavior; this amendment changes only
+the store's authoritative retry decision. The established cooperative-lock and
+noncooperating pathname-race limits above remain in force.
+
+Follow-up ownership requirement (2026-11-18): a successful read-only admission
+does not authorize unlinking whatever later occupies `project.sqlite3` or its
+companion names. If the candidate is replaced after admission, during connection
+opening or before initialization, creation must refuse and preserve the
+replacement database and any companion evidence. Initialization failure must
+not delete a preexisting file reached through a reused pathname. The implementation
+must bind mutation to a validated owned database, or conservatively retain an
+uncertain captured file; a final pathname-stat check followed by unlink is not
+an ownership mechanism. Healthy empty-current and zero-byte retries remain
+required. The earlier schema-only QA checkpoint does not establish this guarantee.
+
+The retry strategy reuses the admitted file in place. Recheck candidate identity,
+metadata and companion absence before and immediately after opening the writable
+connection, then validate schema/emptiness on that actual connection within the
+initial transaction. Existing empty tables are not recreated. For a preexisting
+zero-byte file, schema creation remains uncommitted until the first snapshot
+succeeds; cancellation, ingestion/save failure or close rolls it back. Retry
+rollback must retain the original database bytes and inode and remove only
+artifacts positively published by the failed attempt.
+
+New database creation reserves its file exclusively and records that owned file
+separately from reused candidates. Only that ownership record can authorize
+initialization/service rollback cleanup; observing a pathname later does not
+create ownership. Refuse an observed replacement before accessing schema or
+initializing the database, preserving it and any newly observed companions.
+These checks and the SQLite transaction address the reproduced admission/open/
+initialization seams. They do not make arbitrary noncooperating filesystem
+renames or journal creation between checks race-free: SQLite recovery on first
+database access and final owned-file cleanup retain the established cooperative
+filesystem assumption. No namespace-race immunity or native filesystem
+qualification is claimed.
+
+A constructor interrupted after acquiring the project lock must release the
+connection and lock before propagating the interruption. It may clean up a newly
+reserved database, and must preserve any preexisting retry database. If cleanup
+also fails, the primary failure keeps its original identity or SQLite error
+mapping and receives a bounded diagnostic about possible residual resources.
+
+### Ordinary creation read checkpoints (2026-12-01)
+
+`ProjectService.create(..., checkpoint=None)` accepts an optional keyword-only
+`ReadCheckpoint = Callable[[int], None]` for ordinary pathname inputs. Validate a
+supplied callback before resolving paths or acquiring the store. A zero count
+checks the caller's operation; a positive count accounts bytes actually read and
+checks that same operation. Check before each bounded read and charge its actual
+returned length afterward, including the initial copy prefix, existing-blob
+rehashing, full immutable verification and every PE header/section read. Requests
+remain at most 1 MiB. Check around metadata and before publication/mutation
+boundaries as well. These are cooperative checks, not interruption of an OS call,
+SQLite operation or pure model validation already in progress.
+
+The Qt-free `input_readers.py` supplies the checkpoint type and `InputReadError`
+with fixed, bounded reasons `cancelled`, `limited`, `changed`, `unavailable` and
+`invalid`. No callback, timer or budget is stored on a project or store. The
+caller owns the operation; this change adds no aggregate byte allowance or
+deadline. Positive counts measure read work, so validation rereads are counted
+again and copying an already-counted prefix into the destination is not charged
+twice. A neutral operation stop retains its exact exception object and reason.
+Existing mappings for unrelated input OS errors and SQLite errors remain.
+
+Forward the same callback through both artifact inspections and first save.
+`inspect_artifact`, `sha256_file`, `validate_pe`, `verify_artifact`,
+`ProjectStore._verify_files` and `ProjectStore.save` accept the optional keyword.
+Preserve full hash, PE, descriptor/path identity, verification-cache and ownership
+checks. Cache hits still check the operation but do not invent positive read
+counts. When the callback is omitted, invoke existing dependencies with their
+original argument shapes, without passing unnecessary `checkpoint=None` keywords.
+
+Save checks before verification, after serialization before starting its
+transaction, and immediately before leaving the existing snapshot transaction
+for COMMIT. A stop at that last checkpoint rolls back the first snapshot and
+history writes. There is no checkpoint after successful COMMIT, during deferred
+postcommit maintenance, or after `store.save` returns to creation. A later failure
+does not authorize deleting committed or uncertain state. Preserve the current
+service save-failure reconciliation and its refusal of later writes when the
+committed outcome cannot be reloaded.
+
+An active primary failure also survives secondary `BaseException` failures from
+file-context exit (including Windows metadata fingerprinting), temporary-stage
+unlink, transaction rollback, connection close,
+owned-file cleanup or store close. Add only fixed bounded notes, without secondary
+exception text or paths. File/SQLite context cleanup may not suppress an active
+stop. Diagnostic attachment is best effort and cannot replace the primary. A
+cleanup or commit failure without a primary remains observable. Unknown
+database state or unsuccessful connection close retains files; only after a
+proven empty database has closed may independent ledger-owned cleanup continue.
+Always attempt store closure. Never expand ownership to reused, replaced,
+preexisting or foreign files, or remove the retained writer-lock inode.
+
+Constructor admission follows the same primary-preservation rule. If its
+diagnostic note cannot be attached, the original exception and existing SQLite
+error mapping remain authoritative. Closing a newly reserved raw database
+descriptor must not replace an admission failure. If that close raises, whether
+before or after the operating-system close, clear the exclusive-creation
+ownership token and conservatively retain the database file: the descriptor
+state is uncertain and later cleanup may not unlink its pathname. A close
+failure without an admission failure remains visible. The writer lock must still
+be released and preexisting or replacement files must not be changed.
+
+Qualification uses authored PE files, actual reads and real SQLite transactions:
+early refusal, copy/validation/reuse-hash/save stops, verified-cache checks,
+pre-COMMIT rollback, postcommit retained reopen, original-exception preservation
+under secondary cleanup failures, and unchanged no-callback calls. This amendment
+recovers only the ordinary backend checkpoint seam from historical #318/#320.
+Held-reader capabilities, preallocated project IDs, checkpointed open/load,
+explicit incomplete-project retry and GUI/CLI cancellation/adoption wiring remain
+separate. Portable tests do not establish native Windows or package acceptance.
 
 ### Normalizer derived metadata boundary (2026-11-05)
 

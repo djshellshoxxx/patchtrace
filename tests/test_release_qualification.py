@@ -181,6 +181,19 @@ def test_missing_security_workflow_is_an_explicit_blocker(gate):
     assert not result['qualified'] and any('dependency-security' in reason for reason in result['blockers'])
 
 
+@pytest.mark.parametrize('workflow,job_name', [
+    ('qa-windows.yml', 'windows-validate'),
+    ('live-backend.yml', 'native linux (patchtrace-clean)'),
+    ('live-backend.yml', 'native linux (raw-cache-hit)'),
+])
+def test_new_downloaded_and_linux_native_gates_are_mandatory(gate, workflow, job_name):
+    api = AuthoredAPI(gate)
+    run = next(row for row in api.runs_data if row['path'].endswith(workflow))
+    job = next(row for row in api.jobs_data[run['id']] if row['name'] == job_name)
+    job['status'], job['conclusion'] = 'completed', 'failure'
+    assert not assess(gate, api)['qualified']
+
+
 @pytest.mark.parametrize('critical', ['missing', 'failure', 'skipped'])
 def test_advisory_job_success_does_not_override_critical_step(gate, critical):
     api = AuthoredAPI(gate)

@@ -1,36 +1,52 @@
 # Module index
 
-## Owned immutable file publication (2026-11-18)
+## Capabilities header completion (2026-12-01)
 
-`src/patchtrace/owned_publication.py` is the shared stdlib publication boundary for
-immutable files. It holds destination directories and the exact source object,
-refuses reparse/identity uncertainty, and never replaces a destination. Optional
-existing-content reuse requires a bounded read and a caller-supplied validator.
-An expected root anchor binds workspace object operations to the directory
-identity captured when its SQLite owner opened, including final revalidation.
-`WorkspaceStore.write_object` supplies bounded gzip/digest validation; the research
-winpairs helper reuses the same platform machinery without admitting existing
-files. Windows uses rooted native handles; Linux uses anonymous descriptor-backed
-staging. Tests: `test_kbc_object_publication.py` and the existing winpairs boundary
-modules, plus `test_owned_publication.py`. Portable tests do not certify Windows
-filesystem behavior; the QA publication prerequisite runs these controls on both
-Linux and Windows before the full suite.
+The existing `intelligence/tools/capa_data.py` and `tooltip_entries.py` now bind
+all six Capabilities headings to registered explanations. Cells, evidence,
+sorting, copy and navigation are unchanged. The GUI framework specification,
+section 6.10, and `tests/test_capabilities_header_help.py` cover actual controller
+and host model roles; the global tooltip audit activates the real panel.
 
-## Exact-source release qualification (2026-11-18)
+## Desktop context completion (2026-11-27)
 
-`tools/release_qualification.py` is the stdlib, read-only publication guard shared
-by desktop and backend-bundle publishing jobs. It checks the actual checkout and
-commit hold, exact repository/SHA/workflow/latest-attempt ownership, mandatory job
-and critical-step outcomes, bounded unmocked native status artifacts, and existing
-tag/asset identity. It never creates tags/releases or uploads/removes assets.
-Cadence remains in `release_gate.py`. Missing dependency/security scan evidence
-blocks publication; no scanner pass is synthesized. Hermetic verification lives
-in `tests/test_release_qualification.py` and the existing release/bundle workflow
-contract tests. Native and hosted qualification remain separate from these tests.
+- `gui/access_names.py` supplies bounded registered names; `gui/tips.py` preserves explicit names and names combo children without importing Qt. Dock tabs and repeated notice/state/chip/copy controls use unique identifiers within their actual window, preserving dock restoration object names. Contract: SPEC-45.
+- `ui_signal_navigation.py` validates current stored signal ownership, representation and excerpt before the existing desktop mode/cursor action. Contract: SPEC-07 P2-NAV-1.
+- Acceptance uses `test_signal_location_navigation.py`, `test_gui_a11y_window.py` and current tooltip/UI controls. Native assistive technology remains a separate gate.
+
+## Production stored-source Search recovery (2026-11-28)
+
+Plan and evidence: `engineering/search-stored-evidence-recovery-20261128.md`.
 
 | Module | Responsibility | Verification seam |
 |---|---|---|
+| `tools/research_qualification/adapters/{ghidriff,rizin}.py` | Report-visible strict JSON and endpoint/name ownership admission before the existing research name-ranking projection; ambiguous reports raise and become unparseable/BLOCKED, while unchanged rows still validate | `test_research_qualification_ghidriff_identity.py`, `test_research_qualification_rizin_identity.py` plus adapter/scorerun controls; authored and retained inputs only, no native or accuracy qualification |
+| `intelligence/tools/snapshot.py` | Bounded owner-thread row/sidecar capture, current stored-tool admission and independent source values shared by Search and Strings | Authored real SQLite records; quota, identity, strict JSON, cache-origin and held-file controls |
+| `search/wiring.py` | Bind current tool/advisory/CVE source ports to normal CLI and desktop search without passing stores to workers | CLI/build/coverage and owner-thread Qt integration, unavailable coverage and freshness controls |
+| `search/qt_panel.py` | Capture bounded project/source values before background work and recheck the displayed result's receipt before activation | Actual default controller, pending-input changes, late build/coverage callbacks and visible-row navigation |
+
+## Pilot retained-context recovery (2026-11-28)
+
+Current integration plan and evidence: `engineering/pilot-recovery-20261127.md`.
+
+| Module | Responsibility | Current qualification |
+|---|---|---|
+| `intelligence/storage.py`, `pilot/store.py` | Bounded retained advisory sidecar reads and cleanup only after exclusive staging creation; preserve current cache and project ownership semantics | 84 focused storage/durability checks passed; full/native integration gates pending |
+| `pilot/current_inputs.py` | Immutable owner-thread capture of project revision, checked evidence identities and local rule versions, shared by CLI, desktop and report readers | 257 focused freshness/CLI/desktop/store/report checks and the combined 2,058-case selection passed; retained-context identity is shared with collection |
+| `pilot/sources/kb_context.py` | Bounded retained CVRF context admission and CSAF-first composition, exact field references and shared freshness identity | 152 context/key controls and the combined 2,058-case selection passed; existing KB context/saved-scope contracts remain authoritative; independent/platform gates pending |
+
+| Module | Responsibility | Verification seam |
+|---|---|---|
+| `tools/frozen_smoke.py` packaged version acceptance | Reuse the bounded build-record checker after archive extraction or installation; `--version-only` runs with stdlib and `-S`, reads and rechecks the package record, and keeps host Python paths out of the executable environment | `test_frozen_version_smoke.py`, `test_package_buildinfo.py`, `test_windows_downloaded_artifacts.py`; native downloaded Windows/Linux execution remains an exact-source hosted gate |
+| `buildinfo.py`, `version_cli.py`, `cli_commands/version.py` | Bounded read-only source/build observations through the lazy headless `version` verb; unknown provenance remains explicit | `test_buildinfo.py`, `test_buildinfo_git_root.py`, `test_version_cli.py`, `test_version_git_filters.py`; authored local files/Git only |
+| `tools/package_buildinfo.py` | Build-only source observations, exclusive packaged metadata installation and bounded frozen JSON verification before archiving; source identity remains distinct from authenticity | `test_package_buildinfo.py`, builder-order controls; authored filesystem/process fixtures, native package acceptance remains separate |
+| `tools/live_cache_check.py` | Native cache acceptance with an explicit, create-only diagnostic directory; bounded first/second-run and existing Java-probe observations survive temporary-project cleanup without changing acceptance or execution | `test_live_cache_diagnostics.py`; injected projects/processes only, native cache acceptance remains separate |
+| `tools/live_child_env_check.py` | CI-only H7 sentinel gate through real Python children and the default primary environment builder; authored launch mappings, positive control and presence-only receipts | `test_live_child_env_check.py`, `test_live_child_env_workflow.py`; native Ghidriff compatibility remains a separate Windows/Linux gate |
+| `intelligence/tools/admission.py` | Opt-in owner-thread admission of current stored tool rows, evidence and cache origins; used by the Strings CLI without changing legacy ToolStore readers or running tools | `test_intel_tools_admission.py`, `test_strings_stored_source_admission.py`; synthetic projects and authored producer only |
 | `tools/branch_inventory.py` | Read-only full-history branch ancestry, patch evidence and exact-tip inventory replay; no ref mutation or deletion authorization | Real authored Git graphs and atomic report preservation in `tests/test_branch_inventory.py` |
+| `tools/research_qualification/receipt.py:git_head` | Bounded SHA-1 source observation for ordinary and linked checkouts, including gitfiles and common/private refs; no Git subprocess or clean-source attestation | `test_research_qualification_git_identity.py`, existing receipt/CLI callers, and independent real Git-layout controls |
+| `owned_publication.py` (recovered, 2026-11-19) | Reusable held-source, parent-bound exclusive publication from PW-01. Linux Strings export refuses existing or concurrently arriving destinations, including with `--force`; compatible Linux overwrite remains unavailable. Windows held-handle replacement remains supported. Descriptor cleanup preserves an active failure or cancellation. | `test_owned_publication.py`, `test_owned_publication_integrity.py`, `test_owned_publication_replace.py`, strings source/parent ownership and capability-refusal controls; native Windows qualification remains separate |
+| `tools/verify_backend_pins.py:open_https`, `tools/build_backend_bundle.py:download` | Shared pre-dispatch HTTPS redirect checks, bounded hops, response closure and target-specific headers; payload/signature/pin rules unchanged | `test_backend_https_redirects.py` plus existing verifier/builder/pin tests; authored transports, no live vendor qualification |
 
 ### November 2026 continuation interfaces
 
@@ -55,6 +71,7 @@ Verification seams: `tests/test_r7_slicing.py`, `tests/test_r7_patterns.py`.
 | `doctor_cli.py`, `cli_commands/doctor.py` | Local health report without network or subprocess execution | `test_doctor_cli.py` |
 | `enrichment/profile_cli.py`, `cli_commands/profile.py` | Shared profile repository operations and validation | `test_profile_cli.py` |
 | `tools/research_qualification/l1_run.py` | Frozen-manifest offline advisory-join receipts, excluding unverified cases | `test_research_qualification_l1_run.py`; synthetic mechanics, not real accuracy |
+| `tools/research_qualification/{scoring,parity,scorerun}.py` | Explicit single-cohort generic ranking/parity; L3 development/holdout and stratum reports; conditional confidence bounds withheld for repeated or missing scored project identities | `test_research_qualification_cohort_boundaries.py` plus scoring, parity, facts-gate and scorerun suites; authored mechanics only |
 | `report2/kb_context.py` | Inert advisory records from the project's captured KB context | KB report regression tests |
 | `kbcorrelation/cli_leads.py`, `wiring.py`, `panel_qt.py` | Owner-thread snapshots for worker-side lead calculation without reopening the held project | Default-loader lifecycle regression tests |
 
@@ -74,8 +91,9 @@ Stable IDs are independent of filenames. Public interfaces in SPEC-01 and schema
 | ID | File | Responsibility and public interface | Dependencies | Ownership / test seam |
 |---|---|---|---|---|
 | contracts | models.py | Versioned validated artifact/project/run/function/match/evidence/context/finding/job/export records | pydantic | Pure data; schema and invariant tests |
+| creation checkpoints | input_readers.py | Ordinary-source read checkpoint type, neutral stop reasons and primary-preserving file/transaction context cleanup; no held-reader or retry API | stdlib | Authored PE reads and actual SQLite creation/cleanup controls; SPEC-01 ordinary creation checkpoint amendment |
 | ingestion | ingestion.py | inspect_artifact and immutable copies; PE AMD64 validation | contracts | Disk staging; synthetic PE fixtures |
-| persistence | persistence.py | create/load/save project, lock, backups, revision history | contracts | SQLite connection confined to its creating thread; temp roots |
+| persistence | persistence.py, sqlite_paths.py, directory_publication.py | create/load/save project, lock, backups, revision history | contracts | SQLite connection confined to its creating thread; temp roots |
 | normalization | normalization.py | normalize_ghidriff, preserve unavailable fields; A-32 (2026-11-18): two-pass validate-then-emit, a function repeated with identical content across distinct `modified` pairs abstains per connected 1:N/N:1/N:M group (one-sided non-manual `ambiguous` rows with `upstream_one_to_many`, `is_abstention`) instead of rejecting the document; exact pair repeats, conflicting content, one-sided-plus-paired and planted reserved keys still reject | contracts, enrichment.identity | Pure conversion; upstream JSON fixtures; `tests/test_normalization_one_to_many.py`, `test_unified_ghidriff_one_to_many.py`, `test_evalcore_ghidriff_one_to_many.py` |
 | alignment | alignment.py | Bounded line alignment and hunks; large-input fallback | contracts | Pure lines; unequal/empty fixtures |
 | offline bundle | offline_bundle.py | Strict inventory verifier, checksum-bounded ZIP inspection, transactional per-user extraction and deterministic producer | stdlib | Synthetic ZIP, traversal, tampering, cancel, rollback, Qt import tests |
@@ -118,13 +136,14 @@ Stable IDs are independent of filenames. Public interfaces in SPEC-01 and schema
 | artifact bytes | artifact_bytes.py | SPEC-26 shared seam: `VerifiedArtifactReader.open_artifact/open_path`, bounded `read(offset,length,clip)` on a SHA-256-verified handle; change detection; `ArtifactBytesError.code` | ingestion/contracts | Pure IO, no Qt; tmp-file tests |
 | pe overview (alpha) | pe_overview/*.py | SPEC-26 D: bounded stdlib PE header/section/directory/import/export/entropy/overlay/certificate-table parsing, field-level old/new comparison; `inspect(reader) -> PeOverview`; Authenticode trust isolated in Windows-only `authenticode.py` | artifact bytes | Pure; synthetic/hostile PE fixtures; native Windows trust tests skip elsewhere |
 | byte representations (alpha) | representations/*.py | SPEC-26 B: paged Hex/Binary/Base64 rendering of exact verified bytes; whole-file/file-range/function-RVA scopes via injected section map | artifact bytes | Pure; boundary fixtures |
-| raw offset alignment (RD-F03) | representations/alignment.py, raw_alignment_view.py | SPEC-26 extension (A-09): opt-in `align_bytes`/`align_pages` (`raw-offset-align/1`) describes two bounded verified windows as exact equal/replace/insert/delete/unresolved spans with independent physical offsets; resynchronizes only on unique, consistent anchors, otherwise `ambiguous`/`unaligned`/`limited`/`cancelled`; work, span and shift caps. `raw_alignment_view` builds the Qt-free paired rows (display-only gaps, exact original-window copy). Desktop controls not wired yet. Ported 2026-11-18 from `repair/rzdiff-native-red-control-20261103` | representations.{paging,scope}, artifact bytes | `tests/test_representation_alignment.py`, `tests/test_raw_alignment_view.py` |
+| raw offset alignment (RD-F03) | representations/alignment.py, raw_alignment_view.py, ui_raw_alignment.py | SPEC-26 extension (A-09): opt-in `align_bytes`/`align_pages` (`raw-offset-align/1`) describes two bounded verified windows as exact equal/replace/insert/delete/unresolved spans with independent physical offsets; resynchronizes only on unique, consistent anchors, otherwise `ambiguous`/`unaligned`/`limited`/`cancelled`; work, span and shift caps. `raw_alignment_view` builds Qt-free paired rows (display-only gaps, exact original-window copy). The desktop controller supplies independent physical offsets, bounded worker requests, context invalidation and original-byte copying in Hex/Binary; fixed-offset/Base64 remains unchanged. Narrow recovery from PR #309, 2026-11-19 | representations.{paging,scope}, artifact bytes, existing TaskRunner | `tests/test_representation_alignment.py`, `tests/test_raw_alignment_view.py`, `tests/test_ui_raw_alignment.py` |
 | tooltip registry (alpha) | tooltips.py | SPEC-26 A: semantic-ID tooltip registry, safe templates, `apply_tooltips`; New/Open exempt | Qt (apply only) | Registry tests + widget enumeration test |
 | artifact inspection (alpha) | artifact_inspection.py | SPEC-26 D orchestration: `inspect_project_artifacts(project_id, artifacts, root, cancel) -> ProjectInspection` (per-side verified reader + `PeOverview` + `compare_overviews`); per-side failure codes never hide the other side; owner closes readers | artifact bytes/pe overview | Pure; tampered/missing/cancel tests |
 | raw view (alpha) | raw_view.py | SPEC-26 B composition: whole-file and from-function-entry scopes (entry RVA via section map, extent never claimed), `build_side`, `differing_lines` | pe overview/representations | Pure; mapping and diff tests |
 | series UI | ui_series.py | `SeriesWindow` and `SeriesLoadThread`: renders a `SeriesView`, plain-text cells, Open-pair signal; hook in ui.py is one action | Qt, nway.view_model | pytest-qt offscreen, tooltip audit |
 | inspection UI (alpha) | ui_inspection.py | `InspectionThread` independent of analysis jobs; PE comparison table rendering | Qt, artifact inspection | pytest-qt via MainWindow |
 | packaging | tools/build_windows.py; tools/build_linux.py; tools/pyinstaller_hooks/ | Frozen Windows/Linux runtimes, curated Qt desktop plugins, licenses, inventory and checksum | PyInstaller | Windows/Linux Actions and archive inspection |
+| CI pip command audit | tools/ci_pip_install_audit.py | CODEX-5 source-only per-command install boundary audit; safe YAML step extraction and explicit unsupported-source errors; never claims artifact closure | existing dev PyYAML, stdlib | tests/test_codex5_command_audit_20261121.py; specs/ci-pip-command-audit.md |
 | Windows archive preflight | tools/check_windows_package.py | Bounded portable ZIP digest/layout/inventory/dependency identity check; JSON receipt without extraction or execution | stdlib, persistence.strict_json | tests/test_windows_package_preflight.py; authored archives only; Windows execution remains separate |
 | Winbindex metadata refresh | kbcorrelation/sources/winbindex_fetch.py | Exact-plan preview/consent over deadline-bounded Transport.fetch_metadata and atomic saved index publication; no target execution | existing transport/parser/publication | test_kb_winbindex_refresh_20261105.py; injected fixtures, no live acceptance |
 
@@ -501,7 +520,7 @@ Status column: each row is built by the slice named in `docs/specs/program-e/CAP
 K3 notes: `workflow.py` now also allows `pair_proposed` from the searched states (a manual pair after a KB search skips the product steps); `recovery.repair` gained `only=` so `kb attach --repair` touches one project. Plan 10.1 step 1 "4 edges" is reconciled as 4 vendor-remediation edges + 1 mention-only = 5 rows. `kb plan` and `kb pairs` need the file index (K5): `plan` is unsupported (exit 2) and `pairs` is unavailable (exit 4) offline. `kb attach` to a project this workspace did not create is unsupported (W3, later). CSAF applicability reports are not built (`IntelligenceAdvisory.report_for` is unsupported); a CSAF document still yields `vendor-association` edges. `ContextBundle` is not yet in `docs/schemas/kbcorrelation/` (the generator is K0's).
 ### [WB1:S4:service-rank]
 | search service + ranking | search/{service,rank,expand,fuzzy}.py | WB1 S4: `SearchService` (build, coverage, `search`, `check_locator`, `counterpart_hints`) reads candidates from finished segments with `parse_query` output only, groups them into leads by the live pairing, orders them by the explained lexicographic key (`rank.py`: tier, change class, distinct origins, attention ordinal, table id, native bm25, name; no score), expands pages live (`expand.py`: counterparts, attention, locator validation) and offers RapidFuzz name suggestions and mutual-nearest rename hints (`fuzzy.py`, guarded by `optional_deps`; absent = reported unavailable). Hooks: `attention` (`load_default` shape), `comparable(engine)`, `extra_specs` (tool, advisory, IR groups). | search.{contracts,build,segment,query}, optional_deps | tests/test_search_{rank,expand,fuzzy,synergy}.py |
-| search saved + recent | search/saved.py | WB1 S7 pure part (ported from `claude/instance-b-features` commit 06b26d83): `SavedSearchStore` protocol with `MemorySavedStore` and `EnrichmentSavedStore` over append-only `search-saved/1` rows (`create`/`delete` tombstones; the only model is `search.contracts.SavedSearch`; rows of another project, another contract, another id shape or a self-delete are counted in `SavedList.skipped`); names NFC, 1-64 characters, deduped by folded name, count bounded by `saved_searches`; a stored plan is never trusted: `rerun_plan` re-parses its text. Recent queries (`search-recent/1`, at most 20, newest first, lenient reader) over a `RecentStore` (QSettings in the GUI). No GUI or CLI hook yet | search.{contracts,query,normalize,limits}, enrichment.storage | tests/test_search_saved.py |
+| search saved + recent | search/saved.py | WB1 S7 pure part (ported from `claude/instance-b-features` commit 06b26d83): `SavedSearchStore` protocol with `MemorySavedStore` and `EnrichmentSavedStore` over append-only `search-saved/1` rows (`create`/`delete` tombstones; the only model is `search.contracts.SavedSearch`; rows of another project, another contract, another id shape or a self-delete are counted in `SavedList.skipped`); names NFC, 1-64 characters, deduped by folded name, count bounded by `saved_searches`; a stored plan is never trusted: `rerun_plan` re-parses its text. Recent queries (`search-recent/1`, at most 20, newest first, lenient reader) over a `RecentStore` (QSettings in the GUI). GUI and CLI wiring is present; see the Saved workflow recovery entry below. | search.{contracts,query,normalize,limits}, enrichment.storage | tests/test_search_saved.py |
 ### [D4:buildenv-store-cli-report] Build-environment store, CLI and report (2026-10-14)
 | Module | Files | Responsibility | Depends on | Tests |
 |---|---|---|---|---|
@@ -514,12 +533,14 @@ K3 notes: `workflow.py` now also allows `pair_proposed` from the searched states
 - `callgraph/view_model.py`: Qt-free Changes/Neighbours/Tree rows, E0-E12 status copy, detail and clipboard text, local `graph.*` tooltip table (`GRAPH_TIPS`). Widgets (`ui_calls.py`, `ui_calls_tips.py`) wait for the panel registry (F5).
 
 ### [WB3-S6:anchors-export-cli]
-`strings/anchors.py` (AnchorSet to cue terms and `StringAnchorHit` join; strength `anchor`, never moves a review tier, secrets never match), `strings/search_rows.py` (`SearchRow` for changed and linked strings, secrets by kind and hash, coverage line), `strings/export.py` (`strings-export/1` JSON and CSV, redacted by default, atomic, no clobber without force, CSV formula guard), `strings/cli.py` (Qt-free `strings list|delta|explain|scan|export` dispatcher plus `table_from_source`; `register(sub, common, handlers)`). The `cli.py` hook is an integrator ask.
+`strings/anchors.py` (AnchorSet to cue terms and `StringAnchorHit` join; strength `anchor`, never moves a review tier, secrets never match), `strings/search_rows.py` (`SearchRow` for changed and linked strings, secrets by kind and hash, coverage line), `strings/export.py` (`strings-export/1` JSON; `strings-export-csv/2` metadata preamble followed by the existing CSV table, including empty exports; redacted by default, CSV formula guard, held-source publication with the Linux forced-replacement limitation documented above), `strings/cli.py` (Qt-free `strings list|delta|explain|scan|export` dispatcher plus `table_from_source`; `register(sub, common, handlers)`). The `cli.py` hook is an integrator ask. CSV metadata and compatibility controls: `tests/test_strings_export_metadata.py`.
 
 ### [K6:kbcorrelation-cvrf-fetch]
 | `kbcorrelation/sources/cvrf_fetch.py`, `kbcorrelation/cli_online.py` | Consented monthly CVRF sync (`kb index sync`). No socket code of its own: drives the hardened `acquisition.transport.Transport` (read1 chunks, watcher abort on cancel or deadline, bounded retries and `Retry-After`) through a wrapped opener that adds `Accept`. `fetch_months` checks offline refusal, that the plan equals `net_plan.build_plan(months)`, host and `plan_sha` consent, then yields one `FetchResult` per month (fetched, not-published, failed); same-host https redirects only (max 3); 32 MiB cap; cancel raises `PT-KBC-CANCEL`. `to_imported` parses offline, rejects another month's document and marks `https-fetch` / `tls-allowlisted-host`. CLI: default window 12 months, `--window-months N` (at most 24), documents stored as they arrive, coverage and per-month rows always printed, exit 0/2/3/5. | cvrf, importer, net_plan, acquisition.transport | tests/test_kbc_cvrf_fetch.py |
 
 ### [WB1:S5S6:search-cli-view]
+Saved workflow recovery (2026-11-19): `search/saved_actions.py` owns shared canonical query preparation and the existing owner-thread saved store; `search/qt_saved.py` supplies project-bound Save/List/Run/Delete controls and bounded per-user recent text. `search/cli.py` exposes the same operations without importing Qt or constructing an index for storage-only actions. Read DTOs retain validated matching mode; persisted `search-saved/1` records are unchanged. Verification: `tests/test_search_saved_workflow.py`, `tests/test_ui_search_saved.py`; native/manual acceptance remains separate.
+
 | CLI | src/patchtrace/search/cli.py | Qt-free `search` dispatcher: `main(argv, opener=, extra_specs=)`, `enrichment-cli/1` envelope, exit table 0/2/3/4/5 in `exit_for`, `--probe`, `--status`, `--anchors-from` (exit 2 `PT-SEARCH-CAPABILITY` until S10); NOT hooked into `patchtrace/cli.py` (hook text in the module docstring) | search.{service,paths,capability,query} | tests/test_search_cli.py |
 | view model | src/patchtrace/search/{view_model,tooltip_data}.py | Pure panel state Q0-Q12, `ResultRowView` rows, capped `ResultsBuffer` (generation guard, 5,000 rows), detail sections, copy text, suggestion rows; tooltip entries as plain data for the integrator to merge into `tooltips`. No Qt widgets (ui_search belongs to instance D) | search.{contracts,limits,normalize} | tests/test_search_view_model.py |
 ### [G4:callgraph-cli]
@@ -538,6 +559,15 @@ K4a notes: `kbcorrelation/cli.py` gained `engine=` and `kev=` ports on `main`/`C
 ### [K5w:pairs-plan-glue]
 `kb pairs` and `kb plan` resolve candidates with `resolver.resolve` over Winbindex records saved in the offline workspace as `winbindex/<name>@YYYY-MM-DD.json[.gz]` (`wiring.WorkspaceFileIndex`: `rows_for` = `parse_rows(...).rows` -> `as_mapping()`; `rows` = `lineage.index_rows`, skipped entries become `skipped_rows`). Read-only; `kb plan` previews one pair and plans no request (network plan and consent stay with E1).
 
+### [K7:acquisition-evidence] Consented acquisition persistence (2026-11-20)
+
+| Module | Responsibility | Depends on | Tests |
+|---|---|---|---|
+| `kbcorrelation/acquisition_evidence.py` | Strict, bounded `AcquisitionEvidence`: full proposal/window, two delivery rows and entry hashes, conservative inspected pair and receipts; v1 normalized evidence/v2 consent stay byte-compatible, while v2 raw-backed evidence/v3 consent also bind complete index replay. Content and attachment ownership validation; no network/file access. | kbcorrelation contracts, index_replay | `test_kbc_acquisition_evidence.py`, `test_kbc_raw_index_acquisition.py`, generated schema controls |
+| `kbcorrelation/index_replay.py` | Strict complete-index reference, immutable captured rows, exact resolver endpoint membership and replay bindings; preserves raw SHA/length, parser losses and full input/result digests independently of normalized acquisition metadata. Pure, no network/filesystem. | contracts, lineage, resolver | `test_kbc_index_replay.py`, raw replay integration controls |
+| `kbcorrelation/cli_acquire.py`, `KbService.replay_acquisition`, `RealProjectPort.replay_acquisition` | `kb acquisition replay --project DIR --evidence SHA`: owner-checked, bounded project-local source replay; reports reproduction, unavailable historical capability, missing/damaged input or unsupported processing versions. No workspace reread, network, target execution or evidence rewrite. | existing CLI/service/project ports, index_replay | `test_kbc_acquisition_replay_cli.py` |
+| `kbcorrelation/{acquire,service,store,recovery,ports,wiring}.py` | Capture one held index for resolution/delivery, retain its approved bytes before staging and recheck before project creation. Carry optional evidence through existing two-phase attachment, immutable `kb/acquisitions/<id>.json`, separate `kb/winbindex/<sha>.bin`, and `kb-acquisition:<id>` row. Repair binds the journal identity and reads retained objects; existing `kb/` backup inclusion preserves replay. Owned publication/reads and project/artifact checks stay in `RealProjectPort`; legacy imports/journals remain valid. | acquisition ports, project enrichment port, owned_publication (wiring only) | `test_kbc_acquisition_evidence.py`, `test_kbc_raw_index_acquisition.py`, acquire CLI, pair binding, recovery |
+
 2026-11-18 certainty update: selected-machine timelines use valid UTC chronology;
 equal instants require stated builds from the same numeric family. Unordered
 observations at either endpoint remain in the confounding window. Resolutions
@@ -550,7 +580,7 @@ explicit pair when either ambiguity or truncation remains. Regression coverage:
 | capa hints | src/patchtrace/intelligence/tools/capa_hints.py, tools/capa_rules_inventory.py | `capability_context(HypothesisSet, PairChange rows, lineage=)` returns `MechanismContext(support='context')` per hypothesis and matched pair: exact API-hint join (`api_key`), else namespace tag via `FAMILY_TAGS` (only `path` and `search-path` today). Only clean gained/lost rows join (not moved, not-compared, noise, library). No score, no contradiction. `capa_rules_inventory.py --rules-dir DIR` builds a complete inventory (names, namespaces, scopes, lib, file sha256; no rule text) without PyYAML; `--from-results` builds a `derived-unverified` subset from capa results. |
 
 ### [K7:acquire-workflow]
-`acquisition/workflow.py` (Qt-free): `candidate_from_row`, `plan_requests` (pure consent preview), `stage` (resolve, download, verify, always removes staging on failure or cancel), `create_project` (cancel check, then `quarantine.promote`, staging always removed), `acquire_project`, `Acquirer` (mapping-level port implementation). `kbcorrelation/acquire.py`: `build_plan` (`plan_sha` over pair, hosts, requests), `verify_consent` (exact hosts and plan_sha, never offline), `acquire_pair` (stage, verify SHAs, `import_pair`, discard staging; errors as `KbcStoreError`, acquisition codes nested in `details`). `AcquisitionDialog` is unchanged. Download provenance is returned, not written into the project (an annotation would advance the revision the attach link records).
+`acquisition/workflow.py` (Qt-free): `candidate_from_row`, `plan_requests` (pure consent preview), `stage` (resolve, download, verify, always removes staging on failure or cancel), `create_project` (cancel check, then `quarantine.promote`, staging always removed), `acquire_project`, `Acquirer` (mapping-level port implementation). `kbcorrelation/acquire.py`: `build_plan` (`plan_sha` v2 over pair, full source snapshot, hosts and requests), `verify_consent` (exact hosts and plan_sha, never offline), `acquire_pair` (stage, verify SHAs, capture receipts, `import_pair`, discard staging; errors as `KbcStoreError`, acquisition codes nested in `details`). `AcquisitionDialog` is unchanged. The 2026-11-20 acquisition snapshot extension above persists provenance through attachment sidecars and enrichment rows without advancing the project revision.
 ### [S8:search-tool-advisory-sources]
 | part | files | what it does | tests |
 |---|---|---|---|
@@ -820,7 +850,7 @@ F4 notes: `prepare_table` takes `columns` because they may change with every tab
 |---|---|---|---|---|
 | graph view | src/patchtrace/gui/graph_view.py | Qt-free `GraphNodeView`, `GraphEdgeView`, `GraphTooLargeError` (PT-GUI-GRAPH-TOO-LARGE), `validate_graph`, `check_ceilings`, zoom clamp, `detail_level`, `nearest_in_direction`, `first_node`, `adjacency` | gui.registry, gui.state, gui.text | tests/test_gui_graph_view.py, tests/test_gui_core_isolation.py |
 | graph canvas | src/patchtrace/gui/qt/canvas.py | `GraphCanvas(QGraphicsView)`: stock items only, scene swap with deleteLater, level of detail by zoom, keyboard, polite announcements, click and double click | graph_view, qt.metrics, qt.theme; PySide6 | tests/test_gui_qt_canvas.py |
-F6b notes: `setMinimumRenderSize` is a `QGraphicsScene` method, set on every new scene. The optional minimap is not built. Edges are straight centre-to-centre lines; the feature supplies the layout and the textual adjacency table. Dangling edges and duplicate keys raise `ValueError`.
+F6b notes: `setMinimumRenderSize` is a `QGraphicsScene` method, set on every new scene. The Calls feature owns its existing minimap. Edges default to straight centre-to-centre lines; optional bounded finite route points use stock path items. `node_dimensions()` exposes the actual font-derived box size for feature scaling. The feature supplies the layout and textual adjacency table. Dangling edges, duplicate keys and malformed routes raise `ValueError`.
 
 ### [F6a:codediff]
 - gui/pair_text.py (pure, Qt-free): PairHunk, PairText (aligned older/newer text, hunks as aligned rows, per-side original-line -> row maps), align_pair(old_lines, new_lines, opcodes) over half-open opcodes (the shape of alignment.diff_hunks and difflib). Home of the `PairText` named in plan 8.4.
@@ -1091,6 +1121,12 @@ R5 contract notes: no persisted contract changed. Deviations from the card, all 
 ### [PIL-D1:eval-core]
 | pilot evaluation | tools/calibration/pilot/{contracts,metrics,ablation,gate,report}.py | tie-aware metrics, LOCO arm catalogue, G-PIL gate over lineage bootstrap, single-use locked run, deterministic report | calibration bootstrap, run_locked_test | core built; arm runner, case loader and CLI wait for LBL M2/M5 |
 
+The advisory pilot CI tooling closure is defined by
+`docs/specs/pilot-evaluation-tooling-hashes.md` and
+`tools/calibration/pilot/requirements-ci.lock`. It protects only the first
+pytest/Hypothesis install; the separate editable application install and
+evaluation semantics remain unchanged.
+
 ### [PIL-C2:read-model]
 | leads read model | src/patchtrace/pilot/read_model.py | Qt-free state resolution L0-L8, context choices, precomputed lead rows, banners, filter | pilot.report, store, review | built; ui_leads.py and the dock wait for the GUI panel registry |
 ### [WBQ-S6-S9:qt-modules]
@@ -1190,11 +1226,33 @@ Audit of `unified/` and `tools/unified/` (`docs/audits/20261015-unified-audit.md
 `search/panel.py` (pure `PANEL`, factory loads Qt lazily), `search/qt_panel.py` (`SearchController`: query, side/scope/mode/sort, paged rows over `view_model.ResultsBuffer`, detail, Go to code, Other side, Copy, index build, cancel), `search/tooltip_entries.py` (`TooltipEntry` form of `tooltip_data` plus `search.cancel`). Tests: `tests/test_ui_search_panel.py`.
 
 ### [WB2-G5G6:calls-panel]
-Calls panel (id graph): `callgraph/panel.py` (PanelSpec), `panel_qt.py` (widgets and controller), `panel_data.py` (Qt-free worker side), `tooltip_entries.py`. Tests `tests/test_ui_graph_panel.py`. Not built yet: DOT export, call-site reveal, settings persistence, minimap.
+Calls panel (id graph): `callgraph/panel.py` (PanelSpec), `panel_qt.py` (widgets and controller), `panel_data.py` (Qt-free worker side), `tooltip_entries.py`. DOT, call-site reveal and minimap are implemented under `docs/specs/panels/graph-inspection.md`. Tests `tests/test_ui_graph_panel.py`, `tests/test_callgraph_inspection.py` and the inspection UI lane. Settings persistence remains separate.
+
+### [WB2-G6:bounded-layout] 2026-11-27
+
+`callgraph/layout.py` (pure normalized boxes and caller-to-callee routes) and layout budgets in `callgraph/limits.py`; worker integration in `panel_data.py`, font scaling and presentation in `panel_qt.py`. Optional bounded immutable route points extend `gui/graph_view.py` and stock path rendering extends `gui/qt/canvas.py`. Existing minimap, keyboard and export modules retain ownership. Specification: `docs/specs/panels/graph-layout.md`. Tests: `test_callgraph_layout.py`, `test_callgraph_layout_bounds.py`, `test_gui_graph_routes.py`, `test_gui_qt_routes.py`, `test_callgraph_layout_panel.py`, `test_ui_graph_layout.py`. Evidence: `docs/engineering/callgraph-layout-recovery-20261127.md`.
 
 ### [WB3-S7b:strings-panel]
 
-`strings/panel.py` declares the Strings `PanelSpec`; `strings/qt_panel.py` is the Qt controller (StateView states, VirtualTable, TaskRunner channels `strings-scan` and `strings-view`, generation and project-key guard). The default loader is the built-in scan with no function pairing; FLOSS, probe, export, rescan and settings are not built yet.
+`strings/panel.py` declares the Strings `PanelSpec`; `strings/qt_panel.py` is the Qt controller (StateView states,
+VirtualTable, TaskRunner channels `strings-scan` and `strings-view`, generation and project-key guard). The built-in
+loader uses the shared CLI comparison and current function-pairing adapter. Stored-source controls are covered by
+the composition amendment below; tool setup/probe, export UI, native tool reruns and settings remain separate
+capabilities.
+
+### [WB3:strings-composition] 2026-11-27
+
+`strings/compose.py` owns the shared Qt-free CLI/dock comparison, source-table conversion and bounded explicit
+anchor-file reader. Current pairing, basis, cues, section regions, redaction and anchor joins keep their existing
+owners. Stored FLOSS selection consumes the shared owner-thread tool snapshot; no competing extractor or store
+reader is introduced. The dock carries captured evidence and a deep project snapshot to the comparison worker.
+Explicit automatic/FLOSS/built-in and local-anchor controls preserve accepted rows and invalidate superseded
+requests; the file chooser, task results and navigation stay bound to the current project key.
+The displayed comparison, row lookup and prepared table publish together after view preparation; a pending or
+failed replacement retains the earlier display receipt for details, copying and navigation.
+Contract and qualification scope: `docs/specs/panels/strings-composition.md`. Focused tests:
+`test_strings_composition.py`, `test_ui_strings_composition.py`, `test_ui_strings_display_ownership.py` and
+existing source-admission/publication lanes.
 
 ### [CAP-6:capabilities-panel]
 | Part | Files | Notes |
@@ -1365,11 +1423,11 @@ Wiring: `exchange.ALL_SOURCES`, `--sources diaphora`, `pipeline.capture_plan` (o
 |---|---|---|---|---|
 | der reader | pe_overview/der.py | Bounded DER reader (definite lengths only; depth, node and byte caps of 7.3); typed `signature_der_*` warnings | stdlib | `tests/test_pe_der.py` |
 | embedded signature | pe_overview/signature.py | `verify_embedded(reader, overview, cancel)`: `WIN_CERTIFICATE` entries, PKCS#7 SignedData, SpcIndirectDataContent digest, signer and certificate identity, timestamp claims, nested signatures, the recomputed PE Authenticode digest (1 MiB reads, cancel polling, skipped above 256 MiB) | der | `tests/test_pe_signature.py` (DER-writing builder, tamper and dual-signature fixtures) |
-| labels, compare, cache | pe_overview/labels.py, compare.py, metadata.py, cache.py | closed label set (never "valid", "verified publisher", "safe"); old/new `FieldComparison` rows; cache key `sha256(artifact | OVERVIEW_VERSION | limits | trust mode | trust fingerprint)` behind a `SidecarPort` (store binding not wired yet) | models | `tests/test_pe_meta_compare.py` |
+| labels, compare, cache | pe_overview/labels.py, compare.py, metadata.py, cache.py, cache_codec.py, cache_store.py | closed label set (never "valid", "verified publisher", "safe"); old/new `FieldComparison` rows; strict bounded offline metadata cache keyed by artifact, version, limits and platform; owner-thread enrichment lookup/publication and immutable inspection-worker snapshots | models, enrichment.storage | `tests/test_pe_meta_compare.py`, `tests/test_pe_metadata_cache.py`, `tests/test_pe_metadata_cache_qt.py` |
 | inspect CLI | pe_overview/cli.py, cli_commands/inspect.py | `patchtrace inspect <project> --side older|newer|both [--trust offline|cache|online --consent-online] --json`; `--trust online` without consent exits 2 `PT-PE-CONSENT-REQUIRED` | pe_overview | `tests/test_pe_inspect_cli.py` |
 | catalog (Windows) | pe_overview/catalog_win.py | catalog signature and consented revocation modes through the existing WinVerifyTrust probe; fakes only here, real acceptance BLOCKED until Windows CI | ctypes (Windows) | `tests/test_pe_catalog_win.py` |
 | RSA check | pe_overview/rsa_verify.py | RSA PKCS#1 v1.5 signature math with `pow()`; the label stays "signature math ok, chain not evaluated" | stdlib | `tests/test_pe_rsa.py` (known-answer vectors) |
-| signing tab | pe_overview/signing_view.py, ui_inspection.py | "Version and signing" tab of File overview: comparison table, manifest text, signature tree with node tips; plain text everywhere | Qt adapter | `tests/test_ui_inspection_signing.py` |
+| signing tab | pe_overview/signing_view.py, ui_inspection.py | "Version and signing" tab of File overview: comparison table, manifest text, signature tree with node tips; plain text everywhere; consumes existing inspection-worker metadata without a second reader thread | Qt adapter | `tests/test_ui_inspection_signing.py` |
 
 ### [RPT2:export-dialog] Report v2 controls of the Export dialog (2026-11-04, PR #180)
 
@@ -1414,22 +1472,77 @@ unchanged. Tests: `test_kb_product_start_20261106.py`,
 
 | timeout setup UI | src/patchtrace/ui_timeout.py | Preserved-text 10..86400-second validation, explicit 1h/2h/4h presets and inline errors for Setup; no backend execution or settings writes | PySide6, tooltip registry | tests/test_ui_timeout.py; SPEC-01a docs/specs/ghidriff-timeout-progress.md |
 
-## PW-01 KB file inventory extension
+| saved advisory scope | src/patchtrace/kbcorrelation/saved_scope.py | Pure validation of one KB/CVE search coverage identity, coherent finite selection and detectable current coverage drift; shared service/context boundary. Full-index admission remains in `index.py`; cached coverage bookkeeping does not determine claims. No storage, schema, Qt or network ownership. | contracts, sources.scope, index | tests/test_kbc_saved_scope_validation.py, test_kbc_saved_scope_flow.py, test_kbc_saved_scope_revision_identity.py |
 
-Retained-source page adapters (2026-11-18): `inventory_service.retain_inventory`
-and the `KbService` delegate validate a strict architecture/page policy and call
-the existing inventory store offline. `cli_inventory.py` exposes `retain
-IMPORT_ID --architecture amd64 --page 1`; `inventory_qt.py` captures that explicit
-saved-source request through its existing worker/cancel boundary. Source-page
-controls are separate from table pagination. Summaries expose v2 retention policy,
-scan completeness, observed counts and conflict-witness counts; incomplete source
-scans cannot enable UI filename selection. Existing v1 imports and investigation
-revisions are preserved. Verification: `test_kbc_inventory_retention_adapters.py`
-and `test_ui_kb_inventory_retention.py`, plus the existing inventory adapter suites.
+## Reviewed desktop and export consolidation — 20 November 2026
 
-| Module | Responsibility | Verification seam |
+| Existing module | Updated responsibility | Verification |
+| --- | --- | --- |
+| `reports.py` | Preserve outcomes when staging cleanup fails; never unlink a consumed stage | Report cleanup, backup and destination controls |
+| `gui/qt/tasks.py` | Recheck ownership after final progress; discard or park outcomes correctly | TaskRunner and maintained GUI consumers |
+| `strings/export.py`, `owned_publication.py` | Linux exclusive creation/refusal and exception-aware close; Windows replacement retained | Capability and shared publisher controls |
+| `gui/table_spec.py`, `gui/qt/table.py`, `ui_evidence.py` | Registered header help and host state announcements; all eight Strings columns mapped, other panels pending | Table, tooltip and Evidence host/state tests |
+
+Evidence: [current report](engineering/session-20261120-2bad.md).
+
+
+## PR345/PR346 uniquely reconciled modules — 2026-11-20
+
+| Existing module | Narrow ownership | Distinct verification |
+| --- | --- | --- |
+| `kbcorrelation/investigation_service.py` | Candidate operation type/start-mode admission before current-input verification or service creation | PR346 exact reviewed donor blob and focused candidate tests; new combined source pending |
+| `tools/branch_inventory.py` | Bounded, lossless read-only TSV evidence replay and global CSV limit restoration | PR346 exact donor/tool regression blobs; new combined source pending |
+| `tests/test_ui_kb_investigation.py`, `tests/test_strings_export.py` | Safe diagnostic fallback and form-feed CSV/JSON regression-only coverage | Tests only; preserve strict Qt budget and Linux overwrite refusal |
+
+See [combined-source handoff](engineering-handoffs/sibling-reconciliation-20261120.md). No new binary analysis capability or empirical accuracy claim.
+
+## Cycle 2 reviewed tooling and header help
+
+| Existing module | Current scope | Verification |
+| --- | --- | --- |
+| `tools/branch_inventory.py` | Bounded strict TSV/JSON, exact commit IDs and damaged-quote refusal before Git/publication |40 maintained inventory cases, 11 independent controls, retained 353-row replay and combined 188 selection |
+| `strings/panel.py`, `strings/qt_panel.py`, `strings/tooltip_entries.py` | Register and wire eight existing column-help IDs with precise help text |17 failing-before/passing-after header controls, real-host audit and fresh mutation review |
+
+[Reviewed combined checkpoint](engineering/cycle2-consolidation-20261121-2bad.md); no new stored schema or analysis capability.
+
+
+## Reviewed interruption recovery and Search header completion — 2026-11-21
+
+| Existing module | Narrow responsibility | Verification |
+| --- | --- | --- |
+| `service.py` | Share nonrecovering outcome reconciliation for save/backup failures; refuse snapshot edits and backup after failed readback until reopen | Actual SQLite interruption, next-edit, healthy recovery, latch and UI-draft controls |
+| `persistence.py` | Preserve the primary backup outcome on filesystem cleanup failure; never inspect a successfully consumed staging name | Cancellation/CLI, occupied destination, publication and retained-stage controls |
+| `search/qt_panel.py`, `search/tooltip_data.py` | Map six existing columns to accurate registered header explanations | Actual host/model roles, cells/navigation preservation and one-mapping negative audit |
+
+No schema, provider, new storage module or analysis capability is introduced. [Source-specific report](engineering/cycle837fe-recovery-and-search-20261121.md).
+
+## Current combined continuation index — 837FE
+
+The [combined PR349 report](engineering/cycle837fe-combined-pr349-20261121.md) and [handoff](engineering-handoffs/cycle837fe-combined-pr349-20261121.md) index the reviewed service/backup recovery, Search header help, direct Action pinning, capa/FLOSS version-name compatibility, and test-only live-probe observer. The existing [spec registry](specs/REGISTRY.md) now registers Pages control, direct Action pinning and live probe diagnostics. No new application framework or native engine is introduced.
+
+### PR349 Intel and C4 integrated follow-up
+
+[Source, validation and handoff](engineering/cycle837fe-native-c4-20261121.md) retain the Windows identity repair, C4 help/Pages work, actual predecessor native evidence and separate release gates.
+
+### Sigstore verifier tooling hashes
+
+The existing backend verifier's tooling install is scoped by
+`docs/specs/sigstore-tooling-hashes.md` and
+`tools/requirements-sigstore-ci.lock`. It preserves the actual historical
+Sigstore 4.5.0 closure for the Linux CPython 3.12 `vrfy` job, including required
+extras, with ordinary dependency resolution and wheel hashes. Verification
+commands, identities, artifacts and other builder installs remain separate.
+Source contracts live in `tests/test_sigstore_dependency_lock.py`; this adds no
+application module or signature/native acceptance claim.
+
+## PW-01 inventory recovery (2026-11-27)
+
+Contract: `docs/specs/kb-file-inventory-csv.md`. Current-head acceptance is recorded separately from retained donor history.
+
+| Module | Responsibility | Verification |
 |---|---|---|
-| `kbcorrelation/inventory_contracts.py`, `inventory_csv.py` | Frozen CSV record/provenance contracts and pure parser; independent v1 50,000-entry and v2 5,000-entry budget profiles | Authored CSV, hostile input, captured-budget replay/property tests |
-| `kbcorrelation/sources/support_links.py`, `inventory_fetch.py`, `inventory_http.py` | Inert support HTML links, exact consented retrieval and DNS-pinned TLS transport | Offline parser, injected transport, URL/DNS/redirect/cancellation tests |
-| `kbcorrelation/inventory_store.py`, `inventory_service.py`, `inventory_selection.py` | Content-addressed raw retention, immutable contextual imports, source-snapshot and revision-guarded scoped selection | Real workspace rollback/replay, selection and concurrent source-admission tests |
-| `kbcorrelation/cli_inventory.py`, `inventory_qt.py` | Shared-service CLI and desktop inventory controls | CLI envelope and offscreen Qt lifecycle tests |
+| `kbcorrelation/inventory_contracts.py` | Strict immutable CSV v1 records and separately versioned retained v2 pages; preserve captured budgets and source references | CSV contracts, source-page, capacity and generated-schema controls |
+| `kbcorrelation/inventory_csv.py` | Bounded pure CSV parsing; complete original claims and source-wide conflicts, with explicit context and no I/O | Authored CSV/property controls; no live-format claim |
+| `kbcorrelation/sources/support_links.py`, `inventory_http.py`, `inventory_fetch.py` | Inert saved-HTML extraction, strict URL policy and separately consented source retrieval | Authored link/transport tests; live requests require their own exact consent |
+| `kbcorrelation/inventory_store.py`, `inventory_selection.py` | Immutable raw-source persistence/replay and revision-guarded filename claims using current WorkspaceStore ownership | Store, admission, replay, atomicity and compatibility controls |
+| `kbcorrelation/inventory_service.py`, `cli_inventory.py`, `inventory_qt.py` | Shared operations and CLI/Qt adapters; worker-owned stores, explicit selections, cancellation and stale-result guards | Service, CLI, Qt and adjacent KB integration tests |

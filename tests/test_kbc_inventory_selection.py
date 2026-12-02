@@ -373,5 +373,3 @@ def test_invalid_decision_storage_preserves_prior_selection_and_component_state(
         assert ws.current_revision(state[0]) == revision
         assert revision.revision == selected.result['revision']
     assert svc.inventory_details(identity[0]).result['inventory']['import_id'] == identity[0]
-
-

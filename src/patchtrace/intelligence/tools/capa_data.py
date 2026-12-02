@@ -94,13 +94,13 @@ def assemble(stored: Stored, unchanged: bool, token=None) -> Assembled:
 
 COLUMNS = (
     ColumnSpec('capability', 'Capability', lambda r: r.row.rule or 'Unnamed rule', width_em=30,
-               accessible=lambda r: CapabilityView.accessible_text(r.row)),
-    ColumnSpec('older', 'Older', lambda r: r.row.older, width_em=22),
-    ColumnSpec('newer', 'Newer', lambda r: r.row.newer, width_em=22),
-    ColumnSpec('change', 'Change', lambda r: r.row.status, width_em=18),
+               accessible=lambda r: CapabilityView.accessible_text(r.row), tip_id='capabilities.col.capability'),
+    ColumnSpec('older', 'Older', lambda r: r.row.older, width_em=22, tip_id='capabilities.col.older'),
+    ColumnSpec('newer', 'Newer', lambda r: r.row.newer, width_em=22, tip_id='capabilities.col.newer'),
+    ColumnSpec('change', 'Change', lambda r: r.row.status, width_em=18, tip_id='capabilities.col.change'),
     ColumnSpec('pair', 'Function pair (older to newer)', lambda r: r.row.pair or 'Not attributed to a function',
-               width_em=34),
-    ColumnSpec('group', 'Group', lambda r: r.group, width_em=26))
+               width_em=34, tip_id='capabilities.col.pair'),
+    ColumnSpec('group', 'Group', lambda r: r.group, width_em=26, tip_id='capabilities.col.group'))
 SPEC = TableSpec(row_key=lambda r: r.key, search_text=lambda r: r.row.haystack)
 
 

@@ -45,6 +45,11 @@ engine (rz-diff, BinDiff, Ghidriff, the future unified engine) can be scored and
 Input files are validated by `tools/corpus_check.py` rules (cards and suites) before use; a card whose project has no recipe
 is reported as `no-recipe`, never built from its free-text notes.
 
+Each case-card ID identifies exactly one record across the I2 and I3 input files. The offline catalogue checks report
+both repository-relative paths and record indices for a repeated ID. Commands that select a card by ID require an
+unambiguous catalogue before use. If clang is unavailable during a later suite check, `corpus_check.py all` prints
+the completed catalogue findings and exits with the existing blocked status (3).
+
 `tier-r-recipe/1` (one entry per project): `project`, `family` (lineage family tag), `upstream_git`, `license_spdx`,
 `license_file`, `kind` (`library`), `sources` (globs relative to the checkout), `exclude`, `include_dirs`, `defines`,
 `copy` (pinned in-tree template -> generated name, e.g. `scripts/pnglibconf.h.prebuilt` -> `pnglibconf.h`), `write`
@@ -389,3 +394,33 @@ ambiguity and missing-counterpart rules remain; no matching or label derivation
 algorithm changes. These changes preserve the existing public wire contracts
 and require no generated schema change. Synthetic record regressions establish
 these invariants, without native-tool, corpus, or evaluation acceptance claims.
+
+
+## Tier R CI tool-cache integrity amendment (2026-11-21, CODEX-6)
+
+The `.github/workflows/corpus-tier-r.yml` shard job MUST cache only the
+**original immutable tool archives**, never an extracted executable tree.
+The SHA-256 values in the workflow environment are source-reviewed pins, not
+trusted verification supplied by the cache key. On every run, **including
+cache hits**, the workflow MUST verify each archive against its pinned SHA-256
+*before* extraction and before launching its corresponding executable. The
+rizin tool is required; Ghidra installation is conditional on a Ghidriff
+engine being requested. A missing cache archive may be downloaded from the
+existing pinned URL before verifying. A cache hit with corrupt bytes MUST
+fail closed; it must not execute previously extracted data or silently
+replace the pin. Extraction MUST target a fresh directory in the job
+workspace. No extracted tree is stored in the actions/cache namespace.
+The existing install of Ghidriff and Java is not counted as covered by the
+rizin/Ghidra archive pins. Cache keys MUST use a new archive-specific
+namespace (e.g. `rizin-archive-v1-` and `ghidra-archive-v1-` plus their
+respective pinned digest) so older cache records containing extracted
+rizin/Ghidra directories cannot be restored under the new archive-only
+cache path. Do not introduce a fallback or restore-key prefix accepting the
+old extracted-tree keys.
+
+The test boundary is source/YAML structural admission plus negative
+mutations, followed by a source-specific hosted Tier R shard run (with the
+Ghidriff path separately verified when available). Hermetic tests must not
+fetch or execute either native tool. A correct static workflow alone does
+not prove real cached-artifact behavior, upstream archive availability or
+native comparative accuracy.

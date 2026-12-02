@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .ingestion import display_text, inspect_artifact, safe_path
+from .input_readers import InputReadError, ReadCheckpoint, add_cleanup_note
 from .models import AnalysisRun, AnalystAnnotation, ComparisonProject, FunctionMatch, InterpretationRun
 from .normalization import normalize_ghidriff, verify_diff_identity
 from .persistence import ProjectStore, strict_json
@@ -26,7 +27,8 @@ class PreparedImport:
     fingerprint: tuple
 
 
-def _remove_owned(path: Path, recorded: os.stat_result, *, database: bool = False) -> None:
+def _remove_owned(path: Path, recorded: os.stat_result, *, database: bool = False,
+                  primary: BaseException | None = None) -> None:
     """Best effort, bounded cleanup of one positively recorded publication; never recurse."""
     try:
         current = path.lstat()
@@ -46,28 +48,37 @@ def _remove_owned(path: Path, recorded: os.stat_result, *, database: bool = Fals
                 path.chmod(current.st_mode | stat.S_IWRITE, **options)
                 path.unlink()
     except OSError:
-        pass  # retain uncertain/held files; do not replace the creation failure
+        if primary is not None:
+            add_cleanup_note(primary, 'PT-STORAGE: owned creation cleanup failed; files may remain')
 
 
 def _rollback_creation(store: ProjectStore, database: os.stat_result | None,
-                       created: list[tuple[Path, os.stat_result]]) -> None:
+                       created: list[tuple[Path, os.stat_result]], primary: BaseException) -> None:
     try:
+        # A reused zero-byte database keeps schema initialization in the first-save
+        # transaction. Roll it back before deciding whether a snapshot committed.
+        store.connection.rollback()
         # save() can raise after its transaction committed. Preserve a usable first snapshot.
-        if store.connection.execute('SELECT COUNT(*) FROM current_snapshot').fetchone()[0]:
+        has_snapshot = store.connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                                "AND name='current_snapshot'").fetchone()
+        if has_snapshot and store.connection.execute('SELECT COUNT(*) FROM current_snapshot').fetchone()[0]:
             return
         store.connection.close()
         store.connection = None
         for path, recorded in reversed(created):
-            _remove_owned(path, recorded)
+            try:
+                _remove_owned(path, recorded, primary=primary)
+            except BaseException:
+                add_cleanup_note(primary, 'PT-STORAGE: owned creation cleanup failed; files may remain')
         if database is not None:
-            _remove_owned(store.root / 'project.sqlite3', database, database=True)
-    except Exception:
-        pass  # unprovable database state is retained, not guessed to be an abandoned create
+            _remove_owned(store.root / 'project.sqlite3', database, database=True, primary=primary)
+    except BaseException:
+        add_cleanup_note(primary, 'PT-STORAGE: creation rollback or cleanup failed; uncertain files retained')
     finally:
         try:
             store.close()
-        except Exception:
-            pass
+        except BaseException:
+            add_cleanup_note(primary, 'PT-STORAGE: creation store cleanup failed; resources may remain')
 
 
 class ProjectService:
@@ -75,28 +86,35 @@ class ProjectService:
         self.root = Path(root).resolve()
         self.project = project
         self.store = store
+        self._commit_uncertain = False
         self._prepared: dict[str, tuple[PreparedImport, AnalysisRun, tuple[FunctionMatch, ...],
                                         tuple[tuple[Path, os.stat_result], ...]]] = {}
 
     @classmethod
-    def create(cls, older: Path, newer: Path, name: str, root: Path) -> ProjectService:
+    def create(cls, older: Path, newer: Path, name: str, root: Path, *,
+               checkpoint: ReadCheckpoint | None = None) -> ProjectService:
+        if checkpoint is not None:
+            if not callable(checkpoint):
+                raise InputReadError('invalid')
+            checkpoint(0)
+        options = {} if checkpoint is None else {'checkpoint': checkpoint}
         root = Path(root).resolve()
         store = ProjectStore(root, create=True)
         database = None
         created: list[tuple[Path, os.stat_result]] = []
         try:
-            database = (root / 'project.sqlite3').stat()
-            artifacts = [inspect_artifact(older, 'older', root, created=created),
-                         inspect_artifact(newer, 'newer', root, created=created)]
+            database = store.created_database
+            artifacts = [inspect_artifact(older, 'older', root, created=created, **options),
+                         inspect_artifact(newer, 'newer', root, created=created, **options)]
             project = ComparisonProject(name=display_text(name.strip()) or 'Untitled comparison',
                                         artifacts=artifacts)
             if artifacts[0].sha256 == artifacts[1].sha256:
                 project.runs.append(AnalysisRun(status='identical', backend='none', backend_version='none',
                                                 settings={'reason': 'Input SHA-256 hashes are identical'}))
-            project = store.save(project)
+            project = store.save(project, **options)
             return cls(root, project, store)
-        except BaseException:  # Ctrl+C and SystemExit must not leave a snapshot-less database behind either
-            _rollback_creation(store, database, created)
+        except BaseException as primary:  # Ctrl+C and SystemExit must not leave a snapshot-less database behind either
+            _rollback_creation(store, database, created, primary)
             raise
 
     @classmethod
@@ -118,8 +136,27 @@ class ProjectService:
         from .sample import create_sample
         return create_sample(root)
 
+    def _check_reconciled(self) -> None:
+        if self._commit_uncertain:
+            raise ValueError('PT-STORAGE: project save outcome is uncertain; reopen the project before editing')
+
+    def _reconcile_save_failure(self, failure: BaseException) -> None:
+        # Deferred history maintenance may fail after the snapshot committed.
+        # Read the actual outcome without recovering jobs or writing another snapshot.
+        try:
+            self.project = self.store.load(recover_interrupted=False)
+        except BaseException:
+            self._commit_uncertain = True
+            failure.add_note('PT-STORAGE: committed snapshot could not be reloaded; '
+                             'reopen the project before editing')
+
     def _commit(self, candidate: ComparisonProject) -> None:
-        self.project = self.store.save(candidate)
+        self._check_reconciled()
+        try:
+            self.project = self.store.save(candidate)
+        except BaseException as failure:
+            self._reconcile_save_failure(failure)
+            raise
 
     def save(self) -> None:
         self._commit(self.project)
@@ -138,9 +175,14 @@ class ProjectService:
         self.store.close()
 
     def backup(self, destination: Path) -> Path:
+        self._check_reconciled()
         # load() may persist interrupted-run recovery; keep the service on the committed snapshot.
-        self.project = self.store.load()
-        return self.store.backup(destination)
+        try:
+            self.project = self.store.load()
+            return self.store.backup(destination)
+        except BaseException as failure:
+            self._reconcile_save_failure(failure)
+            raise
 
     @staticmethod
     def _invalidate(candidate: ComparisonProject) -> None:

@@ -1,62 +1,405 @@
+## December 2 — current integration checkpoint
+
+- [x] Integrate #386 research adapter identities on main at `4be765667ba54c3cb9ed9874c6bc5df061ad8742`.
+- [ ] Qualify the combined #387 creation and #386 research-adapter source after
+  resolving the current main merge; earlier source-specific green jobs do not
+  qualify a changed tree.
+
+The dated sections below preserve their original checkpoint status.
+
+## December 1 — consolidation integration completed
+
+- [x] Verify all 22 substantive PR jobs and applicable log/artifact/source identities for #380 head `4901acb9`, checkout `367b6c12`, tree `994b3a99`.
+- [x] Preserve original non-green local full (62 failed and 3 teardown errors), 65-case recovery (64 passed / 1 host AF_UNIX failure), and supporting harness diagnostics without changing their outcomes.
+- [x] Guardedly merge #380; verify actual main `ccf5c370`, exact tree/parents and `[no release] [no deploy]` in both actual title and body.
+- [x] Verify six ancestry donor merges and close #310/#311/#313/#314 as superseded after qualified-main proof; retain all original refs and source-attributed evidence.
+- [x] Retarget companion #386 to main with head `0367d9c8` unchanged and draft status retained.
+- [ ] Track post-merge push executions separately and qualify the draft companion's current source before any future integration.
+- [ ] Continue separate held/manual/native/disconnected/signing/accuracy work under its existing scope; parent qualification does not close those release gates.
+
+[Completed parent record](../docs/engineering/consolidation-qualification-20261201.md).
+Earlier unchecked lines remain their historical checkpoint state.
+
+## December 1 — ordinary backend creation checkpoints
+
+- [x] Specify/index the optional ordinary backend callback and preserve existing no-callback call shapes, identity/stat/ownership and conservative retention behavior.
+- [x] Add checkpoints through actual copy/hash/PE/save-verification reads and immediately before first-snapshot COMMIT; retain no callback and perform no post-COMMIT cancellation check.
+- [x] Preserve original BaseException failures through context exit, stage/owned unlink, rollback/close and Windows fingerprint cleanup with best-effort fixed diagnostics.
+- [x] Reproduce original and Windows-follow-up failures; pass final 78-case authored selection and independent 16-case review, with honest overlap and no native Windows credit.
+- [x] Prepare exact source-equivalent remote objects on qualified main; at this authored checkpoint no branch/PR is created and #318/#320 held ancestry remains excluded.
+- [x] Preserve session 83599 actual non-green full result: 25,966 passed / 172 skipped / 4 xfailed / 1 AF_UNIX host denial / 0 errors; all 67 new cases pass, original receipt/log/JUnit unchanged.
+- [x] Recover exactly the 11 missing Pillow/Segno site-dependency cases on unchanged source: all 11 passed, no skips/errors; retain environment/selection/raw records separately and preserve the original full outcome.
+- [x] Independently reconcile full counts/source/skip reasons and prove the recovery selection, command and JUnit contain exactly those 11 cases; retain both immutable audits.
+- [ ] Review append-only records/evidence, publish one bounded main-based follow-up on intended branch `feature/creation-checkpoints-20261201`, and record actual PR/head/tree in its associated PR body.
+- [ ] Qualify applicable exact record-bearing source hosted/native/package gates before guarded integration; preserve `[no release] [no deploy]`.
+- [ ] Keep GUI/CLI cancellation/adoption, held readers, incomplete-project retry and broader #318/#320 contracts open for a separate complete slice.
+
+[Feature handoff](../docs/engineering/creation-checkpoints-20261201.md).
+
+## December 1, 2026 — adapter identity follow-up
+
+- [x] Recover the missing Ghidriff and Rizin input-identity guards from retained PR #307 after reproducing both baseline failures.
+- [x] Restore contracts first, preserve original donor blobs, complete independent cross-review and pass 701 research checks with two native Windows skips.
+- [ ] Qualify the exact follow-up head and its parent #380, then retarget/integrate with an expected-head REST guard and both publication holds.
+- [ ] Keep #307 open for its other QA and evidence dispositions; do not infer whole-proposal equivalence from this recovery.
+
+[Exact-source handoff and evidence](../docs/engineering/adapter-identity-recovery-20261201.md).
+
+## December 1 consolidation and feature completion
+
+- [x] Combine six existing candidates with current main on the #380 continuation,
+  retaining Pilot ancestry and original source/evidence; resolve shared records.
+- [x] Recover and reproduce the HTTP deadline fix; complete six Capabilities header
+  explanations and actual-host registry acceptance; obtain independent review.
+- [ ] Complete full/local and exact published-source hosted Linux/Windows, Qt,
+  native/package and independent artifact-consumer qualification.
+- [ ] Guardedly merge existing #380, verify main ancestry/tree and publication
+  holds, then reconcile fully retained donors without deleting their branches.
+- [ ] Continue held training/package foundations from their existing branches,
+  respecting the recorded dispatch exception and outstanding manual/native gates.
+
+[Current handoff](../docs/engineering/consolidation-20261201.md). Earlier entries
+below remain source-specific history; consult current PR evidence for later status.
+
+## Primary environment default recovery (2026-11-28 Pacific)
+
+## November 29 — PR #380 qualification follow-up
+
+- [x] Identify and correct the stale `live-backend.yml` tuple in the exact CODEX-5 workflow census after the H7 matrix addition (source review and hosted red evidence; no local test execution).
+- [ ] Verify corrected candidate with independent review, full Linux/Windows QA, applicable Qt/native/package and artifact-consumer checks. Preserve the original failed run 46239561620 and outstanding native byte-integrity checks. Broader CODEX-5 hash closure remains open; donor #311 stays open until qualified main integration.
+
+
+- [x] Recover only PR #311 default-policy/spec/test hunks onto current main,
+  preserving its original branch and unrelated #307 parent history.
+- [x] Reproduce the default inheritance failure and pass the current-source
+  359-case affected lane, with three existing native Windows skips retained.
+- [x] Complete the missing native H7 sentinel/Linux acceptance wiring and obtain
+  independent final-source review.
+- [ ] Qualify the actual published head with full hosted, native and package
+  checks; merge only after applicable gates and integration ownership are clear.
+
+Source, exact local evidence and remaining gates:
+`docs/engineering/primary-environment-recovery-20261129.md`.
+
+## November 27 callgraph layout completion
+
+- [x] Audit current panel against unmerged donor and specify the minimal closure.
+- [x] Recover and test bounded pure layered layout with cancellation and deadline.
+- [x] Add bounded route rendering to the existing shared canvas.
+- [x] Integrate the current query worker, font metrics and diagram-only fallback.
+- [x] Complete independent source review: 349 passes, no blocking findings.
+- [ ] Complete final current-head hosted, native and frozen-package qualification.
+
+See [layout recovery evidence](../docs/engineering/callgraph-layout-recovery-20261127.md).
+
+## November 27 desktop context completion
+
+- [x] Reproduce and repair stored signal navigation before mode/cursor mutation.
+- [x] Fill registered names, combo/table children and unique repeated-control IDs.
+- [x] Complete independent review and the affected combined-source selection.
+- [ ] Qualify exact publication-head hosted and native accessibility behavior.
+
+[Plan and evidence](../docs/engineering/desktop-context-recovery-20261127.md).
+
+
+## November 27 stored-evidence Search independent approval
+
+Runtime `c4898ffb` is independently approved: 13 independent and 229 maintained
+integration controls passed without skips; author's affected lane passed 1,035.
+Counts overlap. Production stored sources, failed-capture coverage, invalidation
+and displayed-receipt freshness are verified with authored data. Exact-head
+hosted/full/combined and Windows/package/native gates remain pending. See
+`docs/engineering/search-stored-evidence-recovery-20261128.md`.
+
+## Production stored-source Search completion (2026-11-28)
+
+- [x] Capture bounded current tool evidence with the shared value-only source helper.
+- [x] Wire normal CLI queries, saved queries, build, coverage and advisory anchors.
+- [x] Capture desktop inputs on the owner thread and revalidate results and navigation.
+- [x] Preserve partial coverage for failed retained sources in unqualified queries.
+- [x] Pass the affected 1,035-test lane, whole-tree Ruff and GUI/core isolation.
+- [ ] Independently review the final source and qualify combined hosted/native/package gates.
+- [ ] Perform the parent's guarded publication and integration after applicable gates pass.
+
+[Plan and evidence](../docs/engineering/search-stored-evidence-recovery-20261128.md).
+
+## Pilot final affected qualification (2026-11-27)
+
+Both independently reproduced admission/display-ownership defects are corrected and the implementation is approved at `30ca3f90`. After the common packaging follow-up merge, the complete affected 50-module selection passed **2,070 tests, zero skips**. See `docs/engineering/pilot-recovery-20261127.md` and its retained final command/log. Current-head full application, hosted/native/platform acceptance and guarded merge remain open.
+
+## November 27 complete retained Winbindex replay
+
+- [x] Bind complete original bytes, resolver arguments and endpoint membership.
+- [x] Retain immutable project/workspace source before project and journal changes.
+- [x] Add offline replay, backup recovery and explicit legacy/future-version handling.
+- [x] Complete independent source review and inventory integration: 2,408 passes.
+- [ ] Qualify the exact publication head with hosted full/native/package gates.
+
+[Source-specific plan and limits](../docs/engineering/winbindex-replay-recovery-20261127.md).
+
+## PW-01 full-application gate attempt (2026-11-27)
+
+The clean integrated inventory source reached 41% of full offscreen pytest before SIGKILL (-9), after 930.203 seconds. No failure marker was reported before termination; no final summary exists. The signal origin is unestablished and this gate remains incomplete. The earlier attempt hit ENOSPC in its verification harness. Exact source/command/progress/memory evidence is retained in `docs/engineering/evidence/inventory-recovery-20261127/`; see the full explanation in `docs/engineering/inventory-recovery-20261127.md`. Current-head hosted/native qualification is still required.
+
+## PW-01 feature recovery (2026-11-27)
+
+See `docs/engineering/inventory-recovery-20261127.md` for the concrete incremental plan, retained donor identities, observed failures and current evidence. All four implementation slices are complete; combined KB/inventory verification passed 2,767 tests with four skips, and independent review found no remaining blocker after the fixed-byte metadata correction. Full-suite and current-head hosted/native acceptance remain pending. Do not treat this entry as completion or release approval.
+
+## Packaged-version gate follow-up (2026-11-27)
+
+The reported stale packaging assertion is repaired and its affected125-test lane passes. Local full-suite execution was terminated by SIGKILL and is not qualified; require fresh current-head Linux/Windows/Qt/package acceptance on PR #369 before guarded merge. See the corresponding docs/qa.md entry.
+
+## November 27 current-source feature continuation
+
+- [x] Verify current main includes #365/#366 and preserve #367 producer ancestry.
+- [x] Add and independently review extracted/installed packaged-version checks.
+- [x] Preserve checksum dominance and no app/dev dependencies on the independent Windows consumer.
+- [ ] Complete actual Linux frozen and final-source hosted full/Windows/Qt/package qualification.
+- [ ] Perform guarded main merge after all applicable gates pass; keep release/deploy holds.
+- [ ] Continue the narrow LBL-32 planner, then PW-01 and current-evidence pilot gaps.
+
+[Plan and branch decisions](../docs/engineering/feature-continuation-20261127.md).
+Older pending-state entries below are source-specific history; check live heads.
+
+## November 24 consolidated-source continuation
+
+- [x] Recover and independently review #360, #361 and #362; preserve #363 on main.
+- [x] Review and incorporate #358 with the #359 CI assertion correction.
+- [x] Resolve documentation and command-census conflicts; verify all donor heads,
+  130 task records, 46 notes and original evidence survive the composition.
+- [ ] Qualify the final combined publication head with hosted Linux/Windows,
+  Qt/native/package and independent downloaded-Windows artifact checks.
+- [ ] After green checks, perform the expected-head REST merge with both
+  publication opt-outs and verify main ancestry before reconciling donor PRs.
+- [ ] Continue unique historical work and separately track native/manual,
+  disconnected-runtime, provenance, dependency and L1/L2/L3 release acceptance.
+
+[Current continuation](../docs/engineering/consolidation-20261124.md). Read the
+live consolidated PR for completed qualification and integration state; preserve
+the following older source-specific tasks and failure evidence.
+
+## November 23 integration order and remaining acceptance
+
+Qualify PR #360's Windows file-identity repair first and PR #361's installer and desktop changes second. The baseline Windows SMB test passed. Record the newest XML for each candidate. Review staged-backup integrity, exclusive destination publication and desktop task startup on the follow-up candidate. Its scoped directory recovery preserves the hold on the larger PR #316. Manual clean Windows and disconnected runtime acceptance remain open. [Active handoff](../docs/engineering/backup-integrity-20261123.md).
+
+## Current network/tooling continuation — 2026-11-21T16:08:48.027704+00:00
+
+Actual PR357 was qualified and merged at `ea16019601486c831941f9bc1a7ba5862a170317` (tree4a07cd88ded407bef30a8aeb81961e4041822dc2), with both publication holds in actual title/body. Its16executed jobs passed and2publicationjobs skipped; final287-check review and actual81-check promotion audit are clear. Earlier main3a postmerge QA/Pages is complete; actualmain ea160 is a separate pending QA/publication stream with its native-only checkpoint preserved.
+
+The separate frozen network/tooling code is `9610919d29010d53cf00af3b7c38207ffd84f945` / tree `3d5e2965ef26235610a08fd8378cac078c6bd9a0`, equivalent immutable remote `5c07bfd1a41b399fee86545206ed1c5e9aec0c26`. Root654passed/2unchangedstrictC5xfails across656distinct cases, wholeRuff/pip and explicit bindings passed. Network96, pilotf086 and Sigstore961 independent reviews are clear within their stated scopes; all donor histories, original reds, setup failures and intermediate YAML error remain. Census42installs:3protected39unprotected. Manual pilot workflow remains unexecuted/access-blocked; its reportwriter is not-evaluated, not an accuracy result.
+
+Final records, independent assembled-record review, actual branch/PR publication, exact final-source hosted qualification and any later guarded main promotion remain pending. No localfullretry, release, deployment or historicalbranch deletion. Existing116task IDs/order,46notes and original181/16census remain; explicit task changes retain fullbefore-images. Details: docs/engineering/cycle837fe-network-recovery-20261121.md. Earlier complete record follows unchanged.
+
+---
+
+## Enrichment ACQ-2 hard deadline — 2026-11-21 independent continuation
+
+- [x] Inspect current `main` and `AGENTS.md`, identify and avoid existing PR349/351 and dependent KBC integration ownership.
+- [x] Add two synthetic blocked-operation regressions (connect and read), registered SPEC-07h H9b and source repair on isolated `codex/patchtrace-enrichment-hard-deadline-20261121-assistant`.
+- [ ] Verify exact head with focused and full offscreen pytest, `python -m ruff check src tests tools`, dependency consistency, Linux/Windows hosted CI and an independent code review; no tests were executed/claimed in the authoring session.
+- [ ] Resolve any CI findings, then merge the PR into `main` with a current head-SHA guard and `[no release] [no deploy]`; verify main integration. Avoid mutating Root837FE-owned integration work.
+
+## Current Windows/native recovery checkpoint — 2026-11-21
+
+## November 23 project reliability candidate
+
+Check the new candidate and the existing #358/#359 stack separately. Keep offline Windows and live SMB acceptance open. [Evidence and integration queue](../docs/engineering/project-reliability-20261123.md)
+
+PR351 is actually merged at `3a16290c0fcc4e0c21712fe10474a3ff33fad336`, tree `6001ef506c38930fd590bd827f428b997c3b2797`, after15 executed automatic jobs passed and two release jobs intentionally skipped. Actual ordered ancestry and both publication markers in the subject and body are verified. Linux full QA:24,295 passed/53 skipped/4 xfailed; Windows:24,164 passed/185 skipped/3 xfailed. Counts belong to that qualified source.
+
+The next reviewed code is local `f596471b8909ec8e28e0624041d60f03d520591d`, remote `4202e5e79e2aea6366c75261d74544ea48368ca5`, tree `dffeed541749850ef54a130cec0fa56c0fd2f01c`. It adds independent downloaded-Windows artifact verification, non-PR concurrency isolation, strict upload failure, and original Ghidra ZIP verification before fresh extraction. Local combined selection:449 passed/27 explicit no-PowerShell skips/2 strict CODEX-5 xfails. Automatic code-source native run44901791862 passed all five contracts with one original-ZIP cold miss/save and four verified warm restores. This is not final-record-source or Windows27 acceptance.
+
+Final assembled-record review, publication, exact final-source full/Qt/platform/native qualification and guarded main merge remain pending. The automatic main3a Pages build was still queued at13:22:29UTC; its configure skip/upload/deploy-skip behavior remains unobserved. PR353 and355 bounded reviews preserve both authors' holds; other concurrent branches remain separately owned. Twelve scoped task records supplement the preserved104-task/46-note ledger; the original181 unmatched/16 patch-equivalent census remains historical. Wider CODEX-5, Tier R/native, manual/accessibility/DPI/trust/signing, provenance and L1/L2/L3 gates remain open. Release readiness is false. Retain `[no release] [no deploy]` in the actual merge title and body.
+
+Details and immutable evidence: [recovery report](../docs/engineering/cycle837fe-windows-recovery-20261121.md). The complete previous content follows unchanged.
+
+---
+
+## Current combined source checkpoint — CODEX-5 and Pages configuration hold
+
+Implementation source `0cdd5bf37130206c2ddec399450be6338ae8e4fd` / tree `6d532dd606a1fdf987245a03271970758a03fe57` maps exactly to remote code object `06b5ed67c78aac30972e657b4a7ae5a17de739b8`. Both bounded source changes have independent signoff. Earlier `5b5328ee` evidence below remains source-specific; its scanner, tests and runtime bytes are unchanged. Independent records review passed 141 mechanical checks on tree `e7ecad2c0b1128a83876bf137634cf9f64d29f1f`, with zero blockers; these are record checks, not product test cases. Applicable hosted qualification and main merge remain pending. Resolve the final published head from live PR/CI metadata; this checkpoint does not assert future success.
+
+The first held main Pages run [44889511406](https://github.com/djshellshoxxx/PatchTrace/actions/runs/44889511406) passed hashed installation, **247 site tests / one optional-GUI skip**, and static build, then failed configuration GET with HTTP404; deployment skipped. The repair adds only the existing deployment predicate to configuration. Tests/build/upload, pins, permissions, triggers and the deploy job stay unchanged. Validation: intended red regression **one failed / seven passed**; **249 site passes**; separate **226 passes / two strict CODEX-5 expected failures**; overlapping author and independent **119-pass** confirmations, plus **12 independent controls**. Hosted configure-skip/upload proof awaits the next automatic held main push.
+
+Seven older acceptance rows are now reconciled with before-snapshots: CODEX-14 records both actual 64-check Ubuntu passes; CODEX-6 retains verified rizin hits and the open Ghidra archive path; original Pages source work is merged while its new configuration defect is tracked separately. Broader dependency closures, native limits, manual/trust/accessibility/provenance and separate L1/L2/L3 gates remain open. **Release readiness and new-source merge eligibility remain false.**
+
+The final local record commit preserves ordered parents `0cdd5bf37130206c2ddec399450be6338ae8e4fd`, actual main `9023761a4066ac1c50c127ac09d0ba5f56cdc9e4`, and original donor `36b58a7d857690a8bf0093bcee1edd5036189b30`, retaining selected source and the authoritative ledger without replacing it with the donor ledger. Earlier sections are immutable checkpoint history.
+
+---
+
+## Current CODEX-5 follow-up after qualified primary promotion
+
+Primary PR #349 source `ae69f1e65d7c4564ec5b0e6d7a80119193fabc4e` / tree `c3f09435deb99ca0ddb3406e27ab315dba7740cf` is merged through `9023761a4066ac1c50c127ac09d0ba5f56cdc9e4`, with actual ordered parents/tree and both **[no release] [no deploy]** verified. Its final evidence retains documented native/environment limits and expected failures.
+
+New code `5b5328ee83ee4990b3311f7ac90e2f5e5f76f800` / tree `1e12edd510399fd92da6867cd071394ceb7fc95b` maps to static remote code object `92dfc4d4d2ef9d604bc9db1a639d4f19add535a8`. Root: **1,548 passed / 2 strict CODEX-5 xfailed**, **1,550 distinct cases**, **66 selectors**, **84.021s**; whole-tree Ruff/pip/isolated binding passed. Final peer: **226 passed / 2 strict xfailed**, **20 lexical / 3 YAML controls**, plus typed failure controls. Counts overlap. The repaired task is **implementation COMPLETE / TESTING**; final follow-up publication, hosted qualification and guarded main merge remain pending. Static mapped identities are not live final PR/CI outcomes. Release readiness and new-source merge eligibility remain false.
+
+The first-repair full attempt remains incomplete: modified working tree, SIGKILL **-9**, wrapper **247**, **498.536s**, unknown cause, no aggregate summary. No second local full run occurred. Broader CODEX-5, Ghidra archive-cache acceptance, Tier R/Tier W/native limits, manual/trust/accessibility, full provenance and separate L1/L2/L3 gates remain open. The original **181/16** census is retained.
+
+[Current report](../docs/engineering/cycle837fe-codex5-20261121.md) · [Ledger](../docs/engineering/task-ledger.json). Root owns publication/qualification; authoring and independent review are released.
+
+### Preserved historical checkpoints
+
+All earlier text below remains verbatim as source-specific history. Its earlier pending-main/current-owner wording is superseded only by the scoped current record above.
+
+## Current PR349 Tier R test repair
+
+[Current report](../docs/engineering/cycle837fe-native-c4-20261121.md) and [ledger](../docs/engineering/task-ledger.json): tested 829600f8 / tree 306c4d58, **1,444 passed / 1 CODEX-5 xfailed**, 1,445 distinct cases, 65 selectors. Whole-tree Ruff, dependencies, isolated binding and independent 67-case review pass. The missed Tier R mutable-tag assertion is repaired; all original workflow/digest/permissions/compiler requirements remain. The cancelled predecessor's partial 1 failed / 19,776 passed result and the original review coverage miss are retained.
+
+Actual predecessor a73 Intel checks pass on Linux (4) and Windows (3), with one Windows offline namespace skip. Final revised-head full/Qt/native/package/frozen qualification and main merge remain pending. Root owns PR349; main/release readiness remains false. Earlier current-state sections below are source-specific history.
+
+## Current PR349 Intel + C4 follow-up
+
+[Current report](../docs/engineering/cycle837fe-native-c4-20261121.md) and [ledger](../docs/engineering/task-ledger.json):tested `6bf79fef` / `dc659c7e`, 1,396 passes/1 CODEX-5xfail, zero failures/errors/ordinary skips, required lint/dependencies/source binding and independent whole-tree review. ExistingPR349 combines fixed Windows identity, five Build environment help mappings and bounded Pages lock/isolation with earlier storage/Search/pinning/cache/frozen work. Exact new-source hosted/native/package gates remain pending;main/release readiness is not claimed.
+
+Original Windows failures and Tier R 5/11 coverage gap remain evidence; the same Tier R gap occurred on original PR349. Four more historical scopes need no port;whole branches remain partly reviewed and 181/16 census unchanged. Root owns PR349 qualification;C4/Intel histories are retained. Earlier current-state paragraphs are historical for these scopes.
+
+## Cycle4 parent integration update — 2026-11-21 UTC
+
+The separate C4 follow-up includes PR349 `daee337c` and preserves both implementations
+and histories. Source `111803d5` / REST code checkpoint `7ddb1130` passed 580 cases,
+with one CODEX-5 expected failure and no ordinary skips; all 110 registry cases are
+included. Required Ruff/pip/source binding and independent merge/history reviews
+passed. CODEX-1 is closed by the parent; wider CODEX-5 and hosted/native/manual/release
+gates remain open. [Current report](../docs/engineering/cycle4-consolidation-20261121-95fe.md) and [exact qualification](../docs/engineering/evidence/cycle4-parent-20261121/qualification.json)
+supersede the earlier pending C4 combination state. PR349 ownership stays with 837FE;
+resolve final follow-up head/checks from its live PR. Main/release eligibility remains
+false. A qualified main commit requires `[no release] [no deploy]`. Earlier sections
+remain source-specific history.
+
+## Cycle4 bounded parallel follow-up
+
+- [x] Implement and independently review all five Build environment header mappings.
+- [x] Make the global registry audit observe real initialized Build environment headers.
+- [x] Reproduce and fix the Pages site-only pydantic fixture-setup error.
+- [x] Verify and hash-lock the seven-package Linux/Python 3.12 site environment.
+- [x] Execute actual hashed installation, real site build and wrong-hash/missing-dependency refusals.
+- [x] Pass391 combined affected cases with 2 retained expected failures and 0 ordinary skips.
+- [x] Close the reviewed pytest prerequisite documentation finding.
+- [ ] Integrate with the independently owned 837FE Search/storage/Action-pin source and qualify the exact resulting head.
+- [ ] Qualify hosted Pages index resolution/build and all applicable hosted QA.
+- [ ] Complete other CODEX-5 lanes and repair its separately recorded per-command audit blind spot.
+
+[Authoritative cycle4 report](../docs/engineering/cycle4-consolidation-20261121-95fe.md).
+Preserve the standing release, deployment and native/manual acceptance holds.
+
+## Cycle 2 current checkpoint
+
+- [x] Independently qualify the recovered sibling admission and inventory successors using actual repository source.
+- [x] Repair damaged quoted TSV admission and preserve prior reports; correct real invalid UTF-8 coverage.
+- [x] Wire all eight Strings headers and verify the real-host tooltip audit without additional exemptions.
+- [x] Pass 188 combined affected tests, whole-tree Ruff, dependencies, isolated source binding and independent review.
+- [x] Refresh360 retained branch refs and add bounded historical UI/report review.
+- [ ] Qualify the exact new hosted source and inspect PR #345's one failed-job retry before any guarded merge.
+- [ ] Continue appropriate header mappings in other panels and native screen-reader acceptance.
+- [ ] Continue full provenance membership, historical branch review, Windows manual/trust and separate accuracy gates.
+
+Use [the task ledger](../docs/engineering/task-ledger.json) and [current handoff](../docs/engineering-handoffs/cycle2-20261121-2bad.md).
+
+## Historical source-specific checkpoints
+
+The dated entries below retain their original observations. Use the current task ledger and checkpoint above for present status.
+
+## Inventory snapshot column-shape replay — 2026-11-20
+
+- [ ] On source-bound checkout run `python -m pytest -q tests/test_branch_inventory.py`, whole-tree `python -m ruff check src tests tools` and supported offscreen aggregate with explicit termination receipts; standalone stdlib controls are not repository acceptance.
+- [ ] Obtain independent review of strict TSV header/row-shape refusal, unchanged large-field handling and prior published evidence; then source-specific hosted qualification after PR347 queues complete. Do not merge/main/promote while blockers remain. [Handoff](../docs/engineering-handoffs/inventory-tsv-shape-20261120.md).
+
+## Current authoritative continuation — 20 November 2026
+
+- [x] Recover reviewed report and accessibility donor slices.
+- [x] Repair and independently review TaskRunner final-progress ownership and Linux replacement refusal.
+- [x] Refresh the 354-branch census; retain histories and failures.
+- [x] Bind isolated test subprocesses to the current checkout.
+- [ ] Obtain final-source hosted QA, repeated Qt and native/package results; local aggregate runs remain incomplete.
+- [ ] Assign registered help IDs to appropriate table columns; verify native screen-reader behavior.
+- [ ] Continue semantic review of 181 unmatched and 16 patch-equivalent-but-unreviewed heads.
+- [ ] Resolve remaining provenance, native Qt, Windows trust/manual and separate accuracy gates.
+
+Use [the authoritative ledger](../docs/engineering/task-ledger.json) and [current handoff](../docs/engineering-handoffs/session-20261120-2bad.md). Older generation lists below are historical.
+
+## Generation 40 — advisory source-plan input validation (2026-11-20)
+
+- [ ] On supported checkout verify new six `test_kb_online_investigation_20261105.py` cases and neighboring offline source/UI tests.
+- [ ] Run whole-tree `python -m ruff check src tests tools`, required full offscreen pytest with termination receipts, plus source-specific hosted/native/Qt/package gates after active PR343 workflow terminates.
+- [ ] Obtain genuinely independent reviewer signoff for exact-str captured lead admission, no-data-echo errors, typed `PT-KBC-INPUT`, zero request/workspace behavior and preserved whitespace lead.
+- [ ] Keep source branch isolated, compare actual head/tree; do not promote while PR342 Windows Qt/time, raw Winbindex, Linux forced-export, Windows trust and separate L1/L2/L3 remain blocking.
+
+## Generation 39 — direct investigation Create junction follow-up (2026-11-20)
+
+- [ ] On an actual checkout, run `tests/test_kbc_investigation_destination_junction_20261120.py`, adjacent creation/UI regressions and whole-tree Ruff; record source identity and pass/fail evidence.
+- [ ] Obtain native Windows NTFS junction test results. A skip (unavailable permissions/filesystem) does not qualify Windows.
+- [ ] Run full offscreen suite with termination evidence, after active PR343 QA terminates; do not repeat frozen local SIGKILL blindly.
+- [ ] Obtain genuine independent reviewer signoff on direct Create junction check and native fixture; retain parent-path and after-preflight race limits.
+- [ ] Preserve existing Linux forced-export/raw Winbindex/native Qt/Windows trust and layered acceptance blockers, plus PR342's real failure receipts.
+
 # PatchTrace delivery tracker
 
-## 2026-11-18 autonomous consolidation checkpoint
+## Final reviewed checkpoint — generation33
 
-- [x] Refresh all 307 original branch tips and 297 PR records; retain exact ancestry/patch/conflict inventory without claiming exhaustive semantic review.
-- [x] Publish reviewed Windows/chronology repairs to #304 `d8c02cae` with a SHA guard; preserve all source history and `[no release]`.
-- [x] Independently review and combine immutable KB object publication, fixture/tooltip repair and Ghidriff ranking identity refusal at `9002a1f4`; 2,866 affected passes, four explicit skips; whole Ruff/whitespace pass.
-- [x] Refresh reviews, inline review comments and actual-head check runs for all 55 then-open PRs; all review/comment collections are empty, independent evidence remains separately recorded.
-- [x] Publish reviewed non-clobber strings export as #308; complete source-reviewed paired raw-window desktop slice for a focused follow-on PR.
-- [ ] Finish saved/recent search independent review; complete shared CVE assessment staleness, release qualification and primary environment-isolation repairs.
-- [ ] Complete full exact-head Linux/Windows/Qt/native/package/security qualification; the local full-suite attempt ended incomplete and must not count as a pass.
-- [ ] Merge qualified #304 into main, retarget/requalify #307, then close only proved replacements; never delete branches or publish/tag a release.
-- [ ] Complete real CVE/KB-to-function source/native journeys, approved acquisition, PW-02, CVRF-to-pilot bridge and remaining audit/feature dispositions.
-
-[Checkpoint and raw evidence](../docs/qa/autonomous-consolidation-20261118/checkpoint/README.md).
-
-## 2026-11-18 current PW-01 and search continuation
-
-- [x] Preserve actual current #303 and #304 histories, including 50,000-entry v1 compatibility, strict 5,000-entry v2 pages, source admission and advisory-search repairs.
-- [x] Pass the exact combined 63-file selection: 2,121 tests, 2 native Windows skips; whole Ruff/schema checks pass. Independently verify merge preservation and archived raw evidence.
-- [x] Preserve the actual CSV replays, immutable first L2 MISS and source-specific L1 FAIL receipt without new accuracy claims.
-- [x] Build an isolated pinned Rizin discovery correction, prove unchanged-rebuild equivalence, and retain native authored controls plus an independent shared-pair rerun; keep production selection and scoring unchanged.
-- [x] Refuse observable native Rizin endpoint/name ambiguity before research ranking; preserve red controls and the orphan-record follow-up. Final source `61b7cfb4` passes 202 focused tests and 114 plus 18 independent controls; native-record replay is separate from accuracy scoring. See [identity evidence](../docs/qa/rq-rizin-identity-20261118.md).
-- [ ] Propose a separately pinned tool update with Windows/native/cancellation/ownership qualification and a prospective symbol-identity contract before production adoption or new scored claims.
-- [ ] Qualify and merge #304 with the exact-head REST SHA guard and `[no release]`; then retarget this inventory continuation to canonical main and re-evaluate its exact-head/base gates before merging.
-- [ ] Verify main integration and fresh PR heads before superseded closures; preserve every remote branch and remaining partial scope.
-- [ ] Complete production source retrieval, native/manual UI acceptance, separate PW-02, prospective ranking/label contracts and explicitly approved L3 acquisition.
-
-[Current handoff and feature matrix](../docs/qa/pw01-current-integration-20261118.md).
+Source `bbdef5a6` passed **606 affected tests with one native Windows skip**. Whole-tree Ruff, dependency validation, complete-range whitespace and independent source-scope checks pass. Five product repair areas and the CI diagnostic-retention fix are reviewed. The original native `java=unverified` cache failure and earlier unexplained full-suite SIGKILL remain unresolved; final-head hosted/native/package and standing release gates remain required. [Final qualification](../docs/engineering-handoffs/generation-33-20261120.md).
 
 
-## 2026-11-18 current PW-01 capacity compatibility
+## Latest five-area checkpoint
 
-- [x] Preserve fresh #303 `2b697222` as an actual parent, including its independently reviewed source-admission repair.
-- [x] Keep v1 default/hard 50,000 and separate v2 default/hard 5,000; replay captured 5,000/50,000 v1 and existing v2 bytes/IDs exactly.
-- [x] Preserve raw red receipts; pass 581 focused tests, independent 44 controls, Ruff/schema checks, and nine sequential offline real-CSV CLI operations at source `0be3b9eb`.
-- [ ] Integrate the current consolidation parent and qualify the resulting exact head on all required hosted/native/package gates before merge completion.
+Source `71b535cc` passed **493 affected cases with one native Windows skip**, whole-tree Ruff and complete-range whitespace. Initial remote `5cc3f2a` has an unresolved native cache gate failure (`java=unverified`); diagnostic retention is under independent review. Full/current-native/package and existing release blockers remain open. [Details](../docs/engineering-handoffs/generation-33-20261120.md).
 
-[Source, scope and archived evidence](../docs/qa/pw01-capacity-compat-20261118.md).
 
-## 2026-11-18 retained inventory pages and native pilot
+## 2026-11-20 generation 33
 
-- [x] Preserve exact published #303 and #304 histories in the inventory continuation; keep every remote branch.
-- [x] Retain explicitly chosen source architecture/pages without raising input/entry budgets, changing v1 identities or mutating investigations; full-source conflict witnesses and incomplete-scan selection refusal are verified.
-- [x] Reproduce and repair legacy `.tsp` replay drift and bounded Qt conflict-witness visibility; preserve original failure receipts.
-- [x] Qualify the actual saved KB5036893 CSV through backend replay and 13 shipped-CLI operations: four AMD64 pages expose 18,761 accepted claims; source, original import and provenance remain unchanged.
-- [x] Independently review combined code `c023dec3` / published `be9b168c`: 1,076 focused passes, 2 native Windows skips and 10 external probes; Ruff and schema checks pass.
-- [x] Repair bounded linked-worktree Git identity in future research receipts without editing earlier receipts.
-- [x] Freeze and independently review one real open-source patch oracle, compile both sides identically, run native Rizin once and retain the MISS / FAIL outcome; no target execution or accuracy bound.
-- [ ] Complete current-head hosted consolidation gates, SHA-guard merge with `[no release]`, then reconcile only demonstrably replaced PRs.
-- [ ] Complete the separate inventory continuation's full/Qt/Windows/package/native gates and merge after its consolidation prerequisite.
-- [ ] Complete production CSV retrieval on a host with working direct DNS/TLS; saved proxy capture is not that acceptance.
-- [x] Diagnose the L2 function-discovery miss with pinned source and authored shared/executable/PE controls; preserve the scored pilot and separate source-only options review.
-- [ ] Separately specify/build/qualify native symbol-seeding repair and a prospective source-oracle naming contract; no rescoring or accuracy promotion from diagnosis.
-- [ ] Complete reviewed real Windows pair provenance/consent and L3 labels before acquisition/scoring; no implicit target downloads.
+- [x] Confirm, repair and independently review queued Strings filtering after shutdown (`9997aaa9`, integrated `ad891694`).
+- [x] Pass 397 unique affected cases, whole-tree Ruff and dependency validation on one unchanged combined source.
+- [x] Preserve the incomplete full-suite SIGKILL, ordered collection and two-case diagnostic; retain unestablished cause.
+- [x] Correct bundle count/publication status/review overlap and raw failure-log whitespace accounting without losing original evidence.
+- [ ] Finish exact-final-source hosted/full/Qt/package/native qualification and retain existing release blockers.
 
-[Inventory evidence and handoff](../docs/qa/pw01-retained-pages-20261118.md);
-[native L2 pilot](../docs/qa/l2-native-pilot-20261118.md);
-[post-measurement discovery diagnosis](../docs/qa/l2-rizin-discovery-20261118.md).
+[Generation32 handoff](../docs/engineering-handoffs/generation-33-20261120.md). Draft publication remains separate from main/release acceptance.
+
+
+## 2026-11-20 generations 30–31: reviewed candidate repairs
+
+Candidate-only continuation from `6c8b33b8`; main remains `fdc2696c`.
+
+- [x] Enumerate 341 branches, all 330 PRs and 59 tags/releases; fetch every PR head. Semantic review remains incomplete.
+- [x] Recover worktree-aware receipt identity with original donor attribution, red/green evidence and independent review (`648e5089`).
+- [x] Repair pending Search debounce cancellation with real Qt regression and fresh review (`c216df83`).
+- [x] Recover stored Strings artifact/side admission and valid cache-origin provenance with eight baseline failures and 102 affected passes (`58d30fe6`).
+- [x] Independently verify recent g24–g29 input guards and fixture corrections: 96 focused passes.
+- [ ] Complete combined local and final-head hosted qualification before reassessing integration eligibility.
+- [ ] Retain Linux forced-export race, native Qt, raw-input membership, Windows/manual/trust and historical donor-review blockers.
+
+[Generation handoff](../docs/engineering-handoffs/generation-30-31-20261120.md). No main merge, release, or whole-product completion is claimed.
+
+## 2026-11-19 continuation consolidation
+
+This checkpoint starts at accepted main `fdc2696c`. The listed implementation
+slices are integrated into local branch `codex/patchtrace-completion-20261119-81e4`
+through `5aebd98f`, including CVE numeric/time, digest-fixture, acquisition,
+history/retention, Pydantic and test-fixture repairs; they are not yet an accepted aggregate main promotion.
+
+- [x] Preserve a complete 320-head/309-PR census and every fetched branch disposition; retain the 139 branches needing semantic review.
+- [x] Repair N-way path resolve/stat isolation with fixed unreadable reasons and healthy-hop preservation: 11 base failures, then 85 passes in 21.76s (`24064cf6`).
+- [x] Recover the installer size/digest receipt without the historical workflow redesign: source `20b54521`, local port `ef9167d2`, 5 passes in 3.07s.
+- [x] Correct raw Winbindex byte limits, BinDiff integer-key identity and SQLite virtual/shadow-table classification; retain initial 29-red/4-green and independent 6-red/22-green evidence. Final affected selection: 432 passed, 1 Windows skip in 61.86s; source chain `baf95fcd`, local merge `7610aeaa`.
+- [x] Complete SPEC-51 bounded metadata persistence and existing-worker handoff, with fresh artifact hashing, owner-thread storage, cancellation/ownership/corruption guards and truthful partial UI. Source `0bc41f6b`, local merge `6bf57557`; 840 passed, 2 Windows skips in 60.27s; independent peer 16 passed in 2.15s.
+- [x] Reproduce `facts: unverified` scoring admission with 11 red controls and verify the worker's focused guard with 33 passes in 3.52s.
+- [x] Complete facts-eligibility caller verification and integrate `d87af037` through `69fa6b8b`: 140 passed in 4.59s. Retain the intermediate 106-pass/1-fail fixture-metadata correction and unchanged positive hit assertion.
+- [x] Reach and archive all original 856-file diagnostic scope; final result FAILED. Preserve reserve stops, original group-51 kill and all failed/error receipts. Current-source qualification remains separate.
+- [x] Preserve the existing focused, algorithm-digest and history-diagnostic evidence archives with their separate verified scopes.
+- [ ] Obtain all required hosted checks on the published aggregate head/base; refresh main and PR heads before an expected-head REST merge with `[no release]`.
+- [ ] Reproduce and repair forced strings-export source-substitution and OSError cleanup races. Keep the separate no-clobber and empty-export metadata follow-ups open; cancellation repair does not close those boundaries.
+- [ ] Complete native catalog/WinVerifyTrust, real producer, Windows package, clean-machine/manual/accessibility and original timeout-pair/RB-01 gates with their own evidence.
+- [ ] Preserve separate L1/L2/L3 claims and frozen failed receipts; never score `facts: unverified` cases or count blocked analyses as misses.
+- [ ] Continue semantic recovery of the 139 retained branches; broad PR316/318 holds remain unchanged. Retain every source branch and unported contribution.
+- [ ] Separately review later draft PR320 (`188b4962`, broad 928-file/333-commit integration) and documentation PR321 (`976dddfb`, atop PR319); the frozen 10:34 census does not cover these new candidates. Preserve the 10 open non-PR issues identified by the later scan until individually resolved.
+
+- [x] Integrate CVE numeric/time `93c9e395` / `a4d6dd9b`; final 124 passed in 6.70s.
+- [x] Review the contextual ROUND constant and correct its sole digest golden at `70b82275`; 9 passed in 1.85s.
+- [x] Recover attempt-history diagnostics from `32abf970`/`1c2b770d`/`4d7ae4af`, correct post-write uncertainty in `254190a0`, and integrate at `520b524b`; final 81 passed in 37.33s.
+- [x] Repair the bounded malformed-row retention cause at `74d5f4bb` / `153f6cea`; 175 affected passes. Genuine post-write errors remain unconfirmed; saves remain non-atomic.
+
+[Current handoff](../docs/consolidation/HANDOFF.md),
+[feature matrix](../docs/consolidation/FEATURE_MATRIX.md) and
+[test results](../docs/consolidation/TEST_RESULTS.md).
 
 ## 2026-11-18 advisory anchor integration
 
@@ -69,6 +412,7 @@
 - [ ] Verify main and fresh PR heads before any superseded closure; keep every remote branch and partial/unresolved scope.
 
 [Search integration and source-specific L1 evidence](../docs/qa/search-anchor-integration-20261118.md).
+
 
 ## 2026-11-18 refreshed #302 integration
 
@@ -116,10 +460,7 @@
 - [x] Independently review six narrow correctness ports from concurrent #304 and repair ZIP normalization, ambiguous change provenance and bounded pair enumeration; preserve its separate remaining scope and existing release policy.
 - [ ] Keep concurrent #305/#306 and the pre-existing mixed Windows 10 source-key issue separately tracked; do not turn their remaining scope into a completed-consolidation claim.
 - [ ] Qualify and merge `codex/consolidation-reviewed-20261118` on current-head/base hosted gates; then close only exactly accounted-for PRs with replacement references.
-- [x] Implement and independently review PW-01 bounded CSV parsing, support links/retrieval, provenance/store, CLI and KB panel; register contracts and regenerate schemas. Combined focused gate: 816 passed, including later-section capacity while preserving old-budget replay. See [PW-01 evidence](../docs/qa/pw01-20261118.md).
-- [ ] Qualify and merge PW-01 on current-head hosted Linux/Windows/package gates; complete production Microsoft retrieval on a runner with direct DNS/TLS access. Both exact-plan attempts here returned PT-KBC-ACQUIRE after DNS failure; the saved real capture is offline evidence only.
-- [x] Normally merge corrected consolidation `121ffb0b` into PW-01, retain both QA sections, and independently verify 1,016 combined project tests plus four socket-denied integration controls. Current published-head hosted gates remain separate.
-- [x] Reproduce and independently review the PW-01 source-admission race repair at `433440a3`: current source-snapshot and no-op revision guards; 1,023 combined tests and seven independent admission controls pass. Current-head hosted qualification remains pending.
+- [ ] Implement and independently verify PW-01 bounded CSV parsing, support links/retrieval, provenance/store, CLI and KB panel; keep its registered spec and schemas current.
 - [ ] Follow PW-01 with the separate bounded local MSU/CAB PW-02 slice; native Windows extraction remains a distinct acceptance gate.
 - [ ] Keep manual desktop/accessibility, RB-01 targeted live, original timeout-pair, clean-machine release and L1/L2/L3 acceptance open until evidenced.
 - [ ] Separate strings-export follow-ups: race-safe no-clobber publication and compatible document-level extraction/truncation/redaction metadata, including empty exports.
@@ -1432,7 +1773,329 @@ Full `QT_QPA_PLATFORM=offscreen python -m pytest -q` for this isolated native sl
 - [ ] 2026-11-07 status and findings: see [accuracy program findings](../docs/qa/accuracy-program-findings-20261107.md) (PR triage, CI observations, Windows candidate research, open gates).
 
 
-### [RELEASE-QUALIFICATION-REVIEWED-20261118]
+### [FOUNDATION-SAVED-SCOPE-20261119]
 
-- [x] Implement and independently repair bounded exact-source publisher qualification; retain original red evidence and combined 458-pass / 3-xfail receipt.
-- [ ] Qualify the separate dependency/security lane and actual exact-source native/package/full gates; Windows BinDiff disconnected check remains blocked. No release is authorized.
+- [x] Independently reproduce #304 scoped counterevidence loss with zoned and unzoned native revision controls.
+- [x] Recover the narrow #316 saved-scope/global-admission implementation with source provenance, specification amendments and unchanged safety assertions; dedicated suite: 80 passed after 73 failed and 7 passed on old source.
+- [x] Preserve raw red/green and zero-test missing-path harness failures with exact production-file hashes.
+- [ ] Complete corrected affected and Qt checks, independent review, and exact-head hosted qualification before guarded merge; preserve separate native, release and accuracy gates.
+
+[Repair evidence and limits](../docs/qa/foundation-saved-scope-20261119.md).
+
+
+## 2026-11-19 continuation follow-up
+
+- [x] Integrate reviewed BinExport2/rz-diff text-boundary corrections; 414 affected checks passed.
+- [x] Classify all 65 supplemental static findings and correct the reproduced CSAF redirect exception; 33 transport checks passed.
+- [x] Recover issue #105 E3/E4 behavior with exact CVSS tenths, deterministic caller-independent Decimal handling, UTC representability and partial-provider CLI controls; 124 checks passed.
+- [x] Preserve bounded dispositions for all 10 non-PR issues and 39 comments without closing unresolved findings.
+- [x] Preserve the focused archive, original failures and exact source identities.
+- [x] Preserve the stopped 855-file diagnostic on `a4d6dd9b`: 9/54 groups, 2,602 passed, 8 skipped, one pin mismatch; no aggregate pass.
+- [x] Preserve the original 34/54-group stop at temporary-storage reserve, including every failed result.
+- [x] Complete original groups 35–54 via unchanged-source subpartitions; session 78011 ended at reserve, and original group-51 kill remains preserved. Full original-file coverage is not an aggregate pass.
+- [x] Publish the initial reviewed candidate as draft PR #322; exact source tree verified.
+- [ ] Obtain actual final-head hosted/platform gates and resolve draft readiness through REST before guarded main promotion.
+- [x] Recover history diagnostics at `254190a0` / `520b524b`; final 81 passed. The later bounded retention repair preserves these original receipts and generic post-write uncertainty.
+- [ ] Continue the retained branch/issue remainder, including full index proposal/window/source-entry persistence, bounded search/enrichment/build-environment replays and existing forced-export/native/accuracy obligations. Approved plan/product binding is repaired separately.
+
+### Phase 5 follow-ups
+
+- [x] Recover approved acquisition scope/plan binding and exact staged-byte validation; 255 affected and 55 integrated checks pass.
+- [x] Correct reviewed stage identity and test-fixture cleanup failures without removing assertions or changing frozen results.
+- [x] Integrate reviewed retention source `74d5f4bb` by `153f6cea`; 175 affected passes plus independent NULL/BLOB preservation controls.
+- [x] Integrate qualified Pydantic 2.14.2/core 2.50.2 at `b28f6971` / `5208c758`; 2,903 passes plus existing strict xfail across 79 files. Native Qt remediation remains open.
+- [x] Archive all original diagnostic outcomes and the separately passing backup-test correction `5aebd98f`; frozen diagnostic remains FAILED.
+- [ ] Publish exact later accepted source and qualify its own hosted checks; maintain all main/native/release/accuracy gates.
+
+### Phase 6 checkpoint and remaining gates
+
+- [x] Observe published PR #322 checkpoint `2511301f`, tree-equal to `7093ee68` (78 changed files, ahead 3/behind 0); later retention/dependency work is not attributed to that publication.
+- [x] Verify integrated `5208c758` on actual Pydantic 2.14.2/core 2.50.2: 254 affected passes across four groups, configured Ruff/pip checks pass. Not a full current-head suite.
+- [x] Audit both actual 15-package Python graphs through PyPI and OSV; preserve the known upstream Pydantic lookup gap despite four successful zero-finding responses.
+- [x] Complete and archive the frozen diagnostic: all 856 files reached through 59 terminal processes; 23,110 passed, 139 skipped, 6 xfailed, 4 failed, 8 teardown errors. FAILED; original kill/reserve stops and all errors preserved.
+- [x] Integrate separate backup-test lifetime repair `5aebd98f`; 3 passes/3 teardown errors before correction, then 41 passes in 2.62s. Production code and assertions unchanged.
+- [x] Preserve verified 41/82/27/132/6-payload archives and exact advisory report in `e430309a` and backup-test commit. Frozen census text/counts/JSON remain unchanged apart from subsequent observations.
+- [ ] Qualify combined current source/new dependencies independently of failed frozen/old-dependency results and overlapping focused slices. Phase 6's 859 files are superseded by Phase 7's 866-file running diagnostic; original setup errors remain recorded. External AF_UNIX constructor EPERM remains an acceptance block.
+- [ ] Resolve seven assessed native Qt findings through a supported qualified artifact or evidenced disposition. Official 6.12.1 binding wheels were unavailable; 6.11.3 is not a complete fix.
+- [x] Classify all 70 baseline tools findings in Phase 7. The fresh 134-finding scan remains non-clean: 64 source plus 70 tools, with one added guarded HTTPS S310 and one removed swallowed-sampler S110.
+- [x] Accept the scoped Phase 7 strings publication/failure-cleanup and build-tool HTTPS repairs with independent review; successful-force ownership remains open below. Do not attribute these changes to Phase 6.
+- [ ] Publish accepted source with exact local/remote tree equality; obtain actual final-head Linux/Windows/Qt/package/native/live checks, resolve REST-only draft readiness, then use expected-head merge and verify main.
+
+[Current handoff](../docs/consolidation/HANDOFF.md), [retention scope](../docs/consolidation/RECOVERY_BATCH_6.md),
+[Pydantic qualification](../docs/consolidation/PYDANTIC_SECURITY_UPGRADE_20261119.md)
+and [dependency findings](../docs/consolidation/DEPENDENCY_ADVISORY_AUDIT_20261119.md)
+retain exact evidence and limits. Main/native/release/manual and separate L1/L2/L3
+obligations remain open; no main merge or release is recorded.
+
+### Phase 7 accepted source and current qualification
+
+- [x] Record accepted local source `8efb7a45`, with 866 tracked test files, separately from published Phase 6 `eb94510b` (tree-equal to local `0ed53876`, 93 changed files, ahead 4/behind 0).
+- [x] Integrate strings source `397abd44` through `cf554155`: 74 focused and 115 integrated CLI/UI passes; held-source no-force publication and foreign-stage-preserving failure cleanup. Keep successful-force source/parent substitution open.
+- [x] Integrate observation/JUnit source `45828168` through `541bf83c`: 111 passes/3 existing unshare skips; three successful observations and partial endpoint retention, bounded per-body XML admission.
+- [x] Integrate HTTPS `7d4aead2`: 289 passes/1 historical wheel skip, then exact wheel test passes. Preserve original redirect and independent Host/authority failures.
+- [x] Integrate KEV `c84ca5a2` through `8efb7a45`: 386 passes/77 new semantic cases; paired local gains, unchanged digest and strict one-second budget. No Windows-fix claim.
+- [x] Pass configured whole-tree Ruff, pip check and all 16 generators at `8efb7a45`; 301 schemas plus generated CSAF table unchanged. Preserve the current non-clean supplemental scan and all 70 baseline tools dispositions.
+- [x] Preserve verified Phase 7 source-review, gate and CI archives without rewriting original outcomes. [Exact evidence](../docs/consolidation/TEST_RESULTS.md).
+- [ ] Finish the running 111-group diagnostic on frozen `8efb7a45`, after successful 866-file/23,529-node collection. Preserve original group 001 (181 passes/70 setup errors) and group 002 (65 passes/9 setup errors), then record their separate replay after the temporary-parent correction. No full result yet.
+- [ ] Triage group 021's unchanged ASM tokenization performance failure (best-of-five 0.156169465s versus strict 0.150s) and record isolated unchanged-source replay after the primary run. Preserve its original 1 failure/727 passes/1 skip/4 xfails; no threshold or assertion relaxation.
+- [ ] Publish Phase 7 with exact source/tree verification and obtain its actual hosted gates. Observed Phase 6 PR322 has six queued runs/23 runner-zero jobs; no queue cause is proven.
+- [ ] Repair successful forced source/parent replacement or provide an evidenced disposition. Partial/revealed stage residue, empty-export metadata and native publication qualification remain explicit.
+- [ ] Resolve seven native Qt findings, full index provenance, native/clean-machine/manual acceptance and separate L1/L2/L3 obligations. Retain the frozen 320-head/309-PR census and its 139 semantic-review dispositions.
+- [ ] Resolve all applicable blockers, refresh final-head checks and main, perform only the normal expected-head REST merge, and verify the resulting tree. Main remains `fdc2696c`; no main merge or release is recorded.
+
+[Current handoff](../docs/consolidation/HANDOFF.md) and
+[timestamped CI review](../docs/consolidation/CI_QUEUE_REVIEW_20261119.md) distinguish
+PR318's Windows Qt success, Linux Qt cancellation and Windows QA failure from
+the queued aggregate and current PR319 `8d130aef` native results.
+
+### Current diagnostic recovery — 2026-11-19
+
+- [x] Preserve the 25-group `8efb7a45` storage stop and original ASM timing failure; complete the separate 251/74-case setup replays unchanged.
+- [x] Restore exact source/Python/dependency identities after executor reset; remove only this task's reproducible bytecode caches.
+- [ ] Complete original groups 026–111 and node-ID reconciliation; obtain actual final-head hosted/native qualification.
+- [ ] Qualify the separately reproduced WinPairs malformed-URL/error-routing correction before accepting its source.
+
+
+## 2026-11-19 — continuous engineering generations 1–8
+
+- [x] Inventory 323 branch heads, 312 PR records and 59 tags/releases; preserve 154 semantic-review dispositions without blanket supersession.
+- [x] Integrate independently reviewed manifest/cache, WinPairs, partial publication, Profiles, saved Search, raw-offset, accuracy-report and CSV metadata repairs; retain original failures and bounded evidence.
+- [x] Preserve ASM failure and reject unverified optimizations; retain five-sample diagnostics without changing production lexer or gate.
+- [x] Verify configured Ruff, pip check and 16 unchanged schema generators.
+- [ ] Finish the unsplit aggregate at bffcfa99 and inspect terminal failures/skips; publish a draft with exact tree identity and current CI evidence.
+- [ ] Close/disposition final Linux forced-source race and native Qt findings; preserve native Windows/package/trust/manual and separate accuracy gates.
+- [ ] Complete isolated successor acquisition-provenance work after uniqueness proof and independent review.
+- [ ] Continue semantic review of retained history and actual scheduled successor execution; authoritative ownership/status is `docs/engineering/task-ledger.json`.
+
+## 2026-11-20 UTC — current generations 9–14 disposition
+
+- [x] Preserve the required unsplit `bffcfa99` SIGKILL, original progress/failures, environment and source receipt; explicitly leave full qualification incomplete.
+- [x] Finish and reconcile the unreported frozen-source remainder: 3,849 passes and 32 existing skips over 3,881 distinct nodes, including two overlaps.
+- [x] Reproduce and independently verify selected-model ownership in the GUI test counter without changing application code or original performance limits.
+- [x] Implement and independently review bounded acquisition evidence, source-bound consent, immutable owner-checked persistence and journal recovery; preserve all original failures.
+- [x] Verify the combined follow-up at `97ca0adf`: 1,737 affected passes, one native Windows skip, configured Ruff, KB schema drift and whitespace checks.
+- [x] Retain the fresh Linux primitive investigation: final forced-source substitution remains confirmed; no speculative repair or rollback claim.
+- [x] Check normal capabilities for the 32 native-toolchain skips and preserve the blocked result. No supported installed tools/managed installer are available here.
+- [x] Create the actual hourly Continue PatchTrace engineering successor and preserve a source-pinned handoff and local history bundles.
+- [x] Retain actual PR324 hosted Linux full QA: 23,699 passes/51 skips/six xfails; reconcile all 32 locally skipped fixture cases and both marker-mapped cases to hosted passes on that initial source.
+- [ ] Finish exact-head hosted QA/Qt/package qualification for PR324 and separately for the later follow-up; do not substitute focused or earlier-head results.
+- [ ] Resolve or evidence-disposition the remaining Linux force exposure and native Qt findings; retain Windows trust, packaging, clean-machine/accessibility and separate L1/L2/L3 gates.
+- [ ] Complete bounded raw-entry/index retention and resolver membership preservation beyond the normalized acquisition snapshot.
+- [ ] Continue semantic review of the 154 retained heads and later ref/PR deltas. Merge only reviewed eligible work with fresh checks and an expected-head REST guard.
+
+The latest [handoff](../docs/engineering-handoffs/generation-9-through-14-20261120.md)
+and [ledger](../docs/engineering/task-ledger.json) supersede earlier running-state
+and worker-ownership notes. No full-suite pass, main merge or release is claimed.
+
+
+## 2026-11-20 generation-16 offline index read hardening
+
+- [x] Reproduce pathname-size staleness bypass of a raw index read budget and
+  stale rejected-row count after file deletion, in an isolated stdlib mirror.
+- [x] Update SPEC-31-D, implement bounded read from one opened stream and
+  clear the previous per-file skipped count, with two repository regression cases.
+- [ ] Run source-pinned actual repository regression tests, related KBC pairing
+  tests, whole-tree Ruff and complete offscreen suite on a supported checkout;
+  retain CI artifacts and obtain independent adversarial signoff.
+- [ ] Keep PR326/325 original-source qualification separate; never rerun an
+  in-progress full suite or treat the focused simulation as hosted acceptance.
+- [ ] Retain full raw entry/index and resolver-input reconstruction, Linux
+  forced-export race, Qt advisories, Windows trust/manual and L1/L2/L3 gates.
+
+Read [generation 16](../docs/engineering-handoffs/generation-16-20261120.md)
+for exact commits and limitations. No main merge/release.
+
+- [ ] Generation22 `codex/patchtrace-base-body-gap-20261120-g22`: independently review malformed BASE structural metadata admission and valid-empty/unknown-date behavior; run exact-source focused/combined pytest and Ruff on a supported checkout, read Linux/Windows QA, native Qt/Ghidriff/package/smoke receipts. Nine source tests authored, 8 standalone mirror controls passed; not merged or release-ready.
+
+- [ ] Generation23 `codex/patchtrace-offline-import-regular-source-20261120-g23`: qualify actual FIFO/regular-file/symlink import regression tests and Ruff on its own source; review source and supported Windows behavior independently. The POSIX stdlib primitive was reproduced, but repository-source tests and all hosted gates remain pending. Do not merge until exact-source checks green and blocking findings resolved.
+
+- [ ] Generation26 draft: check exact-source tests in
+  `tests/test_kbc_acquire_older_ambiguity_20261120.py`, full offscreen pytest,
+  Ruff and hosted package/native/Qt; obtain independent adversarial review.
+  Distinct older source bodies now refuse preview rather than first-match, but
+  complete raw resolver membership and index retention still need engineering.
+
+- [ ] Generation27 source at `750eb3ce`, inherited Ruff repair `f4b6c71e`:
+  run eight new target-ambiguity regression cases, full offscreen pytest and
+  Ruff, verify Windows/Linux/native/package/Qt on exact final source, and
+  obtain independent review. Reconcile source identity before any merge; do
+  not interpret six isolated controls as repository acceptance. Complete raw
+  Winbindex entry/index retention and explicit predecessor membership remain.
+
+
+### Generation 34 — CSV cell formula-prefix candidate
+- [x] New branch from PR342 source `5f34fb57`; preserve prior g33 CSV experiment, adopt exact source/test blobs, update WB3 contract before code.
+- [x] Ten authored CSV integration regression cases and ten bounded local source-equivalent Python controls, not repository pytest acceptance.
+- [ ] When PR342 active QA completes, submit stacked draft; verify exact-source tests, whole-tree Ruff, full offscreen pytest, native/Qt/package and dependencies; get independent code review.
+- [ ] No merge/release until exact-head gates and all unrelated release blockers are accepted.
+
+
+- [ ] Generation35 Strings CSV fixture source qualification: original g34 regression table had five literal-escape mismatches; g35 test-only source corrects them and passes 13/13 stdlib mirror controls. Run source-pinned `python -m pytest -q tests/test_strings_export.py`, whole-tree Ruff and full offscreen suite, get fresh independent post-fix review and hosted QA/native/package after PR342 activity concludes. Preserve g34, PR342 and original failures (see `docs/engineering-handoffs/generation-35-20261120.md`).
+
+
+### PatchTrace sibling integration — 2026-11-20
+
+- [x] Refresh PR345 and PR346 exact publication heads and handoffs; select PR345 as new isolated base without rewriting either branch.
+- [x] Recover only PR346's unique candidate pre-service admission ordering and bounded branch-snapshot replay with exact source/test blob checks. Retain PR345 TaskRunner/report/Linux export and richer accessible GUI tests.
+- [x] Preserve two distinct Qt diagnostics and two CSV form-feed controls without importing PR346's obsolete Linux overwrite expectation.
+- [ ] Run exact combined branch focused candidate/inventory/Qt/CSV pytest, whole-tree Ruff and supported aggregate with phase/termination evidence; do not repeat known SIGKILL command blindly.
+- [ ] Obtain independent complete-source reviewer and exact-source hosted Windows/Linux QA, Qt/native/package/smoke checks. Inspect queued predecessor jobs without claiming green.
+- [ ] Map application ColumnSpec tip IDs with real registered entries and tests; maintain separate native screen-reader and Windows trust acceptance.
+- [ ] Retain full raw Winbindex/index provenance and resolver membership, historical donor semantic review and L1/L2/L3-specific accuracy; no release or main merge while blocked.
+
+
+### 2026-11-20 inventory exact-tip continuation (unqualified)
+
+- [ ] On a supported checked-out source, verify seven exact Git SHA replay regressions and the full `tests/test_branch_inventory.py` suite; run whole-tree Ruff and source-bound focused/full checks with termination evidence. See `docs/engineering-handoffs/inventory-tip-oid-20261120.md`.
+- [ ] Obtain independent review of exact SHA-1/SHA-256 admission, annotated-tag mismatch, all-rows prevalidation and TSV prior-output preservation; do not equate synthetic Git control success with repository pytest.
+- [ ] Retain PR345 Windows QA failure (Chocolatey NSIS v3.13 feed HTTP 503) as a packaging availability gate; inspect terminal PR347 QA/Qt/package and qualify successor exact source without duplicate jobs. No main/release merge while other blockers remain.
+
+
+## CODEX-14 frozen Linux CLI source — 2026-11-21
+
+- [x] Specify full extracted-archive CLI smoke on both supported Ubuntu versions; keep offscreen/xcb self-tests, archive SHA-256 and immutable source/fixture identity.
+- [x] Add the complete `tools/frozen_smoke.py` invocation and strengthen inherited CODEX-14 static regression. Retain explicit top-level-only coverage limits.
+- [x] Record 13 author-side source invariants; no live execution or source-bound pytest falsely claimed.
+- [ ] After PR348 original runs finish, obtain source-specific hosted Linux 22.04/24.04 full CLI smoke, Qt/QA/native/package checks and an independent reviewer. Check frozen BinExport child and synthetic CSAF/series behavior. Use a guarded REST merge only if every applicable gate is green; no release.
+- [ ] Keep unrelated CODEX-1/5/6, manual Windows/trust/accessibility, raw index/entry membership, historical 181/16 branch reviews and L1/L2/L3 evidence open.
+
+Owner/branch: `codex/patchtrace-linux-frozen-cli-smoke-20261121`; handoff
+`docs/engineering-handoffs/codex14-linux-frozen-cli-smoke-20261121.md`.
+
+### 2026-11-21 CODEX-6 Tier R cached-archive integrity follow-up
+
+- [x] On isolated PR348-based successor, document Tier R cache integrity
+  contract; change cached extracted rizin/Ghidra trees to original archives;
+  verify SHA-256 on every hit/miss before clean extraction. Positive static
+  tests and fourteen mutation cases authored. Author JS/synthetic shell controls
+  passed; these do not qualify hosted native execution.
+- [ ] Source-bind and run new/maintained repository pytest, whole-tree Ruff,
+  dependency checks and appropriate complete QA with preserved failures.
+- [ ] Obtain separate independent reviewer of archive path/hash/ordering,
+  cache-hit corruption refusal and Ghidriff-gated path; exercise a source-
+  specific rizin and Ghidriff Tier R shard on supported hosted runners.
+- [ ] Review PR348 Windows QA terminal result before stacked PR/full jobs;
+  do not infer CODEX-6 branch qualification from original PR347 or PR345.
+  Keep CODEX-1/5 and separate CODEX-14, manual/trust/raw and L1/L2/L3 gates.
+
+## Current cycle3 continuation — 21 November 2026 UTC
+
+- [x] Reconcile exact-source hosted PR #345–348 success, preserving the original failed NSIS attempt and successful retry.
+- [x] Review retained CODEX-6/CODEX-14; repair the actual cache-test oracle and3 Ruff findings; preserve all failed receipts.
+- [x] Specify, implement and independently review Pages push-head deployment opt-out without skipping QA/build/artifacts.
+- [x] Combine reviewed histories;469 distinct affected cases passed after declared site dependencies resolved11 skips; whole-tree Ruff/pip check passed.
+- [x] Recover20 missing PR #346 engineering/evidence files with exact blobs; reconcile six required indexes and complete reference census.
+- [ ] Publish and inspect exact new-source full/Qt/native/package, TierR and both Linux frozen CLI checks; retain real cache-hit/Ghidriff acceptance boundaries.
+- [ ] Perform only a qualified expected-head REST main merge, actual message including `[no release] [no deploy]`; no release or deployment.
+- [ ] Keep CODEX-1/5, remaining help mappings, historical semantics, manual/native/raw-provenance and separate accuracy gates open.
+
+## Parallel 837fe — reviewed source, hosted integration pending
+
+- [x] Complete six Search header explanations and real-host audit coverage; independently close the help-text overclaim.
+- [x] Reconcile service state after save/backup post-commit interruption; refuse edits and backup when committed state cannot be reread. Close SVC-R1/R2 with independent controls.
+- [x] Preserve backup cancellation/primary errors across filesystem cleanup failure and leave consumed staging names untouched after publication.
+- [x] Qualify combined source `b880c317` with 450 affected cases, Ruff/dependency/source checks and independent reviews. Retain original failures.
+- [x] Expand 364 live heads into exact Git metadata, join 338 captured PRs and retain 59 tags; preserve partial semantic scope and the existing backlog.
+- [x] Verify the upstream Action pin map; implementation remains with the workflow owner.
+- [ ] Inspect this candidate's exact published-head hosted qualification and reconcile with the separate 95FE-C3 integration after ownership permits it. Merge only with green applicable checks and a fresh expected-head REST guard.
+- [ ] Retain the local AF_UNIX restriction and unexplained SIGKILL as unsuccessful source-specific evidence. Do not claim release, native accessibility, trust, provenance or L1/L2/L3 closure.
+
+[Report](../docs/engineering/cycle837fe-recovery-and-search-20261121.md) · [Scoped handoff](../docs/engineering-handoffs/cycle837fe-20261121.md) · [Authoritative ledger](../docs/engineering/task-ledger.json).
+
+## Combined PR349 follow-up — 837FE
+
+- [x] Consume released 95FE handoff and preserve Linux/cache/Pages repairs plus the reviewed storage/Search fixes.
+- [x] Complete/review CODEX-1 direct pins, Windows Intel version names and bounded observation of existing live probes.
+- [x] Diagnose original PR349 Linux failure and register all 3 current specs without weakening its test.
+- [x] Pass 1,296 combined cases with 1 CODEX-5 xfail; Ruff, dependencies and source binding pass.
+- [ ] Inspect exact combined-head hosted full/Qt/native/package and both Ubuntu frozen CLI runs; inspect actual Windows Intel diagnostics.
+- [ ] Perform only a qualified expected-head REST main merge with `[no release] [no deploy]`; reconcile retained stacked PR records afterward.
+- [ ] Continue CODEX-5, transitive dependency closure, Ghidra cache acceptance, historical semantics, manual/trust/accessibility/raw-provenance and separate L1/L2/L3 gates.
+
+[Current combined handoff](../docs/engineering-handoffs/cycle837fe-combined-pr349-20261121.md).
+
+## CSAF cache read-limit race — isolated continuation 2026-11-21
+
+- [x] Inspect existing offline cache source, SPEC-35 transport/cache contract, and maintained fake-server tests without modifying unrelated active PR ownership.
+- [x] Add a stale-file-size regression and a bounded-index-read assertion before adding the cache fix.
+- [x] Cap the actual cache file reads, re-check length, preserve SHA-256 verification, legacy file layout and no-limit direct API.
+- [ ] Complete focused tests, full offscreen pytest, whole-tree Ruff, dependency checks, independent source review, and actual Linux/Windows CI on current PR head. None were executed or claimed in the authoring environment.
+- [ ] Resolve any CI failures and merge only with current expected-head guard and required `[no release] [no deploy]` merge text. Keep this scope separate from PR352 and Root837FE's existing integration.
+
+
+## 2026-11-24 Pacific — version/provenance consumer recovery
+
+- [x] Recover the existing bounded headless `version` consumer from PR #320 on
+  isolated PR #364-based source; preserve the donor branch and maintained shared
+  publisher, CLI entry point and registry.
+- [x] Specify the consumer-only contract and register its modules/specification;
+  keep missing packaged metadata explicit as unknown provenance.
+- [x] Pass 225 focused consumer/CLI/doctor/spec tests (one existing opt-in
+  toy-freeze skip), whole-tree Ruff and whitespace checks on the source recorded
+  in `ce0e6d585653baf0dba3922d8e89273a1a742260`.
+- [ ] Complete independent review and exact-head hosted Linux/Windows/full and
+  package gates before a guarded integration. The parent #364's CI does not
+  qualify this added consumer.
+- [ ] Keep packaged-record production and its builder/native acceptance as a
+  separate retained PR #320 slice. No release or deployment is authorized by
+  this consumer's local source tests.
+
+
+- [x] Version consumer follow-up: reject oversized, missing or truncated final
+  Git stdout even when the child reports successful exit. Preserve the 4096-byte
+  limit and shared process supervisor; six failing regression cases now pass,
+  with 233 focused passes and the existing opt-in toy-freeze skip overall.
+- [x] Obtain independent re-review of the completed-output repair on
+  `806ccc4fbe7b26bd854cf64de96bd03bdde36f64`: 40 focused tests passed, zero skips;
+  no remaining consumer-scope blocker. Hosted/full/package qualification remains.
+
+## Pilot retained-context continuation — 2026-11-28
+
+- [x] Bound retained advisory sidecar reads and preserve unowned staging entries;
+  red 10 failed/10 passed, green 84 passed.
+- [x] Complete shared current-input freshness across CLI, desktop publication and
+  navigation, and report/2: red 34 failed/10 passed; green 257 passed. Preserve the
+  unsuccessful intermediate source-transfer run and its correction.
+- [x] Complete conservative retained CVRF collection and shared identity with
+  current saved-scope/source admission preserved: red 60 failed/57 passed; focused
+  152 passed; combined affected selection 2,058 passed, no skips; whole-tree Ruff
+  and whitespace clean. Counts overlap.
+- [ ] Obtain independent review and full current-head/native/hosted qualification
+  through the integration owner before a guarded main merge.
+
+Evidence and plan: `docs/engineering/pilot-recovery-20261127.md`.
+
+- [x] Pilot independent-review strict JSON correction: reject duplicate retained
+  object members before semantic interpretation, preserve common storage and
+  evidence; red 6 failed/7 passed, focused green 148 passed.
+- [x] Pilot independent-review desktop correction: bind outgoing navigation to
+  the displayed model/row, refuse missing receipts and pending replacements, and
+  reject late build/row callbacks. Eight failing controls now pass within a
+  130-case focused green selection; whole-tree Ruff and preservation checks pass.
+- [ ] Obtain independent UI re-review and root's full/platform gates before
+  publication. Strict-JSON corrective source has independent approval.
+# Strings composition recovery (2026-11-27, America/Vancouver)
+
+- [x] Share CLI/dock cue, region, pairing and advisory-anchor composition; bounded
+  strict anchor input and cancellation boundaries; 116 focused tests pass.
+- [x] Add explicit dock source/anchor controls using the shared owner-thread tool
+  snapshot, preserving per-side admission and original cache provenance. Keep
+  global capture refusal distinct from per-side fallback; retain empty and
+  incomplete-source semantics. Source changes, repeated project notifications,
+  modal chooser ownership and same-epoch revisions are covered. Final focused
+  lane: 776 passed, no skips; whole-tree Ruff and whitespace clean. Both inspected
+  offscreen font sizes retain unclipped controls. No target/native extractor ran.
+- [x] Repair the independently reproduced displayed-row/backing-comparison
+  mismatch: candidates wait for prepared-table publication, failed/cancelled
+  preparation retains the earlier receipt, and late view/reset actions cannot
+  mix comparisons. Corrected red lane: 11 failed/5 passed; final narrow lane:
+  97 passed, no skips, including the original independent controls unchanged.
+  Whole-tree Ruff and whitespace pass; this overlaps the earlier 776-test lane.
+- [ ] Independently review the completed source; run combined-source, hosted and
+  native Windows/packaged acceptance without treating offscreen controls as native evidence.
+
+
+
+- [x] Strings: independently approve exact display-ownership correction and
+  retain original failures, passing controls and normal/large-font images.
+- [ ] Qualify the published Strings head on full/platform/native gates before merge.

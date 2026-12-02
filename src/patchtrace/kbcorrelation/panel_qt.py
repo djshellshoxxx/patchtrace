@@ -323,6 +323,7 @@ class KbController(ControllerBase):
         if row is not None and row.kind == 'lead':
             self.ctx.shell.copy_text(row.copy_text[:COPY_LIMIT])
 
+
     def open_inventory(self) -> None:
         from .inventory_qt import InventoryDialog
         if self._inventory_dialog is None:

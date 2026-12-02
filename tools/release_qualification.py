@@ -72,6 +72,11 @@ def requirements(profile, platforms):
             shard = f'{index}/{shards}'
             qa[f'qt-gate ({platform}, {repeat}, {shard})'] = (
                 f'Run python tools/qt_gate.py --repeat {repeat} --shard {shard}',)
+    qa['windows-validate'] = (
+        'Verify every downloaded Windows artifact before execution',
+        'Extract and run the downloaded portable Windows ZIP',
+        'Install, launch, and uninstall the downloaded setup package',
+    )
     qa['linux-package'] = ('Run python tools/build_linux.py',)
     for platform in ('ubuntu-22.04', 'ubuntu-24.04'):
         qa[f'linux-smoke ({platform})'] = (
@@ -84,6 +89,14 @@ def requirements(profile, platforms):
     }
     for variant in ('patchtrace-clean', 'patchtrace-seeded-store', 'patchtrace-seeded-store-no-adjacent-pdb'):
         native[f'native ({variant})'] = ('PatchTrace offline analysis succeeds despite persisted symbol store',)
+    native['native linux (patchtrace-clean)'] = (
+        'Verify the same synthetic DLL bytes accepted by Windows',
+        'Native clean Ghidriff analysis succeeds with the default allowlist',
+    )
+    native['native linux (raw-cache-hit)'] = (
+        'Verify the same synthetic DLL bytes accepted by Windows',
+        'Native raw-output cache hit is byte-identical with the default allowlist',
+    )
     policy = {
         'qa-windows.yml': qa,
         'live-backend.yml': native,

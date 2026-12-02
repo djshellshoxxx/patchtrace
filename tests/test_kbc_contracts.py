@@ -371,7 +371,7 @@ ALLOWED_FORBIDDEN = {'store.py': {'sqlite3'}, 'recovery.py': {'sqlite3'},
                      'inventory_store.py': {'sqlite3'}, 'inventory_selection.py': {'sqlite3'},
                      'panel_qt.py': {'PySide6'},
                      'investigation_qt.py': {'PySide6'},
-                     'inventory_qt.py': {'PySide6'}}  # Named adapters; domain modules stay Qt/network/database-free.
+                     'inventory_qt.py': {'PySide6'}}  # Explicit UI adapters; all domain modules stay Qt-free.
 # context.py reads the reused intelligence contract types (CweProfile, HypothesisSet); wiring.py is the composition root
 # and the only module that binds sibling behaviour (plan section 9).
 ALLOWED_SIBLINGS = {'contracts.py': {'acquisition', 'enrichment', 'intelligence'}, 'context.py': {'intelligence'},
@@ -385,14 +385,14 @@ ALLOWED_SIBLINGS = {'contracts.py': {'acquisition', 'enrichment', 'intelligence'
                     # `clean_text` applies the one hostile-character rule; that module is stdlib-only and pure
                     'products.py': {'hostile_text'}}
 INVENTORY_SIBLING_SYMBOLS = {
-    # The named workspace adapter shares only the stdlib owned-publication boundary.
     'store.py': {'persistence': {'creation_directory_available'},
                  'owned_publication': {'OwnedPublicationError', 'directory_anchor', 'verify_anchor',
                                         'publish_bytes', 'read_bytes'}},
-    'inventory_contracts.py': {'acquisition.contracts': {'PE_EXTENSIONS', 'AcquisitionError', 'validate_file_name'},
+    'inventory_contracts.py': {'acquisition.contracts': {'AcquisitionError', 'validate_file_name'},
                                'hostile_text': {'replace_hostile'}},
     'inventory_csv.py': {'hostile_text': {'replace_hostile'}},
     'inventory_store.py': {'hostile_text': {'replace_hostile'}, 'persistence': {'strict_json'}},
+    'inventory_selection.py': {'intelligence.contracts': {'MAX_POINTER'}},
 }
 
 
@@ -427,6 +427,15 @@ def test_domain_modules_import_no_qt_network_or_database(path):
                          if isinstance(n, ast.ImportFrom) and n.level == 2 and n.module == 'persistence']
                 assert all([(a.name, a.asname) for a in n.names] == [('creation_directory_available', None)]
                            for n in nodes), f'{path.name} imports sibling persistence forbidden symbols'
+            elif path.name == 'wiring.py' and module == 'owned_publication':
+                # Acquisition sidecars bind the existing publisher only at the composition root.
+                nodes = [n for n in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
+                         if isinstance(n, ast.ImportFrom) and n.level == 2 and n.module == 'owned_publication']
+                expected = {
+                    (('OwnedPublicationError', None), ('directory_anchor', None), ('publish_bytes', None)),
+                    (('OwnedPublicationError', None), ('directory_anchor', None), ('read_bytes', None)),
+                }
+                assert all(tuple((a.name, a.asname) for a in n.names) in expected for n in nodes)
             else:
                 assert top in sibling_ok, f'{path.name} imports sibling {module}'
         # `.x` inside kbcorrelation is fine
@@ -444,44 +453,20 @@ def test_init_is_empty_and_ports_and_ids_import_no_sibling():
         assert not [m for lvl, m in _imports(PKG / name) if lvl == 2], name
 
 
-@pytest.mark.parametrize('name,module,allowed', [
-    ('inventory_qt.py', 'PySide6.QtWidgets', True),
-    ('inventory_qt.py', 'sqlite3', False),
-    ('inventory_qt.py', 'urllib.request', False),
-    ('inventory_service.py', 'sqlite3', False),
-    ('inventory_selection.py', 'sqlite3', True),
-    ('inventory_selection.py', 'socket', False),
-    ('inventory_store.py', 'sqlite3', True),
-    ('inventory_store.py', 'PySide6.QtWidgets', False),
-    ('inventory_csv.py', 'socket', False),
-    ('inventory_contracts.py', 'sqlite3', False),
+@pytest.mark.parametrize('imports,allowed', [
+    ('OwnedPublicationError, directory_anchor, publish_bytes', True),
+    ('OwnedPublicationError, directory_anchor, read_bytes', True),
+    ('OwnedPublicationError, directory_anchor, read_bytes as unchecked', False),
+    ('OwnedPublicationError, directory_anchor, read_bytes, os', False),
+    ('*', False),
 ])
-def test_named_inventory_adapter_import_boundaries(tmp_path, name, module, allowed):
-    path = tmp_path / name
-    path.write_text(f'import {module}\n', encoding='utf-8')
+def test_raw_replay_publication_binding_remains_exact(tmp_path, imports, allowed):
+    path = tmp_path / 'wiring.py'
+    path.write_text(f'from ..owned_publication import {imports}\n', encoding='utf-8')
     if allowed:
         test_domain_modules_import_no_qt_network_or_database(path)
     else:
-        with pytest.raises(AssertionError, match='imports'):
-            test_domain_modules_import_no_qt_network_or_database(path)
-
-
-@pytest.mark.parametrize('name,module,symbol,allowed', [
-    ('inventory_contracts.py', 'acquisition.contracts', 'validate_file_name', True),
-    ('inventory_contracts.py', 'acquisition.service', 'AcquireService', False),
-    ('inventory_csv.py', 'hostile_text', 'replace_hostile', True),
-    ('inventory_csv.py', 'acquisition.transport', 'Transport', False),
-    ('inventory_store.py', 'persistence', 'strict_json', True),
-    ('inventory_store.py', 'persistence', 'ProjectStore', False),
-    ('inventory_store.py', 'persistence', '*', False),
-])
-def test_inventory_sibling_reuse_is_limited_to_documented_symbols(tmp_path, name, module, symbol, allowed):
-    path = tmp_path / name
-    path.write_text(f'from ..{module} import {symbol}\n', encoding='utf-8')
-    if allowed:
-        test_domain_modules_import_no_qt_network_or_database(path)
-    else:
-        with pytest.raises(AssertionError, match='imports'):
+        with pytest.raises(AssertionError):
             test_domain_modules_import_no_qt_network_or_database(path)
 
 
@@ -555,4 +540,45 @@ def test_workspace_destination_preflight_is_exact_helper_import(tmp_path, source
         test_domain_modules_import_no_qt_network_or_database(path)
     else:
         with pytest.raises(AssertionError):
+            test_domain_modules_import_no_qt_network_or_database(path)
+
+
+@pytest.mark.parametrize('name,module,allowed', [
+    ('inventory_qt.py', 'PySide6.QtWidgets', True),
+    ('inventory_qt.py', 'sqlite3', False),
+    ('inventory_qt.py', 'urllib.request', False),
+    ('inventory_service.py', 'sqlite3', False),
+    ('inventory_selection.py', 'sqlite3', True),
+    ('inventory_selection.py', 'socket', False),
+    ('inventory_store.py', 'sqlite3', True),
+    ('inventory_store.py', 'PySide6.QtWidgets', False),
+    ('inventory_csv.py', 'socket', False),
+    ('inventory_contracts.py', 'sqlite3', False),
+])
+def test_named_inventory_adapter_import_boundaries(tmp_path, name, module, allowed):
+    path = tmp_path / name
+    path.write_text(f'import {module}\n', encoding='utf-8')
+    if allowed:
+        test_domain_modules_import_no_qt_network_or_database(path)
+    else:
+        with pytest.raises(AssertionError, match='imports'):
+            test_domain_modules_import_no_qt_network_or_database(path)
+
+
+@pytest.mark.parametrize('name,module,symbol,allowed', [
+    ('inventory_contracts.py', 'acquisition.contracts', 'validate_file_name', True),
+    ('inventory_contracts.py', 'acquisition.service', 'AcquireService', False),
+    ('inventory_csv.py', 'hostile_text', 'replace_hostile', True),
+    ('inventory_csv.py', 'acquisition.transport', 'Transport', False),
+    ('inventory_store.py', 'persistence', 'strict_json', True),
+    ('inventory_store.py', 'persistence', 'ProjectStore', False),
+    ('inventory_store.py', 'persistence', '*', False),
+])
+def test_inventory_sibling_reuse_is_limited_to_documented_symbols(tmp_path, name, module, symbol, allowed):
+    path = tmp_path / name
+    path.write_text(f'from ..{module} import {symbol}\n', encoding='utf-8')
+    if allowed:
+        test_domain_modules_import_no_qt_network_or_database(path)
+    else:
+        with pytest.raises(AssertionError, match='imports'):
             test_domain_modules_import_no_qt_network_or_database(path)

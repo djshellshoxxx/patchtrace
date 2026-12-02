@@ -116,3 +116,25 @@ not use legacy interpretation to bypass a failed production parse.
 Focused regressions: `tests/test_research_qualification_rizin_identity.py`, plus existing adapter/scoring/scorerun
 suites. Use authored JSON, retained native fixture bytes and legacy fixtures; synthetic controls establish this
 gate's behavior, not native accuracy or general producer qualification.
+
+## Selective recovery checkpoint — December 1, 2026
+
+The two identity contracts above are recovered from PR #307 donor
+`58fc130631f602b6e907bb054d30c21d810551d4` onto application candidate
+`4901acb9acb33a31f31459bb7493b90be4af907a`. Ghidriff source originated at
+`740f69a785af908dc605862cc13e9c910a4b866a`; Rizin source originated at
+`9934e0278ab509107f905f24293a4ce403ddaf06` with the native-orphan admission
+follow-up `2b4fbd50e1136a876ffba865cbad86eb6b018627`. Retain existing name-only
+and explicitly named legacy support with the stated limits. Refusals must occur
+before candidate ranking or scoring; duplicate-key validation applies before
+JSON values can be overwritten, and unchanged records still participate in
+identity validation. No case labels, accepted aliases, scoring rules, pins,
+production normalizers or prior scored outcomes change.
+
+Historical native-shape observations above remain donor evidence, not a new
+native qualification. New tests use authored reports and retained fixtures only;
+no native engine, target binary, network acquisition or training is run. The
+application parent, current-source hosted checks and L1/L2/L3 acceptance remain
+separate gates. The old inventory branch stays retained for its remaining QA
+and historical-evidence disposition; this recovery does not establish whole-PR
+equivalence.

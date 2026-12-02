@@ -225,10 +225,11 @@ def _read_record[T: (InventoryImport, SupportImport)](
     if not _exists(ws, table):
         return None
     row = next(_rows(ws, "SELECT CASE WHEN typeof(schema_version)='integer' THEN schema_version END,"
-                     'CASE WHEN length(import_id)=64 THEN import_id END,'
-                     'CASE WHEN length(sha256)=64 THEN sha256 END,'
+                     "CASE WHEN typeof(import_id)='text' AND length(CAST(import_id AS BLOB))=64 THEN import_id END,"
+                     "CASE WHEN typeof(sha256)='text' AND length(CAST(sha256 AS BLOB))=64 THEN sha256 END,"
                      "CASE WHEN typeof(size)='integer' THEN size END,"
-                     'CASE WHEN length(body_sha256)=64 THEN body_sha256 END,'
+                     "CASE WHEN typeof(body_sha256)='text' AND length(CAST(body_sha256 AS BLOB))=64 "
+                     'THEN body_sha256 END,'
                      f'CASE WHEN length(CAST(body AS BLOB))<=? THEN body ELSE NULL END FROM {table} '
                      'WHERE import_id=?', (MAX_RECORD_BYTES, import_id)), None)
     if row is None:
@@ -489,7 +490,8 @@ def _list[T: (InventoryImport, SupportImport)](
         return ()
     # Fetch only identifiers and sizes first: a forged giant row never crosses
     # the SQLite/Python boundary as a JSON string.
-    rows = list(_rows(ws, 'SELECT CASE WHEN length(import_id)=64 THEN import_id END,'
+    rows = list(_rows(ws, "SELECT CASE WHEN typeof(import_id)='text' AND length(CAST(import_id AS BLOB))=64 "
+                      'THEN import_id END,'
                       f'length(CAST(body AS BLOB)) FROM {table} '
                       'ORDER BY import_id LIMIT ? OFFSET ?', (limit, offset)))
     if any(type(import_id) is not str or _SHA.fullmatch(import_id) is None
@@ -530,7 +532,8 @@ def referenced_raw_hashes(ws: WorkspaceStore) -> tuple[str, ...]:
     hashes = set()
     for table in _TABLES:
         if _exists(ws, table):
-            for (sha,) in _rows(ws, f'SELECT DISTINCT CASE WHEN length(sha256)=64 THEN sha256 END FROM {table}'):
+            for (sha,) in _rows(ws, "SELECT DISTINCT CASE WHEN typeof(sha256)='text' "
+                               f'AND length(CAST(sha256 AS BLOB))=64 THEN sha256 END FROM {table}'):
                 if type(sha) is not str or _SHA.fullmatch(sha) is None:
                     raise KbcStoreError('PT-KBC-VERIFY', 'an import raw reference is damaged')
                 hashes.add(sha)

@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="9" skipped="0" tests="13" time="3.891" timestamp="2026-11-28T23:28:39.475475-08:00" hostname="16efdaeb8397"><testcase classname="tests.test_primary_environment_defaults" name="test_primary_backend_configuration_defaults_to_allowlist" time="0.264"><failure message="AssertionError: assert False is True&#10; +  where False = BackendConfig(python_executable='/workspace/scratch/56b664df01ac/patchtrace-env-defaults/../patchtrace-env-defaults-ve...se, env_passthrough=(), bundle=False, retain_gzf=False, symbol_mode='', symbol_pdb_dirs=(), force_identical_diff=False).restrict_env&#10;[+3 more lines; full report in element text]">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-1/test_primary_backend_configura0')
+
+    def test_primary_backend_configuration_defaults_to_allowlist(tmp_path):
+&gt;       assert BackendConfig(sys.executable, str(tmp_path)).restrict_env is True
+E       AssertionError: assert False is True
+E        +  where False = BackendConfig(python_executable='/workspace/scratch/56b664df01ac/patchtrace-env-defaults/../patchtrace-env-defaults-ve...se, env_passthrough=(), bundle=False, retain_gzf=False, symbol_mode='', symbol_pdb_dirs=(), force_identical_diff=False).restrict_env
+E        +    where BackendConfig(python_executable='/workspace/scratch/56b664df01ac/patchtrace-env-defaults/../patchtrace-env-defaults-ve...se, env_passthrough=(), bundle=False, retain_gzf=False, symbol_mode='', symbol_pdb_dirs=(), force_identical_diff=False) = BackendConfig('/workspace/scratch/56b664df01ac/patchtrace-env-defaults/../patchtrace-env-defaults-venv/bin/python', '/tmp/pytest-of-agent/pytest-1/test_primary_backend_configura0')
+E        +      where '/workspace/scratch/56b664df01ac/patchtrace-env-defaults/../patchtrace-env-defaults-venv/bin/python' = sys.executable
+E        +      and   '/tmp/pytest-of-agent/pytest-1/test_primary_backend_configura0' = str(PosixPath('/tmp/pytest-of-agent/pytest-1/test_primary_backend_configura0'))
+
+tests/test_primary_environment_defaults.py:37: AssertionError</failure></testcase><testcase classname="tests.test_primary_environment_defaults" name="test_default_environment_keeps_only_the_consented_network_settings[off]" time="0.001"><failure message="AssertionError: assert not ({'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LD_PRELOAD', ...} &amp; dict_keys(['GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'HTTPS_PROXY', 'https...LATFORM', 'CUSTOM_PRIMARY_MARKER', 'PYTEST_CURRENT_TEST', 'GHIDRA_INSTALL_DIR', 'PYTHONIOENCODING', 'XDG_CONFIG_HOME']))&#10;[+3 more lines; full report in element text]">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-1/test_default_environment_keeps0')
+parent_environment = {'GH_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'GITHUB_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'NVD_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', 'OPENAI_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', ...}
+mode = 'off'
+
+    @pytest.mark.parametrize('mode', ['off', 'local', 'online'])
+    def test_default_environment_keeps_only_the_consented_network_settings(tmp_path, parent_environment, mode):
+        config = BackendConfig(sys.executable, str(tmp_path), symbol_mode=mode,
+                               allow_symbol_downloads=mode == 'online')
+        child = backend._environment(config, tmp_path / 'settings')
+&gt;       assert not set(SECRETS + INJECTION) &amp; child.keys()
+E       AssertionError: assert not ({'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LD_PRELOAD', ...} &amp; dict_keys(['GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'HTTPS_PROXY', 'https...LATFORM', 'CUSTOM_PRIMARY_MARKER', 'PYTEST_CURRENT_TEST', 'GHIDRA_INSTALL_DIR', 'PYTHONIOENCODING', 'XDG_CONFIG_HOME']))
+E        +  where {'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LD_PRELOAD', ...} = set((('GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY') + ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS', 'PYTHONPATH', 'PYTHONHOME', 'LD_PRELOAD')))
+E        +  and   dict_keys(['GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'HTTPS_PROXY', 'https...LATFORM', 'CUSTOM_PRIMARY_MARKER', 'PYTEST_CURRENT_TEST', 'GHIDRA_INSTALL_DIR', 'PYTHONIOENCODING', 'XDG_CONFIG_HOME']) = &lt;built-in method keys of dict object at 0x7fbd3f84ce40&gt;()
+E        +    where &lt;built-in method keys of dict object at 0x7fbd3f84ce40&gt; = {'GH_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'GITHUB_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'NVD_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', 'OPENAI_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', ...}.keys
+
+tests/test_primary_environment_defaults.py:45: AssertionError</failure></testcase><testcase classname="tests.test_primary_environment_defaults" name="test_default_environment_keeps_only_the_consented_network_settings[local]" time="0.001"><failure message="AssertionError: assert not ({'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LD_PRELOAD', ...} &amp; dict_keys(['GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'HTTPS_PROXY', 'https...LATFORM', 'CUSTOM_PRIMARY_MARKER', 'PYTEST_CURRENT_TEST', 'GHIDRA_INSTALL_DIR', 'PYTHONIOENCODING', 'XDG_CONFIG_HOME']))&#10;[+3 more lines; full report in element text]">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-1/test_default_environment_keeps1')
+parent_environment = {'GH_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'GITHUB_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'NVD_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', 'OPENAI_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', ...}
+mode = 'local'
+
+    @pytest.mark.parametrize('mode', ['off', 'local', 'online'])
+    def test_default_environment_keeps_only_the_consented_network_settings(tmp_path, parent_environment, mode):
+        config = BackendConfig(sys.executable, str(tmp_path), symbol_mode=mode,
+                               allow_symbol_downloads=mode == 'online')
+        child = backend._environment(config, tmp_path / 'settings')
+&gt;       assert not set(SECRETS + INJECTION) &amp; child.keys()
+E       AssertionError: assert not ({'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LD_PRELOAD', ...} &amp; dict_keys(['GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'HTTPS_PROXY', 'https...LATFORM', 'CUSTOM_PRIMARY_MARKER', 'PYTEST_CURRENT_TEST', 'GHIDRA_INSTALL_DIR', 'PYTHONIOENCODING', 'XDG_CONFIG_HOME']))
+E        +  where {'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LD_PRELOAD', ...} = set((('GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY') + ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS', 'PYTHONPATH', 'PYTHONHOME', 'LD_PRELOAD')))
+E        +  and   dict_keys(['GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'HTTPS_PROXY', 'https...LATFORM', 'CUSTOM_PRIMARY_MARKER', 'PYTEST_CURRENT_TEST', 'GHIDRA_INSTALL_DIR', 'PYTHONIOENCODING', 'XDG_CONFIG_HOME']) = &lt;built-in method keys of dict object at 0x7fbd3f9acf00&gt;()
+E        +    where &lt;built-in method keys of dict object at 0x7fbd3f9acf00&gt; = {'GH_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'GITHUB_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'NVD_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', 'OPENAI_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', ...}.keys
+
+tests/test_primary_environment_defaults.py:45: AssertionError</failure></testcase><testcase classname="tests.test_primary_environment_defaults" name="test_default_environment_keeps_only_the_consented_network_settings[online]" time="0.001"><failure message="AssertionError: assert not ({'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LD_PRELOAD', ...} &amp; dict_keys(['GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'HTTPS_PROXY', 'https...LATFORM', 'CUSTOM_PRIMARY_MARKER', 'PYTEST_CURRENT_TEST', 'GHIDRA_INSTALL_DIR', 'PYTHONIOENCODING', 'XDG_CONFIG_HOME']))&#10;[+3 more lines; full report in element text]">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-1/test_default_environment_keeps2')
+parent_environment = {'GH_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'GITHUB_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'NVD_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', 'OPENAI_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', ...}
+mode = 'online'
+
+    @pytest.mark.parametrize('mode', ['off', 'local', 'online'])
+    def test_default_environment_keeps_only_the_consented_network_settings(tmp_path, parent_environment, mode):
+        config = BackendConfig(sys.executable, str(tmp_path), symbol_mode=mode,
+                               allow_symbol_downloads=mode == 'online')
+        child = backend._environment(config, tmp_path / 'settings')
+&gt;       assert not set(SECRETS + INJECTION) &amp; child.keys()
+E       AssertionError: assert not ({'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LD_PRELOAD', ...} &amp; dict_keys(['GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'HTTPS_PROXY', 'https...LATFORM', 'CUSTOM_PRIMARY_MARKER', 'PYTEST_CURRENT_TEST', 'GHIDRA_INSTALL_DIR', 'PYTHONIOENCODING', 'XDG_CONFIG_HOME']))
+E        +  where {'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LD_PRELOAD', ...} = set((('GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY') + ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS', 'PYTHONPATH', 'PYTHONHOME', 'LD_PRELOAD')))
+E        +  and   dict_keys(['GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'HTTPS_PROXY', 'https...LATFORM', 'CUSTOM_PRIMARY_MARKER', 'PYTEST_CURRENT_TEST', 'GHIDRA_INSTALL_DIR', 'PYTHONIOENCODING', 'XDG_CONFIG_HOME']) = &lt;built-in method keys of dict object at 0x7fbd3f933a40&gt;()
+E        +    where &lt;built-in method keys of dict object at 0x7fbd3f933a40&gt; = {'GH_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'GITHUB_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'NVD_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', 'OPENAI_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', ...}.keys
+
+tests/test_primary_environment_defaults.py:45: AssertionError</failure></testcase><testcase classname="tests.test_primary_environment_defaults" name="test_actual_fake_engine_child_obeys_the_default_without_explicit_restrict_flag[False]" time="0.068"><failure message="AssertionError: assert not ({'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LD_PRELOAD', ...} &amp; {'AWS_SECRET_ACCESS_KEY', 'CUSTOM_PRIMARY_MARKER', 'GHIDRA_INSTALL_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'HOME', ...})&#10;[+1 more line; full report in element text]">runtime = &lt;test_network_consent_symbols.Runtime object at 0x7fbd3fb941a0&gt;
+parent_environment = {'GH_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'GITHUB_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'NVD_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', 'OPENAI_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', ...}
+online = False
+
+    @pytest.mark.parametrize('online', [False, True])
+    def test_actual_fake_engine_child_obeys_the_default_without_explicit_restrict_flag(
+            runtime, parent_environment, online):
+        _run, child = runtime.run(runtime.config(allow_symbol_downloads=online))
+        seen = {name.upper() for name in child['env']}  # Windows normalizes environment names.
+&gt;       assert not set(SECRETS + INJECTION) &amp; seen
+E       AssertionError: assert not ({'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LD_PRELOAD', ...} &amp; {'AWS_SECRET_ACCESS_KEY', 'CUSTOM_PRIMARY_MARKER', 'GHIDRA_INSTALL_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'HOME', ...})
+E        +  where {'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LD_PRELOAD', ...} = set((('GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY') + ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS', 'PYTHONPATH', 'PYTHONHOME', 'LD_PRELOAD')))
+
+tests/test_primary_environment_defaults.py:58: AssertionError</failure></testcase><testcase classname="tests.test_primary_environment_defaults" name="test_actual_fake_engine_child_obeys_the_default_without_explicit_restrict_flag[True]" time="0.144"><failure message="AssertionError: assert not ({'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LD_PRELOAD', ...} &amp; {'AWS_SECRET_ACCESS_KEY', 'CUSTOM_PRIMARY_MARKER', 'GHIDRA_INSTALL_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'HOME', ...})&#10;[+1 more line; full report in element text]">runtime = &lt;test_network_consent_symbols.Runtime object at 0x7fbd3fb92cf0&gt;
+parent_environment = {'GH_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'GITHUB_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'NVD_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', 'OPENAI_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', ...}
+online = True
+
+    @pytest.mark.parametrize('online', [False, True])
+    def test_actual_fake_engine_child_obeys_the_default_without_explicit_restrict_flag(
+            runtime, parent_environment, online):
+        _run, child = runtime.run(runtime.config(allow_symbol_downloads=online))
+        seen = {name.upper() for name in child['env']}  # Windows normalizes environment names.
+&gt;       assert not set(SECRETS + INJECTION) &amp; seen
+E       AssertionError: assert not ({'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LD_PRELOAD', ...} &amp; {'AWS_SECRET_ACCESS_KEY', 'CUSTOM_PRIMARY_MARKER', 'GHIDRA_INSTALL_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'HOME', ...})
+E        +  where {'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LD_PRELOAD', ...} = set((('GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY') + ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS', 'PYTHONPATH', 'PYTHONHOME', 'LD_PRELOAD')))
+
+tests/test_primary_environment_defaults.py:58: AssertionError</failure></testcase><testcase classname="tests.test_primary_environment_defaults" name="test_fresh_desktop_configuration_uses_restriction_without_writing_settings" time="0.876"><failure message="assert False is True&#10; +  where False = BackendConfig(python_executable='', ghidra_dir='', timeout_seconds=3600, allow_symbol_downloads=False, java_home='', c...se, env_passthrough=(), bundle=False, retain_gzf=False, symbol_mode='', symbol_pdb_dirs=(), force_identical_diff=False).restrict_env&#10;[+2 more lines; full report in element text]">window = &lt;patchtrace.ui.MainWindow(0x37185ac0, name="main") at 0x7fbd3fe02780&gt;
+
+    def test_fresh_desktop_configuration_uses_restriction_without_writing_settings(window):
+        assert not window.settings.contains('backend/restrict_env')
+&gt;       assert window.backend_config().restrict_env is True
+E       assert False is True
+E        +  where False = BackendConfig(python_executable='', ghidra_dir='', timeout_seconds=3600, allow_symbol_downloads=False, java_home='', c...se, env_passthrough=(), bundle=False, retain_gzf=False, symbol_mode='', symbol_pdb_dirs=(), force_identical_diff=False).restrict_env
+E        +    where BackendConfig(python_executable='', ghidra_dir='', timeout_seconds=3600, allow_symbol_downloads=False, java_home='', c...se, env_passthrough=(), bundle=False, retain_gzf=False, symbol_mode='', symbol_pdb_dirs=(), force_identical_diff=False) = backend_config()
+E        +      where backend_config = &lt;patchtrace.ui.MainWindow(0x37185ac0, name="main") at 0x7fbd3fe02780&gt;.backend_config
+
+tests/test_primary_environment_defaults.py:78: AssertionError</failure></testcase><testcase classname="tests.test_primary_environment_defaults" name="test_fresh_setup_dialog_uses_the_same_default_without_writing_settings" time="0.485"><failure message="assert False&#10; +  where False = &lt;built-in method isChecked of PySide6.QtWidgets.QCheckBox object at 0x7fbd3e8c7680&gt;()&#10; +    where &lt;built-in method isChecked of PySide6.QtWidgets.QCheckBox object at 0x7fbd3e8c7680&gt; = &lt;PySide6.QtWidgets.QCheckBox(0x38c75850, name=&quot;setup.restrict_env&quot;) at 0x7fbd3e8c7680&gt;.isChecked&#10; +      where &lt;PySide6.QtWidgets.QCheckBox(0x38c75850, name=&quot;setup.restrict_env&quot;) at 0x7fbd3e8c7680&gt; = &lt;patchtrace.ui.SetupDialog(0x388cdfd0) at 0x7fbd3e7fa580&gt;.restrict_env">window = &lt;patchtrace.ui.MainWindow(0x38088ca0, name="main") at 0x7fbd3e7bbd00&gt;
+qtbot = &lt;pytestqt.qtbot.QtBot object at 0x7fbd3fb92090&gt;
+
+    def test_fresh_setup_dialog_uses_the_same_default_without_writing_settings(window, qtbot):
+        dialog = SetupDialog(window.settings, window)
+        qtbot.addWidget(dialog)
+        qtbot.waitUntil(lambda: dialog._discovery is None, timeout=5000)
+&gt;       assert dialog.restrict_env.isChecked()
+E       assert False
+E        +  where False = &lt;built-in method isChecked of PySide6.QtWidgets.QCheckBox object at 0x7fbd3e8c7680&gt;()
+E        +    where &lt;built-in method isChecked of PySide6.QtWidgets.QCheckBox object at 0x7fbd3e8c7680&gt; = &lt;PySide6.QtWidgets.QCheckBox(0x38c75850, name="setup.restrict_env") at 0x7fbd3e8c7680&gt;.isChecked
+E        +      where &lt;PySide6.QtWidgets.QCheckBox(0x38c75850, name="setup.restrict_env") at 0x7fbd3e8c7680&gt; = &lt;patchtrace.ui.SetupDialog(0x388cdfd0) at 0x7fbd3e7fa580&gt;.restrict_env
+
+tests/test_primary_environment_defaults.py:86: AssertionError</failure></testcase><testcase classname="tests.test_primary_environment_defaults" name="test_saved_explicit_desktop_choice_remains_authoritative[False]" time="0.436" /><testcase classname="tests.test_primary_environment_defaults" name="test_saved_explicit_desktop_choice_remains_authoritative[True]" time="0.492" /><testcase classname="tests.test_primary_environment_defaults" name="test_named_passthrough_keeps_only_the_selected_compatible_extension" time="0.002"><failure message="AssertionError: assert not ({'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'HTTPS_PROXY', 'HTTP_PROXY', 'JAVA_TOOL_OPTIONS', ...} &amp; dict_keys(['GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'HTTPS_PROXY', 'https..., 'HOME', 'QT_QPA_PLATFORM', 'CUSTOM_PRIMARY_MARKER', 'PYTEST_CURRENT_TEST', 'GHIDRA_INSTALL_DIR', 'PYTHONIOENCODING']))&#10;[+3 more lines; full report in element text]">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-1/test_named_passthrough_keeps_o0')
+parent_environment = {'GH_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'GITHUB_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'NVD_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', 'OPENAI_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', ...}
+
+    def test_named_passthrough_keeps_only_the_selected_compatible_extension(tmp_path, parent_environment):
+        config = BackendConfig(sys.executable, str(tmp_path), env_passthrough=('CUSTOM_PRIMARY_MARKER',))
+        child = backend._environment(config)
+        assert child['CUSTOM_PRIMARY_MARKER'] == 'authored-compatible-extension'
+&gt;       assert not set(SECRETS + PROXIES + INJECTION) &amp; child.keys()
+E       AssertionError: assert not ({'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'HTTPS_PROXY', 'HTTP_PROXY', 'JAVA_TOOL_OPTIONS', ...} &amp; dict_keys(['GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'HTTPS_PROXY', 'https..., 'HOME', 'QT_QPA_PLATFORM', 'CUSTOM_PRIMARY_MARKER', 'PYTEST_CURRENT_TEST', 'GHIDRA_INSTALL_DIR', 'PYTHONIOENCODING']))
+E        +  where {'AWS_SECRET_ACCESS_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'HTTPS_PROXY', 'HTTP_PROXY', 'JAVA_TOOL_OPTIONS', ...} = set(((('GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY') + ('HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE')) + ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS', 'PYTHONPATH', 'PYTHONHOME', 'LD_PRELOAD')))
+E        +  and   dict_keys(['GH_TOKEN', 'GITHUB_TOKEN', 'NVD_API_KEY', 'OPENAI_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'HTTPS_PROXY', 'https..., 'HOME', 'QT_QPA_PLATFORM', 'CUSTOM_PRIMARY_MARKER', 'PYTEST_CURRENT_TEST', 'GHIDRA_INSTALL_DIR', 'PYTHONIOENCODING']) = &lt;built-in method keys of dict object at 0x7fbd3e7f07c0&gt;()
+E        +    where &lt;built-in method keys of dict object at 0x7fbd3e7f07c0&gt; = {'GH_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'GITHUB_TOKEN': 'AUTHORED_ENV_REVIEW_SENTINEL', 'NVD_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', 'OPENAI_API_KEY': 'AUTHORED_ENV_REVIEW_SENTINEL', ...}.keys
+
+tests/test_primary_environment_defaults.py:109: AssertionError</failure></testcase><testcase classname="tests.test_primary_environment_defaults" name="test_explicit_external_compatibility_opt_out_is_preserved" time="0.001" /><testcase classname="tests.test_primary_environment_defaults" name="test_explicit_inherit_override_remains_external_only" time="0.001" /></testsuite></testsuites>

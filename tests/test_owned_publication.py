@@ -67,3 +67,50 @@ def test_reuse_validator_failure_is_not_treated_as_permission_to_create(tmp_path
     with pytest.raises(FileNotFoundError, match='dependency'):
         owned.publish_bytes(target, b'new bytes', validate_existing=reject, maximum=100)
     assert target.read_bytes() == b'previous evidence'
+
+
+def test_unverified_anchor_ancestor_replacement_never_creates_foreign_children(tmp_path):
+    selected = tmp_path / 'selected'
+    leaf = selected / 'leaf'
+    leaf.mkdir(parents=True)
+    anchor = owned.directory_anchor(leaf)
+    parked = tmp_path / 'parked-original'
+    selected.rename(parked)
+    selected.mkdir()
+    marker = selected / 'foreign-marker'
+    marker.write_bytes(b'preserve foreign directory contents')
+
+    with pytest.raises((OSError, owned.OwnedPublicationError)):
+        owned.publish_bytes(leaf / 'report.json', b'authored export', anchor=anchor)
+
+    assert set(selected.iterdir()) == {marker}
+    assert marker.read_bytes() == b'preserve foreign directory contents'
+    assert (parked / 'leaf').is_dir() and list((parked / 'leaf').iterdir()) == []
+
+
+def test_new_descendants_can_be_created_below_a_verified_anchor(tmp_path):
+    selected = tmp_path / 'selected'
+    selected.mkdir()
+    anchor = owned.directory_anchor(selected)
+    target = selected / 'new-child' / 'new-leaf' / 'report.json'
+    assert owned.publish_bytes(target, b'authored export', anchor=anchor)
+    assert target.read_bytes() == b'authored export'
+
+
+def test_windows_creation_starts_only_below_the_verified_anchor():
+    from contextlib import ExitStack
+    from pathlib import PureWindowsPath
+
+    win, _ = _windows_calls()
+    opened = []
+    real_open = win.open_child
+
+    def observe(parent, name, *, directory, create):
+        opened.append((name, create))
+        return real_open(parent, name, directory=directory, create=create)
+
+    win.open_child = observe
+    anchor = owned.DirectoryAnchor(PureWindowsPath('C:/selected'), (1, 0, 2))
+    with ExitStack() as stack:
+        win.directory(PureWindowsPath('C:/selected/child/leaf'), stack, create=True, anchor=anchor)
+    assert opened == [('selected', False), ('child', True), ('leaf', True)]

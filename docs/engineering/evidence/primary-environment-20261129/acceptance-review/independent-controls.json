@@ -1,0 +1,28 @@
+{
+  "head": "de2be1b50edcb183ee839987defabae69fb1a4a1",
+  "tree": "39f61d21837b17799fc364b1b745e910e07ec8c3",
+  "base": "665b4c80f20b1993ed3fc9d29747dbd6fd543bfa",
+  "interpreter": "/workspace/scratch/56b664df01ac/patchtrace-env-acceptance-venv/bin/python",
+  "backend_import": "/workspace/scratch/56b664df01ac/patchtrace-env-acceptance/src/patchtrace/backend.py",
+  "controls": [
+    "exact five-file source scope, isolated import and composed-root byte identity",
+    "all original Windows matrix fields and steps preserved in order",
+    "Linux matrix dependency and source-named download have no bypass",
+    "exact Linux installation scalar passes bash syntax check",
+    "actual CLI real positive/restricted children pass without serialized values",
+    "CLI refuses to overwrite an existing receipt",
+    "induced NVD sentinel leak fails using real child observations",
+    "nonboolean child observation fails closed",
+    "Windows CRLF checksum manifest verifies on Linux and altered bytes fail"
+  ],
+  "control_count": 9,
+  "actual_authored_python_children": 4,
+  "source_hashes": {
+    ".github/workflows/live-backend.yml": "a30dd81731e2b839a471983fae7353f90e2032d0be09c765c3c32cb0bf9b0d3c",
+    "docs/modules.md": "eaf4d2790ad2e8acd55f822979dd6c57572c1bddd6804c5922d8b9f4f5e4181f",
+    "tools/live_child_env_check.py": "0d45ce0d68388ba59a052af0ec1a236ecbf3f683bc5aa84ca557a0fa4a537ff9",
+    "tests/test_live_child_env_check.py": "59cb75d4a90e92e5eeaf3a3894dab90934d1cc9f392d3a65393cde0fb5961364",
+    "tests/test_live_child_env_workflow.py": "53dfee3377508e5ae1155ca24db51777bb880e467e096a5e9147493148c75b1b"
+  },
+  "native_windows_or_ghidra_execution": false
+}
