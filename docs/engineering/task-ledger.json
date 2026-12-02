@@ -32,9 +32,9 @@
     "release_ready": false
   },
   "schema": "patchtrace-engineering-task-ledger/1",
-  "updated_at": "2026-11-21T16:09:13.264219+00:00",
+  "updated_at": "2026-12-01",
   "repository": "https://github.com/djshellshoxxx/PatchTrace",
-  "integration_branch": "integration/patchtrace-network-recovery-20261121-837fe",
+  "integration_branch": "integration/primary-environment-defaults-20261129",
   "checkpoint_local_commit": "9610919d29010d53cf00af3b7c38207ffd84f945",
   "starting_candidate": "6b6fcd3597a604212032ffc453477aeb6edc69ff",
   "main_at_discovery": "fdc2696c23bdbfe7668348f25e3b336ce33039f7",
@@ -6396,7 +6396,7 @@
       "docs/engineering/evidence/cycle837fe-network-recovery-20261121/sigstore-tooling-independent-review.json"
     ]
   },
-  "current_handoff": "docs/engineering-handoffs/cycle837fe-combined-pr349-20261121.md",
+  "current_handoff": "docs/engineering/consolidation-20261201.md",
   "previous_session_qualification": {
     "source_commit": "bbdef5a62482bc6e0709f2f5e842d651a4b91a6b",
     "source_tree": "a8ef4316a88ab58619d966744e26b0067d66ff33",
@@ -11932,5 +11932,56 @@
     "current_state_authority": "Live published pull request checks, blocking reviews, expected-head merge result and verified main ancestry.",
     "release_authorized": false,
     "deploy_authorized": false
+  },
+  "consolidation_20261201": {
+    "status": "implemented-reviewed-awaiting-current-head-full-hosted-qualification",
+    "base_main": "9cb7eff21aaf8fc2aca5cf9899a9ce693593f49f",
+    "observed_pr_head": "b51df40087e9b3799dc12630a421fd91bb0dcc65",
+    "pr": 380,
+    "branch": "integration/primary-environment-defaults-20261129",
+    "selected_prs": [
+      373,
+      374,
+      376,
+      377,
+      378,
+      380
+    ],
+    "contained_pilot_pr": 372,
+    "record": "docs/engineering/consolidation-20261201.md",
+    "source_review_tree": "7b3f46b05b5f4334ba3200da70812c27508c5fdf",
+    "previous_ledger_metadata": {
+      "updated_at": "2026-11-21T16:09:13.264219+00:00",
+      "integration_branch": "integration/patchtrace-network-recovery-20261121-837fe",
+      "current_handoff": "docs/engineering-handoffs/cycle837fe-combined-pr349-20261121.md",
+      "release_ready": false,
+      "main_merge_eligible": false
+    },
+    "previous_ledger_sha256": "6a944a35e704da75cae695216d448adfb2c61b74170f5c67e0377198750083a6",
+    "preserved_counts": {
+      "tasks": 130,
+      "notes": 46,
+      "workers": 51,
+      "qualification_history": 3,
+      "continuation_history": 8
+    },
+    "new_completion": "Six Capabilities header explanations and actual-host registry acceptance.",
+    "remaining": "Exact-head full Linux/Windows, Qt/native/package gates; held training/package foundations and manual/native/accuracy gates remain separate.",
+    "refreshed_graph_head": "cdf3fe946ec12f9d8c5de98156c35409b92ffc33",
+    "saved_search_acceptance": {
+      "donor_pr": 310,
+      "donor": "26558cd0723aa5fa6d883f2935ad3c43cef94a86",
+      "result": "49 focused passes; three per-control regressions; four mutations each cause one expected failure; no production change"
+    },
+    "historical_evidence_preserved": {
+      "prs": [
+        313,
+        314
+      ],
+      "files": 23,
+      "bytes": 515785,
+      "manifest": "docs/engineering/evidence/consolidation-20261201/historical-evidence.json",
+      "historical_results_recredited": false
+    }
   }
 }
