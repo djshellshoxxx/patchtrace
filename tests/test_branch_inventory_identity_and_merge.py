@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -70,6 +71,15 @@ class Graph:
     def merge_object(self, tree, *parents, message):
         return self.git("commit-tree", tree, *[item for parent in parents for item in ("-p", parent)],
                         input=message + "\n")
+
+    def tree_with(self, files):
+        self.git("checkout", "-q", "--detach", self.base)
+        for name, data in files.items():
+            (self.repo / name).write_bytes(data)
+        self.git("add", "-A")
+        tree = self.git("write-tree")
+        self.git("reset", "--hard", "-q", self.base)
+        return tree
 
 
 @pytest.fixture
@@ -150,3 +160,66 @@ def test_independent_merge_resolutions_preserve_semantic_review(graph, equal_tre
     assert detail["candidate_unique_merge_commits"] == [donor]
     assert detail["candidate_tip_tree_equal"] is equal_trees
     assert detail["candidate_tip_diff_files"] == ([] if equal_trees else ["content.txt"])
+
+
+def test_merge_path_evidence_ignores_rename_config(graph):
+    candidate_tree = graph.tree_with({"old.txt": b"same bytes\n"})
+    donor_tree = graph.tree_with({"new.txt": b"same bytes\n"})
+    candidate = graph.merge_object(candidate_tree, graph.old, graph.tip, message="candidate resolution")
+    donor = graph.merge_object(donor_tree, graph.tip, graph.old, message="donor resolution")
+    for setting in ("true", "false"):
+        graph.git("config", "diff.renames", setting)
+        row, detail = graph.cli([], tip=donor, candidate=candidate)
+        assert row["category"] == "patch-equivalent-review-required"
+        assert detail["candidate_tip_diff_files"] == ["new.txt", "old.txt"]
+        assert "new.txt" in detail["candidate_net_diff_files"]
+        assert row["delete_safe"] == "no"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX control/newline filenames required")
+def test_merge_path_evidence_preserves_control_characters(graph):
+    candidate_tree = graph.tree_with({"old.txt": b"rename content\n", "left": b"move content\n"})
+    donor_tree = graph.tree_with({"new.txt": b"rename content\n", "left\rname": b"move content\n",
+                                  "line\nname": b"newline\n", "snow-雪.txt": b"unicode\n"})
+    candidate = graph.merge_object(candidate_tree, graph.old, graph.tip, message="candidate resolution")
+    donor = graph.merge_object(donor_tree, graph.tip, graph.old, message="donor resolution")
+    expected_tip = sorted(["old.txt", "left", "new.txt", "left\rname", "line\nname", "snow-雪.txt"])
+    expected_net = sorted(["new.txt", "left\rname", "line\nname", "snow-雪.txt"])
+    net_by_setting = []
+    for setting in ("true", "false"):
+        graph.git("config", "diff.renames", setting)
+        row, detail = graph.cli([], tip=donor, candidate=candidate)
+        assert row["category"] == "patch-equivalent-review-required"
+        assert detail["candidate_tip_diff_files"] == expected_tip
+        assert set(expected_net).issubset(detail["candidate_net_diff_files"])
+        net_by_setting.append(detail["candidate_net_diff_files"])
+        assert row["delete_safe"] == "no"
+    assert net_by_setting[0] == net_by_setting[1]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX raw filename bytes required")
+def test_non_utf8_git_path_is_lossless_in_json_note(graph):
+    invalid = os.fsdecode(b"invalid-\xff.txt")
+    donor_tree = graph.tree_with({invalid: b"raw bytes\n"})
+    candidate_tree = graph.tree_with({})
+    candidate = graph.merge_object(candidate_tree, graph.old, graph.tip, message="candidate resolution")
+    donor = graph.merge_object(donor_tree, graph.tip, graph.old, message="donor resolution")
+    row, detail = graph.cli([], tip=donor, candidate=candidate)
+    assert detail["candidate_tip_diff_files"] == [invalid]
+    assert invalid in detail["candidate_net_diff_files"]
+    assert os.fsencode(detail["candidate_tip_diff_files"][0]) == b"invalid-\xff.txt"
+    assert "\\udcff" in row["note"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX carriage-return filename required")
+def test_unmatched_patch_path_keeps_carriage_return(graph):
+    graph.git("checkout", "-q", "--detach", graph.tip)
+    (graph.repo / "patch\rname").write_bytes(b"change\n")
+    graph.git("add", "-A")
+    graph.git("commit", "-qm", "patch with carriage return")
+    tip = graph.git("rev-parse", "HEAD")
+    row, detail = graph.cli([], tip=tip)
+    assert row["category"] == "unresolved"
+    assert "patch\rname" in detail["unmatched_patch_files"]
+    assert "patch\nname" not in detail["unmatched_patch_files"]
+    assert "patch\rname" in detail["candidate_net_diff_files"]

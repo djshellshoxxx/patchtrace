@@ -43,6 +43,7 @@ class Git:
     def __init__(self, repo: Path):
         self.repo = repo
         self._cache: dict[tuple[str, ...], str] = {}
+        self._path_cache: dict[tuple[str, ...], list[str]] = {}
 
     def read(self, *args: str) -> str:
         if args in self._cache:
@@ -54,6 +55,18 @@ class Git:
         )
         self._cache[args] = result.stdout
         return result.stdout
+
+    def read_paths(self, *args: str) -> list[str]:
+        """Read Git's NUL-delimited path bytes without newline or locale conversion."""
+        if args not in self._path_cache:
+            result = subprocess.run(
+                ["git", "-C", str(self.repo), *args], check=True,
+                capture_output=True, timeout=120,
+                env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1"},
+            )
+            self._path_cache[args] = [part.decode("utf-8", "surrogateescape")
+                                      for part in result.stdout.split(b"\0") if part]
+        return self._path_cache[args]
 
     def commit(self, ref: str) -> str:
         if ref.startswith("-"):
@@ -208,9 +221,9 @@ def inventory(
         in_main, in_candidate = tip in main_history, tip in candidate_history
         changed_files: set[str] = set()
         for sha in unmatched:
-            changed_files.update(filter(None, git.read(
-                "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", sha,
-            ).split("\0")))
+            changed_files.update(git.read_paths(
+                "diff-tree", "--no-renames", "--root", "--no-commit-id", "--name-only", "-r", "-z", sha,
+            ))
         reviewed_port = REVIEWED_PORTS.get(tip) if candidate == REVIEWED_CANDIDATE else None
         retained_stack = bool(set(policy_numbers) & STACK_PRS and tip in survivor_history)
         category = disposition(in_main, in_candidate, unmatched, policy_numbers, branch, files=changed_files,
@@ -224,9 +237,9 @@ def inventory(
             "main_unmatched_nonmerge": main_unmatched, "main_equivalent_nonmerge": main_equivalent,
             "candidate_unmatched_nonmerge": unmatched, "candidate_equivalent_nonmerge": equivalent,
             "unmatched_patch_files": sorted(changed_files),
-            "candidate_net_diff_files": sorted(filter(None, git.read(
-                "diff", "--name-only", "-z", candidate_base, tip,
-            ).split("\0"))),
+            "candidate_net_diff_files": sorted(git.read_paths(
+                "diff", "--no-renames", "--name-only", "-z", candidate_base, tip,
+            )),
             "pull_requests": [{
                 "number": pull["number"], "state": pull["state"],
                 "head": pull["head"]["sha"], "base": pull["base"]["sha"],
@@ -243,9 +256,9 @@ def inventory(
                     "rev-list", "--merges", f"{candidate}..{tip}",
                 ).splitlines()),
                 "candidate_tip_tree_equal": candidate_tree == tip_tree,
-                "candidate_tip_diff_files": [] if candidate_tree == tip_tree else sorted(filter(None, git.read(
-                    "diff", "--name-only", "-z", candidate, tip,
-                ).split("\0"))),
+                "candidate_tip_diff_files": [] if candidate_tree == tip_tree else sorted(git.read_paths(
+                    "diff", "--no-renames", "--name-only", "-z", candidate, tip,
+                )),
             })
         if reviewed_port:
             detail["scoped_port_review"] = {
