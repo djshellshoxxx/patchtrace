@@ -142,9 +142,9 @@ def make_compile_checker(tools: Toolchain | None = None, *, flags: Sequence[str]
 
 
 _ASM_LABEL = re.compile(r'\.L[\w.$]+')
-# Clang/COFF quotes MSVC-decorated string constants ("??_C@...") unlike ELF labels.
+# Clang/COFF may emit MSVC-decorated string constants (??_C@...) with or without quotes.
 # The complete RIP-relative symbol is address metadata even when its spelling or length changes.
-_ASM_SYMBOL = re.compile(r'(?:"[^"]+"|[\w.$@]+)(?:[+-]\d+)?(?=\(%rip\))')
+_ASM_SYMBOL = re.compile(r'(?:"[^"\r\n]+"|[\w.$@?]+)(?:[+-]\d+)?(?=\(%rip\))')
 _ASM_BRANCH = re.compile(r'^(call\w*|j\w+)\s+\S+$')
 
 
