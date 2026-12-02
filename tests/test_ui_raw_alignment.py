@@ -76,6 +76,7 @@ def test_opt_in_copy_binary_base64_and_span_navigation(window, qtbot):
     window.mode.setCurrentIndex(5)
     assert not controller.active() and controller.result is None
     assert not controller.menus['older'].isVisible()
+    qtbot.waitUntil(lambda: window.views['older'].toPlainText().startswith('TVo'), timeout=10000)
     assert window.views['older'].toPlainText().startswith('TVo')
     assert window.raw_page.isVisibleTo(window)
 
@@ -87,6 +88,7 @@ def test_public_raw_navigation_exits_paired_mode(window, qtbot):
     qtbot.waitUntil(lambda: controller.result is not None)
     window.panels.port.show_raw_offset('older', 0)
     assert not controller.active() and controller.result is None
+    qtbot.waitUntil(lambda: window.views['older'].toPlainText().startswith('00000000'), timeout=10000)
     assert window.views['older'].toPlainText().startswith('00000000')
 
 
