@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ..models import FunctionMatch
-from ..secondary.contracts import RZDIFF_ORIENTATION_WARNING, rzdiff_orientation_unverified
 from ..secondary.reconcile import Reconciliation, ReconciliationReport
 
 FEATURE_SCHEMA = 'features/1'
@@ -180,14 +179,14 @@ def extract(match: FunctionMatch, reports: Iterable[ReconciliationReport],
 
     def abstain(status: RowStatus, reason: str) -> FeatureRow:
         return FeatureRow(match.id, status, None, (), (), versions, reason)
-    if any(r.engine == 'rz-diff' and rzdiff_orientation_unverified(r.engine_version) for r in reports):
-        return abstain('not-comparable', RZDIFF_ORIENTATION_WARNING)
     if len(match.older) > 1 or len(match.newer) > 1 or any(r.status == 'not-comparable' for r in rows.values()):
         return abstain('not-comparable', 'many-to-many or unparsable endpoints')
     if any(r.status == 'disagreement' for r in rows.values()):
         return abstain('contested', 'an engine pairs an endpoint differently; manual review')
     if not match.older or not match.newer:
-        return abstain('one-sided', 'added/removed function has no counterpart to judge')
+        if match.category in ('added', 'removed'):
+            return abstain('one-sided', 'added/removed function has no counterpart to judge')
+        return abstain('one-sided', f'one-sided {match.category} row: no pairing to judge')
     engines = sorted(e for e, r in rows.items() if r.status == 'agreement' and e in ENGINE_FAMILY)
     profile = '+'.join(['G'] + sorted(ENGINE_FAMILY[e] for e in engines))
     profile = {'G+R+B': 'G+B+R'}.get(profile, profile)

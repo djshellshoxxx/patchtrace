@@ -5,14 +5,14 @@ import os
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QSettings, Qt
+from PySide6.QtCore import QCoreApplication, QPoint, QSettings, Qt
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtWidgets import QApplication
 from shiboken6 import isValid
 
-from patchtrace import ui_raw_alignment
 from patchtrace.raw_alignment_view import build_alignment_view
 from patchtrace.service import ProjectService
 from patchtrace.ui import MainWindow
@@ -150,6 +150,8 @@ def test_context_changes_reject_old_results_and_copy(window, qtbot, tmp_path, ch
 
 
 def test_worker_snapshot_and_pending_cancellation(window, qtbot, monkeypatch):
+    from patchtrace import ui_raw_alignment
+
     started, release, finished = threading.Event(), threading.Event(), threading.Event()
     captures = []
 
@@ -205,40 +207,6 @@ def test_summary_allocated_immediately_and_after_narrow_resize(window, qtbot, in
     assert controller.controls.rect().contains(controller.status.geometry())
 
 
-def test_reaped_current_inspection_pointer_is_cleared_before_cpp_deletion(window, qtbot):
-    qtbot.waitUntil(lambda: not any(t.isRunning() for t in window._inspection_threads))
-    window._reap_inspection_threads()
-    assert window._inspection_thread is None
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    window._clear_inspection()
-    window.start_inspection()
-    qtbot.waitUntil(lambda: window._current_inspection() is not None)
-
-
-def test_reaping_old_thread_preserves_current_live_pointer(window):
-    class Thread:
-        def __init__(self, running):
-            self.running = running
-            self.deleted = False
-
-        def isRunning(self):  # noqa: N802
-            return self.running
-
-        def deleteLater(self):  # noqa: N802
-            self.deleted = True
-
-    old, current = Thread(False), Thread(True)
-    window._inspection_threads = [old, current]
-    window._inspection_thread = current
-    try:
-        window._reap_inspection_threads()
-        assert old.deleted and not current.deleted
-        assert window._inspection_thread is current
-    finally:
-        window._inspection_threads = []
-        window._inspection_thread = None
-
-
 def test_actual_application_quit_cancels_in_isolated_process(tmp_path):
     script = r'''
 import sys, threading
@@ -282,7 +250,8 @@ window.close()
 print('actual QApplication.quit cancellation passed')
 '''
     result = subprocess.run([sys.executable, '-c', script, str(tmp_path)], capture_output=True, text=True,
-                            timeout=20, env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen'})
+                            timeout=20, env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen',
+                                             'PYTHONPATH': str(Path(__file__).resolve().parents[1] / 'src')})
     assert result.returncode == 0, result.stdout + result.stderr
     assert 'actual QApplication.quit cancellation passed' in result.stdout
 

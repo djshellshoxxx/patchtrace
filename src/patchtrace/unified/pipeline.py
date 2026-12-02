@@ -42,6 +42,7 @@ from pydantic import ValidationError
 
 from ..artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
 from ..backend import BackendConfig
+from ..diaphora.service import stored_sets as stored_diaphora_sets
 from ..enrichment.contracts import EnrichmentError
 from ..enrichment.storage import EnrichmentStore, Guard
 from ..ingestion import safe_path
@@ -51,7 +52,7 @@ from ..secondary.binexport_run import (  # C3's OOM rule and spawn recipe
     worker_argv,
     worker_env,
 )
-from ..secondary.store import current_sets
+from ..secondary.store import analysis_sets
 from . import keys, store
 from .addressing import AddressMap, PeLayout, layout_from_reader
 from .compute import Identity, plan_identity, run_request
@@ -76,6 +77,7 @@ from .limits import DEFAULT_LIMITS, ERROR_CODES, Budget, BudgetExhausted, Unifie
 from .registry import REGISTRY, Registry
 from .sources import (
     GhidriffRun,
+    LoadedDiaphora,
     LoadedSecondary,
     RawGhidriff,
     SnapshotMatch,
@@ -83,7 +85,8 @@ from .sources import (
     snapshot_from_project,
     write_snapshot,
 )
-from .sources.ghidriff import MAX_RAW_BYTES
+from .sources.diaphora import write_loaded as write_diaphora
+from .sources.ghidriff import MAX_RAW_BYTES, load_raw
 from .sources.secondary import write_loaded
 
 __all__ = ['ALL_SOURCES', 'PlacedIr', 'Plan', 'RunReport', 'StageEvent', 'UnifiedOptions', 'UnifiedRequest',
@@ -93,6 +96,7 @@ __all__ = ['ALL_SOURCES', 'PlacedIr', 'Plan', 'RunReport', 'StageEvent', 'Unifie
 
 SECONDARY_ENGINES = ('bindiff', 'rz-diff')
 MODE_S0, MODE_IR = 's0', 'ir'
+WORKER_GRACE_S = 30   # the child's own deadline precedes the parent's kill by this much (at most a quarter of the timeout)
 RUN_STATUS = {'PT-UNIFIED-CANCEL': 'cancelled', 'PT-UNIFIED-TIMEOUT': 'timeout', 'PT-UNIFIED-UNSUPPORTED': 'unsupported'}
 IR_ASYMMETRIC = ('The ProgramIR of the two sides was produced differently (producer, mode, options or symbols), so '
                  'the result uses stored engine outputs only.')
@@ -143,6 +147,10 @@ class Plan:
     ir: tuple[PlacedIr, PlacedIr] | None = None     # older, newer; None = S0 mode
     ir_note: str | None = None                      # why placed sidecars were not used (a warning of the report)
     residual: bool = True
+    raw_verdict: str | None = None                  # the worker's own classification of a raw output that hashed fine
+    use_ir: bool = True                             # what the run asked for; `ir` says what it got (None: S0)
+    diaphora: tuple[LoadedDiaphora, ...] = ()       # stored `diaphora-matches` sets (06 s5); () leaves every id unchanged
+    raw_identity: tuple[str | None, str | None] = (None, None)   # the raw document's own sides (A-28), from `load_raw`
     _identity_inputs: SourceInputs | None = field(default=None, init=False, compare=False, repr=False)
 
     @property
@@ -164,14 +172,19 @@ class Plan:
     def ir_digests(self) -> tuple[str, str] | None:
         return None if self.ir is None else (self.ir[0].content_digest, self.ir[1].content_digest)
 
+    def ir_keys(self) -> tuple[str, str] | None:
+        return None if self.ir is None else (self.ir[0].ir_key, self.ir[1].ir_key)
+
     def addr(self) -> AddressMap:
         return AddressMap(self.older_layout, self.newer_layout)
 
     def inputs(self, matches: Iterable[SnapshotMatch] | None = None, raw_status: str | None = None) -> SourceInputs:
-        raw = RawGhidriff(status=raw_status or self.raw_status, sha256=self.raw_sha256)  # type: ignore[arg-type]
+        raw = RawGhidriff(status=raw_status or self.raw_verdict or self.raw_status, sha256=self.raw_sha256,  # type: ignore[arg-type]
+                          older_sha256=self.raw_identity[0], newer_sha256=self.raw_identity[1])
         inputs = SourceInputs(older_sha256=self.older_sha256, newer_sha256=self.newer_sha256,
                               run=GhidriffRun(self.run_id, self.backend_version, raw),
-                              matches=self.manual if matches is None else tuple(matches), secondary=self.secondary)
+                              matches=self.manual if matches is None else tuple(matches), secondary=self.secondary,
+                              diaphora=self.diaphora)
         if matches is None and self._identity_inputs is not None:
             # This exact immutable plan owns the completed digest; replace() drops its private cache.
             object.__setattr__(inputs, '_manual_digest', self._identity_inputs._manual_digest)
@@ -313,12 +326,24 @@ def _stored_sets(service, sources: tuple[str, ...], pair: tuple[str, str] | None
     if not wanted:
         return ()
     try:
-        rows = current_sets(EnrichmentStore(service.store), pair=pair)
+        rows = analysis_sets(EnrichmentStore(service.store), pair=pair)
     except (EnrichmentError, sqlite3.Error, ValueError):
         raise fail('PT-UNIFIED-STORE', 'secondary-unreadable') from None
     return tuple(LoadedSecondary.from_verified_body(entry.id, match_set, entry.body_json, entry.body_sha256)
                  if entry.body_json is not None and entry.body_sha256 is not None else LoadedSecondary(entry.id, match_set)
                  for entry, match_set in rows if match_set.engine in wanted)
+
+
+def _stored_diaphora(service, sources: tuple[str, ...]) -> tuple[LoadedDiaphora, ...]:
+    """Owner thread, read-only: the project's valid `diaphora-matches` sets for the current pair and run. The store
+    rows are re-validated by `diaphora.service.stored_sets`; no `.diaphora` file is ever opened."""
+    if 'diaphora' not in sources:
+        return ()
+    try:
+        rows = stored_diaphora_sets(service)
+    except (EnrichmentError, sqlite3.Error, ValueError):
+        raise fail('PT-UNIFIED-STORE', 'diaphora-unreadable') from None
+    return tuple(sorted((LoadedDiaphora(entry.id, match_set) for entry, match_set in rows), key=lambda s: s.entry_id))
 
 
 def _producer(manifest: ProgramIrManifest) -> tuple:
@@ -361,12 +386,14 @@ def capture_plan(service, sources: Iterable[str] = ALL_SOURCES, *, limits: Unifi
     manual = snapshot_from_project(project, run.id, limits, manual_only=True)
     sides = {a.side: a.sha256 for a in project.artifacts}
     secondary = _stored_sets(service, chosen, (sides['older'], sides['newer']) if {'older', 'newer'} <= sides.keys() else None)
+    diaphora = _stored_diaphora(service, chosen)
     placed, note = (_find_ir(service.root, run.id, (sides['older'], older), (sides['newer'], newer)) if use_ir
                     else (None, None))
     return Plan(project_id=project.id, revision=project.revision, run_id=run.id, raw_sha256=run.raw_sha256,
                 raw_path=raw_path, raw_status=raw_status, backend_version=str(run.backend_version)[:64],
                 older_sha256=sides['older'], newer_sha256=sides['newer'], older_layout=older, newer_layout=newer,
-                sources=chosen, secondary=secondary, manual=manual, ir=placed, ir_note=note, residual=residual)
+                sources=chosen, secondary=secondary, manual=manual, ir=placed, ir_note=note, residual=residual,
+                diaphora=diaphora, use_ir=use_ir)
 
 
 def resolve_plan(plan: Plan, *, limits: UnifiedLimits = DEFAULT_LIMITS, registry: Registry = REGISTRY,
@@ -374,6 +401,14 @@ def resolve_plan(plan: Plan, *, limits: UnifiedLimits = DEFAULT_LIMITS, registry
     """Pure task work over validated captures; never accesses the project or trusts a transported digest."""
     budget = budget or Budget()
     budget.check()
+    if plan.raw_status == 'ok' and plan.raw_verdict is None and plan.raw_path is not None:
+        # The capture only hashed the file; the worker also shape-checks it (`load_raw`: no `address_matches` is
+        # `missing`, a malformed table `unparsable`) and those give other source refs. Predict the id it will publish.
+        # Judged against the plan's current sides, as the worker does (A-28: a document of other inputs is `identity-mismatch`).
+        loaded = load_raw(plan.raw_path, plan.raw_sha256, limits, (plan.older_sha256, plan.newer_sha256))
+        plan = dataclasses.replace(plan, raw_verdict=loaded.status,
+                                   raw_identity=(loaded.older_sha256, loaded.newer_sha256))
+        budget.check()
     inputs = plan.inputs()
     prior = None if previous is None else previous._identity_inputs
     if prior is not None and prior._manual_digest is not None and len(prior.matches) == len(inputs.matches):
@@ -385,7 +420,7 @@ def resolve_plan(plan: Plan, *, limits: UnifiedLimits = DEFAULT_LIMITS, registry
             budget.check()
             object.__setattr__(inputs, '_manual_digest', prior._manual_digest)
     identity = plan_identity(inputs, plan.addr(), plan.sources, registry, limits, ir=plan.ir_digests(),
-                             residual=plan.residual, budget=budget)
+                             ir_keys=plan.ir_keys(), residual=plan.residual, budget=budget)
     budget.check()
     resolved = dataclasses.replace(plan, identity=identity)
     object.__setattr__(resolved, '_identity_inputs', inputs)
@@ -454,6 +489,14 @@ def prepare(service, options: UnifiedOptions | None = None, *, limits: UnifiedLi
 
 # --- execute (no SQLite; any thread) ------------------------------------------------------------------------------
 
+def worker_budget_seconds(timeout_s: int) -> int:
+    """The deadline the child works to. The parent kills the process tree at `timeout_s` after the spawn, but the
+    child's clock starts only after its interpreter booted and its inputs were read, so an equal budget would always
+    lose that race and U7-06's partial result (a spent deadline after the ladder) could never be written; the child
+    therefore stops `WORKER_GRACE_S` earlier (at most a quarter of the timeout)."""
+    return max(1, timeout_s - min(WORKER_GRACE_S, timeout_s // 4))
+
+
 def _write_request(request: UnifiedRequest, private: Path) -> Path:
     plan = request.plan
     snapshot_path = private / 'matches.jsonl'
@@ -463,6 +506,11 @@ def _write_request(request: UnifiedRequest, private: Path) -> Path:
         path = private / f'secondary-{index}.json'
         sha, length = write_loaded(path, loaded)
         files.append(WorkerFile(path=str(path), sha256=sha, size=length))
+    diaphora_files = []
+    for index, loaded in enumerate(sorted(plan.diaphora, key=lambda s: s.entry_id)):
+        path = private / f'diaphora-{index}.json'
+        sha, length = write_diaphora(path, loaded)
+        diaphora_files.append(WorkerFile(path=str(path), sha256=sha, size=length))
     req = WorkerRequest(
         older_sha256=plan.older_sha256, newer_sha256=plan.newer_sha256,
         older_layout=WorkerLayout(image_base=plan.older_layout.image_base,
@@ -473,9 +521,9 @@ def _write_request(request: UnifiedRequest, private: Path) -> Path:
         raw_status=plan.raw_status,  # type: ignore[arg-type]
         raw_path=str(plan.raw_path) if plan.raw_path is not None and plan.raw_status == 'ok' else None,
         snapshot=WorkerFile(path=str(snapshot_path), sha256=digest, size=size), snapshot_lines=lines,
-        secondary=tuple(files), sources=plan.sources,  # type: ignore[arg-type]
+        secondary=tuple(files), diaphora=tuple(diaphora_files), sources=plan.sources,  # type: ignore[arg-type]
         report_path=str(private / 'report.json'), progress_path=str(private / 'progress.json'),
-        budget_seconds=request.timeout_s, residual=plan.residual, **_ir_fields(request))
+        budget_seconds=worker_budget_seconds(request.timeout_s), residual=plan.residual, **_ir_fields(request))
     request_path = private / 'request.json'
     request_path.write_text(req.model_dump_json(), encoding='utf-8')
     return request_path
@@ -715,6 +763,9 @@ def execute(request: UnifiedRequest, cancel: threading.Event | None = None,
         error = fail('PT-UNIFIED-LIMIT', 'worker-oom')
     except Exception as exc:  # noqa: BLE001 - class name only, never the message (01 s6)
         error = fail('PT-UNIFIED-INTERNAL', type(exc).__name__)
+    except BaseException:   # an interrupt or exit: no staging directory may outlive it (the sweep takes a day)
+        _discard(staged)
+        raise
     finally:
         _discard(private)
     if error is not None or report is None:
@@ -731,6 +782,9 @@ def _provenance(request: UnifiedRequest, config_digest: str | None) -> dict[str,
     out = {'mode': request.plan.mode, 'engine_version': keys.ENGINE_VERSION, 'sources': ','.join(request.plan.sources),
            'worker': 'child' if request.isolate else 'in-process',
            'python': '.'.join(str(n) for n in sys.version_info[:3]), 'registry': REGISTRY.digest()[:16]}
+    # the options the result was asked for: the read model judges staleness against the plan of these (GUI-09)
+    out['use_ir'] = 'yes' if request.plan.use_ir else 'no'
+    out['residual'] = 'yes' if request.plan.residual else 'no'
     if config_digest:
         out['config'] = config_digest[:16]
     return out
@@ -774,6 +828,8 @@ def cached(service, request: UnifiedRequest, *, enrichment: EnrichmentStore | No
     hit = store.cached_result(enrichment, request.plan.result_id, limits)  # a damaged result is a miss, not an error
     if hit is None or hit.manifest is None or hit.directory is None or (hit.entry is not None and hit.entry.stale):
         return None
+    if store.is_timeout_partial(hit.manifest):
+        return None     # the deadline, not the inputs, cut it short: compute again (publish may replace it)
     t = time.monotonic()
     stages = [StageRecord(stage='prepare', status='ok', duration_ms=request.prepare_ms), _stage('cache', t)]
     warnings = _record(enrichment, service, request, status='cached', result_id=hit.manifest.result_id, error=None,
@@ -797,7 +853,8 @@ def publish(service, request: UnifiedRequest, output: WorkerOutput, *, enrichmen
                                   duration_ms=output.compute_ms))
         stages.extend(output.stages)
         expected = plan_identity(plan.inputs(raw_status=report.raw_status or plan.raw_status), plan.addr(),
-                                 plan.sources, REGISTRY, limits, ir=plan.ir_digests(), residual=plan.residual)
+                                 plan.sources, REGISTRY, limits, ir=plan.ir_digests(), ir_keys=plan.ir_keys(),
+                                 residual=plan.residual)
         if report.result_id != expected.result_id:
             raise fail('PT-UNIFIED-STORE', 'result-id-mismatch')
         t = time.monotonic()

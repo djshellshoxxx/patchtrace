@@ -58,6 +58,22 @@ Timestamps, display preferences and absolute paths are never hashed. Existing pr
 
 `SourceLocation`: `side`, `artifact_id`, `run_id`, `function_id`, `representation` (`decompiled|assembly|metadata`), `start_line`, `end_line` (1-based inclusive, `end >= start`), `excerpt_sha256` (SHA-256 of the exact UTF-8 lines joined by `\n`), optional `address` (int ≥ 0; 0 is valid; null = unknown). Before navigation or save, `validate_location(project, loc)` checks artifact/run/function ownership, side, line bounds and excerpt hash. Implemented as `views.validate_location(project_or_run_view, loc)` (`PT-ENRICH-OWNERSHIP` / `PT-ENRICH-STALE`; SPEC-07h Phase D amendment).
 
+### Desktop signal activation, 2026-11-27 (P2-NAV-1)
+
+Each activation of a stored signal must validate its current SourceLocation with
+`views.validate_location` before changing the display mode, cursor or selection.
+Its function, run, artifact and side must also belong to the currently selected
+pairing; a valid location elsewhere in the same project/run cannot be borrowed.
+The current signal action supports decompiled text only; assembly and metadata
+locations are explicitly unavailable through this action and must not be
+substituted with decompiled text. Unknown or mismatched function/run/artifact/side/
+address and stale line/excerpt bindings leave the existing view untouched and
+produce a plain diagnosis bounded to 300 characters. Address zero is valid.
+Successful activation retains the existing representation switch and line reveal.
+Every activation rechecks current project evidence; no previously successful
+navigation certifies a later one. This boundary changes no score, persisted
+signal, interpretation or project record.
+
 ## 5. B1 change signals (`signals.py`)
 
 Input: `MatchView` (immutable): pairing id, match id, category, older/newer function views (id, artifact id, run id, code lines, assembly lines or None), diff hunks from `alignment.diff_hunks`. Detectors only inspect lines inside changed hunks plus a bounded 6-line window of context for linkage.
@@ -126,6 +142,8 @@ Derived-stage cache keyed by stage identity (§3). Raw cache keyed by ordered ar
 
 Layout: `<cache>/v1/<stage>/<key[:2]>/<key>/` with `payload`, `manifest.json` written last (strict: key, stage, size, sha256, inputs, created), `complete` marker implied by manifest. Private same-volume staging `<cache>/v1/.staging-<uuid>`; `os.replace` publish; lock file per key via `O_EXCL` with owner pid+host+nonce; stale lock recovery only when the owning pid is provably dead on this host. Corrupt entries move to `<cache>/v1/quarantine/`. Budget default 20 GiB, raw JSON ≤ 100 MiB, LRU eviction by manifest access time excluding leased entries. Admission failure never fails analysis. `no_cache` = no reads/writes; `refresh` bypasses reads for the selected stage and descendants; both together invalid. The cache module bypasses exactly the stage names it is given; the pipeline expands descendants (`signals` → `wil` → `ranking` → `contextual`; only `signals` and `wil` are cached today, so CLI `--refresh` passes both). Cache hits create a new project-owned run with copied, re-validated raw output.
 
+Cache manifests are UTF-8 strict JSON: duplicate keys at every object level and nonfinite numbers are corrupt entries. The serialized manifest is bounded to 1 MiB on both admission and read; oversized admission returns False before acquiring locks, evicting entries or publishing files.
+
 LRU clock: a hit updates the manifest file's mtime (content and hash unchanged); prune orders by mtime. atime is not used (unreliable on noatime mounts). Within-process orphan locks/staging are recognised by an unregistered nonce for the live pid. Raw-key payload: `raw-cache` identity (§3). Only fully `complete` stage values are admitted; a cache hit is served only after every record re-derives against the live views (pairing set, match ID, function/side/artifact/run ownership, excerpt hash), otherwise it is a miss.
 
 ## 10. Persistence
@@ -140,17 +158,61 @@ Retention (SPEC-07h H1; no schema change, additive meta key `retention_version='
 
 ## 12. Analysis profiles (shared nonsecret settings)
 
-Status: implemented 2026-10-12 and extended 2026-10-22 (`enrichment/profiles.py`, Setup → Profiles, CLI `--profile` on rank/flags/correlate). Storage: `<settings-file dir>/profiles` for file-backed settings, otherwise `%APPDATA%\PatchTrace\profiles` (Windows), `~/Library/Preferences/PatchTrace/profiles` (macOS), `$XDG_CONFIG_HOME` or `~/.config/PatchTrace/profiles` (Linux). Profile rows are loaded by config digest **and** WIL stage ID (the config digest excludes the feature filter). Symbol policy: Setup defines the maximum mode; profiles may narrow `online` to `local` or `disabled`, `local` to `disabled`, or `online` to `local`, but cannot enable symbols beyond Setup. The default profile follows Setup directly. Online mode still requires the explicit Setup consent.
+Status: implemented 2026-10-12 and extended 2026-10-22 (`enrichment/profiles.py`, Setup → Profiles, CLI `--profile` on rank/flags/correlate). Storage: `<settings-file dir>/profiles` for file-backed settings, otherwise `%APPDATA%\PatchTrace\profiles` (Windows), `~/Library/Preferences/PatchTrace/profiles` (macOS), `$XDG_CONFIG_HOME` or `~/.config/PatchTrace/profiles` (Linux). Profile rows are loaded by config digest **and** WIL stage ID (the config digest excludes the feature filter). Symbol policy: Setup defines the maximum mode; profiles may narrow `online` to `local` or `disabled`, `local` to `disabled`, or `online` to `local`, but cannot enable symbols beyond Setup. The default profile follows Setup directly. Online mode still requires the explicit Setup consent. Amendment 2026-11-11: profiles are also managed headless with `patchtrace profile list|show|validate|save|delete` over the same `ProfileStore`; the contract is `docs/specs/cli-profile-doctor-runtime.md` section 2.
 
 `AnalysisProfile` (strict, versioned `profile/1`, stored as JSON in the desktop settings directory, never in the project and never containing secrets): `name` (1–64 chars), `weights` (exactly the eight detector IDs, integers 0–100), `enabled` (subset of the eight), `feature_ids` (≤ 256 uint32 or null), `symbol_policy` (`disabled|local|online`; `local` permits matching PDBs from Setup folders without network), `cve_providers` (subset of `nvd,msrc`), `snapshot_max_age_days` (1–3650), `cache_dir` (absolute path or null), `cache_budget_gib` (1–1024). A built-in read-only `default` profile equals `RankingConfig()` with no feature filter. Identity: `profile_digest = domain_id('analysis-profile', 1, semantic fields)`; `name`, `cache_dir` and budget are presentation/operational and excluded. Adding `local` introduces a new digest value while preserving all existing `disabled`/`online` digests. Of the profile data, QSettings keeps only the selected profile name; the rest of the app's settings (engine paths, run policy, provider preferences and presentation) are also in QSettings and are inventoried in `docs/specs/app-settings.md` section 1. No credential is stored there.
 
 Behavior: Setup gains a Profiles tab (create/duplicate/edit/delete non-default; validation errors shown inline; incompatible combinations — e.g. all detectors disabled — rejected). Rank changes uses the selected profile; when it is not `default` the navigator header shows the profile name and the ranking rows are published under their own stage IDs, so `load_default` remains correct; the desktop loads the selected profile's rows by `config_digest`. CLI gains `--profile NAME|FILE` (mutually exclusive with `--weights`/`--disable`). Exports record the profile digest and name. Acceptance: round-trip, strict rejection (bools, extra keys, unknown IDs), digest invariance under presentation edits, GUI/CLI/report agreement for a non-default profile, no secret persisted.
+
+Dirty profile navigation amendment (2026-11-19 UTC, audit #116): selecting another
+profile or creating/duplicating one must resolve the current editable draft with
+Save, Discard or Cancel. Save validates and commits before continuing; validation
+or storage failure retains the draft, previous selection and inline error. Cancel
+retains the draft and selection without writing. Discard is the explicit choice
+to continue without committing the draft. A save that renames the current profile
+must still navigate to the originally requested destination. Internal successful
+save/reload does not re-enter the navigation prompt. Unchanged/read-only profiles
+navigate without a prompt. Existing Setup acceptance and delete confirmations
+retain their separate semantics. No profile/schema or provider-consent change.
+If the requested destination disappears or becomes invalid before it is loaded,
+retain the previous selection and editor contents, including a still-uncommitted
+draft, and show the read failure inline. Never display one profile as selected
+while editing another.
 
 ## 13. Raw output cache integration
 
 Status: implemented 2026-10-12 in `backend.run_comparison`; enabled only when the selected profile sets `cache_dir`. Java is now probed (`java -version` on the child's JDK); any unparseable version makes the run ineligible. Fingerprint `adapter_version` is `patchtrace-ghidriff-adapter/1` and must change whenever PatchTrace changes Ghidriff argv/options. Hits are labelled in the match tooltip.
 
 After a completed native run, if `RuntimeFingerprint.eligible()` (all versions known, symbol policy `disabled`, no symbol inputs), `backend` admits the raw JSON (≤ 100 MiB) with `put_raw`. Before launching Ghidriff, `run_comparison` computes the fingerprint and, unless `no_cache`/`refresh`, calls `get_raw`; on a hit it writes a new project-owned run directory with the copied bytes, records provenance `cache_origin = {key, created}` in `AnalysisRun.settings`, and continues through the existing normalization/service publication (identical validation to a fresh run). A hit never skips normalization or artifact identity checks; the case remains usable after the global cache is deleted. Fingerprint inputs come only from probed versions (`diagnose`), never from defaults; `unknown` makes the run ineligible. Acceptance: hit produces byte-identical raw JSON and identical matches; swapped orientation misses; any version change misses; corrupted entry falls back to a real run; GUI displays "from cache" in run details.
+
+### Native cache diagnostic retention (2026-11-20)
+
+The acceptance harness `tools/live_cache_check.py` accepts an optional
+`--diagnostics-dir DIRECTORY`. It requires a new directory before starting
+analysis and never overwrites an existing directory or report. With no option,
+it retains its original temporary-project cleanup and acceptance behavior.
+
+With the option, `first.json` and `second.json` retain each attempted run's
+status, allowlisted runtime/cache settings, raw digest and match count when
+available, at most 64 event records, and at most four existing Java-probe
+observations. A record is written even when that run fails. `result.json`
+records the unchanged final acceptance outcome and exception class/message.
+Each document uses `native-cache-diagnostics/1` and is capped at 512 KiB.
+Event messages are limited to 512 characters; Java output and error messages
+are redacted and limited to 4,096 characters. Environment mappings, credentials,
+target bytes, raw analysis bodies, and complete projects are not exported.
+
+The harness observes the existing `java -version` process calls only. It
+forwards the original arguments, return objects, and exceptions, and restores
+its temporary observer in `finally`. It adds no probes or retries and changes
+no timeout, Java verification rule, cache admission rule, or acceptance
+assertion. Diagnostic write errors are reported explicitly and never suppress
+the original analysis or acceptance exception. The existing workflow uploader
+retains these files through its unchanged `always()` step.
+
+Fake-based tests establish diagnostic retention and observer transparency.
+They do not establish the cause of a native unverified-Java result or replace
+source-specific native acceptance on a supported runner.
 
 ## 14. Acceptance
 

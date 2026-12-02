@@ -11,16 +11,72 @@ from dataclasses import dataclass
 from pathlib import Path
 
 LOG_LIMIT = 2 * 1024 * 1024
+_PROGRESS_TAIL_LIMIT = 16 * 1024
 # Windows: inheritable pipe/NUL handles exist from CreatePipe until the parent closes the child ends after
 # CreateProcessW(bInheritHandles=True). Serialising that window stops a concurrent run_process child from
 # inheriting another run's pipe write end (which would keep that reader from ever seeing EOF).
 _WINDOWS_SPAWN_LOCK = threading.Lock()
 # prlimit()/setrlimit() raise OverflowError (not OSError) beyond the rlim_t range; no real cap is this large.
 MEMORY_LIMIT_CEILING = 1 << 62
+# CreateProcessW runs a .bat/.cmd through cmd.exe, which still parses these after list2cmdline quoting
+# (`%`/`!` expand even inside quotes; CR/LF end the command).
+_BATCH_METACHARACTERS = frozenset('&|<>^%!\r\n')
+_JOB_KILL_ON_JOB_CLOSE, _JOB_DIE_ON_UNHANDLED_EXCEPTION, _JOB_PROCESS_MEMORY = 0x2000, 0x400, 0x100
 
 
 def _positive_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def _valid_environment(env: Mapping[str, str]) -> bool:
+    """TB-15: names and values that mean the same in a POSIX `environ` and in a NUL-separated Windows block.
+
+    A NUL would end an entry early and start another variable; `=` in a name moves the name/value boundary.
+    """
+    return all(isinstance(name, str) and isinstance(value, str) and name and '=' not in name
+               and '\0' not in name and '\0' not in value for name, value in env.items())
+
+
+@dataclass(frozen=True)
+class ProcessProgress:
+    """Bounded, unredacted child output for trusted internal observers only."""
+
+    elapsed_seconds: float
+    log_tail: str
+    stderr_tail: str
+    stdout_total: int
+    stderr_total: int
+    last_output_elapsed_seconds: float | None
+
+
+def _argv_error(argv: Sequence[str], windows: bool) -> str | None:
+    """Return why `argv` must not be launched, or None (architecture.md "Launch argument rules")."""
+    args = [os.fsdecode(arg) for arg in argv]
+    if any('\0' in arg for arg in args):
+        return 'PT-BACKEND: a program argument contains a NUL character'
+    # Windows ignores trailing dots and spaces in a file name, so `x.bat.` is still a batch file.
+    program = args[0].casefold().rstrip('. ') if args else ''
+    if windows and program.endswith(('.bat', '.cmd')) and any(_BATCH_METACHARACTERS.intersection(a) for a in args):
+        return ('PT-BACKEND: a .bat/.cmd launcher cannot be given a path or argument containing '
+                '& | < > ^ % ! or a line break; configure the program .exe')
+    return None
+
+
+def _windows_env_block(env: Mapping[str, str]) -> str:
+    """CREATE_UNICODE_ENVIRONMENT block, sorted case-insensitively as CreateProcessW documents."""
+    for name, value in env.items():
+        # A leading '=' is legal (the per-drive `=C:` entries); a later one would split the name.
+        if not name or '\0' in name or '=' in name[1:] or '\0' in value:
+            raise ValueError('PT-BACKEND: an environment variable name or value is not valid for Windows')
+    entries = sorted(env.items(), key=lambda item: (item[0].upper(), item[0]))
+    return '\0'.join(f'{k}={v}' for k, v in entries) + '\0\0'
+
+
+def _job_limit_flags(memory_limit_bytes: int | None) -> int:
+    # DIE_ON_UNHANDLED_EXCEPTION: a crashed tool exits instead of waiting in an error-report dialog until the
+    # timeout. Breakaway (0x800/0x1000) is never allowed: every descendant stays in the job.
+    flags = _JOB_KILL_ON_JOB_CLOSE | _JOB_DIE_ON_UNHANDLED_EXCEPTION
+    return flags | _JOB_PROCESS_MEMORY if memory_limit_bytes is not None else flags
 
 
 @dataclass(frozen=True)
@@ -39,6 +95,9 @@ class ProcessResult:
     stderr_bytes: bytes | None = None
     stdout_total: int = 0
     stderr_total: int = 0
+    # Supervisor-clock duration, excluding cleanup waits. Preserve all prior positional fields.
+    elapsed_seconds: float = 0.0
+    last_output_elapsed_seconds: float | None = None
 
 
 def _windows_process(argv: Sequence[str], cwd: Path, env: Mapping[str, str], separate_streams: bool = False,
@@ -107,6 +166,7 @@ def _windows_process(argv: Sequence[str], cwd: Path, env: Mapping[str, str], sep
             raise c.WinError(c.get_last_error())
         return value
 
+    environment = c.create_unicode_buffer(_windows_env_block(env))  # validated before anything is created
     read, write = w.HANDLE(), w.HANDLE()
     err_read, err_write = w.HANDLE(), w.HANDLE()
     security = Security(c.sizeof(Security), None, True)
@@ -128,17 +188,15 @@ def _windows_process(argv: Sequence[str], cwd: Path, env: Mapping[str, str], sep
         startup.stdin, startup.stdout = null, write
         startup.stderr = err_write if separate_streams else write
         command = c.create_unicode_buffer(subprocess.list2cmdline(list(argv)))
-        environment = c.create_unicode_buffer('\0'.join(f'{k}={v}' for k, v in sorted(env.items())) + '\0\0')
         check(kernel.CreateProcessW(str(argv[0]), command, None, None, True,
                                     0x4 | 0x400 | 0x08000000, environment, str(cwd),
                                     c.byref(startup), c.byref(info)))
         job = check(kernel.CreateJobObjectW(None, None))
         limits = ExtendedLimits()
-        limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        limits.basic.flags = _job_limit_flags(memory_limit_bytes)
         if memory_limit_bytes is not None:
             # JOB_OBJECT_LIMIT_PROCESS_MEMORY: committed-memory cap per process, set before the child resumes.
             # Over-limit behaviour (allocation failure vs termination, exit code) is a measured unknown (U7).
-            limits.basic.flags |= 0x100
             limits.process_memory = memory_limit_bytes
         check(kernel.SetInformationJobObject(job, 9, c.byref(limits), c.sizeof(limits)))
         check(kernel.AssignProcessToJobObject(job, info.process))
@@ -235,7 +293,8 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
                 check_output: Callable[[], str | None] | None = None,
                 log_limit: int = LOG_LIMIT, separate_streams: bool = False,
                 stderr_limit: int = LOG_LIMIT, memory_limit_bytes: int | None = None,
-                max_output_bytes: int | None = None) -> ProcessResult:
+                max_output_bytes: int | None = None,
+                on_progress: Callable[[ProcessProgress], None] | None = None) -> ProcessResult:
     """Run an argv with a bounded log and terminate descendants on every exit.
 
     By default stdout and stderr are merged into `log_tail`. With `separate_streams`,
@@ -251,9 +310,15 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
     `max_output_bytes` (default None = unlimited) stops the child as soon as its stdout has delivered more than
     that many bytes in total (`reason='output-limit'`): `log_limit` only bounds the memory of the kept tail, so a
     child that prints without end would otherwise run to the full timeout.
+
+    `on_progress` receives at most one bounded snapshot per second and a final snapshot after pipe drain.
+    It runs on this supervisor thread without the reader lock and must return promptly. Ordinary observer
+    errors are ignored; interrupts still trigger cleanup. Output activity never changes the fixed deadline.
     """
     if not argv or not Path(argv[0]).is_absolute():
         raise ValueError('PT-BACKEND: configure an absolute executable path')
+    if error := _argv_error(argv, os.name == 'nt'):
+        raise ValueError(error)
     # `not x > 0` rejects NaN (which never reaches a deadline); a float limit would kill the reader thread.
     if not timeout_seconds > 0 or not _positive_int(log_limit) or not _positive_int(stderr_limit):
         raise ValueError('PT-BACKEND: timeout and log limit must be positive')
@@ -262,8 +327,15 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
     if memory_limit_bytes is not None and not (_positive_int(memory_limit_bytes)
                                                and memory_limit_bytes < MEMORY_LIMIT_CEILING):
         raise ValueError('PT-BACKEND: memory limit must be a positive integer')
+    if not _valid_environment(env):
+        # The name and the value stay out of the message: either may be a credential or hostile text.
+        raise ValueError('PT-BACKEND: child environment has an invalid variable name or value')
     if cancel.is_set():
         return ProcessResult(-1, '', 'cancelled')
+    peek_exit = os.name != 'nt' and all(hasattr(os, name) for name in
+                                       ('waitid', 'P_PID', 'WEXITED', 'WNOHANG', 'WNOWAIT'))
+    if os.name != 'nt' and not peek_exit:
+        raise OSError('PT-BACKEND: safe process supervision requires POSIX waitid with WNOWAIT')
     if os.name == 'nt':
         child = _windows_process(argv, cwd, env, separate_streams, memory_limit_bytes)
     else:
@@ -278,13 +350,16 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
                                  preexec_fn=_posix_preexec(memory_limit_bytes))
     tail, err_tail = bytearray(), bytearray()
     totals = {'out': 0, 'err': 0}
+    last_output_at: float | None = None
     lock = threading.Lock()
 
     def collect(stream, buffer: bytearray, limit: int, name: str):
+        nonlocal last_output_at
         try:
             while chunk := stream.read(8192):
                 with lock:
                     totals[name] += len(chunk)
+                    last_output_at = time.monotonic()
                     buffer.extend(chunk)
                     if len(buffer) > limit:
                         del buffer[:-limit]
@@ -296,14 +371,47 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
     if separate_streams:
         readers.append(threading.Thread(target=collect, args=(child.stderr, err_tail, stderr_limit, 'err'),
                                         name='patchtrace-err', daemon=True))
+    # POSIX invariant (TB-09): the group is signalled only while its leader is unreaped. A reaped leader's pid can
+    # be recycled, and killpg would then reach an unrelated group. So the exit is observed without reaping (WNOWAIT
+    # leaves the zombie holding the pid), the group is killed, and only then does wait() reap. Unsupported POSIX
+    # runtimes are refused before spawn, because polling first can release the PID to an unrelated group.
+    group_owned = True
+
+    def running() -> bool:
+        nonlocal group_owned
+        if peek_exit:
+            try:
+                return os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+            except ChildProcessError:
+                group_owned = False  # An external reaper released the PID: never signal that group again.
+                raise RuntimeError('PT-BACKEND: child was reaped outside its supervisor') from None
+        return child.poll() is None
+
     def terminate():
         if os.name == 'nt':
             child.kill_tree()
-        else:
+        elif group_owned and child.returncode is None:
             try:
                 os.killpg(child.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+    def activity_elapsed(elapsed: float, output_at: float | None) -> float | None:
+        # Readers may start before the deadline clock and finish draining after the observed stop.
+        # Keep their activity on the execution interval so reported idle time cannot be negative.
+        return None if output_at is None else min(elapsed, max(0.0, output_at - started))
+
+    def notify_progress(elapsed: float, out: bytes, err: bytes,
+                        out_total: int, err_total: int, output_at: float | None) -> None:
+        if on_progress is None:
+            return
+        snapshot = ProcessProgress(elapsed, out[-_PROGRESS_TAIL_LIMIT:].decode('utf-8', errors='replace'),
+                                   err[-_PROGRESS_TAIL_LIMIT:].decode('utf-8', errors='replace'),
+                                   out_total, err_total, activity_elapsed(elapsed, output_at))
+        try:
+            on_progress(snapshot)
+        except Exception:
+            pass  # Observation cannot change child supervision, exit status, or failure evidence.
 
     try:
         # Everything after the spawn is covered by the `finally`: a failed memory cap, a reader thread that
@@ -313,7 +421,9 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
         for reader in readers:
             reader.start()
         started, reason = time.monotonic(), None
-        while child.poll() is None:
+        next_progress = started
+        stopped: float | None = None
+        while running():
             if cancel.is_set():
                 reason = 'cancelled'
             elif time.monotonic() - started >= timeout_seconds:
@@ -323,9 +433,21 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
             elif check_output:
                 reason = check_output()
             if reason:
+                stopped = time.monotonic()
                 terminate()
                 break
+            now = time.monotonic()
+            if on_progress is not None and now >= next_progress:
+                with lock:
+                    progress_out = bytes(tail[-_PROGRESS_TAIL_LIMIT:])
+                    progress_err = bytes(err_tail[-_PROGRESS_TAIL_LIMIT:])
+                    progress_out_total, progress_err_total = totals['out'], totals['err']
+                    progress_output_at = last_output_at
+                notify_progress(now - started, progress_out, progress_err,
+                                progress_out_total, progress_err_total, progress_output_at)
+                next_progress = time.monotonic() + 1.0
             cancel.wait(0.05)
+        elapsed_seconds = (time.monotonic() if stopped is None else stopped) - started
         # A successful parent may leave a descendant holding the output pipe.
         terminate()
         if os.name != 'nt':
@@ -345,6 +467,7 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
         with lock:
             log_raw, err_raw = bytes(tail), bytes(err_tail)
             out_total, err_total = totals['out'], totals['err']
+            output_at = last_output_at
         log = log_raw.decode('utf-8', errors='replace')
         err = err_raw.decode('utf-8', errors='replace')
         peak = None
@@ -353,17 +476,21 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
                 peak = child.peak_memory()
             except OSError:
                 peak = None
-        return ProcessResult(returncode, log, reason, err, peak, log_raw, err_raw, out_total, err_total)
+        notify_progress(elapsed_seconds, log_raw, err_raw, out_total, err_total, output_at)
+        return ProcessResult(returncode, log, reason, err, peak, log_raw, err_raw, out_total, err_total,
+                             elapsed_seconds, activity_elapsed(elapsed_seconds, output_at))
     finally:
-        terminate()
-        if os.name != 'nt':
-            try:
-                child.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass  # Already reported above; do not mask the primary error.
-        if os.name == 'nt':
-            child.close()
-        streams = [child.stdout, child.stderr][:len(readers)]
-        for reader, stream in zip(readers, streams, strict=True):
-            if not reader.is_alive():
-                stream.close()
+        try:
+            terminate()
+        finally:  # a failing kill must not leak the Job/process handles or the pipes
+            if os.name != 'nt':
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass  # Already reported above; do not mask the primary error.
+            if os.name == 'nt':
+                child.close()
+            streams = [child.stdout, child.stderr][:len(readers)]
+            for reader, stream in zip(readers, streams, strict=True):
+                if not reader.is_alive():
+                    stream.close()

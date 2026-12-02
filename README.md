@@ -24,9 +24,9 @@ Start with an older and newer version of the same executable, DLL, or driver. Ru
 
 ## Download and first launch
 
-1. Download the Windows x64 ZIP and its `.sha256` file from [Releases](https://github.com/djshellshoxxx/patchtrace/releases). The first published package is [v0.1.0-beta.8](https://github.com/djshellshoxxx/patchtrace/releases/tag/v0.1.0-beta.8).
-2. Extract the **entire ZIP** to a user-writable directory. Keep `PatchTrace.exe`, `_internal`, documentation, and licenses together. Running the executable inside the ZIP or copying only the executable will not work.
-3. Launch `PatchTrace.exe`. The desktop includes Python and Qt, so a separate Python installation is unnecessary for opening projects, exploring the sample, reviewing imported comparisons, or exporting reports.
+1. Choose the Windows x64 per-user installer (`PatchTrace-Windows-x64-Setup.exe`) or the portable ZIP from [Releases](https://github.com/djshellshoxxx/patchtrace/releases). Download the matching `.sha256` and verify it before opening either package.
+2. Run Setup and launch **PatchTrace** from the Start menu. For the portable ZIP, extract the **entire ZIP** to a user-writable directory and keep `PatchTrace.exe`, `_internal`, documentation, and licenses together.
+3. If you selected the portable ZIP, launch the extracted `PatchTrace.exe`. The desktop includes Python and Qt, so a separate Python installation is unnecessary for opening projects, exploring the sample, reviewing imported comparisons, or exporting reports.
 4. Choose **Sample** for a guided first exercise, or **New** to create a comparison project.
 
 The desktop target is Windows 11 x64. The initial input format is PE AMD64, including compatible `.exe`, `.dll`, and `.sys` files. File extensions alone do not determine acceptance: headers and architecture are validated. ARM64, 32-bit x86, ELF, Mach-O, and other formats are outside this beta's supported input contract.
@@ -34,11 +34,12 @@ The desktop target is Windows 11 x64. The initial input format is PE AMD64, incl
 To check the download in PowerShell:
 
 ```powershell
-Get-FileHash '.\PatchTrace-0.1.0-windows-x64.zip' -Algorithm SHA256
-Get-Content '.\PatchTrace-0.1.0-windows-x64.zip.sha256'
+$package = 'PatchTrace-Windows-x64-Setup.exe' # Set this to the downloaded filename
+Get-FileHash -LiteralPath $package -Algorithm SHA256
+Get-Content -LiteralPath "$package.sha256"
 ```
 
-Compare the hash values. The package is a portable, unsigned beta; no installer or elevation is required. Keep projects in their own directories rather than inside the application directory, so replacing the application does not replace your work.
+Compare the hash values. Both Windows packages are unsigned and run under your own account. Keep projects in their own directories rather than inside the application directory, so replacing the application does not replace your work.
 
 ## Try the sample
 
@@ -53,18 +54,6 @@ The sample requires neither Ghidra nor an AI provider.
 7. Close and reopen the project using **Open** and its project directory.
 
 This is an authored, synthetic bounds-check example with a curated finding. Its presence does not mean a live model has run or a real binary has been analyzed. Each use of Sample creates a separate persistent project; it does not overwrite an existing comparison.
-
-## Investigate a KB or CVE with local files
-
-Choose **Project → Investigate KB/CVE locally…**. This workflow makes no network requests.
-
-1. Choose an advisory workspace and import a supported local advisory JSON file (or supported compressed JSON).
-2. Enter a KB or CVE and click **Search locally**. Choose the product, architecture and release explicitly.
-3. Select older and newer local AMD64 PE files and a new project directory outside the open project. Confirm differently named files are the same component only when you have established that yourself.
-4. Click **Preview local pair** and review the hashes, advisory source references and pairing limitations. Changing an input invalidates the preview.
-5. Click **Create and open comparison**. PatchTrace creates a separate project and opens it after successful attachment. You can then import Ghidriff JSON or use **Run comparison** with the configured backend.
-
-Manual pairing records your selection; it does not establish product lineage, release order or vulnerability. A known architecture contradiction is refused. Failed or stale operations preserve the currently open project. If creation has already started when you cancel or close, PatchTrace finishes the bounded commit and reports a retained project path instead of silently opening it or claiming rollback.
 
 ## Install the comparison backend
 
@@ -389,7 +378,6 @@ The published beta passed 93 Windows tests, 91 Linux tests with two Windows-only
 
 | Documentation | Purpose |
 |---|---|
-| [Wiki-style guides](docs/wiki/Home.md) | Source pages for quick-start, developer orientation, codebase map, and design rationale; these files are versioned here, not automatically published to the separate GitHub Wiki. |
 | [Module index](docs/modules.md) | Module responsibilities, boundaries, dependencies, and test seams. |
 | [Architecture](docs/specs/architecture.md) | Runtime, project, ingestion, process, and alignment contracts. |
 | [Schemas](docs/specs/schemas.md) | Versioned record contracts and generated schema/example links. |

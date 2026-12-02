@@ -1,5 +1,39 @@
 # Windows acceptance and milestone builds
 
+## Desktop archive preflight amendment (2026-11-05)
+
+`tools/check_windows_package.py ARCHIVE --sha256 DIGEST --commit SHA --label LABEL`
+checks a Windows **desktop** portable ZIP against an independently obtained expected
+SHA-256 and source identity. It never extracts or executes archive contents, downloads
+dependencies, or marks Windows acceptance passed. Its JSON receipt records archive
+size/digest, manifest identity and file count; Windows smoke, native and manual gates
+remain `not-run`. A matching digest establishes equality to the supplied digest, not
+publisher authenticity.
+
+Before opening ZIP members, bound archive size to 2 GiB, central directory to 16 MiB
+and entries to 50,000; refuse ZIP64 and split archives explicitly. Accept only stored
+and DEFLATE compression, as emitted by the current builder. Bound total declared
+expanded bytes to 4 GiB and each metadata JSON to 4 MiB. Reject encrypted members,
+non-file/non-directory Unix types, duplicate/casefold/NFC-colliding names, unsafe
+Windows path components (255 UTF-16 code units maximum), NUL-truncated ZIP names,
+and file/directory-prefix conflicts. Require the single
+`PatchTrace/` root, a nonempty `PatchTrace.exe`, replaceable Qt6Core DLL and Windows
+platform plugin, a Python DLL, Python and Qt LGPL notices, `dependency-versions.json`
+and `file-inventory.json`. Runtime files must occupy the current PyInstaller layout:
+`_internal/python3*.dll`, `_internal/PySide6/Qt6Core.dll` and
+`_internal/PySide6/plugins/platforms/qwindows.dll`. Parse JSON strictly. The dependency manifest must identify
+the exact expected PatchTrace label and 40-character lowercase source commit, plus
+nonempty Python/PySide6 versions. Inventory must equal the archive's files except
+the inventory itself (the current builder emits its inventory before writing it).
+Archive contents and inventory names use identical path validation. Check the opened
+archive's metadata for mutation after hashing and metadata inspection. Do not claim
+protection against a hostile writer that can alter and restore all observed metadata.
+
+This is a structural preflight: executable resource identity remains
+`check_windows_exe.py`, decompression/CRC of every payload and frozen execution remain
+the clean Windows extraction/smoke. The full offline bundle uses its existing backend
+manifest validator and disconnected qualification; this preflight does not qualify it.
+
 Status: draft spec, 2026-10-14. Sections marked **(new)** are not implemented; everything else describes current behaviour, including the release gate paragraph of section 1.1 (slice RG).
 
 Observed state (read-only GitHub REST, 2026-10-14; re-check before acting): remote `main` = `4985132535` (local HEAD `c0df3ad` adds this file and is unpushed); open PRs = 0; latest prerelease `v0.1.0-beta.131` targets `b7e819a`. The `main` push run 135 at `4985132` **failed in `qa (ubuntu-latest)`** at the `pytest` step, so `release` was skipped and no prerelease exists for that commit. The run log was not retrievable from this session, so the failing test is unknown.
@@ -14,26 +48,134 @@ From `.github/workflows/qa-windows.yml`:
 
 | Trigger | Jobs that run | Publishes a GitHub prerelease? |
 |---|---|---|
-| `push` to `main` | `qa` (ubuntu-latest, windows-latest), `qt-gate` (Linux and Windows), `linux-package`, `linux-smoke` (22.04, 24.04), `release-gate`, `release` | Only if `qa`, `qt-gate` and `linux-smoke` succeed and the release gate says so (every third counted merge, see the release gate paragraph below). Tag `v0.1.0-beta.<run_number>` |
+| `push` to `main` | `qa` (ubuntu-latest, windows-latest), `qt-gate` (Linux and Windows), `windows-validate`, `linux-package`, `linux-smoke` (22.04, 24.04), `release-gate`, `release` | Only if `qa`, `qt-gate`, `windows-validate` and `linux-smoke` succeed and the release gate says so (every third counted merge, see the release gate paragraph below). Tag `v0.1.0-beta.<run_number>` |
 | `push` of a tag matching `v*` | same jobs | Yes. The tag name is used as the release tag |
 | `pull_request`, `workflow_dispatch` | QA jobs only | No |
 
 - `live-backend.yml` (native Ghidriff matrix) never publishes. It is a gate for the same SHA.
 - The `release` job has no `paths` filter; the release gate (paragraph below) limits publication to every third counted merge, and a docs-only merge that carries a skip marker neither runs the workflow nor counts.
-- `linux-package` requires both `qa` and `qt-gate`. `release` directly requires `qa`, `qt-gate`, `linux-smoke` and `release-gate`; its condition retains GitHub's implicit success check. A tag or `publish=true` cannot bypass a failed, cancelled or skipped GUI gate. The cadence gate's fail-open policy does not bypass acceptance checks.
+- `linux-package` requires both `qa` and `qt-gate`. `release` directly requires `qa`, `qt-gate`, `windows-validate`, `linux-smoke` and `release-gate`; its condition retains GitHub's implicit success check. A tag or `publish=true` cannot bypass a failed, cancelled or skipped acceptance gate. The cadence gate's fail-open policy does not bypass acceptance checks.
 - Each `qa` matrix leg records `job.status` after its final acceptance step (including Windows portable and installer acceptance), immediately before the always-run evidence artifact upload. Release notes read these per-leg results and use the aggregate QA result only when a status file is missing.
 - `run_number` counts every run of the workflow, including PR and failed runs. Observed tags therefore have gaps (beta.118, .120, .127, .129, .131).
-- Release body is hard-coded and says "beta"; `target_commitish` is `github.sha`.
+- Release notes are generated by `tools/milestone_notes.py` with the selected tag and ref kind; the fixed fallback preamble does not label tagged builds as beta. `target_commitish` is `github.sha`.
 - Uploaded release assets (`release/*`): `PatchTrace-0.1.0-windows-x64.zip`, `PatchTrace-0.1.0-windows-x64.zip.sha256`, `PatchTrace-0.1.0-linux-x86_64.tar.gz`, `PatchTrace-0.1.0-linux-x86_64.tar.gz.sha256`. The version `0.1.0` is hard-coded in `pyproject.toml`, both build scripts and the workflow, so the tag is not in the filenames.
 - Known failure mode: publishing returns HTTP 403 `Resource not accessible by integration` when the head commit adds or changes `.github/workflows/*` (see `docs/plans/phase-c-multi-engine-plan.md`, handoff B1). The build is green but no release exists. The ZIP and tarball remain as Actions artifacts `PatchTrace-windows-x64` and `PatchTrace-linux-x86_64`. Report such a run as "build green, publish failed", never as a release.
 
 **Release gate (slice RG, `tools/release_gate.py`).** A push-only `release-gate` job decides whether this push publishes: `release` needs it and runs only for a `v*` tag or when the gate prints `publish=true`. The gate counts the first-parent commits on `main` after the commit (`target_commitish`) of the latest published, non-draft prerelease whose tag starts with `v0.1.0-beta.`, the head included, and publishes at the third. It also publishes for a head message containing `[release]`, for a tag, when no such prerelease exists or the latest one is not on the head's first-parent history, and whenever the gate itself fails (fail open: the reason is printed, and the count and the reason go into the release notes). A commit whose whole message, subject and body alike, contains `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]` is not counted, because GitHub runs no workflow for it and no build exists; the head always counts, because this run exists. Consequences: `qa`, the packages and the smoke jobs still run on every push that is not skipped; a squash body that quotes a marker on any line skips the whole push run (PR #48 was skipped that way), so do not write the literal markers in commit messages or PR bodies unless that is the intent, and `[release]` belongs to the owner and instance A; two runs in flight at once both read the release list before either publishes, so an extra prerelease is possible; a `workflow_dispatch` run no longer publishes even from a `v*` tag ref, because the gate job is push-only.
 
+### 1.1.1 Run concurrency and required Windows upload (2026-11-21)
+
+The QA workflow cancels an older run only for a newer `pull_request` run of the
+same workflow and PR ref. Its concurrency group suffix is the PR ref for
+`pull_request` and `github.run_id` for other events. Separate push, tag and
+manual runs therefore have separate groups; cancellation is disabled for them.
+Re-running one run retains its run id. Keep these recovered expressions:
+
+```yaml
+group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+```
+
+| Event | Group suffix | Cancel an in-progress run in that group |
+|---|---|---|
+| `pull_request` | PR ref | Yes |
+| `push` to main or a `v*` tag | Run id | No |
+| `workflow_dispatch` | Run id | No |
+
+This scheduling control does not authorize publication. Preserve the triggers,
+job graph, all Action pins, permissions, QA/Qt/native gates, artifact paths and
+the existing `[no release]` condition. Pages and its `[no deploy]` control are
+unchanged.
+
+The existing `PatchTrace-windows-x64` upload sets `if-no-files-found: error`.
+At pinned `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`,
+this input fails the action when none of the declared paths resolves to a file;
+the default only warns. Keep the existing Windows/success condition and the
+four ZIP/Setup/checksum paths. Other uploads retain their existing behavior.
+This control does not prove that every required member exists or that downloaded
+artifacts pass the Windows smoke tests; section 1.1.2 checks those separately.
+The historical exact build/dev pins and repository-wide CODEX-5 closure also
+remain separate.
+
+`tests/test_release_gate.py` retains the original concurrency regression and
+checks event-pair grouping for this exact expression shape, plus the required
+upload input and paths. These are source checks and bounded fixtures, not a
+GitHub expression engine or hosted scheduling/upload acceptance.
+
+Pinned input and implementation references:
+[action.yml](https://github.com/actions/upload-artifact/blob/ea165f8d65b6e75b540449e92b4886f43607fa02/action.yml),
+[empty-file handling](https://github.com/actions/upload-artifact/blob/ea165f8d65b6e75b540449e92b4886f43607fa02/src/upload/upload-artifact.ts).
+
+### 1.1.2 Downloaded Windows artifact acceptance (2026-11-21)
+
+Recover the historical CI donor's separate `windows-validate` job without
+replacing the current build, full pytest, Qt repetition or frozen CLI gates.
+After both `qa` legs succeed, a fresh `windows-latest` job checks out this
+workflow's source and downloads the same run's `PatchTrace-windows-x64` artifact
+into `dist` using the existing reviewed Action pins. Checkout precedes download.
+The job installs no application/development dependencies, builds no package and
+installs no NSIS compiler. After checksum verification it selects Python 3.12
+using the existing pinned setup Action solely for a standard-library acceptance
+checker. The checker runs with `-S` (no site packages) and the checked-out source
+path; it must not depend on an installed PatchTrace or any third-party package.
+Its 45-minute timeout bounds the job.
+
+Before extracting the portable ZIP or executing either package, require these
+four regular files under `dist`:
+
+- `PatchTrace-0.1.0-windows-x64.zip`
+- `PatchTrace-0.1.0-windows-x64.zip.sha256`
+- `PatchTrace-Windows-x64-Setup.exe`
+- `PatchTrace-Windows-x64-Setup.exe.sha256`
+
+Each sidecar must contain exactly one SHA-256 record: 64 hexadecimal digits,
+one space, a space or `*` mode marker, and the exact corresponding basename,
+optionally followed by one LF or CRLF. Refuse malformed, empty, multiline or
+wrong-filename records. Hash each fixed artifact path independently and compare
+its SHA-256 with its sidecar before either smoke script runs. Both digests must
+match; a valid ZIP must not allow a missing or corrupt installer through.
+This proves equality to the sidecars from the same workflow run, not signing,
+publisher authenticity or protection against a concurrent hostile writer.
+
+Run the existing `tools/test_windows_portable.ps1 -Archive <downloaded ZIP>`
+and `tools/test_windows_installer.ps1 -Installer <downloaded Setup.exe>`
+on these artifacts. They perform portable extraction and frozen startup/CLI checks,
+then installation, runtime checks and non-destructive uninstall with project
+data sentinels. Uninstall must remove the installer's HKCU Software\PatchTrace
+InstallDir value and Windows Apps registration, while retaining unrelated
+values and the PatchTrace preferences subkey. The Windows smoke checks both
+a sibling value and a nested preference across uninstall.
+After each extracted or installed application's existing native smoke, run
+`tools/frozen_smoke.py <absolute executable> --version-only` with the host
+interpreter. Admit the bounded packaged build record before launching the
+application's `version --json`, require an exact strict-JSON match with no
+warnings, and recheck the record after execution. Missing, damaged or
+inconsistent records and detected path/record changes fail acceptance. The child receives the shared restricted
+environment, excluding the host's source path and Python overrides. This checks
+the transported application's agreement with its packaged record; it does not
+establish signing, authenticity or compiled-bytecode identity. The independent
+builder-side full frozen CLI smoke remains and includes the same version check.
+All verification and smoke steps are required, with no failure suppression or
+publication-marker condition. `release` directly needs `windows-validate` in
+addition to every existing dependency, retaining its existing condition and
+`[no release]` hold. Pages and `[no deploy]` remain unchanged.
+
+Source-contract regressions check download identity, ordering, job dependencies
+and preservation of the gates. PowerShell fixtures run the exact verification
+step against authored inert bytes, accepting valid sidecars and refusing missing
+members, malformed records, filename substitutions and digest mismatches. Those
+fixtures skip explicitly when PowerShell is unavailable; they do not execute
+their fixture artifacts. Exact-source hosted Windows execution is required
+before claiming downloaded-package acceptance. A fresh GitHub runner still has
+its standard image software: this job does not establish a pristine Windows 11
+profile, manual GUI/accessibility acceptance, signing/trust, upgrade behavior,
+or full offline-backend acceptance.
+
 ### 1.2 Which commits are milestone candidates
 
 A commit is a **milestone candidate** only when all of these hold on that exact SHA:
 
-1. `qa (ubuntu-latest)`, `qa (windows-latest)`, every `qt-gate` matrix leg, `linux-smoke (ubuntu-22.04)` and `linux-smoke (ubuntu-24.04)` are green.
+1. `qa (ubuntu-latest)`, `qa (windows-latest)`, every `qt-gate` matrix leg, `windows-validate`, `linux-smoke (ubuntu-22.04)` and `linux-smoke (ubuntu-24.04)` are green.
 2. `Native Windows Ghidriff acceptance` is green when `src/**`, `tools/live_*`, `tools/seed_symbol_cache.py` or `tests/fixtures/**` changed.
 3. The automated additions in section 2 are green (once implemented).
 4. The release notes (section 4) list every open gate. No manual check is marked passed without a row in the section 3 record.
@@ -42,7 +184,7 @@ Naming:
 
 - `v0.1.0-beta.<run_number>` remains the automatic integration build from `main`. It is not an acceptance statement.
 - Acceptance candidates use an **annotated** tag on the reviewed SHA: `v0.1.0-alpha.<n>` (n starts at 1 and never reuses a number).
-- **(new)** The workflow currently hard-codes the release name `PatchTrace beta <run_number>` and the beta body for every tag. Before the first alpha tag, change the release name and body to derive from `github.ref_name`. Until then, a tag push publishes under a misleading name and must not be advertised as alpha.
+- **(recovered from PR #281 on 2026-11-16)** A `v*` tag names its release `PatchTrace <tag> (Windows x64, Linux x86-64)`; the notes title already derives from the tag (`tools/milestone_notes.py --tag`, "tagged build"). Automatic main builds keep `PatchTrace beta <run_number>`. `tests/test_release_gate.py` pins both names.
 
 ### 1.3 Verification after each release
 
@@ -77,6 +219,38 @@ Then compare the digest with the Actions artifact of the same run (`gh run downl
 
 ---
 
+### 1.4 Offline verifier archive safety amendment (2026-11-18 UTC)
+
+`tools/verify_release.py` inspects archive metadata and bounded metadata members;
+it never extracts archives or executes their contents. Required ZIP members must
+be regular files: an absent Unix type field is compatible with conventional ZIP
+writers, but explicit directory, symlink, FIFO, device or socket kinds cannot
+stand in for a required file. Unsupported special members anywhere in ZIP or tar
+are archive-content failures.
+
+Member identities normalize dot and redundant separator aliases, treating both
+slash spellings as separators; Windows ZIP identities also normalize Unicode to
+NFC and fold case. Colliding member identities fail. Windows ZIP member names
+and link targets reject components with trailing dots or spaces, reserved device
+names (case-insensitive, including extensions and the superscript COM/LPT forms),
+colon/alternate streams, Win32 forbidden characters or controls, invalid Unicode,
+and more than 255 UTF-16 code units. Dot and parent components in link targets
+retain their normal relative-path meaning and must still resolve inside the
+archive. ZIP names truncated at NUL by the ZIP reader fail rather than validating
+only their visible prefix. A reader's ordinary backslash-to-slash normalization
+is not NUL truncation and remains a valid separator alias; inspect the original
+name for NUL rather than treating every reader spelling change as corruption.
+These Windows rules do not restrict Linux tar names.
+No member may be located below a symbolic or hard link,
+irrespective of archive order. Link targets are resolved component by component
+against the complete declared link map, so a link followed by `..` cannot hide
+an escape through lexical normalization. Symbolic targets start at their
+member's parent; hard-link targets start at archive root. Absolute targets,
+root escapes, targets over 4,096 bytes and chains exceeding 64 link expansions
+fail. Ordinary relative links that stay inside the archive remain supported;
+their target need not be present for this structural check. This is not evidence
+of successful extraction or execution on Windows or Linux.
+
 ## 2. Automated Windows acceptance additions
 
 Existing: `tools/build_windows.py` runs the frozen `--self-test` and `rank --help` after freezing. Windows-only Job Object tests in `tests/test_jobs.py` are skipped on Linux. The native Ghidriff matrix covers the known DLL patch and raw cache hit.
@@ -102,6 +276,53 @@ Exit codes (`src/patchtrace/cli.py`): 0 success, 2 invalid arguments or environm
 Run A2 to A5 in the release job after `tools/build_windows.py`. Run A6 to A8 in the native matrix (`live-backend.yml`). Windows-only tests stay `skipif(os.name != 'nt')`, and the CI summary must list which of them ran.
 
 A7 must drive the real `jobs.run_process` path and write the grandchild PID to a temp file for the assertion. A PowerShell-only harness proves nothing about PatchTrace.
+
+### 2.1 Original Ghidra archive in the native matrix (2026-11-21)
+
+The existing five-variant `live-backend.yml` matrix retains only the original
+Ghidra ZIP in `ghidra-archive/ghidra.zip`, using the Tier R archive convention
+from `known-answer-corpus.md`. Reuse pinned
+`actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830` with path
+`ghidra-archive` and exact key `ghidra-archive-v1-${{ env.GHIDRA_SHA256 }}`.
+No restore-key fallback or extracted `ghidra-runtime` tree belongs in the cache.
+Keep the existing Ghidra 12.0.4 release URL and SHA-256
+`c3b458661d69e26e203d739c0c82d143cc8a4a29d9e571f099c2cf4bda62a120`,
+Python 3.12, Temurin 25 and Ghidriff revision unchanged.
+
+The PowerShell provisioning step runs for every variant on hits and misses.
+It refuses a missing or malformed pin before download. The entire pin value
+must be exactly 64 lowercase hexadecimal characters, with no terminal LF or
+other whitespace; use the absolute .NET anchors `\A[0-9a-f]{64}\z`.
+It downloads only when the original ZIP is absent and verifies that ZIP against
+the source-reviewed pin before changing the extraction directory. A corrupt
+restored ZIP fails the step; it is not silently replaced by a download. After a matching SHA-256,
+remove any prior `ghidra-runtime`, extract the same verified ZIP afresh and
+export `GHIDRA_INSTALL_DIR` as before. Download, hash, removal and extraction
+errors are terminating. Keep the verified original ZIP available for the cache
+action's normal successful-job save hook.
+
+Preserve all five native cases and their existing strict assertions:
+`repro-plain-ghidriff`, `patchtrace-clean`, `patchtrace-seeded-store`,
+`patchtrace-seeded-store-no-adjacent-pdb` and `raw-cache-hit`. Fixture compilation,
+symbol-store setup, native commands, diagnostic upload, triggers, permissions,
+concurrency and the 25-minute job limit remain unchanged. The raw-analysis cache
+check remains separate from the original-archive cache.
+
+`tests/test_live_ghidra_archive.py` checks the workflow contract and replays only
+the actual provisioning step against tiny authored ZIPs, with a local download
+double and no engine or target execution. The terminal-LF pin control requires
+rejection before any download, runtime extraction or environment export.
+PowerShell fixtures skip explicitly where `pwsh` is unavailable; Windows QA
+requires it. These checks establish no
+hosted cache or native acceptance. Exact-source hosted evidence must separately
+show a cold miss, pinned download/checksum/fresh extraction and successful cache
+save, followed by an actual exact-key restore/checksum/fresh extraction, with
+all five native outcomes retained. Complete the first run before the second:
+the existing concurrency policy can cancel an earlier same-event/ref run.
+Cache access also depends on ref scope and the action's internal version, so a
+matching key alone proves neither availability nor a restore. An archive pin
+does not hash-lock Java or the Ghidriff Python dependency graph, qualify the
+import-only Tier R Ghidriff evaluator, or close manual/air-gap acceptance.
 
 ---
 
@@ -193,6 +414,7 @@ A `fail` links to an issue and states observed behaviour. A check not performed 
 Commit: <full SHA> (<main | tag>) - Run: <run URL> (run number <n>)
 Assets:
 - PatchTrace-0.1.0-windows-x64.zip - <bytes> bytes - SHA-256 <hex>
+- PatchTrace-Windows-x64-Setup.exe - <bytes> bytes - SHA-256 <hex>
 - PatchTrace-0.1.0-linux-x86_64.tar.gz - <bytes> bytes - SHA-256 <hex>
 Verify: `sha256sum -c <file>.sha256`. Extract the whole ZIP before running PatchTrace.exe.
 
@@ -239,3 +461,13 @@ Within that version block, require one StringFileInfo language/codepage and uniq
 ## WIN-1 build-output staging amendment (2026-10-30)
 
 The version-info and ICO generators keep their caller-selected `--out` destinations; these are build-tool output paths, not application/model instructions. Each writer must exclusively create a random adjacent staging file, write through its owned handle, close it before atomic replacement, and remove its stage after a write or replacement failure. Existing predictable `<out>.tmp` files or symlinks, and their targets, must remain untouched. Normal output bytes and replacement of the explicitly selected destination remain supported. This bounded repair does not claim hostile-parent-directory confinement or resolve the separate Sonar quality finding without fresh evidence.
+
+### Early native publication controls (2026-11-18)
+
+Run the ordinary, integrity and owned-handle research pair-publication regression
+files on both QA operating systems before the full suite. This makes Windows
+handle/rename and reparse failures visible before the longer suite and package
+build, without replacing or reducing either gate. Retain their JUnit receipt in
+the existing per-OS QA artifact even if a later stage fails. These authored-byte
+checks exercise native filesystem operations; they do not execute target binaries
+or qualify a real Windows vulnerability pair.

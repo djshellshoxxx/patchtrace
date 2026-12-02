@@ -98,6 +98,7 @@ Every verb is also listed by `patchtrace --help`. Each page gives the verb's sub
 - [`fabric`](65-cli-fabric.md) - read stored anchors
 - [`graph`](66-cli-graph.md) - call-graph explorer over stored call lists
 - [`kb`](67-cli-kb.md) - KB and CVE correlation
+- [KB file inventories](kb-file-inventory.md) - saved CSV, source pages, explicit filename selection and support links
 - [`kev`](68-cli-kev.md) - CISA KEV catalog
 - [`panels`](69-cli-panels.md) - list and check the panel manifest
 - [`pilot`](70-cli-pilot.md) - ordered leads for changed pairs
@@ -105,3 +106,15 @@ Every verb is also listed by `patchtrace --help`. Each page gives the verb's sub
 - [`search`](72-cli-search.md) - offline search of a project
 - [`strings`](73-cli-strings.md) - string changes between the builds
 - [`diaphora`](74-cli-diaphora.md) - import existing Diaphora result evidence (Mode A)
+- [`export`](75-cli-export.md) - write a stored project report in JSON, Markdown or HTML
+- [`inspect`](76-cli-inspect.md) - inspect static PE version, manifest and signature facts
+- [`project`](77-cli-project.md) - create, inspect, import into, back up and re-orient a project
+- [`compare`](78-cli-compare.md) - run the primary Ghidriff analysis for one project pair
+- [`profile`](81-cli-profile.md) - list, check, store and delete analysis profiles
+- [`doctor`](82-cli-doctor.md) - health report of the installation (starts no program)
+- [`version`](84-cli-version.md) - package version and available source or build identity
+
+- [Offline runtime CLI](83-cli-runtime.md)
+
+- [Manual corrections CLI](79-cli-corrections.md)
+- [Review CLI](80-cli-review.md)

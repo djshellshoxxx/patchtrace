@@ -22,7 +22,8 @@ def build_result(tmp_path):
         image_base=0x180000000, compiler='synthetic', compiler_version='unit-only', source_digest='d' * 64)
 
 
-@pytest.mark.parametrize('change', ['opt', 'variant', 'source-root', 'source-digest', 'recipe-digest', 'debug-hash'])
+@pytest.mark.parametrize('change', ['opt', 'variant', 'source-root', 'source-digest', 'recipe-digest', 'debug-hash',
+                                   'source-dirs'])
 def test_equal_debug_bytes_do_not_reuse_another_builds_provenance(tmp_path, monkeypatch, change):
     """An artifact-only key returns O2/source-A provenance when the caller requested another build context."""
     first = build_result(tmp_path)
@@ -39,6 +40,8 @@ def test_equal_debug_bytes_do_not_reuse_another_builds_provenance(tmp_path, monk
         second = replace(first, source_digest='e' * 64)
     elif change == 'recipe-digest':
         second = replace(first, recipe_digest='f' * 64)
+    elif change == 'source-dirs':
+        second = replace(first, source_dirs=('/different/compiler/source',))
     else:
         second = replace(first, debug_sha256='0' * 64)
 

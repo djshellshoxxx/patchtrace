@@ -319,7 +319,16 @@ def test_the_worker_memory_cap_is_half_the_ram_up_to_four_gib(project, ram, cap)
     assert runner.calls[0]['memory_limit_bytes'] == cap and runner.calls[0]['timeout_seconds'] == 120
 
 
-def test_children_get_absolute_argv_and_a_private_cwd(project):
+@pytest.fixture
+def private_tempdir(tmp_path_factory, monkeypatch):
+    # Parallel test workers create and remove their own pt-unified-* folders in the shared system temp directory,
+    # so a before/after listing of it races; a private temp root keeps those comparisons exact.
+    root = tmp_path_factory.mktemp('tmproot')
+    monkeypatch.setattr(tempfile, 'tempdir', str(root))
+    return root
+
+
+def test_children_get_absolute_argv_and_a_private_cwd(project, private_tempdir):
     runner = StubRunner()
     before = {p.name for p in Path(tempfile.gettempdir()).glob('pt-unified-*')}
     pipeline.run_unified(project, isolated(runner))
@@ -349,7 +358,7 @@ def test_the_child_inputs_are_private_files_listed_with_their_hashes(project):
     assert request['contract'] == 'unified-worker-request/1' and request['raw_status'] == 'ok'
     assert Path(request['raw_path']).is_relative_to(project.root)  # the one input read in place, re-hashed by the worker
     assert len(request['snapshot']['sha256']) == 64 and request['snapshot_lines'] == len(project.project.matches) == 5
-    assert request['sources'] == ['bindiff', 'ghidriff', 'manual', 'rz-diff']
+    assert request['sources'] == ['bindiff', 'diaphora', 'ghidriff', 'manual', 'rz-diff']
 
 
 def test_progress_comes_from_the_childs_progress_file(project):
@@ -644,15 +653,49 @@ def test_no_network_during_unified_run(project):
     assert hasattr(socket, 'socket')  # the guard above really watched the module the code could have used
 
 
-def test_runs_leave_no_stray_files_behind(project):
-    before = {p.name for p in Path(tempfile.gettempdir()).glob('pt-unified-*')}
+def test_runs_leave_no_stray_files_behind(project, private_tempdir):
+    before = {p.name for p in private_tempdir.glob('pt-unified-*')}
     pipeline.run_unified(project, inproc())
     for behaviour in (answer(ProcessResult(22, '', None, '')), error_document):
         with pytest.raises(UnifiedError):
             pipeline.run_unified(project, isolated(StubRunner(behaviour), refresh=True))
-    assert {p.name for p in Path(tempfile.gettempdir()).glob('pt-unified-*')} == before
+    assert {p.name for p in private_tempdir.glob('pt-unified-*')} == before
     root = results_dir(project)
     assert [p.name for p in root.iterdir()] == [pipeline.make_plan(project).result_id[:16]]
     assert sorted(p.name for p in root.iterdir().__next__().iterdir()) == [
         'facts.jsonl.gz', 'manifest.json', 'rows.jsonl.gz']
     assert not list(project.root.rglob('*.part'))
+
+
+def test_legacy_ambiguous_set_is_retained_only_as_refusal_provenance(project):
+    base = pipeline.run_unified(project, inproc())
+    pair = sides(project)
+    unsafe = rzdiff_set([rz(0x1000, 0x1080)], older=pair['older'], newer=pair['newer'])
+    publish_set(project, unsafe)
+    plan = pipeline.make_plan(project)
+    assert plan.result_id != base.result_id
+    report = pipeline.run_unified(project, inproc())
+    assert report.result_status == 'partial'
+    assert 'rzdiff-singleton-ownership' in report.limitations
+
+
+def test_newer_unambiguous_set_supersedes_quarantine_in_analysis(project):
+    from patchtrace.secondary import load_secondary, publish_secondary
+
+    pair = sides(project)
+    unsafe = rzdiff_set([rz(0x1000, 0x1080)], older=pair['older'], newer=pair['newer'])
+    unsafe = unsafe.model_copy(update={'contract': 'secondary/1', 'file_sha256': 'a' * 64})
+    current = project.project
+    run = current.runs[-1]
+    guard = Guard(current.id, run.id, run.raw_sha256, unsafe.file_sha256)
+    evidence = EnrichmentStore(project.store)
+    publish_secondary(evidence, guard, guard, current.revision, unsafe)
+    refused = pipeline.run_unified(project, inproc())
+    assert 'rzdiff-singleton-ownership' in refused.limitations
+    safe = rzdiff_set([rz(0x1000, 0x1080), rz(0x1100, 0x1180)],
+                      older=pair['older'], newer=pair['newer'])
+    publish_set(project, safe)
+    assert len(load_secondary(evidence)) == 2  # old evidence remains; it was not upserted away
+    accepted = pipeline.run_unified(project, inproc())
+    assert accepted.result_id != refused.result_id
+    assert 'rzdiff-singleton-ownership' not in accepted.limitations

@@ -19,25 +19,29 @@ import stat
 import tempfile
 import unicodedata
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 from pydantic import ValidationError
 
 from . import verified_backup
+from .directory_publication import publish_directory_no_replace as _publish_no_replace
 from .ingestion import file_fingerprint, safe_path, sha256_file, verify_artifact
+from .input_readers import ReadCheckpoint, add_cleanup_note, preserve_primary
 from .models import ComparisonProject, now
+from .sqlite_paths import project_database_uri
 
 SCHEMA_VERSION = 1
+MAX_RETRY_DATABASE_BYTES = 1024 * 1024
+_CURRENT_SNAPSHOT_SQL = ('CREATE TABLE current_snapshot (singleton INTEGER PRIMARY KEY CHECK(singleton=1), '
+                         'payload TEXT NOT NULL, sha256 TEXT NOT NULL)')
+_HISTORY_SQL = ('CREATE TABLE history (sequence INTEGER PRIMARY KEY AUTOINCREMENT, revision INTEGER NOT NULL, '
+                'created TEXT NOT NULL, payload TEXT NOT NULL, sha256 TEXT NOT NULL)')
 MAX_SNAPSHOT_BYTES = 256 * 1024 * 1024
 HISTORY_KEEP = 100
 HISTORY_MAX_BYTES = 512 * 1024 * 1024
 HISTORY_BACKUP_LABEL = 'history-prune'
 _HISTORY_STATS = 'SELECT COUNT(*), MAX(sequence) FROM history'
-_CURRENT_SNAPSHOT_SQL = ('CREATE TABLE current_snapshot (singleton INTEGER PRIMARY KEY '
-                         'CHECK(singleton=1), payload TEXT NOT NULL, sha256 TEXT NOT NULL)')
-_HISTORY_SQL = ('CREATE TABLE history (sequence INTEGER PRIMARY KEY AUTOINCREMENT, '
-                'revision INTEGER NOT NULL, created TEXT NOT NULL, payload TEXT '
-                'NOT NULL, sha256 TEXT NOT NULL)')
 
 
 # Deepest accepted JSON nesting. Real inputs (Ghidriff results, series, reports) stay far below it; deeper documents
@@ -204,23 +208,22 @@ def validate_project(project: ComparisonProject) -> ComparisonProject:
     return project
 
 
+def backup_destination(root: Path, path: Path) -> Path:
+    """Resolve parent aliases while checking the requested destination entry itself."""
+    path = Path(path)
+    destination = path.parent.resolve() / path.name
+    if path.name not in ('', '..') and not destination.is_relative_to(root):
+        try:
+            destination.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            return destination
+    raise ValueError('PT-STORAGE: backup destination must be new and outside project')
+
+
 def _clear_readonly_and_retry(function, path, _exc):
     # Copied artifacts/raw outputs are read-only; Windows refuses to delete them otherwise.
     os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
     function(path)
-
-
-def _publish_no_replace(stage: Path, destination: Path) -> None:
-    """Move stage to an absent destination. POSIX os.replace would replace an empty dir."""
-    if os.name == 'nt':
-        os.replace(stage, destination)  # Windows refuses to replace an existing directory.
-        return
-    os.mkdir(destination)  # reservation: fails if anything appeared at destination
-    try:
-        os.rename(stage, destination)
-    except OSError:
-        os.rmdir(destination)
-        raise
 
 
 def _error_location(exc: ValidationError) -> str:
@@ -228,54 +231,154 @@ def _error_location(exc: ValidationError) -> str:
     return '.'.join(str(part) for part in exc.errors()[0]['loc']) or 'root'
 
 
-def _abandoned_creation(path: Path) -> bool:
-    """True for the database a creation leaves when it died before committing its first snapshot.
-
-    The caller holds the exclusive project lock, so no live creator owns the file. A database that holds
-    a snapshot, a history row or any foreign table is never treated as abandoned."""
+def _creation_file(path: Path) -> os.stat_result | None:
+    """A bounded regular candidate without companions, before any SQLite page access."""
     try:
-        if path.stat().st_size == 0:
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_ino
+                or info.st_size > MAX_RETRY_DATABASE_BYTES):
+            return None
+        # Immutable reads ignore companions; never erase possibly retained data or
+        # let SQLite recovery modify it during this admission check.
+        for suffix in ('-journal', '-wal', '-shm'):
+            try:
+                Path(f'{path}{suffix}').lstat()
+            except FileNotFoundError:
+                continue
+            return None
+        return info
+    except (OSError, ValueError):
+        return None
+
+
+def _same_creation_file(path: Path, expected: os.stat_result) -> bool:
+    current = _creation_file(path)
+    return current is not None and all(getattr(current, field) == getattr(expected, field)
+                                       for field in ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_ctime_ns'))
+
+
+def _empty_creation_database(probe: sqlite3.Connection, *, zero_byte: bool = False) -> bool:
+    """Validate the actual connection; temporary limits must not constrain later project snapshots."""
+    steps = 0
+
+    def progress():
+        nonlocal steps
+        steps += 1000
+        return int(steps >= 100_000)
+
+    length = probe.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_RETRY_DATABASE_BYTES)
+    sql_length = probe.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, 4096)
+    probe.set_progress_handler(progress, 1000)
+    trusted = None
+    try:
+        trusted = probe.execute('PRAGMA trusted_schema').fetchone()[0]
+        probe.execute('PRAGMA trusted_schema=OFF')
+        if probe.execute('PRAGMA application_id').fetchone()[0] != 0:
+            return False
+        version = probe.execute('PRAGMA user_version').fetchone()[0]
+        schema = probe.execute('SELECT type,name,tbl_name,sql FROM sqlite_schema LIMIT 4').fetchall()
+        if zero_byte and version == 0 and not schema:
             return True
-        probe = sqlite3.connect(path, timeout=5)
+        expected = {('table', 'current_snapshot', 'current_snapshot', _CURRENT_SNAPSHOT_SQL),
+                    ('table', 'history', 'history', _HISTORY_SQL),
+                    ('table', 'sqlite_sequence', 'sqlite_sequence', 'CREATE TABLE sqlite_sequence(name,seq)')}
+        if version != SCHEMA_VERSION or len(schema) != len(expected) or set(schema) != expected:
+            return False
+        if probe.execute('PRAGMA quick_check(1)').fetchall() != [('ok',)]:
+            return False
+        return not probe.execute('SELECT EXISTS(SELECT 1 FROM current_snapshot) '
+                                 'OR EXISTS(SELECT 1 FROM history) '
+                                 'OR EXISTS(SELECT 1 FROM sqlite_sequence)').fetchone()[0]
+    finally:
+        probe.set_progress_handler(None, 0)
+        probe.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, length)
+        probe.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, sql_length)
+        if trusted is not None:
+            probe.execute('PRAGMA trusted_schema=ON' if trusted else 'PRAGMA trusted_schema=OFF')
+
+
+def _abandoned_creation(path: Path) -> bool:
+    """Read-only eligibility; it does not grant ownership of this pathname for deletion."""
+    try:
+        info = _creation_file(path)
+        if info is None:
+            return False
+        if info.st_size == 0:
+            return True
+        probe = sqlite3.connect(project_database_uri(path.resolve()) + '?mode=ro&immutable=1', uri=True, timeout=0)
         try:
-            if probe.execute('PRAGMA user_version').fetchone()[0] not in (0, SCHEMA_VERSION):
-                return False
-            tables = {row[0] for row in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")
-                      if not row[0].startswith('sqlite_')}
-            if not tables:
-                return True
-            return tables == {'current_snapshot', 'history'} and not probe.execute(
-                'SELECT EXISTS(SELECT 1 FROM current_snapshot) OR EXISTS(SELECT 1 FROM history)').fetchone()[0]
+            return _empty_creation_database(probe)
         finally:
             probe.close()
-    except (sqlite3.Error, OSError):
+    except (sqlite3.Error, OSError, ValueError):
         return False
 
 
-def _creation_identity(path: Path, *, directory: bool = False) -> tuple[int, int]:
-    info = path.lstat()
-    if (stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400
-            or not (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode))):
-        raise OSError('creation path is linked or has the wrong file type')
-    return info.st_dev, info.st_ino
+def _discard_created_database(path: Path, owned: os.stat_result | None) -> None:
+    """Best effort cleanup only for an exclusively created file, never an admitted retry."""
+    if owned is None or not owned.st_ino:
+        return
+    try:
+        current = path.lstat()
+        if (stat.S_ISREG(current.st_mode) and current.st_nlink == 1
+                and (current.st_dev, current.st_ino) == (owned.st_dev, owned.st_ino)):
+            path.unlink()
+    except OSError:
+        pass
+
+
+def creation_directory_available(root: Path) -> bool:
+    """Read-only preflight; actual create still owns kernel locking and database refusal.
+
+    Failed creation intentionally leaves the persistent lock inode. Only that one
+    regular entry is allowed alongside otherwise unused destination space.
+    """
+    root = Path(root)
+    try:
+        try:
+            metadata = root.lstat()
+        except FileNotFoundError:
+            # Windows can report a missing path even when an ancestor is a regular file.
+            # Check the nearest existing ancestor before advertising a creatable destination.
+            for parent in root.parents:
+                try:
+                    metadata = parent.lstat()
+                except FileNotFoundError:
+                    continue
+                return stat.S_ISDIR(metadata.st_mode)
+            return False
+        if not stat.S_ISDIR(metadata.st_mode):
+            return False
+        with os.scandir(root) as entries:
+            first = next(entries, None)
+            return first is None or (first.name == '.patchtrace.lock'
+                                     and first.is_file(follow_symlinks=False) and next(entries, None) is None)
+    except (OSError, ValueError):
+        return False
 
 
 class ProjectLock:
     """Kernel-owned advisory lock; crashes release it without stealing a live lock file."""
-    def __init__(self, root: Path, *, _preserve_existing: bool = False):
+    def _check_identity(self, descriptor: int) -> None:
+        opened = os.fstat(descriptor)
+        current = self.path.lstat()
+        if (not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(current.st_mode)
+                or opened.st_nlink != 1 or current.st_nlink != 1
+                or not os.path.samestat(opened, current)):
+            raise OSError('Project lock is not one unchanged regular file')
+
+    def __init__(self, root: Path):
         self.path = safe_path(root, '.patchtrace.lock')
         self.stream = None
+        descriptor = None
         try:
-            flags = os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0)
-            if not _preserve_existing:
-                flags |= os.O_CREAT
-            fd = os.open(self.path, flags, 0o600)
-            self.stream = os.fdopen(fd, 'r+b')
-            if _preserve_existing:
-                info = os.fstat(fd)
-                if (_creation_identity(self.path) != (info.st_dev, info.st_ino)
-                        or info.st_size != 4096 or info.st_nlink != 1):
-                    raise OSError('retry requires an existing regular project lock')
+            flags = (os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0)
+                     | getattr(os, 'O_NONBLOCK', 0))
+            descriptor = os.open(self.path, flags, 0o600)
+            self._check_identity(descriptor)
+            self.stream = os.fdopen(descriptor, 'r+b')
+            descriptor = None  # the buffered stream now owns this handle
+            fd = self.stream.fileno()
             if os.name == 'nt':
                 import msvcrt
                 if os.fstat(fd).st_size == 0:
@@ -286,13 +389,15 @@ class ProjectLock:
             else:
                 import fcntl
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if not _preserve_existing:
-                payload = json.dumps({'pid': os.getpid(), 'host': socket.gethostname(),
-                                      'token': str(uuid4()), 'opened': now()}).encode()
-                self.stream.seek(0)
-                self.stream.write(payload.ljust(4096, b' '))
-                self.stream.flush()
+            self._check_identity(fd)
+            payload = json.dumps({'pid': os.getpid(), 'host': socket.gethostname(),
+                                  'token': str(uuid4()), 'opened': now()}).encode()
+            self.stream.seek(0)
+            self.stream.write(payload.ljust(4096, b' '))
+            self.stream.flush()
         except OSError as exc:
+            if descriptor is not None:
+                os.close(descriptor)
             if self.stream:
                 self.stream.close()
                 self.stream = None
@@ -312,18 +417,21 @@ class ProjectLock:
 
 
 class ProjectStore:
-    def __init__(self, root: Path, create: bool = False, *, _creation_validator=None):
-        if _creation_validator is not None and not create:
-            raise ValueError('creation validator requires creation mode')
+    def __init__(self, root: Path, create: bool = False, *,
+                 _backup_verification: Literal['staged', 'published'] | None = None):
+        if create and _backup_verification:
+            raise ValueError('PT-STORAGE: cannot create a project read-only')
         self.root = Path(root).resolve()
         self.closed = False
         self.connection = None
         self.lock = None
+        self.created_database: os.stat_result | None = None
+        self._creation_transaction = False
         self._verified = {}
         self.project_id: str | None = None  # known after the first load/save; never changes for a database
         self._prune_deferred = False
         self._prune_blocked = False  # a pre-prune backup failed in this session: keep every row
-        if create and _creation_validator is None:
+        if create:
             try:
                 self.root.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
@@ -331,77 +439,95 @@ class ProjectStore:
         if not self.root.is_dir():
             raise ValueError('PT-STORAGE: project path is not a directory' if self.root.exists()
                              else 'PT-STORAGE: project directory does not exist')
-        self.lock = ProjectLock(self.root, _preserve_existing=_creation_validator is not None)
-        database_owner = None
+        if _backup_verification != 'staged':
+            self.lock = ProjectLock(self.root)
         try:
-            if create:
-                root_identity = _creation_identity(self.root, directory=True)
-                held = os.fstat(self.lock.stream.fileno())
-                lock_identity = held.st_dev, held.st_ino
-                if _creation_identity(self.lock.path) != lock_identity:
-                    raise OSError('creation destination lock identity changed')
             path = safe_path(self.root, 'project.sqlite3')
-            recheck = _creation_validator(self) if _creation_validator is not None else None
-            if create and path.exists():
-                if not _abandoned_creation(path):
-                    raise ValueError('PT-STORAGE: project database already exists')
-                if recheck is not None:
-                    recheck()
-                suffixes = ('',) if recheck is not None else ('', '-journal', '-wal', '-shm')
-                for suffix in suffixes:  # Strict retry never authorizes deleting sidecars.
-                    Path(f'{path}{suffix}').unlink(missing_ok=True)
-            elif recheck is not None:
-                recheck()
+            retry = create and path.exists()
+            admitted = None
+            if create:
+                if retry:
+                    admitted = _creation_file(path)
+                    if admitted is None or not _abandoned_creation(path):
+                        raise ValueError('PT-STORAGE: project database already exists')
+                else:
+                    try:
+                        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0), 0o600)
+                    except FileExistsError:
+                        raise ValueError('PT-STORAGE: project database already exists') from None
+                    try:
+                        owned = self.created_database = os.fstat(fd)
+                        admitted = _creation_file(path)
+                        after = os.fstat(fd)
+                        physical = ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns')
+                        observed = (*physical, 'st_ctime_ns', 'st_mode', 'st_nlink')
+                        # Windows pathname/descriptor ctime can represent different clocks.
+                        # Bind the held inode, then compare each API to its own snapshot.
+                        if (admitted is None or not stat.S_ISREG(owned.st_mode) or owned.st_nlink != 1
+                                or any(getattr(owned, field) != getattr(admitted, field) for field in physical)
+                                or any(getattr(owned, field) != getattr(after, field) for field in observed)):
+                            raise ValueError('PT-STORAGE: project database changed during creation admission')
+                    except BaseException as primary:
+                        try:
+                            os.close(fd)
+                        except BaseException:
+                            # An uncertain close cannot authorize pathname cleanup.
+                            self.created_database = None
+                            add_cleanup_note(primary, 'PT-STORAGE: creation descriptor close failed; file may remain')
+                        raise
+                    else:
+                        try:
+                            os.close(fd)
+                        except BaseException:
+                            self.created_database = None
+                            raise
+                if not _same_creation_file(path, admitted):
+                    raise ValueError('PT-STORAGE: project database changed during creation admission')
             if not create and not path.is_file():
                 raise ValueError('PT-STORAGE: project database is missing')
-            if recheck is not None:
-                flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
-                descriptor = os.open(path, flags, 0o600)
-                try:
-                    created = os.fstat(descriptor)
-                    database_owner = created.st_dev, created.st_ino
-                finally:
-                    os.close(descriptor)
-            self.connection = sqlite3.connect(path, timeout=5)
-            if create:
-                actual_owner = _creation_identity(path)
-                if database_owner is not None and actual_owner != database_owner:
-                    raise OSError('creation database identity changed')
-                database_owner = actual_owner
+            mode = 'ro' if _backup_verification else 'rw'
+            self.connection = sqlite3.connect(f'{project_database_uri(path)}?mode={mode}', uri=True, timeout=5)
+            if create and not _same_creation_file(path, admitted):
+                raise ValueError('PT-STORAGE: project database changed while opening creation')
             self.connection.execute('PRAGMA foreign_keys=ON')
             if create:
-                with self.connection:
-                    # Legacy sqlite3 mode does not BEGIN before PRAGMA/DDL; make initialization atomic.
-                    self.connection.execute('BEGIN IMMEDIATE')
+                self.connection.execute('BEGIN IMMEDIATE')
+                if not _empty_creation_database(self.connection, zero_byte=admitted.st_size == 0):
+                    raise ValueError('PT-STORAGE: project database already exists')
+                if admitted.st_size == 0:
                     self.connection.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
                     self.connection.execute(_CURRENT_SNAPSHOT_SQL)
                     self.connection.execute(_HISTORY_SQL)
+                if retry:
+                    # First-save failure/close must restore a preexisting zero-byte file too.
+                    self._creation_transaction = True
+                else:
+                    self.connection.commit()
             else:
                 version = self.connection.execute('PRAGMA user_version').fetchone()[0]
                 if version != SCHEMA_VERSION:
                     raise ValueError(f'PT-SCHEMA: unsupported database version {version}')
+                # PatchTrace writes two plain tables. A view or trigger can only come from someone else's file, and a
+                # view named current_snapshot could run an unbounded query inside load().
+                if self.connection.execute("SELECT 1 FROM sqlite_master WHERE type IN ('view','trigger') LIMIT 1").fetchone():
+                    raise ValueError('PT-STORAGE: project database contains views or triggers; refusing to open')
                 if self.connection.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
                     raise ValueError('PT-STORAGE: database integrity check failed')
         except BaseException as exc:
+            failure = ValueError('PT-STORAGE: project database cannot be opened') if isinstance(exc, sqlite3.Error) else exc
             try:
-                connection, self.connection = self.connection, None
-                if connection is not None:
-                    connection.close()
-                # Closing SQLite permits Windows unlink, but the kernel project
-                # lock must remain held until all owned-path cleanup has finished.
-                if (database_owner is not None
-                        and _creation_identity(self.root, directory=True) == root_identity
-                        and _creation_identity(self.lock.path) == lock_identity
-                        and _creation_identity(path) == database_owner
-                        and _abandoned_creation(path)):
-                    path.unlink()
-            except (OSError, ValueError, sqlite3.Error) as cleanup_error:
-                logging.getLogger(__name__).warning('Database initialization cleanup preserved unverified paths (%s)',
-                                                    type(cleanup_error).__name__)
-            finally:
-                self.close()
-            if isinstance(exc, sqlite3.Error):
-                raise ValueError('PT-STORAGE: project database cannot be opened') from exc
+                try:
+                    if self.connection is not None:
+                        self.connection.close()
+                        self.connection = None
+                    if self.created_database is not None:
+                        _discard_created_database(path, self.created_database)
+                finally:
+                    self.close()
+            except BaseException:
+                add_cleanup_note(failure, 'PT-STORAGE: project initialization cleanup failed; resources or files may remain')
+            if failure is not exc:
+                raise failure from exc
             raise
 
     def _check_open(self):
@@ -417,46 +543,64 @@ class ProjectStore:
             raise ValueError('PT-STORAGE: immutable file changed during verification')
         self._verified[str(path)] = (fingerprint, sha256)
 
-    def _verify_files(self, project: ComparisonProject) -> None:
+    def _verify_files(self, project: ComparisonProject, *, checkpoint: ReadCheckpoint | None = None) -> None:
+        options = {} if checkpoint is None else {'checkpoint': checkpoint}
+        if checkpoint is not None:
+            checkpoint(0)
         for artifact in project.artifacts:
+            if checkpoint is not None:
+                checkpoint(0)
             path = safe_path(self.root, artifact.relative_path)
             try:
                 fingerprint = self.file_fingerprint(path)
             except OSError as exc:
                 raise ValueError('PT-STORAGE: immutable input is missing') from exc
+            if checkpoint is not None:
+                checkpoint(0)
             if self._verified.get(str(path)) != (fingerprint, artifact.sha256):
-                verify_artifact(artifact, self.root)
+                verify_artifact(artifact, self.root, **options)
                 self.remember_verified(path, artifact.sha256, fingerprint)
             elif artifact.relative_path != f'artifacts/{artifact.sha256}.bin' or fingerprint[2] != artifact.size:
                 raise ValueError('PT-STORAGE: artifact path/size does not match its hash')
         for run in project.runs:
+            if checkpoint is not None:
+                checkpoint(0)
             if (run.raw_path is None) != (run.raw_sha256 is None):
                 raise ValueError('PT-SCHEMA: raw path and hash must be present together')
             if run.raw_path:
                 raw = safe_path(self.root, run.raw_path)
                 try:
                     fingerprint = self.file_fingerprint(raw)
+                    if checkpoint is not None:
+                        checkpoint(0)
                     if self._verified.get(str(raw)) != (fingerprint, run.raw_sha256):
-                        if not raw.is_file() or sha256_file(raw) != run.raw_sha256:
+                        if not raw.is_file() or sha256_file(raw, **options) != run.raw_sha256:
                             raise ValueError('PT-STORAGE: preserved raw output changed or is missing')
                         self.remember_verified(raw, run.raw_sha256, fingerprint)
                 except OSError as exc:
                     raise ValueError('PT-STORAGE: preserved raw output is unreadable') from exc
 
-    def save(self, project: ComparisonProject) -> ComparisonProject:
+    def save(self, project: ComparisonProject, *, checkpoint: ReadCheckpoint | None = None) -> ComparisonProject:
         import hashlib
         self._check_open()
         validated = validate_project(project)
-        self._verify_files(validated)
+        options = {} if checkpoint is None else {'checkpoint': checkpoint}
+        if checkpoint is not None:
+            checkpoint(0)
+        self._verify_files(validated, **options)
         payload = validated.model_dump_json()
         if len(payload.encode()) > MAX_SNAPSHOT_BYTES:
             raise ValueError('PT-STORAGE: project snapshot exceeds 256 MiB')
         self._assert_reloadable(payload)
         sha = hashlib.sha256(payload.encode()).hexdigest()
+        if checkpoint is not None:
+            checkpoint(0)
         self._prune_deferred = False
         try:
-            with self.connection:
-                self.connection.execute('BEGIN IMMEDIATE')
+            with preserve_primary(self.connection, 'PT-STORAGE: snapshot rollback failed; database state is uncertain'):
+                if not (self._creation_transaction and self.connection.in_transaction):
+                    self.connection.execute('BEGIN IMMEDIATE')
+                self._creation_transaction = False
                 current = self.connection.execute(
                     "SELECT json_extract(payload,'$.id'), json_extract(payload,'$.revision') "
                     'FROM current_snapshot WHERE singleton=1').fetchone()
@@ -472,6 +616,8 @@ class ProjectStore:
                                         'ON CONFLICT(singleton) DO UPDATE SET payload=excluded.payload, '
                                         'sha256=excluded.sha256', (payload, sha))
                 self._prune_history(sha, validated.id)
+                if checkpoint is not None:
+                    checkpoint(0)
         except sqlite3.Error as exc:
             raise ValueError('PT-STORAGE: project save failed; prior snapshot retained') from exc
         self.project_id = validated.id
@@ -579,6 +725,17 @@ class ProjectStore:
         except sqlite3.Error as exc:
             raise ValueError('PT-STORAGE: project snapshot cannot be read') from exc
 
+    def snapshot_sha256(self) -> str:
+        """Identity of the persisted payload, including its original JSON representation."""
+        self._check_open()
+        try:
+            row = self.connection.execute(verified_backup.SNAPSHOT_SHA).fetchone()
+        except sqlite3.Error as exc:
+            raise ValueError('PT-STORAGE: project snapshot digest cannot be read') from exc
+        if row is None:
+            raise ValueError('PT-STORAGE: project snapshot is missing')
+        return row[0]
+
     def history(self) -> list[dict]:
         self._check_open()
         return [dict(sequence=row[0], revision=row[1], created=row[2], sha256=row[3]) for row in
@@ -588,9 +745,8 @@ class ProjectStore:
         """Publish a complete new project copy only after SQLite backup and immutable files succeed."""
         self._check_open()
         self.load()
-        destination = Path(destination).resolve()
-        if destination.exists() or destination.is_relative_to(self.root):
-            raise ValueError('PT-STORAGE: backup destination must be new and outside project')
+        source_sha256 = self.snapshot_sha256()
+        destination = backup_destination(self.root, destination)
         try:
             destination.parent.mkdir(parents=True, exist_ok=True)
             stage = Path(tempfile.mkdtemp(prefix='.patchtrace-backup-', dir=destination.parent))
@@ -612,11 +768,17 @@ class ProjectStore:
                         if candidate.is_symlink():
                             raise ValueError('PT-STORAGE: backup contains a symlink')
                     shutil.copytree(source, stage / name)
+            verify_backup_copy(stage, source_sha256, private_stage=True)
             _publish_no_replace(stage, destination)
-            return destination
-        finally:
-            if stage.exists():
-                shutil.rmtree(stage, onexc=_clear_readonly_and_retry)
+        except BaseException as failure:
+            try:
+                if stage.exists():
+                    shutil.rmtree(stage, onexc=_clear_readonly_and_retry)
+            except OSError:
+                failure.add_note('PT-STORAGE: temporary backup cleanup failed; '
+                                 'an incomplete staging directory may remain beside the destination')
+            raise
+        return destination
 
     def close(self):
         if self.connection is not None:
@@ -632,3 +794,16 @@ class ProjectStore:
 
     def __exit__(self, *_):
         self.close()
+
+
+def verify_backup_copy(path: Path, expected_sha256: str, *, private_stage: bool = False) -> None:
+    """Read-only restoration check. A published project still requires exclusive project ownership."""
+    with ProjectStore(path, _backup_verification='staged' if private_stage else 'published') as store:
+        # Validate and compare one SQLite read snapshot, even across separate SELECTs.
+        try:
+            store.connection.execute('BEGIN')
+        except sqlite3.Error as exc:
+            raise ValueError('PT-STORAGE: backup verification transaction could not start') from exc
+        store.load(recover_interrupted=False)
+        if store.snapshot_sha256() != expected_sha256:
+            raise ValueError('PT-STORAGE: the copied snapshot differs from the source project')

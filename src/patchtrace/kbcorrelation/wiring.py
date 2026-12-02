@@ -7,24 +7,32 @@ the Protocol ports of ``ports.py`` and ``context.py`` and builds the :class:`~.s
 returns the *existing* project when the directory already holds one (the attachment then compares the bytes), and a
 project id resolves to its directory through a registry (in memory, backed by the workspace journal) so a repair in a
 new process can still write rows.
+
+``RealProjectPort`` opens the project for every call, so it only works while nothing else holds the project. Rows of
+a project that its owner keeps open (the desktop) are read by that owner on its own thread and served from there on
+by ``SnapshotProjectPort`` (store-threading-spec section 4a).
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
+import os
 import re
+import stat
 import struct
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from .card_provenance import FIELDS, CardFactRef
 from .components import normalise_name
 from .contracts import Arch, CveCard
+from .index_replay import CapturedIndex, IndexSource, ReplayLimitError
 from .lineage import IndexRow, index_rows
 from .pairs import LocalFile
 from .service import Env, KbService
-from .store import Fault, KbcStoreError, SystemClock, WorkspaceStore
+from .store import Fault, KbcStoreError, SystemClock, WorkspaceStore, atomic_write
 
 INDEX_DIR = 'winbindex'
 INDEX_RECORD = re.compile(r'(?P<name>[a-z0-9._-]+)@(?P<date>\d{4}-\d{2}-\d{2})\.json(?P<gz>\.gz)?')
@@ -37,53 +45,161 @@ class WorkspaceFileIndex:
     (the date is the record's data date; the newest record of a name wins). Never fetches."""
 
     def __init__(self, root: Path):
-        self.directory = Path(root) / INDEX_DIR
-        self._skipped: dict[str, int] = {}
+        self.root = Path(root)
+        self.directory = self.root / INDEX_DIR
+
+    def _check_directory(self) -> None:
+        if self.directory.is_symlink() or self.directory.is_junction():
+            raise KbcStoreError('PT-KBC-SOURCE', 'the workspace Winbindex directory is an alias')
 
     def _record(self, file_name: str) -> tuple[Path, str, bool] | None:
+        self._check_directory()
         found = []
         if self.directory.is_dir():
             for path in self.directory.iterdir():
                 match = INDEX_RECORD.fullmatch(path.name)
-                if match and match['name'] == file_name and path.is_file():
+                if match and match['name'] == file_name:
+                    if path.is_symlink() or path.is_junction():
+                        raise KbcStoreError('PT-KBC-SOURCE', 'the workspace Winbindex record is an alias')
+                    if not path.is_file():
+                        raise KbcStoreError('PT-KBC-SOURCE', 'the workspace Winbindex record is not regular')
                     found.append((match['date'], path, bool(match['gz'])))
         if not found:
             return None
-        date, path, gz = max(found, key=lambda f: f[0])
+        newest = max(item[0] for item in found)
+        selected = [item for item in found if item[0] == newest]
+        if len(selected) != 1:
+            raise KbcStoreError('PT-KBC-SOURCE', 'ambiguous same-date Winbindex records; remove the conflict')
+        date, path, gz = selected[0]
         return path, date, gz
 
     def available(self) -> bool:
+        self._check_directory()
         return self.directory.is_dir() and any(INDEX_RECORD.fullmatch(p.name) for p in self.directory.iterdir())
 
-    def rows_for(self, file_name: str, winbindex_key: str) -> list[dict]:
-        """Every row of the file's record; ``winbindex_key`` is applied later by ``lineage.timeline`` because shared
-        rows are copied between keys. A missing record is no rows."""
-        from ..acquisition.contracts import AcquisitionError
-        from ..acquisition.winbindex import MAX_COMPRESSED, parse_rows
+    def _read_record(self, file_name: str) -> tuple[bytes, str, bool] | None:
+        """Admit and hold one bounded original record, without changing source-selection semantics."""
+        from ..acquisition.winbindex import MAX_COMPRESSED
         found = self._record(file_name)
         if found is None:
-            return []
+            return None
         path, date, compressed = found
         try:
-            if path.stat().st_size > MAX_COMPRESSED:
+            # A path-size probe can become stale between stat and read. Read no more
+            # than the accepted budget plus one sentinel byte from the opened file.
+            def no_follow_open(name, flags):
+                # The post-scan path may now be an alias or a FIFO. Use the host's
+                # no-follow admission when available and never wait on a FIFO open.
+                return os.open(name, flags | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+
+            with open(path, 'rb', opener=no_follow_open) as handle:
+                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                    raise KbcStoreError('PT-KBC-SOURCE', 'the opened Winbindex record is not regular')
+                raw = handle.read(MAX_COMPRESSED + 1)
+            if len(raw) > MAX_COMPRESSED:
                 raise KbcStoreError('PT-KBC-LIMIT', 'a Winbindex record in the workspace exceeds its size limit')
-            parsed = parse_rows(path.read_bytes(), file_name, date, compressed=compressed)
-        except OSError:
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise KbcStoreError('PT-KBC-SOURCE', 'the Winbindex record changed into an alias') from None
+            if exc.errno == errno.EISDIR:
+                raise KbcStoreError('PT-KBC-SOURCE', 'the opened Winbindex record is not regular') from None
             raise KbcStoreError('PT-KBC-INPUT', 'a Winbindex record in the workspace cannot be read') from None
+        return raw, date, compressed
+
+    def _read_rows(self, file_name: str) -> tuple[list[dict], int]:
+        """Return mappings and all rejected source units from the same held record read."""
+        from ..acquisition.contracts import AcquisitionError
+        from ..acquisition.winbindex import parse_rows
+        found = self._read_record(file_name)
+        if found is None:
+            return [], 0
+        raw, date, compressed = found
+        try:
+            parsed = parse_rows(raw, file_name, date, compressed=compressed)
         except AcquisitionError as exc:
             raise KbcStoreError('PT-KBC-SOURCE', f'a Winbindex record in the workspace is unusable: {exc.message}'
                                 ) from None
-        self._skipped[file_name] = parsed.skipped
-        return [row.as_mapping() for row in parsed.rows]
+        # Count malformed SHA entries and unreadable version/KB bodies only
+        # for this same held record. Lineage conversion may add later rejects.
+        return [row.as_mapping() for row in parsed.rows], parsed.skipped + parsed.skipped_bodies
+
+    def capture(self, file_name: str) -> CapturedIndex | None:
+        """One immutable raw snapshot supplies resolution and both acquisition endpoint selections."""
+        found = self._read_record(file_name)
+        if found is None:
+            return None
+        raw, date, compressed = found
+        return capture_winbindex(raw, file_name=file_name, data_date=date, compressed=compressed)
+
+    def retain(self, snapshot: CapturedIndex) -> None:
+        """Publish only an already captured and consented source; never reread the mutable index."""
+        from ..owned_publication import OwnedPublicationError, directory_anchor, publish_bytes
+        from .index_replay import MAX_RAW_BYTES
+        try:
+            snapshot.source.check_bytes(snapshot.raw)
+
+            def identical(prior):
+                if prior != snapshot.raw:
+                    raise KbcStoreError('PT-KBC-VERIFY', 'the retained Winbindex object holds different bytes')
+
+            publish_bytes(self.root / snapshot.source.workspace_path, snapshot.raw, validate_existing=identical,
+                          maximum=MAX_RAW_BYTES, anchor=directory_anchor(self.root))
+        except ValueError:
+            raise KbcStoreError('PT-KBC-VERIFY', 'the captured Winbindex bytes no longer match their identity') from None
+        except (OSError, OwnedPublicationError, NotImplementedError):
+            raise KbcStoreError('PT-KBC-STORAGE', 'the original Winbindex source cannot be retained') from None
+
+    def rows_for(self, file_name: str, winbindex_key: str) -> list[dict]:
+        """Every row of the file's record; downstream timeline chooses the version key."""
+        mappings, _skipped = self._read_rows(file_name)
+        return mappings
 
     def has_record(self, file_name: str) -> bool:
         return self._record(file_name) is not None
 
     def rows(self, file_name: str, winbindex_key: str) -> tuple[tuple[IndexRow, ...], int]:
         """Index rows and the number of index entries that could not become rows (a gap in coverage)."""
-        mappings = self.rows_for(file_name, winbindex_key)
+        mappings, skipped = self._read_rows(file_name)
         rows, rejected = index_rows(mappings, file_name=file_name)
-        return rows, self._skipped.get(file_name, 0) + rejected
+        return rows, skipped + rejected
+
+
+def capture_winbindex(raw: bytes, *, file_name: str, data_date: str, compressed: bool) -> CapturedIndex:
+    """Production parser boundary used identically for initial capture and offline replay."""
+    from ..acquisition.contracts import AcquisitionError
+    from ..acquisition.winbindex import MAX_COMPRESSED, parse_rows
+    try:
+        if len(raw) > MAX_COMPRESSED:
+            raise ReplayLimitError('the Winbindex source exceeds its 64 MiB byte limit')
+        parsed = parse_rows(raw, file_name, data_date, compressed=compressed)
+        return CapturedIndex.from_rows(raw, file_name=file_name, data_date=data_date, compressed=compressed,
+                                       mappings=[row.as_mapping() for row in parsed.rows], skipped=parsed.skipped,
+                                       skipped_bodies=parsed.skipped_bodies)
+    except ReplayLimitError as exc:
+        raise KbcStoreError('PT-KBC-LIMIT', str(exc)) from None
+    except AcquisitionError as exc:
+        raise KbcStoreError('PT-KBC-LIMIT' if exc.code == 'PT-ACQ-LIMIT' else 'PT-KBC-SOURCE',
+                            'the retained Winbindex source is not usable') from None
+    except ValueError:
+        raise KbcStoreError('PT-KBC-SOURCE', 'the retained Winbindex rows cannot be captured completely') from None
+
+
+def _read_index_source(root: Path, source: IndexSource, *, project: bool, missing_ok: bool = False) -> bytes | None:
+    from ..owned_publication import OwnedPublicationError, directory_anchor, read_bytes
+    from .index_replay import MAX_RAW_BYTES
+    try:
+        return read_bytes(root / (source.relative_path if project else source.workspace_path),
+                          maximum=MAX_RAW_BYTES, validate=source.check_bytes, anchor=directory_anchor(root))
+    except FileNotFoundError:
+        if missing_ok:
+            return None
+        raise KbcStoreError('PT-KBC-STORAGE', 'the retained original Winbindex source is unavailable') from None
+    except ValueError:
+        raise KbcStoreError('PT-KBC-VERIFY', 'the retained original Winbindex bytes do not match their identity'
+                            ) from None
+    except (OSError, OwnedPublicationError, NotImplementedError):
+        raise KbcStoreError('PT-KBC-STORAGE', 'the retained original Winbindex source cannot be read with ownership'
+                            ) from None
 
 
 def save_winbindex_record(root: Path, source: Path, file_name: str, data_date: str) -> dict:
@@ -96,7 +212,14 @@ def save_winbindex_record(root: Path, source: Path, file_name: str, data_date: s
     from ..acquisition.winbindex import MAX_COMPRESSED, parse_rows
     name = normalise_file(file_name)
     try:
-        with open(source, 'rb') as handle:
+        def source_open(path, flags):
+            # A user-selected local file must not block on a substituted FIFO.
+            # Keep existing symlink-to-regular-file import compatibility.
+            return os.open(path, flags | getattr(os, 'O_NONBLOCK', 0))
+
+        with open(source, 'rb', opener=source_open) as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise KbcStoreError('PT-KBC-INPUT', 'the Winbindex source is not a regular file')
             raw = handle.read(MAX_COMPRESSED + 1)
     except OSError:
         raise KbcStoreError('PT-KBC-INPUT', 'the Winbindex record cannot be read') from None
@@ -114,16 +237,17 @@ def save_winbindex_record(root: Path, source: Path, file_name: str, data_date: s
     other = target.with_name(target.name[:-3] if gz else target.name + '.gz')
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
+        if target.parent.is_symlink() or target.parent.is_junction():
+            raise KbcStoreError('PT-KBC-STORAGE', 'the workspace index directory cannot be a link or junction')
         replaced = target.is_file() or other.is_file()
-        staging = target.with_name(target.name + '.tmp')
-        staging.write_bytes(raw)
-        staging.replace(target)
+        atomic_write(target, raw)
         other.unlink(missing_ok=True)  # one record per name and date, in either form
     except OSError:
         raise KbcStoreError('PT-KBC-STORAGE', 'the workspace cannot be written') from None
     return {'file_name': name, 'data_date': data_date, 'stored_as': f'{INDEX_DIR}/{target.name}',
             'sha256': hashlib.sha256(raw).hexdigest(), 'bytes': len(raw), 'rows': len(parsed.rows),
-            'skipped': parsed.skipped, 'warnings': list(parsed.warnings), 'replaced': replaced}
+            'skipped': parsed.skipped, 'skipped_bodies': parsed.skipped_bodies,
+            'warnings': list(parsed.warnings), 'replaced': replaced}
 
 
 class IntelligenceAdvisory:
@@ -207,8 +331,11 @@ def _merge_profiles(profiles):
         'limitations': tuple(sorted({d for p in profiles for d in p.limitations}))})
 
 
-def inspect_local_file(path: str) -> LocalFile:
-    """Hash a file and read its PE machine from the header bytes; the file is never executed or loaded."""
+def inspect_local_file(path: str, *, basename: str | None = None) -> LocalFile:
+    """Inspect bytes, using an explicit captured Artifact name only as a manual basename hint.
+
+    The optional name is not PE OriginalFilename authority; ordinary local/CLI callers use the path name.
+    """
     target = Path(path)
     digest = hashlib.sha256()
     head = b''
@@ -222,7 +349,7 @@ def inspect_local_file(path: str) -> LocalFile:
                 size += len(block)
     except OSError:
         raise KbcStoreError('PT-KBC-INPUT', 'an input file cannot be read') from None
-    return LocalFile(sha256=digest.hexdigest(), size=size, basename=normalise_file(target.name),
+    return LocalFile(sha256=digest.hexdigest(), size=size, basename=normalise_file(target.name if basename is None else basename),
                      machine=_machine(head))
 
 
@@ -291,14 +418,152 @@ class RealProjectPort:
         finally:
             service.close()
 
+    @staticmethod
+    def _owned_acquisition(service, project_id: str, body: bytes):
+        from .acquisition_evidence import UnsupportedEvidenceError, read_evidence
+        try:
+            evidence = read_evidence(body)
+            sides = {a.side: a.sha256 for a in service.project.artifacts}
+            if service.store.project_id != project_id or (evidence.verified_pair.older.sha256,
+                                                          evidence.verified_pair.newer.sha256) != (
+                    sides.get('older'), sides.get('newer')):
+                raise ValueError('acquisition evidence belongs to another project pair')
+            return evidence
+        except UnsupportedEvidenceError as exc:
+            raise KbcStoreError('PT-KBC-UNSUPPORTED', str(exc)) from None
+        except (ValueError, TypeError):
+            raise KbcStoreError('PT-KBC-VERIFY', 'the acquisition row has invalid identity or ownership') from None
+
+    def write_acquisition_sidecar(self, project_id: str, body: bytes) -> None:
+        from ..owned_publication import OwnedPublicationError, directory_anchor, publish_bytes
+        from ..service import ProjectService
+        from .acquisition_evidence import MAX_EVIDENCE_BYTES
+        from .index_replay import MAX_RAW_BYTES
+        try:
+            root = self._directory(project_id)
+            anchor = directory_anchor(root)
+            with ProjectService.open(root, maintenance=False) as service:
+                evidence = self._owned_acquisition(service, project_id, body)
+                data = evidence.as_bytes()
+                if evidence.source.replay is not None:
+                    source = evidence.source.replay.source
+                    raw = self._acquisition_raw(evidence, project_root=root)
+
+                    def same_source(prior):
+                        if prior != raw:
+                            raise KbcStoreError('PT-KBC-VERIFY', 'the project Winbindex object holds different bytes')
+
+                    publish_bytes(root / source.relative_path, raw, validate_existing=same_source,
+                                  maximum=MAX_RAW_BYTES, anchor=anchor)
+
+                def identical(prior):
+                    if prior != data:
+                        raise KbcStoreError('PT-KBC-STATE', 'the acquisition sidecar already holds different evidence')
+
+                publish_bytes(root / evidence.relative_path, data, validate_existing=identical,
+                              maximum=MAX_EVIDENCE_BYTES, anchor=anchor)
+        except (OwnedPublicationError, NotImplementedError):
+            raise KbcStoreError('PT-KBC-STORAGE', 'the acquisition sidecar cannot preserve publication ownership'
+                                ) from None
+
+    def _acquisition_raw(self, evidence, *, project_root: Path | None = None) -> bytes:
+        source = evidence.source.replay.source
+        if project_root is not None:
+            saved = _read_index_source(project_root, source, project=True, missing_ok=True)
+            if saved is not None:
+                return saved
+        if self._workspace is None:
+            raise KbcStoreError('PT-KBC-STORAGE', 'the retained original Winbindex source is unavailable')
+        return _read_index_source(self._workspace.root, source, project=False)
+
+    def validate_acquisition_source(self, body: bytes, *, project_id: str | None = None) -> None:
+        from ..service import ProjectService
+        from .acquisition_evidence import read_evidence
+        try:
+            evidence = read_evidence(body)
+        except ValueError:
+            raise KbcStoreError('PT-KBC-VERIFY', 'the acquisition source has invalid evidence identity') from None
+        if evidence.source.replay is not None:
+            root = self._directory(project_id) if project_id is not None else None
+            if root is not None:
+                with ProjectService.open(root, maintenance=False) as service:
+                    self._owned_acquisition(service, project_id, body)
+            self._reproduce_acquisition(evidence, self._acquisition_raw(evidence, project_root=root))
+
+    @staticmethod
+    def _reproduce_acquisition(evidence, raw: bytes):
+        from .index_replay import verify_replay
+        manifest = evidence.source.replay
+        source = manifest.source
+        snapshot = capture_winbindex(raw, file_name=source.file_name, data_date=source.data_date,
+                                     compressed=source.compressed)
+        try:
+            result = verify_replay(snapshot, manifest, evidence.source.proposal)
+            if (snapshot.entry_for(manifest.older), snapshot.entry_for(manifest.newer)) != (
+                    evidence.source.older, evidence.source.newer):
+                raise ValueError('normalized delivery entries differ from their original source')
+            return result
+        except ValueError:
+            raise KbcStoreError('PT-KBC-VERIFY', 'the retained source cannot reproduce the approved acquisition'
+                                ) from None
+
+    def replay_acquisition(self, project_id: str, evidence_id: str) -> dict:
+        from ..owned_publication import OwnedPublicationError, directory_anchor, read_bytes
+        from ..service import ProjectService
+        from .acquisition_evidence import MAX_EVIDENCE_BYTES
+        if not isinstance(evidence_id, str) or not re.fullmatch(r'[0-9a-f]{64}', evidence_id):
+            raise KbcStoreError('PT-KBC-INPUT', 'an acquisition evidence ID must be the complete lowercase SHA-256')
+        root = self._directory(project_id)
+        try:
+            body = read_bytes(root / 'kb' / 'acquisitions' / f'{evidence_id}.json', maximum=MAX_EVIDENCE_BYTES,
+                              anchor=directory_anchor(root))
+        except (OSError, OwnedPublicationError, NotImplementedError):
+            raise KbcStoreError('PT-KBC-STORAGE', 'the retained acquisition evidence is unavailable or unreadable'
+                                ) from None
+        with ProjectService.open(root, maintenance=False) as service:
+            evidence = self._owned_acquisition(service, project_id, body)
+            if evidence.evidence_id != evidence_id:
+                raise KbcStoreError('PT-KBC-VERIFY', 'the acquisition sidecar does not match the selected evidence ID')
+            base = {'contract': 'kbcorrelation/1', 'evidence_id': evidence.evidence_id,
+                    'source_pair_id': evidence.source.proposal.pair_id}
+            if evidence.source.replay is None:
+                return {**base, 'state': 'unavailable',
+                        'reason': 'Original Winbindex bytes and resolver membership were not retained '
+                                  'for this historical acquisition.'}
+            manifest = evidence.source.replay
+            raw = _read_index_source(root, manifest.source, project=True)
+            result = self._reproduce_acquisition(evidence, raw)
+            return {**base, 'state': 'reproduced', 'source_sha256': manifest.source.sha256,
+                    'source_bytes': manifest.source.byte_count, 'file_name': manifest.source.file_name,
+                    'data_date': manifest.source.data_date, 'mapping_count': manifest.mapping_count,
+                    'lineage_count': manifest.lineage_count, 'skipped_rows': result.skipped_rows,
+                    'resolution_sha256': manifest.resolution_sha256,
+                    'older': {**manifest.older.model_dump(mode='json'), 'pointer': manifest.older.pointer},
+                    'newer': {**manifest.newer.model_dump(mode='json'), 'pointer': manifest.newer.pointer}}
+
     def put_row(self, project_id: str, kind: str, key: str, body: bytes) -> None:
         from ..enrichment.storage import EnrichmentStore, Guard
         from ..service import ProjectService
+        from .acquisition_evidence import MAX_EVIDENCE_BYTES, read_evidence
         service = ProjectService.open(self._directory(project_id), maintenance=False)
         try:
+            storage = EnrichmentStore(service.store)
+            if kind == 'kb-acquisition':
+                try:
+                    evidence = self._owned_acquisition(service, project_id, body)
+                    if evidence.evidence_id != key:
+                        raise ValueError('acquisition row has another content identity')
+                    prior = storage.entry(kind, f'{kind}:{key}', max_bytes=MAX_EVIDENCE_BYTES)
+                    if prior is not None:
+                        if prior.guard.project_id != service.store.project_id or read_evidence(
+                                prior.body_json.encode('utf-8')) != evidence:
+                            raise ValueError('acquisition row already holds different evidence')
+                        return  # identical content is immutable; keep its original publication receipt
+                except (ValueError, TypeError):
+                    raise KbcStoreError('PT-KBC-VERIFY', 'the acquisition row has invalid identity or ownership'
+                                        ) from None
             guard = Guard(project_id, 'kb', hashlib.sha256(body).hexdigest(), f'{kind}:{key}')
-            EnrichmentStore(service.store).publish(kind, guard, guard, service.project.revision, 'ok',
-                                                   json.loads(body), f'{kind}:{key}')
+            storage.publish(kind, guard, guard, service.project.revision, 'ok', json.loads(body), f'{kind}:{key}')
         finally:
             service.close()
 
@@ -307,14 +572,54 @@ class RealProjectPort:
         from ..service import ProjectService
         service = ProjectService.open(self._directory(project_id), maintenance=False)
         try:
-            prefix = f'{kind}:'
-            return {e.id[len(prefix):]: json.dumps(e.body, sort_keys=True).encode()
-                    for e in EnrichmentStore(service.store).entries(kind) if e.id.startswith(prefix)}
+            return encode_rows(EnrichmentStore(service.store).entries(kind), kind)
         finally:
             service.close()
 
     def get_row(self, project_id: str, kind: str, key: str) -> bytes | None:
         return self.list_rows(project_id, kind).get(key)
+
+
+def encode_rows(entries, kind: str) -> dict[str, bytes]:
+    """Stored enrichment entries of ``kind`` as the ``{key: body}`` rows of ``ProjectAccess.list_rows``."""
+    prefix = f'{kind}:'
+    return {e.id[len(prefix):]: json.dumps(e.body, sort_keys=True).encode() for e in entries if e.id.startswith(prefix)}
+
+
+class SnapshotProjectPort:
+    """Read-only ``ProjectAccess`` over enrichment entries that the owner of an open project read on its own thread
+    (``entries`` maps a kind to them). It opens no project and reaches no store, so any thread may use it. A kind that
+    was not taken is refused instead of read as empty (unknown is not "no rows"), and so is every write."""
+
+    def __init__(self, project_id: str, entries: Mapping[str, Sequence]):
+        self.project_id = project_id
+        self._entries = {kind: tuple(found) for kind, found in entries.items()}
+
+    def open_project(self, directory: str) -> str:
+        return self.project_id
+
+    def list_rows(self, project_id: str, kind: str) -> dict[str, bytes]:
+        if project_id != self.project_id or kind not in self._entries:
+            raise KbcStoreError('PT-KBC-STATE', 'the project snapshot does not hold these rows')
+        return encode_rows(self._entries[kind], kind)
+
+    def get_row(self, project_id: str, kind: str, key: str) -> bytes | None:
+        return self.list_rows(project_id, kind).get(key)
+
+    def create_project(self, older_path: str, newer_path: str, *, directory: str) -> Mapping[str, Any]:
+        raise KbcStoreError('PT-KBC-UNSUPPORTED', 'a project snapshot is read-only')
+
+    def write_acquisition_sidecar(self, project_id: str, body: bytes) -> None:
+        raise KbcStoreError('PT-KBC-UNSUPPORTED', 'a project snapshot is read-only')
+
+    def validate_acquisition_source(self, body: bytes, *, project_id: str | None = None) -> None:
+        raise KbcStoreError('PT-KBC-UNSUPPORTED', 'a project snapshot has no retained raw-source access')
+
+    def replay_acquisition(self, project_id: str, evidence_id: str) -> dict:
+        raise KbcStoreError('PT-KBC-UNSUPPORTED', 'a project snapshot has no retained raw-source access')
+
+    def put_row(self, project_id: str, kind: str, key: str, body: bytes) -> None:
+        raise KbcStoreError('PT-KBC-UNSUPPORTED', 'a project snapshot is read-only')
 
 
 def escape_markdown(text: str) -> str:

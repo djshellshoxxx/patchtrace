@@ -1,5 +1,7 @@
 # Immediate next-build GUI and preliminary PE inspection requirements (SPEC-26 proposal)
 
+> **SPEC-31 status amendment (2026-11-04, A-09, documentation only):** the file-level radiff2-inspired items are hosted as SPEC-26 extensions, not SPEC-31: RD-F01 (byte spans), RD-F02 (PE layout delta) and RD-F03 (offset alignment). This file is part of SPEC-26.
+
 Status: IN PROGRESS. Code fix in this PR: cross-function next/previous diff navigation and provenance tooltips for the code panes/hunk controls. Other requirements below are NOT implemented by this PR yet and must not be advertised as shipped. Priority P0 for next release. Coordinate with SPEC-12–25 planning and current Phase 3; do not change analysis results.
 
 ## Acceptance requirement A: universal informative hover tips
@@ -56,14 +58,12 @@ Still open: per-item tooltips for list and table rows still use the earlier ad h
 
 ## Alpha integration (artifact_inspection.py, raw_view.py, ui_inspection.py)
 
-Inspection failure delivery obeys the same project-root/project-ID/artifact-hash
-key check as successful delivery. A queued failure from an older project or
-orientation must not change the current Files status, logs or cached error.
-Failures observed after worker cancellation retain diagnostic logging but emit
-no user-visible failure signal. A current, uncancelled failure remains visible.
-
 **Landed:** The File overview dialog keeps the recorded-metadata table and adds a field-by-field **PE comparison** (headers, sections, imports, exports, overlay, certificate-table presence) with changed/unchanged/unavailable status and provenance per field. Inspection runs on its own `InspectionThread`, independent of the Ghidriff job worker, re-verifies each artifact copy's SHA-256 and never mutates the project. It starts when the dialog opens (including the automatic open on Run comparison) or when a raw mode is selected, and its result is keyed by project root, project ID and both artifact hashes, so Swap orientation or switching projects invalidates it. The viewer mode selector adds **Hex**, **Binary** and **Base64** of original on-disk bytes, with a scope selector (Whole file / From function entry), a page spinner (4,096 bytes per page) and a hexadecimal go-to file offset field. Lines containing differing bytes at equal logical offsets are highlighted (Hex/Binary only). Next/Previous diff explain that raw views have no text hunks. Copy places the displayed page with artifact, scope, page and SHA-256 provenance on the clipboard.
 
 **Deliberate limits:** Ghidriff records carry an entry address but no verified contiguous function body, so "From function entry" pages forward from the mapped entry offset and states that the function extent is not determined; unmappable/virtual-only/ambiguous entries show unavailable. Split/merge relationships use the first function per side for entry scope (stated in the header line). Page reads (at most 4 KiB) run on the GUI thread; hashing and PE parsing run off-thread. The PE comparison is not persisted per artifact hash yet. The Authenticode probe (`pe_overview/authenticode.py`: embedded signature only, WinVerifyTrust with no revocation and cache-only URL retrieval) runs on each hash-verified copy and appears as a row whose wording never claims full validity; it reports "not checked on this platform" off Windows. It opens the file by path after the hash check, which is acceptable for immutable project copies; signed/trusted/revoked samples still need native Windows acceptance. Section entropy, packer hints and parser warnings are in `PeOverview` but only partially surfaced.
 
 Migration M3 (GUI plan section 8, slice F9): the File overview dialog becomes a `files` dock, and `ui.py` loses about 65 lines. Until F9 it is a recorded exception to "one main window" (GUI plan open question 7).
+
+### Superseded inspection failures
+
+An inspection failure carrying a project/artifact key different from the current inspection key is ignored, just as a superseded successful result is ignored. It must not replace the current Files status, set its error state, or append a misleading current-project error to the log. A current-key failure and a failure without a key still report normally.

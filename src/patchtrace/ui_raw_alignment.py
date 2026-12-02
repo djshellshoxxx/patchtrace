@@ -19,8 +19,64 @@ from PySide6.QtWidgets import (
 from .gui.qt.codediff import clear_selections, compose_selections, row_selection
 from .gui.qt.labels import PlainLabel, labelled
 from .gui.qt.theme import DARK
+from .gui.tips import register_tips
 from .raw_alignment_view import AlignmentView, WindowRequest, build_alignment_view
-from .tooltips import apply_tooltip
+from .tooltips import TooltipEntry, apply_tooltip
+
+TIPS = {
+    'viewer.raw_align': TooltipEntry(
+        'Opt into bounded byte alignment at independent older and newer physical file offsets.',
+        'Inspect local insertions or deletions without implying function or instruction equivalence.',
+        'Reads only verified original bytes; gaps are display-only and Copy excludes them.',
+        'Exact byte anchors in this window only; ambiguity and unresolved reasons remain visible.',
+        'Hex and Binary only; default fixed-offset and Base64 behavior is unchanged.'),
+    'viewer.raw_align_older': TooltipEntry(
+        'Enter the older physical file offset in hexadecimal, optionally prefixed with 0x.',
+        'Choose an independent verified older byte window.', 'Editing clears the result; Align windows reads it.',
+        'Original on-disk offset, never RVA or inferred continuation.'),
+    'viewer.raw_align_newer': TooltipEntry(
+        'Enter the newer physical file offset in hexadecimal, optionally prefixed with 0x.',
+        'Choose an independent verified newer byte window.', 'Editing clears the result; Align windows reads it.',
+        'Original on-disk offset, never RVA or inferred continuation.'),
+    'viewer.raw_align_size': TooltipEntry(
+        'Request 16..4096 bytes per side, in multiples of 16.',
+        'Bounds reads and alignment work.', 'Editing clears the result; EOF clipping is labelled.',
+        'Verified artifact sizes; no bytes are added beyond EOF.'),
+    'viewer.raw_align_run': TooltipEntry(
+        'Read and align the two explicit physical windows in a background task.',
+        'Inspect bounded byte correspondence and unresolved regions.',
+        'Replaces only this display; no project changes or inferred shift carry.'),
+    'viewer.raw_align_spans': TooltipEntry(
+        'Select an equal, inserted, deleted, replaced or unresolved byte span.',
+        'Navigate the current bounded result with both physical ranges visible.',
+        'Scrolls both raw panes; offsets and window bytes stay unchanged.'),
+    'viewer.raw_align_previous': TooltipEntry(
+        'Select the preceding byte span in this window.', 'Review the current bounded result.',
+        'Scrolls both panes; never infers a preceding window or shift.'),
+    'viewer.raw_align_next': TooltipEntry(
+        'Select the next byte span in this window.', 'Review the current bounded result.',
+        'Scrolls both panes; never infers a following window or shift.'),
+}
+
+
+def build_raw_navigation(window, row):
+    """Construct the existing fixed-offset controls without changing their behavior."""
+    window.raw_scope = QComboBox()
+    window.raw_scope.addItems(['Whole file', 'From function entry'])
+    window.raw_scope.currentIndexChanged.connect(window._raw_scope_changed)
+    row.addWidget(window.raw_scope)
+    window.raw_page = QSpinBox()
+    window.raw_page.setRange(1, 1)
+    window.raw_page.setPrefix('Page ')
+    window.raw_page.valueChanged.connect(lambda *_: window.render_match())
+    row.addWidget(window.raw_page)
+    window.raw_goto = QLineEdit()
+    window.raw_goto.setPlaceholderText('Go to file offset (hex)')
+    window.raw_goto.setMaximumWidth(170)
+    window.raw_goto.returnPressed.connect(window.raw_goto_offset)
+    row.addWidget(window.raw_goto)
+    for widget in (window.raw_scope, window.raw_page, window.raw_goto):
+        widget.setVisible(False)
 
 
 class RawAlignmentController(QObject):
@@ -28,6 +84,7 @@ class RawAlignmentController(QObject):
 
     def __init__(self, window, pane, layout):
         super().__init__(window)
+        register_tips(TIPS)
         self.window = window
         self.pane = pane
         self.tasks = window.panels.tasks

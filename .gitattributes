@@ -51,6 +51,11 @@ tests/fixtures/known_answer/** text eol=lf
 docs/plans/c9-preregistration-v1.md text eol=lf
 src/patchtrace/ghidriff_launch/ptlaunch.py text eol=lf
 src/patchtrace/resources/patchtrace-mark.svg text eol=lf
-docs/qa/ExportBinExport20261102.java text eol=lf
-tests/fixtures/old.c text eol=lf
-tests/fixtures/new.c text eol=lf
+tests/fixtures/kb/** text eol=lf
+tests/fixtures/kb/cvrf_crlf.json -text -whitespace
+tests/fixtures/kb/cvrf_bom.json -text
+tests/golden/report2/** text eol=lf
+# Retained native receipts/source snapshots are hash-addressed evidence; preserve raw whitespace.
+docs/qa/native-api-20261116/evidence/** -text -whitespace
+docs/qa/native-api-20261116/worker-evidence/** -text -whitespace
+docs/qa/native-api-20261116/rizin-license/** -text

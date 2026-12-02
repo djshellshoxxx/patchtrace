@@ -176,7 +176,9 @@ def write_result(directory: Path, *, older_sha256: str, newer_sha256: str, ghidr
                              ghidriff_raw_sha256=ghidriff_raw_sha256,
                              ir_older_digest=ir_older.content_digest if ir_older else None,
                              ir_newer_digest=ir_newer.content_digest if ir_newer else None, sources=sources,
-                             manual_digest=manual_digest, config_digest=config_digest)
+                             manual_digest=manual_digest, config_digest=config_digest,
+                             ir_older_key=ir_older.ir_key if ir_older else None,
+                             ir_newer_key=ir_newer.ir_key if ir_newer else None)
     by_id: dict[str, UnifiedMatch] = {}
     for row in rows:
         expected = keys.row_id(older_sha256, newer_sha256, [s.rva for s in row.older], [s.rva for s in row.newer])
@@ -300,6 +302,18 @@ def parse_line(line: bytes, model):
         raise _err('A unified result record was produced by a newer PatchTrace', 'newer-contract',
                    'PT-UNIFIED-STALE')
     return record
+
+
+# Limitations of a run cut by wall-clock time: the run deadline (U7-06) and the P19 assignment cap (L-24).
+SPEED_DEPENDENT_LIMITATIONS = frozenset({'timeout', 'ladder-limit-assign-time-cap'})
+
+
+def is_timeout_partial(manifest: UnifiedResultManifest) -> bool:
+    """A result cut short by wall-clock time (a spent deadline, U7-06, or the P19 assignment cap, L-24). It depends on
+    the machine's speed, not only on the inputs, so it is never authoritative: a cache lookup misses it and a later
+    run of the same id may replace it."""
+    return manifest.status == 'partial' and any(x.split(':', 1)[0] in SPEED_DEPENDENT_LIMITATIONS
+                                                for x in manifest.limitations)
 
 
 def _row_id_ok(manifest: UnifiedResultManifest, row: UnifiedMatch) -> bool:
@@ -554,7 +568,8 @@ def publish_result(enrichment: EnrichmentStore, staged: Path, *, guard: Guard, c
             _rmtree(trash)
         elif existing.result_id != manifest.result_id:
             raise _err('Another result already uses this sidecar directory', 'dir-collision')
-        elif existing.model_copy(update={'created_utc': manifest.created_utc}) != manifest and upgrade:
+        elif (existing.model_copy(update={'created_utc': manifest.created_utc}) != manifest
+              and (upgrade or is_timeout_partial(existing))):
             previous = _previous_path(final, existing_sha)
             _check_path_length(root, str(previous.relative_to(root)))
             if previous.exists():
@@ -602,7 +617,8 @@ def publish_result(enrichment: EnrichmentStore, staged: Path, *, guard: Guard, c
             pass  # committed replacement is current; the orphan sweep can remove this later
     deleted = 0
     try:
-        deleted = apply_unified_retention(enrichment, protect=(manifest.result_id,), limits=limits)
+        deleted = apply_unified_retention(enrichment, protect=(manifest.result_id,), limits=limits,
+                                          current=current)
     except (UnifiedError, sqlite3.Error, OSError):
         pass  # best effort: retention never fails a publish
     try:
@@ -847,7 +863,7 @@ def _pair_of(enrichment: EnrichmentStore, pointer: UnifiedResultPointer) -> tupl
 
 
 def apply_unified_retention(enrichment: EnrichmentStore, *, protect: Iterable[str] = (),
-                            limits: UnifiedLimits = DEFAULT_LIMITS) -> int:
+                            limits: UnifiedLimits = DEFAULT_LIMITS, current: Guard | None = None) -> int:
     """Keep the newest L-32 results per (older, newer, config_digest) (plus `protect`) and the newest RUN_KEEP run
     rows per Ghidriff run; delete the rest (rows first, then their directories). Another pair, orientation or run
     never evicts a result. Rows that do not validate are never deleted here."""
@@ -856,6 +872,8 @@ def apply_unified_retention(enrichment: EnrichmentStore, *, protect: Iterable[st
         return 0
     rows, _skipped, _newer = _pointers(enrichment)
     keep = set(protect)
+    if current is not None:   # 02 s4: "plus the current one" - the row the live project is on is never evicted
+        keep.update(entry.id for entry, _pointer in rows if entry.guard == current)
     per_group: dict[tuple, int] = {}
     doomed = []
     for entry, pointer in rows:  # newest first

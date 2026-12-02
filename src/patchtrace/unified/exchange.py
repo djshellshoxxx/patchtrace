@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from ..persistence import strict_json
 from .limits import UnifiedError
 
-ALL_SOURCES = ('ghidriff', 'bindiff', 'rz-diff', 'manual')
+ALL_SOURCES = ('ghidriff', 'bindiff', 'rz-diff', 'diaphora', 'manual')
 EXCHANGE_MAX_BYTES = 1024 * 1024
 MESSAGES = {
     'PT-UNIFIED-INPUT': 'The unified inputs are not usable', 'PT-UNIFIED-PAIR': 'The inputs are not the project pair',
@@ -92,7 +93,9 @@ class WorkerRequest(_Strict):
     snapshot: WorkerFile
     snapshot_lines: int = Field(ge=0)
     secondary: tuple[WorkerFile, ...] = Field(default=(), max_length=8)
-    sources: tuple[Literal['ghidriff', 'bindiff', 'rz-diff', 'manual'], ...] = Field(min_length=1, max_length=4)
+    diaphora: tuple[WorkerFile, ...] = Field(default=(), max_length=8)    # stored `diaphora/1` sets (06 s5), additive
+    sources: tuple[Literal['ghidriff', 'bindiff', 'rz-diff', 'diaphora', 'manual'], ...] = Field(min_length=1,
+                                                                                                 max_length=5)
     report_path: str = Field(min_length=1, max_length=1024)
     progress_path: str | None = Field(default=None, max_length=1024)
     budget_seconds: int = Field(ge=1, le=86_400)
@@ -119,7 +122,7 @@ class WorkerReport(_Strict):
     reason: str | None = Field(default=None, max_length=48)
     status: Literal['complete', 'partial'] | None = None
     result_id: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
-    raw_status: Literal['ok', 'missing', 'hash-mismatch', 'unparsable'] | None = None
+    raw_status: Literal['ok', 'missing', 'hash-mismatch', 'unparsable', 'identity-mismatch'] | None = None
     rows: int = Field(default=0, ge=0)
     facts: int = Field(default=0, ge=0)
     limitations: tuple[str, ...] = Field(default=(), max_length=64)
@@ -196,9 +199,18 @@ def read_report(path: Path) -> WorkerReport | None:
 
 
 def write_atomic(path: Path, data: bytes) -> None:
-    part = Path(f'{path}.part')
-    part.write_bytes(data)
-    os.replace(part, path)
+    """Write a unique temporary beside the target, fsync, then replace. A fixed `<target>.part` name would write
+    through a symlink planted there, and a failed replace would leave the partial file behind."""
+    fd, temporary = tempfile.mkstemp(prefix=f'.{path.name}.', suffix='.part', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def inside(path: str, directory: Path) -> Path:

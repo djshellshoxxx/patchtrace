@@ -17,7 +17,7 @@ from ..ir.features import is_conditional_branch
 from .align import Alignment
 from .datamap import CONFLICT, MAPPED, UNMAPPED, TargetMap, Voter
 from .fnview import FnView, positional_cfg_equal
-from .operands import Consistency, DeltaInfo, holds_effect, short
+from .operands import CallTarget, Consistency, DeltaInfo, holds_effect, short
 
 __all__ = ['CfgResult', 'INVERSE', 'compare_cfg', 'condition_code', 'inverted', 'positional_cfg_equal']
 
@@ -66,8 +66,9 @@ def _block_delta(cls: str, old: FnView, new: FnView, bo: int | None, bn: int | N
 
 
 def _same_edges(edges_old, edges_new, mapping: dict[int, int]) -> tuple[bool, bool]:
-    """(old edges map onto the new edges, some old successor has no paired block)."""
-    unpaired = any(t not in mapping for t, _ in edges_old)
+    """(old edges map onto the new edges, some successor of either side has no paired block)."""
+    paired_new = set(mapping.values())          # symmetric: an unpaired successor on EITHER side counts (A-31)
+    unpaired = any(t not in mapping for t, _ in edges_old) or any(t not in paired_new for t, _ in edges_new)
     if unpaired:
         return False, True
     return sorted((mapping[t], k) for t, k in edges_old) == sorted(edges_new), False
@@ -80,13 +81,17 @@ def _target(view: FnView, index: int) -> int | None:
 
 def _check_external(old: FnView, new: FnView, to: int, tn: int, targets: TargetMap, voter: Voter | None,
                     out: CfgResult) -> None:
-    """A direct jump that leaves the function (a tail call) is a function target, not an edge."""
-    state = targets.function_state(_target(old, to), _target(new, tn), voter)
+    """A direct jump that leaves the function (a tail call) is a function target, not an edge. A retargeted one is
+    the same callee change as a retargeted call: it carries both call identities, so C4 anchors it and does not
+    report it a second time (05 s2.5)."""
+    target_old, target_new = _target(old, to), _target(new, tn)
+    state = targets.function_state(target_old, target_new, voter)
     out.cons.add(state)
     if state != MAPPED:
         out.layout_ok = False
     if state == CONFLICT:
-        out.deltas.append(_block_delta('callee', old, new, None, None, to, tn, DeltaInfo()))
+        out.deltas.append(_block_delta('callee', old, new, None, None, to, tn, DeltaInfo(
+            tokens=(CallTarget('fn', target_old), CallTarget('fn', target_new)))))
 
 
 def _fall_through_jump_ok(old: FnView, new: FnView, bo: int, bn: int, to: int | None, tn: int | None,
@@ -126,8 +131,18 @@ def _check_block(old: FnView, new: FnView, bo: int, bn: int, to: int | None, tn:
             out.cons.add(CONFLICT)
             out.layout_ok = False
             out.deltas.append(mismatch)
-        else:
-            _check_external(old, new, to, tn, targets, voter, out)
+            return
+        _check_external(old, new, to, tn, targets, voter, out)
+        # A conditional tail call keeps its polarity and its fall-through edge: the taken edge leaves the function,
+        # so no successor swap can compensate an inverted condition.
+        if x.mnem != y.mnem:
+            out.layout_ok = False
+            conditional = is_conditional_branch(x.flow) and is_conditional_branch(y.flow)
+            out.deltas.append(_block_delta('condition', old, new, bo, bn, to, tn, DeltaInfo(condition=True))
+                              if conditional else mismatch)
+        elif not same:
+            out.layout_ok = False
+            out.deltas.append(mismatch)
         return
     if x.mnem == y.mnem:
         out.cons.add(MAPPED if same else (UNMAPPED if unpaired else CONFLICT))

@@ -1,10 +1,12 @@
 # Raw byte representations (SPEC-26 requirement B, Hex / Binary / Base64)
 
+> **SPEC-31 status amendment (2026-11-04, A-09, documentation only):** the file-level radiff2-inspired items are hosted as SPEC-26 extensions, not SPEC-31: RD-F01 (byte spans), RD-F02 (PE layout delta) and RD-F03 (offset alignment). This file is part of SPEC-26.
+
 ## Responsibility
 
 Package `patchtrace.representations` turns verified, original on-disk bytes of a project-owned artifact into bounded, labelled pages in three views: Hex, Binary and Base64. It is pure Python (stdlib only, no Qt, no execution, no network). It owns scope selection, paging, text formatting, captions, copy text and byte-level comparison. It owns no widgets; a UI layer calls it from a worker thread.
 
-The only source of bytes is `patchtrace.artifact_bytes.VerifiedArtifactReader`. Metadata, decompiled text and assembly are never encoded as bytes by this package, and no API here accepts text for encoding. Decompiled output is Ghidra C-like text, not original bytes; presenting it as Hex/Binary/Base64 would mislabel it, so it is out of scope by construction.
+The only source of bytes is `patchtrace.artifact_bytes.VerifiedArtifactReader`. Its initial full-file SHA-256 verification also records compact SHA-256 digests of 4 KiB blocks from the same bytes. Every nonempty read re-reads and checks each touched block and returns slices of those exact checked bytes; it checks file metadata before and after the read. Restoring size and timestamps cannot make changed requested bytes pass verification. Untouched blocks are checked when requested; an empty read performs metadata checks only. No verified block cache substitutes for current input bytes. Metadata, decompiled text and assembly are never encoded as bytes by this package, and no API here accepts text for encoding. Decompiled output is Ghidra C-like text, not original bytes; presenting it as Hex/Binary/Base64 would mislabel it, so it is out of scope by construction.
 
 Code-line evidence navigation (next/previous hunk, evidence jump, line anchors) does not apply to raw views. Raw alignment is byte/range alignment only (equal-offset `byte_diff_mask`, or the opt-in bounded alignment below), never text `SequenceMatcher` hunks. The UI must disable code-line evidence navigation while a raw representation is shown.
 
@@ -29,7 +31,43 @@ Code-line evidence navigation (next/previous hunk, evidence jump, line anchors) 
 This is an opt-in backend API in `representations/alignment.py`; `byte_diff_mask` and all existing consumers
 retain their equal-logical-offset behavior. It uses only stdlib and original byte sequences, with no external
 engine, disassembler, function matching, cache or persisted schema. D-24/D-25/D-26 remain unchanged.
-Native performance acceptance remains separate work. The opt-in desktop adoption is described below.
+Native performance acceptance remains separate work. The core was ported 2026-11-18 from the unmerged `repair/rzdiff-native-red-control-20261103` chain (commits 953c0e9a, 51a9b4af) together with the Qt-free row model `raw_alignment_view.py` (paired windows, display-only gaps, exact original-window copy). The desktop continuation selectively recovers `ui_raw_alignment.py` from source `b304034e3c310528f7e0a3206eda48c94e0a6873`, following the contract below without adopting the branch's native research tools.
+
+### RD-F03 desktop integration contract (2026-11-18 continuation)
+
+The existing Hex and Binary viewer offers an opt-in paired physical-window mode.
+Default fixed-offset rendering, Base64, evidence navigation restrictions and
+project persistence remain unchanged. The existing raw navigation widgets are
+constructed by the UI adapter; no new project service or persistence schema is
+introduced, and the existing `ui.py` line/host seam ceilings remain unchanged.
+
+- Older/newer offsets are explicit independent hexadecimal physical file offsets,
+  not RVAs or inferred continuation. Each is bounded by its verified reader size,
+  allowing exactly EOF. Window size is 16..4096 bytes per side, in multiples of 16.
+- Only the existing verified readers and immutable scalar request values cross
+  into the existing `TaskRunner`. Workers use `build_alignment_view`; no Qt,
+  project service or SQLite object is passed to the worker.
+- Results expose byte-equality, ambiguity, limits, EOF clipping and unresolved
+  spans. Paired rows retain each original physical offset. Gaps have an explicit
+  display-only label and never become bytes or semantic/function correspondence.
+- Span selection navigates both current displays without changing offsets or
+  inferring a next window. Copy buttons, Ctrl+C and the paired-view context menu
+  copy the exact original window text with artifact/window hashes and project
+  provenance, excluding alignment labels and display-only gaps.
+- Editing either offset/window, changing match/project/revision/orientation or
+  representation, replacing/clearing inspection, hiding the pane or closing the
+  window cancels the active generation and clears copy eligibility. Late results
+  and errors are ignored unless their complete context still matches.
+- Turning off paired mode restores existing fixed-offset rendering. Public raw
+  offset navigation exits paired mode before selecting the requested normal page.
+  Closing the window/application cancels work through the existing task owner.
+- All controls have registered tooltips and accessible names/descriptions. Status
+  text remains readable at the supported minimum window size and larger fonts.
+
+Acceptance covers repeated real offscreen Qt execution, worker cancellation,
+stale-result refusal, exact copy provenance, independent offsets, EOF/ambiguity,
+unchanged fixed-offset/Base64 behavior, tooltip coverage and the unchanged host
+seam. Offscreen checks are not native manual or assistive-technology acceptance.
 
 * `align_bytes(older: bytes, newer: bytes, *, older_offset=0, newer_offset=0, limits=AlignmentLimits(), cancel=None)`
   returns frozen `ByteAlignment(policy, status, reason, spans, work_used)`. Both inputs must be immutable `bytes`,
@@ -75,40 +113,8 @@ as an alignment. Callback exceptions propagate. Invalid inputs/limits/pages rais
 
 Required controls: insert/delete and distinct old/new file bases; positional replacement and identical/empty
 inputs; repeated blocks and shiftable repeated gaps; conflicting displacements; no anchor/beyond-window and
-short tails; exact reconstruction and monotone physical offsets; >4 GiB offsets and overflow; unchanged legacy
-mask; noncontiguous/malformed page rejection; deterministic work/span bounds and cancellation before/during a
-search. No binary is executed by these controls.
 
 ### Formats
-
-#### RD-F03 paired physical windows (desktop)
-
-Hex/Binary offer an unchecked-by-default paired alignment control. Older and newer physical file offsets are
-entered independently as hexadecimal, and the requested window is an integer multiple of 16 within 16..4096
-bytes. These values never infer function identity or an RVA. Each submission captures verified readers and
-scalar inputs on the GUI thread, then reads and aligns on the existing TaskRunner. Reads use exact, EOF-clipped
-file-range scopes with `clip=False`; nonempty pages go through `align_pages`. An offset at EOF yields an explicit
-unavailable alignment and original bytes from the other side, not fabricated padding or a claimed insertion.
-Offsets past EOF are rejected. Clipped windows and complete/ambiguous/unaligned/limited reasons remain visible.
-
-Aligned rows retain each side's physical gutter; missing row bytes appear as a labelled display-only gap, never
-zero bytes or an invented file offset. A span selector and previous/next controls navigate this single bounded
-result, including unresolved spans. They never carry an inferred shift into another window. Copy formats the
-exact original window bytes and their physical ranges/digest, without alignment labels or gaps. Base64 and the
-default fixed-offset view retain their existing behavior. The controls never infer continuation offsets.
-While paired mode is active, the Copy buttons, keyboard Copy shortcut and raw-pane context-menu Copy all use
-this original-window copy route. Current paired captions replace earlier fixed-window tooltip provenance;
-invalidating a result clears both its Copy availability and its provenance tooltip.
-
-Mode, project, orientation, selection, inspection, input and panel visibility changes invalidate pending and
-displayed results. Cancellation happens before releasing inspected readers; late results must match the captured
-context and generation. Close and application quit cancel work through the shared TaskRunner. Summary layout is
-allocated by its existing parent layout before result paint, including status/EOF line wrapping at narrow widths.
-Its current wrapped height is a layout minimum even if the splitter does not propagate height-for-width.
-The enclosing controls reserve their complete child-layout minimum before paint, so a taller label cannot
-extend below the controls after a narrow resize. Width/font/style changes recalculate both minima; shorter
-status text releases the previous label and controls minima.
-
 
 Hex line: lower-case offset gutter (at least 8 digits, widened consistently when needed), two spaces, byte columns with an extra space after the 8th byte, then `|ascii|` where only 0x20..0x7e are shown and every other byte (nulls, high-bit) is `.`. A partial last line is padded so the ASCII column aligns. Binary line: offset gutter, two spaces, 8-bit groups (`01001101`) separated by a space. Base64: RFC 4648 standard alphabet with padding; wrapping is display only, `base64_exact` is the single-line form and encodes exactly the page bytes in logical order. For non-contiguous pages Hex/Binary emit one segment header line per chunk; Base64 shows no headers inside the encoded text (the caption lists the segments) so the text stays valid Base64.
 
@@ -122,7 +128,7 @@ Reads use `clip=False`, so a file that changed, shrank or was swapped surfaces `
 
 * One page is at most 65536 input bytes (`MAX_PAGE_SIZE`); `render_page` rejects larger pages.
 * Memory per page: input <= 64 KiB; rendered text roughly Hex 4.9x, Base64 1.4x, Binary 10x (under 700 KB), plus a copy-text duplicate. CPU is linear in page bytes.
-* A single read is bounded by the page size (reader cap is 16 MiB); seeking directly to the page means the last page of a multi-GiB file reads only that page.
+* Returned bytes are bounded by the page size (reader cap is 16 MiB). Verification reads only the touched 4 KiB blocks, adding less than 8 KiB of I/O to a nonempty contiguous request; it never rehashes the full file per page. The digest index uses 32 bytes per block (8 MiB per GiB of input), plus bounded working buffers. Construction briefly holds both mutable and immutable digest indexes (up to twice that index memory); reads briefly hold an output buffer and its immutable return copy (up to twice the requested bytes), plus block buffers. Closing the reader releases its digest index.
 * `byte_diff_mask` accepts inputs up to 65536 bytes each (`ValueError` otherwise).
 * Function scopes are capped at 1 MiB by default (`max_length`).
 

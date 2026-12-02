@@ -17,10 +17,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
+from .backend_progress import RECEIPT_LIMIT, RECEIPT_NAME, RECEIPT_WARNING, BackendProgress
 from .diagnostics import describe_backend_exit, redact_log
 from .ingestion import MAX_ARTIFACT_BYTES, safe_path
 from .jobs import run_process
-from .models import AnalysisRun, ComparisonProject, JobEvent, uid
+from .models import AnalysisRun, ComparisonProject, JobEvent, now, uid
 
 JSON_LIMIT = 100 * 1024 * 1024
 
@@ -60,10 +61,9 @@ class BackendConfig:
     cache_dir: str = ''
     no_cache: bool = False
     refresh: bool = False
-    # H7: child processes inherit the full environment unless restrict_env is set (default OFF until
-    # the allowlist is validated by a native Windows run; see docs/qa.md). env_passthrough lists
-    # extra names kept when restricted (proxies, custom JDK helpers).
-    restrict_env: bool = False
+    # H7: default to the existing allowlist. Explicit external compatibility opt-outs remain;
+    # bundle mode always restricts. env_passthrough lists extra validated names to keep.
+    restrict_env: bool = True
     env_passthrough: tuple[str, ...] = ()
     # BUNDLE B6: private payload next to the app. Isolated argv (-I), forced restricted env,
     # JAVA_HOME_OVERRIDE, scratch-directed TEMP/XDG_CACHE_HOME, never inside the install tree.
@@ -366,6 +366,18 @@ def _bundle_line(config: BackendConfig) -> str:
     return status.line()
 
 
+TESTED_GHIDRIFF_REVISIONS = ('4f5d895',)
+
+
+def _launcher_line(ghidriff_version: object) -> str:
+    """SPEC-53: tell the analyst whether the symbol launcher hook was exercised against this Ghidriff."""
+    text = str(ghidriff_version)[:64]
+    if any(rev in text for rev in TESTED_GHIDRIFF_REVISIONS):
+        return f'Launcher: tested with ghidriff {text}'
+    return (f'Launcher: untested revision {text}; local symbol mode fails closed if the launcher hook is '
+            f'missing; off mode needs no hook')
+
+
 def diagnose(config: BackendConfig) -> list[str]:
     """Actionable, credential-free configuration and dependency summaries."""
     errors = _config_errors(config)
@@ -389,6 +401,7 @@ def diagnose(config: BackendConfig) -> list[str]:
         metadata = _probe_backend(config)
         statuses.append(f'Python {metadata["python"]}; ghidriff {metadata["ghidriff"]}; '
                         f'pyghidra {metadata["pyghidra"]}')
+        statuses.append(_launcher_line(metadata['ghidriff']))
         if metadata['pyghidra'] == 'unknown':
             statuses.append('PT-BACKEND: pyghidra version unavailable; install ghidriff with its dependencies')
     except (OSError, RuntimeError, ValueError) as error:
@@ -617,6 +630,29 @@ def _read_raw_cache(cache, fingerprint, settings: dict) -> tuple[bytes, dict] | 
         return None
 
 
+def _write_execution_receipt(directory: Path, document: dict) -> None:
+    """Sync a bounded temporary file before replacement; failures preserve the earlier receipt.
+
+    The caller owns the new run directory and isolates every ordinary diagnostic error from
+    analysis status. Never follow a destination symlink or overwrite a partial file in place.
+    """
+    payload = (json.dumps(document, ensure_ascii=True, allow_nan=False, indent=2, sort_keys=True) + '\n').encode()
+    if len(payload) > RECEIPT_LIMIT or directory.is_symlink():
+        raise ValueError('invalid execution receipt')
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=directory, prefix='backend-execution-', suffix='.tmp',
+                                         delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, directory / RECEIPT_NAME)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def run_comparison(config: BackendConfig, project: ComparisonProject, root: Path,
                    cancel: threading.Event, on_event: Callable[[JobEvent], None]) -> tuple[Path, AnalysisRun]:
     """Return completed raw JSON and a new run, or a quarantined directory on failure.
@@ -763,10 +799,41 @@ def run_comparison(config: BackendConfig, project: ComparisonProject, root: Path
                 settings[f'{side}_sha256'], cancel)
                 for side, path in paths.items()}
             argv = _ghidriff_argv(config, paths['older'], paths['newer'], raw, engine_project, engine_gzfs, local)
-            result = run_process(argv, cwd=scratch_root, env=_environment(config, ghidra_settings),
-                                 cancel=cancel,
-                                 timeout_seconds=config.timeout_seconds,
-                                 check_output=lambda: _output_error(raw))
+            environment = _environment(config, ghidra_settings)
+            progress = BackendProgress(config.timeout_seconds)
+            from . import __version__ as patchtrace_version
+            versions = {'patchtrace': patchtrace_version, 'ghidriff': backend_version,
+                        'python': settings.get('python_version'), 'pyghidra': settings.get('pyghidra_version'),
+                        'ghidra': settings.get('ghidra_version'), 'jvm': settings.get('java_runtime_version')}
+            started_at = now()
+
+            def record_execution(result=None, *, supervision_error=False):
+                try:
+                    document = progress.receipt(run_id, started_at, versions, result=result,
+                                                stopped_at=now() if result is not None else None,
+                                                supervision_error=supervision_error)
+                    _write_execution_receipt(quarantine, document)
+                except Exception:  # noqa: BLE001 - diagnostic persistence cannot change a process outcome
+                    event('warning', RECEIPT_WARNING)
+
+            def observe(snapshot):
+                if progress.observe(snapshot):
+                    event('analysis-stage', f'Ghidriff stage: {progress.stage}')
+                event('analysis-progress', progress.summary())
+
+            record_execution()
+            try:
+                result = run_process(argv, cwd=scratch_root, env=environment, cancel=cancel,
+                                     timeout_seconds=config.timeout_seconds,
+                                     check_output=lambda: _output_error(raw), on_progress=observe)
+            except BaseException:
+                event('analysis-stopped', 'Ghidriff process supervision ended.')
+                # A failed supervisor/spawn must not be presented as an observed process exit.
+                record_execution(supervision_error=True)
+                raise
+            event('analysis-stopped', 'Ghidriff process supervision ended.')
+            progress.finish(result)
+            record_execution(result)
             if config.retain_gzf and result.returncode == 0 and not result.reason and not cancel.is_set():
                 from .unified.extract.retain import retain_run_gzfs  # lazy: the unified engine stays optional
                 retain_run_gzfs(engine_gzfs, quarantine, paths, settings, event)
@@ -786,14 +853,17 @@ def run_comparison(config: BackendConfig, project: ComparisonProject, root: Path
         if result.reason == 'cancelled' or cancel.is_set():
             raise RuntimeError('PT-CANCEL: analysis cancelled; partial output retained in quarantine')
         if result.reason == 'timeout':
-            raise RuntimeError('PT-BACKEND: analysis timed out; increase the configured timeout and retry')
+            raise RuntimeError(progress.timeout_error(run_id))
         output_reason = result.reason or _output_error(raw)
         if output_reason:
-            detail = {
-                'output-limit': f'oversized JSON output [output-limit]: combined JSON exceeds {JSON_LIMIT} bytes',
-                'unsafe-output-path': 'unsafe output path [unsafe-output-path]',
-                'output-check-failed': 'output directory could not be inspected [output-check-failed]',
-            }.get(output_reason, 'output validation failed')
+            if output_reason == 'output-check-failed':
+                detail = 'output directory could not be inspected [output-check-failed]'
+            elif output_reason == 'output-limit':
+                detail = f'unsafe or oversized JSON output [output-limit]: combined JSON exceeds {JSON_LIMIT} bytes'
+            elif output_reason == 'unsafe-output-path':
+                detail = 'unsafe or oversized JSON output [unsafe-output-path]'
+            else:
+                detail = 'unsafe or oversized JSON output'
             raise RuntimeError(f'PT-BACKEND: {detail}; partial output quarantined')
         if local is not None:
             from .ghidriff_launch.validate import check_exit, validate_run

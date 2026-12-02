@@ -12,13 +12,9 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from ...enrichment.identity import domain_id
-from ...secondary.contracts import (
-    RZDIFF_ORIENTATION_LIMITATION,
-    AlternativeMatch,
-    SecondaryMatch,
-    SecondaryMatchSet,
-    rzdiff_orientation_unverified,
-)
+from ...persistence import strict_json
+from ...secondary.contracts import AlternativeMatch, SecondaryMatch, SecondaryMatchSet
+from ...secondary.rzdiff import SINGLETON_KIND, ambiguous_stored_ownership
 from .. import keys
 from ..addressing import AddressMap
 from ..contracts import Atom, SourceRef
@@ -34,6 +30,7 @@ from . import (
     atom_order,
     clean_name,
     native,
+    read_request_file,
 )
 
 MAX_SET_BYTES = 256 * 1024 * 1024
@@ -91,30 +88,12 @@ def write_loaded(path: Path, loaded: LoadedSecondary) -> tuple[str, int]:
 
 def read_loaded(path: Path, *, expected_sha256: str, expected_size: int,
                 budget: Budget | None = None) -> LoadedSecondary:
-    import hashlib
-    if budget is not None:
-        budget.check()
     try:
-        info = Path(path).stat()
-        if info.st_size > MAX_SET_BYTES or info.st_size != expected_size:
-            raise UnifiedError('PT-UNIFIED-INPUT', 'A secondary set file does not match its request',
-                               reason='secondary-size-mismatch')
-        data, digest = bytearray(), hashlib.sha256()
-        with Path(path).open('rb') as stream:
-            while True:
-                if budget is not None:
-                    budget.check()
-                chunk = stream.read(65536)
-                if not chunk:
-                    break
-                data.extend(chunk)
-                digest.update(chunk)
-                if len(data) > MAX_SET_BYTES:
-                    raise ValueError('set grew beyond limit')
-        if len(data) != expected_size or digest.hexdigest() != expected_sha256:
-            raise UnifiedError('PT-UNIFIED-INPUT', 'A secondary set file does not match its request',
-                               reason='secondary-hash-mismatch')
-        document = json.loads(data.decode('utf-8'))
+        data = read_request_file(path, expected_sha256=expected_sha256, expected_size=expected_size,
+                                 max_bytes=MAX_SET_BYTES, label='secondary', reason='secondary', budget=budget)
+        text = data.decode('utf-8')
+        strict_json(text)   # a duplicate key is a damaged file, never "last one wins"
+        document = json.loads(text)
         entry_id = document['entry_id']
         if not isinstance(entry_id, str) or not entry_id:
             raise ValueError('entry id')
@@ -137,7 +116,7 @@ def read_loaded(path: Path, *, expected_sha256: str, expected_size: int,
 
 def usable_sets(inputs: SourceInputs, selected) -> list[LoadedSecondary]:
     """The stored sets of the selected engines that belong to this artifact pair (the `select_current` rule)."""
-    return [s for s in inputs.secondary if s.match_set.engine in selected
+    return [s for s in inputs.secondary if s.match_set.engine in selected and not ambiguous_stored_ownership(s.match_set)
             and (s.match_set.older_sha256, s.match_set.newer_sha256) == (inputs.older_sha256, inputs.newer_sha256)]
 
 
@@ -177,6 +156,8 @@ def source_ref_of(loaded: LoadedSecondary, budget: Budget | None = None) -> Sour
         content_id = domain_id('unified-source-content', 3,
                                {'source': match_set.engine, 'entry_id_digest': entry_digest,
                                 'validated_body_sha256': loaded._body_sha256})
+        if match_set.engine == 'rz-diff':
+            content_id = domain_id('rzdiff-ownership', 2, {'content_id': content_id})
         ref = SourceRef(source=match_set.engine, entry_id=content_id, file_sha256=match_set.file_sha256,
                         version=match_set.engine_version[:64])
         object.__setattr__(loaded, '_source_ref', ref)
@@ -194,6 +175,8 @@ def source_ref_of(loaded: LoadedSecondary, budget: Budget | None = None) -> Sour
     content_id = keys.source_content_digest(match_set.engine,
                                            {'entry_id': loaded.entry_id,
                                             'match_set': snapshot}, budget=budget)
+    if match_set.engine == 'rz-diff':
+        content_id = domain_id('rzdiff-ownership', 2, {'content_id': content_id})
     ref = SourceRef(source=match_set.engine, entry_id=content_id, file_sha256=match_set.file_sha256,
                     version=match_set.engine_version[:64])
     object.__setattr__(loaded, '_source_ref', ref)
@@ -225,8 +208,8 @@ class SecondaryAdapter:
             if (match_set.older_sha256, match_set.newer_sha256) != (inputs.older_sha256, inputs.newer_sha256):
                 ledger.flag(f'{engine}-pair-mismatch')
                 continue
-            if engine == 'rz-diff' and rzdiff_orientation_unverified(match_set.engine_version):
-                ledger.flag(RZDIFF_ORIENTATION_LIMITATION)
+            if ambiguous_stored_ownership(match_set):
+                ledger.flag(SINGLETON_KIND)
                 continue
             rows = list(match_set.matches)
             for alt in match_set.alternatives:

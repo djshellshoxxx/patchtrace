@@ -2,10 +2,9 @@
 in, and a `Correspondence` over two real sidecars coming out as the `AdapterOutput` the arbiter takes.
 
 Fusion never sees function ids, only RVAs: the atoms of sources `pt-ladder` and `pt-bytes` (one per pair, with the pass,
-tier and evidence class of the pair) and their display names. Unmatched functions become one-sided W/E-UNKNOWN
-observations with their original reason and hints, never added/removed claims or votes against another source's pair.
-The row model cannot yet hold the overlapping N:M groups (`duplicate`, `icf`, `inlined-into`, `outlined-from`);
-their count appears in `limitations`, so a reader sees that the ladder knew more than the rows show.
+tier and evidence class of the pair) and the display names of the paired functions. What the row model cannot hold yet
+is counted instead of dropped: the N:M groups of the ladder (`duplicate`, `icf`, `inlined-into`, `outlined-from`) and
+the leftovers appear in `limitations`, so a reader sees that the ladder knew more than the rows show.
 """
 from __future__ import annotations
 
@@ -14,9 +13,9 @@ from collections.abc import Iterable
 from ..contracts import Atom
 from ..ir import schema
 from ..ir.reader import IrReader
-from ..ladder.types import LEFTOVER_REASONS, Correspondence
-from ..limits import UnifiedError
-from . import AdapterOutput, Ledger, NodeRecord, atom_order, clean_name, native
+from ..ladder.types import Correspondence
+from ..limits import Budget
+from . import AdapterOutput, Ledger, NodeRecord, clean_name
 
 _IMPORT = schema.FN_FLAGS['import']
 _KIND = {schema.KIND_CODES['normal']: 'function', schema.KIND_CODES['thunk']: 'thunk',
@@ -44,9 +43,12 @@ def _node(side: str, reader: IrReader, fid: int) -> NodeRecord:
     return NodeRecord(side, table.get('rva', fid), clean_name(table.name[fid]), kind)  # type: ignore[arg-type]
 
 
-def ladder_output(corr: Correspondence, older: IrReader, newer: IrReader, *, anchors_skipped: int = 0) -> AdapterOutput:
+def ladder_output(corr: Correspondence, older: IrReader, newer: IrReader, *, anchors_skipped: int = 0,
+                  budget: Budget | None = None) -> AdapterOutput:
     """Atoms, names and limitations of one ladder run. A `partial` run (deadline or cancel) names its stop reason: it is
-    a degrading limitation, so the result is `partial` too."""
+    a degrading limitation, so the result is `partial` too. Leftovers of kind `function` or `thunk` become one-sided
+    tier-W atoms with a node each (A-29: an IR-only result shows them as `older-only`/`newer-only` rows); imports and
+    externals are only counted."""
     ledger = Ledger()
     if corr.status == 'partial':
         ledger.flag(f'ladder-partial:{corr.stop_reason}')
@@ -57,21 +59,14 @@ def ladder_output(corr: Correspondence, older: IrReader, newer: IrReader, *, anc
     nodes = {(pair.older_fid, pair.newer_fid) for pair in corr.pairs}
     records = [_node('older', older, o) for o, _ in sorted(nodes)] + [_node('newer', newer, n) for _, n in sorted(nodes)]
     atoms = list(corr.atoms())
-    for side, reader, leftovers, rvas in (('older', older, corr.older_only, corr.older_rva),
-                                           ('newer', newer, corr.newer_only, corr.newer_rva)):
-        for item in leftovers:
-            # Resolve through the verified sidecar. In particular, a negative fid must not index the last function,
-            # and a correspondence from another IR must not introduce an unrelated address into this result.
-            fid = item.fid
-            if (type(fid) is not int or not 0 <= fid < reader.functions.n or fid >= len(rvas)
-                    or item.reason not in LEFTOVER_REASONS or rvas[fid] != reader.functions.get('rva', fid)):
-                raise UnifiedError('PT-UNIFIED-INTERNAL', 'A ladder leftover does not belong to its ProgramIR',
-                                   reason='leftover-identity')
-            record = _node(side, reader, fid)
-            records.append(record)
-            atoms.append(Atom(source='pt-ladder', step=f'unmatched-{item.reason}', tier='W', cls='E-UNKNOWN',
-                              cardinality='1:1', older_rva=record.rva if side == 'older' else None,
-                              newer_rva=record.rva if side == 'newer' else None, ref=f'fid:{fid}',
-                              native=native(('reason', item.reason), ('hints', ', '.join(item.hints)))))
-    return AdapterOutput(atoms=tuple(sorted(atoms, key=atom_order)),
-                         nodes=tuple(sorted(records, key=lambda n: (n.side, n.rva))), limitations=ledger.render())
+    for side, reader, items in (('older', older, corr.older_only), ('newer', newer, corr.newer_only)):
+        for item in sorted(items, key=lambda i: (corr.older_rva if side == 'older' else corr.newer_rva)[i.fid]):
+            if budget is not None:
+                budget.tick()
+            record = _node(side, reader, item.fid)  # type: ignore[arg-type]
+            if record.kind in ('function', 'thunk'):
+                atoms.append(corr.leftover_atom(side, item))  # type: ignore[arg-type]
+                records.append(record)
+            else:
+                ledger.count(f'ladder-leftovers-not-shown:{record.kind}', 1)
+    return AdapterOutput(atoms=tuple(atoms), nodes=tuple(records), limitations=ledger.render())

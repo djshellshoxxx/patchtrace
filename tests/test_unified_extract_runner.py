@@ -446,7 +446,7 @@ def test_output_guard_kills_on_size_cap_and_symlink(out_dir):
     guard = runner.OutputGuard(out_dir, None, 100, 4096, 50)
     assert guard() is None
     (out_dir / 'ir.jsonl').write_bytes(b'x' * 100)
-    (out_dir / 'ir.jsonl.part').write_bytes(b'x' * 10_000)          # temp files are not counted
+    (out_dir / 'progress.json.part').write_bytes(b'x' * 10)          # the progress temp file is not counted
     assert guard() is None
     (out_dir / 'ir.jsonl').write_bytes(b'x' * 101)
     assert guard() == 'output-limit'
@@ -495,8 +495,10 @@ def test_cancel_and_timeout_kill_tree_and_remove_private_dir(tmp_path, monkeypat
     else:
         budget, expected = Budget.after(3.0), ('PT-UNIFIED-TIMEOUT', 'timeout')
     started = time.monotonic()
+    job = job_for(tmp_path, 'grandchild')
+    job = dataclasses.replace(job, backend=dataclasses.replace(job.backend, env_passthrough=('PT_TEST_BEAT',)))
     with pytest.raises(BudgetExhausted) as caught:
-        runner.extract_side(job_for(tmp_path, 'grandchild'), budget)
+        runner.extract_side(job, budget)
     assert (caught.value.code, caught.value.reason) == expected
     assert time.monotonic() - started < 60 and leftovers(private_tempdir) == []
     assert heartbeat_stopped(beat, settle=0.6, start_timeout=15), 'the grandchild never started or survived'

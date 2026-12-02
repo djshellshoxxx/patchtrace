@@ -4,11 +4,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .ingestion import inspect_artifact, safe_path
+from .ingestion import display_text, inspect_artifact, safe_path
+from .input_readers import InputReadError, ReadCheckpoint, add_cleanup_note
 from .models import AnalysisRun, AnalystAnnotation, ComparisonProject, FunctionMatch, InterpretationRun
 from .normalization import normalize_ghidriff, verify_diff_identity
 from .persistence import ProjectStore, strict_json
@@ -25,42 +27,95 @@ class PreparedImport:
     fingerprint: tuple
 
 
+def _remove_owned(path: Path, recorded: os.stat_result, *, database: bool = False,
+                  primary: BaseException | None = None) -> None:
+    """Best effort, bounded cleanup of one positively recorded publication; never recurse."""
+    try:
+        current = path.lstat()
+        if (stat.S_ISLNK(current.st_mode) or (current.st_dev, current.st_ino) !=
+                (recorded.st_dev, recorded.st_ino)):
+            return
+        if stat.S_ISDIR(recorded.st_mode):
+            path.rmdir()  # foreign contents make this fail safely
+        elif stat.S_ISREG(current.st_mode) and (database or
+                (current.st_size, current.st_mtime_ns) == (recorded.st_size, recorded.st_mtime_ns)):
+            try:
+                path.unlink()
+            except PermissionError:
+                if path.lstat() != current:
+                    return
+                options = {'follow_symlinks': False} if os.chmod in os.supports_follow_symlinks else {}
+                path.chmod(current.st_mode | stat.S_IWRITE, **options)
+                path.unlink()
+    except OSError:
+        if primary is not None:
+            add_cleanup_note(primary, 'PT-STORAGE: owned creation cleanup failed; files may remain')
+
+
+def _rollback_creation(store: ProjectStore, database: os.stat_result | None,
+                       created: list[tuple[Path, os.stat_result]], primary: BaseException) -> None:
+    try:
+        # A reused zero-byte database keeps schema initialization in the first-save
+        # transaction. Roll it back before deciding whether a snapshot committed.
+        store.connection.rollback()
+        # save() can raise after its transaction committed. Preserve a usable first snapshot.
+        has_snapshot = store.connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                                "AND name='current_snapshot'").fetchone()
+        if has_snapshot and store.connection.execute('SELECT COUNT(*) FROM current_snapshot').fetchone()[0]:
+            return
+        store.connection.close()
+        store.connection = None
+        for path, recorded in reversed(created):
+            try:
+                _remove_owned(path, recorded, primary=primary)
+            except BaseException:
+                add_cleanup_note(primary, 'PT-STORAGE: owned creation cleanup failed; files may remain')
+        if database is not None:
+            _remove_owned(store.root / 'project.sqlite3', database, database=True, primary=primary)
+    except BaseException:
+        add_cleanup_note(primary, 'PT-STORAGE: creation rollback or cleanup failed; uncertain files retained')
+    finally:
+        try:
+            store.close()
+        except BaseException:
+            add_cleanup_note(primary, 'PT-STORAGE: creation store cleanup failed; resources may remain')
+
+
 class ProjectService:
     def __init__(self, root: Path, project: ComparisonProject, store: ProjectStore):
         self.root = Path(root).resolve()
         self.project = project
         self.store = store
-        self._prepared: dict[str, tuple[PreparedImport, AnalysisRun, tuple[FunctionMatch, ...]]] = {}
+        self._commit_uncertain = False
+        self._prepared: dict[str, tuple[PreparedImport, AnalysisRun, tuple[FunctionMatch, ...],
+                                        tuple[tuple[Path, os.stat_result], ...]]] = {}
 
     @classmethod
-    def create(cls, older: Path, newer: Path, name: str, root: Path) -> ProjectService:
-        from .project_creation import CreationPublication, staged_project
-
+    def create(cls, older: Path, newer: Path, name: str, root: Path, *,
+               checkpoint: ReadCheckpoint | None = None) -> ProjectService:
+        if checkpoint is not None:
+            if not callable(checkpoint):
+                raise InputReadError('invalid')
+            checkpoint(0)
+        options = {} if checkpoint is None else {'checkpoint': checkpoint}
         root = Path(root).resolve()
-        store = publication = None
+        store = ProjectStore(root, create=True)
+        database = None
+        created: list[tuple[Path, os.stat_result]] = []
         try:
-            with staged_project(older, newer, name, inspector=inspect_artifact) as (staged_root, project):
-                store = ProjectStore(root, create=True)
-                publication = CreationPublication(store)
-                publication.publish(staged_root, project)
-                project = store.save(project)
+            database = store.created_database
+            artifacts = [inspect_artifact(older, 'older', root, created=created, **options),
+                         inspect_artifact(newer, 'newer', root, created=created, **options)]
+            project = ComparisonProject(name=display_text(name.strip()) or 'Untitled comparison',
+                                        artifacts=artifacts)
+            if artifacts[0].sha256 == artifacts[1].sha256:
+                project.runs.append(AnalysisRun(status='identical', backend='none', backend_version='none',
+                                                settings={'reason': 'Input SHA-256 hashes are identical'}))
+            project = store.save(project, **options)
             return cls(root, project, store)
-        except BaseException:
-            # Cleanup must finish before unlocking, and may remove only this
-            # attempt's still-owned unpublished files. The lock file remains.
-            try:
-                if publication is not None:
-                    publication.discard_if_unpublished()
-            finally:
-                if store is not None:
-                    store.close()
+        except BaseException as primary:  # Ctrl+C and SystemExit must not leave a snapshot-less database behind either
+            _rollback_creation(store, database, created, primary)
             raise
-
-    @classmethod
-    def retry_create(cls, older: Path, newer: Path, name: str, root: Path, *, cancel=None) -> ProjectService:
-        from .project_retry import retry_project
-
-        return retry_project(cls, older, newer, name, root, cancel=cancel)
 
     @classmethod
     def open(cls, root: Path, *, maintenance: bool = True) -> ProjectService:
@@ -81,8 +136,27 @@ class ProjectService:
         from .sample import create_sample
         return create_sample(root)
 
+    def _check_reconciled(self) -> None:
+        if self._commit_uncertain:
+            raise ValueError('PT-STORAGE: project save outcome is uncertain; reopen the project before editing')
+
+    def _reconcile_save_failure(self, failure: BaseException) -> None:
+        # Deferred history maintenance may fail after the snapshot committed.
+        # Read the actual outcome without recovering jobs or writing another snapshot.
+        try:
+            self.project = self.store.load(recover_interrupted=False)
+        except BaseException:
+            self._commit_uncertain = True
+            failure.add_note('PT-STORAGE: committed snapshot could not be reloaded; '
+                             'reopen the project before editing')
+
     def _commit(self, candidate: ComparisonProject) -> None:
-        self.project = self.store.save(candidate)
+        self._check_reconciled()
+        try:
+            self.project = self.store.save(candidate)
+        except BaseException as failure:
+            self._reconcile_save_failure(failure)
+            raise
 
     def save(self) -> None:
         self._commit(self.project)
@@ -96,13 +170,19 @@ class ProjectService:
         return export_project(committed, format, destination, project_root=self.root, **options)
 
     def close(self) -> None:
-        self._prepared.clear()
+        for owned in tuple(self._prepared.values()):
+            self.discard_import(owned[0])
         self.store.close()
 
     def backup(self, destination: Path) -> Path:
+        self._check_reconciled()
         # load() may persist interrupted-run recovery; keep the service on the committed snapshot.
-        self.project = self.store.load()
-        return self.store.backup(destination)
+        try:
+            self.project = self.store.load()
+            return self.store.backup(destination)
+        except BaseException as failure:
+            self._reconcile_save_failure(failure)
+            raise
 
     @staticmethod
     def _invalidate(candidate: ComparisonProject) -> None:
@@ -174,43 +254,61 @@ class ProjectService:
         run_dir = (self.root / 'runs' / run.id).resolve()
         in_place = (not source.is_symlink() and source.resolve().is_relative_to(run_dir)
                     and run.raw_path is not None and safe_path(self.root, run.raw_path) == source.resolve())
-        staged: Path | None = None
-        if in_place:
-            # H8: the backend already published the bytes inside this run's directory; keep one copy.
-            relative = run.raw_path
-            destination = source.resolve()
-            try:
-                destination.chmod(0o444)
-            except OSError:
+        created: list[tuple[Path, os.stat_result]] = []
+        try:
+            if in_place:
+                # H8: the backend already published the bytes inside this run's directory; keep one copy.
+                relative = run.raw_path
+                destination = source.resolve()
+                try:
+                    destination.chmod(0o444)
+                except OSError:
+                    pass
+            else:
+                relative = f'runs/{run.id}/raw/result.ghidriff.json'
+                destination = safe_path(self.root, relative)
+                for directory in (self.root / 'runs', destination.parent.parent, destination.parent):
+                    try:
+                        directory.mkdir()
+                    except FileExistsError:
+                        if not directory.is_dir():
+                            raise
+                    else:
+                        created.append((directory, directory.stat()))
+            if in_place:
                 pass
-        else:
-            relative = f'runs/{run.id}/raw/result.ghidriff.json'
-            destination = safe_path(self.root, relative)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-        if in_place:
-            pass
-        elif destination.exists():
-            if destination.read_bytes() != raw_bytes:
-                raise ValueError('PT-STORAGE: preserved raw output cannot be replaced')
-        else:
-            staged = destination
-            fd, temporary = tempfile.mkstemp(prefix='.raw-', dir=destination.parent)
-            stage = Path(temporary)
-            try:
-                with os.fdopen(fd, 'wb') as stream:
-                    stream.write(raw_bytes)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.replace(stage, destination)
+            elif destination.exists():
+                if destination.read_bytes() != raw_bytes:
+                    raise ValueError('PT-STORAGE: preserved raw output cannot be replaced')
+            else:
+                fd, temporary = tempfile.mkstemp(prefix='.raw-', dir=destination.parent)
+                stage = Path(temporary)
+                try:
+                    with os.fdopen(fd, 'wb') as stream:
+                        stream.write(raw_bytes)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    # Record before exclusive publication: an interrupt can land after linking succeeds.
+                    created.append((destination, stage.stat()))
+                    os.link(stage, destination)  # never overwrite a foreign file published concurrently
+                finally:
+                    stage.unlink(missing_ok=True)
+                # Hard links share the Windows read-only attribute. Remove the
+                # staging name before protecting the published inode.
                 destination.chmod(0o444)
-            finally:
-                stage.unlink(missing_ok=True)
-        owned_run.raw_path, owned_run.raw_sha256 = relative, digest
-        prepared = PreparedImport(candidate.id, candidate.revision, owned_run, tuple(normalized),
-                                  self.store.file_fingerprint(destination))
-        self._prepared[run.id] = (prepared, owned_run.model_copy(deep=True),
-                                  tuple(match.model_copy(deep=True) for match in normalized), staged)
-        return prepared
+            owned_run.raw_path, owned_run.raw_sha256 = relative, digest
+            prepared = PreparedImport(candidate.id, candidate.revision, owned_run, tuple(normalized),
+                                      self.store.file_fingerprint(destination))
+            self._prepared[run.id] = (prepared, owned_run.model_copy(deep=True),
+                                      tuple(match.model_copy(deep=True) for match in normalized), tuple(created))
+            return prepared
+        except BaseException:
+            # No snapshot is committed during preparation. Remove only this attempt's unchanged publications;
+            # backend-owned in-place output and pre-existing directories have no ledger entry and are retained.
+            self._prepared.pop(run.id, None)
+            for path, recorded in reversed(created):
+                _remove_owned(path, recorded)
+            raise
 
     def apply_import(self, prepared: PreparedImport) -> None:
         self.store._check_open()
@@ -236,17 +334,18 @@ class ProjectService:
         owned = self._prepared.get(prepared.run.id)
         if owned is not None and owned[0] is prepared:
             self._prepared.pop(prepared.run.id, None)
-            staged = owned[3]
             committed = any(item.id == prepared.run.id for item in self.project.runs)
-            if staged is not None and not committed:
-                # H8: a staged copy that never became part of the project snapshot is removed.
+            if not committed:
+                # save() can commit and then be interrupted before _commit assigns self.project. The database
+                # is authoritative; uncertain state must retain evidence rather than guess it is abandoned.
                 try:
-                    staged.chmod(0o644)
-                    staged.unlink(missing_ok=True)
-                    for parent in (staged.parent, staged.parent.parent):
-                        parent.rmdir()
-                except OSError:
-                    pass
+                    persisted = self.store.load(recover_interrupted=False)
+                except Exception:
+                    return
+                committed = any(item.id == prepared.run.id for item in persisted.runs)
+            if not committed:
+                for path, recorded in reversed(owned[3]):
+                    _remove_owned(path, recorded)
 
     def record_terminal_run(self, run: AnalysisRun) -> None:
         if run.status not in {'failed', 'cancelled', 'identical'}:

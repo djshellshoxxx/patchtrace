@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import ui_profiles as profile_ui
+from . import ui_export_v2, ui_profiles
 from .acquisition import quarantine, winbindex
 from .acquisition.contracts import AUTHENTICITY_NOTE, AcquisitionError, validate_file_name
 from .acquisition.transport import BLOB_SUFFIX, METADATA_HOST, SYMBOL_HOST, AcquisitionConsent, Transport
@@ -51,10 +51,11 @@ from .backend import BackendConfig, diagnose, parse_env_passthrough, quarantine_
 from .evidence import build_context, resolve_evidence
 from .gui.qt.codediff import clear_selections, compose_selections, row_selection, view_text
 from .gui.qt.host import PanelHost
-from .gui.qt.project_adoption import adopt_project
+from .gui.qt.project_adoption import adopt_project, project_path_hint, recent_projects
 from .gui.qt.theme import DARK
 from .interpretation import interpret, system_prompt
 from .offline_bundle import inspect_offline_bundle, install_offline_bundle
+from .persistence import creation_directory_available
 from .providers import ProviderConfig
 from .raw_view import SCOPES, RawSide, build_side, differing_lines
 from .reports import export_project
@@ -69,12 +70,15 @@ from .runtime_discovery import (
 from .service import ProjectService
 from .tooltips import apply_tooltip, apply_tooltips
 from .ui_bundle_setup import BundleSetup
-from .ui_inspection import InspectionThread, side_summary
-from .ui_new_project import NewProjectDialog, start_project_creation
+from .ui_help import WORKFLOW_HELP_TEXT
+from .ui_inspection import make_inspection_thread, publish_metadata_cache, side_summary
+from .ui_job_events import JobEventRelay
 from .ui_persistence import commit_and_report
 from .ui_profiles import PROFILE_SETTING, profiles_dir, selected_profile
-from .ui_raw_alignment import RawAlignmentController
+from .ui_raw_alignment import RawAlignmentController, build_raw_navigation
+from .ui_signal_navigation import reveal_signal_location
 from .ui_symbols import SymbolChoice, config_kwargs, configured_symbol_mode, effective_profile_symbol_mode
+from .ui_timeout import TimeoutChoice
 
 REVIEWS = ['unreviewed', 'accepted', 'rejected', 'needs-review']
 CATEGORIES = ['modified', 'added', 'removed', 'ambiguous', 'split', 'merged', 'unmatched', 'unchanged']
@@ -223,6 +227,77 @@ class Worker(QThread):
             self.result_ready.emit(self.task(self.cancel, self.event_ready.emit))
         except Exception as exc:
             self.failed.emit(str(exc) or type(exc).__name__)
+
+
+class NewProjectDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('New comparison · explicit older / newer')
+        self.resize(680, 300)
+        layout = QVBoxLayout(self)
+        label = PlainLabel('Select the older artifact on the left and the newer artifact on the right.\n'
+                       'Only static analysis is performed. Originals are preserved.')
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        form = QFormLayout()
+        self.name = QLineEdit('Patch comparison')
+        self.older = ArtifactPathEdit()
+        self.newer = ArtifactPathEdit()
+        self.root = QLineEdit()
+        form.addRow('Project name', self.name)
+        for title, edit, directory, browse_tip in [
+                ('Older PE x64', self.older, False, 'new_project.older_browse'),
+                ('Newer PE x64', self.newer, False, 'new_project.newer_browse'),
+                ('New project directory', self.root, True, 'new_project.root_browse')]:
+            row = QWidget()
+            horizontal = QHBoxLayout(row)
+            horizontal.setContentsMargins(0, 0, 0, 0)
+            horizontal.addWidget(edit)
+            choose = QPushButton('Browse…')
+            apply_tooltip(choose, browse_tip)
+            choose.clicked.connect(lambda checked=False, e=edit, d=directory: self.browse(e, d))
+            horizontal.addWidget(choose)
+            form.addRow(title, row)
+        layout.addLayout(form)
+        swap = QPushButton('Swap older and newer')
+        swap.clicked.connect(self.swap)
+        layout.addWidget(swap)
+        self.error = PlainLabel()
+        self.error.setObjectName('warning')
+        self.error.setWordWrap(True)
+        layout.addWidget(self.error)
+        apply_tooltips(self, {'name': 'new_project.name', 'older': 'new_project.older',
+                              'newer': 'new_project.newer', 'root': 'new_project.root'})
+        apply_tooltip(swap, 'new_project.swap')
+        layout.addWidget(dialog_buttons(self, 'Create project', 'new_project'))
+
+    def browse(self, edit, directory):
+        if directory:
+            parent = QFileDialog.getExistingDirectory(self, 'Choose parent directory')
+            if parent:
+                edit.setText(str(Path(parent) / 'patchtrace-project'))
+        else:
+            value, _ = QFileDialog.getOpenFileName(self, 'Select PE AMD64 artifact', '', 'PE files (*.exe *.dll *.sys);;All files (*)')
+            if value:
+                edit.setText(value)
+
+    def swap(self):
+        old = self.older.text()
+        self.older.setText(self.newer.text())
+        self.newer.setText(old)
+
+    def accept(self):
+        if not self.name.text().strip() or not self.root.text().strip():
+            self.error.setText('Enter a project name and a new project directory.')
+            return
+        if not all(Path(edit.text()).is_file() for edit in [self.older, self.newer]):
+            self.error.setText('Choose two existing binary files. PE format and architecture are validated on creation.')
+            return
+        root = Path(self.root.text())
+        if not creation_directory_available(root):
+            self.error.setText('The project directory must be absent or empty.')
+            return
+        super().accept()
 
 
 class AcquisitionDialog(QDialog):
@@ -545,7 +620,7 @@ class AcquisitionDialog(QDialog):
             self.status.setText('Enter a project name and a new project directory.')
             return
         root = Path(self.root.text().strip())
-        if root.exists() and (not root.is_dir() or any(root.iterdir())):
+        if not creation_directory_available(root):
             self.status.setText('The project directory must be absent or empty.')
             return
         try:
@@ -641,7 +716,8 @@ class ProfilesPanel(QWidget):
         self.list = QListWidget()
         self.list.setAccessibleName('Analysis profiles')
         apply_tooltip(self.list, 'profile.list')
-        self.list.currentItemChanged.connect(lambda *_: profile_ui.profile_selection_changed(self))
+        self.list.currentItemChanged.connect(lambda current, previous:
+                                             ui_profiles.change_profile_selection(self, current, previous))
         left.addWidget(self.list)
         buttons = QHBoxLayout()
         self.new_button = QPushButton('New')
@@ -719,34 +795,24 @@ class ProfilesPanel(QWidget):
         self.reload(selected)
 
     def reload(self, select: str | None = None):
-        profiles, errors = self.store.list()
-        self.load_errors.setText('\n'.join(f'Skipped invalid file: {e}' for e in errors))
-        self.list.blockSignals(True)
-        self.list.clear()
-        for profile in profiles:
-            item = QListWidgetItem(profile.name + (' (built-in, read-only)' if profile.is_default else ''))
-            item.setData(Qt.ItemDataRole.UserRole, profile.name)
-            self.list.addItem(item)
-        names = [p.name for p in profiles]
-        self.list.setCurrentRow(names.index(select) if select in names else 0)
-        self.list.blockSignals(False)
-        self._show_current()
+        ui_profiles.reload_panel(self, select)
 
     def selected_name(self) -> str:
         item = self.list.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item else 'default'
 
-    def _show_current(self):
+    def _show_current(self) -> bool:
         name = self.selected_name()
         try:
             profile = self.store.get(name)
         except Exception as exc:  # noqa: BLE001 - shown inline; file may have changed on disk
             self.error.setText(str(exc))
-            return
+            return False
         self._editing = None if profile.is_default else profile.name
         self._fill(profile)
         self._baseline = self.editor_data()
         self.error.setText('')
+        return True
 
     def is_dirty(self) -> bool:
         """True when the editor differs from the loaded, editable profile."""
@@ -803,13 +869,13 @@ class ProfilesPanel(QWidget):
         self.reload(new.name)
 
     def new_profile(self):
-        if not profile_ui.confirm_profile_leave(self):
+        if not ui_profiles.resolve_unsaved_profile(self):
             return
         from .enrichment.profiles import DEFAULT_PROFILE
         self._create_from(DEFAULT_PROFILE, 'profile')
 
     def duplicate_profile(self):
-        if not profile_ui.confirm_profile_leave(self):
+        if not ui_profiles.resolve_unsaved_profile(self):
             return
         from .enrichment.profiles import ProfileError
         try:
@@ -928,16 +994,14 @@ class SetupDialog(QDialog):
         self.allow_symbol_downloads = QRadioButton('Allow Ghidriff symbol-server lookups (may access the Internet)')
         self.allow_symbol_downloads.setChecked(settings.value('backend/allow_symbol_downloads', False, type=bool))
         self.symbols = SymbolChoice(form, settings, self.allow_symbol_downloads)  # SPEC-53 local PDB mode
-        self.restrict_env = QCheckBox('Restrict backend environment to an allowlist (experimental)')
-        self.restrict_env.setChecked(settings.value('backend/restrict_env', False, type=bool))
+        self.restrict_env = QCheckBox('Restrict backend environment to an allowlist')
+        self.restrict_env.setChecked(settings.value('backend/restrict_env', True, type=bool))
         form.addRow(self.restrict_env)
         self.env_passthrough = QLineEdit(str(settings.value('backend/env_passthrough', '')))
         self.env_passthrough.setPlaceholderText('Extra variable names kept when restricted, comma-separated')
         form.addRow('Environment passthrough', self.env_passthrough)
-        self.timeout = QSpinBox()
-        self.timeout.setRange(10, 86400)
-        self.timeout.setValue(setting_int(settings, 'backend/timeout', 3600, 10, 86400))
-        form.addRow('Comparison timeout (seconds)', self.timeout)
+        self.timeout_choice = TimeoutChoice(form, setting_int(settings, 'backend/timeout', 3600, 10, 86400))
+        self.timeout = self.timeout_choice.edit
         self.font_size = QSpinBox()
         self.font_size.setRange(8, 28)
         self.font_size.setValue(setting_int(settings, 'desktop/font_size', 11, 8, 28))
@@ -1052,6 +1116,10 @@ class SetupDialog(QDialog):
 
     def check_dependencies(self):
         if self.worker and self.worker.isRunning():
+            return
+        if not self.timeout_choice.validate():
+            self.tabs.setCurrentIndex(0)
+            self.timeout.setFocus()
             return
         config = self.config()
         self._busy_kind = 'diagnosis'
@@ -1174,6 +1242,10 @@ class SetupDialog(QDialog):
 
     def accept(self):
         if self.worker and self.worker.isRunning():
+            return
+        if not self.timeout_choice.validate():
+            self.tabs.setCurrentIndex(0)
+            self.timeout.setFocus()
             return
         if self.profiles.is_dirty():
             self.tabs.setCurrentWidget(self.profiles)
@@ -1309,7 +1381,7 @@ class CorrectMatchDialog(QDialog):
 
 
 class ExportDialog(QDialog):
-    def __init__(self, project, root, selected_ids, parent=None):
+    def __init__(self, project, root, selected_ids, parent=None, sections=None):
         super().__init__(parent)
         self.project = project
         self.root = root
@@ -1333,6 +1405,7 @@ class ExportDialog(QDialog):
         horizontal.addWidget(browse)
         form.addRow('Format', self.format)
         form.addRow('Destination', row)
+        ui_export_v2.attach(self, form, project, sections, self.refresh_preview)   # report v2 rows (SPEC-50 s8)
         self.code = QCheckBox('Include function code')
         self.notes = QCheckBox('Include analyst notes')
         self.notes.setChecked(True)
@@ -1342,7 +1415,8 @@ class ExportDialog(QDialog):
         form.addRow(self.notes)
         form.addRow(self.selection)
         layout.addLayout(form)
-        policy = PlainLabel('Absolute source paths are redacted. Raw provider responses are excluded.\n'
+        policy = PlainLabel('Absolute source paths are redacted in report text; included code and evidence '
+                            'excerpts may contain original paths. Raw provider responses are excluded.\n'
                         'Review the preview, then write the report to the chosen destination.')
         policy.setWordWrap(True)
         layout.addWidget(policy)
@@ -1360,6 +1434,7 @@ class ExportDialog(QDialog):
         for control in [self.code, self.notes, self.selection]:
             control.toggled.connect(self.refresh_preview)
         self.format.currentTextChanged.connect(self.refresh_preview)
+        ui_export_v2.show(self)
         self.refresh_preview()
 
     def change_format(self, value):
@@ -1373,8 +1448,8 @@ class ExportDialog(QDialog):
             self.destination.setText(value)
 
     def options(self):
-        return dict(include_code=self.code.isChecked(), include_notes=self.notes.isChecked(),
-                    finding_ids=self.selected_ids if self.selection.isChecked() else None,
+        chosen = self.vm.export_kwargs(include_code=self.code.isChecked(), include_notes=self.notes.isChecked())
+        return dict(**chosen, finding_ids=self.selected_ids if self.selection.isChecked() else None,
                     enrichment=self.enrichment)
 
     def refresh_preview(self, *_):
@@ -1422,6 +1497,7 @@ class MainWindow(QMainWindow):
         self._syncing = False
         self._close_requested = False
         self._job_started = 0.0
+        self._job_backend_status = None
         self._hunks = []
         self._hunk_index = -1
         self._function_offsets = {}
@@ -1619,22 +1695,7 @@ class MainWindow(QMainWindow):
                             'Base64 (raw bytes)'])
         self.mode.currentTextChanged.connect(self._mode_changed)
         row.addWidget(self.mode)
-        self.raw_scope = QComboBox()
-        self.raw_scope.addItems(['Whole file', 'From function entry'])
-        self.raw_scope.currentIndexChanged.connect(self._raw_scope_changed)
-        row.addWidget(self.raw_scope)
-        self.raw_page = QSpinBox()
-        self.raw_page.setRange(1, 1)
-        self.raw_page.setPrefix('Page ')
-        self.raw_page.valueChanged.connect(lambda *_: self.render_match())
-        row.addWidget(self.raw_page)
-        self.raw_goto = QLineEdit()
-        self.raw_goto.setPlaceholderText('Go to file offset (hex)')
-        self.raw_goto.setMaximumWidth(170)
-        self.raw_goto.returnPressed.connect(self.raw_goto_offset)
-        row.addWidget(self.raw_goto)
-        for widget in (self.raw_scope, self.raw_page, self.raw_goto):
-            widget.setVisible(False)
+        build_raw_navigation(self, row)
         self.sync_scroll = QCheckBox('Sync scroll')
         self.sync_scroll.setChecked(True)
         row.addWidget(self.sync_scroll)
@@ -1797,14 +1858,14 @@ class MainWindow(QMainWindow):
 
     def refresh_recent(self):
         self.recent_menu.clear()
-        for path in self.settings.value('recent/projects', [], type=list):
-            action = self._action(str(path), lambda checked=False, p=path: self.open_recent(p))
+        for path in recent_projects(self.settings):
+            action = self._action(path.replace('&', '&&'), lambda checked=False, p=path: self.open_recent(p))
             apply_tooltip(action, 'action.recent_project', path=path)
             self.recent_menu.addAction(action)
         self.recent_menu.setEnabled(bool(self.recent_menu.actions()))
 
     def _forget_recent(self, path):
-        recent = [p for p in self.settings.value('recent/projects', [], type=list) if p != str(path)]
+        recent = recent_projects(self.settings, forget=str(path))
         self.settings.setValue('recent/projects', recent)
         self.refresh_recent()
 
@@ -1835,7 +1896,23 @@ class MainWindow(QMainWindow):
             self.refresh()
 
     def new_project(self):
-        start_project_creation(self, NewProjectDialog)
+        dialog = NewProjectDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        # SQLite connections remain in their owner thread. Creation closes before GUI-thread adoption.
+        args = (Path(dialog.older.text()), Path(dialog.newer.text()), dialog.name.text().strip(), Path(dialog.root.text()))
+        def create(cancel, event):
+            service = ProjectService.create(*args)
+            root = service.root
+            service.close()
+            return root
+        def adopt(root):
+            if self.worker and self.worker.cancel.is_set():
+                self.job_label.setText('Cancelled · created project retained without opening')
+                self.logs.appendPlainText(f'Project creation finished before cancellation. Retained directory: {root}')
+                return
+            self.set_service(ProjectService.open(root))
+        self.start_job('Creating project', create, adopt)
 
     def acquisition_dialog(self):
         return AcquisitionDialog(self)
@@ -1857,7 +1934,8 @@ class MainWindow(QMainWindow):
         self.investigation_dialog().exec()
 
     def open_project(self):
-        path = QFileDialog.getExistingDirectory(self, 'Open PatchTrace project', self.settings.value('recent/project', ''))
+        directory = project_path_hint(self.settings.value('recent/project'))
+        path = QFileDialog.getExistingDirectory(self, 'Open PatchTrace project', directory)
         if path:
             self._guard(lambda: self.set_service(ProjectService.open(Path(path))))
 
@@ -2100,10 +2178,10 @@ class MainWindow(QMainWindow):
             return
         artifact = next(a for a in self.project.artifacts if a.side == side)
         text = f'PatchTrace project {self.project.id} / revision {self.project.revision}\n'
+        if self.raw_alignment.active():
+            self.raw_alignment.copy(side, text, artifact)
+            return
         if self._raw_mode():
-            if self.raw_alignment.active():
-                self.raw_alignment.copy(side, text, artifact)
-                return
             raw = self._raw_sides.get(side) if self._current_inspection() is not None else None
             if raw is None or raw.rendered is None:
                 self.statusBar().showMessage('No raw bytes are displayed for this side; nothing copied.')
@@ -2236,8 +2314,8 @@ class MainWindow(QMainWindow):
             return
         notes = [a for a in self.project.annotations if a.target_id == match.id]
         text = f'Match {match.id}\nCategory: {match.category}\nReview: {match.review}\n'
-        if match.reason:
-            text += f'\nAnalyst correction reason: {match.reason}\n'
+        if match.reason:  # an import's abstention note (A-32) is not an analyst's correction reason
+            text += f"\n{'Analyst correction reason' if match.manual else 'Import note'}: {match.reason}\n"
         text += '\nAnalyst annotations:\n' + ('\n\n'.join(
             f'{a.kind}{" [stale]" if a.stale else ""}: {a.text}' for a in notes) or 'No annotations yet.')
         self.finding_detail.setPlainText(text)
@@ -2275,10 +2353,7 @@ class MainWindow(QMainWindow):
                        if s.signal_id == current.data(Qt.ItemDataRole.UserRole)), None)
         if signal is None:
             return
-        location = signal.locations[0]
-        if self.mode.currentIndex() != 0:
-            self.mode.setCurrentIndex(0)  # rebuilds the text-mode offsets that raw modes empty
-        self.reveal_lines(location.function_id, location.start_line, location.end_line)
+        reveal_signal_location(self, signal.locations[0])
 
     def reveal_lines(self, function_id, start_line, end_line):
         """Select original lines of a function in its pane (the function id fixes the side); the pane, or None."""
@@ -2467,7 +2542,7 @@ class MainWindow(QMainWindow):
                              allow_symbol_downloads=effective == 'online',
                              java_home=str(self.settings.value('backend/java_home', '')),
                              **config_kwargs(effective == 'local', symbol_dirs),
-                             restrict_env=self.settings.value('backend/restrict_env', False, type=bool),
+                             restrict_env=self.settings.value('backend/restrict_env', True, type=bool),
                              env_passthrough=parse_env_passthrough(str(self.settings.value('backend/env_passthrough', ''))),
                              # Raw-output reuse (SPEC-07 §13) is opt-in via the selected profile's cache_dir.
                              cache_dir=str(profile.cache_dir or ''))
@@ -2499,11 +2574,11 @@ class MainWindow(QMainWindow):
         return None
 
     def _render_raw(self, match, clamped_from: int | None = None):
-        self._hunks = []
-        self._hunk_index = -1
         if self.raw_alignment.active():
             self.raw_alignment.render()
             return
+        self._hunks = []
+        self._hunk_index = -1
         inspection = self._current_inspection()
         if inspection is None:
             self._raw_sides = {}  # never let Copy return bytes from a previous orientation
@@ -2614,7 +2689,7 @@ class MainWindow(QMainWindow):
             if thread.key == key:
                 return
             thread.cancel.set()
-        thread = InspectionThread(self.project.id, self.project.artifacts, self.service.root, self, key)
+        thread = make_inspection_thread(self.service, self, key)
         queued = Qt.ConnectionType.QueuedConnection  # bound-method slots, always delivered on the GUI thread
         thread.inspection_ready.connect(self._inspection_ready, queued)
         thread.inspection_failed.connect(self._inspection_failed, queued)
@@ -2629,15 +2704,15 @@ class MainWindow(QMainWindow):
             return
         self._clear_inspection()
         self._inspection, self._inspection_key = result, key
+        publish_metadata_cache(self.service, result)
         self.inspection_status.emit('File inspection complete · ' + side_summary(result))
         if self._raw_mode():
             self.render_match()
 
     def _inspection_failed(self, message, key=None):
-        current = self._project_inspection_key()
-        if current is None or key != current:
-            return
-        self._inspection_error = (key, message)
+        if key is not None and key != self._project_inspection_key():
+            return  # A superseded inspection must not overwrite the current project's status.
+        self._inspection_error = (key or self._project_inspection_key(), message)
         self.inspection_status.emit('File inspection failed: ' + message)
         self.logs.appendPlainText('File inspection failed: ' + message)
 
@@ -2654,13 +2729,12 @@ class MainWindow(QMainWindow):
             if thread.isRunning():
                 alive.append(thread)
             else:
-                if self._inspection_thread is thread:
+                if thread is self._inspection_thread:
                     self._inspection_thread = None
                 thread.deleteLater()
         self._inspection_threads = alive
 
     def _stop_inspection(self):
-        self.raw_alignment.invalidate()
         # Every started thread is cancelled and joined: destroying a running QThread aborts the process.
         for thread in self._inspection_threads:
             thread.cancel.set()
@@ -2798,13 +2872,15 @@ class MainWindow(QMainWindow):
             return
         self._job_title = title
         self._job_started = time.monotonic()
+        self._job_backend_status = None
         self.job_label.setText(title + '…')
         self.logs.appendPlainText(title)
         self.progress.setVisible(True)
         self.progress.setRange(0, 0)
         worker = Worker(task, self)
         self.worker = worker
-        worker.event_ready.connect(self.job_event)
+        worker._event_relay = JobEventRelay(self, worker)
+        worker.event_ready.connect(worker._event_relay.forward)
         worker.result_ready.connect(lambda result: self._guard(lambda: complete(result)))
         worker.failed.connect(self.show_error)
         worker.finished.connect(self.job_finished)
@@ -2815,6 +2891,18 @@ class MainWindow(QMainWindow):
     def job_event(self, event):
         message = getattr(event, 'message', str(event))
         stage = getattr(event, 'stage', '')
+        if stage == 'analysis-progress':
+            if (self.worker is None or self.worker.cancel.is_set()
+                    or self.job_label.text().startswith(('Error', 'Cancelled', 'Interpretation cancelled', 'Note'))):
+                return
+            self._job_backend_status = message
+            self.progress.setRange(0, 0)
+            self._elapsed()
+            return  # Heartbeats update status; they must not crowd out retained log messages.
+        if stage in {'analysis-stopped', 'completed', 'failed', 'cancelled', 'identical', 'cache'}:
+            # Subsequent normalization/commit is outside the subprocess deadline.
+            self._job_backend_status = None
+            self._elapsed()
         self.logs.appendPlainText((stage + ' · ' if stage else '') + message)
         value = getattr(event, 'progress', None)
         if value is not None:
@@ -2823,6 +2911,11 @@ class MainWindow(QMainWindow):
 
     def _elapsed(self):
         if self.worker:
+            if self.job_label.text().startswith(('Error', 'Cancelled', 'Interpretation cancelled', 'Note')):
+                return
+            if not self.worker.cancel.is_set() and self._job_backend_status is not None:
+                self.job_label.setText(self._job_backend_status)
+                return
             state = 'Cancelling' if self.worker.cancel.is_set() else self._job_title
             self.job_label.setText(f'{state} · {int(time.monotonic() - self._job_started)} seconds')
 
@@ -2835,6 +2928,7 @@ class MainWindow(QMainWindow):
     def job_finished(self):
         worker = self.worker
         self.worker = None
+        self._job_backend_status = None
         self.timer.stop()
         self.progress.setVisible(False)
         if not self.job_label.text().startswith(('Error', 'Cancelled', 'Interpretation cancelled', 'Note')):
@@ -2852,8 +2946,8 @@ class MainWindow(QMainWindow):
         idle = self.worker is None
         project = bool(self.service)
         match = self.current_match()
-        for action in [self.new_action, self.acquire_action, self.kb_investigation_action,
-                       self.open_action, self.sample_action, self.setup_action]:
+        for action in [self.new_action, self.acquire_action, self.kb_investigation_action, self.open_action, self.sample_action,
+                       self.setup_action]:
             action.setEnabled(idle)
         for action in [self.run_action, self.import_action, self.export_action, self.save_action, self.swap_action,
                        self.backup_action]:
@@ -2906,7 +3000,8 @@ class MainWindow(QMainWindow):
         if not self.project:
             return
         selected = [item.data(Qt.ItemDataRole.UserRole) for item in self.findings_list.selectedItems()]
-        dialog = ExportDialog(self.project, self.service.root, selected, self)
+        dialog = ExportDialog(self.project, self.service.root, selected, self,
+                              ui_export_v2.report_sections(self.service, self.logs.appendPlainText))
         dialog.enrichment = self._enrichment_export()
         dialog.refresh_preview()
         if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -2918,23 +3013,7 @@ class MainWindow(QMainWindow):
                 self.logs.appendPlainText(f'Export: {output}')
 
     def show_help(self):
-        text_dialog(self, 'PatchTrace workflow and dependency setup',
-                    '1. Create a project with explicit older and newer PE AMD64 artifacts, or open the synthetic sample.\n'
-                    '2. Import a Ghidriff JSON, or configure external dependencies and run comparison.\n'
-                    '3. Search and filter function matches. Inspect decompiled code, assembly and metadata.\n'
-                    '4. Review matches, correct relationships, and save analyst notes.\n'
-                    '5. Optionally select matches and Interpret. Review exact context before Send.\n'
-                    '6. Follow evidence, assess alternatives and unknowns, save an independent analyst conclusion.\n'
-                    '7. Export a report after reviewing its exact preview. Code is excluded by default.\n\n'
-                    'Dependency setup\n'
-                    'Use an external Python environment with the supported Ghidriff version installed. Select its\n'
-                    'python executable and the unpacked Ghidra installation in Setup. Ghidra requires a compatible\n'
-                    'Java installation. Diagnose reports dependency failures without running either target artifact.\n'
-                    'Ghidriff and Ghidra are not bundled and no dependency is downloaded automatically.\n\n'
-                    'Interpretation is optional. Ollama must use a loopback endpoint; OpenAI-compatible providers\n'
-                    'require HTTPS. API keys remain in memory for the current request and are never saved.\n'
-                    'Model assessments, match quality and review status do not establish vulnerability validity.\n'
-                    'Stale findings retain their original context and cannot navigate into a different analysis run.')
+        text_dialog(self, 'PatchTrace workflow and dependency setup', WORKFLOW_HELP_TEXT)
 
     def apply_font(self, size):
         font = QFont('Consolas', size)

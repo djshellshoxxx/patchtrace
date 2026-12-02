@@ -67,6 +67,25 @@ R-N7 MUST every table and list have a name, and every table have visible headers
 R-N8 MUST every splitter be named "Panel divider" and every tab bar be named (GUI plan 8.7). Unnamed today: `ui.py:986`, `:1288`, `:1598`, `:1599`, `:1741`; `ui_series.py:255`; `ui_evidence.py:728`.
 R-N9 MUST a control's role follow its stock Qt class. A custom-painted item sets `Qt.AccessibleTextRole` (GUI plan 8.7).
 
+### Registry-backed desktop names, 2026-11-27
+
+The shared tooltip application fills an empty accessible name only for the
+registered findings, log and raw-view controls listed in `gui/access_names.py`.
+Existing explicit names take precedence. Named combo boxes also give their
+currently unnamed popup and editable child appropriate names. Existing child
+names are preserved, and repeated application is idempotent. The pure helper
+must not import Qt or replace visible control text, roles, descriptions or IDs.
+Labels keep their existing accessible-name behavior; no fixed name is added to
+status text. Name and popup suffix lengths obey the existing 80-character limit.
+
+Acceptance covers the actual built main window, name/identifier uniqueness,
+editable and noneditable combo children, explicit-name preservation, unnamed
+labels and current tooltip/isolation regressions. Dock tab bars retain the existing
+object name for layout restoration while their names and identifiers are unique
+within the window and stable for each live bar. Reused notice/state controls use
+their owning panel prefix so they do not duplicate the host controls. These offscreen checks qualify
+Qt properties; native Windows assistive technology remains separate acceptance.
+
 ## 4. Keyboard-only operation
 
 K1 MUST every command be reachable from the keyboard, by a menu, toolbar, focusable control or registry shortcut. A mouse-only function is not allowed (evidence panel 1.8).
@@ -76,6 +95,24 @@ K4 MUST no keyboard trap: Escape closes popups and dialogs without losing typed 
 K5 SHOULD menu titles and dialog labels carry access keys (`&`). None do today (`ui.py:1567-1582`).
 K6 MUST dialogs built by `dialog_buttons()` (`ui.py:167-173`) keep the standard OK and Cancel keys `[inf]`.
 K7 MUST each dock and panel have keyboard commands for show, hide, float and move (GUI plan 8.7, "Dock = Pane"). Close and Float are not focusable today, per that finding.
+
+### Export dialog implementation, 2026-11-09
+
+The Export dialog's report options use label buddies and access keys:
+`Alt+C` Contract, `Alt+P` Profile, and `Alt+S` Sections. Its explicit tab chain
+follows the displayed controls: Format, Destination, Browse, Contract, Profile,
+Sections, Include function code, Include analyst notes, Only selected findings,
+Preview, Write report, Cancel. Qt skips unavailable controls; Shift+Tab reverses
+the chain. Arrow keys and Space retain their native list and checkbox behavior.
+
+To implement SPEC-50 section 8, Return/Enter activates Write report only while
+that button has focus. Browse and Cancel likewise respond while focused; moving
+back to an option or the destination clears the button default. Normal text
+editing, combo popups, Space on a focused button, and Escape remain native Qt
+behavior. This is confined to `ui_export_v2.py`; other dialogs are unchanged.
+`tests/test_ui_export_accessibility.py` exercises real Qt focus and key events
+offscreen. These are automated proxies; Windows screen readers, focus rendering,
+and platform-specific assistive technology remain manual acceptance in section 9.
 
 ## 5. Shortcut registry
 

@@ -1,0 +1,98 @@
+{
+  "head": "665b4c80f20b1993ed3fc9d29747dbd6fd543bfa",
+  "tree": "5d4ddc5fed63111ba6bf30b241bb24cdd3eb17ed",
+  "base": "609be82437883ef5116c8f9b48f1b2184a1bcb00",
+  "source_binding": "/workspace/scratch/56b664df01ac/patchtrace-env-defaults/src/patchtrace/backend.py",
+  "interpreter": "/workspace/scratch/56b664df01ac/patchtrace-env-defaults-venv/bin/python",
+  "reviewer_controls": [
+    "BackendConfig default is True",
+    "dependency-metadata: off: constructed environment reached authored child",
+    "jvm-version: off: constructed environment reached authored child",
+    "dependency-metadata: local: constructed environment reached authored child",
+    "jvm-version: local: constructed environment reached authored child",
+    "dependency-metadata: online: constructed environment reached authored child",
+    "jvm-version: online: constructed environment reached authored child",
+    "bundle restrict_env=False, override=None: restriction enforced",
+    "bundle restrict_env=False, override=inherit: restriction enforced",
+    "bundle restrict_env=True, override=None: restriction enforced",
+    "bundle restrict_env=True, override=inherit: restriction enforced",
+    "named passthrough admits only the selected authored extension"
+  ],
+  "reviewer_control_count": 12,
+  "actual_authored_python_child_count": 6,
+  "source_manifest_verified": {
+    "src/patchtrace/backend.py": {
+      "sha256": "86e704549dee90dd6f24408d8a5eadbb09f7b755676ad20395d854b4a5130e7f",
+      "git_blob": "871aa7324971fb6f6920ae5389855632e1ea2d0c"
+    },
+    "src/patchtrace/ui.py": {
+      "sha256": "469f5b8a205b3abb24e5c6844b87663cb8528ed2137d52bcd2f3169106e81eca",
+      "git_blob": "6de8d32d47a3e08c63ec5d32ddc5e62c7f3515c4"
+    },
+    "src/patchtrace/tooltips.py": {
+      "sha256": "361652660340fb75d18a578790c468ab8735ee6f570173d23f112222c23d4b84",
+      "git_blob": "4628e078161e333a571d26c91f6393d8048494c5"
+    },
+    "tests/test_primary_environment_defaults.py": {
+      "sha256": "e2cfc4b3444d517b2d3c2b3c0c88efe148bdcd8e4975636c56a84aebd2ee2d9e",
+      "git_blob": "25ec63604fa53f9a41ade32bee6e68335df46766"
+    },
+    "tests/test_child_env.py": {
+      "sha256": "545afb7097e6f110f016f416047b9d5588f71562158c298f53d640976a87b388",
+      "git_blob": "c18777484410a17e2e94b28db74987a0f427ac0e"
+    },
+    "tests/test_network_consent_secrets.py": {
+      "sha256": "0a7f01becdeade5c6d36111479fb37b112d60babd0aae152cf950551ee324afa",
+      "git_blob": "81e6837662d9111c6ce9f3b313d6d2dd7f7d5e02"
+    },
+    "tests/test_unified_extract_runner.py": {
+      "sha256": "76ee76ea9055e9e8b8a55f32442fb98e2729c957780ef8239fe3b54f46814bcd",
+      "git_blob": "1c3ad72fc090974a75f942930e4e1efc2d8e8029"
+    }
+  },
+  "donor_equivalence": {
+    "src/patchtrace/backend.py": "added/removed hunk lines identical to donor on current main",
+    "src/patchtrace/ui.py": "added/removed hunk lines identical to donor on current main",
+    "src/patchtrace/tooltips.py": "added/removed hunk lines identical to donor on current main",
+    "tests/test_primary_environment_defaults.py": "complete file byte-identical to donor",
+    "tests/test_child_env.py": "added/removed hunk lines identical to donor on current main",
+    "tests/test_network_consent_secrets.py": "added/removed hunk lines identical to donor on current main",
+    "tests/test_unified_extract_runner.py": "added/removed hunk lines identical to donor on current main"
+  },
+  "retained_evidence_hashes_verified": [
+    "affected-command.json",
+    "affected.log",
+    "affected.xml",
+    "defaults-green.log",
+    "defaults-green.xml",
+    "defaults-red.log",
+    "defaults-red.xml"
+  ],
+  "implementation_xml_receipts_inspected_not_rerun": {
+    "defaults-red": {
+      "tests": 13,
+      "failures": 9,
+      "errors": 0,
+      "skipped": 0
+    },
+    "defaults-green": {
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "affected": {
+      "tests": 362,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 3
+    }
+  },
+  "native_engine_or_target_execution": false,
+  "remaining_gates": [
+    "exact-candidate full hosted Linux/Windows QA",
+    "native Linux and Windows primary-engine H7 qualification",
+    "native raw-cache hit and authored secret/injection sentinel receipts",
+    "exact-source package qualification"
+  ]
+}

@@ -7,63 +7,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtCore import QSettings, QSignalBlocker, Qt
+from PySide6.QtWidgets import QListWidgetItem, QMessageBox
 
 from .tooltips import apply_tooltip
 
 PROFILE_SETTING = 'analysis/profile'
-
-
-def confirm_profile_leave(panel) -> bool:
-    """Preserve the unsaved editor unless the user discards it or a save succeeds."""
-    if not panel.is_dirty():
-        return True
-    box = QMessageBox(QMessageBox.Icon.Question, 'Unsaved profile changes',
-                      f'Profile {panel._editing} has unsaved changes.\n\n'
-                      'Save them, discard them, or keep editing this profile.',
-                      QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
-                      | QMessageBox.StandardButton.Cancel, panel)
-    box.setTextFormat(Qt.TextFormat.PlainText)
-    box.setDefaultButton(QMessageBox.StandardButton.Cancel)
-    box.setEscapeButton(QMessageBox.StandardButton.Cancel)
-    for button, tip in ((QMessageBox.StandardButton.Save, 'profile.save'),
-                        (QMessageBox.StandardButton.Discard, 'profile.discard'),
-                        (QMessageBox.StandardButton.Cancel, 'profile.keep_editing')):
-        apply_tooltip(box.button(button), tip)
-    choice = box.exec()
-    if choice == QMessageBox.StandardButton.Save:
-        return panel.save_profile()
-    return choice == QMessageBox.StandardButton.Discard
-
-
-def _select_name(panel, name: str) -> None:
-    blocked = panel.list.blockSignals(True)
-    try:
-        for index in range(panel.list.count()):
-            if panel.list.item(index).data(Qt.ItemDataRole.UserRole) == name:
-                panel.list.setCurrentRow(index)
-                return
-    finally:
-        panel.list.blockSignals(blocked)
-
-
-def profile_selection_changed(panel) -> None:
-    """A list transition must not overwrite the editor or recurse through save/reload."""
-    if getattr(panel, '_profile_switch_active', False):
-        return
-    requested, previous = panel.selected_name(), panel._editing
-    panel._profile_switch_active = True
-    try:
-        if not confirm_profile_leave(panel):
-            _select_name(panel, previous)
-            return
-        # Saving may rename the previous profile and reload the list. Select the
-        # requested name again without retaining any deleted QListWidgetItem.
-        _select_name(panel, requested)
-        panel._show_current()
-    finally:
-        panel._profile_switch_active = False
 
 
 def profiles_dir(settings) -> Path:
@@ -87,4 +36,67 @@ def selected_profile(settings, directory: Path):
         return ProfileStore(directory).get(name), ''
     except ProfileError as exc:
         return DEFAULT_PROFILE, f'Profile {name!r} unavailable ({exc}); using default.'
+
+
+def reload_panel(panel, select: str | None = None) -> None:
+    """Refresh after a deliberate store operation without a second dirty prompt."""
+    profiles, errors = panel.store.list()
+    panel.load_errors.setText('\n'.join(f'Skipped invalid file: {error}' for error in errors))
+    with QSignalBlocker(panel.list):
+        panel.list.clear()
+        for profile in profiles:
+            item = QListWidgetItem(profile.name + (' (built-in, read-only)' if profile.is_default else ''))
+            item.setData(Qt.ItemDataRole.UserRole, profile.name)
+            panel.list.addItem(item)
+        names = [profile.name for profile in profiles]
+        panel.list.setCurrentRow(names.index(select) if select in names else 0)
+    panel._show_current()
+
+
+def resolve_unsaved_profile(panel) -> bool:
+    """Return permission to navigate only after the current draft is resolved."""
+    if not panel.is_dirty():
+        return True
+    buttons = QMessageBox.StandardButton
+    box = QMessageBox(QMessageBox.Icon.Question, 'Unsaved profile changes',
+                      f'Profile {panel._editing} has unsaved changes.\n\n'
+                      'Save them before continuing, discard them, or cancel to keep editing.',
+                      buttons.Save | buttons.Discard | buttons.Cancel, panel)
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setDefaultButton(buttons.Cancel)
+    box.setEscapeButton(buttons.Cancel)
+    for button, action in ((buttons.Save, 'save'), (buttons.Discard, 'discard'), (buttons.Cancel, 'cancel')):
+        apply_tooltip(box.button(button), f'profile.navigation.{action}')
+    choice = box.exec()
+    if choice == buttons.Save:
+        return panel.save_profile()
+    return choice == buttons.Discard
+
+
+def change_profile_selection(panel, current, previous) -> None:
+    """Keep the active editor and selection together while resolving a dirty draft."""
+    if current is None:
+        return
+    destination = current.data(Qt.ItemDataRole.UserRole)
+    previous_name = previous.data(Qt.ItemDataRole.UserRole) if previous is not None else 'default'
+    if panel.is_dirty():
+        with QSignalBlocker(panel.list):
+            panel.list.setCurrentItem(previous)
+        if not resolve_unsaved_profile(panel):
+            return
+        # Saving may rename the old profile and recreate every QListWidgetItem.
+        previous_name = panel.selected_name()
+        item = next((panel.list.item(row) for row in range(panel.list.count())
+                     if panel.list.item(row).data(Qt.ItemDataRole.UserRole) == destination), None)
+        if item is None:
+            panel.error.setText(f'Profile {destination!r} is no longer available.')
+            return
+        with QSignalBlocker(panel.list):
+            panel.list.setCurrentItem(item)
+    if not panel._show_current():
+        # The destination may be removed or corrupted after the list was loaded.
+        item = next((panel.list.item(row) for row in range(panel.list.count())
+                     if panel.list.item(row).data(Qt.ItemDataRole.UserRole) == previous_name), None)
+        with QSignalBlocker(panel.list):
+            panel.list.setCurrentItem(item)
 

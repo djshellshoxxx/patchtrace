@@ -68,6 +68,11 @@ REGISTRY: dict[str, TooltipEntry] = {
                      'Opens the New comparison dialog.'),
     'action.open': _e('Open an existing PatchTrace project folder.',
                       'Resume earlier work.', 'Replaces the project shown in the window.'),
+    'action.kb_investigation': _e(
+        'Investigate a KB or CVE using local advisory documents and local binaries.',
+        'Preview exact files before creating a separate comparison project.',
+        'Local workspace only; target binaries are never executed.',
+        'No online discovery or download is performed.'),
     'action.acquire': _e(
         'Search Winbindex metadata and download exact-hash Microsoft binaries for comparison.',
         'Obtains an older and a newer build of a Windows file without hunting for them by hand.',
@@ -75,12 +80,6 @@ REGISTRY: dict[str, TooltipEntry] = {
         'project is created from the downloaded files.',
         'Winbindex metadata and the Microsoft symbol server. Availability and signature authenticity are '
         'separate questions.',
-        'Disabled while a job is running.'),
-    'action.kb_investigation': _e(
-        'Investigate a KB or CVE using local advisory files and local older/newer binaries.',
-        'Connects an explicitly selected product to a previewed comparison without network access.',
-        'Opens a local-only investigation dialog; a new comparison opens only after successful creation.',
-        'Imported advisory metadata and analyst-selected local files; pairing does not prove vulnerability.',
         'Disabled while a job is running.'),
     'action.sample': _e(
         'Create a separate synthetic comparison project.',
@@ -296,47 +295,15 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Copy the full text of the older code pane to the clipboard.',
         'Lets you paste the older representation into notes or other tools.',
         'Places plain text on the clipboard; the project is unchanged.',
-        'Code text, or exact original raw window bytes with physical offsets and provenance; raw display gaps excluded.',
+        'Exactly what the older pane shows, including display-only alignment gaps.',
         'Needs a selected match with text shown.'),
     'viewer.copy_newer': _e(
         'Copy the full text of the newer code pane to the clipboard.',
         'Lets you paste the newer representation into notes or other tools.',
         'Places plain text on the clipboard; the project is unchanged.',
-        'Code text, or exact original raw window bytes with physical offsets and provenance; raw display gaps excluded.',
+        'Exactly what the newer pane shows, including display-only alignment gaps.',
         'Needs a selected match with text shown.'),
     'viewer.older_code': _code_pane('older', 'newer'),
-    'viewer.raw_align': _e(
-        'Opt into bounded byte alignment at independent older and newer physical file offsets.',
-        'Inspect local insertions or deletions without implying function or instruction equivalence.',
-        'Reads only verified original bytes; gaps are display-only and Copy excludes them.',
-        'Exact byte anchors in this window only; ambiguity and unresolved reasons remain visible.',
-        'Hex and Binary only; default fixed-offset and Base64 behavior is unchanged.'),
-    'viewer.raw_align_older': _e(
-        'Enter the older physical file offset in hexadecimal, optionally prefixed with 0x.',
-        'Choose an independent verified older byte window.', 'Editing clears the result; Align windows reads it.',
-        'Original on-disk offset, never RVA or inferred continuation.'),
-    'viewer.raw_align_newer': _e(
-        'Enter the newer physical file offset in hexadecimal, optionally prefixed with 0x.',
-        'Choose an independent verified newer byte window.', 'Editing clears the result; Align windows reads it.',
-        'Original on-disk offset, never RVA or inferred continuation.'),
-    'viewer.raw_align_size': _e(
-        'Request 16..4096 bytes per side, in multiples of 16.',
-        'Bounds reads and alignment work.', 'Editing clears the result; EOF clipping is labelled.',
-        'Verified artifact sizes; no bytes are added beyond EOF.'),
-    'viewer.raw_align_run': _e(
-        'Read and align the two explicit physical windows in a background task.',
-        'Inspect bounded byte correspondence and unresolved regions.',
-        'Replaces only this display; no project changes or inferred shift carry.'),
-    'viewer.raw_align_spans': _e(
-        'Select an equal, inserted, deleted, replaced or unresolved byte span.',
-        'Navigate the current bounded result with both physical ranges visible.',
-        'Scrolls both raw panes; offsets and window bytes stay unchanged.'),
-    'viewer.raw_align_previous': _e(
-        'Select the preceding byte span in this window.', 'Review the current bounded result.',
-        'Scrolls both panes; never infers a preceding window or shift.'),
-    'viewer.raw_align_next': _e(
-        'Select the next byte span in this window.', 'Review the current bounded result.',
-        'Scrolls both panes; never infers a following window or shift.'),
     'viewer.newer_code': _code_pane('newer', 'older'),
     'nav.hunk_list': _e(
         'Jump to a particular inserted, removed or replaced region in the selected function.',
@@ -450,11 +417,6 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Create the project from the entered files.', 'Finishes setup of a new comparison.',
         'Validates the inputs, copies the files and opens the new project.',
         availability='Needs a name, two existing files and an absent or empty folder.'),
-    'new_project.retry': _e(
-        'Check and retry a previous incomplete project creation.',
-        'Allows matching partial input copies to be reused after a failed creation.',
-        'Validates the directory and selected inputs in the background; unrelated files or completed projects are refused.',
-        availability='Needs the same input files and an existing incomplete project directory.'),
     'new_project.cancel': _e(
         'Close this dialog without creating a project.', 'Backs out safely.', 'Nothing is created.'),
     # ---- Acquisition dialog ----------------------------------------------------------------
@@ -535,8 +497,8 @@ REGISTRY: dict[str, TooltipEntry] = {
     'setup.restrict_env': _e(
         'Run Ghidra and Java with only an allowlisted set of environment variables.',
         'Keeps credentials and JVM or Python injection variables away from the process that loads binaries.',
-        'Saved with Save setup. Off by default until validated on your machine.',
-        availability='Experimental. Set PATCHTRACE_CHILD_ENV=inherit to override.'),
+        'Enabled by default. Saved with Save setup; existing explicit choices are retained.',
+        availability='Always enforced for bundles. External compatibility opt-out: PATCHTRACE_CHILD_ENV=inherit.'),
     'setup.env_passthrough': _e(
         'Extra environment variable names to keep when the allowlist is on, separated by commas.',
         'Corporate proxy or custom JDK setups may need extra variables.', 'Saved with Save setup.',
@@ -564,6 +526,10 @@ REGISTRY: dict[str, TooltipEntry] = {
     'setup.timeout': _e(
         'Seconds a comparison may run before it is stopped, a whole number from 10 to 86400.',
         'Prevents a stuck backend from running forever.', 'Saved with Save setup.'),
+    'setup.timeout_preset': _e(
+        'Choose a whole-comparison budget of 1, 2 or 4 hours, or enter custom seconds.',
+        'A longer budget allows more time but does not repair a performance problem.',
+        'Changes the entry only; Save setup applies it to future comparisons. Custom retains the entry.'),
     'setup.font_size': _e(
         'Code font size in points, a whole number from 8 to 28.', 'Adjusts readability of the code panes.',
         'Applied when you save setup.'),
@@ -622,17 +588,11 @@ REGISTRY: dict[str, TooltipEntry] = {
     'profile.list': _e(
         'List of analysis profiles; select one to view or edit it.',
         'Profiles control which detectors rank changes and how.',
-        'Selecting loads the profile after you save or discard any unsaved edits; Cancel keeps editing.',
+        'Selecting loads the profile into the editor.',
         'Profile files in your profile folder. The default profile is read-only.'),
     'profile.new': _e(
         'Create a new profile from the default settings.', 'Start a custom ranking setup.',
         'Adds a profile you can edit and save.'),
-    'profile.discard': _e(
-        'Discard the unsaved profile edits and continue.', 'Leave the saved profile unchanged.',
-        'Loads the requested profile or creates the requested new profile.'),
-    'profile.keep_editing': _e(
-        'Cancel navigation and keep editing this profile.', 'Preserves the unsaved editor values.',
-        'Keeps the original profile selected without saving or discarding edits.'),
     'profile.duplicate': _e(
         'Copy the selected profile under a new name.', 'Tweak a profile without losing the original.',
         'Adds a copy to the list.', availability='Needs a selected profile.'),
@@ -667,6 +627,15 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Save the edited profile.', 'Makes the weights and options available for ranking.',
         'Validates then writes the profile file; errors are shown below.',
         availability=_DEFAULT_RO),
+    'profile.navigation.save': _e(
+        'Save this profile and continue.', 'Preserves the current draft before navigation.',
+        'Validation or write failure keeps the draft and current selection.'),
+    'profile.navigation.discard': _e(
+        'Discard this draft and continue.', 'Leaves the stored profile unchanged.',
+        'The unsaved edits are discarded when the next profile opens.'),
+    'profile.navigation.cancel': _e(
+        'Cancel navigation and keep editing.', 'Preserves the current draft and profile selection.',
+        'No profile is written or discarded.'),
     'profile.provider_nvd': _e(
         'Use NVD as a CVE provider for this profile.', 'Adds advisory context from NVD.',
         'Saved with the profile; network use is still explicit.',
@@ -753,6 +722,21 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Read-only preview of the exact report.', 'You review what will be written.',
         'Nothing changes. Absolute source paths are redacted and raw provider responses excluded.',
         'Generated from saved project data.'),
+    'export.contract': _e(
+        'Report contract: Report v1 (current) or Report v2.', 'Report v2 adds engine evidence, build facts, '
+        'advisories, leads and an unknowns list, each with its provenance.',
+        'Changes the preview and the file. Report v1 output is unchanged.',
+        'Report v2 reads stored results of this project; nothing is fetched.'),
+    'export.profile': _e(
+        'Redaction profile: Local analysis or Share with others.', 'Share removes code, notes and file paths and '
+        'writes web addresses as inert text, so the report is safer to pass on.',
+        'Share needs Report v2 and switches to it. It disables the code and notes options.',
+        'Applied when the report is written; the preview shows the result.'),
+    'export.sections': _e(
+        'Optional Report v2 sections, each with the number of stored items.', 'Leave out what the reader does '
+        'not need.', 'Unchecked sections are not written. A section with no stored data is disabled with the reason.',
+        'Counts come from the secondary engines, advisories, pilot leads and PE files stored in this project.',
+        availability='Needs Report v2.'),
     'export.accept': _e(
         'Write the report to the chosen destination.', 'Produces the file you previewed.',
         'Creates or overwrites the destination file.', availability='Needs a destination.'),

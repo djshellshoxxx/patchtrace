@@ -45,6 +45,11 @@ engine (rz-diff, BinDiff, Ghidriff, the future unified engine) can be scored and
 Input files are validated by `tools/corpus_check.py` rules (cards and suites) before use; a card whose project has no recipe
 is reported as `no-recipe`, never built from its free-text notes.
 
+Each case-card ID identifies exactly one record across the I2 and I3 input files. The offline catalogue checks report
+both repository-relative paths and record indices for a repeated ID. Commands that select a card by ID require an
+unambiguous catalogue before use. If clang is unavailable during a later suite check, `corpus_check.py all` prints
+the completed catalogue findings and exits with the existing blocked status (3).
+
 `tier-r-recipe/1` (one entry per project): `project`, `family` (lineage family tag), `upstream_git`, `license_spdx`,
 `license_file`, `kind` (`library`), `sources` (globs relative to the checkout), `exclude`, `include_dirs`, `defines`,
 `copy` (pinned in-tree template -> generated name, e.g. `scripts/pnglibconf.h.prebuilt` -> `pnglibconf.h`), `write`
@@ -303,58 +308,6 @@ owner is outside the local integrity/authenticity claim. No signature, hostile
 same-user lock, model change or final-run permission is implied.
 
 ## 11. Lineage, roles and existing tooling
-### Verified shard transfer (November 2, 2026)
-
-`shard run-shard --collect-artifacts` exports a separate completed bundle at
-`<out>/training/shard-<index>/`. `manifest.json` (`tier-r-training/1`) is published
-last and exclusively, after exact source reports, report-referenced labels and
-successful managed outputs have been validated and copied. It binds the plan,
-shard diagnostic digest, planned cases, each label's producing case, semantic
-label/report digests, and SHA-256 of every transferred byte stream, including
-the managed marker and credit manifest. Reports are named by their semantic
-digest; labels and output filenames are derived from validated pair/engine IDs.
-Case ownership comes only from explicit successful builder `written` summaries;
-files found by scanning scratch are never adopted. Repeated pair ownership is
-refused, even if the bytes agree. Only `status=ok` report references earn output
-credit; failed files remain in their original run and are not transferred.
-The diagnostic shard binds `pair_cases` before its own digest is calculated.
-Both shard and merged manifests must exactly match those recorded assignments;
-merged ownership names the source shard and its completed producing case.
-The strict generated `TrainingManifest.json` schema caps a manifest at 10,000
-reports, 200,000 pair assignments and 400,000 fixed file references; its encoded
-bytes are additionally capped at 8 MiB. Existing 64 MiB label/output/managed
-credit limits remain in force, including merged credit manifests. Exceeding a
-limit preserves partial destination evidence without transfer completion.
-For verified transfers, all report and output metadata is already available:
-the writer calls the shared credit-manifest preflight before creating its
-destination. Known aggregate-credit overflow therefore creates no destination;
-later IO/finalization failures still preserve partial uncredited evidence.
-
-`shard merge --artifacts <download-root>/training` requires the fixed
-`shard-<index>` bundle for every diagnostic shard, verifies all ownership and
-exact bytes before writing, and creates `<out>/training/` with exact reports,
-labels, a managed `outputs/` run and its own final manifest. The actual training
-reader can consume `<out>/training/outputs` with `allow_legacy=False`.
-Every source and target parent and leaf is checked without following links,
-including Windows reparse points; changed identities and incomplete bundles
-are refused. Existing destinations are never replaced. Publication failures
-preserve partial files for diagnosis, without a completed transfer manifest.
-Producer containment checks inspect both original lexical paths before resolving
-nonlinked filesystem aliases (including Windows short/long names), then verify
-canonical containment, unchanged leaf identities and unchanged original parents.
-Normalization must never hide a linked component before `..`. Generated training
-schema bytes use UTF-8 with LF line endings on every platform; CLI path strings
-continue to use forward slashes.
-This is bounded local integrity verification, not an authenticity signature or
-a lock against arbitrary same-user concurrent filesystem mutation.
-
-Actions uploads diagnostics unconditionally and a completed training bundle
-only when the producing step emits the fixed boolean `verified_training=true`.
-The payload names fixed visible JSON locations and the exact hidden managed
-marker; it never uploads scratch, images, binaries, Tier W or unknown hidden
-files. Evaluator summaries declaring `failed` remain failed even with exit 1;
-this does not change metric thresholds, completion policy or training gates.
-
 Lineage = project (`L-<project>`; suites `L-ours-<suite>-<project>`); mutants, A/A and noise pairs inherit the lineage of
 their base source so grouped CV (SPEC-28 s4) never splits a function identity across folds; `family` comes from the recipe.
 `tier_r/manifest.py` emits a `calibration-corpus/1` manifest (Tier R binaries with source pins and recipe digests, pairs,
@@ -410,7 +363,7 @@ no-recipe; evaluation metrics on hand-computed match sets; report determinism; a
 5. Manifest: suite sources become `git = "suite:<suite>"` with a derived 40-hex commit; images are recorded by identity only (they live in `<store>/images/`, so `corpus verify` reports them missing until linked into `binaries/<sha>/`). `created` defaults to a fixed placeholder so manifests are reproducible. Annotation: answers are constructed from the truth (`same`, `different`, `no-counterpart`, `indeterminate`); candidates with an unlabelled side are skipped and counted; timestamps are a fixed placeholder; the log is written in bulk in the `label.AnnotationLog` chain format.
 6. `mutate` is a stub: delegates to `tools.calibration.mutations.main(argv)` when importable, otherwise exits 3 (BLOCKED, owned by another worker). No `shard` helper was added (owned by another worker). Not verifiable here: live rz-diff, BinDiff and Ghidriff scoring (no rizin, BinDiff or Ghidra installed; the rz-diff test drives a synthetic fake script through the production adapter).
 
-### [R1-data-integrity] 2026-11-03 bounded provenance and evidence repair
+### [R1-data-integrity] 2026-11-16 recovered bounded provenance and evidence repair
 
 Every newly observed full `tier-r-build/1` record is retained under the debug
 image's `builds/<sha256-of-exact-receipt-bytes>.json`. The complete sorted,
@@ -418,7 +371,9 @@ indented UTF-8 JSON plus LF is staged privately and published atomically without
 replacement using a hard link. An existing receipt must be a regular non-symlink
 file with exactly equal bytes; mismatch or unsupported hard-link publication
 fails before updating `build.json`. That existing filename remains the mutable
-last-observed compatibility view. Equal receipts are reused without rewriting;
+last-observed compatibility view, updated through a separately staged atomic replacement.
+Both staged files are flushed and fsynced before publication; failure preserves
+earlier complete files, and a compatibility-view failure retains the new receipt. Equal receipts are reused without rewriting;
 different provenance for equal image bytes remains separately discoverable.
 No receipt is inferred from preexisting `build.json` history. This bounded local
 writer does not claim retained-parent anchoring, hostile concurrent-filesystem
@@ -426,7 +381,8 @@ protection, or power-loss durability; the separate research CLI publisher is not
 installed by this amendment.
 
 Within a factory session, `SideData` reuse requires equal build specification,
-debug-image hash, recipe digest, source digest, and resolved source root. An
+debug-image hash, recipe digest, source digest, recorded compiler source-directory
+spellings, and resolved source root. An
 equal debug hash alone cannot substitute another build's provenance or source
 lookup context. This is an in-session cache key, not verification that mutable
 source files still match the build inputs.
@@ -438,3 +394,33 @@ ambiguity and missing-counterpart rules remain; no matching or label derivation
 algorithm changes. These changes preserve the existing public wire contracts
 and require no generated schema change. Synthetic record regressions establish
 these invariants, without native-tool, corpus, or evaluation acceptance claims.
+
+
+## Tier R CI tool-cache integrity amendment (2026-11-21, CODEX-6)
+
+The `.github/workflows/corpus-tier-r.yml` shard job MUST cache only the
+**original immutable tool archives**, never an extracted executable tree.
+The SHA-256 values in the workflow environment are source-reviewed pins, not
+trusted verification supplied by the cache key. On every run, **including
+cache hits**, the workflow MUST verify each archive against its pinned SHA-256
+*before* extraction and before launching its corresponding executable. The
+rizin tool is required; Ghidra installation is conditional on a Ghidriff
+engine being requested. A missing cache archive may be downloaded from the
+existing pinned URL before verifying. A cache hit with corrupt bytes MUST
+fail closed; it must not execute previously extracted data or silently
+replace the pin. Extraction MUST target a fresh directory in the job
+workspace. No extracted tree is stored in the actions/cache namespace.
+The existing install of Ghidriff and Java is not counted as covered by the
+rizin/Ghidra archive pins. Cache keys MUST use a new archive-specific
+namespace (e.g. `rizin-archive-v1-` and `ghidra-archive-v1-` plus their
+respective pinned digest) so older cache records containing extracted
+rizin/Ghidra directories cannot be restored under the new archive-only
+cache path. Do not introduce a fallback or restore-key prefix accepting the
+old extracted-tree keys.
+
+The test boundary is source/YAML structural admission plus negative
+mutations, followed by a source-specific hosted Tier R shard run (with the
+Ghidriff path separately verified when available). Hermetic tests must not
+fetch or execute either native tool. A correct static workflow alone does
+not prove real cached-artifact behavior, upstream archive availability or
+native comparative accuracy.

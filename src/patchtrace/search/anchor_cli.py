@@ -10,17 +10,19 @@ from collections.abc import Callable
 
 from patchtrace.search.errors import SearchError
 
-AnchorSource = Callable[[object, str], tuple[object | None, list[str]]]  # (service, cve) -> (AnchorSet|None, warnings)
+AnchorSource = Callable[[object, str], tuple[object | None, list[str]]]  # (SearchService, cve) -> (AnchorSet|None, warnings)
 CVE_HINT = 'the CVE must look like CVE-YYYY-NNNN'
 
 
 def stored_anchors(service, cve: str) -> tuple[object | None, list[str]]:
     """The anchors of the current stored advisories that list ``cve``; ``None`` when no advisory lists it."""
-    from patchtrace.enrichment.storage import EnrichmentStore
     from patchtrace.intelligence.anchors import anchors_for
-    from patchtrace.intelligence.storage import AdvisoryStore
-    store = AdvisoryStore(service.root, EnrichmentStore(service.store), service.project.id, service.project.revision)
-    advisories, warnings = store.for_cve(cve)
+    from patchtrace.search.wiring import snapshot_sources
+    sources = getattr(service, 'sources', None) or snapshot_sources(service)
+    if sources.advisories is None:
+        raise SearchError('PT-SEARCH-SOURCE', 'the stored advisories are unavailable; their absence is not known')
+    items, warnings = sources.advisories.advisories()
+    advisories = [item for item in items if item.facts.vulnerability(cve) is not None]
     if not advisories:
         return None, list(warnings)
     current = [a for a in advisories if not a.superseded] or advisories
@@ -36,7 +38,8 @@ def run(args, out, service, source: AnchorSource | None, emit, clean) -> int:
         raise SearchError('PT-SEARCH-QUERY', CVE_HINT)
     if args.query or args.kind or args.status:
         raise SearchError('PT-SEARCH-QUERY', '--anchors-from takes no --query, --kind or --status')
-    anchor_set, warnings = (source or stored_anchors)(service, cve)
+    anchor_set, warnings = (source(service, cve) if source is not None
+                           else stored_anchors(service.service, cve))
     anchors = tuple(anchor_set.anchors) if anchor_set is not None else ()
     if not anchors:
         why = ('no stored advisory lists this CVE; run `intelligence import` or `intelligence fetch` first'

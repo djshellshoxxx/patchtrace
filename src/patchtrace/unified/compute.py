@@ -46,13 +46,15 @@ from .ladder.residual import pass_table, table_digest
 from .limits import DEFAULT_LIMITS, Budget, BudgetExhausted, UnifiedError, UnifiedLimits
 from .registry import REGISTRY, Registry
 from .sources import DEGRADING, AdapterOutput, GhidriffRun, RawGhidriff, SourceInputs, read_snapshot
+from .sources.diaphora import DiaphoraAdapter
+from .sources.diaphora import read_loaded as read_diaphora
+from .sources.diaphora import source_ref_of as diaphora_ref
 from .sources.ghidriff import GhidriffAdapter, load_raw
 from .sources.ladder import anchor_pairs, ladder_output
 from .sources.manual import ManualAdapter, manual_digest_of
 from .sources.secondary import SecondaryAdapter, bindiff_flags, read_loaded, source_ref_of
 
 TIMEOUT = 'timeout'    # limitation: the deadline passed after the ladder began; unfinished rows stay `unknown` (U7-06)
-MATCH_POLICY_VERSION = 'matching/3'  # Known rz-diff side-ownership quarantine; rekeys results, never ProgramIR/wire
 DEGRADING_SUFFIXES = ('-address-basis-not-comparable', '-pair-mismatch')
 # 07 U4: a cap hit makes the result partial; `neighbour-cap` only trims context and keeps the result complete
 # (tools/unified/bench.py `_row_checks` agrees)
@@ -82,6 +84,9 @@ class IrInputs:
     def digests(self) -> tuple[str, str]:
         return self.older.manifest.content_digest, self.newer.manifest.content_digest
 
+    def keys(self) -> tuple[str, str]:
+        return self.older.manifest.ir_key, self.newer.manifest.ir_key
+
     def refs(self) -> tuple[IrRef, IrRef]:
         def ref(reader: IrReader) -> IrRef:
             manifest = reader.manifest
@@ -101,8 +106,7 @@ def pass_tables_digest(registry: Registry = REGISTRY, *, residual: bool = True) 
     """The `pass_table_digest` input of `keys.config_digest`: the executable ladder table (with the residual passes
     unless backup B-07 skips them, `residual.table_digest`) together with the registry's pass rows, which decide the
     family and evidence class of every atom the ladder makes."""
-    return domain_id('unified-pass-tables', 1, {'match_policy': MATCH_POLICY_VERSION,
-                                                'registry': registry.pass_table_digest(),
+    return domain_id('unified-pass-tables', 1, {'registry': registry.pass_table_digest(),
                                                 'ladder': table_digest(pass_table(residual=residual))})
 
 
@@ -116,7 +120,8 @@ def compute_config_digest(registry: Registry = REGISTRY, limits: UnifiedLimits =
 
 def plan_identity(inputs: SourceInputs, addr: AddressMap, sources: Iterable[str], registry: Registry = REGISTRY,
                   limits: UnifiedLimits = DEFAULT_LIMITS, *, ir: tuple[str, str] | None = None,
-                  residual: bool = True, budget: Budget | None = None) -> Identity:
+                  ir_keys: tuple[str, str] | None = None, residual: bool = True,
+                  budget: Budget | None = None) -> Identity:
     """The inputs that make a result (02 s5) without computing it: the owner calls this before the run (cache
     lookup) and again with the worker's observed raw status to check the answer. `ir` = the content digests of the
     two ProgramIR sidecars the run will use, or None for S0 mode."""
@@ -129,9 +134,13 @@ def plan_identity(inputs: SourceInputs, addr: AddressMap, sources: Iterable[str]
     # Every stored set of a selected engine is an input, one for another pair included: it is refused with a
     # degrading limitation, which changes the result, so it must change the id (same id, same content).
     refs.extend(source_ref_of(s, budget) for s in inputs.secondary if s.match_set.engine in selected)
+    refs.extend(diaphora_ref(s, budget) for s in inputs.diaphora if 'diaphora' in selected)
     manual_refs = ManualAdapter().source_refs(inputs, addr, budget) if 'manual' in selected else ()
     refs.extend(manual_refs)
-    manual = manual_digest_of(inputs, addr, budget) if manual_refs else keys.manual_digest([])
+    # The corrections are bound even when the manual source is not selected: correct_match also reshapes the
+    # non-manual matches every adapter and the facts read (names, ids, modified edges), so a result made before a
+    # correction must not keep its id. Without corrections this is keys.manual_digest([]) as before.
+    manual = manual_digest_of(inputs, addr, budget)
     config = compute_config_digest(registry, limits, residual=residual)
     raw_sha = inputs.run.raw.sha256
     if raw_sha is None:
@@ -140,7 +149,9 @@ def plan_identity(inputs: SourceInputs, addr: AddressMap, sources: Iterable[str]
     key_inputs = ResultKeyInputs(older_sha256=inputs.older_sha256, newer_sha256=inputs.newer_sha256,
                                  ghidriff_raw_sha256=raw_sha, ir_older_digest=None if ir is None else ir[0],
                                  ir_newer_digest=None if ir is None else ir[1], sources=ordered,
-                                 manual_digest=manual, config_digest=config)
+                                 manual_digest=manual, config_digest=config,
+                                 ir_older_key=None if ir_keys is None else ir_keys[0],
+                                 ir_newer_key=None if ir_keys is None else ir_keys[1])
     return Identity(ordered, manual, config, keys.result_key(key_inputs), key_inputs)
 
 
@@ -157,7 +168,7 @@ def _ladder(ir: IrInputs, manual: AdapterOutput, limits: UnifiedLimits, budget: 
     passes = pass_table(residual=residual, older=ReaderMnemonics(ir.older), newer=ReaderMnemonics(ir.newer))
     correspondence = run_ladder(ReaderSide(ir.older, limits), ReaderSide(ir.newer, limits), anchors=anchors,
                                 limits=limits, budget=budget, passes=passes)
-    return ladder_output(correspondence, ir.older, ir.newer, anchors_skipped=outside)
+    return ladder_output(correspondence, ir.older, ir.newer, anchors_skipped=outside, budget=budget)
 
 
 def _announce(emit: Callable[[StageEvent], None] | None, ir: bool) -> Callable[[str], None]:
@@ -180,12 +191,15 @@ def compute_stage(inputs: SourceInputs, addr: AddressMap, *, result_dir: Path, s
     ident = plan_identity(inputs, addr, selected, registry, limits, residual=residual, budget=budget)
     say('sources')
     scoped = dataclasses.replace(inputs, secondary=tuple(s for s in inputs.secondary
-                                                          if s.match_set.engine in selected))
+                                                          if s.match_set.engine in selected),
+                                 diaphora=inputs.diaphora if 'diaphora' in selected else ())
     outputs = []
     if 'ghidriff' in selected:
         outputs.append(GhidriffAdapter(registry).atoms(inputs, addr, budget))
     if scoped.secondary:
         outputs.append(SecondaryAdapter(registry).atoms(scoped, addr, budget))
+    if scoped.diaphora:
+        outputs.append(DiaphoraAdapter().atoms(scoped, addr, budget))
     manual = ManualAdapter().atoms(inputs, addr, budget) if 'manual' in selected else AdapterOutput()
     if 'manual' in selected:
         outputs.append(manual)
@@ -273,7 +287,7 @@ def refacts_stage(inputs: SourceInputs, addr: AddressMap, *, result_dir: Path, i
     manifest, _sha = store.read_manifest(result_dir)
     selected = frozenset(sources)
     if manifest.result_id != plan_identity(inputs, addr, selected, registry, limits, ir=ir.digests(),
-                                           residual=residual, budget=budget).result_id:
+                                           ir_keys=ir.keys(), residual=residual, budget=budget).result_id:
         raise UnifiedError('PT-UNIFIED-STORE', 'The staged result is not the one this request describes',
                            reason='staged-mismatch')
     texts = {side: refacts.texts(side) for side in ('older', 'newer')}
@@ -372,13 +386,17 @@ def run_request(request_path: Path, result_dir: Path, *, cancel: threading.Event
     secondary = tuple(read_loaded(inside(f.path, private), expected_sha256=f.sha256, expected_size=f.size,
                                   budget=load_budget)
                       for f in req.secondary)
+    diaphora = tuple(read_diaphora(inside(f.path, private), expected_sha256=f.sha256, expected_size=f.size,
+                                   budget=load_budget)
+                     for f in req.diaphora)
     if req.raw_status == 'ok':
-        raw = load_raw(Path(req.raw_path) if req.raw_path else None, req.raw_sha256, limits)
+        raw = load_raw(Path(req.raw_path) if req.raw_path else None, req.raw_sha256, limits,
+                       (req.older_sha256, req.newer_sha256))
     else:
         raw = RawGhidriff(status=req.raw_status, sha256=req.raw_sha256)
     inputs = SourceInputs(older_sha256=req.older_sha256, newer_sha256=req.newer_sha256,
                           run=GhidriffRun(run_id=req.run_id, backend_version=req.backend_version, raw=raw),
-                          matches=snapshot, secondary=secondary)
+                          matches=snapshot, secondary=secondary, diaphora=diaphora)
     addr = AddressMap(PeLayout(**req.older_layout.model_dump()), PeLayout(**req.newer_layout.model_dump()))
     marks: dict[str, int] = {}
 

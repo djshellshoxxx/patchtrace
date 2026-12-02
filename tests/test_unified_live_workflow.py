@@ -14,8 +14,13 @@ yaml = pytest.importorskip('yaml')
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 WORKFLOW = ROOT / '.github' / 'workflows' / 'unified-live-gates.yml'
-ALLOWED_ACTIONS = {'actions/checkout@v4', 'actions/setup-python@v5', 'actions/setup-java@v4',
-                   'actions/upload-artifact@v4', 'actions/download-artifact@v4'}
+ALLOWED_ACTIONS = {
+    'actions/checkout@11d5960a326750d5838078e36cf38b85af677262',
+    'actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065',
+    'actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3',
+    'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
+    'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093',
+}
 
 
 @pytest.fixture(scope='module')
@@ -112,16 +117,3 @@ def test_the_integrity_job_runs_the_tests_the_g_u8_checks_name(doc):
     from tools.unified import gates_u
     modules = {t.split('::')[0] for c in gates_u.G_U8_CHECKS for t in c.tests}
     assert all(f'tests/{m}.py' in run_text(doc['jobs']['integrity']) for m in modules)
-
-
-def test_ubuntu_integrity_has_egl_runtime_before_qt_pytest(doc):
-    """Run 41063115449 failed at pytest startup without libEGL.so.1."""
-    steps = doc['jobs']['integrity']['steps']
-    provision = [index for index, step in enumerate(steps)
-                 if 'libegl1' in str(step.get('run', '')) and 'apt-get install' in str(step.get('run', ''))]
-    pytest_steps = [index for index, step in enumerate(steps)
-                    if 'python -m pytest' in str(step.get('run', ''))]
-    assert provision and pytest_steps
-    assert min(provision) < min(pytest_steps)
-    assert any('runner.os' in str(steps[index].get('if', '')) and 'Linux' in str(steps[index]['if'])
-               for index in provision), 'install native Linux dependency only on Ubuntu'

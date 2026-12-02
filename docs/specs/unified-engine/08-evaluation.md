@@ -41,8 +41,14 @@ Anchor acceptance on Tier W (reported, not CI): the patched function lands in `m
 ## 3. Labels and leakage
 Function identity truth per `calibration-corpus-and-model.md` s5 (symbols-hidden rule, ICF/static-name pitfalls from `../../research/phase-c/matching-calibration-ground-truth.md` s3); L2 labels `unchanged-bytes | cosmetic | edited | induced | unknown` (R05 s7). Splits and intervals are by lineage; thresholds (demotions, G-U7 switch) are chosen on dev lineages only and frozen before any locked evaluation.
 
+Corpus measurement invariants (RB-01, additive). (a) A `same-source` pair is refused at labelling if either image lists no project function (including both-empty inventories); this detects an unusable oracle rather than proving that every nonempty inventory is complete, and recorded build directories (the `path` nuisance keeps the scratch source directory in the debug info) are stripped to project-relative names, so a nuisance never turns a function into `no-counterpart`. A build directory matches in every spelling the compiler may record it: as passed and resolved (symlinked temp parents, Windows long names), with forward or back slashes, any letter case, and with or without a Win32 `\\?\` or `\\?\UNC\` prefix; a root that is only a filesystem or drive root is ignored, so it can never claim system files. (b) Every planted mutant candidate is exported from its image, so mutant images now carry an export table (the image has no entry point or unwind table; without a function seed a disassembler finds no function and every planted function is `unpaired`). The `dllexport` prefix is in both the base and the mutant source, so the planted delta and its class are unchanged. Export names are intentionally visible in these authored G-U2 fixtures; this is not symbol-hidden or real-binary matching qualification. Regenerated source/image digests change, and no improved metric is claimed without a new measured run. (c) `observed.classes.<class>.verdicts` of G-U2 counts where the planted functions landed (`material`, `review`, `unpaired`, `mispaired`, ...), and `live_pairs` warns on stderr about outcomes with no row; `unpaired` is neither a hit nor leakage.
+
 ## 4. Parity harness (`tools/unified/parity.py`, dev only)
+The `md-dump` command reports the supervisor stop `reason` alongside the child exit code. It succeeds only when the child exits zero without a stop reason. Timeout, cancellation and output-limit stops remain failures even if the child exits zero; captured partial output remains diagnostic evidence.
+
 Inputs: one project with a unified result, optional `.BinDiff` + `bindiff --md_index` dumps (produced only by this dev tool with its own argv; product argv keeps `--md_index` forbidden, C-21), Ghidriff raw JSON. Output `parity-report.json` (deterministic): per pass: pairs, agreement with each oracle, disagreements listed by RVA pair with both provenances; MD index comparison histogram (exact / differs at 1e-12 / missing); Ghidriff pairs not reproduced, grouped by `match_types`; BinDiff pairs not reproduced, grouped by algorithm. Use: G-U3, and diagnosing parity drift (troubleshooting T-14). Ghidra-parity bonus: the extractor's optional Ghidra hasher values (03 s4) must induce the same equivalence classes as `h0` (ExactBytes) and `h3` (ExactInstructions) on every function (`test_live_h3_matches_ghidra_exact_instructions`, live only).
+
+MD dump lines are parsed in linear time in line length, including failed lines with long whitespace runs. Accepted syntax stays: optional whitespace, optional lowercase `0x`, 1–16 ASCII hexadecimal address digits, then either at least one whitespace character or one `:`, `,` or `=` separator surrounded by optional whitespace, then an optional minus and a decimal with 1–30 digits on each side of the dot, then optional whitespace. Blank lines are ignored, other rejected lines counted, and later duplicate addresses win. No native dump-format compatibility is inferred from these authored-text tests.
 
 ## 5. Red/green test list per module (unit tests are pure and fast; live tests are separate workflows)
 
@@ -63,19 +69,9 @@ Inputs: one project with a unified result, optional `.BinDiff` + `bindiff --md_i
 Parametrised ids stay short (a 64 MiB parameter id once stalled the Windows console for 18 minutes, docs/qa.md).
 
 ## 6. Performance harness (`tools/unified/bench.py` + marked tests)
-Generated IR at 10k / 60k / 250k functions with realistic degree distributions (power-law callers, 1-5 % changed functions, 0.5 % duplicates) measures: ingest time and RSS (fresh process), ladder time per stage, facts time for N changed pairs, read-model build, `data()` call counts for first paint/sort/filter at 10k and 100k rows. Gate: L-35 with 5x wall-clock slack on CI, exact call-count gates (C6 method). Windows numbers come from the Windows CI runner and the frozen EXE; they are recorded, never extrapolated from Linux. Baseline from the review's scratch prototypes [own, Linux, 2.1 GHz vCPU; not CI evidence]: ingest 28.9 s / 304 MiB and ladder core 0.4 s at 60k functions; the extractor's JPype dump (68-70 us per instruction) is the largest cost, so `bench_extract` on the live fixture is part of G-U5.
+Work-count checks require an explicitly measured nonnegative integer tick count (booleans are not counts). Missing, null, negative or noninteger counts fail the check rather than becoming zero work. The 10k-to-60k linearity comparison additionally requires a positive 10k denominator; absent or invalid counts fail that comparison without an invented ratio.
 
-GT12 harness completion (2026-11-01): `facts` measures context construction plus channel collection and judgement
-for 5,000 distinct changed pairs over real ingested, synthetic x86-64 IR; input generation and ingest are recorded
-separately. `read_model` loads strict persisted rows and facts at 10k/100k, with varied names, changes and source
-cells; build time is informational (L-35 has no separate read-model budget). `ui_calls` loads that same varied model
-before timing the production Qt table's model assignment through actual viewport paint, then sort and selective
-filter through paint. First-paint/sort/filter time gates apply at 100k only, with the existing 5x slack; at 10k and
-100k each operation has the C6 exact ceiling `floor(7 * visible cells * 1.2) + 20` and cross-size call growth is
-checked. Offscreen paints are synthetic Linux/Qt observations, not Windows, display-server latency or scrolling
-acceptance. Missing required stage/size measurements remain explicit in `pending`; implementing a stage does not
-make an unrun measurement pass. Every generated measurement, including a failed child, retains its seed and
-requested instruction count for replay. Small smoke sizes remain informational. No L-35 value changes.
+Generated IR at 10k / 60k / 250k functions with realistic degree distributions (power-law callers, 1-5 % changed functions, 0.5 % duplicates) measures: ingest time and RSS (fresh process), ladder time per stage, facts time for N changed pairs, read-model build, `data()` call counts for first paint/sort/filter at 10k and 100k rows. Gate: L-35 with 5x wall-clock slack on CI, exact call-count gates (C6 method). Windows numbers come from the Windows CI runner and the frozen EXE; they are recorded, never extrapolated from Linux. Baseline from the review's scratch prototypes [own, Linux, 2.1 GHz vCPU; not CI evidence]: ingest 28.9 s / 304 MiB and ladder core 0.4 s at 60k functions; the extractor's JPype dump (68-70 us per instruction) is the largest cost, so `bench_extract` on the live fixture is part of G-U5.
 
 ## 7. CI placement
 
@@ -94,31 +90,15 @@ Strict pydantic models, deterministic JSON (sorted keys, LF, no timestamps), nev
 |---|---|---|
 | `unified-corpus-pins/1` | `tools/unified/corpus/pins.json`, `catalogue.py` | per case-card id, the SHA-256 of the old and the new pinned source tree (lines `<file sha256>  <path>` of every regular file, sorted, symlinks never followed, `.git` and the fetch receipt left out); toolchain independent; `fetch` reports `PT-UC-PIN` on a difference. Image hashes are not pinned: they differ per compiler version and live in the reports |
 | `unified-corpus-manifest/1` | `tools/unified/corpus/manifest.py` | facts per label document, no threshold: role (`release`, `cve-fix`, `control`, `P0`, `P1`, `P2`, `mutation`), the gates it feeds, image digests, label digest, function counts, `x_vs_x` (the two images are the same bytes), for a mutant its class, planted function and accepted verdicts; `ignored` (strata that belong to SPEC-32 alone) and `pending` (work that cannot be built yet, with the reason) are listed, never dropped; `manifest_sha256` |
-| `bench-report/1` | `tools/unified/bench.py` | one row per (stage, size): seconds, fresh-process peak RSS, counts, gates and checks; L-35 with 5x time slack and none on memory, only at defined sizes (ladder 10k/60k, ingest and worker memory 60k, facts 5k, UI 100k); `read_model` timings informational; missing required facts/read/UI sizes stay `pending`; gate units `s`, `ms`, `bytes`; environment records source commit and tracked dirtiness; `counts_sha256` excludes timings/RSS and includes fixture digests and observed Qt calls (compare on the same Qt/platform configuration) |
+| `bench-report/1` | `tools/unified/bench.py` | one row per (stage, size): seconds, peak RSS of a fresh process, deterministic counts, gates and checks; gates are L-35 with 5x slack on time and none on memory, only at the sizes L-35 defines (ladder 10k and 60k, ingest and worker memory at 60k); stages that wait for S3 or S4 are listed under `pending` with their limits; `counts_sha256` digests the counts only, so equal code gives an equal digest |
 | `gate-report/1` | `tools/unified/gates_u.py` | one row per gate with a status, reasons, what it needs and observed facts; statuses: `pass` and `fail` are verdicts on data, `insufficient-data` means the data cannot decide, `pending` means a slice that is not built, `blocked` means something outside the code (a pinned BinDiff, a Windows runner); inputs with their SHA-256; `flag.decision_ready` is true only when G-U1..G-U6 pass (U-05); `report_sha256` |
 
 Rules: a gate that cannot run is never `pass`; a skipped required test is `blocked`, not a pass; G-U8 maps each of its checks to named tests (the tool's test keeps the names real); the planted-mutant classes are `tools/unified/mutations/classes.py`, tied to the G-U2 row by a test; the report is advisory (exit 0) unless `--strict`. JSON Schemas for these four contracts are not generated.
 
-
-## GT-01 native A/A gate: opt-in identical-input comparison (2026-10-30)
-
-The normal application preserves its existing identical-hash shortcut and reports
-`identical`, not a completed analysis. The dev-only unified-live-gates harness may
-opt into a **genuine native** Ghidriff comparison when the labelled older/newer
-images have exactly equal SHA-256. In that case it disables cached raw analysis,
-passes the pinned Ghidriff `--force-diff` switch, and gives the copied images
-side-distinct basenames without changing their bytes. Distinct basenames are
-required by the observed Ghidra ProgramDB transaction failure in R1 PR #128
-(`docs/research/ground-truth-corpus/results/native-aa-control.md`).
-
-An A/A result can enter the acceptance denominator only after actual successful
-native exit, raw JSON ownership validation, two valid retained GZF/IR sides,
-ProjectService completed-run persistence, unified result generation, and proper
-orientation checks. A skipped, unsupported, failed or cancelled attempt remains
-explicitly excluded, not a synthetic unchanged proof. Empty `modified` lists
-do not automatically prove unchanged source semantics. Pin and verify Linux and
-Windows runs and G-U1..G-U8 at the exact commit before GT-01 acceptance.
-
-Each pair/orientation owns its extraction staging workspace. An ingest or IR
-placement failure may retain partial staging for diagnosis, but must not make a
-later independent comparison fail because of a leftover staging directory.
+JUnit ingress amendment (2026-11-19): each JUnit file is limited to the existing 8 MiB parser budget.
+The CLI reads at most that budget plus one sentinel byte before parsing, including files discovered by
+`--inputs`; oversize input is a `ContractError` and publishes no replacement report. Files are read and
+parsed one at a time, so repeated `--junit` arguments do not retain all raw XML bodies together. The
+strict UTF-8, NUL, DTD/entity-declaration, XML-root and outcome checks remain in force for direct parser
+callers as well. This is a per-file admission limit, not a bound on the total number of input files or
+the merged outcome map. Other artifact input limits are unchanged.
