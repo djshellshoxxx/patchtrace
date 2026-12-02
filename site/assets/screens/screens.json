@@ -10,8 +10,8 @@
       "caption": "The workspace: function matches, older and newer code side by side with the changed region highlighted, and the review panel.",
       "width": 1440,
       "height": 900,
-      "png_bytes": 197592,
-      "webp_bytes": 84388
+      "png_bytes": 155738,
+      "webp_bytes": 75350
     },
     {
       "id": "ranked",
@@ -20,8 +20,8 @@
       "caption": "Deterministic detectors order functions by research priority. The number is an ordinal attention score, not a vulnerability verdict, and a dash means the evidence needed was unavailable.",
       "width": 1440,
       "height": 900,
-      "png_bytes": 216523,
-      "webp_bytes": 93512
+      "png_bytes": 173239,
+      "webp_bytes": 84516
     },
     {
       "id": "hex",
@@ -30,8 +30,8 @@
       "caption": "Raw Hex, Binary and Base64 views of the verified original bytes, with differing lines highlighted.",
       "width": 1440,
       "height": 900,
-      "png_bytes": 252913,
-      "webp_bytes": 198652
+      "png_bytes": 213206,
+      "webp_bytes": 183874
     },
     {
       "id": "overview",
@@ -40,8 +40,8 @@
       "caption": "Files panel: recorded metadata and a bounded, read-only PE comparison alongside the workspace.",
       "width": 1440,
       "height": 900,
-      "png_bytes": 208850,
-      "webp_bytes": 116530
+      "png_bytes": 205949,
+      "webp_bytes": 126292
     },
     {
       "id": "export",
@@ -50,8 +50,8 @@
       "caption": "Exports show the exact report first. Function code is opt-in, analyst notes are opt-out, and absolute paths are redacted.",
       "width": 1100,
       "height": 760,
-      "png_bytes": 94883,
-      "webp_bytes": 36932
+      "png_bytes": 74645,
+      "webp_bytes": 37026
     }
   ]
 }
