@@ -86,3 +86,27 @@ publication; a corrupt source cannot cause partial Git replay work.
 Error messages must be fixed and must not echo private PR payload contents.
 This is a parser integrity repair, not authentication of the saved PR dataset,
 all-pages completeness proof, or permission to merge/delete any branch.
+
+## Follow-up: exact-head policy and merge-only residue evidence (2026-12-01)
+
+Retain all PRs associated by branch name in the historical `pr` column and
+`pull_requests` detail. Only PRs whose recorded head equals the current
+reviewed tip may supply PR-number-based disposition and retained-stack
+classification. Explicit branch-name policies, ancestry, scoped port receipts,
+and the original owner holds remain unchanged. Stale metadata is not permission
+to resume or delete any scope.
+
+For nonancestor tips with no unmatched nonmerge patches against the candidate,
+add all best merge bases, unique merge commit IDs, complete tip-tree equality,
+and direct tip-to-tip changed paths (only when trees differ) to the existing
+JSON note. Keep existing TSV fields and categories; this extra evidence does
+not imply semantic equivalence, unique feature behavior, or closure eligibility.
+Retain `delete_safe=no`, offline operation and prior-output preservation.
+
+Path evidence from Git's `-z` output is read as raw NUL-delimited bytes, decoded
+with UTF-8 `surrogateescape`, and escaped in the JSON note. This preserves CR,
+LF and otherwise undecodable filename bytes. Direct changed-path lists use
+`--no-renames` so a caller's Git rename setting cannot hide an old or new path.
+This applies to the existing unmatched-patch and candidate net-diff path lists
+as well as the new tip-to-tip list; their keys and other inventory policy remain
+unchanged. A path list is evidence of differing file names, not semantic scope.
