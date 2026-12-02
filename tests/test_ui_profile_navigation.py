@@ -110,3 +110,39 @@ def test_unchanged_selection_does_not_prompt(panel, monkeypatch):
     choose(panel, 'beta')
     assert asked == []
     assert panel.selected_name() == 'beta' and panel.max_age.value() == 15
+
+
+@pytest.mark.parametrize('action', ['new_profile', 'duplicate_profile'])
+@pytest.mark.parametrize('choice', [QMessageBox.StandardButton.Save, QMessageBox.StandardButton.Discard],
+                         ids=['save', 'discard'])
+def test_creation_resolves_draft_before_selecting_the_new_profile(panel, monkeypatch, action, choice):
+    panel.max_age.setValue(30)
+    asked = answer(monkeypatch, choice)
+    getattr(panel, action)()
+    assert len(asked) == 1
+    saved_age = 30 if choice == QMessageBox.StandardButton.Save else 7
+    assert panel.store.get('alpha').snapshot_max_age_days == saved_age
+    selected = panel.store.get(panel.selected_name())
+    assert selected.name not in {'default', 'alpha', 'beta'}
+    expected_age = profiles.DEFAULT_PROFILE.snapshot_max_age_days if action == 'new_profile' else saved_age
+    assert selected.snapshot_max_age_days == panel.max_age.value() == expected_age
+    assert not panel.is_dirty()
+
+
+@pytest.mark.parametrize('dirty', [False, True])
+@pytest.mark.parametrize('failure', ['missing', 'malformed'])
+def test_unavailable_destination_preserves_editor_and_selection(panel, monkeypatch, dirty, failure):
+    if dirty:
+        panel.max_age.setValue(30)
+    if failure == 'missing':
+        panel.store.delete('beta')
+    else:
+        (panel.store.directory / 'beta.json').write_text('{broken', encoding='utf-8')
+    asked = answer(monkeypatch, QMessageBox.StandardButton.Discard)
+    choose(panel, 'beta')
+    assert len(asked) == int(dirty)
+    assert panel.selected_name() == panel.name.text() == 'alpha'
+    assert panel.max_age.value() == (30 if dirty else 7)
+    assert panel.is_dirty() == dirty
+    assert panel.error.text()
+    assert panel.store.get('alpha').snapshot_max_age_days == 7

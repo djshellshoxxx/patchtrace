@@ -51,7 +51,7 @@ from .backend import BackendConfig, diagnose, parse_env_passthrough, quarantine_
 from .evidence import build_context, resolve_evidence
 from .gui.qt.codediff import clear_selections, compose_selections, row_selection, view_text
 from .gui.qt.host import PanelHost
-from .gui.qt.project_adoption import adopt_project
+from .gui.qt.project_adoption import adopt_project, project_path_hint, recent_projects
 from .gui.qt.theme import DARK
 from .interpretation import interpret, system_prompt
 from .offline_bundle import inspect_offline_bundle, install_offline_bundle
@@ -76,6 +76,7 @@ from .ui_job_events import JobEventRelay
 from .ui_persistence import commit_and_report
 from .ui_profiles import PROFILE_SETTING, profiles_dir, selected_profile
 from .ui_raw_alignment import RawAlignmentController, build_raw_navigation
+from .ui_signal_navigation import reveal_signal_location
 from .ui_symbols import SymbolChoice, config_kwargs, configured_symbol_mode, effective_profile_symbol_mode
 from .ui_timeout import TimeoutChoice
 
@@ -268,8 +269,6 @@ class NewProjectDialog(QDialog):
         apply_tooltips(self, {'name': 'new_project.name', 'older': 'new_project.older',
                               'newer': 'new_project.newer', 'root': 'new_project.root'})
         apply_tooltip(swap, 'new_project.swap')
-        from .ui_new_project import add_retry_action
-        add_retry_action(self, layout)
         layout.addWidget(dialog_buttons(self, 'Create project', 'new_project'))
 
     def browse(self, edit, directory):
@@ -288,8 +287,17 @@ class NewProjectDialog(QDialog):
         self.newer.setText(old)
 
     def accept(self):
-        from .ui_new_project import accept_creation
-        accept_creation(self)
+        if not self.name.text().strip() or not self.root.text().strip():
+            self.error.setText('Enter a project name and a new project directory.')
+            return
+        if not all(Path(edit.text()).is_file() for edit in [self.older, self.newer]):
+            self.error.setText('Choose two existing binary files. PE format and architecture are validated on creation.')
+            return
+        root = Path(self.root.text())
+        if not creation_directory_available(root):
+            self.error.setText('The project directory must be absent or empty.')
+            return
+        super().accept()
 
 
 class AcquisitionDialog(QDialog):
@@ -793,17 +801,18 @@ class ProfilesPanel(QWidget):
         item = self.list.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item else 'default'
 
-    def _show_current(self):
+    def _show_current(self) -> bool:
         name = self.selected_name()
         try:
             profile = self.store.get(name)
         except Exception as exc:  # noqa: BLE001 - shown inline; file may have changed on disk
             self.error.setText(str(exc))
-            return
+            return False
         self._editing = None if profile.is_default else profile.name
         self._fill(profile)
         self._baseline = self.editor_data()
         self.error.setText('')
+        return True
 
     def is_dirty(self) -> bool:
         """True when the editor differs from the loaded, editable profile."""
@@ -1849,14 +1858,14 @@ class MainWindow(QMainWindow):
 
     def refresh_recent(self):
         self.recent_menu.clear()
-        for path in self.settings.value('recent/projects', [], type=list):
-            action = self._action(str(path), lambda checked=False, p=path: self.open_recent(p))
+        for path in recent_projects(self.settings):
+            action = self._action(path.replace('&', '&&'), lambda checked=False, p=path: self.open_recent(p))
             apply_tooltip(action, 'action.recent_project', path=path)
             self.recent_menu.addAction(action)
         self.recent_menu.setEnabled(bool(self.recent_menu.actions()))
 
     def _forget_recent(self, path):
-        recent = [p for p in self.settings.value('recent/projects', [], type=list) if p != str(path)]
+        recent = recent_projects(self.settings, forget=str(path))
         self.settings.setValue('recent/projects', recent)
         self.refresh_recent()
 
@@ -1887,8 +1896,23 @@ class MainWindow(QMainWindow):
             self.refresh()
 
     def new_project(self):
-        from .ui_new_project import start_project_creation
-        start_project_creation(self, NewProjectDialog)
+        dialog = NewProjectDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        # SQLite connections remain in their owner thread. Creation closes before GUI-thread adoption.
+        args = (Path(dialog.older.text()), Path(dialog.newer.text()), dialog.name.text().strip(), Path(dialog.root.text()))
+        def create(cancel, event):
+            service = ProjectService.create(*args)
+            root = service.root
+            service.close()
+            return root
+        def adopt(root):
+            if self.worker and self.worker.cancel.is_set():
+                self.job_label.setText('Cancelled · created project retained without opening')
+                self.logs.appendPlainText(f'Project creation finished before cancellation. Retained directory: {root}')
+                return
+            self.set_service(ProjectService.open(root))
+        self.start_job('Creating project', create, adopt)
 
     def acquisition_dialog(self):
         return AcquisitionDialog(self)
@@ -1910,7 +1934,8 @@ class MainWindow(QMainWindow):
         self.investigation_dialog().exec()
 
     def open_project(self):
-        path = QFileDialog.getExistingDirectory(self, 'Open PatchTrace project', self.settings.value('recent/project', ''))
+        directory = project_path_hint(self.settings.value('recent/project'))
+        path = QFileDialog.getExistingDirectory(self, 'Open PatchTrace project', directory)
         if path:
             self._guard(lambda: self.set_service(ProjectService.open(Path(path))))
 
@@ -2328,7 +2353,6 @@ class MainWindow(QMainWindow):
                        if s.signal_id == current.data(Qt.ItemDataRole.UserRole)), None)
         if signal is None:
             return
-        from .ui_signal_navigation import reveal_signal_location
         reveal_signal_location(self, signal.locations[0])
 
     def reveal_lines(self, function_id, start_line, end_line):

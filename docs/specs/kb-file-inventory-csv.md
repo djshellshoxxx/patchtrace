@@ -1,6 +1,8 @@
 # PW-01: Bounded KB file inventory CSV and support links
 
-Status: approved implementation contract; acceptance is tracked separately.
+Status: implementation contract recovered from reviewed donor PR #321; current-main acceptance is tracked separately.
+Recovery started 2026-11-27. Historical upstream observations below are retained donor evidence, not a new live capture.
+Current acquisition-evidence ownership, source admission, immutable publication and saved-scope checks on main are required to remain in force.
 Canonical alias: PW-01. Parent: KBC-G (SPEC-34), with KBC-A/D/F/H.
 This spec adds KB file inventories. It does not change strings CSV export,
 CISA KEV import, CVE attribution, or supported binary-analysis architectures.
@@ -309,6 +311,11 @@ remain separate immutable claims. Raw bytes are written before one transactional
 row insertion; failure can leave only an unreferenced object, never half a record.
 On replay verify raw digest/size, reparse with captured context/version, and compare
 the deterministic parsed record. Reject damaged state without overwriting it.
+For import IDs and raw/body digests, require SQLite TEXT storage and exactly 64
+encoded bytes in the SQL projection before returning the value to Python. The
+bounded value must then satisfy the existing lowercase hexadecimal and record
+identity checks. Character counts do not establish this byte bound. Apply the
+same admission to direct reads, paged IDs and orphan-reference enumeration.
 
 ### Immutable object publication amendment (2026-11-18)
 
@@ -362,6 +369,9 @@ helpers. The parser and contract modules remain free of Qt, networking and
 database imports. Their sibling reuse is limited to the shared hostile-text
 helper and the acquisition contract's PE extensions and filename validator.
 The inventory store reuses only `persistence.strict_json` from that sibling.
+The selection adapter reuses only `MAX_POINTER` from `intelligence.contracts`
+to enforce the established source-reference scalar bound during stored-decision
+admission; it does not import intelligence services or database owners.
 
 The facade exposes:
 import_inventory(path, context, ...), inventories(...), inventory_details(id,...),
@@ -434,6 +444,55 @@ non-TEXT decision rows for the investigation and invalid text encoding with
 `PT-KBC-VERIFY`; an unreadable decision cannot silently erase a prior selection.
 Failed replay preserves existing revisions, decisions and raw inventory objects.
 
+### Stored decision admission amendment (2026-11-19)
+
+Inventory replay cannot identify an operation by searching serialized JSON for an
+exact token. Whitespace and escaped keys or values can represent the same valid
+decision. The 8,192-byte full-body bound belongs to actual inventory selections;
+it must not reject a valid unrelated AnalystDecision, whose refs tuple has no
+length limit. Every row must instead receive semantic, strict admission before
+classification. Use the SQLite JSON functionality already required by core
+project stores to walk a TEXT JSON object. Invalid JSON and incompatible storage
+must remain visible as refusals, rather than disappear through a WHERE filter.
+
+Project only bounded decoded keys and scalar strings, structural IDs/parents and
+types. Never return an unbounded JSON object, array, path or full key to Python.
+The largest allowed scalar is a SourceRef pointer of 4,096 characters, hence at
+most 16,384 UTF-8 bytes; the other string bounds follow their existing contracts.
+Validate one SourceRef at a time without accumulating refs, and validate the
+bounded AnalystDecision header. Reject duplicate decoded keys at every object
+level, including escaped equivalent keys, unsupported field types, invalid UTF-8
+and invalid reference/header contracts. Explicitly reject raw NUL bytes in the
+stored JSON because SQLite can otherwise accept an ignored trailing suffix;
+ordinary valid JSON escapes such as `\u0000` retain their existing field semantics.
+No new general decision body or reference
+count limit is introduced, and the existing SQLite record-size ceiling is not
+widened. SQLite's native JSON walk remains subject to its existing parser limits.
+
+For an actual inventory operation, also require the original full body to pass
+the existing SQL TEXT/8,192-byte projection and strict full-body/nested-selection
+validation. Equivalent valid JSON retains the same selection and idempotent
+revision. Invalid or ambiguous potential claims and oversized inventory bodies
+cause explicit PT-KBC-VERIFY refusal. An unreadable row cannot be presumed
+unrelated or absent. Refusal preserves all existing rows, revisions, selected
+claims and raw evidence.
+
+Stream one bounded field or reference at a time. The 5,000 limit counts inventory claims, not
+valid unrelated decisions; no extra total-row ceiling is introduced. The scan and
+subsequent selected-source replay share the existing 60-second cooperative replay
+deadline and cancellation token. A temporary SQLite progress callback must cover
+statement execution and JSON traversal by being installed before the query starts,
+with Python checks after each returned field, and be removed on every exit.
+WorkspaceStore currently installs no other progress callback. A scan
+interrupt reports PT-KBC-LIMIT or PT-KBC-CANCEL as appropriate, without publishing
+a partial selection or revision. These are admission bounds, not new persisted
+identities. The field/reference bounds apply to Python projection, not to all
+native SQLite parser or sorting allocations. A progress callback need not preempt
+the internals of one SQLite JSON function; the 60-second budget is cooperative,
+not a hard whole-parser wall-clock guarantee. Qualification records the SQLite
+version and actual traversal checks; a portable result does not establish every
+native platform's JSON traversal or parser behavior.
+
 Eligible selected basenames feed the existing component and saved-Winbindex pair
 workflow. CSV metadata never becomes BuildCandidate, binary SHA-256, verified PE
 identity, chronology, or evidence that a file contains a CVE fix. Inventory ARM64
@@ -454,6 +513,11 @@ fields must not hide the selected row's cross-page contradiction.
 Use the
 same service, and a fresh worker-owned store per operation. Do not grow ui.py or
 raise seam caps. Preserve existing KB and #300 navigation shortcuts.
+
+The inventory and investigation workspace-picker tooltips must describe their
+distinct roles when both controllers are registered. Preserve the global unique
+What-text registry check. This is the tooltip portion of the later c9a60e36 /
+7439549f review; self-test worker lifecycle changes belong to their separate slice.
 
 ## 7. Acceptance and exclusions
 

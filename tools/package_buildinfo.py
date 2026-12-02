@@ -96,20 +96,30 @@ def install_record(root: Path, package: Path, raw: bytes) -> Path:
 
 
 def check_frozen_record(executable: Path, expected_raw: bytes, *, cwd: Path) -> None:
-    """Read the freshly built application's record with bounded output before archiving."""
+    """Compare a built or delivered application's record with bounded output."""
     from patchtrace import buildinfo
     from patchtrace.jobs import run_process
-    from patchtrace.persistence import strict_json
 
     expected = _record(expected_raw)
-    result = run_process([str(executable), 'version', '--json'], cwd=cwd, env=dict(os.environ),
+    executable = Path(executable)
+    if not executable.is_absolute():
+        raise PackageBuildInfoError('frozen executable path must be absolute')
+    env = {**buildinfo._git_env(), 'QT_QPA_PLATFORM': 'offscreen'}
+    result = run_process([str(executable), 'version', '--json'], cwd=cwd, env=env,
                          cancel=Event(), timeout_seconds=30, log_limit=buildinfo.MAX_BUILD_BYTES,
                          stderr_limit=4096, max_output_bytes=buildinfo.MAX_BUILD_BYTES,
                          separate_streams=True)
-    if result.returncode != 0 or result.reason is not None:
+    raw = result.log_bytes
+    # A quick successful exit can precede the supervisor's output-limit check.
+    # A retained tail is not the complete version response, even when it parses.
+    if (result.returncode != 0 or result.reason is not None or type(raw) is not bytes
+            or result.stdout_total > buildinfo.MAX_BUILD_BYTES or len(raw) != result.stdout_total):
         raise PackageBuildInfoError('frozen version observation failed or exceeded its process bounds')
     try:
-        response = strict_json((result.log_bytes or b'').decode('utf-8', errors='strict'))
+        # This exact contract has no float fields. Keep the checker stdlib-only
+        # so independent package consumers need no installed application runtime.
+        response = json.loads(raw.decode('utf-8', errors='strict'), object_pairs_hook=buildinfo._pairs,
+                              parse_constant=buildinfo._reject_constant, parse_float=buildinfo._reject_constant)
     except (UnicodeError, ValueError, RecursionError) as exc:
         raise PackageBuildInfoError('frozen version observation is not strict JSON') from exc
     expected_response = {'contract': 'enrichment-cli/1', 'command': 'version', 'status': 'complete',

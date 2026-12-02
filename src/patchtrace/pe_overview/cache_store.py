@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 import sys
 from collections.abc import Iterable
-from itertools import islice
 
 from ..enrichment.storage import EnrichmentStore, Guard
 from ..models import Artifact
@@ -26,17 +25,15 @@ def trust_fingerprint() -> str:
 
 
 def _pair(artifacts: Iterable[Artifact]) -> tuple[tuple[str, str], ...]:
-    records = tuple(islice(artifacts, 3))
-    if len(records) != 2 or {artifact.side for artifact in records} != {'newer', 'older'}:
+    pair = tuple(sorted((artifact.side, artifact.sha256) for artifact in artifacts))
+    if len(pair) != 2 or tuple(side for side, _digest in pair) != ('newer', 'older'):
         raise ValueError('PE metadata cache requires an oriented artifact pair')
-    return tuple(sorted((artifact.side, artifact.sha256) for artifact in records))
+    return pair
 
 
 class MetadataCacheStore:
     def __init__(self, enrichment: EnrichmentStore, project_id: str, revision: int,
                  fingerprint: str | None = None):
-        if not isinstance(project_id, str) or not project_id or type(revision) is not int or revision < 0:
-            raise ValueError('PE metadata cache requires a current project identity and revision')
         self.enrichment, self.project_id, self.revision = enrichment, project_id, revision
         self.fingerprint = trust_fingerprint() if fingerprint is None else fingerprint
 
@@ -55,8 +52,7 @@ class MetadataCacheStore:
     def load(self, artifact_sha256: str) -> PeMetadata | None:
         guard = self._guard(artifact_sha256)
         entry = self.enrichment.entry(KIND, f'{KIND}:{guard.input_digest}', max_bytes=MAX_CACHE_BYTES)
-        if (entry is None or entry.guard != guard or entry.stale or entry.status != 'complete'
-                or entry.project_revision > self.revision):
+        if entry is None or entry.guard != guard or entry.stale or entry.status != 'complete':
             return None
         try:
             metadata = decode_metadata(entry.body.get('result'))
@@ -71,7 +67,7 @@ class MetadataCacheStore:
         entry_id = f'{KIND}:{guard.input_digest}'
         metadata = decode_metadata(metadata.to_dict())
         old = self.enrichment.entry(KIND, entry_id, max_bytes=MAX_CACHE_BYTES)
-        if old is not None and (old.guard != guard or old.kind != KIND or old.project_revision > self.revision):
+        if old is not None and (old.guard != guard or old.kind != KIND):
             return False  # a foreign owner is never overwritten by a cache publication
         if (old is not None and not old.stale and old.status == 'complete'
                 and canonical(old.body) == canonical(self._body(artifact_sha256, metadata))):
@@ -79,8 +75,7 @@ class MetadataCacheStore:
         body = self._body(artifact_sha256, metadata)
         if len(canonical(body).encode('utf-8')) > MAX_CACHE_BYTES:
             raise ValueError('PE metadata cache envelope exceeds its byte limit')
-        self.enrichment.publish(KIND, guard, guard, self.revision, 'complete', body, entry_id,
-                                protect_owner=True, allow_retention=False)
+        self.enrichment.publish(KIND, guard, guard, self.revision, 'complete', body, entry_id)
         return True
 
 

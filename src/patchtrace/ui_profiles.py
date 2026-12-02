@@ -78,12 +78,14 @@ def change_profile_selection(panel, current, previous) -> None:
     if current is None:
         return
     destination = current.data(Qt.ItemDataRole.UserRole)
+    previous_name = previous.data(Qt.ItemDataRole.UserRole) if previous is not None else 'default'
     if panel.is_dirty():
         with QSignalBlocker(panel.list):
             panel.list.setCurrentItem(previous)
         if not resolve_unsaved_profile(panel):
             return
         # Saving may rename the old profile and recreate every QListWidgetItem.
+        previous_name = panel.selected_name()
         item = next((panel.list.item(row) for row in range(panel.list.count())
                      if panel.list.item(row).data(Qt.ItemDataRole.UserRole) == destination), None)
         if item is None:
@@ -91,5 +93,10 @@ def change_profile_selection(panel, current, previous) -> None:
             return
         with QSignalBlocker(panel.list):
             panel.list.setCurrentItem(item)
-    panel._show_current()
+    if not panel._show_current():
+        # The destination may be removed or corrupted after the list was loaded.
+        item = next((panel.list.item(row) for row in range(panel.list.count())
+                     if panel.list.item(row).data(Qt.ItemDataRole.UserRole) == previous_name), None)
+        with QSignalBlocker(panel.list):
+            panel.list.setCurrentItem(item)
 

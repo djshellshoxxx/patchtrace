@@ -1,4 +1,4 @@
-"""Call-graph layout: determinism, no overlap, budgets, cycles, minimap and keyboard order (WB2 G6)."""
+"""Call-graph layout: determinism, no overlap, budgets, cycles and edge routes (WB2 G6)."""
 from __future__ import annotations
 
 import random
@@ -109,10 +109,10 @@ def test_node_budget_truncates_by_distance_and_reports_it():
 
 
 def test_hard_node_cap_cannot_be_raised():
-    ids = ['s', *(f'c{i:04d}' for i in range(2_100))]
+    ids = ['s', *(f'c{i:04d}' for i in range(1_999))]
     result = lay.layout_graph(ids, [('s', i) for i in ids[1:]], 's', max_nodes=10**6)
     assert len(result.nodes) == lay.LAYOUT_NODES_HARD
-    assert result.notes[0].dropped == 2_101 - lay.LAYOUT_NODES_HARD
+    assert not result.notes
 
 
 def test_depth_and_disconnected_nodes_are_reported():

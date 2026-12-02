@@ -27,10 +27,10 @@ from PySide6.QtWidgets import (
 
 from ..gui.anchors import AnchorRef, NavResult
 from ..gui.graph_view import GraphEdgeView, GraphNodeView, GraphTooLargeError
-from ..gui.qt.canvas import NODE_WIDTH_EM, GraphCanvas
+from ..gui.qt.canvas import GraphCanvas
 from ..gui.qt.docks import ControllerBase
 from ..gui.qt.labels import PlainLabel, SafeTextView
-from ..gui.qt.metrics import Metrics
+from ..gui.qt.metrics import MetricsWatcher
 from ..gui.qt.state_view import StateView
 from ..gui.qt.table import ROW_ROLE, VirtualTable
 from ..gui.registry import PanelContext
@@ -52,7 +52,7 @@ from .call_sites import (
     function_code,
 )
 from .export_json import write_export
-from .layout import NODE_H, NODE_W, Layout
+from .layout import NODE_H, NODE_W
 from .limits import GraphError
 from .minimap_qt import MinimapWidget
 from .tooltip_entries import TEMPLATES, TIPS
@@ -245,7 +245,7 @@ class CallsPanel(QWidget):
                             (self.canvas, 'graph.diagram'), (self.edges, 'graph.edges'),
                             (self.sites, 'graph.callsites'), (self.minimap_toggle, 'graph.minimap')):
             apply_tip(widget, tip)
-        apply_tip(self.minimap, 'graph.minimap', name='graph.minimap_view')  # the toggle holds 'graph.minimap'
+        apply_tip(self.minimap, 'graph.minimap', name='graph.minimap_view')
         self.detail = SafeTextView(ACCESSIBLE_NAMES['detail'], limit=DETAIL_LIMIT, wrap=True)
         self.detail.setObjectName('graph.detail')
         apply_tip(self.detail, 'graph.detail')
@@ -329,6 +329,8 @@ class CallsController(ControllerBase):
         self.tree_index: TreeIndex | None = None
         self.loading = False
         self._wire()
+        self._diagram_metrics = MetricsWatcher(panel.canvas)
+        self._diagram_metrics.changed.connect(self._rescale_diagram)
         self._render()
 
     # ---- wiring ------------------------------------------------------------------------------------
@@ -466,7 +468,7 @@ class CallsController(ControllerBase):
         if not self._current(epoch):
             return
         self.rows = rows.view
-        self._update_capped()
+        (self.flags.add if rows.view.capped else self.flags.discard)('capped')
         self.panel.changes.set_prepared(rows.table)
         self._render()
 
@@ -496,7 +498,7 @@ class CallsController(ControllerBase):
         if data is None or seed is None:
             return
         spec = self._spec(seed)
-        self.flags -= {'not-in-set', 'no-lists', 'too-large'}
+        self.flags -= {'not-in-set', 'no-lists', 'too-large', 'cancelled'}
         self.loading = True
         self._render()
         self.tasks.submit('graph-query', lambda token, _report: pd.query(data, spec, token),
@@ -506,6 +508,12 @@ class CallsController(ControllerBase):
         if not self._current(epoch):
             return
         self.loading = False
+        if self.port.key() != self.key:
+            self.stale_reason = 'the project changed while the call diagram was prepared'
+            return self._render()
+        if isinstance(result, pd.Failure) and result.code == 'PT-GRAPH-CANCEL':
+            self.flags.add('cancelled')
+            return self._render()
         self.found = None
         if isinstance(result, pd.Failure):
             self.error = (result.code, result.message)
@@ -517,16 +525,11 @@ class CallsController(ControllerBase):
             self._apply_found(result)
             if not result.rows:
                 self.flags.add('no-lists')
+            if result.total > len(result.rows) or result.view.truncated:
+                self.flags.add('capped')
         if self.found is None:
             self._clear_views(keep_changes=True)
-        self._update_capped()
         self._render()
-
-    def _update_capped(self) -> None:
-        found = self.found
-        capped = ((self.rows is not None and self.rows.capped)
-                  or (found is not None and (found.total > len(found.rows) or found.view.truncated)))
-        (self.flags.add if capped else self.flags.discard)('capped')
 
     def _apply_found(self, found: pd.Neighbourhood) -> None:
         panel = self.panel
@@ -566,34 +569,35 @@ class CallsController(ControllerBase):
     def _fill_diagram(self, found: pd.Neighbourhood) -> None:
         panel = self.panel
         from .view_model import STATE_TEXT
-        if not isinstance(found.diagram, Layout):
+        self.flags.discard('too-large')
+        panel.diagram_note.setText(pd.diagram_notice(found))
+        diagram = found.diagram
+        if isinstance(diagram, pd.Failure):
             panel.canvas.set_graph([], [])
             panel.minimap.clear()
-            panel.diagram_note.setText(pd.layout_notice(found.diagram))
-            panel.diagram_note.setVisible(True)
-            self._sync_minimap()
-            return
-        place = pd.positions(found)
-        layer = pd.layers(found)
-        metrics = Metrics.of(panel.canvas)
-        scale_x = max(1.0, metrics.em * NODE_WIDTH_EM / NODE_W)
-        scale_y = max(1.0, metrics.row_height / NODE_H)
-        nodes = [GraphNodeView(n.id, n.label, place[n.id][0] * scale_x, place[n.id][1] * scale_y,
-                               chip='info' if n.id == found.focus_id else 'plain',
-                               description=f'{n.kind}, layer {layer[n.id]}')
-                 for n in found.view.nodes if n.id in place]
-        edges = [GraphEdgeView(e.src, e.dst, 'call') for e in found.diagram.edges]
-        try:
-            panel.canvas.set_graph(nodes, edges)
-            panel.minimap.set_points({n.key: (n.x, n.y) for n in nodes}, found.focus_id)
-            panel.diagram_note.setText(pd.layout_notice(found.diagram))
-        except GraphTooLargeError:
-            panel.canvas.set_graph([], [])
-            panel.minimap.clear()
-            panel.diagram_note.setText(STATE_TEXT['E11'].format(n=f'{len(nodes):,}'))
-            self.flags.add('too-large')
+        else:
+            width, height = panel.canvas.node_dimensions()
+            sx, sy = width / NODE_W, height / NODE_H
+            source = {n.id: n for n in found.view.nodes}
+            nodes = [GraphNodeView(n.id, source[n.id].label, (n.x + n.w / 2) * sx, (n.y + n.h / 2) * sy,
+                                   chip='info' if n.id == found.focus_id else 'plain',
+                                   description=f'{source[n.id].kind}, layer {n.layer}') for n in diagram.nodes]
+            edges = [GraphEdgeView(e.src, e.dst, e.kind, tuple((x * sx, y * sy) for x, y in e.points))
+                     for e in diagram.edges]
+            try:
+                panel.canvas.set_graph(nodes, edges)
+                panel.minimap.set_points({n.key: (n.x, n.y) for n in nodes}, found.focus_id)
+            except GraphTooLargeError:
+                panel.canvas.set_graph([], [])
+                panel.minimap.clear()
+                panel.diagram_note.setText(STATE_TEXT['E11'].format(n=f'{len(nodes):,}'))
+                self.flags.add('too-large')
         panel.diagram_note.setVisible(bool(panel.diagram_note.full_text()))
         self._sync_minimap()
+
+    def _rescale_diagram(self, _metrics) -> None:
+        if self.found is not None:
+            self._fill_diagram(self.found)
 
     def _clear_views(self, keep_changes: bool = False) -> None:
         panel = self.panel
@@ -857,8 +861,7 @@ class CallsController(ControllerBase):
         found, total = self.found, self.found.total if self.found else 0
         shown = len(found.rows) if found else 0
         lines = status_lines(PanelState(frozenset(self.flags), shown=shown, total=total,
-                                        nodes=len(found.view.nodes) if found else 0,
-                                        query_capped=bool(found and found.view.truncated)))
+                                        nodes=len(found.view.nodes) if found else 0))
         if lines:
             return StateModel('partial', ' '.join(lines))
         if self.data is None:

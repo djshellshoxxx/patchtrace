@@ -40,6 +40,7 @@ def response(raw):
 
 
 def process_result(raw, **kwargs):
+    kwargs.setdefault('stdout_total', len(raw) if raw is not None else 0)
     return jobs.ProcessResult(returncode=0, log_tail='', log_bytes=raw, **kwargs)
 
 
@@ -179,7 +180,7 @@ def test_frozen_response_types_are_checked_before_python_equality(source, monkey
     got['result']['frozen'] = 1
     monkeypatch.setattr(jobs, 'run_process', lambda *a, **k: process_result(json.dumps(got).encode()))
     with pytest.raises(p.PackageBuildInfoError, match='record is invalid'):
-        p.check_frozen_record(Path('/authored/app'), raw, cwd=source)
+        p.check_frozen_record(source.parent / 'authored-app', raw, cwd=source)
 
 
 @pytest.mark.parametrize('change', ['basis', 'digest', 'warning', 'extra', 'command'])
@@ -198,7 +199,7 @@ def test_frozen_mismatch_refuses(source, monkeypatch, change):
         got['command'] = 'doctor'
     monkeypatch.setattr(jobs, 'run_process', lambda *a, **k: process_result(json.dumps(got).encode()))
     with pytest.raises(p.PackageBuildInfoError):
-        p.check_frozen_record(Path('/authored/app'), raw, cwd=source)
+        p.check_frozen_record(source.parent / 'authored-app', raw, cwd=source)
 
 
 @pytest.mark.parametrize('output', [b'{}{}', b'[]', b'{"x":1e999}', b'{"x":1,"x":2}', b'\xff'])
@@ -206,7 +207,7 @@ def test_untrusted_process_json_refuses(source, monkeypatch, output):
     raw = p.prepare_record(source)
     monkeypatch.setattr(jobs, 'run_process', lambda *a, **k: process_result(output))
     with pytest.raises(p.PackageBuildInfoError):
-        p.check_frozen_record(Path('/authored/app'), raw, cwd=source)
+        p.check_frozen_record(source.parent / 'authored-app', raw, cwd=source)
 
 
 @pytest.mark.parametrize('reason', ['timeout', 'output-limit', 'cancelled'])
@@ -215,19 +216,96 @@ def test_process_failure_never_credits_a_valid_response(source, monkeypatch, rea
     monkeypatch.setattr(jobs, 'run_process', lambda *a, **k: process_result(json.dumps(response(raw)).encode(),
                                                                         reason=reason))
     with pytest.raises(p.PackageBuildInfoError, match='process bounds'):
-        p.check_frozen_record(Path('/authored/app'), raw, cwd=source)
+        p.check_frozen_record(source.parent / 'authored-app', raw, cwd=source)
 
 
 def test_process_admission_has_fixed_bounds_and_exact_arguments(source, monkeypatch):
     raw = p.prepare_record(source)
     def run(argv, **kwargs):
-        assert argv == ['/authored/app', 'version', '--json']
+        assert argv == [str(source.parent / 'authored-app'), 'version', '--json']
         assert kwargs['timeout_seconds'] == 30 and kwargs['max_output_bytes'] == b.MAX_BUILD_BYTES
         assert kwargs['log_limit'] == b.MAX_BUILD_BYTES and kwargs['stderr_limit'] == 4096
         assert kwargs['separate_streams'] is True and kwargs['cwd'] == source
         return process_result(json.dumps(response(raw)).encode())
     monkeypatch.setattr(jobs, 'run_process', run)
-    p.check_frozen_record(Path('/authored/app'), raw, cwd=source)
+    p.check_frozen_record(source.parent / 'authored-app', raw, cwd=source)
+
+
+def test_process_output_at_exact_byte_cap_is_accepted(source, monkeypatch):
+    raw = p.prepare_record(source)
+    body = json.dumps(response(raw)).encode()
+    padded = body + b' ' * (b.MAX_BUILD_BYTES - len(body))
+    assert len(padded) == b.MAX_BUILD_BYTES
+    monkeypatch.setattr(jobs, 'run_process', lambda *a, **k: process_result(padded))
+    p.check_frozen_record(source.parent / 'authored-app', raw, cwd=source)
+
+
+@pytest.mark.parametrize('damage', ['missing', 'zero-total', 'short-total', 'long-total',
+                                  'over-cap-total', 'over-cap-bytes'])
+def test_completed_process_output_must_be_complete_and_within_cap(source, monkeypatch, damage):
+    raw = p.prepare_record(source)
+    body = json.dumps(response(raw)).encode()
+    data = body
+    total = len(body)
+    if damage == 'missing':
+        data = None
+    elif damage == 'zero-total':
+        total = 0
+    elif damage == 'short-total':
+        total -= 1
+    elif damage == 'long-total':
+        total += 1
+    elif damage == 'over-cap-total':
+        total = b.MAX_BUILD_BYTES + 1
+    else:
+        data += b' ' * (b.MAX_BUILD_BYTES + 1 - len(data))
+        total = len(data)
+    result = process_result(data, stdout_total=total)
+    assert result.returncode == 0 and result.reason is None
+    monkeypatch.setattr(jobs, 'run_process', lambda *a, **k: result)
+    with pytest.raises(p.PackageBuildInfoError):
+        p.check_frozen_record(source.parent / 'authored-app', raw, cwd=source)
+
+
+@pytest.mark.parametrize('executable', [Path('PatchTrace'), Path('dist/PatchTrace'), Path('../PatchTrace')])
+def test_relative_executable_is_refused_before_launch(source, monkeypatch, executable):
+    raw = p.prepare_record(source)
+    monkeypatch.setattr(jobs, 'run_process', lambda *a, **k: pytest.fail('relative executable was launched'))
+    with pytest.raises(p.PackageBuildInfoError, match='absolute'):
+        p.check_frozen_record(executable, raw, cwd=source)
+
+
+def test_frozen_child_receives_only_allowlisted_environment(source, monkeypatch):
+    raw = p.prepare_record(source)
+    excluded = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'HTTPS_PROXY', 'http_proxy',
+                'LD_PRELOAD', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'PYTHONPATH',
+                'PYTHONINSPECT', 'GIT_CONFIG_COUNT', 'GIT_DIR']
+    for name in excluded:
+        monkeypatch.setenv(name, 'synthetic-environment-sentinel')
+    monkeypatch.setenv('GIT_CONFIG_GLOBAL', 'synthetic-untrusted-config')
+    monkeypatch.setenv('GIT_OPTIONAL_LOCKS', '1')
+    monkeypatch.setenv('GIT_TERMINAL_PROMPT', '1')
+    monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '0')
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'xcb')
+    monkeypatch.setenv('LANG', 'C')
+    monkeypatch.setenv('TMP', str(source))
+
+    def run(argv, **kwargs):
+        env = kwargs['env']
+        assert all(name not in env for name in excluded)
+        assert env['QT_QPA_PLATFORM'] == 'offscreen'
+        assert env['LANG'] == 'C' and env['TMP'] == str(source)
+        assert env['GIT_CONFIG_GLOBAL'] == os.devnull
+        assert env['GIT_OPTIONAL_LOCKS'] == '0'
+        assert env['GIT_TERMINAL_PROMPT'] == '0' and env['GIT_CONFIG_NOSYSTEM'] == '1'
+        assert set(map(str.upper, env)) <= b._GIT_INHERITED_ENV | {
+            'QT_QPA_PLATFORM', 'GIT_OPTIONAL_LOCKS', 'GIT_TERMINAL_PROMPT',
+            'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL',
+        }
+        return process_result(json.dumps(response(raw)).encode())
+
+    monkeypatch.setattr(jobs, 'run_process', run)
+    p.check_frozen_record(source.parent / 'authored-app', raw, cwd=source)
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='authored POSIX executable; actual Windows package remains separate')

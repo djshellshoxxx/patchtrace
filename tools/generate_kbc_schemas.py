@@ -5,10 +5,8 @@ Run from the repository root:
     PYTHONPATH=src python tools/generate_kbc_schemas.py          # write
     PYTHONPATH=src python tools/generate_kbc_schemas.py --check  # exit 1 on drift
 
-Outputs, deterministic and offline, in ``docs/schemas/kbcorrelation/``: one JSON Schema per record plus
-``examples.json`` and ``inventory-examples.json`` (valid and invalid examples, all SYNTHETIC:
-KB5099001, Example OS). Inventory examples include an authored CSV and saved HTML. Their future-dated
-retrieval receipt is synthetic contract data; this generator never retrieves a source or writes a workspace.
+Outputs, deterministic and offline, in ``docs/schemas/kbcorrelation/``: one JSON Schema per contract plus
+``examples.json`` (one valid and several invalid examples per contract, all SYNTHETIC: KB5099001, Example OS).
 """
 from __future__ import annotations
 
@@ -21,25 +19,13 @@ OUT = ROOT / 'docs' / 'schemas' / 'kbcorrelation'
 
 CONTRACTS = ('SourceDoc', 'SourceRef', 'SearchScope', 'Coverage', 'ProductScope', 'KbCveEdge', 'ComponentHint',
              'BuildRow', 'BinaryRef', 'PairProposal', 'PairPlan', 'Attempt', 'AnalystDecision',
-             'InvestigationRevision', 'ProjectLink', 'ContextReport', 'LeadRow', 'KbcIssue', 'OperationResult')
+             'InvestigationRevision', 'ProjectLink', 'ContextReport', 'LeadRow', 'KbcIssue', 'OperationResult',
+             'AcquisitionEvidence')
 ERRORS_MODULE = frozenset({'KbcIssue', 'OperationResult'})
 
 A, B, C, D = 'a' * 64, 'b' * 64, 'c' * 64, 'd' * 64
 STAMP = '2099-03-01T00:00:00Z'
 UUID = '12345678-1234-4234-8234-123456789abc'
-INVENTORY_CSV = (b'Example OS 24H2 for x64-based Systems\r\n'
-                 b'File name,File version,File size,Date,Time\r\n'
-                 b'ExampleSvc.dll,10.0.26100.5001,"1,024","2099-03-\r\n01",12:00\r\n'
-                 b'ExampleData.dll,10.0.26100.5001,unknown,2099-03-01,12:00\r\n')
-INVENTORY_PAGE_CSV = (b'File name,File version,File size,Architecture\r\n'
-                     b'ExampleSvc.dll,10.0.26100.5001,1024,arm64\r\n'
-                     b'ExampleSvc.dll,10.0.26100.5001,1024,x64\r\n'
-                     b'ExampleData.tsp,10.0.26100.5001,1024,x64\r\n'
-                     b'ExampleSvc.dll,10.0.26100.5002,1024,x64\r\n')
-SUPPORT_HTML = (b'<h2>File information</h2><p>Download the file information for the cumulative update '
-                b'<a href="https://go.microsoft.com/fwlink/?linkid=20995099001">'
-                b'Download file information for KB5099001</a></p>')
-SUPPORT_URL = 'https://support.microsoft.com/help/5099001'
 
 
 def _did(domain: str, payload) -> str:
@@ -51,6 +37,7 @@ def valid_records() -> dict:
     """One valid SYNTHETIC record per contract."""
     from patchtrace.kbcorrelation import contracts as c
     from patchtrace.kbcorrelation import errors as e
+    from patchtrace.kbcorrelation.acquisition_evidence import capture_source, make_evidence, plan_digest
     doc_id = _did('kbc.source', {'kind': 'cvrf-month', 'sha256': A})
     source = c.SourceDoc(doc_id=doc_id, kind='cvrf-month', sha256=A, size=1234, origin='local-import',
                          retrieved_at=STAMP, release_id='2099-Mar', dialect='cvrf-1.2-synthetic', parser_version=1,
@@ -105,11 +92,35 @@ def valid_records() -> dict:
                      hooks=('kb.next.run_comparison',))
     issue = e.KbcIssue(code='PT-KBC-SCOPE', message='a finite search scope is required', source_id=None)
     result = e.OperationResult(status='partial', issues=(issue,), warnings=('2 of 24 documents unreadable',))
+    entry = {'file_name': 'examplesvc.dll', 'sha256': A, 'version_key': '11-24H2', 'kb': 'KB5099001',
+             'release_date': '2099-03-01', 'release_version': '26100.5001', 'heading': 'Synthetic update',
+             'heading_class': 'standard', 'other_versions': [], 'variant': 'full', 'download': 'direct',
+             'size': 1000, 'machine_type': 0x8664, 'timestamp': 256, 'virtual_size': 4096,
+             'last_section_va': None, 'last_section_raw': None, 'file_version': '10.0.26100.5000',
+             'record_sha256': C, 'source': 'winbindex@2099-03-01'}
+    acquisition_source = capture_source(pair, entry, entry | {'sha256': B})
+    request_pairs = (('GET', 'https://example.invalid/older.dll'), ('GET', 'https://example.invalid/newer.dll'))
+    manual_key = pair_key | {'window_id': 'manual'}
+    manual = c.PairProposal(
+        pair_id=_did('kbc.pair', manual_key), older=older.model_copy(update={'origin': 'local-file',
+                                                                          'availability': 'local',
+                                                                          'authenticity': 'unverified-local-file'}),
+        newer=newer.model_copy(update={'origin': 'local-file', 'availability': 'local',
+                                       'authenticity': 'unverified-local-file'}), scope_id=C,
+        window_id='manual', bytes_state='verified', lineage_state='user-asserted', fix_boundary='unverified',
+        reason_codes=('ORDER_UNVERIFIED',), grade='B', tier='E')
+    downloads = tuple({'side': side, 'sha256': sha, 'size': 1000, 'format': 'PE32+', 'source_url': url,
+                       'redirect_host': None, 'retrieved_at': STAMP, 'winbindex_record_sha256': C}
+                      for side, sha, (_, url) in zip(('older', 'newer'), (A, B), request_pairs, strict=True))
+    evidence = make_evidence(investigation_id=UUID, preview_revision=2,
+                             plan_sha=plan_digest(acquisition_source, ('example.invalid',), request_pairs),
+                             source=acquisition_source, hosts=('example.invalid',), requests=request_pairs,
+                             verified_pair=manual, downloads=downloads)
     return {'SourceDoc': source, 'SourceRef': ref, 'SearchScope': scope, 'Coverage': coverage,
             'ProductScope': product, 'KbCveEdge': edge, 'ComponentHint': hint, 'BuildRow': row, 'BinaryRef': older,
             'PairProposal': pair, 'PairPlan': plan, 'Attempt': attempt, 'AnalystDecision': decision,
             'InvestigationRevision': revision, 'ProjectLink': link, 'ContextReport': context, 'LeadRow': lead,
-            'KbcIssue': issue, 'OperationResult': result}
+            'KbcIssue': issue, 'OperationResult': result, 'AcquisitionEvidence': evidence}
 
 
 SPECIFIC_INVALID = {
@@ -124,6 +135,7 @@ SPECIFIC_INVALID = {
     'InvestigationRevision': ({'parent': None}, 'a later revision needs a parent'),
     'ProjectLink': ({'state': 'stale'}, 'stale needs stale_reasons'),
     'OperationResult': ({'status': 'ok'}, 'an ok result carries no issues'),
+    'AcquisitionEvidence': ({'plan_sha': A}, 'acquisition plan does not bind this source snapshot and requests'),
 }
 
 
@@ -142,6 +154,31 @@ def build_examples() -> dict:
     return out
 
 
+def model_for(name: str):
+    from patchtrace.kbcorrelation import acquisition_evidence, context, contracts, errors
+    if name == 'AcquisitionEvidence':
+        return acquisition_evidence.AcquisitionEvidence
+    module = context if name == 'ContextBundle' else errors if name in ERRORS_MODULE else contracts
+    return getattr(module, name)
+
+
+INVENTORY_CSV = (b'Example OS 24H2 for x64-based Systems\r\n'
+                 b'File name,File version,File size,Date,Time\r\n'
+                 b'ExampleSvc.dll,10.0.26100.5001,"1,024","2099-03-\r\n01",12:00\r\n'
+                 b'ExampleData.dll,10.0.26100.5001,unknown,2099-03-01,12:00\r\n')
+
+INVENTORY_PAGE_CSV = (b'File name,File version,File size,Architecture\r\n'
+                     b'ExampleSvc.dll,10.0.26100.5001,1024,arm64\r\n'
+                     b'ExampleSvc.dll,10.0.26100.5001,1024,x64\r\n'
+                     b'ExampleData.tsp,10.0.26100.5001,1024,x64\r\n'
+                     b'ExampleSvc.dll,10.0.26100.5002,1024,x64\r\n')
+
+SUPPORT_HTML = (b'<h2>File information</h2><p>Download the file information for the cumulative update '
+                b'<a href="https://go.microsoft.com/fwlink/?linkid=20995099001">'
+                b'Download file information for KB5099001</a></p>')
+
+SUPPORT_URL = 'https://support.microsoft.com/help/5099001'
+
 def inventory_models() -> dict:
     """PW-01 value records and separately versioned contracts, not kbcorrelation/1 contracts."""
     from patchtrace.kbcorrelation import inventory_contracts as inventory
@@ -156,7 +193,6 @@ def inventory_models() -> dict:
             **{name: getattr(store, name) for name in
                ('InventoryImport', 'SupportImport', 'RetrievalProvenance')},
             'InventorySelection': InventorySelection}
-
 
 def valid_inventory_records() -> dict:
     """Authored examples bind exact raw bytes and context; no I/O or authenticity inference."""
@@ -204,7 +240,6 @@ def valid_inventory_records() -> dict:
             'InventoryImport': inventory, 'SupportImport': support, 'RetrievalProvenance': receipt,
             'InventorySelection': selection}
 
-
 INVENTORY_INVALID = {
     'InventoryClaimRef': (({'line_end': 1}, 'a physical line span cannot run backwards'),),
     'InventoryLimits': (({'max_bytes': 16 * 1024 * 1024 + 1}, 'callers cannot raise the hard byte ceiling'),
@@ -237,7 +272,6 @@ INVENTORY_INVALID = {
     'InventorySelection': (({'asserted_scope': 'false'}, 'an explicit scope assertion is a strict boolean'),),
 }
 
-
 def build_inventory_examples() -> dict:
     out = {}
     for name, record in valid_inventory_records().items():
@@ -253,12 +287,7 @@ def build_inventory_examples() -> dict:
 
 
 def schema_models() -> dict:
-    from patchtrace.kbcorrelation import context, contracts, errors
-    models = {}
-    for name in (*CONTRACTS, 'ContextBundle'):
-        module = context if name == 'ContextBundle' else errors if name in ERRORS_MODULE else contracts
-        models[name] = getattr(module, name)
-    return models | inventory_models()
+    return {**{name: model_for(name) for name in (*CONTRACTS, 'ContextBundle')}, **inventory_models()}
 
 
 def render_contract_schemas() -> dict[str, str]:
@@ -275,8 +304,8 @@ def render() -> dict[Path, str]:
     """Every generated file and its exact text (a pure function of the repository contents)."""
     files = {OUT / name: text for name, text in render_contract_schemas().items()}
     files[OUT / 'examples.json'] = json.dumps(build_examples(), indent=2, sort_keys=True, ensure_ascii=False) + '\n'
-    files[OUT / 'inventory-examples.json'] = json.dumps(build_inventory_examples(), indent=2, sort_keys=True,
-                                                       ensure_ascii=False) + '\n'
+    files[OUT / 'inventory-examples.json'] = json.dumps(
+        build_inventory_examples(), indent=2, sort_keys=True, ensure_ascii=False) + '\n'
     return files
 
 

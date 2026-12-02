@@ -1,623 +1,421 @@
-# PatchTrace branch, tag and pull-request inventory
+# PatchTrace branch inventory
 
-## Later recovery checkpoint
+Observed UTC: **2026-11-19T10:34:16.394Z**. Pinned main: `fdc2696c23bdbfe7668348f25e3b336ce33039f7`. PR319: `a56ab13aaf9916fc12bea70ba1494075991b7f09`. Broad PR318: `c4ace2088ce8dc9ce78a0bf3036b81096accbdb5`.
 
-Code through `7e610c03` additionally recovers training transfer, paired runner
-publication, accessible controls, research workflow, offline Tier-W review/run,
-Search/shared stored sources, Strings comparison/source choice, strict fetch
-plans/stream transport, version observations, project creation and explicit retry,
-digest-bound saved-plan execution, packaged build records, the PE metadata cache
-and seven bounded/typed parser corrections.
-Exact source/review evidence is in `RECOVERED_WORK.md`.
+The complete REST branch pages contain **320 branches including main** (319 topics); page sizes are 100 / 100 / 100 / 20 / 0. The supplied all-state PR snapshot contains **309 PR records**. Every fetched branch has a documented disposition below. Retained work is not counted as recovered.
 
-A new fetch observed `consolidation/patchtrace-reviewed-20261119` advancing
-from `a56ab13a` to `8d130aef` and new refs `consolidation/patchtrace-continuation-20261119`,
-`codex/patchtrace-checkpoint-20261119-81e4` and
-`codex/patchtrace-completion-20261119-81e4`. These active heads are being inspected
-in isolation. Main remains `fdc2696c`. The refreshed all-page census is committed
-as `4966840b`: **323 branches, 312 PRs and 59 tags**, with 415 distinct recorded
-targets resolving locally. See [the refresh](CENSUS_REFRESH_20261119.md) and its
-hashed machine records. It adds to the frozen inventory below; it does not
-silently extend the older semantic dispositions. Source deltas for the new heads
-are frozen at `ecfd5960`, and complete semantic exhaustion remains open.
-
-## Scope and baseline
-
-This record covers the frozen 2026-11-19 census of **319 branches, 59 tags and 309 pull requests**. The comparison main is `fdc2696c23bdbfe7668348f25e3b336ce33039f7` and the isolated candidate is `77204ef5c9623545d81b0eb73d5cd14f80b2d0e7` (tree `fb5d56464b9a951add6fddbe4731dcd7388a9a27`). Session-created publication branches are outside this frozen census.
-
-All branch tips, tag targets and PR heads are retained in the machine records under `inventory/`. Every branch has a disposition below. These dispositions distinguish actual ancestry and patch identity from the narrower historical semantic reviews. A branch with unmatched patches is not automatically missing a feature; a matching path or marker is not proof that its complete behavior is preserved. **Semantic exhaustion remains open. No branch deletion or PR closure is authorized by this inventory.**
-
-The branch and PR APIs were paginated to their final short pages: branch pages contained 100, 100, 100 and 19 rows; PR pages contained 100, 100, 100 and 9 rows. The Git matching-refs endpoint returned all 59 tag refs. PR states are the frozen observation, not an assertion about later GitHub activity.
-
-## Evidence and remaining work
-
-- PR metadata: 53 open, 84 closed unmerged and 172 merged.
-- Historical focal scopes rechecked: 131; frozen source-tip mismatches: 0.
-- Historical source path/blob checks: 3030; mismatches: 0. Checks include repeated paths across branch scopes and are not independent test cases.
-- Historical replacement markers rechecked: 298; absent markers needing interpretation: 10.
-- Previously absent Python paths: 60; still absent by name: 33. The path ledger records exact source heads and blobs; a renamed replacement may already provide the behavior.
-
-Of branches without a historical focal-scope receipt, 13 have source/tool path deltas and 30 have only other path deltas. These are review queues, not missing-feature counts.
+## Classification
 
 | Disposition | Branches | Meaning |
 |---|---:|---|
-| ancestor-of-candidate | 13 | Exact tip belongs to the isolated candidate history; main qualification is pending. |
-| ancestor-of-main | 128 | Exact tip belongs to main history; this is ancestry evidence. |
-| historical-scope-checked-residue-open | 116 | A historical focal-scope record was rechecked; unreviewed residue remains. |
-| main-baseline | 1 | Frozen default-branch baseline. |
-| patch-equivalent-scope-review-open | 16 | No unmatched nonmerge patch under git cherry; semantic review remains open. |
-| scoped-port-with-open-residue | 2 | A named feature was recovered; the rest of the branch remains scoped review work. |
-| unreviewed-semantic-residue | 43 | Enumerated with structural evidence; no current full semantic review is claimed. |
+| baseline | 1 | Pinned main, not a topic branch. |
+| contained-in-broad-candidate | 12 | Exact head is in mixed PR316/318 work with unresolved qualification. |
+| contained-in-pr319 | 1 | Exact head is in the unmerged selective candidate. |
+| integrated-by-ancestry | 129 | Exact head already belongs to pinned main history. |
+| patch-equivalent-only | 16 | Nonmerge patches match main; no unique merge commits; semantic context remains retained. |
+| retained-experimental | 5 | Preserved automation/skill scope; no activation or production adoption. |
+| retained-for-semantic-review | 139 | Unmatched patch evidence remains; compare behavior and port selectively. |
+| retained-research-or-docs | 17 | Preserved historical research/documentation; current-contract review remains. |
 
-### Historical marker drift
+## Evidence and scope
 
-10 of the ten absent historical literals have explicit current-source interpretations in `inventory/marker-source-interpretations.json`. Shared publication helpers and owned self-test cleanup moved to dedicated modules; code-window guards retain dedicated regression controls; three old strict expected-failure decorators became ordinary required tests. Independent KB source review confirms that the other three markers were replaced by explicit saved selectors, global conflict admission and scoped context digests. Literal absence alone is not a regression. The source interpretations do not manufacture passing test results or close unrelated branch residue.
+The previous complete 318-branch census uses the same main SHA. **317 exact-name/exact-head rows** were reused only after that identity check; **3 changed or new rows** were independently compared. One current main-history read cross-checked every ancestry claim. Existing merge simulations were reused only for the identical main and topic head. Path footprints were reused only for identical topic head and merge base; absent footprints were read directly.
 
-### Recovered contributions and highest-value residuals
+The earlier attempt to recompute every branch with `tools/branch_inventory.py` timed out during `git cherry` and published no result. The execution environment then became unavailable. This report comes from the completed reuse-and-delta pass after recovery; it does not relabel the interrupted attempt as passing.
 
-| Contribution | Exact historical source | Candidate disposition |
+[BRANCH_INVENTORY.json](BRANCH_INVENTORY.json) retains full heads, merge bases, unique and patch-equivalent commit lists, source file footprints, conflict paths, PR associations, evidence identities and limitations. Its integer file IDs index the complete `file_catalog` to avoid duplicating long paths across hundreds of rows. Source file changes are review leads, not proof that the corresponding current feature is missing.
+
+The prior source-pinned census is [a56ab13aaf99:docs/audits/consolidation-20261119/post-foundation-evidence.zip](https://github.com/djshellshoxxx/patchtrace/blob/a56ab13aaf9916fc12bea70ba1494075991b7f09/docs/audits/consolidation-20261119/post-foundation-evidence.zip). The JSON records the archive and input SHA-256 values. Current-head CI/review was not refreshed by this census. No branch, PR, protection or remote ref was changed by the inventory worker.
+
+## Changed and new references
+
+| Branch | Previous head | Current head |
 |---|---|---|
-| Calls node layout | `6e1e153bd90b251b81b9cc919b0cbbb7f1d8d9ac` | Recovered as `77204ef5`; active worker/canvas consumer, strict budgets and cancellation. Existing straight-edge renderer retained. See `CALLGRAPH_LAYOUT_RECOVERY.md`. Broad feature-branch residue remains open. |
-| Tier-W CLI | `ce02504a`, `bff635ff` on `claude/autonomous-finish-20261104` | CLI and verifier repairs present through `2d14db8e`. Native runner recovery from `c1a46beb` is separate work. |
-| Tier-R training artifacts | Newer manifest-last implementation at `c13d3257c88140c23fb585a8a59a4dce81e81928`, through checkpoints `51a9b4af` and `d038ddea`; older origins `17576698`, `6808f438`, `0843de5f` | Missing at this checkpoint. Prefer the newer managed report-credit and strict manifest implementation for bounded recovery; do not copy the obsolete helper solely because it was the original contribution. |
-| Research runners and receipts | `2fdac2ea9042985ac3c98545d38ac3461d00f4cc`; contributions `8c9eafc7`, `fc1a9c2d`, `0d14548e`, `a02a1774` | Review runnable entry points and current receipt contracts before recovery. No blanket experimental exclusion and no blanket acceptance. |
-| Older build/config, GUI wiring and automation paths | Exact heads and blobs in `inventory/python-path-residue.json` | Determine whether current modules replace each behavior; absent filenames alone do not justify copying obsolete integration code. |
+| `codex/patchtrace-checkpoint-20261119-81e4` | `new` | `fdc2696c23bdbfe7668348f25e3b336ce33039f7` |
+| `codex/patchtrace-stabilization-20261119` | `2e301a74649e59e27b19a83bc283d646109ccd09` | `c4ace2088ce8dc9ce78a0bf3036b81096accbdb5` |
+| `consolidation/patchtrace-reviewed-20261119` | `new` | `a56ab13aaf9916fc12bea70ba1494075991b7f09` |
 
-The complete #318/#316 history is retained in the isolated integration candidate with #319. This inventory does not blanket-defer those snapshots. Their source ancestry is measured below. Native Windows, full integrated tests, security qualification and release acceptance remain separate coordinator gates.
+The new checkpoint branch at the main SHA contains no additional product work. Its ancestry classification is not a newly recovered feature.
 
-### PR heads no longer equal to a current branch tip
+## Complete disposition
 
-35 recorded PR heads no longer equal any current branch tip. The machine ledger includes every such head, including merged historical heads. Only 2 are closed unmerged: #60 and #102. Both remain ancestors of their reused current named branches. #60 is patch-equivalent to the candidate; #102 retains unmatched historical packaging/parser work and is covered by the named-branch residual review. All 309 recorded PR heads are available locally after fetching 26 old merged heads into a separate archival namespace. Each orphan head has explicit patch evidence. The orphan trees contain 0 missing named Python paths not previously seen in the branch-tip residue scan; exact source PRs and blobs are in `inventory/orphan-path-residue.json`.
+`Unique` is the number of commits outside main; `Patches` counts unmatched nonmerge patches. `Files` counts the source delta footprint, including documentation/tests. A clean merge simulation is not approval. The main row is the baseline.
 
-### Merged into another branch
+| Branch | Head | Unique | Patches | Files | PRs | Disposition | Conflicts |
+|---|---|---:|---:|---:|---|---|---|
+| `access-test-noprefix` | `726a371ab34d` | 29 | 28 | 16 | — | retained-for-semantic-review | yes |
+| `audit/ai-reports` | `dd6402b9c00d` | 1 | 1 | 4 | — | retained-for-semantic-review | yes |
+| `audit/core` | `fae13b2ed304` | 2 | 2 | 3 | — | retained-for-semantic-review | yes |
+| `audit/desktop` | `4d5e48ab7df3` | 1 | 1 | 4 | — | retained-for-semantic-review | yes |
+| `audit/enrichment` | `cbc5b079ad2c` | 3 | 3 | 12 | — | retained-for-semantic-review | yes |
+| `audit/integration` | `f6505928d826` | 24 | 18 | 57 | [#11](https://github.com/djshellshoxxx/patchtrace/pull/11) | retained-for-semantic-review | yes |
+| `audit/kb-correlation-20261107` | `c760e6ccea0d` | 0 | 0 | 0 | [#276](https://github.com/djshellshoxxx/patchtrace/pull/276) | integrated-by-ancestry | no |
+| `audit/random-boundaries-20261105` | `802b5b1bb5f5` | 0 | 0 | 0 | [#200](https://github.com/djshellshoxxx/patchtrace/pull/200) | integrated-by-ancestry | no |
+| `audit/random-invariants-20261105` | `7716e2b02fea` | 0 | 0 | 0 | [#216](https://github.com/djshellshoxxx/patchtrace/pull/216) | integrated-by-ancestry | no |
+| `audit/random-lifecycle-20261105` | `f2b7d1786f60` | 0 | 0 | 0 | [#202](https://github.com/djshellshoxxx/patchtrace/pull/202) | integrated-by-ancestry | no |
+| `audit/runtime` | `9f32a6ecbd05` | 2 | 2 | 5 | — | retained-for-semantic-review | yes |
+| `audit/trust-boundaries-20261107` | `d75c0490aa01` | 0 | 0 | 0 | [#275](https://github.com/djshellshoxxx/patchtrace/pull/275) | integrated-by-ancestry | no |
+| `automation/api-funded-persistent-codex-20261103` | `6fe6c4b1be06` | 9 | 9 | 1 | [#170](https://github.com/djshellshoxxx/patchtrace/pull/170) | retained-experimental | no |
+| `automation/parallel-api-eight-agents-20261103` | `f8050a1fef23` | 23 | 23 | 4 | [#171](https://github.com/djshellshoxxx/patchtrace/pull/171) | retained-experimental | no |
+| `automation/patchtrace-api-agent-pilot-20261103` | `def36c822a80` | 2 | 2 | 2 | [#167](https://github.com/djshellshoxxx/patchtrace/pull/167) | retained-experimental | no |
+| `chatgpt/corpus-1` | `b7a0f0a45d2d` | 25 | 25 | 25 | [#68](https://github.com/djshellshoxxx/patchtrace/pull/68) | retained-for-semantic-review | no |
+| `chatgpt/deferred-audit-fixes-1` | `2174837f3172` | 8 | 8 | 19 | [#67](https://github.com/djshellshoxxx/patchtrace/pull/67) | retained-for-semantic-review | yes |
+| `chatgpt/ghidriff-sequential-lock-fix-20261017` | `f6b7545bcc7a` | 5 | 5 | 3 | [#96](https://github.com/djshellshoxxx/patchtrace/pull/96) | retained-for-semantic-review | yes |
+| `chatgpt/help-docs-1` | `e5bee6fe157c` | 25 | 25 | 25 | [#70](https://github.com/djshellshoxxx/patchtrace/pull/70) | retained-for-semantic-review | yes |
+| `chatgpt/java-probe-boundaries-20261016` | `09bb4519d7d8` | 2 | 2 | 1 | [#84](https://github.com/djshellshoxxx/patchtrace/pull/84) | retained-for-semantic-review | yes |
+| `chatgpt/java-probe-ci-fix-20261016` | `0254841e3e63` | 1 | 1 | 1 | [#81](https://github.com/djshellshoxxx/patchtrace/pull/81) | retained-for-semantic-review | no |
+| `chatgpt/java-probe-qa-fix-20261016` | `89500e120686` | 0 | 0 | 0 | [#80](https://github.com/djshellshoxxx/patchtrace/pull/80) | integrated-by-ancestry | no |
+| `chatgpt/kb-fixtures-1` | `781b36fb60e7` | 24 | 24 | 24 | [#69](https://github.com/djshellshoxxx/patchtrace/pull/69) | retained-for-semantic-review | yes |
+| `chatgpt/lbl30-prereg-guard-20261016` | `6ae2c079e6ca` | 43 | 43 | 21 | [#85](https://github.com/djshellshoxxx/patchtrace/pull/85) | retained-for-semantic-review | yes |
+| `chatgpt/lbl31-coff-quoted-rip-20261016` | `6e71bfabbf5e` | 23 | 23 | 15 | [#92](https://github.com/djshellshoxxx/patchtrace/pull/92) | retained-for-semantic-review | yes |
+| `chatgpt/lbl31-coff-symbol-mask-20261016` | `9622704d5c75` | 25 | 25 | 15 | [#91](https://github.com/djshellshoxxx/patchtrace/pull/91) | retained-for-semantic-review | yes |
+| `chatgpt/lbl31-output-persistence-20261015` | `2019a37fa65f` | 33 | 33 | 18 | [#78](https://github.com/djshellshoxxx/patchtrace/pull/78) | retained-for-semantic-review | yes |
+| `chatgpt/lbl31-windows-qa-fixes-20261016-a` | `ddb2ff077a21` | 26 | 26 | 18 | [#93](https://github.com/djshellshoxxx/patchtrace/pull/93) | retained-for-semantic-review | yes |
+| `chatgpt/lbl32-card-controls-20261016` | `9513bc05229d` | 36 | 36 | 18 | [#79](https://github.com/djshellshoxxx/patchtrace/pull/79) | retained-for-semantic-review | yes |
+| `chatgpt/lbl32-recipe-aa-noise-20261016` | `eaa30013794a` | 52 | 51 | 20 | [#82](https://github.com/djshellshoxxx/patchtrace/pull/82) | retained-for-semantic-review | yes |
+| `chatgpt/merge-first-handoff-20261016` | `19153f10780e` | 5 | 5 | 2 | [#87](https://github.com/djshellshoxxx/patchtrace/pull/87) | retained-for-semantic-review | no |
+| `chatgpt/nway-external-note-qa-20261016` | `8c7288276d3e` | 0 | 0 | 0 | [#89](https://github.com/djshellshoxxx/patchtrace/pull/89) | integrated-by-ancestry | no |
+| `chatgpt/panels-1` | `cfd7cfff52f4` | 10 | 10 | 10 | [#72](https://github.com/djshellshoxxx/patchtrace/pull/72) | retained-for-semantic-review | no |
+| `chatgpt/patchwatch-reuse-roadmap-20261026` | `4eabf8dff2c4` | 0 | 0 | 0 | [#101](https://github.com/djshellshoxxx/patchtrace/pull/101) | integrated-by-ancestry | no |
+| `chatgpt/r5-calibration-research-20261030` | `4d9d9051aea8` | 11 | 11 | 8 | [#132](https://github.com/djshellshoxxx/patchtrace/pull/132) | retained-for-semantic-review | yes |
+| `chatgpt/semantic-analysis-r3-20261030` | `2698b9a04d33` | 14 | 14 | 10 | [#129](https://github.com/djshellshoxxx/patchtrace/pull/129) | retained-for-semantic-review | yes |
+| `chatgpt/ue-r3-retain-decompiled-20261016` | `ebbd621d4f55` | 11 | 11 | 7 | [#86](https://github.com/djshellshoxxx/patchtrace/pull/86) | retained-for-semantic-review | yes |
+| `chatgpt/ue-r7-p15-unresolved-20261016-a` | `292dc3953dd2` | 0 | 0 | 0 | [#83](https://github.com/djshellshoxxx/patchtrace/pull/83) | integrated-by-ancestry | no |
+| `chatgpt/ue-r7-strict-worker-report-20261016-a` | `9c5f9a42b499` | 0 | 0 | 0 | [#88](https://github.com/djshellshoxxx/patchtrace/pull/88) | integrated-by-ancestry | no |
+| `chatgpt/unified-fixture-collection-fix-20261016` | `941c617b6854` | 30 | 30 | 23 | [#90](https://github.com/djshellshoxxx/patchtrace/pull/90) | retained-for-semantic-review | yes |
+| `chatgpt/unified-fixtures-1` | `161a88345efc` | 25 | 25 | 25 | [#71](https://github.com/djshellshoxxx/patchtrace/pull/71) | retained-for-semantic-review | yes |
+| `chatgpt/unified-sort-perf-qa-20261016` | `27b0a48bb800` | 22 | 22 | 16 | [#94](https://github.com/djshellshoxxx/patchtrace/pull/94) | retained-for-semantic-review | yes |
+| `claude/access-test-1791773355` | `726a371ab34d` | 29 | 28 | 16 | — | retained-for-semantic-review | yes |
+| `claude/affectionate-galileo-bqd3tw` | `b29351d41060` | 2 | 2 | 10 | [#268](https://github.com/djshellshoxxx/patchtrace/pull/268) | retained-for-semantic-review | yes |
+| `claude/audit-beta` | `c93ff945b9b5` | 1 | 1 | 37 | — | retained-for-semantic-review | yes |
+| `claude/autonomous-finish-20261104` | `ad4c49282a65` | 132 | 122 | 331 | [#289](https://github.com/djshellshoxxx/patchtrace/pull/289) | retained-for-semantic-review | yes |
+| `claude/awesome-ramanujan-o3pxx3-ci` | `0bf1f8309e84` | 1 | 1 | 11 | — | retained-for-semantic-review | yes |
+| `claude/awesome-ramanujan-o3pxx3-hostile` | `077b04e681ac` | 0 | 0 | 0 | — | integrated-by-ancestry | no |
+| `claude/awesome-ramanujan-o3pxx3-win1` | `7ac57759f3b9` | 1 | 1 | 13 | — | retained-for-semantic-review | yes |
+| `claude/bugfix-kbc-20261029` | `653f384d1ca6` | 0 | 0 | 0 | [#109](https://github.com/djshellshoxxx/patchtrace/pull/109) | integrated-by-ancestry | no |
+| `claude/bugfix-kev-acq-20261029` | `fbe58d800da2` | 0 | 0 | 0 | [#107](https://github.com/djshellshoxxx/patchtrace/pull/107) | integrated-by-ancestry | no |
+| `claude/bugfix-rules-cg-20261029` | `78d48cf80bf9` | 1 | 1 | 67 | — | retained-for-semantic-review | yes |
+| `claude/bugfix-rules-cg-rest-20261111` | `67b2bc456c59` | 1 | 0 | 64 | [#285](https://github.com/djshellshoxxx/patchtrace/pull/285) | patch-equivalent-only | no |
+| `claude/bugfix-search-pilot-20261111` | `d1f7d9aa64b2` | 1 | 0 | 5 | [#288](https://github.com/djshellshoxxx/patchtrace/pull/288) | patch-equivalent-only | yes |
+| `claude/bugfix-strings-pe-20261029` | `7ae041e79e41` | 0 | 0 | 0 | [#108](https://github.com/djshellshoxxx/patchtrace/pull/108) | integrated-by-ancestry | no |
+| `claude/bundle-license-gate` | `d3617acf9af7` | 4 | 3 | 11 | [#65](https://github.com/djshellshoxxx/patchtrace/pull/65) | retained-for-semantic-review | yes |
+| `claude/clever-clarke-s4nhi6` | `502402684b0d` | 1 | 0 | 1 | [#63](https://github.com/djshellshoxxx/patchtrace/pull/63), [#62](https://github.com/djshellshoxxx/patchtrace/pull/62), [#57](https://github.com/djshellshoxxx/patchtrace/pull/57), [#53](https://github.com/djshellshoxxx/patchtrace/pull/53), [#52](https://github.com/djshellshoxxx/patchtrace/pull/52), [#50](https://github.com/djshellshoxxx/patchtrace/pull/50), [#49](https://github.com/djshellshoxxx/patchtrace/pull/49), [#46](https://github.com/djshellshoxxx/patchtrace/pull/46), [#42](https://github.com/djshellshoxxx/patchtrace/pull/42), [#38](https://github.com/djshellshoxxx/patchtrace/pull/38), [#34](https://github.com/djshellshoxxx/patchtrace/pull/34), [#33](https://github.com/djshellshoxxx/patchtrace/pull/33), [#32](https://github.com/djshellshoxxx/patchtrace/pull/32), [#31](https://github.com/djshellshoxxx/patchtrace/pull/31), [#30](https://github.com/djshellshoxxx/patchtrace/pull/30), [#29](https://github.com/djshellshoxxx/patchtrace/pull/29), [#28](https://github.com/djshellshoxxx/patchtrace/pull/28), [#27](https://github.com/djshellshoxxx/patchtrace/pull/27) | patch-equivalent-only | yes |
+| `claude/compassionate-goldberg-5uuqks` | `198eb21e8813` | 1 | 1 | 1 | [#125](https://github.com/djshellshoxxx/patchtrace/pull/125) | retained-for-semantic-review | no |
+| `claude/fix-deadline-test` | `22ff025a7710` | 1 | 0 | 1 | [#99](https://github.com/djshellshoxxx/patchtrace/pull/99) | patch-equivalent-only | no |
+| `claude/funny-feynman-d2m0b5` | `770c11f40ef7` | 19 | 18 | 45 | [#287](https://github.com/djshellshoxxx/patchtrace/pull/287) | retained-for-semantic-review | yes |
+| `claude/gallant-knuth-8gxuzd` | `f249edc8ee70` | 5 | 5 | 14 | [#259](https://github.com/djshellshoxxx/patchtrace/pull/259), [#180](https://github.com/djshellshoxxx/patchtrace/pull/180) | retained-for-semantic-review | no |
+| `claude/instance-b-features` | `9237c2601c0f` | 107 | 97 | 9 | [#59](https://github.com/djshellshoxxx/patchtrace/pull/59), [#47](https://github.com/djshellshoxxx/patchtrace/pull/47), [#44](https://github.com/djshellshoxxx/patchtrace/pull/44) | retained-for-semantic-review | yes |
+| `claude/instance-c-research` | `6f767ccef8eb` | 21 | 13 | 4 | [#283](https://github.com/djshellshoxxx/patchtrace/pull/283), [#77](https://github.com/djshellshoxxx/patchtrace/pull/77), [#75](https://github.com/djshellshoxxx/patchtrace/pull/75), [#74](https://github.com/djshellshoxxx/patchtrace/pull/74), [#73](https://github.com/djshellshoxxx/patchtrace/pull/73), [#66](https://github.com/djshellshoxxx/patchtrace/pull/66), [#60](https://github.com/djshellshoxxx/patchtrace/pull/60), [#55](https://github.com/djshellshoxxx/patchtrace/pull/55), [#54](https://github.com/djshellshoxxx/patchtrace/pull/54), [#51](https://github.com/djshellshoxxx/patchtrace/pull/51), [#48](https://github.com/djshellshoxxx/patchtrace/pull/48), [#45](https://github.com/djshellshoxxx/patchtrace/pull/45) | retained-for-semantic-review | yes |
+| `claude/instance-d-gui` | `2fa113889d1f` | 0 | 0 | 0 | [#64](https://github.com/djshellshoxxx/patchtrace/pull/64), [#58](https://github.com/djshellshoxxx/patchtrace/pull/58) | integrated-by-ancestry | no |
+| `claude/java-version-retry-integration` | `45fa67ad7e92` | 0 | 0 | 0 | [#106](https://github.com/djshellshoxxx/patchtrace/pull/106) | integrated-by-ancestry | no |
+| `claude/jolly-fermi-eghaxy` | `99f8328ce89d` | 0 | 0 | 0 | [#123](https://github.com/djshellshoxxx/patchtrace/pull/123) | integrated-by-ancestry | no |
+| `claude/live-harness-infra-20261111` | `c59ccada97b6` | 6 | 6 | 6 | [#286](https://github.com/djshellshoxxx/patchtrace/pull/286) | retained-for-semantic-review | yes |
+| `claude/live-proof-20261111` | `18efb7ef6d19` | 8 | 8 | 15 | — | retained-for-semantic-review | yes |
+| `claude/modest-hamilton-kz2gta` | `280bf05856eb` | 12 | 5 | 16 | [#126](https://github.com/djshellshoxxx/patchtrace/pull/126) | retained-for-semantic-review | yes |
+| `claude/patchtrace-cli-dotpath-spec-er6hha` | `62b9a3de4d10` | 5 | 3 | 20 | — | retained-for-semantic-review | yes |
+| `claude/patchtrace-features` | `66e9adc50fb1` | 8 | 8 | 52 | [#100](https://github.com/djshellshoxxx/patchtrace/pull/100) | retained-for-semantic-review | yes |
+| `claude/patchtrace-haiku-agent-motpbx` | `cbabc09e9df8` | 15 | 14 | 4 | [#281](https://github.com/djshellshoxxx/patchtrace/pull/281), [#102](https://github.com/djshellshoxxx/patchtrace/pull/102) | retained-for-semantic-review | yes |
+| `claude/patchtrace-kbf04-fp-tests-20261118` | `16ab88b0626e` | 0 | 0 | 0 | [#305](https://github.com/djshellshoxxx/patchtrace/pull/305) | integrated-by-ancestry | no |
+| `claude/patchtrace-multi-worker-consolidate-24ct7v` | `ca10acb506fb` | 10 | 8 | 5 | [#179](https://github.com/djshellshoxxx/patchtrace/pull/179) | retained-for-semantic-review | yes |
+| `claude/patchtrace-search-anchors-circularity-20261118` | `f6ef1528c15b` | 0 | 0 | 0 | [#306](https://github.com/djshellshoxxx/patchtrace/pull/306) | integrated-by-ancestry | no |
+| `claude/patchtraces-consolidation-trngn0` | `faddea300daf` | 0 | 0 | 0 | [#301](https://github.com/djshellshoxxx/patchtrace/pull/301) | integrated-by-ancestry | no |
+| `claude/quirky-curie-n5pxf5` | `a5593fa58b2e` | 0 | 0 | 0 | [#103](https://github.com/djshellshoxxx/patchtrace/pull/103) | integrated-by-ancestry | no |
+| `claude/serene-heisenberg-2y5kz6` | `7ed5cebfdaee` | 3 | 1 | 1 | [#172](https://github.com/djshellshoxxx/patchtrace/pull/172) | retained-for-semantic-review | no |
+| `claude/sleepy-fermi-cli-parity-1` | `cf50b4e8725c` | 0 | 0 | 0 | [#292](https://github.com/djshellshoxxx/patchtrace/pull/292) | integrated-by-ancestry | no |
+| `claude/sleepy-fermi-kbc-1` | `53f5dd2611b3` | 0 | 0 | 0 | [#291](https://github.com/djshellshoxxx/patchtrace/pull/291) | integrated-by-ancestry | no |
+| `claude/sleepy-fermi-na-rzdiff-ownership` | `aacb984e9d62` | 0 | 0 | 0 | [#293](https://github.com/djshellshoxxx/patchtrace/pull/293) | integrated-by-ancestry | no |
+| `claude/sleepy-fermi-rq-l1-runner` | `e88d748cf984` | 0 | 0 | 0 | [#294](https://github.com/djshellshoxxx/patchtrace/pull/294) | integrated-by-ancestry | no |
+| `claude/sleepy-fermi-security-1` | `1d5a022d2840` | 0 | 0 | 0 | [#290](https://github.com/djshellshoxxx/patchtrace/pull/290) | integrated-by-ancestry | no |
+| `claude/sleepy-fermi-test-reliability` | `37d9e47ca202` | 0 | 0 | 0 | [#295](https://github.com/djshellshoxxx/patchtrace/pull/295) | integrated-by-ancestry | no |
+| `claude/sleepy-fermi-y3z4yj` | `160a60e83874` | 5 | 4 | 82 | [#284](https://github.com/djshellshoxxx/patchtrace/pull/284) | retained-for-semantic-review | yes |
+| `claude/spec53-diagnose-launcher` | `a00fcc14ea11` | 1 | 0 | 3 | [#280](https://github.com/djshellshoxxx/patchtrace/pull/280) | patch-equivalent-only | no |
+| `claude/symbol-policy-isolated-settings` | `5db597257dec` | 7 | 6 | 12 | [#9](https://github.com/djshellshoxxx/patchtrace/pull/9) | retained-for-semantic-review | yes |
+| `claude/ws-a-20261104` | `dabba4aea4ba` | 8 | 8 | 28 | [#175](https://github.com/djshellshoxxx/patchtrace/pull/175) | retained-for-semantic-review | yes |
+| `claude/ws-a2-ci-speed-20261104` | `bef720fdd50c` | 7 | 3 | 8 | [#177](https://github.com/djshellshoxxx/patchtrace/pull/177) | retained-for-semantic-review | yes |
+| `claude/ws-bc-20261104` | `e1193c8896e0` | 29 | 21 | 57 | [#174](https://github.com/djshellshoxxx/patchtrace/pull/174) | retained-for-semantic-review | yes |
+| `claude/ws-i-20261104` | `b03a77b8a2fe` | 8 | 7 | 7 | [#173](https://github.com/djshellshoxxx/patchtrace/pull/173) | retained-for-semantic-review | yes |
+| `claude/ws-p-20261104` | `597a8b106491` | 26 | 23 | 98 | [#176](https://github.com/djshellshoxxx/patchtrace/pull/176) | retained-for-semantic-review | yes |
+| `codex/advisory-read-bounds-20261118` | `a4061979547e` | 61 | 53 | 229 | [#313](https://github.com/djshellshoxxx/patchtrace/pull/313) | contained-in-broad-candidate | yes |
+| `codex/agent-skills-spec56-20261014` | `4467d1f3c6e1` | 1 | 1 | 22 | [#61](https://github.com/djshellshoxxx/patchtrace/pull/61) | retained-experimental | yes |
+| `codex/analyst-accessibility-20261109` | `b90a2cd49fa4` | 5 | 5 | 25 | — | retained-for-semantic-review | yes |
+| `codex/audit-1` | `c2070cf8b4e7` | 0 | 0 | 0 | — | integrated-by-ancestry | no |
+| `codex/audit-2` | `08b12f1b279d` | 3 | 3 | 4 | [#56](https://github.com/djshellshoxxx/patchtrace/pull/56) | retained-for-semantic-review | yes |
+| `codex/autonomous-checkpoint-20261102-0945` | `d038ddea4318` | 38 | 33 | 475 | — | retained-for-semantic-review | yes |
+| `codex/autonomous-checkpoint-20261102-1020` | `c13d3257c881` | 39 | 34 | 515 | — | retained-for-semantic-review | yes |
+| `codex/autonomous-reconcile-20261101` | `0130bf81e2fe` | 41 | 36 | 517 | [#152](https://github.com/djshellshoxxx/patchtrace/pull/152) | retained-for-semantic-review | yes |
+| `codex/codespaces-cs1-20261109` | `a5f049cd777d` | 8 | 8 | 5 | [#279](https://github.com/djshellshoxxx/patchtrace/pull/279) | retained-for-semantic-review | no |
+| `codex/consolidate-backup-stability-20261102` | `f1a55c4cf21d` | 0 | 0 | 0 | [#162](https://github.com/djshellshoxxx/patchtrace/pull/162) | integrated-by-ancestry | no |
+| `codex/consolidate-prereg-prefix-20261102` | `9b9452b4677e` | 3 | 3 | 23 | [#161](https://github.com/djshellshoxxx/patchtrace/pull/161) | retained-for-semantic-review | yes |
+| `codex/consolidate-replay-schema-20261102` | `ca411e77f43a` | 8 | 6 | 44 | [#160](https://github.com/djshellshoxxx/patchtrace/pull/160) | retained-for-semantic-review | yes |
+| `codex/consolidated-reviewed-20261102` | `6e82fd70f315` | 54 | 45 | 491 | [#163](https://github.com/djshellshoxxx/patchtrace/pull/163) | retained-for-semantic-review | yes |
+| `codex/consolidation-audit-20261104` | `fbd9595351bf` | 2 | 2 | 4 | [#187](https://github.com/djshellshoxxx/patchtrace/pull/187) | retained-for-semantic-review | yes |
+| `codex/consolidation-cve-reviewed-20261118` | `d8c02caea407` | 0 | 0 | 0 | [#304](https://github.com/djshellshoxxx/patchtrace/pull/304) | integrated-by-ancestry | no |
+| `codex/consolidation-evidence-20261102` | `44c320e37b84` | 55 | 46 | 514 | — | retained-for-semantic-review | yes |
+| `codex/consolidation-integrity-20261103` | `b58bb53debcb` | 58 | 46 | 537 | [#164](https://github.com/djshellshoxxx/patchtrace/pull/164) | retained-for-semantic-review | yes |
+| `codex/consolidation-reviewed-20261118` | `121ffb0bcdd6` | 0 | 0 | 0 | [#302](https://github.com/djshellshoxxx/patchtrace/pull/302) | integrated-by-ancestry | no |
+| `codex/coordinator-rule-repairs-20261031` | `798e11ef345e` | 11 | 5 | 16 | [#146](https://github.com/djshellshoxxx/patchtrace/pull/146) | retained-for-semantic-review | yes |
+| `codex/corpus-integrity-20261116` | `6a5b6f260960` | 0 | 0 | 0 | [#299](https://github.com/djshellshoxxx/patchtrace/pull/299) | integrated-by-ancestry | no |
+| `codex/corpus-output-main-20261101` | `874e9a267fdc` | 9 | 6 | 44 | [#157](https://github.com/djshellshoxxx/patchtrace/pull/157) | retained-for-semantic-review | yes |
+| `codex/deep-review-consolidation-20261030` | `95e09548a822` | 0 | 0 | 0 | [#124](https://github.com/djshellshoxxx/patchtrace/pull/124) | integrated-by-ancestry | no |
+| `codex/essential-combined-verification-20261030` | `a7f13e13ffb5` | 20 | 18 | 58 | [#143](https://github.com/djshellshoxxx/patchtrace/pull/143) | retained-for-semantic-review | yes |
+| `codex/essential-integration-20261029` | `5ed624e91468` | 0 | 0 | 0 | [#110](https://github.com/djshellshoxxx/patchtrace/pull/110) | integrated-by-ancestry | no |
+| `codex/essential-project-safety-20261031` | `c3868d8335a8` | 1 | 1 | 28 | [#148](https://github.com/djshellshoxxx/patchtrace/pull/148) | retained-for-semantic-review | yes |
+| `codex/fix-pr110-ci-gates-20261029` | `c0d1c38aee74` | 9 | 9 | 7 | [#114](https://github.com/djshellshoxxx/patchtrace/pull/114) | retained-for-semantic-review | yes |
+| `codex/gt01-extraction-recovery-20261030` | `d76d23372ace` | 16 | 15 | 30 | [#141](https://github.com/djshellshoxxx/patchtrace/pull/141) | retained-for-semantic-review | yes |
+| `codex/gui-bounded-ambiguous-candidates-20261029` | `3287cb3d3605` | 3 | 2 | 2 | [#111](https://github.com/djshellshoxxx/patchtrace/pull/111) | retained-for-semantic-review | no |
+| `codex/identity-main-repair-20261101` | `4eebea4a5389` | 0 | 0 | 0 | [#156](https://github.com/djshellshoxxx/patchtrace/pull/156) | integrated-by-ancestry | no |
+| `codex/java-version-retry-20261015` | `8ee61c623fa3` | 0 | 0 | 0 | [#76](https://github.com/djshellshoxxx/patchtrace/pull/76) | integrated-by-ancestry | no |
+| `codex/kb-explicit-filename-selection-20261104` | `761b6b885f00` | 1 | 0 | 7 | [#190](https://github.com/djshellshoxxx/patchtrace/pull/190) | patch-equivalent-only | yes |
+| `codex/kb-fixture-contract-repairs-20261030` | `a4d1e6a38c34` | 13 | 13 | 42 | [#142](https://github.com/djshellshoxxx/patchtrace/pull/142) | retained-for-semantic-review | yes |
+| `codex/manifest-dtd-reviewed-20261118` | `23fbe4a54880` | 61 | 53 | 231 | [#315](https://github.com/djshellshoxxx/patchtrace/pull/315) | contained-in-broad-candidate | yes |
+| `codex/manual-correction-completeness-20261104` | `65f979a163a8` | 0 | 0 | 0 | [#188](https://github.com/djshellshoxxx/patchtrace/pull/188) | integrated-by-ancestry | no |
+| `codex/master-foundation-scope-20261118-4a7` | `88b0b52281dd` | 0 | 0 | 0 | [#317](https://github.com/djshellshoxxx/patchtrace/pull/317) | integrated-by-ancestry | no |
+| `codex/msrc-mixed-format-revision-20261102` | `e1b79e048d39` | 3 | 3 | 2 | [#158](https://github.com/djshellshoxxx/patchtrace/pull/158) | retained-for-semantic-review | yes |
+| `codex/msrc-reconcile-integration-20261102` | `56374f867594` | 42 | 36 | 481 | [#159](https://github.com/djshellshoxxx/patchtrace/pull/159) | retained-for-semantic-review | yes |
+| `codex/parser-test-cpu-budget-20261104` | `cb204f7625d4` | 5 | 0 | 9 | [#189](https://github.com/djshellshoxxx/patchtrace/pull/189) | patch-equivalent-only | yes |
+| `codex/patchtrace-beta` | `c7937246a5bf` | 0 | 0 | 0 | [#1](https://github.com/djshellshoxxx/patchtrace/pull/1) | integrated-by-ancestry | no |
+| `codex/patchtrace-checkpoint-20261119-81e4` | `fdc2696c23bd` | 0 | 0 | 0 | — | integrated-by-ancestry | no |
+| `codex/patchtrace-stabilization-20261119` | `c4ace2088ce8` | 330 | 315 | 842 | [#318](https://github.com/djshellshoxxx/patchtrace/pull/318) | contained-in-broad-candidate | yes |
+| `codex/pilot-current-evidence-reviewed-20261118` | `b41d6631e679` | 81 | 72 | 273 | [#314](https://github.com/djshellshoxxx/patchtrace/pull/314) | contained-in-broad-candidate | yes |
+| `codex/post-consolidation-20261116` | `2d330075fbe0` | 0 | 0 | 0 | [#298](https://github.com/djshellshoxxx/patchtrace/pull/298) | integrated-by-ancestry | no |
+| `codex/pr110-ci-repairs-20261029` | `bb42828d05b7` | 7 | 7 | 7 | [#115](https://github.com/djshellshoxxx/patchtrace/pull/115) | retained-for-semantic-review | yes |
+| `codex/pr110-kb-arch-scope-20261029` | `40e02daf93c8` | 8 | 6 | 8 | [#122](https://github.com/djshellshoxxx/patchtrace/pull/122) | retained-for-semantic-review | yes |
+| `codex/pr110-persistence-feedback-20261029` | `3e9cedb012b4` | 9 | 7 | 8 | [#119](https://github.com/djshellshoxxx/patchtrace/pull/119) | retained-for-semantic-review | yes |
+| `codex/pr110-qa-wbjson-diaphora-help-20261029` | `aba4c2001a6b` | 6 | 6 | 4 | [#112](https://github.com/djshellshoxxx/patchtrace/pull/112) | retained-for-semantic-review | yes |
+| `codex/pr111-bounded-nav-into-integration-20261029` | `025300f8e169` | 8 | 6 | 8 | [#117](https://github.com/djshellshoxxx/patchtrace/pull/117) | retained-for-semantic-review | yes |
+| `codex/primary-environment-20261118` | `09b032f205f4` | 61 | 53 | 236 | [#311](https://github.com/djshellshoxxx/patchtrace/pull/311) | contained-in-broad-candidate | yes |
+| `codex/project-safe-export-20261101` | `e90254424c26` | 0 | 0 | 0 | [#149](https://github.com/djshellshoxxx/patchtrace/pull/149) | integrated-by-ancestry | no |
+| `codex/pw01-kb-inventory-20261118` | `2b697222b343` | 26 | 24 | 68 | [#303](https://github.com/djshellshoxxx/patchtrace/pull/303) | contained-in-broad-candidate | yes |
+| `codex/pw01-retained-source-pages-20261118` | `58fc130631f6` | 57 | 49 | 222 | [#307](https://github.com/djshellshoxxx/patchtrace/pull/307) | contained-in-broad-candidate | yes |
+| `codex/r1-ground-truth-research-20261030` | `10856edf05af` | 9 | 8 | 154 | [#128](https://github.com/djshellshoxxx/patchtrace/pull/128) | retained-for-semantic-review | yes |
+| `codex/r1-receipt-publication-20261031` | `8c9eafc79b00` | 8 | 8 | 154 | [#145](https://github.com/djshellshoxxx/patchtrace/pull/145) | retained-for-semantic-review | yes |
+| `codex/r2-unified-matching-research-20261030` | `b3ceb8b30d7a` | 4 | 4 | 104 | [#131](https://github.com/djshellshoxxx/patchtrace/pull/131) | retained-for-semantic-review | yes |
+| `codex/raw-alignment-reviewed-20261118` | `3c9d3f074481` | 61 | 53 | 233 | [#309](https://github.com/djshellshoxxx/patchtrace/pull/309) | contained-in-broad-candidate | yes |
+| `codex/real-msrc-adapter-20261101` | `d99cd7712b76` | 0 | 0 | 0 | [#153](https://github.com/djshellshoxxx/patchtrace/pull/153) | integrated-by-ancestry | no |
+| `codex/receipt-parent-race-20261101` | `2fdac2ea9042` | 9 | 9 | 156 | [#150](https://github.com/djshellshoxxx/patchtrace/pull/150) | retained-for-semantic-review | yes |
+| `codex/release-integration-20261116` | `95db052a11cc` | 0 | 0 | 0 | [#297](https://github.com/djshellshoxxx/patchtrace/pull/297) | integrated-by-ancestry | no |
+| `codex/release-qualification-reviewed-20261118` | `573829f33c84` | 62 | 54 | 237 | [#312](https://github.com/djshellshoxxx/patchtrace/pull/312) | contained-in-broad-candidate | yes |
+| `codex/repair-openai-agent-20261104` | `f019606665a7` | 2 | 2 | 2 | [#186](https://github.com/djshellshoxxx/patchtrace/pull/186) | retained-for-semantic-review | no |
+| `codex/rzdiff-164-investigation` | `20ef68eaab59` | 59 | 47 | 538 | — | retained-for-semantic-review | yes |
+| `codex/saved-search-reviewed-20261118` | `26558cd0723a` | 63 | 55 | 241 | [#310](https://github.com/djshellshoxxx/patchtrace/pull/310) | contained-in-broad-candidate | yes |
+| `codex/semantic-proof-reconciliation-20261031` | `745e93426a16` | 28 | 26 | 85 | [#144](https://github.com/djshellshoxxx/patchtrace/pull/144) | retained-for-semantic-review | yes |
+| `codex/storage-integrity-20261101` | `9911af4d9130` | 0 | 0 | 0 | [#151](https://github.com/djshellshoxxx/patchtrace/pull/151) | integrated-by-ancestry | no |
+| `codex/strings-export-publication-20261118` | `92a411bf02fc` | 2 | 2 | 15 | [#308](https://github.com/djshellshoxxx/patchtrace/pull/308) | contained-in-broad-candidate | yes |
+| `codex/t9-qa-20261020` | `ecc4f2054c00` | 6 | 4 | 11 | [#97](https://github.com/djshellshoxxx/patchtrace/pull/97) | retained-for-semantic-review | yes |
+| `codex/tier-w-fetch-20261015` | `5b7b2591e616` | 6 | 6 | 5 | — | retained-for-semantic-review | yes |
+| `codex/training-prereg-identity-20261101` | `dfe8f421db39` | 4 | 3 | 23 | [#154](https://github.com/djshellshoxxx/patchtrace/pull/154) | retained-for-semantic-review | yes |
+| `codex/verified-followup-integration-20261118` | `f2b6827fc627` | 327 | 312 | 827 | [#316](https://github.com/djshellshoxxx/patchtrace/pull/316) | contained-in-broad-candidate | yes |
+| `codex/windows-branding-reconcile-20261030` | `8f4c4a2e0021` | 4 | 4 | 28 | [#147](https://github.com/djshellshoxxx/patchtrace/pull/147) | retained-for-semantic-review | yes |
+| `codex/windows-setup-installer-20261017` | `9c5fe67bd10a` | 32 | 31 | 13 | [#95](https://github.com/djshellshoxxx/patchtrace/pull/95) | retained-for-semantic-review | yes |
+| `consolidate/docs-20261104` | `ed70e6ddac44` | 13 | 13 | 144 | [#183](https://github.com/djshellshoxxx/patchtrace/pull/183) | retained-for-semantic-review | yes |
+| `consolidate/kb-fixtures-20261104` | `820d70744dff` | 4 | 0 | 28 | [#182](https://github.com/djshellshoxxx/patchtrace/pull/182) | patch-equivalent-only | yes |
+| `consolidate/research-r7-20261104` | `552c29453c5d` | 3 | 2 | 11 | [#282](https://github.com/djshellshoxxx/patchtrace/pull/282) | retained-for-semantic-review | no |
+| `consolidate/rules-callgraph-20261104` | `7b3fcbaca882` | 9 | 0 | 13 | [#181](https://github.com/djshellshoxxx/patchtrace/pull/181) | patch-equivalent-only | yes |
+| `consolidate/test-stability-20261104` | `64e8374d5d3a` | 4 | 0 | 5 | [#184](https://github.com/djshellshoxxx/patchtrace/pull/184) | patch-equivalent-only | yes |
+| `consolidation/desktop-keyboard-accessibility-20261116` | `45997cfc997b` | 0 | 0 | 0 | [#300](https://github.com/djshellshoxxx/patchtrace/pull/300) | integrated-by-ancestry | no |
+| `consolidation/patchtrace-reviewed-20261119` | `a56ab13aaf99` | 2 | 2 | 220 | [#319](https://github.com/djshellshoxxx/patchtrace/pull/319) | contained-in-pr319 | no |
+| `docs/claude-autonomous-alpha-handoff-20261013` | `1038d3f13f21` | 2 | 2 | 2 | [#20](https://github.com/djshellshoxxx/patchtrace/pull/20) | retained-research-or-docs | yes |
+| `docs/codespaces-plan-20261107` | `c3536288ee37` | 0 | 0 | 0 | [#273](https://github.com/djshellshoxxx/patchtrace/pull/273) | integrated-by-ancestry | no |
+| `docs/csaf-patch-intelligence-specs` | `24244831ec44` | 5 | 5 | 4 | [#17](https://github.com/djshellshoxxx/patchtrace/pull/17) | retained-research-or-docs | yes |
+| `docs/diaphora-optional-engine-20261014` | `b75ac57d85c7` | 3 | 3 | 3 | [#37](https://github.com/djshellshoxxx/patchtrace/pull/37) | retained-research-or-docs | yes |
+| `docs/dockable-workspace-spec-20261030` | `6a1e3ce348a7` | 1 | 1 | 1 | [#127](https://github.com/djshellshoxxx/patchtrace/pull/127) | retained-research-or-docs | yes |
+| `docs/findings-20261107` | `9d72402cc3fd` | 0 | 0 | 0 | [#262](https://github.com/djshellshoxxx/patchtrace/pull/262) | integrated-by-ancestry | no |
+| `docs/handoff-20261107` | `39db34c5beaa` | 0 | 0 | 0 | [#270](https://github.com/djshellshoxxx/patchtrace/pull/270) | integrated-by-ancestry | no |
+| `docs/kbc-live-probe-result-20261107` | `c21d0ab8471a` | 0 | 0 | 0 | [#258](https://github.com/djshellshoxxx/patchtrace/pull/258) | integrated-by-ancestry | no |
+| `docs/nway-matches` | `f748cc48ea07` | 1 | 1 | 1 | — | retained-research-or-docs | no |
+| `docs/post-consolidation-gap-analysis-20261030` | `61b5c2bade71` | 20 | 20 | 20 | [#137](https://github.com/djshellshoxxx/patchtrace/pull/137) | retained-research-or-docs | yes |
+| `docs/r8-reconciliation-20261106` | `5e1e19828b38` | 0 | 0 | 0 | [#249](https://github.com/djshellshoxxx/patchtrace/pull/249) | integrated-by-ancestry | no |
+| `docs/ranking-reuse-20261105` | `bc52940fb32d` | 0 | 0 | 0 | [#232](https://github.com/djshellshoxxx/patchtrace/pull/232) | integrated-by-ancestry | no |
+| `docs/readme-and-wiki` | `ad8fbe9f2f04` | 1 | 1 | 7 | [#98](https://github.com/djshellshoxxx/patchtrace/pull/98) | retained-research-or-docs | no |
+| `docs/refresh-accuracy-handoff-20261109` | `2e408e3c24c2` | 0 | 0 | 0 | [#278](https://github.com/djshellshoxxx/patchtrace/pull/278) | integrated-by-ancestry | no |
+| `docs/research-reconciliation-20261105` | `febc9de57e61` | 0 | 0 | 0 | [#231](https://github.com/djshellshoxxx/patchtrace/pull/231) | integrated-by-ancestry | no |
+| `docs/research-tools-execution-plan-20261106` | `40da81765049` | 2 | 2 | 1 | — | retained-research-or-docs | no |
+| `docs/semantic-ghidra-roadmap` | `8b9ebc01bb22` | 1 | 0 | 1 | [#14](https://github.com/djshellshoxxx/patchtrace/pull/14) | patch-equivalent-only | yes |
+| `docs/sonar235-package-path-20261105` | `c30f11fb6f94` | 0 | 0 | 0 | [#241](https://github.com/djshellshoxxx/patchtrace/pull/241) | integrated-by-ancestry | no |
+| `docs/spec-31-kb-cve-correlation-20261014` | `9088bf0e2e45` | 12 | 12 | 10 | [#40](https://github.com/djshellshoxxx/patchtrace/pull/40) | retained-research-or-docs | yes |
+| `docs/spec-32-kb-patch-search-20261014` | `d0ceb56f30f8` | 17 | 17 | 8 | [#41](https://github.com/djshellshoxxx/patchtrace/pull/41) | retained-research-or-docs | yes |
+| `docs/specs-plan` | `a5194581396b` | 5 | 5 | 14 | — | retained-research-or-docs | yes |
+| `docs/workbench-search-graph-floss-20261014` | `af15701d13b5` | 6 | 6 | 6 | [#43](https://github.com/djshellshoxxx/patchtrace/pull/43) | retained-research-or-docs | yes |
+| `feat/acquisition` | `293362a2d8ce` | 14 | 11 | 42 | — | retained-for-semantic-review | yes |
+| `feat/acquisition-gui` | `7ae34d8fa26a` | 1 | 1 | 2 | — | retained-for-semantic-review | yes |
+| `feat/alpha-ui-integration` | `c7ed1d90a890` | 2 | 2 | 10 | [#25](https://github.com/djshellshoxxx/patchtrace/pull/25) | retained-for-semantic-review | yes |
+| `feat/artifact-bytes-seam` | `91b35d09afd2` | 1 | 0 | 4 | [#21](https://github.com/djshellshoxxx/patchtrace/pull/21) | patch-equivalent-only | yes |
+| `feat/byte-representations` | `303bc452d0bb` | 1 | 0 | 8 | [#23](https://github.com/djshellshoxxx/patchtrace/pull/23) | patch-equivalent-only | yes |
+| `feat/diffscore-workflow-20261107` | `a3aa53744006` | 0 | 0 | 0 | [#272](https://github.com/djshellshoxxx/patchtrace/pull/272) | integrated-by-ancestry | no |
+| `feat/enrichment-cache` | `0368fd9b5453` | 2 | 2 | 11 | — | retained-for-semantic-review | yes |
+| `feat/enrichment-contracts` | `010d809d2581` | 30 | 23 | 57 | [#10](https://github.com/djshellshoxxx/patchtrace/pull/10) | retained-for-semantic-review | yes |
+| `feat/enrichment-cve` | `49bf245583d0` | 2 | 2 | 16 | — | retained-for-semantic-review | yes |
+| `feat/enrichment-signals` | `e96441a1a904` | 3 | 3 | 11 | — | retained-for-semantic-review | yes |
+| `feat/enrichment-wil` | `9a6999a0e644` | 2 | 2 | 11 | — | retained-for-semantic-review | yes |
+| `feat/local-runtime-discovery` | `b9198705ab4c` | 9 | 9 | 9 | [#5](https://github.com/djshellshoxxx/patchtrace/pull/5) | retained-for-semantic-review | yes |
+| `feat/nway` | `44d431788bcc` | 31 | 23 | 21 | — | retained-for-semantic-review | yes |
+| `feat/pe-overview` | `4b78a6d3c001` | 1 | 0 | 17 | [#22](https://github.com/djshellshoxxx/patchtrace/pull/22) | patch-equivalent-only | yes |
+| `feat/phase2-finish` | `86afe3f6563b` | 30 | 22 | 16 | [#12](https://github.com/djshellshoxxx/patchtrace/pull/12) | retained-for-semantic-review | yes |
+| `feat/phase3-batch` | `3581b520207b` | 42 | 31 | 28 | [#13](https://github.com/djshellshoxxx/patchtrace/pull/13) | retained-for-semantic-review | yes |
+| `feat/profiles` | `d21b5917a660` | 25 | 19 | 62 | — | retained-for-semantic-review | yes |
+| `feat/raw-cache` | `28bc476713fc` | 25 | 19 | 58 | — | retained-for-semantic-review | yes |
+| `feat/rq-engine-adapters-20261107` | `b561ed60db9e` | 0 | 0 | 0 | [#265](https://github.com/djshellshoxxx/patchtrace/pull/265) | integrated-by-ancestry | no |
+| `feat/rq-parity-20261107` | `f8806bb72107` | 0 | 0 | 0 | [#263](https://github.com/djshellshoxxx/patchtrace/pull/263) | integrated-by-ancestry | no |
+| `feat/secondary` | `b932ae1a1c89` | 1 | 1 | 13 | — | retained-for-semantic-review | yes |
+| `feat/tooltip-registry` | `0a3843ea2abe` | 1 | 0 | 4 | [#24](https://github.com/djshellshoxxx/patchtrace/pull/24) | patch-equivalent-only | yes |
+| `feat/verified-offline-runtime-bundle` | `1724503d01be` | 32 | 29 | 16 | [#7](https://github.com/djshellshoxxx/patchtrace/pull/7) | retained-for-semantic-review | yes |
+| `feat/winpairs-workflow-20261107` | `2e43d3f4d7ee` | 0 | 0 | 0 | [#271](https://github.com/djshellshoxxx/patchtrace/pull/271) | integrated-by-ancestry | no |
+| `feature/alpha-file-overview-20261013` | `476016590be5` | 4 | 4 | 4 | [#19](https://github.com/djshellshoxxx/patchtrace/pull/19) | retained-for-semantic-review | yes |
+| `feature/current-project-investigation-20261105` | `ef70e0bdf02a` | 0 | 0 | 0 | [#214](https://github.com/djshellshoxxx/patchtrace/pull/214) | integrated-by-ancestry | no |
+| `feature/evidence-reconciliation-confidence` | `ddda35f40b94` | 6 | 6 | 4 | [#16](https://github.com/djshellshoxxx/patchtrace/pull/16) | retained-for-semantic-review | yes |
+| `feature/gui-inspection-preview` | `8b94227a81b7` | 5 | 5 | 3 | [#15](https://github.com/djshellshoxxx/patchtrace/pull/15) | retained-for-semantic-review | yes |
+| `fix/backend-exit-diagnostics` | `bc00a6912dde` | 7 | 6 | 6 | [#6](https://github.com/djshellshoxxx/patchtrace/pull/6) | retained-for-semantic-review | yes |
+| `fix/codetext-budget-wave3` | `c7fb422c750f` | 7 | 6 | 55 | — | retained-for-semantic-review | yes |
+| `fix/codex-cloud-secret-preflight-20261103` | `bd3dbcae9254` | 0 | 0 | 0 | [#169](https://github.com/djshellshoxxx/patchtrace/pull/169) | integrated-by-ancestry | no |
+| `fix/explicit-offline-symbol-policy` | `2e6618762ab6` | 12 | 12 | 10 | [#4](https://github.com/djshellshoxxx/patchtrace/pull/4) | retained-for-semantic-review | yes |
+| `fix/ghidra-dot-paths` | `5c3b1df94c0d` | 6 | 6 | 6 | [#2](https://github.com/djshellshoxxx/patchtrace/pull/2) | retained-for-semantic-review | yes |
+| `fix/ghidriff-timeout-progress-20261106` | `7e5d981935e2` | 0 | 0 | 0 | [#251](https://github.com/djshellshoxxx/patchtrace/pull/251) | integrated-by-ancestry | no |
+| `fix/isolate-ghidra-scratch` | `7ea727231127` | 8 | 8 | 7 | [#3](https://github.com/djshellshoxxx/patchtrace/pull/3) | retained-for-semantic-review | yes |
+| `fix/pe-inspection-row-tooltips-20261013` | `0182a8035d64` | 6 | 6 | 4 | [#26](https://github.com/djshellshoxxx/patchtrace/pull/26) | retained-for-semantic-review | yes |
+| `fix/pr110-ci-regressions-20261029` | `979ddfad860c` | 0 | 0 | 0 | [#113](https://github.com/djshellshoxxx/patchtrace/pull/113) | integrated-by-ancestry | no |
+| `fix/pr205-partial-pe-inspect-20261106` | `cce47934dfc4` | 0 | 0 | 0 | [#253](https://github.com/djshellshoxxx/patchtrace/pull/253) | integrated-by-ancestry | no |
+| `fix/pr205-review-contracts-20261106` | `4f3e62c4f130` | 0 | 0 | 0 | [#252](https://github.com/djshellshoxxx/patchtrace/pull/252) | integrated-by-ancestry | no |
+| `fix/pr205-ui-seam-help-extraction-20261106` | `a53c7d1bd360` | 0 | 0 | 0 | [#254](https://github.com/djshellshoxxx/patchtrace/pull/254) | integrated-by-ancestry | no |
+| `fix/remediation-53088704-982db3` | `15370a0bf690` | 2 | 2 | 18 | [#155](https://github.com/djshellshoxxx/patchtrace/pull/155) | retained-for-semantic-review | yes |
+| `fix/remediation-a58defa8-139db0` | `6d9c06c2d82c` | 1 | 1 | 4 | [#261](https://github.com/djshellshoxxx/patchtrace/pull/261) | retained-for-semantic-review | yes |
+| `fix/remediation-b1ab7332-a8fac4` | `3feec96f6546` | 2 | 2 | 2 | [#267](https://github.com/djshellshoxxx/patchtrace/pull/267) | retained-for-semantic-review | no |
+| `fix/windows-posix-mingw-workflow-20261115` | `3b3ad32f60df` | 1 | 0 | 1 | [#296](https://github.com/djshellshoxxx/patchtrace/pull/296) | patch-equivalent-only | no |
+| `haiku/cli-help-suppress-20261027` | `37940b706f11` | 1 | 1 | 2 | — | retained-for-semantic-review | yes |
+| `haiku/phase2-handoff-import-20261027` | `4522030ff3ff` | 1 | 1 | 7 | — | retained-for-semantic-review | yes |
+| `haiku/skills-manifest-import-20261027` | `039b0ef8a5d0` | 1 | 1 | 30 | — | retained-experimental | no |
+| `integrate/autonomous-20261105` | `3d6c37e665bd` | 0 | 0 | 0 | [#194](https://github.com/djshellshoxxx/patchtrace/pull/194) | integrated-by-ancestry | no |
+| `integrate/calibration-prereg-20261105` | `57f95e09d8a9` | 0 | 0 | 0 | [#215](https://github.com/djshellshoxxx/patchtrace/pull/215) | integrated-by-ancestry | no |
+| `integrate/calibration-replay-20261105` | `f8ed23564166` | 0 | 0 | 0 | [#217](https://github.com/djshellshoxxx/patchtrace/pull/217) | integrated-by-ancestry | no |
+| `integrate/continuation-20261106` | `37b771300053` | 0 | 0 | 0 | [#247](https://github.com/djshellshoxxx/patchtrace/pull/247) | integrated-by-ancestry | no |
+| `integrate/gui-inspection-20261105` | `3fa22c611697` | 0 | 0 | 0 | [#196](https://github.com/djshellshoxxx/patchtrace/pull/196) | integrated-by-ancestry | no |
+| `integrate/independent-wave4-20261105` | `6e9f4524776a` | 0 | 0 | 0 | [#235](https://github.com/djshellshoxxx/patchtrace/pull/235) | integrated-by-ancestry | no |
+| `integrate/kb-20261105` | `75c01a29ea79` | 0 | 0 | 0 | [#193](https://github.com/djshellshoxxx/patchtrace/pull/193) | integrated-by-ancestry | no |
+| `integrate/kb-investigation-20261105` | `bdbfd7dc4508` | 0 | 0 | 0 | [#201](https://github.com/djshellshoxxx/patchtrace/pull/201) | integrated-by-ancestry | no |
+| `integrate/merge-readiness-20261106` | `f393bb68ddc1` | 0 | 0 | 0 | [#244](https://github.com/djshellshoxxx/patchtrace/pull/244) | integrated-by-ancestry | no |
+| `integrate/native-controls-20261105` | `a0f417466da8` | 0 | 0 | 0 | [#195](https://github.com/djshellshoxxx/patchtrace/pull/195) | integrated-by-ancestry | no |
+| `integrate/project-adoption-20261105` | `1c97defacd54` | 0 | 0 | 0 | [#198](https://github.com/djshellshoxxx/patchtrace/pull/198) | integrated-by-ancestry | no |
+| `integrate/recovery-forward-wave3-20261106` | `a1ed8c916752` | 0 | 0 | 0 | [#248](https://github.com/djshellshoxxx/patchtrace/pull/248) | integrated-by-ancestry | no |
+| `integrate/rules-20261105` | `c849d0087b7d` | 0 | 0 | 0 | [#191](https://github.com/djshellshoxxx/patchtrace/pull/191) | integrated-by-ancestry | no |
+| `integrate/secondary-prep-20261105` | `b6b5bf6c6561` | 0 | 0 | 0 | [#197](https://github.com/djshellshoxxx/patchtrace/pull/197) | integrated-by-ancestry | no |
+| `integrate/swarm-followups-20261105` | `c6691ab1ca14` | 0 | 0 | 0 | [#213](https://github.com/djshellshoxxx/patchtrace/pull/213) | integrated-by-ancestry | no |
+| `integrate/swarm-qualified-20261105` | `4e9f1d5d71cf` | 0 | 0 | 0 | [#205](https://github.com/djshellshoxxx/patchtrace/pull/205) | integrated-by-ancestry | no |
+| `integrate/swarm-wave3-20261105` | `a0e2c80eda74` | 0 | 0 | 0 | [#218](https://github.com/djshellshoxxx/patchtrace/pull/218) | integrated-by-ancestry | no |
+| `integration/controlled-consolidation-20261030` | `f18687fd035b` | 11 | 11 | 16 | — | retained-for-semantic-review | yes |
+| `integration/kb-fixtures-pr69-20261030` | `2fcd627e52a6` | 12 | 12 | 40 | [#136](https://github.com/djshellshoxxx/patchtrace/pull/136) | retained-for-semantic-review | yes |
+| `main` | `fdc2696c23bd` | 0 | 0 | 0 | — | baseline | no |
+| `qualify/native-cli-seeding-20261105` | `8fae317bcac6` | 5 | 5 | 174 | [#224](https://github.com/djshellshoxxx/patchtrace/pull/224) | retained-for-semantic-review | yes |
+| `qualify/native-controls-20261105` | `dc3bf773fead` | 0 | 0 | 0 | [#208](https://github.com/djshellshoxxx/patchtrace/pull/208) | integrated-by-ancestry | no |
+| `qualify/native-provision-20261105` | `c50ab287de13` | 4 | 4 | 50 | [#222](https://github.com/djshellshoxxx/patchtrace/pull/222) | retained-for-semantic-review | yes |
+| `qualify/offline-tooling-20261105` | `c3370578086c` | 0 | 0 | 0 | [#209](https://github.com/djshellshoxxx/patchtrace/pull/209) | integrated-by-ancestry | no |
+| `repair/gt01-consolidated-native-evidence-20261030` | `c04ad725551f` | 12 | 12 | 23 | [#139](https://github.com/djshellshoxxx/patchtrace/pull/139) | retained-for-semantic-review | yes |
+| `repair/gt01-native-identical-controls-20261030` | `fb91cff6d91c` | 14 | 14 | 29 | [#140](https://github.com/djshellshoxxx/patchtrace/pull/140) | retained-for-semantic-review | yes |
+| `repair/gt01-unified-live-gates-20261030` | `ca1a36c0caea` | 15 | 15 | 20 | [#138](https://github.com/djshellshoxxx/patchtrace/pull/138) | retained-for-semantic-review | yes |
+| `repair/kb-ui-import-boundary-20261105` | `226ac7e514fd` | 0 | 0 | 0 | — | integrated-by-ancestry | no |
+| `repair/native-input-open-20261105` | `0526d546a247` | 0 | 0 | 0 | [#206](https://github.com/djshellshoxxx/patchtrace/pull/206) | integrated-by-ancestry | no |
+| `repair/native-normalizer-wave3-20261105` | `cf9cefff88b7` | 0 | 0 | 0 | [#220](https://github.com/djshellshoxxx/patchtrace/pull/220) | integrated-by-ancestry | no |
+| `repair/native-source-identity-20261105` | `c3be348b544b` | 0 | 0 | 0 | [#212](https://github.com/djshellshoxxx/patchtrace/pull/212) | integrated-by-ancestry | no |
+| `repair/normalizer-address-identity-20261105` | `631b5e919699` | 0 | 0 | 0 | [#223](https://github.com/djshellshoxxx/patchtrace/pull/223) | integrated-by-ancestry | no |
+| `repair/parity-parser-budget-20261105` | `c923039bd311` | 0 | 0 | 0 | [#211](https://github.com/djshellshoxxx/patchtrace/pull/211) | integrated-by-ancestry | no |
+| `repair/pr205-main-reconciliation-20261106` | `96e8e085cb95` | 0 | 0 | 0 | [#250](https://github.com/djshellshoxxx/patchtrace/pull/250) | integrated-by-ancestry | no |
+| `repair/pr205-qualification-20261106` | `4465a0492367` | 0 | 0 | 0 | [#245](https://github.com/djshellshoxxx/patchtrace/pull/245) | integrated-by-ancestry | no |
+| `repair/project-create-rollback-20261105` | `2a3639adde50` | 0 | 0 | 0 | [#210](https://github.com/djshellshoxxx/patchtrace/pull/210) | integrated-by-ancestry | no |
+| `repair/rzdiff-native-callback-size-20261103` | `edab7d916970` | 61 | 48 | 546 | [#166](https://github.com/djshellshoxxx/patchtrace/pull/166) | retained-for-semantic-review | yes |
+| `repair/rzdiff-native-red-control-20261103` | `b304034e3c31` | 63 | 49 | 553 | [#168](https://github.com/djshellshoxxx/patchtrace/pull/168) | retained-for-semantic-review | yes |
+| `repair/rzdiff-producer-ownership` | `4d66af5577e6` | 60 | 48 | 546 | [#165](https://github.com/djshellshoxxx/patchtrace/pull/165) | retained-for-semantic-review | yes |
+| `repair/streamed-series-recovery-20261105` | `20a60f9d12d7` | 0 | 0 | 0 | [#207](https://github.com/djshellshoxxx/patchtrace/pull/207) | integrated-by-ancestry | no |
+| `repair/subprocess-venv-20261106` | `c804e4d94430` | 0 | 0 | 0 | [#246](https://github.com/djshellshoxxx/patchtrace/pull/246) | integrated-by-ancestry | no |
+| `repair/unified-ci-20261105` | `b5f6e1381dfb` | 0 | 0 | 0 | [#192](https://github.com/djshellshoxxx/patchtrace/pull/192) | integrated-by-ancestry | no |
+| `repair/unified-support-evidence-20261105` | `95749419783e` | 0 | 0 | 0 | [#203](https://github.com/djshellshoxxx/patchtrace/pull/203) | integrated-by-ancestry | no |
+| `repair/verified-bytes-20261105` | `e5f9302e20ee` | 0 | 0 | 0 | [#199](https://github.com/djshellshoxxx/patchtrace/pull/199) | integrated-by-ancestry | no |
+| `repair/winbindex-metadata-budget-20261105` | `64eb58ece2f4` | 0 | 0 | 0 | [#237](https://github.com/djshellshoxxx/patchtrace/pull/237) | integrated-by-ancestry | no |
+| `repair/wizard-lock-retry-20261105` | `38be184cda6f` | 0 | 0 | 0 | [#219](https://github.com/djshellshoxxx/patchtrace/pull/219) | integrated-by-ancestry | no |
+| `repair/workflow-fragment-20261105` | `1229ca3bba6b` | 0 | 0 | 0 | [#204](https://github.com/djshellshoxxx/patchtrace/pull/204) | integrated-by-ancestry | no |
+| `research/additional-reuse-claude-20261103` | `be4a58ff7d8f` | 1 | 1 | 11 | [#178](https://github.com/djshellshoxxx/patchtrace/pull/178) | retained-research-or-docs | yes |
+| `research/kbc-live-probe-20261106` | `3839f3b62c92` | 0 | 0 | 0 | [#257](https://github.com/djshellshoxxx/patchtrace/pull/257) | integrated-by-ancestry | no |
+| `research/l1-join-corpus-20261107` | `ca3572e7d7a5` | 0 | 0 | 0 | [#269](https://github.com/djshellshoxxx/patchtrace/pull/269) | integrated-by-ancestry | no |
+| `research/qualification-tools-rq00-rq01-20261106` | `941c0da4431f` | 0 | 0 | 0 | [#256](https://github.com/djshellshoxxx/patchtrace/pull/256) | integrated-by-ancestry | no |
+| `research/r4-vulnerability-correlation-20261030` | `ff570bdd784d` | 12 | 12 | 9 | [#130](https://github.com/djshellshoxxx/patchtrace/pull/130) | retained-research-or-docs | no |
+| `research/r6-final-integration-engineering-notes-20261030` | `3010f289dbb4` | 12 | 12 | 9 | [#133](https://github.com/djshellshoxxx/patchtrace/pull/133) | retained-research-or-docs | no |
+| `research/r7-advanced-binary-analysis-20261030` | `c9d1aab6a788` | 29 | 29 | 12 | [#134](https://github.com/djshellshoxxx/patchtrace/pull/134) | retained-research-or-docs | yes |
+| `research/r8-deep-uncertainty-20261030` | `12dd4f2b41b4` | 16 | 16 | 10 | [#135](https://github.com/djshellshoxxx/patchtrace/pull/135) | retained-research-or-docs | yes |
+| `research/windows-candidates-gaps-20261107` | `1f11a43ba190` | 0 | 0 | 0 | [#274](https://github.com/djshellshoxxx/patchtrace/pull/274) | integrated-by-ancestry | no |
+| `research/windows-candidates-github-20261107` | `35d7e3c980c0` | 0 | 0 | 0 | [#266](https://github.com/djshellshoxxx/patchtrace/pull/266) | integrated-by-ancestry | no |
+| `research/windows-candidates-sources-20261107` | `740961828e22` | 0 | 0 | 0 | [#264](https://github.com/djshellshoxxx/patchtrace/pull/264) | integrated-by-ancestry | no |
+| `research/windows-pair-candidates-20261107` | `e5e783f6b8ff` | 0 | 0 | 0 | [#260](https://github.com/djshellshoxxx/patchtrace/pull/260) | integrated-by-ancestry | no |
+| `research/windows-pins-20261107` | `ac826a2efe42` | 0 | 0 | 0 | [#277](https://github.com/djshellshoxxx/patchtrace/pull/277) | integrated-by-ancestry | no |
+| `resume/desktop-index-refresh-20261106` | `c9cea0671442` | 0 | 0 | 0 | [#243](https://github.com/djshellshoxxx/patchtrace/pull/243) | integrated-by-ancestry | no |
+| `resume/kb-acquire-lifecycle-20261106` | `b8bda98452b2` | 0 | 0 | 0 | [#242](https://github.com/djshellshoxxx/patchtrace/pull/242) | integrated-by-ancestry | no |
+| `security/offline-bundle-no-overwrite-20261013` | `a39cab81de3e` | 2 | 2 | 2 | [#18](https://github.com/djshellshoxxx/patchtrace/pull/18) | retained-for-semantic-review | yes |
+| `test/advisory-acceptance-20261105` | `69c705d052e6` | 0 | 0 | 0 | [#233](https://github.com/djshellshoxxx/patchtrace/pull/233) | integrated-by-ancestry | no |
+| `test/product-acceptance-20261106` | `81825ee96384` | 0 | 0 | 0 | — | integrated-by-ancestry | no |
+| `test/recovery-diagnostics-20261106` | `064f1c0075a4` | 0 | 0 | 0 | — | integrated-by-ancestry | no |
+| `work/calibration-invariants-20261105` | `a6948be80495` | 0 | 0 | 0 | [#230](https://github.com/djshellshoxxx/patchtrace/pull/230) | integrated-by-ancestry | no |
+| `work/candidate-correlation-20261105` | `fee7c3664a20` | 0 | 0 | 0 | [#229](https://github.com/djshellshoxxx/patchtrace/pull/229) | integrated-by-ancestry | no |
+| `work/consented-winbindex-refresh-20261105` | `83320a32c724` | 0 | 0 | 0 | [#239](https://github.com/djshellshoxxx/patchtrace/pull/239) | integrated-by-ancestry | no |
+| `work/investigation-accessibility-20261105` | `b5d4bceabdc3` | 0 | 0 | 0 | [#226](https://github.com/djshellshoxxx/patchtrace/pull/226) | integrated-by-ancestry | no |
+| `work/investigation-candidates-20261105` | `bf3661966785` | 0 | 0 | 0 | [#240](https://github.com/djshellshoxxx/patchtrace/pull/240) | integrated-by-ancestry | no |
+| `work/online-adapter-20261105` | `e14b4445fd07` | 0 | 0 | 0 | [#225](https://github.com/djshellshoxxx/patchtrace/pull/225) | integrated-by-ancestry | no |
+| `work/online-investigation-20261105` | `bf46954ef2c6` | 0 | 0 | 0 | [#234](https://github.com/djshellshoxxx/patchtrace/pull/234) | integrated-by-ancestry | no |
+| `work/pe-parser-security-20261105` | `8975c517af22` | 0 | 0 | 0 | [#236](https://github.com/djshellshoxxx/patchtrace/pull/236) | integrated-by-ancestry | no |
+| `work/persistence-security-20261105` | `1a1e1951c55c` | 0 | 0 | 0 | [#227](https://github.com/djshellshoxxx/patchtrace/pull/227) | integrated-by-ancestry | no |
+| `work/product-start-20261106` | `0b7d858149db` | 0 | 0 | 0 | — | integrated-by-ancestry | no |
+| `work/product-start-wave3` | `7e7a52ebf4de` | 0 | 0 | 0 | [#221](https://github.com/djshellshoxxx/patchtrace/pull/221) | integrated-by-ancestry | no |
+| `work/winbindex-publication-20261105` | `2afe874d6be1` | 0 | 0 | 0 | [#238](https://github.com/djshellshoxxx/patchtrace/pull/238) | integrated-by-ancestry | no |
+| `work/windows-package-preflight-20261105` | `93b4b9a80d31` | 0 | 0 | 0 | [#228](https://github.com/djshellshoxxx/patchtrace/pull/228) | integrated-by-ancestry | no |
+| `worker/patchtrace-cli-help-20261104` | `81a9fb28f306` | 0 | 0 | 0 | [#185](https://github.com/djshellshoxxx/patchtrace/pull/185) | integrated-by-ancestry | no |
 
-Four PRs have GitHub merged status while their recorded merge commits are not ancestors of this candidate. Merged status is therefore not used as an integration shortcut.
+## Recovery and next action
 
-| PR | Original target | Current scoped observation |
-|---|---|---|
-| #145 | `codex/r1-ground-truth-research-20261030` | Research runner/receipt preservation is still a concrete missing module family. The source branch and latest receipt repair remain retained. |
-| #146 | `claude/modest-hamilton-kz2gta` | The historical warning-only gap is no longer a missing literal: current `index.py` emits `NAMED_SUPERSEDED`. Existing duplicate-content rule hardening remains subject to its own current tests. |
-| #160 | `codex/corpus-output-main-20261101` | Replay/output-store/report-schema focal markers remain present; broader branch closure is not inferred. |
-| #161 | `codex/training-prereg-identity-20261101` | Bounded preregistration and training-selection focal markers remain present; broader branch closure is not inferred. |
+[RECOVERED_WORK.md](RECOVERED_WORK.md) documents the confirmed installer-receipt contribution, its source attribution and verification. The source branch retains separate workflow redesign work; it is not declared wholly recovered.
 
-## Per-branch disposition
+For retained topics, inspect the recorded unmatched commits and paths against current behavior, then recover only compatible changes with focused tests and independent review. For candidate-contained topics, finish the exact candidate gates before guarded main integration. After a main merge or source movement, refresh this snapshot. Preserve source branches and original failure evidence.
 
-Full SHAs, exact unmatched/equivalent nonmerge commits, changed paths and PR head matches are in `inventory/branches.json`. The compact table below uses eight-character commit prefixes only for readability.
+## Subsequent continuation observations
 
-| Branch | Tip | PRs | Unmatched patches | Disposition | Historical focal scope |
-|---|---|---|---:|---|---|
-| `access-test-noprefix` | `726a371a` | — | 28 | historical-scope-checked-residue-open | Verified offline runtime import and private JDK discovery |
-| `audit/ai-reports` | `dd6402b9` | — | 1 | historical-scope-checked-residue-open | Total provider deadline and report path redaction |
-| `audit/core` | `fae13b2e` | — | 2 | historical-scope-checked-residue-open | Strict JSON, transactional ownership, backup and manual-correction guards |
-| `audit/desktop` | `4d5e48ab` | — | 1 | historical-scope-checked-residue-open | Plain untrusted tooltips/consent, empty export path, self-test cleanup |
-| `audit/enrichment` | `cbc5b079` | — | 3 | historical-scope-checked-residue-open | The three enrichment audit commits: predicate/dereference and temporary-spill negatives, WIL noise filtering, partial provider success, snapshot selection and cache lease recovery. |
-| `audit/integration` | `f6505928` | #11 merged | 18 | historical-scope-checked-residue-open | The integrated audit's cancellation/publication, settings validation, report escaping, acquisition and ownership behavior. |
-| `audit/kb-correlation-20261107` | `c760e6cc` | #276 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `audit/random-boundaries-20261105` | `802b5b1b` | #200 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `audit/random-invariants-20261105` | `7716e2b0` | #216 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `audit/random-lifecycle-20261105` | `f2b7d178` | #202 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `audit/runtime` | `9f32a6ec` | — | 2 | historical-scope-checked-residue-open | Runtime probe parsing, bounded scratch cleanup, process failure and diagnostic filtering |
-| `audit/trust-boundaries-20261107` | `d75c0490` | #275 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `automation/api-funded-persistent-codex-20261103` | `6fe6c4b1` | #170 closed | 9 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `automation/parallel-api-eight-agents-20261103` | `f8050a1f` | #171 closed | 23 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `automation/patchtrace-api-agent-pilot-20261103` | `def36c82` | #167 closed | 2 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `chatgpt/corpus-1` | `b7a0f0a4` | #68 open | 25 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `chatgpt/deferred-audit-fixes-1` | `2174837f` | #67 closed | 8 | historical-scope-checked-residue-open | Isolated backend probes/input copies, explicit acquisition consent and storage guards |
-| `chatgpt/ghidriff-sequential-lock-fix-20261017` | `f6b7545b` | #96 merged | 5 | historical-scope-checked-residue-open | Serial native Ghidriff analysis in every launcher mode |
-| `chatgpt/help-docs-1` | `e5bee6fe` | #70 open | 25 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `chatgpt/java-probe-boundaries-20261016` | `09bb4519` | #84 closed | 2 | historical-scope-checked-residue-open | Bounded Java runtime-version probing |
-| `chatgpt/java-probe-ci-fix-20261016` | `0254841e` | #81 closed | 1 | historical-scope-checked-residue-open | Bounded Java runtime-version probing |
-| `chatgpt/java-probe-qa-fix-20261016` | `89500e12` | #80 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `chatgpt/kb-fixtures-1` | `781b36fb` | #69 closed | 24 | historical-scope-checked-residue-open | Offline synthetic KB corpus and fixture boundaries |
-| `chatgpt/lbl30-prereg-guard-20261016` | `6ae2c079` | #85 open | 43 | historical-scope-checked-residue-open | Protocol identity versus single-use final-run wrapper |
-| `chatgpt/lbl31-coff-quoted-rip-20261016` | `6e71bfab` | #92 closed | 23 | historical-scope-checked-residue-open | Quoted COFF RIP symbols and function-body boundaries |
-| `chatgpt/lbl31-coff-symbol-mask-20261016` | `9622704d` | #91 closed | 25 | historical-scope-checked-residue-open | Quoted COFF RIP symbols and function-body boundaries |
-| `chatgpt/lbl31-output-persistence-20261015` | `2019a37f` | #78 open | 33 | historical-scope-checked-residue-open | Normalized output retention, COFF masking and default sorting |
-| `chatgpt/lbl31-windows-qa-fixes-20261016-a` | `ddb2ff07` | #93 closed | 26 | historical-scope-checked-residue-open | Quoted COFF and default-sort QA with inherited replay work |
-| `chatgpt/lbl32-card-controls-20261016` | `9513bc05` | #79 open | 36 | historical-scope-checked-residue-open | A/A failure credit and per-card side controls |
-| `chatgpt/lbl32-recipe-aa-noise-20261016` | `eaa30013` | #82 open | 51 | historical-scope-checked-residue-open | Recipe-pin A/A/noise enumeration and metadata guards |
-| `chatgpt/merge-first-handoff-20261016` | `19153f10` | #87 merged | 5 | historical-scope-checked-residue-open | Historical integration handoff and supersession notes |
-| `chatgpt/nway-external-note-qa-20261016` | `8c728827` | #89 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `chatgpt/panels-1` | `cfd7cfff` | #72 open | 10 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `chatgpt/patchwatch-reuse-roadmap-20261026` | `4eabf8df` | #101 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `chatgpt/r5-calibration-research-20261030` | `4d9d9051` | #132 closed | 11 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `chatgpt/semantic-analysis-r3-20261030` | `2698b9a0` | #129 open | 14 | historical-scope-checked-residue-open | IR cosmetic proof requires EH evidence and rejects register changes |
-| `chatgpt/ue-r3-retain-decompiled-20261016` | `ebbd621d` | #86 open | 11 | historical-scope-checked-residue-open | Persist and validate decompiled text for the paired code view |
-| `chatgpt/ue-r7-p15-unresolved-20261016-a` | `292dc395` | #83 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `chatgpt/ue-r7-strict-worker-report-20261016-a` | `9c5f9a42` | #88 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `chatgpt/unified-fixture-collection-fix-20261016` | `941c617b` | #90 closed | 30 | historical-scope-checked-residue-open | Collected synthetic unified-engine fixtures |
-| `chatgpt/unified-fixtures-1` | `161a8834` | #71 closed | 25 | historical-scope-checked-residue-open | Collected synthetic unified-engine fixtures |
-| `chatgpt/unified-sort-perf-qa-20261016` | `27b0a48b` | #94 closed | 22 | historical-scope-checked-residue-open | Quoted COFF and default-sort QA with inherited replay work |
-| `claude/access-test-1791773355` | `726a371a` | — | 28 | historical-scope-checked-residue-open | Offline runtime importer and private JDK alias |
-| `claude/affectionate-galileo-bqd3tw` | `b29351d4` | #268 open | 2 | historical-scope-checked-residue-open | RB01 source-path provenance and conservative ground-truth labels |
-| `claude/audit-beta` | `c93ff945` | — | 1 | historical-scope-checked-residue-open | The original multi-area audit repair, including analyst-facing error handling and byte/PE boundary correctness. |
-| `claude/autonomous-finish-20261104` | `ad4c4928` | #289 open | 120 | scoped-port-with-open-residue | Named recovery above; broad residue open. |
-| `claude/awesome-ramanujan-o3pxx3-ci` | `0bf1f830` | — | 1 | historical-scope-checked-residue-open | Windows build/validation job split and release-note asset provenance |
-| `claude/awesome-ramanujan-o3pxx3-hostile` | `077b04e6` | — | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/awesome-ramanujan-o3pxx3-win1` | `7ac57759` | — | 1 | historical-scope-checked-residue-open | Packaged desktop and executable identity |
-| `claude/bugfix-kbc-20261029` | `653f384d` | #109 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/bugfix-kev-acq-20261029` | `fbe58d80` | #107 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/bugfix-rules-cg-20261029` | `78d48cf8` | — | 1 | historical-scope-checked-residue-open | All seven rule fixes and three callgraph fixes in the original round-2 audit patch. |
-| `claude/bugfix-rules-cg-rest-20261111` | `67b2bc45` | #285 merged | 0 | patch-equivalent-scope-review-open | The later remaining-rule fixes and capped graph-export truth. |
-| `claude/bugfix-search-pilot-20261111` | `d1f7d9aa` | #288 merged | 0 | patch-equivalent-scope-review-open | PR #288 unsigned address/cursor guards, signature phrase/exclude semantics, exact CVE-ID matching, real UTC timestamp validation and bounded multiline buildenv provenance. |
-| `claude/bugfix-strings-pe-20261029` | `7ae041e7` | #108 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/bundle-license-gate` | `d3617acf` | #65 merged | 3 | historical-scope-checked-residue-open | Strict backend manifest and explicit release license-policy gate |
-| `claude/clever-clarke-s4nhi6` | `50240268` | #27 merged, #28 merged, #29 merged, #30 merged, #31 merged, #32 merged, #33 merged, #34 merged, #38 merged, #42 merged, #46 merged, #49 merged, #50 merged, #52 merged, #53 merged, #57 merged, #62 merged, #63 merged | 0 | patch-equivalent-scope-review-open | QA job execution budget |
-| `claude/compassionate-goldberg-5uuqks` | `198eb21e` | #125 open | 1 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `claude/fix-deadline-test` | `22ff025a` | #99 merged | 0 | patch-equivalent-scope-review-open | Floating-point tolerance in remaining-time assertion |
-| `claude/funny-feynman-d2m0b5` | `770c11f4` | #287 merged | 18 | historical-scope-checked-residue-open | Conservative DATA-MAP consensus, alignment and IR-only leftovers |
-| `claude/gallant-knuth-8gxuzd` | `f249edc8` | #180 merged, #259 closed | 5 | historical-scope-checked-residue-open | Manual/IR cache identity, timeout partials and PE scope evidence |
-| `claude/instance-b-features` | `9237c260` | #44 merged, #47 merged, #59 merged | 97 | scoped-port-with-open-residue | Named recovery above; broad residue open. |
-| `claude/instance-c-research` | `6f767cce` | #45 merged, #48 merged, #51 merged, #54 merged, #55 merged, #60 closed, #66 merged, #73 merged, #74 merged, #75 merged, #77 merged, #283 open | 13 | historical-scope-checked-residue-open | Fail closed on missing benchmark ticks and incomplete parity output |
-| `claude/instance-d-gui` | `2fa11388` | #58 merged, #64 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/java-version-retry-integration` | `45fa67ad` | #106 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/jolly-fermi-eghaxy` | `99f8328c` | #123 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/live-harness-infra-20261111` | `c59ccada` | #286 merged | 6 | historical-scope-checked-residue-open | Honest native-harness completion and failure semantics |
-| `claude/live-proof-20261111` | `18efb7ef` | — | 8 | historical-scope-checked-residue-open | Recorded source roots and honest live-gate measurement |
-| `claude/modest-hamilton-kz2gta` | `280bf058` | #126 closed | 5 | historical-scope-checked-residue-open | The coordinator rule/cache fixes plus an overlapping KB selected-source warning. |
-| `claude/patchtrace-cli-dotpath-spec-er6hha` | `62b9a3de` | — | 3 | historical-scope-checked-residue-open | Shared typed configuration and build provenance proposal |
-| `claude/patchtrace-features` | `66e9adc5` | #100 closed | 8 | historical-scope-checked-residue-open | PR #100 local/off/online PDB policy and private launcher plus Diaphora Mode A import. |
-| `claude/patchtrace-haiku-agent-motpbx` | `cbabc09e` | #102 closed, #281 open | 14 | historical-scope-checked-residue-open | Pinned release action and tag-derived release naming |
-| `claude/patchtrace-kbf04-fp-tests-20261118` | `16ab88b0` | #305 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/patchtrace-multi-worker-consolidate-24ct7v` | `ca10acb5` | #179 open | 8 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `claude/patchtrace-search-anchors-circularity-20261118` | `f6ef1528` | #306 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/patchtraces-consolidation-trngn0` | `faddea30` | #301 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/quirky-curie-n5pxf5` | `a5593fa5` | #103 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/serene-heisenberg-2y5kz6` | `7ed5cebf` | #172 open | 1 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `claude/sleepy-fermi-cli-parity-1` | `cf50b4e8` | #292 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/sleepy-fermi-kbc-1` | `53f5dd26` | #291 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/sleepy-fermi-na-rzdiff-ownership` | `aacb984e` | #293 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/sleepy-fermi-rq-l1-runner` | `e88d748c` | #294 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/sleepy-fermi-security-1` | `1d5a022d` | #290 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/sleepy-fermi-test-reliability` | `37d9e47c` | #295 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `claude/sleepy-fermi-y3z4yj` | `160a60e8` | #284 open | 4 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `claude/spec53-diagnose-launcher` | `a00fcc14` | #280 merged | 0 | patch-equivalent-scope-review-open | PR #280 backend diagnose showing the private launcher Ghidriff revision as tested/untested. |
-| `claude/symbol-policy-isolated-settings` | `5db59725` | #9 merged | 6 | historical-scope-checked-residue-open | Per-run Ghidra settings isolation and cached-PDB diagnosis |
-| `claude/ws-a-20261104` | `dabba4ae` | #175 merged | 8 | historical-scope-checked-residue-open | Packaged desktop and executable identity |
-| `claude/ws-a2-ci-speed-20261104` | `bef720fd` | #177 closed | 3 | historical-scope-checked-residue-open | Fixture isolation plus unretained CI parallelism experiment |
-| `claude/ws-bc-20261104` | `e1193c88` | #174 open | 21 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `claude/ws-i-20261104` | `b03a77b8` | #173 merged | 7 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `claude/ws-p-20261104` | `597a8b10` | #176 open | 23 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `codex/advisory-read-bounds-20261118` | `a4061979` | #313 open | 0 | ancestor-of-candidate | No focal-scope receipt claimed. |
-| `codex/agent-skills-spec56-20261014` | `4467d1f3` | #61 open | 1 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `codex/analyst-accessibility-20261109` | `b90a2cd4` | — | 5 | historical-scope-checked-residue-open | Export keyboard/focus behavior and Files-pane announcements and accessibility controls. |
-| `codex/audit-1` | `c2070cf8` | — | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/audit-2` | `08b12f1b` | #56 merged | 3 | historical-scope-checked-residue-open | Historical workflow/packaging audit and remaining explicit gaps |
-| `codex/autonomous-checkpoint-20261102-0945` | `d038ddea` | — | 33 | historical-scope-checked-residue-open | Project-safe export/adoption, owner-thread KB panel loading, frozen KB journey, creation staging, and bounded callgraph exploration in the broad checkpoint. |
-| `codex/autonomous-checkpoint-20261102-1020` | `c13d3257` | — | 34 | historical-scope-checked-residue-open | The previous checkpoint plus bounded, identity-aware incomplete-creation retry and its desktop adapter. |
-| `codex/autonomous-reconcile-20261101` | `0130bf81` | #152 closed | 36 | historical-scope-checked-residue-open | Saved KB advisory scope and selected-document context identity |
-| `codex/codespaces-cs1-20261109` | `a5f049cd` | #279 open | 8 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `codex/consolidate-backup-stability-20261102` | `f1a55c4c` | #162 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/consolidate-prereg-prefix-20261102` | `9b9452b4` | #161 merged | 3 | historical-scope-checked-residue-open | Visible complete protocol row and bounded fence-prefix parsing |
-| `codex/consolidate-replay-schema-20261102` | `ca411e77` | #160 merged | 6 | historical-scope-checked-residue-open | Report-bound normalized output replay and bounded metadata |
-| `codex/consolidated-reviewed-20261102` | `6e82fd70` | #163 closed | 45 | historical-scope-checked-residue-open | Checkpoint replay/protocol composition and preserved ancestry |
-| `codex/consolidation-audit-20261104` | `fbd95953` | #187 open | 2 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `codex/consolidation-cve-reviewed-20261118` | `d8c02cae` | #304 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/consolidation-evidence-20261102` | `44c320e3` | — | 46 | historical-scope-checked-residue-open | Checkpoint replay/protocol composition and preserved ancestry |
-| `codex/consolidation-integrity-20261103` | `b58bb53d` | #164 open | 46 | historical-scope-checked-residue-open | Rule/build integrity and explicit native quarantine obligations |
-| `codex/consolidation-reviewed-20261118` | `121ffb0b` | #302 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/coordinator-rule-repairs-20261031` | `798e11ef` | #146 merged | 5 | historical-scope-checked-residue-open | The nonmerge coordinator tip underlying the merged rule-repair branch. |
-| `codex/corpus-integrity-20261116` | `6a5b6f26` | #299 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/corpus-output-main-20261101` | `874e9a26` | #157 closed | 6 | historical-scope-checked-residue-open | Merged normalized-output and replay-schema lineage |
-| `codex/deep-review-consolidation-20261030` | `95e09548` | #124 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/essential-combined-verification-20261030` | `a7f13e13` | #143 open | 18 | historical-scope-checked-residue-open | Honest native-harness completion and failure semantics |
-| `codex/essential-integration-20261029` | `5ed624e9` | #110 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/essential-project-safety-20261031` | `c3868d83` | #148 closed | 1 | historical-scope-checked-residue-open | PR #148 project-safe legacy export, explicit offline KB investigation/pair preview, and transactional GUI adoption. |
-| `codex/fix-pr110-ci-gates-20261029` | `c0d1c38a` | #114 closed | 9 | historical-scope-checked-residue-open | Winbindex per-entry Unicode isolation, local-symbol consent ceilings and Diaphora help linkage. |
-| `codex/gt01-extraction-recovery-20261030` | `d76d2337` | #141 open | 15 | historical-scope-checked-residue-open | Per-pair extraction roots and actionable bounded backend failure detail |
-| `codex/gui-bounded-ambiguous-candidates-20261029` | `3287cb3d` | #111 merged | 2 | historical-scope-checked-residue-open | PR #111 bounded memory when an ambiguous anchor returns many navigation candidates. |
-| `codex/identity-main-repair-20261101` | `4eebea4a` | #156 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/java-version-retry-20261015` | `8ee61c62` | #76 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/kb-explicit-filename-selection-20261104` | `761b6b88` | #190 closed | 0 | patch-equivalent-scope-review-open | PR #190 an explicit analyst filename surviving a conflicting advisory-title mention and candidate cap. |
-| `codex/kb-fixture-contract-repairs-20261030` | `a4d1e6a3` | #142 closed | 13 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `codex/manifest-dtd-reviewed-20261118` | `23fbe4a5` | #315 open | 0 | ancestor-of-candidate | No focal-scope receipt claimed. |
-| `codex/manual-correction-completeness-20261104` | `65f979a1` | #188 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/master-foundation-scope-20261118-4a7` | `88b0b522` | #317 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/msrc-mixed-format-revision-20261102` | `e1b79e04` | #158 closed | 3 | historical-scope-checked-residue-open | PR #158 native/synthetic ambiguous MSRC revision conflict handling. |
-| `codex/msrc-reconcile-integration-20261102` | `56374f86` | #159 closed | 36 | historical-scope-checked-residue-open | PR #159 card field provenance and saved investigation scope, plus inherited broad checkpoint source. |
-| `codex/parser-test-cpu-budget-20261104` | `cb204f76` | #189 closed | 0 | patch-equivalent-scope-review-open | CPU work budget distinct from wall-clock parser scheduling |
-| `codex/patchtrace-beta` | `c7937246` | #1 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/patchtrace-stabilization-20261119` | `c4ace208` | #318 open | 0 | ancestor-of-candidate | No focal-scope receipt claimed. |
-| `codex/pilot-current-evidence-reviewed-20261118` | `b41d6631` | #314 open | 0 | ancestor-of-candidate | No focal-scope receipt claimed. |
-| `codex/post-consolidation-20261116` | `2d330075` | #298 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/pr110-ci-repairs-20261029` | `bb42828d` | #115 closed | 7 | historical-scope-checked-residue-open | An alternate PR110 Unicode/symbol-policy repair branch. |
-| `codex/pr110-kb-arch-scope-20261029` | `40e02daf` | #122 closed | 6 | historical-scope-checked-residue-open | PR #122 reject incompatible product architectures before Winbindex pair resolution, including inherited integration fixes. |
-| `codex/pr110-persistence-feedback-20261029` | `3e9cedb0` | #119 closed | 7 | historical-scope-checked-residue-open | PR #119 failed save/bookmark/review/note operations must preserve analyst drafts and avoid false success. |
-| `codex/pr110-qa-wbjson-diaphora-help-20261029` | `aba4c200` | #112 closed | 6 | historical-scope-checked-residue-open | The narrow strict-JSON/per-entry Unicode and Diaphora help variant. |
-| `codex/pr111-bounded-nav-into-integration-20261029` | `025300f8` | #117 closed | 6 | historical-scope-checked-residue-open | PR #117 the bounded ambiguous-navigation repair carried onto its integration parent. |
-| `codex/primary-environment-20261118` | `09b032f2` | #311 open | 0 | ancestor-of-candidate | No focal-scope receipt claimed. |
-| `codex/project-safe-export-20261101` | `e9025442` | #149 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/pw01-kb-inventory-20261118` | `2b697222` | #303 open | 0 | ancestor-of-candidate | No focal-scope receipt claimed. |
-| `codex/pw01-retained-source-pages-20261118` | `58fc1306` | #307 open | 0 | ancestor-of-candidate | No focal-scope receipt claimed. |
-| `codex/r1-ground-truth-research-20261030` | `10856edf` | #128 closed | 8 | historical-scope-checked-residue-open | Build/session truth provenance retained; multi-profile research runners absent |
-| `codex/r1-receipt-publication-20261031` | `8c9eafc7` | #145 merged | 8 | historical-scope-checked-residue-open | Retain completed research-build matrix on receipt write failure |
-| `codex/r2-unified-matching-research-20261030` | `b3ceb8b3` | #131 closed | 4 | historical-scope-checked-residue-open | Lost B+B witness atoms and manual group Decision attribution |
-| `codex/raw-alignment-reviewed-20261118` | `3c9d3f07` | #309 open | 0 | ancestor-of-candidate | No focal-scope receipt claimed. |
-| `codex/real-msrc-adapter-20261101` | `d99cd771` | #153 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/receipt-parent-race-20261101` | `2fdac2ea` | #150 open | 9 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `codex/release-integration-20261116` | `95db052a` | #297 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/release-qualification-reviewed-20261118` | `573829f3` | #312 open | 0 | ancestor-of-candidate | No focal-scope receipt claimed. |
-| `codex/repair-openai-agent-20261104` | `f0196066` | #186 closed | 2 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `codex/rzdiff-164-investigation` | `20ef68ea` | — | 47 | historical-scope-checked-residue-open | Rule/build integrity and explicit native quarantine obligations |
-| `codex/saved-search-reviewed-20261118` | `26558cd0` | #310 open | 0 | ancestor-of-candidate | No focal-scope receipt claimed. |
-| `codex/semantic-proof-reconciliation-20261031` | `745e9342` | #144 open | 26 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `codex/storage-integrity-20261101` | `9911af4d` | #151 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `codex/strings-export-publication-20261118` | `92a411bf` | #308 open | 0 | ancestor-of-candidate | No focal-scope receipt claimed. |
-| `codex/t9-qa-20261020` | `ecc4f205` | #97 merged | 4 | historical-scope-checked-residue-open | Extern linkage definitions and mutation usage validation |
-| `codex/tier-w-fetch-20261015` | `5b7b2591` | — | 6 | historical-scope-checked-residue-open | Bounded exact-consent fetch library retained; saved plan/CLI orchestration absent |
-| `codex/training-prereg-identity-20261101` | `dfe8f421` | #154 closed | 3 | historical-scope-checked-residue-open | Merged protocol identity guard |
-| `codex/verified-followup-integration-20261118` | `f2b6827f` | #316 open | 0 | ancestor-of-candidate | No focal-scope receipt claimed. |
-| `codex/windows-branding-reconcile-20261030` | `8f4c4a2e` | #147 closed | 4 | historical-scope-checked-residue-open | Exact executable/icon identity and exclusive resource staging |
-| `codex/windows-setup-installer-20261017` | `9c5fe67b` | #95 merged | 31 | historical-scope-checked-residue-open | Per-user Windows setup, safe uninstall manifest and portable alias |
-| `consolidate/docs-20261104` | `ed70e6dd` | #183 closed | 13 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `consolidate/kb-fixtures-20261104` | `820d7074` | #182 closed | 0 | patch-equivalent-scope-review-open | Corrected KB fixture imports and byte-preserving attributes |
-| `consolidate/research-r7-20261104` | `552c2945` | #282 open | 2 | historical-scope-checked-residue-open | Bounded offline slicing and guard-to-sink candidate motifs |
-| `consolidate/rules-callgraph-20261104` | `7b3fcbac` | #181 closed | 0 | patch-equivalent-scope-review-open | The staged rule/callgraph repair consolidation and platform-test compatibility support. |
-| `consolidate/test-stability-20261104` | `64e8374d` | #184 closed | 0 | patch-equivalent-scope-review-open | Private test roots and deterministic asynchronous completion |
-| `consolidation/desktop-keyboard-accessibility-20261116` | `45997cfc` | #300 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `consolidation/patchtrace-reviewed-20261119` | `a56ab13a` | #319 open | 0 | ancestor-of-candidate | No focal-scope receipt claimed. |
-| `docs/claude-autonomous-alpha-handoff-20261013` | `1038d3f1` | #20 merged | 2 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `docs/codespaces-plan-20261107` | `c3536288` | #273 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `docs/csaf-patch-intelligence-specs` | `24244831` | #17 merged | 5 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `docs/diaphora-optional-engine-20261014` | `b75ac57d` | #37 merged | 3 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `docs/dockable-workspace-spec-20261030` | `6a1e3ce3` | #127 closed | 1 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `docs/findings-20261107` | `9d72402c` | #262 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `docs/handoff-20261107` | `39db34c5` | #270 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `docs/kbc-live-probe-result-20261107` | `c21d0ab8` | #258 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `docs/nway-matches` | `f748cc48` | — | 1 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `docs/post-consolidation-gap-analysis-20261030` | `61b5c2ba` | #137 open | 20 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `docs/r8-reconciliation-20261106` | `5e1e1982` | #249 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `docs/ranking-reuse-20261105` | `bc52940f` | #232 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `docs/readme-and-wiki` | `ad8fbe9f` | #98 open | 1 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `docs/refresh-accuracy-handoff-20261109` | `2e408e3c` | #278 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `docs/research-reconciliation-20261105` | `febc9de5` | #231 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `docs/research-tools-execution-plan-20261106` | `40da8176` | — | 2 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `docs/semantic-ghidra-roadmap` | `8b9ebc01` | #14 merged | 0 | patch-equivalent-scope-review-open | No focal-scope receipt claimed. |
-| `docs/sonar235-package-path-20261105` | `c30f11fb` | #241 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `docs/spec-31-kb-cve-correlation-20261014` | `9088bf0e` | #40 closed | 12 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `docs/spec-32-kb-patch-search-20261014` | `d0ceb56f` | #41 closed | 17 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `docs/specs-plan` | `a5194581` | — | 5 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `docs/workbench-search-graph-floss-20261014` | `af15701d` | #43 closed | 6 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `feat/acquisition` | `293362a2` | — | 11 | historical-scope-checked-residue-open | Original acquisition contracts, transport, quarantine, Winbindex resolution, delta integration and CLI. |
-| `feat/acquisition-gui` | `7ae34d8f` | — | 1 | historical-scope-checked-residue-open | Desktop acquisition dialog, explicit pair selection, background acquisition and owner-thread adoption. |
-| `feat/alpha-ui-integration` | `c7ed1d90` | #25 merged | 2 | historical-scope-checked-residue-open | Verified PE overview and Hex/Binary/Base64 desktop wiring |
-| `feat/artifact-bytes-seam` | `91b35d09` | #21 merged | 0 | patch-equivalent-scope-review-open | Shared verified, bounded artifact reader |
-| `feat/byte-representations` | `303bc452` | #23 merged | 0 | patch-equivalent-scope-review-open | Pure byte scopes, exact encodings, bounded pages and offset comparison |
-| `feat/diffscore-workflow-20261107` | `a3aa5374` | #272 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `feat/enrichment-cache` | `0368fd9b` | — | 2 | historical-scope-checked-residue-open | Directional derived/raw cache, lease and crash recovery, plus common ranking/identity prerequisites. |
-| `feat/enrichment-contracts` | `010d809d` | #10 merged | 23 | historical-scope-checked-residue-open | The phase-2 enrichment integration and review fixes, rather than its temporary CI diagnosis branches. |
-| `feat/enrichment-cve` | `49bf2455` | — | 2 | historical-scope-checked-residue-open | B3 CVE normalization, contextual reranking, exact consented MSRC/NVD request planning and provider transport. |
-| `feat/enrichment-signals` | `e96441a1` | — | 3 | historical-scope-checked-residue-open | B1 lexical change signals and shared edit-group identity. |
-| `feat/enrichment-wil` | `9a6999a0` | — | 2 | historical-scope-checked-residue-open | WIL feature-site identification and bounded transition classification. |
-| `feat/local-runtime-discovery` | `b9198705` | #5 merged | 9 | historical-scope-checked-residue-open | Bounded read-only installed-runtime discovery and non-destructive Setup prefill |
-| `feat/nway` | `44d43178` | — | 23 | historical-scope-checked-residue-open | N-way chain extraction from verified adjacent pair projects and untouched-function raw address matches. |
-| `feat/pe-overview` | `4b78a6d3` | #22 merged | 0 | patch-equivalent-scope-review-open | The original bounded PE overview, mapping, comparison and optional Authenticode probe. |
-| `feat/phase2-finish` | `86afe3f6` | #12 merged | 22 | historical-scope-checked-residue-open | Profile-selected cache/symbol behavior and the historical native Windows cache acceptance workflow. |
-| `feat/phase3-batch` | `3581b520` | #13 merged | 31 | historical-scope-checked-residue-open | PR #13 N-way series and unchanged-hop raw-address matches, acquisition GUI, and secondary engine import/reconciliation. |
-| `feat/profiles` | `d21b5917` | — | 19 | historical-scope-checked-residue-open | Persistent named enrichment profiles, validation/digest and desktop selection; inherited acquisition/audit foundation. |
-| `feat/raw-cache` | `28bc4767` | — | 19 | historical-scope-checked-residue-open | Ghidriff raw-output cache keyed by input/runtime identity, cache hit/miss/no-cache/refresh behavior. |
-| `feat/rq-engine-adapters-20261107` | `b561ed60` | #265 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `feat/rq-parity-20261107` | `f8806bb7` | #263 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `feat/secondary` | `b932ae1a` | — | 1 | historical-scope-checked-residue-open | BinDiff import, BinExport validation, optional rz-diff execution interfaces and conservative reconciliation. |
-| `feat/tooltip-registry` | `0a3843ea` | #24 merged | 0 | patch-equivalent-scope-review-open | Semantic static/dynamic tooltip registry and actual widget application |
-| `feat/verified-offline-runtime-bundle` | `1724503d` | #7 merged | 29 | historical-scope-checked-residue-open | Strict offline runtime archive validation and explicit installation |
-| `feat/winpairs-workflow-20261107` | `2e43d3f4` | #271 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `feature/alpha-file-overview-20261013` | `47601659` | #19 merged | 4 | historical-scope-checked-residue-open | Backend-independent recorded artifact overview |
-| `feature/current-project-investigation-20261105` | `ef70e0bd` | #214 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `feature/evidence-reconciliation-confidence` | `ddda35f4` | #16 merged | 6 | historical-scope-checked-residue-open | Conservative per-match cross-engine evidence adjudication and CLI presentation. |
-| `feature/gui-inspection-preview` | `8b94227a` | #15 merged | 5 | historical-scope-checked-residue-open | Cross-function previous/next hunk navigation and source explanations |
-| `fix/backend-exit-diagnostics` | `bc00a691` | #6 merged | 6 | historical-scope-checked-residue-open | Fixed-text actionable Ghidriff failure classification |
-| `fix/codetext-budget-wave3` | `c7fb422c` | — | 6 | historical-scope-checked-residue-open | Avoid per-row span dispatch outside the visible code window during bulk load |
-| `fix/codex-cloud-secret-preflight-20261103` | `bd3dbcae` | #169 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `fix/explicit-offline-symbol-policy` | `2e661876` | #4 merged | 12 | historical-scope-checked-residue-open | Default-off symbol downloads and explicit analyst policy |
-| `fix/ghidra-dot-paths` | `5c3b1df9` | #2 merged | 6 | historical-scope-checked-residue-open | Ghidra output-path refusal and visible quarantine paths |
-| `fix/ghidriff-timeout-progress-20261106` | `7e5d9819` | #251 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `fix/isolate-ghidra-scratch` | `7ea72723` | #3 merged | 8 | historical-scope-checked-residue-open | Private native engine work directories outside the case |
-| `fix/pe-inspection-row-tooltips-20261013` | `0182a803` | #26 merged | 6 | historical-scope-checked-residue-open | Source-safe PE/trust/unavailable row explanations |
-| `fix/pr110-ci-regressions-20261029` | `979ddfad` | #113 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `fix/pr205-partial-pe-inspect-20261106` | `cce47934` | #253 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `fix/pr205-review-contracts-20261106` | `4f3e62c4` | #252 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `fix/pr205-ui-seam-help-extraction-20261106` | `a53c7d1b` | #254 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `fix/remediation-53088704-982db3` | `15370a0b` | #155 closed | 2 | historical-scope-checked-residue-open | Earlier visible-row and inline-code preregistration repair |
-| `fix/remediation-a58defa8-139db0` | `6d9c06c2` | #261 closed | 1 | historical-scope-checked-residue-open | Score against bounded accepted function alternatives |
-| `fix/remediation-b1ab7332-a8fac4` | `3feec96f` | #267 closed | 2 | historical-scope-checked-residue-open | Research adapters now require strict code and native identity |
-| `fix/windows-posix-mingw-workflow-20261115` | `3b3ad32f` | #296 merged | 0 | patch-equivalent-scope-review-open | POSIX path semantics in the Linux MinGW workflow assertion |
-| `haiku/cli-help-suppress-20261027` | `37940b70` | — | 1 | historical-scope-checked-residue-open | Keep internal worker parseable without help-list leakage |
-| `haiku/phase2-handoff-import-20261027` | `4522030f` | — | 1 | historical-scope-checked-residue-open | Unretained provenance-pinned Phase 2 reference schema package |
-| `haiku/skills-manifest-import-20261027` | `039b0ef8` | — | 1 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `integrate/autonomous-20261105` | `3d6c37e6` | #194 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/calibration-prereg-20261105` | `57f95e09` | #215 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/calibration-replay-20261105` | `f8ed2356` | #217 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/continuation-20261106` | `37b77130` | #247 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/gui-inspection-20261105` | `3fa22c61` | #196 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/independent-wave4-20261105` | `6e9f4524` | #235 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/kb-20261105` | `75c01a29` | #193 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/kb-investigation-20261105` | `bdbfd7dc` | #201 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/merge-readiness-20261106` | `f393bb68` | #244 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/native-controls-20261105` | `a0f41746` | #195 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/project-adoption-20261105` | `1c97defa` | #198 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/recovery-forward-wave3-20261106` | `a1ed8c91` | #248 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/rules-20261105` | `c849d008` | #191 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/secondary-prep-20261105` | `b6b5bf6c` | #197 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/swarm-followups-20261105` | `c6691ab1` | #213 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/swarm-qualified-20261105` | `4e9f1d5d` | #205 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integrate/swarm-wave3-20261105` | `a0e2c80e` | #218 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `integration/controlled-consolidation-20261030` | `f18687fd` | — | 11 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `integration/kb-fixtures-pr69-20261030` | `2fcd627e` | #136 closed | 12 | historical-scope-checked-residue-open | Original KB corpus plus historical PR/wiki checkpoint |
-| `main` | `fdc2696c` | — | 0 | main-baseline | No focal-scope receipt claimed. |
-| `qualify/native-cli-seeding-20261105` | `8fae317b` | #224 open | 5 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `qualify/native-controls-20261105` | `dc3bf773` | #208 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `qualify/native-provision-20261105` | `c50ab287` | #222 open | 4 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `qualify/offline-tooling-20261105` | `c3370578` | #209 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/gt01-consolidated-native-evidence-20261030` | `c04ad725` | #139 open | 12 | historical-scope-checked-residue-open | Persist completed raw runs before unified analysis and retain failure detail |
-| `repair/gt01-native-identical-controls-20261030` | `fb91cff6` | #140 open | 14 | historical-scope-checked-residue-open | Explicit native identical-image controls without weakening ordinary shortcut |
-| `repair/gt01-unified-live-gates-20261030` | `ca1a36c0` | #138 closed | 15 | historical-scope-checked-residue-open | Live gate apply-before-unified ordering and Linux Qt dependency |
-| `repair/kb-ui-import-boundary-20261105` | `226ac7e5` | — | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/native-input-open-20261105` | `0526d546` | #206 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/native-normalizer-wave3-20261105` | `cf9cefff` | #220 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/native-source-identity-20261105` | `c3be348b` | #212 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/normalizer-address-identity-20261105` | `631b5e91` | #223 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/parity-parser-budget-20261105` | `c923039b` | #211 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/pr205-main-reconciliation-20261106` | `96e8e085` | #250 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/pr205-qualification-20261106` | `4465a049` | #245 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/project-create-rollback-20261105` | `2a3639ad` | #210 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/rzdiff-native-callback-size-20261103` | `edab7d91` | #166 closed | 48 | historical-scope-checked-residue-open | Rizin native callback uses the API size_t signature |
-| `repair/rzdiff-native-red-control-20261103` | `b304034e` | #168 open | 49 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `repair/rzdiff-producer-ownership` | `4d66af55` | #165 open | 48 | historical-scope-checked-residue-open | Pinned singleton producer ownership correction and bounded harness |
-| `repair/streamed-series-recovery-20261105` | `20a60f9d` | #207 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/subprocess-venv-20261106` | `c804e4d9` | #246 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/unified-ci-20261105` | `b5f6e138` | #192 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/unified-support-evidence-20261105` | `95749419` | #203 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/verified-bytes-20261105` | `e5f9302e` | #199 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/winbindex-metadata-budget-20261105` | `64eb58ec` | #237 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/wizard-lock-retry-20261105` | `38be184c` | #219 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `repair/workflow-fragment-20261105` | `1229ca3b` | #204 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `research/additional-reuse-claude-20261103` | `be4a58ff` | #178 closed | 1 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `research/kbc-live-probe-20261106` | `3839f3b6` | #257 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `research/l1-join-corpus-20261107` | `ca3572e7` | #269 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `research/qualification-tools-rq00-rq01-20261106` | `941c0da4` | #256 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `research/r4-vulnerability-correlation-20261030` | `ff570bdd` | #130 open | 12 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `research/r6-final-integration-engineering-notes-20261030` | `3010f289` | #133 open | 12 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `research/r7-advanced-binary-analysis-20261030` | `c9d1aab6` | #134 open | 29 | unreviewed-semantic-residue | No focal-scope receipt claimed. |
-| `research/r8-deep-uncertainty-20261030` | `12dd4f2b` | #135 open | 16 | historical-scope-checked-residue-open | Type-sensitive C literals and opaque numeral collision resistance |
-| `research/windows-candidates-gaps-20261107` | `1f11a43b` | #274 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `research/windows-candidates-github-20261107` | `35d7e3c9` | #266 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `research/windows-candidates-sources-20261107` | `74096182` | #264 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `research/windows-pair-candidates-20261107` | `e5e783f6` | #260 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `research/windows-pins-20261107` | `ac826a2e` | #277 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `resume/desktop-index-refresh-20261106` | `c9cea067` | #243 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `resume/kb-acquire-lifecycle-20261106` | `b8bda984` | #242 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `security/offline-bundle-no-overwrite-20261013` | `a39cab81` | #18 merged | 2 | historical-scope-checked-residue-open | No-overwrite publication of the produced archive file |
-| `test/advisory-acceptance-20261105` | `69c705d0` | #233 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `test/product-acceptance-20261106` | `81825ee9` | — | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `test/recovery-diagnostics-20261106` | `064f1c00` | — | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `work/calibration-invariants-20261105` | `a6948be8` | #230 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `work/candidate-correlation-20261105` | `fee7c366` | #229 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `work/consented-winbindex-refresh-20261105` | `83320a32` | #239 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `work/investigation-accessibility-20261105` | `b5d4bcea` | #226 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `work/investigation-candidates-20261105` | `bf366196` | #240 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `work/online-adapter-20261105` | `e14b4445` | #225 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `work/online-investigation-20261105` | `bf46954e` | #234 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `work/pe-parser-security-20261105` | `8975c517` | #236 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `work/persistence-security-20261105` | `1a1e1951` | #227 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `work/product-start-20261106` | `0b7d8581` | — | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `work/product-start-wave3` | `7e7a52eb` | #221 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `work/winbindex-publication-20261105` | `2afe874d` | #238 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `work/windows-package-preflight-20261105` | `93b4b9a8` | #228 closed | 0 | ancestor-of-main | No focal-scope receipt claimed. |
-| `worker/patchtrace-cli-help-20261104` | `81a9fb28` | #185 merged | 0 | ancestor-of-main | No focal-scope receipt claimed. |
+The frozen 320-head census and its disposition counts are unchanged. The checkpoint branch later advanced to `bdc929eb` (tree equal to local `af8772bf`), and draft PR #322 initially published `32cc4b04` (tree equal to local `3cde10ae`). These are separately observed continuation events, not retroactive additions to the frozen census.
 
-## Open and closed-unmerged pull requests
+[Batch 5](RECOVERY_BATCH_5.md) compared 161 retained heads for acquisition completion identity: 107 contained the service path, with nine distinct blobs; 14 carried the historical repair from `c3868d83` / PR #148. Its narrow compatible recovery is source `5131bd94`, integrated by `d7842532`. Main and inspected PR319/320 service paths lacked that binding. This accounts for the named contribution only; the original branches and remaining scope remain retained.
 
-Merged PR metadata is preserved in the complete machine list. Every active or closed-unmerged PR is listed here.
+### Phase 6 checkpoint observation
 
-| PR | State | Recorded head | Head SHA | Title |
-|---|---|---|---|---|
-| [#40](https://github.com/djshellshoxxx/patchtrace/pull/40) | closed | `docs/spec-31-kb-cve-correlation-20261014` | `9088bf0e` | docs: SPEC-31 KB/CVE correlation and verified binary acquisition |
-| [#41](https://github.com/djshellshoxxx/patchtrace/pull/41) | closed | `docs/spec-32-kb-patch-search-20261014` | `d0ceb56f` | docs: expand SPEC-32 KB patch search into implementation-ready architecture and QA contracts |
-| [#43](https://github.com/djshellshoxxx/patchtrace/pull/43) | closed | `docs/workbench-search-graph-floss-20261014` | `af15701d` | docs: developer-ready search, call graph and FLOSS workbench integrations |
-| [#60](https://github.com/djshellshoxxx/patchtrace/pull/60) | closed | `claude/instance-c-research` | `785998a0` | Bundle: validate full payloads before attaching (CODEX-13) and enforce an explicit GPL-family licence policy (CODEX-15) |
-| [#61](https://github.com/djshellshoxxx/patchtrace/pull/61) | open | `codex/agent-skills-spec56-20261014` | `4467d1f3` | Add Caveman and PatchTrace agent skills with spec-first workflow (SPEC-56) |
-| [#67](https://github.com/djshellshoxxx/patchtrace/pull/67) | closed | `chatgpt/deferred-audit-fixes-1` | `2174837f` | Deferred audit fixes: Ghidriff integrity, isolated launches and consent |
-| [#68](https://github.com/djshellshoxxx/patchtrace/pull/68) | open | `chatgpt/corpus-1` | `b7a0f0a4` | Corpus batch 1: 24 candidate recipes and continuation plan |
-| [#69](https://github.com/djshellshoxxx/patchtrace/pull/69) | closed | `chatgpt/kb-fixtures-1` | `781b36fb` | Add synthetic KB patch-search fixtures and QA |
-| [#70](https://github.com/djshellshoxxx/patchtrace/pull/70) | open | `chatgpt/help-docs-1` | `e5bee6fe` | docs: add first 25 Prompt 5 help topics |
-| [#71](https://github.com/djshellshoxxx/patchtrace/pull/71) | closed | `chatgpt/unified-fixtures-1` | `161a8834` | Draft: unified synthetic fixtures and gate evaluator tests (partial, unverified) |
-| [#72](https://github.com/djshellshoxxx/patchtrace/pull/72) | open | `chatgpt/panels-1` | `cfd7cfff` | docs: specify Program E panels and coordinated build plan |
-| [#78](https://github.com/djshellshoxxx/patchtrace/pull/78) | open | `chatgpt/lbl31-output-persistence-20261015` | `2019a37f` | LBL-31: persist Tier R engine outputs and transfer verified training artifacts |
-| [#79](https://github.com/djshellshoxxx/patchtrace/pull/79) | open | `chatgpt/lbl32-card-controls-20261016` | `9513bc05` | LBL-32: run pinned recipe-card A/A and noise controls on both sides |
-| [#80](https://github.com/djshellshoxxx/patchtrace/pull/80) | closed | `chatgpt/java-probe-qa-fix-20261016` | `89500e12` | test: unblock Java probe QA and cover bounded retry failures |
-| [#81](https://github.com/djshellshoxxx/patchtrace/pull/81) | closed | `chatgpt/java-probe-ci-fix-20261016` | `0254841e` | Fix Java version retry and import-order CI failure |
-| [#82](https://github.com/djshellshoxxx/patchtrace/pull/82) | open | `chatgpt/lbl32-recipe-aa-noise-20261016` | `eaa30013` | LBL-32: two-sided recipe A/A and noise cases in Tier R planner |
-| [#83](https://github.com/djshellshoxxx/patchtrace/pull/83) | closed | `chatgpt/ue-r7-p15-unresolved-20261016-a` | `292dc395` | UE-R7: prevent P15 exact matching through unknown callees |
-| [#84](https://github.com/djshellshoxxx/patchtrace/pull/84) | closed | `chatgpt/java-probe-boundaries-20261016` | `09bb4519` | test: extend Java probe retry and cancellation coverage |
-| [#85](https://github.com/djshellshoxxx/patchtrace/pull/85) | open | `chatgpt/lbl30-prereg-guard-20261016` | `6ae2c079` | LBL-30: verify preregistration and enforce single-use final training |
-| [#86](https://github.com/djshellshoxxx/patchtrace/pull/86) | open | `chatgpt/ue-r3-retain-decompiled-20261016` | `ebbd621d` | UE-R3: persist bounded on-demand Ghidra C into unified result sidecars |
-| [#88](https://github.com/djshellshoxxx/patchtrace/pull/88) | closed | `chatgpt/ue-r7-strict-worker-report-20261016-a` | `9c5f9a42` | UE-R7: fail closed on malformed and ambiguous worker reports |
-| [#89](https://github.com/djshellshoxxx/patchtrace/pull/89) | closed | `chatgpt/nway-external-note-qa-20261016` | `8c728827` | test: verify N-way EXTERNAL skip notes survive persistence |
-| [#90](https://github.com/djshellshoxxx/patchtrace/pull/90) | closed | `chatgpt/unified-fixture-collection-fix-20261016` | `941c617b` | test: replace two defective unified fixture originals |
-| [#91](https://github.com/djshellshoxxx/patchtrace/pull/91) | closed | `chatgpt/lbl31-coff-symbol-mask-20261016` | `9622704d` | LBL-31 Windows COFF masked-body correction (fix failing acceptance gate) |
-| [#92](https://github.com/djshellshoxxx/patchtrace/pull/92) | closed | `chatgpt/lbl31-coff-quoted-rip-20261016` | `6e71bfab` | LBL-31: mask quoted Windows COFF RIP relocation symbols |
-| [#93](https://github.com/djshellshoxxx/patchtrace/pull/93) | closed | `chatgpt/lbl31-windows-qa-fixes-20261016-a` | `ddb2ff07` | Superseded: LBL-31 Windows QA fixes (implemented directly in PR #78) |
-| [#94](https://github.com/djshellshoxxx/patchtrace/pull/94) | closed | `chatgpt/unified-sort-perf-qa-20261016` | `27b0a48b` | QA: make Unified 100k-row sort budget resilient to runner descheduling |
-| [#98](https://github.com/djshellshoxxx/patchtrace/pull/98) | open | `docs/readme-and-wiki` | `ad8fbe9f` | Add wiki pages and link them from README |
-| [#100](https://github.com/djshellshoxxx/patchtrace/pull/100) | closed | `claude/patchtrace-features` | `66e9adc5` | SPEC-53 local symbol mode + launcher; SPEC-DA-01 Diaphora Mode A import |
-| [#102](https://github.com/djshellshoxxx/patchtrace/pull/102) | closed | `claude/patchtrace-haiku-agent-motpbx` | `9fddf99e` | Windows alpha: exe version resource and icon, CI split, release integrity and parser hardening, SPEC-26 A tooltips |
-| [#112](https://github.com/djshellshoxxx/patchtrace/pull/112) | closed | `codex/pr110-qa-wbjson-diaphora-help-20261029` | `aba4c200` | fix: unblock Winbindex hostile-entry and Diaphora help QA |
-| [#113](https://github.com/djshellshoxxx/patchtrace/pull/113) | closed | `fix/pr110-ci-regressions-20261029` | `979ddfad` | fix: address PR #110 Linux/Windows QA regressions |
-| [#114](https://github.com/djshellshoxxx/patchtrace/pull/114) | closed | `codex/fix-pr110-ci-gates-20261029` | `c0d1c38a` | fix: unblock PR #110 Linux/Windows QA failures |
-| [#115](https://github.com/djshellshoxxx/patchtrace/pull/115) | closed | `codex/pr110-ci-repairs-20261029` | `bb42828d` | fix(ci): repair Winbindex Unicode, GUI seam, docs and symbol-consent regression |
-| [#117](https://github.com/djshellshoxxx/patchtrace/pull/117) | closed | `codex/pr111-bounded-nav-into-integration-20261029` | `025300f8` | fix(gui): integrate bounded ambiguous navigation onto essential integration |
-| [#119](https://github.com/djshellshoxxx/patchtrace/pull/119) | closed | `codex/pr110-persistence-feedback-20261029` | `3e9cedb0` | fix(gui): never discard notes or claim successful saves after persistence failure |
-| [#122](https://github.com/djshellshoxxx/patchtrace/pull/122) | closed | `codex/pr110-kb-arch-scope-20261029` | `40e02daf` | fix(kb): block incompatible product architectures in Winbindex pair resolution |
-| [#123](https://github.com/djshellshoxxx/patchtrace/pull/123) | closed | `claude/jolly-fermi-eghaxy` | `99f8328c` | fix(ci): consolidated PR #110 repair stack (#113 + #117/#119/#122 fixes) |
-| [#125](https://github.com/djshellshoxxx/patchtrace/pull/125) | open | `claude/compassionate-goldberg-5uuqks` | `198eb21e` | docs: next-milestone dev prompt for integrated essential alpha |
-| [#126](https://github.com/djshellshoxxx/patchtrace/pull/126) | closed | `claude/modest-hamilton-kz2gta` | `280bf058` | docs: integrated essential alpha milestone ledger and handoff |
-| [#127](https://github.com/djshellshoxxx/patchtrace/pull/127) | closed | `docs/dockable-workspace-spec-20261030` | `6a1e3ce3` | Specify modular dockable workspaces and simpler default layouts |
-| [#128](https://github.com/djshellshoxxx/patchtrace/pull/128) | closed | `codex/r1-ground-truth-research-20261030` | `10856edf` | R1: validate ground truth, run native pilot, and preserve corpus provenance |
-| [#129](https://github.com/djshellshoxxx/patchtrace/pull/129) | open | `chatgpt/semantic-analysis-r3-20261030` | `2698b9a0` | R3 research: semantic-change proofs, compiler noise and guarded PE comparisons |
-| [#130](https://github.com/djshellshoxxx/patchtrace/pull/130) | open | `research/r4-vulnerability-correlation-20261030` | `ff570bdd` | R4 research: CVE/KB/product/build/binary provenance and function evidence |
-| [#131](https://github.com/djshellshoxxx/patchtrace/pull/131) | closed | `codex/r2-unified-matching-research-20261030` | `b3ceb8b3` | R2: unified matching research, evidence preservation and measured scaling fixes |
-| [#132](https://github.com/djshellshoxxx/patchtrace/pull/132) | closed | `chatgpt/r5-calibration-research-20261030` | `4d9d9051` | R5: calibration research, statistical validation audit and developer handoff |
-| [#133](https://github.com/djshellshoxxx/patchtrace/pull/133) | open | `research/r6-final-integration-engineering-notes-20261030` | `3010f289` | R6: comprehensive engineer-ready final integration and release acceptance notes |
-| [#134](https://github.com/djshellshoxxx/patchtrace/pull/134) | open | `research/r7-advanced-binary-analysis-20261030` | `c9d1aab6` | R7 research: bounded semantic slicing and evidence-grounded security interpretation |
-| [#135](https://github.com/djshellshoxxx/patchtrace/pull/135) | open | `research/r8-deep-uncertainty-20261030` | `12dd4f2b` | R8 (draft): adversarial proof and literal-type normalization research |
-| [#136](https://github.com/djshellshoxxx/patchtrace/pull/136) | closed | `integration/kb-fixtures-pr69-20261030` | `2fcd627e` | Integration QA candidate: preserve PR #69 synthetic KB fixtures and regressions |
-| [#137](https://github.com/djshellshoxxx/patchtrace/pull/137) | open | `docs/post-consolidation-gap-analysis-20261030` | `61b5c2ba` | docs: post-consolidation 20-feature gap audit and parallel development roadmap |
-| [#138](https://github.com/djshellshoxxx/patchtrace/pull/138) | closed | `repair/gt01-unified-live-gates-20261030` | `ca1a36c0` | fix(GT-01): commit native runs for unified gates and provision Ubuntu EGL |
-| [#139](https://github.com/djshellshoxxx/patchtrace/pull/139) | open | `repair/gt01-consolidated-native-evidence-20261030` | `c04ad725` | fix(GT-01): consolidate R1 native recovery and PR #138 regressions |
-| [#140](https://github.com/djshellshoxxx/patchtrace/pull/140) | open | `repair/gt01-native-identical-controls-20261030` | `fb91cff6` | fix(GT-01): run native identical controls and distinguish output rejections |
-| [#141](https://github.com/djshellshoxxx/patchtrace/pull/141) | open | `codex/gt01-extraction-recovery-20261030` | `d76d2337` | fix: isolate native extraction failures between comparisons |
-| [#142](https://github.com/djshellshoxxx/patchtrace/pull/142) | closed | `codex/kb-fixture-contract-repairs-20261030` | `a4d1e6a3` | test: repair synthetic KB fixture imports and Unicode coverage |
-| [#143](https://github.com/djshellshoxxx/patchtrace/pull/143) | open | `codex/essential-combined-verification-20261030` | `a7f13e13` | Draft: combined verification of native recovery and KB fixture repairs |
-| [#144](https://github.com/djshellshoxxx/patchtrace/pull/144) | open | `codex/semantic-proof-reconciliation-20261031` | `745e9342` | fix: reconcile matching evidence, semantic uncertainty and typed literals |
-| [#147](https://github.com/djshellshoxxx/patchtrace/pull/147) | closed | `codex/windows-branding-reconcile-20261030` | `8f4c4a2e` | Reconcile Windows executable identity and verify generated resources |
-| [#148](https://github.com/djshellshoxxx/patchtrace/pull/148) | closed | `codex/essential-project-safety-20261031` | `c3868d83` | Complete project-safe export and offline KB investigation workflow |
-| [#150](https://github.com/djshellshoxxx/patchtrace/pull/150) | open | `codex/receipt-parent-race-20261101` | `2fdac2ea` | Anchor research receipts against parent replacement and preserve completed evidence |
-| [#152](https://github.com/djshellshoxxx/patchtrace/pull/152) | closed | `codex/autonomous-reconcile-20261101` | `0130bf81` | Reconcile investigation workflow, native candidate and lifecycle evidence |
-| [#154](https://github.com/djshellshoxxx/patchtrace/pull/154) | closed | `codex/training-prereg-identity-20261101` | `dfe8f421` | Validate recorded protocol identity before training reads corpus inputs |
-| [#155](https://github.com/djshellshoxxx/patchtrace/pull/155) | closed | `fix/remediation-53088704-982db3` | `15370a0b` | Fix: [for cherry-picking] Updated preregistration QA scanning to base r |
-| [#157](https://github.com/djshellshoxxx/patchtrace/pull/157) | closed | `codex/corpus-output-main-20261101` | `874e9a26` | Retain normalized evaluation outputs and faithful replay metadata |
-| [#158](https://github.com/djshellshoxxx/patchtrace/pull/158) | closed | `codex/msrc-mixed-format-revision-20261102` | `e1b79e04` | fix(kb): dispute mixed-format ambiguous MSRC revisions |
-| [#159](https://github.com/djshellshoxxx/patchtrace/pull/159) | closed | `codex/msrc-reconcile-integration-20261102` | `56374f86` | Integrate MSRC card provenance with saved-scope investigation |
-| [#163](https://github.com/djshellshoxxx/patchtrace/pull/163) | closed | `codex/consolidated-reviewed-20261102` | `6e82fd70` | Consolidate investigation, replay and protocol branches with reviewed integration repairs |
-| [#164](https://github.com/djshellshoxxx/patchtrace/pull/164) | open | `codex/consolidation-integrity-20261103` | `b58bb53d` | Consolidate build provenance and saved-rule integrity repairs |
-| [#165](https://github.com/djshellshoxxx/patchtrace/pull/165) | open | `repair/rzdiff-producer-ownership` | `4d66af55` | Repair Rizin singleton result ownership in pinned research producer; retain quarantine |
-| [#166](https://github.com/djshellshoxxx/patchtrace/pull/166) | closed | `repair/rzdiff-native-callback-size-20261103` | `edab7d91` | fix(rzdiff): correct native API read callback length type |
-| [#167](https://github.com/djshellshoxxx/patchtrace/pull/167) | closed | `automation/patchtrace-api-agent-pilot-20261103` | `def36c82` | ci: introduce bounded OpenAI Responses API cloud pilot |
-| [#168](https://github.com/djshellshoxxx/patchtrace/pull/168) | open | `repair/rzdiff-native-red-control-20261103` | `b304034e` | test(rzdiff): require complete stock-native red controls and preserve failure evidence |
-| [#170](https://github.com/djshellshoxxx/patchtrace/pull/170) | closed | `automation/api-funded-persistent-codex-20261103` | `6fe6c4b1` | Enable scheduled API-funded PatchTrace cloud development with persistent PRs |
-| [#171](https://github.com/djshellshoxxx/patchtrace/pull/171) | closed | `automation/parallel-api-eight-agents-20261103` | `f8050a1f` | ci: eight isolated API-funded PatchTrace agents, four daily batches |
-| [#172](https://github.com/djshellshoxxx/patchtrace/pull/172) | open | `claude/serene-heisenberg-2y5kz6` | `7ed5cebf` | docs: autonomous finish prompt (launch record) |
-| [#174](https://github.com/djshellshoxxx/patchtrace/pull/174) | open | `claude/ws-bc-20261104` | `e1193c88` | GT-01 live-gate harness repairs and rz-diff producer controls, ported onto main (WS-B/C) |
-| [#176](https://github.com/djshellshoxxx/patchtrace/pull/176) | open | `claude/ws-p-20261104` | `597a8b10` | Offline KB investigation, calibration replay identity, GUI tiny wins, audit dispositions (WS-D/F/G/H) |
-| [#177](https://github.com/djshellshoxxx/patchtrace/pull/177) | closed | `claude/ws-a2-ci-speed-20261104` | `bef720fd` | ci: parallel QA suite (pytest-xdist) and pip cache (WS-A) |
-| [#178](https://github.com/djshellshoxxx/patchtrace/pull/178) | closed | `research/additional-reuse-claude-20261103` | `be4a58ff` | docs: deep additional reuse research and Claude handoff |
-| [#179](https://github.com/djshellshoxxx/patchtrace/pull/179) | open | `claude/patchtrace-multi-worker-consolidate-24ct7v` | `ca10acb5` | Consolidate-and-build prompt, branch inventory tool and C0 ledger |
-| [#181](https://github.com/djshellshoxxx/patchtrace/pull/181) | closed | `consolidate/rules-callgraph-20261104` | `7b3fcbac` | Consolidate rules/callgraph repairs: RULE-1/3/4/6, cache identity, CG-1/2 (from #126) |
-| [#182](https://github.com/djshellshoxxx/patchtrace/pull/182) | closed | `consolidate/kb-fixtures-20261104` | `820d7074` | Consolidate synthetic KB fixture corpus and contract tests (from #69/#136/#142) |
-| [#183](https://github.com/djshellshoxxx/patchtrace/pull/183) | closed | `consolidate/docs-20261104` | `ed70e6dd` | Consolidate docs: research R2-R6/R8, panel and dockable specs, gap analysis and wiki (C7) |
-| [#184](https://github.com/djshellshoxxx/patchtrace/pull/184) | closed | `consolidate/test-stability-20261104` | `64e8374d` | test: fix four load races in the QA suite (ports from the integration branch) |
-| [#186](https://github.com/djshellshoxxx/patchtrace/pull/186) | closed | `codex/repair-openai-agent-20261104` | `f0196066` | Repair manual OpenAI agent workflow and add PatchTrace scope |
-| [#187](https://github.com/djshellshoxxx/patchtrace/pull/187) | open | `codex/consolidation-audit-20261104` | `fbd95953` | Audit open PatchTrace consolidation branches and identify integration order |
-| [#188](https://github.com/djshellshoxxx/patchtrace/pull/188) | closed | `codex/manual-correction-completeness-20261104` | `65f979a1` | fix(unified): reject manual corrections with unresolved members |
-| [#189](https://github.com/djshellshoxxx/patchtrace/pull/189) | closed | `codex/parser-test-cpu-budget-20261104` | `cb204f76` | test: isolate hostile PE work budgets from runner delays |
-| [#190](https://github.com/djshellshoxxx/patchtrace/pull/190) | closed | `codex/kb-explicit-filename-selection-20261104` | `761b6b88` | fix(kb): keep analyst filename selections when advisory titles collide |
-| [#192](https://github.com/djshellshoxxx/patchtrace/pull/192) | closed | `repair/unified-ci-20261105` | `b5f6e138` | fix: repair unified QA lifecycle and preserve pilot comparison options |
-| [#203](https://github.com/djshellshoxxx/patchtrace/pull/203) | closed | `repair/unified-support-evidence-20261105` | `95749419` | test(unified): correct component-support property against accepted spec |
-| [#206](https://github.com/djshellshoxxx/patchtrace/pull/206) | closed | `repair/native-input-open-20261105` | `0526d546` | fix(secondary): reject replaced input handles before copying |
-| [#207](https://github.com/djshellshoxxx/patchtrace/pull/207) | closed | `repair/streamed-series-recovery-20261105` | `20a60f9d` | Stream corrupt-series recovery with verified copy receipts |
-| [#208](https://github.com/djshellshoxxx/patchtrace/pull/208) | closed | `qualify/native-controls-20261105` | `dc3bf773` | docs(qa): retain local native-control provisioning diagnostics |
-| [#215](https://github.com/djshellshoxxx/patchtrace/pull/215) | closed | `integrate/calibration-prereg-20261105` | `57f95e09` | Validate recorded protocol identity before calibration input access |
-| [#216](https://github.com/djshellshoxxx/patchtrace/pull/216) | closed | `audit/random-invariants-20261105` | `7716e2b0` | Clean acquisition version display labels without losing source identity |
-| [#217](https://github.com/djshellshoxxx/patchtrace/pull/217) | closed | `integrate/calibration-replay-20261105` | `f8ed2356` | Bind retained calibration output replay to successful report credit |
-| [#219](https://github.com/djshellshoxxx/patchtrace/pull/219) | closed | `repair/wizard-lock-retry-20261105` | `38be184c` | Permit safe wizard retry with retained persistent lock |
-| [#222](https://github.com/djshellshoxxx/patchtrace/pull/222) | open | `qualify/native-provision-20261105` | `c50ab287` | test(rzdiff): execute pinned-native API ownership and IO controls |
-| [#224](https://github.com/djshellshoxxx/patchtrace/pull/224) | open | `qualify/native-cli-seeding-20261105` | `8fae317b` | docs(native): retain CLI baseline failures and isolated seeding experiment |
-| [#225](https://github.com/djshellshoxxx/patchtrace/pull/225) | closed | `work/online-adapter-20261105` | `e14b4445` | Bound monthly CVRF redirects and retries to the operation budget |
-| [#226](https://github.com/djshellshoxxx/patchtrace/pull/226) | closed | `work/investigation-accessibility-20261105` | `b5d4bcea` | Restore investigation label shortcuts and keyboard focus order |
-| [#227](https://github.com/djshellshoxxx/patchtrace/pull/227) | closed | `work/persistence-security-20261105` | `1a1e1951` | Reject aliased and replaced project lock files before writes |
-| [#228](https://github.com/djshellshoxxx/patchtrace/pull/228) | closed | `work/windows-package-preflight-20261105` | `93b4b9a8` | Verify desktop archive identity and prepare clean Windows evidence |
-| [#229](https://github.com/djshellshoxxx/patchtrace/pull/229) | closed | `work/candidate-correlation-20261105` | `fee7c366` | Keep candidate component identity and chronology evidence explicit |
-| [#230](https://github.com/djshellshoxxx/patchtrace/pull/230) | closed | `work/calibration-invariants-20261105` | `a6948be8` | Preserve score ties and class mass in calibration metrics |
-| [#231](https://github.com/djshellshoxxx/patchtrace/pull/231) | closed | `docs/research-reconciliation-20261105` | `febc9de5` | Preserve historical reuse research with source receipts and current dispositions |
-| [#232](https://github.com/djshellshoxxx/patchtrace/pull/232) | closed | `docs/ranking-reuse-20261105` | `bc52940f` | Define source-backed ranking and calibration fixture packets |
-| [#233](https://github.com/djshellshoxxx/patchtrace/pull/233) | closed | `test/advisory-acceptance-20261105` | `69c705d0` | Verify advisory revision and failed refresh preservation through real stores |
-| [#234](https://github.com/djshellshoxxx/patchtrace/pull/234) | closed | `work/online-investigation-20261105` | `bf46954e` | Add explicit consented advisory sync to the investigation desktop |
-| [#236](https://github.com/djshellshoxxx/patchtrace/pull/236) | closed | `work/pe-parser-security-20261105` | `8975c517` | Withhold PE manifest facts when resource backing is incomplete |
-| [#240](https://github.com/djshellshoxxx/patchtrace/pull/240) | closed | `work/investigation-candidates-20261105` | `bf366196` | Inspect and explicitly preview saved patch candidates with stable provenance |
-| [#259](https://github.com/djshellshoxxx/patchtrace/pull/259) | closed | `claude/gallant-knuth-8gxuzd` | `f249edc8` | Unified engine follow-up: fixes from the final audit (GS handler regression, result-key gaps, wall-clock cache rule) |
-| [#261](https://github.com/djshellshoxxx/patchtrace/pull/261) | closed | `fix/remediation-a58defa8-139db0` | `6d9c06c2` | Fix: [for cherry-picking] Added an optional expected.accept list to the |
-| [#267](https://github.com/djshellshoxxx/patchtrace/pull/267) | closed | `fix/remediation-b1ab7332-a8fac4` | `3feec96f` | Fix: [for cherry-picking] Rizin JSON adapter now extracts names from th |
-| [#268](https://github.com/djshellshoxxx/patchtrace/pull/268) | open | `claude/affectionate-galileo-bqd3tw` | `b29351d4` | Narrow #174: fix two RB-01 measurement defects in the unified live gates (G-U2, G-U3) |
-| [#279](https://github.com/djshellshoxxx/patchtrace/pull/279) | open | `codex/codespaces-cs1-20261109` | `a5f049cd` | codespaces: bootstrap the PatchTrace accuracy lab |
-| [#281](https://github.com/djshellshoxxx/patchtrace/pull/281) | open | `claude/patchtrace-haiku-agent-motpbx` | `cbabc09e` | ci: name tag releases after the tag and pin the release action (alpha precondition) |
-| [#282](https://github.com/djshellshoxxx/patchtrace/pull/282) | open | `consolidate/research-r7-20261104` | `552c2945` | Consolidate R7 research prototypes: bounded semantic slicing and patch patterns (from #134) |
-| [#283](https://github.com/djshellshoxxx/patchtrace/pull/283) | open | `claude/instance-c-research` | `6f767cce` | unified bench: a missing ticks count fails the work checks (UE-B-07) |
-| [#284](https://github.com/djshellshoxxx/patchtrace/pull/284) | open | `claude/sleepy-fermi-y3z4yj` | `160a60e8` | Completion session record: ledger, status roll-up, slice cards and handoff (session stopped by owner) |
-| [#289](https://github.com/djshellshoxxx/patchtrace/pull/289) | open | `claude/autonomous-finish-20261104` | `ad4c4928` | Handoff record: autonomous-finish integration branch (paused; do not merge as-is) |
-| [#299](https://github.com/djshellshoxxx/patchtrace/pull/299) | closed | `codex/corpus-integrity-20261116` | `6a5b6f26` | Recover corpus provenance, immutable receipts and native IO research controls |
-| [#303](https://github.com/djshellshoxxx/patchtrace/pull/303) | open | `codex/pw01-kb-inventory-20261118` | `2b697222` | Add scoped KB file inventories with offline import and exact source consent |
-| [#307](https://github.com/djshellshoxxx/patchtrace/pull/307) | open | `codex/pw01-retained-source-pages-20261118` | `58fc1306` | Complete retained inventories and guard native qualification identities |
-| [#308](https://github.com/djshellshoxxx/patchtrace/pull/308) | open | `codex/strings-export-publication-20261118` | `92a411bf` | Preserve concurrent files and evidence during strings export [no release] |
-| [#309](https://github.com/djshellshoxxx/patchtrace/pull/309) | open | `codex/raw-alignment-reviewed-20261118` | `3c9d3f07` | Restore reviewed paired raw-offset desktop workflow [no release] |
-| [#310](https://github.com/djshellshoxxx/patchtrace/pull/310) | open | `codex/saved-search-reviewed-20261118` | `26558cd0` | Complete reviewed saved-search GUI and CLI workflows [no release] |
-| [#311](https://github.com/djshellshoxxx/patchtrace/pull/311) | open | `codex/primary-environment-20261118` | `09b032f2` | Restrict primary engine environment by default [no release] |
-| [#312](https://github.com/djshellshoxxx/patchtrace/pull/312) | open | `codex/release-qualification-reviewed-20261118` | `573829f3` | Require exact-source publication qualification [no release] |
-| [#313](https://github.com/djshellshoxxx/patchtrace/pull/313) | open | `codex/advisory-read-bounds-20261118` | `a4061979` | Bound retained advisory reads and preserve verified recovery [no release] |
-| [#314](https://github.com/djshellshoxxx/patchtrace/pull/314) | open | `codex/pilot-current-evidence-reviewed-20261118` | `b41d6631` | Connect retained CVRF leads to current evidence and reports [no release] |
-| [#315](https://github.com/djshellshoxxx/patchtrace/pull/315) | open | `codex/manifest-dtd-reviewed-20261118` | `23fbe4a5` | Refuse PE manifest doctypes at the parser boundary [no release] |
-| [#316](https://github.com/djshellshoxxx/patchtrace/pull/316) | open | `codex/verified-followup-integration-20261118` | `f2b6827f` | Consolidate reviewed analyst workflows and security fixes [no release] |
-| [#318](https://github.com/djshellshoxxx/patchtrace/pull/318) | open | `codex/patchtrace-stabilization-20261119` | `c4ace208` | Repair Windows consolidation failures and restricted corpus startup [no release] |
-| [#319](https://github.com/djshellshoxxx/patchtrace/pull/319) | open | `consolidation/patchtrace-reviewed-20261119` | `a56ab13a` | Recover reviewed product fixes and strengthen native qualification [no release] |
+The preceding 320-head/309-PR snapshot, every branch row and the accompanying
+JSON remain frozen. Later PR #322 publication `2511301f` has tree
+`f2366be08a4951880692b56ecbbefbe92a3611dd`, equal to local `7093ee68`; this is a
+separate publication observation, not a new census or main merge.
 
-## Tag retention
+[Batch 6](RECOVERY_BATCH_6.md) compared the 161 retained heads for the
+attempt-retention scanner: 120 contained the same vulnerable implementation,
+27 predated it and 14 lacked the path. Main and inspected PR319/PR320 retained
+that implementation. New correction `74d5f4bb`, integrated by `153f6cea`, repairs
+current behavior rather than recovering an existing fixed slice. Its 175 affected
+passes and independent NULL/BLOB preservation controls do not close the containing
+branches or their unreviewed scope; 139 semantic-review dispositions retain their
+original meaning.
 
-All 59 frozen refs are lightweight commit tags. Tag names do not imply current release qualification.
+At Phase 6, runtime/dependency integration `5208c758` and test-only follow-up
+`5aebd98f` had 859 tracked test files. Evidence checkpoint `e430309a` preserves
+new receipts; the separate original 856-file diagnostic reached all files and
+FAILED. None of these later observations changes this census, establishes final
+CI/main promotion, or completes semantic recovery. [Handoff](HANDOFF.md).
 
-| Tag | Target | In main history | In candidate history |
-|---|---|---|---|
-| `v0.1.0-beta.101` | `4d9fa9f0` | true | true |
-| `v0.1.0-beta.103` | `0a4bc09b` | true | true |
-| `v0.1.0-beta.1035` | `1836eb12` | true | true |
-| `v0.1.0-beta.109` | `3c1e81cb` | true | true |
-| `v0.1.0-beta.110` | `f0086f79` | true | true |
-| `v0.1.0-beta.112` | `0ec47101` | true | true |
-| `v0.1.0-beta.116` | `f1d95e15` | true | true |
-| `v0.1.0-beta.117` | `34d2b480` | true | true |
-| `v0.1.0-beta.118` | `1e6703a8` | true | true |
-| `v0.1.0-beta.120` | `58578e17` | true | true |
-| `v0.1.0-beta.127` | `7cdb1205` | true | true |
-| `v0.1.0-beta.129` | `df6004ff` | true | true |
-| `v0.1.0-beta.13` | `5667b759` | true | true |
-| `v0.1.0-beta.131` | `b7e819a3` | true | true |
-| `v0.1.0-beta.142` | `ac97541b` | true | true |
-| `v0.1.0-beta.144` | `f689d33f` | true | true |
-| `v0.1.0-beta.146` | `cda7fe86` | true | true |
-| `v0.1.0-beta.148` | `29a4d3f3` | true | true |
-| `v0.1.0-beta.158` | `011e20c3` | true | true |
-| `v0.1.0-beta.162` | `b38ad2bc` | true | true |
-| `v0.1.0-beta.163` | `4fa554a0` | true | true |
-| `v0.1.0-beta.167` | `cb25132b` | true | true |
-| `v0.1.0-beta.176` | `9403d1dc` | true | true |
-| `v0.1.0-beta.177` | `1560531c` | true | true |
-| `v0.1.0-beta.202` | `67e5a6c6` | true | true |
-| `v0.1.0-beta.21` | `97dda866` | true | true |
-| `v0.1.0-beta.211` | `46dfac17` | true | true |
-| `v0.1.0-beta.220` | `ea5be5ea` | true | true |
-| `v0.1.0-beta.222` | `0142c5de` | true | true |
-| `v0.1.0-beta.225` | `98182e51` | true | true |
-| `v0.1.0-beta.243` | `c2070cf8` | true | true |
-| `v0.1.0-beta.281` | `21a005e2` | true | true |
-| `v0.1.0-beta.29` | `0f1b4ce5` | true | true |
-| `v0.1.0-beta.36` | `736332cf` | true | true |
-| `v0.1.0-beta.372` | `eb096071` | true | true |
-| `v0.1.0-beta.402` | `70e33fd7` | true | true |
-| `v0.1.0-beta.505` | `08f6a5ff` | true | true |
-| `v0.1.0-beta.541` | `94bd6a41` | true | true |
-| `v0.1.0-beta.543` | `f4063c3c` | true | true |
-| `v0.1.0-beta.62` | `4848c547` | true | true |
-| `v0.1.0-beta.63` | `615b9354` | true | true |
-| `v0.1.0-beta.698` | `6579ed83` | true | true |
-| `v0.1.0-beta.70` | `2148a3fb` | true | true |
-| `v0.1.0-beta.72` | `2d889417` | true | true |
-| `v0.1.0-beta.736` | `ce8c65bf` | true | true |
-| `v0.1.0-beta.751` | `b77d84e5` | true | true |
-| `v0.1.0-beta.8` | `e7bd3dd4` | true | true |
-| `v0.1.0-beta.80` | `0d22e9cd` | true | true |
-| `v0.1.0-beta.82` | `1223cdd5` | true | true |
-| `v0.1.0-beta.85` | `20a84334` | true | true |
-| `v0.1.0-beta.90` | `7eea0014` | true | true |
-| `v0.1.0-beta.907` | `d02b94bc` | true | true |
-| `v0.1.0-beta.926` | `365bf1f2` | true | true |
-| `v0.1.0-beta.95` | `cae86740` | true | true |
-| `v0.1.0-beta.96` | `6764acb5` | true | true |
-| `v0.1.0-beta.97` | `e4361165` | true | true |
-| `v0.1.0-beta.972` | `a6f6eb11` | true | true |
-| `v0.1.0-beta.98` | `be8577c0` | true | true |
-| `v0.1.0-beta.991` | `77055d4f` | true | true |
+### Phase 7 observations outside the frozen census
 
-## Reproduction and interpretation
+Accepted local source `8efb7a4501bdcea77f6aca68f92c5459af47a838` now has 866 test
+files. Published Phase 6 draft PR #322 is `eb94510b`, tree
+`62665b03d9c2c7431ceaa1d181505d28105ccb93`, equal to local `0ed53876`, with 93
+changed files and ahead 4/behind 0. Phase 7 is local-only at this observation;
+its combined diagnostic is running, with original orchestration setup errors
+preserved. No source publication or result changes the frozen rows above.
 
-The structural pass uses `tools/branch_inventory.py` with complete local history, the frozen all-page PR metadata and the frozen branch-tip TSV. `git rev-list`, `git merge-base`, `git cherry`, `git diff-tree` and exact tree/blob reads supply the evidence. The legacy classifier is not adopted as a semantic verdict: in particular, its automatic experimental deferral is replaced by explicit open review states here.
+[Batch 7](RECOVERY_BATCH_7.md) recovers only the reviewed held-source publication
+approach from retained PR319 `a56ab13a`, with new anchor/capability and forced-failure
+cleanup corrections (`397abd44` / `cf554155`). Successful-force source and parent
+substitution remain open. Batch 8, HTTPS and KEV additions are new scoped work,
+not evidence that all behavior in a historical branch was recovered.
 
-Historical records are immutable source evidence at `f2b6827fc6270b96fb241b0722f2878de5a17361:docs/plans/autonomous-consolidation-20261118/semantic-disposition-batch1.json` through `semantic-disposition-batch7.json`. Each receipt is tied to its original comparison commit. The recheck verifies source blobs and current literal markers; it does not silently carry old test results onto the candidate. Re-run runtime/native gates on the exact final integration head.
+At 13:37:31 UTC, PR319 was open/draft at
+`8d130aefe1be6e737cff1d90d2a5b1658d60a3a6`, based on unchanged main `fdc2696c`.
+This newer head, later PR320/321 and PR322 publication are separate observations;
+the census remains **320 heads/309 PRs, including 139 semantic-review dispositions**.
+Broad PR316/318 holds, source-branch preservation and unreviewed scope remain.
+[Timestamped CI review](CI_QUEUE_REVIEW_20261119.md) records the later remote snapshot.

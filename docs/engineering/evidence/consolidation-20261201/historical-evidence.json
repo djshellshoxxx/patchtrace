@@ -1,0 +1,161 @@
+{
+  "donors": {
+    "313": "a4061979547ef88855fbdb085228a42c3be21603",
+    "314": "b41d6631e679ad2777d248fa087ea71582a5bf63"
+  },
+  "files": [
+    {
+      "path": "docs/qa/advisory-read-bounds-20261118.md",
+      "git_blob": "ab8cef1275fff8afc7d9da8923c033ca3b09230e",
+      "bytes": 2922,
+      "sha256": "f2f6cf7a874f995ac123bab2bcb903bd1fd984af57a4980c0d9c72d4e6a667c4"
+    },
+    {
+      "path": "docs/qa/advisory-read-bounds-independent-20261118.md",
+      "git_blob": "f46377d2400d17f1b34bc17a13cce0fc5513197b",
+      "bytes": 5994,
+      "sha256": "9297d731d38b698335639e70e0caec9477c76186a82e9ed0cac9b905776b2c44"
+    },
+    {
+      "path": "docs/qa/advisory-read-bounds-independent-20261118/manifest.json",
+      "git_blob": "9d44b58d9e982fd7a44e261de619db98d79e5832",
+      "bytes": 2320,
+      "sha256": "472cea7988968c07bbc294b8a4635abcf9a8ad0ee639be486aef0f20bfc74046"
+    },
+    {
+      "path": "docs/qa/advisory-read-bounds-independent-20261118/raw-evidence.zip",
+      "git_blob": "c83373199e2b0ac77e22dcc1b9558401159f3b66",
+      "bytes": 18672,
+      "sha256": "361bc6154240dd9969ffdf803f09d6f565794dfd4dd6b262d19b03bfd1f89339",
+      "zip_crc": "passed",
+      "zip_members": 13
+    },
+    {
+      "path": "docs/qa/pilot-cvrf-freshness-20261118.md",
+      "git_blob": "d4f4b2114e967b4381e38daa09c81745aa91ee50",
+      "bytes": 8721,
+      "sha256": "2c490eeec2234726b522371f564ae33ac25c68f04a4b694f85ed7535bd29ebd5"
+    },
+    {
+      "path": "docs/qa/pilot-cvrf-freshness-20261118/evidence.zip",
+      "git_blob": "fcf7b241fc14232706faa826aff9075a9fb3d42b",
+      "bytes": 89934,
+      "sha256": "acc0250a7eb20dcd0b0eea4c9c7ac5fe3c4ad26c58950163657b2a5560e4e128",
+      "zip_crc": "passed",
+      "zip_members": 29
+    },
+    {
+      "path": "docs/qa/pilot-cvrf-freshness-20261118/manifest.json",
+      "git_blob": "b8546b1648626ca31a87f34fd6de91ab6b937f8d",
+      "bytes": 5297,
+      "sha256": "bf8d8b3080dfe0985b650c10ae946e55830f6fb1d823d8ffe1f17651060d63fa"
+    },
+    {
+      "path": "docs/qa/pilot-cvrf-metadata-budget-20261118.md",
+      "git_blob": "36a939651b552134ba96887d55d0362c2d03b891",
+      "bytes": 6274,
+      "sha256": "a0b9d9f819749ee795ac9874a975fbb4b26877fdd28a68eeaadf28d25d307c3f"
+    },
+    {
+      "path": "docs/qa/pilot-cvrf-metadata-budget-20261118/manifest.json",
+      "git_blob": "0739c3ebf5c1a24e0ad11e467291ac8620e79534",
+      "bytes": 3319,
+      "sha256": "b2f374f8a2383b2e2403b810a2233dba86ad7c0110a677d69ac834700e25f6e1"
+    },
+    {
+      "path": "docs/qa/pilot-cvrf-metadata-budget-20261118/raw-evidence.zip",
+      "git_blob": "11e5b2019268e6e0cf37347d76be472408089829",
+      "bytes": 44526,
+      "sha256": "22ff6b1660ba36568a9bac3824cad68c16dcac24eaae99e6d01fefb0bdce5695",
+      "zip_crc": "passed",
+      "zip_members": 20
+    },
+    {
+      "path": "docs/qa/pilot-cvrf-reviewed-20261118/README.md",
+      "git_blob": "f61bd1c115edc4b56cfca18e459f489cc3ea4ade",
+      "bytes": 7816,
+      "sha256": "07c15e4f49fa06eef806918b6237a1f4d46b6dbed5ab769513438a45b5ccf513"
+    },
+    {
+      "path": "docs/qa/pilot-cvrf-reviewed-20261118/evidence.zip",
+      "git_blob": "ea4bf2e71cff971fd86d2614d574f191f860e6eb",
+      "bytes": 43228,
+      "sha256": "4d70507ffa0d838318ba341bcbebb4b6059518d43fa7cf706d9b52cc2664e336",
+      "zip_crc": "passed",
+      "zip_members": 14
+    },
+    {
+      "path": "docs/qa/pilot-cvrf-reviewed-20261118/independent-review.md",
+      "git_blob": "a173bec2d52614bc2d9e6455c35ea6ecaf7ef340",
+      "bytes": 2234,
+      "sha256": "a888284c354b1865fa22d876ebfcad598cddbb0300ea8d86f8092b9fcebaeee3"
+    },
+    {
+      "path": "docs/qa/pilot-cvrf-reviewed-20261118/manifest.json",
+      "git_blob": "6f75e7684a95ca346e3ac4346357ca8f15e65c57",
+      "bytes": 3878,
+      "sha256": "bd4d4690d25a04bd72b1904c2803f54accb2f5a84bdffaf30396b762a931f9f0"
+    },
+    {
+      "path": "docs/qa/pilot-cvrf-storage-classes-20261118.md",
+      "git_blob": "ec2ada499d52d712477aed64bcff2ad9d1a41986",
+      "bytes": 6093,
+      "sha256": "c38086bf9f01dd52a5e6fb893838d2c26092749d8e7473034972040265c8835a"
+    },
+    {
+      "path": "docs/qa/pilot-cvrf-storage-classes-20261118/manifest.json",
+      "git_blob": "4d71977c86fe959a72ab6cffc00248d7d029ab13",
+      "bytes": 3155,
+      "sha256": "5e65dca5094215cad6db96539b4b87ea7ebcf1f35f790c32a69ea7ba459dd69d"
+    },
+    {
+      "path": "docs/qa/pilot-cvrf-storage-classes-20261118/raw-evidence.zip",
+      "git_blob": "409d7ce79b2863501254b8c38394c3604128004c",
+      "bytes": 45328,
+      "sha256": "e0c3e45738e5a3cd7b5910c38a1a009f29058aca0e3df37be484ba54f57effdf",
+      "zip_crc": "passed",
+      "zip_members": 19
+    },
+    {
+      "path": "docs/qa/pilot-retained-cvrf-context-20261118.md",
+      "git_blob": "1e1d8ed364238264f3a5a2c0812b1f71a695ded3",
+      "bytes": 7898,
+      "sha256": "3acb2156cad6235346b937532fba32b71784b287915292ba3d5184e7cc9c7395"
+    },
+    {
+      "path": "docs/qa/pilot-retained-cvrf-context-20261118/manifest.json",
+      "git_blob": "7f8518de3abd0dd2f7ed2b4b71a9b39143a5028d",
+      "bytes": 9507,
+      "sha256": "afd34968fbc1fd4e4c48d157db9340524d355e178eca6c39fd49ec122d1abb7b"
+    },
+    {
+      "path": "docs/qa/pilot-retained-cvrf-context-20261118/raw-evidence.zip",
+      "git_blob": "8ffa3290e58902aaaac3ca4238fb85c7b9e1d302",
+      "bytes": 108947,
+      "sha256": "26f60ca01c60eaa662648488bca7f1ded84809b52be9c1a2e4fecb8c0b28c0a3",
+      "zip_crc": "passed",
+      "zip_members": 31
+    },
+    {
+      "path": "docs/qa/pilot-staleness-20261118.md",
+      "git_blob": "ca0a611bca39d01b763fe86a30e583759da2e969",
+      "bytes": 9187,
+      "sha256": "35cfd7c336ddbd019019a209ef0fece396685e1c6e0f57becdaebc1063d1afbe"
+    },
+    {
+      "path": "docs/qa/pilot-staleness-20261118/evidence.zip",
+      "git_blob": "5f334c5410015be93499e97b663968006493ed8d",
+      "bytes": 69379,
+      "sha256": "74cf31afd5b832ee9d7f0fa422d792488869f2a58976bfcda12a4d8112c35301",
+      "zip_crc": "passed",
+      "zip_members": 38
+    },
+    {
+      "path": "docs/qa/pilot-staleness-20261118/manifest.json",
+      "git_blob": "a14e52cd469e1027699daa88ba316b9e1c4382e4",
+      "bytes": 11156,
+      "sha256": "864b45eb229dfc67343db280bfcd58a895d7bffedea4144e6c9dba0742960ae0"
+    }
+  ],
+  "source_scope": "Historical original results only; not newly executed candidate acceptance. No archived script or target executed."
+}

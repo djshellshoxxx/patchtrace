@@ -333,7 +333,7 @@ class BinDiffSetupPanel(QGroupBox):
 
     def _control(self, widget, key: str):
         widget.setAccessibleName(ACCESSIBLE_NAMES[key])
-        apply_tooltip(widget, f'engine_setup.{key}')  # after the name: it names the combo's line edit and list from it
+        apply_tooltip(widget, f'engine_setup.{key}')
         return widget
 
     def focus_chain(self) -> list[QWidget]:

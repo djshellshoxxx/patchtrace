@@ -12,8 +12,9 @@ import time
 
 from pydantic import ValidationError
 
+from ..intelligence.contracts import MAX_POINTER
 from .alias_catalog import CLIENT_VERSION_PATTERN
-from .contracts import AnalystDecision, ComponentHint, InventoryClaimRef, Record, Sha256, domain_id
+from .contracts import AnalystDecision, ComponentHint, InventoryClaimRef, Record, Sha256, SourceRef, domain_id
 from .errors import KbcIssue
 from .inventory_contracts import CsvInventoryPage
 from .inventory_store import get_inventory
@@ -24,6 +25,7 @@ from .workflow import Event, reduce
 
 MAX_SELECTIONS = 5_000
 MAX_SELECTION_BODY_BYTES = 8_192
+MAX_DECISION_SCALAR_BYTES = 4 * MAX_POINTER  # largest allowed string: a UTF-8 SourceRef pointer
 SELECTION_OP = 'inventory-select'
 
 
@@ -58,33 +60,134 @@ def _require_sources(ws, snapshot):
         raise KbcStoreError('PT-KBC-STALE', 'the advisory sources changed; inspect the scope and select again')
 
 
-def _decisions(ws, investigation):
-    # All writers use canonical model_dump_json. Restrict allocation before JSON
-    # decoding, including multibyte and NUL-containing TEXT. Non-TEXT rows
-    # cannot be trusted to identify their operation and must not silently vanish.
+class _DecisionFields:
+    """Validate a JSON tree while holding only the small header and one SourceRef."""
+
+    def __init__(self, root, body):
+        self.root, self.body = root, body
+        self.fields = {}
+        self.refs_id = self.ref_id = None
+        self.ref = {}
+
+    def _finish_ref(self):
+        if self.ref_id is not None:
+            SourceRef.model_validate(self.ref)
+
+    def add(self, node, parent, key, kind, value):
+        if parent == self.root:
+            if key not in AnalystDecision.model_fields or key in self.fields:
+                raise ValueError('unexpected or repeated decision field')
+            if key == 'refs':
+                if kind != 'array':
+                    raise ValueError('decision refs must be an array')
+                self.refs_id = node
+                self.fields[key] = ()  # validate references separately, never accumulate them
+                return
+            fields = self.fields
+        elif self.refs_id is not None and parent == self.refs_id:
+            self._finish_ref()
+            if type(key) is not int or kind != 'object':
+                raise ValueError('decision refs must contain objects')
+            self.ref_id, self.ref = node, {}
+            return
+        elif self.ref_id is not None and parent == self.ref_id:
+            if key not in SourceRef.model_fields or key in self.ref:
+                raise ValueError('unexpected or repeated reference field')
+            fields = self.ref
+        else:
+            raise ValueError('unexpected nested decision value')
+        if kind != 'text' or type(value) is not str:
+            raise ValueError('decision fields must be bounded strings')
+        fields[key] = value
+
+    def selection(self):
+        self._finish_ref()
+        if AnalystDecision.model_validate(self.fields).op != SELECTION_OP:
+            return None
+        if type(self.body) is not str:
+            raise ValueError('inventory decision exceeds its full-body bound')
+        # The original body, not a reconstructed projection, remains the input
+        # to the existing strict inventory contract and nested selection parser.
+        value = load_json(self.body.encode('utf-8'))
+        decision = AnalystDecision.model_validate_json(json.dumps(value))
+        if decision.op != SELECTION_OP:
+            raise ValueError('ambiguous inventory decision operation')
+        value = load_json(decision.next.encode('utf-8'))
+        return InventorySelection.model_validate_json(json.dumps(value))
+
+
+def _decisions(ws, investigation, *, cancel=None, deadline=None):
+    # Persisted bytes are not proof of canonical serialization. SQLite JSON is
+    # already a core-store dependency. Project only bounded scalars, never the
+    # unbounded refs array, and keep the 8 KiB body cap specific to inventory.
+    deadline = time.monotonic() + 60.0 if deadline is None else deadline
+    _check(cancel, deadline)
     selections = []
+    rows, refusal, guarded, current = None, None, False, None
+
+    def finish():
+        if current is not None:
+            selected = current.selection()
+            if selected is not None:
+                selections.append(selected)
+                if len(selections) > MAX_SELECTIONS:
+                    raise KbcStoreError('PT-KBC-LIMIT', 'this investigation exceeds the inventory selection limit')
+
+    def progress():
+        nonlocal refusal
+        try:
+            _check(cancel, deadline)
+        except KbcStoreError as exc:
+            refusal = exc
+            return 1
+        return 0
+
     try:
+        # This owner-thread workspace has no other progress callback. Cover SQL
+        # work before the first row as well as Python-side streaming checks.
+        ws.db.set_progress_handler(progress, 1000)
+        guarded = True
         rows = ws.db.execute(
-            "SELECT CASE WHEN typeof(body)='text' AND length(CAST(body AS BLOB))<=? THEN body END "
-            'FROM decisions WHERE investigation_id=? '
-            "AND (typeof(body)!='text' OR instr(body, ?) > 0) ORDER BY seq LIMIT ?",
-            (MAX_SELECTION_BODY_BYTES, investigation, '"op":"inventory-select"', MAX_SELECTIONS + 1))
-        for (body,) in rows:
-            if type(body) is not str:
-                raise KbcStoreError('PT-KBC-VERIFY', 'a stored inventory selection is invalid or exceeds its bounds')
-            try:
-                decision = AnalystDecision.model_validate_json(body)
-                if decision.op != SELECTION_OP:
-                    continue
-                value = load_json(decision.next.encode('utf-8'))
-                selected = InventorySelection.model_validate_json(json.dumps(value))
-            except (ValidationError, SourceError, ValueError, RecursionError):
-                raise KbcStoreError('PT-KBC-VERIFY', 'a stored inventory selection is invalid') from None
-            selections.append(selected)
+            "SELECT CASE WHEN typeof(d.seq)='integer' THEN d.seq END, "
+            "CASE WHEN j.parent IS NULL AND typeof(d.body)='text' "
+            'AND length(CAST(d.body AS BLOB))<=? THEN d.body END, '
+            'j.id,j.parent, '
+            "CASE WHEN typeof(j.key)='integer' OR length(CAST(j.key AS BLOB))<=10 THEN j.key END, j.type, "
+            "CASE WHEN j.type='text' AND j.key IN "
+            "('contract','op','prior','next','reason','created_at','doc_id','pointer','assertion') "
+            'AND length(CAST(j.atom AS BLOB))<=? THEN j.atom END '
+            'FROM decisions AS d, json_tree('
+            "CASE WHEN typeof(d.body)='text' AND instr(d.body,char(0))=0 AND json_valid(d.body) "
+            "THEN d.body ELSE 'null' END) AS j "
+            'WHERE d.investigation_id=? ORDER BY d.seq',
+            (MAX_SELECTION_BODY_BYTES, MAX_DECISION_SCALAR_BYTES, investigation))
+        for sequence, body, node, parent, key, kind, value in rows:
+            _check(cancel, deadline)
+            if parent is None:
+                finish()
+                if type(sequence) is not int or key is not None or kind != 'object':
+                    raise ValueError('a stored decision must be a JSON object')
+                current = _DecisionFields(node, body)
+            elif current is None:
+                raise ValueError('a stored decision has no root object')
+            else:
+                current.add(node, parent, key, kind, value)
+        finish()
+    except (ValidationError, SourceError, ValueError, RecursionError):
+        raise KbcStoreError('PT-KBC-VERIFY', 'a stored inventory selection or decision is invalid') from None
     except (sqlite3.Error, UnicodeError):
+        if refusal is not None:
+            raise refusal from None
+        _check(cancel, deadline)
         raise KbcStoreError('PT-KBC-VERIFY', 'stored inventory selections could not be read safely') from None
-    if len(selections) > MAX_SELECTIONS:
-        raise KbcStoreError('PT-KBC-LIMIT', 'this investigation exceeds the inventory selection limit')
+    finally:
+        try:
+            if rows is not None:
+                rows.close()
+        finally:
+            if guarded:
+                ws.db.set_progress_handler(None, 0)
+    _check(cancel, deadline)
     return tuple(selections)
 
 
@@ -189,13 +292,14 @@ def _hint(record, entry, selected):
 
 def selected_hints(svc, ws, rev, scope_id, *, cancel=None):
     """Replay only claims bound to the current product and recorded search scope."""
-    decisions = _decisions(ws, rev.investigation_id)
+    deadline = time.monotonic() + 60.0
+    decisions = _decisions(ws, rev.investigation_id, cancel=cancel, deadline=deadline)
     key = _coverage(rev, scope_id)
     matching = [item for item in decisions if item.scope_id == scope_id and item.coverage_sha256 == key]
     if not matching:
         return ()
     scope, kbs, _ = _scope(svc, ws, rev, scope_id)
-    deadline, cached_id, record, hints = time.monotonic() + 60.0, None, None, []
+    cached_id, record, hints = None, None, []
     for selected in sorted(matching, key=lambda item: item.import_id):
         _check(cancel, deadline)
         if selected.import_id != cached_id:
@@ -228,7 +332,7 @@ def select(svc, investigation, import_id, entry_id, *, product, expected_revisio
         _eligible(record, entry, scope, kbs, asserted=assert_scope)
         selected = InventorySelection(import_id=import_id, entry_id=entry_id, scope_id=product,
                                       coverage_sha256=_coverage(rev, product), asserted_scope=assert_scope)
-        existing = _decisions(ws, investigation)
+        existing = _decisions(ws, investigation, cancel=cancel)
         new = selected not in existing
 
         def guard():

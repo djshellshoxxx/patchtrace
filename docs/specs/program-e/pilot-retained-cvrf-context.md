@@ -1,6 +1,8 @@
 # Pilot: retained CVRF context fallback
 
-Status: approved implementation scope, 2026-11-18. Parent: PIL-integration-plan.md
+Status: approved implementation scope, 2026-11-18; current-source candidate
+implemented and locally qualified, 2026-11-28. Independent/full/platform gates
+remain pending. Parent: PIL-integration-plan.md
 sections 4, 7 and 8; KB source and field-provenance contracts remain authoritative.
 This amendment changes an internal advisory port, not a persisted schema.
 
@@ -42,8 +44,8 @@ small view; it never fabricates CSAF schema, publisher, tracking or raw-path met
 `collect.py` combines the CVE universe and contexts. `service.py` records the adapter's
 optional digest in the existing `PilotInputs.kb_link_digest`, defaulting to `None`.
 
-The separate current-input qualification work owns `pilot/current_inputs.py`,
-`pilot/store.py`, `pilot/cli.py` and `ui_leads.py`. Its follow-up must consume this same
+The current-input integration in `pilot/current_inputs.py`, `pilot/store.py`,
+`pilot/cli.py`, `ui_leads.py` and `report2/adapters.py` must consume this same
 capture/identity seam before the combined feature is qualified as fresh on read.
 
 ## Admission, revision and integrity
@@ -55,6 +57,17 @@ must not be compared with the canonical storage-body digest. Each retained conte
 must match its context-key formula and source document IDs. Fields used as evidence
 must have complete `CardFactRef` bindings to the same CVE, source SHA, document,
 field value and supported original JSON field location.
+
+Strict retained JSON amendment, 2026-11-27 America/Vancouver: after the aggregate
+byte/storage-class preflight and row checksum checks, validate the original bounded
+`body_json` with the existing strict JSON decoder before semantic model admission.
+Duplicate object members at any depth, including equivalent escaped spellings,
+are ambiguous even when the last value would produce a valid context. Non-finite
+numbers, unsupported nesting and invalid Unicode follow the same strict decoder
+contract. Such a row withholds the CVRF fallback with a fixed plain warning and
+cannot revive an older context. Do not alter, repair or rewrite the retained row
+or historical assessment. The shared enrichment reader remains unchanged; valid
+JSON formatting variations and valid context identities retain their behavior.
 
 Select maximum `base_revision` **within each investigation before CVE or pair
 filtering**. Revisions of separate investigations are not comparable. A newer empty

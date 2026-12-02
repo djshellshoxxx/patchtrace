@@ -278,8 +278,9 @@ class EvidencePanel(QWidget):
     probe_requested = Signal()
     status_message = Signal(str)
 
-    def __init__(self, settings=None, parent=None, *, bindiff_setup: bool = True):
+    def __init__(self, settings=None, parent=None, *, bindiff_setup: bool = True, announcer=None):
         super().__init__(parent)
+        self._announcer = announcer
         self.settings = PanelSettings(settings, 'evidence') if isinstance(settings, QSettings) else settings
         # Track G (§16): the BinDiff run setup section; False builds the exact C6 panel (regression baseline).
         self._with_bindiff_setup = bindiff_setup
@@ -393,7 +394,8 @@ class EvidencePanel(QWidget):
         self.loading_bar.setAccessibleName('Loading engine evidence')
         layout.addWidget(self.loading_bar)
         register_gui_tips()  # idempotent; the host has done it already (the StateView buttons use these tips)
-        self.state_view = StateView('evidence.matches', 'Engine evidence matches', parent=page, text_limit=VIEW_LIMIT, multiline=True)
+        self.state_view = StateView('evidence.matches', 'Engine evidence matches', self._announcer,
+                                    parent=page, text_limit=VIEW_LIMIT, multiline=True)
         self.state_view.retry_requested.connect(self.refresh_requested)
         self.state_view.setup_requested.connect(lambda: self.tabs.setCurrentIndex(1))
         self.state_view.copy_requested.connect(self._copy_text)
@@ -457,7 +459,7 @@ class EvidencePanel(QWidget):
         self.engine_checks: dict[str, QCheckBox] = {}
         for engine in SECONDARY_ENGINES:
             box = QCheckBox(ENGINE_NAMES[engine])
-            box.setObjectName('evidence.engine_check')  # the tip id; the accessible id is per engine
+            box.setObjectName('evidence.engine_check')  # Registry lookup stays stable; UIA id is per engine.
             apply_tooltip(box, 'evidence.engine_check', name=f'evidence.engine_check.{engine}')
             box.setAccessibleName(f'Include {ENGINE_NAMES[engine]} in the next run')
             box.toggled.connect(lambda _checked: self._update_run_controls())
@@ -883,7 +885,7 @@ class EvidenceController(ControllerBase):
     def __init__(self, ctx: PanelContext, *, loader: Callable = load_evidence, run_execute: Callable | None = None,
                  run_kw: dict | None = None, probe: Callable | None = None, auto_probe: bool = False,
                  bindiff_kw: dict | None = None):
-        panel = EvidencePanel(ctx.settings)
+        panel = EvidencePanel(ctx.settings, announcer=ctx.shell)
         super().__init__(panel)
         self.panel = panel
         # The concrete port is also the legacy window port: it carries the live service and the window (spec 17).
@@ -1100,8 +1102,13 @@ class EvidenceController(ControllerBase):
             except Exception:  # noqa: BLE001 - an engine that cannot be probed is simply not offered
                 return {}
 
-        self.probe_token = self.tasks.submit('evidence.probe', work, on_result=self._probes_ready)
+        self.probe_token = self.tasks.submit('evidence.probe', work, self._probes_ready, self._probe_failed)
         self.panel.set_run_status('Probing engines (no binary is touched)...')
+
+    def _probe_failed(self, failure) -> None:
+        self.probe_token = None
+        self.probed = False
+        self.panel.set_run_status(f'Engine probe could not run ({failure.text}). Use Probe engines to retry.')
 
     def _probes_ready(self, found: dict) -> None:
         self.probe_token = None
@@ -1154,7 +1161,7 @@ class EvidenceController(ControllerBase):
 
     def _set_run_status(self, message: str) -> None:
         names = ', '.join(ENGINE_NAMES[e] for e in self._unsaved_attempts)
-        warning = f'Attempt records not saved: {names}. ' if names else ''
+        warning = f'Attempt storage unconfirmed: {names}. ' if names else ''
         self.panel.set_run_status(warning + message)
 
     def start_run(self, options: dict) -> None:
@@ -1247,9 +1254,10 @@ class EvidenceController(ControllerBase):
             refused = service_api.persist_outcome(self.port.service, self.run_request, attempt)
             problem = refused
         except Exception as exc:  # noqa: BLE001
-            problem = f'could not store the result: {sanitize_text(type(exc).__name__, 60)}'
+            problem = f'storage error: {sanitize_text(type(exc).__name__, 60)}'
         if problem:
-            self._unsaved_attempts[view.engine] = sanitize_text(f'Attempt not saved: {problem}', 100)
+            label = 'Attempt not saved' if refused else 'Attempt storage unconfirmed'
+            self._unsaved_attempts[view.engine] = sanitize_text(f'{label}: {problem}', 100)
         else:
             self._unsaved_attempts.pop(view.engine, None)
             if successful and view.run is not None and view.match_set is not None:

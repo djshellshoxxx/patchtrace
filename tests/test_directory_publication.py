@@ -1,4 +1,4 @@
-"""Exclusive directory publication with real local files and inert runtime fixtures."""
+"""Exclusive publication of complete project backups on Windows and Linux."""
 from __future__ import annotations
 
 import ctypes
@@ -12,9 +12,8 @@ from threading import Barrier
 from types import SimpleNamespace
 
 import pytest
-from test_offline_bundle import RUNTIME_ID, make_bundle
 
-from patchtrace import offline_bundle, persistence
+from patchtrace import persistence
 from patchtrace.service import ProjectService
 
 
@@ -30,20 +29,14 @@ def staged(tmp_path, name='stage-Δ'):
     return stage
 
 
-@pytest.fixture(params=['backup', 'runtime'])
-def public_operation(request, tmp_path):
-    if request.param == 'backup':
-        service = ProjectService.sample(tmp_path / 'source')
-        destination = tmp_path / 'backup-Δ'
-        try:
-            yield lambda: service.backup(destination), destination, service.root / 'project.sqlite3'
-        finally:
-            service.close()
-    else:
-        archive = make_bundle(tmp_path)
-        plan = offline_bundle.inspect_offline_bundle(archive)
-        root = tmp_path / 'runtime-Δ'
-        yield lambda: offline_bundle.install_offline_bundle(plan, root), root / RUNTIME_ID, archive
+@pytest.fixture
+def public_operation(tmp_path):
+    service = ProjectService.sample(tmp_path / 'source')
+    destination = tmp_path / 'backup-Δ'
+    try:
+        yield lambda: service.backup(destination), destination, service.root / 'project.sqlite3'
+    finally:
+        service.close()
 
 
 def test_public_operations_never_reserve_the_destination(public_operation, monkeypatch):
@@ -83,7 +76,7 @@ def test_public_late_foreign_directory_keeps_its_identity(public_operation, monk
 
     monkeypatch.setattr(publisher, '_native_move', late_owner)
     try:
-        with pytest.raises((OSError, offline_bundle.OfflineBundleError)):
+        with pytest.raises(OSError):
             perform()
         assert identity, 'the actual public operation did not reach native publication'
         info = destination.stat()
@@ -92,15 +85,13 @@ def test_public_late_foreign_directory_keeps_its_identity(public_operation, monk
             assert os.fstat(held[0]).st_nlink > 0
         assert original.read_bytes() == before
         assert not list(destination.parent.glob('.patchtrace-backup-*'))
-        assert not list(destination.parent.glob('.install-*'))
     finally:
         for fd in held:
             os.close(fd)
 
 
-@pytest.mark.parametrize('owner', [persistence, offline_bundle], ids=['backup', 'runtime'])
 @pytest.mark.parametrize('kind', ['empty-directory', 'directory', 'file', 'dangling-link', 'directory-link'])
-def test_existing_destination_entries_are_untouched(tmp_path, owner, kind):
+def test_existing_destination_entries_are_untouched(tmp_path, kind):
     stage = staged(tmp_path)
     destination = tmp_path / 'destination'
     if kind == 'empty-directory':
@@ -122,7 +113,7 @@ def test_existing_destination_entries_are_untouched(tmp_path, owner, kind):
             raise
     before = destination.lstat()
     with pytest.raises(OSError):
-        owner._publish_no_replace(stage, destination)
+        persistence._publish_no_replace(stage, destination)
     after = destination.lstat()
     assert (after.st_dev, after.st_ino, after.st_mode) == (before.st_dev, before.st_ino, before.st_mode)
     assert (stage / 'nested' / 'payload.txt').read_bytes() == b'complete authored payload'

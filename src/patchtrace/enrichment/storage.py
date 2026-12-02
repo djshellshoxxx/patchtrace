@@ -36,9 +36,6 @@ RUN_KIND = 'engine-run'
 RUN_KEEP = 8  # newest engine-run rows kept per (engine, older, newer) group
 MAX_ROW = 32 * 1024 * 1024
 MAX_TOTAL = 128 * 1024 * 1024
-MAX_ENTRY_METADATA_BYTES = 4096
-_ENTRY_TEXT_COLUMNS = ('id', 'kind', 'project_id', 'run_id', 'raw_sha256', 'input_digest',
-                       'status', 'created', 'body_sha256')
 KINDS = frozenset({'signals', 'ranking', 'wil', 'cve-snapshot', 'contextual', 'pipeline', 'secondary-matches',
                    'engine-run',
                    # Reserved for Phase D (docs/plans/phase-d-build-coordination.md); none is in DERIVED_KINDS,
@@ -47,7 +44,7 @@ KINDS = frozenset({'signals', 'ranking', 'wil', 'cve-snapshot', 'contextual', 'p
                    'patch-intent',
                    # Program E (KB integration plan A-5, KEV plan A4): append-only KB investigation revisions
                    # and the Guard-stale KB / KEV context pointers. Again none is in DERIVED_KINDS.
-                   'kb-investigation', 'kb-context', 'kev-context',
+                   'kb-investigation', 'kb-context', 'kb-acquisition', 'kev-context',
                    # Program E (integration owner, AM1): saved searches and the rule-authoring rows. Same rule:
                    # none is in DERIVED_KINDS, so retention never deletes them.
                    'search-saved', 'rule-candidate', 'rule-decision', 'rule-version', 'rule-test',
@@ -230,13 +227,9 @@ class EnrichmentStore:
         self._ready = True
 
     def publish(self, kind: str, guard: Guard, current: Guard, revision: int, status: str,
-                body: dict, entry_id: str, protect: Collection[str] = (), *,
-                protect_owner: bool = False, allow_retention: bool = True) -> Entry:
+                body: dict, entry_id: str, protect: Collection[str] = ()) -> Entry:
         """Store a result; `current` is the guard recomputed from the live project right now.
-        `protect` lists the row ids of the generation being written; the cap fallback never evicts them.
-        Optional cache publication protects the exact existing owner at the write and refuses
-        capacity failures without invoking retention. Existing analysis publishers keep their behavior.
-        """
+        `protect` lists the row ids of the generation being written; the cap fallback never evicts them."""
         if kind not in KINDS:
             raise EnrichmentError('PT-ENRICH-INPUT', f'unknown enrichment kind {kind!r}')
         self.ensure()
@@ -250,40 +243,28 @@ class EnrichmentStore:
         if size > MAX_ROW:
             raise EnrichmentError('PT-ENRICH-LIMIT', 'enrichment result exceeds 32 MiB row limit')
         used = self._db.execute('SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))),0) FROM enrichment_entries '
-                                'WHERE id != ?', (entry_id,)).fetchone()[0]
+                                'WHERE id IS NOT ?', (entry_id,)).fetchone()[0]
         if used + size > MAX_TOTAL:
-            if not allow_retention:
-                raise EnrichmentError('PT-ENRICH-LIMIT', 'project enrichment data would exceed 128 MiB',
-                                      recoverable=True)
             self.make_room(used + size - MAX_TOTAL, current, {entry_id, *protect})
             used = self._db.execute('SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))),0) FROM enrichment_entries '
-                                    'WHERE id != ?', (entry_id,)).fetchone()[0]
+                                    'WHERE id IS NOT ?', (entry_id,)).fetchone()[0]
             if used + size > MAX_TOTAL:
                 raise EnrichmentError('PT-ENRICH-LIMIT', 'project enrichment data would exceed 128 MiB',
                                       recoverable=True)
         stale = guard != current
         created = datetime.now(UTC).isoformat()
         v2_only = kind == RUN_KIND or (isinstance(body, dict) and body.get('contract') == 'secondary/2')
-        owner_predicate = (
-            ' WHERE enrichment_entries.kind=excluded.kind AND enrichment_entries.project_id=excluded.project_id'
-            ' AND enrichment_entries.run_id=excluded.run_id AND enrichment_entries.raw_sha256=excluded.raw_sha256'
-            ' AND enrichment_entries.input_digest=excluded.input_digest'
-            " AND typeof(enrichment_entries.project_revision)='integer'"
-            ' AND enrichment_entries.project_revision BETWEEN 0 AND excluded.project_revision'
-        ) if protect_owner else ''
         with self._db:
             if v2_only:  # additive stamp in the same transaction as the first v2-only row
                 self._db.execute("UPDATE enrichment_meta SET value='2' WHERE key='extension_version' "
                                  "AND CAST(value AS INTEGER) < 2")
-            written = self._db.execute(
+            self._db.execute(
                 'INSERT INTO enrichment_entries(id,kind,project_id,project_revision,run_id,raw_sha256,input_digest,'
                 'status,stale,created,body,body_sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET '
                 'project_revision=excluded.project_revision,status=excluded.status,stale=excluded.stale,'
-                'created=excluded.created,body=excluded.body,body_sha256=excluded.body_sha256' + owner_predicate,
+                'created=excluded.created,body=excluded.body,body_sha256=excluded.body_sha256',
                 (entry_id, kind, guard.project_id, revision, guard.run_id, guard.raw_sha256, guard.input_digest,
                  status, int(stale), created, text, hashlib.sha256(text.encode()).hexdigest()))
-            if protect_owner and written.rowcount != 1:
-                raise EnrichmentError('PT-ENRICH-STALE', 'stored enrichment row owner changed before publication')
         return Entry(entry_id, kind, guard, revision, status, stale, created, body)
 
     def entries(self, kind: str, current: Guard | None = None,
@@ -312,13 +293,13 @@ class EnrichmentStore:
         """Read one exact row with size, integrity and strict-JSON checks.
 
         Unlike entries(), this never materializes unrelated rows in Python. The
-        predicates bound returned bodies and row metadata, not SQLite's internal read/cast costs.
+        predicate bounds returned bodies, not SQLite's internal read/cast costs.
         An existing id owned by another kind is an error, not an absent row safe
         to overwrite.
         """
         if type(max_bytes) is not int or not 0 < max_bytes <= MAX_ROW:
             raise ValueError('invalid enrichment row read limit')
-        if self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='enrichment_entries'").fetchone() is None:
+        if 'enrichment_entries' not in self._tables():
             return None
         size = self._db.execute('SELECT LENGTH(CAST(body AS BLOB)) FROM enrichment_entries WHERE id=?',
                                 (entry_id,)).fetchone()
@@ -326,19 +307,13 @@ class EnrichmentStore:
             return None
         if type(size[0]) is not int or not 0 <= size[0] <= max_bytes:
             raise EnrichmentError('PT-ENRICH-LIMIT', 'stored enrichment row exceeds its byte limit')
-        metadata_size = '+'.join(f'LENGTH(CAST({column} AS BLOB))' for column in _ENTRY_TEXT_COLUMNS)
-        metadata_types = ' AND '.join(f"typeof({column})='text'" for column in _ENTRY_TEXT_COLUMNS)
         row = self._db.execute(
             'SELECT id,kind,project_id,project_revision,run_id,raw_sha256,input_digest,status,stale,created,body,'
-            "body_sha256 FROM enrichment_entries WHERE id=? AND typeof(body)='text'"
-            ' AND LENGTH(CAST(body AS BLOB)) <= ?'
-            f' AND ({metadata_size}) <= ? AND {metadata_types}',
-            (entry_id, max_bytes, MAX_ENTRY_METADATA_BYTES)).fetchone()
+            'body_sha256 FROM enrichment_entries WHERE id=? AND LENGTH(CAST(body AS BLOB)) <= ?',
+            (entry_id, max_bytes)).fetchone()
         if row is None:
-            raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row changed or exceeded metadata bounds')
-        if (row[1] != kind or type(row[3]) is not int or row[3] < 0
-                or type(row[8]) is not int or row[8] not in (0, 1)
-                or type(row[10]) is not str or type(row[11]) is not str
+            raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row changed during bounded read')
+        if (row[1] != kind or type(row[10]) is not str or type(row[11]) is not str
                 or len(row[10].encode('utf-8')) > max_bytes
                 or hashlib.sha256(row[10].encode()).hexdigest() != row[11]):
             raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row identity or integrity is invalid')
@@ -432,29 +407,50 @@ class EnrichmentStore:
 
     def _run_rows(self) -> list[tuple[str, str, int, tuple, bool]]:
         """(id, created, size, group, referenced) for every engine-run row, newest first. A run is
-        referenced when a stored secondary set names it (`run_id`) or it names a stored set."""
+        referenced when a stored secondary set names it (`run_id`) or it names a stored set.
+
+        This scan authorizes deletion only. Unreadable evidence makes reference ownership
+        indeterminate, so offer no runs rather than treating a malformed row as unreferenced.
+        """
+        from ..secondary.contracts import SecondaryMatchSet
+        from ..secondary.runs import EngineRun
+
         rows = self._db.execute(
-            'SELECT id, created, LENGTH(CAST(body AS BLOB)), body FROM enrichment_entries WHERE kind=? '
+            'SELECT id, created, LENGTH(CAST(body AS BLOB)) FROM enrichment_entries WHERE kind=? '
             'ORDER BY created DESC, id DESC', (RUN_KIND,)).fetchall()
+        if not rows or any(type(row[0]) is not str for row in rows):
+            return []
         sets = {r[0] for r in self._db.execute('SELECT id FROM enrichment_entries WHERE kind=?',
                                                ('secondary-matches',))}
+        if any(type(row_id) is not str for row_id in sets):
+            return []
+        project_id = self._project_id()
+        if project_id is None:
+            return []
         named = set()
-        for (body,) in self._db.execute('SELECT body FROM enrichment_entries WHERE kind=?', ('secondary-matches',)):
-            try:
-                run_id = json.loads(body).get('run_id')
-            except ValueError:
-                continue
-            if isinstance(run_id, str):
-                named.add(run_id)
         out = []
-        for row_id, created, size, body in rows:
-            try:
-                doc = json.loads(body)
-                group = (doc.get('engine'), doc.get('older_sha256'), doc.get('newer_sha256'))
-                referenced = row_id in named or doc.get('match_set_id') in sets
-            except (ValueError, AttributeError):
-                group, referenced = (None, None, None), False
-            out.append((row_id, created, size, group, referenced))
+        try:
+            for row_id in sorted(sets):
+                entry = self.entry('secondary-matches', row_id, max_bytes=MAX_ROW)
+                if entry is None or entry.guard.project_id != project_id or entry.body_json is None:
+                    return []
+                match_set = SecondaryMatchSet.model_validate_json(entry.body_json)
+                if match_set.entry_id != row_id:
+                    return []
+                if match_set.run_id is not None:
+                    named.add(match_set.run_id)
+            for row_id, created, size in rows:
+                entry = self.entry(RUN_KIND, row_id, max_bytes=MAX_ROW)
+                if entry is None or entry.guard.project_id != project_id or entry.body_json is None:
+                    return []
+                run = EngineRun.model_validate_json(entry.body_json)
+                if run.run_id != row_id:
+                    return []
+                group = (run.engine, run.older_sha256, run.newer_sha256)
+                referenced = row_id in named or run.match_set_id in sets
+                out.append((row_id, created, size, group, referenced))
+        except (EnrichmentError, ValueError):
+            return []
         return out
 
     def _evictable_runs(self, keep: int) -> list[tuple[str, int]]:
@@ -537,6 +533,8 @@ class EnrichmentStore:
             for row_id, size in self._evictable_runs(1):  # run history is cheap to lose; sets are never offered
                 if freed >= need_bytes:
                     break
+                if row_id in protected:
+                    continue
                 runs.add(row_id)
                 freed += size
             remaining = list(pipes)

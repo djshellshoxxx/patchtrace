@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -21,6 +22,9 @@ from .paths import TIER, TierWError, check_corpus_id, stem
 X64 = 34404
 MIN_FILES = 6
 SALT = 'c9-v1'
+# Match the releaseVersion shape admitted by catalogue.extract_lines. A stored
+# catalogue can be edited after import, so validate again before numeric use.
+_RELEASE_NUMBER = re.compile(r'(?P<major>\d{1,6})\.\d{1,6}')
 
 
 @dataclass(frozen=True)
@@ -75,7 +79,15 @@ def first_in_line(build: CatalogueBuild, line: str, security_only: bool) -> tupl
 
 def line_number(builds: Sequence[CatalogueBuild], line: str) -> int | None:
     """Most common major of releaseVersion among the line's KBs (ties: the smaller)."""
-    majors = Counter(int(k.release.split('.')[0]) for b in builds for k in b.lines.get(line, ()) if k.release)
+    majors: Counter[int] = Counter()
+    for build in builds:
+        for kb in build.lines.get(line, ()):
+            if kb.release is None:
+                continue
+            match = _RELEASE_NUMBER.fullmatch(kb.release)
+            if match is None:
+                raise TierWError('PT-TIERW-INPUT', f'invalid releaseVersion for {kb.kb} in line {line}')
+            majors[int(match.group('major'))] += 1
     if not majors:
         return None
     top = max(majors.values())

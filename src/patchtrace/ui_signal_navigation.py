@@ -10,6 +10,12 @@ def reveal_signal_location(window, location: SourceLocation) -> None:
     try:
         if location.representation != 'decompiled':
             raise EnrichmentError('PT-ENRICH-INPUT', 'Signal navigation supports decompiled locations only.')
+        match = window.current_match()
+        if (match is None or match.run_id != location.run_id
+                or not any((function.id, function.run_id, function.artifact_id) ==
+                           (location.function_id, location.run_id, location.artifact_id)
+                           for function in getattr(match, location.side))):
+            raise EnrichmentError('PT-ENRICH-OWNERSHIP', 'Signal location does not belong to the selected pairing.')
         validate_location(window.project, location)
     except EnrichmentError as exc:
         window.show_error(f'Signal location is unavailable ({exc.code}): {exc.message}'[:300])

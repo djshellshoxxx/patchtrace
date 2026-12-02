@@ -44,7 +44,8 @@ def test_every_interactive_control_of_the_window_has_a_name(main_window):
 
 
 def test_accessible_identifiers_are_unique_in_the_window(main_window):
-    ids = Counter(widget.accessibleIdentifier() for widget in shown(main_window) if widget.accessibleIdentifier())
+    ids = Counter((id(widget.window()), widget.accessibleIdentifier())
+                  for widget in shown(main_window) if widget.accessibleIdentifier())
     assert len(ids) > 100
     assert not {identifier: count for identifier, count in ids.items() if count > 1}
 
@@ -107,3 +108,37 @@ def test_apply_tip_names_nothing_outside_the_table_and_never_a_label(qtbot):
     tips.apply_tip(label, 'job.log')
     assert edit.accessibleName() == '' and label.accessibleName() == ''  # R-N4: a label keeps an empty name
     assert label.accessibleIdentifier() == 'job.log'
+
+
+def test_reapplying_tip_preserves_explicit_combo_child_names(qtbot):
+    combo = QComboBox()
+    combo.setEditable(True)
+    qtbot.addWidget(combo)
+    combo.setAccessibleName('Chosen source')
+    combo.view().setAccessibleName('Sources supplied by this project')
+    combo.lineEdit().setAccessibleName('Source path')
+    for _ in range(2):
+        tips.apply_tip(combo, 'findings.note_target')
+        assert combo.accessibleName() == 'Chosen source'
+        assert combo.view().accessibleName() == 'Sources supplied by this project'
+        assert combo.lineEdit().accessibleName() == 'Source path'
+
+
+def test_new_dock_tab_bar_keeps_existing_names_ids_and_layout_keys(qtbot):
+    from PySide6.QtWidgets import QMainWindow, QTabBar
+
+    from patchtrace.gui.qt.docks import TAB_BAR_NAME, name_tab_bars
+
+    tips.register_gui_tips()
+    window = QMainWindow()
+    qtbot.addWidget(window)
+    first, second = QTabBar(window), QTabBar(window)
+    name_tab_bars(window)
+    before = [(bar.accessibleName(), bar.accessibleIdentifier()) for bar in (first, second)]
+    third = QTabBar(window)
+    name_tab_bars(window)
+    name_tab_bars(window)
+    assert [(bar.accessibleName(), bar.accessibleIdentifier()) for bar in (first, second)] == before
+    assert len({bar.accessibleName() for bar in (first, second, third)}) == 3
+    assert len({bar.accessibleIdentifier() for bar in (first, second, third)}) == 3
+    assert all(bar.objectName() == TAB_BAR_NAME for bar in (first, second, third))

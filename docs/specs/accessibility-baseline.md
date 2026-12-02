@@ -1,6 +1,6 @@
 # Accessibility, keyboard, DPI and localization baseline (SPEC-45)
 
-Status: draft, 2026-10-14. Documents only: this file changes no code and no other file. SPEC-45 is a proposed number (`docs/specs/REGISTRY.md` section 1, rule 6); section 11 gives the registry row. Update 2026-11-04 (slice F-gui-1): R-N1, R-N7 and GUI plan 8.7 R9 hold for the main window with every built panel shown, as automated offscreen gates in `tests/test_gui_a11y_window.py` (the section 2 status note); the dialogs, R-N2 and the AX-M3 check on Windows stay open.
+Status: draft, 2026-10-14. Documents only: this file changes no code and no other file. SPEC-45 is a proposed number (`docs/specs/REGISTRY.md` section 1, rule 6); section 11 gives the registry row.
 
 Basis: `main` = `fd6cdba` (GitHub REST, 2026-10-14; the worktree HEAD is the same commit). Open PRs at that time: #40, #41, #43 (docs) and #51 (draft, research). By title, none touches the GUI files named here `[inf]`: the diffs were not read.
 
@@ -49,26 +49,13 @@ Unnamed `ui.py` controls:
 - Nested in a row container whose label is the container's buddy, so the field has no buddy (9): `ArtifactPathEdit` at `:232` and `:233`, and `:234`, `:354`, `:764`, `:1000`, `:1001`, `:1002`, `:1414`.
 - Helper `plain_view()` viewers (10; the helper at `ui.py:159-164` sets no name): `:192`, `:375`, `:1043`, `:1290`, `:1291`, `:1292`, `:1439`, `:1618`, `:1758`, `:1804`.
 
-Status 2026-11-04 (slice F-gui-1, read at `62a87fa`). An offscreen probe of `MainWindow(ProjectService.sample)` with every built panel shown found 32 enabled interactive controls with no name and about 30 accessible identifiers used more than once. Both are now automated gates in `tests/test_gui_a11y_window.py`; `ui.py` was not edited.
-- Names. `gui/access_names.py` maps tip ids to names for the `ui.py` controls that set none (`job.log`, the `findings.*` controls, `viewer.mode`, `viewer.raw_scope`, `viewer.raw_page`, `viewer.raw_goto`). `gui.tips.apply_tip` fills an empty name from that table, never names a label (R-N4), and names a combo box's drop-down list "<name> options" and its editable line edit. The table headers (`ui_evidence.py`, `ui_inspection.py`) are named like `gui/qt/table.py`. The one exemption is Qt's own QLineEdit clear button, which no application code can name.
-- Identifiers. An inner panel StateView takes `<panel>.body` ids, so it no longer repeats the dock's ids. The KEV notice strip uses `kev.notice*`. Each engine check box, call-graph minimap, leads chip and unified Copy button gets its own id. The dock tab bars keep the objectName `panels.dock_tabs` but are numbered: "Panel tabs", "Panel tabs 2", and ids `panels.dock_tabs`, `panels.dock_tabs.2`.
-- Still open: the dialogs, including the eight "Browse…" buttons (R-N2), and the AX-M3 check of the AutomationId mapping on Windows.
-
 Other findings:
 - Eight buttons share the name "Browse…" (`ui.py:244` x3, `:359`, `:1012` x3, `:1420`): one name, eight targets.
-
 - The detector checkbox is named "enabled" on every row (`ui.py:763`).
 - Accessible descriptions carry all five tooltip fields, flattened, rather than the What line the GUI plan asks for (GUI plan 8.7). `plain_description()` renders What, Why, Effect, Source and Availability (`tooltips.py:30-37`, `:1054-1056`), and `apply_tooltip` sets that text (`:1099`, `:1104-1105`).
 - `plain_tip()` returns HTML (`ui.py:144-146`). It is passed to `setToolTip` on two `PlainLabel`s (`ui.py:591`, `:1995`). Qt uses the tooltip as the description when none is set (`[Q3]` `:336-341`), so these two would expose markup `[inf: not run]`.
 
 ## 3. Accessible names and roles
-
-Consolidation recovery, 2026-11-19: restore the F-gui-1 names and distinct control
-identifiers on the current panel implementations. The saved-query name dialog's
-Save and Cancel controls use dialog-specific identifiers, separate from the
-panel's Save query action. The signing-evidence tree's column header has an
-explicit name. Offscreen tests cover the current window; native Windows
-screen-reader and AutomationId acceptance remain separate.
 
 R-N1 MUST every focusable control has an explicit name, set with `setAccessibleName`: at most 80 characters, a noun phrase, unique among its siblings, and naming its target (GUI plan 8.7, R1). Exempt: QPushButton, QCheckBox, QRadioButton and QAction whose visible text is the name. Form-row buddies stand in for the name only in code that exists today (section 12, question 3); new code sets the name. UI Automation exposes it as the `Name` property `[M3]` (line 33).
 R-N2 MUST names be unique within a window. The eight "Browse…" buttons and the per-row "enabled" boxes fail this. The target goes into the name, for example "Browse for the older artifact".
@@ -79,6 +66,25 @@ R-N6 SHOULD a registry-backed control set `QWidget.accessibleIdentifier` to its 
 R-N7 MUST every table and list have a name, and every table have visible headers and cell text roles (GUI plan 8.7, R3). Unnamed today: `ui.py:333`, `:1355`, `:1796`, `:1809`, `:2799`, `:2815`; `ui_series.py:237` (x2).
 R-N8 MUST every splitter be named "Panel divider" and every tab bar be named (GUI plan 8.7). Unnamed today: `ui.py:986`, `:1288`, `:1598`, `:1599`, `:1741`; `ui_series.py:255`; `ui_evidence.py:728`.
 R-N9 MUST a control's role follow its stock Qt class. A custom-painted item sets `Qt.AccessibleTextRole` (GUI plan 8.7).
+
+### Registry-backed desktop names, 2026-11-27
+
+The shared tooltip application fills an empty accessible name only for the
+registered findings, log and raw-view controls listed in `gui/access_names.py`.
+Existing explicit names take precedence. Named combo boxes also give their
+currently unnamed popup and editable child appropriate names. Existing child
+names are preserved, and repeated application is idempotent. The pure helper
+must not import Qt or replace visible control text, roles, descriptions or IDs.
+Labels keep their existing accessible-name behavior; no fixed name is added to
+status text. Name and popup suffix lengths obey the existing 80-character limit.
+
+Acceptance covers the actual built main window, name/identifier uniqueness,
+editable and noneditable combo children, explicit-name preservation, unnamed
+labels and current tooltip/isolation regressions. Dock tab bars retain the existing
+object name for layout restoration while their names and identifiers are unique
+within the window and stable for each live bar. Reused notice/state controls use
+their owning panel prefix so they do not duplicate the host controls. These offscreen checks qualify
+Qt properties; native Windows assistive technology remains separate acceptance.
 
 ## 4. Keyboard-only operation
 

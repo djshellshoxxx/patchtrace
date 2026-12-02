@@ -37,6 +37,20 @@ def test_foreign_corpus_document_is_refused(tmp_path, capsys, kind, command):
     assert {p: p.read_bytes() for p in root.rglob('*') if p.is_file()} == before
 
 
+@pytest.mark.parametrize('side', ['older', 'newer'])
+def test_pairs_sidecar_foreign_binary_reference_is_refused(tmp_path, capsys, side):
+    root = tmp_path / 'ptcal'
+    prepare(tmp_path, capsys, root)
+    layout = Layout(root)
+    path = layout.pairs(CID)
+    document = json.loads(path.read_bytes())
+    document['pairs'][0][side] = 'tw.foreign-binary'
+    path.write_text(json.dumps(document), encoding='utf-8')
+    code, result = invoke(capsys, root, 'labels', '--corpus-id', CID)
+    assert code == 2 and result['code'] == 'PT-TIERW-INPUT'
+    assert not layout.labels_dir(CID).exists()
+
+
 @pytest.mark.parametrize('field,value', [('sha256', 'f' * 64), ('file_name', 'foreign.dll'),
                                         ('producer', 'ghidra'), ('tier', 'R')])
 def test_foreign_symbol_map_never_replaces_existing_labels(tmp_path, capsys, field, value):
@@ -97,6 +111,7 @@ def test_invalid_audit_report_does_not_replace_previous_evaluation(tmp_path, cap
     step(capsys, root, 'symbols')
     step(capsys, root, 'labels')
     write_matches(root)
+    step(capsys, root, 'labels')
     step(capsys, root, 'evaluate')
     layout = Layout(root)
     layout.report(CID).write_bytes(b'previous committed evaluation\n')

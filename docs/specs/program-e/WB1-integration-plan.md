@@ -1,5 +1,77 @@
 # WB1 integration plan: unified indexed search ("find anything": SQLite FTS5 + RapidFuzz + QCompleter)
 
+## Production stored-source completion (2026-11-28)
+
+The normal CLI and desktop Search paths must supply the existing S8 tool,
+advisory and CVE adapters. A missing provider is not equivalent to a successful
+empty source. The public query, ranking, locator and stored schemas stay the same.
+
+`intelligence/tools/snapshot.py` provides shared, Qt-free owner-thread capture
+for Search and Strings. `capture_tool_sources(service, engines=...)` returns
+independent frozen source values: `latest(engine, side)` supplies the existing
+run/evidence pair, and `admitted(engine, side)` also supplies the retained
+producing run used for cache-hit provenance. Missing produced output returns
+None; malformed, foreign, stale or over-budget output raises `ToolError` when
+that source is requested. Classifiable selected-side failures preserve an
+independently valid opposite side. No store, SQLite connection, live service or
+open file handle survives capture. No tool, provider or analyzed artifact executes.
+`ToolSources.capture_error` and `require_capture()` distinguish a global
+bounded/integrity capture failure from classifiable per-side refusals, so a
+consumer can refuse a whole request without changing its existing per-side policy.
+
+Capture bounds SQLite metadata before projection into Python, then at most
+1,000 rows and 16 MiB of original UTF-8 bodies across the selected kinds. Body
+storage must be TEXT; revision/stale fields must be INTEGER with valid values.
+Original duplicate-member or non-finite JSON and changed metadata/body identity
+refuse capture. Foreign project ownership, staleness and future revisions refuse
+selected-source admission. Metadata and bodies are read from one SQLite read
+snapshot without committing the owner's transaction. The current
+`latest_admitted` ownership, newest-produced selection, evidence identity and
+cache-origin checks remain authoritative. The bounded adapter additionally
+checks producer configuration digests, supported output, raw-path/digest
+identity, and evidence quotas before typed evidence allocation.
+
+All normalized tool and advisory sidecar reads share a 64 MiB aggregate budget.
+They use the existing held-parent/held-file reader with the selected project
+directory identity, strict original JSON, exact pointer identities and declared
+sizes where present. Failed reads consume their reserved allowance; retries
+cannot bypass the aggregate budget. Per-set evidence caps are 200,000 strings,
+20,000 capabilities and 512 environment items. Existing legacy ToolStore and
+EnrichmentStore readers remain unchanged.
+
+`search/wiring.py` binds copied project state and captured sources before a
+worker starts. Ordinary CLI search, build, coverage and saved-query execution
+use this wiring; explicit injected source ports remain supported. The desktop
+captures on the store-owning thread before submitting search/build/coverage.
+Workers receive copied project/root/source values only. Project, orientation,
+row and filesystem changes invalidate reusable captures; a sidecar-dependent
+capture is revalidated before reuse even when no database row changed.
+Late callbacks cannot replace newer state or activate a stale locator.
+Desktop project copies are bounded before allocation to 100,000 visited values,
+64 levels and 16 MiB of conservative text/byte storage. Unsupported values or a
+limit refuse submission with a typed Search error. Every submitted operation
+captures its project/source receipt; the result callback rechecks that receipt
+on the owner thread. A changed source, project or selected service drops the
+completion and requests a fresh search. The receipt bound to visible rows stays
+separate from a pending replacement request and is checked again at navigation.
+Existing cancellation, saved-query generation and project-switch behavior stay
+in force. Store-owning objects cannot be reachable from a worker request.
+
+Unavailable or incomplete sources carry explicit group coverage. An unreadable
+advisory/CVE row cannot become a partial searchable set that implies missing
+text. Production capture failures participate in overall status even when the
+query has no kind filter: a failed relevant retained source makes the result
+partial, including when other sources contain hits. Optional sources that have
+never produced output keep their existing explicit coverage entry; they are
+not promoted to checked empty evidence. Explicit kind filters retain their
+existing relevant-source coverage rule. The generic service accepts captured
+required-group names so this production rule does not change its existing
+core-only/injected source population. Tool absence claims still require comparable admitted runs and complete
+group coverage. Secret redaction and source-specific segment identities remain
+in force. Verification uses authored stored records and synthetic PE bytes,
+including real SQLite and offscreen Qt journeys; native Windows and packaged
+acceptance are separate qualification gates.
+
 Recent-query ingress amendment (2026-11-18 UTC): reject settings text longer than
 65,536 characters before JSON decoding. Invalid or excessively nested JSON reads
 as an empty recent list. This limit admits every serialized 20-query list under
@@ -67,6 +139,14 @@ combination exits 2; store failures exit 3. Delete is idempotent and reports
 `deleted: false` when the row is already absent. Saved run returns the ordinary
 `SearchResult` and existing search exit codes. Query/filter flags cannot silently
 override a saved run. Listing or editing saved data does not require FTS5.
+
+### Search cancellation amendment (2026-11-20)
+
+Cancel ends pending input debounce as well as active search, index-build and
+coverage tasks. Text already present in the editor stays available, but a timer
+scheduled before cancellation must not submit it afterward. A subsequent edit,
+Enter, or other explicit search action can start a new request normally. Earlier
+results remain available under the existing cancellation presentation.
 
 Acceptance requires mode/filter round trips, legacy/corrupt rows, actual
 owner-thread project save/reopen, stale-dialog and deleted-selection refusal,
@@ -333,6 +413,7 @@ patchtrace search PROJECT --anchors-from CVE-ID [--json]    # S10
 
 **Tooltips and accessibility**
 - Registry ids (What/Why/Effect/Source/Availability, no `<` `>`): `search.dock`, `search.action`, `search.query`, `search.side`, `search.kinds`, `search.scope`, `search.mode`, `search.sort`, `search.save`, `search.saved`, `search.rebuild`, `search.coverage`, `search.table`, `search.detail`, `search.goto`, `search.other_side`, `search.copy`; templates `search.row`, `search.suggestion`, `search.coverage_row`.
+- Header help (2026-11-20): `search.col.{side,kind,match,where,change,why}` describes the six existing result columns through `ColumnSpec.tip_id`. It is available on prepared empty and populated tables as escaped `ToolTipRole` text. Display and accessible header labels stay unchanged. Side includes recorded function counterparts and does not prove the query matched both builds; Kind and Match describe the first evidence item; Where identifies its location and may borrow a known counterpart RVA when the first item has no address. Change describes recorded pairing/presence context; Why summarizes up to two ranking reasons or the first item's match reasons, without a correctness score. Opening a lead continues to validate its recorded locator. The actual-header registry audit must activate Search through the host rather than exempting the six ids. No query, result, sort, navigation, copy, or stored-data behavior changes.
 - Accessible names (short, localized [F25]): "Search query", "Search side", "Search kinds", "Search scope", "Search mode", "Search sort order", "Search results", "Selected result details"; `accessibleIdentifier` = tip id is rule R9 (GUI plan). Status text is announced through `ctx.announce` (GUI plan F6), not by `setText` on an empty accessible name (C6 rule). `AccessibleTextRole` per row: "<kind> in <side>: <title>; <where>; <change>; <why>". 2 px focus ring; contrast test reused from `ui_evidence`.
 - Windows exposure is UI Automation [F19]; Narrator/NVDA, 125/150/200% DPI and High Contrast are owner gates [unverified here; Microsoft Learn blocked].
 
@@ -394,70 +475,3 @@ Windows pitfalls (roadmap checklist plus search-specific): CRLF in goldens (`.gi
 8. Group leads by pairing by default? Default yes; `--no-group` and a toggle show raw evidence rows.
 9. Strings beyond 256 chars (tool evidence stores only `display_value`)? Default: search the stored prefix and flag `truncated`.
 10. Search for N-way series projects? Default: per pair project only; chain position appears in `PairExpansion.series` when `series.json` is present.
-
-## Stored-source integration recovery (November 19, 2026)
-
-The production CLI and dock connect the existing S8 source factories through
-`search/wiring.py`, recovered from `33e7e338` with the following current
-boundaries. The six stored tool groups (FLOSS, capa and Detect It Easy, each
-side), advisories and CVE snapshots appear in coverage even when unavailable.
-No source is fetched and no tool or target is run by search. Explicitly injected
-source ports retain their existing path, including saved-query callers.
-
-The Qt-free row and tool-evidence admission lives in the shared
-`intelligence/tools/snapshot.py` module. Its public
-`capture_tool_sources(service, engines=(...))` entry point returns `ToolSources`:
-`latest(engine, side)` returns the validated run and evidence, returns `None`
-when no produced run exists, and raises `ToolError` for unreadable or foreign
-newest evidence. It holds no service, store or connection. Search adds its own
-advisory/CVE groups; Strings may turn captured FLOSS values into its worker input
-without duplicating the admission or reaching the store from a worker.
-Requesting a tool omitted from the captured engine selection is refused; an
-unread source cannot masquerade as missing output.
-
-Stored rows are captured on the project's owning thread before dispatch. The
-capture bounds row metadata before loading bodies: at most 1000 rows and 16 MiB
-of serialized bodies across the selected source kinds. Each fetched body must
-match its recorded byte count, SHA-256 and project guard; malformed, duplicate-
-key, nonfinite or excessively nested JSON is unavailable evidence. The copied
-project is independently bounded to 100,000 nodes, depth 64 and a conservative
-16 MiB text/byte budget before a deep copy. A worker receives only the copied
-project, root and immutable source values, never a service, store or SQLite
-connection. Existing saved-query storage and service ownership remain on the
-owner thread.
-
-Stored tool sidecars use the current owned regular-file reader, require their
-canonical content-addressed path, byte count and SHA-256, and share a 64 MiB
-sidecar read budget with advisory reads in one capture. Current artifact hashes,
-engine, side, cache key and configuration must bind a produced run to its
-evidence. A corrupt newest produced run is unavailable rather than falling back
-to an older run and implying current absence. Advisory warnings make that
-source group unavailable rather than presenting a partial retained set as
-complete. Other independently readable groups remain usable.
-Evidence collections are admitted before model construction under the current
-tool producer limits: 200,000 strings, 20,000 capabilities and 512 environment
-records per set. Unknown top-level fields are refused before model allocation.
-A recorded raw-output path must be the canonical engine/digest filename for the
-run's `stdout_digest`. This is a consistency check on recorded provenance, not
-a re-read or native-execution attestation of raw stdout. Cache-hit runs and empty
-FLOSS output may lack raw-output metadata; no new raw digest is invented for them.
-
-The stored run row's id, reserved guard, artifact hash, cache key and status must
-agree with its typed body. Evidence rows must have their recomputed content id,
-matching guard and successful publication status. Stale rows and rows from a
-future project revision are refused. Configuration and cache digests are
-recomputed from the retained manifest and options using the current producer
-identity functions; matching declared digests alone are insufficient. A sidecar
-pointer's complete producer header and counts must match its verified inner
-document. Run status and evidence counts must agree with the retained set.
-Ordinary output binds the exact producing run id. A cache hit may retain an
-earlier set only when its original non-cache producing run remains present and
-has compatible artifact, side, engine, manifest identity, options, status and
-counts. These are consistency checks on retained records; they do not attest
-that an external executable ran or authenticate a deliberately rewritten store.
-
-An inline-only successful snapshot may be reused while the project identity,
-revision and SQLite modification counters remain unchanged. Sidecar-dependent
-or failed captures are revalidated, so external file mutation or repair cannot
-be hidden by a row-metadata cache. These bounds make allocation finite; native
-Windows accessibility and large-project responsiveness remain separate gates.

@@ -45,13 +45,6 @@ the diagnostic tail is replaced only for display and the result remains
 `PT-SECONDARY-RUN`. This diagnostic conversion never makes stdout eligible for parsing
 or changes the bytes used to identify a successful result.
 
-Diagnostic truncation first selects a bounded input suffix, then encodes display
-text and discards any incomplete UTF-8 prefix at the byte boundary. Replacement
-characters must not expand the displayed tail past its byte limit. Successful
-fallback text whose character count already exceeds the stdout budget is refused
-before allocating its encoded copy; smaller text still receives the exact UTF-8
-byte check. These are parser/diagnostic controls, not native-engine qualification.
-
 Version components use one to nine ASCII decimal digits each. Malformed or oversized
 versions make the capability probe unsupported, without integer-conversion errors.
 This bounds parsing only; versions accepted by the existing ≥ 0.9.0 policy keep

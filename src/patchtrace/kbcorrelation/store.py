@@ -27,9 +27,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
-from ..input_readers import HeldInput, InputReadError, PairInputReaders
 from ..owned_publication import (
     OwnedPublicationError,
     directory_anchor,
@@ -38,6 +37,7 @@ from ..owned_publication import (
     verify_anchor,
 )
 from ..persistence import creation_directory_available
+from .acquisition_evidence import AcquisitionEvidence, canonical, read_evidence
 from .contracts import (
     AnalystDecision,
     Attempt,
@@ -85,37 +85,6 @@ _DDL = (
     *(f'CREATE TRIGGER {t}_{op.lower()} BEFORE {op} ON {t} BEGIN SELECT RAISE(ABORT, \'append-only\'); END'
       for t in ('revisions', 'attempts', 'decisions') for op in ('UPDATE', 'DELETE')),
 )
-
-# Supported v1 base format: WITHOUT ROWID flag and full table_xinfo columns
-# (name, declared type, NOT NULL, primary-key ordinal, hidden/generated flag).
-# This is format admission, not a certification of constraints, triggers or rows.
-_BASE_LAYOUT = {
-    'meta': (0, (('key', 'TEXT', 0, 1, 0), ('value', 'TEXT', 1, 0, 0))),
-    'docs': (0, (('doc_id', 'TEXT', 0, 1, 0), ('kind', 'TEXT', 1, 0, 0),
-                 ('sha256', 'TEXT', 1, 0, 0), ('release_id', 'TEXT', 0, 0, 0),
-                 ('current_release_date', 'TEXT', 0, 0, 0), ('retrieved_at', 'TEXT', 1, 0, 0),
-                 ('size', 'INTEGER', 1, 0, 0), ('body', 'TEXT', 1, 0, 0))),
-    'segments': (1, (('doc_id', 'TEXT', 1, 1, 0), ('name', 'TEXT', 1, 2, 0),
-                     ('rows', 'INTEGER', 1, 0, 0))),
-    'coverage': (0, (('coverage_id', 'TEXT', 0, 1, 0), ('body', 'TEXT', 1, 0, 0))),
-    'kbs': (0, (('id', 'INTEGER', 0, 1, 0), ('name', 'TEXT', 1, 0, 0))),
-    'cves': (0, (('id', 'INTEGER', 0, 1, 0), ('name', 'TEXT', 1, 0, 0))),
-    'products': (0, (('id', 'INTEGER', 0, 1, 0), ('name', 'TEXT', 1, 0, 0))),
-    'edges': (1, (('kb', 'INTEGER', 1, 1, 0), ('cve', 'INTEGER', 1, 2, 0),
-                  ('product', 'INTEGER', 1, 3, 0), ('doc', 'TEXT', 1, 4, 0),
-                  ('ptr', 'TEXT', 1, 5, 0), ('rel', 'TEXT', 1, 6, 0), ('fixed_build', 'TEXT', 0, 0, 0))),
-    'investigations': (0, (('investigation_id', 'TEXT', 0, 1, 0), ('created', 'TEXT', 1, 0, 0),
-                          ('current_revision', 'INTEGER', 1, 0, 0))),
-    'revisions': (1, (('investigation_id', 'TEXT', 1, 1, 0), ('revision', 'INTEGER', 1, 2, 0),
-                      ('body', 'TEXT', 1, 0, 0), ('body_sha256', 'TEXT', 1, 0, 0),
-                      ('created', 'TEXT', 1, 0, 0))),
-    'attempts': (0, (('seq', 'INTEGER', 0, 1, 0), ('investigation_id', 'TEXT', 1, 0, 0),
-                     ('body', 'TEXT', 1, 0, 0))),
-    'decisions': (0, (('seq', 'INTEGER', 0, 1, 0), ('investigation_id', 'TEXT', 1, 0, 0),
-                      ('body', 'TEXT', 1, 0, 0))),
-    'journal': (0, (('op_id', 'TEXT', 0, 1, 0), ('state', 'TEXT', 1, 0, 0),
-                    ('body', 'TEXT', 1, 0, 0), ('updated', 'TEXT', 1, 0, 0))),
-}
 
 
 class KbcStoreError(Exception):
@@ -177,31 +146,14 @@ def _json(model: Contract) -> str:
     return model.model_dump_json()
 
 
-def _check_existing_layout(db: sqlite3.Connection) -> None:
-    for name, (without_rowid, columns) in _BASE_LAYOUT.items():
-        table = db.execute("SELECT type,ncol,wr,strict FROM pragma_table_list(?) "
-                           "WHERE schema='main' LIMIT 2", (name,)).fetchall()
-        actual = db.execute('SELECT name,type,"notnull",pk,hidden FROM pragma_table_xinfo(?, \'main\') '
-                            'ORDER BY cid LIMIT ?', (name, len(columns) + 1)).fetchall()
-        if table != [('table', len(columns), without_rowid, 0)] or actual != list(columns):
-            raise KbcStoreError('PT-KBC-STORAGE', 'the workspace database has an unsupported base layout',
-                                recoverable=False)
-
-
 class WorkspaceStore:
     def __init__(self, root: Path, *, create: bool = True, limits: KbcLimits = DEFAULT_LIMITS,
-                 fault: Fault | None = None, clock: ClockPort | None = None,
-                 open_mode: Literal['normal', 'existing'] = 'normal'):
-        if type(open_mode) is not str or open_mode not in ('normal', 'existing'):
-            raise KbcStoreError('PT-KBC-INPUT', 'the workspace open mode is invalid', recoverable=False)
+                 fault: Fault | None = None, clock: ClockPort | None = None):
         self.root = Path(root)
         self.limits = limits
         self.fault = fault or (lambda point: None)
         self.clock: ClockPort = clock or SystemClock()
         self.read_only = False
-        if open_mode == 'existing':
-            self._open_existing()
-            return
         path = self.root / DB_NAME
         if not path.is_file():
             if not create:
@@ -215,14 +167,12 @@ class WorkspaceStore:
             self._object_anchor = directory_anchor(self._object_root)
         except (OSError, OwnedPublicationError) as exc:
             raise KbcStoreError('PT-KBC-STORAGE', 'the workspace root cannot be held and verified') from exc
-        self.db = None
         try:
             self.db = sqlite3.connect(path, timeout=5, isolation_level=None)
             self.db.execute('PRAGMA busy_timeout=5000')
             version = self.db.execute('PRAGMA user_version').fetchone()[0]
             if version > SCHEMA_VERSION:
                 self.db.close()
-                self.db = None
                 self.db = sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=5,
                                           isolation_level=None)   # resolve: a relative root has no file URI (#105)
                 self.read_only = True
@@ -230,64 +180,14 @@ class WorkspaceStore:
                 self._create()
             if not self.read_only:
                 self.db.execute('PRAGMA journal_mode=WAL')
-            try:
-                verify_anchor(self._object_anchor)
-            except (OSError, OwnedPublicationError) as exc:
-                raise KbcStoreError('PT-KBC-STORAGE',
-                                    'the workspace root changed while opening its database') from exc
-        except BaseException as exc:
-            failure = exc
-            if isinstance(exc, sqlite3.Error):
-                failure = KbcStoreError('PT-KBC-STORAGE', 'the workspace database cannot be opened',
-                                        details={'sqlite': type(exc).__name__})
-            if self.db is not None:
-                try:
-                    self.db.close()
-                except BaseException:
-                    failure.add_note('Workspace connection cleanup failed; resources may remain.')
-            if failure is not exc:
-                raise failure from exc
-            raise
-
-    def _open_existing(self) -> None:
+        except sqlite3.Error as exc:
+            raise KbcStoreError('PT-KBC-STORAGE', 'the workspace database cannot be opened',
+                                details={'sqlite': type(exc).__name__}) from exc
         try:
-            self._object_root = self.root.resolve(strict=True)
-            self._object_anchor = directory_anchor(self._object_root)
+            verify_anchor(self._object_anchor)
         except (OSError, OwnedPublicationError) as exc:
-            raise KbcStoreError('PT-KBC-STORAGE', 'the workspace root cannot be held and verified') from exc
-        db = None
-        try:
-            # The first connection cannot create a replacement after a path check.
-            uri = (self._object_root / DB_NAME).as_uri() + '?mode=rw'
-            db = sqlite3.connect(uri, uri=True, timeout=5, isolation_level=None)
-            db.execute('PRAGMA busy_timeout=5000')
-            version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version > SCHEMA_VERSION:
-                raise KbcStoreError('PT-KBC-UNSUPPORTED', 'the workspace database version is unsupported',
-                                    recoverable=False)
-            if version != SCHEMA_VERSION:
-                raise KbcStoreError('PT-KBC-STORAGE', 'the workspace database is not initialized',
-                                    recoverable=False)
-            _check_existing_layout(db)
-            try:
-                verify_anchor(self._object_anchor)
-            except (OSError, OwnedPublicationError) as exc:
-                raise KbcStoreError('PT-KBC-STORAGE',
-                                    'the workspace root changed while opening its database') from exc
-            self.db = db
-        except BaseException as exc:
-            failure = exc
-            if isinstance(exc, sqlite3.Error):
-                failure = KbcStoreError('PT-KBC-STORAGE', 'the workspace database cannot be opened',
-                                        details={'sqlite': type(exc).__name__})
-            if db is not None:
-                try:
-                    db.close()
-                except BaseException:
-                    failure.add_note('Workspace connection cleanup failed; resources may remain.')
-            if failure is not exc:
-                raise failure from exc
-            raise
+            self.db.close()
+            raise KbcStoreError('PT-KBC-STORAGE', 'the workspace root changed while opening its database') from exc
 
     def _create(self) -> None:
         self.db.execute('BEGIN IMMEDIATE')
@@ -297,12 +197,8 @@ class WorkspaceStore:
                     self.db.execute(statement)
                 self.db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
             self.db.execute('COMMIT')
-        except BaseException as exc:
-            try:
-                if self.db.in_transaction:
-                    self.db.execute('ROLLBACK')
-            except BaseException:
-                exc.add_note('Workspace initialization rollback failed; resources may remain.')
+        except BaseException:
+            self.db.execute('ROLLBACK')
             raise
 
     def close(self) -> None:
@@ -335,12 +231,9 @@ class WorkspaceStore:
             result = work(self.db)
             self.db.execute('COMMIT')
             return result
-        except BaseException as exc:
-            try:
-                if self.db.in_transaction:
-                    self.db.execute('ROLLBACK')
-            except BaseException:
-                exc.add_note('Workspace transaction rollback failed; close the workspace before reuse.')
+        except BaseException:
+            if self.db.in_transaction:
+                self.db.execute('ROLLBACK')
             raise
 
     # ------------------------------------------------------------------------------------------ objects
@@ -633,38 +526,15 @@ class AttachRequest:
     source_shas: tuple[str, ...] = ()
     plan_sha: str | None = None
     selected_product: ProductScope | None = None
+    acquisition_evidence: AcquisitionEvidence | None = None
 
 
-def _check_input_readers(readers: PairInputReaders | None, older: str, newer: str) -> None:
-    if readers is not None:
-        readers.checkpoint(0)
-        readers.older.check(Path(older))
-        readers.newer.check(Path(newer))
-        readers.checkpoint(0)
-
-
-def _reader_options(readers: PairInputReaders | None) -> tuple[dict, dict]:
-    return ({}, {}) if readers is None else ({'reader': readers.older}, {'reader': readers.newer})
-
-
-def _input_block(handle, *, held: bool) -> bytes:
-    block = handle.read(1 << 20)
-    if held and (type(block) is not bytes or len(block) > 1 << 20):
-        raise InputReadError('invalid')
-    return block
-
-
-def _file_sha(path: str, *, reader: HeldInput | None = None) -> str:
+def _file_sha(path: str) -> str:
     digest = hashlib.sha256()
-    target = Path(path)
     try:
-        if reader is not None:
-            reader.check(target)
-        with (open(path, 'rb') if reader is None else reader.open_reader(target)) as handle:
-            for block in iter(lambda: _input_block(handle, held=reader is not None), b''):
+        with open(path, 'rb') as handle:
+            for block in iter(lambda: handle.read(1 << 20), b''):
                 digest.update(block)
-        if reader is not None:
-            reader.check(target)
     except OSError as exc:
         raise KbcStoreError('PT-KBC-VERIFY', 'an input file cannot be read', details={'errno': exc.errno}) from exc
     return digest.hexdigest()
@@ -677,11 +547,9 @@ def _revision_of(body: dict) -> InvestigationRevision:
 class ProjectAttachment:
     """Two-phase, journalled attach of an investigation to a new project; ``attach`` and ``resume`` share one path."""
 
-    def __init__(self, workspace: WorkspaceStore, project: ProjectPort, *,
-                 input_readers: PairInputReaders | None = None):
+    def __init__(self, workspace: WorkspaceStore, project: ProjectPort):
         self.ws = workspace
         self.project = project
-        self._input_readers = input_readers
         self.fault = workspace.fault
         self.clock = workspace.clock
 
@@ -705,6 +573,10 @@ class ProjectAttachment:
                 code='PT-KBC-STATE', message='there is no such attach operation'),))
         state, body = found
         try:
+            evidence = self._acquisition(body, op_id=op_id)  # validate optional evidence before any resume mutation
+            continuing = state != 'done' or (body['link_state'] == 'context-pending' and context)
+            if continuing and evidence is not None and evidence.source.replay is not None:
+                self.project.validate_acquisition_source(evidence.as_bytes(), project_id=body.get('project_id'))
             if state == 'done':
                 if body['link_state'] == 'context-pending' and context:
                     body = self._attach_context(op_id, body, context)
@@ -723,10 +595,37 @@ class ProjectAttachment:
         r = request.revision
         return domain_id('kbc.attach', 1, {
             'inv': r.investigation_id, 'revision': r.revision, 'pair': request.pair_id, 'older': request.older_sha,
-            'newer': request.newer_sha, 'directory': Path(request.directory).resolve().as_posix()})
+            'newer': request.newer_sha, 'directory': Path(request.directory).resolve().as_posix(),
+            **({'acquisition_id': request.acquisition_evidence.evidence_id}
+               if request.acquisition_evidence is not None else {})})
+
+    @staticmethod
+    def _acquisition(body: dict, *, op_id: str | None = None) -> AcquisitionEvidence | None:
+        if 'acquisition_evidence' not in body and 'acquisition_id' not in body:
+            return None  # legacy journals and ordinary local imports have no acquisition provenance
+        try:
+            evidence = read_evidence(canonical(body['acquisition_evidence']))
+            if evidence.evidence_id != body['acquisition_id']:
+                raise ValueError('journal acquisition identity differs')
+            revision = _revision_of(body)
+            if type(body['base']) is not int or not 1 <= body['base'] <= revision.revision or (
+                    revision.selected_pair_id != body['pair_id']):
+                raise ValueError('journal acquisition revision differs')
+            evidence.check_owner(investigation_id=revision.investigation_id, base_revision=body['base'],
+                                 pair_id=body['pair_id'], older_sha=body['older_sha'], newer_sha=body['newer_sha'],
+                                 scope_id=revision.selected_scope_id)
+            expected_operation = domain_id('kbc.attach', 1, {
+                'inv': revision.investigation_id, 'revision': body['base'], 'pair': body['pair_id'],
+                'older': body['older_sha'], 'newer': body['newer_sha'], 'directory': body['directory'],
+                'acquisition_id': evidence.evidence_id})
+            if op_id is not None and op_id != expected_operation:
+                raise ValueError('journal operation does not bind this acquisition evidence')
+            return evidence
+        except (ValueError, KeyError, TypeError, RecursionError):
+            raise KbcStoreError('PT-KBC-VERIFY', 'the journal acquisition evidence is invalid or belongs elsewhere'
+                                ) from None
 
     def _begin(self, op_id: str, request: AttachRequest) -> None:
-        _check_input_readers(self._input_readers, request.older_path, request.newer_path)
         current = self.ws.current_revision(request.revision.investigation_id)
         if current is None or current.revision != request.revision.revision or current.state != 'BYTES_VERIFIED':
             raise KbcStoreError('PT-KBC-STALE', 'attach needs the current BYTES_VERIFIED revision')
@@ -736,37 +635,39 @@ class ProjectAttachment:
             raise KbcStoreError('PT-KBC-INPUT', 'the captured product must match the product-only investigation')
         if request.older_sha == request.newer_sha:
             raise KbcStoreError('PT-KBC-VERIFY', 'the two sides are the same bytes')
-        files = ((request.older_path, request.older_sha), (request.newer_path, request.newer_sha))
-        for (path, sha), options in zip(files, _reader_options(self._input_readers), strict=True):
-            if _file_sha(path, **options) != sha:
+        for path, sha in ((request.older_path, request.older_sha), (request.newer_path, request.newer_sha)):
+            if _file_sha(path) != sha:
                 raise KbcStoreError('PT-KBC-VERIFY', 'an input file does not match its verified SHA-256')
         directory = Path(request.directory)
         if not creation_directory_available(directory):
             raise KbcStoreError('PT-KBC-STORAGE', 'the project directory exists and is not empty')
         for sha in request.source_shas:
             self.ws.read_object(sha)  # fail before any side effect if a source object is damaged
-        _check_input_readers(self._input_readers, request.older_path, request.newer_path)
-        self.ws.journal_put(op_id, 'intent', {
+        body = {
             'state': 'intent', 'directory': directory.resolve().as_posix(), 'older_path': request.older_path,
             'newer_path': request.newer_path, 'older_sha': request.older_sha, 'newer_sha': request.newer_sha,
             'pair_id': request.pair_id, 'plan_sha': request.plan_sha, 'source_shas': list(request.source_shas),
             **({'selected_product': request.selected_product.model_dump(mode='json')}
                if request.selected_product is not None else {}),
+            **({'acquisition_id': request.acquisition_evidence.evidence_id,
+                'acquisition_evidence': request.acquisition_evidence.model_dump(mode='json')}
+               if request.acquisition_evidence is not None else {}),
             'revision': request.revision.model_dump(mode='json'), 'base': request.revision.revision,
             'cas_created': False, 'cas_final': False, 'project_id': None, 'project_revision': None,
-            'link_state': None, 'interrupted': False})
+            'link_state': None, 'interrupted': False}
+        evidence = self._acquisition(body, op_id=op_id)
+        if evidence is not None and evidence.source.replay is not None:
+            self.project.validate_acquisition_source(evidence.as_bytes())
+        self.ws.journal_put(op_id, 'intent', body)
 
     def _create(self, op_id: str, body: dict) -> dict:
         # Re-verify: a resume may run long after the intent was written.
-        _check_input_readers(self._input_readers, body['older_path'], body['newer_path'])
-        files = ((body['older_path'], body['older_sha']), (body['newer_path'], body['newer_sha']))
-        for (path, sha), options in zip(files, _reader_options(self._input_readers), strict=True):
-            if _file_sha(path, **options) != sha:
+        for path, sha in ((body['older_path'], body['older_sha']), (body['newer_path'], body['newer_sha'])):
+            if _file_sha(path) != sha:
                 raise KbcStoreError('PT-KBC-VERIFY', 'an input file changed since it was verified')
-        _check_input_readers(self._input_readers, body['older_path'], body['newer_path'])
         try:
             made = self.project.create_project(body['older_path'], body['newer_path'], directory=body['directory'])
-        except (KbcStoreError, InputReadError):
+        except KbcStoreError:
             raise
         except Exception as exc:
             raise KbcStoreError('PT-KBC-STORAGE', 'the project could not be created',
@@ -850,6 +751,9 @@ class ProjectAttachment:
     def _write_sidecars(self, body: dict) -> None:
         directory = Path(body['directory'])
         rev = _revision_of(body)
+        evidence = self._acquisition(body)
+        if evidence is not None:
+            self.project.write_acquisition_sidecar(body['project_id'], evidence.as_bytes())
         budget = self.ws.limits.project_sources_bytes
         sources = directory / 'kb' / 'sources'
         used = sum(p.stat().st_size for p in sources.glob('*.json.gz')) if sources.is_dir() else 0
@@ -880,6 +784,10 @@ class ProjectAttachment:
             self.fault('attach_before_row')
             self.project.put_row(body['project_id'], 'kb-investigation', f'{rev.investigation_id}:{rev.revision}',
                                  _json(rev).encode())
+            evidence = self._acquisition(body)
+            if evidence is not None:
+                self.fault('attach_before_row')
+                self.project.put_row(body['project_id'], 'kb-acquisition', evidence.evidence_id, evidence.as_bytes())
             for key, data in context:
                 self.fault('attach_before_row')
                 self.project.put_row(body['project_id'], 'kb-context', key, data)

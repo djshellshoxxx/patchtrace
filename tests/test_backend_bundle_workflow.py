@@ -13,11 +13,11 @@ yaml = pytest.importorskip('yaml')
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / '.github' / 'workflows' / 'backend-bundle.yml'
 ALLOWED_ACTIONS = {
-    'actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830',
     'actions/checkout@11d5960a326750d5838078e36cf38b85af677262',
-    'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093',
     'actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065',
     'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
+    'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093',
+    'actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830',
     'ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756',
 }
 JOB_IDS = {'pin', 'vrfy', 'bld-win', 'acc-win', 'bld-lin', 'acc-lin', 'pub'}
@@ -61,7 +61,7 @@ def test_least_privilege_permissions(doc):
     assert doc['permissions'] == {'contents': 'read'}
     writers = [j for j, job in doc['jobs'].items() if 'permissions' in job]
     assert writers == ['pub']
-    assert doc['jobs']['pub']['permissions'] == {'contents': 'write', 'actions': 'read'}
+    assert doc['jobs']['pub']['permissions'] == {'contents': 'write'}
 
 
 def test_actions_pinned_like_other_workflows(doc):
@@ -97,7 +97,11 @@ def test_pin_verify_job_is_ubuntu_pinned_and_uploads_evidence(doc):
     assert job['runs-on'] == 'ubuntu-latest' and job['needs'] == 'pin'
     assert "needs.pin.outputs.verify == 'true'" in job['if'] and 'permissions' not in job
     text = all_run_text(job)
-    assert re.search(r"pip install 'sigstore==\d+\.\d+\.\d+'", text)
+    install = next(s for s in steps(job) if s.get('name') == 'Install the Sigstore client (pinned)')
+    assert install['run'] == (
+        'python -m pip install --require-hashes --only-binary=:all: '
+        '-r tools/requirements-sigstore-ci.lock'
+    )
     assert 'verify_backend_pins.py verify' in text and 'cat pin-verify.json' in text
     up = [s for s in steps(job) if s.get('uses', '').startswith('actions/upload-artifact')]
     assert up and up[0]['if'] == 'always()' and up[0]['with']['name'] == 'pin-verify'
@@ -157,13 +161,9 @@ def test_publish_is_prerelease_only_and_fails_loudly(doc):
     assert "needs.acc-win.result == 'success'" in condition and "needs.acc-lin.result == 'success'" in condition
     assert '!cancelled()' in condition
     text = all_run_text(pub)
-    assert '--prerelease' in text and 'release_qualification.py' in text
+    assert '--prerelease' in text and 'isPrerelease' in text
     assert 'refusing to touch it' in text  # an existing final release is never modified
-    assert '--clobber' not in text and 'publication completion is unverified' in text
-    publisher = next(s for s in steps(pub) if 'gh release create' in s.get('run', ''))
-    assert publisher['env']['RELEASE_EXISTS'] == '${{ steps.qualification.outputs.release_exists }}'
-    assert 'if [ "$RELEASE_EXISTS" = false ]' in publisher['run']
-    assert 'elif [ "$RELEASE_EXISTS" != true ]' in publisher['run']
+    assert '--clobber' in text and 'Nothing' in text
     assert 'secrets.GITHUB_TOKEN' in WORKFLOW.read_text(encoding='utf-8')
     assert 'gh release create' in text and 'make_latest' not in text and '--latest' not in text
     assert 'echo "$GH_TOKEN' not in text

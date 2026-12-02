@@ -20,6 +20,7 @@ from ...intelligence.contracts import AnchorSet, HypothesisSet
 from ...kbcorrelation.card_provenance import FIELDS, fact_key
 from ...kbcorrelation.context import ContextBundle, context_key
 from ...kbcorrelation.wiring import IntelligenceRules
+from ...persistence import strict_json
 from ..contracts import MAX_SOURCES, ApplicabilitySummary, ChannelStatus
 from ..limits import Budget, PilotError
 from . import advisory
@@ -76,7 +77,9 @@ def _bounded(entries, budget: Budget) -> None:
     """Bound decoded structure before Pydantic allocates the richer context records."""
     nodes = cards = refs = 0
     for entry in entries:
-        body = entry.body
+        # The shared multi-row reader is permissive; its checksum does not make
+        # duplicate object members unambiguous. Validate the bounded original.
+        body = strict_json(entry.body_json)
         if not isinstance(body, dict):
             raise _Unavailable('a retained context has no object body')
         cards += len(body.get('context', {}).get('cards', ())) if isinstance(body.get('context'), dict) else 0

@@ -1,81 +1,172 @@
-# Recovered work — exhaustive consolidation
+# Recovered PatchTrace contributions
 
-## Checkpoint identity
+This record distinguishes a recovered source slice from completion of its parent
+branch. The accompanying [branch inventory](BRANCH_INVENTORY.md) retains every
+fetched branch and records the pinned comparison baselines. No branch deletion,
+PR closure, release, deployment or remote ref mutation is authorized by this
+record.
 
-Integration branch: `integration/exhaustive-patchtrace-consolidation-20261119`.
-Draft review: [PR #320](https://github.com/djshellshoxxx/patchtrace/pull/320).
-This record describes code through `7e610c03043b4d2b3ba4893b133993fd7b020109`.
-The latest verified remote checkpoint before this record is
-`1341dc217b32081b3a9652642106d8680deba8a3`, tree
-`39402d93f3a704dbcf841175dc52c9c695d182f2`, exactly equal to local `65043fe8`.
-The preceding `087f50aa` equals local `bb4f8310`, `bc7eb632` equals `11bc7014`, and the first
-`188b4962` equals local `edb6f20f`. Named local checkpoint branches retain the
-source histories. Changes newer than `1341dc21` await this record's guarded publication.
+Phase 7 accepted local source is `8efb7a45`, with 866 tracked test files.
+Published Phase 6 remains `eb94510b`; the new combined diagnostic is running.
+The source-specific additions below do not revise the frozen census or establish
+main integration. [Current handoff](HANDOFF.md).
 
-## Accepted contributions
+## Installer receipt in milestone notes
 
-| Contribution | Exact source | Integration and behavior |
-|---|---|---|
-| Reviewed #319 work | `a56ab13aaf9916fc12bea70ba1494075991b7f09`, `consolidation/patchtrace-reviewed-20261119` | Preserved on top of main `fdc2696c23bdbfe7668348f25e3b336ce33039f7`: scoped profile/raw alignment, search, advisory, CVRF and publication fixes. Broad regression qualification remains separate. |
-| #316/#318 recovery stack | `f2b6827fc6270b96fb241b0722f2878de5a17361` and `c4ace2088ce8dc9ce78a0bf3036b81096accbdb5` | Entire stack ancestry preserved with #319 in a two-parent integration checkpoint. Includes core/adapter ownership, scoped KB behavior, portable native diagnostics and Windows fixture/toolchain work. Eleven conflicts resolved explicitly. Historical passing receipts are retained as historical receipts. |
-| Tier-W offline CLI | `ce02504a266929a2648297a6f4d488523b3c48f1`, `bff635ffab2a5900ac3086bac9bac782cc52bfd2` on `claude/autonomous-finish-20261104` | Catalogue import, pairs, offline fetch preview, MSF symbols, labels, evaluation, status and guard; strict JSON result and explicit blocked stages. Unknown exports remain unknown. Invalid ratios and foreign matches are handled conservatively. |
-| Calls graph layout | `6e1e153bd90b251b81b9cc919b0cbbb7f1d8d9ac`, selectively ported as `02055acb`, integrated `77204ef5` | Bounded deterministic ego layout is wired through the existing worker to the canvas. Cancellation, seed retention, font scaling and input/output caps are tested. Table/tree/DOT behavior remains available when layout declines. See `CALLGRAPH_LAYOUT_RECOVERY.md`. |
-| Tier-W runner library | `c1a46beb46a8cd100c262d9e2143c47c0a892f3b`, integrated `edb6f20f` before publication | Explicit engine/condition cells and strict `RunRecord` contract. Imported implementation was audited before exposing execution through the CLI. Its original CLI execution gate was subsequently opened only for explicitly configured symbols-hidden cells, as recorded below. |
-| Failed SQLite constructor ownership | `63cc10d4bb892214d12cf715cf33f039a6fe5d42` → `ebff6bab` | Close acquired SQLite connections on initialization, WAL, read-only reopen and root failures without masking the primary failure. |
-| Schema and transaction rollback failure preservation | `82a58748bcd40f7b34dd20936124b797faf69dfa` → `dd3efbeb`; `644f4ab6bfce46561f0826dcfa059349ba0bfc3c` → `b8315a29` | A secondary rollback failure no longer replaces the original initialization, write or commit error. Caller-owned connections remain owned by their caller. |
-| Export/publication ownership repairs | `dcfc7e8158d897a3cd30b6d5880ac357781378b1`, `5a448d06cd988e06fd819c0ef224cddb6916589c`, `9680379522654bd3c2234d5f8149cdcd3e59e524` → `4bb7c25f`, `c4585021`, `708b670c` | Explicit Windows replacement semantics; anonymous Linux staging and held parent; bounded length/hash/stable-descriptor verification before crediting a receipt; cleanup errors associated with the active operation. The remaining Linux force source-name race is documented in `SECURITY_REVIEW.md`. |
-| Tier-W bounded and owned input admission | `811713a9` | Real calendar dates, corpus ownership, binary/producer symbol-map ownership, all-map admission before label writes, audit/aggregate validation before evaluation publication, bounded regular-file descriptor reads. Generated `RunRecord` schema and drift test updated. |
-| Runner provenance and output admission | `d3fe7f652cad96389085a5a3309bb1294a6cde4d` → `ac41813f` | Only eligible completed rows with matching backend, inputs and symbol condition may be reused. Prevents aliases to binary/project/run summary paths, duplicate IDs and empty engine selections. Old rows lacking provenance become blocked. Cancellation and paired publication were subsequently recovered as recorded below. |
-| Exhaustive structural census | `e65ce7b7` → `7dfba50f` | 319 branches, 59 tags and 309 PR heads, with per-branch disposition and exact machine evidence. Frozen semantic baseline is `77204ef5`; later repairs are not retroactively credited. |
+**Original source:** `claude/awesome-ramanujan-o3pxx3-ci`, commit
+[`0bf1f8309e8425ba34199657009d3055215336f1`](https://github.com/djshellshoxxx/patchtrace/commit/0bf1f8309e8425ba34199657009d3055215336f1).
 
-## Publication equivalence
+**Compared baselines:** main `fdc2696c23bdbfe7668348f25e3b336ce33039f7`
+and PR319 `a56ab13aaf9916fc12bea70ba1494075991b7f09`. Their
+`tools/milestone_notes.py` blobs were identical before this recovery.
 
-Public Git fetch works, but this environment has no Git push credential. The
-first checkpoint was published through GitHub Git-object REST operations. Its
-tree was required to equal the local `edb6f20f` tree before moving the new branch.
-Commit metadata differ; source files do not. The remote commit keeps both stack
-parents. The local source history remains at
-`checkpoint/exhaustive-local-source-20261119`. Subsequent updates must use an
-expected-head guard and prove exact tree equality again.
+The historical contribution added the Windows Setup executable to the asset
+receipt generated by `tools/milestone_notes.py`. Both current baselines still
+listed only the portable Windows ZIP and Linux archive. An authored eight-byte
+installer fixture reproduced the omission: the tool reported two absent archive
+rows and emitted no installer row.
 
-## Subsequent accepted contributions
+The recovery adds `PatchTrace-Windows-x64-Setup.exe` to the existing fixed asset
+list, updates the release-notes template, and restores the regression with an
+exact expected SHA-256 value. Existing streaming hashing and explicit missing
+asset reporting remain in use. No installer or target binary is executed.
 
-| Contribution | Source and integrated commit | Behavior and evidence |
-|---|---|---|
-| Tier-R managed training transfer | Historical `c13d3257c88140c23fb585a8a59a4dce81e81928`; source `4941d7e0` → `3c6f5905` | Managed OutputStore credit, strict TrainingManifest, opt-in shard/CLI/workflow artifacts. Preserve legacy diagnostic semantics; exclusive transfer diagnostic protects a prior completed bundle; bounded inventory rejects unknown entries early. Author 370 passed, two native skips; independent immutable-source review. |
-| Tier-W paired runner outputs | Source `204b7cf12f9566f3b02c1e7dc497a593af0959a8` → `0f0e44d7` | Exclusive history attempts retain prior/current pairs; cancellation preserves prior canonical outputs and returns the cancelled attempt record. Restore only an observed owned replacement. 61 author and 28 independent controls pass. Two published filenames are not an atomic view. |
-| Accessible GUI control identities | Historical `6ad9ba7cbe9f86b2ddda58e1d59c583a21322fe8` → `153581e7` | Shared accessible-name helper, unique state/notice/chip/dock controls, combo popups. Fix newly exposed saved-search dialog button IDs and signature tree header. Original five failures plus two current gaps corrected; combined 145 tests pass. |
-| Research audit/build/observer/pilot/receipts | Historical `2fdac2ea9042985ac3c98545d38ac3461d00f4cc`; source `68e937ee` → `8083fccc` | Five recovered modules, authored C fixtures, strict input/row/matrix limits, exact evidence identity and owned receipt publication. Retain primary work when observers or cleanup fail. |
-| Research cleanup cancellation ownership | Source `01792c12` → `eb595b82` | Explicit local pending exception prevents an unrelated caller exception from hiding standalone cleanup cancellation. Author 173 passed/14 native skips, independent 52 passed/14 skips plus six boundary controls; integrated research/transfer selection 189 passed/14 skips. Counts overlap. |
+Local recovery commit: `20b54521c858cc63f701ce8cada64e02464fe199`, based on the
+pinned main above. This identifies the reviewed source; it does not assert
+publication or integration into main.
 
-## Additional reviewed recoveries
+| Changed path | Recovered behavior |
+|---|---|
+| `tools/milestone_notes.py` | Include the Setup executable's measured byte count and SHA-256 in milestone notes. |
+| `tests/test_milestone_notes.py` | Assert the exact installer filename, eight-byte fixture length and known digest. |
+| `docs/specs/windows-acceptance-and-milestone-builds.md` | Include the installer receipt in the release-notes template. |
 
-| Contribution | Source and integration | Behavior and evidence |
-|---|---|---|
-| KEV socket-guard fixture | `c970080c` | Preserve socket as a type while refusing construction, including previously captured class aliases. Cold SSL import now works. Original nine setup errors retained; 333 tests passed after the fixture repair. |
-| Tier-W offline audit, blind review, report and hidden run | `d06a3fde` → `c6d15e04` | Strict queue/key/corpus/population binding, owned human-log identity, explicit runtime paths and cancelled-attempt receipt selection. Author 214 passed, root 147 passed, independent immutable review. Visible/network-dependent execution remains gated. |
-| Production Search and shared stored sources | `58b5421c`, `9e559383` → `a070f823`, `323b6407` | Bounded owner-thread SQLite/source capture, verified sidecars and exact producer/config/cache identities, no unreadable-to-missing fallback. Five independent identity failures repaired; author 176 and independent 49 passed. |
-| Strings CLI/dock parity and source choice | Historical `150d9b96` → `046ad6e6`, completed `ecfd5960` | One comparison for pairing/API cues/regions; detached source requests, cancellation/late-result/artifact guards. Verified empty/cache results use explicit normalized evidence provenance when raw output is absent. Legacy raw-backed serialized bases remain unchanged. Integrated 1464 passed; independent 49 passed. |
-| Saved Tier-W fetch plans | `e75670f6` → `2ec9d857` | Strict canonical immutable previews, source/corpus/pair ownership, exact plan digest and consent inputs. The current saved-plan executor/CLI is still being recovered separately. |
-| Streamed owned download verification | `23705098`, `04df9ede` → `24518cf2`, `fcae8183` | Strict pre-I/O caps, verified same-descriptor bytes and PDB identity, bounded range parsing and publication. Full-file allocation regression rejected before integration and repaired. Author 188 passed/two native skips; root 120 passed/one native skip. |
-| Headless version/source observations | Historical `62b9a3de` → `7bce4d02`, corrected `3be22028` | Bounded source fingerprint and strict packaged metadata consumer. Independent real Git filter side effect repaired by removing status/describe --dirty. Source cleanliness remains unknown; no packager or settings migration claim. Final author 27 and independent 27 passed. |
-| Project creation cancellation/adoption | `fbf95d94` → `79873f28` | Ordinary creation receives checkpoints and desktop adoption is bound to the originating service/revision. Existing exact-schema SQLite and publication mechanisms are retained. Author 189 and independent 15 controls passed. |
-| Project creation primary-error cleanup | `950da8f1` → `cb1b508c` | Secondary rollback/close/deletion interruptions retain the original creation failure and conservatively preserve uncertain state. Author 123, independent 15 and integrated lifecycle 57 controls passed; counts overlap. |
+### Verification
 
-## Still actionable
+The original direct control failed before the source change because the
+installer row was absent. The same control passed after the change. Two further
+controls verified explicit missing-installer reporting for an empty directory
+and when no asset directory is supplied: **three direct assertions passed**.
+After the execution environment recovered, the complete focused file
+`tests/test_milestone_notes.py` passed: **5 passed in 3.07 seconds**. Scoped Ruff
+for the changed tool and test passed, as did `git diff --check`. The earlier
+interrupted pytest/Ruff attempts remain incomplete; these results come from the
+fresh restored-environment runs. No native Windows build or release
+qualification is implied.
 
-The saved-plan consent CLI, bounded analyst journey gate, remaining new-head and
-historical branch/research residue, full platform packages and final-candidate
-qualification remain active. No full semantic exhaustion or release readiness
-is claimed.
+### Retained source-branch scope
 
-## Reviewed recoveries after remote 1341dc21
+The source commit also redesigned Windows build/validation jobs, concurrency and
+release dependencies. Those changes are separate from the recovered receipt.
+They are not imported by this slice and the source branch remains retained for
+its remaining review obligations. Existing current-head qualification and release
+holds continue to govern integration.
 
-| Contribution | Source and integration | Behavior and evidence |
-|---|---|---|
-| Refreshed complete census | `8c89a488` → `4966840b` | 323 branches, 312 PRs (56 open, 84 closed unmerged, 172 merged), 59 tags; complete pagination and five verified evidence-file hashes. All 415 distinct recorded targets resolve locally. Supplemental census does not replace old semantic decisions. |
-| Explicit incomplete-project retry | `72255922`, `fd6861d2` → `bf8aa467`, `8f4ef7a8` | Current exact-schema/in-place SQLite admission, selected artifact verification, retained kernel-lock identity and bounded reads. Real private-stage substitution deletion was reproduced and repaired; finalizer detached and uncertain replacements retained. Independent 57 initial plus two correction controls; integrated retry/lifecycle 74 passed. Final check-to-removal interval remains qualified. |
-| Saved fetch executor and PDB byte receipts | `f60424fc` → `189edc47` | Fresh exact saved-plan/host confirmation, all-target preflight, bounded verified stages, immutable attempt events and retained outcomes. Reuse requires strict per-PDB URL/GUID/age/SHA/size receipts; modified same-GUID bytes and blind adoption refuse. Author 204 passed/one native skip, independent 57 passed, integrated 179 passed. CLI wiring remains a separate reviewed slice. |
-| Build record production and source-root binding | `4af75c62`, `442e3961` | Both existing builders produce the strict record and verify the frozen command before archiving. Real enclosing-repository attribution was reproduced and repaired with exact root observations. Author 233 adjacent passes, correction 70, independent correction 43. Actual Linux PyInstaller consumer probe at `7e610c03` passed record round-trip and tamper refusal; full desktop/Windows packaging remains open. |
-| Offline PE metadata cache and worker integration | Historical #322 `2511301f`/`bdc929eb`; source `e59e9fce` → `6d0f1509` | Bounded exact rows and frozen metadata, full guard/revision protection at SQL write, no retention eviction, current verified artifacts and shared inspection-worker handoff. Sixteen actual source/boundary failures repaired; 214 disjoint author passes, independent read review, integrated 85 passes. OS trust is re-evaluated separately. |
-| Typed and bounded parser observations | Historical #322 `2511301f`; source `03c120e4` → `7e610c03` | Winbindex pre-decode cap, exact CVSS decimals/UTC bounds, typed CSAF redirects and N-way pair-path failures, missing BinExport text limits, bounded/surrogate-safe rz-diff diagnostics. Original 89 failures and seven additional rz-diff failures retained. Author 602 disjoint passes, independent read reviews, integrated boundaries/executor 191 passes. No native engine or real-data accuracy claim. |
+## Other confirmed completion work
+
+| Priority | Scope | Concrete evidence | Next action |
+|---|---|---|---|
+| High | Successful forced strings replacement | Fresh source and parent substitution remain reproduced. Phase 7 repairs no-force held-source publication and forced-failure foreign-stage cleanup. | Establish force-success ownership separately; preserve partial/revealed-stage and native limits. [Batch 7](RECOVERY_BATCH_7.md). |
+| Medium | SPEC-51 PE metadata caching | The historical missing-cache finding was implemented at `0bc41f6b` and integrated by `6bf57557`; 840 affected passes and two native Windows skips are recorded. | Retain native WinVerifyTrust and aggregate acceptance as separate remaining gates. |
+| Medium | Broad PR316/318 consolidation | The broad branch carries inventory, package admission, native diagnostics and qualification work beyond PR319. | Preserve the mixed stack; resolve actual current failures and recover compatible slices with independent review. |
+| Deferred pending evidence | Historical research and native behavior | Patch equivalence and source-path comparisons do not establish real adapter accuracy, Windows acceptance or current contracts. | Continue scoped semantic comparison and maintain the original source identities and failure evidence. |
+
+The inventory does not claim that all unique contributions have been recovered.
+Existing accepted source slices and exact ancestry are counted separately from
+branches retained for semantic review.
+
+
+## Phase 4 — evidence attempt-history recovery
+
+Original runtime `32abf9702538dc1b2027e8ae052949bbc2436c28`, tests/spec `1c2b770d2eef6266c56504b5d081e5d6d750151e`, lifecycle correction `4d7ae4af9aa6d60fee0f70025d774c3f5b468e0b`.
+
+Recovered source `254190a0b36153d28f76782f8d5dae26e9d9a020`, integrated through `520b524b`, preserves bounded attempt-storage diagnostics without replacing original engine errors or prior trusted sets. Generic publication exceptions now say **"Attempt storage unconfirmed"** because a row may already have committed. Definite not-saved wording requires a returned ownership refusal; a result-kept claim requires confirmed publication. Lifecycle resets clear transient details. Malformed-row retention remained open at this historical checkpoint; the accepted Phase 6 repair below addresses the reproduced cause while preserving generic post-write uncertainty.
+
+Baseline: 12 failed/8 passed in 19.07s. Recovered slice: 79 passed in 42.63s. Real SQLite post-write controls: 2 failed in 3.59s. Final affected UI/host selection: 81 passed in 37.33s; whole-tree Ruff and whitespace checks pass. Independent source review found no blocker in the recovered diagnostics, scheduler/producer boundary or persistence ownership/refusal contract. Authored offscreen controls do not qualify native comparators or atomic storage.
+
+[History evidence](evidence/history-diagnostic-20261119.zip): 9 verified payloads, 16,801 bytes; SHA-256 `60248a2e1bc603b6dba92451df639d22b7c58cc0d8153262a387242ae4dc5f67`.
+
+This recovery accounts for the named contribution only; its containing branches and unported scope remain retained.
+
+## Phase 5 — acquisition plan and product binding
+
+Source `c3868d8335a8f32f676905032dc1a6d0e9f22fd6` from retained PR #148 was adapted as `5131bd94f75fa8c920844fa4423596b63e902c4c` and merged locally by `d7842532e0a19244c8e87bb333241c83b6ebff08`. Completion preserves the explicitly approved product, checks fresh ordered hashes against the acquisition plan before mutation, and records source-pair/local-pair identities and plan provenance. It retains the conservative grade B/tier E manual classification and unverified fix boundary.
+
+Seven controls changed from five failures/two passes to green. Thirteen affected files passed 255 tests in 33.14 seconds; the integrated acquisition/lifecycle and identity selection passed 55 tests in 4.67 seconds. Root and independent source review found no blocker in this bounded recovery. Full index proposal/window/source-entry persistence remains open. [Detailed report](RECOVERY_BATCH_5.md).
+
+[Phase 5 evidence](evidence/continuation-phase5-20261119.zip) preserves 58 verified payloads: acquisition reproductions, baseline/affected/integrated results, test-harness proofs and CI queue observations. SHA-256 `a12a4571ebbbf8e15aa1fe70b751c21f496563ac35aede6fbd6711a826ca7d19`; 135,694 bytes.
+
+## Phase 6 — preserve uncertain attempt evidence
+
+New correction `74d5f4bb15a94c6e4f2cb16a5da22a2031d985c7`, integrated locally by
+`153f6cea8289547aa83acf85100e8c162631b77e`, repairs the malformed-row retention
+cause exposed by Phase 4. No repaired historical slice was found: 120 retained
+heads had the same vulnerable scanner, 27 predated it and 14 lacked the path.
+Main/PR319/PR320 also retained it. [Batch 6](RECOVERY_BATCH_6.md) records the
+introducing source and exact comparisons; frozen census dispositions are unchanged.
+
+Eviction now requires bounded, hash-checked, strictly decoded, model-validated
+run/reference records with matching project and text identities. Indeterminate
+records supply no engine-run eviction candidates, preserving originals. Explicit
+protected run IDs are honored; null-safe upsert sums count preserved NULL-ID rows
+against the cap. Caller review confirmed this private helper serves eviction;
+unrelated read-only history remains unchanged. Ordinary eviction, valid
+replacement accounting, cap refusal and genuine storage errors stay covered.
+No schema migration, deletion or quarantine of corrupt originals is introduced.
+
+Meaningful baseline: **26 failed/6 passed**. Independent root review then
+reproduced mixed NULL/text IDs; BLOB-ID, protect-set and NULL-cap regressions
+failed before correction. Final verification: **175 passed in 18.92s across
+10 files**, including 46 new integrity controls; whole-tree Ruff and whitespace
+checks passed. Root's separate real-SQLite NULL/BLOB replay confirms zero eviction
+and preservation of every original row. The initial 32 setup failures were an
+authored fixture algorithm mistake, not a reproduced production defect.
+
+The two UI post-write controls now deliberately inject a prune exception after
+commit and preserve all original uncertainty/publication assertions. This is not
+atomic-save or universal corrupt-database qualification: noncooperating concurrent
+mutation, aggregate hostile-database budgets and unrelated reader boundaries
+retain their wider limits.
+
+The verified [retention/integrated archive](evidence/attempt-retention-20261119.zip)
+contains 41 payloads plus its manifest, including original failures, peer replay
+and later 254 affected passes on combined `5208c758` with Pydantic 2.14.2/core
+2.50.2. These overlapping selections are not summed. [Exact results and archive
+identities](TEST_RESULTS.md). Pydantic and test-only backup cleanup follow-ups
+have separate sources and do not imply further historical-branch closure.
+
+## Phase 7 — narrow retained-source recovery and new repairs
+
+[Batch 7](RECOVERY_BATCH_7.md) recovers the reusable owned-publication approach
+from retained PR319 `a56ab13aaf9916fc12bea70ba1494075991b7f09`. Current-source and
+retained-source controls distinguish the no-force improvement from the force
+defects that both versions retained. The reviewed port also prevents creation
+above an unverified anchor on Linux and Windows traversal paths, types unsupported
+capability failures including `NotImplementedError`, and removes forced-failure
+pathname unlink. Source `397abd44325ccf6d37aa1f95c86383e305fb3b0e`, integrated by
+`cf55415587f996f54a9d957a48d57818ebe9ff42`, passes 74 focused and 115 integrated
+CLI/UI checks. Fresh successful-force source and parent substitution failures
+remain preserved; native Windows and empty-export metadata are not qualified.
+The [strings archive](evidence/strings-ownership-20261119.zip) binds the original
+sources, failed controls, final review and explicit limits.
+
+The following additions are new scoped repairs or an optimization, not recovery
+of an already-correct historical implementation:
+
+| Accepted source / integration | Reviewed scope and evidence |
+| --- | --- |
+| `45828168` / `541bf83c` | [Batch 8](RECOVERY_BATCH_8.md): sampler success/error/unavailable accounting, three successful observations, retained partial endpoints and bounded JUnit body admission. Final 111 passes/3 existing unshare skips follow the original false pass and independent partial-Windows-output finding. |
+| `7d4aead2` | [Build-tool HTTPS](BUILD_HTTPS_REVIEW_20261119.md): per-dispatch validation, bounded redirects, response closure and correct header/error handling. Final 289 passes/1 historical wheel skip; that exact wheel test subsequently passes. |
+| `c84ca5a2` / `8efb7a45` | [KEV printable-ASCII fast path](KEV_TEXT_VALIDATION_PERFORMANCE_20261119.md): 386 passes/77 new semantic cases and mixed but positive paired local medians. Digest behavior and the strict one-second budget remain unchanged; no Windows-fix claim. |
+
+All 70 baseline tools findings are classified in the
+[tools review archive](evidence/tools-static-review-20261119.zip). The current
+134-finding scan remains non-clean, with an added guarded HTTPS S310 and removed
+swallowed-sampler S110. Focused selections overlap and are not an aggregate count.
+
+The frozen 320-head/309-PR census and its 139 semantic-review dispositions remain
+unchanged. Later PR319 `8d130aef` is a separately observed head, not the retained
+source `a56ab13a` reviewed for this recovery. Neither the narrow port nor the new
+repairs close their parent branches, adopt broad PR316/318/320 scope, or qualify
+main. [Promotion history](MAIN_MERGE_LOG.md) and [actual test results](TEST_RESULTS.md)
+retain these distinctions.

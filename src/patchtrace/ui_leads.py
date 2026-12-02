@@ -452,6 +452,7 @@ class LeadsController(ControllerBase):
         self._build(assessment, self.stored.reviews)
 
     def _build(self, assessment, reviews) -> None:
+        self.tasks.cancel('leads.rows')
         cve, lead_class, dismissed = self.cve, self.lead_class, self.show_dismissed
         self.progress = ('reading the stored result', 0, 1) if self.model is None else self.progress
         self._render()
@@ -464,6 +465,8 @@ class LeadsController(ControllerBase):
 
     def _built(self, result) -> None:
         model, cve, prepared = result
+        if self.stored is None or model.assessment is not self.stored.loaded.assessment:
+            return  # A failed reload or another receipt no longer owns this build.
         first = self.model is None
         self.model, self.progress = model, None
         self.cve = cve
@@ -540,9 +543,11 @@ class LeadsController(ControllerBase):
             return
         model, cve, lead_class, dismissed = self.model, self.cve, self.lead_class, self.show_dismissed
         self.tasks.submit('leads.rows', lambda token, _report: self._prepare(model, cve, lead_class, dismissed, token),
-                          self._rows_ready, self._failed)
+                          lambda prepared: self._rows_ready(model, prepared), self._failed)
 
-    def _rows_ready(self, prepared: PreparedTable) -> None:
+    def _rows_ready(self, model: LeadsModel, prepared: PreparedTable) -> None:
+        if model is not self.model:
+            return  # The table must belong to the model used for details and navigation.
         self._apply_prepared(prepared)
         self._render()
 
@@ -592,7 +597,7 @@ class LeadsController(ControllerBase):
         """Why Go to function is off for this lead, or None. Nothing is guessed from a name."""
         if row is None:
             return 'Select a lead first.'
-        if reason := self._stale_navigation_reason():
+        if reason := self._navigation_unavailable_reason():
             return reason
         if row.lead.candidate_key not in self.matches:
             return 'This lead is not tied to a row of the comparison, so there is no function to show.'
@@ -603,12 +608,20 @@ class LeadsController(ControllerBase):
             return 'These leads are out of date. Prepare leads again before opening their locations.'
         return None
 
+    def _navigation_unavailable_reason(self) -> str | None:
+        loaded = self.stored.loaded if self.stored else None
+        if self.model is None or loaded is None or loaded.assessment is None or loaded.state not in ('current', 'stale'):
+            return 'These leads have no verified stored result. Refresh them before opening their locations.'
+        if self.model.assessment is not loaded.assessment:
+            return 'The displayed leads are being refreshed. Wait for the current result before opening their locations.'
+        return self._stale_navigation_reason()
+
     def _navigation_current(self) -> str | None:
         """Activation only: evidence can change after the last refresh without changing the project key."""
+        if reason := self._navigation_unavailable_reason():
+            return reason
         service, project = self.service(), self.port.project()
-        loaded = self.stored.loaded if self.stored else None
-        if self._stale_navigation_reason() or loaded is None or loaded.assessment is None:
-            return self._stale_navigation_reason()
+        loaded = self.stored.loaded  # Ownership above binds this receipt to the displayed model.
         if service is not None and getattr(service, 'store', None) is not None:
             try:
                 changed = current_inputs.capture(service, EnrichmentStore(service.store), project).changed(

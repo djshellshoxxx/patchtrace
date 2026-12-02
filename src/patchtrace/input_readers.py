@@ -1,11 +1,9 @@
-"""Operation-owned input capabilities and read checkpoints (core-held-inputs.md)."""
+"""Neutral ordinary-source checkpoints; held-reader capabilities are a separate slice."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import BinaryIO, Literal, Protocol
+from contextlib import contextmanager
+from typing import Literal
 
 ReadCheckpoint = Callable[[int], None]
 ReadFailure = Literal['cancelled', 'limited', 'changed', 'unavailable', 'invalid']
@@ -26,30 +24,25 @@ class InputReadError(ValueError):
         super().__init__(f'PT-INPUT: {_MESSAGES[reason]}')
 
 
-class HeldInput(Protocol):
-    """The provider verifies a captured name/object, owns its reader and accounts each read.
-
-    A path is a binding assertion, never authority for opening a different input.
-    The provider retains its original, closes only the borrowed stream, and
-    observes its original budget/cancel before/after bounded reads and seeks.
-    """
-
-    def check(self, path: Path) -> None: ...
-
-    def open_reader(self, path: Path) -> AbstractContextManager[BinaryIO]: ...
+def add_cleanup_note(primary: BaseException, note: str) -> None:
+    """Diagnostics must not replace the primary, including for hostile exception subclasses."""
+    try:
+        BaseException.add_note(primary, note)
+    except BaseException:
+        pass
 
 
-@dataclass(frozen=True)
-class PairInputReaders:
-    older: HeldInput = field(repr=False)
-    newer: HeldInput = field(repr=False)
-    checkpoint: ReadCheckpoint = field(repr=False)
-
-    def __post_init__(self):
-        if not callable(self.checkpoint) or any(
-                not callable(getattr(reader, name, None))
-                for reader in (self.older, self.newer) for name in ('check', 'open_reader')):
-            raise InputReadError('invalid')
-
-    def __reduce__(self):
-        raise TypeError('operation input readers cannot be serialized')
+@contextmanager
+def preserve_primary(manager, note: str):
+    """Keep a body failure when file/SQLite cleanup also fails; never suppress a stop."""
+    value = manager.__enter__()
+    try:
+        yield value
+    except BaseException as primary:
+        try:
+            manager.__exit__(type(primary), primary, primary.__traceback__)
+        except BaseException:
+            add_cleanup_note(primary, note)
+        raise
+    else:
+        manager.__exit__(None, None, None)

@@ -56,7 +56,7 @@ class Neighbourhood:
     focus_id: str
     rows: tuple[NeighbourRow, ...]
     total: int
-    diagram: Layout | Failure | None = None
+    diagram: Layout | Failure
 
 
 def load_graph_data(project: ComparisonProject, root: Path | None, cancel: Cancel) -> GraphData | Failure:
@@ -99,15 +99,20 @@ def query(data: GraphData, spec: QuerySpec, cancel: Cancel) -> Neighbourhood | F
         delta = next((d for d in data.deltas if d.match_id == spec.match_id), None)
         pairings = {n.id: _pairing(data.snapshot, spec.side, n.id) for n in view.nodes}
         rows, total = neighbour_rows(view, focus.id, delta=delta, pairings=pairings)
-        try:
-            diagram = layout_view(view, focus.id, max_nodes=NEIGHBOUR_NODES, cancel=cancel)
-        except GraphError as exc:
-            if exc.code == 'PT-GRAPH-CANCEL':
-                raise
-            diagram = Failure(exc.code, exc.message)
+        diagram = _diagram(view, focus.id, cancel)
     except GraphError as exc:
         return Failure(exc.code, exc.message)
     return Neighbourhood(spec, view, focus.id, rows, total, diagram)
+
+
+def _diagram(view: GraphView, focus: str, cancel: Cancel) -> Layout | Failure:
+    """A drawing limit must not discard the complete queried graph or its textual evidence."""
+    try:
+        return layout_view(view, focus, cancel=cancel)
+    except GraphError as exc:
+        if exc.code == 'PT-GRAPH-CANCEL':
+            raise
+        return Failure(exc.code, exc.message)
 
 
 def _pairing(snapshot: CallSnapshot, side: Side, node_id: str) -> Pairing:
@@ -122,26 +127,27 @@ def _without_unresolved(view: GraphView) -> GraphView:
 
 
 def layers(found: Neighbourhood) -> dict[str, int]:
-    """Read the completed worker layout; never perform layout work on the GUI thread."""
+    """Read the completed worker geometry; this never runs layout on a UI caller."""
     return {n.id: n.layer for n in found.diagram.nodes} if isinstance(found.diagram, Layout) else {}
 
 
 def positions(found: Neighbourhood) -> dict[str, tuple[float, float]]:
-    """Node centres in logical layout units; the canvas scales these to its current font."""
-    if not isinstance(found.diagram, Layout):
-        return {}
-    return {n.id: (n.x + n.w / 2, n.y + n.h / 2) for n in found.diagram.nodes}
+    """Cached centres in normalized layout units; the GUI applies its actual font metrics."""
+    return ({n.id: (n.x + n.w / 2, n.y + n.h / 2) for n in found.diagram.nodes}
+            if isinstance(found.diagram, Layout) else {})
 
 
-def layout_notice(diagram: Layout | Failure | None) -> str:
+def diagram_notice(found: Neighbourhood) -> str:
+    """Drawing-only limitations, independent of the source graph's truncation and more markers."""
+    diagram = found.diagram
     if isinstance(diagram, Failure):
-        return f'Diagram unavailable: {diagram.code}: {diagram.message}. The Neighbours table remains available.'
-    if diagram is None:
-        return 'Diagram unavailable. The Neighbours table remains available.'
-    reasons = {'nodes': 'nodes beyond the display limit', 'depth': 'nodes beyond the depth limit',
-               'disconnected': 'disconnected nodes', 'long-edges': 'edges beyond the routing limit'}
-    omitted = ', '.join(f'{note.dropped:,} {reasons[note.kind]}' for note in diagram.notes)
-    return f'Diagram omits {omitted}. The Neighbours table and DOT export retain the query.' if omitted else ''
+        return f'Diagram unavailable: {diagram.message}. Use the Neighbours table or narrow the depth.'
+    reasons = {'nodes': 'nodes at the drawing limit', 'depth': 'nodes beyond the drawing depth',
+               'disconnected': 'disconnected nodes', 'long-edges': 'long call routes at the drawing limit'}
+    if not diagram.notes:
+        return ''
+    omissions = '; '.join(f'{note.dropped:,} {reasons[note.kind]}' for note in diagram.notes)
+    return f'Diagram omits {omissions}. The Neighbours table and export retain the queried graph.'
 
 
 # ---- DOT export of what is shown (docs/specs/panels/graph-inspection.md section 1) -------------------------------

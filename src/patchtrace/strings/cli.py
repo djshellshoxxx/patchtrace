@@ -11,10 +11,9 @@ from __future__ import annotations
 import argparse
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from .compose import Computed
+from .compose import Computed, builtin_source, check_cancelled, compare, load_anchors, stored_sources
+from .compose import table_from_source as table_from_source
 
 ACTIONS = ('list', 'delta', 'explain', 'scan', 'export')
 SOURCES = ('auto', 'floss', 'builtin')
@@ -22,7 +21,6 @@ CHANGES = ('only-newer', 'only-older', 'edited', 'changed', 'all')
 TYPES = ('static', 'stack', 'tight', 'decoded', 'language')
 GLYPH = {'only-newer': '+', 'only-older': '-', 'edited': '~', 'both': '=', 'representation-changed': '~',
          'not-compared': '?', 'indeterminate': '?'}
-MAX_ANCHOR_FILE = 4 * 1024 * 1024
 DEFAULT_LIMIT = 200
 
 
@@ -72,35 +70,8 @@ def register(sub, common, handlers: dict | None = None) -> None:
     export.add_argument('--out', type=Path, required=True, metavar='FILE')
     export.add_argument('--format', choices=('json', 'csv'), required=True, dest='fmt')
     export.add_argument('--scope', choices=('changed', 'all'), default='changed')
-    export.add_argument('--force', action='store_true', help='replace an existing file')
-
-
-def table_from_source(result):
-    """The columnar table of one `SourceResult`: the basis records what the rows were extracted with."""
-    from . import contracts as c
-    from .limits import NONE_U32
-    from .table import CONFIDENCE, ENCODINGS, FLAG_SECRET, StringRow, StringTable
-    from .table import TYPES as TABLE_TYPES
-    part = result.part
-    types = tuple(t for t in part.types if t in TABLE_TYPES)
-    basis = c.StringBasis(
-        artifact_sha256=result.artifact_sha256, side=result.side, min_length=result.min_length or 4,
-        language=c.LanguageInfo(selected=result.language), rows_seen=max(result.rows_seen, len(result.rows)),
-        rows_kept=len(result.rows),
-        stages={name: c.StageState(state=s.state, detail=s.detail[:200]) for name, s in result.stages.items()},
-        parts=(c.BasisPart(
-            source=part.source, semantics_id=part.semantics_id, source_version=part.source_version or '',
-            executable_sha256=part.executable_sha256, run_id=part.run_id, raw_sha256=part.raw_sha256,
-            normalized_evidence_sha256=part.normalized_evidence_sha256,
-            types=types, config_digest=part.config_digest, consent_sha256=part.consent_sha256),))
-
-    def u32(value: int | None) -> int:
-        return NONE_U32 if value is None else value
-    return StringTable.from_rows(basis, (StringRow(
-        value_sha256=r.value_sha256, type=TABLE_TYPES.index(r.type), encoding=ENCODINGS.index(r.encoding),
-        length=r.length, offset=u32(r.offset), rva=u32(r.rva), fn_rva=u32(r.fn_rva), site=u32(r.site_rva),
-        confidence=CONFIDENCE.index(r.confidence), flags=FLAG_SECRET if r.secret_kind else 0, display=r.display)
-        for r in result.rows))
+    export.add_argument('--force', action='store_true',
+                        help='replace an existing file on Windows; Linux requires a new destination')
 
 
 def _fail(message: str, code: str = 'PT-STR-INPUT'):
@@ -115,46 +86,21 @@ def _artifacts(service) -> dict:
     return found
 
 
-def _load_anchors(path: Path | None):
-    from pydantic import ValidationError
-
-    from .. import owned_publication as owned
-    from ..intelligence.contracts import AnchorSet
-    from ..intelligence.tools.common import ToolError, load_json_strict
-    if path is None:
-        return None
-    try:
-        raw = owned.read_bytes(path, maximum=MAX_ANCHOR_FILE)
-        load_json_strict(raw, max_bytes=MAX_ANCHOR_FILE)
-        return AnchorSet.model_validate_json(raw)
-    except (OSError, owned.OwnedPublicationError):
-        raise _fail('the anchors file must be a bounded ordinary readable file') from None
-    except (ToolError, ValidationError):
-        raise _fail('the anchors file is not a valid AnchorSet') from None
-
-
 def compute(args, service, cancel: threading.Event) -> Computed:
-    """`--source` per side (stored FLOSS evidence or the built-in scan), then `compose.compare`."""
     from ..intelligence.tools.snapshot import capture_tool_sources
-    from .compose import NO_FLOSS, _cancelled, builtin_source, compare, missing_floss, stored_sources
     from .pairing import inspect_image
-    _cancelled(cancel)
+    check_cancelled(cancel)
     artifacts = _artifacts(service)
-    anchors = _load_anchors(args.anchors)
-    _cancelled(cancel)
-    store = None if args.source == 'builtin' else capture_tool_sources(service, engines=('floss',))
-    found = stored_sources(args.source, store, artifacts)
-    missing = missing_floss(args.source, found)
-    if missing is not None:
-        raise _fail(NO_FLOSS.format(side=missing))
-    images = {}
+    anchors = load_anchors(args.anchors)
+    captured = capture_tool_sources(service, engines=('floss',)) if args.source != 'builtin' else None
+    floss = stored_sources(args.source, captured)
+    images, sources = {}, {}
     for side, artifact in artifacts.items():
-        _cancelled(cancel)
+        check_cancelled(cancel)
         images[side] = inspect_image(service.root / artifact.relative_path, artifact.sha256)
-    _cancelled(cancel)
-    sources = {side: (found[side], 'floss') if found[side] is not None else (builtin_source(
-        service.root / a.relative_path, a.sha256, side, args.min_length, images[side], cancel), 'builtin-scan')
-        for side, a in artifacts.items()}
+        sources[side] = (floss[side], 'floss') if floss[side] is not None else (
+            builtin_source(service.root / artifact.relative_path, artifact.sha256, side, args.min_length,
+                           images[side], cancel), 'builtin-scan')
     return compare(sources, images, service.root, service.project, anchors, cancel)
 
 
@@ -253,13 +199,15 @@ def _scan(args, service, cancel) -> int:
     from ..cli import NO_RESULTS, OK, RUNTIME, _emit
     if not args.builtin:
         raise _fail('only the built-in scan runs here: pass --builtin (FLOSS is run by `intel-tools run`)')
-    from .compose import builtin_source
-    from .pairing import inspect_image
+    args.source, args.anchors = 'builtin', None
     rows = []
     for side, artifact in _artifacts(service).items():
+        check_cancelled(cancel)
+        from .pairing import inspect_image
         image = inspect_image(service.root / artifact.relative_path, artifact.sha256)
-        table = table_from_source(builtin_source(service.root / artifact.relative_path, artifact.sha256, side,
-                                                 args.min_length, image, cancel).load())
+        source = builtin_source(service.root / artifact.relative_path, artifact.sha256, side,
+                                args.min_length, image, cancel)
+        table = table_from_source(source.load())
         basis = table.basis
         rows.append({'side': side, 'artifact_sha256': artifact.sha256, 'min_length': basis.min_length,
                      'rows_seen': basis.rows_seen, 'rows_kept': basis.rows_kept, 'basis_digest': basis.digest(),

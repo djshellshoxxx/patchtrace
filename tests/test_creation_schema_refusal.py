@@ -57,7 +57,9 @@ def assert_refused_without_loss(root, pair):
     ("INSERT INTO history(revision,created,payload,sha256) VALUES (1,'then','{}','retained')",
      'DELETE FROM history'),
     ('PRAGMA user_version=0',),
-], ids=['view', 'trigger', 'column', 'index', 'table', 'changed-constraint', 'sequence-history', 'changed-version'])
+    ('PRAGMA application_id=42',),
+], ids=['view', 'trigger', 'column', 'index', 'table', 'changed-constraint', 'sequence-history', 'changed-version',
+       'other-application'])
 def test_unknown_schema_or_retained_sequence_is_preserved(tmp_path, pair, statements):
     root = incomplete(tmp_path)
     with sqlite3.connect(root / 'project.sqlite3') as db:

@@ -2,6 +2,7 @@
 made-up Winbindex record over their bytes, sockets patched to raise; no Microsoft data, no Ghidra, nothing executed."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -21,7 +22,7 @@ from tools.calibration.common import strict_json  # noqa: E402
 from tools.calibration.tier_w import run_local as R  # noqa: E402
 from tools.calibration.tier_w.contracts import load_pairs  # noqa: E402
 from tools.calibration.tier_w.fetch import guid_age, pdb_request, sha256_file  # noqa: E402
-from tools.calibration.tier_w.paths import Layout  # noqa: E402
+from tools.calibration.tier_w.paths import Layout, dumps  # noqa: E402
 
 CID = 'tier-w-t'
 NAME = 'tiny.dll'
@@ -96,7 +97,14 @@ def write_matches(root) -> tuple[str, int]:
              for cond in ('symbols-hidden', 'symbols-visible') for i, (o, n) in enumerate(hidden)]
     path = layout.base / 'runs' / CID / 'matches.jsonl'
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+    raw = ('\n'.join(lines) + '\n').encode()
+    path.write_bytes(raw)
+    receipt = {'contract': 'tier-w-run/1', 'tier': 'W', 'corpus_id': CID, 'status': 'ok', 'pairs': 1,
+               'matches_sha256': hashlib.sha256(raw).hexdigest(), 'problems': [],
+               'cells': [{'engine': 'ghidriff', 'condition': condition, 'attempted': 1, 'ok': 1,
+                          'failed': 0, 'blocked': 0, 'cancelled': 0, 'matches': len(hidden), 'skipped': {}}
+                         for condition in ('symbols-hidden', 'symbols-visible')]}
+    path.with_name('run.json').write_bytes(dumps(receipt))
     return pair, len(rvas)
 
 
@@ -131,6 +139,7 @@ def test_offline_chain_end_to_end(tmp_path, root, capsys, monkeypatch):
     assert docs['labels']['excluded'] == {'absent-in-newer': 2, 'absent-in-older': 2, 'alias': 1, 'non-unique': 1,
                                           'no-size': 0, 'size-ratio': 0}
     pair, truth = write_matches(root)
+    step(capsys, root, 'labels')  # candidate labels now bind the selected run
     docs['evaluate'] = step(capsys, root, 'evaluate')
     layout = Layout(root)
     report = json.loads(layout.report(CID).read_text(encoding='utf-8'))
@@ -326,13 +335,13 @@ def test_labels_ratio_min_in_range_is_accepted(tmp_path, root, capsys, value):
 def test_evaluate_with_only_foreign_matches_exits_one_and_keeps_outputs(tmp_path, root, capsys):
     layout = labelled(tmp_path, capsys, root)
     write_matches(root)
+    step(capsys, root, 'labels')
     step(capsys, root, 'evaluate')
     outputs = (layout.report(CID), layout.base / 'export' / 'aggregate.json', layout.base / 'export' / 'aggregate.md')
     before = [p.read_bytes() for p in outputs]
     layout.matches(CID).write_text(json.dumps(FOREIGN) + '\n', encoding='utf-8', newline='\n')
     code, doc = invoke(capsys, root, 'evaluate', '--corpus-id', CID)
-    assert code == 1 and doc['status'] == 'partial' and doc['matches'] == 0 and doc['foreign_matches'] == 1
-    assert 'matches' in doc['reason']
+    assert code == 1 and doc['status'] == 'partial' and doc['code'] == 'PT-TIERW-VERIFY'
     assert [p.read_bytes() for p in outputs] == before
 
 
@@ -341,5 +350,5 @@ def test_evaluate_with_only_foreign_matches_writes_nothing(tmp_path, root, capsy
     layout.matches(CID).parent.mkdir(parents=True, exist_ok=True)
     layout.matches(CID).write_text(json.dumps(FOREIGN) + '\n', encoding='utf-8', newline='\n')
     code, doc = invoke(capsys, root, 'evaluate', '--corpus-id', CID)
-    assert code == 1 and doc['matches'] == 0 and 'matches' in doc['reason']
+    assert code == 1 and doc['code'] == 'PT-TIERW-VERIFY'
     assert not layout.report(CID).exists() and not (layout.base / 'export').exists()

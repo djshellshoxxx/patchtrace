@@ -159,6 +159,13 @@ X6. Four defaults are duplicated (D3). Planned keys have no registry entry (N5).
 3. Should Reset preferences clear engine paths? Default: yes, after the confirmation lists them.
 4. macOS profile directory (X4)? Default: align the GUI with `default_profiles_dir` when settings are native. macOS is not a target platform.
 
-## Primary environment default amendment — 2026-11-18
+## Primary environment default amendment — 2026-11-29
 
-For the reviewed default-isolation candidate, the absent-key default for `backend/restrict_env` changes from the historical table's `False` to `True`, consistently in Setup and `MainWindow.backend_config`. The key still means the same policy; existing explicit Boolean values remain authoritative and no migration writes occur. CLI/backend callers obtain the same default from `BackendConfig`. The tooltip describes enabled-by-default restriction, named passthrough and the external compatibility opt-out. Native exact-candidate qualification remains required before merge; it is not inferred from default-read or fake-engine tests.
+The recovered H7 candidate changes the absent-key default for `backend/restrict_env`
+from the historical table's `False` to `True`, consistently in Setup and
+`MainWindow.backend_config`. The setting retains its meaning; explicit saved
+Boolean values remain authoritative and reading defaults performs no migration
+writes. CLI/backend callers receive the same default from `BackendConfig`.
+The tooltip describes the default, named passthrough and external compatibility
+opt-out. Native exact-candidate H7 qualification remains required before merge;
+default-read and fake-engine tests do not satisfy that gate.

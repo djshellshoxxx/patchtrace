@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from qt_support import main_window as main_window
 from qt_support import settings as settings
 from test_evidence_view import mset, rz
 
-from patchtrace.enrichment.storage import EnrichmentStore
+from patchtrace.enrichment.storage import EnrichmentStore, Guard
 from patchtrace.secondary import evidence_panel_service as service_api
 from patchtrace.secondary.evidence_view import EngineOutcomeView
 from patchtrace.secondary.runs import EngineRun
@@ -93,14 +94,14 @@ def test_unsaved_attempt_survives_final_summary_reload_and_copy(main_window, qtb
     assert controller.outcomes['rz-diff'].status == status
     assert controller.outcomes['rz-diff'].run is None
     assert controller.outcomes['rz-diff'].match_set is None
-    assert 'not saved' in controller.panel.run_status.text().lower()
+    assert 'storage unconfirmed' in controller.panel.run_status.text().lower()
     finish(controller, [outcome], qtbot)
-    assert 'not saved' in controller.panel.run_status.text().lower()
+    assert 'storage unconfirmed' in controller.panel.run_status.text().lower()
     assert f'rz-diff {status}' in controller.panel.run_status.text()
-    assert 'not saved' in row(controller).detail.lower()
+    assert 'storage unconfirmed' in row(controller).detail.lower()
     assert len(row(controller).detail) <= 200
     details = copied(controller)
-    assert 'not saved' in details.lower() and 'OperationalError' in details
+    assert 'storage unconfirmed' in details.lower() and 'OperationalError' in details
     assert f'Status: {status}' in details and 'authored engine failure' in details
     assert 'PT-SECONDARY-RUN' in details and outcome.run.older_sha256 in details
     assert 'authored stderr' in details
@@ -114,8 +115,8 @@ def test_healthy_unsuccessful_attempt_is_saved_without_warning(main_window, qtbo
     controller._engine_finished(outcome, controller.run_generation)
     assert len(entries(main_window)) == 1
     finish(controller, [outcome], qtbot)
-    assert 'not saved' not in controller.panel.run_status.text().lower()
-    assert 'not saved' not in row(controller).detail.lower()
+    assert 'storage unconfirmed' not in controller.panel.run_status.text().lower()
+    assert 'storage unconfirmed' not in row(controller).detail.lower()
     assert f'Status: {status}' in copied(controller)
 
 
@@ -129,7 +130,7 @@ def test_owner_refusal_is_an_unsaved_attempt(main_window, qtbot, change):
     controller._engine_finished(outcome, controller.run_generation)
     assert entries(main_window) == []
     finish(controller, [outcome], qtbot)
-    assert 'not saved' in controller.panel.run_status.text().lower()
+    assert 'storage unconfirmed' in controller.panel.run_status.text().lower()
     assert 'not saved' in row(controller).detail.lower()
     assert 'authored engine failure' in copied(controller)
 
@@ -175,7 +176,7 @@ def test_exception_message_is_never_a_storage_diagnostic(main_window, qtbot, mon
     controller._engine_finished(outcome, controller.run_generation)
     finish(controller, [outcome], qtbot)
     text = '\n'.join((controller.panel.run_status.text(), row(controller).detail, copied(controller)))
-    assert 'not saved' in text.lower() and 'RuntimeError' in text
+    assert 'storage unconfirmed' in text.lower() and 'RuntimeError' in text
     assert 'private-credential' not in text and '<b>secret</b>' not in text
     assert len(row(controller).detail) <= 200 and len(copied(controller)) < 16 * 1024
     assert controller.outcomes['rz-diff'].message == 'authored engine failure'
@@ -188,8 +189,8 @@ def test_scheduler_failure_keeps_the_unsaved_diagnostic(main_window, qtbot):
     controller._run_finished()
     qtbot.waitUntil(lambda: controller.load_token is None, timeout=5000)
     assert 'scheduler stopped' in controller.panel.run_status.text()
-    assert 'not saved' in controller.panel.run_status.text().lower()
-    assert 'not saved' in row(controller).detail.lower()
+    assert 'storage unconfirmed' in controller.panel.run_status.text().lower()
+    assert 'storage unconfirmed' in row(controller).detail.lower()
 
 
 @pytest.mark.parametrize('inactive', ['generation', 'request'])
@@ -212,13 +213,13 @@ def test_a_new_run_clears_transient_unsaved_details(main_window, qtbot, monkeypa
     outcome = view(controller)
     readonly_delivery(main_window, controller, outcome)
     finish(controller, [outcome], qtbot)
-    assert 'not saved' in copied(controller).lower()
+    assert 'storage unconfirmed' in copied(controller).lower()
     submitted = []
     monkeypatch.setattr(controller, '_submit_run', submitted.append)
     controller.start_run({'engines': ('rz-diff',), 'max_parallel': 1, 'timeout_s': 60})
     assert len(submitted) == 1
-    assert 'not saved' not in controller.panel.run_status.text().lower()
-    assert 'not saved' not in row(controller).detail.lower()
+    assert 'storage unconfirmed' not in controller.panel.run_status.text().lower()
+    assert 'storage unconfirmed' not in row(controller).detail.lower()
     assert not controller.panel.engine_errors
     controller._run_finished()
 
@@ -229,7 +230,7 @@ def test_project_change_clears_unsaved_details(main_window, qtbot, tmp_path, swi
     outcome = view(controller)
     readonly_delivery(main_window, controller, outcome)
     finish(controller, [outcome], qtbot)
-    assert 'not saved' in copied(controller).lower()
+    assert 'storage unconfirmed' in copied(controller).lower()
     if switch:
         main_window.set_service(ProjectService.sample(tmp_path / 'other'))
     else:
@@ -237,8 +238,8 @@ def test_project_change_clears_unsaved_details(main_window, qtbot, tmp_path, swi
         main_window.service = None
     # Hidden panels defer host refresh; exercise the same lifecycle hook explicitly.
     controller.project_changed(controller.port.key())
-    assert 'not saved' not in controller.panel.run_status.text().lower()
-    assert all('not saved' not in r.detail.lower() for r in controller.panel.engine_model.rows)
+    assert 'storage unconfirmed' not in controller.panel.run_status.text().lower()
+    assert all('storage unconfirmed' not in r.detail.lower() for r in controller.panel.engine_model.rows)
     assert not controller.panel.engine_errors
 
 
@@ -250,6 +251,40 @@ def test_a_later_saved_attempt_replaces_its_unsaved_notice(main_window, qtbot):
     controller._engine_finished(second, controller.run_generation)
     finish(controller, [second], qtbot)
     assert len(entries(main_window)) == 1
-    assert 'not saved' not in controller.panel.run_status.text().lower()
-    assert 'not saved' not in row(controller).detail.lower()
-    assert 'not saved' not in copied(controller).lower()
+    assert 'storage unconfirmed' not in controller.panel.run_status.text().lower()
+    assert 'storage unconfirmed' not in row(controller).detail.lower()
+    assert 'storage unconfirmed' not in copied(controller).lower()
+
+
+@pytest.mark.parametrize('status', ['failed', 'ok'])
+def test_post_write_failure_does_not_claim_the_attempt_is_absent(main_window, status, monkeypatch):
+    controller = request(main_window)
+    outcome = view(controller, status)
+    project = main_window.service.project
+    store = EnrichmentStore(main_window.service.store)
+    guard = Guard(project.id, controller.run_request.run_id, 'a' * 64, 'b' * 64)
+    malformed_id = 'authored-malformed-retention-row'
+    store.publish('secondary-matches', guard, guard, project.revision, 'complete', {}, malformed_id)
+    with main_window.service.store.connection as db:
+        # Preserve the original malformed-row fixture; retention now safely keeps this evidence.
+        db.execute('UPDATE enrichment_entries SET body=?,body_sha256=? WHERE id=?',
+                   ('[]', hashlib.sha256(b'[]').hexdigest(), malformed_id))
+
+    def fail_after_commit(attempt_store, *args, **kwargs):
+        assert not attempt_store.store.connection.in_transaction
+        assert attempt_store.entry('engine-run', outcome.run.run_id) is not None
+        raise AttributeError('authored post-write retention failure')
+
+    monkeypatch.setattr(EnrichmentStore, 'prune_runs', fail_after_commit)
+    controller._engine_finished(outcome, controller.run_generation)
+    assert [entry.id for entry in entries(main_window)] == [outcome.run.run_id]
+    controller._all_finished((outcome,), controller.run_generation)
+    diagnostic = '\n'.join((controller.panel.run_status.text(), row(controller).detail, copied(controller)))
+    assert 'storage unconfirmed' in controller.panel.run_status.text().lower()
+    assert 'storage unconfirmed' in diagnostic.lower()
+    assert 'not saved' not in diagnostic.lower()
+    assert 'AttributeError' in diagnostic and f'Status: {status}' in diagnostic
+    assert controller.outcomes['rz-diff'].status == status
+    assert controller.outcomes['rz-diff'].run is None
+    if status == 'failed':
+        assert 'authored engine failure' in diagnostic

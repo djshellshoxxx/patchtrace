@@ -142,6 +142,140 @@ def test_progress_text_is_bounded_and_stripped():
     assert '\x1b' not in progress.stage and '\u202e' not in progress.message and '\x00' not in progress.message
 
 
+def _submit_final_progress(runner, sink, on_progress, *, fails=False):
+    """Stop periodic progress so the real queued completion performs the final flush."""
+    def work(token, report):
+        report('complete', 1, 1)
+        if fails:
+            raise ValueError('not delivered')
+        return 'old'
+
+    runner.submit('c', work, sink.result, sink.error, on_progress)
+    runner._bridge.timer.stop()
+
+
+@pytest.mark.parametrize('fails', [False, True], ids=['result', 'error'])
+def test_final_progress_cancel_drops_the_following_outcome(runner, qtbot, fails):
+    sink, progress = Sink(), []
+
+    def cancel(value):
+        progress.append(value)
+        runner.cancel('c')
+
+    _submit_final_progress(runner, sink, cancel, fails=fails)
+    qtbot.waitUntil(lambda: bool(progress), timeout=5000)
+    assert sink.results == [] and sink.errors == []
+    assert not runner.busy('c') and not runner._running
+
+
+@pytest.mark.parametrize('fails', [False, True], ids=['result', 'error'])
+def test_final_progress_replacement_keeps_its_busy_state_and_drops_old_outcome(runner, qtbot, fails):
+    sink, progress, release = Sink(), [], threading.Event()
+
+    def replace(value):
+        progress.append(value)
+        runner.submit('c', lambda token, report: release.wait(5) and 'replacement', sink.result, sink.error)
+
+    try:
+        _submit_final_progress(runner, sink, replace, fails=fails)
+        qtbot.waitUntil(lambda: bool(progress), timeout=5000)
+        assert sink.results == [] and sink.errors == []
+        assert runner.busy('c')
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not runner._running, timeout=5000)
+    assert sink.results == ['replacement'] and sink.errors == []
+
+
+@pytest.mark.parametrize('fails', [False, True], ids=['result', 'error'])
+def test_final_progress_hiding_parks_outcome_until_shown_without_replaying_progress(runner, qtbot, fails):
+    sink, progress = Sink(), []
+
+    def hide(value):
+        progress.append(value)
+        runner.set_applying('c', False)
+
+    _submit_final_progress(runner, sink, hide, fails=fails)
+    qtbot.waitUntil(lambda: bool(progress), timeout=5000)
+    assert sink.results == [] and sink.errors == []
+    runner.set_applying('c', True)
+    assert len(progress) == 1
+    assert sink.results == ([] if fails else ['old'])
+    assert sink.errors == ([TaskFailure('ValueError')] if fails else [])
+    runner.set_applying('c', True)
+    assert len(sink.results) + len(sink.errors) == 1
+
+
+@pytest.mark.parametrize('fails', [False, True], ids=['result', 'error'])
+def test_final_progress_bridge_deletion_drops_the_following_outcome(runner, qtbot, fails):
+    sink, progress = Sink(), []
+
+    def remove_bridge(value):
+        progress.append(value)
+        delete_qobject(runner._bridge)
+
+    _submit_final_progress(runner, sink, remove_bridge, fails=fails)
+    qtbot.waitUntil(lambda: bool(progress), timeout=5000)
+    assert sink.results == [] and sink.errors == []
+
+
+@pytest.mark.parametrize('fails', [False, True], ids=['result', 'error'])
+def test_final_progress_failure_releases_undelivered_callbacks(runner, qtbot, fails):
+    sink = Sink()
+
+    def fail(value):
+        raise RuntimeError('progress failed')
+
+    with qtbot.capture_exceptions() as caught:
+        _submit_final_progress(runner, sink, fail, fails=fails)
+        task = next(iter(runner._running))
+        qtbot.waitUntil(lambda: bool(caught), timeout=5000)
+    assert caught[0][0] is RuntimeError
+    assert sink.results == [] and sink.errors == []
+    assert task.fn is task.on_progress is task.on_result is task.on_error is None
+
+
+@pytest.mark.parametrize('fails', [False, True], ids=['result', 'error'])
+def test_final_progress_lane_coalesce_drops_old_outcome_and_keeps_replacement_busy(runner, qtbot, fails):
+    lane, sink, progress, release = runner.lane('reentrant', lambda: None), Sink(), [], threading.Event()
+
+    def work(state, token, report):
+        report('complete', 1, 1)
+        if fails:
+            raise ValueError('not delivered')
+        return 'old'
+
+    def replace(value):
+        progress.append(value)
+        lane.submit(lambda state, token, report: release.wait(5) and 'replacement',
+                    sink.result, sink.error, coalesce=True)
+
+    try:
+        lane.submit(work, sink.result, sink.error, replace, coalesce=True)
+        runner._bridge.timer.stop()
+        qtbot.waitUntil(lambda: bool(progress), timeout=5000)
+        assert sink.results == [] and sink.errors == []
+        assert runner.busy('lane:reentrant')
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not runner._running, timeout=5000)
+    assert sink.results == ['replacement'] and sink.errors == []
+
+
+@pytest.mark.parametrize('fails', [False, True], ids=['result', 'error'])
+def test_final_progress_token_only_cancellation_can_deliver_worker_outcome(runner, qtbot, fails):
+    sink, progress = Sink(), []
+
+    def signal_cancel(value):
+        progress.append(value)
+        runner._tokens['c'].set()
+
+    _submit_final_progress(runner, sink, signal_cancel, fails=fails)
+    qtbot.waitUntil(lambda: bool(progress), timeout=5000)
+    assert sink.results == ([] if fails else ['old'])
+    assert sink.errors == ([TaskFailure('ValueError')] if fails else [])
+
+
 def test_idle_runner_has_no_active_timer(runner, qtbot):
     sink = Sink()
     runner.submit('p', lambda token, report: report('s', 1, 1) or 1, sink.result, None, sink.on_progress)
@@ -194,6 +328,72 @@ def test_submit_off_the_gui_thread_is_refused(runner):
     thread.start()
     thread.join()
     assert errors == ['TaskRunner must be used on the GUI thread']
+
+
+@pytest.mark.parametrize('worker', ['task', 'lane'])
+def test_refused_thread_start_leaves_runner_usable(qtbot, monkeypatch, worker):
+    local, sink = TaskRunner(reraise=True), Sink()
+    gate, started = threading.Event(), threading.Event()
+
+    def wait_for_release(token, report):
+        started.set()
+        gate.wait(5)
+        return 'other'
+
+    local.submit('other', wait_for_release, sink.result)
+    assert started.wait(5)
+
+    def refuse(_thread):
+        raise RuntimeError("can't start new thread")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(threading.Thread, 'start', refuse)
+            with pytest.raises(RuntimeError, match="can't start new thread"):
+                if worker == 'task':
+                    local.submit('refresh', lambda token, report: 'rejected', sink.result, on_progress=sink.on_progress)
+                else:
+                    local.lane('refresh', lambda: pytest.fail('refused lane started'))
+
+        assert local.busy('other') and not local.busy('refresh')
+        assert not local._bridge.timer.isActive()
+        if worker == 'task':
+            local.submit('refresh', lambda token, report: 'retry', sink.result)
+        else:
+            local.lane('refresh', lambda: 'retry').submit(lambda state, token, report: state, sink.result)
+        qtbot.waitUntil(lambda: sink.results == ['retry'], timeout=5000)
+        gate.set()
+        qtbot.waitUntil(lambda: sink.results == ['retry', 'other'], timeout=5000)
+        assert sink.threads == [threading.main_thread()] * 2
+    finally:
+        gate.set()
+        assert local.shutdown(timeout=5) == []
+
+
+@pytest.mark.parametrize('action', ['deliver', 'replace', 'shutdown'])
+def test_refused_start_queues_only_current_error_on_gui_thread(qtbot, monkeypatch, action):
+    runner, failures = TaskRunner(reraise=True), []
+    def refuse(_thread):
+        raise RuntimeError('sensitive launch detail')
+
+    def failed(error):
+        failures.append((error, threading.current_thread()))
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(threading.Thread, 'start', refuse)
+            runner.submit('refresh', lambda *_: pytest.fail('refused worker ran'), on_error=failed)
+        assert not failures
+        if action == 'replace':
+            runner.submit('refresh', lambda *_: None)
+        elif action == 'shutdown':
+            runner.shutdown()
+        qtbot.waitUntil(lambda: not runner.busy(), timeout=5000)
+        QApplication.processEvents()
+        expected = [(TaskFailure('RuntimeError'), threading.main_thread())] if action == 'deliver' else []
+        assert failures == expected
+    finally:
+        runner.shutdown()
 
 
 def test_submit_after_shutdown_is_refused():
@@ -513,7 +713,6 @@ def test_qt_gate_environment_enables_faulthandler_and_offscreen():
 def test_qt_gate_default_files_cover_the_gui_tests_and_this_file():
     files = _qt_gate().default_files()
     assert 'tests/test_gui_tasks.py' in files and 'tests/test_evidence_ui.py' in files
-    assert 'tests/test_ui_kb_inventory.py' in files
     assert 'tests/qt_support.py' not in files and files == sorted(files)
 
 

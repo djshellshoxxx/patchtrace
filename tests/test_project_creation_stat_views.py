@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import stat
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -99,3 +100,29 @@ def test_path_change_time_drift_after_admission_refuses(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='project database changed'):
         ProjectService.create(*pair(tmp_path), 'must refuse drift', root)
     assert not (root / 'artifacts').exists()
+
+
+@pytest.mark.parametrize('retry', [False, True], ids=['fresh', 'prior-zero-byte'])
+def test_unavailable_file_id_cannot_authorize_initialization_or_unlink(tmp_path, monkeypatch, retry):
+    database = tmp_path / 'project.sqlite3'
+    if retry:
+        database.touch()
+    real_stat = Path.lstat
+    real_fstat = os.fstat
+
+    def named(path):
+        info = real_stat(path)
+        return snapshot(info, st_ino=0) if path == database else info
+
+    def held(fd):
+        info = real_fstat(fd)
+        if database.exists() and os.path.samestat(info, real_stat(database)):
+            return snapshot(info, st_ino=0)
+        return info
+
+    monkeypatch.setattr(Path, 'lstat', named)
+    monkeypatch.setattr(persistence, 'os', OSView(held))
+    with pytest.raises(ValueError, match='PT-STORAGE'):
+        with persistence.ProjectStore(tmp_path, create=True):
+            pass
+    assert database.read_bytes() == b''

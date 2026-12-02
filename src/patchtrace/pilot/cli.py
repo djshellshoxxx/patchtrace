@@ -43,7 +43,7 @@ _KEY = re.compile(r'[0-9a-f]{64}')
 _INPUT_WORDS = {'older_sha256': 'the older build', 'newer_sha256': 'the newer build',
                 'ghidriff_run_id': 'the analysis run', 'raw_sha256': 'the analysis output',
                 'project_revision': 'the project revision', 'advisory_facts_ids': 'the advisories',
-                'kev_snapshot_id': 'the CISA KEV snapshot'}
+                'kev_snapshot_id': 'the CISA KEV snapshot', 'kb_link_digest': 'the retained KB context'}
 
 
 def _cve(value: str) -> str:

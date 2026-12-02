@@ -1,7 +1,6 @@
 """Real authored repositories distinguish source roots from ancestor Git discovery."""
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import subprocess
@@ -10,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from patchtrace import buildinfo as b
-from tools import package_buildinfo as producer
 
 
 def git(root, *args):
@@ -48,7 +46,9 @@ def test_nested_source_does_not_inherit_enclosing_git_commit(tmp_path, monkeypat
     monkeypatch.setattr(b, '__file__', str(package / 'buildinfo.py'))
     assert git(nested, 'rev-parse', 'HEAD') == head  # The actual inherited-discovery negative.
     assert not (nested / '.git').exists()
-    record = json.loads(producer.prepare_record(nested))
+    assert b.git_info(nested) == {'commit': 'unknown', 'describe': 'unknown', 'dirty': None}
+    record, warnings = b.read_info()
+    assert warnings and record['basis'] == 'source-tree'
     assert record['git_commit'] == 'unknown' and record['git_describe'] == 'unknown'
     assert record['source_sha256'] == b.source_sha256(nested / 'src') and record['dirty'] is None
 
@@ -62,7 +62,8 @@ def test_real_detached_worktree_keeps_its_own_commit_observation(tmp_path, monke
     git(original, 'worktree', 'add', '--detach', str(worktree), head)
     assert (worktree / '.git').is_file()
     monkeypatch.setattr(b, '__file__', str(worktree / 'src' / 'patchtrace' / 'buildinfo.py'))
-    record = json.loads(producer.prepare_record(worktree))
+    record, warnings = b.read_info()
+    assert warnings and record['basis'] == 'source-tree'
     assert record['git_commit'] == head and record['dirty'] is None
     assert record['source_sha256'] == b.source_sha256(package.parent)
 

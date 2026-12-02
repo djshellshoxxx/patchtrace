@@ -27,11 +27,80 @@ def apply_retention(self, current: Guard, protect: set[str]):
 Tests (new `tests/test_enrichment_retention.py`): 12 sequential edits then publish -> row count bounded and current generation intact (`load_default` still returns it); two profiles share one `wil` row and deleting one generation keeps it; cap fallback: fill to 120 MiB with stale rows, publish a 20 MiB generation succeeds; still-over-cap raises `PT-ENRICH-LIMIT` and leaves existing rows untouched; `secondary-matches` rows survive every path; read-only (future `extension_version`) store deletes nothing; backup created once, verified, not repeated; crash simulation (exception inside the transaction) leaves the table unchanged; v1 open/save/backup test with retention applied; orphan from a concurrent publish is not reaped.
 Risk: deleting a generation a GUI still holds in memory (harmless: memory copy) ; mis-ref-counting shared `wil` rows (covered by test). 
 
+### Engine-run retention admission (2026-11-19)
+
+Engine-run eviction is permitted only after all stored `engine-run` and
+`secondary-matches` rows used by its reference scan have been admitted through
+the existing bounded exact-row reader. Apply the existing 32 MiB row limit before
+materializing a body, verify its stored SHA-256, decode strict JSON, and validate
+the corresponding current or supported legacy model. The row belongs to the live
+project and its stored ID must match the model's run or set identity. A malformed,
+unknown-version, oversized, integrity-failing or inconsistently owned row makes
+the engine-run eviction scan indeterminate. Return no engine-run candidates for
+that scan; do not substitute an anonymous group or infer that an unreadable
+reference is absent. Preserve every original engine-run and secondary-match row
+and body verbatim while that scan is indeterminate. No automatic repair, rewrite,
+deletion or quarantine of corrupt evidence is authorized.
+
+This admission rule applies to both best-effort `prune_runs` and the engine-run
+portion of `make_room`. An indeterminate scan skips attempt pruning. The cap
+fallback may use independently eligible derived generations under its existing
+rules, but cannot count or delete the uncertain engine-run rows; if safe space is
+insufficient, return the existing recoverable `PT-ENRICH-LIMIT` before publication.
+The caller's explicit `protect` IDs apply to engine-run candidates as well as
+derived generations: skip protected attempts before counting freed bytes or
+deleting rows, and report insufficient safe space when the protected set prevents
+meeting the cap.
+
+Publication's used-byte accounting includes preserved rows whose SQLite ID is
+NULL. Exclude only the exact row being replaced by an upsert, using null-safe
+comparison in both cap checks. A valid replacement that fits the cap remains
+allowed; insufficient safe space leaves the prior row and all protected evidence
+unchanged.
+
+Ordinary history, match-set and cache readers keep their existing per-row behavior;
+this rule changes only deletion eligibility. Healthy rows retain the existing
+per-engine/pair bound, reference protection and verified pre-retention backup.
+
+A successful attempt INSERT and later retention remain separate operations.
+Skipping an indeterminate retention scan does not undo or misreport the completed
+write. Genuine publication failures and unexpected post-write exceptions retain
+their existing propagation and UI uncertainty semantics; no atomic-save guarantee
+is introduced. Tests preserve raw malformed bodies, healthy evidence and original
+artifacts, exercise both eviction paths, and retain a deliberate post-write fault
+control after malformed input no longer raises accidentally.
+
 ## H2. History table bound , tier M (**needs owner decision**, see end)
 
 Current: every `ProjectStore.save` inserts a full snapshot payload (`persistence.py:328`, `history` table `:253`), each up to 256 MiB, and nothing prunes it; the module docstring promises "append-only history" (`:1`). `history()` is read by tests and revision displays (`:359`).
 Target default: keep the newest `HISTORY_KEEP = 100` rows **and** at most `HISTORY_MAX_BYTES = 512 MiB` of payload, never deleting the row whose `sha256` equals `current_snapshot.sha256`. Skip the INSERT when the new payload hash equals the newest history hash (idempotent re-save, e.g. the load-time "interrupted run" save). Prune runs in the same transaction after the INSERT (`DELETE FROM history WHERE sequence NOT IN (newest N) ...`), oldest first. First prune on an existing project creates the standard verified backup (`backups/project-pre-history-prune-*`). Revision numbers in snapshots are unchanged (they live in the payload, not the row).
 Tests: 150 saves -> 100 rows, current row present, `history()` ascending by sequence; byte budget with large synthetic payloads; duplicate-hash save adds no row; pruning failure rolls back the save as a whole ("prior snapshot retained", `:333`); backup restore still reproduces `history()` for the retained rows (existing `test_core.py:78-84` pattern). Risk: loss of old audit trail (hence the decision flag); alternative with no loss is zlib-compressing rows older than 20 (schema change, rejected for this slice).
+
+### H2 service snapshot after an interrupted save (2026-11-21; normative)
+
+The first deferred history backup runs after the snapshot transaction commits, as
+specified in the phase D amendment below. A raised save exception therefore does
+not prove rollback. Before `ProjectService._commit` propagates any save failure or
+interruption, it reloads the committed snapshot with `recover_interrupted=False`.
+This read must neither recover running jobs nor perform another save. A failed
+transaction retains the prior snapshot; an already committed edit becomes the
+service snapshot so the next edit cannot omit it. The original exception remains
+the reported outcome; no successful-save or rollback claim is inferred.
+
+If that reload also fails or is interrupted, keep the original exception and add
+a fixed diagnostic requiring the project to be reopened. The same service must
+refuse further snapshot commits, even if storage becomes readable later. Preserve
+all project/history/raw evidence and the existing lock until normal close; a new
+service opened from the persisted snapshot restores the normal editing path.
+This refusal applies before `ProjectService.backup` reads or stages anything:
+its normal `load()` may recover an interrupted run and write a snapshot/history
+row. A healthy or reopened service retains that existing backup recovery behavior.
+If a healthy backup's recovery load raises, it uses the same read-only outcome
+reconciliation before propagating the original failure. A recovered run already
+committed as failed must not revert to running through a subsequent service edit.
+Tests use authored project files, the real deferred-prune boundary, a transaction
+rollback control, and a second edit after each outcome. No schema or history
+retention policy changes.
 
 ## H3. WIL status `partial` only for real partials , tier L/M
 
@@ -104,6 +173,12 @@ Tests: backend-produced run stores exactly one `*.ghidriff.json` under the run d
 Current: `intelligence._attempt` opens the connection with a socket timeout of `min(10 s, remaining)` (`:298`) and reads with the same per-operation timeout; `cancel` is only polled between chunks (`:325`) and before each attempt (`:271`). A cancelled fetch can therefore block up to 10 s in `connect`/first byte and up to 10 s per stalled read. `providers.py:92` uses `TIMEOUT_SECONDS = 120` per socket operation with `cancel` polled between reads (`:95`), so cancelling an interpretation can wait up to 120 s.
 Target: cancellation observed within 250 ms of `cancel.set()` for every blocking network call. Shared helper `interruptible(call, cancel, poll=0.1)` (new tiny module `netutil.py`, stdlib only): run `call` on a daemon thread, wait on a `threading.Event` in `poll` slices, on cancel return/raise `Cancelled` immediately, and have the abandoned thread close its response/socket when it eventually returns (flag set under a lock; no shared mutable result after abandonment). Apply to `opener(...)` and each `response.read(...)` in `intelligence._attempt` and the equivalent in `providers.py`. Per-operation socket timeouts stay as the upper bound for abandoned threads (bounded leak: at most one live thread per in-flight request; cap 4 abandoned threads, then new calls fail `PT-ENRICH-NETWORK` "previous requests still closing"). Tests use injected fakes with `threading.Event` blockers: fake opener blocks until released; assert `fetch` raises `PT-ENRICH-CANCEL` < 0.5 s after `cancel.set()`; blocked read same; no thread leak after release; deterministic clock tests remain (the helper takes `poll`/wait injection). Risk: abandoned thread holding the NVD key header (it already exists in memory; no new exposure) and Windows socket close races (native Windows CI covers `providers` loopback tests).
 
+### H9b. Enrichment total-deadline enforcement for stalled I/O (2026-11-21)
+
+The existing 30-second total transport deadline also applies while an HTTPS connection opens or one response-body read blocks, even with no cancellation event. Checking elapsed time only between operations is insufficient: a peer can stall an operation without reaching its socket idle timeout. Supervise the entire per-attempt open/redirect/read/close lifecycle with a monotonic wall-clock deadline, rather than abandoning an individual read while another thread immediately calls `response.close()` on the same buffered stream. The attempt worker exclusively owns its response and closes it after completing or failing; an abandoned result must never be published to the caller. Bound abandoned work by the existing `MAX_ABANDONED` guard. An explicit caller cancellation remains `PT-ENRICH-CANCEL`; deadline expiry remains recoverable `PT-ENRICH-NETWORK`, with no remote response text included. Preserve injected logical-clock deadline, retry, redirect, byte cap, consent and response ownership behavior. Regressions must block an injected opener or a single read until after the configured deadline and demonstrate timely error return and eventual owned cleanup, with no real external network.
+
+Completion is also an admission boundary: after the owned attempt, including response close, returns, check explicit caller cancellation first, then both the existing injected logical deadline and the monotonic wall deadline before publishing the result. A worker finishing between supervisor polling checks must not publish after either deadline; cancellation at completion remains `PT-ENRICH-CANCEL`, including when a deadline has also expired. Successful completion before both deadlines remains unchanged. Regressions cover EOF and close crossing each deadline, and cancellation at completion with and without simultaneous expiry.
+
 ## H10. NVD pacing and HTTP 403 handling , tier M
 
 Current: `fetch_all` issues requests back-to-back (`intelligence.py:230-245`) although the module docstring records NVD's public limit of 5 requests per rolling 30 s without a key, 50 with (`:12-13`); up to 64 CVEs x 2 providers are allowed (`MAX_CVES`). Retryable statuses are only 429/502/503/504 (`:46`); any other status, including NVD's rate-limit/forbidden **403**, becomes `PT-ENRICH-PROVIDER 'provider returned HTTP 403'` (`:317-318`) with no distinction between a rejected key and throttling and no back-off for following requests (test `test_enrichment_intelligence.py:142` expects the keyed 403 failure).
@@ -172,7 +247,7 @@ Windows timestamp clarification: compare descriptor timestamps before/after thro
 - **Verified pre-prune backup (H2, applies to H1 too).** No prune deletes a row (history prune, enrichment retention, `make_room`, engine-run pruning) unless a trusted backup exists. Module `verified_backup.py` (stdlib + `ingestion.safe_path`, no Qt): a new backup is written with the SQLite backup API to `backups/project-pre-<label>-<UTC stamp>.sqlite3.part`, the writing connection is closed, the file is **re-opened read-only** and must pass `PRAGMA integrity_check` and return the same answers as the live database to identity queries (current snapshot hash; plus `COUNT(*), MAX(sequence)` of `history` or `COUNT(*)` of `enrichment_entries`); only then is it renamed to the final name. An existing backup is trusted only if it re-opens read-only, passes `PRAGMA quick_check`, holds the live project id and the label's table; the verdict is cached per process by (path, size, mtime_ns), so a backup is re-checked once per process and whenever its file changes, not on every save. Labels: `history-prune` (H2), `retention` (H1), `enrichment` (pre-extension, additionally requires the live snapshot hash). Failure is never data loss: the prune is skipped and every row kept (history: the save itself still commits, a warning is logged and the session does not retry the copy; retention: `apply_retention`/`prune_runs` return 0; `make_room` raises recoverable `PT-ENRICH-LIMIT` "retention backup failed"). History: the first prune of a session that lacks a trusted backup is deferred to a second transaction right after the save commits (the copy cannot run inside the save transaction); later prunes of that session stay inside the save transaction. One backup per label is kept and reused ("taken once"); it holds every row deleted by the first prune, not rows created after it (decision 1 above: bounded history is accepted).
 - **Legacy duplicate raw cleanup on open (H8).** `ProjectService.open(root, *, maintenance=True)` runs `raw_cleanup.cleanup_legacy_raw_duplicates` after a successful load (never inside `_verify_files`; read-only series readers pass `maintenance=False`). Scope, closed: for each run of the loaded snapshot whose `raw_path` is exactly the legacy copy `runs/<id>/raw/result.ghidriff.json`, the candidates are regular files (no links/junctions) matching `runs/<id>/raw/json/*.ghidriff.json`. A candidate is removed only if the kept `raw_path` file still hashes to `raw_sha256` and the candidate has the same size and SHA-256; anything else (different bytes, unreadable, link, other names, `artifacts/`, quarantine or unreferenced run directories) is left and logged. Backed up and reversible: before each removal one JSON line `{"v":1,"run_id","removed","kept","sha256","size","utc"}` is appended (flushed and fsynced) to `backups/raw-duplicates.jsonl`; the bytes stay recoverable from the verified kept copy, and `raw_cleanup.restore_raw_duplicates(root)` recreates every journalled file whose path is absent after re-checking the kept copy's hash. Idempotent: a second open finds nothing. Best effort: it never raises and never blocks the open; directories are not removed.
 - **H3 truncation gap.** A truncated function (`function-too-large`) is `partial` for every applicable detector even when the scanned part holds no non-noise edit (the change may sit in the unscanned tail); before, such a pairing reported `complete` with "no non-noise changed hunk". Untruncated pairings are unchanged. The per-pairing WIL outcome follows the same rule: a truncated function on either side makes it `partial` (`LIMIT: function-too-large`) even when no transition was found in the scanned part. No contract change; covered by the `signals` stage version already bumped in this release cycle plus the algorithm digest below.
-- **SPEC-07 §4 `validate_location` (P1 "spec validate_location").** `views.validate_location(project_or_run_view, loc) -> FunctionView` is the single check: the function exists in the run's pairings, belongs to `loc.run_id`, `loc.artifact_id` and `loc.side` (`PT-ENRICH-OWNERSHIP` otherwise), and the 1-based lines exist and hash to `loc.excerpt_sha256` (`PT-ENRICH-STALE` otherwise). The derived-cache hit path (`pipeline._locations_owned`) uses it. This track left GUI navigation (`ui.py`) checking only the function id. The separate 2026-11-18 P2-NAV-1 amendment in SPEC-07 §4 requires the UI owner to validate the live location before any reveal, preserve the view on refusal, and show a bounded diagnosis; it changes no stored record or score semantics.
+- **SPEC-07 §4 `validate_location` (P1 "spec validate_location").** `views.validate_location(project_or_run_view, loc) -> FunctionView` is the single check: the function exists in the run's pairings, belongs to `loc.run_id`, `loc.artifact_id` and `loc.side` (`PT-ENRICH-OWNERSHIP` otherwise), and the 1-based lines exist and hash to `loc.excerpt_sha256` (`PT-ENRICH-STALE` otherwise). The derived-cache hit path (`pipeline._locations_owned`) uses it. GUI navigation (`ui.py`, not in this track) still checks only the function id: wiring it there is left to the UI owner.
 - **Algorithm digests in derived-cache keys and stored rows (P2 "derived-cache keys lack algorithm digest").** `identity.constants_digest(domain, version, namespaces, exclude)` digests every plain-data module constant (int/str/bool/None, compiled regex as `{re, flags}`, float as its repr, tuples/lists, sets as sorted lists, dicts with stringified keys, dataclass instances without callable fields; functions, classes, modules and dunder names are skipped). `pipeline.algorithm_digests()` returns one digest per stage: `signals` (constants of `signals`, `views`, `alignment`; `CANCEL_EVERY` excluded), `wil` (`wil` + the `signals` set, because WIL reuses its normalization), `ranking` (`ranking`), `contextual` (`cve`). Each stage id adds the input `'algorithm': <digest>` (stage versions unchanged), so the derived cache misses and new rows get new ids whenever an algorithm constant changes, even if nobody bumps a version. The `pipeline` row body gains the additive key `algorithms` (stage -> digest); `load_default`/`load_profile` serve a row only when its stage versions **and** `algorithms` equal the running code's, otherwise the note reads "Stored ranking is stale (computed by an older PatchTrace version). Rank changes again." Rows written before this change have no `algorithms` and are recomputed once (deliberate re-baseline, listed in `docs/qa.md`). Logic changes that touch no constant still need a stage/detector version bump; a golden-digest test makes every constant change a visible, reviewed re-baseline and checks that the digests are identical on Linux and Windows.
 - **H10 live probe (separate, non-gating).** `tools/live_nvd_probe.py` checks direct TCP reachability of each provider host (no proxy, like the transport), then runs the real `patchtrace correlate --fetch` (keyless; two CVEs by default so the 6 s NVD pacing is observable) on a synthetic sample project and writes `build/live-status/cve-providers.json` (`passed | failed | blocked`, per-provider detail, consent preview, pacing evidence). Unreachable hosts, `PT-ENRICH-NETWORK`/rate limits and probe timeouts are `blocked`; normalization failures, CLI errors and broken pacing are `failed` (exit 1). `.github/workflows/live-nvd.yml` runs it weekly and on demand only; it is never a required check and its results are never summed with pytest counts.
 - **Performance (no contract change).** Diff hunks are derived lazily, canonical JSON has an exact-type fast path, `_clean` skips delimiter-free lines, WIL skips functions without `Feature` text and reuses B1's hunk filter, and `pipeline.run` pauses the cyclic GC (re-entrant, restores the caller's setting). The 500 ms derived-cache objective at 10,000 pairs remains unmet: strict re-validation of the cached records and ownership revalidation are kept by design; numbers in `docs/qa.md` `[B:hardening]`.
@@ -196,32 +271,25 @@ metadata-only performance shortcut or a lock against arbitrary later writers.
 
 The cached trust-only path may reject a known failed verdict or already-ineligible project/snapshot/table facts without reading the bytes. This is refusal only: every eligible verdict must still pass the complete fresh byte hash before it authorizes deletion. Preparatory verification remains able to inspect a changed candidate and establish a new verdict.
 
-## H7 default-isolation candidate amendment — 2026-11-18
+## H7 default-isolation recovery amendment — 2026-11-29
 
-The next reviewed candidate sets `BackendConfig.restrict_env=True` by default and uses the same default for both desktop readers when `backend/restrict_env` is absent. The existing pure allowlist is reused without adding names. Thus normal external primary analysis, dependency/JVM probes and unified extraction drop unrelated inherited credentials and injection variables. Proxy/CA variables are inherited automatically only for explicit online symbol mode. This is process-environment minimization, not a network sandbox or a claim that a native engine obeys offline policy.
+Recover PR #311's bounded default policy onto current main: `BackendConfig.restrict_env`
+defaults to `True`, with the same absent-key default in both desktop readers.
+Reuse the existing pure allowlist without adding names. Normal external primary
+analysis, dependency/JVM probes and unified extraction then omit unrelated inherited
+credentials and injection variables. Automatic proxy/CA inheritance still requires
+explicit online symbol mode. This minimizes the child environment; it is not a
+network sandbox or proof of a native engine's offline behavior.
 
-Existing explicit compatibility choices remain: saved `False`, a direct `restrict_env=False`, named validated passthrough, and external-only `PATCHTRACE_CHILD_ENV=inherit`. Bundle mode still forces restriction despite those full-inheritance switches. A previous stored `False` cannot be distinguished from an intentional choice and is not silently rewritten. Discovery and default reads write no settings. No project/assessment schema changes.
+Preserve explicit saved `False`, direct `restrict_env=False`, validated named
+passthrough and external-only `PATCHTRACE_CHILD_ENV=inherit` compatibility choices.
+Bundle mode still forces restriction despite full-inheritance switches. Existing
+saved `False` cannot be distinguished from an intentional choice and is not
+rewritten. Discovery and default reads write no settings; project/assessment
+schemas are unchanged.
 
-This amendment permits developing the default-on candidate and testing it before promotion. Merge still requires native Linux and Windows primary-engine qualification on the actual candidate, including raw-cache hit and authored secret/injection sentinel probes. Fake-engine/offscreen success cannot satisfy that gate. Missing variable compatibility must be repaired from native evidence, never by restoring implicit full inheritance.
-
-### H7 native sentinel receipt (2026-11-19)
-
-The existing Windows `raw-cache-hit` job and Linux live-unified job additionally
-run the H7 environment/cache qualifier on their already-built authored DLL pair.
-The qualifier uses the real default `BackendConfig`, production process runner,
-Ghidriff/Ghidra and raw cache. It seeds only authored token and JVM-option values
-in its own parent environment. Every actual backend launch is checked for their
-absence; a small isolated Python entry records sanitized absence booleans inside
-the primary child before dispatching the real `ghidriff` module with unchanged
-engine arguments. It never adds environment variables, Python paths or startup
-hooks to the scrubbed child environment.
-
-Qualification requires a successful fresh native run, exactly one observed
-primary child, and a second run served from raw cache with identical raw SHA-256
-and normalized match content after excluding project/run identifiers. The child
-receipt must belong to that attempt; missing, malformed or stale receipts fail.
-Receipts retain source and fixture digests, runtime versions, sanitized launch
-observations and cache outcomes, never environment values or child log dumps.
-Missing native prerequisites are `blocked` with a nonzero exit, never passed.
-Existing native pair, symbol-store, extraction and raw-cache checks remain gates
-with their existing assertions. Harness unit tests do not qualify either host.
+This amendment permits building and testing the candidate before promotion. Merge
+still requires native Linux and Windows primary-engine qualification on the actual
+candidate, including raw-cache hit and authored secret/injection sentinel probes.
+Fake-engine/offscreen tests cannot close those gates. Repair missing-variable
+compatibility from native evidence rather than restoring implicit full inheritance.

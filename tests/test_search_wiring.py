@@ -1,260 +1,331 @@
-"""E1-WB1-S8b: the stored tool, advisory and CVE groups reach production search (CLI and dock) over REAL stores.
-
-Tool rows come from FAKE capa/FLOSS executables that print committed real output captured on SYNTHETIC PE pairs, and
-the advisory is the committed synthetic CSAF fixture: not live evidence. No target runs; nothing uses the network."""
+"""Production Search over real authored stores; no provider or target executes."""
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import sqlite3
 from pathlib import Path
-from types import SimpleNamespace
 
-from intel_tools_support import fake_engine, golden
-from qt_support import join_gui_threads  # noqa: F401  (autouse fixture)
-from search_synergy_builders import attention, extra_specs, make_project
-from test_capa_cli import stored_project
-from test_intel_tools_cli import clean_env  # noqa: F401  (autouse fixture)
-from test_intel_tools_pe import PAIRS
+import pytest
+from test_intel_tools_snapshot import captured as captured
+from test_intel_tools_snapshot import entry, publish_tool, rewrite
 
-from patchtrace import cli
+from patchtrace.enrichment.contracts import AttributedText, CveSnapshot
+from patchtrace.enrichment.cve import _snapshot_id
 from patchtrace.enrichment.storage import EnrichmentStore, Guard
-from patchtrace.intelligence.contracts import IntelError
-from patchtrace.intelligence.storage import AdvisoryStore
-from patchtrace.intelligence.tools.store import ToolStore
-from patchtrace.persistence import ProjectStore
-from patchtrace.search import cli as search_cli
-from patchtrace.search import wiring
-from patchtrace.search.sources.tools import ENGINES, SIDES
+from patchtrace.intelligence.storage import FACTS_KIND, SOURCE_KIND, AdvisoryStore
+from patchtrace.intelligence.tools import store as TS
+from patchtrace.intelligence.tools.common import RUN_KIND
+from patchtrace.search import cli
 from patchtrace.service import ProjectService
 
-ADVISORY = Path(__file__).parent / 'fixtures' / 'csaf' / 'synthetic-advisory-rev1.json'
-NEW_ONLY = 'PatchTrace synthetic: index %u exceeds length %u'  # in the newer FLOSS golden only
-TOOL_GROUPS = {f'tool:{engine}:{side}' for engine in ENGINES for side in SIDES}
-STORES = (sqlite3.Connection, ProjectStore, ProjectService, EnrichmentStore, ToolStore, AdvisoryStore)
+ADVISORY = Path(__file__).parent / 'fixtures/csaf/synthetic-advisory-rev1.json'
 
 
-def search(capsys, root, cache, *argv):
-    capsys.readouterr()
-    code = cli.main(['search', str(root), '--cache-dir', str(cache), '--json', *argv])
-    return code, json.loads(capsys.readouterr().out)
+def invoke(root, cache, *argv):
+    out, err = io.StringIO(), io.StringIO()
+    result = cli.main([str(root), '--cache-dir', str(cache), '--json', *argv], stdout=out, stderr=err)
+    return result, json.loads(out.getvalue())
 
 
-def evidence(doc) -> list[dict]:
-    return [e for hit in doc['result']['hits'] for e in hit['evidence']]
+def add_advisory(service):
+    return AdvisoryStore(service.root, EnrichmentStore(service.store), service.project.id,
+                         service.project.revision).add(ADVISORY.read_bytes(), origin='local-import', uri=None,
+                         file_name=ADVISORY.name, retrieved_at='2026-11-28T00:00:00Z')
 
 
-def floss_project(tmp_path) -> Path:
-    """Both FLOSS runs stored through `intel-tools run` (the fake_floss pattern of test_ui_strings_run)."""
-    files = {}
-    for side, data in zip(SIDES, PAIRS['floss-static'](), strict=True):
-        files[side] = tmp_path / f'{side}.exe'
-        files[side].write_bytes(data)
-    service = ProjectService.create(files['older'], files['newer'], 'strings', tmp_path / 'case')
-    outputs = {a.sha256: golden(f'floss/floss-static-{a.side}.static.json').decode() for a in service.project.artifacts}
+def add_cve(service):
+    digests = {'authored': 'b' * 64}
+    snap = CveSnapshot(snapshot_id=_snapshot_id('CVE-2099-10002', 1, digests), cve_id='CVE-2099-10002',
+        normalization_version=1, response_digests=digests, retrieved_at='2026-11-28T00:00:00Z',
+        descriptions=(AttributedText(source='authored', text='StoredSnapshotNeedle'),))
+    guard = Guard(service.project.id, 'cve', '0' * 64, snap.snapshot_id)
+    EnrichmentStore(service.store).publish('cve-snapshot', guard, guard, service.project.revision, 'complete',
+        snap.model_dump(mode='json'), f'cve-snapshot:{snap.snapshot_id}')
+    return snap
+
+
+def specs(service, prior=None):
+    from patchtrace.search.wiring import snapshot_sources
+    result = snapshot_sources(service, prior)
+    return result, {item.group: item for item in result.extra_specs()}
+
+
+def test_ordinary_cli_finds_stored_tool_output_and_lists_all_source_groups(captured, tmp_path):
+    service, _store = captured
     root = service.root
     service.close()
-    body = ('import hashlib, sys\nsha = hashlib.sha256(open(ARGS[-1], "rb").read()).hexdigest()\n'
-            f'sys.stdout.write({outputs!r}[sha])\n')
-    exe = fake_engine(tmp_path / 'bin', 'floss', run_body=body)
-    assert cli.main(['intel-tools', 'run', str(root), '--profile', 'context', '--engines', 'floss', '--floss',
-                     str(exe), '--floss-accept-untested', '--json']) == 0
-    return root
+    code, doc = invoke(root, tmp_path / 'cache', '--query', 'StoredCaptureNeedle', '--kind', 'string', '--rebuild')
+    assert code == 0
+    assert {e['group'] for h in doc['result']['hits'] for e in h['evidence']} == {
+        'tool:floss:older', 'tool:floss:newer'}
+    code, doc = invoke(root, tmp_path / 'cache', '--status')
+    groups = {row['group']: row for row in doc['result']['coverage']}
+    assert code == 0 and {'adv', 'cve', *(f'tool:{engine}:{side}' for engine in ('floss', 'capa', 'diec')
+        for side in ('older', 'newer'))} <= groups.keys()
+    assert groups['tool:floss:newer']['status'] == 'indexed'
+    assert groups['tool:capa:newer']['status'] == 'unavailable'
 
 
-def rewrite_older_run(root: Path, engine: str) -> None:
-    """Rewrite the stored older run in place with another configuration digest: the pair is no longer comparable."""
-    service = ProjectService.open(root)
-    try:
-        store = ToolStore(EnrichmentStore(service.store), service.root, service.project.id, service.project.revision)
-        older = next(run for run in store.runs(engine) if run.side == 'older')
-        store.publish_run(older.model_copy(update={'config_digest': 'f' * 64}))
-    finally:
-        service.close()
+@pytest.mark.parametrize('kind,needle,group', [('advisory', 'CVE-2099-10001', 'adv'),
+                                              ('cve', 'StoredSnapshotNeedle', 'cve')])
+def test_ordinary_cli_reads_retained_advisory_and_cve_sources(captured, tmp_path, kind, needle, group):
+    service, _store = captured
+    add_advisory(service)
+    add_cve(service)
+    root = service.root
+    service.close()
+    code, doc = invoke(root, tmp_path / 'cache', '--query', needle, '--kind', kind)
+    assert code == 0 and any(e['group'] == group for h in doc['result']['hits'] for e in h['evidence'])
+    assert str(tmp_path) not in json.dumps(doc)
 
 
-# ------------------------------------------------------------------------------------------------- CLI
-
-def test_a_stored_capa_rule_is_found_in_its_tool_group(tmp_path, capsys):
-    root = stored_project(tmp_path)
-    code, doc = search(capsys, root, tmp_path / 'cache', '--query', 'write file', '--rebuild')
-    found = [e for e in evidence(doc) if e['group'] == 'tool:capa:newer']
-    assert code == 0 and [e['title'] for e in found] == ['write file on Windows']
-    assert found[0]['kind'] == 'capability' and str(tmp_path) not in json.dumps(doc)
-
-
-def test_status_lists_every_tool_group_and_the_advisory_groups(tmp_path, capsys):
-    root = stored_project(tmp_path)
-    code, doc = search(capsys, root, tmp_path / 'cache', '--status')
-    rows = {row['group']: row for row in doc['result']['coverage']}
-    assert code == 0 and TOOL_GROUPS | {'adv', 'cve'} <= set(rows)
-    for side in SIDES:
-        assert rows[f'tool:floss:{side}']['status'] == 'unavailable'
-        assert rows[f'tool:floss:{side}']['reason'] == (f'No FLOSS run has produced results for the {side} build. '
-                                                        'Run FLOSS to add them.')
-        assert rows[f'tool:capa:{side}']['status'] == 'missing'  # stored and buildable, only not indexed yet
+@pytest.mark.parametrize('filters', [(), ('--kind', 'advisory')])
+def test_corrupt_advisory_is_unavailable_and_cannot_report_complete_absence(captured, tmp_path, filters):
+    service, _store = captured
+    stored = add_advisory(service)
+    fact = next(e for e in EnrichmentStore(service.store).entries(FACTS_KIND)
+                if e.body['source_id'] == stored.source.sha256)
+    (service.root / fact.body['path']).write_bytes(b'corrupt')
+    root = service.root
+    service.close()
+    code, doc = invoke(root, tmp_path / 'cache', '--query', 'absent-needle', *filters)
+    assert code == 3 and doc['status'] == 'partial'
+    assert next(e for e in doc['result']['coverage'] if e['group'] == 'adv')['status'] == 'unavailable'
 
 
-def test_an_imported_advisory_is_found_by_its_cve(tmp_path, capsys):
-    root = stored_project(tmp_path, analysed=False)
-    assert cli.main(['intelligence', 'import', str(root), str(ADVISORY), '--cve', 'CVE-2099-10001']) == 0
-    code, doc = search(capsys, root, tmp_path / 'cache', '--query', 'CVE-2099-10001')
-    assert code == 0 and ('adv', 'advisory') in {(e['group'], e['kind']) for e in evidence(doc)}
+@pytest.mark.parametrize('needle,code', [('StoredCaptureNeedle', 0), ('AbsentStoredNeedle', 3)])
+def test_unqualified_search_reports_refused_retained_tool_coverage(captured, tmp_path, needle, code):
+    service, _store = captured
+    row = entry(service, RUN_KIND, 'older')
+    service.store.connection.execute('UPDATE enrichment_entries SET stale=1 WHERE id=?', (row.id,))
+    service.store.connection.commit()
+    root = service.root
+    service.close()
+    actual, doc = invoke(root, tmp_path / 'cache', '--query', needle)
+    assert actual == code and doc['status'] == 'partial'
+    actual, doc = invoke(root, tmp_path / 'cache', '--query', 'AbsentCveNeedle', '--kind', 'cve')
+    assert actual == 4 and doc['status'] == 'no-results'
 
 
-def test_a_newer_only_floss_string_is_absent_in_older_only_while_the_runs_are_comparable(tmp_path, capsys):
-    root = floss_project(tmp_path)
-    query = ('--query', 'index exceeds length', '--kind', 'string')
-
-    def presence() -> tuple[str, str]:
-        code, doc = search(capsys, root, tmp_path / 'cache', *query)
-        assert code == 0
-        hit = next(h for h in doc['result']['hits']
-                   if any(e['group'] == 'tool:floss:newer' and e['title'] == NEW_ONLY for e in h['evidence']))
-        return hit['presence']['older'], hit['presence']['newer']
-
-    assert presence() == ('absent', 'present')
-    rewrite_older_run(root, 'floss')
-    assert presence()[0] == 'unknown'
+def test_never_produced_optional_tools_do_not_change_the_default_search_population(captured, tmp_path):
+    service, _store = captured
+    root = service.root
+    service.close()
+    code, doc = invoke(root, tmp_path / 'cache', '--query', 'AbsentStoredNeedle')
+    assert code == 4 and doc['status'] == 'no-results'
+    assert next(row for row in doc['result']['coverage'] if row['group'] == 'tool:capa:newer')[
+        'status'] == 'unavailable'
 
 
-def test_injected_specs_keep_their_path_and_read_no_store(tmp_path, monkeypatch):
-    def refuse(*_args):
-        raise AssertionError('the production sources were read although specs were injected')
-    monkeypatch.setattr(wiring, 'snapshot_sources', refuse)
-    service, out = make_project(tmp_path / 'project'), io.StringIO()
-    code = search_cli.main(['P', '--status', '--json', '--cache-dir', str(tmp_path / 'cache')],
-                           opener=lambda _path: (service, attention), extra_specs=extra_specs, stdout=out,
-                           stderr=io.StringIO())
-    assert code == 0 and 'tool:floss:newer' in out.getvalue()
+@pytest.mark.parametrize('kind', [SOURCE_KIND, FACTS_KIND, 'cve-snapshot'])
+@pytest.mark.parametrize('field,value', [('project_id', 'foreign'), ('status', 'failed'),
+                                       ('stale', 1), ('project_revision', 999)])
+def test_metadata_ownership_and_currency_refuse_whole_advisory_or_cve_group(captured, kind, field, value):
+    service, _store = captured
+    add_advisory(service)
+    add_cve(service)
+    row = EnrichmentStore(service.store).entries(kind)[0]
+    service.store.connection.execute(f'UPDATE enrichment_entries SET {field}=? WHERE id=?', (value, row.id))
+    _snapshot, groups = specs(service)
+    assert groups['cve' if kind == 'cve-snapshot' else 'adv'].status == 'unavailable'
+    assert groups['tool:floss:newer'].buildable
 
 
-# ---------------------------------------------------------------------------------------------- snapshot
-
-def test_unreadable_rows_make_only_their_group_unavailable(tmp_path, monkeypatch):
-    root = stored_project(tmp_path, analysed=False)
-    real = wiring._StoredTools.latest
-
-    def latest(self, engine, side):
-        if (engine, side) == ('capa', 'older'):
-            raise OSError('sidecar unreadable')
-        return real(self, engine, side)
-
-    def advisories(_self):
-        raise IntelError('PT-INTEL-STORAGE', 'database is locked')
-
-    monkeypatch.setattr(wiring._StoredTools, 'latest', latest)
-    monkeypatch.setattr(AdvisoryStore, 'advisories', advisories)
-    service = ProjectService.open(root)
-    try:
-        guard = Guard(service.project.id, 'cve', '0' * 64, 'cve')
-        EnrichmentStore(service.store).publish('cve-snapshot', guard, guard, service.project.revision, 'complete',
-                                               {'cve_id': 'not a snapshot'}, 'cve-snapshot:bad')
-        snapshot = wiring.snapshot_sources(service)
-    finally:
-        service.close()
-    specs = {spec.group: spec for spec in snapshot.extra_specs(None)}
-    assert set(specs) == TOOL_GROUPS | {'adv', 'cve'}
-    assert (specs['cve'].status, specs['cve'].reason) == ('unavailable', wiring.CVE_UNREADABLE.format(count=1))
-    assert specs['tool:capa:older'].status == 'unavailable' and 'OSError' in specs['tool:capa:older'].reason
-    assert specs['adv'].status == 'unavailable' and 'PT-INTEL-STORAGE' in specs['adv'].reason
-    assert specs['tool:capa:newer'].buildable and not snapshot.comparable('capa')
+def test_inline_snapshot_reuse_tracks_local_and_external_database_changes(captured):
+    service, _store = captured
+    first, _groups = specs(service)
+    assert specs(service, first)[0] is first
+    row = entry(service, RUN_KIND)
+    service.store.connection.execute('UPDATE enrichment_entries SET stale=1 WHERE id=?', (row.id,))
+    second, groups = specs(service, first)
+    assert second is not first and groups['tool:floss:newer'].status == 'unavailable'
+    assert groups['tool:floss:older'].buildable
 
 
-def test_a_service_without_a_store_reports_every_group_unavailable(tmp_path):
-    snapshot = wiring.snapshot_sources(SimpleNamespace(project=SimpleNamespace(id='p', revision=1), root=tmp_path))
-    specs = snapshot.extra_specs(None)
-    assert {s.group for s in specs} == TOOL_GROUPS | {'adv', 'cve'} and {s.status for s in specs} == {'unavailable'}
-    assert snapshot.key is None and not snapshot.comparable('floss')
+def test_capture_is_not_reused_after_rollback_of_an_owner_transaction(captured):
+    service, _store = captured
+    row = entry(service, RUN_KIND)
+    service.store.connection.execute('UPDATE enrichment_entries SET stale=1 WHERE id=?', (row.id,))
+    pending, groups = specs(service)
+    assert groups['tool:floss:newer'].status == 'unavailable'
+    service.store.connection.rollback()
+    current, groups = specs(service, pending)
+    assert current is not pending and groups['tool:floss:newer'].buildable
 
 
-def test_a_snapshot_is_reused_until_a_stored_row_changes(tmp_path):
-    root = stored_project(tmp_path, analysed=False)
-    service = ProjectService.open(root)
-    try:
-        first = wiring.snapshot_sources(service)
-        assert wiring.snapshot_sources(service, first) is first
-    finally:
-        service.close()
-    rewrite_older_run(root, 'capa')
-    service = ProjectService.open(root)
-    try:
-        second = wiring.snapshot_sources(service, first)
-    finally:
-        service.close()
-    assert second is not first and first.comparable('capa') and not second.comparable('capa')
+def test_successful_uncommitted_capture_cannot_survive_rollback(captured):
+    service, _store = captured
+    row = entry(service, 'tool-evidence')
+    body = {**row.body, 'analysis': {'authored': 'changed'}}
+    # A complete replacement snapshot is visible inside the owner's transaction;
+    # total_changes alone will not detect its later rollback.
+    from patchtrace.intelligence.tools.common import ToolEvidenceSet, evidence_entry_id
+    value = ToolEvidenceSet.model_validate_json(json.dumps(body))
+    rewrite(service, row, body)
+    service.store.connection.execute('UPDATE enrichment_entries SET id=? WHERE id=?',
+                                     (evidence_entry_id(value), row.id))
+    pending, groups = specs(service)
+    assert groups['tool:floss:newer'].buildable
+    before = groups['tool:floss:newer'].digest16
+    service.store.connection.rollback()
+    current, groups = specs(service, pending)
+    assert current is not pending and groups['tool:floss:newer'].digest16 != before
 
 
-# -------------------------------------------------------------------------------------------------- dock
+def test_external_committed_rows_invalidate_the_snapshot(captured):
+    service, _store = captured
+    first, _groups = specs(service)
+    row = entry(service, RUN_KIND)
+    with sqlite3.connect(service.root / 'project.sqlite3') as external:
+        external.execute('UPDATE enrichment_entries SET stale=1 WHERE id=?', (row.id,))
+    current, groups = specs(service, first)
+    assert current is not first and groups['tool:floss:newer'].status == 'unavailable'
 
-def reachable(value, found: dict[int, object]) -> dict[int, object]:
-    """Every object reachable from `value` through dataclass fields, containers and instance attributes."""
-    if id(value) in found or isinstance(value, (str, bytes, int, float, Path, type(None))):
-        return found
-    found[id(value)] = value
-    if isinstance(value, dict):
-        items = [*value.keys(), *value.values()]
-    elif isinstance(value, (list, tuple, set, frozenset)):
-        items = list(value)
-    elif hasattr(value, '__dataclass_fields__'):
-        items = [getattr(value, name) for name in value.__dataclass_fields__]
+
+def test_advisory_anchor_query_uses_captured_ports_and_refuses_unreadable_sources(captured, tmp_path):
+    service, _store = captured
+    stored = add_advisory(service)
+    root = service.root
+    service.close()
+    code, doc = invoke(root, tmp_path / 'cache', '--anchors-from', 'CVE-2099-10001')
+    assert code in (0, 3) and doc['result']['anchors']
+    with ProjectService.open(root) as owner:
+        owner.store.connection.execute('UPDATE enrichment_entries SET stale=1 WHERE kind=?', (SOURCE_KIND,))
+        owner.store.connection.commit()
+    code, doc = invoke(root, tmp_path / 'cache', '--anchors-from', 'CVE-2099-10001')
+    assert code == 3 and doc['status'] == 'failed' and 'absence is not known' in doc['error']
+    assert stored.source.sha256
+
+
+def test_saved_query_execution_uses_production_sources(captured, tmp_path):
+    service, _store = captured
+    root = service.root
+    service.close()
+    code, saved = invoke(root, tmp_path / 'cache', '--save', 'authored', '--query', 'StoredCaptureNeedle',
+                         '--kind', 'string')
+    assert code == 0
+    identity = saved['result']['item']['saved_id']
+    code, doc = invoke(root, tmp_path / 'cache', '--saved-run', identity)
+    assert code == 0 and any(e['group'].startswith('tool:floss:') for h in doc['result']['hits']
+                            for e in h['evidence'])
+
+
+def test_sidecar_snapshot_revalidates_without_a_database_write(captured, monkeypatch):
+    service, store = captured
+    monkeypatch.setattr(TS, 'INLINE_LIMIT', 1)
+    store.publish_evidence(store.latest('floss', 'newer')[1])
+    first, groups = specs(service)
+    assert groups['tool:floss:newer'].buildable
+    row = entry(service, 'tool-evidence')
+    (service.root / row.body['sidecar']).write_bytes(b'corrupt')
+    second, groups = specs(service, first)
+    assert second is not first and groups['tool:floss:newer'].status == 'unavailable'
+
+
+def test_changed_evidence_with_same_configuration_uses_new_segment(captured):
+    service, _store = captured
+    _first, groups = specs(service)
+    old = groups['tool:floss:newer'].digest16
+    publish_tool(service, 'newer', run_id='replacement-output', label='DifferentStoredNeedle')
+    _second, groups = specs(service)
+    assert groups['tool:floss:newer'].digest16 != old
+    assert [row.display for row in groups['tool:floss:newer'].documents()] == ['DifferentStoredNeedle']
+
+
+@pytest.mark.parametrize('damage', ['configuration', 'truncated', 'truncated-types', 'stale'])
+def test_absence_requires_two_complete_admitted_comparable_sources(captured, damage):
+    service, store = captured
+    first, _groups = specs(service)
+    assert first.comparable('floss')
+    if damage == 'configuration':
+        row = entry(service, RUN_KIND, 'older')
+        rewrite(service, row, {**row.body, 'config_digest': 'f' * 64})
+    elif damage in ('truncated', 'truncated-types'):
+        flags = {'truncated': True} if damage == 'truncated' else {'truncated_types': ('static',)}
+        evidence = store.latest('floss', 'older')[1].model_copy(update=flags)
+        # Replace the current evidence row with an ordinarily published truncated set.
+        service.store.connection.execute("DELETE FROM enrichment_entries WHERE kind='tool-evidence' AND id=?",
+                                          (entry(service, 'tool-evidence', 'older').id,))
+        service.store.connection.commit()
+        store.publish_evidence(evidence)
     else:
-        items = list(getattr(value, '__dict__', {}).values())
-    for item in items:
-        reachable(item, found)
-    return found
+        service.store.connection.execute('UPDATE enrichment_entries SET stale=1 WHERE id=?',
+                                         (entry(service, RUN_KIND, 'older').id,))
+    second, groups = specs(service)
+    assert not second.comparable('floss')
+    if damage in ('truncated', 'truncated-types'):
+        assert groups['tool:floss:older'].reason
 
 
-def test_the_dock_loads_evidence_once_and_hands_workers_no_store(tmp_path, qtbot, monkeypatch):
-    from leads_support import FakeNav, FakeProject, FakeShell
-    from PySide6.QtWidgets import QApplication
+def test_cve_body_integrity_and_identity_are_not_erased_by_reserialization(captured):
+    service, _store = captured
+    add_cve(service)
+    row = EnrichmentStore(service.store).entries('cve-snapshot')[0]
+    text = row.body_json[:-1] + ',"cve_id":"CVE-2099-10002"}'
+    service.store.connection.execute('UPDATE enrichment_entries SET body=?,body_sha256=? WHERE id=?',
+        (text, hashlib.sha256(text.encode()).hexdigest(), row.id))
+    _snap, groups = specs(service)
+    assert groups['cve'].status == 'unavailable'
 
-    from patchtrace.gui.qt.tasks import TaskRunner
-    from patchtrace.gui.registry import PanelContext
-    from patchtrace.search import qt_panel
-    from patchtrace.search.panel import PANEL
 
-    root = stored_project(tmp_path)
-    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'appdata'))  # the dock's default cache root, outside the project
-    loads, workers = [], []
-    real = wiring._StoredTools.latest
-    monkeypatch.setattr(wiring._StoredTools, 'latest', lambda self, engine, side: loads.append(engine) or real(self, engine, side))
+def test_injected_specs_do_not_capture_production_store(captured, tmp_path, monkeypatch):
+    from patchtrace.search import wiring
+    service, _store = captured
+    monkeypatch.setattr(wiring, 'snapshot_sources', lambda *_a, **_k: pytest.fail('injected source path captured'))
+    out = io.StringIO()
+    assert cli.main(['P', '--status', '--json', '--cache-dir', str(tmp_path / 'cache')],
+        opener=lambda _p: (service, None), extra_specs=lambda _request: (), stdout=out) == 0
 
-    def recorded(call):
-        def wrapper(service, *rest):
-            workers.append(service)
-            return call(service, *rest)
-        return wrapper
 
-    service = ProjectService.open(root)
-    project = FakeProject(service)
-    controller = PANEL.factory(PanelContext(PANEL, project, SimpleNamespace(), FakeNav(),
-                                            FakeShell(TaskRunner(reraise=True))))
-    try:
-        assert controller.sources is wiring.snapshot_sources
-        controller.searcher = recorded(qt_panel.default_search)
-        controller.builder = recorded(qt_panel.default_build)
-        controller.coverage = recorded(qt_panel.default_coverage)
-        qtbot.addWidget(controller.panel)
+def test_cli_search_does_not_modify_stored_project(captured, tmp_path):
+    service, _store = captured
+    root = service.root
+    before = tuple(service.store.connection.iterdump())
+    service.close()
+    assert invoke(root, tmp_path / 'cache', '--query', 'StoredCaptureNeedle')[0] == 0
+    with ProjectService.open(root) as reopened:
+        assert tuple(reopened.store.connection.iterdump()) == before
 
-        def settle():
-            qtbot.waitUntil(lambda: not controller.tasks.busy(), timeout=20000)
-            QApplication.processEvents()
 
-        controller.project_changed(project.key())
-        settle()
-        controller.build()
-        settle()
-        for text in ('write file', 'write file on'):
-            controller.panel.query.setText(text)
-            controller.submit()
-            settle()
-        groups = {e.group for hit in controller.result.hits for e in hit.evidence}
-    finally:
-        controller.shutdown()
-        service.close()
-    assert 'tool:capa:newer' in groups
-    assert len(loads) == len(ENGINES) * len(SIDES)  # one evidence load for the project, not one per keystroke
-    assert len(workers) >= 4 and all(isinstance(w, wiring.BoundService) for w in workers)
-    leaked = [type(v).__name__ for w in workers for v in reachable(w, {}).values() if isinstance(v, STORES)]
-    assert leaked == []
+def test_production_string_presence_requires_current_complete_counterpart(captured, tmp_path):
+    service, _store = captured
+    publish_tool(service, 'older', run_id='empty-older', empty=True)
+    root = service.root
+    service.close()
+    code, doc = invoke(root, tmp_path / 'cache', '--query', 'StoredCaptureNeedle', '--kind', 'string')
+    assert code == 0 and doc['result']['hits'][0]['presence']['older'] == 'absent'
+    with ProjectService.open(root) as owner:
+        row = entry(owner, RUN_KIND, 'older')
+        owner.store.connection.execute('UPDATE enrichment_entries SET stale=1 WHERE id=?', (row.id,))
+        owner.store.connection.commit()
+    code, doc = invoke(root, tmp_path / 'cache', '--query', 'StoredCaptureNeedle', '--kind', 'string')
+    assert code == 0 and doc['result']['hits'][0]['presence']['older'] == 'unknown'
+
+
+def test_production_tool_strings_preserve_secret_redaction_and_hash_search(captured, tmp_path):
+    service, _store = captured
+    secret = 'password=hunter2hunter2'
+    publish_tool(service, 'newer', run_id='secret-newer', label=secret)
+    root = service.root
+    service.close()
+    _code, doc = invoke(root, tmp_path / 'cache', '--query', 'hunter2hunter2', '--kind', 'string')
+    assert not doc['result']['hits'] and secret not in json.dumps(doc)
+    code, doc = invoke(root, tmp_path / 'cache', '--query', hashlib.sha256(secret.encode()).hexdigest(),
+                        '--kind', 'string')
+    assert code == 0 and doc['result']['hits'] and secret not in json.dumps(doc)
+
+
+def test_advisory_facts_with_duplicate_json_are_not_a_searchable_partial_set(captured):
+    service, _store = captured
+    add_advisory(service)
+    row = EnrichmentStore(service.store).entries(FACTS_KIND)[0]
+    path = service.root / row.body['path']
+    data = path.read_bytes()
+    facts = json.loads(data)
+    changed = data[:-1] + b',"title":' + json.dumps(facts['title']).encode() + b'}'
+    path.write_bytes(changed)
+    rewrite(service, row, {**row.body, 'sha256': hashlib.sha256(changed).hexdigest()})
+    _snapshot, groups = specs(service)
+    assert groups['adv'].status == 'unavailable'

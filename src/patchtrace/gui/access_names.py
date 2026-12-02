@@ -2,8 +2,8 @@
 8.7 R1). Pure: no Qt.
 
 `gui.tips.apply_tip` names a control from `NAMES` only while the control has no name of its own, so an explicit
-`setAccessibleName` always wins, and never names a label (R-N4). The controls listed are built by the frozen
-`ui.py`, which is why their names live here and not beside the widgets. A name is a noun phrase of at most
+`setAccessibleName` always wins, and never names a label (R-N4). The controls listed share stable tooltip identifiers, so their names live here
+without changing the builders or overriding names already supplied by panels. A name is a noun phrase of at most
 `NAME_LIMIT` characters, without a role word (UI Automation already reports the role) and without a final period.
 """
 from __future__ import annotations

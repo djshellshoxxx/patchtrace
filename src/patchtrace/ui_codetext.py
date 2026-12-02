@@ -58,11 +58,11 @@ class CodeHighlighter(QSyntaxHighlighter):
     def highlightBlock(self, text: str) -> None:  # noqa: N802 (Qt name)
         controller = self._controller
         try:
-            if controller._model is None or controller._failed:
-                return
             row = self.currentBlock().blockNumber()
             first, last = controller._windows[self._side]
-            if not first <= row <= last:
+            # New blocks already have state -1. Never assign a state: even the
+            # empty bulk-load callbacks must stay cheap, and state changes cascade.
+            if controller._model is None or controller._failed or not first <= row <= last:
                 return
             for span in controller.spans(self._side, row, text):
                 self.setFormat(span.start, span.length, controller.format_for(span.style_key))

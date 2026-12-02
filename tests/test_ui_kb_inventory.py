@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import threading
+from collections import Counter
 from functools import partial
 
 import kbc_helpers as h
@@ -10,7 +11,7 @@ import pytest
 from kbc_k1_support import import_fixture, no_sockets  # noqa: F401
 from kbc_k3_support import FixedClock
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QAbstractButton, QComboBox, QLineEdit, QPlainTextEdit, QSpinBox
+from PySide6.QtWidgets import QAbstractButton, QComboBox, QLineEdit, QPlainTextEdit, QSpinBox, QWidget
 from qt_support import join_gui_threads  # noqa: F401
 from test_ui_kb_panel import build as panel_build
 from test_ui_kb_panel import fixed
@@ -397,7 +398,7 @@ def test_keyboard_and_accessible_controls_have_labels_and_tips(qtbot, tmp_path):
     dialog = make(qtbot, tmp_path)
     for control in [*dialog.fields.values(), *dialog.buttons.values(), *dialog.combos.values(),
                     dialog.rows, dialog.redirects, dialog.assert_scope, dialog.consent, dialog.revision,
-                    dialog.preview, dialog.details]:
+                    dialog.preview, dialog.details, dialog.tabs.tabBar()]:
         assert control.accessibleName() and control.toolTip() and control.objectName()
         assert control.focusPolicy() != Qt.FocusPolicy.NoFocus
     assert all(not button.autoDefault() for button in dialog.buttons.values())
@@ -411,6 +412,20 @@ def test_keyboard_and_accessible_controls_have_labels_and_tips(qtbot, tmp_path):
     for control_type in (QAbstractButton, QComboBox, QPlainTextEdit, QSpinBox):
         assert dialog.findChildren(control_type)
     dialog.reject()
+
+
+def test_accessible_identifiers_are_unique_per_inventory_window(qtbot, tmp_path):
+    dialogs = [make(qtbot, tmp_path / str(index)) for index in range(2)]
+    identifiers = Counter((id(widget.window()), widget.accessibleIdentifier())
+                          for dialog in dialogs for widget in [dialog, *dialog.findChildren(QWidget)]
+                          if widget.accessibleIdentifier())
+    assert len(identifiers) > 100
+    assert not {key: count for key, count in identifiers.items() if count > 1}
+    # The same control can keep its stable identifier in two distinct windows.
+    assert dialogs[0].tabs.accessibleIdentifier() == dialogs[1].tabs.accessibleIdentifier()
+    assert dialogs[0].tabs.tabBar().accessibleIdentifier() == dialogs[1].tabs.tabBar().accessibleIdentifier()
+    for dialog in dialogs:
+        dialog.reject()
 
 
 def test_panel_inventory_entry_is_visible_without_project_and_reuses_one_dialog(qtbot, tmp_path):
@@ -431,3 +446,17 @@ def test_panel_inventory_entry_is_visible_without_project_and_reuses_one_dialog(
     assert not first.fields['investigation'].text()
     controller.shutdown()
     assert controller._inventory_dialog is None
+
+
+def test_inventory_and_investigation_registry_what_texts_are_distinct(qapp, tmp_path):
+    """Retained tooltip regression from c9a60e36; no self-test lifecycle dependency."""
+    from patchtrace.kbcorrelation.inventory_qt import register_inventory_tips
+    from patchtrace.kbcorrelation.investigation_qt import InvestigationDialog
+    from patchtrace.tooltips import REGISTRY
+
+    register_inventory_tips()
+    dialog = InvestigationDialog(workspace=tmp_path)
+    try:
+        assert REGISTRY['kb.inventory.browse_workspace'].what != REGISTRY['kb.investigation.browse_workspace'].what
+    finally:
+        dialog.reject()

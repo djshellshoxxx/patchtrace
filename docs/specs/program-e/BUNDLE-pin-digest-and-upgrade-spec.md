@@ -55,6 +55,26 @@ fetch_verified(entry, cache_dir, fetcher, label):
 ```
 Cache keys never trust a file name; the hash is recomputed on every use.
 
+HTTPS enforcement applies before every network dispatch, including redirects;
+checking only the final response URL is insufficient. The builder and pin
+verifier share the stdlib `verify_backend_pins.open_https` boundary. It disables
+automatic redirects, accepts relative and cross-host HTTPS redirects, and
+follows at most ten redirects. Every joined target must have an HTTPS scheme
+and a valid authority before a new request is sent. Malformed targets, missing
+redirect locations and exhausted redirect budgets fail through the existing
+builder `PT-BUNDLE-FETCH` / verifier `VerifyError` boundaries. Redirect and error
+responses are closed without draining an unbounded response body. Final payload
+size limits, gzip expansion limits, hashes, signature checks and committed pins
+retain their existing contracts. This is an offline-testable transport policy;
+injected transport tests do not qualify live vendor/CDN compatibility.
+Decoded authority controls/whitespace are refused before dispatch, and a concrete
+transport `InvalidURL` is normalized. Redirected requests recompute the target
+Host instead of copying urllib's generated Host; content/proxy authorization
+headers are not forwarded, and Authorization/Cookie headers are removed on an
+origin change. Current builder/verifier callers supply only public User-Agent
+and Accept-Encoding headers. Connection timeouts remain per request; this
+amendment does not introduce a total-chain wall-clock deadline.
+
 ### 4.2 Pin gate (`gate_pin` / `check_backend_pin.py --release`)
 
 Both pin entry points (`check_backend_pin.py` and producer `gate_pin`) first use the checker's shared stdlib `parse_pin(bytes)` to require UTF-8 JSON with unique object keys at every level, finite numbers and encodable Unicode strings. Duplicate escaped keys count as duplicates. Invalid text or parser recursion exhaustion is a malformed pin (checker exit 1; producer `PT-BUNDLE-PIN`) before output/cache creation, download or subprocess work. This parsing gate does not change pin bytes, versions or digest/approval policy.
@@ -130,19 +150,6 @@ Pin file under 64 KiB; `check_backend_pin.py` under 1 s; `pin_verify` job under 
 
 Existing (VERIFIED names): `tests/test_backend_pin.py` (valid pin, LF, known values, digest sources traceable, no http, closure pinned, policy structure, release gate), `tests/test_verify_backend_pins.py`, `tests/test_build_backend_bundle.py::test_digest_mismatch_is_a_hard_failure`, `::test_cached_download_is_reverified`, `::test_unresolved_pin_placeholders_are_refused_before_any_download`.
 To add: `test_content_and_tar_digest_fields_are_hex`, `test_strip_protected_is_a_list_of_safe_globs`, `test_bump_tool_prints_patch_without_writing`, `test_bump_tool_refuses_unsourced_digest`, `test_live_backend_ghidra_digest_equals_the_pin` (workflow text vs pin).
-
-### No-input verification fixture (2026-11-18)
-
-`test_verify_without_inputs_records_nothing` must supply both its offline fetch
-stub and the existing `verify_all(..., run=...)` process seam. The injected
-runner records version, repository initialization and fetch requests, returns
-only authored outcomes, and starts no process. The test refuses any fallback to
-the real subprocess runner. Preserve its failed-result/no-pin-record assertions;
-also check both component failures, exact requested fetch identity, unavailable
-tool evidence, unchanged pin bytes and absence of rebuilt/downloaded files.
-These synthetic failures establish fixture isolation, not vendor signature or
-live repository verification. Production verification and separate authored
-local-repository rebuild tests retain their existing behavior.
 
 ## 11. Open questions
 

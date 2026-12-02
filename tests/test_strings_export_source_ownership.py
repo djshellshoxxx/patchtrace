@@ -129,3 +129,78 @@ def test_parent_replacement_cannot_redirect_export_or_cleanup(tmp_path, monkeypa
         assert (parent / 'foreign').read_bytes() == b'preserve replacement directory'
         assert not target.exists() and not (moved / 'report.json').exists()
         assert list(moved.iterdir()) == []
+
+
+@pytest.mark.parametrize('boundary', ['directory_anchor', 'publish_bytes'])
+def test_unavailable_publication_capability_is_a_bounded_typed_error(tmp_path, monkeypatch, boundary):
+    target = tmp_path / 'report.json'
+
+    def unavailable(*_args, **_kwargs):
+        raise NotImplementedError(f'authored unavailable operation at {tmp_path}')
+
+    monkeypatch.setattr(export, boundary, unavailable)
+    with pytest.raises(StringsError) as caught:
+        export.write_atomic(target, b'authored export', force=False)
+    assert caught.value.code == 'PT-STR-EXPORT'
+    assert 'unavailable' in caught.value.message and str(tmp_path) not in caught.value.message
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize('boundary', ['directory_anchor', 'publish_bytes'])
+@pytest.mark.parametrize('error_type', [KeyboardInterrupt, SystemExit, RuntimeError])
+def test_no_force_non_io_failure_preserves_the_original_exception(tmp_path, monkeypatch, boundary, error_type):
+    failure = error_type('authored interruption')
+
+    def interrupt(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr(export, boundary, interrupt)
+    with pytest.raises(error_type) as caught:
+        export.write_atomic(tmp_path / 'report.json', b'authored export', force=False)
+    assert caught.value is failure
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_unsupported_platform_is_typed_without_a_pathname_fallback(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from patchtrace import owned_publication as owned
+
+    monkeypatch.setattr(owned, 'sys', SimpleNamespace(platform='authored-unsupported-platform'))
+    monkeypatch.setattr(owned, 'os', SimpleNamespace(name='authored-unsupported-platform', path=os.path))
+    with pytest.raises(StringsError) as caught:
+        export.write_atomic(tmp_path / 'report.json', b'authored export', force=False)
+    assert caught.value.code == 'PT-STR-EXPORT'
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(not sys.platform.startswith('linux'), reason='Linux anonymous staging capability')
+def test_missing_anonymous_staging_support_is_typed_without_a_named_fallback(tmp_path, monkeypatch):
+    monkeypatch.delattr(os, 'O_TMPFILE')
+    with pytest.raises(StringsError) as caught:
+        export.write_atomic(tmp_path / 'report.json', b'authored export', force=False)
+    assert caught.value.code == 'PT-STR-EXPORT'
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_ancestor_replacement_before_publication_never_creates_a_foreign_parent(tmp_path, monkeypatch):
+    selected = tmp_path / 'selected'
+    parent = selected / 'leaf'
+    parent.mkdir(parents=True)
+    parked = tmp_path / 'parked-original'
+    real_anchor = export.directory_anchor
+
+    def capture_then_replace(path):
+        anchor = real_anchor(path)
+        selected.rename(parked)
+        selected.mkdir()
+        (selected / 'foreign-marker').write_bytes(b'preserve foreign contents')
+        return anchor
+
+    monkeypatch.setattr(export, 'directory_anchor', capture_then_replace)
+    with pytest.raises(StringsError) as caught:
+        export.write_atomic(parent / 'report.json', b'authored export', force=False)
+    assert caught.value.code == 'PT-STR-EXPORT'
+    assert [p.name for p in selected.iterdir()] == ['foreign-marker']
+    assert (selected / 'foreign-marker').read_bytes() == b'preserve foreign contents'
+    assert list((parked / 'leaf').iterdir()) == []

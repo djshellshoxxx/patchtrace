@@ -29,6 +29,7 @@ from patchtrace.acquisition import winbindex
 from patchtrace.artifact_bytes import ArtifactBytesError
 
 from .. import corpus
+from ..common import strict_json
 from ..contracts import ContractError, CorpusManifest, load_manifest
 from . import aggregate as AG
 from . import catalogue as CAT
@@ -53,6 +54,7 @@ from .contracts import (
     load_catalogue,
     load_jsonl,
     load_pairs,
+    load_run_record,
     load_symbol_map,
 )
 from .paths import (
@@ -64,15 +66,15 @@ from .paths import (
     PARTIAL,
     REPO_ROOT,
     Layout,
+    PublicationGroup,
     TierWError,
-    atomic_write,
     calib_root,
     check_corpus_id,
+    check_publication,
     check_root,
     dumps,
     read_bytes,
     write_json,
-    write_jsonl,
 )
 from .pe_tables import PeTableError, PeView
 from .run_local import ALLOWED_HOSTS, CI_VARS
@@ -155,6 +157,11 @@ def _sidecar(layout: Layout, corpus_id: str) -> PairsDoc:
     document = load_pairs(read_bytes(path, DOC_LIMIT))
     if document.corpus_id != corpus_id:
         raise TierWError('PT-TIERW-INPUT', 'the pairs document belongs to another corpus id')
+    binaries = {binary.id for binary in document.binaries}
+    pair_ids = {pair.id for pair in document.pairs}
+    if (len(binaries) != len(document.binaries) or len(pair_ids) != len(document.pairs) or
+            any(pair.older not in binaries or pair.newer not in binaries for pair in document.pairs)):
+        raise TierWError('PT-TIERW-INPUT', 'the pairs document has duplicate ids or foreign binary references')
     return document
 
 
@@ -169,9 +176,71 @@ def _manifest(layout: Layout, corpus_id: str) -> tuple[CorpusManifest, dict]:
         raise TierWError('PT-TIERW-INPUT', f'corpus manifest invalid: {str(exc)[:300]}') from None
 
 
-def _matches(layout: Layout, corpus_id: str) -> list[MatchLine]:
+def _matches(layout: Layout, corpus_id: str, sidecar: PairsDoc) -> tuple[list[MatchLine], str | None]:
     path = layout.matches(corpus_id)
-    return load_jsonl(MatchLine, read_bytes(path, MATCHES_LIMIT), 'matches') if path.is_file() else []
+    receipt = path.with_name(RUN.RUN_RECORD)
+    if not path.exists() and not receipt.exists():
+        return [], None
+    if not path.is_file() or not receipt.is_file():
+        raise TierWError('PT-TIERW-VERIFY', 'selected matches and run receipt are incomplete')
+    raw = read_bytes(path, MATCHES_LIMIT)
+    record = load_run_record(read_bytes(receipt, DOC_LIMIT))
+    if (record.tier != 'W' or record.corpus_id != corpus_id or record.pairs != len(sidecar.pairs) or
+            record.status not in {'ok', 'partial'} or
+            record.matches_sha256 != hashlib.sha256(raw).hexdigest()):
+        raise TierWError('PT-TIERW-VERIFY', 'selected matches have a foreign, stale or mismatched run receipt')
+    rows = load_jsonl(MatchLine, raw, 'matches')
+    known = {pair.id for pair in sidecar.pairs}
+    cells = {(cell.engine, cell.condition): cell.matches for cell in record.cells}
+    counted = Counter((row.engine, row.condition) for row in rows)
+    if (any(row.tier != 'W' or row.pair not in known for row in rows) or
+            any(counted[key] != count for key, count in cells.items()) or
+            set(counted) - set(cells)):
+        raise TierWError('PT-TIERW-VERIFY', 'selected matches disagree with run ownership or cell counts')
+    return rows, record.matches_sha256
+
+
+def _jsonl_bytes(records) -> bytes:
+    lines = [json.dumps(row, sort_keys=True, ensure_ascii=False, allow_nan=False) for row in records]
+    return ('\n'.join(lines) + ('\n' if lines else '')).encode()
+
+
+def _label_receipt_path(layout: Layout, corpus_id: str) -> Path:
+    return layout.labels_dir(corpus_id) / 'selection.json'
+
+
+def _label_inputs(layout: Layout, sidecar: PairsDoc, producer: str, matches_sha256: str | None) -> dict:
+    """Bind labels to the current sidecar, validated symbol maps and binary exports."""
+    binaries = {binary.id: binary for binary in sidecar.binaries}
+    maps = {}
+    for binary_id in sorted({side for pair in sidecar.pairs for side in (pair.older, pair.newer)}):
+        binary = binaries[binary_id]
+        if _symbol_map(layout, binary, producer) is None or _exports(layout.root, binary) is None:
+            raise TierWError('PT-TIERW-VERIFY', 'label inputs are missing or their binary exports are unreadable')
+        maps[binary_id] = hashlib.sha256(read_bytes(layout.symbols(binary.sha256, producer), SYMBOL_MAP_LIMIT)).hexdigest()
+    return {'contract': 'tier-w-label-selection/1', 'tier': 'W', 'corpus_id': sidecar.corpus_id,
+            'producer': producer,
+            'matches_sha256': matches_sha256,
+            'pairs_sha256': hashlib.sha256(read_bytes(layout.pairs(sidecar.corpus_id), DOC_LIMIT)).hexdigest(),
+            'maps': maps}
+
+
+def _validate_label_selection(layout: Layout, sidecar: PairsDoc, matches_sha256: str | None) -> dict:
+    receipt = _label_receipt_path(layout, sidecar.corpus_id)
+    if not receipt.is_file():
+        raise TierWError('PT-TIERW-VERIFY', 'label detail has no selected input receipt')
+    try:
+        selected = strict_json(read_bytes(receipt, DOC_LIMIT))
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        raise TierWError('PT-TIERW-VERIFY', 'label input receipt is invalid') from None
+    if (not isinstance(selected, dict) or selected.get('contract') != 'tier-w-label-selection/1' or
+            selected.get('tier') != 'W' or selected.get('corpus_id') != sidecar.corpus_id or
+            selected.get('producer') not in PRODUCERS or not isinstance(selected.get('detail_sha256'), dict)):
+        raise TierWError('PT-TIERW-VERIFY', 'label input receipt has foreign ownership')
+    expected = _label_inputs(layout, sidecar, selected['producer'], matches_sha256)
+    if any(selected.get(key) != value for key, value in expected.items()):
+        raise TierWError('PT-TIERW-VERIFY', 'label inputs differ from the selected generation')
+    return selected['detail_sha256']
 
 
 # ---- network stages: consent first, then an explicit BLOCKED ----------------------------------------------------------
@@ -244,8 +313,9 @@ def _pairs(args, layout: Layout, corpus_id: str) -> tuple[int, dict]:
                            max_adjacent=args.max_adjacent, since=args.since, security_only=args.security_only)
     manifest, sidecar = PA.build_corpus(catalogues, params, corpus_id=corpus_id, created=_now(),
                                         allow_incomplete=args.allow_incomplete, shift_test=tuple(args.shift_test))
-    atomic_write(layout.manifest(corpus_id), dumps(manifest))
-    write_json(layout.pairs(corpus_id), sidecar.model_dump(mode='json'))
+    with PublicationGroup(layout, corpus_id, 'pairs') as publication:
+        publication.stage(layout.manifest(corpus_id), dumps(manifest))
+        publication.stage(layout.pairs(corpus_id), dumps(sidecar.model_dump(mode='json')))
     cov = sidecar.coverage
     return OK, {'catalogues': len(catalogues), 'pairs': len(sidecar.pairs), 'binaries': len(sidecar.binaries),
                 'lineages': len(manifest['lineages']), 'classes': len(cov.classes), 'complete': cov.complete,
@@ -334,7 +404,8 @@ def _labels(args, layout: Layout, corpus_id: str) -> tuple[int, dict]:
     sidecar = _sidecar(layout, corpus_id)
     binaries = {b.id: b for b in sidecar.binaries}
     by_pair: dict[str, list[MatchLine]] = defaultdict(list)
-    for match in _matches(layout, corpus_id):
+    matches, matches_sha256 = _matches(layout, corpus_id, sidecar)
+    for match in matches:
         by_pair[match.pair].append(match)
     # Admit every selected map before replacing any pair's previous labels.
     # Discard each parsed map here so the preflight does not retain a corpus of
@@ -348,27 +419,38 @@ def _labels(args, layout: Layout, corpus_id: str) -> tuple[int, dict]:
     counts: Counter = Counter()
     excluded: Counter = Counter()
     answers: Counter = Counter()
-    for pair in sidecar.pairs:
-        _check_cancel(layout)
-        sides = (binaries[pair.older], binaries[pair.newer])
-        older, newer = (_symbol_map(layout, b, args.producer) for b in sides)
-        if older is None or newer is None:
-            counts['missing_maps'] += 1
-            continue
-        older_exports, newer_exports = (_exports(layout.root, b) for b in sides)
-        if older_exports is None or newer_exports is None:
-            counts['exports_unknown'] += 1  # unknown is not "not exported": leave the pair unlabelled
-            continue
-        truth, exclusions = LB.derive_truth(older, newer, args.ratio_min)
-        candidates = LB.label_candidates(truth, by_pair.get(pair.id, ()))
-        write_jsonl(folder / f'{pair.id}.truth.jsonl', [r.model_dump() for r in LB.truth_records(pair.id, truth)])
-        write_jsonl(folder / f'{pair.id}.candidates.jsonl', LB.candidate_records(pair.id, candidates))
-        details = LB.detail_records(pair.id, truth, exclusions, candidates, older, newer, older_exports, newer_exports)
-        write_jsonl(folder / f'{pair.id}.detail.jsonl', [d.model_dump(mode='json') for d in details])
-        counts['labelled'] += 1
-        counts['truth'] += len(truth)
-        excluded.update(e.reason for e in exclusions)
-        answers.update(c.answer or 'unlabelled' for c in candidates)
+    detail_sha256: dict[str, str] = {}
+    with PublicationGroup(layout, corpus_id, 'labels') as publication:
+        for pair in sidecar.pairs:
+            _check_cancel(layout)
+            paths = [folder / f'{pair.id}.{suffix}.jsonl' for suffix in ('truth', 'candidates', 'detail')]
+            sides = (binaries[pair.older], binaries[pair.newer])
+            older, newer = (_symbol_map(layout, b, args.producer) for b in sides)
+            if older is None or newer is None:
+                counts['missing_maps'] += 1
+                continue
+            older_exports, newer_exports = (_exports(layout.root, b) for b in sides)
+            if older_exports is None or newer_exports is None:
+                counts['exports_unknown'] += 1  # unknown is not "not exported": leave the pair unlabelled
+                continue
+            truth, exclusions = LB.derive_truth(older, newer, args.ratio_min)
+            candidates = LB.label_candidates(truth, by_pair.get(pair.id, ()))
+            details = LB.detail_records(pair.id, truth, exclusions, candidates, older, newer, older_exports, newer_exports)
+            publication.stage(paths[0], _jsonl_bytes(r.model_dump() for r in LB.truth_records(pair.id, truth)))
+            publication.stage(paths[1], _jsonl_bytes(LB.candidate_records(pair.id, candidates)))
+            detail_bytes = _jsonl_bytes(d.model_dump(mode='json') for d in details)
+            publication.stage(paths[2], detail_bytes)
+            detail_sha256[pair.id] = hashlib.sha256(detail_bytes).hexdigest()
+            counts['labelled'] += 1
+            counts['truth'] += len(truth)
+            excluded.update(e.reason for e in exclusions)
+            answers.update(c.answer or 'unlabelled' for c in candidates)
+        if counts['labelled'] != len(sidecar.pairs):
+            publication.abandon()  # retain the preceding complete generation when any input is unavailable
+        else:
+            publication.stage(_label_receipt_path(layout, corpus_id),
+                              dumps({**_label_inputs(layout, sidecar, args.producer, matches_sha256),
+                                     'detail_sha256': detail_sha256}))
     code = OK if counts['labelled'] == len(sidecar.pairs) else PARTIAL
     return code, {'producer': args.producer, 'pairs': len(sidecar.pairs), 'labelled': counts['labelled'],
                   'truth': counts['truth'], 'excluded': {r: excluded[r] for r in LB.EXCLUSIONS},
@@ -378,22 +460,36 @@ def _labels(args, layout: Layout, corpus_id: str) -> tuple[int, dict]:
 
 # ---- evaluate (s10) and the aggregate export (LBL s8.2) -------------------------------------------------------------
 
-def _truth_labels(layout: Layout, corpus_id: str, sidecar: PairsDoc) -> tuple[list[EV.TruthLabel], dict[str, int], int]:
+def _truth_labels(layout: Layout, corpus_id: str, sidecar: PairsDoc,
+                  matches_sha256: str | None) -> tuple[list[EV.TruthLabel], dict[str, int], int]:
     """(`same` truth labels with side tags plus the pair's `stratum:*` tags, labelled candidates per pair, pairs
     without labels). Only `stratum:*` pair tags are kept: `file:` and `line:` tags would carry names."""
     folder = layout.labels_dir(corpus_id)
     labels: list[EV.TruthLabel] = []
     candidates: Counter = Counter()
     unlabelled = 0
+    receipt = _label_receipt_path(layout, corpus_id)
+    details = [folder / f'{pair.id}.detail.jsonl' for pair in sidecar.pairs]
+    if receipt.exists() or any(path.exists() for path in details):
+        digests = _validate_label_selection(layout, sidecar, matches_sha256)
+        if set(digests) != {pair.id for pair in sidecar.pairs}:
+            raise TierWError('PT-TIERW-VERIFY', 'label selection has missing or foreign pair detail')
+    else:
+        digests = {}
     for pair in sidecar.pairs:
         path = folder / f'{pair.id}.detail.jsonl'
         if not path.is_file():
+            if digests:
+                raise TierWError('PT-TIERW-VERIFY', 'selected label detail is missing')
             unlabelled += 1
             continue
         strata = {t for t in pair.tags if t.startswith('stratum:')}
-        for row in load_jsonl(LabelDetail, read_bytes(path, SYMBOL_MAP_LIMIT), 'label detail'):
+        raw = read_bytes(path, SYMBOL_MAP_LIMIT)
+        if hashlib.sha256(raw).hexdigest() != digests.get(pair.id):
+            raise TierWError('PT-TIERW-VERIFY', 'selected label detail digest differs from its receipt')
+        for row in load_jsonl(LabelDetail, raw, 'label detail'):
             if row.pair != pair.id:
-                continue
+                raise TierWError('PT-TIERW-INPUT', 'label detail belongs to another pair')
             if row.kind == 'truth' and row.A == 'same':
                 tags = tuple(sorted({*row.older.tags, *row.newer.tags, *strata}))
                 labels.append(EV.TruthLabel(pair.id, row.older.rva, row.newer.rva, 'same', LB.SOURCE, tags))
@@ -435,14 +531,14 @@ def _run(args, layout: Layout, corpus_id: str) -> tuple[int, dict]:
 
 def _evaluate(args, layout: Layout, corpus_id: str) -> tuple[int, dict]:
     sidecar = _sidecar(layout, corpus_id)
-    matches = _matches(layout, corpus_id)
+    matches, matches_sha256 = _matches(layout, corpus_id, sidecar)
     known = {p.id for p in sidecar.pairs}
     scored = [m for m in matches if m.pair in known]
     if not scored:  # nothing to score: keep any earlier report and the shared aggregate as they are
         return PARTIAL, {'matches': 0, 'foreign_matches': len(matches),
                          'reason': 'no engine matches for this corpus\'s pairs (runs/<corpus>/matches.jsonl); '
                                    'run the run stage first'}
-    labels, candidates, unlabelled = _truth_labels(layout, corpus_id, sidecar)
+    labels, candidates, unlabelled = _truth_labels(layout, corpus_id, sidecar, matches_sha256)
     if not labels:
         return PARTIAL, {'matches': len(scored), 'reason': 'no symbol-derived labels for this corpus; run labels first'}
     lineage_of = {p.id: p.lineage for p in _manifest(layout, corpus_id)[0].pairs}
@@ -450,10 +546,11 @@ def _evaluate(args, layout: Layout, corpus_id: str) -> tuple[int, dict]:
     doc = AG.aggregate(evaluation, classes=AG.class_counts(sidecar, candidates), audit=_audit_report(layout, corpus_id))
     aggregate_json = AG.to_json(doc)
     aggregate_markdown = AG.render_markdown(doc).encode('utf-8')
-    write_json(layout.report(corpus_id), evaluation)
     export = layout.base / 'export'
-    atomic_write(export / 'aggregate.json', aggregate_json)
-    atomic_write(export / 'aggregate.md', aggregate_markdown)
+    with PublicationGroup(layout, corpus_id, 'evaluate') as publication:
+        publication.stage(layout.report(corpus_id), dumps(evaluation))
+        publication.stage(export / 'aggregate.json', aggregate_json)
+        publication.stage(export / 'aggregate.md', aggregate_markdown)
     cells = Counter('scored' if c['status'] == 'scored' else 'circular'
                     for conditions in evaluation['cells'].values() for c in conditions.values())
     return OK, {'matches': len(scored), 'foreign_matches': len(matches) - len(scored), 'truth': len(labels),
@@ -550,6 +647,7 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = 
         command = args.command
         corpus_id = check_corpus_id(args.corpus_id)
         layout = Layout(check_root(calib_root(environ)))
+        check_publication(layout, corpus_id)
         if command == 'run' and any(environ.get(name) for name in CI_VARS):
             raise TierWError('PT-TIERW-CONFIG', 'native Tier-W execution is local-only and is refused in CI')
         if command not in NO_CANCEL:

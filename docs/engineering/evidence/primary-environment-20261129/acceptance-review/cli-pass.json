@@ -1,0 +1,54 @@
+{
+  "contract": "native-child-environment/1",
+  "host_platform": "linux",
+  "status": "passed",
+  "checks": {
+    "default_is_restricted": true,
+    "positive_control_received_all_sentinels": true,
+    "restricted_child_excludes_all_sentinels": true,
+    "required_settings_received": true,
+    "separate_children_observed": true
+  },
+  "control": {
+    "sentinels": {
+      "GITHUB_TOKEN": true,
+      "NVD_API_KEY": true,
+      "OPENAI_API_KEY": true,
+      "AWS_SECRET_ACCESS_KEY": true,
+      "JAVA_TOOL_OPTIONS": true,
+      "_JAVA_OPTIONS": true,
+      "JDK_JAVA_OPTIONS": true
+    },
+    "required": {
+      "GHIDRA_INSTALL_DIR": false,
+      "XDG_CONFIG_HOME": false,
+      "PYTHONIOENCODING": false,
+      "PYTHONNOUSERSITE": false,
+      "JAVA_HOME": true,
+      "JDK_HOME": true
+    },
+    "pid": 22,
+    "platform": "linux"
+  },
+  "restricted": {
+    "sentinels": {
+      "GITHUB_TOKEN": false,
+      "NVD_API_KEY": false,
+      "OPENAI_API_KEY": false,
+      "AWS_SECRET_ACCESS_KEY": false,
+      "JAVA_TOOL_OPTIONS": false,
+      "_JAVA_OPTIONS": false,
+      "JDK_JAVA_OPTIONS": false
+    },
+    "required": {
+      "GHIDRA_INSTALL_DIR": true,
+      "XDG_CONFIG_HOME": true,
+      "PYTHONIOENCODING": true,
+      "PYTHONNOUSERSITE": true,
+      "JAVA_HOME": true,
+      "JDK_HOME": true
+    },
+    "pid": 25,
+    "platform": "linux"
+  }
+}

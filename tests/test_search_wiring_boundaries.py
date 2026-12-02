@@ -1,204 +1,254 @@
-"""Stored-source admission and actual filesystem controls; fake tools supply no native acceptance."""
+"""Owner-thread input capture and actual default Search panel integration."""
 from __future__ import annotations
 
-import hashlib
-import json
-import os
+import dataclasses
 import sqlite3
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from test_capa_cli import stored_project
-from test_intel_tools_cli import clean_env  # noqa: F401
+from leads_support import FakeNav, FakeProject, FakeShell
+from PySide6.QtWidgets import QApplication
+from qt_support import join_gui_threads  # noqa: F401
+from test_intel_tools_snapshot import captured as captured
+from test_intel_tools_snapshot import entry, publish_tool
 
 from patchtrace.enrichment.storage import EnrichmentStore
-from patchtrace.intelligence.tools import snapshot as tool_snapshot
-from patchtrace.intelligence.tools import store as tool_storage
-from patchtrace.intelligence.tools.common import EVIDENCE_KIND, RUN_KIND, ToolEvidenceSet
+from patchtrace.gui.qt.tasks import TaskRunner
+from patchtrace.gui.registry import PanelContext
+from patchtrace.intelligence.tools import store as TS
+from patchtrace.intelligence.tools.common import RUN_KIND
 from patchtrace.intelligence.tools.store import ToolStore
-from patchtrace.search import wiring
+from patchtrace.persistence import ProjectStore
+from patchtrace.search import paths, qt_panel, wiring
 from patchtrace.search.errors import SearchError
+from patchtrace.search.panel import PANEL
 from patchtrace.service import ProjectService
 
 
+def reachable(value, seen=None):
+    seen = {} if seen is None else seen
+    if id(value) in seen or isinstance(value, (str, bytes, int, float, Path, type(None))):
+        return seen
+    seen[id(value)] = value
+    if isinstance(value, dict):
+        children = (*value.keys(), *value.values())
+    elif isinstance(value, (tuple, list, set, frozenset)):
+        children = value
+    elif dataclasses.is_dataclass(value):
+        children = [getattr(value, field.name) for field in dataclasses.fields(value)]
+    else:
+        children = getattr(value, '__dict__', {}).values()
+    for child in children:
+        reachable(child, seen)
+    return seen
+
+
 @pytest.fixture
-def service(tmp_path):
-    root = stored_project(tmp_path, analysed=False)
-    with ProjectService.open(root) as opened:
-        yield opened
+def rig(captured, tmp_path, qtbot, monkeypatch):
+    service, store = captured
+    monkeypatch.setattr(paths, 'default_cache_root', lambda: tmp_path / 'cache')
+    port, shell, nav = FakeProject(service), FakeShell(TaskRunner(reraise=True)), FakeNav()
+    controller = qt_panel.SearchController(PanelContext(PANEL, port, SimpleNamespace(), nav, shell))
+    qtbot.addWidget(controller.panel)
+    controller.panel.show()
+    controller.project_changed(port.key())
+
+    def settle():
+        qtbot.waitUntil(lambda: not shell.tasks.busy(), timeout=10000)
+        QApplication.processEvents()
+
+    settle()
+    yield SimpleNamespace(service=service, store=store, port=port, shell=shell, nav=nav, c=controller, settle=settle)
+    controller.shutdown()
+    shell.tasks.shutdown()
 
 
-def _specs(snapshot):
-    return {spec.group: spec for spec in snapshot.extra_specs()}
+def query(rig, text='StoredCaptureNeedle'):
+    rig.c.panel.query.setText(text)
+    rig.c.submit()
+    rig.settle()
 
 
-def _store(service):
-    return ToolStore(EnrichmentStore(service.store), service.root, service.project.id, service.project.revision)
+def build(rig):
+    rig.c.build()
+    rig.settle()
+    assert rig.c.failure is None
 
 
-def _row(service, kind, side='older'):
-    return next(entry for entry in EnrichmentStore(service.store).entries(kind) if entry.body.get('side') == side)
+def test_normal_desktop_build_search_coverage_use_stored_sources(rig):
+    build(rig)
+    query(rig)
+    assert rig.c.result is not None and rig.c.result.hits
+    assert {e.group for hit in rig.c.result.hits for e in hit.evidence} == {'tool:floss:older', 'tool:floss:newer'}
+    rig.c.show_coverage()
+    assert 'tool:floss:newer | newer | indexed' in rig.c.panel.detail.toPlainText()
 
 
-def _rewrite(service, entry, text, *, update_digest=True, connection=None):
-    digest = hashlib.sha256(text.encode()).hexdigest() if update_digest else entry.body_sha256
-    db = connection or service.store.connection
-    db.execute('UPDATE enrichment_entries SET body=?,body_sha256=? WHERE id=?', (text, digest, entry.id))
-    if connection is not None:
-        connection.commit()
+def test_default_desktop_query_reports_refused_retained_source_as_partial(rig):
+    row = entry(rig.service, RUN_KIND, 'older')
+    rig.service.store.connection.execute('UPDATE enrichment_entries SET stale=1 WHERE id=?', (row.id,))
+    build(rig)
+    query(rig, 'AbsentStoredNeedle')
+    assert rig.c.result is not None and rig.c.result.status == 'partial' and not rig.c.result.hits
 
 
-@pytest.mark.parametrize('budget', ['rows', 'bytes'])
-def test_metadata_budget_precedes_loading_any_stored_body(service, monkeypatch, budget):
-    monkeypatch.setattr(wiring, 'SNAPSHOT_ROWS' if budget == 'rows' else 'SNAPSHOT_BYTES', 1)
-    queries = []
-    service.store.connection.set_trace_callback(queries.append)
-    snapshot = wiring.snapshot_sources(service)
-    service.store.connection.set_trace_callback(None)
-    assert {spec.status for spec in snapshot.extra_specs()} == {'unavailable'}
-    assert not any('THEN body END' in query for query in queries)
+def test_capture_stays_on_owner_thread_and_worker_receives_no_stores(rig, monkeypatch):
+    owner, captures, workers = threading.get_ident(), [], []
+    original = wiring.snapshot_sources
+
+    def capture(*args, **kw):
+        captures.append(threading.get_ident())
+        return original(*args, **kw)
+
+    rig.c.sources = capture
+    for field, call in (('searcher', qt_panel.default_search), ('builder', qt_panel.default_build),
+                        ('coverage', qt_panel.default_coverage)):
+        def wrap(bound, *args, original=call):
+            workers.append((threading.get_ident(), bound))
+            return original(bound, *args)
+        setattr(rig.c, field, wrap)
+    build(rig)
+    query(rig)
+    assert captures and set(captures) == {owner}
+    assert workers and all(thread != owner for thread, _bound in workers)
+    banned = (ProjectService, ProjectStore, sqlite3.Connection, EnrichmentStore, ToolStore)
+    for _thread, bound in workers:
+        assert isinstance(bound, wiring.BoundService)
+        assert not any(isinstance(value, banned) for value in reachable(bound).values())
+        assert bound.project is not rig.service.project
 
 
-@pytest.mark.parametrize('text', ['{"x":1,"x":2}', '{"x":NaN}', '{"x":1e999}', '[' * 80 + ']' * 80])
-def test_strict_stored_json_failure_is_not_empty_tool_evidence(service, text):
-    entry = _row(service, RUN_KIND)
-    _rewrite(service, entry, text)
-    specs = _specs(wiring.snapshot_sources(service))
-    assert specs['tool:capa:older'].status == 'unavailable'
-    assert specs['tool:capa:newer'].status == 'unavailable'
-    assert specs['adv'].buildable and specs['cve'].buildable
+@pytest.mark.parametrize('damage', ['row', 'sidecar', 'project'])
+def test_changed_input_while_search_is_pending_cannot_publish_old_completion(rig, monkeypatch, damage):
+    if damage == 'sidecar':
+        monkeypatch.setattr(TS, 'INLINE_LIMIT', 1)
+        rig.store.publish_evidence(rig.store.latest('floss', 'newer')[1])
+    build(rig)
+    started, release = threading.Event(), threading.Event()
+
+    def delayed(bound, request, cancel):
+        result = qt_panel.default_search(bound, request, cancel)
+        started.set()
+        if not release.wait(5):
+            raise RuntimeError('authored search gate was not released')
+        return result
+
+    rig.c.searcher = delayed
+    rig.c.panel.query.setText('StoredCaptureNeedle')
+    rig.c.submit()
+    try:
+        assert started.wait(5)
+        if damage == 'row':
+            row = entry(rig.service, RUN_KIND)
+            rig.service.store.connection.execute('UPDATE enrichment_entries SET stale=1 WHERE id=?', (row.id,))
+        elif damage == 'sidecar':
+            row = entry(rig.service, 'tool-evidence')
+            (rig.service.root / row.body['sidecar']).write_bytes(b'changed')
+        else:
+            rig.service.project.name = 'changed while pending'
+    finally:
+        release.set()
+    rig.settle()
+    assert rig.c.result is None
+    assert rig.c.failure is not None and rig.c.failure.code == 'PT-SEARCH-STALE'
 
 
-@pytest.mark.parametrize('external', [False, True])
-def test_snapshot_reuse_detects_same_timestamp_and_digest_body_mutation(service, external):
-    first = wiring.snapshot_sources(service)
-    assert wiring.snapshot_sources(service, first) is first
-    entry = _row(service, RUN_KIND)
-    if external:
-        database = service.store.connection.execute('PRAGMA database_list').fetchone()[2]
-        with sqlite3.connect(database) as db:
-            _rewrite(service, entry, '{}', update_digest=False, connection=db)
+def test_same_revision_row_change_refreshes_next_default_search(rig):
+    build(rig)
+    query(rig)
+    assert len(rig.c.result.hits) == 2
+    publish_tool(rig.service, 'newer', run_id='replaced', label='ReplacementNeedle')
+    build(rig)
+    query(rig, 'ReplacementNeedle')
+    assert len(rig.c.result.hits) == 1
+    assert rig.c.result.hits[0].evidence[0].group == 'tool:floss:newer'
+
+
+def test_visible_result_navigation_refuses_changed_stored_input(rig):
+    build(rig)
+    query(rig)
+    rig.c.panel.table.selectRow(0)
+    row = entry(rig.service, RUN_KIND)
+    rig.service.store.connection.execute('UPDATE enrichment_entries SET stale=1 WHERE id=?', (row.id,))
+    outcome = rig.c.go()
+    assert outcome is not None and outcome.status != 'shown'
+    assert not rig.nav.anchors and 'changed' in outcome.message.lower()
+
+
+@pytest.mark.parametrize('completion', ['build', 'build-error', 'build-outcome-error', 'coverage', 'coverage-error'])
+def test_late_operation_from_prior_inputs_does_not_replace_newer_search_state(rig, monkeypatch, completion):
+    build(rig)
+    pending = []
+    submit = rig.shell.tasks.submit
+    channel_name = 'search.coverage' if completion.startswith('coverage') else 'search.build'
+
+    def defer(channel, fn, on_result, *args, **kw):
+        if channel == channel_name:
+            pending.append((on_result, args[0]))
+            return None
+        return submit(channel, fn, on_result, *args, **kw)
+
+    monkeypatch.setattr(rig.shell.tasks, 'submit', defer)
+    rig.c._probe_index() if channel_name == 'search.coverage' else rig.c.build()
+    assert pending
+    row = entry(rig.service, RUN_KIND, 'older')
+    rig.service.store.connection.execute('UPDATE enrichment_entries SET stale=1 WHERE id=?', (row.id,))
+    query(rig)
+    assert rig.c.result is not None and rig.c.result.hits and rig.c.failure is None
+    accepted = rig.c.result
+    success, failure = pending[0]
+    if completion.endswith('-error') and completion != 'build-outcome-error':
+        failure(qt_panel.TaskFailure('AuthoredLateFailure'))
+    elif completion == 'build-outcome-error':
+        success(qt_panel.Outcome(code='PT-SEARCH-STORE', message='authored old failure'))
     else:
-        _rewrite(service, entry, '{}', update_digest=False)
-    second = wiring.snapshot_sources(service, first)
-    assert second is not first and second.key is None
-    assert _specs(second)['tool:capa:older'].status == 'unavailable'
+        success(()) if completion == 'coverage' else success(qt_panel.Outcome())
+    assert rig.c.result is accepted and rig.c.failure is None and rig.c.progress is None
 
 
-def test_corrupt_newest_produced_run_does_not_fall_back_to_older_evidence(service):
-    store = _store(service)
-    prior = store.latest('capa', 'older')[0]
-    newer = prior.model_copy(update={'run_id': 'newest-without-evidence', 'started_at': '2099-01-01T00:00:00Z'})
-    store.publish_run(newer)
-    specs = _specs(wiring.snapshot_sources(service))
-    assert specs['tool:capa:older'].status == 'unavailable'
-    assert specs['tool:capa:newer'].buildable
+def test_old_visible_rows_remain_bound_to_their_own_inputs_during_refresh(rig):
+    build(rig)
+    query(rig)
+    rig.c.panel.table.selectRow(0)
+    started, release = threading.Event(), threading.Event()
+
+    def delayed(bound, request, cancel):
+        result = qt_panel.default_search(bound, request, cancel)
+        started.set()
+        if not release.wait(5):
+            raise RuntimeError('authored refresh gate was not released')
+        return result
+
+    row = entry(rig.service, RUN_KIND)
+    rig.service.store.connection.execute('UPDATE enrichment_entries SET stale=1 WHERE id=?', (row.id,))
+    rig.c.searcher = delayed
+    rig.c.submit()
+    try:
+        assert started.wait(5)
+        outcome = rig.c.go()
+        assert outcome is not None and outcome.status != 'shown' and not rig.nav.anchors
+    finally:
+        release.set()
+    rig.settle()
 
 
-@pytest.mark.parametrize('field', ['side', 'artifact_sha256', 'config_digest', 'cache_key'])
-def test_tool_evidence_must_bind_the_current_artifact_and_run(service, field):
-    entry = _row(service, EVIDENCE_KIND)
-    body = dict(entry.body)
-    body[field] = 'newer' if field == 'side' else 'f' * 64
-    _rewrite(service, entry, json.dumps(body))
-    specs = _specs(wiring.snapshot_sources(service))
-    assert specs['tool:capa:older'].status == 'unavailable'
-    assert specs['tool:capa:newer'].buildable
+@pytest.mark.parametrize('limit,value', [('PROJECT_NODES', 2), ('PROJECT_BYTES', 2), ('PROJECT_DEPTH', 1)])
+def test_project_copy_budget_refuses_before_worker_submission(rig, monkeypatch, limit, value):
+    monkeypatch.setattr(wiring, limit, value)
+    rig.c.searcher = lambda *_args: pytest.fail('over-budget project reached worker')
+    query(rig)
+    assert rig.c.failure is not None and rig.c.failure.code == 'PT-SEARCH-LIMIT'
 
 
-def _sidecar(service, monkeypatch, side='older') -> Path:
-    store = _store(service)
-    evidence = store.latest('capa', side)[1]
-    monkeypatch.setattr(tool_storage, 'INLINE_LIMIT', 1)
-    store.publish_evidence(evidence)
-    entry = _row(service, EVIDENCE_KIND, side)
-    assert entry.body['kind'] == 'sidecar'
-    return service.root / entry.body['sidecar']
+def test_copied_project_does_not_share_mutable_values(captured):
+    service, _store = captured
+    copied = wiring.copy_project(service.project)
+    service.project.artifacts[0].name = 'owner changed'
+    assert copied.artifacts[0].name != service.project.artifacts[0].name
 
 
-def test_sidecar_mutation_and_repair_are_revalidated_without_database_change(service, monkeypatch):
-    path = _sidecar(service, monkeypatch)
-    original = path.read_bytes()
-    first = wiring.snapshot_sources(service)
-    assert first.key is None and _specs(first)['tool:capa:older'].buildable
-    path.write_bytes(b'X' * len(original))
-    second = wiring.snapshot_sources(service, first)
-    assert _specs(second)['tool:capa:older'].status == 'unavailable'
-    assert _specs(second)['tool:capa:newer'].buildable
-    path.write_bytes(original)
-    third = wiring.snapshot_sources(service, second)
-    assert _specs(third)['tool:capa:older'].buildable
-
-
-def test_declared_sidecar_budget_is_checked_before_reading(service, monkeypatch):
-    _sidecar(service, monkeypatch)
-    monkeypatch.setattr(wiring, 'SIDECAR_BYTES', 8)
-    monkeypatch.setattr(tool_snapshot, 'read_owned_bytes', lambda *a, **k: pytest.fail('over-budget sidecar was opened'))
-    specs = _specs(wiring.snapshot_sources(service))
-    assert specs['tool:capa:older'].status == 'unavailable'
-    assert specs['tool:capa:newer'].buildable
-
-
-def test_sidecar_byte_budget_is_shared_across_selected_groups(service, monkeypatch):
-    older, newer = _sidecar(service, monkeypatch), _sidecar(service, monkeypatch, 'newer')
-    monkeypatch.setattr(wiring, 'SIDECAR_BYTES', older.stat().st_size + newer.stat().st_size - 1)
-    specs = _specs(wiring.snapshot_sources(service))
-    assert specs['tool:capa:older'].buildable
-    assert specs['tool:capa:newer'].status == 'unavailable'
-
-
-@pytest.mark.skipif(os.name != 'posix', reason='POSIX special-file admission')
-@pytest.mark.parametrize('special', ['fifo', 'symlink'])
-def test_special_sidecar_is_refused_and_external_bytes_preserved(service, monkeypatch, tmp_path, special):
-    path = _sidecar(service, monkeypatch)
-    outside = tmp_path / 'outside'
-    outside.write_bytes(path.read_bytes())
-    expected = outside.read_bytes()
-    path.unlink()
-    if special == 'fifo':
-        os.mkfifo(path)
-    else:
-        path.symlink_to(outside)
-    specs = _specs(wiring.snapshot_sources(service))
-    assert specs['tool:capa:older'].status == 'unavailable'
-    assert outside.read_bytes() == expected
-
-
-@pytest.mark.parametrize('damage', ['collection-limit', 'unknown-fields'])
-def test_evidence_shape_is_admitted_before_model_construction(service, monkeypatch, damage):
-    entry = _row(service, EVIDENCE_KIND)
-    body = dict(entry.body)
-    if damage == 'collection-limit':
-        monkeypatch.setitem(tool_snapshot.EVIDENCE_ROWS, 'capabilities', 1)
-        body['capabilities'] = [{}, {}]
-    else:
-        body['unknown'] = 'not admitted'
-    _rewrite(service, entry, json.dumps(body))
-    original = ToolEvidenceSet.model_validate_json
-
-    def checked(data, *args, **kwargs):
-        if json.loads(data).get('side') == 'older':
-            pytest.fail('rejected evidence entered model construction')
-        return original(data, *args, **kwargs)
-
-    monkeypatch.setattr(ToolEvidenceSet, 'model_validate_json', checked)
-    specs = _specs(wiring.snapshot_sources(service))
-    assert specs['tool:capa:older'].status == 'unavailable'
-
-
-def test_incomplete_advisory_source_is_unavailable_without_hiding_tool_groups(service, monkeypatch):
-    monkeypatch.setattr(wiring._StoredAdvisories, 'advisories', lambda _self: ([], ['missing stored source']))
-    specs = _specs(wiring.snapshot_sources(service))
-    assert specs['adv'].status == 'unavailable'
-    assert specs['tool:capa:older'].buildable and specs['tool:capa:newer'].buildable
-
-
-def test_project_snapshot_is_independent_and_bounded_before_copy(service, monkeypatch):
-    captured = wiring.copy_project(service.project)
-    name = captured.name
-    service.project.name = 'mutated owner value'
-    assert captured.name == name
-    monkeypatch.setattr(wiring, 'PROJECT_NODES', 1)
-    monkeypatch.setattr(type(service.project), 'model_copy', lambda *a, **k: pytest.fail('oversized project copied'))
-    with pytest.raises(SearchError, match='snapshot budget'):
-        wiring.copy_project(service.project)
+def test_unsupported_project_values_refuse_capture():
+    with pytest.raises(SearchError, match='unsupported snapshot value'):
+        wiring.copy_project(SimpleNamespace(id='p', unknown=object()))
