@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,82 @@ def service(tmp_path):
 
 def _stages(directory):
     return list(directory.glob('.patchtrace-backup-*'))
+
+
+class _CloseFailureConnection(sqlite3.Connection):
+    def close(self):
+        super().close()
+        raise OSError('authored private close diagnostic')
+
+
+class _FailingBackupSource:
+    def __init__(self, connection, failure):
+        self.connection = connection
+        self.failure = failure
+
+    def __getattr__(self, name):
+        return getattr(self.connection, name)
+
+    def backup(self, _destination):
+        raise self.failure
+
+
+def _close_fails(patch):
+    connect = sqlite3.connect
+    patch.setattr(persistence.sqlite3, 'connect',
+                  lambda *args, **kwargs: connect(*args, factory=_CloseFailureConnection, **kwargs))
+
+
+@pytest.mark.parametrize('failure_type', (sqlite3.OperationalError, KeyboardInterrupt))
+def test_backup_close_failure_preserves_primary_and_cleans_stage(service, tmp_path, monkeypatch, failure_type):
+    before = service.store.load(recover_interrupted=False)
+    destination = tmp_path / 'backup'
+    primary = failure_type('authored primary failure')
+    with monkeypatch.context() as patch:
+        patch.setattr(service.store, 'connection', _FailingBackupSource(service.store.connection, primary))
+        _close_fails(patch)
+        with pytest.raises(failure_type) as caught:
+            service.backup(destination)
+    assert caught.value is primary
+    assert primary.__notes__ == ['PT-STORAGE: temporary backup database close failed']
+    assert 'private close diagnostic' not in str(primary.__notes__)
+    assert not destination.exists() and _stages(tmp_path) == []
+    assert service.store.load(recover_interrupted=False) == before
+
+
+def test_successful_sqlite_copy_with_close_failure_refuses_publication(service, tmp_path, monkeypatch):
+    before = service.store.load(recover_interrupted=False)
+    destination = tmp_path / 'backup'
+    with monkeypatch.context() as patch:
+        _close_fails(patch)
+        with pytest.raises(OSError, match='authored private close diagnostic'):
+            service.backup(destination)
+    assert not destination.exists() and _stages(tmp_path) == []
+    assert service.store.load(recover_interrupted=False) == before
+
+
+def test_backup_close_and_stage_cleanup_failures_keep_cancellation(service, tmp_path, monkeypatch):
+    before = service.store.load(recover_interrupted=False)
+    destination = tmp_path / 'backup'
+    primary = KeyboardInterrupt('authored cancellation')
+
+    def refuse_cleanup(*_args, **_kwargs):
+        raise PermissionError('private cleanup detail')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service.store, 'connection', _FailingBackupSource(service.store.connection, primary))
+        _close_fails(patch)
+        patch.setattr(persistence.shutil, 'rmtree', refuse_cleanup)
+        with pytest.raises(KeyboardInterrupt) as caught:
+            service.backup(destination)
+    assert caught.value is primary
+    assert primary.__notes__ == [
+        'PT-STORAGE: temporary backup database close failed',
+        'PT-STORAGE: temporary backup cleanup failed; '
+        'an incomplete staging directory may remain beside the destination',
+    ]
+    assert not destination.exists() and len(_stages(tmp_path)) == 1
+    assert service.store.load(recover_interrupted=False) == before
 
 
 @pytest.mark.parametrize('failure_type', (KeyboardInterrupt, SystemExit, OSError, ValueError))
@@ -171,5 +248,37 @@ def test_cli_keeps_cancelled_exit_when_stage_cleanup_is_denied(service, tmp_path
     assert 'Traceback' not in err and 'cleanup denial' not in err
     assert not destination.exists()
     assert len(_stages(tmp_path)) == 1
+    with ProjectService.open(root, maintenance=False) as reopened:
+        assert reopened.project == before
+
+
+def test_cli_keeps_cancelled_exit_when_sqlite_backup_close_fails(service, tmp_path, monkeypatch, capsys):
+    root = service.root
+    before = service.project
+    service.close()
+    destination = tmp_path / 'backup'
+
+    class InterruptedSource(sqlite3.Connection):
+        def backup(self, _destination):
+            raise KeyboardInterrupt('authored backup cancellation')
+
+    connect = sqlite3.connect
+
+    def controlled_connect(database, *args, **kwargs):
+        if isinstance(database, Path) and database.parent.name.startswith('.patchtrace-backup-'):
+            kwargs['factory'] = _CloseFailureConnection
+        elif isinstance(database, str) and '?mode=rw' in database:
+            kwargs['factory'] = InterruptedSource
+        return connect(database, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(persistence.sqlite3, 'connect', controlled_connect)
+        code = cli.main(['project', 'backup', str(root), '--out', str(destination), '--json'])
+    out, err = capsys.readouterr()
+    result = json.loads(out)
+    assert code == 5 and result['status'] == 'cancelled'
+    assert result['command'] == 'project backup' and result['result'] is None
+    assert 'Traceback' not in err and 'private close diagnostic' not in err
+    assert not destination.exists() and _stages(tmp_path) == []
     with ProjectService.open(root, maintenance=False) as reopened:
         assert reopened.project == before

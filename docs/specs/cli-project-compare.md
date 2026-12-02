@@ -80,6 +80,11 @@ not claim cleanup succeeded. Successful publication returns without inspecting o
 staging pathname, which no longer belongs to that completed copy. Staging cleanup must not delete or
 modify the source project or final destination, and no incomplete copy is reported as verified.
 
+If closing the temporary SQLite backup connection also fails while a backup error or cancellation is
+already in flight, the original outcome remains authoritative; a fixed, path-free note records the
+secondary close failure. A close failure after an otherwise successful SQLite copy prevents publication
+and attempts owned-stage cleanup through the normal failure path, with the existing fixed note if cleanup fails.
+
 ### 3.7 `project swap PROJECT --confirm [--json]`
 
 Wraps `ProjectService.swap_orientation`. Without `--confirm` it exits 2 (`PT-CLI-CONFIRM`) and explains the effect; it never prompts. Effect, as the service implements it: the older and the newer artifact exchange sides; every match is mirrored (`added` and `removed` swap, `split` and `merged` swap); the project revision rises by one; every interpretation context, every finding and every annotation (notes, bookmarks, manual-correction records) is marked stale. Analysis runs, preserved raw results and derived results in the database are not touched; whether a derived result is still current is decided by its own reader. Result: `revision`, `artifacts`, `matches` (`total`, `by_category`), `invalidated` (`interpretations`, `findings`, `annotations`: the records this swap marked stale).
