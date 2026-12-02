@@ -20,6 +20,7 @@ Plan and evidence: `engineering/search-stored-evidence-recovery-20261128.md`.
 
 | Module | Responsibility | Verification seam |
 |---|---|---|
+| `tools/research_qualification/adapters/{ghidriff,rizin}.py` | Report-visible strict JSON and endpoint/name ownership admission before the existing research name-ranking projection; ambiguous reports raise and become unparseable/BLOCKED, while unchanged rows still validate | `test_research_qualification_ghidriff_identity.py`, `test_research_qualification_rizin_identity.py` plus adapter/scorerun controls; authored and retained inputs only, no native or accuracy qualification |
 | `intelligence/tools/snapshot.py` | Bounded owner-thread row/sidecar capture, current stored-tool admission and independent source values shared by Search and Strings | Authored real SQLite records; quota, identity, strict JSON, cache-origin and held-file controls |
 | `search/wiring.py` | Bind current tool/advisory/CVE source ports to normal CLI and desktop search without passing stores to workers | CLI/build/coverage and owner-thread Qt integration, unavailable coverage and freshness controls |
 | `search/qt_panel.py` | Capture bounded project/source values before background work and recheck the displayed result's receipt before activation | Actual default controller, pending-input changes, late build/coverage callbacks and visible-row navigation |

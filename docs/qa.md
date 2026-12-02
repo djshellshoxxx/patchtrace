@@ -1,3 +1,18 @@
+## December 1, 2026 — research adapter identity recovery
+
+The Ghidriff and Rizin research adapter guards from retained PR #307 were missing
+on application candidate #380. Baseline donor regressions reproduced 62/7 and
+94/13 failed/passed results respectively. Specification-first recovery preserves
+the exact donor runtime/test blobs and existing clean-error/BLOCKED handling.
+Independent cross-review is clear. The combined complete research-qualification
+selection passed **701 tests with two native Windows skips**; whole-tree Ruff,
+dependency consistency and whitespace passed. The initial missing optional
+psutil dependency and its resolution are retained, not counted as native proof.
+
+Full application and actual-head hosted/platform qualification remain separate;
+no target, native engine, acquisition, training or accuracy evaluation ran.
+See [the source-specific report](engineering/adapter-identity-recovery-20261201.md).
+
 ## December 1 feature consolidation checkpoint
 
 The existing #380 continuation combines #373/#374/#376/#377/#378 and current main,
