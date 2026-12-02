@@ -76,6 +76,7 @@ from .ui_job_events import JobEventRelay
 from .ui_persistence import commit_and_report
 from .ui_profiles import PROFILE_SETTING, profiles_dir, selected_profile
 from .ui_raw_alignment import RawAlignmentController, build_raw_navigation
+from .ui_signal_navigation import reveal_signal_location
 from .ui_symbols import SymbolChoice, config_kwargs, configured_symbol_mode, effective_profile_symbol_mode
 from .ui_timeout import TimeoutChoice
 
@@ -993,8 +994,8 @@ class SetupDialog(QDialog):
         self.allow_symbol_downloads = QRadioButton('Allow Ghidriff symbol-server lookups (may access the Internet)')
         self.allow_symbol_downloads.setChecked(settings.value('backend/allow_symbol_downloads', False, type=bool))
         self.symbols = SymbolChoice(form, settings, self.allow_symbol_downloads)  # SPEC-53 local PDB mode
-        self.restrict_env = QCheckBox('Restrict backend environment to an allowlist (experimental)')
-        self.restrict_env.setChecked(settings.value('backend/restrict_env', False, type=bool))
+        self.restrict_env = QCheckBox('Restrict backend environment to an allowlist')
+        self.restrict_env.setChecked(settings.value('backend/restrict_env', True, type=bool))
         form.addRow(self.restrict_env)
         self.env_passthrough = QLineEdit(str(settings.value('backend/env_passthrough', '')))
         self.env_passthrough.setPlaceholderText('Extra variable names kept when restricted, comma-separated')
@@ -2352,10 +2353,7 @@ class MainWindow(QMainWindow):
                        if s.signal_id == current.data(Qt.ItemDataRole.UserRole)), None)
         if signal is None:
             return
-        location = signal.locations[0]
-        if self.mode.currentIndex() != 0:
-            self.mode.setCurrentIndex(0)  # rebuilds the text-mode offsets that raw modes empty
-        self.reveal_lines(location.function_id, location.start_line, location.end_line)
+        reveal_signal_location(self, signal.locations[0])
 
     def reveal_lines(self, function_id, start_line, end_line):
         """Select original lines of a function in its pane (the function id fixes the side); the pane, or None."""
@@ -2544,7 +2542,7 @@ class MainWindow(QMainWindow):
                              allow_symbol_downloads=effective == 'online',
                              java_home=str(self.settings.value('backend/java_home', '')),
                              **config_kwargs(effective == 'local', symbol_dirs),
-                             restrict_env=self.settings.value('backend/restrict_env', False, type=bool),
+                             restrict_env=self.settings.value('backend/restrict_env', True, type=bool),
                              env_passthrough=parse_env_passthrough(str(self.settings.value('backend/env_passthrough', ''))),
                              # Raw-output reuse (SPEC-07 §13) is opt-in via the selected profile's cache_dir.
                              cache_dir=str(profile.cache_dir or ''))

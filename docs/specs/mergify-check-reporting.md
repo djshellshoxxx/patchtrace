@@ -100,7 +100,11 @@ there is no second test run or additional binary execution.
 
 - Nightly BinExport and parser fuzz loops.
 - Optional dependency import assertion.
-- Native backend reproduction, cache identity, and static fixture acceptance.
+- Native backend reproduction, cache identity, static fixture acceptance,
+  Windows and Linux H7 child-environment checks, and the Linux same-run fixture
+  byte check. Both existing Linux native variants receive their own coarse
+  outcome reports; the original native checks and job dependencies remain
+  authoritative.
 - Live rz-diff and unified extraction assertions.
 - Live NVD/MSRC, KEV, and KB correlator probes.
 - Packaged offline acceptance and extracted/installed executable checks.

@@ -197,7 +197,7 @@ def test_main_window_every_action_and_control_has_a_registry_tooltip(window):
 
 PANEL_BATCH_PENDING_TIPS = {
     'capabilities.retry', 'capabilities.tabs', 'graph.diagram',
-    'graph.status', 'graph.tabs', 'kb.footer', 'rules.tabs', 'search.kinds', 'search.save', 'search.saved',
+    'graph.status', 'graph.tabs', 'kb.footer', 'rules.tabs', 'search.kinds',
 }
 
 
@@ -267,6 +267,8 @@ def test_every_registry_id_is_applied_somewhere(window, qtbot, tmp_path, setting
     # Build environment also prepares its columns on the real project hook.
     assert window.panels.show_panel('build_env') is not None
     assert window.panels.controller('build_env').table.horizontalHeader().count() == 5
+    assert window.panels.show_panel('capabilities') is not None
+    assert window.panels.controller('capabilities').panel.changes.table.horizontalHeader().count() == 6
     first, second = QDockWidget('A', window), QDockWidget('B', window)
     first.setObjectName('zz_a.dock'), second.setObjectName('zz_b.dock')
     window.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, first)
