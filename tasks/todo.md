@@ -1,3 +1,17 @@
+## December 2 Pacific — complete receipt contract and artifact verification
+
+- [x] Repair and independently review receipt scalar/source types, exact UTC ordering, canonical fields and every non-finite JSON floating token; preserve compatible finite/unknown values and publication behavior.
+- [x] Complete 514 distinct integrated cases: 513 passes / 1 optional psutil skip, no ordinary failures/errors; preserve all original reds and intermediate review findings.
+- [x] Verify the actual #391 Windows artifact, portable/installer hashes, full portable inventory/runtime/notices and source metadata; reconcile Windows checkout line endings against committed attributes.
+- [x] Preserve late #168 source-specific actual QA/native artifacts and the prior #312 publication and independent record-review receipts.
+- [ ] Independently review and append this checkpoint to existing draft #312, then qualify the actual published head's hosted checks.
+- [ ] Resolve strict static 79 and receipt parent/staging defects without waivers or unsupported platform narrowing.
+- [ ] Finish #391 fresh package consumers and required checks/reviews before expected-head REST merge with both holds; prove donor #389/#390 ancestry before reconciling their PRs.
+- [ ] Complete #168's remaining acceptance and permitted readiness; preserve #385, whole #318/#320, held #150, quarantine and manual/offline/signing/accessibility/L1-L2-L3 gates.
+
+[Current receipt qualification](../docs/engineering/evidence/dependency312-recovery-20261202/receipt-contract-qualification.json).
+Historical source-specific tasks and their original outcomes remain below.
+
 ## December 2 Pacific — recovered receipt and inspection qualification
 
 - [x] Recover committed work and raw receipts after the host outage; preserve every original failed/interrupted attempt and historical record.

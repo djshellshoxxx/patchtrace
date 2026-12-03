@@ -162,3 +162,46 @@ temporary file also raises an ordinary exception. A collision remains a
 cleanup diagnostic when possible. Interruption during cleanup propagates.
 If publication succeeded and its temporary file cannot be removed, report the
 cleanup error and retain the published receipt.
+
+## RQ-00 receipt scalar and timestamp validation
+
+Receipt schema version 1 is an integer, not a boolean or floating-point value.
+`result.exit_code` is an integer or null; booleans and floating-point values do
+not stand in for process exit codes. PASS still requires integer zero. Negative
+signal exits and unsigned Windows exit values remain representable, and a
+non-PASS result may have an unknown (null) exit code.
+
+`patchtrace` must be an object. When present, `repo` is a string and `ref` and
+`sha` are strings or null. Unknown source fields remain representable; this
+structural check does not require a resolved checkout SHA or grant provenance
+acceptance. The receipt builder's existing object shape and source observation
+rules remain unchanged.
+
+Experiment and scenario slugs and SHA-256 fields must match their entire
+documented format. A terminal newline is not part of a slug or a 64-character
+lowercase hexadecimal digest and must not survive validation or publication.
+
+Every floating-point JSON value in a receipt must be finite, including nested
+observation metrics and other receipt objects or arrays. NaN and either infinity
+produce a validation problem identifying the field and are refused before an
+output directory or receipt is created. This applies both to direct receipt
+values and to valid JSON number spellings such as `1e999` that overflow the
+loader's floating-point representation. Check each floating-point token while
+decoding, including values subsequently hidden by a repeated member name; the
+existing decoding behavior for repeated finite values is unchanged. Finite
+floats and integer values keep
+their existing representation and limits; integers are not converted to floats
+for this check. The writer also disables nonstandard NaN/Infinity serialization
+as a defense after validation. Strict constant rejection on load remains in
+place. No additional non-JSON object coercion or acceptance policy is introduced.
+
+Optional `observed.started_utc` and `observed.ended_utc` values use the existing
+`YYYY-MM-DDTHH:MM:SS[.fraction]Z` form, with ASCII digits and a valid Gregorian
+calendar date and time (hours 00-23, minutes and seconds 00-59). Compare their
+actual UTC order, treating omitted or trailing fractional zeros as equal and
+retaining every supplied fractional digit. Validation must neither reject equal
+instants written at different precision nor hide a reversed submicrosecond
+interval by rounding. Invalid fields produce the existing validation problem
+list; loading or writing an invalid receipt raises `ReceiptError` before any
+receipt is published. Existing valid receipt bytes, schema version, deterministic
+projection and publication/cleanup behavior are unchanged.

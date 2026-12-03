@@ -1,3 +1,44 @@
+## December 2 Pacific — strict receipt round trips and actual Windows artifact
+
+Receipt contract repairs are independently approved and integrated at
+`9e644305cd49f885bef894827d8d6c6d9376a0bb`, tree `2e397dd64b6d64f2431ebd9e88ebfc096fe7f745`, with source/test/specification blobs equal to reviewed
+author 8c83595f. The validator rejects boolean/floating process or schema values,
+invalid source structures, impossible UTC dates, and terminal-newline slugs or
+digests. Timestamp ordering retains all fractional digits and accepts equal
+instants at different precision. Non-finite numeric values are refused before
+output creation, including nested values and exponent overflow in JSON members
+later discarded by the decoder. Unknown source fields, finite numeric values,
+large integers, repeated finite members, schema and publication behavior remain
+unchanged. Parent substitution and moved staging remain separate open defects.
+
+The final integrated seven-module selection completed **513 passed / 1 optional
+psutil skip**, **514 distinct cases**, with no failures, errors, xfails or
+duplicates. Whole-project Ruff, whitespace, canonical source and publication
+hold checks passed; schema generation produced no changes. The author 245/1 and
+independent examples overlap this scope. All initial red controls, the wrong
+filename command and the intermediate loader review finding remain raw history.
+This result is not a full-repository or native Windows qualification.
+
+The actual #391 Windows artifact 15690585113 was downloaded and checked:
+393,479,298 bytes, SHA256 6bbeafaa1061da58656964749dcfc0ad0d8713184a5e8f02b8d948faae4a7380.
+Portable and installer sidecars matched. The portable archive passed all-member
+CRC, safe-path, 2,921-file inventory, runtime, notices and source metadata checks.
+Its embedded hash is reproduced from 697 Git Python files using Windows CRLF
+conversion while preserving the two committed LF exceptions. The earlier Linux
+and blanket-CRLF mismatches remain recorded. No packaged executable ran locally;
+the fresh Windows consumer and Linux package/consumer jobs remain queued.
+
+Late #168 actual Linux QA JUnit (26,500 passed / 56 skipped / 4 xfailed) and seeded/no-PDB
+native ZIPs are preserved separately. These outcomes belong to that sibling's
+synthetic 58aff source, not this descendant. Prior f04 PE qualification, 334b
+dependency audits and f04's 79 strict-static findings retain their own identities;
+none is relabeled as a current-source hosted pass.
+
+[Exact source, raw evidence and remaining gates](engineering/evidence/dependency312-recovery-20261202/receipt-contract-qualification.json).
+Archive `receipt-contract-results.zip` is 801,068 bytes, SHA256 `d2329ff0e1c55f2bf05abf6374cabfcabc22d175375d229d185cef837a7315e3`.
+Keep existing #312 draft, all owner holds and the unresolved static/hosted/manual
+acceptance gates. The PR body records the later record-bearing publication.
+
 ## December 2 Pacific — recovered inspection source qualified locally
 
 The recovered implementation is independently approved at final integration

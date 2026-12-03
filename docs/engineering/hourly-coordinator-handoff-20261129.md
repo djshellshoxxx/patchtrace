@@ -1,5 +1,55 @@
 # Hourly coordinator: initial trial checkpoint
 
+## Current receipt contract checkpoint — December 2 Pacific
+
+Start from existing draft #312 and freshly read its actual head. The previous
+published head is `d01b70810dc2b701bfe454e545a9d3e30dd46049`. This record precedes an append-only update from
+that exact head, with no new PR or force push. Final integrated implementation
+is `9e644305cd49f885bef894827d8d6c6d9376a0bb`, tree `2e397dd64b6d64f2431ebd9e88ebfc096fe7f745`; its code/tests/specs equal approved author 8c83595f.
+The existing local integration branch is `fix/dependency-audit-provenance-20261202`.
+
+Completed: receipt type/source structure, real UTC/calendar and exact fractional
+ordering, whole slug/hash fields, and finite numeric values checked during both
+validation and JSON token decoding. Unknown source values, finite duplicate
+members, large integers and existing cleanup/publication behavior are preserved.
+Final affected selection: **513 passes / 1 optional psutil skip, 514 distinct cases in
+seven complete modules**, no failures/errors/xfails/duplicates. Ruff, source,
+whitespace, holds and schema regeneration passed. Do not repeat resolved code
+audits or add older source totals. Raw commands, red controls, intermediate
+review failures and final JUnit are in `docs/engineering/evidence/dependency312-recovery-20261202/receipt-contract-results.zip`; source and limits in
+`docs/engineering/evidence/dependency312-recovery-20261202/receipt-contract-qualification.json`.
+
+The remaining RQ publication defect concerns replaced parent identity and moved
+staging. Preserve supported POSIX/Windows/filesystem capability and held #150
+lineage; a direct shared-publisher substitution was previously rejected because
+it narrows that support. Strict-static policy remains blocked by 79 actual f04
+findings; no suppression or waiver. The 17/32 installed-closure audits remain
+local 334b evidence; the 1,310/3 result is the earlier f04 affected selection, not a
+new full or hosted run of this source.
+
+Parent #391 is still frozen fd050299/tree7498. Full Linux/Windows QA, all Qt and all
+seven native jobs are green. Actual artifact 15690585113 now has independent
+download/CRC/hash checks; portable inventory and source metadata pass. The
+embedded Windows source hash is reproduced with committed Git EOL exceptions;
+do not mistake raw Linux line endings for byte-identical Windows checkout.
+No package ran locally. Fresh Windows consumer and Linux package/consumer jobs
+remain queued without an approval/deployment block. Do not cancel legitimate
+jobs merely to advance the queue. Finish all applicable checks/reviews, refresh
+main/head, then expected-head REST merge with **[no release] [no deploy]** in
+both actual title and body. Verify main parents/tree and donor #389/#390 ancestry
+before closing donor PRs; retain refs and unique work.
+
+Sibling #168 remains draft c1b2/tree2991266. Additional source-specific actual Linux
+QA (26,500 passed / 56 skips / 4 xfails, 26,560 cases) and native seeded/no-adjacent-PDB ZIPs are
+verified and preserved here. Other full/Qt/native/package gates and separate
+oracle evidence acceptance remain open; there is no downstream differential
+workflow job. Use a permitted readiness action only; GraphQL remains forbidden.
+
+Preserve #385, whole #318/#320, production quarantine, manual Windows/offline/
+signing/accessibility and separate L1/L2/L3 acceptance. Keep record/hosted source
+identities distinct and the shared editable virtualenv binding unchanged.
+Earlier checkpoints below retain their dated original evidence and status.
+
 ## Current recovered inspection checkpoint — December 2 Pacific
 
 Continue existing draft **#312**, branch

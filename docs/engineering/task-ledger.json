@@ -490,22 +490,19 @@
   "updated_at": "2026-12-02",
   "repository": "https://github.com/djshellshoxxx/PatchTrace",
   "integration_branch": "codex/release-qualification-reviewed-20261118",
-  "checkpoint_local_commit": "f04e19056bb3e9ef1459dff8d3a9fe92ba48452a",
+  "checkpoint_local_commit": "9e644305cd49f885bef894827d8d6c6d9376a0bb",
   "starting_candidate": "6b6fcd3597a604212032ffc453477aeb6edc69ff",
   "main_at_discovery": "fdc2696c23bdbfe7668348f25e3b336ce33039f7",
   "remote_publication": {
-    "repository": "djshellshoxxx/patchtrace",
     "pr": 312,
     "branch": "codex/release-qualification-reviewed-20261118",
+    "expected_old_remote_head": "d01b70810dc2b701bfe454e545a9d3e30dd46049",
     "draft": true,
-    "expected_old_remote_head": "dbbe86c32b57a62361089ec9f9194ab0cea92629",
-    "prepared_remote_parent": "d29d5bfbfea66e43e52f14e90116ca0f5d0b069f",
-    "method": "Append-only Git-data commit with exact local-tree comparison, then expected-old-head REST ref update with force=false.",
-    "actual_record_bearing_head": "Recorded in existing PR312 body and external publication receipt after this record is committed.",
-    "previous_dbbe_runs_at_0626_utc": "All seven attempt1 runs queued. Automatic cancellation on head advance is not a pass.",
+    "method": "Append one exact-tree commit on prior published d01b7081, then expected-old-head REST ref update with force=false",
+    "actual_record_bearing_head": "Recorded in existing PR body and publication readback after this record commits",
+    "main_merge": false,
     "no_release": true,
-    "no_deploy": true,
-    "main_merge": false
+    "no_deploy": true
   },
   "release_ready": false,
   "main_merge_eligible": false,
@@ -6573,39 +6570,45 @@
         "tests": "66 priority passes and 653 passes/2 skips across 24 completed module legs overlap; four modules interrupted",
         "next_action": "Repair zero/small cap diagnosis with preserved structural bounds; independent review; qualify 251 missing-case inventory on final source; retain old cache rows."
       }
+    },
+    {
+      "id": "rq00-receipt-contract-20261202",
+      "status": "implemented-independently-reviewed-final-local-qualified-hosted-pending",
+      "pr": 312,
+      "source_commit": "9e644305cd49f885bef894827d8d6c6d9376a0bb",
+      "source_tree": "2e397dd64b6d64f2431ebd9e88ebfc096fe7f745",
+      "evidence": "docs/engineering/evidence/dependency312-recovery-20261202/receipt-contract-qualification.json",
+      "scope": "Receipt scalar/source types, exact UTC/calendar, canonical slug/hash and finite JSON-token boundaries",
+      "tests": "513 passed / 1 optional psutil skip ; 514 distinct cases in 7 complete modules; independent boundary and roundtrip controls",
+      "next_action": "Qualify the actual next published source; preserve receipt parent/staging as a separate unresolved task."
     }
   ],
-  "aggregate_source_commit": "f04e19056bb3e9ef1459dff8d3a9fe92ba48452a",
+  "aggregate_source_commit": "9e644305cd49f885bef894827d8d6c6d9376a0bb",
   "workers": [
     {
       "name": "root",
-      "status": "final record preparation and guarded existing #312 publication",
-      "ownership": "records/ref/integration; no main mutation before gates"
+      "status": "completed integration and local qualification; preparing guarded existing312 publication",
+      "ownership": "records/ref and integration"
     },
     {
-      "name": "core_gap_repair",
-      "status": "completed reviewed PE implementation f4f3848b; frozen",
-      "ownership": "no active edits"
+      "name": "receipt_contract_repair",
+      "status": "completed; frozen reviewed 8c83595f",
+      "ownership": "no active runtime edits"
     },
     {
       "name": "release_guard_review",
-      "status": "receipt and PE source approved; final record review",
-      "ownership": "independent review only"
+      "status": "code approved; final record review",
+      "ownership": "independent review"
     },
     {
       "name": "final_qualification",
-      "status": "936-case final PE qualification completed; evidence bundle verified",
-      "ownership": "evidence only"
-    },
-    {
-      "name": "native_research_qualification",
-      "status": "both exact 334b installed-closure audits independently reconciled",
-      "ownership": "no active edits"
+      "status": "independent actual Windows package static review",
+      "ownership": "read-only package evidence; no execution"
     },
     {
       "name": "release_ci_repair",
-      "status": "read-only hosted monitoring",
-      "ownership": "391/168 frozen source gates/artifact verification"
+      "status": "read-only hosted gate monitoring",
+      "ownership": "391/168 source and artifact status"
     }
   ],
   "local_integration_branch": "fix/dependency-audit-provenance-20261202",
@@ -6726,32 +6729,35 @@
       "later_evidence_only_commits": "Resolve current PR head; runtime/test/tool identities remain the recorded 97ca0adf checkpoint."
     }
   },
-  "aggregate_source_tree": "f601d1ca1bdc4318851079d2daafbaa37b2570bb",
+  "aggregate_source_tree": "2e397dd64b6d64f2431ebd9e88ebfc096fe7f745",
   "current_qualification": {
-    "record": "docs/engineering/evidence/dependency312-recovery-20261202/inspection-recovery-qualification.json",
-    "source_commit": "f04e19056bb3e9ef1459dff8d3a9fe92ba48452a",
-    "source_tree": "f601d1ca1bdc4318851079d2daafbaa37b2570bb",
-    "status": "independently-reviewed-local-implementation; draft-publication-and-new-hosted-qualification-pending",
-    "observed_at_utc": "2026-12-03T06:31:08.692503+00:00",
-    "tests": "1,310 passed / 3 skipped; 1,313 distinct affected cases across 35 modules, no failures/errors/missing/duplicates",
-    "review": "RQ cleanup and final PE approved independently; historical cap changes requested resolved",
-    "dependency_audit": "Local exact 334b runtime 17 and packaging 32 closures passed with zero reported vulnerabilities/skips; profiles overlap",
-    "strict_static": "Unchanged strict policy fails with 79 findings on exact f04; no waiver",
+    "record": "docs/engineering/evidence/dependency312-recovery-20261202/receipt-contract-qualification.json",
+    "source_commit": "9e644305cd49f885bef894827d8d6c6d9376a0bb",
+    "source_tree": "2e397dd64b6d64f2431ebd9e88ebfc096fe7f745",
+    "observed_at_utc": "2026-12-03T06:59:16.637075+00:00",
+    "status": "implemented-independently-reviewed-final-local-qualified; record-publication-and-current-hosted-gates-pending",
+    "tests": "513 passed / 1 optional psutil skip ; 514 distinct cases across 7 complete modules",
+    "independent_review": "Approved exact author8c83595f; all source/test/spec blobs preserved",
+    "previous_current_fields": {
+      "commit": "d01b70810dc2b701bfe454e545a9d3e30dd46049",
+      "path": "docs/engineering/task-ledger.json",
+      "scope": "Previous current fields retained in immutable prior publication; all 138 task objects below unchanged"
+    },
+    "strict_static": "Prior exact f04 failed with 79 findings; unchanged policy, no waiver",
     "main_merge_eligible": false,
     "release_ready": false,
-    "source_implementation_reviewed": true,
-    "local_unique_cases": 1313,
-    "local_passed": 1310,
-    "local_skipped": 3,
+    "local_unique_cases": 514,
+    "local_passed": 513,
+    "local_skipped": 1,
     "full_repository_suite": false,
     "hosted_current_descendant": "pending",
     "blockers": [
-      "Strict static policy still fails with 79 findings; no waiver, suppression or broad security acceptance.",
-      "Fresh exact-source hosted Linux/Windows dependency, full QA, Qt, native and packaging gates on the record-bearing312 descendant.",
-      "RQ-00 receipt parent substitution and moved staging; preserve supported POSIX/Windows/filesystem capabilities and held #150 lineage.",
-      "Parent391 package/fresh-consumer gates and final checks/reviews before expected-head REST main merge and donor #389/#390 reconciliation.",
-      "Sibling168 qualification and permitted draft readiness; do not use forbidden GraphQL.",
-      "Existing #385 reporting hold, whole #318/#320 exclusions, production singleton quarantine, manual Windows/offline/signing/accessibility and separate L1/L2/L3 acceptance."
+      "Current-source hosted Linux/Windows full QA, dependency/security, Qt, native and package acceptance; queued or cancelled runs grant no pass.",
+      "The 79 strict static findings remain open under unchanged policy; local dependency findings do not waive that gate.",
+      "RQ receipt parent substitution and moved staging remain unresolved; preserve supported platforms/filesystems and held150 lineage.",
+      "Parent391 package/fresh-consumer jobs remain runner-queued with no reported approval block; all other exact-source gates green.",
+      "Sibling168 remaining full/Qt/native/package gates, separate oracle evidence acceptance and a permitted draft-readiness mechanism.",
+      "Retain #385, whole #318/#320, production singleton quarantine, manual Windows/offline/signing/accessibility and separate L1/L2/L3 acceptance."
     ]
   },
   "current_handoff": "docs/engineering/hourly-coordinator-handoff-20261129.md",
@@ -12948,6 +12954,23 @@
     "review": "RQ cleanup and final PE approved independently; historical cap changes requested resolved",
     "dependency_audit": "Local exact 334b runtime 17 and packaging 32 closures passed with zero reported vulnerabilities/skips; profiles overlap",
     "strict_static": "Unchanged strict policy fails with 79 findings on exact f04; no waiver",
+    "main_merge_eligible": false,
+    "release_ready": false
+  },
+  "receipt_contract_cycle_20261202": {
+    "record": "docs/engineering/evidence/dependency312-recovery-20261202/receipt-contract-qualification.json",
+    "source_commit": "9e644305cd49f885bef894827d8d6c6d9376a0bb",
+    "source_tree": "2e397dd64b6d64f2431ebd9e88ebfc096fe7f745",
+    "observed_at_utc": "2026-12-03T06:59:16.637075+00:00",
+    "status": "implemented-independently-reviewed-final-local-qualified; record-publication-and-current-hosted-gates-pending",
+    "tests": "513 passed / 1 optional psutil skip ; 514 distinct cases across 7 complete modules",
+    "independent_review": "Approved exact author8c83595f; all source/test/spec blobs preserved",
+    "previous_current_fields": {
+      "commit": "d01b70810dc2b701bfe454e545a9d3e30dd46049",
+      "path": "docs/engineering/task-ledger.json",
+      "scope": "Previous current fields retained in immutable prior publication; all 138 task objects below unchanged"
+    },
+    "strict_static": "Prior exact f04 failed with 79 findings; unchanged policy, no waiver",
     "main_merge_eligible": false,
     "release_ready": false
   }
