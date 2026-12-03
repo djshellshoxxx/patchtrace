@@ -1,4 +1,421 @@
 {
+  "interrupted_inspection_cycle_20261202": {
+    "status": "DRAFT_ONLY_UNFINISHED_REVIEW_AND_QUALIFICATION",
+    "observed_at_utc": "2026-12-03 05:52:57 UTC",
+    "source_commit": "3ccd0d0a97ce0d5972f3666033142ec70ee1954f",
+    "source_tree": "c2ee36b7824ef0a2bdeb052a1c03b38606976229",
+    "previous_published_head": "dbbe86c32b57a62361089ec9f9194ab0cea92629",
+    "evidence": "docs/engineering/evidence/dependency312-recovery-20261202/interrupted-inspection-qualification.json",
+    "receipt_review": "APPROVED cleanup only",
+    "pe_review": "CHANGES_REQUESTED cap edges",
+    "executor": "UNAVAILABLE",
+    "new_raw_archive": "NOT_UPLOADED_BEFORE_OUTAGE",
+    "main_merge_eligible": false,
+    "release_ready": false
+  },
+  "historical_current_fields_before_inspection_checkpoint_20261202": {
+    "integration_branch": "integration/verified-completion-20261202",
+    "checkpoint_local_commit": "d6618a23636a08fe797db16514bd3d9f1c74b336",
+    "aggregate_source_commit": "9610919d29010d53cf00af3b7c38207ffd84f945",
+    "aggregate_source_tree": "3d5e2965ef26235610a08fd8378cac078c6bd9a0",
+    "remote_publication": {
+      "status": "Immutable equivalent code objects verified; final records and branch/PR publication pending",
+      "branch": "codex/patchtrace-network-tooling-recovery-20261121-837fe",
+      "base_branch": "main",
+      "base_commit": "ea16019601486c831941f9bc1a7ba5862a170317",
+      "verified_remote_code": "5c07bfd1a41b399fee86545206ed1c5e9aec0c26",
+      "verified_code_tree": "3d5e2965ef26235610a08fd8378cac078c6bd9a0",
+      "pr_number": null,
+      "code_ref_published": false,
+      "records_published": false,
+      "ref_moved": false,
+      "final_record_parents_rule": "[mapped reviewed code, actual main ea160]; verify complete tree and parent identities before branch publication"
+    },
+    "current_qualification": {
+      "source": "9610919d29010d53cf00af3b7c38207ffd84f945",
+      "tree": "3d5e2965ef26235610a08fd8378cac078c6bd9a0",
+      "status": "Bounded combined source and component reviews CLEAR; final records/publication and hosted gates pending",
+      "independent_verdict": "CLEAR",
+      "source_blockers": [],
+      "local_unique_cases": 656,
+      "local_passed": 654,
+      "local_xfailed": 2,
+      "local_failed": 0,
+      "local_errors": 0,
+      "local_ordinary_skipped": 0,
+      "selection_node_count": 26,
+      "whole_ruff": "PASS",
+      "pip_check": "PASS",
+      "explicit_runtime_and_tooling_bindings_verified": true,
+      "existing_environment_rebound": false,
+      "full_suite": "PENDING exact final-source hosted; no new local full attempt",
+      "platform_native_package": "PENDING on final record-bearing PR source",
+      "manual_pilot_workflow": "UNEXECUTED_ACCESS_BLOCKED; additional manual qualification, not automatic gate or accuracy result",
+      "sigstore_identity_or_artifact_verification": "NOT_EXECUTED_OUTSIDE_DEPENDENCY_SCOPE",
+      "earlier_counts_additive": false,
+      "evidence": [
+        "docs/engineering/evidence/cycle837fe-network-recovery-20261121/network-tooling-final-source-qualification.json",
+        "docs/engineering/evidence/cycle837fe-network-recovery-20261121/network-combined-review.json",
+        "docs/engineering/evidence/cycle837fe-network-recovery-20261121/pilot-tooling-independent-review.json",
+        "docs/engineering/evidence/cycle837fe-network-recovery-20261121/sigstore-tooling-independent-review.json"
+      ]
+    },
+    "local_integration_branch": "integration/patchtrace-network-recovery-20261121-837fe",
+    "workers": [
+      {
+        "name": "repository_inventory",
+        "status": "completed"
+      },
+      {
+        "name": "workflow_repair",
+        "status": "completed"
+      },
+      {
+        "name": "defensive_review",
+        "status": "completed"
+      },
+      {
+        "name": "generation30_search_review",
+        "status": "completed"
+      },
+      {
+        "name": "generation30_receipt_review",
+        "status": "completed"
+      },
+      {
+        "name": "generation31_donor_review",
+        "status": "completed"
+      },
+      {
+        "name": "generation31_strings_review",
+        "status": "completed"
+      },
+      {
+        "name": "ci_qualification",
+        "status": "completed"
+      },
+      {
+        "name": "native_qt_disposition",
+        "status": "completed"
+      },
+      {
+        "name": "root",
+        "status": "COMPLETE",
+        "scope": "95FE-C3 cycle3 publication and initial hosted qualification",
+        "ownership": "Explicitly released in completed handoff; superseded by active 837FE combined follow-up."
+      },
+      {
+        "name": "generation31_integration_review",
+        "status": "completed"
+      },
+      {
+        "name": "branch_recovery",
+        "status": "completed",
+        "session": "20261120-2bad"
+      },
+      {
+        "name": "ui_completion",
+        "status": "completed",
+        "session": "20261120-2bad"
+      },
+      {
+        "name": "publication_safety",
+        "status": "completed",
+        "session": "20261120-2bad"
+      },
+      {
+        "name": "review_integrated_fixes",
+        "status": "completed",
+        "session": "20261120-2bad"
+      },
+      {
+        "name": "review_publication",
+        "status": "completed",
+        "session": "20261120-2bad"
+      },
+      {
+        "name": "hosted_qualification",
+        "status": "completed",
+        "session": "20261120-2bad"
+      },
+      {
+        "name": "recover_accessibility",
+        "status": "completed",
+        "session": "20261120-2bad"
+      },
+      {
+        "name": "diagnose_full_suite_stop",
+        "status": "completed",
+        "session": "20261120-2bad"
+      },
+      {
+        "name": "review_accessibility",
+        "status": "completed",
+        "session": "20261120-2bad"
+      },
+      {
+        "name": "cycle2_hosted_qualification",
+        "status": "completed",
+        "session": "cycle2-20261121-2bad"
+      },
+      {
+        "name": "cycle2_inventory_review",
+        "status": "completed",
+        "session": "cycle2-20261121-2bad"
+      },
+      {
+        "name": "cycle2_header_help",
+        "status": "completed",
+        "session": "cycle2-20261121-2bad"
+      },
+      {
+        "name": "cycle2_integrated_peer_review",
+        "status": "completed",
+        "session": "cycle2-20261121-2bad"
+      },
+      {
+        "name": "cycle2_historical_ui_review",
+        "status": "completed",
+        "session": "cycle2-20261121-2bad"
+      },
+      {
+        "name": "cycle3_linux_spec",
+        "status": "completed-source-review-or-census",
+        "session": "cycle3-20261121-95fe"
+      },
+      {
+        "name": "cycle3_linux_standards",
+        "status": "completed-source-review-or-census",
+        "session": "cycle3-20261121-95fe"
+      },
+      {
+        "name": "cycle3_ci_qualification",
+        "status": "completed-source-review-or-census",
+        "session": "cycle3-20261121-95fe"
+      },
+      {
+        "name": "ownership_audit",
+        "session": "837fe-20261121",
+        "status": "COMPLETE",
+        "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
+      },
+      {
+        "name": "packaging_recovery",
+        "session": "837fe-20261121",
+        "status": "COMPLETE",
+        "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
+      },
+      {
+        "name": "pr_reconciliation",
+        "session": "837fe-20261121",
+        "status": "COMPLETE",
+        "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
+      },
+      {
+        "name": "service_commit_repair",
+        "session": "837fe-20261121",
+        "status": "COMPLETE",
+        "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
+      },
+      {
+        "name": "backup_cleanup_repair",
+        "session": "837fe-20261121",
+        "status": "COMPLETE",
+        "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
+      },
+      {
+        "name": "service_review",
+        "session": "837fe-20261121",
+        "status": "COMPLETE",
+        "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
+      },
+      {
+        "name": "backup_review",
+        "session": "837fe-20261121",
+        "status": "COMPLETE",
+        "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
+      },
+      {
+        "name": "reference_inventory",
+        "session": "837fe-20261121",
+        "status": "COMPLETE",
+        "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
+      },
+      {
+        "name": "suite_diagnosis",
+        "session": "837fe-20261121",
+        "status": "COMPLETE",
+        "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
+      },
+      {
+        "name": "837fe-codex1-author-and-independent-review",
+        "status": "COMPLETE"
+      },
+      {
+        "name": "837fe-intel-version-author",
+        "status": "COMPLETE"
+      },
+      {
+        "name": "837fe-intel-probe-author",
+        "status": "COMPLETE"
+      },
+      {
+        "name": "837fe-intel-independent-review",
+        "status": "COMPLETE"
+      },
+      {
+        "name": "837fe-pr349-qualification-and-registry-repair",
+        "status": "COMPLETE"
+      },
+      {
+        "name": "837fe-historical-semantics-followup",
+        "status": "COMPLETE"
+      },
+      {
+        "name": "837fe-combined-publication",
+        "status": "COMPLETE",
+        "scope": "daee publication preserved;native/C4 successor below"
+      },
+      {
+        "name": "837fe-windows-identity-author-and-review",
+        "status": "COMPLETE"
+      },
+      {
+        "name": "837fe-native-c4-integration-review",
+        "status": "COMPLETE"
+      },
+      {
+        "name": "837fe-historical-correlation-review",
+        "status": "COMPLETE"
+      },
+      {
+        "name": "837fe-codex5-assessment",
+        "status": "COMPLETE"
+      },
+      {
+        "name": "837fe-native-c4-publication-and-hosted-qualification",
+        "status": "COMPLETE",
+        "owner": "root837FE",
+        "scope": "a73 publication and actual Intel pass retained; Tier R successor below"
+      },
+      {
+        "name": "837fe-tier-r-repair-and-review",
+        "status": "COMPLETE"
+      },
+      {
+        "name": "837fe-final-pr349-qualification",
+        "status": "TESTING",
+        "owner": "root837FE"
+      }
+    ]
+  },
+  "runtime_recovery_sort_followup_20261202": {
+    "record": "docs/engineering/evidence/dependency312-recovery-20261202/followup-qualification.json",
+    "implementation_head": "5029bd81e01ce69667676287bfaf55f1714b80cb",
+    "implementation_tree": "1e6f8e7028b02fec3c39128d04d77e903e13987b",
+    "pr": 312,
+    "remote_parent": "c090d08f7d02b90cfb4349557700c19e2a25251d",
+    "status": "reviewed-local-followup-awaiting-record-publication-and-hosted-qualification",
+    "tests": "903 passed / 2 existing strict xfails; 905 unique; zero ordinary failures, errors or skips",
+    "static_status": "Failed: 79 actual pinned findings; all 80 original sites reviewed, without a waiver",
+    "parent391_hosted_linux": "26,489 passed / 56 skipped / 4 xfailed; 26,549 cases; zero failures/errors; other gates pending",
+    "donor82": "Selective default-sort recovery only; original ref and unique work retained",
+    "release_ready": false,
+    "main_merge_eligible": false,
+    "handoff": "docs/engineering/hourly-coordinator-handoff-20261129.md",
+    "later_publication": "The existing PR #312 body records the actual record-bearing head, tree and gate outcomes."
+  },
+  "dependency_qualification_recovery_20261202": {
+    "record": "docs/engineering/evidence/dependency312-recovery-20261202/qualification.json",
+    "pr": 312,
+    "branch": "codex/release-qualification-reviewed-20261118",
+    "status": "reviewed-implementation-record-publication-and-hosted-gates-pending",
+    "implementation_head": "207e997192c95f897c91eae7390e094d178e991b",
+    "implementation_tree": "e66d6f0c1e9633ebab8e9daede7c737164567e7c",
+    "old_remote_head": "5f731be21eacb983714e55f118d6d155cb9beb5d",
+    "parent391": "fd05029900ff76fa8e33c94944ad65698fa82587",
+    "tests": "735 passed / 2 existing strict xfails; 737 distinct affected cases; no ordinary failures/errors/skips",
+    "static_gate": "failed: pinned Ruff0.17.5 reports80 findings; no waiver",
+    "live_dependency_audit": "incomplete: install child-9 before audit; original raw receipts retained",
+    "release_ready": false,
+    "main_merge_eligible": false,
+    "handoff": "docs/engineering/hourly-coordinator-handoff-20261129.md",
+    "publication_identity": "Read existing PR312 body for later record-bearing head/tree; this entry precedes its publication."
+  },
+  "parent391_final_local_qualification_20261202": {
+    "pr": 391,
+    "published_head": "fd05029900ff76fa8e33c94944ad65698fa82587",
+    "local_equivalent_head": "a2fe99129d0cf7dcefb4b6411c08d01d865f34cc",
+    "source_tree": "7498d74524348290d347630cfd2e6793f8325622",
+    "hosted_merge_checkout": "813134265109db3d7607f739359bf7c55cbf145d",
+    "local_default_inventory": 26549,
+    "local_modules": 1000,
+    "accepted_batches": 41,
+    "local_outcomes": {
+      "passed": 26384,
+      "failed": 1,
+      "errors": 0,
+      "skipped": 160,
+      "xfailed": 4
+    },
+    "collection_errors": 0,
+    "collection_skips": 0,
+    "missing_cases": 0,
+    "duplicate_cases": 0,
+    "unfinished_cases": 0,
+    "default_inventory_sha256": "3603cee05689ed6602674bd1dd65d939bd7a09f37e7ce3bb2f1873a6230e791d",
+    "failed_case": "tests/test_network_consent_guard.py::test_a_local_unix_socket_is_not_network",
+    "failure_boundary": "AF_UNIX socket constructor EPERM before product code, also observed on baseline and isolated stdlib",
+    "archive": {
+      "path": "docs/engineering/evidence/completion-20261202/prepared-a2fe9912-evidence.tar.gz",
+      "bytes": 3652159,
+      "sha256": "3f6bd397caffc0eebacfe0e57050f995367fddfcbbd6e6548d5fe58491dc4157",
+      "payload_members": 462
+    },
+    "independent_review": "docs/engineering/evidence/completion-20261202/prepared-a2fe9912-independent-review.json",
+    "method_limits": [
+      "Three gzip parameter IDs mapped one-to-one only across four creation-MTIME bytes; audited mapping retained.",
+      "Accepted batches 1-31 used failed-only temporary retention, batches 32-41 default all; original batch32 teardown error/interruption retained.",
+      "Earlier monolithic and collector exit137, ENOSPC/setup/identity stops and unavailable reset-lost logs remain separately recorded.",
+      "No full-suite result for descendant PR312 is inferred from this exact parent tree."
+    ],
+    "hosted_checkpoint": {
+      "qa_run": 47027077952,
+      "native_run": 47027077884,
+      "windows_native": "All five Windows legs completed successfully on the named checkout; artifacts and raw cache miss-to-hit identity verified.",
+      "qa": "Two Linux Qt repetition shards passed at the 04:40 UTC observation; full Linux/Windows and remaining Qt/package jobs pending.",
+      "linux_native": "Queued at the 04:40 UTC observation; no qualification inferred."
+    },
+    "merge_status": "pending all applicable hosted jobs and blocking review disposition",
+    "donor_ancestries_retained": {
+      "389": "ed6b46d02d6326490c911445015664665bd542a5",
+      "390": "d87eb2ac6b0ed36ea2f243b30a30fac14731719f"
+    },
+    "later_status_location": "https://github.com/djshellshoxxx/patchtrace/pull/391",
+    "release_ready": false
+  },
+  "native168_recovery_20261202": {
+    "pr": 168,
+    "branch": "repair/rzdiff-native-red-control-20261103",
+    "published_head": "c1b2dbf1b4de671a700b5e287e6d8d06645de1a9",
+    "source_tree": "2991266b7cd75c2066122c495babfddfc5356216",
+    "ordered_parents": [
+      "ab542a4dc33e5f1cab9f35c38d8bb1d7d0983d24",
+      "fd05029900ff76fa8e33c94944ad65698fa82587"
+    ],
+    "implementation": "Git Bash selection, executed-script negative controls, NUL argv boundaries and independently checked upstream identity; runtime/pins/quarantine unchanged.",
+    "local_qualification": "153 passed, zero skips; independent 9 passed; deliberate argv/upstream mutants rejected; overlapping counts.",
+    "hosted_runs": [
+      47032659923,
+      47032659944,
+      47032659975
+    ],
+    "hosted_checkpoint": "All three attempt1 runs queued at 04:44 UTC; no current native Windows or rzdiff oracle credit.",
+    "record_url": "https://github.com/djshellshoxxx/patchtrace/blob/c1b2dbf1b4de671a700b5e287e6d8d06645de1a9/docs/engineering/evidence/native168-portability-20261202/qualification.json",
+    "state": "draft, retained existing branch, main integration pending after parent391 and applicable gates",
+    "readiness_limit": "Available ready-for-review mutation uses GraphQL; repository requires REST. No prohibited transition or replacement PR used.",
+    "release_ready": false
+  },
   "desktop_creation_followup_20261202": {
     "reviewed_local_head": "d6618a23636a08fe797db16514bd3d9f1c74b336",
     "reviewed_local_tree": "bed10ceecc77f63643598ca7316dcf70200dcd91",
@@ -72,22 +489,20 @@
   "schema": "patchtrace-engineering-task-ledger/1",
   "updated_at": "2026-12-02",
   "repository": "https://github.com/djshellshoxxx/PatchTrace",
-  "integration_branch": "integration/verified-completion-20261202",
-  "checkpoint_local_commit": "d6618a23636a08fe797db16514bd3d9f1c74b336",
+  "integration_branch": "codex/release-qualification-reviewed-20261118",
+  "checkpoint_local_commit": "9e644305cd49f885bef894827d8d6c6d9376a0bb",
   "starting_candidate": "6b6fcd3597a604212032ffc453477aeb6edc69ff",
   "main_at_discovery": "fdc2696c23bdbfe7668348f25e3b336ce33039f7",
   "remote_publication": {
-    "status": "Immutable equivalent code objects verified; final records and branch/PR publication pending",
-    "branch": "codex/patchtrace-network-tooling-recovery-20261121-837fe",
-    "base_branch": "main",
-    "base_commit": "ea16019601486c831941f9bc1a7ba5862a170317",
-    "verified_remote_code": "5c07bfd1a41b399fee86545206ed1c5e9aec0c26",
-    "verified_code_tree": "3d5e2965ef26235610a08fd8378cac078c6bd9a0",
-    "pr_number": null,
-    "code_ref_published": false,
-    "records_published": false,
-    "ref_moved": false,
-    "final_record_parents_rule": "[mapped reviewed code, actual main ea160]; verify complete tree and parent identities before branch publication"
+    "pr": 312,
+    "branch": "codex/release-qualification-reviewed-20261118",
+    "expected_old_remote_head": "d01b70810dc2b701bfe454e545a9d3e30dd46049",
+    "draft": true,
+    "method": "Append one exact-tree commit on prior published d01b7081, then expected-old-head REST ref update with force=false",
+    "actual_record_bearing_head": "Recorded in existing PR body and publication readback after this record commits",
+    "main_merge": false,
+    "no_release": true,
+    "no_deploy": true
   },
   "release_ready": false,
   "main_merge_eligible": false,
@@ -6051,257 +6466,152 @@
       "result_or_next_action": "All 67 new authored cases pass in the full run. Full session83599 remains non-green: 25,966 passed / 172 skipped / 4 xfailed / 1 AF_UNIX constructor EPERM failure / 0 errors. The 11 added missing Pillow/Segno site-dependency cases separately pass unchanged after exact site-lock installation; 161 other skips and 4 xfails remain uncredited. At this authored prepublication checkpoint the prepared main-based source objects have no refs; review records, publish intended branch feature/creation-checkpoints-20261201, record actual identity in its PR body and qualify that source.",
       "dated_scope": "creation_checkpoints_20261201",
       "prepared_remote_source": "558206b529c937d932baf66f41cc79aa94a3976b"
+    },
+    {
+      "id": "dependency-qualification-recovery-20261202",
+      "status": "implemented-reviewed-hosted-pending-static-blocked",
+      "source_commit": "207e997192c95f897c91eae7390e094d178e991b",
+      "source_tree": "e66d6f0c1e9633ebab8e9daede7c737164567e7c",
+      "pr": 312,
+      "owner": "root312 integration; bounded authors/reviewers completed",
+      "evidence": "docs/engineering/evidence/dependency312-recovery-20261202/qualification.json",
+      "next_action": "Publish expected old branch head; qualify fresh scanner/QA/native/packages; resolve static80 and live dependency audit without waivers."
+    },
+    {
+      "id": "completion391-final-local-qualification-20261202",
+      "status": "local-complete-one-host-failure-hosted-pending",
+      "source_commit": "fd05029900ff76fa8e33c94944ad65698fa82587",
+      "source_tree": "7498d74524348290d347630cfd2e6793f8325622",
+      "pr": 391,
+      "evidence": "docs/engineering/evidence/dependency312-recovery-20261202/qualification.json",
+      "next_action": "Finish current exact-source hosted gates; guarded all-green merge with both holds; verify main/donor ancestry before reconciliation."
+    },
+    {
+      "id": "native168-workflow-portability-20261202",
+      "status": "published-draft-hosted-queued",
+      "source_commit": "c1b2dbf1b4de671a700b5e287e6d8d06645de1a9",
+      "source_tree": "2991266b7cd75c2066122c495babfddfc5356216",
+      "pr": 168,
+      "evidence": "https://github.com/djshellshoxxx/patchtrace/blob/c1b2dbf1b4de671a700b5e287e6d8d06645de1a9/docs/engineering/evidence/native168-portability-20261202/qualification.json",
+      "next_action": "Qualify current native oracle and Windows/Linux QA; retain quarantine and separate acceptance limits; permitted readiness action only after concrete gates."
+    },
+    {
+      "id": "recovery-errors-and-default-sort-20261202",
+      "status": "implemented-reviewed-hosted-pending-static-blocked",
+      "source_commit": "5029bd81e01ce69667676287bfaf55f1714b80cb",
+      "source_tree": "1e6f8e7028b02fec3c39128d04d77e903e13987b",
+      "pr": 312,
+      "evidence": "docs/engineering/evidence/dependency312-recovery-20261202/followup-qualification.json",
+      "owner": "root312 integration; bounded runtime and performance implementation/review completed",
+      "next_action": "Publish the reviewed record with an expected-old-head lease; qualify actual source without weakening static or platform gates; retain the selective scope of donor #82."
+    },
+    {
+      "id": "rq00-cleanup-preservation-20261202",
+      "status": "implemented-reviewed-local-qualified-hosted-pending",
+      "source_commit": "f04e19056bb3e9ef1459dff8d3a9fe92ba48452a",
+      "source_tree": "f601d1ca1bdc4318851079d2daafbaa37b2570bb",
+      "pr": 312,
+      "evidence": "docs/engineering/evidence/dependency312-recovery-20261202/inspection-recovery-qualification.json",
+      "tests": "Final exact f04 selection:376 passes/1 optional psutil skip,377 distinct; independent cleanup/collision controls retained",
+      "next_action": "Preserve approved implementation; qualify the published descendant on hosted systems.",
+      "history_before_recovery_20261202": {
+        "id": "rq00-cleanup-preservation-20261202",
+        "status": "implemented-reviewed-local-qualified-hosted-pending",
+        "source_commit": "0cf0eeff0ada032de84bb1b3468717de6239b701",
+        "source_tree": "de215015af759631e887d30bcb6a293b0012d339",
+        "pr": 312,
+        "evidence": "docs/engineering/evidence/dependency312-recovery-20261202/interrupted-inspection-qualification.json",
+        "tests": "376 passed, 1 optional psutil skip, 377 unique; independent cleanup/collision controls",
+        "next_action": "Preserve approved code; qualify actual descendant and recover raw local evidence if available."
+      }
+    },
+    {
+      "id": "rq00-parent-publication-20261202",
+      "status": "reproduced-unresolved-portability-design",
+      "source_commit": "f04e19056bb3e9ef1459dff8d3a9fe92ba48452a",
+      "pr": 312,
+      "evidence": "docs/engineering/evidence/dependency312-recovery-20261202/inspection-recovery-qualification.json",
+      "blockers": [
+        "Replacing a confined parent can redirect named-path publication.",
+        "Moving the staging directory can leave a temporary file behind.",
+        "Direct substitution with shared owned_publication would narrow other POSIX dispatch and Linux filesystem capability; no platform narrowing or parent-race repair was applied."
+      ],
+      "next_action": "Design and verify retained parent identity and moved-stage cleanup without dropping supported filesystem/platform capabilities; keep held #150 separate.",
+      "history_before_recovery_20261202": {
+        "id": "rq00-parent-publication-20261202",
+        "status": "reproduced-unresolved-portability-design",
+        "source_commit": "0cf0eeff0ada032de84bb1b3468717de6239b701",
+        "pr": 312,
+        "evidence": "docs/engineering/evidence/dependency312-recovery-20261202/interrupted-inspection-qualification.json",
+        "blockers": [
+          "Replacing a confined parent can redirect named-path publication.",
+          "Moving the staging directory can leave a temporary file behind.",
+          "Direct substitution with shared owned_publication would narrow other POSIX dispatch and Linux filesystem capability; no platform narrowing or parent-race repair was applied."
+        ],
+        "next_action": "Design and verify retained parent identity without dropping supported filesystem/platform capabilities. Keep held150 branch separate."
+      }
+    },
+    {
+      "id": "pe-version-backing-20261202",
+      "status": "implemented-independently-reviewed-final-local-qualified-hosted-pending",
+      "source_commit": "f04e19056bb3e9ef1459dff8d3a9fe92ba48452a",
+      "source_tree": "f601d1ca1bdc4318851079d2daafbaa37b2570bb",
+      "pr": 312,
+      "evidence": "docs/engineering/evidence/dependency312-recovery-20261202/inspection-recovery-qualification.json",
+      "tests": "Final exact f04:934 passes/2 Windows-only skips,936 distinct/28 modules/77 processes; no missing/duplicates/errors/failures",
+      "next_action": "Preserve approved parser/cache repair; qualify current record-bearing descendant on hosted Linux/Windows and retain old cache rows.",
+      "history_before_recovery_20261202": {
+        "id": "pe-version-backing-20261202",
+        "status": "draft-implemented-review-changes-requested-tests-incomplete",
+        "source_commit": "3ccd0d0a97ce0d5972f3666033142ec70ee1954f",
+        "source_tree": "c2ee36b7824ef0a2bdeb052a1c03b38606976229",
+        "pr": 312,
+        "evidence": "docs/engineering/evidence/dependency312-recovery-20261202/interrupted-inspection-qualification.json",
+        "tests": "66 priority passes and 653 passes/2 skips across 24 completed module legs overlap; four modules interrupted",
+        "next_action": "Repair zero/small cap diagnosis with preserved structural bounds; independent review; qualify 251 missing-case inventory on final source; retain old cache rows."
+      }
+    },
+    {
+      "id": "rq00-receipt-contract-20261202",
+      "status": "implemented-independently-reviewed-final-local-qualified-hosted-pending",
+      "pr": 312,
+      "source_commit": "9e644305cd49f885bef894827d8d6c6d9376a0bb",
+      "source_tree": "2e397dd64b6d64f2431ebd9e88ebfc096fe7f745",
+      "evidence": "docs/engineering/evidence/dependency312-recovery-20261202/receipt-contract-qualification.json",
+      "scope": "Receipt scalar/source types, exact UTC/calendar, canonical slug/hash and finite JSON-token boundaries",
+      "tests": "513 passed / 1 optional psutil skip ; 514 distinct cases in 7 complete modules; independent boundary and roundtrip controls",
+      "next_action": "Qualify the actual next published source; preserve receipt parent/staging as a separate unresolved task."
     }
   ],
-  "aggregate_source_commit": "9610919d29010d53cf00af3b7c38207ffd84f945",
+  "aggregate_source_commit": "9e644305cd49f885bef894827d8d6c6d9376a0bb",
   "workers": [
     {
-      "name": "repository_inventory",
-      "status": "completed"
-    },
-    {
-      "name": "workflow_repair",
-      "status": "completed"
-    },
-    {
-      "name": "defensive_review",
-      "status": "completed"
-    },
-    {
-      "name": "generation30_search_review",
-      "status": "completed"
-    },
-    {
-      "name": "generation30_receipt_review",
-      "status": "completed"
-    },
-    {
-      "name": "generation31_donor_review",
-      "status": "completed"
-    },
-    {
-      "name": "generation31_strings_review",
-      "status": "completed"
-    },
-    {
-      "name": "ci_qualification",
-      "status": "completed"
-    },
-    {
-      "name": "native_qt_disposition",
-      "status": "completed"
-    },
-    {
       "name": "root",
-      "status": "COMPLETE",
-      "scope": "95FE-C3 cycle3 publication and initial hosted qualification",
-      "ownership": "Explicitly released in completed handoff; superseded by active 837FE combined follow-up."
+      "status": "completed integration and local qualification; preparing guarded existing312 publication",
+      "ownership": "records/ref and integration"
     },
     {
-      "name": "generation31_integration_review",
-      "status": "completed"
+      "name": "receipt_contract_repair",
+      "status": "completed; frozen reviewed 8c83595f",
+      "ownership": "no active runtime edits"
     },
     {
-      "name": "branch_recovery",
-      "status": "completed",
-      "session": "20261120-2bad"
+      "name": "release_guard_review",
+      "status": "code approved; final record review",
+      "ownership": "independent review"
     },
     {
-      "name": "ui_completion",
-      "status": "completed",
-      "session": "20261120-2bad"
+      "name": "final_qualification",
+      "status": "independent actual Windows package static review",
+      "ownership": "read-only package evidence; no execution"
     },
     {
-      "name": "publication_safety",
-      "status": "completed",
-      "session": "20261120-2bad"
-    },
-    {
-      "name": "review_integrated_fixes",
-      "status": "completed",
-      "session": "20261120-2bad"
-    },
-    {
-      "name": "review_publication",
-      "status": "completed",
-      "session": "20261120-2bad"
-    },
-    {
-      "name": "hosted_qualification",
-      "status": "completed",
-      "session": "20261120-2bad"
-    },
-    {
-      "name": "recover_accessibility",
-      "status": "completed",
-      "session": "20261120-2bad"
-    },
-    {
-      "name": "diagnose_full_suite_stop",
-      "status": "completed",
-      "session": "20261120-2bad"
-    },
-    {
-      "name": "review_accessibility",
-      "status": "completed",
-      "session": "20261120-2bad"
-    },
-    {
-      "name": "cycle2_hosted_qualification",
-      "status": "completed",
-      "session": "cycle2-20261121-2bad"
-    },
-    {
-      "name": "cycle2_inventory_review",
-      "status": "completed",
-      "session": "cycle2-20261121-2bad"
-    },
-    {
-      "name": "cycle2_header_help",
-      "status": "completed",
-      "session": "cycle2-20261121-2bad"
-    },
-    {
-      "name": "cycle2_integrated_peer_review",
-      "status": "completed",
-      "session": "cycle2-20261121-2bad"
-    },
-    {
-      "name": "cycle2_historical_ui_review",
-      "status": "completed",
-      "session": "cycle2-20261121-2bad"
-    },
-    {
-      "name": "cycle3_linux_spec",
-      "status": "completed-source-review-or-census",
-      "session": "cycle3-20261121-95fe"
-    },
-    {
-      "name": "cycle3_linux_standards",
-      "status": "completed-source-review-or-census",
-      "session": "cycle3-20261121-95fe"
-    },
-    {
-      "name": "cycle3_ci_qualification",
-      "status": "completed-source-review-or-census",
-      "session": "cycle3-20261121-95fe"
-    },
-    {
-      "name": "ownership_audit",
-      "session": "837fe-20261121",
-      "status": "COMPLETE",
-      "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
-    },
-    {
-      "name": "packaging_recovery",
-      "session": "837fe-20261121",
-      "status": "COMPLETE",
-      "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
-    },
-    {
-      "name": "pr_reconciliation",
-      "session": "837fe-20261121",
-      "status": "COMPLETE",
-      "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
-    },
-    {
-      "name": "service_commit_repair",
-      "session": "837fe-20261121",
-      "status": "COMPLETE",
-      "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
-    },
-    {
-      "name": "backup_cleanup_repair",
-      "session": "837fe-20261121",
-      "status": "COMPLETE",
-      "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
-    },
-    {
-      "name": "service_review",
-      "session": "837fe-20261121",
-      "status": "COMPLETE",
-      "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
-    },
-    {
-      "name": "backup_review",
-      "session": "837fe-20261121",
-      "status": "COMPLETE",
-      "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
-    },
-    {
-      "name": "reference_inventory",
-      "session": "837fe-20261121",
-      "status": "COMPLETE",
-      "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
-    },
-    {
-      "name": "suite_diagnosis",
-      "session": "837fe-20261121",
-      "status": "COMPLETE",
-      "handoff": "docs/engineering-handoffs/cycle837fe-20261121.md"
-    },
-    {
-      "name": "837fe-codex1-author-and-independent-review",
-      "status": "COMPLETE"
-    },
-    {
-      "name": "837fe-intel-version-author",
-      "status": "COMPLETE"
-    },
-    {
-      "name": "837fe-intel-probe-author",
-      "status": "COMPLETE"
-    },
-    {
-      "name": "837fe-intel-independent-review",
-      "status": "COMPLETE"
-    },
-    {
-      "name": "837fe-pr349-qualification-and-registry-repair",
-      "status": "COMPLETE"
-    },
-    {
-      "name": "837fe-historical-semantics-followup",
-      "status": "COMPLETE"
-    },
-    {
-      "name": "837fe-combined-publication",
-      "status": "COMPLETE",
-      "scope": "daee publication preserved;native/C4 successor below"
-    },
-    {
-      "name": "837fe-windows-identity-author-and-review",
-      "status": "COMPLETE"
-    },
-    {
-      "name": "837fe-native-c4-integration-review",
-      "status": "COMPLETE"
-    },
-    {
-      "name": "837fe-historical-correlation-review",
-      "status": "COMPLETE"
-    },
-    {
-      "name": "837fe-codex5-assessment",
-      "status": "COMPLETE"
-    },
-    {
-      "name": "837fe-native-c4-publication-and-hosted-qualification",
-      "status": "COMPLETE",
-      "owner": "root837FE",
-      "scope": "a73 publication and actual Intel pass retained; Tier R successor below"
-    },
-    {
-      "name": "837fe-tier-r-repair-and-review",
-      "status": "COMPLETE"
-    },
-    {
-      "name": "837fe-final-pr349-qualification",
-      "status": "TESTING",
-      "owner": "root837FE"
+      "name": "release_ci_repair",
+      "status": "read-only hosted gate monitoring",
+      "ownership": "391/168 source and artifact status"
     }
   ],
-  "local_integration_branch": "integration/patchtrace-network-recovery-20261121-837fe",
+  "local_integration_branch": "fix/dependency-audit-provenance-20261202",
   "hosted_initial_candidate": {
     "head": "3862cb5de3256efec8f6392a3b6fb4d9e600c377",
     "captured_at": "2026-11-20T01:03:45Z",
@@ -6419,34 +6729,35 @@
       "later_evidence_only_commits": "Resolve current PR head; runtime/test/tool identities remain the recorded 97ca0adf checkpoint."
     }
   },
-  "aggregate_source_tree": "3d5e2965ef26235610a08fd8378cac078c6bd9a0",
+  "aggregate_source_tree": "2e397dd64b6d64f2431ebd9e88ebfc096fe7f745",
   "current_qualification": {
-    "source": "9610919d29010d53cf00af3b7c38207ffd84f945",
-    "tree": "3d5e2965ef26235610a08fd8378cac078c6bd9a0",
-    "status": "Bounded combined source and component reviews CLEAR; final records/publication and hosted gates pending",
-    "independent_verdict": "CLEAR",
-    "source_blockers": [],
-    "local_unique_cases": 656,
-    "local_passed": 654,
-    "local_xfailed": 2,
-    "local_failed": 0,
-    "local_errors": 0,
-    "local_ordinary_skipped": 0,
-    "selection_node_count": 26,
-    "whole_ruff": "PASS",
-    "pip_check": "PASS",
-    "explicit_runtime_and_tooling_bindings_verified": true,
-    "existing_environment_rebound": false,
-    "full_suite": "PENDING exact final-source hosted; no new local full attempt",
-    "platform_native_package": "PENDING on final record-bearing PR source",
-    "manual_pilot_workflow": "UNEXECUTED_ACCESS_BLOCKED; additional manual qualification, not automatic gate or accuracy result",
-    "sigstore_identity_or_artifact_verification": "NOT_EXECUTED_OUTSIDE_DEPENDENCY_SCOPE",
-    "earlier_counts_additive": false,
-    "evidence": [
-      "docs/engineering/evidence/cycle837fe-network-recovery-20261121/network-tooling-final-source-qualification.json",
-      "docs/engineering/evidence/cycle837fe-network-recovery-20261121/network-combined-review.json",
-      "docs/engineering/evidence/cycle837fe-network-recovery-20261121/pilot-tooling-independent-review.json",
-      "docs/engineering/evidence/cycle837fe-network-recovery-20261121/sigstore-tooling-independent-review.json"
+    "record": "docs/engineering/evidence/dependency312-recovery-20261202/receipt-contract-qualification.json",
+    "source_commit": "9e644305cd49f885bef894827d8d6c6d9376a0bb",
+    "source_tree": "2e397dd64b6d64f2431ebd9e88ebfc096fe7f745",
+    "observed_at_utc": "2026-12-03T06:59:16.637075+00:00",
+    "status": "implemented-independently-reviewed-final-local-qualified; record-publication-and-current-hosted-gates-pending",
+    "tests": "513 passed / 1 optional psutil skip ; 514 distinct cases across 7 complete modules",
+    "independent_review": "Approved exact author8c83595f; all source/test/spec blobs preserved",
+    "previous_current_fields": {
+      "commit": "d01b70810dc2b701bfe454e545a9d3e30dd46049",
+      "path": "docs/engineering/task-ledger.json",
+      "scope": "Previous current fields retained in immutable prior publication; all 138 task objects below unchanged"
+    },
+    "strict_static": "Prior exact f04 failed with 79 findings; unchanged policy, no waiver",
+    "main_merge_eligible": false,
+    "release_ready": false,
+    "local_unique_cases": 514,
+    "local_passed": 513,
+    "local_skipped": 1,
+    "full_repository_suite": false,
+    "hosted_current_descendant": "pending",
+    "blockers": [
+      "Current-source hosted Linux/Windows full QA, dependency/security, Qt, native and package acceptance; queued or cancelled runs grant no pass.",
+      "The 79 strict static findings remain open under unchanged policy; local dependency findings do not waive that gate.",
+      "RQ receipt parent substitution and moved staging remain unresolved; preserve supported platforms/filesystems and held150 lineage.",
+      "Parent391 package/fresh-consumer jobs remain runner-queued with no reported approval block; all other exact-source gates green.",
+      "Sibling168 remaining full/Qt/native/package gates, separate oracle evidence acceptance and a permitted draft-readiness mechanism.",
+      "Retain #385, whole #318/#320, production singleton quarantine, manual Windows/offline/signing/accessibility and separate L1/L2/L3 acceptance."
     ]
   },
   "current_handoff": "docs/engineering/hourly-coordinator-handoff-20261129.md",
@@ -12550,5 +12861,117 @@
     "evidence_archive_sha256": "b7368d5399b15b180f2b91c60189cf8b7d14855c651de3b2bf344356a2169b69",
     "evidence_archive_member_count": 40,
     "evidence_index_sha256": "6f485113de9970066f775048b5c9c668d32c2febaf26ae920e4b499fec874b98"
+  },
+  "current_main_last_observed": "fa7d0420538348a512c2c0a00714027250d00f58",
+  "historical_current_fields_before_inspection_recovery_20261202": {
+    "integration_branch": "codex/release-qualification-reviewed-20261118",
+    "checkpoint_local_commit": "b538f4b5e134d3c549d78e11c128a339534ea786",
+    "aggregate_source_commit": "3ccd0d0a97ce0d5972f3666033142ec70ee1954f",
+    "aggregate_source_tree": "c2ee36b7824ef0a2bdeb052a1c03b38606976229",
+    "remote_publication": {
+      "status": "Record preparation after executor outage; new head is recorded in existing PR body after guarded publication",
+      "branch": "codex/release-qualification-reviewed-20261118",
+      "pr_number": 312,
+      "draft": true,
+      "previous_published_head": "dbbe86c32b57a62361089ec9f9194ab0cea92629",
+      "prepared_equivalent_code": "3ccd0d0a97ce0d5972f3666033142ec70ee1954f",
+      "prepared_code_tree": "c2ee36b7824ef0a2bdeb052a1c03b38606976229",
+      "new_checkpoint_ref_published_at_this_record": false,
+      "force": false,
+      "main_merge": false
+    },
+    "current_qualification": {
+      "status": "DRAFT_ONLY_UNFINISHED_REVIEW_AND_QUALIFICATION",
+      "observed_at_utc": "2026-12-03 05:52:57 UTC",
+      "source_commit": "3ccd0d0a97ce0d5972f3666033142ec70ee1954f",
+      "source_tree": "c2ee36b7824ef0a2bdeb052a1c03b38606976229",
+      "previous_published_head": "dbbe86c32b57a62361089ec9f9194ab0cea92629",
+      "evidence": "docs/engineering/evidence/dependency312-recovery-20261202/interrupted-inspection-qualification.json",
+      "receipt_review": "APPROVED cleanup only",
+      "pe_review": "CHANGES_REQUESTED cap edges",
+      "executor": "UNAVAILABLE",
+      "new_raw_archive": "NOT_UPLOADED_BEFORE_OUTAGE",
+      "main_merge_eligible": false,
+      "release_ready": false,
+      "receipt_unique_cases": 377,
+      "receipt_passed": 376,
+      "receipt_skipped": 1,
+      "receipt_failed": 0,
+      "pe_complete_module_legs_passed": 653,
+      "pe_complete_module_legs_skipped": 2,
+      "pe_remaining_modules": 4,
+      "pe_cap_followup": "NOT_APPLIED",
+      "all_results_nonadditive": true,
+      "hosted_current_descendant": "PENDING",
+      "static": "Prior strict scan79 findings; no post-PE result/waiver",
+      "dependency_audit": "INCOMPLETE repeated installation -9",
+      "blockers": [
+        "Execution host unavailable; further implementation and local verification blocked.",
+        "PE cap-edge changes requested; four PE modules not qualified.",
+        "Receipt parent-identity and moved-staging defects remain open; portable secure publication design required.",
+        "Strict pinned static result remains79 findings at the prior source; no post-PE scanner run or waiver claimed.",
+        "No completed installed-dependency closure/advisory audit.",
+        "Current exact-source hosted/platform/package checks and independent final approval pending.",
+        "Preserve #385 and whole #318/#320 holds; manual Windows/offline/signing/accessibility and L1/L2/L3 acceptance remain separate."
+      ]
+    },
+    "local_integration_branch": "fix/dependency-audit-provenance-20261202",
+    "workers": [
+      {
+        "name": "root",
+        "status": "preserving committed diffs and interruption record through REST",
+        "ownership": "existing312 records/ref; no main mutation"
+      },
+      {
+        "name": "core_gap_repair",
+        "status": "blocked by unavailable executor",
+        "ownership": "PE cap followup unapplied; last local b538f4b5"
+      },
+      {
+        "name": "release_guard_review",
+        "status": "receipt approved; PE changes requested",
+        "ownership": "independent review only"
+      },
+      {
+        "name": "final_qualification",
+        "status": "blocked by unavailable executor",
+        "ownership": "251-case inventory only; final-source tests not started"
+      },
+      {
+        "name": "release_ci_repair",
+        "status": "read-only hosted monitoring",
+        "ownership": "391/168 exact-source jobs and artifact limits"
+      }
+    ]
+  },
+  "inspection_recovery_cycle_20261202": {
+    "record": "docs/engineering/evidence/dependency312-recovery-20261202/inspection-recovery-qualification.json",
+    "source_commit": "f04e19056bb3e9ef1459dff8d3a9fe92ba48452a",
+    "source_tree": "f601d1ca1bdc4318851079d2daafbaa37b2570bb",
+    "status": "independently-reviewed-local-implementation; draft-publication-and-new-hosted-qualification-pending",
+    "observed_at_utc": "2026-12-03T06:31:08.692503+00:00",
+    "tests": "1,310 passed / 3 skipped; 1,313 distinct affected cases across 35 modules, no failures/errors/missing/duplicates",
+    "review": "RQ cleanup and final PE approved independently; historical cap changes requested resolved",
+    "dependency_audit": "Local exact 334b runtime 17 and packaging 32 closures passed with zero reported vulnerabilities/skips; profiles overlap",
+    "strict_static": "Unchanged strict policy fails with 79 findings on exact f04; no waiver",
+    "main_merge_eligible": false,
+    "release_ready": false
+  },
+  "receipt_contract_cycle_20261202": {
+    "record": "docs/engineering/evidence/dependency312-recovery-20261202/receipt-contract-qualification.json",
+    "source_commit": "9e644305cd49f885bef894827d8d6c6d9376a0bb",
+    "source_tree": "2e397dd64b6d64f2431ebd9e88ebfc096fe7f745",
+    "observed_at_utc": "2026-12-03T06:59:16.637075+00:00",
+    "status": "implemented-independently-reviewed-final-local-qualified; record-publication-and-current-hosted-gates-pending",
+    "tests": "513 passed / 1 optional psutil skip ; 514 distinct cases across 7 complete modules",
+    "independent_review": "Approved exact author8c83595f; all source/test/spec blobs preserved",
+    "previous_current_fields": {
+      "commit": "d01b70810dc2b701bfe454e545a9d3e30dd46049",
+      "path": "docs/engineering/task-ledger.json",
+      "scope": "Previous current fields retained in immutable prior publication; all 138 task objects below unchanged"
+    },
+    "strict_static": "Prior exact f04 failed with 79 findings; unchanged policy, no waiver",
+    "main_merge_eligible": false,
+    "release_ready": false
   }
 }

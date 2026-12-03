@@ -2,16 +2,29 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 from pe_meta_builder import meta_pe
+from pe_rsrc_builder import (
+    LANG_EN_US,
+    RT_VERSION,
+    Data,
+    open_pe,
+    rsrc_pe,
+    standard_strings,
+    tree,
+    version_blob,
+)
 from PySide6.QtCore import QObject, Signal
 
 from patchtrace import artifact_inspection, ui_inspection
 from patchtrace.enrichment.storage import EnrichmentStore
+from patchtrace.pe_overview import cache, cache_store
 from patchtrace.pe_overview.cache import KIND
-from patchtrace.pe_overview.metadata import PeMetadata
+from patchtrace.pe_overview.cache_store import MetadataCacheStore, snapshot_metadata_cache
+from patchtrace.pe_overview.metadata import PeMetadata, inspect_metadata
 from patchtrace.service import ProjectService
 from patchtrace.ui import MainWindow
 from patchtrace.ui_inspection import FilesController, SigningTab
@@ -119,6 +132,55 @@ def test_second_inspection_reuses_cache_on_the_existing_worker(qtbot, service, m
         assert owner._inspection.sides['older'].metadata == original
     finally:
         owner._stop_inspection()
+
+
+def test_version_backing_is_reparsed_and_shown_after_reopening_a_version_three_cache(qtbot, tmp_path, monkeypatch):
+    blob = version_blob(strings=standard_strings())
+    data, _ = rsrc_pe(tree({RT_VERSION: {1: {LANG_EN_US: Data(blob, size=len(blob) + 0x1000)}}}))
+    older, newer = tmp_path / 'older.exe', tmp_path / 'newer.exe'
+    older.write_bytes(data)
+    newer.write_bytes(meta_pe('1.0.1.0')[0])
+    with open_pe(tmp_path, data) as pe:
+        metadata = inspect_metadata(pe.reader, pe.overview)
+    (block,) = metadata.version.blocks
+    legacy_block = replace(block, status='ok', warnings=())
+    legacy = replace(metadata, status='ok', warnings=(), version=replace(metadata.version, blocks=(legacy_block,)))
+
+    root = tmp_path / 'case'
+    with ProjectService.create(older, newer, 'metadata backing', root) as project:
+        digests = {artifact.side: artifact.sha256 for artifact in project.project.artifacts}
+        old_digest = digests['older']
+        with monkeypatch.context() as version_three:
+            version_three.setattr(cache, 'OVERVIEW_VERSION', 3)
+            version_three.setattr(cache_store, 'OVERVIEW_VERSION', 3)
+            old_store = MetadataCacheStore(EnrichmentStore(project.store), project.project.id,
+                                           project.project.revision)
+            assert old_store.publish(old_digest, legacy)
+            assert snapshot_metadata_cache(project) == {old_digest: legacy}
+        (original,) = EnrichmentStore(project.store).entries(KIND)
+        assert original.body['overview_version'] == 3
+
+    with ProjectService.open(root, maintenance=False) as project:
+        assert old_digest not in snapshot_metadata_cache(project)
+        owner = Owner(project)
+        port = SimpleNamespace(window=owner, project=lambda: project.project)
+        controller = FilesController(SimpleNamespace(project=port))
+        qtbot.addWidget(controller.widget())
+        try:
+            controller.refresh()
+            qtbot.waitUntil(lambda: controller.signing.model.rowCount() > 0, timeout=20000)
+            current = owner._inspection.sides['older'].metadata
+            assert current.status == current.version.blocks[0].status == 'partial'
+            assert current.version.blocks[0].warnings == ('version_block_malformed',)
+            assert controller.signing.status.full_text() == ui_inspection.sv.PARTIAL
+            values = {row.values[0]: row.values for row in controller.signing.model.rows}
+            assert values['File version (fixed)'][1:3] == ('1.0.0.1', '1.0.1.0')
+            entries = {row.id: row for row in EnrichmentStore(project.store).entries(KIND)}
+            assert entries[original.id] == original
+            assert set(snapshot_metadata_cache(project)) == {digests['newer']}
+        finally:
+            controller.shutdown()
+            owner._stop_inspection()
 
 
 def test_missing_metadata_is_unavailable_not_absent_version(qtbot):

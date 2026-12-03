@@ -5,6 +5,7 @@ import threading
 import urllib.request
 
 import pytest
+from loopback_https import install_loopback_https
 
 from patchtrace.enrichment import intelligence as it
 from patchtrace.enrichment.contracts import EnrichmentError
@@ -439,6 +440,7 @@ def test_slow_drip_response_stops_at_the_total_deadline(monkeypatch):
     import time
 
     from drip_server import drip_server
+    install_loopback_https(monkeypatch)
     local, close = drip_server(40, 0.2)  # 8 s of dripping against a 1 s budget
     monkeypatch.setattr(it, 'TOTAL_TIMEOUT', 1.0)
     plan = it.plan_requests([CVE], ('nvd',))

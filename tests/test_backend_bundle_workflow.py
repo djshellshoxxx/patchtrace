@@ -61,7 +61,7 @@ def test_least_privilege_permissions(doc):
     assert doc['permissions'] == {'contents': 'read'}
     writers = [j for j, job in doc['jobs'].items() if 'permissions' in job]
     assert writers == ['pub']
-    assert doc['jobs']['pub']['permissions'] == {'contents': 'write'}
+    assert doc['jobs']['pub']['permissions'] == {'contents': 'write', 'actions': 'read'}
 
 
 def test_actions_pinned_like_other_workflows(doc):
@@ -161,9 +161,13 @@ def test_publish_is_prerelease_only_and_fails_loudly(doc):
     assert "needs.acc-win.result == 'success'" in condition and "needs.acc-lin.result == 'success'" in condition
     assert '!cancelled()' in condition
     text = all_run_text(pub)
-    assert '--prerelease' in text and 'isPrerelease' in text
+    guard = (ROOT / 'tools' / 'release_qualification.py').read_text()
+    assert '--prerelease' in text and 'release_qualification.py' in text
+    assert "release.get('prerelease') is True" in guard
+    assert "release.get('draft') is False" in guard
+    assert 'RELEASE_EXISTS' in text
     assert 'refusing to touch it' in text  # an existing final release is never modified
-    assert '--clobber' in text and 'Nothing' in text
+    assert '--clobber' not in text and 'asset upload stopped' in text
     assert 'secrets.GITHUB_TOKEN' in WORKFLOW.read_text(encoding='utf-8')
     assert 'gh release create' in text and 'make_latest' not in text and '--latest' not in text
     assert 'echo "$GH_TOKEN' not in text
