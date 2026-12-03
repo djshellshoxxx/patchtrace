@@ -1,3 +1,19 @@
+## December 2 Pacific — Mergify current-main continuation
+
+- [x] Reconcile current main with the existing #385 reporting branch, preserving
+  both source histories, Windows prerequisites and historical QA records.
+- [x] Reproduce the combined command-census mismatch, correct 22 to measured 25,
+  and pass the four-module 172-test selection, 24 subtests and whole-tree Ruff;
+  retain the existing strict CODEX-5 xfail.
+- [x] Obtain independent original-workflow preservation review.
+- [ ] Publish the reviewed record-bearing source on the existing branch and
+  qualify its exact hosted Linux/Windows/Qt/native/package and upload receipts.
+- [ ] Resolve the enforceable Codex per-invocation test-reporting contract without
+  changing authoritative outcomes. No exclusion is approved; keep #385 draft.
+
+Reuse the [source-specific continuation](../docs/engineering/mergify-main-sync-20261203.md)
+and its evidence; older green runs do not qualify a changed source.
+
 ## December 2 — current integration checkpoint
 
 - [x] Integrate #386 research adapter identities on main at `4be765667ba54c3cb9ed9874c6bc5df061ad8742`.
@@ -35,6 +51,19 @@ Earlier unchecked lines remain their historical checkpoint state.
 - [ ] Keep GUI/CLI cancellation/adoption, held readers, incomplete-project retry and broader #318/#320 contracts open for a separate complete slice.
 
 [Feature handoff](../docs/engineering/creation-checkpoints-20261201.md).
+
+## Mergify Test Engine reporting (2026-12-01)
+
+- [x] Inventory every fixed pytest, indirect Qt, custom assertion/fuzz and packaged acceptance job.
+- [x] Add post-test JUnit uploads with per-job OIDC and pinned CLI 2026.11.26, preserving original execution and outcomes.
+- [x] Complete focused validation and independent comparison against main `9cb7eff21aaf8fc2aca5cf9899a9ce693593f49f`.
+- [ ] Record full-suite and exact-head hosted outcomes in the setup pull request; receipt is not implied by green tests.
+- [ ] Confirm repository-scoped Mergify OIDC trust and Test Engine activation, then classify every changed leg as received, not run, failed upload, or nothing sent.
+
+Branch: `mergify/test-engine-setup`. No release, deployment or main merge is requested.
+Discretionary Codex agent commands have no fixed test contract and cannot be
+guaranteed by this integration. Existing pure acquisition/build-data/report and
+publication jobs retain their original behavior. [Contract](../docs/specs/mergify-check-reporting.md).
 
 ## December 1, 2026 — adapter identity follow-up
 

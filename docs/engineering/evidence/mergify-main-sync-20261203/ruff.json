@@ -1,0 +1,22 @@
+{
+  "kind": "affected-integration-verification",
+  "label": "ruff",
+  "source": {
+    "head": "8f76c525d6ab165ca946ff34d9249552c803d276",
+    "merge_parent": "fa7d0420538348a512c2c0a00714027250d00f58",
+    "tree": "3785aa88a9267a5a7e496b5d12cd93f7c1a85356"
+  },
+  "command": [
+    "/workspace/scratch/56b664df01ac/patchtrace-continue-venv/bin/python",
+    "-m",
+    "ruff",
+    "check",
+    "src",
+    "tests",
+    "tools"
+  ],
+  "cwd": "/workspace/scratch/56b664df01ac/patchtrace-20261203",
+  "started_at": "2026-12-03T03:38:02.408843+00:00",
+  "elapsed_seconds": 0.244,
+  "exit_code": 0
+}

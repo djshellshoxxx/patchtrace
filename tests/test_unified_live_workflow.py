@@ -20,6 +20,7 @@ ALLOWED_ACTIONS = {
     'actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3',
     'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
     'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093',
+    'mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b',
 }
 
 
@@ -35,6 +36,9 @@ def run_text(job: dict) -> str:
 def test_it_is_dispatch_only_and_advisory(doc):
     assert set(doc.get('on', doc.get(True))) == {'workflow_dispatch'}
     assert doc['permissions'] == {'contents': 'read'}
+    scoped = {name: job['permissions'] for name, job in doc['jobs'].items() if 'permissions' in job}
+    assert scoped == {name: {'contents': 'read', 'id-token': 'write'}
+                      for name in ('pairs', 'mutants', 'integrity')}
     assert all(doc['jobs'][name]['continue-on-error'] is True for name in ('pairs', 'mutants', 'integrity'))
     assert doc['jobs']['report']['if'] == '${{ !cancelled() }}' and '--strict' not in run_text(doc['jobs']['report'])
     assert all(job['timeout-minutes'] <= 240 for job in doc['jobs'].values())

@@ -1,0 +1,70 @@
+{
+  "files": {
+    "README.md": {
+      "bytes": 1460,
+      "sha256": "d2f8caa74a23e8be891526dbfe417fa3b46cdc1e0d29a72013c73dc14a548b50"
+    },
+    "census-before.json": {
+      "bytes": 842,
+      "sha256": "c1011e68152ca6f99aa9c6eaebec94a76f97b3ff565905906335add3ece951b2"
+    },
+    "environment.json": {
+      "bytes": 779,
+      "sha256": "bd5f081985ceb88bd2491e7ffdd49e9c1aee78702d56f27126657299b56363d6"
+    },
+    "focused.json": {
+      "bytes": 817,
+      "sha256": "564ebf084a8c2abcdb9d1ac70d8beac8e18c0ac029bf0acc2f3049123e3e68d9"
+    },
+    "independent-review.json": {
+      "bytes": 4420,
+      "sha256": "0711b1bd09c8feb2363b9981921035efc9bd05997c9c5356ed0f2f8df8a08cfe"
+    },
+    "independent-source-preservation.json": {
+      "bytes": 21750,
+      "sha256": "8098d77f42eb0b3e34bcd94710e39f3e0ff4757b745261ff06271cc1c23c5ab1"
+    },
+    "independent_source_preservation_audit.py": {
+      "bytes": 17882,
+      "sha256": "2a6069316ddf8c08bd31feb4592627357bd96d922a2229bb076ba07fb6527f31"
+    },
+    "receipts.tar.gz": {
+      "bytes": 4562,
+      "sha256": "1680c66573caa24e3745ded9cb4b9d644b1fa2ad8be250a640dea1ff2d0b2799"
+    },
+    "ruff.json": {
+      "bytes": 591,
+      "sha256": "1c608e68fc708c82ac81722fc8550bc7556296d0544a492c4e60f6a755692613"
+    },
+    "whitespace.json": {
+      "bytes": 504,
+      "sha256": "101b178aee7de179bfbabe7378004e65387995ffa4d2ab6161d0044203db592b"
+    }
+  },
+  "archive_members": {
+    "census-before.log": {
+      "bytes": 2324,
+      "sha256": "6580a9aa52d7fa4a9d1dcd781791721adbf7177f0de759a78ad6fd97114b6100"
+    },
+    "census-before.xml": {
+      "bytes": 2578,
+      "sha256": "fc62c52a58c3f75f217460335914fee29444706a2d2a2d3098288ee1a21fad9c"
+    },
+    "focused.log": {
+      "bytes": 267,
+      "sha256": "149b4cddea4e2c6a4807239889b1268d588f7827c13eb2bd72669f26fb15546b"
+    },
+    "focused.xml": {
+      "bytes": 27933,
+      "sha256": "326a2dd60b4922154724576b60d6a2ce8d79383622fe2eb4b27875ff403d1f6f"
+    },
+    "ruff.log": {
+      "bytes": 19,
+      "sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18"
+    },
+    "whitespace.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}

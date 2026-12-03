@@ -1,0 +1,24 @@
+{
+  "kind": "affected-integration-verification",
+  "label": "focused",
+  "source": {
+    "head": "8f76c525d6ab165ca946ff34d9249552c803d276",
+    "merge_parent": "fa7d0420538348a512c2c0a00714027250d00f58",
+    "tree": "3785aa88a9267a5a7e496b5d12cd93f7c1a85356"
+  },
+  "command": [
+    "/workspace/scratch/56b664df01ac/patchtrace-continue-venv/bin/python",
+    "-m",
+    "pytest",
+    "-q",
+    "tests/test_codex5_command_audit_20261121.py",
+    "tests/test_tier_r_shard.py",
+    "tests/test_tier_r_windows_dependencies.py",
+    "tests/test_mergify_junit.py",
+    "--junitxml=/workspace/scratch/56b664df01ac/mergify-continuation-20261203/focused.xml"
+  ],
+  "cwd": "/workspace/scratch/56b664df01ac/patchtrace-20261203",
+  "started_at": "2026-12-03T03:37:59.005456+00:00",
+  "elapsed_seconds": 3.403,
+  "exit_code": 0
+}

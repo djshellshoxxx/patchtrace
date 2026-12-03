@@ -1,3 +1,21 @@
+## December 2 Pacific — Mergify current-main integration
+
+Existing draft #385 integrates main `fa7d0420` into prior head `8f76c525`,
+preserving original workflow execution and both histories. The composed
+Tier R census reproduced one failure (25 actual run scalars versus 22 expected);
+the corrected affected source `3785aa88a9267a5a7e496b5d12cd93f7c1a85356` passes
+**172 tests, one existing strict xfail, and 24 subtests**. Whole-tree Ruff and
+whitespace checks pass. Independent parsed review retains all 50 original jobs
+and 405 steps across 21 workflows, including complete Windows provisioning and
+toolchain artifacts; reporting remains additive. The environment outage preceded
+these tests; dependencies were rebuilt and checked before execution.
+
+This is local affected-source and preservation evidence. Earlier hosted runs
+qualify `8f76c525` combined with old base `4be76566`, not this new integration.
+Current-head full/platform/native/package/receipt gates remain pending. The
+arbitrary Codex test reporting-contract hold is unresolved, no exclusion is
+approved, and #385 remains draft. [Exact evidence and successor](engineering/mergify-main-sync-20261203.md).
+
 ## December 2 — creation and research-adapter integration checkpoint
 
 PR #386 merged on main at `4be765667ba54c3cb9ed9874c6bc5df061ad8742`.
@@ -67,6 +85,36 @@ hosted qualification for the eventual record-bearing source is pending. Parent
 22-job results qualify the base and do not test this new implementation.
 
 [Feature source, API boundaries and evidence](engineering/creation-checkpoints-20261201.md).
+
+# Mergify Test Engine reporting setup (2026-12-01)
+
+Branch `mergify/test-engine-setup` starts at main
+`9cb7eff21aaf8fc2aca5cf9899a9ce693593f49f`. The integration covers 35 existing
+test-bearing job definitions in 19 workflows, including indirect Qt sessions,
+embedded package smoke checks, custom fuzz/native/corpus assertions and manual
+evaluation. It uses post-test JUnit uploads with the v33 action pinned to
+`2b8ec4bcd7ef231030755a0283008321e878fa4b` (default CLI 2026.11.26). The native
+pytest client was evaluated but excluded because it can apply remote skips and
+quarantine during execution. Test commands, selected suites, runtimes,
+dependency manifests and lockfiles are unchanged.
+
+Independent parsed comparison preserved all 376 original steps across the 47
+job definitions in the changed workflows; reporting additions leave original
+failure/advisory policies intact. Local focused verification: **347 passed,
+17 skipped, 2 existing strict CODEX-5 expected failures, 24 subtests passed**.
+Whole-tree Ruff and `git diff --check` passed. Isolated Pages tests matched with
+and without JUnit (248 passed, one existing GUI skip); the original pilot
+evaluation matched at 19 passed. Generated XML counts agree with those results.
+Custom report tests cover failed/blocked/missing evidence, process outcomes,
+bounded regular-file reads, no stale reports and no raw evidence serialization.
+
+The full offscreen application suite and exact-head hosted receipts are separate
+gates; the pull request records their actual outcomes. No Mergify policy or
+dashboard state is inferred from a green test. Organization OIDC trust and Test
+Engine enablement must permit uploads, and every changed matrix leg needs its
+own receipt or an explicit did-not-run explanation. No CLI authentication,
+secret creation, main merge, release or deployment is part of this setup.
+See [reporting contract](specs/mergify-check-reporting.md) for scope and limits.
 
 ## December 1, 2026 — research adapter identity recovery
 

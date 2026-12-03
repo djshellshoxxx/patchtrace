@@ -1,0 +1,554 @@
+{
+  "audit": "PR385 independent source preservation; no tests executed",
+  "observed_utc": "2026-12-03T03:41:15.695857+00:00",
+  "repository": "/workspace/scratch/56b664df01ac/patchtrace-20261203",
+  "baseline_main": "fa7d0420538348a512c2c0a00714027250d00f58",
+  "prior_pr": "8f76c525d6ab165ca946ff34d9249552c803d276",
+  "common_ancestor": "4be765667ba54c3cb9ed9874c6bc5df061ad8742",
+  "working_tree_parent_head": "8f76c525d6ab165ca946ff34d9249552c803d276",
+  "workflow_source_sha256": "a1cdd2121c9863e358c709e22cd3af3cf9fb1160bc47bdf5e061b99cdcbbbb86",
+  "fingerprint_encoding": "sha256 of sorted workflow path UTF-8, NUL, complete raw UTF-8 source, NUL",
+  "audit_script_sha256": "2a6069316ddf8c08bd31feb4592627357bd96d922a2229bb076ba07fb6527f31",
+  "python_version": "3.12.16 (main, Oct 26 2026, 14:08:45) [Clang 23.1.3 ]",
+  "pyyaml_version": "6.0.3",
+  "counts": {
+    "workflow_files": 21,
+    "changed_workflow_files": 19,
+    "original_jobs": 50,
+    "original_steps": 405,
+    "added_reporting_steps": 69,
+    "converter_steps": 28,
+    "upload_steps": 41,
+    "reporting_jobs": 36,
+    "corpus_run_scalars": 25,
+    "added_stable_ids": 58,
+    "added_junit_envs": 8
+  },
+  "windows_preservation": {
+    "Restore pinned complete LLVM archive": true,
+    "Install pinned complete LLVM tools": true,
+    "Install pinned Windows rizin": true,
+    "Record the actual Windows toolchain": true,
+    "artifact_mapping_identical": true,
+    "toolchain_artifact_retained": true,
+    "environment_identical": true
+  },
+  "invariants": {
+    "codex_workflow_byte_identical_to_main": true,
+    "qt_pytest_wrapper_byte_identical_to_main": true,
+    "report_converter_byte_identical_to_prior_pr": true,
+    "reporting_contract_byte_identical_to_prior_pr": true
+  },
+  "overlap_preservation": {
+    "docs/modules.md": {
+      "prior_addition_is_single_module_row": true,
+      "module_row_retained_once": true,
+      "otherwise_byte_identical_to_current_main": true,
+      "main_creation_checkpoint_row_retained": true
+    },
+    "docs/qa.md": {
+      "prior_change_was_prefix_only": true,
+      "historical_mergify_block_retained_once": true,
+      "all_main_text_retained_in_order": true,
+      "additional_record_inserted_lines": 18
+    },
+    "tasks/todo.md": {
+      "prior_change_was_prefix_only": true,
+      "historical_mergify_block_retained_once": true,
+      "all_main_text_retained_in_order": true,
+      "additional_record_inserted_lines": 16
+    },
+    "tests/test_tier_r_shard.py": {
+      "exact_pin_added_once": true,
+      "otherwise_byte_identical_to_current_main": true
+    },
+    "tests/test_codex5_command_audit_20261121.py": {
+      "only_prior_source_change_is_reviewed_census_and_comment": true,
+      "explanatory_comment_retained_once": true,
+      "frozen_corpus_census": [
+        25,
+        6,
+        6
+      ],
+      "all_21_frozen_run_counts_match_parsed_workflows": true
+    }
+  },
+  "advisory_uploads": [
+    {
+      "workflow": ".github/workflows/live-bindiff.yml",
+      "job": "live-bindiff",
+      "value": "${{ matrix.advisory }}"
+    },
+    {
+      "workflow": ".github/workflows/live-capa.yml",
+      "job": "live-capa",
+      "value": "${{ matrix.advisory }}"
+    },
+    {
+      "workflow": ".github/workflows/live-intel-tools.yml",
+      "job": "live-intel-tools",
+      "value": "${{ matrix.advisory }}"
+    }
+  ],
+  "added_stable_ids": [
+    {
+      "where": ".github/workflows/backend-bundle.yml:bld-win:step7",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/backend-bundle.yml:acc-win:step6",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/backend-bundle.yml:bld-lin:step8",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/backend-bundle.yml:acc-lin:step6",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/corpus-tier-r.yml:shard:step11",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/corpus-tier-r.yml:merge:step6",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/corpus-tier-r.yml:merge:step7",
+      "id": "mergify_check_2"
+    },
+    {
+      "where": ".github/workflows/corpus-tier-r.yml:windows-advisory:step8",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/corpus-tier-r.yml:msvc-advisory:step6",
+      "id": "mergify_pytest"
+    },
+    {
+      "where": ".github/workflows/diff-and-score.yml:score:step7",
+      "id": "mergify_score_verdict"
+    },
+    {
+      "where": ".github/workflows/live-backend.yml:native:step10",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/live-backend.yml:native:step12",
+      "id": "mergify_check_2"
+    },
+    {
+      "where": ".github/workflows/live-backend.yml:native:step13",
+      "id": "mergify_check_4"
+    },
+    {
+      "where": ".github/workflows/live-backend.yml:native:step15",
+      "id": "mergify_check_3"
+    },
+    {
+      "where": ".github/workflows/live-backend.yml:native-linux:step5",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/live-backend.yml:native-linux:step9",
+      "id": "mergify_check_2"
+    },
+    {
+      "where": ".github/workflows/live-backend.yml:native-linux:step10",
+      "id": "mergify_check_3"
+    },
+    {
+      "where": ".github/workflows/live-backend.yml:native-linux:step11",
+      "id": "mergify_check_4"
+    },
+    {
+      "where": ".github/workflows/live-bindiff.yml:live-bindiff:step8",
+      "id": "live-tests"
+    },
+    {
+      "where": ".github/workflows/live-capa.yml:live-capa:step7",
+      "id": "live-tests"
+    },
+    {
+      "where": ".github/workflows/live-intel-tools.yml:live-intel-tools:step7",
+      "id": "live-tests"
+    },
+    {
+      "where": ".github/workflows/live-intel-tools.yml:live-buildenv:step7",
+      "id": "live-tests"
+    },
+    {
+      "where": ".github/workflows/live-kbc.yml:live-kbc:step4",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/live-kev.yml:live-kev:step4",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/live-nvd.yml:live-nvd:step4",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/live-rizin.yml:live-rizin:step9",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/live-unified.yml:windows:step8",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/live-unified.yml:windows:step9",
+      "id": "mergify_check_2"
+    },
+    {
+      "where": ".github/workflows/live-unified.yml:linux:step7",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/live-unified.yml:linux:step8",
+      "id": "mergify_check_2"
+    },
+    {
+      "where": ".github/workflows/nightly-fuzz.yml:fuzz:step5",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/nightly-fuzz.yml:parsers:step4",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/optional-deps.yml:probe:step4",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/pages.yml:build:step4",
+      "id": "tests"
+    },
+    {
+      "where": ".github/workflows/pilot-eval.yml:evaluate:step6",
+      "id": "tests"
+    },
+    {
+      "where": ".github/workflows/qa-windows.yml:qa:step7",
+      "id": "project-creation"
+    },
+    {
+      "where": ".github/workflows/qa-windows.yml:qa:step8",
+      "id": "pair-publication"
+    },
+    {
+      "where": ".github/workflows/qa-windows.yml:qa:step9",
+      "id": "full-suite"
+    },
+    {
+      "where": ".github/workflows/qa-windows.yml:qa:step12",
+      "id": "windows-build-smokes"
+    },
+    {
+      "where": ".github/workflows/qa-windows.yml:qa:step13",
+      "id": "windows-frozen-acceptance"
+    },
+    {
+      "where": ".github/workflows/qa-windows.yml:qa:step14",
+      "id": "windows-portable-acceptance"
+    },
+    {
+      "where": ".github/workflows/qa-windows.yml:qa:step17",
+      "id": "windows-installer-acceptance"
+    },
+    {
+      "where": ".github/workflows/qa-windows.yml:windows-validate:step5",
+      "id": "portable-acceptance"
+    },
+    {
+      "where": ".github/workflows/qa-windows.yml:windows-validate:step6",
+      "id": "installer-acceptance"
+    },
+    {
+      "where": ".github/workflows/qa-windows.yml:qt-gate:step5",
+      "id": "qt-tests"
+    },
+    {
+      "where": ".github/workflows/qa-windows.yml:linux-package:step6",
+      "id": "package-smokes"
+    },
+    {
+      "where": ".github/workflows/qa-windows.yml:linux-smoke:step9",
+      "id": "offscreen-acceptance"
+    },
+    {
+      "where": ".github/workflows/qa-windows.yml:linux-smoke:step10",
+      "id": "x11-acceptance"
+    },
+    {
+      "where": ".github/workflows/qa-windows.yml:linux-smoke:step11",
+      "id": "frozen-acceptance"
+    },
+    {
+      "where": ".github/workflows/unified-corpus.yml:corpus:step7",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/unified-corpus.yml:corpus:step13",
+      "id": "mergify_check_2"
+    },
+    {
+      "where": ".github/workflows/unified-corpus.yml:corpus:step14",
+      "id": "mergify_pytest"
+    },
+    {
+      "where": ".github/workflows/unified-corpus.yml:bench-windows:step4",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/unified-live-gates.yml:pairs:step9",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/unified-live-gates.yml:pairs:step10",
+      "id": "mergify_check_2"
+    },
+    {
+      "where": ".github/workflows/unified-live-gates.yml:mutants:step9",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/unified-live-gates.yml:integrity:step5",
+      "id": "mergify_check_1"
+    },
+    {
+      "where": ".github/workflows/unified-live-gates.yml:integrity:step6",
+      "id": "mergify_pytest"
+    }
+  ],
+  "added_junit_envs": [
+    {
+      "where": ".github/workflows/corpus-tier-r.yml:msvc-advisory:step6",
+      "value": "--junitxml=build/mergify/msvc-results.xml"
+    },
+    {
+      "where": ".github/workflows/live-bindiff.yml:live-bindiff:step8",
+      "value": "--junitxml=build/mergify/live-bindiff.xml"
+    },
+    {
+      "where": ".github/workflows/live-capa.yml:live-capa:step7",
+      "value": "--junitxml=build/mergify/live-capa.xml"
+    },
+    {
+      "where": ".github/workflows/live-intel-tools.yml:live-intel-tools:step7",
+      "value": "--junitxml=build/mergify/live-intel-tools.xml"
+    },
+    {
+      "where": ".github/workflows/live-intel-tools.yml:live-buildenv:step7",
+      "value": "--junitxml=build/mergify/live-buildenv.xml"
+    },
+    {
+      "where": ".github/workflows/pages.yml:build:step4",
+      "value": "--junitxml=build/mergify/pages-build.xml"
+    },
+    {
+      "where": ".github/workflows/pilot-eval.yml:evaluate:step6",
+      "value": "--junitxml=build/mergify/pilot-evaluate.xml"
+    },
+    {
+      "where": ".github/workflows/qa-windows.yml:qt-gate:step5",
+      "value": "--junitxml=build/mergify/qt-gate.xml"
+    }
+  ],
+  "workflow_fingerprints": [
+    {
+      "path": ".github/workflows/backend-bundle.yml",
+      "base_sha256": "b74abc6be709fb7fd814502ca36145d5b417bc0feab4d9b7a98d36e57108b875",
+      "candidate_sha256": "71aa681167b0cf43f30757bfefe3825bdb955467c8d3f25a8e16c6e7bcf9cb7f",
+      "base_git_blob_sha1": "704965d08782217ffad1078780a414f3f7d2fca2",
+      "candidate_git_blob_sha1": "34701a78c31c48aad4fd2351a6f96bcf665d49f2"
+    },
+    {
+      "path": ".github/workflows/codex-cloud.yml",
+      "base_sha256": "fda110a3d687789500be6485527e64830366c1b8566549227142828e1e58ab2b",
+      "candidate_sha256": "fda110a3d687789500be6485527e64830366c1b8566549227142828e1e58ab2b",
+      "base_git_blob_sha1": "edd94697c638841c248464af1307a7b266ce6bd7",
+      "candidate_git_blob_sha1": "edd94697c638841c248464af1307a7b266ce6bd7"
+    },
+    {
+      "path": ".github/workflows/corpus-tier-r.yml",
+      "base_sha256": "b9a6c8ca8bd7ad8c624efed987a2ee031bbb9958416b48676244b4b383009052",
+      "candidate_sha256": "6c7d90487062470d7090d4758d9252adf7a99129e7b6dbfa1d4c3da5cbdae862",
+      "base_git_blob_sha1": "b900528412fc69d201695479e27f54ccb7fd767a",
+      "candidate_git_blob_sha1": "fb23be7fc8aa090a2995a02b6dc4cfbeb4d2a10c"
+    },
+    {
+      "path": ".github/workflows/diff-and-score.yml",
+      "base_sha256": "69ce554712a9604758cc769f6e275003fa33556e65b4f47c866e2c92785a17f7",
+      "candidate_sha256": "83c4b7d06abc6216622fa4ae10e9d77cf07fa9910e03f5552cfb0d20d109b484",
+      "base_git_blob_sha1": "bc1cad6dec186e0f26c7204f6b1ba9e64a6ae53f",
+      "candidate_git_blob_sha1": "8a8f6d53f76176453ea81d6937d07021f6af96aa"
+    },
+    {
+      "path": ".github/workflows/live-backend.yml",
+      "base_sha256": "a30dd81731e2b839a471983fae7353f90e2032d0be09c765c3c32cb0bf9b0d3c",
+      "candidate_sha256": "266f02c828a683924f7622bbd64676c5600f9cfd9bcd580a794c1b5f360ccb7d",
+      "base_git_blob_sha1": "40fecf4100846d4c16dc3bc63bbb86ff3fccf2eb",
+      "candidate_git_blob_sha1": "ad50e29c8ec9256ac6a93902c8421f08e42ea4b0"
+    },
+    {
+      "path": ".github/workflows/live-bindiff.yml",
+      "base_sha256": "dc9c6566f48d80e4658eaccea88012c0c3d06043946ab1fe9fa82750b4c601b5",
+      "candidate_sha256": "aed7f3fbd3b9803aee0ed3daaaf7bee034b21d2601d212410b373d6f331e478b",
+      "base_git_blob_sha1": "ecd29a3a7aac48624b316f48a54d72ee904dfae1",
+      "candidate_git_blob_sha1": "846716bd8f073815a6cae164ba112da5846a2c3d"
+    },
+    {
+      "path": ".github/workflows/live-capa.yml",
+      "base_sha256": "c57bd25d93ae9e606d8353a17093356e9f77b543b65eb0ae6e8e87156e0511ba",
+      "candidate_sha256": "505b725aa84d07ffb398028a7086809b95e88e9cb6bded32fe3b26e4747b9825",
+      "base_git_blob_sha1": "0e5377a808608802fdbe81047974bb66ea702ed1",
+      "candidate_git_blob_sha1": "62057a98cab3e3da56db72ffa70a5023d1624aed"
+    },
+    {
+      "path": ".github/workflows/live-intel-tools.yml",
+      "base_sha256": "8c3821a96a9ab329393f1a36dc31905ae4f4b2b69964807048b941953a9cfff1",
+      "candidate_sha256": "f111b2cba39cafeb54163dc38faaeda2259a21484e65757cb6d268bf8edda699",
+      "base_git_blob_sha1": "b8575241a27a04eef18bec3da95feca2386f0891",
+      "candidate_git_blob_sha1": "5a33fe5d250dd43a5f6ad98c70b5fa8bfcebf211"
+    },
+    {
+      "path": ".github/workflows/live-kbc.yml",
+      "base_sha256": "bbaf114e3a98441f4f5bf39fd8ec2334db91e8305e29e57ba51174af7f5d4aa3",
+      "candidate_sha256": "64e704a0f31f4d6a03c9eb750fc6641e491c8b51c4fa1a2b2748135e564e808b",
+      "base_git_blob_sha1": "582e1cf862f52776da7d58d838c56bbb89a9d337",
+      "candidate_git_blob_sha1": "17d06ce4faa76988fbac900097c2d1f1c6661d29"
+    },
+    {
+      "path": ".github/workflows/live-kev.yml",
+      "base_sha256": "1259aae1692d0d57133fbcd71db874e08daaeb08d449acfd2aada2a7fc5c86a5",
+      "candidate_sha256": "7e1e1238d718692e026d6cd523fe4a8ffcd8db87a06a51af8ddb39debc05becf",
+      "base_git_blob_sha1": "1ee6d44c49142702dd70ff6f37c95846a686a474",
+      "candidate_git_blob_sha1": "550890a15338588b7997f22e8c2ba05eb7854046"
+    },
+    {
+      "path": ".github/workflows/live-nvd.yml",
+      "base_sha256": "dfcc632d85ed5b95d586d8142eda759a3606c88873b05f029842c1303a482ca4",
+      "candidate_sha256": "ad805b656e43958e0ad59adf7c9189e04a2072c0fe54fbf2b5a3389645e99bc3",
+      "base_git_blob_sha1": "00d32d4102dc834273080b65b280730276722f9c",
+      "candidate_git_blob_sha1": "71abaeb81caf6e26fa42592010fdb8a2182dd998"
+    },
+    {
+      "path": ".github/workflows/live-rizin.yml",
+      "base_sha256": "59023fe21a3181e86bce5341f93c84130b4f132ef156062f7ecb3cbcde34d6e9",
+      "candidate_sha256": "049901edd5fbe720b11d0a2cb07289c5324206d22027654060ceba88508ce0ab",
+      "base_git_blob_sha1": "92b2717c108fd3dde3059814a1629a9f69a1e7d2",
+      "candidate_git_blob_sha1": "ac6504429e66b070b77083e84c168a15000c539b"
+    },
+    {
+      "path": ".github/workflows/live-unified.yml",
+      "base_sha256": "7274667160b07813adfdfcd452e38b0d1c51960e11c1dccb7b1c052d053ed4d3",
+      "candidate_sha256": "57556ffae75e420b2c2af064bd1b41479c468acae15dc8633b90746dafa5b90a",
+      "base_git_blob_sha1": "1327347a159e04e980087f45616997c3a53aac2a",
+      "candidate_git_blob_sha1": "805e50600064a5ebaa5364e78f77408520f4ee38"
+    },
+    {
+      "path": ".github/workflows/nightly-fuzz.yml",
+      "base_sha256": "cc5af359c50b89388024df225c70300bb9843e62beeb203656c82cfb401e12af",
+      "candidate_sha256": "1180f97ee02ed4f0288412c056f4f73d1ee59470c71389787842a4342f91a00b",
+      "base_git_blob_sha1": "d66230b3cd97f05317051afbcb196c8d66fb0b10",
+      "candidate_git_blob_sha1": "94066e01d6d1627b99880443a5d163d68a696c4f"
+    },
+    {
+      "path": ".github/workflows/optional-deps.yml",
+      "base_sha256": "932fcfea5f6e4d58b015d620eeb79206dd5b65206b89f75eb7810765a8428ac2",
+      "candidate_sha256": "535ecb2445d8214578cffc1cb7f67e422f0848392a9f7ed32d58509ac716786b",
+      "base_git_blob_sha1": "a6236f058b93dd2b79db58caf715fe764ee1ad5c",
+      "candidate_git_blob_sha1": "f114acb689cdc0765abb8ffb1a8d45d0d8f3eb9b"
+    },
+    {
+      "path": ".github/workflows/pages.yml",
+      "base_sha256": "d224e0ec7cc5de6d12e3ac61903c63eedcae01abee8deb9cbe4062988da6f1b6",
+      "candidate_sha256": "41a258cb47f3fd9fa9804f5ec8bb0060e504a559c31e3e462c753d7a06c8a096",
+      "base_git_blob_sha1": "1cb1690ff545d2b13fc9a54152f840e8dbb6ad04",
+      "candidate_git_blob_sha1": "223bd2dd4d562b1e9f95009a0e3ef0efd6668a7a"
+    },
+    {
+      "path": ".github/workflows/pilot-eval.yml",
+      "base_sha256": "7ba7f6c74e1a039d259c5681689a636c5ca78d533862e8ad92b9ea9b65885822",
+      "candidate_sha256": "b1a3a86e3f3b918f6c2703dee3ccbc31a602b2a1ac855ff51b8915a069ad9809",
+      "base_git_blob_sha1": "8563c33f597afcf56b10774e873305561a085424",
+      "candidate_git_blob_sha1": "ec9125c788ae23592ec0abd9c3a200103c40b31b"
+    },
+    {
+      "path": ".github/workflows/qa-windows.yml",
+      "base_sha256": "06f7324da2cc6d86c5edab46cdb14a4c7b588b580732f185b9a52e804b2184f7",
+      "candidate_sha256": "da959a488cf1ddcf4fe63328b681ff96f6bc41ccae1dc95a27c188b1d462234c",
+      "base_git_blob_sha1": "5a2b3852abd67ed7b310766b6ffb5b2e1173a752",
+      "candidate_git_blob_sha1": "ebd6bd9d9b5b1cd68b497405b700d9a0232197e4"
+    },
+    {
+      "path": ".github/workflows/unified-corpus.yml",
+      "base_sha256": "abe2a1142b058e2f1a674446f4f240e69faff4cc3697c138d7b845c2c43bcacc",
+      "candidate_sha256": "739113e2ff6068ec1611ca5d5f804482683dc047df51ac97df53c3ad226ef087",
+      "base_git_blob_sha1": "4c546650d104179f709f1b300f69f3a9a3344ba6",
+      "candidate_git_blob_sha1": "517381dccbb72eb9ac1863a192a687f374e0b5b4"
+    },
+    {
+      "path": ".github/workflows/unified-live-gates.yml",
+      "base_sha256": "9542db13a6f55db5aed099b8c9f88aa46005fb119289229d57ae8e6004effa32",
+      "candidate_sha256": "a33ca655aa1e0bd3ed6493de2f6c18b0f5c4f63429754bcdd0b5507390b399e3",
+      "base_git_blob_sha1": "fd8d0054e91f9b847fd52ab76f3a41e1b3b0cdf4",
+      "candidate_git_blob_sha1": "6a8e30bf55a44fd79e92216efca2304cdd053eeb"
+    },
+    {
+      "path": ".github/workflows/winbindex-pairs.yml",
+      "base_sha256": "0b95c55a20e790b8321f3a5964c45d72b1bd24f7768ebcc04fda8c07f91f63a1",
+      "candidate_sha256": "0b95c55a20e790b8321f3a5964c45d72b1bd24f7768ebcc04fda8c07f91f63a1",
+      "base_git_blob_sha1": "cb01c229ae802c30a7e0208daf49f09fe09ce772",
+      "candidate_git_blob_sha1": "cb01c229ae802c30a7e0208daf49f09fe09ce772"
+    }
+  ],
+  "overlap_fingerprints": [
+    {
+      "path": "docs/modules.md",
+      "base_sha256": "82497f61d758ba48a13d96efa7dd1e584ea9fcd68ec0845e7be23860b3a51859",
+      "prior_pr_sha256": "0217bc743905779f927ba5f82b22a1622e4ba4a202462578b1aa1044cae9aa04",
+      "common_sha256": "e4aae298ca9059c8659f7030854465ea0334813682fc0d5aea34fba1256db180",
+      "candidate_sha256": "b363126dd8d313e6bbb0086fbe5a751c423d2b53e64a2fce8e34b6d3b0a32055"
+    },
+    {
+      "path": "docs/qa.md",
+      "base_sha256": "40566f550b38bfa50cc08a27e0cea9f48dce238d8a340eec8f3ed572f0e0b397",
+      "prior_pr_sha256": "f9a9901b91911e065cbafc587b5dfe49aa3def6a63ff36d5ee521efd2f50c5f7",
+      "common_sha256": "4ecd3b68a8d4e8160964637a5af170affd65f97faea399d1b3129f932de2cf54",
+      "candidate_sha256": "5c0060982ac245b7bee8588186722141635522a009c48808299eee88a480c3f3"
+    },
+    {
+      "path": "tasks/todo.md",
+      "base_sha256": "80250db25cc5035f7bb2a0a757f4928ed041ef9508323bea1876cabc95dedc3d",
+      "prior_pr_sha256": "207d5a63efdb1adec4fd4f749a36f6a15690eee986bac743cb6772a5a7cbe1a4",
+      "common_sha256": "ece416917a329ae4415b91a0b156b4f11d124cc6f2da9809e2349f97a145e74d",
+      "candidate_sha256": "ecaf26e0450ebb02041272112fd5ff62ecac1d397c1bc0d38b22050850534f72"
+    },
+    {
+      "path": "tests/test_tier_r_shard.py",
+      "base_sha256": "a2410ed4fb4d887cfb1d89aee939d457989bd1413cb065a5db2a85ed987b8e78",
+      "prior_pr_sha256": "7288e4e6f10c39a4da00685344349b005a09ec7184c921b3fc22a5bf35c5fe80",
+      "common_sha256": "ff69f601ad34be948081421bf554ad012725c537875836d41e99fd39b925f4d8",
+      "candidate_sha256": "3c742602a6c4e3eacef7ca40188db0cd67b66989722ab0e61e374120f8b8e358"
+    },
+    {
+      "path": "tests/test_codex5_command_audit_20261121.py",
+      "base_sha256": "719cb789cb17fef57c55ced9f662e86870ae2a099ed2c80e6a3121fa21f9e3b7",
+      "prior_pr_sha256": "f5d84f21d9c29c64678dd76786b1fc46ec7fc247422d8fff933e00fed4bf16a2",
+      "common_sha256": "db6637b3db4c0ae1596577110dae58726d3916f146552551697517df40f75645",
+      "candidate_sha256": "25098966195284b47471434b2938497320b62382161fc76b615bbdc7db0d6de6"
+    }
+  ],
+  "errors": [],
+  "status": "PASS",
+  "limits": [
+    "This is a source audit, not test execution or live compatibility evidence.",
+    "The Codex per-invocation reporting hold remains unresolved.",
+    "Current-source hosted CI and actual upload receipts remain separate gates."
+  ]
+}

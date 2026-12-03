@@ -1,6 +1,7 @@
 """H7 PR gate wiring and same-run fixture binding; parsing does not prove a hosted native run."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import yaml
@@ -93,3 +94,51 @@ def test_linux_uses_the_existing_native_pins_and_verifies_cached_archive_before_
     assert script.index('sha256sum -c -') < script.index('rm -rf -- ghidra-runtime') < script.index('unzip -q')
     assert all('if' not in step and 'continue-on-error' not in step for step in (restore, install))
     assert 'PATCHTRACE_CHILD_ENV' not in WORKFLOW.read_text(encoding='utf-8')
+
+
+def test_both_native_jobs_report_original_h7_and_fixture_check_outcomes():
+    jobs = workflow()['jobs']
+    expected = {
+        'native': {
+            'Reproduce cached-PDB FileExistsError with plain Ghidriff --no-symbols': 'mergify_check_1',
+            'Native raw-output cache hit is byte-identical': 'mergify_check_2',
+            'PatchTrace offline analysis succeeds despite persisted symbol store': 'mergify_check_3',
+            'Default child environment excludes authored secret and JVM option sentinels': 'mergify_check_4',
+        },
+        'native-linux': {
+            'Verify the same synthetic DLL bytes accepted by Windows': 'mergify_check_1',
+            'Default child environment excludes authored secret and JVM option sentinels': 'mergify_check_2',
+            'Native clean Ghidriff analysis succeeds with the default allowlist': 'mergify_check_3',
+            'Native raw-output cache hit is byte-identical with the default allowlist': 'mergify_check_4',
+        },
+    }
+    for name, ids in expected.items():
+        job = jobs[name]
+        assert job['permissions'] == {'contents': 'read', 'id-token': 'write'}
+        steps = job['steps']
+        for label, check_id in ids.items():
+            step = next(item for item in steps if item.get('name') == label)
+            assert step['id'] == check_id
+        report, upload = steps[-2:]
+        assert report['name'] == 'Prepare coarse Mergify check results'
+        assert report['id'] == 'mergify_checks'
+        assert report['run'] == 'python tools/ci/mergify_junit.py --output build/mergify/checks.xml'
+        assert upload['uses'] == 'mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b'
+        assert upload['with']['report_path'] == 'build/mergify/checks.xml'
+        assert upload['with']['test_step_outcome'] == '${{ steps.mergify_checks.outputs.outcome }}'
+        assert upload['with']['job_name'] == report['env']['MERGIFY_CHECK_SUITE']
+        assert 'token' not in upload['with']
+        for guard in (report['if'], upload['if']):
+            assert '(success() || failure())' in guard
+            assert 'github.event.pull_request.head.repo.full_name == github.repository' in guard
+        cases = json.loads(report['env']['MERGIFY_CHECKS'])
+        assert [case['outcome'] for case in cases] == [
+            '${{ steps.mergify_check_1.outcome }}', '${{ steps.mergify_check_2.outcome }}',
+            '${{ steps.mergify_check_3.outcome }}', '${{ steps.mergify_check_4.outcome }}',
+        ]
+        assert all(check_id + '.outcome' in report['if'] for check_id in ids.values())
+        assert 'Default child environment sentinel' in [case['name'] for case in cases]
+    assert 'Same-run synthetic fixture bytes' in [
+        case['name'] for case in json.loads(jobs['native-linux']['steps'][-2]['env']['MERGIFY_CHECKS'])
+    ]
+    assert 'MERGIFY_TOKEN' not in WORKFLOW.read_text(encoding='utf-8')

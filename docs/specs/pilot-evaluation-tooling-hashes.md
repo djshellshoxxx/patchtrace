@@ -43,17 +43,36 @@ qualification. Preserve the earlier metadata-only assessment and its limits.
 
 ## Unchanged evaluation and wider gates
 
-Keep the manual-only advisory trigger, read-only permissions, runner, timeout,
+Keep the manual-only advisory trigger, runner, timeout,
 Action pins, second editable install, preregistration hashing, two existing
 evaluation test modules, report command and aggregate-only artifact upload
 unchanged. Frozen preregistration bytes, metric/gate semantics, report claims,
 application dependencies and native analysis are outside this change.
 
+The evaluation job retains `contents: read` and adds only `id-token: write`
+for Mergify reporting. The unchanged test command receives only
+`PYTEST_ADDOPTS=--junitxml=build/mergify/pilot-evaluate.xml` on its own step.
+Pytest's built-in JUnit reporter adds no client dependency. Reporting after
+pytest completes avoids the native Mergify client's remote quarantine,
+team-skip and retry behavior, preserving test selection and outcomes.
+
+A ninth step, immediately after tests, uses SHA-pinned
+`mergifyio/gha-mergify-ci` v33 to install Mergify CLI 2026.11.26 and upload
+under `pilot-eval/evaluate`. It runs after success or failure only when the
+report exists and the run is not a fork pull request, and receives the
+original test-step outcome. No `continue-on-error`, token input or
+`MERGIFY_TOKEN` is added. The action exchanges the job's GitHub ID token;
+uploads require a matching Mergify trust policy and Test Engine enabled for
+this repository. All eight original steps retain their existing order;
+dependency locks, installers, runtime and test commands remain unchanged.
+
 The positive command census should reflect exactly one newly protected command:
-the frozen starting source has 21 workflows, 203 run scalars, 42 explicit
-installs, 1 protected and 41 unprotected commands; this candidate has the same
-totals with 2 protected and 40 unprotected. Retain the dated starting census and
-both repository-wide strict CODEX-5 expected failures unchanged.
+the historical frozen starting source had 21 workflows, 203 run scalars,
+42 explicit installs, 1 protected and 41 unprotected commands; the original
+hashing candidate had the same totals with 2 protected and 40 unprotected.
+The upload action does not add a repository installer or run scalar. Retain
+the dated starting census and both repository-wide
+strict CODEX-5 expected failures unchanged.
 
 ## Qualification
 

@@ -71,6 +71,9 @@ jobs:
           retention-days: 3
           path: out/unified-corpus-manifest.json
   pairs:
+    permissions:
+      contents: read
+      id-token: write
     name: A/A and release pairs, both orientations (${{ matrix.os }})
     needs: build
     runs-on: ${{ matrix.os }}
@@ -119,8 +122,10 @@ jobs:
       - name: Install the pinned Ghidriff, a source revision built like live-unified does
         run: python -m pip install "$GHIDRIFF_PIN"
       - name: Live run, first pass
+        id: mergify_check_1
         run: python -m tools.unified.live_pairs --labels corpus/labels --store corpus --ghidra-dir "$GHIDRA_INSTALL_DIR" --roles release,cve-fix,P0,P1 --swap --run "${{ runner.os }}-1" --out out/outcomes-${{ runner.os }}-1.json
       - name: Live run, second pass (determinism)
+        id: mergify_check_2
         run: python -m tools.unified.live_pairs --labels corpus/labels --store corpus --ghidra-dir "$GHIDRA_INSTALL_DIR" --roles release,cve-fix,P0,P1 --run "${{ runner.os }}-2" --out out/outcomes-${{ runner.os }}-2.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -130,7 +135,25 @@ jobs:
           path: |
             out/outcomes-*.json
             out/outcomes-*.failures.txt
+      - name: Prepare coarse Mergify check results
+        id: mergify_checks
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (steps.mergify_check_1.outcome == 'success' || steps.mergify_check_1.outcome == 'failure' || steps.mergify_check_2.outcome == 'success' || steps.mergify_check_2.outcome == 'failure')
+        env:
+          MERGIFY_CHECK_SUITE: live-pair checks (${{ matrix.os }})
+          MERGIFY_CHECKS: >-
+            [{"name":"Live pairs and swapped orientation","outcome":"${{ steps.mergify_check_1.outcome }}","evidence":{"path":"out/outcomes-${{ runner.os }}-1.json","kind":"live-pairs"}},{"name":"Live pairs deterministic repetition","outcome":"${{ steps.mergify_check_2.outcome }}","evidence":{"path":"out/outcomes-${{ runner.os }}-2.json","kind":"live-pairs"}}]
+        run: python tools/ci/mergify_junit.py --output build/mergify/checks.xml
+      - name: Upload check results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && steps.mergify_checks.outputs.has_report == 'true' && hashFiles('build/mergify/checks.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/checks.xml
+          test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}
+          job_name: live-pair checks (${{ matrix.os }})
   mutants:
+    permissions:
+      contents: read
+      id-token: write
     name: planted mutants of the class ${{ matrix.cls }} (${{ matrix.os }})
     needs: build
     runs-on: ${{ matrix.os }}
@@ -180,6 +203,7 @@ jobs:
       - name: Install the pinned Ghidriff, a source revision built like live-unified does
         run: python -m pip install "$GHIDRIFF_PIN"
       - name: Live run on the mutants of the class
+        id: mergify_check_1
         env:
           CLS: ${{ matrix.cls }}
         run: python -m tools.unified.live_pairs --labels corpus/labels --store corpus --ghidra-dir "$GHIDRA_INSTALL_DIR" --roles mutation --prefix "mut-$CLS-" --run "mutants-$CLS-$RUNNER_OS" --out "out/outcomes-mutants-$CLS-$RUNNER_OS.json"
@@ -191,7 +215,25 @@ jobs:
           path: |
             out/outcomes-*.json
             out/outcomes-*.failures.txt
+      - name: Prepare coarse Mergify check results
+        id: mergify_checks
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (steps.mergify_check_1.outcome == 'success' || steps.mergify_check_1.outcome == 'failure')
+        env:
+          MERGIFY_CHECK_SUITE: mutant checks (${{ matrix.os }}, ${{ matrix.cls }})
+          MERGIFY_CHECKS: >-
+            [{"name":"Live mutant class acceptance","outcome":"${{ steps.mergify_check_1.outcome }}","evidence":{"path":"out/outcomes-mutants-${{ matrix.cls }}-${{ runner.os }}.json","kind":"live-pairs"}}]
+        run: python tools/ci/mergify_junit.py --output build/mergify/checks.xml
+      - name: Upload check results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && steps.mergify_checks.outputs.has_report == 'true' && hashFiles('build/mergify/checks.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/checks.xml
+          test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}
+          job_name: mutant checks (${{ matrix.os }}, ${{ matrix.cls }})
   integrity:
+    permissions:
+      contents: read
+      id-token: write
     name: bench and integrity tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     continue-on-error: true
@@ -214,9 +256,18 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libgl1
       - run: "python -m pip install --only-binary=:all: -e '.[dev]'"
       - name: Bench report (G-U5)
+        id: mergify_check_1
         run: python -m tools.unified.bench --sizes 10000,60000 --out "out/bench-$RUNNER_OS.json"
       - name: The tests the G-U8 checks name
+        id: mergify_pytest
         run: python -m pytest tests/test_unified_pipeline.py tests/test_unified_store.py tests/test_unified_contracts.py tests/test_unified_ghidra_script.py tests/test_ui_unified.py tests/test_unified_panel_spec.py tests/test_unified_read_model.py -q -p no:cacheprovider --junitxml "out/junit-$RUNNER_OS.xml"
+      - name: Upload pytest results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && hashFiles(format('out/junit-{0}.xml', runner.os)) != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: out/junit-${{ runner.os }}.xml
+          test_step_outcome: ${{ steps.mergify_pytest.outcome }}
+          job_name: integrity pytest (${{ matrix.os }})
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -225,6 +276,21 @@ jobs:
           path: |
             out/bench-*.json
             out/junit-*.xml
+      - name: Prepare coarse Mergify check results
+        id: mergify_checks
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (steps.mergify_check_1.outcome == 'success' || steps.mergify_check_1.outcome == 'failure')
+        env:
+          MERGIFY_CHECK_SUITE: integrity benchmark checks (${{ matrix.os }})
+          MERGIFY_CHECKS: >-
+            [{"name":"Unified benchmark acceptance gates","outcome":"${{ steps.mergify_check_1.outcome }}","evidence":{"path":"out/bench-${{ runner.os }}.json","kind":"bench"}}]
+        run: python tools/ci/mergify_junit.py --output build/mergify/checks.xml
+      - name: Upload check results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && steps.mergify_checks.outputs.has_report == 'true' && hashFiles('build/mergify/checks.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/checks.xml
+          test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}
+          job_name: integrity benchmark checks (${{ matrix.os }})
   report:
     name: gate report (advisory, never strict)
     needs: [build, pairs, mutants, integrity]

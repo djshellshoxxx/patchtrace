@@ -19,6 +19,7 @@ ALLOWED_ACTIONS = {
     'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093',
     'actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830',
     'ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756',
+    'mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b',
 }
 JOB_IDS = {'pin', 'vrfy', 'bld-win', 'acc-win', 'bld-lin', 'acc-lin', 'pub'}
 
@@ -59,9 +60,14 @@ def test_job_ids_short_and_explicit(doc):
 
 def test_least_privilege_permissions(doc):
     assert doc['permissions'] == {'contents': 'read'}
-    writers = [j for j, job in doc['jobs'].items() if 'permissions' in job]
-    assert writers == ['pub']
-    assert doc['jobs']['pub']['permissions'] == {'contents': 'write'}
+    scoped = {name: job['permissions'] for name, job in doc['jobs'].items() if 'permissions' in job}
+    assert scoped == {
+        'bld-win': {'contents': 'read', 'id-token': 'write'},
+        'acc-win': {'contents': 'read', 'id-token': 'write'},
+        'bld-lin': {'contents': 'read', 'id-token': 'write'},
+        'acc-lin': {'contents': 'read', 'id-token': 'write'},
+        'pub': {'contents': 'write'},
+    }
 
 
 def test_actions_pinned_like_other_workflows(doc):

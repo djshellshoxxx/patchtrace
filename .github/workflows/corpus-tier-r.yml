@@ -68,6 +68,9 @@ jobs:
           path: plan.json
           if-no-files-found: error
   shard:
+    permissions:
+      contents: read
+      id-token: write
     name: shard ${{ matrix.shard }} of ${{ matrix.of }}
     needs: plan
     runs-on: ubuntu-24.04
@@ -141,6 +144,7 @@ jobs:
           echo "GHIDRA_INSTALL_DIR=$(find "$PWD/ghidra-runtime" -mindepth 1 -maxdepth 1 -type d | head -n 1)" >> "$GITHUB_ENV"
           python -m pip install "$GHIDRIFF_PIN"
       - name: Run shard
+        id: mergify_check_1
         shell: bash
         run: >-
           python -m tools.calibration.tier_r.shard run-shard
@@ -157,7 +161,25 @@ jobs:
           name: tier-r-shard-${{ matrix.shard }}
           path: shard-out/shard-*.json
           if-no-files-found: warn
+      - name: Prepare coarse Mergify check results
+        id: mergify_checks
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (steps.mergify_check_1.outcome == 'success' || steps.mergify_check_1.outcome == 'failure')
+        env:
+          MERGIFY_CHECK_SUITE: Tier R shard checks
+          MERGIFY_CHECKS: >-
+            [{"name":"Tier R shard ${{ matrix.shard }} of ${{ matrix.of }} harness","outcome":"${{ steps.mergify_check_1.outcome }}","evidence":{"path":"shard-out/shard-${{ matrix.shard }}.json","kind":"tier-r"}}]
+        run: python tools/ci/mergify_junit.py --output build/mergify/checks.xml
+      - name: Upload check results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && steps.mergify_checks.outputs.has_report == 'true' && hashFiles('build/mergify/checks.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/checks.xml
+          test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}
+          job_name: Tier R shard checks
   merge:
+    permissions:
+      contents: read
+      id-token: write
     name: merge
     needs: [plan, shard]
     if: always() && needs.plan.result == 'success'
@@ -179,8 +201,10 @@ jobs:
           name: tier-r-plan
           path: plan
       - name: Merge (fails on missing, duplicate or foreign shards)
+        id: mergify_check_1
         run: python -m tools.calibration.tier_r.shard merge --in shards --plan plan/plan.json --out merged
       - name: Determinism (second merge of the same shards must give the same report_sha256)
+        id: mergify_check_2
         run: |
           python -m tools.calibration.tier_r.shard merge --in shards --plan plan/plan.json --out merged-again
           python -m tools.calibration.ci_summary determinism merged merged-again
@@ -202,9 +226,27 @@ jobs:
           name: tier-r-aggregate
           path: merged/
           if-no-files-found: warn
+      - name: Prepare coarse Mergify check results
+        id: mergify_checks
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (steps.mergify_check_1.outcome == 'success' || steps.mergify_check_1.outcome == 'failure' || steps.mergify_check_2.outcome == 'success' || steps.mergify_check_2.outcome == 'failure')
+        env:
+          MERGIFY_CHECK_SUITE: Tier R merge checks
+          MERGIFY_CHECKS: >-
+            [{"name":"Shard merge integrity","outcome":"${{ steps.mergify_check_1.outcome }}","evidence":{"path":"merged/ci-summary.json","kind":"status"}},{"name":"Repeated merge determinism","outcome":"${{ steps.mergify_check_2.outcome }}"}]
+        run: python tools/ci/mergify_junit.py --output build/mergify/checks.xml
+      - name: Upload check results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && steps.mergify_checks.outputs.has_report == 'true' && hashFiles('build/mergify/checks.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/checks.xml
+          test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}
+          job_name: Tier R merge checks
   windows-advisory:
     # Advisory leg: provision complete LLVM tools and the existing pinned Windows rizin.
     # Missing prerequisites still remain BLOCKED in the shard; no smoke case is removed.
+    permissions:
+      contents: read
+      id-token: write
     name: windows advisory (smoke)
     runs-on: windows-latest
     continue-on-error: true
@@ -282,6 +324,7 @@ jobs:
         shell: pwsh
         run: python -m tools.calibration.tier_r toolchain > windows-toolchain.json
       - name: Plan and run the smoke subset as one shard
+        id: mergify_check_1
         shell: bash
         run: |
           python -m tools.calibration.tier_r.shard plan --seed "$SEED" --shards 1 --subset smoke --plan-out plan.json
@@ -294,9 +337,27 @@ jobs:
             shard-out/shard-*.json
             windows-toolchain.json
           if-no-files-found: warn
+      - name: Prepare coarse Mergify check results
+        id: mergify_checks
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (steps.mergify_check_1.outcome == 'success' || steps.mergify_check_1.outcome == 'failure')
+        env:
+          MERGIFY_CHECK_SUITE: Tier R smoke checks (windows-latest)
+          MERGIFY_CHECKS: >-
+            [{"name":"Tier R smoke harness","outcome":"${{ steps.mergify_check_1.outcome }}","evidence":{"path":"shard-out/shard-0.json","kind":"tier-r"}}]
+        run: python tools/ci/mergify_junit.py --output build/mergify/checks.xml
+      - name: Upload check results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && steps.mergify_checks.outputs.has_report == 'true' && hashFiles('build/mergify/checks.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/checks.xml
+          test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}
+          job_name: Tier R smoke checks (windows-latest)
   msvc-advisory:
     # LBL-08 optional MSVC `cl` leg: dispatch-only and enabled by the repository variable TIER_R_MSVC=1, advisory, pinned
     # windows-2022. The dev-command action exports the Visual Studio environment; the job records the cl version.
+    permissions:
+      contents: read
+      id-token: write
     name: msvc cl advisory (windows-2022)
     if: github.event_name == 'workflow_dispatch' && vars.TIER_R_MSVC == '1'
     runs-on: windows-2022
@@ -318,8 +379,18 @@ jobs:
         shell: bash
         run: python -m tools.calibration.tier_r toolchain | tee msvc-toolchain.json
       - name: Run the MSVC tests
+        id: mergify_pytest
+        env:
+          PYTEST_ADDOPTS: --junitxml=build/mergify/msvc-results.xml
         shell: bash
         run: python -m pytest tests/test_tier_r_msvc.py -q -p no:cacheprovider
+      - name: Upload pytest results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && hashFiles('build/mergify/msvc-results.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/msvc-results.xml
+          test_step_outcome: ${{ steps.mergify_pytest.outcome }}
+          job_name: msvc-advisory (windows-2022)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

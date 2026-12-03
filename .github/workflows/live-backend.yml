@@ -17,6 +17,9 @@ concurrency:
 jobs:
   native:
     # Separate jobs per hypothesis: job names/conclusions are visible without log access.
+    permissions:
+      contents: read
+      id-token: write
     name: native (${{ matrix.variant }})
     strategy:
       fail-fast: false
@@ -76,6 +79,7 @@ jobs:
           python -m ghidriff C:\gsym\old.dll C:\gsym\new.dll --output-path C:\gout 2>&1 | Select-Object -Last 15
           $global:LASTEXITCODE = 0
       - name: Reproduce cached-PDB FileExistsError with plain Ghidriff --no-symbols
+        id: mergify_check_1
         if: matrix.variant == 'repro-plain-ghidriff'
         shell: pwsh
         run: |
@@ -91,9 +95,11 @@ jobs:
         shell: pwsh
         run: Remove-Item tests\fixtures\old.pdb, tests\fixtures\new.pdb
       - name: Native raw-output cache hit is byte-identical
+        id: mergify_check_2
         if: matrix.variant == 'raw-cache-hit'
         run: python tools/live_cache_check.py --diagnostics-dir live-cache-diagnostics
       - name: Default child environment excludes authored secret and JVM option sentinels
+        id: mergify_check_4
         if: matrix.variant == 'raw-cache-hit'
         run: python tools/live_child_env_check.py --output live-child-env.json
       - name: Hash the Windows-analysed synthetic DLLs for Linux acceptance
@@ -107,6 +113,7 @@ jobs:
           }
           $records | Set-Content -LiteralPath tests/fixtures/native-fixture-sha256.txt -Encoding ascii
       - name: PatchTrace offline analysis succeeds despite persisted symbol store
+        id: mergify_check_3
         if: matrix.variant != 'repro-plain-ghidriff' && matrix.variant != 'raw-cache-hit'
         run: python tools/live_backend_check.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -131,7 +138,25 @@ jobs:
             tests/fixtures/old.dll
             tests/fixtures/new.dll
             tests/fixtures/native-fixture-sha256.txt
+      - name: Prepare coarse Mergify check results
+        id: mergify_checks
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (steps.mergify_check_1.outcome == 'success' || steps.mergify_check_1.outcome == 'failure' || steps.mergify_check_2.outcome == 'success' || steps.mergify_check_2.outcome == 'failure' || steps.mergify_check_3.outcome == 'success' || steps.mergify_check_3.outcome == 'failure' || steps.mergify_check_4.outcome == 'success' || steps.mergify_check_4.outcome == 'failure')
+        env:
+          MERGIFY_CHECK_SUITE: native checks (${{ matrix.variant }})
+          MERGIFY_CHECKS: >-
+            [{"name":"Expected cached-PDB failure reproduction","outcome":"${{ steps.mergify_check_1.outcome }}"},{"name":"Native raw-output cache identity","outcome":"${{ steps.mergify_check_2.outcome }}","evidence":{"path":"live-cache-diagnostics/result.json","kind":"status"}},{"name":"Native static fixture acceptance","outcome":"${{ steps.mergify_check_3.outcome }}"},{"name":"Default child environment sentinel","outcome":"${{ steps.mergify_check_4.outcome }}"}]
+        run: python tools/ci/mergify_junit.py --output build/mergify/checks.xml
+      - name: Upload check results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && steps.mergify_checks.outputs.has_report == 'true' && hashFiles('build/mergify/checks.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/checks.xml
+          test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}
+          job_name: native checks (${{ matrix.variant }})
   native-linux:
+    permissions:
+      contents: read
+      id-token: write
     name: native linux (${{ matrix.variant }})
     needs: native
     strategy:
@@ -154,6 +179,7 @@ jobs:
           name: native-env-fixtures-${{ github.sha }}
           path: tests/fixtures
       - name: Verify the same synthetic DLL bytes accepted by Windows
+        id: mergify_check_1
         working-directory: tests/fixtures
         run: sha256sum -c native-fixture-sha256.txt
       - name: Restore pinned Ghidra archive
@@ -179,11 +205,14 @@ jobs:
           echo "GHIDRA_INSTALL_DIR=${ghidra[0]%/}" >> "$GITHUB_ENV"
       - run: python -m pip install -e . 'ghidriff @ git+https://github.com/clearbluejar/ghidriff.git@4f5d895fcbb1eacd65efd81145922c15bb7e741d'
       - name: Default child environment excludes authored secret and JVM option sentinels
+        id: mergify_check_2
         run: python tools/live_child_env_check.py --output live-child-env.json
       - name: Native clean Ghidriff analysis succeeds with the default allowlist
+        id: mergify_check_3
         if: matrix.variant == 'patchtrace-clean'
         run: python tools/live_backend_check.py
       - name: Native raw-output cache hit is byte-identical with the default allowlist
+        id: mergify_check_4
         if: matrix.variant == 'raw-cache-hit'
         run: python tools/live_cache_check.py --diagnostics-dir live-cache-diagnostics
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -196,3 +225,18 @@ jobs:
             live-project/project.sqlite3
             live-cache-diagnostics/*.json
             live-child-env.json
+      - name: Prepare coarse Mergify check results
+        id: mergify_checks
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (steps.mergify_check_1.outcome == 'success' || steps.mergify_check_1.outcome == 'failure' || steps.mergify_check_2.outcome == 'success' || steps.mergify_check_2.outcome == 'failure' || steps.mergify_check_3.outcome == 'success' || steps.mergify_check_3.outcome == 'failure' || steps.mergify_check_4.outcome == 'success' || steps.mergify_check_4.outcome == 'failure')
+        env:
+          MERGIFY_CHECK_SUITE: native linux checks (${{ matrix.variant }})
+          MERGIFY_CHECKS: >-
+            [{"name":"Same-run synthetic fixture bytes","outcome":"${{ steps.mergify_check_1.outcome }}"},{"name":"Default child environment sentinel","outcome":"${{ steps.mergify_check_2.outcome }}"},{"name":"Native static fixture acceptance","outcome":"${{ steps.mergify_check_3.outcome }}"},{"name":"Native raw-output cache identity","outcome":"${{ steps.mergify_check_4.outcome }}","evidence":{"path":"live-cache-diagnostics/result.json","kind":"status"}}]
+        run: python tools/ci/mergify_junit.py --output build/mergify/checks.xml
+      - name: Upload check results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && steps.mergify_checks.outputs.has_report == 'true' && hashFiles('build/mergify/checks.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/checks.xml
+          test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}
+          job_name: native linux checks (${{ matrix.variant }})

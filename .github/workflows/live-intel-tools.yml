@@ -19,6 +19,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   live-intel-tools:
+    permissions:
+      contents: read
+      id-token: write
     name: live intel tools (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -54,11 +57,22 @@ jobs:
         shell: bash
         run: python tools/provision_intel_tools.py --os ${{ matrix.pin_os }} ${{ matrix.provision_flags }} --github-env "$GITHUB_ENV"
       - name: Live intel tools tests (records passed / failed / blocked)
+        id: live-tests
         continue-on-error: ${{ matrix.advisory }}
         shell: bash
         env:
+          PYTEST_ADDOPTS: --junitxml=build/mergify/live-intel-tools.xml
           PATCHTRACE_REQUIRE_LIVE_INTEL_TOOLS: ${{ matrix.advisory && '0' || '1' }}
         run: python -m pytest -rA tests/test_live_intel_tools.py
+      - name: Upload live intel-tools results to Mergify
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && hashFiles('build/mergify/live-intel-tools.xml') != ''
+        # Match the original test step so advisory Windows failures stay advisory.
+        continue-on-error: ${{ matrix.advisory }}
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/live-intel-tools.xml
+          job_name: live-intel-tools (${{ matrix.os }})
+          test_step_outcome: ${{ steps.live-tests.outcome }}
       - name: Live status summary
         if: always()
         shell: bash
@@ -70,6 +84,9 @@ jobs:
           path: build/live-status/
           if-no-files-found: warn
   live-buildenv:
+    permissions:
+      contents: read
+      id-token: write
     # DIE plan D8: real diec on the synthetic pairs through the build-environment delta. Dispatch-only, Linux, advisory.
     if: github.event_name == 'workflow_dispatch'
     name: live build environment (ubuntu-22.04)
@@ -93,9 +110,18 @@ jobs:
       - name: Provision pinned diec (download + verify + extract; never executes it)
         run: python tools/provision_intel_tools.py --os linux --engine diec --github-env "$GITHUB_ENV"
       - name: Live build-environment tests (records passed / failed / blocked)
+        id: live-tests
         env:
+          PYTEST_ADDOPTS: --junitxml=build/mergify/live-buildenv.xml
           PATCHTRACE_REQUIRE_LIVE_INTEL_TOOLS: '1'
         run: python -m pytest -rA tests/test_live_buildenv.py
+      - name: Upload live build-environment results to Mergify
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && hashFiles('build/mergify/live-buildenv.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/live-buildenv.xml
+          job_name: live-buildenv
+          test_step_outcome: ${{ steps.live-tests.outcome }}
       - name: Live status summary
         if: always()
         run: python tools/check_live_status.py --summary "$GITHUB_STEP_SUMMARY"

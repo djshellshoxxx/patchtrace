@@ -15,7 +15,8 @@ TEXT = (ROOT / '.github' / 'workflows' / 'pages.yml').read_text(encoding='utf-8'
 def test_triggers_are_push_to_main_on_site_paths_and_manual_dispatch():
     assert re.search(r"push:\n\s+branches: \[main\]\n\s+paths:\n\s+- 'site/\*\*'\n\s+- 'tools/site/\*\*'", TEXT)
     assert 'workflow_dispatch:' in TEXT
-    assert 'pull_request' not in TEXT  # never deploys from a pull request
+    triggers = TEXT.split('\npermissions:', 1)[0]
+    assert 'pull_request' not in triggers  # never deploys from a pull request
 
 
 def test_deployment_hold_is_push_only_and_uses_the_actual_head_message():
@@ -39,20 +40,30 @@ def test_pages_configuration_shares_the_push_hold_without_gating_build_or_upload
     assert deploy_condition is not None
     assert condition.group(1) == deploy_condition.group(1)
     assert not re.search(r'^    if:', build, re.M)
+    uploads = [step for step in steps if step.startswith('name: Upload site test results to Mergify\n')]
+    assert len(uploads) == 1
+    upload_condition = re.search(r'^        if: (.+)$', uploads[0], re.M)
+    assert upload_condition is not None
+    assert upload_condition.group(1) == (
+        '(success() || failure()) && (!github.event.pull_request || '
+        'github.event.pull_request.head.repo.full_name == github.repository) && '
+        "hashFiles('build/mergify/pages-build.xml') != ''")
     for step in steps:
-        if step != configure[0]:
+        if step not in (configure[0], uploads[0]):
             assert not re.search(r'^        if:', step, re.M), step
 
 
 def test_permissions_are_minimal_for_pages_deployment():
-    # Workflow level is read-only; only the deploy job may write Pages / mint the OIDC token (CODEX-3).
+    # Workflow level is read-only; only deploy writes Pages. Build OIDC is for Mergify reporting.
     block = TEXT.split('permissions:\n', 1)[1].split('\nconcurrency:', 1)[0]
     assert sorted(line.strip() for line in block.splitlines()) == ['contents: read']
     deploy = TEXT.split('\n  deploy:\n', 1)[1]
     deploy_perms = deploy.split('    permissions:\n', 1)[1].split('\n    environment:', 1)[0]
     assert sorted(line.strip() for line in deploy_perms.splitlines()) == ['id-token: write', 'pages: write']
     build = TEXT.split('\n  build:\n', 1)[1].split('\n  deploy:\n', 1)[0]
-    assert 'pages: write' not in build and 'id-token: write' not in build
+    build_perms = build.split('    permissions:\n', 1)[1].split('\n    steps:', 1)[0]
+    assert sorted(line.strip() for line in build_perms.splitlines()) == ['contents: read', 'id-token: write']
+    assert 'pages: write' not in build
 
 
 def test_one_deployment_at_a_time_without_cancelling_a_running_one():

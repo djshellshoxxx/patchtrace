@@ -19,6 +19,9 @@ jobs:
   windows:
     # Builds the two fixture pairs with MSVC (never executed), runs the real extractor on them, and publishes the
     # DLLs and the results so the Linux job analyses the SAME bytes (content_digest equality across operating systems).
+    permissions:
+      contents: read
+      id-token: write
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -50,9 +53,11 @@ jobs:
       - run: python -m pip install -e . "pyghidra==3.0.2" "$env:GHIDRIFF_PIN"
         shell: pwsh
       - name: Live extraction, CI fixture pair
+        id: mergify_check_1
         run: python tools/live_unified_check.py --old fx/ci_old.dll --new fx/ci_new.dll --ghidra-dir "$env:GHIDRA_INSTALL_DIR" --out live-out --tag ci-pair
         shell: pwsh
       - name: Live extraction, probe pair
+        id: mergify_check_2
         run: python tools/live_unified_check.py --old fx/probe_old.dll --new fx/probe_new.dll --ghidra-dir "$env:GHIDRA_INSTALL_DIR" --out live-out --tag probe-pair
         shell: pwsh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -63,7 +68,25 @@ jobs:
           path: |
             fx/*.dll
             live-out/*.json
+      - name: Prepare coarse Mergify check results
+        id: mergify_checks
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (steps.mergify_check_1.outcome == 'success' || steps.mergify_check_1.outcome == 'failure' || steps.mergify_check_2.outcome == 'success' || steps.mergify_check_2.outcome == 'failure')
+        env:
+          MERGIFY_CHECK_SUITE: unified extraction checks (windows-latest)
+          MERGIFY_CHECKS: >-
+            [{"name":"CI fixture extraction assertions","outcome":"${{ steps.mergify_check_1.outcome }}"},{"name":"Probe fixture extraction assertions","outcome":"${{ steps.mergify_check_2.outcome }}"}]
+        run: python tools/ci/mergify_junit.py --output build/mergify/checks.xml
+      - name: Upload check results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && steps.mergify_checks.outputs.has_report == 'true' && hashFiles('build/mergify/checks.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/checks.xml
+          test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}
+          job_name: unified extraction checks (windows-latest)
   linux:
+    permissions:
+      contents: read
+      id-token: write
     needs: windows
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -100,8 +123,10 @@ jobs:
           printf 'GHIDRA_INSTALL_DIR=%s\n' "$ghidra_root" >> "$GITHUB_ENV"
       - run: python -m pip install -e . "pyghidra==3.0.2" "$GHIDRIFF_PIN"
       - name: Live extraction on the Windows-built DLLs, CI fixture pair
+        id: mergify_check_1
         run: python tools/live_unified_check.py --old windows/fx/ci_old.dll --new windows/fx/ci_new.dll --ghidra-dir "$GHIDRA_INSTALL_DIR" --out live-out --tag ci-pair --other-results windows/live-out/live-unified-ci-pair-windows.json
       - name: Live extraction on the Windows-built DLLs, probe pair
+        id: mergify_check_2
         run: python tools/live_unified_check.py --old windows/fx/probe_old.dll --new windows/fx/probe_new.dll --ghidra-dir "$GHIDRA_INSTALL_DIR" --out live-out --tag probe-pair --other-results windows/live-out/live-unified-probe-pair-windows.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -109,3 +134,18 @@ jobs:
           name: live-unified-linux
           if-no-files-found: ignore
           path: live-out/*.json
+      - name: Prepare coarse Mergify check results
+        id: mergify_checks
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (steps.mergify_check_1.outcome == 'success' || steps.mergify_check_1.outcome == 'failure' || steps.mergify_check_2.outcome == 'success' || steps.mergify_check_2.outcome == 'failure')
+        env:
+          MERGIFY_CHECK_SUITE: unified extraction checks (ubuntu-latest)
+          MERGIFY_CHECKS: >-
+            [{"name":"CI fixture cross-platform extraction assertions","outcome":"${{ steps.mergify_check_1.outcome }}"},{"name":"Probe fixture cross-platform extraction assertions","outcome":"${{ steps.mergify_check_2.outcome }}"}]
+        run: python tools/ci/mergify_junit.py --output build/mergify/checks.xml
+      - name: Upload check results to Mergify Test Engine
+        if: (success() || failure()) && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && steps.mergify_checks.outputs.has_report == 'true' && hashFiles('build/mergify/checks.xml') != ''
+        uses: mergifyio/gha-mergify-ci@2b8ec4bcd7ef231030755a0283008321e878fa4b # v33
+        with:
+          report_path: build/mergify/checks.xml
+          test_step_outcome: ${{ steps.mergify_checks.outputs.outcome }}
+          job_name: unified extraction checks (ubuntu-latest)
