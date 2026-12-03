@@ -1,5 +1,34 @@
 # Hourly coordinator: initial trial checkpoint
 
+## Current native research continuation — December 2 Pacific
+
+PR #391 remains frozen at `fd050299` / tree `7498d745`; its clean local QA source
+is `a2fe9912`. Reuse its current PR body for final prepared-suite, hosted/native
+and package receipts, including failures and environment interruptions. Do not
+move that source just to record results. Complete its guarded integration before
+integrating the dependent native research candidate.
+
+Existing draft #168 retains `ab542a4d`. Local author `c524cd0f`, review repair
+`be7e257a`, and composition `5f1ea533` / tree `e53300f5` preserve both its original
+history and published #391 parent. Five scoped paths add the retained research
+workflow, specification/index/census and repaired Bash tests. Independent review
+approved code and composition. Affected selection: 153 passed / zero skips with
+the verified pinned source; earlier results and nine-case review overlap.
+
+Next worker: refresh actual #168 publication/head and main; use its existing PR
+body and `evidence/native168-portability-20261202/qualification.json` for the
+local-to-published tree mapping. Run/inspect fresh Linux/Windows/Qt, native backend,
+package/consumer and stock/corrected research gates, bind runner checkout and
+artifact receipts to the exact source, and repair real failures on the same branch.
+Never count old donor native success, simulated resolver tests or parent QA as
+new-source full/native acceptance. Preserve raw red controls and no-release/no-deploy.
+
+The PR remains draft until readiness gates pass. The exposed ready-for-review
+mutation uses GraphQL, which AGENTS.md prohibits; the REST PR update capability
+does not expose draft readiness. Do not bypass that policy by creating a new PR,
+using GraphQL, or directly updating main. This may require owner action once the
+reviewed candidate and all other gates are concrete. No release gate is waived.
+
 ## Current desktop continuation — December 2 Pacific
 
 Use existing [PR #391](https://github.com/djshellshoxxx/patchtrace/pull/391) and branch

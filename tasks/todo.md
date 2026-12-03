@@ -1,3 +1,17 @@
+## December 2 Pacific — existing #168 native workflow follow-up
+
+- [x] Preserve the original native research branch and its five scoped paths.
+- [x] Reproduce the Windows launcher/negative-control issue and repair the harness.
+- [x] Repair both independent-review gaps; pass 153 source-bound affected tests.
+- [x] Independently review the repair and composition with frozen #391 source.
+- [ ] Publish once on existing #168 and qualify all actual final-source hosted gates.
+- [ ] Integrate #391 first; resolve draft readiness using a permitted REST-only path.
+- [ ] Inspect native artifacts and merge only after every applicable gate passes.
+
+Evidence: `docs/engineering/evidence/native168-portability-20261202/qualification.json`.
+Native research success does not close runtime quarantine, Windows, Tier R,
+disconnected, signing or L1/L2/L3 accuracy acceptance. Preserve release/deploy holds.
+
 ## December 2 Pacific — desktop continuation on existing PR #391
 
 - [x] Publish the reviewed parent composition as #391; preserve both donor refs.

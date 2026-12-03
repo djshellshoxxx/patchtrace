@@ -1,3 +1,33 @@
+## December 2 Pacific — retained native research workflow portability
+
+Existing draft PR #168 retains donor `ab542a4d` and composes it with the frozen
+application candidate `fd050299`. Reviewed local code `be7e257a` repairs the Bash
+contract harness; composition `5f1ea533` / tree `e53300f537ec521b629310708e1b86ad9299abb2`
+has exactly five research-scope paths versus the application parent. Independent
+source review approved both the repair and composition. No production parser,
+quarantine, producer pin or Tier R acceptance policy changes.
+
+Original Windows job 143327276869 retained **2 failed / 26,147 passed / 203 skipped /
+3 xfailed**: bare Bash resolved to an unconfigured WSL launcher. A Linux injected
+launcher reproduced both positive failures and the old negative test's false
+pass. Git Bash resolution, explicit execution markers, NUL-delimited argv and
+independent wrong-checkout/wrong-upstream controls repair those weaknesses.
+Review mutations demonstrated that missing path quotes and a weakened upstream
+guard were accepted before the final test repair and refused afterward.
+
+The final composed affected selection passed **153 tests, zero skips** in 1.89s
+after fetching and checking exact pinned Rizin source blob `8544259e` and SHA-256
+`a0b196dbc39e4fb3df4f850e156482ba9668838ccf5bb99a25563fd7a8c7ee5a`.
+The earlier 149-pass/four-absent-source-skip run and independent nine-case replay
+overlap. Whole-tree Ruff and whitespace checks passed. These are Linux Bash,
+source-boundary and simulated Windows resolver controls, not live Windows or
+native Rizin qualification. Current-head hosted/full/package/native/artifact
+gates and draft readiness remain open. The workflow stays research-only.
+
+[Structured record and original evidence](engineering/evidence/native168-portability-20261202/qualification.json)
+preserve red, intermediate, review and final results. Later publication/gate
+receipts belong in the existing PR body without moving its frozen source.
+
 ## December 2 Pacific — desktop cancellation continuation
 
 Reviewed source `d6618a23636a08fe797db16514bd3d9f1c74b336` (tree `bed10ceecc77f63643598ca7316dcf70200dcd91`), based on
