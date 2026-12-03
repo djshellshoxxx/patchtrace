@@ -27,6 +27,7 @@ from pydantic import ValidationError
 from . import verified_backup
 from .directory_publication import publish_directory_no_replace as _publish_no_replace
 from .ingestion import file_fingerprint, safe_path, sha256_file, verify_artifact
+from .input_readers import ReadCheckpoint, add_cleanup_note, preserve_primary
 from .models import ComparisonProject, now
 from .sqlite_paths import project_database_uri
 
@@ -466,8 +467,20 @@ class ProjectStore:
                                 or any(getattr(owned, field) != getattr(admitted, field) for field in physical)
                                 or any(getattr(owned, field) != getattr(after, field) for field in observed)):
                             raise ValueError('PT-STORAGE: project database changed during creation admission')
-                    finally:
-                        os.close(fd)
+                    except BaseException as primary:
+                        try:
+                            os.close(fd)
+                        except BaseException:
+                            # An uncertain close cannot authorize pathname cleanup.
+                            self.created_database = None
+                            add_cleanup_note(primary, 'PT-STORAGE: creation descriptor close failed; file may remain')
+                        raise
+                    else:
+                        try:
+                            os.close(fd)
+                        except BaseException:
+                            self.created_database = None
+                            raise
                 if not _same_creation_file(path, admitted):
                     raise ValueError('PT-STORAGE: project database changed during creation admission')
             if not create and not path.is_file():
@@ -512,7 +525,7 @@ class ProjectStore:
                 finally:
                     self.close()
             except BaseException:
-                failure.add_note('PT-STORAGE: project initialization cleanup failed; resources or files may remain')
+                add_cleanup_note(failure, 'PT-STORAGE: project initialization cleanup failed; resources or files may remain')
             if failure is not exc:
                 raise failure from exc
             raise
@@ -530,45 +543,61 @@ class ProjectStore:
             raise ValueError('PT-STORAGE: immutable file changed during verification')
         self._verified[str(path)] = (fingerprint, sha256)
 
-    def _verify_files(self, project: ComparisonProject) -> None:
+    def _verify_files(self, project: ComparisonProject, *, checkpoint: ReadCheckpoint | None = None) -> None:
+        options = {} if checkpoint is None else {'checkpoint': checkpoint}
+        if checkpoint is not None:
+            checkpoint(0)
         for artifact in project.artifacts:
+            if checkpoint is not None:
+                checkpoint(0)
             path = safe_path(self.root, artifact.relative_path)
             try:
                 fingerprint = self.file_fingerprint(path)
             except OSError as exc:
                 raise ValueError('PT-STORAGE: immutable input is missing') from exc
+            if checkpoint is not None:
+                checkpoint(0)
             if self._verified.get(str(path)) != (fingerprint, artifact.sha256):
-                verify_artifact(artifact, self.root)
+                verify_artifact(artifact, self.root, **options)
                 self.remember_verified(path, artifact.sha256, fingerprint)
             elif artifact.relative_path != f'artifacts/{artifact.sha256}.bin' or fingerprint[2] != artifact.size:
                 raise ValueError('PT-STORAGE: artifact path/size does not match its hash')
         for run in project.runs:
+            if checkpoint is not None:
+                checkpoint(0)
             if (run.raw_path is None) != (run.raw_sha256 is None):
                 raise ValueError('PT-SCHEMA: raw path and hash must be present together')
             if run.raw_path:
                 raw = safe_path(self.root, run.raw_path)
                 try:
                     fingerprint = self.file_fingerprint(raw)
+                    if checkpoint is not None:
+                        checkpoint(0)
                     if self._verified.get(str(raw)) != (fingerprint, run.raw_sha256):
-                        if not raw.is_file() or sha256_file(raw) != run.raw_sha256:
+                        if not raw.is_file() or sha256_file(raw, **options) != run.raw_sha256:
                             raise ValueError('PT-STORAGE: preserved raw output changed or is missing')
                         self.remember_verified(raw, run.raw_sha256, fingerprint)
                 except OSError as exc:
                     raise ValueError('PT-STORAGE: preserved raw output is unreadable') from exc
 
-    def save(self, project: ComparisonProject) -> ComparisonProject:
+    def save(self, project: ComparisonProject, *, checkpoint: ReadCheckpoint | None = None) -> ComparisonProject:
         import hashlib
         self._check_open()
         validated = validate_project(project)
-        self._verify_files(validated)
+        options = {} if checkpoint is None else {'checkpoint': checkpoint}
+        if checkpoint is not None:
+            checkpoint(0)
+        self._verify_files(validated, **options)
         payload = validated.model_dump_json()
         if len(payload.encode()) > MAX_SNAPSHOT_BYTES:
             raise ValueError('PT-STORAGE: project snapshot exceeds 256 MiB')
         self._assert_reloadable(payload)
         sha = hashlib.sha256(payload.encode()).hexdigest()
+        if checkpoint is not None:
+            checkpoint(0)
         self._prune_deferred = False
         try:
-            with self.connection:
+            with preserve_primary(self.connection, 'PT-STORAGE: snapshot rollback failed; database state is uncertain'):
                 if not (self._creation_transaction and self.connection.in_transaction):
                     self.connection.execute('BEGIN IMMEDIATE')
                 self._creation_transaction = False
@@ -587,6 +616,8 @@ class ProjectStore:
                                         'ON CONFLICT(singleton) DO UPDATE SET payload=excluded.payload, '
                                         'sha256=excluded.sha256', (payload, sha))
                 self._prune_history(sha, validated.id)
+                if checkpoint is not None:
+                    checkpoint(0)
         except sqlite3.Error as exc:
             raise ValueError('PT-STORAGE: project save failed; prior snapshot retained') from exc
         self.project_id = validated.id

@@ -210,9 +210,10 @@ def test_missing_yaml_dependency_is_an_import_failure(monkeypatch: pytest.Monkey
 def test_actual_workflow_scan_matches_reviewed_source_census() -> None:
     # Mergify adds stdlib report converters while preserving both native jobs'
     # original install boundaries and the H7 Linux matrix.
+    # Tier R also retains main's three Windows provisioning/toolchain commands.
     expected = {
         "backend-bundle.yml": (30, 3, 2), "codex-cloud.yml": (1, 0, 0),
-        "corpus-tier-r.yml": (22, 6, 6), "diff-and-score.yml": (7, 1, 1),
+        "corpus-tier-r.yml": (25, 6, 6), "diff-and-score.yml": (7, 1, 1),
         "live-backend.yml": (18, 2, 2), "live-bindiff.yml": (6, 1, 1),
         "live-capa.yml": (5, 1, 1), "live-intel-tools.yml": (10, 2, 2),
         "live-kbc.yml": (4, 1, 1), "live-kev.yml": (4, 1, 1),

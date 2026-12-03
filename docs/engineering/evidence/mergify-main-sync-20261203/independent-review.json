@@ -1,0 +1,136 @@
+{
+  "review": "Independent source and evidence review of PR385 main synchronization",
+  "observed_utc": "2026-12-03T03:42:48.680828+00:00",
+  "source_audit_status": "PASS",
+  "workflow_source_sha256": "a1cdd2121c9863e358c709e22cd3af3cf9fb1160bc47bdf5e061b99cdcbbbb86",
+  "reviewed_main": "fa7d0420538348a512c2c0a00714027250d00f58",
+  "prior_pr": "8f76c525d6ab165ca946ff34d9249552c803d276",
+  "tested_corrected_tree": "3785aa88a9267a5a7e496b5d12cd93f7c1a85356",
+  "changed_executable_paths_since_tested_tree": [],
+  "root_test_receipt_exit_codes": {
+    "census-before": 1,
+    "focused": 0,
+    "ruff": 0,
+    "whitespace": 0
+  },
+  "junit_observations": {
+    "census-before": {
+      "suite_attributes": [
+        {
+          "name": "pytest",
+          "errors": "0",
+          "failures": "1",
+          "skipped": "0",
+          "tests": "1",
+          "time": "1.060",
+          "timestamp": "2026-12-02T19:37:06.191362-08:00",
+          "hostname": "8a6d1984c3f1"
+        }
+      ],
+      "testcase_elements": 1,
+      "failure_elements": 1,
+      "error_elements": 0,
+      "skip_elements": []
+    },
+    "focused": {
+      "suite_attributes": [
+        {
+          "name": "pytest",
+          "errors": "0",
+          "failures": "0",
+          "skipped": "1",
+          "tests": "197",
+          "time": "2.642",
+          "timestamp": "2026-12-02T19:37:59.312840-08:00",
+          "hostname": "8a6d1984c3f1"
+        }
+      ],
+      "testcase_elements": 173,
+      "failure_elements": 0,
+      "error_elements": 0,
+      "skip_elements": [
+        {
+          "type": "pytest.xfail",
+          "message": "CODEX-5: repository-wide hashed wheel closure still open"
+        }
+      ]
+    }
+  },
+  "focused_log_summary": [
+    "172 passed, 1 xfailed, 24 subtests passed in 2.74s"
+  ],
+  "review_conclusion": "No blocking source-preservation or evidence-attribution findings for publishing the continuation to the existing draft branch.",
+  "qualification_limits": [
+    "Reviewer did not execute pytest or native tools; actual root-run raw receipts were read independently.",
+    "JUnit suite total197 includes24 successful subtests; there are173 testcase elements:172 passes and one strict expected failure.",
+    "Old hosted results apply only to predecessor combined tree; new source requires its own hosted qualification.",
+    "Codex arbitrary-test reporting contract remains unresolved, no exclusion is approved, and PR385 remains draft."
+  ],
+  "reviewed_documents": [
+    "docs/engineering/mergify-main-sync-20261203.md",
+    "docs/qa.md",
+    "tasks/todo.md"
+  ],
+  "files": [
+    {
+      "name": "census-before.json",
+      "bytes": 842,
+      "sha256": "c1011e68152ca6f99aa9c6eaebec94a76f97b3ff565905906335add3ece951b2"
+    },
+    {
+      "name": "census-before.log",
+      "bytes": 2324,
+      "sha256": "6580a9aa52d7fa4a9d1dcd781791721adbf7177f0de759a78ad6fd97114b6100"
+    },
+    {
+      "name": "census-before.xml",
+      "bytes": 2578,
+      "sha256": "fc62c52a58c3f75f217460335914fee29444706a2d2a2d3098288ee1a21fad9c"
+    },
+    {
+      "name": "focused.json",
+      "bytes": 817,
+      "sha256": "564ebf084a8c2abcdb9d1ac70d8beac8e18c0ac029bf0acc2f3049123e3e68d9"
+    },
+    {
+      "name": "focused.log",
+      "bytes": 267,
+      "sha256": "149b4cddea4e2c6a4807239889b1268d588f7827c13eb2bd72669f26fb15546b"
+    },
+    {
+      "name": "focused.xml",
+      "bytes": 27933,
+      "sha256": "326a2dd60b4922154724576b60d6a2ce8d79383622fe2eb4b27875ff403d1f6f"
+    },
+    {
+      "name": "independent-source-preservation.json",
+      "bytes": 21750,
+      "sha256": "8098d77f42eb0b3e34bcd94710e39f3e0ff4757b745261ff06271cc1c23c5ab1"
+    },
+    {
+      "name": "independent_source_preservation_audit.py",
+      "bytes": 17882,
+      "sha256": "2a6069316ddf8c08bd31feb4592627357bd96d922a2229bb076ba07fb6527f31"
+    },
+    {
+      "name": "ruff.json",
+      "bytes": 591,
+      "sha256": "1c608e68fc708c82ac81722fc8550bc7556296d0544a492c4e60f6a755692613"
+    },
+    {
+      "name": "ruff.log",
+      "bytes": 19,
+      "sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18"
+    },
+    {
+      "name": "whitespace.json",
+      "bytes": 504,
+      "sha256": "101b178aee7de179bfbabe7378004e65387995ffa4d2ab6161d0044203db592b"
+    },
+    {
+      "name": "whitespace.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}

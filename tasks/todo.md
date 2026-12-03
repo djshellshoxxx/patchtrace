@@ -1,3 +1,57 @@
+## December 2 Pacific — Mergify current-main continuation
+
+- [x] Reconcile current main with the existing #385 reporting branch, preserving
+  both source histories, Windows prerequisites and historical QA records.
+- [x] Reproduce the combined command-census mismatch, correct 22 to measured 25,
+  and pass the four-module 172-test selection, 24 subtests and whole-tree Ruff;
+  retain the existing strict CODEX-5 xfail.
+- [x] Obtain independent original-workflow preservation review.
+- [ ] Publish the reviewed record-bearing source on the existing branch and
+  qualify its exact hosted Linux/Windows/Qt/native/package and upload receipts.
+- [ ] Resolve the enforceable Codex per-invocation test-reporting contract without
+  changing authoritative outcomes. No exclusion is approved; keep #385 draft.
+
+Reuse the [source-specific continuation](../docs/engineering/mergify-main-sync-20261203.md)
+and its evidence; older green runs do not qualify a changed source.
+
+## December 2 — current integration checkpoint
+
+- [x] Integrate #386 research adapter identities on main at `4be765667ba54c3cb9ed9874c6bc5df061ad8742`.
+- [ ] Qualify the combined #387 creation and #386 research-adapter source after
+  resolving the current main merge; earlier source-specific green jobs do not
+  qualify a changed tree.
+
+The dated sections below preserve their original checkpoint status.
+
+## December 1 — consolidation integration completed
+
+- [x] Verify all 22 substantive PR jobs and applicable log/artifact/source identities for #380 head `4901acb9`, checkout `367b6c12`, tree `994b3a99`.
+- [x] Preserve original non-green local full (62 failed and 3 teardown errors), 65-case recovery (64 passed / 1 host AF_UNIX failure), and supporting harness diagnostics without changing their outcomes.
+- [x] Guardedly merge #380; verify actual main `ccf5c370`, exact tree/parents and `[no release] [no deploy]` in both actual title and body.
+- [x] Verify six ancestry donor merges and close #310/#311/#313/#314 as superseded after qualified-main proof; retain all original refs and source-attributed evidence.
+- [x] Retarget companion #386 to main with head `0367d9c8` unchanged and draft status retained.
+- [ ] Track post-merge push executions separately and qualify the draft companion's current source before any future integration.
+- [ ] Continue separate held/manual/native/disconnected/signing/accuracy work under its existing scope; parent qualification does not close those release gates.
+
+[Completed parent record](../docs/engineering/consolidation-qualification-20261201.md).
+Earlier unchecked lines remain their historical checkpoint state.
+
+## December 1 — ordinary backend creation checkpoints
+
+- [x] Specify/index the optional ordinary backend callback and preserve existing no-callback call shapes, identity/stat/ownership and conservative retention behavior.
+- [x] Add checkpoints through actual copy/hash/PE/save-verification reads and immediately before first-snapshot COMMIT; retain no callback and perform no post-COMMIT cancellation check.
+- [x] Preserve original BaseException failures through context exit, stage/owned unlink, rollback/close and Windows fingerprint cleanup with best-effort fixed diagnostics.
+- [x] Reproduce original and Windows-follow-up failures; pass final 78-case authored selection and independent 16-case review, with honest overlap and no native Windows credit.
+- [x] Prepare exact source-equivalent remote objects on qualified main; at this authored checkpoint no branch/PR is created and #318/#320 held ancestry remains excluded.
+- [x] Preserve session 83599 actual non-green full result: 25,966 passed / 172 skipped / 4 xfailed / 1 AF_UNIX host denial / 0 errors; all 67 new cases pass, original receipt/log/JUnit unchanged.
+- [x] Recover exactly the 11 missing Pillow/Segno site-dependency cases on unchanged source: all 11 passed, no skips/errors; retain environment/selection/raw records separately and preserve the original full outcome.
+- [x] Independently reconcile full counts/source/skip reasons and prove the recovery selection, command and JUnit contain exactly those 11 cases; retain both immutable audits.
+- [ ] Review append-only records/evidence, publish one bounded main-based follow-up on intended branch `feature/creation-checkpoints-20261201`, and record actual PR/head/tree in its associated PR body.
+- [ ] Qualify applicable exact record-bearing source hosted/native/package gates before guarded integration; preserve `[no release] [no deploy]`.
+- [ ] Keep GUI/CLI cancellation/adoption, held readers, incomplete-project retry and broader #318/#320 contracts open for a separate complete slice.
+
+[Feature handoff](../docs/engineering/creation-checkpoints-20261201.md).
+
 ## Mergify Test Engine reporting (2026-12-01)
 
 - [x] Inventory every fixed pytest, indirect Qt, custom assertion/fuzz and packaged acceptance job.
@@ -55,6 +109,10 @@ below remain source-specific history; consult current PR evidence for later stat
 
 Source, exact local evidence and remaining gates:
 `docs/engineering/primary-environment-recovery-20261129.md`.
+
+## Recipe-control feature qualification (2026-11-27)
+
+The four implementation slices are complete and independently reviewed; the combined Tier R/calibration selection passed **847 tests with 11 skips**. Three optional scikit-learn reference checks subsequently passed in the verified primary runtime; eight native-toolchain checks remain blocked. Whole-tree Ruff passed. See `docs/engineering/recipe-controls-recovery-20261127.md` for the plan, observed red/green controls and exact scope. Full/current-head hosted acceptance and guarded merge remain pending; card planning is not native recipe or accuracy qualification.
 
 ## November 27 callgraph layout completion
 

@@ -5998,6 +5998,21 @@
         "docs/engineering/evidence/cycle837fe-network-recovery-20261121/network-record-preparation-independent-review.json"
       ],
       "next_action": "Audit records, publish ownedbranch/PR, qualify exactsource hosted outcomes, then expected-headREST merge with both title/body holds."
+    },
+    {
+      "id": "ordinary-creation-read-checkpoints-20261201",
+      "status": "implemented-reviewed-full-local-non-green-hosted-pending",
+      "date": "2026-12-01",
+      "owner": "December 1 consolidation coordinator; bounded source and independent reviews completed",
+      "source_commit": "da38252045f96215c39cf8de6c5c2796ef575db2",
+      "source_tree": "c5148f9e5d5a66f8ebddb7f3907922cdf87140c4",
+      "evidence": "docs/engineering/creation-checkpoints-20261201.md",
+      "dependencies": [
+        "Qualified main ccf5c370f35f44c1951b5c1b74912434a208c8ed (PR #380 merged, source tree 994b3a993f6c041ed656d108807d3084ce34eb5c)"
+      ],
+      "result_or_next_action": "All 67 new authored cases pass in the full run. Full session83599 remains non-green: 25,966 passed / 172 skipped / 4 xfailed / 1 AF_UNIX constructor EPERM failure / 0 errors. The 11 added missing Pillow/Segno site-dependency cases separately pass unchanged after exact site-lock installation; 161 other skips and 4 xfails remain uncredited. At this authored prepublication checkpoint the prepared main-based source objects have no refs; review records, publish intended branch feature/creation-checkpoints-20261201, record actual identity in its PR body and qualify that source.",
+      "dated_scope": "creation_checkpoints_20261201",
+      "prepared_remote_source": "558206b529c937d932baf66f41cc79aa94a3976b"
     }
   ],
   "aggregate_source_commit": "9610919d29010d53cf00af3b7c38207ffd84f945",
@@ -11983,5 +11998,519 @@
       "manifest": "docs/engineering/evidence/consolidation-20261201/historical-evidence.json",
       "historical_results_recredited": false
     }
+  },
+  "consolidation_integration_20261201": {
+    "status": "qualified-merged-and-donors-reconciled",
+    "date": "2026-12-01",
+    "parent_pr": 380,
+    "published_head": "4901acb9acb33a31f31459bb7493b90be4af907a",
+    "reviewed_local_equivalent": "13c550a55277b863e9a0388c2b6ef3b711ec25c5",
+    "hosted_checkout": "367b6c123e6497d6f4d269d660b7be53b357c1a4",
+    "qualified_tree": "994b3a993f6c041ed656d108807d3084ce34eb5c",
+    "actual_main": "ccf5c370f35f44c1951b5c1b74912434a208c8ed",
+    "merge_parents": [
+      "9cb7eff21aaf8fc2aca5cf9899a9ce693593f49f",
+      "4901acb9acb33a31f31459bb7493b90be4af907a"
+    ],
+    "merged_at": "2026-12-01T13:37:13Z",
+    "merge_markers_verified_in_title_and_body": [
+      "[no release]",
+      "[no deploy]"
+    ],
+    "record": "docs/engineering/consolidation-qualification-20261201.md",
+    "evidence_index": "docs/engineering/evidence/consolidation-qualification-20261201/receipt-index.json",
+    "evidence_archive": "docs/engineering/evidence/consolidation-qualification-20261201/receipts.tar.gz",
+    "evidence_readme": "docs/engineering/evidence/consolidation-qualification-20261201/README.md",
+    "hosted_qualification": {
+      "status": "22-substantive-pr-jobs-success-and-verified",
+      "unique_job_count": 22,
+      "job_ids": [
+        142584982982,
+        142584983401,
+        142584983143,
+        142584983172,
+        142584983277,
+        142584983412,
+        142584983306,
+        142669970318,
+        142669970405,
+        142671658815,
+        142671658818,
+        142584982716,
+        142584983102,
+        142584983144,
+        142584983154,
+        142584983549,
+        142657648702,
+        142657648826,
+        142584983066,
+        142607228180,
+        142584983708,
+        142584983069
+      ],
+      "workflow_runs": [
+        46630940389,
+        46630940312,
+        46630940428,
+        46630940304
+      ],
+      "attempt": 1,
+      "linux_full": {
+        "collected": 26076,
+        "passed": 26016,
+        "skipped": 56,
+        "xfailed": 4,
+        "failed": 0,
+        "errors": 0
+      },
+      "windows_full": {
+        "collected": 26076,
+        "passed": 25875,
+        "skipped": 198,
+        "xfailed": 3,
+        "failed": 0,
+        "errors": 0
+      },
+      "linux_repeated_qt_passed_executions": 45360,
+      "windows_repeated_qt_passed_executions": 11340,
+      "overlapping_counts_additive": false,
+      "windows_package_producer_same_job_as_full_qa": true,
+      "post_merge_push": "separate-executions-no-completion-claim-in-this-record",
+      "limits": [
+        "Windows FLOSS offline blocked (unshare -rn unavailable).",
+        "Native plain-Ghidriff case is expected-failure reproduction, not analysis success.",
+        "Raw-cache output/full matches and unified complete IR/GZF bytes absent; omitted bytes cannot be independently rehashed.",
+        "Analysis-loaded JVM identity unverified.",
+        "Native manual accessibility/DPI and broader release gates remain separate."
+      ]
+    },
+    "original_local_full": {
+      "source": "13c550a55277b863e9a0388c2b6ef3b711ec25c5",
+      "tree": "994b3a993f6c041ed656d108807d3084ce34eb5c",
+      "status": "non-green-preserved",
+      "collected": 26076,
+      "failed": 62,
+      "passed_calls": 25849,
+      "wholly_passed_junit_records": 25846,
+      "skipped": 161,
+      "xfailed": 4,
+      "teardown_errors": 3,
+      "duration_seconds": 3380.1,
+      "classified_failures": {
+        "research_path_confinement": 58,
+        "live_probe_output_confinement": 1,
+        "rules_git_ancestor": 1,
+        "kev_timing": 1,
+        "host_af_unix_denial": 1
+      },
+      "guards_assertions_budgets_skips_changed": false
+    },
+    "controlled_recovery": {
+      "selected_unique_cases": 65,
+      "passed": 64,
+      "failed": 1,
+      "errors": 0,
+      "skipped": 0,
+      "remaining_failure": "AF_UNIX construction EPERM on local host before bind/NetworkGuard",
+      "fresh_hosted_linux_full_passes_all_65": true,
+      "is_full_suite": false,
+      "original_failure_relabelled": false
+    },
+    "donor_dispositions": [
+      {
+        "pr": 372,
+        "head": "72de37b02cf51eb8be8cb4b6281897a827eabf48",
+        "status": "merged-by-ancestry",
+        "merged_at": "2026-12-01T13:37:15Z",
+        "branch_preserved": true
+      },
+      {
+        "pr": 373,
+        "head": "cdf3fe946ec12f9d8c5de98156c35409b92ffc33",
+        "status": "merged-by-ancestry",
+        "merged_at": "2026-12-01T13:37:15Z",
+        "branch_preserved": true
+      },
+      {
+        "pr": 374,
+        "head": "c9e4d7d94600b99eaae9d6df50df87629b43fce3",
+        "status": "merged-by-ancestry",
+        "merged_at": "2026-12-01T13:37:15Z",
+        "branch_preserved": true
+      },
+      {
+        "pr": 376,
+        "head": "a815c100d584f17559ef756a821ac3d4eb8f1d39",
+        "status": "merged-by-ancestry",
+        "merged_at": "2026-12-01T13:37:15Z",
+        "branch_preserved": true
+      },
+      {
+        "pr": 377,
+        "head": "2ac6432ad0c567db734a76ecb5be02e2a97266d0",
+        "status": "merged-by-ancestry",
+        "merged_at": "2026-12-01T13:37:15Z",
+        "branch_preserved": true
+      },
+      {
+        "pr": 378,
+        "head": "bd88df46d603148093a9f0fe82975106090dee16",
+        "status": "merged-by-ancestry",
+        "merged_at": "2026-12-01T13:37:15Z",
+        "branch_preserved": true
+      },
+      {
+        "pr": 310,
+        "head": "26558cd0723aa5fa6d883f2935ad3c43cef94a86",
+        "status": "closed-as-superseded-not-ancestor-merge",
+        "closed_at": "2026-12-01T13:42:08Z",
+        "branch_preserved": true
+      },
+      {
+        "pr": 311,
+        "head": "09b032f205f4ffa1838bef56007ebdb7a2308420",
+        "status": "closed-as-superseded-not-ancestor-merge",
+        "closed_at": "2026-12-01T13:42:12Z",
+        "branch_preserved": true
+      },
+      {
+        "pr": 313,
+        "head": "a4061979547ef88855fbdb085228a42c3be21603",
+        "status": "closed-as-superseded-not-ancestor-merge",
+        "closed_at": "2026-12-01T13:42:15Z",
+        "branch_preserved": true
+      },
+      {
+        "pr": 314,
+        "head": "b41d6631e679ad2777d248fa087ea71582a5bf63",
+        "status": "closed-as-superseded-not-ancestor-merge",
+        "closed_at": "2026-12-01T13:42:19Z",
+        "branch_preserved": true
+      }
+    ],
+    "companion_386": {
+      "status": "retargeted-to-main-remains-draft",
+      "head": "0367d9c8b194845c1e7ed0e173dd3cf7e29a5d9f",
+      "base": "main",
+      "base_sha": "ccf5c370f35f44c1951b5c1b74912434a208c8ed",
+      "draft": true,
+      "updated_at": "2026-12-01T13:42:23Z",
+      "ready_promoted": false,
+      "merged": false,
+      "current_head_qualification": "separate-pending"
+    },
+    "preserved_limits": [
+      "Original donor refs and historical evidence/source attribution retained.",
+      "Superseded donor heads are not represented as direct ancestor merges.",
+      "Original 130 ledger tasks and all history preserved; dated additions only.",
+      "Held #375/#379, original #318/#320 unresolved scope and broader release/accuracy gates remain separate."
+    ],
+    "release_ready": false,
+    "new_checkpoint_source_qualified_by_parent": false
+  },
+  "creation_checkpoints_20261201": {
+    "status": "implemented-reviewed-full-local-non-green-hosted-pending",
+    "date": "2026-12-01",
+    "scope": "Optional ordinary backend creation read checkpoints and primary-preserving cleanup",
+    "parent_pr": 380,
+    "published_parent_head": "4901acb9acb33a31f31459bb7493b90be4af907a",
+    "local_baseline": "13c550a55277b863e9a0388c2b6ef3b711ec25c5",
+    "parent_and_local_baseline_tree": "994b3a993f6c041ed656d108807d3084ce34eb5c",
+    "source_commits": [
+      {
+        "sha": "a8df83bead36731c2bbadefcbf262f330143418f",
+        "parent": "13c550a55277b863e9a0388c2b6ef3b711ec25c5",
+        "tree": "2314557b71c4745bf051f8da0ad986dd707d0bf6",
+        "purpose": "Backend read/pre-COMMIT checkpoints and primary-preserving cleanup"
+      },
+      {
+        "sha": "da38252045f96215c39cf8de6c5c2796ef575db2",
+        "parent": "a8df83bead36731c2bbadefcbf262f330143418f",
+        "tree": "c5148f9e5d5a66f8ebddb7f3907922cdf87140c4",
+        "purpose": "Windows fingerprint context preserves the primary metadata-query failure"
+      }
+    ],
+    "reviewed_source_head": "da38252045f96215c39cf8de6c5c2796ef575db2",
+    "reviewed_source_tree": "c5148f9e5d5a66f8ebddb7f3907922cdf87140c4",
+    "record": "docs/engineering/creation-checkpoints-20261201.md",
+    "spec": "docs/specs/architecture.md#ordinary-creation-read-checkpoints-2026-12-01",
+    "module_index": "docs/modules.md",
+    "api": {
+      "entrypoint": "ProjectService.create(..., *, checkpoint=None)",
+      "callback": "Callable[[int], None]",
+      "accounting": "0 checks; actual returned read lengths account bytes; rereads count separately",
+      "last_checkpoint": "Inside the existing snapshot transaction immediately before COMMIT",
+      "post_commit_checkpoint": false,
+      "callback_retained": false
+    },
+    "cleanup": "Preserve active primary BaseException through file-context exit, stage unlink, rollback, close and owned cleanup; attach fixed best-effort notes; retain uncertain state and preserve existing ownership/identity checks",
+    "authored_tests": {
+      "new_cases": 67,
+      "test_project_creation_checkpoint": 20,
+      "test_creation_cleanup_primary": 47,
+      "original_red": {
+        "failed": 62,
+        "passed": 1,
+        "source": "baseline production plus newly authored tests/helper"
+      },
+      "original_green": {
+        "passed": 63,
+        "source": "a8df83bead36731c2bbadefcbf262f330143418f"
+      },
+      "adjacent": {
+        "passed": 174,
+        "source": "a8df83bead36731c2bbadefcbf262f330143418f"
+      },
+      "windows_fingerprint_red": {
+        "failed": 2,
+        "passed": 2
+      },
+      "final_focused": {
+        "passed": 78,
+        "new_cases": 67,
+        "existing_stat_view_cases": 11,
+        "source": "da38252045f96215c39cf8de6c5c2796ef575db2"
+      },
+      "counts_additive": false
+    },
+    "independent_review": {
+      "status": "clear-within-bounded-backend-scope",
+      "earlier_source_passed": 12,
+      "final_source_passed": 16,
+      "final_composition": "12 independent controls plus the 4 authored portable Windows-branch fault cases",
+      "counts_additive": false,
+      "record": "docs/engineering/evidence/creation-checkpoints-20261201/REVIEW-da382520.md",
+      "receipt": {
+        "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+        "member": "independent/peer-final-da382520.receipt.json"
+      }
+    },
+    "other_checks": {
+      "repository_ruff": "passed",
+      "git_diff_check": "passed",
+      "schema_generation": "passed-no-generated-diff",
+      "isolated_import_binding": "passed"
+    },
+    "full_local_suite": {
+      "status": "completed-non-green",
+      "session_id": 83599,
+      "source_head": "da38252045f96215c39cf8de6c5c2796ef575db2",
+      "source_tree": "c5148f9e5d5a66f8ebddb7f3907922cdf87140c4",
+      "result": {
+        "returncode": 1,
+        "collected": 26143,
+        "passed": 25966,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 172,
+        "xfailed": 4,
+        "junit_skipped_including_xfail": 176,
+        "pytest_duration_seconds": 3091.06,
+        "runner_duration_seconds": 3100.193,
+        "all_67_new_authored_cases_passed_unskipped": true,
+        "failure": "test_a_local_unix_socket_is_not_network: AF_UNIX constructor PermissionError errno1 before bind/NetworkGuard",
+        "final_worktree_clean": true
+      },
+      "evidence": {
+        "receipt": {
+          "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+          "member": "full/receipt.json"
+        },
+        "receipt_sha256": "fa8b18144d48c4b034d22921c31b07591d4d1fd7cb0c227b8eb590d0449dd405",
+        "log": {
+          "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+          "member": "full/pytest.log"
+        },
+        "log_sha256": "9eae09ba54d8177b93d3504b18ea1ece6d6baff96e836ca5b3af80e11abc9d02",
+        "junit": {
+          "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+          "member": "full/results.xml"
+        },
+        "junit_sha256": "2644cea78c28388ab04d50ee8dc408bbde6c912610243449d61a9db5062ab59c"
+      },
+      "owner": "December 1 consolidation coordinator",
+      "finished_utc": "2026-12-01T13:50:19.129482+00:00",
+      "skip_delta": {
+        "compared_to_parent_local_full": {
+          "previous_ordinary_skips": 161,
+          "current_ordinary_skips": 172
+        },
+        "added": 11,
+        "removed": 0,
+        "classification": {
+          "missing_Pillow_site_logo_render_dependencies": 10,
+          "missing_Segno_QR_dependency": 1
+        },
+        "all_172_skips_unexecuted_in_original_full": true,
+        "prior_161_skip_and_4_xfail_reasons_unchanged": true,
+        "site_dependency_recovery": {
+          "status": "11-passed-separate-recovery-original-full-unchanged",
+          "source": "da38252045f96215c39cf8de6c5c2796ef575db2",
+          "tree": "c5148f9e5d5a66f8ebddb7f3907922cdf87140c4",
+          "selected_cases": 11,
+          "passed": 11,
+          "failed": 0,
+          "errors": 0,
+          "skipped": 0,
+          "xfailed": 0,
+          "returncode": 0,
+          "pytest_duration_seconds": 5.76,
+          "runner_duration_seconds": 6.828,
+          "finished_utc": "2026-12-01T13:56:11.242042+00:00",
+          "source_clean": true,
+          "receipt": {
+            "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+            "member": "site-recovery/receipt.json"
+          },
+          "receipt_sha256": "4866749929b65ade01af5082cb465b517561ca1e14580317c90e12b2f3ada242",
+          "log": {
+            "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+            "member": "site-recovery/pytest.log"
+          },
+          "log_sha256": "28ce46c3300829f99f8d32a47ccb267a286815ac8cb6fc17195fda6ce2487d1c",
+          "junit": {
+            "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+            "member": "site-recovery/results.xml"
+          },
+          "junit_sha256": "9778cbaa14df880fe70d3c540922e340f8d2a34fed2cd148a4bca65b5051962d",
+          "environment": {
+            "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+            "member": "site-recovery/environment.json"
+          },
+          "nodeids": {
+            "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+            "member": "site-recovery/nodeids.json"
+          },
+          "uncredited_other_ordinary_skips": 161,
+          "uncredited_xfails": 4,
+          "original_full_outcome_relabelled": false,
+          "is_full_suite": false
+        }
+      },
+      "independent_audit": {
+        "status": "counts-source-failure-and-skip-reconciliation-verified",
+        "review": {
+          "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+          "member": "full/full-review.json",
+          "sha256": "69884831905da5da3dd104f74111f15e2d51f2bc106ccee9cd8bc554a0cb93f3"
+        },
+        "summary": {
+          "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+          "member": "full/full-review-summary.md",
+          "sha256": "e407d211372bfcd4a4197b5ea0988854b04df6aee335cd7849f0ac6d972c724d"
+        },
+        "site_recovery_review": {
+          "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+          "member": "full/full-review-site-recovery.json",
+          "sha256": "fe29e95099398ffcc190cb9517365bf8ccf232c5a63d31e3b3bd5e4a78ac0a37"
+        },
+        "site_recovery_summary": {
+          "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+          "member": "full/full-review-site-recovery-summary.md",
+          "sha256": "489697b2cfa42b1e5016268e94b7871d4e785b5afc756bc59795c838eb9e3abe"
+        },
+        "recovery_selection_command_and_junit_match_exactly": true,
+        "all_67_authored_cases_pass": true,
+        "original_full_outcome_preserved": true
+      }
+    },
+    "native_windows_credit": false,
+    "native_and_parent_evidence_policy": "Portable Windows metadata fault controls do not qualify native Windows. The 22 qualified #380 jobs on head4901/tree994b establish mainccf as the base; they are not credit for this new c5148 source.",
+    "historical_donors": {
+      "318_head": "c4ace2088ce8dc9ce78a0bf3036b81096accbdb5",
+      "320_head": "6096e64d4e7b8f0ecc6af884f7d220e07790d85a",
+      "held_ancestry_imported": false,
+      "original_refs_preserved": true,
+      "closure_eligible_from_this_slice": false
+    },
+    "excluded_scopes": [
+      "GUI/CLI cancellation and adoption wiring",
+      "held-reader capabilities",
+      "explicit incomplete-project retry",
+      "checkpointed open/load",
+      "preallocated project IDs",
+      "mutable-worker adoption changes",
+      "held training/package foundations"
+    ],
+    "evidence": [
+      {
+        "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+        "member": "implementation-receipt.json"
+      },
+      {
+        "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+        "member": "windows-fingerprint-receipt.json"
+      },
+      {
+        "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+        "member": "independent/peer-a8df83be.receipt.json"
+      },
+      {
+        "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+        "member": "independent/peer-final-da382520.receipt.json"
+      }
+    ],
+    "publication": {
+      "status": "prepared-unreferenced-at-authored-prepublication-checkpoint",
+      "plan": "Review final records, then publish one bounded follow-up from qualified main using prepared source558206b5; retain original held ancestry exclusion.",
+      "qualified_base": "ccf5c370f35f44c1951b5c1b74912434a208c8ed",
+      "prepared_source_head": "558206b529c937d932baf66f41cc79aa94a3976b",
+      "prepared_source_tree": "c5148f9e5d5a66f8ebddb7f3907922cdf87140c4",
+      "refs_created": false,
+      "followup_pr": null,
+      "record_bearing_head": null,
+      "record_bearing_tree": null,
+      "source_equivalence_receipt": {
+        "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+        "member": "remote-source-verification.json"
+      },
+      "intended_branch": "feature/creation-checkpoints-20261201",
+      "actual_publication_identity_record": "Associated follow-up PR body after publication; this authored record does not contain its own future commit identity."
+    },
+    "main_merge_eligible": false,
+    "release_ready": false,
+    "next_action": "Review final source-attributed records and append-only delta, publish one bounded main-based follow-up, then qualify its exact record-bearing source; preserve non-green original full result and separate 11-pass site recovery.",
+    "qualified_parent_main": "ccf5c370f35f44c1951b5c1b74912434a208c8ed",
+    "parent_pr_status": "merged-and-qualified",
+    "parent_integration_record": "docs/engineering/consolidation-qualification-20261201.md",
+    "remote_source_preparation": {
+      "qualified_parent": "ccf5c370f35f44c1951b5c1b74912434a208c8ed",
+      "refs_created": false,
+      "mappings": [
+        {
+          "local": "a8df83bead36731c2bbadefcbf262f330143418f",
+          "remote": "1468586f9e7148ed363e5a215ed6778bc153140b",
+          "tree": "2314557b71c4745bf051f8da0ad986dd707d0bf6",
+          "parent": "ccf5c370f35f44c1951b5c1b74912434a208c8ed"
+        },
+        {
+          "local": "da38252045f96215c39cf8de6c5c2796ef575db2",
+          "remote": "558206b529c937d932baf66f41cc79aa94a3976b",
+          "tree": "c5148f9e5d5a66f8ebddb7f3907922cdf87140c4",
+          "parent": "1468586f9e7148ed363e5a215ed6778bc153140b"
+        }
+      ],
+      "evidence": {
+        "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+        "member": "remote-source-mapping.json"
+      },
+      "verification": {
+        "archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+        "member": "remote-source-verification.json"
+      },
+      "status_at_authored_checkpoint": "unreferenced-source-objects-only"
+    },
+    "current_source_hosted": {
+      "status": "pending-not-credited-from-parent",
+      "record_bearing_head": null,
+      "result": null
+    },
+    "evidence_archive": "docs/engineering/evidence/creation-checkpoints-20261201/receipts.tar.gz",
+    "evidence_index": "docs/engineering/evidence/creation-checkpoints-20261201/receipt-index.json",
+    "evidence_readme": "docs/engineering/evidence/creation-checkpoints-20261201/README.md",
+    "authored_checkpoint_phase": "prepublication; prepared objects exist but intended branch/PR not yet created",
+    "evidence_archive_sha256": "b7368d5399b15b180f2b91c60189cf8b7d14855c651de3b2bf344356a2169b69",
+    "evidence_archive_member_count": 40,
+    "evidence_index_sha256": "6f485113de9970066f775048b5c9c668d32c2febaf26ae920e4b499fec874b98"
   }
 }

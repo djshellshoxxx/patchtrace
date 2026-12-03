@@ -1,15 +1,26 @@
 # PatchTrace
 
+[![Circuit Drift Labs](site/assets/cdl-mark.svg)](https://djshellshoxxx.github.io/circuitdriftlabs/)
+
 **Compare binaries. Trace fixes. Investigate flaws.**
 
 PatchTrace is a desktop workspace for comparing two Windows x64 binaries and investigating what a patch changed. It combines Ghidriff/Ghidra static analysis with a new paired code viewer, persistent projects, manual function matching, analyst notes, optional AI interpretation, and report exports.
 
 Start with an older and newer version of the same executable, DLL, or driver. Run a comparison or import its Ghidriff JSON, inspect the changed functions, and record your conclusion. AI can suggest the purpose of a fix and possible underlying bugs, with citations back to the supplied code. A function change, matching score, or model assessment does not establish that a vulnerability exists.
 
+**Project links:** [Windows releases](https://github.com/djshellshoxxx/patchtrace/releases) · [CDL-themed showcase](https://djshellshoxxx.github.io/patchtrace/) · [Circuit Drift Labs](https://djshellshoxxx.github.io/circuitdriftlabs/) · [Wiki source pages](docs/wiki/Home.md)
+
+> The showcase is a static product page, not a browser build of the desktop application. GitHub Pages still needs its one-time **Settings → Pages → Build and deployment → GitHub Actions** enablement before that URL can be published.
+
+![PatchTrace sample workspace showing paired code, function matches, and analyst review](site/assets/screens/workspace.png)
+
+*Synthetic sample only. This view does not represent a real binary analysis or a live AI result.*
+
 ## Contents
 
 - [Download and first launch](#download-and-first-launch)
 - [Try the sample](#try-the-sample)
+- [Screenshots](#screenshots)
 - [Install the comparison backend](#install-the-comparison-backend)
 - [Compare your own binaries](#compare-your-own-binaries)
 - [Workspace and GUI controls](#workspace-and-gui-controls)
@@ -54,6 +65,20 @@ The sample requires neither Ghidra nor an AI provider.
 7. Close and reopen the project using **Open** and its project directory.
 
 This is an authored, synthetic bounds-check example with a curated finding. Its presence does not mean a live model has run or a real binary has been analyzed. Each use of Sample creates a separate persistent project; it does not overwrite an existing comparison.
+
+## Screenshots
+
+The screenshots below are generated from PatchTrace's bundled synthetic sample at 1440 × 900 (the export dialog is 1100 × 760). They show the application UI and authored data; they are not evidence of a live comparison, model response, or vulnerability.
+
+| View | What it shows |
+|---|---|
+| ![Paired code and analyst review](site/assets/screens/workspace.png) | Function matches, older and newer code, changed-line highlighting, and the analyst review panel. |
+| ![Ranked changes](site/assets/screens/ranked.png) | Deterministic change signals and ordinal attention scores for research prioritization. |
+| ![Raw bytes view](site/assets/screens/hex.png) | Offset-addressed raw bytes with differing lines highlighted. |
+| ![File metadata panel](site/assets/screens/overview.png) | Recorded hashes and read-only PE metadata for both sample files. |
+| ![Report export preview](site/assets/screens/export.png) | Exact report preview and the export privacy options. |
+
+The same current screenshots are used by the [CDL-styled showcase](https://djshellshoxxx.github.io/patchtrace/) when Pages is enabled.
 
 ## Install the comparison backend
 
@@ -386,5 +411,6 @@ The published beta passed 93 Windows tests, 91 Linux tests with two Windows-only
 | [QA record](docs/qa.md) | Repaired audit defects, test evidence, and unresolved acceptance checks. |
 | [Package audit](docs/package-audit.md) | Frozen runtime contents and dependency notice evidence. |
 | [Delivery tracker](tasks/todo.md) | Implemented milestones and remaining live acceptance. |
+| [Wiki source pages](docs/wiki/Home.md) | Structured page drafts ready to synchronize to GitHub Wiki. |
 
 UI code stays separate from ingestion, backend lifecycle, persistence, evidence, providers, and reporting. See [AGENTS.md](AGENTS.md) for contributor rules. When adding a substantial module, update the module index and applicable specification before implementing it.
