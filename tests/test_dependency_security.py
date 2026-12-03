@@ -39,10 +39,10 @@ def project():
 
 def inspected(root, *, packaging=False):
     packages = [('patchtrace', '0.1.0'), ('widget', '2.0'), ('finder', '1.2'),
-                ('rule-engine', '3.0'), ('pip', '26.2.0'), ('setuptools', '85.0')]
+                ('rule-engine', '3.0'), ('pip', '26.2'), ('setuptools', '85.0')]
     if packaging:
         packages.append(('builder', '6.2'))
-    result = {'version': '1', 'pip_version': '26.2.0',
+    result = {'version': '1', 'pip_version': '26.2',
               'environment': {'platform_system': 'Linux', 'python_version': '3.12'},
               'installed': [{'metadata': {'name': name, 'version': version}}
                             for name, version in packages]}
@@ -105,6 +105,16 @@ def test_complete_actual_inventory_preserves_owned_distribution_and_audits_all_o
     assert {d['name'] for d in result['auditable']} == {
         d['metadata']['name'] for d in inventory['installed'] if d['metadata']['name'] != 'patchtrace'}
     assert result['selected_extras'] == (['search', 'rules'] if profile == 'runtime' else ['dev', 'search', 'rules'])
+
+
+@pytest.mark.parametrize('unapproved', ['25.0.1', '26.2.1', '26.2rc1', '26.2.post1', '26.2+modified', '26.3'])
+def test_profile_inventory_refuses_other_pip_releases_and_rebuilds(scan, tmp_path, project, unapproved):
+    inventory = inspected(tmp_path)
+    inventory['pip_version'] = unapproved
+    pip = next(row for row in inventory['installed'] if row['metadata']['name'] == 'pip')
+    pip['metadata']['version'] = unapproved
+    with pytest.raises(scan.EvidenceError, match='profile pip is not the pinned audited version'):
+        scan.validate_inventory(inventory, tmp_path, project, 'runtime', 'Linux', 0)
 
 
 @pytest.mark.parametrize('mutation', [
@@ -288,7 +298,7 @@ def test_profile_pip_upgrade_precedes_resolution_and_remains_audited(scan, tmp_p
     assert names.index('profile-bootstrap-inspect') < names.index('profile-pip-upgrade')
     assert names.index('profile-pip-upgrade') < names.index('build-install')
     assert plan['profile-pip-upgrade'] == scan.pip_install(
-        scan.python_path(tmp_path, 'profile-env'), tmp_path / 'profile-pip-upgrade.json', ['pip==26.2.0'])
+        scan.python_path(tmp_path, 'profile-env'), tmp_path / 'profile-pip-upgrade.json', ['pip==26.2'])
     inventory = inspected(tmp_path)
     inventory['installed'] = [row for row in inventory['installed'] if row['metadata']['name'] != 'pip']
     with pytest.raises(scan.EvidenceError):
@@ -331,7 +341,7 @@ def test_changed_command_raw_output_is_not_a_pass(scan, tmp_path):
         scan.process_receipt(tmp_path, 'authored', argv)
 
 
-def installation_report(packages, root, *, pip_version='26.2.0'):
+def installation_report(packages, root, *, pip_version='26.2'):
     rows = []
     for name, version in packages:
         info = ({'url': root.as_uri(), 'dir_info': {'editable': True}} if name == 'patchtrace' else
@@ -377,7 +387,7 @@ def authored_evidence(scan, out, root, project, *, static=False):
         (out / 'profile-bootstrap-identity.stdout').write_bytes(
             (out / 'profile-identity.stdout').read_bytes())
         (out / 'profile-pip-upgrade.json').write_bytes(encoded(installation_report(
-            [('pip', '26.2.0')], root, pip_version='26.0')))
+            [('pip', '26.2')], root, pip_version='26.0')))
         inspect = inspected(root)
         inventory = scan.validate_inventory(inspect, root, project, 'runtime', 'Linux', 0)
         (out / 'profile-inspect.stdout').write_bytes(encoded(inspect))
@@ -483,6 +493,7 @@ def authored_repository(root):
 
     root.mkdir()
     git('init', '-q')
+    git('config', 'core.autocrlf', 'false')
     git('config', 'user.name', 'Authored control')
     git('config', 'user.email', 'authored@example.invalid')
     (root / 'src').mkdir()
@@ -532,3 +543,334 @@ def test_source_scanner_does_not_follow_tracked_outside_symlink(scan, tmp_path):
     git('commit', '-qm', 'Authored external symlink')
     with pytest.raises(scan.EvidenceError):
         scan.checked_tree(root, git('rev-parse', 'HEAD'))
+
+
+def windows_stat_views(monkeypatch, scan, path, observe=lambda view, info: None):
+    """Model CPython 3.12's two Windows stat views, with real file I/O."""
+    from types import SimpleNamespace
+
+    lstat, fstat = Path.lstat, os.fstat
+    file_id = lstat(path).st_ino
+
+    def snapshot(view, real):
+        values = {field: getattr(real, field) for field in
+                  ('st_dev', 'st_ino', 'st_mode', 'st_size', 'st_mtime_ns')}
+        values.update(st_birthtime_ns=100, st_ctime_ns=100 if view == 'path' else 200,
+                      st_file_attributes=0x20)
+        info = SimpleNamespace(**values)
+        info.st_mode &= ~0o111
+        if view == 'path' and path.suffix.lower() == '.cmd':
+            info.st_mode |= 0o111
+        observe(view, info)
+        return info
+
+    def path_view(candidate):
+        real = lstat(candidate)
+        return snapshot('path', real) if candidate == path else real
+
+    def descriptor_view(fd):
+        real = fstat(fd)
+        return snapshot('descriptor', real) if real.st_ino == file_id else real
+
+    windows = SimpleNamespace(**(vars(os) | {'name': 'nt', 'fstat': descriptor_view}))
+    monkeypatch.setattr(scan.gate, 'os', windows)
+    monkeypatch.setattr(scan, 'os', windows)
+    monkeypatch.setattr(Path, 'lstat', path_view)
+
+
+def read_authored_file(scan, path, reader, expected):
+    if reader == 'evidence':
+        assert scan.read_bytes(path, len(expected)) == expected
+    else:
+        digest, _ = scan.gate.source_blob(path, b'100644', len(expected))
+        assert digest.decode() == hashlib.sha1(
+            b'blob ' + str(len(expected)).encode() + b'\0' + expected, usedforsecurity=False).hexdigest()
+
+
+@pytest.mark.parametrize('reader', ['source', 'evidence'])
+@pytest.mark.parametrize('simulate', [False, True], ids=['host', 'windows-views'])
+def test_rewritten_cmd_bytes_are_read_without_execution(scan, tmp_path, monkeypatch, reader, simulate):
+    path = tmp_path / 'authored.cmd'
+    path.write_bytes(b'first contents')
+    raw = b'rewritten \x1a bytes\r\n'
+    path.write_bytes(raw)
+    if simulate:
+        windows_stat_views(monkeypatch, scan, path)
+    read_authored_file(scan, path, reader, raw)
+
+
+@pytest.mark.parametrize('reader', ['source', 'evidence'])
+@pytest.mark.parametrize(('view', 'field', 'change'), [
+    ('both', 'st_dev', lambda n: 0), ('both', 'st_ino', lambda n: 0),
+    ('descriptor', 'st_ino', lambda n: n + 1), ('descriptor', 'st_dev', lambda n: n + 1),
+    ('descriptor', 'st_birthtime_ns', lambda n: n + 1), ('descriptor', 'st_mtime_ns', lambda n: n + 1),
+    ('descriptor', 'st_size', lambda n: n + 1), ('descriptor', 'st_file_attributes', lambda n: n | 0x400),
+    ('path', 'st_file_attributes', lambda n: n | 0x400), ('descriptor', 'st_mode', lambda n: 0o040777),
+    ('descriptor', 'st_mode', lambda n: n ^ 0o200),
+], ids=['zero-volume', 'zero-file-id', 'file-id', 'volume', 'birthtime', 'mtime', 'size',
+        'descriptor-reparse', 'path-reparse', 'type', 'write-bit'])
+def test_windows_file_and_handle_must_identify_same_regular_file(scan, tmp_path, monkeypatch, reader,
+                                                                view, field, change):
+    path = tmp_path / 'record.cmd'
+    path.write_bytes(b'data')
+
+    def alter(observed, info):
+        if view in (observed, 'both'):
+            setattr(info, field, change(getattr(info, field)))
+
+    windows_stat_views(monkeypatch, scan, path, alter)
+    with pytest.raises(scan.EvidenceError):
+        read_authored_file(scan, path, reader, b'data')
+
+
+@pytest.mark.parametrize('reader', ['source', 'evidence'])
+@pytest.mark.parametrize(('view', 'field', 'occurrence'), [
+    ('descriptor', 'st_ctime_ns', 2), ('descriptor', 'st_ctime_ns', 3),
+    ('descriptor', 'st_ctime_ns', 4), ('path', 'st_ctime_ns', 2),
+    ('path', 'st_mode', 3),
+], ids=['during-read', 'at-reopen', 'during-reopen', 'path-ctime', 'path-execute-bit'])
+def test_windows_same_view_state_must_remain_stable(scan, tmp_path, monkeypatch, reader, view, field, occurrence):
+    path = tmp_path / 'record.cmd'
+    path.write_bytes(b'data')
+    calls = 0
+
+    def alter(observed, info):
+        nonlocal calls
+        if observed == view:
+            calls += 1
+            if calls >= occurrence:
+                setattr(info, field, getattr(info, field) ^ 1)
+
+    windows_stat_views(monkeypatch, scan, path, alter)
+    with pytest.raises(scan.EvidenceError):
+        read_authored_file(scan, path, reader, b'data')
+    assert calls >= occurrence
+
+
+@pytest.mark.parametrize('reader', ['publication', 'scanner'])
+def test_windows_final_tree_pass_rechecks_descriptor_change_time(scan, tmp_path, monkeypatch, reader):
+    root = tmp_path / 'repo'
+    git, _ = authored_repository(root)
+    path = root / 'src' / 'example.py'
+    git('commit', '--amend', '-qm', 'Authored source identity fixture')
+    sha = git('rev-parse', 'HEAD')
+    changed = False
+
+    def updated_descriptor(view, info):
+        if changed and view == 'descriptor':
+            info.st_ctime_ns += 1
+
+    windows_stat_views(monkeypatch, scan, path, updated_descriptor)
+    original = scan.gate.source_blob
+
+    def change_after_hash(entry, mode, size):
+        nonlocal changed
+        result = original(entry, mode, size)
+        before = path.stat()
+        path.write_bytes(path.read_bytes().replace(b'1', b'2'))
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        changed = True
+        return result
+
+    monkeypatch.setattr(scan.gate, 'source_blob', change_after_hash)
+    with pytest.raises(scan.EvidenceError):
+        (scan.gate.checked_source if reader == 'publication' else scan.checked_tree)(root, sha)
+    assert changed
+
+
+@pytest.mark.parametrize('reader', ['publication', 'scanner'])
+@pytest.mark.parametrize('damage', ['unknown-volume', 'unknown-file-id', 'late-reparse'])
+def test_windows_tracked_parent_identity_check(scan, tmp_path, monkeypatch, reader, damage):
+    from types import SimpleNamespace
+
+    root = tmp_path / 'repo'
+    git, _ = authored_repository(root)
+    path = root / 'src' / 'example.py'
+    git('commit', '--amend', '-qm', 'Authored directory identity fixture')
+    sha = git('rev-parse', 'HEAD')
+    windows_stat_views(monkeypatch, scan, path)
+    lstat = Path.lstat
+    original = scan.gate.source_blob
+    hashed = False
+
+    def mark_hashed(entry, mode, size):
+        nonlocal hashed
+        result = original(entry, mode, size)
+        hashed = True
+        return result
+
+    def directory_view(candidate):
+        info = lstat(candidate)
+        if candidate != path.parent:
+            return info
+        return SimpleNamespace(st_mode=info.st_mode,
+                               st_dev=0 if damage == 'unknown-volume' else info.st_dev,
+                               st_ino=0 if damage == 'unknown-file-id' else info.st_ino,
+                               st_file_attributes=0x400 if damage == 'late-reparse' and hashed else 0)
+
+    monkeypatch.setattr(Path, 'lstat', directory_view)
+    monkeypatch.setattr(scan.gate, 'source_blob', mark_hashed)
+    with pytest.raises(scan.EvidenceError):
+        (scan.gate.checked_source if reader == 'publication' else scan.checked_tree)(root, sha)
+    assert hashed == (damage == 'late-reparse')
+
+
+@pytest.mark.parametrize('reader', ['source', 'evidence'])
+@pytest.mark.parametrize('field', ['st_ctime_ns', 'st_mode'])
+def test_posix_path_and_handle_still_require_exact_state(scan, tmp_path, monkeypatch, reader, field):
+    path = tmp_path / 'record.txt'
+    path.write_bytes(b'data')
+
+    def altered_descriptor(view, info):
+        info.st_ctime_ns = 100
+        if view == 'descriptor':
+            setattr(info, field, getattr(info, field) ^ 1)
+
+    windows_stat_views(monkeypatch, scan, path, altered_descriptor)
+    scan.gate.os.name = 'posix'
+    with pytest.raises(scan.EvidenceError, match='changed at open'):
+        read_authored_file(scan, path, reader, b'data')
+
+
+@pytest.mark.parametrize('reader', ['publication', 'scanner'])
+def test_windows_tracked_content_still_matches_canonical_blob(scan, tmp_path, monkeypatch, reader):
+    root = tmp_path / 'repo'
+    git, _ = authored_repository(root)
+    git('commit', '--amend', '-qm', 'Authored source content fixture')
+    sha = git('rev-parse', 'HEAD')
+    path = root / 'src' / 'example.py'
+    path.write_bytes(path.read_bytes().replace(b'1', b'2'))
+    windows_stat_views(monkeypatch, scan, path)
+    with pytest.raises(scan.EvidenceError, match='bytes differ from canonical commit'):
+        (scan.gate.checked_source if reader == 'publication' else scan.checked_tree)(root, sha)
+
+
+@pytest.fixture(params=['scanner', 'publication'])
+def app_source_check(request, scan):
+    return scan.checked_tree if request.param == 'scanner' else scan.gate.checked_source
+
+
+def app_source_fixture(tmp_path, *, without_src=False):
+    root = tmp_path / 'repo'
+    git, _ = authored_repository(root)
+    if without_src:
+        git('mv', 'src', 'data')
+    git('commit', '--amend', '-qm', 'Authored application-source census fixture')
+    return root, git('rev-parse', 'HEAD')
+
+
+def authored_link(path, target, *, directory=False):
+    try:
+        path.symlink_to(target, target_is_directory=directory)
+    except OSError as exc:
+        if getattr(exc, 'winerror', None) == 1314:
+            pytest.skip('Windows runner lacks permission to create this fixture symlink')
+        raise
+
+
+@pytest.mark.parametrize('location', ['src-root', 'descendant'])
+def test_app_census_refuses_directory_link(scan, tmp_path, app_source_check, location):
+    root, sha = app_source_fixture(tmp_path, without_src=location == 'src-root')
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    link = root / 'src'
+    if location == 'descendant':
+        (outside / 'module.py').write_bytes(b'# Inert census fixture.\n')
+        link = link / 'alias'
+    authored_link(link, outside, directory=True)
+    with pytest.raises(scan.EvidenceError):
+        app_source_check(root, sha)
+
+
+@pytest.mark.parametrize('damage', ['untracked-python', 'reparse-directory', 'scandir-error', 'lstat-error',
+                                    'all-entry-limit', 'directory-replaced', 'late-directory-change'])
+def test_app_census_checks_every_entry(scan, tmp_path, monkeypatch, app_source_check, damage):
+    from types import SimpleNamespace
+
+    root, sha = app_source_fixture(tmp_path)
+    nested = root / 'src' / 'nested'
+    nested.mkdir()
+    (nested / 'deep').mkdir()
+    extra = nested / ('untracked.py' if damage == 'untracked-python' else 'notes.txt')
+    extra.write_bytes(b'# Authored text fixture.\n')
+    if damage == 'all-entry-limit':
+        monkeypatch.setattr(scan.gate, 'MAX_SOURCE_FILES', 3)
+    scandir, lstat = os.scandir, Path.lstat
+    visited = set()
+
+    def list_directory(path):
+        if path == nested and damage == 'scandir-error':
+            raise PermissionError('authored directory read failure')
+        visited.add(path)
+        return scandir(path)
+
+    def read_metadata(path):
+        if path == extra and damage == 'lstat-error':
+            raise PermissionError('authored metadata read failure')
+        info = lstat(path)
+        if path != nested:
+            return info
+        if damage == 'reparse-directory' or (damage == 'directory-replaced' and nested in visited) or (
+                damage == 'late-directory-change' and nested / 'deep' in visited):
+            return SimpleNamespace(st_dev=info.st_dev, st_mode=info.st_mode, st_ctime_ns=info.st_ctime_ns,
+                                   st_file_attributes=0x400 if damage == 'reparse-directory' else 0,
+                                   st_ino=info.st_ino + (damage == 'directory-replaced'),
+                                   st_mtime_ns=info.st_mtime_ns + (damage == 'late-directory-change'))
+        return info
+
+    monkeypatch.setattr(os, 'scandir', list_directory)
+    monkeypatch.setattr(Path, 'lstat', read_metadata)
+    with pytest.raises(scan.EvidenceError):
+        app_source_check(root, sha)
+
+
+@pytest.mark.parametrize('without_src', [False, True], ids=['ordinary', 'absent'])
+def test_app_census_accepts_ordinary_checkout(tmp_path, app_source_check, without_src):
+    root, sha = app_source_fixture(tmp_path, without_src=without_src)
+    if not without_src:
+        notes = root / 'src' / 'notes'
+        notes.mkdir()
+        (notes / 'readme.txt').write_bytes(b'Authored non-module fixture.\n')
+    app_source_check(root, sha)
+
+
+def test_app_census_preserves_tracked_link_outside_src(tmp_path, app_source_check):
+    root = tmp_path / 'repo'
+    git, _ = authored_repository(root)
+    (root / 'note.txt').write_bytes(b'Ordinary note.\n')
+    authored_link(root / 'note-link', Path('note.txt'))
+    git('config', 'core.symlinks', 'true')
+    git('add', 'note.txt', 'note-link')
+    git('commit', '-qm', 'Authored non-application link fixture')
+    assert git('ls-tree', 'HEAD', 'note-link').startswith('120000 blob ')
+    app_source_check(root, git('rev-parse', 'HEAD'))
+
+
+@pytest.mark.parametrize('suffix', ['.py', '.PY', '.pyw', '.PYW'])
+def test_app_census_refuses_untracked_portable_source_suffixes(scan, tmp_path, app_source_check, suffix):
+    root, sha = app_source_fixture(tmp_path)
+    (root / 'src' / ('inert' + suffix)).write_bytes(b'# Authored source; never executed.\n')
+    with pytest.raises(scan.EvidenceError, match='untracked application Python source'):
+        app_source_check(root, sha)
+
+
+@pytest.mark.parametrize('name', ['reference.py', 'reference.pyw'])
+def test_app_census_allows_tracked_data_in_source_named_directory(tmp_path, app_source_check, name):
+    root = tmp_path / 'repo'
+    git, _ = authored_repository(root)
+    directory = root / 'src' / name
+    directory.mkdir()
+    (directory / 'note.txt').write_bytes(b'Authored data; never executed.\n')
+    git('add', 'src')
+    git('commit', '-qm', 'Authored source-named directory fixture')
+    app_source_check(root, git('rev-parse', 'HEAD'))
+
+
+@pytest.mark.parametrize('suffix', ['.py', '.PY', '.pyw', '.PYW'])
+def test_app_census_accepts_committed_portable_source_suffixes(tmp_path, app_source_check, suffix):
+    root = tmp_path / 'repo'
+    git, _ = authored_repository(root)
+    (root / 'src' / ('inert' + suffix)).write_bytes(b'# Authored source; never executed.\n')
+    git('add', 'src')
+    git('commit', '-qm', 'Authored portable source suffix fixture')
+    app_source_check(root, git('rev-parse', 'HEAD'))

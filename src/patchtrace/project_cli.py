@@ -9,6 +9,7 @@ except the advisory lock file.
 from __future__ import annotations
 
 import re
+import signal
 import threading
 from argparse import ArgumentParser, Namespace, _SubParsersAction
 from collections import Counter
@@ -177,8 +178,29 @@ def _new_project(args: Namespace, command: str, make) -> int:
 
 def _create(args: Namespace, cancel: threading.Event) -> int:
     from .service import ProjectService
-    return _new_project(args, 'project create',
-                        lambda: ProjectService.create(args.older, args.newer, args.name, args.project))
+
+    interrupted = False
+
+    def request_cancel(_signum, _frame) -> None:
+        nonlocal interrupted
+        interrupted = True  # A Python signal handler can be re-entered; avoid taking the event's lock.
+
+    def checkpoint(_bytes_read: int) -> None:
+        if interrupted or cancel.is_set():
+            raise KeyboardInterrupt
+
+    previous = None
+    if threading.current_thread() is threading.main_thread():
+        prior = signal.getsignal(signal.SIGINT)
+        if prior not in (None, signal.SIG_IGN):
+            previous = signal.signal(signal.SIGINT, request_cancel)
+    try:
+        checkpoint(0)
+        return _new_project(args, 'project create', lambda: ProjectService.create(
+            args.older, args.newer, args.name, args.project, checkpoint=checkpoint))
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGINT, previous)
 
 
 def _sample(args: Namespace, cancel: threading.Event) -> int:

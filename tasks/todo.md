@@ -1,3 +1,53 @@
+## December 2 Pacific — dependency recovery and final parent evidence
+
+- [x] Reconcile all five original #312 scanner failures using actual downloaded artifacts.
+- [x] Repair literal pip provenance, Windows file identity, complete portable source census and provider request targets; preserve red controls and independent reviews.
+- [x] Pass 735 affected cases with two existing strict expected failures on source `207e9971`; retain the interrupted aggregate and failed live installation separately.
+- [x] Preserve #391's complete 26,549-case local result and independent manifest/hash reconciliation without crediting it to descendants.
+- [x] Append reviewed native research repair to existing #168, retaining original ancestry and its #391 dependency.
+- [ ] Finish record review and expected-old-head publication to existing draft #312; no new PR or force push.
+- [ ] Qualify fresh #312 scanner/QA/native/package jobs; resolve 80 static findings under the existing policy and obtain a complete installed-dependency audit.
+- [ ] Finish #391 exact-source hosted gates, merge only when eligible, then prove #389/#390 ancestry before closing those PRs; preserve refs.
+- [ ] Qualify #168's current workflows and native oracle; resolve draft readiness through a permitted capability after all concrete gates.
+- [ ] Keep #385, whole #318/#320, manual/offline/signing/accessibility and distinct L1/L2/L3 release gates open.
+
+[Current evidence](../docs/engineering/evidence/dependency312-recovery-20261202/qualification.json).
+The existing PR bodies record later publication and hosted outcomes; prior entries
+below are preserved historical checkpoints.
+
+## December 2 Pacific — desktop continuation on existing PR #391
+
+- [x] Publish the reviewed parent composition as #391; preserve both donor refs.
+- [x] Complete desktop New Project cancellation through the approved backend seam.
+- [x] Reproduce five failures; pass the final 346-case affected lane and independent ten-case replay.
+- [x] Retain original full-run SIGKILL, AF_UNIX host refusal and test-harness failure evidence.
+- [ ] Consolidate this reviewed continuation into existing #391 and finish final combined source gates.
+- [ ] Perform expected-head all-green integration, verify main and reconcile retained donors.
+- [ ] Continue approved unowned work; keep #385 and other held/manual/native/offline/signing/accuracy gates open.
+
+See the current canonical handoff and existing completion evidence record below.
+Earlier dated states are historical observations, not rewritten verdicts.
+
+## December 2 Pacific — current completion and consolidation cycle
+
+- [x] Refresh live main and recognize #387/#388/#371/#279 as already integrated.
+- [x] Preserve #389/#390 ancestry in one isolated candidate; leave donor refs intact.
+- [x] Implement and independently review CLI first-commit cancellation, ambiguous
+  release-tag refusal, backup/reconciliation primary preservation and raw-page
+  byte revalidation; retain their actual red and green source evidence.
+- [x] Keep #385's explicit reporting-contract hold and broader held scopes separate.
+- [ ] Complete record-bearing full/local and hosted Linux/Windows/Qt/native/package
+  qualification; retain the host AF_UNIX refusal as a non-green local outcome.
+- [ ] Publish one reviewed consolidation, then use the expected-head REST merge
+  only when all applicable jobs and blockers clear. Verify main tree/parents and
+  both publication holds before reconciling the fully retained donor PRs.
+- [ ] Continue the next approved, unowned milestone from the current handoff;
+  keep manual Windows, offline-runtime, signing and layer-specific accuracy open.
+
+[Current handoff](../docs/engineering/hourly-coordinator-handoff-20261129.md).
+[Source-bound evidence](../docs/engineering/evidence/completion-20261202/qualification.json).
+Older dated states below remain historical checkpoints.
+
 ## December 2 — current integration checkpoint
 
 - [x] Integrate #386 research adapter identities on main at `4be765667ba54c3cb9ed9874c6bc5df061ad8742`.
@@ -80,6 +130,10 @@ below remain source-specific history; consult current PR evidence for later stat
 
 Source, exact local evidence and remaining gates:
 `docs/engineering/primary-environment-recovery-20261129.md`.
+
+## Recipe-control feature qualification (2026-11-27)
+
+The four implementation slices are complete and independently reviewed; the combined Tier R/calibration selection passed **847 tests with 11 skips**. Three optional scikit-learn reference checks subsequently passed in the verified primary runtime; eight native-toolchain checks remain blocked. Whole-tree Ruff passed. See `docs/engineering/recipe-controls-recovery-20261127.md` for the plan, observed red/green controls and exact scope. Full/current-head hosted acceptance and guarded merge remain pending; card planning is not native recipe or accuracy qualification.
 
 ## November 27 callgraph layout completion
 

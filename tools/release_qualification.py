@@ -17,6 +17,7 @@ import stat
 import subprocess
 import threading
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
 
@@ -494,8 +495,60 @@ def qualify(api, *, sha, current_run, profile, platforms, tag, assets, current_a
     return report
 
 
+def entry_identity(info):
+    if os.name == 'nt':
+        require(positive_int(info.st_dev) and positive_int(info.st_ino), 'unknown Windows file identity')
+    return info.st_dev, info.st_ino, info.st_mode
+
+
+def directory_identity(info):
+    attributes = getattr(info, 'st_file_attributes', 0)
+    require(stat.S_ISDIR(info.st_mode) and not attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+            'source parent is not a plain directory')
+    return entry_identity(info)
+
+
 def source_state(info):
-    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    state = (*entry_identity(info), info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    if os.name == 'nt':
+        return (*state, info.st_birthtime_ns, info.st_file_attributes)
+    return state
+
+
+def windows_file_identity(info):
+    require(stat.S_ISREG(info.st_mode) and not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+            'plain Windows regular file required')
+    # Path ctime can be creation time on 3.12. Path mode can add execute bits by suffix.
+    return (info.st_dev, info.st_ino, info.st_mode & ~0o111, info.st_size, info.st_mtime_ns, info.st_birthtime_ns)
+
+
+@contextmanager
+def open_verified_file(path, before):
+    path_state = source_state(before)
+    if os.name == 'nt':
+        identity = windows_file_identity(before)
+    flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    with os.fdopen(os.open(path, flags), 'rb') as stream:
+        opened = os.fstat(stream.fileno())
+        descriptor_state = source_state(opened)
+        if os.name == 'nt':
+            require(windows_file_identity(opened) == identity, f'{path.name}: file changed at open')
+            state = (path_state, descriptor_state)
+        else:
+            require(descriptor_state == path_state, f'{path.name}: file changed at open')
+            state = path_state
+        yield stream, state
+        require(source_state(os.fstat(stream.fileno())) == descriptor_state, f'{path.name}: opened file changed')
+
+
+def checked_path_state(path):
+    before = path.lstat()
+    if os.name == 'nt' and stat.S_ISREG(before.st_mode):
+        # Reopen to see change time even if size and last-write time were restored.
+        with open_verified_file(path, before) as (_, state):
+            require(source_state(path.lstat()) == source_state(before), f'{path.name}: file replaced during recheck')
+        return state
+    return source_state(before)
 
 
 def source_blob(path, mode, size):
@@ -508,24 +561,69 @@ def source_blob(path, mode, size):
         target = os.readlink(os.fsencode(path))
         require(len(target) == size, 'tracked symlink bytes changed')
         digest.update(target)
+        state = source_state(before)
     else:
         require(stat.S_ISREG(before.st_mode) and before.st_size == size and
                 not getattr(before, 'st_file_attributes', 0) & 0x400, 'tracked file type or size changed')
         if os.name != 'nt':
             require(bool(before.st_mode & stat.S_IXUSR) == (mode == b'100755'), 'tracked executable mode changed')
-        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
-        with os.fdopen(os.open(path, flags), 'rb') as stream:
-            require(source_state(os.fstat(stream.fileno())) == source_state(before), 'tracked file changed at open')
+        with open_verified_file(path, before) as (stream, state):
             remaining = size
             while remaining:
                 chunk = stream.read(min(remaining, 1024 * 1024))
                 require(bool(chunk), 'tracked file shortened during verification')
                 remaining -= len(chunk)
                 digest.update(chunk)
-            require(not stream.read(1) and source_state(os.fstat(stream.fileno())) == source_state(before),
-                    'tracked file changed during verification')
-    require(source_state(path.lstat()) == source_state(before), 'tracked source entry was replaced')
-    return digest.hexdigest().encode('ascii'), source_state(before)
+            require(not stream.read(1), 'tracked file grew during verification')
+    require(checked_path_state(path) == state, 'tracked source entry was replaced')
+    return digest.hexdigest().encode('ascii'), state
+
+
+def app_directory_state(info):
+    return (*directory_identity(info), info.st_mtime_ns, info.st_ctime_ns)
+
+
+def app_directory_at(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return app_directory_state(info)
+
+
+def app_source_directories(root, files):
+    """Census every src entry without following links or ignoring traversal errors."""
+    source = root / 'src'
+    try:
+        initial = app_directory_at(source)
+        directories = {source: initial}
+        if initial is None:
+            require(not any(path.is_relative_to(source) for path in files), 'tracked application source is missing')
+            return directories
+        pending = [source]
+        count = 0
+        while pending:
+            directory = pending.pop()
+            expected = directories[directory]
+            require(app_directory_at(directory) == expected, 'application directory changed before enumeration')
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    count += 1
+                    require(count <= MAX_SOURCE_FILES, 'application source entry count exceeds limit')
+                    path = directory / entry.name
+                    info = path.lstat()  # Windows DirEntry.stat can omit volume/file identity.
+                    attributes = getattr(info, 'st_file_attributes', 0)
+                    require(not stat.S_ISLNK(info.st_mode) and not attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                            'application source contains a link or reparse point')
+                    if stat.S_ISREG(info.st_mode) and path.suffix.casefold() in {'.py', '.pyw'}:
+                        require(path in files, 'untracked application Python source')
+                    if stat.S_ISDIR(info.st_mode):
+                        directories[path] = app_directory_state(info)
+                        pending.append(path)
+            require(app_directory_at(directory) == expected, 'application directory changed during enumeration')
+        return directories
+    except OSError as exc:
+        raise QualificationError(f'cannot enumerate application source: {exc}') from exc
 
 
 def checked_source(root, sha):
@@ -556,20 +654,19 @@ def checked_source(root, sha):
             path = root.joinpath(*parts)
             require(path.is_relative_to(root) and path not in files, 'ambiguous canonical source path')
             for parent in (root, *reversed(path.parents[:len(parts) - 1])):
-                info = parent.lstat()
-                require(stat.S_ISDIR(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & 0x400,
-                        'source parent is not a plain directory')
-                identity = (info.st_dev, info.st_ino, info.st_mode)
+                identity = directory_identity(parent.lstat())
                 require(parent not in directories or directories[parent] == identity, 'source parent was replaced')
                 directories[parent] = identity
             actual, state = source_blob(path, mode, size)
             require(actual == oid, 'tracked source bytes differ from canonical commit')
             files[path] = state
-        require(all(source_state(path.lstat()) == state for path, state in files.items()),
+        application = app_source_directories(root, files)
+        require(all(checked_path_state(path) == state for path, state in files.items()),
                 'tracked source changed before verification finished')
         for parent, identity in directories.items():
-            info = parent.lstat()
-            require((info.st_dev, info.st_ino, info.st_mode) == identity, 'source parent changed during verification')
+            require(directory_identity(parent.lstat()) == identity, 'source parent changed during verification')
+        require(all(app_directory_at(path) == state for path, state in application.items()),
+                'application directory changed before source verification finished')
     except (OSError, ValueError, UnicodeError) as exc:
         raise QualificationError('canonical source bytes cannot be verified: ' + str(exc)[:500]) from exc
     require(command([*git, 'rev-parse', '--verify', 'HEAD'], cwd=root).decode().strip() == sha,

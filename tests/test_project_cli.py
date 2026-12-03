@@ -5,18 +5,23 @@ Inputs are the synthetic PE fixture; nothing here runs an engine. Evidence class
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import shutil
+import signal
 import struct
 import subprocess
 import sys
+from argparse import Namespace
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
 
-from patchtrace import cli
+from patchtrace import cli, ingestion, project_cli
 from patchtrace.cli_commands import discover
 from patchtrace.models import AnalysisRun
 from patchtrace.persistence import ProjectLock, ProjectStore
@@ -302,13 +307,128 @@ def test_a_project_directory_that_is_a_regular_file_is_refused_and_untouched(inp
 def test_ctrl_c_while_a_project_is_created_rolls_it_back_and_exits_5(inputs, tmp_path, capsys, monkeypatch):
     root = tmp_path / 'proj'
 
-    def interrupted(self, project):
-        raise KeyboardInterrupt()  # the first Ctrl+C lands after both inputs are copied, before the snapshot is saved
+    def interrupted(self, project, **kwargs):
+        raise KeyboardInterrupt  # Direct exception injection after both inputs are copied.
     monkeypatch.setattr(ProjectStore, 'save', interrupted)
     code, doc, err = jrun(['project', 'create', '--older', inputs[0], '--newer', inputs[1], '--project', root], capsys)
     assert code == 5 and doc['command'] == 'project create' and doc['status'] == 'cancelled'
     assert 'Traceback' not in err and not (root / 'project.sqlite3').exists() and not (root / 'artifacts').exists()
     assert not root.exists() or [p.name for p in root.rglob('*')] == [LOCK]
+
+
+@pytest.fixture
+def previous_sigint_handler():
+    def previous(signum, frame):
+        raise KeyboardInterrupt
+
+    original = signal.signal(signal.SIGINT, previous)
+    try:
+        yield previous
+    finally:
+        signal.signal(signal.SIGINT, original)
+
+
+def test_create_sigint_uses_the_next_read_checkpoint(inputs, tmp_path, capsys, monkeypatch, previous_sigint_handler):
+    root = tmp_path / 'project'
+    arguments = ['project', 'create', '--older', inputs[0], '--newer', inputs[1], '--project', root]
+    original_read = ingestion._read
+    delivered = Event()
+    originals = tuple(map(sha, inputs))
+
+    def interrupt_read(stream, size, checkpoint):
+        if stream.name == str(inputs[1]) and not delivered.is_set():
+            signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGINT)
+            delivered.set()
+        return original_read(stream, size, checkpoint)
+
+    monkeypatch.setattr(ingestion, '_read', interrupt_read)
+    code, doc, err = jrun(arguments, capsys)
+    assert delivered.is_set() and signal.getsignal(signal.SIGINT) is previous_sigint_handler
+    assert code == 5 and doc['command'] == 'project create' and doc['status'] == 'cancelled'
+    assert doc['result'] is None and 'Traceback' not in err
+    assert tree(root) == {} and tuple(map(sha, inputs)) == originals
+    assert jrun(arguments, capsys)[0] == 0
+
+
+@pytest.mark.parametrize('timing', ['before-commit', 'after-commit', 'after-commit-failure'])
+def test_create_sigint_uses_the_first_snapshot_commit_boundary(
+    inputs, tmp_path, capsys, monkeypatch, previous_sigint_handler, timing,
+):
+    root = tmp_path / 'project'
+    delivered = []
+    original_prune = ProjectStore._prune_history
+    original_save = ProjectStore.save
+
+    def prune(store, digest, project_id):
+        original_prune(store, digest, project_id)
+        if timing == 'before-commit':
+            assert store.connection.in_transaction
+            signal.raise_signal(signal.SIGINT)
+            delivered.append(timing)
+
+    def save(store, project, **kwargs):
+        saved = original_save(store, project, **kwargs)
+        assert not store.connection.in_transaction
+        signal.raise_signal(signal.SIGINT)
+        delivered.append(timing)
+        if timing == 'after-commit-failure':
+            raise OSError(errno.EIO, 'injected storage error')
+        return saved
+
+    if timing == 'before-commit':
+        monkeypatch.setattr(ProjectStore, '_prune_history', prune)
+    else:
+        monkeypatch.setattr(ProjectStore, 'save', save)
+    code, doc, err = jrun(['project', 'create', '--older', inputs[0], '--newer', inputs[1], '--project', root], capsys)
+    assert delivered == [timing] and signal.getsignal(signal.SIGINT) is previous_sigint_handler
+    assert 'Traceback' not in err
+    if timing == 'before-commit':
+        assert (code, doc['status'], doc['result']) == (5, 'cancelled', None)
+        assert tree(root) == {}
+    else:
+        with ProjectService.open(root, maintenance=False) as reopened:
+            assert tuple(a.sha256 for a in reopened.project.artifacts) == tuple(map(sha, inputs))
+            if timing == 'after-commit':
+                assert (code, doc['status'], doc['result']['project_id']) == (0, 'complete', reopened.project.id)
+            else:
+                assert (code, doc['status'], doc['result']) == (2, 'failed', None)
+                assert doc['error'] == 'PT-STORAGE: project cannot be created (injected storage error)'
+
+
+def test_create_respects_ignored_sigint(inputs, tmp_path, capsys, monkeypatch):
+    root = tmp_path / 'project'
+    original_save = ProjectStore.save
+
+    def save(store, project, **kwargs):
+        assert signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+        signal.raise_signal(signal.SIGINT)
+        return original_save(store, project, **kwargs)
+
+    monkeypatch.setattr(ProjectStore, 'save', save)
+    previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        arguments = ['project', 'create', '--older', inputs[0], '--newer', inputs[1], '--project', root]
+        assert jrun(arguments, capsys)[0] == 0
+        assert signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+def test_create_checks_an_explicit_cancellation_event_off_the_main_thread(inputs, tmp_path, monkeypatch):
+    root = tmp_path / 'project'
+    cancel = Event()
+    cancel.set()
+
+    def unexpected_preflight(*args):
+        pytest.fail('the preflight ran after cancellation')
+
+    monkeypatch.setattr(project_cli, '_check_new_directory', unexpected_preflight)
+    args = Namespace(action='create', older=inputs[0], newer=inputs[1], name='', project=root, json=True)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with pytest.raises(KeyboardInterrupt):
+            executor.submit(project_cli.dispatch, args, cancel).result(timeout=10)
+    assert not root.exists()
 
 
 # --- sample -------------------------------------------------------------------------------------------------

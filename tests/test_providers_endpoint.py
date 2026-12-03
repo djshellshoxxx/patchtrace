@@ -1,8 +1,10 @@
 """Endpoint validation of the AI provider configuration (SPEC-41 R8 to R11, section 3)."""
 import ipaddress
+import threading
 
 import pytest
 
+from patchtrace import providers
 from patchtrace.providers import ProviderConfig, ProviderError
 
 ACCEPT = [
@@ -24,13 +26,15 @@ REJECT = [
     ('ollama', 'http://[::ffff:8.8.8.8]:11434'),
     ('ollama', 'http://localhost:99999'),
     ('ollama', 'http://localhost:11434?x=1'),
+    ('ollama', 'http://localhost:11434/tenant?'),
+    ('openai', 'https://api.example.com/v1#'),
     ('openai', 'http://localhost/v1'),
     ('openai', 'https://api.example.com/v1 '),
     ('vllm', 'https://api.example.com/v1'),
 ]
 REJECT_IDS = ['ollama-short-v4', 'ollama-any-addr', 'ollama-mapped-dotted', 'ollama-mapped-hex',
-              'ollama-mapped-public', 'ollama-bad-port', 'ollama-query', 'openai-http', 'openai-space',
-              'unknown-kind']
+              'ollama-mapped-public', 'ollama-bad-port', 'ollama-query', 'ollama-empty-query', 'openai-empty-fragment',
+              'openai-http', 'openai-space', 'unknown-kind']
 
 
 @pytest.mark.parametrize('kind,endpoint', ACCEPT, ids=ACCEPT_IDS)
@@ -42,6 +46,32 @@ def test_endpoint_accept_matrix(kind, endpoint):
 def test_endpoint_reject_matrix(kind, endpoint):
     with pytest.raises(ProviderError, match='PT-PROVIDER'):
         ProviderConfig(kind, endpoint, 'fixture')
+
+
+@pytest.mark.parametrize('kind,base', [('ollama', 'http://127.0.0.1:11434'), ('openai', 'https://api.example.com')])
+@pytest.mark.parametrize('delimiter', ['?', '#'], ids=['empty-query', 'empty-fragment'])
+def test_empty_endpoint_delimiter_refused_before_exchange(monkeypatch, kind, base, delimiter):
+    def unexpected_exchange(request, cancel):
+        pytest.fail(f'unexpected request selector {request.selector!r}')
+
+    monkeypatch.setattr(providers, '_exchange', unexpected_exchange)
+    with pytest.raises(ProviderError, match='no credentials, query, or fragment'):
+        config = ProviderConfig(kind, base + '/tenant' + delimiter, 'fixture')
+        providers.request_completion(config, 'system', '{}', threading.Event())
+
+
+@pytest.mark.parametrize('kind,base,suffix', [
+    ('ollama', 'http://127.0.0.1:11434', '/api/chat'),
+    ('openai', 'https://api.example.com', '/chat/completions'),
+])
+@pytest.mark.parametrize('full_path', [False, True], ids=['append-suffix', 'existing-suffix'])
+def test_encoded_endpoint_delimiters_preserved_in_request_selector(kind, base, suffix, full_path):
+    prefix = '/tenant%3Fone%23two'
+    endpoint = base + prefix + (suffix if full_path else '') + '/'
+    config = ProviderConfig(kind, endpoint, 'fixture')
+    request = providers._build_request(config, 'system', '{}')
+    assert request.selector == prefix + suffix
+    assert request.full_url == base + prefix + suffix
 
 
 def _loopback_cpython_312(address):

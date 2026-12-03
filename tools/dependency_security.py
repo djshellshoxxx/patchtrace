@@ -30,7 +30,7 @@ MAX_JSON = 16 * 1024 * 1024
 MAX_ITEMS = 5000
 MAX_DEPTH = 64
 PINS = {'pip-audit': '2.10.1', 'ruff': '0.17.5'}
-PROFILE_PIP_PIN = '26.2.0'
+PROFILE_PIP_PIN = '26.2'
 WORKFLOW = '.github/workflows/dependency-security.yml'
 PLATFORMS = {'ubuntu-latest': 'Linux', 'windows-latest': 'Windows'}
 EXTRAS = {'runtime': ['search', 'rules'], 'packaging': ['dev', 'search', 'rules']}
@@ -69,14 +69,9 @@ def read_bytes(path, limit=MAX_JSON):
         require(stat.S_ISREG(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & 0x400,
                 f'{path.name}: evidence must be a regular file')
         require(info.st_size <= limit, f'{path.name}: evidence size limit exceeded')
-        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
-        with os.fdopen(os.open(path, flags), 'rb') as stream:
-            require(gate.source_state(os.fstat(stream.fileno())) == gate.source_state(info),
-                    f'{path.name}: evidence changed at open')
+        with gate.open_verified_file(path, info) as (stream, state):
             raw = stream.read(limit + 1)
-            require(gate.source_state(os.fstat(stream.fileno())) == gate.source_state(info),
-                    f'{path.name}: evidence changed during read')
-        require(gate.source_state(path.lstat()) == gate.source_state(info), f'{path.name}: evidence was replaced')
+        require(gate.checked_path_state(path) == state, f'{path.name}: evidence was replaced')
         require(len(raw) <= limit, f'{path.name}: evidence size limit exceeded')
         return raw
     except OSError as exc:
@@ -270,23 +265,19 @@ def checked_tree(root, sha):
         total += size
         require(total <= gate.MAX_SOURCE_BYTES and path not in files, 'source tree limit or duplicate path')
         for parent in (root, *reversed(path.parents[:len(parts) - 1])):
-            info = parent.lstat()
-            identity = (info.st_dev, info.st_ino, info.st_mode)
-            require(stat.S_ISDIR(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & 0x400,
-                    'source parent is not a plain directory')
+            identity = gate.directory_identity(parent.lstat())
             require(parent not in parents or parents[parent] == identity, 'source parent was replaced')
             parents[parent] = identity
         actual, state = gate.source_blob(path, mode, size)
         require(actual == oid, 'actual source bytes differ from canonical commit')
         files[path] = state
-    require(all(gate.source_state(path.lstat()) == state for path, state in files.items()),
+    application = gate.app_source_directories(root, files)
+    require(all(gate.checked_path_state(path) == state for path, state in files.items()),
             'source bytes changed during verification')
     for parent, identity in parents.items():
-        info = parent.lstat()
-        require((info.st_dev, info.st_ino, info.st_mode) == identity, 'source parent changed during verification')
-    # An untracked module could be packaged or scanned without belonging to this source SHA.
-    for count, path in enumerate((root / 'src').rglob('*.py'), 1):
-        require(count <= gate.MAX_SOURCE_FILES and path in files, 'untracked application Python source')
+        require(gate.directory_identity(parent.lstat()) == identity, 'source parent changed during verification')
+    require(all(gate.app_directory_at(path) == state for path, state in application.items()),
+            'application directory changed before source verification finished')
     require(gate.command([*git, 'rev-parse', '--verify', 'HEAD'], cwd=root).decode().strip() == sha,
             'source HEAD changed during verification')
     return tree

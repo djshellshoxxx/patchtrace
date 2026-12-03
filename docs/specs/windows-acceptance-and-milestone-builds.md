@@ -258,6 +258,23 @@ support. All parsed JSON numbers must remain finite, including exponent overflow
 inside otherwise unused metadata. Distinct platform artifacts must have distinct
 artifact IDs; one archive cannot qualify two platform results.
 
+For Windows regular files, bind the opened descriptor to a plain, non-reparse
+path using nonzero volume and file IDs, size, last-write time, creation time and
+mode (apart from the execute bits Windows synthesizes from the path suffix).
+CPython 3.12 can report creation time in path `st_ctime_ns` and change time
+in descriptor `st_ctime_ns`. Compare complete identity snapshots within each
+view, including descriptor change time, before and after reading. Reopen the path
+to recheck both snapshots at the end of the read and in the final whole-tree
+pass. Require plain, non-reparse parent directories with known Windows volume
+and file IDs both during traversal and at the final parent check. POSIX retains
+its exact path/descriptor state checks. Qualifying this behavior on Windows
+requires a native run on the candidate source.
+
+Publication and dependency qualification share the bounded application-source
+enumeration described in [dependency security qualification](dependency-security-qualification.md).
+Each verifier must refuse linked or unreadable application directories and
+untracked Python modules before returning a successful source check.
+
 ### 1.3 Verification after each release
 
 Replace `<TAG>` and `<SHA>`. Use an empty directory for downloads.
@@ -268,8 +285,8 @@ gh release view "<TAG>" --repo djshellshoxxx/patchtrace \
   --json tagName,isPrerelease,targetCommitish,assets \
   --jq '{tagName,isPrerelease,targetCommitish,assets:[.assets[].name]}'
 
-# Tag must peel to the reviewed SHA
-git ls-remote --tags origin "refs/tags/<TAG>^{}"
+# Require the plain tag ref, then compare the peeled SHA when present and the plain SHA otherwise.
+git ls-remote --tags origin "refs/tags/<TAG>" "refs/tags/<TAG>^{}"
 
 # Download and verify both artifacts
 gh release download "<TAG>" --repo djshellshoxxx/patchtrace --dir "<EMPTY_DIR>"
@@ -288,6 +305,15 @@ Test-Path .\extract\PatchTrace\PatchTrace.exe, .\extract\PatchTrace\file-invento
 ```
 
 Then compare the digest with the Actions artifact of the same run (`gh run download <RUN_ID> -n PatchTrace-windows-x64`), and record in `docs/qa.md`: tag, peeled SHA, run URL and number, both sizes, both SHA-256 values. If publishing returned 403, record the Actions artifact and "release not published".
+
+The offline verifier takes the `git ls-remote` listing for both the plain tag
+ref and its peeled form. Repeated identical ref/SHA records are equivalent to
+one record. Different SHAs for the same ref make the listing ambiguous and
+produce input exit 2, regardless of row order. The expected tag must have a
+plain ref record. With that record present, the verifier uses the peeled SHA
+when supplied (annotated tag) and otherwise uses the plain SHA (lightweight
+tag). A missing plain ref, including a listing with only the peeled line for
+the expected tag, fails `commit:peeled` with `PT-REL-COMMIT-MISMATCH` and exit 3.
 
 ---
 

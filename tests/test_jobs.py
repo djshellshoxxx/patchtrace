@@ -13,7 +13,7 @@ from liveness_support import cancel_when_started, heartbeat_code, heartbeat_stop
 from patchtrace import backend, jobs
 from patchtrace.backend import BackendConfig, quarantine_failed_run, run_comparison
 from patchtrace.diagnostics import redact_log
-from patchtrace.jobs import run_process
+from patchtrace.jobs import ProcessResult, run_process
 from patchtrace.models import Artifact, ComparisonProject
 
 
@@ -170,6 +170,27 @@ def test_failure_quarantines_without_publishing(fake_runtime, body):
     assert not (root / 'runs' / run.id).exists()
     assert not project.runs
     assert run.raw_path is None
+
+
+@pytest.mark.parametrize('reason', ['output-limit', 'unsafe-output-path', 'output-check-failed'])
+@pytest.mark.parametrize('during_process', [True, False])
+def test_output_rejection_retains_distinct_reason_and_partial_report(fake_runtime, monkeypatch, reason,
+                                                                   during_process):
+    root, _package, project, config = fake_runtime
+
+    def stopped_process(argv, **_kwargs):
+        raw = Path(argv[argv.index('--output-path') + 1])
+        (raw / 'partial.md').write_text('diagnostic only', encoding='utf-8')
+        return ProcessResult(returncode=0, reason=reason if during_process else None, log_tail='')
+
+    monkeypatch.setattr(backend, 'run_process', stopped_process)
+    monkeypatch.setattr(backend, '_output_error', lambda _: None if during_process else reason)
+    path, run = run_comparison(config, project, root, threading.Event(), lambda _: None)
+    assert run.status == 'failed' and f'[{reason}]' in run.error
+    assert (path / 'failure.txt').read_text(encoding='utf-8') == run.error
+    assert (path / 'raw' / 'partial.md').read_text(encoding='utf-8') == 'diagnostic only'
+    assert run.raw_path is None and not project.runs
+    assert not (root / 'runs' / run.id).exists()
 
 
 def test_input_hash_change_fails_before_child(fake_runtime):

@@ -29,6 +29,28 @@ timeout/output-limit state, and raw-output digests. Missing timing or receipts
 older than 24 hours cannot supply current qualification; historical evidence
 remains available for review without being counted as a current pass.
 
+Apply the [source identity checks](windows-acceptance-and-milestone-builds.md)
+to canonical tracked bytes and bounded receipt reads. On Windows verify plain
+regular-file identity across path and descriptor views, preserve each view's own
+mode and timestamps, and recheck descriptor change time even when the last-write
+time is restored. Recheck every tracked entry at the end of the scan. Receipt
+validation still requires exact bytes, size limits and recorded digests.
+
+Both source verifiers must enumerate every entry under `src` before accepting
+the checkout. Refuse a linked or reparse-point source root or descendant, refuse
+a Python module missing from the committed tree, and propagate directory-read
+and metadata errors. Bound the entire enumeration to 50,000 descendant entries,
+including directories and non-Python files. Check each directory's identity
+and modification timestamps at entry, exit and completion. A minimal checkout
+may omit `src` when the commit contains no entries there. Canonical links outside
+`src` retain their existing literal-link checks.
+
+The portable source census treats regular files ending in `.py` or `.pyw`,
+case-insensitively, as Python source. CPython's Windows loader also imports
+`.pyw`; Linux qualification must not accept a source tree that gains an untracked
+module when used on Windows. A plain directory is traversed regardless of its
+suffix, so a directory named `reference.py` containing tracked data remains valid.
+
 ## Actual installed Python dependency closure
 
 Create a fresh isolated environment per native OS/profile. Runtime installs
@@ -43,11 +65,20 @@ of that resolution; it is not treated as a lock file.
 The runner's isolated Python 3.12 environment can bootstrap a vulnerable pip.
 Before resolving any product requirements, capture that interpreter and pip
 inventory, then upgrade pip from the declared PyPI index to the fixed, pinned
-26.2.0 wheel. Retain its install command/report, provenance and both before/after
+26.2 wheel. Retain its install command/report, provenance and both before/after
 inventories. Require the final pip identity and wheel digest to match that
 report, and include final pip in the complete dependency audit. The pre-upgrade
 bootstrap version is context, never a clean or excluded audit result; a missing
 upgrade receipt or residual old pip blocks qualification.
+
+The pin uses the published wheel's literal metadata version `26.2`. The previous
+`26.2.0` installer selector resolved that same release, but the actual install
+report, `pip inspect` and distribution metadata all report `26.2`. Keep exact
+receipt-to-inventory comparisons and wheel-origin/digest requirements; do not
+introduce prefix matching, accept a prerelease/local rebuild, rewrite retained
+receipts, or exempt pip from the final audit. Python's release-segment matching
+rules allow omitted trailing zeroes in a selector; they do not authorize changing
+the observed evidence. See the [version specification](https://packaging.python.org/en/latest/specifications/version-specifiers/#version-matching).
 
 Require all installed distributions, including transitive/bootstrap packages,
 to be uniquely represented. Only the one patchtrace distribution may be
