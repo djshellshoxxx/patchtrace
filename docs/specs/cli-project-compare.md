@@ -28,6 +28,15 @@ Wraps `ProjectService.create`. Both files are copied into `DIR/artifacts/<sha256
 
 - Refusals (exit 2): `project directory already contains a project` when `DIR/project.sqlite3` exists (the wording and code of `acquire fetch --project`); `the project directory must be absent or empty` for any other non-empty directory (the desktop's rule, `persistence.creation_directory_available`); every refusal the service raises, with its message (`PT-INPUT: ...` for a missing, unreadable, non-PE or non-AMD64 file, `PT-STORAGE: ...` when the directory cannot be created).
 - Rollback: when the second input is refused, the copy of the first input, the `artifacts` directory and the database are removed by the service. The directory itself may remain holding only `.patchtrace.lock`; the service never unlinks a lock inode (unlinking would let two later writers lock different files). A retry into the same directory works.
+- Ctrl+C on the main thread requests cooperative cancellation through the ordinary creation checkpoints in
+  SPEC-01. The CLI checks for a request before destination preflight and the service checks through the last
+  checkpoint immediately before the first snapshot COMMIT. A request observed at a checkpoint exits 5
+  with `status: cancelled` and `result: null`, using the service's owned-file rollback. An operation already
+  inside a filesystem or SQLite call reaches the next available checkpoint once that call returns. Additional
+  Ctrl+C presses make the same request. After the final checkpoint, a successful commit still returns its normal
+  success receipt, and a storage failure retains its ordinary error. The prior SIGINT handler is restored when
+  the leaf exits. An explicit cancellation event still reaches the checkpoints when the leaf runs off the main
+  thread, when the prior handler is unknown, or when SIGINT is already ignored.
 - Identical inputs are not refused: the service records an `identical` run and the result says `identical: true`.
 - Result: `project` (absolute directory), `project_id`, `name`, `revision`, `identical`, `artifacts` (older first; each `side`, `name`, `size`, `sha256`).
 - Text: one line per artifact (`older: NAME SHA256 (SIZE bytes)`), `project: DIR (id ID)`, and a closing line that the inputs were copied and verified, not executed or modified.
@@ -79,6 +88,14 @@ cancellation and attaches a fixed, path-free `PT-STORAGE` exception note that st
 not claim cleanup succeeded. Successful publication returns without inspecting or removing the former
 staging pathname, which no longer belongs to that completed copy. Staging cleanup must not delete or
 modify the source project or final destination, and no incomplete copy is reported as verified.
+
+If closing the temporary SQLite backup connection also fails while a backup error or cancellation is
+already in flight, the original outcome remains authoritative; a fixed, path-free note records the
+secondary close failure. A close failure after an otherwise successful SQLite copy prevents publication
+and attempts owned-stage cleanup through the normal failure path, with the existing fixed note if cleanup fails.
+Cleanup diagnostics are best effort: an overridden `add_note`, malformed exception notes, or another
+cleanup failure must not replace the original error or cancellation. If stage cleanup cannot finish,
+the incomplete stage remains unverified and the original project is preserved.
 
 ### 3.7 `project swap PROJECT --confirm [--json]`
 

@@ -26,6 +26,19 @@ Code-line evidence navigation (next/previous hunk, evidence jump, line anchors) 
 * `render_page(page, representation) -> RenderedPage(text, caption, copy_text, byte_count)`.
 * `compare.byte_diff_mask(older, newer) -> tuple[int, ...]`.
 
+### Fixed-offset desktop paging (2026-12-02)
+
+After artifact verification, the desktop submits Hex, Binary and Base64 page reads and formatting to one
+coalescing `TaskRunner` lane rather than doing file I/O on the GUI thread. The GUI supplies only verified readers,
+immutable scalar request values and the already inspected PE overview; workers never receive Qt widgets,
+project services or SQLite objects. A new page, scope, representation, match, project, orientation or inspection
+supersedes the previous request. While a request is pending, the old displayed bytes and their copy eligibility
+are cleared. Only a result matching the complete current context may update the views; failure leaves an
+explicit unavailable message. Redisplaying the same page checks the touched blocks again before restoring
+the display or copy eligibility. Page clamping retains the existing longest-side behavior and announces the
+requested page. Paired physical-offset alignment remains a separate opt-in worker and fixed-offset paging
+does not alter its bytes or provenance. Closing the window cancels pending requests before closing readers.
+
 ### RD-F03: bounded insertion-aware raw offsets (`raw-offset-align/1`, 2026-11-01)
 
 This is an opt-in backend API in `representations/alignment.py`; `byte_diff_mask` and all existing consumers
@@ -134,4 +147,4 @@ Reads use `clip=False`, so a file that changed, shrank or was swapped surfaces `
 
 ## Not covered
 
-PE parsing and the RVA map (separate worker), UI widgets, asynchronous scheduling and goto-RVA/goto-offset controls (the UI composes `file_range` and `function_rva`).
+PE parsing and the RVA map (separate worker), UI widgets and goto-RVA/goto-offset controls (the UI composes `file_range` and `function_rva`).
