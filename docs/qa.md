@@ -1,3 +1,54 @@
+## December 2 Pacific — interrupted receipt and PE inspection cycle
+
+The completed receipt cleanup repair is preserved in Git commit
+`0cf0eeff0ada032de84bb1b3468717de6239b701`, tree
+`de215015af759631e887d30bcb6a293b0012d339`, exactly matching independently
+reviewed local 2ce95e8d. Final local qualification passed **376 tests with one
+optional psutil skip**, 377 distinct cases in seven modules, with no failures,
+errors or xfails. Whole-project Ruff, canonical-source verification and the
+publication hold passed. Independent real competing writers and exception
+controls passed. Parent substitution and moved staging remain unresolved.
+
+The additional PE VERSIONINFO work is **unfinished draft work** at equivalent
+code commit `3ccd0d0a97ce0d5972f3666033142ec70ee1954f`, tree
+`c2ee36b7824ef0a2bdeb052a1c03b38606976229`, matching local b538f4b5.
+It preserves readable facts, reports unbacked declared tails as partial, and
+invalidates metadata cache v3 while retaining historical rows. Three failures
+were reproduced; the 66-case priority parser/SQLite-reopen/Qt lane passed.
+Completed module legs account for 653 passes and two skips; four interrupted
+modules remain unqualified. These selections overlap. Independent review
+requested repairs for zero/small read budgets that still falsely report
+malformed data. That proposed followup was **not applied or tested**.
+
+The first per-module setup fault was a missing basetemp parent, which was
+corrected without product changes. Monolithic exit137 and four later child-9
+attempts have no completed JUnit qualification and remain recorded. A fresh
+strict dependency scan also stopped at product installation (-9) after ten
+successful setup commands. One measured uncached diagnostic on alternate storage
+also stopped at -9. The kill origins remain unestablished; no final installed
+closure or advisory audit exists. The prior pinned static result remains
+79 findings; no post-PE scan or policy waiver is claimed.
+
+The execution host then became explicitly unavailable. REST Git-data publication
+could preserve the captured committed diffs: both reconstructed trees exactly
+match their previously observed local Git trees. No unexecuted cap design was
+added to production. New raw local evidence was not uploaded before the outage;
+its continued local availability is unknown. Prior committed archives remain
+unchanged. This record reports observed results and limits, not a recovered raw
+archive or final-source qualification.
+
+Parent #391 now has successful full Linux and Windows QA and the complete
+Linux/Windows Qt matrix. Windows full reports 26,342 passed / 204 skipped /
+three xfailed, plus successful runner packaging/install smoke. Native Linux and
+downstream package consumers remain pending. #168's stock/corrected producer jobs
+passed their expected controls; corrected ZIP bytes were verified before the
+outage, whereas later stock/Windows-native artifact receipts remain metadata/log
+only. These source identities do not qualify this descendant.
+
+[Source mapping, exact outcomes, blockers and continuation plan](engineering/evidence/dependency312-recovery-20261202/interrupted-inspection-qualification.json).
+Keep the existing #312 draft, all review findings and publication holds. Earlier
+dated observations below remain unchanged.
+
 ## December 2 Pacific — runtime recovery and default-sort followup
 
 Reviewed and composed implementation `5029bd81e01ce69667676287bfaf55f1714b80cb`

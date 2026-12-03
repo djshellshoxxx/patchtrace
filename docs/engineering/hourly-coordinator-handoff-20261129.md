@@ -1,5 +1,89 @@
 # Hourly coordinator: initial trial checkpoint
 
+## Current interrupted inspection checkpoint — December 2 Pacific
+
+**Start from existing draft PR #312.** The previous published head was
+`dbbe86c32b57a62361089ec9f9194ab0cea92629`. Prepared equivalent code now consists of
+reviewed receipt commit `0cf0eeff0ada032de84bb1b3468717de6239b701` followed by
+unfinished PE commit `3ccd0d0a97ce0d5972f3666033142ec70ee1954f`.
+Their trees exactly match local 2ce95e8d and b538f4b5 respectively. This record
+precedes its own publication; read #312 for the actual later checkpoint head.
+The local executor explicitly became unavailable. New raw local evidence was
+not uploaded before the outage; recover it if possible, and do not pretend this
+summary replaces it. Older dbbe86c3/c090d08f evidence archives remain durable.
+
+RQ-00 cleanup is approved: preserve the primary exception/traceback and collision
+cause, show cleanup-only failures, preserve published bytes and propagate
+interruptions. The final 377-case selection has 376 passes and one optional
+psutil skip; independent competing-writer and no-site controls passed. Do not
+redo this implementation. Parent substitution and moved-staging defects remain:
+a direct shared-publisher substitution would narrow supported capabilities.
+The held #150 lineage is not authorization to import its whole branch.
+
+PE VERSIONINFO now marks unreadable declared tails partial while preserving
+readable facts, and cache identity 4 bypasses old v3 rows without deleting them.
+**Independent review still requests changes.** A fully backed valid resource
+with budget 0 reports unbacked/unreadable; budgets 6/20 inside the root key add
+a false malformed diagnostic. Reproduce and repair these cap-only paths. Keep
+logical node/parent boundaries distinct from the available read prefix, so an
+observed invalid header, a fully read unterminated key or a known invalid child
+length still reports malformed. Do not blindly apply the unexecuted proposal;
+no followup edit or test completed before the outage.
+
+PE implementation paths are `pe_overview/version_info.py`, `cache.py`, SPEC-51
+`docs/specs/pe-version-authenticode.md`, and tests
+`test_pe_version_info.py`, `test_pe_metadata_cache_qt.py`,
+`test_pe_meta_compare.py`. Keep the existing v2 manifest-cache regression exact.
+The 66 priority cases and ten independent focused tests passed, but broader
+qualification is incomplete. Twenty-four completed module legs account for
+653 passes/two skips after the test-only v4 envelope correction; do not add
+overlapping selections.
+
+Recollect the four remaining modules on final frozen source:
+`test_pe_manifest.py` (earlier inventory141),
+`test_pe_metadata_cache.py` (53),
+`test_pe_overview_export_names.py` (5), and
+`test_pe_resources.py` (52). The 251-case inventory was taken on stable 2ce95e8d
+and is planning evidence only. Run exact IDs in fresh groups of at most 8, isolate
+costly/failing-boundary cases, retain start/call/finish events and JUnit, and
+reconcile every collected ID once. A kill identifies and stops its lane.
+Create ordinary-retention temp parents first; /var/tmp and /tmp share storage.
+No source, assertion, timeout or result weakening. The attempted runner write
+was unconfirmed at disconnection.
+
+The fresh runtime dependency install at 22c74160 failed -9 after ten successful
+setup commands. One uncached copied-environment diagnostic also failed -9 despite
+measured storage/memory headroom. Neither ran a complete inventory/advisory audit;
+both 16-item install reports are resolver plans. No cache bypass code change is
+justified. The earlier strict static result remains 79 findings; rerun exact final
+source when supported, without suppression/waivers.
+
+Parent #391 stays fd050299 / tree 7498d745, checkout 81313426: full Linux and Windows
+QA and every Qt shard are successful. Windows runner EXE/portable/NSIS installation
+checks passed. At 05:51 UTC Linux native raw-cache was running; native clean,
+windows-validate and linux-package were queued. These parent checks never qualify
+the changed #312 source. #168 stays c1b2dbf1 draft / tree 2991266b: stock/corrected
+producer jobs succeeded with their intended positive/red controls; direct
+producer checkout c1b2 differs from native/QA synthetic 58aff. It has no downstream
+differential workflow job. Current other QA/native/packages remain incomplete.
+After outage, later artifact metadata is not actual ZIP interior verification.
+
+**Execution-ready successor:** Restore a usable executor and fetch the actual
+#312 head, this handoff and the linked record. Finish the bounded cap repair,
+independent review, missing test IDs, exact-source guards and raw evidence recovery.
+Keep prior approved implementations and historical failures intact. Refresh only
+current #391/#312/#168 heads, ownership, checks and artifacts. Merge #391 promptly
+only when all applicable exact-source jobs/reviews clear, with expected-head REST
+and `[no release] [no deploy]` in both actual title and body; verify main tree/parents
+before reconciling #389/#390, preserving refs. Keep #312 draft until its known review
+and strict security gates clear. Qualify #168 separately; GraphQL readiness remains
+incompatible with REST-only rules. Continue the next evidenced approved task after
+these blockers. No target execution, release, tag or deployment. Keep #385, whole
+#318/#320, production quarantine and manual Windows/offline/signing/accessibility/
+distinct L1/L2/L3 acceptance.
+
+[Detailed interrupted-cycle record](evidence/dependency312-recovery-20261202/interrupted-inspection-qualification.json).
+
 ## Current runtime followup — December 2 Pacific
 
 Existing #312 was append-only published at `c090d08f7d02b90cfb4349557700c19e2a25251d`,

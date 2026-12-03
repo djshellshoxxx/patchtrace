@@ -1,3 +1,22 @@
+## December 2 Pacific — preserve interrupted inspection work
+
+- [x] Independently review and qualify RQ-00 cleanup error preservation: 376 passes and one optional skip on exact integrated source.
+- [x] Preserve the committed receipt and PE diffs through exact Git-tree reconstruction after the execution host became unavailable.
+- [x] Reproduce unbacked VERSIONINFO and stale-v3 cache defects; verify the focused parser, real SQLite reopen, production worker and Signing tab path.
+- [ ] Complete the independent PE cap-edge review: zero budget, header/key truncation, genuine unterminated keys and structural parent boundaries. The proposed repair is unapplied.
+- [ ] Recollect and qualify all 251 cases in the four interrupted PE modules on final frozen source, with exact per-case accounting and no weakened tests.
+- [ ] Recover and archive new raw local receipts if the workspace returns; the new Git record preserves observations but is not their raw archive.
+- [ ] Resolve receipt parent identity/moved staging while preserving platform and filesystem support; keep held #150 lineage separate.
+- [ ] Finish current exact-source hosted/native/package gates, strict static policy and a complete installed-closure audit. Repeated -9 processes grant no audit acceptance.
+- [ ] Merge #391 only after all applicable checks/reviews clear using expected-head REST and both holds; verify main/donor ancestry before reconciling #389/#390.
+- [ ] Keep #312 draft and incomplete PE review blocked; qualify #168 separately and use only a permitted readiness mechanism.
+- [ ] Preserve #385, whole #318/#320, production quarantine and manual/offline/signing/accessibility plus distinct L1/L2/L3 gates.
+
+[Interrupted-cycle record](../docs/engineering/evidence/dependency312-recovery-20261202/interrupted-inspection-qualification.json).
+The previous #312 recovery was published at dbbe86c3. This entry precedes the
+new checkpoint publication; the PR body records its actual head. Earlier dated
+tasks below retain their historical state.
+
 ## December 2 Pacific — complete runtime diagnostics and sorting slice
 
 - [x] Reproduce and repair missing-current KB resume, malformed BinDiff path and private probe-workspace failures; verify preserved data and recovery.
