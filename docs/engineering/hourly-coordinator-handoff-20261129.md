@@ -1,5 +1,52 @@
 # Hourly coordinator: initial trial checkpoint
 
+## Current desktop continuation — December 2 Pacific
+
+Use existing [PR #391](https://github.com/djshellshoxxx/patchtrace/pull/391) and branch
+`integration/verified-completion-20261202`; do not create a replacement PR.
+The previous published head `38f0a2371ea1283af21cbe39d730580ad3e88934` contains both
+retained #389/#390 ancestries. The independently reviewed desktop continuation
+is local `d6618a23636a08fe797db16514bd3d9f1c74b336`, tree `bed10ceecc77f63643598ca7316dcf70200dcd91`.
+This entry precedes its own publication: the PR body is authoritative for the
+later record-bearing head/tree and actual gate results.
+
+Desktop New Project now uses the existing backend cancellation checkpoints.
+A cancel observed by the final checkpoint reports Cancelled, follows owned
+cleanup and preserves the current project; a later cancel retains the committed
+directory without adoption. Normal success closes the worker service before
+GUI-thread open. Actual storage/close errors stay visible. Window close waits
+for cleanup. Only `ui.py`, the UI contract and a focused regression module change.
+The final affected selection passed **346 tests**; independent exact-source
+replay passed **10** (overlapping). Preserve original **5 failed / 5 passed**
+and the first **345 passed / 1 test-proxy failure**; the latter repair only gave
+the proxy the standard `read()` default. Ruff and whitespace checks passed.
+
+The parent-tree full run was killed with exit 137 after 140 seconds, with no
+final totals/JUnit. Its last active stress case passed alone; the signal source
+is unestablished. The exact-tree AF_UNIX probe still fails at socket construction
+before application code. Both raw bundles are in the existing completion evidence
+folder. Earlier queued hosted runs and parent-tree shard observations are not
+final desktop-inclusive qualification. No test or skip policy was weakened.
+The completed six parent-tree shards passed 1,534 cases with one Windows-only
+skip; the next shard paused before test launch to freeze the combined source.
+All 438 stress cases are included in that partial count. The original audit
+collector's import-path failure and corrected 26,539-ID inventory remain retained.
+
+**Execution-ready successor:** Refresh PR #391's exact head, main and latest
+comments once. Reuse this implementation and its independent review; do not redo
+the desktop slice or another branch census. Finish actual-source local collection/
+bounded suite evidence and fresh hosted Linux/Windows QA, repeated Qt, native
+backend and package producer/consumer checks. Preserve original failed, killed,
+skipped and source-specific outcomes. Repair only demonstrated failures on this
+same PR. When all applicable jobs are green and no blocker remains, use REST
+merge with the fresh expected head and `[no release] [no deploy]` in both actual
+title and body; verify resulting main tree/parents and donor ancestry before
+closing #389/#390. Keep original refs. Update these existing records with the
+verified integration outcome, then select the next approved unowned milestone.
+#385's reporting contract, #318/#320 held whole scopes, manual Windows/offline/
+signing and separate L1/L2/L3 accuracy gates remain open. No target execution,
+new transmissions, release or deployment is authorized by this checkpoint.
+
 ## Current completion cycle — December 2 Pacific
 
 Observed main: `fa7d0420538348a512c2c0a00714027250d00f58`. Review/source checkpoint: `a99a258728f94ff05bce00fbd0aec2f66412e782`, tree `3d282fe12a8d81298f9aea5c8898edb9ff38c4b0`.

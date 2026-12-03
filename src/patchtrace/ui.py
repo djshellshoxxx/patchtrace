@@ -53,6 +53,7 @@ from .gui.qt.codediff import clear_selections, compose_selections, row_selection
 from .gui.qt.host import PanelHost
 from .gui.qt.project_adoption import adopt_project, project_path_hint, recent_projects
 from .gui.qt.theme import DARK
+from .input_readers import InputReadError
 from .interpretation import interpret, system_prompt
 from .offline_bundle import inspect_offline_bundle, install_offline_bundle
 from .persistence import creation_directory_available
@@ -1904,16 +1905,30 @@ class MainWindow(QMainWindow):
         # SQLite connections remain in their owner thread. Creation closes before GUI-thread adoption.
         args = (Path(dialog.older.text()), Path(dialog.newer.text()), dialog.name.text().strip(), Path(dialog.root.text()))
         def create(cancel, event):
-            service = ProjectService.create(*args)
+            def checkpoint(_bytes_read: int) -> None:
+                if cancel.is_set():
+                    raise InputReadError('cancelled')
+
+            try:
+                service = ProjectService.create(*args, checkpoint=checkpoint)
+            except InputReadError as exc:
+                if exc.reason != 'cancelled':
+                    raise
+                if getattr(exc, '__notes__', ()):
+                    event('Creation cleanup reported a problem. Staged files or resources may remain.')
+                return None
             root = service.root
             service.close()
             return root
         def adopt(root):
-            if self.worker and self.worker.cancel.is_set():
+            if root is None:
+                self.job_label.setText('Cancelled · project creation stopped')
+                self.logs.appendPlainText('Project creation cancelled.')
+            elif self.worker and self.worker.cancel.is_set():
                 self.job_label.setText('Cancelled · created project retained without opening')
                 self.logs.appendPlainText(f'Project creation finished before cancellation. Retained directory: {root}')
-                return
-            self.set_service(ProjectService.open(root))
+            else:
+                self.set_service(ProjectService.open(root))
         self.start_job('Creating project', create, adopt)
 
     def acquisition_dialog(self):

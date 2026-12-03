@@ -205,5 +205,165 @@
         "sha256": "e473c1704289f42e1a150e0e779b9e3e4ca02784f9235c038828f3fe268104f3"
       }
     ]
+  },
+  "desktop_creation_followup": {
+    "recorded_at_utc": "2026-12-03T03:14:20.873796+00:00",
+    "reviewed_local_head": "d6618a23636a08fe797db16514bd3d9f1c74b336",
+    "reviewed_local_tree": "bed10ceecc77f63643598ca7316dcf70200dcd91",
+    "published_parent": "38f0a2371ea1283af21cbe39d730580ad3e88934",
+    "integration_pr": "https://github.com/djshellshoxxx/patchtrace/pull/391",
+    "intended_integration_branch": "integration/verified-completion-20261202",
+    "authoring_branch": "feature/desktop-creation-cancellation-20261202",
+    "status": "reviewed-local-followup-awaiting-combined-record-bearing-qualification",
+    "changed_runtime": "src/patchtrace/ui.py: New Project only; shared Worker policy unchanged",
+    "contract": "docs/specs/ui.md#cancel-desktop-project-creation",
+    "behavior": [
+      "Use existing ordinary creation checkpoints for worker Event cancellation through the final pre-COMMIT check.",
+      "Cancellation before the initial snapshot follows backend owned-file rollback, keeps the current project/preferences, and reports Cancelled without a modal.",
+      "Only fixed cleanup diagnostic text crosses the worker boundary; cancellation returns None, success returns a Path.",
+      "Late cancellation retains the committed project without adoption; normal success closes the worker-owned service before GUI-thread reopen.",
+      "Real creation, non-cancellation input, and close errors remain visible even after a cancel request; window close waits for worker cleanup."
+    ],
+    "verification": {
+      "baseline_red": {
+        "runtime_source": "38f0a2371ea1283af21cbe39d730580ad3e88934",
+        "failed": 5,
+        "passed": 5,
+        "note": "Initial authored test version; later fixture-only read default repair retained separately."
+      },
+      "first_changed_runtime": {
+        "passed": 345,
+        "failed": 1,
+        "note": "Reader test proxy omitted standard read() default count; corrected test harness only, no production change."
+      },
+      "final_affected": {
+        "passed": 346,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 46.89,
+        "command": "QT_QPA_PLATFORM=offscreen PYTHONPATH=<checkout>/src python -m pytest -q tests/test_ui_project_creation_cancellation.py tests/test_ui.py tests/test_gui_creation_retry.py tests/test_gui_project_adoption.py tests/test_gui_host_seam.py tests/test_ui_backend_progress.py tests/test_project_creation_checkpoint.py tests/test_project_creation_stat_views.py tests/test_creation_cleanup_primary.py tests/test_project_store_constructor_cleanup.py tests/test_audit116_create_rollback.py tests/test_project_cli.py",
+        "log": "desktop-creation-qualified.log",
+        "junit": "desktop-creation-qualified.xml"
+      },
+      "independent_replay": {
+        "reviewer": "integration_inventory",
+        "source": "d6618a23636a08fe797db16514bd3d9f1c74b336",
+        "passed": 10,
+        "failed": 0,
+        "seconds": 4.53,
+        "command": "QT_QPA_PLATFORM=offscreen PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 python -m pytest -p no:cacheprovider -q tests/test_ui_project_creation_cancellation.py",
+        "evidence": "Direct independent tool transcript; no separate saved raw replay log.",
+        "review": "No blocking source finding on the exact clean commit/tree."
+      },
+      "checks": [
+        "Whole-repository Ruff passed",
+        "Staged whitespace check passed",
+        "Dependency consistency passed",
+        "Schema generation with explicit checkout PYTHONPATH passed without schema diff"
+      ],
+      "limits": "Overlapping selections, not additive or full-suite totals; offscreen authored PE/SQLite tests are not native Windows/manual acceptance.",
+      "environment_observation": "First schema-generator invocation lacked source PYTHONPATH and exited 1 before importing PatchTrace; corrected explicit source binding succeeded. Tool transcripts retain both observations."
+    },
+    "archive": {
+      "path": "desktop-creation-results.zip",
+      "sha256": "5fd292dcf0baf2a18e29a3a0614e7a8662f6cbc747ca967dbff8d6250e49ce2a",
+      "files": [
+        {
+          "name": "desktop-creation-red.log",
+          "bytes": 11595,
+          "sha256": "ae51c2cbd5b37b7587bc55790b6af9fd096efb6495c21265282784cb25e29028"
+        },
+        {
+          "name": "desktop-creation-red.xml",
+          "bytes": 13424,
+          "sha256": "b11560a3b335d532fca18f06b90b092f5f40846a6e672d00ccbe1a3c4f3d1cb8"
+        },
+        {
+          "name": "desktop-creation-green.log",
+          "bytes": 4173,
+          "sha256": "7737176ef0abdcc25da771370bf1f5775b1fb3bad1d1d0e637c206efd5e87f50"
+        },
+        {
+          "name": "desktop-creation-green.xml",
+          "bytes": 54136,
+          "sha256": "45d8dad48761b8caafb06e0e0f1355311e9437afac80f5ae5d49af1d2e3682f6"
+        },
+        {
+          "name": "desktop-creation-qualified.log",
+          "bytes": 421,
+          "sha256": "40e99f30ab9a035e9e05b519e59ca610ec015f4e084af12d2a9fdf72b624c2db"
+        },
+        {
+          "name": "desktop-creation-qualified.xml",
+          "bytes": 50568,
+          "sha256": "3ce92d1959eeb92fb31e32ab81cbffdaed5da0eb34b22cb0ad8f06de8a5efeac"
+        },
+        {
+          "name": "desktop-creation-handoff-20261202.md",
+          "bytes": 2875,
+          "sha256": "2b53aebcb4a8df328d80d32769af6e052b332439f9b8392f39de12eb52fd70f1"
+        }
+      ]
+    },
+    "final_combined_gates": "Pending; the associated PR records actual later published head/tree, current-source full/hosted/platform/package outcomes and any guarded merge."
+  },
+  "published_parent_qualification": {
+    "local_head": "8d32e6e52ae90d99fda71af714e7d9d5cc7d0148",
+    "published_head": "38f0a2371ea1283af21cbe39d730580ad3e88934",
+    "complete_tree": "1527c91699b0b4a27d176750ccd6428cb6138094",
+    "independent_final_review": "All 29 changed-file blob identities and archived member digests/counts checked; no blocking source or record finding.",
+    "full_local": {
+      "exit": 137,
+      "outcome": "incomplete SIGKILL",
+      "seconds": 140,
+      "progress_glyphs": 353,
+      "final_totals": null,
+      "junit": null,
+      "signal_origin": "unestablished",
+      "last_observed_fixture": "tests/stress/test_gui_stress_theme.py::test_sixty_theme_switches_during_a_load_keep_every_surface_on_one_variant",
+      "isolated_last_fixture": {
+        "passed": 1,
+        "seconds": 7.58,
+        "peak_rss_kib": 156828
+      },
+      "af_unix_probe": {
+        "failed": 1,
+        "seconds": 0.85,
+        "cause": "EPERM at first AF_UNIX constructor before product guard; baseline and isolated stdlib reproduce, AF_INET construction succeeds"
+      },
+      "evidence_archive": "interrupted-full-8d32e6e5.tar.gz",
+      "evidence_sha256": "ec215dc87ca8c4d3269dd70b86a74443f1c9ed72789b6bd0296f6e5029969ea9"
+    },
+    "hosted_at_followup": {
+      "qa_run": 47023888456,
+      "native_run": 47023888628,
+      "state": "Both workflows queued, no observed test job start; preserve later actual state in PR ledger.",
+      "merge_ref": "047d54405a1d3a06c8411c76b6e7591074399f85",
+      "runner_checkout_observed": false
+    },
+    "bounded_local_followup": {
+      "default_collection": {
+        "unique_ids": 26539,
+        "modules": 999,
+        "skips": 0,
+        "errors": 0,
+        "exit": 0,
+        "seconds": 17.19,
+        "peak_rss_kib": 570448
+      },
+      "completed_shards": 6,
+      "completed_unique_ids": 1535,
+      "passed": 1534,
+      "skipped": 1,
+      "skip_reason": "Windows-only msdelta.dll",
+      "stress_subset": "All 438 stress cases passed; these overlap the 1,534 passes.",
+      "stopping_reason": "Intentional source-freeze boundary: shard 07 paused before pytest launch; no active pytest terminated.",
+      "outcome": "partial predecessor-source coverage, not a final combined full pass",
+      "initial_collector_error": "Audit launcher sys.path[0] caused two tests.* import errors; original exit 2 preserved, launcher corrected to match python -m pytest checkout entry.",
+      "evidence_archive": "parent-sharded-8d32e6e5.tar.xz",
+      "evidence_sha256": "5e4d522f7e68df9d6a24e41a90cd61d9c159524cb5f443dc1aa783e050775d09",
+      "archive_scope": "All 56 source/command/collection/phase/JUnit/result/disposition files, unchanged; generated Hypothesis cache directories omitted from archive and retained locally."
+    }
   }
 }

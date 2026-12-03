@@ -1,3 +1,36 @@
+## December 2 Pacific — desktop cancellation continuation
+
+Reviewed source `d6618a23636a08fe797db16514bd3d9f1c74b336` (tree `bed10ceecc77f63643598ca7316dcf70200dcd91`), based on
+PR #391 head `38f0a2371ea1283af21cbe39d730580ad3e88934`, completes the desktop New Project
+cancellation seam with real offscreen workers, authored PE reads and SQLite.
+The original runtime reproduced **5 failed / 5 passed**. The first changed-runtime
+selection was **345 passed / 1 failed** because the test reader proxy lacked
+`read()`'s default count; correcting only that fixture produced **346 passed,
+zero failures/errors/skips** in 46.89 seconds. An independent ten-case replay
+passed in 4.53 seconds and source review found no blocker. Counts overlap. Ruff
+and whitespace checks passed. No schema, global Worker or held retry API changed.
+
+The earlier parent-tree full suite remains **incomplete, SIGKILL / exit 137**
+after 140 seconds. It printed 353 progress glyphs, not terminal totals, and no
+JUnit completion. Its last observed theme-stress test passed in isolation
+(7.58 seconds); no signal origin is established. The exact-tree AF_UNIX test
+still fails at the first socket constructor before the product guard, also
+reproduced by baseline and isolated stdlib probes. Original logs and diagnostics
+are retained in `engineering/evidence/completion-20261202/interrupted-full-8d32e6e5.tar.gz`.
+Six sequential predecessor-tree shards subsequently completed **1,534 passes and
+one Windows-only skip**, including all 438 stress cases. A deliberate pause
+stopped the next shard before pytest launch, preserving the completed results.
+This remains partial old-source coverage; the final combined inventory/suite
+starts separately. `parent-sharded-8d32e6e5.tar.xz` retains original collector
+import errors, the corrected 26,539 unique IDs, shard plan and actual receipts.
+
+Final combined source full/hosted/native/package and guarded integration remain
+pending at this record. Use the existing PR body for later source-bound receipts;
+earlier queued workflows and parent-tree shards are not final-source passes.
+The original desktop red/non-green/final logs and XML are in
+`engineering/evidence/completion-20261202/desktop-creation-results.zip`.
+Existing holds and manual/native/offline/signing/accuracy limits remain open.
+
 ## December 2 Pacific — reviewed completion candidate
 
 Current-main discovery was `fa7d0420538348a512c2c0a00714027250d00f58`;

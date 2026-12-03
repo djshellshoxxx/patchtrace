@@ -1,3 +1,16 @@
+## December 2 Pacific — desktop continuation on existing PR #391
+
+- [x] Publish the reviewed parent composition as #391; preserve both donor refs.
+- [x] Complete desktop New Project cancellation through the approved backend seam.
+- [x] Reproduce five failures; pass the final 346-case affected lane and independent ten-case replay.
+- [x] Retain original full-run SIGKILL, AF_UNIX host refusal and test-harness failure evidence.
+- [ ] Consolidate this reviewed continuation into existing #391 and finish final combined source gates.
+- [ ] Perform expected-head all-green integration, verify main and reconcile retained donors.
+- [ ] Continue approved unowned work; keep #385 and other held/manual/native/offline/signing/accuracy gates open.
+
+See the current canonical handoff and existing completion evidence record below.
+Earlier dated states are historical observations, not rewritten verdicts.
+
 ## December 2 Pacific — current completion and consolidation cycle
 
 - [x] Refresh live main and recognize #387/#388/#371/#279 as already integrated.
