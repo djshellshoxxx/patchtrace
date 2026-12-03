@@ -32,7 +32,13 @@ from pe_rsrc_builder import (
 )
 
 from patchtrace.intelligence.csaf.identity import read_version_info
-from patchtrace.pe_overview.resources import DEFAULT_RESOURCE_LIMITS, ResourceLimits, parse_resources
+from patchtrace.pe_overview.metadata import inspect_metadata
+from patchtrace.pe_overview.resources import (
+    DEFAULT_RESOURCE_LIMITS,
+    ResourceLimits,
+    parse_resources,
+    read_leaf,
+)
 from patchtrace.pe_overview.version_info import (
     FixedFileInfo,
     VersionString,
@@ -112,6 +118,30 @@ def test_duplicate_keys_are_kept_in_file_order(tmp_path):
 def test_trailing_padding_after_the_root_is_ignored(tmp_path):
     block, codes = one(tmp_path, version_blob(strings=standard_strings()) + bytes(40))
     assert block.status == 'ok' and codes == set()
+
+
+def test_version_leaf_with_unbacked_tail_preserves_facts_and_reports_partial(tmp_path):
+    blob = version_blob(strings=standard_strings(), translations=[(0x409, 0x4B0)])
+    declared_size = len(blob) + 0x1000
+    data, _ = rsrc_pe(tree({RT_VERSION: {1: {LANG_EN_US: Data(blob, size=declared_size)}}}))
+    with open_pe(tmp_path, data) as pe:
+        inventory = parse_resources(pe.ctx, pe.smap, pe.resource.rva, pe.resource.size)
+        (leaf,) = inventory.leaves
+        assert leaf.size == declared_size < DEFAULT_RESOURCE_LIMITS.max_version_bytes
+        assert pe.smap.rva_to_file_ranges(leaf.rva, leaf.size) is None
+        readable = read_leaf(pe.ctx, pe.smap, leaf, DEFAULT_RESOURCE_LIMITS.max_version_bytes)
+        assert readable.startswith(blob) and len(readable) < leaf.size
+        metadata = inspect_metadata(pe.reader, pe.overview)
+
+    (block,) = metadata.version.blocks
+    assert block.fixed.file_version == (1, 0, 0, 1)
+    assert values(block)['FileVersion'] == '1.0.0.1'
+    assert block.translations == ('040904B0',)
+    assert block.status == metadata.status == 'partial'
+    assert block.warnings == ('version_block_malformed',)
+    serialized = json.loads(json.dumps(metadata.to_dict()))
+    assert serialized['status'] == serialized['version']['blocks'][0]['status'] == 'partial'
+    assert {warning['code'] for warning in serialized['warnings']} == {'version_block_malformed'}
 
 
 def test_absent_version_resource_gives_an_empty_set(tmp_path):
@@ -297,7 +327,7 @@ def test_an_empty_leaf_is_malformed(tmp_path):
 
 def test_a_leaf_over_the_byte_cap_is_read_up_to_the_cap(tmp_path):
     block, codes = one(tmp_path, version_blob(strings=standard_strings()) + bytes(100_000))
-    assert 'version_over_cap' in codes and block.status == 'partial'
+    assert codes == {'version_over_cap'} and block.status == 'partial'
     assert block.fixed.file_version == (1, 0, 0, 1) and len(block.strings) == 7
 
 
@@ -306,10 +336,12 @@ def test_a_structure_cut_by_the_byte_cap_keeps_the_parsed_prefix(tmp_path):
     assert block.fixed is not None and 'version_over_cap' in codes and block.status == 'partial'
 
 
-def test_declared_size_far_beyond_the_file_is_clipped_to_the_cap(tmp_path):
+def test_leaf_with_a_huge_declared_size_can_stop_at_the_unbacked_boundary_before_the_cap(tmp_path):
     root = tree({RT_VERSION: {1: {0: Data(GOOD, size=0xFFFFFFF0)}}})
-    (block,) = read(tmp_path, root)[0].blocks
+    info, codes = read(tmp_path, root)
+    (block,) = info.blocks
     assert block.fixed is not None and values(block)['FileVersion'] == '1.0.0.1'
+    assert block.status == 'partial' and codes == {'version_block_malformed'}
 
 
 def test_only_sixteen_blocks_are_read(tmp_path):

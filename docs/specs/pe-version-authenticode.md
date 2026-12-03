@@ -96,7 +96,24 @@ expanded by the old manifest parser. Both the cache-key version and the envelope
 version change. Reopening a project reparses its verified bytes; old cache rows
 remain preserved as historical records and cannot supply current inspection facts.
 
-All additive. New frozen slotted dataclasses in `pe_overview/models.py`; `PeOverview` gains optional fields defaulting to `None` or `()`. Persisted metadata-cache JSON carries `overview_version: 3` (constant `OVERVIEW_VERSION`); the public metadata shape is unchanged.
+### VERSIONINFO readable backing
+
+An RT_VERSION data entry declares its byte extent independently of the
+inner VERSIONINFO root length. If the reader returns fewer bytes than the
+smaller of that extent and the version byte limit, report
+`version_block_malformed`. A usable root in those bytes is `partial` and still
+supplies its readable fixed and string facts. A complete root may be followed by
+fully backed padding. When a read reaches the byte limit on a larger declared
+resource, report `version_over_cap`. A larger declaration with a readable prefix
+ending before the limit gets only the backing diagnostic for the read. An absent
+resource has no block. A zero-length leaf is `malformed`, and a nonempty leaf
+with no readable bytes is `unreadable`.
+
+Metadata cache version 4 preserves older rows as history. Current inspection
+reparses verified bytes because an older result could report an unqualified
+version block. Only complete results qualify for reuse under §7.6.
+
+All additive. New frozen slotted dataclasses in `pe_overview/models.py`; `PeOverview` gains optional fields defaulting to `None` or `()`. Persisted metadata-cache JSON carries `overview_version: 4` (constant `OVERVIEW_VERSION`); the public metadata shape is unchanged.
 
 ### 7.1 Models
 

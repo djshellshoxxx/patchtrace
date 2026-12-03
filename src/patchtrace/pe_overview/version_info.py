@@ -117,8 +117,11 @@ def _block(ctx: Ctx, smap: SectionMap, leaf: ResourceLeaf, limits: ResourceLimit
     if not data and leaf.size:
         ctx.warn('version_block_malformed', 'version data is not backed by file bytes')
         return VersionBlock(leaf, None, (), (), 'unreadable', ('version_block_malformed',))
-    parser = _Parser(data, leaf.size > limits.max_version_bytes, limits)
+    short_read = len(data) < min(leaf.size, limits.max_version_bytes)
+    parser = _Parser(data, leaf.size > limits.max_version_bytes and not short_read, limits)
     usable = parser.run()
+    if short_read:
+        parser.flag('version_block_malformed')
     if parser.capped:
         parser.flag('version_over_cap')
     for code in parser.warnings:
