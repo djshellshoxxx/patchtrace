@@ -1,3 +1,53 @@
+## December 2 Pacific — recovered inspection source qualified locally
+
+The recovered implementation is independently approved at final integration
+`f04e19056bb3e9ef1459dff8d3a9fe92ba48452a`, tree `f601d1ca1bdc4318851079d2daafbaa37b2570bb`. All implementation, test and specification blobs match
+reviewed author f4f3848b; only five historical record paths differ. The receipt
+cleanup repair preserves the primary error and traceback, while the completed
+PE repair distinguishes cap-only truncation from unbacked or malformed nodes,
+checks string/translation value extents and visible two-byte lengths, preserves
+readable facts, and refreshes stale v3 cache results using identity 4 without
+deleting old rows. Real SQLite reopen, production inspection worker and Qt paths
+are included. Earlier changes-requested reviews and failing controls remain raw
+history; their parser findings are resolved on this final source.
+
+The complete affected local selection has **1,310 passed / 3 skipped**, **1,313
+distinct cases across 35 modules**, with no failures, errors, missing IDs,
+duplicates or unfinished cases. The 28 PE modules contribute 934 passes/two native
+Windows skips; seven receipt/release/security-tool modules contribute 376 passes
+and one optional psutil skip. These two module selections are disjoint. The four
+previously interrupted PE modules were rerun on final source; prior d107 or
+earlier subset totals are not added. Whole-project Ruff, whitespace, canonical
+source and publication-hold checks passed; schema generation produced no diff.
+This is affected local qualification, not a new full-repository or native
+Windows run.
+
+Both unmodified live dependency profile audits completed on earlier recovered
+source `334b299cdba92dd1b389788c8f68f2b81a0ed68a`, tree `4bf7caa6ced9b2e307f4455bf3d1b383422bc932`: runtime audited all 17 third-party
+distributions and packaging all 32, with no reported vulnerabilities or skips.
+All15 required commands in each profile passed, installed closure/origins/wheel
+digests were independently reconciled, and pip check passed. Packaging includes
+the same 17 runtime pairs, so the counts are not additive. These are exact-source
+local audits; they do not grant final f04 or hosted acceptance. The fresh strict
+static scan on final f04 **still fails with 79 findings**. No policy, waiver,
+suppression or assertion was weakened. Earlier -9/137 attempts remain failed,
+with causes unestablished.
+
+The execution host returned; existing worktrees were restored from preserved
+Git objects and raw workspace receipts were recovered. The historical outage
+record below is unchanged. The new raw archive is `inspection-recovery-results.zip`,
+8,584,173 bytes, SHA256 `d72be99d39d8b2a2657b2f4497b9c2bebd748d90a2d181acff042392fd7ccca0`; its manifest and member
+hashes are independently verified. Parent #391 now has successful full Linux
+and Windows QA, the complete Qt matrix and all seven native jobs. Package/fresh
+consumer gates still govern its merge. Sibling #168's stock/corrected producer
+ZIPs and Windows native-clean artifact are byte-verified; separate acceptance
+remains open. Neither parent nor sibling results qualify this descendant.
+
+[Final source, raw evidence and exact remaining gates](engineering/evidence/dependency312-recovery-20261202/inspection-recovery-qualification.json).
+Existing #312 remains draft, with strict-static, hosted and receipt parent-race
+blocks. All owner exclusions and release/manual/accuracy gates remain in force.
+The PR body records the later record-bearing publication identity.
+
 ## December 2 Pacific — interrupted receipt and PE inspection cycle
 
 The completed receipt cleanup repair is preserved in Git commit

@@ -90,6 +90,7 @@ class VersionInfoSet:
 @dataclass(frozen=True, slots=True)
 class _Node:
     end: int
+    logical_end: int
     value_length: int
     key: str
     key_cut: bool
@@ -113,20 +114,23 @@ def parse_version_info(ctx: Ctx, smap: SectionMap, inventory: ResourceInventory,
 
 def _block(ctx: Ctx, smap: SectionMap, leaf: ResourceLeaf, limits: ResourceLimits) -> VersionBlock:
     ctx.check()
-    data = read_leaf(ctx, smap, leaf, limits.max_version_bytes)
-    if not data and leaf.size:
+    requested = min(leaf.size, limits.max_version_bytes)
+    data = read_leaf(ctx, smap, leaf, requested)
+    if not data and requested > 0:
         ctx.warn('version_block_malformed', 'version data is not backed by file bytes')
         return VersionBlock(leaf, None, (), (), 'unreadable', ('version_block_malformed',))
-    short_read = len(data) < min(leaf.size, limits.max_version_bytes)
+    short_read = len(data) < requested
     parser = _Parser(data, leaf.size > limits.max_version_bytes and not short_read, limits)
-    usable = parser.run()
+    usable = parser.run(leaf.size) if data or not parser.capped else False
     if short_read:
         parser.flag('version_block_malformed')
     if parser.capped:
         parser.flag('version_over_cap')
     for code in parser.warnings:
         ctx.warn(code, _MESSAGES[code])
-    status = 'malformed' if not usable else 'partial' if parser.warnings else 'ok'
+    status = 'partial' if parser.warnings else 'ok'
+    if not usable and parser.warnings != ['version_over_cap']:
+        status = 'malformed'
     return VersionBlock(leaf, parser.fixed, tuple(parser.strings), tuple(parser.translations), status,
                         tuple(parser.warnings))
 
@@ -161,9 +165,9 @@ class _Parser:
         if code not in self.warnings:
             self.warnings.append(code)
 
-    def run(self) -> bool:
+    def run(self, leaf_size: int) -> bool:
         """Read the root and its children; False when the root itself is unusable."""
-        root = self._node(0, len(self.data))
+        root = self._node(0, leaf_size)
         if root is None:
             return False
         if root.key != _ROOT_KEY:
@@ -175,45 +179,53 @@ class _Parser:
                 self.flag('version_block_malformed')
                 return False
             if value_end > root.end:
-                self._overrun(root.end)
+                self._overrun(root.logical_end if value_end <= root.logical_end else root.end)
                 return False
             self._fixed(root.value_start)
-        pos = _align4(value_end)
-        while pos + _HEADER <= root.end:
-            child = self._node(pos, root.end)
-            if child is None:
-                break
+        for child in self._children(root, start=_align4(value_end)):
             kind = child.key.casefold()
             if kind == 'stringfileinfo':
                 self._string_file_info(child)
             elif kind == 'varfileinfo':
                 self._var_file_info(child)
-            pos = _align4(child.end)
         return True
 
     def _overrun(self, limit: int) -> None:
-        """A node reaches past `limit`: the byte cap if `limit` is the end of the data we read, else a bad length."""
-        self.flag('version_over_cap' if self.capped and limit >= len(self.data) else 'version_block_malformed')
+        """A byte cap explains missing bytes only if the enclosing structure allows them."""
+        self.flag('version_over_cap' if self.capped and limit > len(self.data) else 'version_block_malformed')
 
-    def _node(self, pos: int, limit: int) -> _Node | None:
+    def _node(self, pos: int, parent_end: int) -> _Node | None:
         """The node whose header starts at `pos`, or None (flagged) when no node can start there."""
-        if limit - pos < _HEADER:
-            self._overrun(limit)
+        limit = min(parent_end, len(self.data))
+        if parent_end - pos < _HEADER:
+            self.flag('version_block_malformed')
             return None
-        length, value_length, _kind = struct.unpack_from('<HHH', self.data, pos)
+        if limit - pos < 2:
+            self._overrun(parent_end)
+            return None
+        length = struct.unpack_from('<H', self.data, pos)[0]
         if length < _HEADER:
             self.flag('version_block_malformed')
             return None
-        end = pos + length
-        if end > limit:
-            self._overrun(limit)
-            end = limit
+        declared_end = pos + length
+        if declared_end > parent_end:
+            self.flag('version_block_malformed')
+        if limit - pos < _HEADER:
+            self._overrun(parent_end)
+            return None
+        value_length = struct.unpack_from('<H', self.data, pos + 2)[0]
+        logical_end = min(declared_end, parent_end)
+        end = min(logical_end, limit)
+        clipped = end < logical_end
+        if clipped:
+            self._overrun(logical_end)
         terminator = _find_nul(self.data, pos + _HEADER, end)
         if terminator < 0:
-            self.flag('version_block_malformed')
+            if not (self.capped and clipped):
+                self.flag('version_block_malformed')
             return None
         key, cut = decode_utf16(self.data[pos + _HEADER:terminator], self.limits.max_name_chars)
-        return _Node(end, value_length, key, cut, min(_align4(terminator + 2), end))
+        return _Node(end, logical_end, value_length, key, cut, min(_align4(terminator + 2), logical_end))
 
     def _fixed(self, start: int) -> None:
         values = struct.unpack_from('<13I', self.data, start)
@@ -223,11 +235,11 @@ class _Parser:
         _sig, _struct_version, fms, fls, pms, pls, mask, flags, file_os, file_type, subtype, _dms, _dls = values
         self.fixed = FixedFileInfo(_quad(fms, fls), _quad(pms, pls), mask, flags, file_os, file_type, subtype)
 
-    def _children(self, parent: _Node) -> Iterator[_Node]:
+    def _children(self, parent: _Node, *, start: int | None = None) -> Iterator[_Node]:
         """The child nodes of `parent`, stopping at the first one that cannot be read."""
-        pos = parent.value_start
-        while pos + _HEADER <= parent.end:
-            child = self._node(pos, parent.end)
+        pos = parent.value_start if start is None else start
+        while pos + _HEADER <= parent.logical_end and pos + 2 <= parent.end:
+            child = self._node(pos, parent.logical_end)
             if child is None:
                 return
             yield child
@@ -251,8 +263,12 @@ class _Parser:
             self.strings.append(VersionString(lang_codepage, item.key, value, cut or item.key_cut))
 
     def _string_value(self, item: _Node) -> tuple[str, bool]:
-        end = _find_nul(self.data, item.value_start, item.end)
-        return decode_utf16(self.data[item.value_start:item.end if end < 0 else end], self.limits.max_value_chars)
+        if item.value_start + 2 * item.value_length > item.logical_end:
+            self.flag('version_block_malformed')
+        terminator = _find_nul(self.data, item.value_start, item.end)
+        end = item.end if terminator < 0 else terminator
+        value, cut = decode_utf16(self.data[item.value_start:end], self.limits.max_value_chars)
+        return value, cut or (terminator < 0 and item.end < item.logical_end)
 
     def _var_file_info(self, node: _Node) -> None:
         for var in self._children(node):
@@ -260,7 +276,10 @@ class _Parser:
                 self._translation(var)
 
     def _translation(self, var: _Node) -> None:
-        raw = self.data[var.value_start:min(var.value_start + var.value_length, var.end)]
+        value_end = var.value_start + var.value_length
+        if value_end > var.logical_end:
+            self.flag('version_block_malformed')
+        raw = self.data[var.value_start:min(value_end, var.end)]
         pairs = len(raw) // 4
         if pairs > self.limits.max_version_keys:
             self.flag('version_over_cap')

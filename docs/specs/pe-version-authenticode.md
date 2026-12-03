@@ -106,8 +106,24 @@ supplies its readable fixed and string facts. A complete root may be followed by
 fully backed padding. When a read reaches the byte limit on a larger declared
 resource, report `version_over_cap`. A larger declaration with a readable prefix
 ending before the limit gets only the backing diagnostic for the read. An absent
-resource has no block. A zero-length leaf is `malformed`, and a nonempty leaf
-with no readable bytes is `unreadable`.
+resource has no block. A zero-length leaf is `malformed`, and a positive read
+request that yields no bytes for a nonempty leaf is `unreadable`.
+
+A zero byte budget for a nonempty leaf yields `partial` with `version_over_cap`
+and no facts. A cap inside a structurally permitted header, key or value can
+leave the root incomplete. That root is `partial` if the cap is the only
+diagnostic. An invalid length or key identified in the bytes read remains a
+malformation. A missing terminator within a fully read node is malformed even
+if an outer resource reaches its byte cap.
+
+At a known node start, a complete two-byte length can establish an invalid
+header before all six header bytes are available. A child can begin only where
+its parent has room for a header. Alignment and trailing padding remain valid.
+String value lengths count UTF-16 units. Translation value lengths count
+bytes. If a declared value exceeds its node, report `version_block_malformed`
+and retain readable text or complete translation pairs. Keep lenient String
+decoding, and mark a displayed String `truncated` if the read stops inside its
+node before a terminator is observed.
 
 Metadata cache version 4 preserves older rows as history. Current inspection
 reparses verified bytes because an older result could report an unqualified

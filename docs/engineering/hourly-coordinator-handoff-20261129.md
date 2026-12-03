@@ -1,5 +1,73 @@
 # Hourly coordinator: initial trial checkpoint
 
+## Current recovered inspection checkpoint — December 2 Pacific
+
+Continue existing draft **#312**, branch
+`codex/release-qualification-reviewed-20261118`; read the live PR for its actual
+record-bearing head before changing anything. The reviewed final local
+implementation is `f04e19056bb3e9ef1459dff8d3a9fe92ba48452a`, tree `f601d1ca1bdc4318851079d2daafbaa37b2570bb`. Existing local branch
+`fix/dependency-audit-provenance-20261202` contains the recovery. Its source,
+tests and specification blobs equal approved author f4f3848b. Preserve all old
+archives and the interrupted d29 record; the host recovered and its raw receipts
+are now sealed in the new inspection archive. Publication is append-only from
+prepared d29, guarded against previous remote dbbe86c3, with no force/new PR.
+
+**Completed:** receipt cleanup error/traceback preservation; VERSIONINFO backing,
+cap, logical-boundary, string/Translation extent and visible-header diagnosis;
+cache identity 4 bypassing stale v3 results without deleting rows. Independent
+reviews approved these implementations. Do not repeat their audits or re-open
+resolved cap requests without new evidence. The affected final f04 selection is
+**1,310 passed / 3 skipped / 1,313 distinct cases across 35 modules**, fully
+accounted for. PE 28 modules: 934+2 native Windows skips,77 fresh processes;
+RQ/release/security 7 modules: 376+1 optional psutil skip. Whole Ruff/source/hold/diff
+checks passed; schemas regenerated with no changes. No new full repository or
+native Windows result is claimed. Commands, collected IDs, JUnit and per-case
+start/call/finish accounting are in the raw archive.
+
+**Dependency evidence:** unmodified local runtime and packaging audits passed
+all 15 commands each on `334b299cdba92dd1b389788c8f68f2b81a0ed68a`, tree `4bf7caa6ced9b2e307f4455bf3d1b383422bc932`. Their complete
+closures contain 17 and 32 third-party distributions respectively, zero reported
+vulnerabilities/skips, reconciled origins/interpreter/wheel hashes and clean
+pip check. Packaging includes all 17 runtime pairs. Do not credit these earlier
+source audits to final f04, the new record-bearing tree, or hosted Windows. The
+unchanged strict static scan on final f04 exits 1 with 79 findings. The older -9/137
+attempts and measured diagnostic remain failures with unestablished causes.
+
+**Next priorities:** first finish independent record/archive review and guarded
+existing #312 publication, then qualify current source on hosted systems. Preserve
+the shared virtualenv binding; use explicit worktree PYTHONPATH, bytecode off,
+offscreen Qt, unique temp roots and cacheprovider disabled for local work. The
+two unresolved receipt controls concern parent substitution redirecting a named
+publication and moving the staging directory leaving a temp file. A direct
+shared owned-publisher substitution would narrow POSIX/filesystem support; fix
+the invariant while preserving capabilities, and keep held #150 separate.
+
+Parent #391 stays frozen at fd050299/tree7498d745; runner checkout 81313426 has
+26,489 passed/56 skipped/4 xfail Linux and26,342 passed/204 skipped/3 xfail Windows,
+26,549 cases each, complete Qt matrix and all seven native jobs successful. All
+relevant small artifacts were byte/source checked, including final Linux clean.
+Packaging and fresh consumers remain pending at this checkpoint. The large
+Windows package was not locally downloaded/unpacked. Monitor exact jobs; when
+all applicable tests/reviews clear, freshly read main/head/checks/reviews and
+merge with expected head using REST, both **[no release] [no deploy]** in the
+actual merge title AND body. Verify resulting main parents/tree before
+reconciling #389/#390 donors; retain their refs until useful work is proven
+integrated. Main was fa7d0420 at this checkpoint.
+
+Sibling #168 stays draft at c1b2dbf1/tree2991266b. Both Rzdiff producers passed
+their expected controls on direct head c1b2; stock expected-red is not production
+correctness. Corrected/stock ZIPs and Windows-native-clean actual bytes/source
+were checked. Native runner 58affdbe and direct producer head c1b2 are distinct.
+There is no downstream differential workflow job; separate evidence acceptance
+and remaining full/Qt/native/package gates are still open. Do not bypass the
+REST-only rule to change draft readiness.
+
+Keep #385 reporting hold, whole #318/#320 exclusions, production singleton
+quarantine, manual Windows/offline/signing/accessibility and separate L1/L2/L3
+acceptance. No release, deployment, tag or broad completion claim is authorized
+by this checkpoint. Latest details and archive hashes are in
+`docs/engineering/evidence/dependency312-recovery-20261202/inspection-recovery-qualification.json`. Historical handoffs below retain their original observations.
+
 ## Current interrupted inspection checkpoint — December 2 Pacific
 
 **Start from existing draft PR #312.** The previous published head was

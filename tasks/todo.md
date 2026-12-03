@@ -1,3 +1,22 @@
+## December 2 Pacific — recovered receipt and inspection qualification
+
+- [x] Recover committed work and raw receipts after the host outage; preserve every original failed/interrupted attempt and historical record.
+- [x] Finish independent PE cap, logical-parent, value-length and observed-header repairs; preserve readable facts, valid padding and historical cache rows.
+- [x] Qualify all 1,313 distinct affected cases on final f04:1,310 passes/3 skips, zero errors/failures/missing/duplicates; the four interrupted modules now completed on final source.
+- [x] Complete both local strict installed-closure audits on 334b:runtime 17 and packaging 32, zero reported advisories/skips, independently reconciled origins/hashes; counts overlap.
+- [x] Rerun unchanged strict static policy on final f04 and preserve its79-finding failure; no waiver.
+- [x] Recover and seal source-specific raw tests, reviews, failed and successful audits, and actual parent/sibling hosted receipts.
+- [ ] Independently review the final record-only checkpoint, append it to existing draft312 with exact-tree/old-head verification, and qualify its actual hosted source.
+- [ ] Resolve the 79 strict static findings under existing policy and reproduce any Windows-specific dependency failures on current hosted evidence.
+- [ ] Fix RQ-00 parent substitution/moved staging without narrowing supported platform/filesystem behavior; retain held #150 separately.
+- [ ] Finish #391 package/fresh-consumer gates and all reviews/checks; expected-head REST merge with both holds, then verify donor #389/#390 ancestry before reconciling PRs.
+- [ ] Complete #168 exact-source full/native/package acceptance and permitted draft readiness; retain production quarantine.
+- [ ] Preserve #385, whole #318/#320, manual Windows/offline/signing/accessibility and separate L1/L2/L3 acceptance.
+
+[Recovery qualification and exact source mapping](../docs/engineering/evidence/dependency312-recovery-20261202/inspection-recovery-qualification.json).
+Earlier entries below retain their dated historical states; final local success
+does not reclassify an earlier failure or qualify a later publication tree.
+
 ## December 2 Pacific — preserve interrupted inspection work
 
 - [x] Independently review and qualify RQ-00 cleanup error preservation: 376 passes and one optional skip on exact integrated source.
