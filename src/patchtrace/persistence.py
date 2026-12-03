@@ -756,7 +756,13 @@ class ProjectStore:
             backup_connection = sqlite3.connect(stage / 'project.sqlite3')
             try:
                 self.connection.backup(backup_connection)
-            finally:
+            except BaseException as failure:
+                try:
+                    backup_connection.close()
+                except BaseException:
+                    add_cleanup_note(failure, 'PT-STORAGE: temporary backup database close failed')
+                raise
+            else:
                 backup_connection.close()
             # Unified, secondary and raw sidecars live under runs/ and enrichment rows in the database;
             # `kb/` and `intelligence/` (CSAF advisories) are top-level sidecars (KB plan A-6).
@@ -774,8 +780,8 @@ class ProjectStore:
             try:
                 if stage.exists():
                     shutil.rmtree(stage, onexc=_clear_readonly_and_retry)
-            except OSError:
-                failure.add_note('PT-STORAGE: temporary backup cleanup failed; '
+            except BaseException:
+                add_cleanup_note(failure, 'PT-STORAGE: temporary backup cleanup failed; '
                                  'an incomplete staging directory may remain beside the destination')
             raise
         return destination

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -20,6 +21,71 @@ ACTION_PINS = {
     'actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065',
     'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
 }
+
+
+CHECKOUT_HEAD = 'a' * 40
+NATIVE_STEP_STUBS = r'''
+git() {
+    if [ "$#" -eq 2 ] && [ "$1" = rev-parse ] && [ "$2" = HEAD ]; then
+        printf '%s\n' checkout >> checkout-checks.txt
+        printf '%s\n' "$CHECKOUT_HEAD"
+    elif [ "$#" -eq 4 ] && [ "$1" = -C ] && [ "$2" = "$RUNNER_TEMP/rizin" ] &&
+         [ "$3" = rev-parse ] && [ "$4" = HEAD ]; then
+        printf '%s\n' upstream >> checkout-checks.txt
+        printf '%s\n' "$UPSTREAM_HEAD"
+    else
+        printf 'Unexpected Git arguments: %s\n' "$*" >&2
+        return 97
+    fi
+}
+python() {
+    printf '%s\0' "$@" >> invocations.bin
+    printf '\0' >> invocations.bin
+}
+'''
+
+
+def workflow_bash(*, windows: bool) -> str:
+    if not windows:
+        if bash := shutil.which('bash'):
+            return bash
+        pytest.fail('Bash is required to run the native workflow contract.')
+
+    # Windows may resolve bare bash to the WSL launcher. Resolve Git for Windows instead.
+    git = shutil.which('git')
+    roots = Path(git).resolve().parents[1:3] if git else ()
+    if program_files := os.environ.get('ProgramFiles'):
+        roots = (*roots, Path(program_files) / 'Git')
+    for root in roots:
+        bash = root / 'bin' / 'bash.exe'
+        if bash.is_file():
+            return str(bash)
+    pytest.fail('Git Bash is required to run the native workflow contract on Windows.')
+
+
+@pytest.fixture(scope='module')
+def bash():
+    return workflow_bash(windows=os.name == 'nt')
+
+
+def run_native_step(bash, script, workdir, variant, checkout_head, *, check, upstream_head=UPSTREAM_COMMIT):
+    env = {
+        **os.environ,
+        'BASH_ENV': '',
+        'CHECKOUT_HEAD': checkout_head,
+        'PATCHTRACE_SOURCE_HEAD': CHECKOUT_HEAD,
+        'RIZIN_PIN': UPSTREAM_COMMIT,
+        'UPSTREAM_HEAD': upstream_head,
+        'PRODUCER_VARIANT': variant,
+        'RUNNER_TEMP': workdir.as_posix(),
+    }
+    # Use Bash-local stubs and UTF-8 stdin on both platforms. No executable
+    # permission, PATH separator or Windows command-line quoting is involved.
+    return subprocess.run(
+        [bash, '--noprofile', '--norc', '-euo', 'pipefail', '-s'],
+        input=(NATIVE_STEP_STUBS + script).encode('utf-8'),
+        cwd=workdir, env=env, check=check,
+    )
 
 
 @pytest.fixture(scope='module')
@@ -83,54 +149,65 @@ def test_boundary_tests_native_evidence_and_artifacts_are_fail_closed(doc):
     assert not any('continue-on-error' in item for item in steps)
 
 
+@pytest.mark.parametrize('git_directory', ['cmd', 'mingw64/bin'])
+def test_windows_workflow_selects_git_bash_over_the_wsl_launcher(tmp_path, monkeypatch, git_directory):
+    git_root = tmp_path / 'Portable Git'
+    bash = git_root / 'bin' / 'bash.exe'
+    bash.parent.mkdir(parents=True)
+    bash.touch()
+    tools = {'git': str(git_root / git_directory / 'git.exe'), 'bash': r'C:\Windows\System32\bash.exe'}
+    monkeypatch.setattr(shutil, 'which', tools.get)
+
+    assert workflow_bash(windows=True) == str(bash)
+
+
+def test_windows_workflow_refuses_a_wsl_launcher_without_git_bash(monkeypatch):
+    monkeypatch.delenv('ProgramFiles', raising=False)
+    monkeypatch.setattr(shutil, 'which', {'bash': r'C:\Windows\System32\bash.exe'}.get)
+
+    with pytest.raises(pytest.fail.Exception, match='Git Bash is required'):
+        workflow_bash(windows=True)
+
+
 @pytest.mark.parametrize('variant,modes', [
     ('stock', ('matrix', 'io')),
     ('corrected', ('matrix', 'io', 'io-wrong-bytes', 'io-wrong-io')),
 ])
-def test_native_step_dispatches_each_mode_once_in_fresh_directory(doc, tmp_path, variant, modes, monkeypatch):
+def test_native_step_dispatches_each_mode_once_in_fresh_directory(doc, tmp_path, variant, modes, bash):
     script = step(doc, 'Run pinned native API controls')['run']
-    subprocess.run(['bash', '-n'], input=script, text=True, check=True)
-    fake_bin = tmp_path / 'bin'
-    fake_bin.mkdir()
-    git = fake_bin / 'git'
-    git.write_text('#!/bin/sh\nif [ "$1" = "-C" ]; then echo "$RIZIN_PIN"; '
-                   'else echo "$PATCHTRACE_SOURCE_HEAD"; fi\n', encoding='utf-8')
-    git.chmod(0o755)
-    python = fake_bin / 'python'
-    python.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$INVOCATIONS"\n', encoding='utf-8')
-    python.chmod(0o755)
-    log = tmp_path / 'invocations.txt'
-    monkeypatch.setenv('PATH', f'{fake_bin}:{os.environ["PATH"]}')
-    monkeypatch.setenv('PATCHTRACE_SOURCE_HEAD', 'a' * 40)
-    monkeypatch.setenv('RIZIN_PIN', UPSTREAM_COMMIT)
-    monkeypatch.setenv('PRODUCER_VARIANT', variant)
-    monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
-    monkeypatch.setenv('INVOCATIONS', str(log))
-    subprocess.run(['bash', '-euo', 'pipefail', '-c', script], cwd=tmp_path, check=True)
-    calls = log.read_text(encoding='utf-8').splitlines()
+    subprocess.run([bash, '-n'], input=script.encode('utf-8'), check=True)
+    workdir = tmp_path / 'native work with spaces'
+    workdir.mkdir()
+    run_native_step(bash, script, workdir, variant, CHECKOUT_HEAD, check=True)
+
+    raw_calls = (workdir / 'invocations.bin').read_bytes()
+    assert raw_calls.endswith(b'\0\0')
+    calls = [call.split(b'\0') for call in raw_calls[:-2].split(b'\0\0')]
+    checks = (workdir / 'checkout-checks.txt').read_text(encoding='utf-8').splitlines()
+    assert checks == ['checkout', 'upstream'] * len(modes)
     assert len(calls) == len(modes)
     for call, mode in zip(calls, modes, strict=True):
-        assert call == ('tools/rzdiff/native_evidence.py --variant ' + variant
-                        + ' --mode ' + mode + ' --executable ' + str(tmp_path / 'native-control')
-                        + ' --output evidence/native/' + mode)
+        expected = ['tools/rzdiff/native_evidence.py', '--variant', variant, '--mode', mode,
+                    '--executable', (workdir / 'native-control').as_posix(),
+                    '--output', 'evidence/native/' + mode]
+        assert call == [argument.encode('utf-8') for argument in expected]
 
 
-def test_native_step_refuses_wrong_checkout_before_execution(doc, tmp_path, monkeypatch):
+@pytest.mark.parametrize('mismatch', ['checkout', 'upstream'])
+def test_native_step_refuses_wrong_pin_before_execution(doc, tmp_path, bash, mismatch):
     script = step(doc, 'Run pinned native API controls')['run']
-    fake_bin = tmp_path / 'bin'
-    fake_bin.mkdir()
-    git = fake_bin / 'git'
-    git.write_text('#!/bin/sh\necho wrong-head\n', encoding='utf-8')
-    git.chmod(0o755)
-    python = fake_bin / 'python'
-    python.write_text('#!/bin/sh\necho executed > "$INVOCATIONS"\n', encoding='utf-8')
-    python.chmod(0o755)
-    log = tmp_path / 'invocations.txt'
-    monkeypatch.setenv('PATH', f'{fake_bin}:{os.environ["PATH"]}')
-    monkeypatch.setenv('PATCHTRACE_SOURCE_HEAD', 'a' * 40)
-    monkeypatch.setenv('PRODUCER_VARIANT', 'stock')
-    monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
-    monkeypatch.setenv('INVOCATIONS', str(log))
-    result = subprocess.run(['bash', '-euo', 'pipefail', '-c', script], cwd=tmp_path, check=False)
-    assert result.returncode != 0
-    assert not log.exists()
+    workdir = tmp_path / 'native work with spaces'
+    workdir.mkdir()
+    result = run_native_step(
+        bash, script, workdir, 'stock',
+        'wrong-head' if mismatch == 'checkout' else CHECKOUT_HEAD,
+        upstream_head='wrong-upstream' if mismatch == 'upstream' else UPSTREAM_COMMIT,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    checks = workdir / 'checkout-checks.txt'
+    assert checks.is_file(), 'Bash did not reach the checkout verification'
+    expected_checks = ['checkout'] if mismatch == 'checkout' else ['checkout', 'upstream']
+    assert checks.read_text(encoding='utf-8').splitlines() == expected_checks
+    assert not (workdir / 'invocations.bin').exists()

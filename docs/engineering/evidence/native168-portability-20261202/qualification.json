@@ -1,0 +1,104 @@
+{
+  "schema": "patchtrace-native-workflow-qualification/1",
+  "recorded_at_utc": "2026-12-03T04:03:14.338735+00:00",
+  "user_date": "2026-12-02",
+  "existing_pr": 168,
+  "branch": "repair/rzdiff-native-red-control-20261103",
+  "donor_head": "ab542a4dc33e5f1cab9f35c38d8bb1d7d0983d24",
+  "portability_author_head": "c524cd0f25fe2a2e26031f61bfe42b45b1490c73",
+  "review_repair_head": "be7e257a47adb38260ce4f6311983af013f13898",
+  "review_repair_tree": "c58d8fc3955653360f0c454754902f837141f476",
+  "composed_source_head": "5f1ea533e472d695b571fcd9c4b58a01e7d6226f",
+  "composed_source_tree": "e53300f537ec521b629310708e1b86ad9299abb2",
+  "composed_parents": [
+    "be7e257a47adb38260ce4f6311983af013f13898",
+    "fd05029900ff76fa8e33c94944ad65698fa82587"
+  ],
+  "published_application_parent": "fd05029900ff76fa8e33c94944ad65698fa82587",
+  "published_application_tree": "7498d74524348290d347630cfd2e6793f8325622",
+  "delta_vs_application_parent": [
+    ".github/workflows/rzdiff-producer.yml",
+    "docs/modules.md",
+    "docs/specs/secondary-engine.md",
+    "tests/test_codex5_command_audit_20261121.py",
+    "tests/test_rzdiff_producer_workflow.py"
+  ],
+  "scope": "Recover retained native API research workflow and repair its Bash contract tests; production runtime, quarantine and Tier R unchanged.",
+  "original_hosted": {
+    "qa_run": 46842720238,
+    "windows_job": 143327276869,
+    "windows_result": {
+      "failed": 2,
+      "passed": 26147,
+      "skipped": 203,
+      "xfailed": 3
+    },
+    "cause_observed": "The positive Bash tests invoked the WSL launcher, which exited before executing their scripts because no WSL distribution was installed.",
+    "native_research_run": 46842720045,
+    "native_outcome": "Stock and corrected succeeded on original donor head; historical evidence only, not final composed-source qualification."
+  },
+  "local": {
+    "launcher_injection_red": "Original selection: 2 failed, 1 misleading negative-control pass, 2 deselected. Candidate negative control rejects the same unexecuted-script launcher (intentional assertion failure).",
+    "author_selection": {
+      "passed": 148,
+      "skipped": 4,
+      "seconds": 2.01
+    },
+    "review_findings": [
+      "Flattened argv did not detect an unquoted executable path.",
+      "Upstream stub did not independently expose a wrong upstream commit."
+    ],
+    "repaired_selection_without_optional_source": {
+      "passed": 149,
+      "skipped": 4,
+      "seconds": 1.82
+    },
+    "independent_exact_review": {
+      "passed": 9,
+      "skipped": 0,
+      "seconds": 0.48
+    },
+    "composed_with_exact_pinned_source": {
+      "passed": 153,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0,
+      "seconds": 1.89
+    },
+    "mutation_controls": "All four baseline runtime controls pass; unquoted executable path is rejected by both positives, weakened upstream equality by the upstream negative. A failed launcher cannot qualify either negative.",
+    "source_only_composition_review": "Approved: five scoped paths, exact ordered parent histories, no src/tools/Tier R delta and singleton quarantine section unchanged.",
+    "lint_and_whitespace": "Whole-tree python -m ruff check --no-cache src tests tools and git diff --check passed.",
+    "counts_overlap": true,
+    "whole_composed_suite": "Not executed locally; separate parent-source sharded result does not include this workflow delta.",
+    "windows": "Simulated resolver cases and actual Linux Bash only. Hosted Windows Git Bash execution remains required."
+  },
+  "optional_source": {
+    "repository": "rizinorg/rizin",
+    "commit": "c3a90e9226d977f58f4e9c75f78fa6b07afe13c7",
+    "path": "librz/arch/similarity.c",
+    "git_blob": "8544259e17a692bcb3c1d8858f104745cd0cba4c",
+    "sha256": "a0b196dbc39e4fb3df4f850e156482ba9668838ccf5bb99a25563fd7a8c7ee5a",
+    "bytes": 19485,
+    "meaning": "Exact-source boundary and mutation controls; not native Rizin runtime evidence."
+  },
+  "archive": {
+    "path": "docs/engineering/evidence/native168-portability-20261202/reviewed-results.zip",
+    "bytes": 21638,
+    "sha256": "3aa952c6a98d284907efb171ab4deed6639e39ac00ed87dfd7e64e6cf76cbe4e",
+    "payload_members": 22
+  },
+  "evidence_limits": [
+    "review-mutations-green.json is working-tree evidence produced before be7e was committed; its test-file hash equals the independently replayed committed source.",
+    "review-receipt.md preserves the original author checkpoint, including its then-current source identity and command formatting. Later review-final-receipt.md and this record supersede that named scope.",
+    "Historical donor or parent results cannot be presented as fresh final-head full/native/package qualification."
+  ],
+  "status": "reviewed-local-composition-awaiting-record-bearing-publication-and-hosted-gates",
+  "remaining": [
+    "Publish the complete reviewed record-bearing tree by expected-head non-force REST update on existing PR #168.",
+    "Complete #391 qualification/integration before integrating this dependent source.",
+    "Fresh composed-source Linux/Windows QA, Qt, native backend/package and stock/corrected research gates plus artifact checks.",
+    "Resolve draft readiness using a permitted capability under AGENTS.md REST-only rule; do not call the exposed GraphQL transition.",
+    "Only then guarded merge with both [no release] [no deploy] in actual merge title and body."
+  ],
+  "release_ready": false
+}

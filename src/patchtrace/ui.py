@@ -53,11 +53,12 @@ from .gui.qt.codediff import clear_selections, compose_selections, row_selection
 from .gui.qt.host import PanelHost
 from .gui.qt.project_adoption import adopt_project, project_path_hint, recent_projects
 from .gui.qt.theme import DARK
+from .input_readers import InputReadError
 from .interpretation import interpret, system_prompt
 from .offline_bundle import inspect_offline_bundle, install_offline_bundle
 from .persistence import creation_directory_available
 from .providers import ProviderConfig
-from .raw_view import SCOPES, RawSide, build_side, differing_lines
+from .raw_view import SCOPES
 from .reports import export_project
 from .representations import DEFAULT_PAGE_SIZE, Representation
 from .runtime_discovery import (
@@ -76,6 +77,7 @@ from .ui_job_events import JobEventRelay
 from .ui_persistence import commit_and_report
 from .ui_profiles import PROFILE_SETTING, profiles_dir, selected_profile
 from .ui_raw_alignment import RawAlignmentController, build_raw_navigation
+from .ui_raw_paging import RawPagingController
 from .ui_signal_navigation import reveal_signal_location
 from .ui_symbols import SymbolChoice, config_kwargs, configured_symbol_mode, effective_profile_symbol_mode
 from .ui_timeout import TimeoutChoice
@@ -1747,6 +1749,7 @@ class MainWindow(QMainWindow):
                               'previous_diff': 'nav.previous_hunk', 'next_diff': 'nav.next_hunk',
                               'hunk_list': 'nav.hunk_list'})
         self.raw_alignment = RawAlignmentController(self, pane, layout)
+        self.raw_paging = RawPagingController(self)
         self.workspace.addWidget(pane)
 
     def _build_findings(self):
@@ -1902,16 +1905,30 @@ class MainWindow(QMainWindow):
         # SQLite connections remain in their owner thread. Creation closes before GUI-thread adoption.
         args = (Path(dialog.older.text()), Path(dialog.newer.text()), dialog.name.text().strip(), Path(dialog.root.text()))
         def create(cancel, event):
-            service = ProjectService.create(*args)
+            def checkpoint(_bytes_read: int) -> None:
+                if cancel.is_set():
+                    raise InputReadError('cancelled')
+
+            try:
+                service = ProjectService.create(*args, checkpoint=checkpoint)
+            except InputReadError as exc:
+                if exc.reason != 'cancelled':
+                    raise
+                if getattr(exc, '__notes__', ()):
+                    event('Creation cleanup reported a problem. Staged files or resources may remain.')
+                return None
             root = service.root
             service.close()
             return root
         def adopt(root):
-            if self.worker and self.worker.cancel.is_set():
+            if root is None:
+                self.job_label.setText('Cancelled · project creation stopped')
+                self.logs.appendPlainText('Project creation cancelled.')
+            elif self.worker and self.worker.cancel.is_set():
                 self.job_label.setText('Cancelled · created project retained without opening')
                 self.logs.appendPlainText(f'Project creation finished before cancellation. Retained directory: {root}')
-                return
-            self.set_service(ProjectService.open(root))
+            else:
+                self.set_service(ProjectService.open(root))
         self.start_job('Creating project', create, adopt)
 
     def acquisition_dialog(self):
@@ -2048,6 +2065,7 @@ class MainWindow(QMainWindow):
         self.hunk_list.blockSignals(True)
         self.hunk_list.clear()
         if not match:
+            self.raw_paging.invalidate()
             for view in self.views.values():
                 clear_selections(view, 'diff')
                 view.setPlainText('No matching function selected.')
@@ -2556,6 +2574,8 @@ class MainWindow(QMainWindow):
 
     def _mode_changed(self, *_):
         raw = self._raw_mode()
+        if not raw:
+            self.raw_paging.invalidate()
         for widget in (self.raw_scope, self.raw_page, self.raw_goto):
             widget.setVisible(raw)
         if raw:
@@ -2575,12 +2595,14 @@ class MainWindow(QMainWindow):
 
     def _render_raw(self, match, clamped_from: int | None = None):
         if self.raw_alignment.active():
+            self.raw_paging.invalidate()
             self.raw_alignment.render()
             return
         self._hunks = []
         self._hunk_index = -1
         inspection = self._current_inspection()
         if inspection is None:
+            self.raw_paging.invalidate()
             self._raw_sides = {}  # never let Copy return bytes from a previous orientation
             failure = self._inspection_error
             failed = failure is not None and failure[0] == self._project_inspection_key()
@@ -2592,52 +2614,7 @@ class MainWindow(QMainWindow):
             if not failed:
                 self.start_inspection()
             return
-        representation = self.RAW_MODES[self.mode.currentIndex()]
-        choice = SCOPES[self.raw_scope.currentIndex()]
-        page_index = self.raw_page.value() - 1
-        sides = {}
-        notes = []
-        for side in ['older', 'newer']:
-            functions = getattr(match, side)
-            function = functions[0] if functions else None
-            info = inspection.sides[side]
-            if len(functions) > 1:
-                notes.append(f'{side}: first of {len(functions)} functions used for entry scope')
-            if choice == 'entry' and function is None:
-                raw = RawSide(side, None, None, None, 0, f'No {side} function in this relationship.')
-            else:
-                raw = build_side(side, inspection.reader(side), info.overview,
-                                 function.address if function else None, choice, representation, page_index,
-                                 DEFAULT_PAGE_SIZE)
-                if inspection.reader(side) is None and info.error:
-                    raw = RawSide(side, None, None, None, 0,
-                                  f'Verified artifact bytes unavailable ({info.error_code}): {info.error}')
-            sides[side] = raw
-        self._raw_sides = sides
-        pages = max(1, *(raw.pages for raw in sides.values()))
-        self.raw_page.blockSignals(True)
-        self.raw_page.setMaximum(pages)
-        self.raw_page.blockSignals(False)
-        if clamped_from is None and self.raw_page.value() - 1 != page_index:
-            # The requested page is past the longest readable side: show the last page, not a page-less message.
-            self._render_raw(match, clamped_from=page_index + 1)
-            return
-        diff = differing_lines(sides['older'], sides['newer'], representation)
-        for side, raw in sides.items():
-            view = self.views[side]
-            view.setPlainText(raw.rendered.text if raw.rendered else f'[{raw.message}]')
-            selections = (row_selection(view, line, line, DARK.hunk_replace) for line in diff if raw.rendered)
-            compose_selections(view, 'diff', [item for item in selections if item])
-        captions = [f'{side.upper()}: {raw.rendered.caption}' for side, raw in sides.items() if raw.rendered]
-        summary = f'{representation.value.upper()} · original on-disk bytes · page {page_index + 1} of {pages}'
-        if diff:
-            summary += f' · {len(diff)} line(s) with differing bytes at equal offsets'
-        if notes:
-            summary += ' · ' + '; '.join(notes)
-        if clamped_from is not None:
-            summary += f' · requested page {clamped_from} is past the end; showing last page {pages}'
-        self.match_label.setText(summary)
-        self.match_label.setToolTip('\n\n'.join(captions) or 'No raw bytes displayed.')
+        self.raw_paging.request(match, inspection)
 
     def raw_goto_offset(self):
         text = self.raw_goto.text().strip().lower().removeprefix('0x')
@@ -2717,6 +2694,7 @@ class MainWindow(QMainWindow):
         self.logs.appendPlainText('File inspection failed: ' + message)
 
     def _clear_inspection(self):
+        self.raw_paging.invalidate()
         self.raw_alignment.invalidate()
         if self._inspection is not None:
             self._inspection.close()
@@ -3057,6 +3035,7 @@ class MainWindow(QMainWindow):
             self.settings.setValue('desktop/' + name, splitter.saveState())
         self.settings.setValue('desktop/sync', self.sync_scroll.isChecked())
         self.raw_alignment.shutdown()
+        self.raw_paging.shutdown()
         self.panels.shutdown()
         self.settings.sync()
         self._stop_inspection()

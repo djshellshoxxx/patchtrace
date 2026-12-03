@@ -57,7 +57,9 @@ Path checks alone do not establish ownership. Publication must bind both its
 source and destination parent to open filesystem objects. A renamed/replaced
 parent must never redirect publication or cleanup into the replacement directory.
 The staged byte length, SHA-256 and open-file identity are checked before
-publication. Cleanup must not unlink a staging name that could now belong to a
+publication and checked again through the held source after the exclusive Linux
+link. A failed post-link check never creates a verified receipt or removes the
+published path. Cleanup must not unlink a staging name that could now belong to a
 different file. Parent replacement makes the attempt blocked, with no verified
 receipt for the replacement path. If the replacement occurs after the atomic
 publication, an already published owned artifact may remain in the original
@@ -96,6 +98,12 @@ with that explicit reason; the CLI returns 2 if any side is blocked. A blocked
 manifest publication also returns 2. The persisted `rq-pair-manifest/1` schema is
 unchanged. Local Linux regressions do not certify the Windows API path; native
 Windows tests remain a separate acceptance gate.
+
+The research helper delegates its held-source publication to the shared
+`patchtrace.owned_publication` boundary. It keeps exclusive creation, its own
+`PublicationBlocked`/exit-code contract and the existing URL and response
+admission rules. A shared-publisher refusal remains a blocked attempt; it never
+authorizes reuse, replacement or a partial verified pair receipt.
 
 This helper proves acquired byte identity only. Its `found` status does not prove
 the two sides have the same product scope, that their chronology is correct, or

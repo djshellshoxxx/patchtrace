@@ -93,6 +93,28 @@ def test_parent_replaced_at_link_never_publishes_or_cleans_in_replacement(tmp_pa
         assert path.read_bytes() == b'foreign file in replacement parent'
 
 
+@pytest.mark.skipif(not sys.platform.startswith('linux'), reason='Linux held-source post-link verification')
+def test_stage_changed_after_link_is_blocked_without_removing_published_path(tmp_path, monkeypatch):
+    destination = tmp_path / 'tcpip.sys'
+    real_link = os.link
+
+    def mutate_after_link(source, target, **kwargs):
+        real_link(source, target, **kwargs)
+        fd = os.open(target, os.O_WRONLY, dir_fd=kwargs['dst_dir_fd'])
+        try:
+            os.write(fd, b'X')
+        finally:
+            os.close(fd)
+
+    monkeypatch.setattr(os, 'link', mutate_after_link)
+    result = record()
+    wp.download_side(Fake({URL_A: BIN_A}), result, destination, 'case/older/tcpip.sys')
+    assert result['status'] == 'missing' and result['reason'].startswith('BLOCKED: safe publication')
+    assert not result.get('sha256_verified')
+    assert destination.exists() and destination.read_bytes() != BIN_A
+    assert list(tmp_path.iterdir()) == [destination]
+
+
 def test_named_stage_replacement_never_publishes_or_deletes_foreign_bytes(tmp_path, monkeypatch):
     destination = tmp_path / 'tcpip.sys'
     foreign = []

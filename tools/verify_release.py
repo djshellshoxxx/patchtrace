@@ -197,7 +197,7 @@ def load_release(path: Path) -> Mapping[str, object]:
 
 
 def load_refs(path: Path) -> dict[str, str]:
-    """`git ls-remote` lines `<sha>\\t<ref>`; anything else means the wrong file."""
+    """`git ls-remote` lines `<sha>\\t<ref>` with one unique SHA per ref."""
     refs = {}
     for line in read_input(path, '--peeled').splitlines():
         if not line.strip():
@@ -205,7 +205,9 @@ def load_refs(path: Path) -> dict[str, str]:
         match = REF_LINE.fullmatch(line.strip())
         if match is None:
             raise InputError(f'--peeled {path} is not git ls-remote output: {clean(line, 80)!r}')
-        refs[match[2]] = match[1]
+        sha, ref = match.groups()
+        if refs.setdefault(ref, sha) != sha:
+            raise InputError(f'--peeled {path} contains conflicting SHAs for ref {clean(ref, 120)!r}')
     return refs
 
 
@@ -233,7 +235,10 @@ def load_inputs(args: argparse.Namespace) -> Inputs:
 # ---------------------------------------------------------------- release metadata
 
 def peeled_commit(refs: Mapping[str, str], tag: str) -> str | None:
-    return refs.get(f'refs/tags/{tag}^{{}}') or refs.get(f'refs/tags/{tag}')
+    plain_ref = f'refs/tags/{tag}'
+    if plain_ref not in refs:
+        return None
+    return refs.get(f'{plain_ref}^{{}}', refs[plain_ref])
 
 
 def metadata_checks(inputs: Inputs, peeled: str | None) -> list[Check]:
@@ -247,7 +252,7 @@ def metadata_checks(inputs: Inputs, peeled: str | None) -> list[Check]:
         outcome('commit:target', target == sha, COMMIT_MISMATCH,
                 f'targetCommitish {shown(target)}, expected {sha}'),
         outcome('commit:peeled', peeled == sha, COMMIT_MISMATCH,
-                f'refs/tags/{inputs.tag} peels to {peeled or "nothing: the tag is not in the listing"}, '
+                f'refs/tags/{inputs.tag} peels to {peeled or "nothing: missing plain tag ref in the listing"}, '
                 f'expected {sha}'),
     ]
 

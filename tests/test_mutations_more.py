@@ -309,8 +309,9 @@ def test_labels_agree_with_the_source_layer_rule():
         assert (d.label, d.check) == ('changed', 'ok')
 
 
-def test_masked_body_coff_quoted_rip_string_symbols_are_addresses(monkeypatch):
-    """Windows Clang quotes MSVC string symbols; changing addresses is not changed code."""
+@pytest.mark.parametrize('quoted', [True, False])
+def test_masked_body_coff_rip_string_symbols_are_addresses(monkeypatch, quoted):
+    """Quoted and unquoted COFF literal symbols are addresses, not changed code."""
     from pathlib import Path
     from types import SimpleNamespace
 
@@ -318,6 +319,8 @@ def test_masked_body_coff_quoted_rip_string_symbols_are_addresses(monkeypatch):
         mutated = '"hello!"' in Path(cwd, 'm.c').read_text(encoding='utf-8')
         symbol = ('"??_C@_06GANFPHOD@hello?$CB?$AA@"' if mutated
                   else '"??_C@_05CJBACGMB@hello?$AA@"')
+        if not quoted:
+            symbol = symbol.strip('"')
         Path(cwd, '_masked.s').write_text('\n'.join((
             'shout:',
             'movl %ecx, %edx',
@@ -332,6 +335,17 @@ def test_masked_body_coff_quoted_rip_string_symbols_are_addresses(monkeypatch):
     changed = E._masked_function_asm({'m.c': CODE.replace('"hello"', '"hello!"', 1)},
                                      'm.c', 'shout', 'clang', (), 1)
     assert original == changed == ('movl %ecx, %edx', 'leaq SYM(%rip), %rcx', 'jmp T')
+
+
+def test_masked_body_coff_symbol_mask_preserves_operand_boundaries():
+    for operand in ('??_C@_05CJBACGMB@hello?$AA@(%rip)',
+                    '"??_C@_05CJBACGMB@hello?$AA@"(%rip)',
+                    '??_C@_05CJBACGMB@hello?$AA@+8(%rip)',
+                    '"??_C@_05CJBACGMB@hello?$AA@"-8(%rip)'):
+        assert E._ASM_SYMBOL.sub('SYM', f'leaq {operand}, %rcx') == 'leaq SYM(%rip), %rcx'
+    assert E._ASM_SYMBOL.sub('SYM', 'movl $42, %ecx') == 'movl $42, %ecx'
+    malformed = 'leaq "unterminated(%rip), %rcx'
+    assert E._ASM_SYMBOL.sub('SYM', malformed) != 'leaq SYM(%rip), %rcx'
 
 
 @pytest.mark.parametrize('boundary', ['.Lfunc_end0:', '.seh_endproc', '.def next;', '.section .rdata,"dr"', 'next:'])

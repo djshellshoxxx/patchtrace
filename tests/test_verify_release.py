@@ -1,8 +1,8 @@
 """tools/verify_release.py: offline verification of a published prerelease (windows-acceptance spec section 1.3,
 docs/release-process.md "Verify assets before announcing").
 
-Hermetic: every release, archive, sidecar and ls-remote listing is synthetic and built in tmp_path. Nothing here
-contacts GitHub or proves anything about a real release."""
+Hermetic: releases, archives and sidecars are authored in tmp_path. Tag records are authored or produced by Git
+from a local repository. Nothing here contacts GitHub or proves anything about a real release."""
 from __future__ import annotations
 
 import hashlib
@@ -10,7 +10,9 @@ import importlib.util
 import io
 import json
 import re
+import shutil
 import stat
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -193,6 +195,61 @@ def test_a_lightweight_tag_uses_the_plain_ref(release):
     release.peeled = f'{SHA}\trefs/tags/{TAG}\n'
     code, document, _ = run(release.write())
     assert code == 0 and by_id(document)['commit:peeled']['status'] == 'pass'
+
+
+@pytest.mark.parametrize('annotated', [False, True], ids=['lightweight', 'annotated'])
+def test_real_git_ls_remote_tag_records_are_accepted(tmp_path, annotated):
+    git = shutil.which('git')
+    if not git:
+        pytest.skip('git is unavailable')
+    repository = tmp_path / 'repository'
+    subprocess.run([git, 'init', '-q', '--object-format=sha1', str(repository)], check=True)
+    config = [git, '-C', str(repository), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+              '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false']
+    subprocess.run([*config, 'commit', '-q', '--allow-empty', '-m', 'Fixture commit'], check=True)
+    subprocess.run([*config, 'tag', *(['-a', '-m', 'Fixture tag'] if annotated else []), TAG], check=True)
+    commit = subprocess.check_output([*config, 'rev-parse', 'HEAD'], text=True).strip()
+    tag_ref = f'refs/tags/{TAG}'
+    peeled_ref = f'{tag_ref}^{{}}'
+    listing = tmp_path / 'peeled.txt'
+    listing.write_bytes(subprocess.check_output([git, 'ls-remote', '--tags', str(repository), tag_ref, peeled_ref]))
+
+    refs = vr.load_refs(listing)
+    assert set(refs) == ({tag_ref, peeled_ref} if annotated else {tag_ref})
+    assert (refs[tag_ref] != commit) is annotated
+    assert vr.peeled_commit(refs, TAG) == commit
+
+
+@pytest.mark.parametrize('annotated', [False, True], ids=['lightweight', 'annotated'])
+def test_identical_repeated_tag_records_are_accepted(release, annotated):
+    if not annotated:
+        release.peeled = f'{SHA}\trefs/tags/{TAG}\n'
+    release.peeled *= 2
+    code, document, err = run(release.write())
+    assert code == 0, err
+    assert by_id(document)['commit:peeled']['status'] == 'pass'
+
+
+@pytest.mark.parametrize('suffix', ['', '^{}'], ids=['plain', 'peeled'])
+@pytest.mark.parametrize('expected_last', [False, True], ids=['expected-first', 'expected-last'])
+def test_conflicting_tag_records_are_an_input_error_in_either_order(release, suffix, expected_last):
+    ref = f'refs/tags/{TAG}{suffix}'
+    shas = (OTHER, SHA) if expected_last else (SHA, OTHER)
+    release.peeled = (f'{TAG_OBJECT}\trefs/tags/{TAG}\n' if suffix else '')
+    release.peeled += ''.join(f'{sha}\t{ref}\n' for sha in shas)
+
+    code, document, err = run(release.write(), '--record', str(release.record_path))
+    assert code == 2 and document == {}
+    assert 'conflicting SHAs for ref' in err and ref in err
+    assert not release.record_path.exists()
+
+
+def test_an_orphan_peeled_record_does_not_prove_the_tag(release):
+    release.peeled = f'{SHA}\trefs/tags/{TAG}^{{}}\n'
+    code, document, _ = run(release.write())
+    assert code == 3
+    assert failures(document) == {'commit:peeled': 'PT-REL-COMMIT-MISMATCH'}
+    assert 'missing plain tag ref' in by_id(document)['commit:peeled']['detail']
 
 
 def test_the_human_report_lists_each_check_on_one_line(release):

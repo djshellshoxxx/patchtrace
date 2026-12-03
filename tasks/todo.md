@@ -1,3 +1,50 @@
+## December 2 Pacific — existing #168 native workflow follow-up
+
+- [x] Preserve the original native research branch and its five scoped paths.
+- [x] Reproduce the Windows launcher/negative-control issue and repair the harness.
+- [x] Repair both independent-review gaps; pass 153 source-bound affected tests.
+- [x] Independently review the repair and composition with frozen #391 source.
+- [ ] Publish once on existing #168 and qualify all actual final-source hosted gates.
+- [ ] Integrate #391 first; resolve draft readiness using a permitted REST-only path.
+- [ ] Inspect native artifacts and merge only after every applicable gate passes.
+
+Evidence: `docs/engineering/evidence/native168-portability-20261202/qualification.json`.
+Native research success does not close runtime quarantine, Windows, Tier R,
+disconnected, signing or L1/L2/L3 accuracy acceptance. Preserve release/deploy holds.
+
+## December 2 Pacific — desktop continuation on existing PR #391
+
+- [x] Publish the reviewed parent composition as #391; preserve both donor refs.
+- [x] Complete desktop New Project cancellation through the approved backend seam.
+- [x] Reproduce five failures; pass the final 346-case affected lane and independent ten-case replay.
+- [x] Retain original full-run SIGKILL, AF_UNIX host refusal and test-harness failure evidence.
+- [ ] Consolidate this reviewed continuation into existing #391 and finish final combined source gates.
+- [ ] Perform expected-head all-green integration, verify main and reconcile retained donors.
+- [ ] Continue approved unowned work; keep #385 and other held/manual/native/offline/signing/accuracy gates open.
+
+See the current canonical handoff and existing completion evidence record below.
+Earlier dated states are historical observations, not rewritten verdicts.
+
+## December 2 Pacific — current completion and consolidation cycle
+
+- [x] Refresh live main and recognize #387/#388/#371/#279 as already integrated.
+- [x] Preserve #389/#390 ancestry in one isolated candidate; leave donor refs intact.
+- [x] Implement and independently review CLI first-commit cancellation, ambiguous
+  release-tag refusal, backup/reconciliation primary preservation and raw-page
+  byte revalidation; retain their actual red and green source evidence.
+- [x] Keep #385's explicit reporting-contract hold and broader held scopes separate.
+- [ ] Complete record-bearing full/local and hosted Linux/Windows/Qt/native/package
+  qualification; retain the host AF_UNIX refusal as a non-green local outcome.
+- [ ] Publish one reviewed consolidation, then use the expected-head REST merge
+  only when all applicable jobs and blockers clear. Verify main tree/parents and
+  both publication holds before reconciling the fully retained donor PRs.
+- [ ] Continue the next approved, unowned milestone from the current handoff;
+  keep manual Windows, offline-runtime, signing and layer-specific accuracy open.
+
+[Current handoff](../docs/engineering/hourly-coordinator-handoff-20261129.md).
+[Source-bound evidence](../docs/engineering/evidence/completion-20261202/qualification.json).
+Older dated states below remain historical checkpoints.
+
 ## December 2 — current integration checkpoint
 
 - [x] Integrate #386 research adapter identities on main at `4be765667ba54c3cb9ed9874c6bc5df061ad8742`.
@@ -80,6 +127,10 @@ below remain source-specific history; consult current PR evidence for later stat
 
 Source, exact local evidence and remaining gates:
 `docs/engineering/primary-environment-recovery-20261129.md`.
+
+## Recipe-control feature qualification (2026-11-27)
+
+The four implementation slices are complete and independently reviewed; the combined Tier R/calibration selection passed **847 tests with 11 skips**. Three optional scikit-learn reference checks subsequently passed in the verified primary runtime; eight native-toolchain checks remain blocked. Whole-tree Ruff passed. See `docs/engineering/recipe-controls-recovery-20261127.md` for the plan, observed red/green controls and exact scope. Full/current-head hosted acceptance and guarded merge remain pending; card planning is not native recipe or accuracy qualification.
 
 ## November 27 callgraph layout completion
 

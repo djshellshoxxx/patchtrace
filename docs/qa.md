@@ -1,3 +1,99 @@
+## December 2 Pacific — retained native research workflow portability
+
+Existing draft PR #168 retains donor `ab542a4d` and composes it with the frozen
+application candidate `fd050299`. Reviewed local code `be7e257a` repairs the Bash
+contract harness; composition `5f1ea533` / tree `e53300f537ec521b629310708e1b86ad9299abb2`
+has exactly five research-scope paths versus the application parent. Independent
+source review approved both the repair and composition. No production parser,
+quarantine, producer pin or Tier R acceptance policy changes.
+
+Original Windows job 143327276869 retained **2 failed / 26,147 passed / 203 skipped /
+3 xfailed**: bare Bash resolved to an unconfigured WSL launcher. A Linux injected
+launcher reproduced both positive failures and the old negative test's false
+pass. Git Bash resolution, explicit execution markers, NUL-delimited argv and
+independent wrong-checkout/wrong-upstream controls repair those weaknesses.
+Review mutations demonstrated that missing path quotes and a weakened upstream
+guard were accepted before the final test repair and refused afterward.
+
+The final composed affected selection passed **153 tests, zero skips** in 1.89s
+after fetching and checking exact pinned Rizin source blob `8544259e` and SHA-256
+`a0b196dbc39e4fb3df4f850e156482ba9668838ccf5bb99a25563fd7a8c7ee5a`.
+The earlier 149-pass/four-absent-source-skip run and independent nine-case replay
+overlap. Whole-tree Ruff and whitespace checks passed. These are Linux Bash,
+source-boundary and simulated Windows resolver controls, not live Windows or
+native Rizin qualification. Current-head hosted/full/package/native/artifact
+gates and draft readiness remain open. The workflow stays research-only.
+
+[Structured record and original evidence](engineering/evidence/native168-portability-20261202/qualification.json)
+preserve red, intermediate, review and final results. Later publication/gate
+receipts belong in the existing PR body without moving its frozen source.
+
+## December 2 Pacific — desktop cancellation continuation
+
+Reviewed source `d6618a23636a08fe797db16514bd3d9f1c74b336` (tree `bed10ceecc77f63643598ca7316dcf70200dcd91`), based on
+PR #391 head `38f0a2371ea1283af21cbe39d730580ad3e88934`, completes the desktop New Project
+cancellation seam with real offscreen workers, authored PE reads and SQLite.
+The original runtime reproduced **5 failed / 5 passed**. The first changed-runtime
+selection was **345 passed / 1 failed** because the test reader proxy lacked
+`read()`'s default count; correcting only that fixture produced **346 passed,
+zero failures/errors/skips** in 46.89 seconds. An independent ten-case replay
+passed in 4.53 seconds and source review found no blocker. Counts overlap. Ruff
+and whitespace checks passed. No schema, global Worker or held retry API changed.
+
+The earlier parent-tree full suite remains **incomplete, SIGKILL / exit 137**
+after 140 seconds. It printed 353 progress glyphs, not terminal totals, and no
+JUnit completion. Its last observed theme-stress test passed in isolation
+(7.58 seconds); no signal origin is established. The exact-tree AF_UNIX test
+still fails at the first socket constructor before the product guard, also
+reproduced by baseline and isolated stdlib probes. Original logs and diagnostics
+are retained in `engineering/evidence/completion-20261202/interrupted-full-8d32e6e5.tar.gz`.
+Six sequential predecessor-tree shards subsequently completed **1,534 passes and
+one Windows-only skip**, including all 438 stress cases. A deliberate pause
+stopped the next shard before pytest launch, preserving the completed results.
+This remains partial old-source coverage; the final combined inventory/suite
+starts separately. `parent-sharded-8d32e6e5.tar.xz` retains original collector
+import errors, the corrected 26,539 unique IDs, shard plan and actual receipts.
+
+Final combined source full/hosted/native/package and guarded integration remain
+pending at this record. Use the existing PR body for later source-bound receipts;
+earlier queued workflows and parent-tree shards are not final-source passes.
+The original desktop red/non-green/final logs and XML are in
+`engineering/evidence/completion-20261202/desktop-creation-results.zip`.
+Existing holds and manual/native/offline/signing/accuracy limits remain open.
+
+## December 2 Pacific — reviewed completion candidate
+
+Current-main discovery was `fa7d0420538348a512c2c0a00714027250d00f58`;
+#387/#388/#371/#279 are already integrated, superseding older pending narratives.
+The isolated candidate retains all of #389 and #390 by ancestry and adds reviewed
+CLI creation cancellation, release-tag validation, backup/reconciliation error
+preservation and current-byte redisplay. Original donor refs remain untouched.
+
+Local affected results are source-specific: backup/publication **256 passed / 4
+platform skips**; CLI lifecycle **206 passed**, plus seven final cancellation
+controls; combined CLI/backup/creation **179 passed**; release verification and
+adjacent contracts **393 passed / 17 unavailable-PowerShell skips / one existing
+strict xfail**; reconciliation **162 passed**; final affected paging suite **208
+passed**, including the separately passing six-case paging/goto slice.
+Independent replay passed 21 backup and five raw GUI tests. These selections
+overlap and are not a full-suite total. Ruff, dependency consistency, whitespace
+and schema regeneration pass; no generated schema changes result.
+
+Preserve the original red controls and the paging **207-pass / one-failure** run:
+the valid same-page navigation assertion needed to wait for asynchronous byte
+verification before copying. The original byte and clipboard checks remain.
+The host's unchanged Unix-socket control fails with EPERM before product code.
+An initial incorrect test-path invocation ran no tests, and execution transport
+stalls plus an optional cache ENOSPC warning remain environment observations.
+
+The final record-bearing full/hosted/platform/package gates and guarded main
+integration are **pending at this checkpoint**. Consult the single integration
+PR for subsequent exact-source results; donor checks against earlier main do not
+qualify the composition. #385 and other recorded holds remain open. No release
+or deployment is requested.
+
+[Source, evidence archive, counts and limits](engineering/evidence/completion-20261202/qualification.json).
+
 ## December 2 — creation and research-adapter integration checkpoint
 
 PR #386 merged on main at `4be765667ba54c3cb9ed9874c6bc5df061ad8742`.
@@ -120,6 +216,10 @@ including four actual authored probe children. Runtime review also passed twelve
 controls, including six authored children. Counts overlap and are not additive.
 These local controls do not replace actual current-candidate native/full/package
 jobs. See the recovery record for exact author/reviewer source identities.
+
+## Recipe controls and truthful shard outcomes (2026-11-27)
+
+The four implementation slices are complete and independently reviewed; the combined Tier R/calibration selection passed **847 tests with 11 skips**. Three optional scikit-learn reference checks subsequently passed in the verified primary runtime; eight native-toolchain checks remain blocked. Whole-tree Ruff passed. See `docs/engineering/recipe-controls-recovery-20261127.md` for the plan, observed red/green controls and exact scope. Full/current-head hosted acceptance and guarded merge remain pending; card planning is not native recipe or accuracy qualification.
 
 ## November 27 bounded callgraph layout recovery
 

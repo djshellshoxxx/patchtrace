@@ -1,5 +1,14 @@
 # Module index
 
+## Fixed-offset raw paging (2026-12-02)
+
+`ui_raw_paging.py` owns SPEC-26-B's coalescing background page lane, exact-context
+result adoption and pending-byte copy refusal. It receives only verified readers,
+inspected PE overview values and scalar requests; `ui.py` owns the display and
+project context. `tests/test_ui_raw_paging.py` covers off-GUI reads, rapid page
+coalescing, stale-result refusal and same-selection retry. Hosted/native acceptance
+remains separate from the affected offscreen controls.
+
 ## Capabilities header completion (2026-12-01)
 
 The existing `intelligence/tools/capa_data.py` and `tooltip_entries.py` now bind

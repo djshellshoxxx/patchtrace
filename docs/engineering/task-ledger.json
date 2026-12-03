@@ -1,4 +1,59 @@
 {
+  "native_workflow_portability_20261202": {
+    "integration_pr": "https://github.com/djshellshoxxx/patchtrace/pull/168",
+    "branch": "repair/rzdiff-native-red-control-20261103",
+    "retained_donor": "ab542a4dc33e5f1cab9f35c38d8bb1d7d0983d24",
+    "application_dependency": "fd05029900ff76fa8e33c94944ad65698fa82587",
+    "reviewed_local_composition": "5f1ea533e472d695b571fcd9c4b58a01e7d6226f",
+    "record": "docs/engineering/evidence/native168-portability-20261202/qualification.json",
+    "status": "reviewed-local-composition-awaiting-record-bearing-publication-and-hosted-gates",
+    "affected_tests": "153 passed, zero skips; independent nine-case replay and earlier results overlap.",
+    "remaining": [
+      "Complete #391 qualification/integration before integrating this dependent source.",
+      "Fresh composed-source Linux/Windows QA, Qt, native backend/package and stock/corrected research gates plus artifact checks.",
+      "Resolve draft readiness using a permitted capability under AGENTS.md REST-only rule; do not call the exposed GraphQL transition.",
+      "Only then guarded merge with both [no release] [no deploy] in actual merge title and body."
+    ],
+    "release_ready": false
+  },
+  "desktop_creation_followup_20261202": {
+    "reviewed_local_head": "d6618a23636a08fe797db16514bd3d9f1c74b336",
+    "reviewed_local_tree": "bed10ceecc77f63643598ca7316dcf70200dcd91",
+    "published_parent": "38f0a2371ea1283af21cbe39d730580ad3e88934",
+    "integration_branch": "integration/verified-completion-20261202",
+    "integration_pr": "https://github.com/djshellshoxxx/patchtrace/pull/391",
+    "record": "docs/engineering/evidence/completion-20261202/qualification.json",
+    "status": "reviewed-local-followup-awaiting-combined-record-bearing-qualification",
+    "affected_tests": "346 passed; independent 10-case replay passed (overlap)",
+    "previous_local_full": "Earlier parent-tree run exit 137, no final totals/JUnit; AF_UNIX remains an exact-tree host failure.",
+    "remaining": [
+      "Final combined full/hosted/native/package gates",
+      "Expected-head REST integration and verified donor reconciliation",
+      "Existing #385 and #318/#320 holds; manual Windows, disconnected runtime, signing and separate accuracy gates"
+    ],
+    "release_ready": false
+  },
+  "completion_cycle_20261202": {
+    "record": "docs/engineering/evidence/completion-20261202/qualification.json",
+    "source_head": "a99a258728f94ff05bce00fbd0aec2f66412e782",
+    "source_tree": "3d282fe12a8d81298f9aea5c8898edb9ff38c4b0",
+    "observed_main": "fa7d0420538348a512c2c0a00714027250d00f58",
+    "integration_branch": "integration/verified-completion-20261202",
+    "status": "reviewed-local-source-awaiting-record-bearing-full-and-hosted-qualification",
+    "handoff": "docs/engineering/hourly-coordinator-handoff-20261129.md",
+    "release_ready": false,
+    "donor_heads_retained_by_ancestry": {
+      "389": "ed6b46d02d6326490c911445015664665bd542a5",
+      "390": "d87eb2ac6b0ed36ea2f243b30a30fac14731719f"
+    },
+    "note": "This dated entry is current for the named scope. Preserve older source-specific fields and evidence below; later qualification belongs to the integration PR.",
+    "previous_global_checkpoint": {
+      "updated_at": "2026-12-01",
+      "integration_branch": "integration/primary-environment-defaults-20261129",
+      "checkpoint_local_commit": "9610919d29010d53cf00af3b7c38207ffd84f945",
+      "current_handoff": "docs/engineering/consolidation-20261201.md"
+    }
+  },
   "backup_and_desktop_qualification_20261123": {
     "base": "cca6ce4a0d20725e8a421421cd2e0fddb8313bf7",
     "branch": "integration/backup-desktop-recovery-20261123",
@@ -32,10 +87,10 @@
     "release_ready": false
   },
   "schema": "patchtrace-engineering-task-ledger/1",
-  "updated_at": "2026-12-01",
+  "updated_at": "2026-12-02",
   "repository": "https://github.com/djshellshoxxx/PatchTrace",
-  "integration_branch": "integration/primary-environment-defaults-20261129",
-  "checkpoint_local_commit": "9610919d29010d53cf00af3b7c38207ffd84f945",
+  "integration_branch": "integration/verified-completion-20261202",
+  "checkpoint_local_commit": "d6618a23636a08fe797db16514bd3d9f1c74b336",
   "starting_candidate": "6b6fcd3597a604212032ffc453477aeb6edc69ff",
   "main_at_discovery": "fdc2696c23bdbfe7668348f25e3b336ce33039f7",
   "remote_publication": {
@@ -6411,7 +6466,7 @@
       "docs/engineering/evidence/cycle837fe-network-recovery-20261121/sigstore-tooling-independent-review.json"
     ]
   },
-  "current_handoff": "docs/engineering/consolidation-20261201.md",
+  "current_handoff": "docs/engineering/hourly-coordinator-handoff-20261129.md",
   "previous_session_qualification": {
     "source_commit": "bbdef5a62482bc6e0709f2f5e842d651a4b91a6b",
     "source_tree": "a8ef4316a88ab58619d966744e26b0067d66ff33",
