@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import copy
+import errno
 import json
+import os
 import sys
 from pathlib import Path
+from traceback import extract_tb
 
 import pytest
 
@@ -83,6 +86,89 @@ def test_write_is_atomic_and_immutable(tmp_path):
     with pytest.raises(R.ReceiptError, match="overwrite"):
         R.write_receipt(r, tmp_path)
     assert R.load_receipt(p) == r
+
+
+def refuse_unlink(monkeypatch, failure):
+    unlink = os.unlink
+
+    def remove(path, *args, **kwargs):
+        if Path(path).name.startswith(".receipt-"):
+            raise failure
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", remove)
+
+
+@pytest.mark.parametrize("fail_cleanup", [False, True])
+def test_publication_error_preserves_original_exception_and_traceback(tmp_path, monkeypatch, fail_cleanup):
+    primary = OSError(errno.EIO, "injected publication failure")
+
+    def fail_link(source, target):
+        raise primary
+
+    monkeypatch.setattr(os, "link", fail_link)
+    if fail_cleanup:
+        refuse_unlink(monkeypatch, PermissionError(errno.EACCES, "injected unlink refusal"))
+    with pytest.raises(OSError) as caught:
+        R.write_receipt(good(), tmp_path)
+
+    assert caught.value is primary
+    names = [frame.name for frame in extract_tb(caught.value.__traceback__)]
+    assert names[-1] == "fail_link" and names.count("write_receipt") == 1
+    assert bool(list(tmp_path.glob(".receipt-*.tmp"))) is fail_cleanup
+    if fail_cleanup:
+        assert caught.value.__notes__ == ["Receipt staging cleanup also failed; a temporary file may remain."]
+    else:
+        assert list(tmp_path.iterdir()) == []
+
+
+def test_cleanup_failure_preserves_collision_error_and_receipt(tmp_path, monkeypatch):
+    document = good()
+    target = tmp_path / R.receipt_filename(document)
+    original_link = os.link
+
+    def concurrent_publication(source, destination):
+        assert destination == target
+        target.write_bytes(b"concurrent receipt bytes")
+        original_link(source, destination)
+
+    monkeypatch.setattr(os, "link", concurrent_publication)
+    refuse_unlink(monkeypatch, PermissionError(errno.EACCES, "injected unlink refusal"))
+    with pytest.raises(R.ReceiptError) as caught:
+        R.write_receipt(document, tmp_path)
+
+    assert str(caught.value) == f"refusing to overwrite existing receipt {target.name}"
+    assert isinstance(caught.value.__cause__, FileExistsError)
+    assert caught.value.__notes__ == ["Receipt staging cleanup also failed; a temporary file may remain."]
+    assert target.read_bytes() == b"concurrent receipt bytes"
+
+
+def test_unlink_error_after_successful_link_remains_visible(tmp_path, monkeypatch):
+    document = good()
+    cleanup = PermissionError(errno.EACCES, "injected unlink refusal")
+    refuse_unlink(monkeypatch, cleanup)
+
+    try:
+        raise ValueError("unrelated exception already handled by the caller")
+    except ValueError:
+        with pytest.raises(PermissionError) as caught:
+            R.write_receipt(document, tmp_path)
+
+    assert caught.value is cleanup
+    assert R.load_receipt(tmp_path / R.receipt_filename(document)) == document
+
+
+def test_control_flow_exception_during_cleanup_propagates(tmp_path, monkeypatch):
+    interruption = KeyboardInterrupt()
+
+    def fail_link(source, target):
+        raise OSError(errno.EIO, "injected publication failure")
+
+    monkeypatch.setattr(os, "link", fail_link)
+    refuse_unlink(monkeypatch, interruption)
+    with pytest.raises(KeyboardInterrupt) as caught:
+        R.write_receipt(good(), tmp_path)
+    assert caught.value is interruption
 
 
 def test_invalid_receipt_is_never_written(tmp_path):

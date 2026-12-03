@@ -153,3 +153,12 @@ This metadata observation does not independently verify clean source content or
 authenticity. Exact-tree/dirty-state evidence and input hashes remain separate.
 Old receipts remain immutable; new execution produces new receipts with the
 resolved identity. No accuracy claim follows from source identification.
+
+## RQ-00 receipt cleanup
+
+Keep the original publication error and traceback if removing the receipt's
+temporary file also raises an ordinary exception. A collision remains a
+`ReceiptError` with its original `FileExistsError` cause. Attach a fixed
+cleanup diagnostic when possible. Interruption during cleanup propagates.
+If publication succeeded and its temporary file cannot be removed, report the
+cleanup error and retain the published receipt.

@@ -351,6 +351,7 @@ def write_receipt(r: dict[str, Any], out_dir: str | os.PathLike[str]) -> Path:
         raise ReceiptError(f"refusing to overwrite existing receipt {target.name}")
     data = json.dumps(r, indent=2, sort_keys=True) + "\n"
     fd, tmp = tempfile.mkstemp(prefix=".receipt-", suffix=".tmp", dir=out)
+    primary: BaseException | None = None
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(data)
@@ -358,12 +359,23 @@ def write_receipt(r: dict[str, Any], out_dir: str | os.PathLike[str]) -> Path:
             os.fsync(f.fileno())
         os.link(tmp, target)  # fails if the target appeared meanwhile, unlike os.replace
     except FileExistsError as e:
-        raise ReceiptError(f"refusing to overwrite existing receipt {target.name}") from e
+        primary = ReceiptError(f"refusing to overwrite existing receipt {target.name}")
+        raise primary from e
+    except BaseException as e:
+        primary = e
+        raise
     finally:
         try:
             os.unlink(tmp)
         except FileNotFoundError:
             pass
+        except Exception:
+            if primary is None:
+                raise
+            try:
+                BaseException.add_note(primary, "Receipt staging cleanup also failed; a temporary file may remain.")
+            except Exception:
+                pass
     return target
 
 
