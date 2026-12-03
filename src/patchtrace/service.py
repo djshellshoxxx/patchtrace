@@ -147,7 +147,7 @@ class ProjectService:
             self.project = self.store.load(recover_interrupted=False)
         except BaseException:
             self._commit_uncertain = True
-            failure.add_note('PT-STORAGE: committed snapshot could not be reloaded; '
+            add_cleanup_note(failure, 'PT-STORAGE: committed snapshot could not be reloaded; '
                              'reopen the project before editing')
 
     def _commit(self, candidate: ComparisonProject) -> None:

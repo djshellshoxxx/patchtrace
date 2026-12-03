@@ -1,3 +1,36 @@
+## December 2 Pacific — reviewed completion candidate
+
+Current-main discovery was `fa7d0420538348a512c2c0a00714027250d00f58`;
+#387/#388/#371/#279 are already integrated, superseding older pending narratives.
+The isolated candidate retains all of #389 and #390 by ancestry and adds reviewed
+CLI creation cancellation, release-tag validation, backup/reconciliation error
+preservation and current-byte redisplay. Original donor refs remain untouched.
+
+Local affected results are source-specific: backup/publication **256 passed / 4
+platform skips**; CLI lifecycle **206 passed**, plus seven final cancellation
+controls; combined CLI/backup/creation **179 passed**; release verification and
+adjacent contracts **393 passed / 17 unavailable-PowerShell skips / one existing
+strict xfail**; reconciliation **162 passed**; final affected paging suite **208
+passed**, including the separately passing six-case paging/goto slice.
+Independent replay passed 21 backup and five raw GUI tests. These selections
+overlap and are not a full-suite total. Ruff, dependency consistency, whitespace
+and schema regeneration pass; no generated schema changes result.
+
+Preserve the original red controls and the paging **207-pass / one-failure** run:
+the valid same-page navigation assertion needed to wait for asynchronous byte
+verification before copying. The original byte and clipboard checks remain.
+The host's unchanged Unix-socket control fails with EPERM before product code.
+An initial incorrect test-path invocation ran no tests, and execution transport
+stalls plus an optional cache ENOSPC warning remain environment observations.
+
+The final record-bearing full/hosted/platform/package gates and guarded main
+integration are **pending at this checkpoint**. Consult the single integration
+PR for subsequent exact-source results; donor checks against earlier main do not
+qualify the composition. #385 and other recorded holds remain open. No release
+or deployment is requested.
+
+[Source, evidence archive, counts and limits](engineering/evidence/completion-20261202/qualification.json).
+
 ## December 2 — creation and research-adapter integration checkpoint
 
 PR #386 merged on main at `4be765667ba54c3cb9ed9874c6bc5df061ad8742`.

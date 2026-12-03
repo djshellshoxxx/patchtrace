@@ -1,3 +1,23 @@
+## December 2 Pacific — current completion and consolidation cycle
+
+- [x] Refresh live main and recognize #387/#388/#371/#279 as already integrated.
+- [x] Preserve #389/#390 ancestry in one isolated candidate; leave donor refs intact.
+- [x] Implement and independently review CLI first-commit cancellation, ambiguous
+  release-tag refusal, backup/reconciliation primary preservation and raw-page
+  byte revalidation; retain their actual red and green source evidence.
+- [x] Keep #385's explicit reporting-contract hold and broader held scopes separate.
+- [ ] Complete record-bearing full/local and hosted Linux/Windows/Qt/native/package
+  qualification; retain the host AF_UNIX refusal as a non-green local outcome.
+- [ ] Publish one reviewed consolidation, then use the expected-head REST merge
+  only when all applicable jobs and blockers clear. Verify main tree/parents and
+  both publication holds before reconciling the fully retained donor PRs.
+- [ ] Continue the next approved, unowned milestone from the current handoff;
+  keep manual Windows, offline-runtime, signing and layer-specific accuracy open.
+
+[Current handoff](../docs/engineering/hourly-coordinator-handoff-20261129.md).
+[Source-bound evidence](../docs/engineering/evidence/completion-20261202/qualification.json).
+Older dated states below remain historical checkpoints.
+
 ## December 2 — current integration checkpoint
 
 - [x] Integrate #386 research adapter identities on main at `4be765667ba54c3cb9ed9874c6bc5df061ad8742`.

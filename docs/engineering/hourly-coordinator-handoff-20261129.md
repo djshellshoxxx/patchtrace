@@ -1,5 +1,93 @@
 # Hourly coordinator: initial trial checkpoint
 
+## Current completion cycle — December 2 Pacific
+
+Observed main: `fa7d0420538348a512c2c0a00714027250d00f58`. Review/source checkpoint: `a99a258728f94ff05bce00fbd0aec2f66412e782`, tree `3d282fe12a8d81298f9aea5c8898edb9ff38c4b0`.
+Integration branch: `integration/verified-completion-20261202`. This record predates its own publication;
+the associated PR body records the actual published head/tree and later gates.
+The existing #389 (`ed6b46d02d6326490c911445015664665bd542a5`) and #390 (`d87eb2ac6b0ed36ea2f243b30a30fac14731719f`) are both
+retained by ancestry without changing their branches. #387/#388/#371/#279 are
+already on main. Prior chronological handoffs below are historical.
+
+Completed source: cooperative `project create` SIGINT checkpoints preserve
+rollback and committed receipts; backup close/stage/reconciliation diagnostics
+cannot replace a primary and uncertain state still refuses writes; release
+verification rejects conflicting refs and orphan peels; asynchronous fixed-offset
+raw pages re-read changed bytes before display/copy while pending requests coalesce.
+The source-checkout Winpairs helper reuses the shared no-replace publisher.
+
+Focused source/results/review limits and original logs are in
+`evidence/completion-20261202/qualification.json`. Do not add overlapping test
+counts. Full and hosted qualification of the final record-bearing source remain
+pending here; use the integration PR as the later run/commit ledger. Local AF_UNIX
+creation is denied by this host; never skip or weaken the guard to manufacture green.
+Temporary execution stalls and a cache ENOSPC warning were observed. Use a unique
+short disk basetemp and failed-only retention for a full run when resources permit.
+
+**Execution-ready successor prompt:** Work in `djshellshoxxx/patchtrace` and read
+AGENTS.md/CLAUDE.md plus this current section. Refresh main, the existing
+`integration/verified-completion-20261202` PR/head and donor ownership once. Reuse the reviewed implementation;
+do not recreate these fixes or another branch. Inspect its exact-source local full
+outcome and all hosted Linux/Windows QA, repeated Qt, native backend and package
+producer/consumer jobs, distinguishing skipped/blocked tests from passes. Repair
+only reproducible failures with regressions and independent review. When every
+applicable test job is green and no blocker remains, perform a REST merge with
+the fresh expected head and `[no release] [no deploy]` in both actual title and
+body. Verify main's tree/parents and donor ancestry before closing retained donors;
+preserve their refs and unique evidence. Update the current ledger/handoff and
+continue the highest-value unowned work. #385's Codex-reporting contract remains
+an explicit hold, and #318/#320 held scope is excluded. No target execution,
+unapproved transmissions, release, deployment, or blended L1/L2/L3 accuracy claim.
+
+## Current continuation — 2026-12-02 UTC
+
+Main is `4be765667ba54c3cb9ed9874c6bc5df061ad8742` (#386 research-adapter identity
+merged). The separate local `feature/async-raw-paging-20261201` branch incorporates that
+main through merge `1862a51c9e44cc3884a01d91699426ca8ecabfc2`. Its tested application
+source and test head is `90c65704040e291d4f2c0e1e4338b7609537b931`, complete tree
+`8aaa9ed95f0d05e65d81bad988fd6dac62058aeb`; implementation commit is
+`648de59a412bd8aa891b200cb7c2a3be0d277447`. This branch is local at this
+checkpoint and has not been published or merged.
+
+SPEC-26-B fixed-offset Hex/Binary/Base64 page reads now use one coalescing TaskRunner
+lane after artifact inspection. The GUI clears old byte/copy eligibility while a page
+is pending; only exact-context results may display. Rapid changes coalesce on one
+thread. Paired physical-window alignment remains separate. Thrown worker failures
+can retry the same selection;
+an artifact-byte failure returned by the verified reader stays unavailable until
+inspection or context changes. Modified paths: `src/patchtrace/ui_raw_paging.py`,
+`src/patchtrace/ui.py`, `docs/specs/byte-representations.md`,
+`docs/specs/REGISTRY.md`, `docs/modules.md`, `tests/test_ui_raw_paging.py`,
+`tests/test_ui_raw_alignment.py`. The two changed
+existing assertions still verify their original bytes after waiting for the worker.
+
+Combined-main verification: 235 affected offscreen Qt/representation/GUI task cases
+passed in 37.34 s; `python -m ruff check src tests tools`, `git diff --check` and
+`python -m pip check` passed. Python 3.12 project/dev/search/rules and locked site
+dependencies were installed locally. One full `QT_QPA_PLATFORM=offscreen python -m
+pytest -q` run was intentionally interrupted at about 1% to preserve the reviewed
+slice promptly; it has no aggregate verdict. No hosted Linux/Windows, native,
+frozen-package, artifact-consumer or manual accessibility acceptance is claimed.
+
+At the last live read, #387 is open at `f63ccc2bc774d3ad5b0f739277983990f1127120`
+and #388 at `3f1941e0701cd7108afde9c8dbee618dcc5cde78`; both are separate and
+unmerged. Recheck their heads, owners and CI before acting. #375/#379 training and
+package scopes remain held by their recorded gates. Do not repeat this paging slice
+or reopen obsolete radiff2-adapter work (SPEC-31 D-26).
+
+**Successor prompt:** In `djshellshoxxx/patchtrace`, refresh main, this branch and
+all active PR heads/ownership. Continue existing `feature/async-raw-paging-20261201`
+from tested source `90c65704040e291d4f2c0e1e4338b7609537b931`; review only the
+seven paths above against main and run `QT_QPA_PLATFORM=offscreen python -m pytest -q`
+plus `python -m ruff check src tests tools`. Verify current-head hosted Linux/Windows
+QA, Qt, applicable native/package and artifact consumers; fix genuine failures on
+this branch without weakening tests. After all applicable jobs are green and no
+blocker remains, merge through REST with an exact head-SHA guard and both
+`[no release] [no deploy]` markers in the actual merge title and body. Verify main
+ancestry/tree and publication suppression, then update this handoff with exact
+results and choose the next independent approved milestone. Do not overlap #387 or
+#388 ownership or claim full/release qualification from affected tests alone.
+
 Run ID: `patchtrace-hourly-trial-20261129-0718Z`.
 Baseline main: `609be82437883ef5116c8f9b48f1b2184a1bcb00`.
 This is a dated evidence checkpoint, not an indefinite ownership lock. The live

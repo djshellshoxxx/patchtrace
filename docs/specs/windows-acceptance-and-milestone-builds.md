@@ -196,8 +196,8 @@ gh release view "<TAG>" --repo djshellshoxxx/patchtrace \
   --json tagName,isPrerelease,targetCommitish,assets \
   --jq '{tagName,isPrerelease,targetCommitish,assets:[.assets[].name]}'
 
-# Tag must peel to the reviewed SHA
-git ls-remote --tags origin "refs/tags/<TAG>^{}"
+# Require the plain tag ref, then compare the peeled SHA when present and the plain SHA otherwise.
+git ls-remote --tags origin "refs/tags/<TAG>" "refs/tags/<TAG>^{}"
 
 # Download and verify both artifacts
 gh release download "<TAG>" --repo djshellshoxxx/patchtrace --dir "<EMPTY_DIR>"
@@ -216,6 +216,15 @@ Test-Path .\extract\PatchTrace\PatchTrace.exe, .\extract\PatchTrace\file-invento
 ```
 
 Then compare the digest with the Actions artifact of the same run (`gh run download <RUN_ID> -n PatchTrace-windows-x64`), and record in `docs/qa.md`: tag, peeled SHA, run URL and number, both sizes, both SHA-256 values. If publishing returned 403, record the Actions artifact and "release not published".
+
+The offline verifier takes the `git ls-remote` listing for both the plain tag
+ref and its peeled form. Repeated identical ref/SHA records are equivalent to
+one record. Different SHAs for the same ref make the listing ambiguous and
+produce input exit 2, regardless of row order. The expected tag must have a
+plain ref record. With that record present, the verifier uses the peeled SHA
+when supplied (annotated tag) and otherwise uses the plain SHA (lightweight
+tag). A missing plain ref, including a listing with only the peeled line for
+the expected tag, fails `commit:peeled` with `PT-REL-COMMIT-MISMATCH` and exit 3.
 
 ---
 

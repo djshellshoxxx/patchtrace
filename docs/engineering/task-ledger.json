@@ -1,4 +1,25 @@
 {
+  "completion_cycle_20261202": {
+    "record": "docs/engineering/evidence/completion-20261202/qualification.json",
+    "source_head": "a99a258728f94ff05bce00fbd0aec2f66412e782",
+    "source_tree": "3d282fe12a8d81298f9aea5c8898edb9ff38c4b0",
+    "observed_main": "fa7d0420538348a512c2c0a00714027250d00f58",
+    "integration_branch": "integration/verified-completion-20261202",
+    "status": "reviewed-local-source-awaiting-record-bearing-full-and-hosted-qualification",
+    "handoff": "docs/engineering/hourly-coordinator-handoff-20261129.md",
+    "release_ready": false,
+    "donor_heads_retained_by_ancestry": {
+      "389": "ed6b46d02d6326490c911445015664665bd542a5",
+      "390": "d87eb2ac6b0ed36ea2f243b30a30fac14731719f"
+    },
+    "note": "This dated entry is current for the named scope. Preserve older source-specific fields and evidence below; later qualification belongs to the integration PR.",
+    "previous_global_checkpoint": {
+      "updated_at": "2026-12-01",
+      "integration_branch": "integration/primary-environment-defaults-20261129",
+      "checkpoint_local_commit": "9610919d29010d53cf00af3b7c38207ffd84f945",
+      "current_handoff": "docs/engineering/consolidation-20261201.md"
+    }
+  },
   "backup_and_desktop_qualification_20261123": {
     "base": "cca6ce4a0d20725e8a421421cd2e0fddb8313bf7",
     "branch": "integration/backup-desktop-recovery-20261123",
@@ -32,10 +53,10 @@
     "release_ready": false
   },
   "schema": "patchtrace-engineering-task-ledger/1",
-  "updated_at": "2026-12-01",
+  "updated_at": "2026-12-02",
   "repository": "https://github.com/djshellshoxxx/PatchTrace",
-  "integration_branch": "integration/primary-environment-defaults-20261129",
-  "checkpoint_local_commit": "9610919d29010d53cf00af3b7c38207ffd84f945",
+  "integration_branch": "integration/verified-completion-20261202",
+  "checkpoint_local_commit": "a99a258728f94ff05bce00fbd0aec2f66412e782",
   "starting_candidate": "6b6fcd3597a604212032ffc453477aeb6edc69ff",
   "main_at_discovery": "fdc2696c23bdbfe7668348f25e3b336ce33039f7",
   "remote_publication": {
@@ -6411,7 +6432,7 @@
       "docs/engineering/evidence/cycle837fe-network-recovery-20261121/sigstore-tooling-independent-review.json"
     ]
   },
-  "current_handoff": "docs/engineering/consolidation-20261201.md",
+  "current_handoff": "docs/engineering/hourly-coordinator-handoff-20261129.md",
   "previous_session_qualification": {
     "source_commit": "bbdef5a62482bc6e0709f2f5e842d651a4b91a6b",
     "source_tree": "a8ef4316a88ab58619d966744e26b0067d66ff33",
