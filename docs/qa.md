@@ -1,3 +1,42 @@
+## December 2 Pacific — runtime recovery and default-sort followup
+
+Reviewed and composed implementation `5029bd81e01ce69667676287bfaf55f1714b80cb`
+(tree `1e6f8e7028b02fec3c39128d04d77e903e13987b`) fixes three additional failure
+boundaries: missing current KB revisions return `PT-KBC-STALE` with recoverable
+journal/project state; malformed BinDiff paths return unsupported; private probe
+workspace errors return `probe-failed` without caching success or exposing error
+details. The original missing-revision, path and workspace failures remain retained.
+A first NUL fixture encountered a missing parent instead; its original result is
+kept alongside the corrected real-path controls. No real target or BinDiff ran.
+
+The retained #82 default-sort optimization was recovered once, leaving its other
+work and original ref intact. On 100,000 authored Linux rows, seven-sample median
+default sort fell from 46.37 to 18.73 ms; separately traced peak Python allocation
+fell from 14,403,296 to 2,355,864 bytes. All three measured sort outputs match the
+baseline. Both versions passed existing Linux budgets; no current Windows result
+is claimed. Two hundred independent ordering controls passed, including equal
+full keys, unsorted/repeated/subset indices, both directions and nullable custom
+keys. No threshold, schema or dependency changed.
+
+Final source completed **903 passed / two existing strict CODEX-5 expected failures**,
+905 distinct cases across 17 complete modules, with zero ordinary failures/errors/
+skips. Whole-project Ruff, whitespace and actual canonical-source/publication-hold checks passed.
+Component reviews approved the code. These results overlap earlier selections.
+The pinned Ruff 0.17.5 security diagnostic still **fails with 79 findings** after one
+assertion became explicit validation. All 80 original sites received bounded review;
+that review grants no detector waiver, native acceptance or complete security claim.
+
+Parent #391's actual hosted Linux full JUnit is now preserved: **26,489 passed /
+56 skipped / four xfailed / zero failures/errors**, 26,549 total, plus a clean whole-project Ruff check.
+This source is tree 7498d745, not the descendant. The original local AF_UNIX refusal
+is unchanged history. At 05:05 UTC three Linux Qt shards and all five Windows native
+legs had passed; Windows full QA, other Qt, Linux native and packaging remained
+pending. Later exact-source receipts belong in the existing PR bodies.
+
+[Followup sources, original outcomes and archived evidence](engineering/evidence/dependency312-recovery-20261202/followup-qualification.json).
+Release and deployment remain held. Prior dated results below keep their original
+source and verdict.
+
 ## December 2 Pacific — retained dependency/publication draft repaired
 
 Existing draft #312 now composes its prior guard/scanner scope with #391. Reviewed

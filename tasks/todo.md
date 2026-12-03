@@ -1,3 +1,16 @@
+## December 2 Pacific — complete runtime diagnostics and sorting slice
+
+- [x] Reproduce and repair missing-current KB resume, malformed BinDiff path and private probe-workspace failures; verify preserved data and recovery.
+- [x] Selectively recover #82's single default-sort optimization and prove exact ordering parity; retain donor work/ref and original performance budgets.
+- [x] Complete 903 affected passes with two existing strict xfails on composed source 5029bd81; complete independent component reviews and canonical source checks.
+- [x] Preserve actual parent #391 hosted Linux full JUnit, source binding and archive digests separately from descendant results.
+- [ ] Review this record-only followup and append it to existing #312 under expected parent c090d08f; qualify the actual published source.
+- [ ] Resolve the unchanged strict static policy's 79 findings and incomplete installed-closure audit; no waiver or broad security claim.
+- [ ] Complete parent #391 and sibling #168 hosted/packaging/native gates and required guarded integration; preserve held and manual/accuracy exclusions.
+
+[Source and evidence](../docs/engineering/evidence/dependency312-recovery-20261202/followup-qualification.json).
+Older checkpoints remain preserved below.
+
 ## December 2 Pacific — dependency recovery and final parent evidence
 
 - [x] Reconcile all five original #312 scanner failures using actual downloaded artifacts.

@@ -1,4 +1,20 @@
 {
+  "runtime_recovery_sort_followup_20261202": {
+    "record": "docs/engineering/evidence/dependency312-recovery-20261202/followup-qualification.json",
+    "implementation_head": "5029bd81e01ce69667676287bfaf55f1714b80cb",
+    "implementation_tree": "1e6f8e7028b02fec3c39128d04d77e903e13987b",
+    "pr": 312,
+    "remote_parent": "c090d08f7d02b90cfb4349557700c19e2a25251d",
+    "status": "reviewed-local-followup-awaiting-record-publication-and-hosted-qualification",
+    "tests": "903 passed / 2 existing strict xfails; 905 unique; zero ordinary failures, errors or skips",
+    "static_status": "Failed: 79 actual pinned findings; all 80 original sites reviewed, without a waiver",
+    "parent391_hosted_linux": "26,489 passed / 56 skipped / 4 xfailed; 26,549 cases; zero failures/errors; other gates pending",
+    "donor82": "Selective default-sort recovery only; original ref and unique work retained",
+    "release_ready": false,
+    "main_merge_eligible": false,
+    "handoff": "docs/engineering/hourly-coordinator-handoff-20261129.md",
+    "later_publication": "The existing PR #312 body records the actual record-bearing head, tree and gate outcomes."
+  },
   "dependency_qualification_recovery_20261202": {
     "record": "docs/engineering/evidence/dependency312-recovery-20261202/qualification.json",
     "pr": 312,
@@ -6170,6 +6186,16 @@
       "pr": 168,
       "evidence": "https://github.com/djshellshoxxx/patchtrace/blob/c1b2dbf1b4de671a700b5e287e6d8d06645de1a9/docs/engineering/evidence/native168-portability-20261202/qualification.json",
       "next_action": "Qualify current native oracle and Windows/Linux QA; retain quarantine and separate acceptance limits; permitted readiness action only after concrete gates."
+    },
+    {
+      "id": "recovery-errors-and-default-sort-20261202",
+      "status": "implemented-reviewed-hosted-pending-static-blocked",
+      "source_commit": "5029bd81e01ce69667676287bfaf55f1714b80cb",
+      "source_tree": "1e6f8e7028b02fec3c39128d04d77e903e13987b",
+      "pr": 312,
+      "evidence": "docs/engineering/evidence/dependency312-recovery-20261202/followup-qualification.json",
+      "owner": "root312 integration; bounded runtime and performance implementation/review completed",
+      "next_action": "Publish the reviewed record with an expected-old-head lease; qualify actual source without weakening static or platform gates; retain the selective scope of donor #82."
     }
   ],
   "aggregate_source_commit": "9610919d29010d53cf00af3b7c38207ffd84f945",

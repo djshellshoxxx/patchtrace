@@ -1,5 +1,51 @@
 # Hourly coordinator: initial trial checkpoint
 
+## Current runtime followup — December 2 Pacific
+
+Existing #312 was append-only published at `c090d08f7d02b90cfb4349557700c19e2a25251d`,
+tree 305f78dd; its parent and original ancestry remain intact. The next independently
+reviewed composition is local `5029bd81e01ce69667676287bfaf55f1714b80cb`, tree
+`1e6f8e7028b02fec3c39128d04d77e903e13987b`. Runtime commits db2cee4d / e616969e
+repair missing-current KB resume and BinDiff path/workspace error reporting.
+Parallel commit 69b0f10c selectively recovers #82's default-sort improvement;
+its original branch and other work remain untouched. Final 17-module qualification:
+903 passed / two existing strict CODEX-5 xfails / zero failures/errors/skips, 905
+unique cases. Independent runtime and ordering reviews are clear; Linux default
+sorting improved 46.37→18.73 ms median and 14.40→2.36 MB traced allocation at 100,000 rows.
+Windows performance remains unverified. Source/Ruff/whitespace and hold checks pass.
+
+All 80 original static diagnostics have a bounded source review. Actual pinned
+Ruff 0.17.5 on the new composition still exits 1 with 79 findings; no security-policy
+waiver or clean scan is claimed. The earlier actual dependency installation child -9,
+interrupted 612-case attempt and all previous red controls remain preserved.
+This record predates its own publication: #312's body identifies the later head
+and exact-source hosted attempts. Reuse the existing draft and expected-old-head
+lease against c090d08f if publication is still pending; never overwrite a changed ref.
+
+Parent #391 stays frozen at fd050299 / tree 7498d745. Actual hosted Linux full QA passed
+26,489 / 56 skipped / 4 xfailed with zero failures/errors on checkout 81313426; its raw
+artifact 15687975810 and receipt are archived in the followup bundle. At 05:05 UTC,
+three Linux Qt shards and five Windows native legs also passed; Windows full,
+remaining Qt, Linux native and package consumers remained pending. Keep the local
+AF_UNIX failure and all old attempts distinct. Sibling #168 remains c1b2dbf1 draft;
+current native-oracle/QA results and permitted readiness still need qualification.
+
+**Execution-ready successor:** Refresh #391 / #312 / #168 exact heads and actual job/artifact
+outcomes once, then act on concrete failures. Reuse these completed repairs and
+source-specific evidence; do not rerun an inventory or rebuild donor #82 wholesale.
+Finish #312 followup record review/publication if absent, preserving its parent and
+held status. Finish #391 exact-source gates and, only when all applicable jobs are
+green and no blocker remains, merge with expected-head REST and `[no release]
+[no deploy]` in both actual title and body; verify main tree/parents before
+reconciling #389 / #390, retaining refs. Qualify each descendant separately. Keep strict
+static/dependency gates, production quarantine, #385 and whole #318/#320 holds,
+manual Windows/offline/signing/accessibility and distinct L1/L2/L3 acceptance.
+Update this existing ledger/handoff and continue the next demonstrated unowned
+defect. No target execution, unapproved transmission, release, tag or deployment.
+
+[Complete followup evidence](evidence/dependency312-recovery-20261202/followup-qualification.json).
+Earlier checkpoints below retain their historical source and result.
+
 ## Current dependency recovery — December 2 Pacific
 
 Continue existing PRs; do not create replacements. Main last observed
