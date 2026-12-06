@@ -1,3 +1,23 @@
+## December 6 Pacific — current audit continuation
+
+- [x] Record implementation and bounded verification: ProjectService.open attempts owned-store cleanup exactly once through load, construction and maintenance failures while preserving primary exceptions and conservative ownership on uncertain close
+- [x] Record implementation and bounded verification: Scanner-controlled isolated Python children use explicit UTF-8, and Windows evidence fixtures retain exact canonical bytes without production normalization
+- [x] Record implementation and bounded verification: Reconcile the full protected workflow fingerprint with its existing source-bound publication guard and register the dependency-security specification
+- [x] Reconcile #391, #370 and #376 as merged; retain dated pending instructions as historical records.
+- [x] Preserve the final frozen local full-suite outcome and raw evidence; see the exact result below.
+- [ ] Complete outstanding full-suite qualification on the actual candidate; retain the exact failed-run evidence and documented cause.
+- [ ] Qualify fresh actual-head hosted Linux/Windows/native/package checks and remaining acceptance gates.
+- [ ] Resolve the 79 strict-static findings and receipt parent/staging defect without waivers or platform narrowing.
+- [ ] Preserve owner, manual/offline/signing/accessibility and separate L1/L2/L3 accuracy holds.
+
+Observed main `2ba412f485e849dbbb3863a403cbcec013c2e53a`, PR #312 base `fa7d0420538348a512c2c0a00714027250d00f58` and head `3c85b5f657ec07ad18e195cee0398ca1b03e49ca` at 2026-12-06T14:54:31Z. PRs #391, #370 and #376 are merged; older pending instructions below retain their historical dates.
+
+Frozen local full-suite result: **failed — 26,891 passed / 172 skipped / 4 xfailed / 1 failed / 0 errors / 0 xpassed**, 27,068 collected; exit 1. Failure context: The sole failure is test_network_consent_guard.py::test_a_local_unix_socket_is_not_network: stdlib socket.socket(AF_UNIX) raises PermissionError [Errno 1] at construction, before NetworkGuard is entered. This matches the previously documented environment refusal; no test or access-control change was made. The full run remains failed and fresh applicable qualification is required.
+
+The result belongs to the frozen local source manifest `docs/engineering/evidence/audit-20261206/source-manifest.json` (SHA-256 `e22fc9d821ef22803c55e53f677661dbdeb26ad7a73eabe8f92bfb2fbc3788c4`), based on commit `3c85b5f657ec07ad18e195cee0398ca1b03e49ca` / tree `2d9ea8b98b2730468e65e3471adfdcdab0dc7203`. The nine reviewed working-tree changes map exactly to implementation commit 1ae93877a7ac518f13af27860102a06a4fe7c913 / tree 2d6afa4e343269dee7ac25f2a830b2ff5b90d963; the archive retains the complete 5,330-file frozen inventory and post-run verification, while subsequent report/history changes are separately reviewed. It does not qualify the eventual record-bearing commit, whose identity and hosted gates remain pending.
+
+Exact evidence and holds: `docs/engineering/evidence/audit-20261206/qualification.json`. Historical task states below are preserved; no older or overlapping counts are added.
+
 ## December 2 Pacific — complete receipt contract and artifact verification
 
 - [x] Repair and independently review receipt scalar/source types, exact UTC ordering, canonical fields and every non-finite JSON floating token; preserve compatible finite/unknown values and publication behavior.

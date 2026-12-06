@@ -1,0 +1,67 @@
+{
+  "base_commit": "3c85b5f657ec07ad18e195cee0398ca1b03e49ca",
+  "base_tree": "2d9ea8b98b2730468e65e3471adfdcdab0dc7203",
+  "frozen_source_tree": "2d6afa4e343269dee7ac25f2a830b2ff5b90d963",
+  "files": [
+    {
+      "path": "docs/specs/REGISTRY.md",
+      "bytes": 43242,
+      "sha256": "b3cf53ac3098ff405d2418077072cab7edc694c329495368a0dbbb22fbc4afa1",
+      "git_blob": "743c941898fe2f87b340c65ac2076d96893558a0"
+    },
+    {
+      "path": "docs/specs/architecture.md",
+      "bytes": 45437,
+      "sha256": "44b4fc028f4b2a203a842391b88d9b1f80c8524a161af13f4acade4f2021747a",
+      "git_blob": "c4a5d8a4466d5d8adbb0bf7a61d2e69144ee700f"
+    },
+    {
+      "path": "docs/specs/dependency-security-qualification.md",
+      "bytes": 10866,
+      "sha256": "5f8055f20af34d1d2f99d974f8f68a863723e8f177e77f2191dcf3d8d765bb55",
+      "git_blob": "de00e45eec5776f14e8a0f1088b98802c2c929d2"
+    },
+    {
+      "path": "docs/specs/sigstore-tooling-hashes.md",
+      "bytes": 7157,
+      "sha256": "21870bb40ad43a643a65a05935d711ff10f2b44956d5dd2ba62069ac2065ac68",
+      "git_blob": "e3c68779fb22f035ebf8456bde9cedb326462b78"
+    },
+    {
+      "path": "src/patchtrace/service.py",
+      "bytes": 27823,
+      "sha256": "91a4432629d50d0f4343122c3247e113d1b8eddadd9ffe9d26d68b833e75baaf",
+      "git_blob": "9124edc456ffdc2879255bc7a36e8e55fe3a9864"
+    },
+    {
+      "path": "tests/test_dependency_security.py",
+      "bytes": 45370,
+      "sha256": "899e8c388f2de66d17fa51e6c8e4f4ae0a3264276796fd3999582ae28fbc8308",
+      "git_blob": "21bc9dc878ed8f7f5ba4db4d058beeab8ba69647"
+    },
+    {
+      "path": "tests/test_project_open_cleanup.py",
+      "bytes": 8010,
+      "sha256": "59ac944a18e39caca8c478a98c4ac29dccd17d0d921e1610f3e59ac5c0748d0a",
+      "git_blob": "6393849d3361f0110ba50f1cb60ea645462afe2b"
+    },
+    {
+      "path": "tests/test_sigstore_dependency_lock.py",
+      "bytes": 4784,
+      "sha256": "86127a02c3b2f2b2bb57e9364909c2b5438ab5d74110aa6603175b9dd5191136",
+      "git_blob": "3f4a7a546d7d273d389d2ab9b2ae4be8c60a76de"
+    },
+    {
+      "path": "tools/dependency_security.py",
+      "bytes": 33846,
+      "sha256": "4520ab2b9448f2c83cc41349aac8c61e3a164120f42b024f6248c8ab2b2e8d89",
+      "git_blob": "138671060d932765809484957f5156677490e6c4"
+    }
+  ],
+  "all_frozen_files_verified": 5330,
+  "snapshot_sha256": "10ffd04b0cf109fdbbb42c7bec12c63bfb3d1609a81d2d06f7e1397a3f441e40",
+  "note": "This manifest identifies the frozen implementation content and the nine reviewed source/test/specification paths. Full-suite results and post-run source verification are recorded separately in qualification.json and the evidence archive; later record-only changes have separate identities.",
+  "schema": "patchtrace-frozen-source/1",
+  "implementation_commit": "1ae93877a7ac518f13af27860102a06a4fe7c913",
+  "complete_frozen_inventory": "reviewed-results.zip!root/implementation-files.json"
+}

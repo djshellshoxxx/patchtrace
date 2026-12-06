@@ -1,5 +1,19 @@
 # Hourly coordinator: initial trial checkpoint
 
+## Current audit continuation — December 6 Pacific
+
+Observed main `2ba412f485e849dbbb3863a403cbcec013c2e53a`, PR #312 base `fa7d0420538348a512c2c0a00714027250d00f58` and head `3c85b5f657ec07ad18e195cee0398ca1b03e49ca` at 2026-12-06T14:54:31Z. PRs #391, #370 and #376 are merged; older pending instructions below retain their historical dates.
+
+Frozen local full-suite result: **failed — 26,891 passed / 172 skipped / 4 xfailed / 1 failed / 0 errors / 0 xpassed**, 27,068 collected; exit 1. Failure context: The sole failure is test_network_consent_guard.py::test_a_local_unix_socket_is_not_network: stdlib socket.socket(AF_UNIX) raises PermissionError [Errno 1] at construction, before NetworkGuard is entered. This matches the previously documented environment refusal; no test or access-control change was made. The full run remains failed and fresh applicable qualification is required.
+
+The result belongs to the frozen local source manifest `docs/engineering/evidence/audit-20261206/source-manifest.json` (SHA-256 `e22fc9d821ef22803c55e53f677661dbdeb26ad7a73eabe8f92bfb2fbc3788c4`), based on commit `3c85b5f657ec07ad18e195cee0398ca1b03e49ca` / tree `2d9ea8b98b2730468e65e3471adfdcdab0dc7203`. The nine reviewed working-tree changes map exactly to implementation commit 1ae93877a7ac518f13af27860102a06a4fe7c913 / tree 2d6afa4e343269dee7ac25f2a830b2ff5b90d963; the archive retains the complete 5,330-file frozen inventory and post-run verification, while subsequent report/history changes are separately reviewed. It does not qualify the eventual record-bearing commit, whose identity and hosted gates remain pending.
+
+Completed scope: ProjectService.open attempts owned-store cleanup exactly once through load, construction and maintenance failures while preserving primary exceptions and conservative ownership on uncertain close. Scanner-controlled isolated Python children use explicit UTF-8, and Windows evidence fixtures retain exact canonical bytes without production normalization. Reconcile the full protected workflow fingerprint with its existing source-bound publication guard and register the dependency-security specification.
+
+Keep existing #312 draft. The **79 strict-static findings** and receipt parent-substitution/moved-staging defect remain open. Native/manual, offline, signing, accessibility, owner holds and separate L1/L2/L3 accuracy acceptance remain open. Neither main-merge eligibility nor release readiness is granted. Refresh current ownership and exact heads before continuing; retain both [no release] [no deploy] holds. Exact source, result, evidence and remaining gates: `docs/engineering/evidence/audit-20261206/qualification.json`. Static evidence: `reviewed-results.zip!artifact-15697217050.zip (Actions 47054660741 / static job 144074914781); source-context review does not clear the failing gate`.
+
+Next: bind any later publication to its exact commit/tree and qualify fresh actual-head hosted Linux/Windows/native/package checks and remaining acceptance gates before an expected-head REST merge is considered. Preserve existing integration branches, historical records and donor work. Do not repeat merged #391/#370/#376 tasks.
+
 ## Current receipt contract checkpoint — December 2 Pacific
 
 Start from existing draft #312 and freshly read its actual head. The previous

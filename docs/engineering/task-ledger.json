@@ -1,4 +1,136 @@
 {
+  "audit_continuation_20261206": {
+    "status": "local-evidence-recorded-hosted-and-release-gates-open",
+    "observed_at_utc": "2026-12-06T14:54:31Z",
+    "observed_main": "2ba412f485e849dbbb3863a403cbcec013c2e53a",
+    "observed_pr_base": "fa7d0420538348a512c2c0a00714027250d00f58",
+    "observed_pr_head": "3c85b5f657ec07ad18e195cee0398ca1b03e49ca",
+    "frozen_local_full_test_source": {
+      "base_commit": "3c85b5f657ec07ad18e195cee0398ca1b03e49ca",
+      "base_tree": "2d9ea8b98b2730468e65e3471adfdcdab0dc7203",
+      "manifest_path": "docs/engineering/evidence/audit-20261206/source-manifest.json",
+      "manifest_sha256": "e22fc9d821ef22803c55e53f677661dbdeb26ad7a73eabe8f92bfb2fbc3788c4",
+      "identity_note": "The nine reviewed working-tree changes map exactly to implementation commit 1ae93877a7ac518f13af27860102a06a4fe7c913 / tree 2d6afa4e343269dee7ac25f2a830b2ff5b90d963; the archive retains the complete 5,330-file frozen inventory and post-run verification, while subsequent report/history changes are separately reviewed",
+      "source_tree": "2d6afa4e343269dee7ac25f2a830b2ff5b90d963",
+      "implementation_commit": "1ae93877a7ac518f13af27860102a06a4fe7c913"
+    },
+    "frozen_local_full_test_result": {
+      "status": "failed",
+      "passed": 26891,
+      "skipped": 172,
+      "xfailed": 4,
+      "failed": 1,
+      "errors": 0,
+      "xpassed": 0,
+      "collected": 27068,
+      "exit_code": 1,
+      "command": "QT_QPA_PLATFORM=offscreen python -m pytest -q --junitxml=full-qa.xml",
+      "environment": "Linux; Python 3.12.16, PySide6 6.12.0, pytest 9.2.0; exact versions in archived root/environment.json",
+      "log_path": "reviewed-results.zip!root/full-qa.log",
+      "junit_path": "reviewed-results.zip!root/full-qa.xml",
+      "elapsed_seconds": 3056.27,
+      "warnings": 20,
+      "failure_context": "The sole failure is test_network_consent_guard.py::test_a_local_unix_socket_is_not_network: stdlib socket.socket(AF_UNIX) raises PermissionError [Errno 1] at construction, before NetworkGuard is entered. This matches the previously documented environment refusal; no test or access-control change was made. The full run remains failed and fresh applicable qualification is required.",
+      "failure_node": "tests/test_network_consent_guard.py::test_a_local_unix_socket_is_not_network"
+    },
+    "qualification_path": "docs/engineering/evidence/audit-20261206/qualification.json",
+    "evidence_paths": [
+      "docs/engineering/audit-continuation-20261206.md",
+      "docs/engineering/evidence/audit-20261206/reviewed-results.zip",
+      "docs/engineering/evidence/audit-20261206/source-manifest.json",
+      "docs/engineering/evidence/audit-20261206/static-review-sql.md",
+      "docs/engineering/evidence/audit-20261206/static-review-exceptions.md",
+      "docs/engineering/evidence/audit-20261206/static-review-boundaries.md",
+      "docs/engineering/evidence/audit-20261206/receipt-ownership-next.md"
+    ],
+    "changes": [
+      {
+        "id": "audit-20261206-project-open-cleanup",
+        "summary": "ProjectService.open attempts owned-store cleanup exactly once through load, construction and maintenance failures while preserving primary exceptions and conservative ownership on uncertain close",
+        "verification": "29 baseline failures and 4 controls became 33 passes; adjacent 245-pass selection includes those 33; independent real-store/SQLite/lock review and final retained-handle regression passed; not native Windows qualification",
+        "files": [
+          "src/patchtrace/service.py",
+          "tests/test_project_open_cleanup.py",
+          "docs/specs/architecture.md"
+        ],
+        "evidence_paths": [
+          "reviewed-results.zip!project-open/qualification.json",
+          "reviewed-results.zip!root/open-retained-handle.xml",
+          "reviewed-results.zip!coordination_ci/open_review.xml"
+        ]
+      },
+      {
+        "id": "audit-20261206-dependency-scanner-portability",
+        "summary": "Scanner-controlled isolated Python children use explicit UTF-8, and Windows evidence fixtures retain exact canonical bytes without production normalization",
+        "verification": "Corrected baseline 4 failures / 5 controls; all 192 scanner tests pass; independent 36-command comparison, 63 modified argv rejections and 16 unchanged policy/capture AST functions; authored local controls are not hosted Windows or a fresh advisory audit",
+        "files": [
+          "tools/dependency_security.py",
+          "tests/test_dependency_security.py",
+          "docs/specs/dependency-security-qualification.md"
+        ],
+        "evidence_paths": [
+          "reviewed-results.zip!scanner/qualification.json",
+          "reviewed-results.zip!scanner-independent/final-review.json"
+        ]
+      },
+      {
+        "id": "audit-20261206-workflow-contract-reconciliation",
+        "summary": "Reconcile the full protected workflow fingerprint with its existing source-bound publication guard and register the dependency-security specification",
+        "verification": "Baseline 2 failures / 120 passes; candidate 217 related tests pass; independent 137-test overlapping selection and full normalized workflow digest verified; no workflow bytes changed",
+        "files": [
+          "tests/test_sigstore_dependency_lock.py",
+          "docs/specs/sigstore-tooling-hashes.md",
+          "docs/specs/REGISTRY.md"
+        ],
+        "evidence_paths": [
+          "reviewed-results.zip!root/qa-contract-baseline.xml",
+          "reviewed-results.zip!root/qa-contract-candidate.xml",
+          "reviewed-results.zip!coordination_ci/workflow_review.json"
+        ]
+      }
+    ],
+    "remaining_holds": {
+      "strict_static_findings": 79,
+      "strict_static_evidence": "reviewed-results.zip!artifact-15697217050.zip (Actions 47054660741 / static job 144074914781); source-context review does not clear the failing gate",
+      "receipt_parent_and_moved_stage": "tools/research_qualification/receipt.py::write_receipt parent/stage ownership gap remains open; no dynamic reproduction in this audit; preserve filesystem/platform capability and held #150 separately",
+      "hosted": [
+        "The local full run remains failed at the AF_UNIX constructor; obtain applicable qualification in a permitted execution environment without weakening the test",
+        "Actual published-head Linux/Windows QA and dependency/security jobs remain unqualified",
+        "Fresh runtime/packaging dependency-advisory audits and package-consumer/native acceptance remain source-specific"
+      ],
+      "native_manual": [
+        "Native Windows execution and standalone/package consumers",
+        "Manual accessibility and disconnected non-admin runtime",
+        "Signing/trust and independent native tool/real-input acceptance"
+      ],
+      "accuracy": [
+        "Separate L1/L2/L3 acceptance; never score facts:unverified",
+        "Tier R hosted train=true producer/artifact/consumer plus independent training-report qualification for #375/#379",
+        "Both 80-case Tier R noise shards timed out at 1800 seconds on retained run 47520837679; short smoke successes do not replace this evidence"
+      ],
+      "owner": [
+        "Keep #312 draft; no main merge, release or deployment is qualified",
+        "Preserve held #150 lineage, whole #318/#320 holds and production singleton quarantine",
+        "Preserve #385 reporting-contract hold; no reporting exclusion approved"
+      ]
+    },
+    "merged_prs": [
+      391,
+      370,
+      376
+    ],
+    "historical_pending_instructions": "Earlier #391/#370/#376 pending instructions remain dated historical records; they are not current work.",
+    "record_bearing_publication": {
+      "status": "pending",
+      "commit": null,
+      "tree": null,
+      "hosted_qualification": "pending-on-eventual-record-bearing-commit",
+      "source_boundary": "Frozen local full-test evidence does not qualify a later record-bearing commit or hosted/native/package result."
+    },
+    "integration_branch": "codex/release-qualification-reviewed-20261118",
+    "main_merge_eligible": false,
+    "release_ready": false
+  },
   "interrupted_inspection_cycle_20261202": {
     "status": "DRAFT_ONLY_UNFINISHED_REVIEW_AND_QUALIFICATION",
     "observed_at_utc": "2026-12-03 05:52:57 UTC",
@@ -487,7 +619,7 @@
     "release_ready": false
   },
   "schema": "patchtrace-engineering-task-ledger/1",
-  "updated_at": "2026-12-02",
+  "updated_at": "2026-12-06",
   "repository": "https://github.com/djshellshoxxx/PatchTrace",
   "integration_branch": "codex/release-qualification-reviewed-20261118",
   "checkpoint_local_commit": "9e644305cd49f885bef894827d8d6c6d9376a0bb",
@@ -6581,6 +6713,71 @@
       "scope": "Receipt scalar/source types, exact UTC/calendar, canonical slug/hash and finite JSON-token boundaries",
       "tests": "513 passed / 1 optional psutil skip ; 514 distinct cases in 7 complete modules; independent boundary and roundtrip controls",
       "next_action": "Qualify the actual next published source; preserve receipt parent/staging as a separate unresolved task."
+    },
+    {
+      "id": "audit-20261206-project-open-cleanup",
+      "status": "implemented-local-evidence-recorded-hosted-pending",
+      "pr": 312,
+      "scope": "ProjectService.open attempts owned-store cleanup exactly once through load, construction and maintenance failures while preserving primary exceptions and conservative ownership on uncertain close",
+      "files": [
+        "src/patchtrace/service.py",
+        "tests/test_project_open_cleanup.py",
+        "docs/specs/architecture.md"
+      ],
+      "verification": "29 baseline failures and 4 controls became 33 passes; adjacent 245-pass selection includes those 33; independent real-store/SQLite/lock review and final retained-handle regression passed; not native Windows qualification",
+      "evidence": [
+        "reviewed-results.zip!project-open/qualification.json",
+        "reviewed-results.zip!root/open-retained-handle.xml",
+        "reviewed-results.zip!coordination_ci/open_review.xml"
+      ],
+      "qualification": "docs/engineering/evidence/audit-20261206/qualification.json",
+      "frozen_source_manifest": "docs/engineering/evidence/audit-20261206/source-manifest.json",
+      "frozen_source_manifest_sha256": "e22fc9d821ef22803c55e53f677661dbdeb26ad7a73eabe8f92bfb2fbc3788c4",
+      "record_bearing_commit": null,
+      "next_action": "Preserve the reviewed implementation and source-specific local evidence; qualify the eventual record-bearing source on hosted systems while all shared holds remain open."
+    },
+    {
+      "id": "audit-20261206-dependency-scanner-portability",
+      "status": "implemented-local-evidence-recorded-hosted-pending",
+      "pr": 312,
+      "scope": "Scanner-controlled isolated Python children use explicit UTF-8, and Windows evidence fixtures retain exact canonical bytes without production normalization",
+      "files": [
+        "tools/dependency_security.py",
+        "tests/test_dependency_security.py",
+        "docs/specs/dependency-security-qualification.md"
+      ],
+      "verification": "Corrected baseline 4 failures / 5 controls; all 192 scanner tests pass; independent 36-command comparison, 63 modified argv rejections and 16 unchanged policy/capture AST functions; authored local controls are not hosted Windows or a fresh advisory audit",
+      "evidence": [
+        "reviewed-results.zip!scanner/qualification.json",
+        "reviewed-results.zip!scanner-independent/final-review.json"
+      ],
+      "qualification": "docs/engineering/evidence/audit-20261206/qualification.json",
+      "frozen_source_manifest": "docs/engineering/evidence/audit-20261206/source-manifest.json",
+      "frozen_source_manifest_sha256": "e22fc9d821ef22803c55e53f677661dbdeb26ad7a73eabe8f92bfb2fbc3788c4",
+      "record_bearing_commit": null,
+      "next_action": "Preserve the reviewed implementation and source-specific local evidence; qualify the eventual record-bearing source on hosted systems while all shared holds remain open."
+    },
+    {
+      "id": "audit-20261206-workflow-contract-reconciliation",
+      "status": "implemented-local-evidence-recorded-hosted-pending",
+      "pr": 312,
+      "scope": "Reconcile the full protected workflow fingerprint with its existing source-bound publication guard and register the dependency-security specification",
+      "files": [
+        "tests/test_sigstore_dependency_lock.py",
+        "docs/specs/sigstore-tooling-hashes.md",
+        "docs/specs/REGISTRY.md"
+      ],
+      "verification": "Baseline 2 failures / 120 passes; candidate 217 related tests pass; independent 137-test overlapping selection and full normalized workflow digest verified; no workflow bytes changed",
+      "evidence": [
+        "reviewed-results.zip!root/qa-contract-baseline.xml",
+        "reviewed-results.zip!root/qa-contract-candidate.xml",
+        "reviewed-results.zip!coordination_ci/workflow_review.json"
+      ],
+      "qualification": "docs/engineering/evidence/audit-20261206/qualification.json",
+      "frozen_source_manifest": "docs/engineering/evidence/audit-20261206/source-manifest.json",
+      "frozen_source_manifest_sha256": "e22fc9d821ef22803c55e53f677661dbdeb26ad7a73eabe8f92bfb2fbc3788c4",
+      "record_bearing_commit": null,
+      "next_action": "Preserve the reviewed implementation and source-specific local evidence; qualify the eventual record-bearing source on hosted systems while all shared holds remain open."
     }
   ],
   "aggregate_source_commit": "9e644305cd49f885bef894827d8d6c6d9376a0bb",
@@ -12862,7 +13059,7 @@
     "evidence_archive_member_count": 40,
     "evidence_index_sha256": "6f485113de9970066f775048b5c9c668d32c2febaf26ae920e4b499fec874b98"
   },
-  "current_main_last_observed": "fa7d0420538348a512c2c0a00714027250d00f58",
+  "current_main_last_observed": "2ba412f485e849dbbb3863a403cbcec013c2e53a",
   "historical_current_fields_before_inspection_recovery_20261202": {
     "integration_branch": "codex/release-qualification-reviewed-20261118",
     "checkpoint_local_commit": "b538f4b5e134d3c549d78e11c128a339534ea786",
