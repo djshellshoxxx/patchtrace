@@ -29,6 +29,17 @@ timeout/output-limit state, and raw-output digests. Missing timing or receipts
 older than 24 hours cannot supply current qualification; historical evidence
 remains available for review without being counted as a current pass.
 
+Every scanner-controlled Python child uses isolated mode (`-I`) and explicit
+UTF-8 mode (`-X utf8`), including environment creation, installation, interpreter
+identity, inventory, dependency checks and scanner execution. These exact options
+are part of the recorded and independently validated argv. Inherited Python
+settings cannot supply the encoding contract: isolated children ignore them.
+Unicode package metadata must remain intact, and captured stdout/stderr retain
+the exact emitted bytes, including line endings. Do not replace undecodable
+characters, normalize captured output or rewrite historical receipts. Derived
+audit requirements use UTF-8 with LF line endings on every platform; validation
+continues to require exact canonical bytes and the complete installed closure.
+
 Apply the [source identity checks](windows-acceptance-and-milestone-builds.md)
 to canonical tracked bytes and bounded receipt reads. On Windows verify plain
 regular-file identity across path and descriptor views, preserve each view's own

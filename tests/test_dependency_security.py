@@ -250,14 +250,69 @@ def test_missing_evidence_cannot_qualify_even_with_a_passed_verdict(scan, tmp_pa
         scan.validate_evidence(tmp_path, {}, tmp_path, project)
 
 
-def test_raw_command_failure_and_output_are_preserved(scan, tmp_path):
-    argv = [sys.executable, '-I', '-c', 'import sys; print("raw"); print("failure", file=sys.stderr); sys.exit(3)']
+@pytest.mark.parametrize(('stdout', 'stderr'), [
+    (b'raw\n', b'failure\n'), (b'raw\r\n\x00\xff', b'failure\r\n\x00\xfe'),
+])
+def test_raw_command_failure_and_output_are_preserved(scan, tmp_path, stdout, stderr):
+    code = f'import sys; sys.stdout.buffer.write({stdout!r}); sys.stderr.buffer.write({stderr!r}); sys.exit(3)'
+    argv = [sys.executable, '-I', '-c', code]
     result = scan.run_logged(argv, tmp_path, 'authored', timeout=10)
     assert result['exit_code'] == 3
     assert result['argv'] == argv
-    assert (tmp_path / 'authored.stdout').read_bytes() == b'raw\n'
-    assert (tmp_path / 'authored.stderr').read_bytes() == b'failure\n'
+    assert (tmp_path / 'authored.stdout').read_bytes() == stdout
+    assert (tmp_path / 'authored.stderr').read_bytes() == stderr
     assert scan.read_json(tmp_path / 'authored.process.json') == result
+
+
+@pytest.mark.parametrize('profile', [*PROFILES, 'static'])
+def test_each_isolated_scan_command_preserves_unicode(scan, tmp_path, project, monkeypatch, profile):
+    # A real non-UTF-8 POSIX locale models the Windows redirected-code-page failure;
+    # it does not supply native Windows qualification. No package/network call runs.
+    for key in ('LC_ALL', 'LC_CTYPE', 'LANG'):
+        monkeypatch.setenv(key, 'C')
+    monkeypatch.setenv('PYTHONUTF8', '0')
+    monkeypatch.setenv('PYTHONIOENCODING', 'ascii')
+    payload = 'Package metadata: caf\u00e9 \U0001f44b'
+    code = (f'import sys; sys.stdout.write({ascii(payload)}); sys.stderr.write({ascii(payload)}); '
+            'assert sys.flags.isolated == 1 and sys.flags.utf8_mode == 1')
+    for name, planned in scan.commands(tmp_path, tmp_path, project, profile).items():
+        entry = next(i for i, arg in enumerate(planned) if arg in {'-c', '-m'})
+        # CPython 3.12 initializes this mode from the first -X utf8 option. The
+        # trailing legacy default applies only when the plan omitted its option.
+        argv = [sys.executable, *planned[1:entry], '-X', 'utf8=0', '-c', code]
+        record = scan.run_logged(argv, tmp_path, name, timeout=10)
+        assert record['exit_code'] == 0, (name, (tmp_path / f'{name}.stderr').read_bytes())
+        for stream in ('stdout', 'stderr'):
+            assert (tmp_path / f'{name}.{stream}').read_bytes() == payload.encode('utf-8')
+        assert scan.process_receipt(tmp_path, name, argv) == record
+
+
+def test_real_pip_inspect_preserves_unicode_metadata(scan, tmp_path, project, monkeypatch):
+    # ensurepip is local: inspect authored distribution metadata without downloads.
+    for key in ('LC_ALL', 'LC_CTYPE', 'LANG'):
+        monkeypatch.setenv(key, 'C')
+    plan = scan.commands(tmp_path, tmp_path, project, 'runtime')
+    scan.successful(scan.run_logged(plan['scanner-venv'], tmp_path, 'unicode-venv', timeout=60))
+    env = tmp_path / 'scanner-env'
+    site = env / ('Lib/site-packages' if os.name == 'nt' else
+                  f'lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages')
+    metadata = site / 'unicode_probe-1.0.dist-info'
+    metadata.mkdir()
+    summary = 'Package metadata: caf\u00e9 \U0001f44b'
+    (metadata / 'METADATA').write_bytes(
+        f'Metadata-Version: 2.1\nName: unicode-probe\nVersion: 1.0\nSummary: {summary}\n\n'.encode())
+    planned = plan['scanner-inspect']
+    entry = planned.index('-m')
+    argv = [*planned[:entry], '-X', 'utf8=0', *planned[entry:]]
+    record = scan.run_logged(argv, tmp_path, 'unicode-inspect', timeout=30)
+    assert record['exit_code'] == 0, (tmp_path / 'unicode-inspect.stderr').read_bytes()
+    raw = (tmp_path / 'unicode-inspect.stdout').read_bytes()
+    data = scan.read_json(tmp_path / 'unicode-inspect.stdout')
+    row = next(item for item in data['installed'] if item['metadata']['name'] == 'unicode-probe')
+    assert row['metadata']['summary'] == summary
+    assert summary.encode('utf-8') in raw
+    assert record['stdout_sha256'] == hashlib.sha256(raw).hexdigest()
+    assert scan.process_receipt(tmp_path, 'unicode-inspect', argv) == record
 
 
 def test_command_refuses_to_replace_prior_receipts(scan, tmp_path):
@@ -392,7 +447,7 @@ def authored_evidence(scan, out, root, project, *, static=False):
         inventory = scan.validate_inventory(inspect, root, project, 'runtime', 'Linux', 0)
         (out / 'profile-inspect.stdout').write_bytes(encoded(inspect))
         (out / 'inventory.json').write_bytes(encoded(inventory))
-        (out / 'audit-requirements.txt').write_text(scan.requirements_text(inventory))
+        (out / 'audit-requirements.txt').write_bytes(scan.requirements_text(inventory).encode('utf-8'))
         (out / 'build-install.json').write_bytes(encoded(installation_report([('setuptools', '85.0')], root)))
         pairs = [(row['metadata']['name'], row['metadata']['version']) for row in inspect['installed']
                  if row['metadata']['name'] not in {'setuptools', 'pip'}]
@@ -416,6 +471,18 @@ def test_independent_validation_requires_all_raw_evidence(scan, tmp_path, projec
     assert scan.validate_evidence(out, expected, tmp_path, project)['kind'] == ('static' if static else 'dependency')
     (out / 'scanner-install.json').unlink()
     with pytest.raises(scan.EvidenceError):
+        scan.validate_evidence(out, expected, tmp_path, project)
+
+
+def test_independent_validation_refuses_reencoded_audit_requirements(scan, tmp_path, project):
+    out = tmp_path / 'evidence'
+    out.mkdir()
+    expected = authored_evidence(scan, out, tmp_path, project)
+    path = out / 'audit-requirements.txt'
+    canonical = path.read_bytes()
+    assert b'\n' in canonical and b'\r' not in canonical
+    path.write_bytes(canonical.replace(b'\n', b'\r\n'))
+    with pytest.raises(scan.EvidenceError, match='audit requirements differ from complete installed closure'):
         scan.validate_evidence(out, expected, tmp_path, project)
 
 

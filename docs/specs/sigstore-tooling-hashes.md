@@ -123,3 +123,21 @@ References: [pip hash checking](https://pip.pypa.io/en/stable/topics/secure-inst
 [command audit](ci-pip-command-audit.md),
 [backend wheelhouse contract](program-e/BUNDLE-wheelhouse-and-pyghidra-spec.md),
 [historical successful run](https://github.com/djshellshoxxx/PatchTrace/actions/runs/38661029764).
+
+## Publication-guard integration reconciliation, 2026-12-06
+
+The original installer-only freeze at `5c07bfd1` has 26 run scalars. The
+separately reviewed exact-source publication guard from `ffd07b7e` changes only
+the `pub` job: it adds source checkout, Python setup, Actions read permission,
+qualification before mutation, qualified prerelease-state handling, refusal to
+overwrite assets, and retained qualification evidence. Its one additional run
+scalar brings this workflow to 27. The Sigstore `vrfy` job, its locked closure,
+and every other job remain byte-identical to the installer-only checkpoint.
+
+The whole-workflow test now freezes that integrated workflow. Only the same
+single Sigstore installer line is normalized; no publication step or permission
+is excluded from the fingerprint. After that normalization the SHA-256 is
+`45fe4377fb9229d4520a01fe2ef5807c47baf1a1fa91fdaf762cd44201cd6243`.
+Existing publisher tests separately require the guard before release mutation,
+explicit acceptance, and no asset replacement. This reconciles a stale test
+baseline; it changes no workflow, dependency, approval, or release gate.

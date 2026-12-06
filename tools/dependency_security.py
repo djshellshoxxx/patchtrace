@@ -392,49 +392,54 @@ def python_path(out, name):
     return str(out / name / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python'))
 
 
+def python_argv(python, *args):
+    # -I ignores inherited PYTHONUTF8; make Unicode evidence portable explicitly.
+    return [python, '-I', '-X', 'utf8', *args]
+
+
 def pip_install(python, report, requirements):
-    return [python, '-I', '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input',
-            '--only-binary=:all:', '--index-url', 'https://pypi.org/simple', '--timeout', '15', '--retries', '1',
-            '--report', str(report), *requirements]
+    return python_argv(python, '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input',
+                       '--only-binary=:all:', '--index-url', 'https://pypi.org/simple', '--timeout', '15',
+                       '--retries', '1', '--report', str(report), *requirements)
 
 
 def audit_argv(python, out):
-    return [python, '-I', '-m', 'pip_audit', '-r', str(out / 'audit-requirements.txt'),
-            '--strict', '--no-deps', '--disable-pip', '--vulnerability-service', 'pypi',
-            '--format', 'json', '--progress-spinner', 'off', '--timeout', '15',
-            '--cache-dir', str(out / 'advisory-cache')]
+    return python_argv(python, '-m', 'pip_audit', '-r', str(out / 'audit-requirements.txt'),
+                       '--strict', '--no-deps', '--disable-pip', '--vulnerability-service', 'pypi',
+                       '--format', 'json', '--progress-spinner', 'off', '--timeout', '15',
+                       '--cache-dir', str(out / 'advisory-cache'))
 
 
 def static_argv(python, root):
-    return [python, '-I', '-m', 'ruff', 'check', str(root / 'src'), '--isolated', '--select', 'S',
-            '--ignore-noqa', '--no-cache', '--no-respect-gitignore', '--output-format', 'json']
+    return python_argv(python, '-m', 'ruff', 'check', str(root / 'src'), '--isolated', '--select', 'S',
+                       '--ignore-noqa', '--no-cache', '--no-respect-gitignore', '--output-format', 'json')
 
 
 def commands(out, root, project, profile):
     scanner, product = python_path(out, 'scanner-env'), python_path(out, 'profile-env')
     pins = [f'{name}=={version}' for name, version in PINS.items() if profile != 'static' or name == 'ruff']
     result = {
-        'scanner-venv': [sys.executable, '-I', '-m', 'venv', str(out / 'scanner-env')],
+        'scanner-venv': python_argv(sys.executable, '-m', 'venv', str(out / 'scanner-env')),
         'scanner-install': pip_install(scanner, out / 'scanner-install.json', pins),
-        'scanner-identity': [scanner, '-I', '-c', IDENTITY_CODE],
-        'scanner-inspect': [scanner, '-I', '-m', 'pip', 'inspect', '--local'],
-        'scanner-check': [scanner, '-I', '-m', 'pip', 'check'],
+        'scanner-identity': python_argv(scanner, '-c', IDENTITY_CODE),
+        'scanner-inspect': python_argv(scanner, '-m', 'pip', 'inspect', '--local'),
+        'scanner-check': python_argv(scanner, '-m', 'pip', 'check'),
     }
     if profile == 'static':
         result['static'] = static_argv(scanner, root)
     else:
         result.update({
-            'profile-venv': [sys.executable, '-I', '-m', 'venv', str(out / 'profile-env')],
-            'profile-bootstrap-identity': [product, '-I', '-c', IDENTITY_CODE],
-            'profile-bootstrap-inspect': [product, '-I', '-m', 'pip', 'inspect', '--local'],
+            'profile-venv': python_argv(sys.executable, '-m', 'venv', str(out / 'profile-env')),
+            'profile-bootstrap-identity': python_argv(product, '-c', IDENTITY_CODE),
+            'profile-bootstrap-inspect': python_argv(product, '-m', 'pip', 'inspect', '--local'),
             'profile-pip-upgrade': pip_install(product, out / 'profile-pip-upgrade.json',
                                                [f'pip=={PROFILE_PIP_PIN}']),
             'build-install': pip_install(product, out / 'build-install.json', project['build-system']['requires']),
             'profile-install': pip_install(product, out / 'profile-install.json',
                 ['--no-build-isolation', '-e', f'{root}[{",".join(EXTRAS[profile])}]']),
-            'profile-identity': [product, '-I', '-c', IDENTITY_CODE],
-            'profile-inspect': [product, '-I', '-m', 'pip', 'inspect', '--local'],
-            'profile-check': [product, '-I', '-m', 'pip', 'check'],
+            'profile-identity': python_argv(product, '-c', IDENTITY_CODE),
+            'profile-inspect': python_argv(product, '-m', 'pip', 'inspect', '--local'),
+            'profile-check': python_argv(product, '-m', 'pip', 'check'),
             'audit': audit_argv(scanner, out),
         })
     return result
