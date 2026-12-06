@@ -1,0 +1,15 @@
+{
+  "archive_sha256": "3f6bd397caffc0eebacfe0e57050f995367fddfcbbd6e6548d5fe58491dc4157",
+  "archive_bytes": 3652159,
+  "manifest_payloads": 462,
+  "all_payload_hashes_verified": true,
+  "unique_default_cases_reconciled": 26549,
+  "outcome_counts": {
+    "passed": 26384,
+    "skipped": 160,
+    "xfailed": 4,
+    "failed": 1
+  },
+  "review": "Independent coordinator byte-hash, safe path/member, exact case/outcome/batch-count review; no tests rerun.",
+  "inspection_note": "An initial file_digest-based archive-stream loop asserted on bindings.json; full direct-byte verification found zero mismatches and an isolated repeat matched direct, extracted-stream and BytesIO digests. No artifact changed."
+}

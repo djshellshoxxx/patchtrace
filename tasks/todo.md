@@ -1,3 +1,105 @@
+## December 6 Pacific — current audit continuation
+
+- [x] Record implementation and bounded verification: ProjectService.open attempts owned-store cleanup exactly once through load, construction and maintenance failures while preserving primary exceptions and conservative ownership on uncertain close
+- [x] Record implementation and bounded verification: Scanner-controlled isolated Python children use explicit UTF-8, and Windows evidence fixtures retain exact canonical bytes without production normalization
+- [x] Record implementation and bounded verification: Reconcile the full protected workflow fingerprint with its existing source-bound publication guard and register the dependency-security specification
+- [x] Reconcile #391, #370 and #376 as merged; retain dated pending instructions as historical records.
+- [x] Preserve the final frozen local full-suite outcome and raw evidence; see the exact result below.
+- [ ] Complete outstanding full-suite qualification on the actual candidate; retain the exact failed-run evidence and documented cause.
+- [ ] Qualify fresh actual-head hosted Linux/Windows/native/package checks and remaining acceptance gates.
+- [ ] Resolve the 79 strict-static findings and receipt parent/staging defect without waivers or platform narrowing.
+- [ ] Preserve owner, manual/offline/signing/accessibility and separate L1/L2/L3 accuracy holds.
+
+Observed main `2ba412f485e849dbbb3863a403cbcec013c2e53a`, PR #312 base `fa7d0420538348a512c2c0a00714027250d00f58` and head `3c85b5f657ec07ad18e195cee0398ca1b03e49ca` at 2026-12-06T14:54:31Z. PRs #391, #370 and #376 are merged; older pending instructions below retain their historical dates.
+
+Frozen local full-suite result: **failed — 26,891 passed / 172 skipped / 4 xfailed / 1 failed / 0 errors / 0 xpassed**, 27,068 collected; exit 1. Failure context: The sole failure is test_network_consent_guard.py::test_a_local_unix_socket_is_not_network: stdlib socket.socket(AF_UNIX) raises PermissionError [Errno 1] at construction, before NetworkGuard is entered. This matches the previously documented environment refusal; no test or access-control change was made. The full run remains failed and fresh applicable qualification is required.
+
+The result belongs to the frozen local source manifest `docs/engineering/evidence/audit-20261206/source-manifest.json` (SHA-256 `e22fc9d821ef22803c55e53f677661dbdeb26ad7a73eabe8f92bfb2fbc3788c4`), based on commit `3c85b5f657ec07ad18e195cee0398ca1b03e49ca` / tree `2d9ea8b98b2730468e65e3471adfdcdab0dc7203`. The nine reviewed working-tree changes map exactly to implementation commit 1ae93877a7ac518f13af27860102a06a4fe7c913 / tree 2d6afa4e343269dee7ac25f2a830b2ff5b90d963; the archive retains the complete 5,330-file frozen inventory and post-run verification, while subsequent report/history changes are separately reviewed. It does not qualify the eventual record-bearing commit, whose identity and hosted gates remain pending.
+
+Exact evidence and holds: `docs/engineering/evidence/audit-20261206/qualification.json`. Historical task states below are preserved; no older or overlapping counts are added.
+
+## December 2 Pacific — complete receipt contract and artifact verification
+
+- [x] Repair and independently review receipt scalar/source types, exact UTC ordering, canonical fields and every non-finite JSON floating token; preserve compatible finite/unknown values and publication behavior.
+- [x] Complete 514 distinct integrated cases: 513 passes / 1 optional psutil skip, no ordinary failures/errors; preserve all original reds and intermediate review findings.
+- [x] Verify the actual #391 Windows artifact, portable/installer hashes, full portable inventory/runtime/notices and source metadata; reconcile Windows checkout line endings against committed attributes.
+- [x] Preserve late #168 source-specific actual QA/native artifacts and the prior #312 publication and independent record-review receipts.
+- [ ] Independently review and append this checkpoint to existing draft #312, then qualify the actual published head's hosted checks.
+- [ ] Resolve strict static 79 and receipt parent/staging defects without waivers or unsupported platform narrowing.
+- [ ] Finish #391 fresh package consumers and required checks/reviews before expected-head REST merge with both holds; prove donor #389/#390 ancestry before reconciling their PRs.
+- [ ] Complete #168's remaining acceptance and permitted readiness; preserve #385, whole #318/#320, held #150, quarantine and manual/offline/signing/accessibility/L1-L2-L3 gates.
+
+[Current receipt qualification](../docs/engineering/evidence/dependency312-recovery-20261202/receipt-contract-qualification.json).
+Historical source-specific tasks and their original outcomes remain below.
+
+## December 2 Pacific — recovered receipt and inspection qualification
+
+- [x] Recover committed work and raw receipts after the host outage; preserve every original failed/interrupted attempt and historical record.
+- [x] Finish independent PE cap, logical-parent, value-length and observed-header repairs; preserve readable facts, valid padding and historical cache rows.
+- [x] Qualify all 1,313 distinct affected cases on final f04:1,310 passes/3 skips, zero errors/failures/missing/duplicates; the four interrupted modules now completed on final source.
+- [x] Complete both local strict installed-closure audits on 334b:runtime 17 and packaging 32, zero reported advisories/skips, independently reconciled origins/hashes; counts overlap.
+- [x] Rerun unchanged strict static policy on final f04 and preserve its79-finding failure; no waiver.
+- [x] Recover and seal source-specific raw tests, reviews, failed and successful audits, and actual parent/sibling hosted receipts.
+- [ ] Independently review the final record-only checkpoint, append it to existing draft312 with exact-tree/old-head verification, and qualify its actual hosted source.
+- [ ] Resolve the 79 strict static findings under existing policy and reproduce any Windows-specific dependency failures on current hosted evidence.
+- [ ] Fix RQ-00 parent substitution/moved staging without narrowing supported platform/filesystem behavior; retain held #150 separately.
+- [ ] Finish #391 package/fresh-consumer gates and all reviews/checks; expected-head REST merge with both holds, then verify donor #389/#390 ancestry before reconciling PRs.
+- [ ] Complete #168 exact-source full/native/package acceptance and permitted draft readiness; retain production quarantine.
+- [ ] Preserve #385, whole #318/#320, manual Windows/offline/signing/accessibility and separate L1/L2/L3 acceptance.
+
+[Recovery qualification and exact source mapping](../docs/engineering/evidence/dependency312-recovery-20261202/inspection-recovery-qualification.json).
+Earlier entries below retain their dated historical states; final local success
+does not reclassify an earlier failure or qualify a later publication tree.
+
+## December 2 Pacific — preserve interrupted inspection work
+
+- [x] Independently review and qualify RQ-00 cleanup error preservation: 376 passes and one optional skip on exact integrated source.
+- [x] Preserve the committed receipt and PE diffs through exact Git-tree reconstruction after the execution host became unavailable.
+- [x] Reproduce unbacked VERSIONINFO and stale-v3 cache defects; verify the focused parser, real SQLite reopen, production worker and Signing tab path.
+- [ ] Complete the independent PE cap-edge review: zero budget, header/key truncation, genuine unterminated keys and structural parent boundaries. The proposed repair is unapplied.
+- [ ] Recollect and qualify all 251 cases in the four interrupted PE modules on final frozen source, with exact per-case accounting and no weakened tests.
+- [ ] Recover and archive new raw local receipts if the workspace returns; the new Git record preserves observations but is not their raw archive.
+- [ ] Resolve receipt parent identity/moved staging while preserving platform and filesystem support; keep held #150 lineage separate.
+- [ ] Finish current exact-source hosted/native/package gates, strict static policy and a complete installed-closure audit. Repeated -9 processes grant no audit acceptance.
+- [ ] Merge #391 only after all applicable checks/reviews clear using expected-head REST and both holds; verify main/donor ancestry before reconciling #389/#390.
+- [ ] Keep #312 draft and incomplete PE review blocked; qualify #168 separately and use only a permitted readiness mechanism.
+- [ ] Preserve #385, whole #318/#320, production quarantine and manual/offline/signing/accessibility plus distinct L1/L2/L3 gates.
+
+[Interrupted-cycle record](../docs/engineering/evidence/dependency312-recovery-20261202/interrupted-inspection-qualification.json).
+The previous #312 recovery was published at dbbe86c3. This entry precedes the
+new checkpoint publication; the PR body records its actual head. Earlier dated
+tasks below retain their historical state.
+
+## December 2 Pacific — complete runtime diagnostics and sorting slice
+
+- [x] Reproduce and repair missing-current KB resume, malformed BinDiff path and private probe-workspace failures; verify preserved data and recovery.
+- [x] Selectively recover #82's single default-sort optimization and prove exact ordering parity; retain donor work/ref and original performance budgets.
+- [x] Complete 903 affected passes with two existing strict xfails on composed source 5029bd81; complete independent component reviews and canonical source checks.
+- [x] Preserve actual parent #391 hosted Linux full JUnit, source binding and archive digests separately from descendant results.
+- [ ] Review this record-only followup and append it to existing #312 under expected parent c090d08f; qualify the actual published source.
+- [ ] Resolve the unchanged strict static policy's 79 findings and incomplete installed-closure audit; no waiver or broad security claim.
+- [ ] Complete parent #391 and sibling #168 hosted/packaging/native gates and required guarded integration; preserve held and manual/accuracy exclusions.
+
+[Source and evidence](../docs/engineering/evidence/dependency312-recovery-20261202/followup-qualification.json).
+Older checkpoints remain preserved below.
+
+## December 2 Pacific — dependency recovery and final parent evidence
+
+- [x] Reconcile all five original #312 scanner failures using actual downloaded artifacts.
+- [x] Repair literal pip provenance, Windows file identity, complete portable source census and provider request targets; preserve red controls and independent reviews.
+- [x] Pass 735 affected cases with two existing strict expected failures on source `207e9971`; retain the interrupted aggregate and failed live installation separately.
+- [x] Preserve #391's complete 26,549-case local result and independent manifest/hash reconciliation without crediting it to descendants.
+- [x] Append reviewed native research repair to existing #168, retaining original ancestry and its #391 dependency.
+- [ ] Finish record review and expected-old-head publication to existing draft #312; no new PR or force push.
+- [ ] Qualify fresh #312 scanner/QA/native/package jobs; resolve 80 static findings under the existing policy and obtain a complete installed-dependency audit.
+- [ ] Finish #391 exact-source hosted gates, merge only when eligible, then prove #389/#390 ancestry before closing those PRs; preserve refs.
+- [ ] Qualify #168's current workflows and native oracle; resolve draft readiness through a permitted capability after all concrete gates.
+- [ ] Keep #385, whole #318/#320, manual/offline/signing/accessibility and distinct L1/L2/L3 release gates open.
+
+[Current evidence](../docs/engineering/evidence/dependency312-recovery-20261202/qualification.json).
+The existing PR bodies record later publication and hosted outcomes; prior entries
+below are preserved historical checkpoints.
+
 ## December 2 Pacific — desktop continuation on existing PR #391
 
 - [x] Publish the reviewed parent composition as #391; preserve both donor refs.

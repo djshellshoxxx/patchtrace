@@ -329,6 +329,78 @@ def test_a_stale_revision_cannot_attach(tmp_path):
         assert result.status == 'error' and result.issues[0].code == 'PT-KBC-STALE'
 
 
+@pytest.mark.parametrize('missing', ['investigation', 'current-revision'])
+def test_resume_with_missing_current_revision_is_typed_and_preserves_recovery(tmp_path, missing):
+    armed = False
+
+    def interrupt(point):
+        if armed and point == 'before_cas':
+            raise RuntimeError('authored interruption before revision commit')
+
+    ws, request = prepared(tmp_path, fault=interrupt)
+    directory = tmp_path / 'project'
+    port = adapter(directory)
+    with ws:
+        attachment = ProjectAttachment(ws, port)
+        armed = True
+        with pytest.raises(RuntimeError, match='authored interruption'):
+            attachment.attach(request)
+        armed = False
+        op_id, state, body = ws.journal_ops()[0]
+        assert state == 'created' and body['cas_created'] is False
+        project_is_valid(directory).close()
+        original = ws.db.execute('SELECT * FROM investigations WHERE investigation_id=?', (INV,)).fetchone()
+        if missing == 'investigation':
+            ws.db.execute('DELETE FROM investigations WHERE investigation_id=?', (INV,))
+        else:
+            ws.db.execute('UPDATE investigations SET current_revision=999999 WHERE investigation_id=?', (INV,))
+        assert ws.current_revision(INV) is None
+        before_workspace = tuple(ws.db.iterdump())
+        before_project = {p.relative_to(directory): p.read_bytes() for p in directory.rglob('*') if p.is_file()}
+
+        result = attachment.resume(op_id)
+
+        assert result.status == 'error' and result.value is None and result.exit_code == 3
+        assert len(result.issues) == 1 and result.issues[0].code == 'PT-KBC-STALE'
+        assert tuple(ws.db.iterdump()) == before_workspace
+        assert {p.relative_to(directory): p.read_bytes() for p in directory.rglob('*') if p.is_file()} == before_project
+        refused = repair(ws, port)
+        assert refused.status == 'error' and refused.value is None
+        assert [issue.code for issue in refused.issues] == ['PT-KBC-STALE']
+
+        # Restore only the authored damaged pointer; the original revision history and journal remain usable.
+        ws.db.execute('INSERT OR REPLACE INTO investigations VALUES (?,?,?)', original)
+        resumed = attachment.resume(op_id)
+        assert resumed.status == 'partial' and resumed.value.state == 'context-pending'
+        assert attachment.resume(op_id) == resumed
+        project_is_valid(directory).close()
+
+
+def test_resume_with_missing_current_revision_is_typed_under_optimized_python(tmp_path):
+    ws, request = prepared(tmp_path)
+    with ws:
+        body = {'revision': request.revision.model_dump(mode='json'), 'cas_created': False}
+    code = '''
+import json, sys
+from patchtrace.kbcorrelation.store import ProjectAttachment
+body = json.loads(sys.stdin.read())
+class MissingCurrent:
+    clock = None
+    fault = None
+    def journal_get(self, op_id):
+        return 'created', body
+    def current_revision(self, investigation_id):
+        return None
+result = ProjectAttachment(MissingCurrent(), object()).resume('authored-operation')
+print(json.dumps({'status': result.status, 'code': result.issues[0].code, 'exit': result.exit_code}))
+'''
+    env = {**os.environ, 'PYTHONPATH': str(SRC), 'PYTHONDONTWRITEBYTECODE': '1'}
+    result = subprocess.run([sys.executable, '-O', '-c', code], input=json.dumps(body), env=env,
+                            capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {'status': 'error', 'code': 'PT-KBC-STALE', 'exit': 3}
+
+
 def test_a_row_failure_after_project_creation_keeps_the_project_as_context_pending(tmp_path):
     ws, request = prepared(tmp_path)
     port = adapter(tmp_path / 'project')
