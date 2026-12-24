@@ -217,6 +217,52 @@ def test_drafts_never_cross_projects_and_return_with_their_own(window, tmp_path)
     assert window.notes.toPlainText() == 'note about project A'
 
 
+def test_drafts_do_not_cross_into_a_backup_copy_which_has_the_same_project_id(window, monkeypatch, tmp_path):
+    monkeypatch.setattr(QMessageBox, 'exec', lambda _box: pytest.fail('unexpected question'))
+    match_id, original = window.current_match().id, window.service.root
+    draft_review(window, 'conclusion for the original', 'rejected')
+    window.note_target.setCurrentIndex(0)
+    window.notes.setPlainText('note for the original')
+
+    def select():
+        window.findings_list.setCurrentRow(0)
+        window.navigator.setCurrentRow(row_of(window.navigator, match_id))
+        window.note_target.setCurrentIndex(0)
+
+    project_id, copy = window.project.id, window.service.backup(tmp_path / 'copy')
+    window.set_service(ProjectService.open(copy))
+    select()
+    assert window.project.id == project_id and window.service.root != original
+    assert shown_review(window) == ('unreviewed', '') and window.notes.toPlainText() == ''
+    notes = len(window.project.annotations)
+    window.review_finding()
+    window.save_note()
+    assert window._finding.analyst_conclusion == '' and len(window.project.annotations) == notes
+    window.set_service(ProjectService.open(original))
+    select()
+    assert shown_review(window) == ('rejected', 'conclusion for the original')
+    assert window.notes.toPlainText() == 'note for the original'
+
+
+def test_a_note_replaced_in_the_original_is_not_reported_in_its_backup_copy(window, tmp_path):
+    window.navigator.setCurrentRow(1)
+    window.notes.setPlainText('note for the original')
+    window.set_service(ProjectService.open(window.service.backup(tmp_path / 'copy')))
+    replaced = [match.model_copy(update={'id': f'new-{index}'}) for index, match in enumerate(window.project.matches)]
+    window.service.project = window.project.model_copy(update={'matches': replaced})
+    window.refresh()
+    assert 'note for the original' not in window.logs.toPlainText()
+
+
+def test_a_window_without_a_project_still_refreshes(window):
+    window.note_target.setCurrentIndex(1)
+    service, window.service = window.service, None
+    service.close()
+    window.update_controls()
+    window.refresh()
+    assert window.notes.toPlainText() == '' and not window.notes.isEnabled()
+
+
 def test_failed_adoption_keeps_the_drafts_of_the_project_that_stays_open(window, monkeypatch, tmp_path):
     window.note_target.setCurrentIndex(0)
     window.notes.setPlainText('note about project A')

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from .tooltips import apply_tooltip
 
-Key = tuple[str, str]  # project id, finding or match id
+Key = tuple[str, str, str]  # project directory (a backup copy keeps the project id), project id, finding or match id
 UNREVIEWED = ('unreviewed', '')
 KEPT = 'Unsaved text is kept in memory. Select its function match or finding again to continue.'
 REPLACED = 'An unsaved note lost its function match. Its text is in the analysis log.'
@@ -44,7 +44,8 @@ class DraftEditors:
         window.notes.textChanged.connect(self._note_edited)
 
     def _key(self, target) -> Key | None:
-        return (self._window.project.id, target.id) if target is not None else None
+        service = self._window.service
+        return (str(service.root), service.project.id, target.id) if service and target is not None else None
 
     def _shown_review(self) -> tuple[str, str]:
         return self._window.finding_review.currentText(), self._window.conclusion.toPlainText()
@@ -138,14 +139,14 @@ class DraftEditors:
     def report_replaced(self) -> None:
         """A new result or a correction can replace a match that has a note draft. Put that text in the analysis log
         once: it is neither lost nor moved to another match, and it returns if the match does."""
-        project = self._window.project
-        if project is None:
+        if not self._window.service:
             return
+        root, project = str(self._window.service.root), self._window.project
         live = {match.id for match in project.matches}
         live.update(finding.id for run in project.interpretations for finding in run.findings)
         for key, text in self._notes.items():
-            if key[0] == project.id and key[1] not in live and self._reported.get(key) != text:
+            if key[:2] == (root, project.id) and key[2] not in live and self._reported.get(key) != text:
                 self._reported[key] = text
                 self._window.logs.appendPlainText(
-                    f'Unsaved note: function match {key[1]} was replaced, so this note was not saved:\n{text}')
+                    f'Unsaved note: function match {key[2]} was replaced, so this note was not saved:\n{text}')
                 self._window.statusBar().showMessage(REPLACED)
