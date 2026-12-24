@@ -174,13 +174,15 @@ def pair_only(rule, at: str = '2026-10-14T11:00:00+00:00'):
     return matrix.run_matrix(entries, [rule.version], scan=engine_scan, now=lambda: at)
 
 
-OTHER_LINE = '// Other stored tests of this version, not counted above: 1 unexpected matches, 0 unexpected no matches'
+OTHER_LINE = ('// Other stored tests of this version, not counted above: 1 unexpected matches, '
+              '0 unexpected no matches')
 
 
 def test_a_later_narrower_test_does_not_hide_an_unexpected_match(rule):
     leaked = rule.grid(expect={'1-V1r.dll': 'no-hit'})
     pair = pair_only(rule)
-    plan = rule.build([pair, leaked])                                                       # newest first, as the store reads them
+    # newest first, as the store reads them
+    plan = rule.build([pair, leaked])
     assert plan.warnings == ('not-checked-on-clean-files', 'other-unexpected-results')
     lines = header_of(plan.text)
     assert '2 builds, 0 clean files, 0 unexpected matches' in lines[6] and lines[7] == OTHER_LINE
@@ -192,12 +194,15 @@ def test_a_later_narrower_test_does_not_hide_an_unexpected_match(rule):
 def test_the_newest_scoring_of_a_file_stands(rule):
     leaked = rule.grid(expect={'1-V1r.dll': 'no-hit'})
     corrected = again(rule.grid(expect={'1-V1r.dll': 'hit'}))
-    assert rule.build([corrected, leaked]).warnings == ()                                   # the analyst corrected the expectation
+    # the analyst corrected the expectation
+    assert rule.build([corrected, leaked]).warnings == ()
     pair = again(pair_only(rule), '2026-10-14T12:00:00+00:00', 'test-pair')
     assert rule.build([pair, corrected, leaked]).warnings == ('not-checked-on-clean-files',)
-    unset = again(rule.grid(), name='test-unset')                                           # the file is there, but not scored
+    # the file is there, but not scored
+    unset = again(rule.grid(), name='test-unset')
     assert rule.build([unset, leaked]).warnings == ('other-unexpected-results',)
-    foreign = leaked.model_copy(update={'rules': (leaked.rules[0].model_copy(update={'rule_sha256': '9' * 64}),)})
+    another = leaked.rules[0].model_copy(update={'rule_sha256': '9' * 64})
+    foreign = leaked.model_copy(update={'rules': (another,)})
     assert rule.build([pair, foreign]).warnings == ('not-checked-on-clean-files',)
 
 
@@ -221,7 +226,8 @@ def test_a_grid_with_no_clean_file_read_says_so(rule):
     assert export.warnings_for(rule.version, unread, None) == ('not-scanned', 'not-checked-on-clean-files')
 
 
-@pytest.mark.parametrize('action,word', [('reject', 'rejected'), ('archive', 'archived'), ('defer', 'deferred')])
+@pytest.mark.parametrize('action,word', [('reject', 'rejected'), ('archive', 'archived'),
+                                         ('defer', 'deferred')])
 def test_a_later_decision_against_the_rule_is_a_warning_and_a_header_line(rule, action, word):
     from patchtrace.rules import store
     grid, at = rule.grid(), '2026-10-15T08:00:00+00:00'
@@ -229,10 +235,13 @@ def test_a_later_decision_against_the_rule_is_a_warning_and_a_header_line(rule, 
     plan = rule.build([grid], in_force=later)
     assert plan.warnings == (f'{word}-later',)
     lines = header_of(plan.text)
-    assert lines[6].startswith('// Accepted 2026-10-14T09:00:00+00:00. ')                   # still true, and no longer the last word
-    assert lines[7] == f'// This rule was {word} on {at}, after this version was accepted; that decision is in force'
+    # still true, and no longer the last word
+    assert lines[6].startswith('// Accepted 2026-10-14T09:00:00+00:00. ')
+    assert lines[7] == (f'// This rule was {word} on {at}, after this version was accepted; '
+                        'that decision is in force')
     accepted_again = store.decision_for(rule.candidate, 'accept', at, label='Second look')
-    assert rule.build([grid], in_force=accepted_again) == rule.build([grid]) == rule.build([grid], in_force=rule.decision)
+    assert rule.build([grid], in_force=accepted_again) == rule.build([grid])
+    assert rule.build([grid], in_force=rule.decision) == rule.build([grid])
 
 
 def test_every_warning_an_export_can_give_has_words(rule):

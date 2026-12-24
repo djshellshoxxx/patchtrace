@@ -377,9 +377,10 @@ def header(path: Path) -> list[str]:
     return [line for line in path.read_text(encoding='ascii').splitlines() if line.startswith('//')]
 
 
-def test_a_stored_grid_scored_with_new_expectations_is_stored_so_the_export_says_the_same(live, capsys, bench, tmp_path):
-    """The key covers neither expectations nor roles, so the scan is reused; what the analyst was shown must also be what
-    the export and the panel read."""
+def test_a_stored_grid_scored_with_new_expectations_is_stored_so_the_export_says_the_same(live, capsys, bench,
+                                                                                          tmp_path):
+    """The key covers neither expectations nor roles, so the scan is reused; what the analyst was shown must
+    also be what the export and the panel read."""
     version = accepted_version(capsys, live)
     series, clean = a_series(live, bench)
     expect = live / 'expect.json'
@@ -388,11 +389,14 @@ def test_a_stored_grid_scored_with_new_expectations_is_stored_so_the_export_says
     first = result(capsys, *base)
     scored = result(capsys, *base, '--expect', str(expect))
     assert (scored['reused'], scored['totals']['unexpected_hit']) == (True, 1)
-    assert scored['run_id'] != first['run_id'] and scored['run_id'].startswith('score-') and rows(live)['rule-test'] == 2
+    assert scored['run_id'] != first['run_id'] and scored['run_id'].startswith('score-')
+    assert rows(live)['rule-test'] == 2
     out = tmp_path / 'term.yar'
-    code, _, err = invoke(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree')
+    code, _, err = invoke(capsys, 'export', str(live), '--version', version, '--out', str(out),
+                          '--allow-git-tree')
     assert code == 2 and 'unexpected-results' in err and not out.exists()
-    result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree', '--with-warnings', expect=3)
+    result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree',
+           '--with-warnings', expect=3)
     (tested,) = [line for line in header(out) if 'Tested' in line]
     runs = {e['id']: e['at'] for e in result(capsys, 'history', str(live))['events'] if e['kind'] == 'test'}
     # the engine did not scan again when the grid was scored: both times are said
@@ -401,7 +405,8 @@ def test_a_stored_grid_scored_with_new_expectations_is_stored_so_the_export_says
     assert runs[scored['run_id']] > runs[first['run_id']]
 
 
-def test_the_same_expectations_again_store_nothing_and_withdrawn_ones_are_not_lost(live, capsys, bench, tmp_path):
+def test_the_same_expectations_again_store_nothing_and_withdrawn_ones_are_not_lost(live, capsys, bench,
+                                                                                   tmp_path):
     version = accepted_version(capsys, live)
     series, clean = a_series(live, bench)
     expect = live / 'expect.json'
@@ -410,11 +415,13 @@ def test_the_same_expectations_again_store_nothing_and_withdrawn_ones_are_not_lo
     first = result(capsys, *base, '--expect', str(expect))
     again = result(capsys, *base, '--expect', str(expect))
     assert again['reused'] is True and again['run_id'] == first['run_id'] and rows(live)['rule-test'] == 1
-    expect.write_text(json.dumps({'older.exe': 'hit'}), encoding='utf-8')                  # the analyst corrects it
+    # the analyst corrects it
+    expect.write_text(json.dumps({'older.exe': 'hit'}), encoding='utf-8')
     corrected = result(capsys, *base, '--expect', str(expect))
     assert corrected['totals']['unexpected_hit'] == 0 and rows(live)['rule-test'] == 2
     out = tmp_path / 'term.yar'
-    assert result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree')['warnings'] == []
+    assert result(capsys, 'export', str(live), '--version', version, '--out', str(out),
+                  '--allow-git-tree')['warnings'] == []
 
 
 def test_unused_expectations_and_skipped_folders_are_said_and_do_not_fail_the_test(live, capsys, bench):
@@ -423,7 +430,8 @@ def test_unused_expectations_and_skipped_folders_are_said_and_do_not_fail_the_te
     (clean / 'more').mkdir()
     expect = live / 'expect.json'
     expect.write_text(json.dumps({'0.dll': 'no-hit', 'filed.dll': 'no-hit'}), encoding='utf-8')
-    argv = ('test', str(live), '--version', version, '--series', str(series), '--clean-dir', str(clean), '--expect', str(expect))
+    argv = ('test', str(live), '--version', version, '--series', str(series), '--clean-dir', str(clean),
+            '--expect', str(expect))
     out = result(capsys, *argv)
     assert out['expectations_unused'] == {'count': 1, 'keys': ['filed.dll']} and out['skipped_entries'] == 1
     code, text, _ = invoke(capsys, *argv)
@@ -436,22 +444,27 @@ def test_unused_expectations_and_skipped_folders_are_said_and_do_not_fail_the_te
 def test_a_clean_folder_without_a_file_makes_the_test_partial(live, capsys, tmp_path):
     version = accepted_version(capsys, live)
     (tmp_path / 'tree' / 'sub').mkdir(parents=True)
-    code, document, _ = invoke(capsys, 'test', str(live), '--version', version, '--clean-dir', str(tmp_path / 'tree'), '--json')
-    assert code == 3 and document['warnings'] == ['the clean folder holds no regular file, so nothing was read from it']
+    code, document, _ = invoke(capsys, 'test', str(live), '--version', version, '--clean-dir',
+                               str(tmp_path / 'tree'), '--json')
+    assert code == 3
+    assert document['warnings'] == ['the clean folder holds no regular file, so nothing was read from it']
 
 
 def test_a_file_moved_into_the_clean_folder_is_scored_as_clean_everywhere(live, capsys, bench, tmp_path):
     version = accepted_version(capsys, live)
     field = tmp_path / 'field.dll'
-    field.write_bytes(bench.build('capa-api', 'older').data + b'overlay')                  # holds the pattern, is no anchor
+    # holds the pattern, is no anchor
+    field.write_bytes(bench.build('capa-api', 'older').data + b'overlay')
     result(capsys, 'test', str(live), '--version', version, '--extra', str(field))
     clean = tmp_path / 'clean'
     clean.mkdir()
     (clean / 'field.dll').write_bytes(field.read_bytes())
     scored = result(capsys, 'test', str(live), '--version', version, '--clean-dir', str(clean))
-    assert (scored['reused'], scored['totals']['unexpected_hit']) == (True, 1) and rows(live)['rule-test'] == 2
+    assert (scored['reused'], scored['totals']['unexpected_hit']) == (True, 1)
+    assert rows(live)['rule-test'] == 2
     out = tmp_path / 'term.yar'
-    result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree', '--with-warnings', expect=3)
+    result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree',
+           '--with-warnings', expect=3)
     assert any('1 clean files, 1 unexpected matches' in line for line in header(out))
 
 
@@ -494,7 +507,8 @@ def test_export_writes_one_file_and_is_a_separate_action(live, capsys, bench, tm
     before = rows(live)
     code, text, _ = invoke(capsys, 'export', str(live), '--version', version, '--out', str(out))
     assert code == 2 and not out.exists() and rows(live) == before                       # never tested: needs the word
-    result(capsys, 'test', str(live), '--version', version, '--series', str(series), '--clean-dir', str(clean))
+    result(capsys, 'test', str(live), '--version', version, '--series', str(series), '--clean-dir',
+           str(clean))
     before = rows(live)
     exported = result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree')
     assert exported['basename'] == 'term.yar' and exported['warnings'] == []
@@ -506,29 +520,38 @@ def test_export_writes_one_file_and_is_a_separate_action(live, capsys, bench, tm
     assert rows(live)['rule-export'] == 1
 
 
-@pytest.mark.parametrize('flag,word', [('--reject', 'rejected'), ('--archive', 'archived')], ids=['reject', 'archive'])
-def test_a_rule_the_analyst_turned_down_later_exports_only_with_that_word(live, capsys, bench, tmp_path, flag, word):
+@pytest.mark.parametrize('flag,word', [('--reject', 'rejected'), ('--archive', 'archived')],
+                         ids=['reject', 'archive'])
+def test_a_rule_the_analyst_turned_down_later_exports_only_with_that_word(live, capsys, bench, tmp_path, flag,
+                                                                          word):
     version = accepted_version(capsys, live)
     series, clean = a_series(live, bench)
-    result(capsys, 'test', str(live), '--version', version, '--series', str(series), '--clean-dir', str(clean))
+    result(capsys, 'test', str(live), '--version', version, '--series', str(series), '--clean-dir',
+           str(clean))
     candidate = result(capsys, 'show', str(live))['candidates'][0]['candidate_id']
     result(capsys, 'decide', str(live), '--candidate', candidate, flag)
     out = tmp_path / 'term.yar'
-    code, _, err = invoke(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree')
+    code, _, err = invoke(capsys, 'export', str(live), '--version', version, '--out', str(out),
+                          '--allow-git-tree')
     assert code == 2 and f'{word}-later' in err and not out.exists()
-    written = result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree', '--with-warnings', expect=3)
-    assert written['warnings'] == [f'{word}-later'] and any(f'This rule was {word} on ' in line for line in header(out))
+    written = result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree',
+                     '--with-warnings', expect=3)
+    assert written['warnings'] == [f'{word}-later'] and any(f'This rule was {word} on ' in line
+                                                            for line in header(out))
 
 
-def test_a_pair_only_test_after_a_clean_folder_test_keeps_the_known_match_in_the_export(live, capsys, bench, tmp_path):
+def test_a_pair_only_test_after_a_clean_folder_test_keeps_the_known_match_in_the_export(live, capsys, bench,
+                                                                                        tmp_path):
     version = accepted_version(capsys, live)
     clean = tmp_path / 'clean'
     clean.mkdir()
     (clean / 'thirdparty.dll').write_bytes(bench.build('capa-api', 'older').data + b'overlay')
-    assert result(capsys, 'test', str(live), '--version', version, '--clean-dir', str(clean))['totals']['unexpected_hit'] == 1
+    assert result(capsys, 'test', str(live), '--version', version, '--clean-dir',
+                  str(clean))['totals']['unexpected_hit'] == 1
     assert result(capsys, 'test', str(live), '--version', version)['totals']['unexpected_hit'] == 0
     out = tmp_path / 'term.yar'
-    code, _, err = invoke(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree')
+    code, _, err = invoke(capsys, 'export', str(live), '--version', version, '--out', str(out),
+                          '--allow-git-tree')
     assert code == 2 and 'not-checked-on-clean-files, other-unexpected-results' in err and not out.exists()
 
 

@@ -50,7 +50,8 @@ from .runner import scan as scan_worker
 BATCH_FILES = 32           # files per child: about 0.5 s of start-up each from source, and a cancel keeps earlier batches
 READ_CHUNK = 1024 * 1024
 NAME_CHARS = 128           # of a file name or an expectation key in a message
-UNUSED_SHOWN = 20          # expectation keys that are listed when they decided nothing; the rest are only counted
+# expectation keys that are listed when they decided nothing; the rest are only counted
+UNUSED_SHOWN = 20
 _SHA256 = re.compile(r'[0-9A-Fa-f]{64}')
 DIRECTION = re.compile(r'(?m)^rule PT_[0-9a-f]{12}_(older|newer)\b')
 Scan = Callable[..., ScanOutcome]
@@ -73,11 +74,14 @@ def _named(what: str, label: str) -> str:
 
 def _digest(path: Path, max_bytes: int = DEFAULT_LIMITS.file_bytes, label: str = '') -> tuple[str, int]:
     """SHA-256 and size of a regular file of at most `max_bytes` (issue #105 BUG-RULE-6). A device, FIFO or socket is refused before it is opened (a FIFO's open
-    blocks, /dev/zero never ends) and again on a nonblocking handle (POSIX FIFO replacement cannot stall open). An error names
-    the file by its `label`: in a folder of 2,000 files the analyst must be able to find it."""
+    blocks, /dev/zero never ends) and again on a nonblocking handle (POSIX FIFO replacement cannot stall
+    open). An error names the file by its `label`: in a folder of 2,000 files the analyst must be able to find
+    it."""
     sha, size = hashlib.sha256(), 0
-    odd = RuleError('PT-RULE-INPUT', _named('A file of the test is not a regular file', label), reason='not-a-file')
-    large = RuleError('PT-RULE-INPUT', _named(f'A file of the test is larger than the limit of {max_bytes:,} bytes', label),
+    odd = RuleError('PT-RULE-INPUT', _named('A file of the test is not a regular file', label),
+                    reason='not-a-file')
+    large = RuleError('PT-RULE-INPUT',
+                      _named(f'A file of the test is larger than the limit of {max_bytes:,} bytes', label),
                       reason='too-large')
     try:
         if not stat.S_ISREG(os.stat(path).st_mode):
@@ -101,8 +105,8 @@ def _digest(path: Path, max_bytes: int = DEFAULT_LIMITS.file_bytes, label: str =
 
 
 def _files(folder: Path, cap: int, what: str) -> tuple[list[Path], int]:
-    """The regular files directly in `folder` by name, and how many other entries it holds: links are skipped, not followed,
-    and folders are not entered."""
+    """The regular files directly in `folder` by name, and how many other entries it holds: links are skipped,
+    not followed, and folders are not entered."""
     try:
         held = sorted(folder.iterdir())
         found = [p for p in held if p.is_file() and not p.is_symlink()]
@@ -124,9 +128,10 @@ class Anchor(NamedTuple):
 
 
 class _Expectations:
-    """What the analyst expects of the files, by SHA-256 (either case of the digits) or by file name. A hash is more exact than
-    a name, and a name as written comes before one that differs only in case: `Get-FileHash` prints upper case and Windows
-    names have no case. A name may stand for several files (extras of two folders can share one)."""
+    """What the analyst expects of the files, by SHA-256 (either case of the digits) or by file name. A hash
+    is more exact than a name, and a name as written comes before one that differs only in case:
+    `Get-FileHash` prints upper case and Windows names have no case. A name may stand for several files
+    (extras of two folders can share one)."""
 
     def __init__(self, given: Mapping[str, str], rows: Iterable[tuple[str, str]]):
         self.given = given
@@ -135,7 +140,8 @@ class _Expectations:
         names = {label for _, label in rows}
         for key, value in given.items():
             if _SHA256.fullmatch(key) and self.hashes.setdefault(key.lower(), value) != value:
-                raise RuleError('PT-RULE-INPUT', 'The expectations give one SHA-256 two answers', reason='expect-conflict')
+                raise RuleError('PT-RULE-INPUT', 'The expectations give one SHA-256 two answers',
+                                reason='expect-conflict')
             if key not in names:
                 folded.setdefault(key.casefold(), set()).add(value)
         # two keys that differ only in case and disagree are no answer
@@ -156,8 +162,9 @@ class _Expectations:
 
 @dataclass(frozen=True)
 class Selection:
-    """The rows of a grid and what was not used to make them. `notes` make a test partial; `unused` expectation keys (as
-    printable text, the first `UNUSED_SHOWN`) and `skipped` folder entries are only said."""
+    """The rows of a grid and what was not used to make them. `notes` make a test partial; `unused`
+    expectation keys (as printable text, the first `UNUSED_SHOWN`) and `skipped` folder entries are only
+    said."""
     entries: tuple[BuildEntry, ...]
     notes: tuple[str, ...] = ()
     unused: tuple[str, ...] = ()
@@ -165,19 +172,21 @@ class Selection:
     skipped: int = 0
 
 
-def select(pair: PairSource, anchors: Mapping[str, Anchor], *, series: Path | None = None, extra: Iterable[Path] = (),
+def select(pair: PairSource, anchors: Mapping[str, Anchor], *, series: Path | None = None,
+           extra: Iterable[Path] = (),
            clean_dir: Path | None = None, expect: Mapping[str, str] | None = None,
            limits: RuleLimits = DEFAULT_LIMITS) -> Selection:
     """The rows of a grid: the two anchors of the pair, the series (anchors found among its files keep their role),
     extra builds and the clean files. A file whose content is already a row is not added twice (shared content counts once);
-    the second spelling is reported in the notes, and so is a given folder without a file. `expect` maps a SHA-256 or a
-    display label to `hit`/`no-hit`/`unknown`; a key that decided nothing is reported, not refused: one expectations file may
-    serve several tests."""
+    the second spelling is reported in the notes, and so is a given folder without a file. `expect` maps a
+    SHA-256 or a display label to `hit`/`no-hit`/`unknown`; a key that decided nothing is reported, not
+    refused: one expectations file may serve several tests."""
     extras = list(extra)
     if len(extras) > limits.extra_targets:
         raise RuleError('PT-RULE-LIMIT', f'More than {limits.extra_targets} extra builds', reason='extra')
     notes, skipped, folders = [], 0, {}
-    for role, folder, cap in (('series', series, limits.series_targets), ('clean', clean_dir, limits.clean_targets)):
+    for role, folder, cap in (('series', series, limits.series_targets),
+                              ('clean', clean_dir, limits.clean_targets)):
         folders[role], other = _files(folder, cap, role) if folder else ([], 0)
         skipped += other
         if folder and not folders[role]:
@@ -204,20 +213,23 @@ def select(pair: PairSource, anchors: Mapping[str, Anchor], *, series: Path | No
     if len(rows) > limits.targets_per_run:
         raise RuleError('PT-RULE-LIMIT', f'More than {limits.targets_per_run} files in one run', reason='targets')
     wanted = _Expectations(expect or {}, [(sha, label) for _, _, label, sha, _, _ in rows])
-    entries = tuple(BuildEntry(_target(f'b{number:04d}', role, label, sha, size, at, wanted.of(sha, label)), str(path.resolve()))
+    entries = tuple(BuildEntry(_target(f'b{number:04d}', role, label, sha, size, at, wanted.of(sha, label)),
+                               str(path.resolve()))
                     for number, (role, path, label, sha, size, at) in enumerate(rows, 1))
     unused = wanted.unused()
-    return Selection(entries, tuple(notes), tuple(clean_line(key, NAME_CHARS) for key in unused[:UNUSED_SHOWN]), len(unused),
-                     skipped)
+    shown = tuple(clean_line(key, NAME_CHARS) for key in unused[:UNUSED_SHOWN])
+    return Selection(entries, tuple(notes), shown, len(unused), skipped)
 
 
-def gather(pair: PairSource, anchors: Mapping[str, Anchor], **kw) -> tuple[tuple[BuildEntry, ...], tuple[str, ...]]:
+def gather(pair: PairSource, anchors: Mapping[str, Anchor], **kw
+           ) -> tuple[tuple[BuildEntry, ...], tuple[str, ...]]:
     """The rows and the notes of `select`: all that a caller without expectations needs."""
     chosen = select(pair, anchors, **kw)
     return chosen.entries, chosen.notes
 
 
-def _target(target_id: str, role: str, label: str, sha: str, size: int, ordinal: int, given: str | None) -> TargetRef:
+def _target(target_id: str, role: str, label: str, sha: str, size: int, ordinal: int,
+            given: str | None) -> TargetRef:
     try:
         return TargetRef(target_id=target_id, label=label, role=role, sha256=sha, size=size,
                          ordinal=ordinal if role in ('series', 'older-anchor', 'newer-anchor') else None,

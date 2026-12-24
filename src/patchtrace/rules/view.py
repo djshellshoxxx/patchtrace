@@ -263,8 +263,10 @@ def tested_text(version: RuleVersion, runs: Sequence[MatrixRun], engine_version:
     if last.engine.version != engine_version:
         return 'Grid stale: YARA-X version changed'
     clean_files = sum(t.role == 'clean' for t in last.targets)
-    scan = scan_of(last, runs)    # a grid that was scored again: the engine read the files on the day of the scan
-    return (f'{f"Tested on {scan.finished_at[:10]}" if scan else "Tested"}: {len(last.targets) - clean_files} builds, '
+    # a grid that was scored again: the engine read the files on the day of the scan
+    scan = scan_of(last, runs)
+    when = f'Tested on {scan.finished_at[:10]}' if scan else 'Tested'
+    return (f'{when}: {len(last.targets) - clean_files} builds, '
             f'{clean_files} clean files')
 
 

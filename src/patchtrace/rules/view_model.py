@@ -134,8 +134,8 @@ def test_summary(run: MatrixRun | None, version_id: str) -> str:
 
 
 def tested_text(stored: Stored, version: RuleVersion) -> str:
-    """The newest grid of the version, and the unexpected results of its other stored tests: a later and narrower test does
-    not make them go away (the same count the export header gives)."""
+    """The newest grid of the version, and the unexpected results of its other stored tests: a later and
+    narrower test does not make them go away (the same count the export header gives)."""
     run = latest_test(stored, version.version_id)
     other = other_unexpected(version, stored.tests, run)
     note = (f'; other stored tests: {other.hits} {VERDICT_WORDS["unexpected-hit"]}, '
@@ -301,8 +301,8 @@ def saved_rows(stored: Stored) -> tuple[SavedRow, ...]:
     rows = []
     for version in sorted(stored.versions, key=lambda v: (v.lineage_id, v.version)):
         label = version_label(stored, version)
-        rows.append(SavedRow(version.version_id, label, f'v{version.version}', tested_text(stored, version), version.created_at,
-                             version.candidate_id, f'{label} v{version.version}'))
+        rows.append(SavedRow(version.version_id, label, f'v{version.version}', tested_text(stored, version),
+                             version.created_at, version.candidate_id, f'{label} v{version.version}'))
     return tuple(rows)
 
 
