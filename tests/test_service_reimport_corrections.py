@@ -261,6 +261,50 @@ def test_a_refusal_names_the_relation_and_what_unblocks_it(tmp_path, marked):
         assert service.import_diff(raw) is None
 
 
+@pytest.mark.parametrize('alone', [True, False], ids=['only-function', 'one-of-two'])
+def test_the_advice_unblocks_an_older_correction_of_a_function_the_document_cannot_hold(tmp_path, alone):
+    """An address over 64 characters stays with its function, so repeating the correction does not help, and undo
+    reaches only the latest correction. What the refusal says must still lead out of it."""
+    with ProjectService.sample(tmp_path / 'project') as service:
+        result = sample_diff(service.project)
+        long = '0' * 78 + '180001400'
+        function = result['functions']['deleted'][0] if alone else result['functions']['modified'][0]['old']
+        function['address'] = long
+        raw = tmp_path / 'result.json'
+        raw.write_text(json.dumps(result), encoding='utf-8')
+        service.import_diff(raw)
+        name = function['name']
+
+        def correct(name, category='unchanged'):
+            match = row(service, name)
+            service.correct_match(match.id, [f.id for f in match.older], [f.id for f in match.newer], category, NOTE)
+
+        def refused():
+            with pytest.raises(ValueError, match='PT-CORR-LIMIT') as error:
+                service.import_diff(raw)
+            assert row(service, name).id in str(error.value)
+            return str(error.value)
+        category = 'removed' if alone else 'modified'
+        correct(name, category)
+        correct('get_version')
+        advice = refused()
+        assert 'undo the correction if it is the latest and replaced no earlier one' in advice
+        assert 'correct the relation again with other functions than the one that does not fit' in advice
+        assert 'or correct the relation again)' not in advice
+        correct(name, category)  # the same functions again: the former advice, and the reason it is gone
+        assert refused() == advice
+        [record] = [a for a in service.project.annotations if a.kind == 'match-override' and not a.stale]
+        service.restore_match_override(record.id)  # the latest one, but it replaced an earlier correction
+        assert refused() == advice
+        match, other = row(service, name), row(service, 'get_version') if alone else row(service, name)
+        older = [f.id for f in other.older if f.address != long]
+        service.correct_match(match.id, older, [f.id for f in other.newer], 'unchanged' if older else 'unmatched', NOTE)
+        assert (row(service, name).category, row(service, name).manual) == ('unmatched', False)
+        saved = service.import_diff(raw)
+        document = exchange.read_document(service.root / saved.path)
+        assert [c.note for c in document.corrections] == [NOTE] * saved.corrections
+
+
 @pytest.mark.parametrize('kind', [ValueError, KeyboardInterrupt])
 def test_a_result_that_is_not_committed_leaves_no_document_behind(corrected, monkeypatch, kind):
     service, raw = corrected

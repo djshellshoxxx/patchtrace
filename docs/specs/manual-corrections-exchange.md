@@ -221,8 +221,12 @@ the project. Manual relations and relation review states therefore do not exist 
   (`PT-STORAGE`) or does not fit the contract bounds (`PT-CORR-LIMIT`), the new result is not applied: the project
   keeps its relations, corrections and reviews, and the raw result stays where the caller's rules keep it (the
   source file of an import, `runs/quarantine-<id>` for `compare`). When one relation is the cause, the refusal names
-  its id and its first function (escaped and bounded); it always says that undoing or repeating the correction, or
-  setting the review back to `unreviewed`, unblocks the new result. If the commit fails, the document of that attempt
+  its id and its first function (escaped and bounded) and what unblocks the new result: setting the review back to
+  `unreviewed`; undoing the correction, but only when it is the latest one (section 2) and replaced no earlier one,
+  which undo would bring back; or correcting the relation again with other functions than the one that does not fit.
+  That function becomes an `unmatched` remainder, which is not saved. Repeating the correction with the same
+  functions does not help when a function itself is out of bounds, for example an address over 64 characters.
+  If the commit fails, the document of that attempt
   is removed; if the snapshot was committed, or its state cannot be determined, the document is kept.
 - Nothing is applied to the new result. A new engine run may relate functions differently, so the analyst decides:
   `patchtrace corrections import PROJECT PROJECT/runs/<id>/superseded-corrections.json` follows section 4 and refuses
