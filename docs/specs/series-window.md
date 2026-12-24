@@ -77,7 +77,7 @@ try:
 except (EnrichmentError, ValueError, sqlite3.Error): ranking unavailable, state stays, note='stored ranking unreadable'
 finally: service.close()
 ```
-Notes: `changed` pairs are still displayed (chains through them are marked stale) but their ranking is shown only when `ranking.input_digest` came from the current run; otherwise `ranking=None, note='stored ranking is stale'` (`load_default` already returns this). A `locked` pair is not an error: the window offers "use the open project" only if the main window passes an already-open `ProjectService` through the optional `live: Mapping[str, ProjectService]` argument (keyed by project id; used in place of `open`, never closed by the reader). Without it, `locked` pairs show chains and edges (these come from `series.json`) but no scores.
+Notes: `changed` pairs are still displayed (chains that touch them are marked stale, `nway.md` s3) but their ranking is shown only when `ranking.input_digest` came from the current run; otherwise `ranking=None, note='stored ranking is stale'` (`load_default` already returns this). A `locked` pair is not an error: the window offers "use the open project" only if the main window passes an already-open `ProjectService` through the optional `live: Mapping[str, ProjectService]` argument (keyed by project id; used in place of `open`, never closed by the reader). Without it, `locked` pairs show chains and edges (these come from `series.json`) but no scores.
 
 ## 4. Tolerance changes in `nway/series.py` (spec-first, also CLI)
 

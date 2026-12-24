@@ -453,9 +453,12 @@ class Staleness:
     reasons: tuple[str, ...]
 
     def chain_stale(self, chain: Chain, last: int) -> bool:
-        if any(edge.from_node.ordinal in self.pairs for edge in chain.edges):
+        """Whether a stale pair touches one of the chain's builds: its hops come from the pairs inside, and where it
+        starts or stops, with the event or gap there, from the pair before and the pair after."""
+        first, end = chain.nodes[0].ordinal, chain.nodes[-1].ordinal
+        if any(first - 1 <= pair <= end for pair in self.pairs):
             return True
-        return self.direct and chain.nodes[0].ordinal == 0 and chain.nodes[-1].ordinal == last
+        return self.direct and first == 0 and end == last
 
 
 def _read_the_same_before(path: Path, project: ComparisonProject) -> bool:
