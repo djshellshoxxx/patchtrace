@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import random
 import re
 
 import pytest
@@ -57,6 +58,46 @@ def test_independent_physical_gutters_gaps_spans_and_exact_copy(readers, represe
     for row in result.spans:
         assert result.older_text.splitlines()[row.line] == f'[{row.label}]'
         assert result.newer_text.splitlines()[row.line] == f'[{row.label}]'
+
+
+def inserted(readers, *, at: int = 100, size: int = 4096, reverse: bool = False):
+    """Two files that differ by eight bytes inserted at `at`."""
+    body = random.Random(11).randbytes(size)
+    pair = body, body[:at] + b'\xaa' * 8 + body[at:]
+    return pair, readers(*(reversed(pair) if reverse else pair))
+
+
+@pytest.mark.parametrize('reverse', [False, True], ids=['older-tail', 'newer-tail'])
+def test_a_tail_at_the_end_of_a_window_is_not_shown_as_a_change_of_the_file(readers, reverse):
+    """One insertion; the windows end at different content, so eight bytes have no partner in the other
+    window."""
+    (body, other), opened = inserted(readers, reverse=reverse)
+    result = build_alignment_view(WindowRequest(*opened, 0, 0, 256, Representation.HEX))
+    assert result.alignment.status == 'complete' and len(result.spans) == 4
+    assert other[256:264] == body[248:256]                              # why "delete" alone would mislead
+    ended, tail = ('older', 'insert') if reverse else ('newer', 'delete')
+    last = result.spans[-1]
+    assert last.kind == tail == result.alignment.spans[-1].kind        # the span is what it was
+    assert last.label.endswith(f' · {ended} window ends here; not compared further')
+    assert not any('window ends' in row.label for row in result.spans[:-1])
+    for text in (result.older_text, result.newer_text):
+        assert text.splitlines()[last.line] == f'[{last.label}]'
+    assert (f'the last {tail} is at the end of the {ended} window (0x100), not of the file, and was not '
+            'compared further') in result.summary
+    assert 'window ends' not in result.older.copy_text + result.newer.copy_text
+
+
+def test_a_tail_at_the_end_of_the_file_is_a_difference_of_the_files(readers):
+    body = random.Random(6).randbytes(240)
+    for old, new, kind in ((body + b'\xaa' * 16, body, 'delete'), (body, body + b'\xaa' * 16, 'insert')):
+        result = build_alignment_view(WindowRequest(*readers(old, new), 0, 0, 256, Representation.HEX))
+        assert result.spans[-1].kind == kind
+        assert 'window ends' not in result.spans[-1].label and 'not compared further' not in result.summary
+    # the shorter window ends exactly at the end of its file: nothing was clipped, and nothing follows either
+    pair = readers(b'\xaa' * 8 + body[:120], body[:128])
+    result = build_alignment_view(WindowRequest(*pair, 0, 0, 128, Representation.HEX))
+    assert not result.older.caption.count('clipped') and result.spans[-1].kind == 'insert'
+    assert 'window ends' not in result.spans[-1].label and 'not compared further' not in result.summary
 
 
 def test_ambiguity_and_unresolved_are_visible_without_losing_bytes(readers):
