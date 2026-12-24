@@ -244,6 +244,52 @@ def test_a_later_decision_against_the_rule_is_a_warning_and_a_header_line(rule, 
     assert rule.build([grid], in_force=rule.decision) == rule.build([grid])
 
 
+# finding -> the words it leaves in the header; none of them stands in an export without findings
+TRACES = {
+    'not-tested': 'Not tested',
+    'not-scanned': '1 not scanned',
+    'not-checked-on-clean-files': '0 clean files',
+    'unexpected-results': '1 unexpected no matches',
+    'other-unexpected-results': 'Other stored tests of this version',
+    'grid-stale': 'The test ran on YARA-X 1.21.0; PatchTrace 0.1.0 uses YARA-X 1.22.0',
+    'rejected-later': 'This rule was rejected on',
+    'archived-later': 'This rule was archived on',
+    'deferred-later': 'This rule was deferred on'}
+
+
+def test_every_finding_of_an_export_is_written_into_its_header(rule):
+    """The help says so, and the file is read where nobody sees the warnings of the command."""
+    from patchtrace.rules import store
+    good, pair = rule.grid(), pair_only(rule)
+    missed = rule.grid(expect={'0-clean-1.dll': 'hit'})
+    unread = rule.grid(vanish='1-clean-2.dll')
+    leaked = again(missed, '2026-10-14T08:00:00+00:00', 'test-before')
+    plans = {'not-tested': rule.build(), 'not-scanned': rule.build([unread]),
+             'not-checked-on-clean-files': rule.build([pair]), 'unexpected-results': rule.build([missed]),
+             'other-unexpected-results': rule.build([pair, leaked]),
+             'grid-stale': rule.build([good], engine_version='1.22.0')}
+    for action, word in (('reject', 'rejected'), ('archive', 'archived'), ('defer', 'deferred')):
+        later = store.decision_for(rule.candidate, action, '2026-10-15T08:00:00+00:00')
+        plans[f'{word}-later'] = rule.build([good], in_force=later)
+    assert set(plans) == set(TRACES) == set(export.WARNINGS)
+    silent = '\n'.join(header_of(rule.build([good], engine_version='1.21.0').text))
+    for slug, plan in plans.items():
+        assert slug in plan.warnings, slug
+        assert TRACES[slug] in '\n'.join(header_of(plan.text)) and TRACES[slug] not in silent, slug
+
+
+def test_clean_files_that_were_not_read_are_not_counted_as_checked(rule):
+    """`4 clean files, 0 unexpected matches` alone reads as a check of four files."""
+    entries, _ = rule.world.entries(clean_dir=rule.world.clean)
+    for path in rule.world.clean.iterdir():
+        path.unlink()
+    unread = matrix.run_matrix(entries, [rule.version], scan=engine_scan, now=lambda: FINISHED)
+    plan = rule.build([unread])
+    assert plan.warnings == ('not-scanned', 'not-checked-on-clean-files')
+    assert header_of(plan.text)[6].endswith('2 builds, 4 clean files, 0 unexpected matches, 4 not scanned; '
+                                            'no clean file was read')
+
+
 def test_every_warning_an_export_can_give_has_words(rule):
     from patchtrace.rules.actions import WARNING_WORDS
     assert set(export.WARNINGS) == set(WARNING_WORDS)

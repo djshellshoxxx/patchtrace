@@ -7,7 +7,8 @@ Hard checks refuse the export (`PT-RULE-GATE`): the stored rule must separate it
 string (the strings are checked again here, from the text that would be written). Informational findings (never tested, the
 grid is incomplete, no clean file was read, it or another stored test has unexpected results, the engine moved
 since, the analyst rejected, archived or deferred the rule after accepting this version) do not refuse, but
-they are returned as warnings and the caller must say it accepts them. The header carries no path and no user
+they are returned as warnings and the caller must say it accepts them, and each one is written into the header:
+who reads the file did not see the warnings. The header carries no path and no user
 name; function names only when asked for. The newest finished grid describes the version; what other stored
 grids found beside it is counted, never merged into it.
 """
@@ -79,17 +80,30 @@ def check_hard_gates(candidate: RuleCandidate | None, text: str) -> None:
             raise RuleError('PT-RULE-GATE', 'The rule holds a secret-looking string', reason='secret')
 
 
+def _clean_read(run: MatrixRun, column: int) -> bool:
+    return any(target.role == 'clean' and cell.state in ('hit', 'no-hit')
+               for target, cell in zip(run.targets, run.cells[column::len(run.rules)], strict=True))
+
+
+def _stale(run: MatrixRun | None, engine_version: str | None) -> bool:
+    return run is not None and engine_version is not None and run.engine.version != engine_version
+
+
 def _tested_line(version: RuleVersion, run: MatrixRun | None, stored: Sequence[MatrixRun]) -> str:
     if run is None:
         started = any(r.cells and stored_runs.column_of(r, version) is not None for r in stored)
         return 'No finished test' if started else 'Not tested'
-    count = totals(run, stored_runs.column_of(run, version))
+    column = stored_runs.column_of(run, version)
+    count = totals(run, column)
     scan = stored_runs.scan_of(run, stored)
     when = (f'Tested {run.finished_at}' if scan is run
             else f'Tested, and scored again {run.finished_at}' if scan is None
             else f'Tested {scan.finished_at} and scored again {run.finished_at}')
+    # said only when there is something to say: an export without findings keeps its bytes
+    misses = f'{count.unexpected_miss} unexpected no matches, ' if count.unexpected_miss else ''
+    unread = '; no clean file was read' if count.clean and not _clean_read(run, column) else ''
     return (f'{when}: {count.builds} builds, {count.clean} clean files, '
-            f'{count.unexpected_hit} unexpected matches, {count.not_scanned} not scanned')
+            f'{count.unexpected_hit} unexpected matches, {misses}{count.not_scanned} not scanned{unread}')
 
 
 def later_decision(decision: RuleDecision, in_force: RuleDecision | None) -> RuleDecision | None:
@@ -111,11 +125,10 @@ def warnings_for(version: RuleVersion, run: MatrixRun | None, engine_version: st
     if run is not None:
         column = stored_runs.column_of(run, version)
         count = totals(run, column)
-        read = any(target.role == 'clean' and cell.state in ('hit', 'no-hit')
-                   for target, cell in zip(run.targets, run.cells[column::len(run.rules)], strict=True))
-        found |= {'not-scanned': count.not_scanned > 0, 'not-checked-on-clean-files': not read,
+        found |= {'not-scanned': count.not_scanned > 0,
+                  'not-checked-on-clean-files': not _clean_read(run, column),
                   'unexpected-results': count.unexpected_hit + count.unexpected_miss > 0,
-                  'grid-stale': engine_version is not None and run.engine.version != engine_version}
+                  'grid-stale': _stale(run, engine_version)}
     return tuple(slug for slug in WARNINGS if found.get(slug))
 
 
@@ -129,7 +142,8 @@ def _change_line(version: RuleVersion, candidate: RuleCandidate, include_names: 
 
 def header_lines(version: RuleVersion, decision: RuleDecision, candidate: RuleCandidate, run: MatrixRun | None, *,
                  include_names: bool, basenames: Mapping[str, str], stored: Sequence[MatrixRun] = (),
-                 later: RuleDecision | None = None) -> list[str]:
+                 later: RuleDecision | None = None, engine_version: str | None = None) -> list[str]:
+    """`engine_version` is the engine of this installation. Every slug of `WARNINGS` leaves words here."""
     source, engine = version.source, version.engine
     decoder = '' if engine.decoder == 'none' else f' and {engine.decoder} {engine.decoder_version or DECODER_PIN}'
     named = {side: f'{basenames[side]} ' if side in basenames else '' for side in ('older', 'newer')}
@@ -141,6 +155,9 @@ def header_lines(version: RuleVersion, decision: RuleDecision, candidate: RuleCa
         f'Older build {named["older"]}sha256 {source.older_sha256}; newer build {named["newer"]}sha256 {source.newer_sha256}',
         _change_line(version, candidate, include_names),
         f'Accepted {version.created_at}. {_tested_line(version, run, stored)}']
+    if _stale(run, engine_version):
+        lines.append(f'The test ran on YARA-X {run.engine.version}; PatchTrace {__version__} uses YARA-X '
+                     f'{engine_version}')
     other = stored_runs.other_unexpected(version, stored, run)
     if other:
         lines.append('Other stored tests of this version, not counted above: '
@@ -173,7 +190,7 @@ def build(version: RuleVersion, decision: RuleDecision, candidate: RuleCandidate
     run, later = tested_run(version, runs), later_decision(decision, in_force)
     lines = header_lines(version, decision, candidate, run, include_names=include_names,
                          basenames=basenames or {},
-                         stored=runs, later=later)
+                         stored=runs, later=later, engine_version=engine_version)
     return ExportPlan(synth.with_header(text, lines), warnings_for(version, run, engine_version, runs, later),
                       candidate.rule_name)
 

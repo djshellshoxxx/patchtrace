@@ -326,6 +326,13 @@ run does not hold the same one, the header adds `Other stored tests of this vers
 M unexpected no matches`. Cells of different runs are never merged into the header or a grid, and an expectation that the
 analyst corrected later is not brought back. A version with stored cells but no finished run reads `No finished test`.
 
+**Every finding leaves words in the header.** Who reads the file did not see the warnings of the command, so each slug of the
+checklist has its text there. Beside the lines above: `N unexpected no matches` in the tested line when there are any; `no clean
+file was read` when clean files were listed and none could be read (`4 clean files, 0 unexpected matches` alone would read as a
+check); and `The test ran on YARA-X <version>; PatchTrace <version> uses YARA-X <version>` for `grid-stale`. Each is written only
+when it applies, so an export without findings is byte for byte the same. A new slug needs its words here (a test compares the
+two lists).
+
 **The decision in force.** Versions are immutable and stay exportable. When the last decision on the version's candidate is
 a reject, archive or defer, the export carries `rejected-later`, `archived-later` or `deferred-later` (acknowledged the same
 way) and one header line with that decision and its date. A later accept adds nothing. An export without such findings keeps
