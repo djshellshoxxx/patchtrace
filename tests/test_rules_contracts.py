@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import get_args
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from pydantic import TypeAdapter, ValidationError
 
@@ -313,11 +313,35 @@ def test_any_bytes_escape_to_text_the_contract_accepts_and_counts(data):
         assert c.unescaped_length(text) == len(data)
 
 
-@given(st.text(min_size=1, max_size=40).filter(lambda s: '"' in s or '\\' in s or not s.isascii() or not s.isprintable()))
-@settings(max_examples=200, deadline=None)
-def test_unescaped_quotes_backslashes_and_non_printables_never_pass_as_escaped_text(text):
-    cleaned = text.replace('\\\\', '').replace('\\"', '')
-    if '"' in cleaned or '\\' in cleaned or not cleaned.isascii() or not cleaned.isprintable():
+def reads_as_escaped(text: str) -> bool:
+    """The test's own reader: True when `text` is plain printable ASCII and complete escapes only."""
+    rest = iter(text)
+    for char in rest:
+        if char == '\\':
+            kind = next(rest, '')
+            if kind == 'x':
+                digits = (next(rest, ''), next(rest, ''))
+                if not all(d and d in '0123456789abcdefABCDEF' for d in digits):
+                    return False
+            elif not kind or kind not in '"\\nrt':
+                return False
+        elif char == '"' or not 0x20 <= ord(char) < 0x7F:
+            return False
+    return bool(text)
+
+
+@given(st.text(min_size=1, max_size=40) | st.text('\\"nrtx0aF g\n\x7f\u0660', min_size=1, max_size=12))
+@example('\\n')  # one complete escape: valid
+@example('\\\\n')  # an escaped backslash, then a letter: valid
+@example('\\\\\\')  # an escaped backslash, then a lone one
+@example('\\x4')
+@example('\\x\u0664\u0661')  # digits, but not ASCII ones
+@example('a\n')
+@settings(max_examples=400, deadline=None)
+def test_escaped_text_holds_only_printable_ascii_and_complete_escapes(text):
+    if reads_as_escaped(text):
+        assert TypeAdapter(c.EscapedText).validate_python(text) == text
+    else:
         with pytest.raises(ValidationError):
             TypeAdapter(c.EscapedText).validate_python(text)
 

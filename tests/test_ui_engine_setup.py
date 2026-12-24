@@ -730,9 +730,9 @@ def test_validate_reads_the_project_artifacts_on_the_worker(qtbot, tmp_path, set
     read = []
     original = svc.artifact_pe_layout
 
-    def spy(path, sha256, cancel):
+    def spy(path, sha256, cancel, unknown):
         read.append((path, QThread.currentThread() is QApplication.instance().thread()))
-        return original(path, sha256, cancel)
+        return original(path, sha256, cancel, unknown)
     monkeypatch.setattr(svc, 'artifact_pe_layout', spy)
     view = MainWindow(ProjectService.create(*paths, 'basis', tmp_path / 'p'), settings, tmp_path / 'profiles')
     qtbot.addWidget(view)
