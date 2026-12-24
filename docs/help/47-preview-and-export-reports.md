@@ -6,7 +6,7 @@ Choose **Export** or press `Ctrl+E` to produce a report from saved project data.
 2. Choose **Contract** and **Profile** using the table below.
 3. For **Report v2**, review **Sections**. Available sections show a count and a checkbox; unavailable sections show the reason. Uncheck any optional section you do not want.
 4. For **Local analysis**, choose whether to **Include function code** and **Include analyst notes**.
-5. Choose **Only selected findings (N)** when that scope is required. Select findings in the main workspace before opening Export; the option is disabled when none are selected. It limits findings, not all project metadata.
+5. Choose **Only selected findings (N)** when that scope is required. Select findings in the main workspace before opening Export; the option is disabled when none are selected. It limits findings, matches, ranking entries, notes, and engine evidence. Build facts, advisories, and leads are not limited; a Report v2 says so.
 6. Read the final preview, then select **Write report**. The status bar reports **Report written:** followed by the destination after a successful write.
 
 | Control | Choices and effect |
@@ -24,6 +24,8 @@ For keyboard use, `Alt+C` focuses **Contract**, `Alt+P` focuses **Profile**, and
 The preview reflects the selected format and options. Report v2's generation timestamp can change when the file is written; its content digest excludes timestamps and remains stable when the other report content is unchanged. Review the content and scope rather than expecting byte-identical preview and output.
 
 Reports contain the project/artifact provenance, function relationships, findings and reviews selected by the export options, plus available ranking and optional v2 sections. Raw provider responses, API keys, and complete interpretation context payloads are excluded. Local paths and common credential forms are replaced by **[PATH REDACTED]** and **[REDACTED]** in ordinary report text; web addresses stay. Included code and evidence excerpts and advisory text can retain original paths. In the share profile the words after an unquoted path can disappear with it. Pattern matching is best effort: a local report can keep a word of a folder name that is written without quotes. The share profile is not a guarantee of anonymity: inspect remaining names, evidence and project metadata before sharing.
+
+A report has a size limit of 20 MiB. Report v2 without function code shortens its match list to fit: it keeps at most 10,000 matches, fewer when needed, and says how many rows were left out. Corrected, reviewed, annotated, cited, contested, and changed matches stay first. Markdown and HTML leave out their JSON appendix when it does not fit. If the dialog reports that a report exceeds 20 MiB, choose **Report v2** and clear **Include function code**.
 
 HTML reports are self-contained escaped content without scripts. That export format is separate from raw Ghidriff JSON.
 

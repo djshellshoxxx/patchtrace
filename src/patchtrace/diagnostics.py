@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache, partial
 
 _ASSIGNMENT = re.compile(
     r'''(?ix)(authorization["']?\s*[:=]\s*["']?\s*(?:(?:bearer|basic)\s+)?|
@@ -97,7 +98,15 @@ _RULES = {
 }
 
 
-def _hide(match: re.Match, replacement: str, style: str) -> str:
+@lru_cache(maxsize=8)
+def _replacements(marker: str, style: str) -> tuple:
+    templates = [(pattern, template.format(marker)) for pattern, template in _RULES[style]]
+    if style == 'log':
+        return tuple(templates)
+    return tuple((pattern, partial(_hide, replacement, style)) for pattern, replacement in templates)
+
+
+def _hide(replacement: str, style: str, match: re.Match) -> str:
     label = next((g for g in match.groups() if g is not None), '')
     value = match.group()[len(label):]
     keep = _PLACEHOLDER.match(value) or (style == 'code' and _CLOSING_QUOTE.match(value))
@@ -112,12 +121,8 @@ def redact_credentials(text: str, marker: str = '[redacted]', *, style: str = 'l
     placeholder alone. The bare shapes (URL userinfo, `--password x`, SAS signatures, GitHub, AWS, `sk-`, Slack, JWT)
     are the same patterns for all three. Linear on any input: each pattern has a literal or lookbehind anchor and no
     nested quantifier; tests/test_redaction_coverage.py and tests/test_report_credentials.py run hostile inputs."""
-    for pattern, template in _RULES[style]:
-        replacement = template.format(marker)
-        if style == 'log':
-            text = pattern.sub(replacement, text)
-        else:
-            text = pattern.sub(lambda match, replacement=replacement: _hide(match, replacement, style), text)
+    for pattern, replacement in _replacements(marker, style):
+        text = pattern.sub(replacement, text)
     return text
 
 

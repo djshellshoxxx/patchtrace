@@ -14,6 +14,31 @@ Block = tuple
 _KEV = {True: 'listed', False: 'not listed in the catalog snapshot', None: 'unknown'}
 
 
+_CUT_LABELS = {'engine_evidence': 'Engine evidence', 'change_ranking': 'Change ranking', 'build_facts': 'Build facts'}
+KEPT_FIRST = ('Kept first: corrected matches, then reviewed or annotated ones, matches a finding cites, contested ones, '
+              'other changed ones and unchanged ones.')
+NO_APPENDIX: list[Block] = [
+    ('h2', 'Appendix: report JSON'),
+    ('note', 'The JSON appendix is left out, because this report would exceed 20 MiB with it. Export the report in the JSON '
+             'format for the records that only the appendix shows, such as hypotheses, evidence references and analysis runs.')]
+
+
+def _cuts(d: dict) -> dict[str, str]:
+    """One sentence per shortened section; shown in the front matter and beside the section."""
+    cuts = {}
+    for t in d['truncated']:
+        key = t['section']
+        section = d.get(key) or []
+        shown = len(section if isinstance(section, list) else section.get('rows', section.get('entries', [])))
+        cuts[key] = f'{t["omitted_count"]} of {t["omitted_count"] + shown} rows are left out.'
+    return cuts
+
+
+def _cut_note(d: dict, key: str) -> list[Block]:
+    cut = _cuts(d).get(key)
+    return [('para', f'{cut} {KEPT_FIRST}' if key == 'matches' else cut)] if cut else []
+
+
 def _unknown(state: str) -> str:
     return 'unknown' if state in ('absent', 'not_run') else state.replace('_', ' ')
 
@@ -45,6 +70,9 @@ def _header(d: dict) -> list[Block]:
         ('note', f'Report contract report/2; project revision {d["revision"]}.'),
         ('facts', [('Generated', d['generated_at']), ('Content digest', d['content_digest'] or 'not computed')]),
         ('note', cal['note'])]
+    if d['truncated']:
+        blocks += [('note', 'This report is shortened:'), ('bullets', [
+            f'{_CUT_LABELS.get(key, key.replace("_", " ").capitalize())}: {cut}' for key, cut in _cuts(d).items()])]
     if d['stale_sections']:
         blocks.append(('para', 'STALE sections: ' + ', '.join(d['stale_sections'])))
     blocks += [('h2', 'Orientation and provenance'), ('table', ['Item', 'Value'], [
@@ -72,7 +100,7 @@ def _ranking(d: dict) -> list[Block]:
     if r is None:
         return []
     label = f'Change ranking ({ATTENTION_LABEL}{", STALE" if r["stale"] else ""})'
-    return [('h2', label), ('para', r['note']),
+    return [('h2', label), ('para', r['note']), *_cut_note(d, 'change_ranking'),
             ('table', ['Rank', 'Attention index', 'Evidence', 'Functions'],
              [[str(e['rank']), str(e['attention_index']), e['evidence'], ', '.join(e['functions'])]
               for e in r['entries']])]
@@ -91,12 +119,13 @@ def _evidence(d: dict) -> list[Block]:
             + ([str(r['ordinal_index'])] if indexed else []) for r in ev['rows']]
     return [('h2', 'Engine evidence' + (', STALE' if ev['stale'] else '')),
             ('note', 'Engines are listed separately and never merged. A missing engine is unknown, not a negative vote.'),
+            *_cut_note(d, 'engine_evidence'),
             ('table', ['Engine', 'Version'], [[e['name'], e['version']] for e in ev['engines']]),
             ('table', head, rows), ('bullets', ev['limitations'])]
 
 
 def _matches(d: dict) -> list[Block]:
-    blocks: list[Block] = [('h2', 'Matches')]
+    blocks: list[Block] = [('h2', 'Matches'), *_cut_note(d, 'matches')]
     for m in d['matches']:
         blocks += [('h3', _names(m)), ('facts', [
             ('Match', m['id']), ('Category', m['category']), ('Quality', m['quality']), ('Review', m['review']),
@@ -123,7 +152,7 @@ def _findings(d: dict) -> list[Block]:
 def _facts(d: dict) -> list[Block]:
     blocks: list[Block] = []
     if d.get('build_facts') is not None:
-        blocks += [('h2', 'Build facts'), ('table', ['Side', 'Fact', 'Value', 'Source', 'Claim level'],
+        blocks += [('h2', 'Build facts'), *_cut_note(d, 'build_facts'), ('table', ['Side', 'Fact', 'Value', 'Source', 'Claim level'],
                                           [[b['side'], b['fact'], b['value'], b['source'], b['claim_level']]
                                            for b in d['build_facts']])]
     s = d.get('symbols')
@@ -144,7 +173,7 @@ def _context(d: dict) -> list[Block]:
             ('Fetched', a['fetched_at'] or '-'), ('Claim level', a['claim_level']),
             ('KEV catalog (external context)', _KEV[a['kev_listed']])]), ('code', a['text'])]
     if d.get('advisories') is not None:
-        blocks.insert(0, ('h2', 'Advisories'))
+        blocks = [('h2', 'Advisories'), *_cut_note(d, 'advisories'), *blocks]
     if d.get('leads') is not None:
         blocks.append(('h2', 'Leads'))
         for lead in d['leads']:
@@ -167,8 +196,11 @@ def _context(d: dict) -> list[Block]:
     return blocks
 
 
-def build_blocks(d: dict, appendix: str) -> list[Block]:
-    """`d` is the finalized report dict; `appendix` its pretty JSON, shown verbatim in a code block."""
-    return [*_header(d), *_artifacts(d), *_ranking(d), *_evidence(d), *_matches(d), *_findings(d), *_facts(d),
-            *_context(d), ('h2', 'Appendix: report JSON'), ('code', appendix)]
+def build_blocks(d: dict) -> list[Block]:
+    """The readable report. `d` is the finalized report dict."""
+    return [*_header(d), *_artifacts(d), *_ranking(d), *_evidence(d), *_matches(d), *_findings(d), *_facts(d), *_context(d)]
 
+
+def appendix_blocks(appendix: str) -> list[Block]:
+    """The pretty JSON of the same report, shown verbatim in a code block."""
+    return [('h2', 'Appendix: report JSON'), ('code', appendix.rstrip('\n'))]

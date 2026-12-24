@@ -6,7 +6,7 @@ import hashlib
 import html
 
 from . import text
-from .blocks import Block, build_blocks
+from .blocks import NO_APPENDIX, Block, appendix_blocks, build_blocks
 from .render_json import render_json
 
 STYLE = ('body{max-width:1000px;margin:2rem auto;padding:0 1rem;font:16px sans-serif}'
@@ -46,11 +46,22 @@ def _block(block: Block) -> str:
     return f'<pre>{text.html_pre(args[0])}</pre>'
 
 
-def render_html(data: dict) -> str:
-    title = text.html_text('PatchTrace report: ' + data['name'])
-    body = '\n'.join(filter(None, (_block(b) for b in build_blocks(data, render_json(data).rstrip('\n')))))
+def _page(title: str, body: str) -> str:
     return ('<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n'
             '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
             '<meta name="referrer" content="no-referrer">\n'
             f'<meta http-equiv="Content-Security-Policy" content="{html.escape(CSP)}">\n'
             f'<title>{title}</title>\n<style>{STYLE}</style></head>\n<body><main>\n{body}\n</main></body></html>\n')
+
+
+def _chunks(blocks: list[Block]) -> str:
+    return '\n'.join(filter(None, (_block(b) for b in blocks)))
+
+
+def render_html(data: dict, *, appendix: str | None = None, max_bytes: int | None = None) -> str:
+    """`appendix` is the rendered JSON when the caller has it; with `max_bytes` it is left out if it does not fit."""
+    title, body = text.html_text('PatchTrace report: ' + data['name']), _chunks(build_blocks(data))
+    page = _page(title, f'{body}\n{_chunks(appendix_blocks(appendix or render_json(data)))}')
+    if max_bytes is not None and len(text.encode_report(page)) > max_bytes:
+        page = _page(title, f'{body}\n{_chunks(NO_APPENDIX)}')
+    return page

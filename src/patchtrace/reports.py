@@ -224,7 +224,8 @@ def _snapshot(project: ComparisonProject, include_code: bool, include_notes: boo
                 result.pop('analyst_conclusion', None)
             data['findings'].append(result)
         interpretations.append(data)
-    relevant = {project.id} | selected_matches | function_ids | set(selected)
+    exported_evidence = {item['id'] for run in interpretations for item in run['context']['evidence']}
+    relevant = {project.id} | selected_matches | function_ids | set(selected) | exported_evidence
     result = {
         'schema_version': 1, 'project_id': project.id, 'name': project.name, 'revision': project.revision,
         'created': project.created, 'sample': project.sample,
@@ -400,6 +401,15 @@ def _check_destination(project: ComparisonProject, destination: Path, root: Path
         raise ExportError('PT-EXPORT: cannot verify destination ownership; choose another destination') from exc
 
 
+def _smaller_report(version: int, format: str, include_code: bool) -> str:
+    """The step that helps. Report v2 without code shortens its match list to fit, so it always has a way out."""
+    if version == 1:
+        return 'choose Report v2 (--report-version 2) without function code, which shortens its match list to fit'
+    if include_code:
+        return 'export it without function code'
+    return ('' if format == 'json' else 'choose the json format, ') + 'leave out analyst notes or optional sections'
+
+
 def export_project(project: ComparisonProject, format: str, destination: Path, include_code: bool = False,
                    include_notes: bool = True, finding_ids: list[str] | None = None,
                    enrichment: dict | None = None, *, project_root: Path | None = None, report_version: int = 1,
@@ -421,14 +431,15 @@ def export_project(project: ComparisonProject, format: str, destination: Path, i
         include_code, include_notes = profile.effective(include_code, include_notes)
         data = _snapshot(project, include_code, include_notes, finding_ids, enrichment, profile.name == 'share')
         rendered, v2 = render_v2(project, format, data, include_code=include_code, include_notes=include_notes,
-                                 sections=sections, profile=profile, calibration_profile=calibration_profile)
+                                 sections=sections, profile=profile, calibration_profile=calibration_profile,
+                                 max_bytes=MAX_REPORT_BYTES)
         content = report2_text.encode_report(rendered)
     else:
         data = _snapshot(project, include_code, include_notes, finding_ids, enrichment)
         content = _render(data, format).encode('utf-8')
     if len(content) > MAX_REPORT_BYTES:
-        raise ExportError(('PT-EXPORT-SIZE' if v2 else 'PT-EXPORT')
-                          + ': report exceeds 20 MiB; select fewer findings or exclude code')
+        raise ExportError(('PT-EXPORT-SIZE' if v2 else 'PT-EXPORT') + ': report exceeds 20 MiB; '
+                          + _smaller_report(report_version, format, include_code))
     destination = Path(destination)
     staged = None
     try:

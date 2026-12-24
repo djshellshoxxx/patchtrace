@@ -251,3 +251,33 @@ N record(s).` in place of the sentence for a section without data, and the secti
 leave with it. Unticking Symbols now has an effect: the section is not rebuilt from the run, and the symbol keys of
 `analysis_runs[].settings` (mode, staged PDB names, input digest, launcher version, download consent) are left out too.
 The command line has no option to leave out a section. The contract fields do not change.
+
+### A-11: the selection and the row caps are visible (2026-12-24)
+
+- "Only selected findings" (`finding_ids`) keeps an annotation on an evidence record that is itself in the report, in v1
+  and v2. A bookmark on evidence that no selected finding cites leaves with that evidence.
+- `engine_evidence` holds the rows of the exported matches only, filtered before the 2000-row cap. `unknowns` states the
+  selection: findings and matches in the report, engine evidence rows left out, and the sections that ignore it.
+- A section above its cap is named with "N of M rows are left out" in the front matter of Markdown and HTML and beside the
+  section itself; `truncated` was visible only in the JSON appendix.
+- Match ids are random, so the first 2000 evidence rows were a random part. Above the cap contested rows are kept first,
+  then by match id; the kept rows stay in their order, and the section's `limitations` gives the shown and the total number
+  of rows per verdict. Reports below the cap do not change.
+
+### A-12: a large project gets a report (2026-12-24)
+
+Section 7.3 item 6 caps `matches` at 10000 rows, and 7.6 caps a report at 20 MiB; the first cap was never applied. In v2:
+
+- At most 10000 matches are exported. When the JSON form without function code is still larger than 20 MiB, the match list is
+  shortened until it fits. The JSON size decides for all three formats, so they hold the same rows.
+- Kept first: corrected matches, then reviewed or annotated ones, matches a finding cites, contested ones, other changed
+  ones (by the rank of the exported ranking when there is one) and unchanged ones; ties by id. The kept matches are written
+  in id order. Ranking entries and evidence rows of a match that left go with it. Each cut has its `truncated` record.
+- Markdown and HTML leave out the JSON appendix when the report would exceed 20 MiB with it, say so, and point to the JSON
+  format.
+- A report with function code is not shortened below 10000 matches: `PT-EXPORT-SIZE` refuses it and names the export
+  without function code.
+
+v1 is unchanged except for the text of its refusal, which now names Report v2. Measured on synthetic projects (4 shared
+cores): 10,000 pairs, all three v2 formats written in 3 to 4 s (13.3, 15.3 and 3.3 MiB); 16,000 pairs, all three written in
+5 s with 6000 matches left out, v1 refused. The 2 s of 7.6 are not reached.
