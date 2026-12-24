@@ -178,4 +178,4 @@ def test_artifacts_hold_only_labels_and_reports(wf):
              if str(s.get('uses', '')).startswith('actions/upload-artifact')]
     # Advisory legs upload their toolchain metadata/status receipts, never executables.
     assert sorted(paths) == ['merged/', 'msvc-toolchain.json\nmsvc-status/\n', 'plan.json', 'shard-out/shard-*.json',
-                             'shard-out/shard-*.json\nwindows-toolchain.json\n']
+                             'shard-out/shard-*.json\nwindows-toolchain.json\n', 'shard-out/training/']

@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
 import shutil
 import warnings
 from pathlib import Path
@@ -408,3 +409,23 @@ def test_size_bounds_fail_instead_of_truncating(tmp_path, monkeypatch, limit):
 
 
 # ---- workflow --------------------------------------------------------------------------------------------------------
+
+def test_workflow_transfers_one_bounded_set_per_shard():
+    yaml = pytest.importorskip('yaml')
+    text = (Path(__file__).resolve().parents[1] / '.github/workflows/corpus-tier-r.yml').read_text(encoding='utf-8')
+    doc = yaml.safe_load(text)
+    assert doc['permissions'] == {'contents': 'read'} and not any('permissions' in job for job in doc['jobs'].values())
+    shard, merge = doc['jobs']['shard']['steps'], doc['jobs']['merge']['steps']
+    run = next(s['run'] for s in shard if s.get('name') == 'Run shard')
+    assert '--collect-artifacts' in run and '--out shard-out' in run
+    upload = next(s for s in shard if s.get('with', {}).get('name') == 'tier-r-outputs-${{ matrix.shard }}')
+    assert upload['uses'].startswith('actions/upload-artifact@') and upload['if'] == 'always()'
+    # upload-artifact skips dotfiles by default, which would strip the managed-run marker from every set.
+    assert upload['with']['include-hidden-files'] is True and OS.MANAGED_MARKER.startswith('.')
+    assert upload['with']['path'] == 'shard-out/training/' and upload['with']['retention-days'] == 14
+    download = next(s for s in merge if s.get('with', {}).get('pattern') == 'tier-r-outputs-*')
+    assert download['with']['path'] == 'training' and download['with']['merge-multiple'] is True
+    runs = [s.get('run', '') for s in merge]
+    assert sum('shard merge' in r and '--artifacts training --out merged' in r for r in runs) == 1
+    assert '--collect-artifacts' not in str(doc['jobs']['windows-advisory'])
+    assert not re.search(r'calibration\.train\b', text), 'the workflow has no training job'
