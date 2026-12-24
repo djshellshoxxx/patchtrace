@@ -36,7 +36,8 @@ env:
   GHIDRA_URL: https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.0.4_build/ghidra_12.0.4_PUBLIC_20260303.zip
   GHIDRA_SHA256: c3b458661d69e26e203d739c0c82d143cc8a4a29d9e571f099c2cf4bda62a120
   GHIDRIFF_PIN: 'ghidriff @ git+https://github.com/clearbluejar/ghidriff.git@4f5d895fcbb1eacd65efd81145922c15bb7e741d'
-  SHARDS: ${{ inputs.shards || '2' }}
+  # The noise subset builds about 790 pairs and rz-diff needs up to several minutes for one brotli or zstd pair.
+  SHARDS: ${{ inputs.shards || (github.event.schedule == '47 3 * * *' && '6') || '2' }}
   SEED: ${{ inputs.seed || '1' }}
   ENGINES: ${{ inputs.engines || 'rz-diff' }}
   SUBSET: ${{ inputs.subset || (github.event.schedule == '47 3 * * *' && 'noise') || 'smoke' }}
@@ -146,6 +147,7 @@ jobs:
           python -m tools.calibration.tier_r.shard run-shard
           --shard "${{ matrix.shard }}" --of "${{ matrix.of }}" --seed "$SEED" --plan-sha256 "${{ matrix.plan }}"
           --cases "$SHARD_CASES" --engines "$ENGINES" --subset "$SUBSET" --out shard-out --timeout 1800
+          --eval-timeout 4500
       - name: Step summary
         if: always()
         shell: bash

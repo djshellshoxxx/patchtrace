@@ -192,7 +192,11 @@ def cmd_aa(args) -> tuple[int, dict]:
 def cmd_noise(args) -> tuple[int, dict]:
     session = _session(args)
     docs, skipped = F.run_noise(session, _base(args, session))
-    return OK, {'command': 'noise', 'status': 'ok', 'written': _write_pairs(session.store, docs), 'skipped': skipped}
+    doc = {'command': 'noise', 'status': 'ok', 'written': _write_pairs(session.store, docs), 'skipped': skipped}
+    if not docs:    # nothing was measured, so the control did not pass
+        doc['status'] = 'skipped'
+        doc['reason'] = f'no noise pair was built; {len(skipped)} skipped' + (f', first: {skipped[0]}' if skipped else '')
+    return OK, doc
 
 
 def cmd_mutate(args) -> tuple[int, dict]:
@@ -221,7 +225,7 @@ def cmd_evaluate(args) -> tuple[int, dict]:
     run_token = uuid.uuid4().hex
     outputs = Path(args.outputs) if args.outputs else store / 'outputs' / run_token
     try:
-        report = E.evaluate(docs, providers, symbols=args.symbols, output_dir=outputs)
+        report = E.evaluate(docs, providers, symbols=args.symbols, output_dir=outputs, jobs=args.jobs)
     except E.EvaluationRetentionError as exc:
         return FINDINGS, {'command': 'evaluate', 'status': 'failed', 'credited': False, 'error': str(exc),
                           'outputs': exc.outputs.as_posix(), 'diagnostics': exc.diagnostics,
@@ -378,6 +382,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('--engines', default=','.join(E.ENGINES))
     p.add_argument('--rz-diff', help='absolute path of rz-diff (default: PATH lookup)')
     p.add_argument('--out', help='report JSON path; a Markdown file is written beside it')
+    p.add_argument('--jobs', type=int, default=1, help=f'pairs scored at once per engine (1..{E.MAX_JOBS}, default 1)')
     p.add_argument('--outputs', help='nonexisting directory for retained normalized outputs (default: fresh store run)')
     p = add('manifest', cmd_manifest, 'emit a calibration-corpus/1 manifest of the label documents')
     p.add_argument('--labels')

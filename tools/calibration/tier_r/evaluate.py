@@ -21,7 +21,8 @@ from __future__ import annotations
 import re
 import typing
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -189,6 +190,24 @@ class _EngineAcc:
 
 
 COMPLETION_WARNING = 0.9
+MAX_JOBS = 32
+
+
+def _answers(provider: Provider, docs: Sequence[C.KnownAnswerLabels], symbols: str, jobs: int) -> Iterator[EngineOutput]:
+    """One provider's outputs in `docs` order; at most `jobs` pairs run at once. Scoring stays with the one consumer."""
+    def answer(labels: C.KnownAnswerLabels) -> EngineOutput:
+        try:
+            return provider(labels, symbols)
+        except Exception as exc:  # noqa: BLE001 - isolation: one pair must not end the run; only the class is kept
+            return failed(provider.engine, f'provider raised {type(exc).__name__}')
+    if jobs == 1:
+        yield from map(answer, docs)
+        return
+    pool = ThreadPoolExecutor(max_workers=jobs, thread_name_prefix='tier-r-evaluate')
+    try:
+        yield from pool.map(answer, docs)
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 def evaluate(labels_docs: Sequence[C.KnownAnswerLabels], providers: Sequence[Provider], **kwargs) -> dict:
@@ -199,11 +218,14 @@ def evaluate(labels_docs: Sequence[C.KnownAnswerLabels], providers: Sequence[Pro
 def evaluate_full(labels_docs: Sequence[C.KnownAnswerLabels], providers: Sequence[Provider], *,
                   symbols: str = 'hidden', notes: Sequence[str] = (), max_wrong: int = MAX_WRONG,
                   shift_lineages: Collection[str] = (), b_count: int = ER.boot.B_COUNT,
-                  output_dir: Path | None = None) -> tuple[dict, dict]:
+                  output_dir: Path | None = None, jobs: int = 1) -> tuple[dict, dict]:
     """(report, paired deltas). The deltas (engine vs engine, per stratum and population, with sd, minimum detectable
     delta and achieved power) have no field in `tier-r-report/1` yet, so they are returned beside it, not hashed in it.
     `b_count` is the lineage-bootstrap size (2,000; 500 in smoke). A supplied `output_dir` must not exist; successful
-    answers receive metrics only after their exact normalized bytes are retained there. Without it this API is in-memory."""
+    answers receive metrics only after their exact normalized bytes are retained there. Without it this API is in-memory.
+    `jobs` runs that many pairs of one engine at once; the report does not depend on it."""
+    if type(jobs) is not int or not 1 <= jobs <= MAX_JOBS:
+        raise C.ContractError(f'jobs must be 1..{MAX_JOBS}')
     if symbols not in ('hidden', 'visible'):
         raise C.ContractError('symbols must be hidden or visible')
     docs = sorted(labels_docs, key=lambda d: d.pair_id)
@@ -221,11 +243,7 @@ def evaluate_full(labels_docs: Sequence[C.KnownAnswerLabels], providers: Sequenc
     duplicates: dict[str, int] = defaultdict(int)
     for provider in sorted(providers, key=lambda p: ENGINE_ORDER.index(p.engine)):
         acc = by_engine[provider.engine]
-        for labels in docs:
-            try:
-                out = provider(labels, symbols)
-            except Exception as exc:  # noqa: BLE001 - isolation: one pair must not end the run; only the class is kept
-                out = failed(provider.engine, f'provider raised {type(exc).__name__}')
+        for labels, out in zip(docs, _answers(provider, docs, symbols, jobs), strict=True):
             counts = sha = None
             if out.engine != provider.engine:
                 out = failed(provider.engine, 'engine response does not match its provider owner')
