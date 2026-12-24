@@ -49,7 +49,7 @@ from .acquisition.transport import BLOB_SUFFIX, METADATA_HOST, SYMBOL_HOST, Acqu
 from .alignment import alignment_strategy, diff_hunks
 from .backend import BackendConfig, diagnose, parse_env_passthrough, quarantine_failed_run, run_comparison
 from .evidence import build_context, resolve_evidence
-from .gui.qt.codediff import clear_selections, compose_selections, hunk_selection, view_text
+from .gui.qt.codediff import clear_selections, compose_selections, hunk_selection, no_hunks_note, view_text
 from .gui.qt.host import PanelHost
 from .gui.qt.project_adoption import adopt_project, project_path_hint, recent_projects
 from .input_readers import InputReadError
@@ -2104,24 +2104,27 @@ class MainWindow(QMainWindow):
             self._render_raw(match)
             self.update_controls()
             return
-        texts = {}
+        texts, bodies, cut = {}, [], False
         for side in ['older', 'newer']:
             chunks = []
             line_offset = 0
             for function in getattr(match, side):
                 header = f'// {function.name} · {function.address or "address unavailable"}\n'
                 if self.mode.currentIndex() == 0:
-                    body = function.code or '[Decompiled code unavailable for this function]'
+                    body, placeholder = function.code, '[Decompiled code unavailable for this function]'
                 elif self.mode.currentIndex() == 1:
-                    body = function.assembly or '[Assembly unavailable from this analysis backend]'
+                    body, placeholder = function.assembly, '[Assembly unavailable from this analysis backend]'
                 else:
-                    body = json.dumps(function.model_dump(mode='json', exclude={'code', 'assembly'}), indent=2)
+                    body, placeholder = json.dumps(
+                        function.model_dump(mode='json', exclude={'code', 'assembly'}), indent=2), ''
+                bodies.append(body)
                 self._function_offsets[function.id] = (side, line_offset + 1)
-                chunk = header + body.rstrip('\n')
+                chunk = header + (body or placeholder).rstrip('\n')
                 chunks.append(chunk)
                 line_offset += len(chunk.splitlines()) + 1
             texts[side] = '\n\n'.join(chunks) or f'[No {side} function in this relationship]'
             if len(texts[side]) > MAX_VIEW_CHARS:
+                cut = True
                 texts[side] = texts[side][:MAX_VIEW_CHARS] + '\n[View truncated at 200,000 characters; provenance copy uses full records.]'
         # Alignment preserves original line numbers for evidence navigation through a row map.
         old_lines = texts['older'].splitlines()
@@ -2154,7 +2157,8 @@ class MainWindow(QMainWindow):
         if self._hunks:
             self.select_hunk(0)
         else:
-            self.match_label.setText(self.match_label.text() + ' · no text differences in this view')
+            self.match_label.setText(f'{self.match_label.text()} · '
+                                     f'{no_hunks_note(self.mode.currentText().lower(), bodies, cut)}')
         if not self._finding:
             self.show_match_annotations()
         self.update_controls()

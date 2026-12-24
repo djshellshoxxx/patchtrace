@@ -34,6 +34,47 @@ def test_a_view_without_differences_says_so(window):
     assert window._hunks and NONE_HERE not in window.match_label.text()
 
 
+def show_pair(window, mode, *bodies):
+    """Show one match whose functions agree in name and address on both sides; ``bodies`` holds one
+    (older, newer) pair of record fields for each function."""
+    match = window.current_match()
+    base, other = match.older[0], match.newer[0].artifact_id
+    pairs = [(base.model_copy(update={'id': f'o{index}', **older}),
+              base.model_copy(update={'id': f'n{index}', 'artifact_id': other, **newer}))
+             for index, (older, newer) in enumerate(bodies)]
+    match = match.model_copy(update={'older': [pair[0] for pair in pairs], 'newer': [pair[1] for pair in pairs]})
+    window.service.project = window.project.model_copy(update={'matches': [match]})
+    window.mode.setCurrentIndex(mode)
+    window.refresh()
+    assert window._hunks == []
+    return window.match_label.text()
+
+
+CHANGED = {'code': 'int f(){return 0;}', 'assembly': 'mov eax, 0'}, {'code': 'int f(){return 1;}',
+                                                                    'assembly': 'mov eax, 1'}
+
+
+@pytest.mark.parametrize('mode, field, kind', [(0, 'code', 'decompiled code'), (1, 'assembly', 'assembly')])
+@pytest.mark.parametrize('empty', [None, ''])
+def test_missing_text_on_both_sides_is_not_reported_as_equal(window, mode, field, kind, empty):
+    older, newer = ({**side, field: empty} for side in CHANGED)
+    label = show_pair(window, mode, (older, newer))
+    assert label.endswith(f' · {kind} unavailable; nothing to compare') and 'no text differences' not in label
+
+
+def test_partly_missing_text_limits_the_claim_to_the_functions_that_have_it(window):
+    older, newer = ({**side, 'assembly': None} for side in CHANGED)
+    label = show_pair(window, 1, (older, newer), ({'assembly': 'ret'}, {'assembly': 'ret'}))
+    assert label.endswith(' · assembly unavailable for some functions; no differences in the rest')
+    assert NONE_HERE not in label
+
+
+def test_a_cut_view_claims_nothing_about_the_part_after_the_cut(window):
+    shown = 'x = 1;\n' * 40_000
+    label = show_pair(window, 0, ({'code': shown + 'old();'}, {'code': shown + 'new();'}))
+    assert label.endswith(' · no differences in the shown part (view truncated)') and NONE_HERE not in label
+
+
 @pytest.mark.parametrize('button, row', [('previous_diff', 0), ('next_diff', 2)])
 def test_buttons_leave_a_function_without_differences(window, qtbot, button, row):
     click(qtbot, getattr(window, button))

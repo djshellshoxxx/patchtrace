@@ -136,6 +136,17 @@ def view_text(text: object) -> str:
     return shown + (f'\n{TRUNCATION_NOTICE}' if cut else '')
 
 
+def no_hunks_note(kind: str, bodies: Sequence[str | None], cut: bool) -> str:
+    """What a pair without hunks proves. Only complete texts can be called equal: ``bodies`` holds the recorded text of
+    every function of both sides (empty when a placeholder is shown), ``cut`` tells that a side was truncated."""
+    if not any(bodies):
+        return f'{kind} unavailable; nothing to compare'
+    if all(bodies) and not cut:
+        return 'no text differences in this view'
+    equal = 'no differences in the shown part (view truncated)' if cut else 'no differences in the rest'
+    return equal if all(bodies) else f'{kind} unavailable for some functions; {equal}'
+
+
 class _Pane(QPlainTextEdit):
     def __init__(self, name: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -351,4 +362,4 @@ def _side(side: str) -> str:
 
 
 __all__ = ['CodeDiffView', 'LAYERS', 'MAX_VIEW_CHARS', 'TRUNCATION_NOTICE', 'clear_selections', 'compose_selections', 'view_text',
-           'hunk_background', 'hunk_selection', 'set_hunk_tokens']
+           'hunk_background', 'hunk_selection', 'no_hunks_note', 'set_hunk_tokens']
