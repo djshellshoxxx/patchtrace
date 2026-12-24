@@ -153,7 +153,7 @@ def _reused(args: Namespace, project, run) -> int:
 
 def _finished(args: Namespace, base: dict[str, Any], project, run, saved) -> int:
     matches = match_counts(project)
-    extra, warnings = superseded_report(saved)
+    extra, warnings = superseded_report(saved, project)
     result = base | {'backend': run.backend, 'backend_version': run.backend_version, 'raw_path': run.raw_path,
                      'raw_sha256': run.raw_sha256, 'revision': project.revision, 'matches': matches} | extra
     lines = [f'compared: run {run.id} {run.status} ({safe(run.backend, 24)} {safe(run.backend_version, 24)})']

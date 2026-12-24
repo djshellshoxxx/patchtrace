@@ -440,6 +440,20 @@ def _apply_finding_reviews(scratch, entries: list[ReviewedFinding], cancelled) -
     return Counts(len(entries), new)
 
 
+def _capacity(snapshot_bytes: int) -> int:
+    """How many entries (corrections plus reviews) one import may hold: each one copies the whole snapshot."""
+    return MAX_IMPORT_WORK_BYTES // snapshot_bytes
+
+
+def import_capacity(project: ComparisonProject) -> int:
+    """The most entries one import accepts at this project's size; 0 when it accepts none. An upper bound: applied
+    corrections make the candidate larger, and `_CandidateStore` charges that too."""
+    try:
+        return _capacity(len(_project_bytes(project)))
+    except ExchangeError:  # the snapshot itself is over MAX_DOCUMENT_BYTES
+        return 0
+
+
 def plan_import(service, document: CorrectionsExchange, cancelled: Callable[[], bool] = lambda: False) -> ImportPlan:
     """Check the whole document against `service.project` and apply it to a candidate. Raises `ExchangeError` on
     the first broken rule and `Cancelled`; never touches the project's store."""
@@ -451,7 +465,7 @@ def plan_import(service, document: CorrectionsExchange, cancelled: Callable[[], 
     count = len(document.corrections)
     if document.review:
         count += len(document.review.matches) + len(document.review.findings)
-    if len(source) > MAX_DOCUMENT_BYTES or len(source) * max(1, count) > MAX_IMPORT_WORK_BYTES:
+    if len(source) > MAX_DOCUMENT_BYTES or max(1, count) > _capacity(len(source)):
         raise ExchangeError('PT-CORR-LIMIT', 'the project/import exceeds the bounded planning work budget')
     _check_pair(project, document.pair)
     resolver = _Resolver(project)

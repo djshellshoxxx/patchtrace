@@ -370,6 +370,93 @@ def test_import_json_names_the_count_and_the_saved_document(corrected, capsys):
     assert 'superseded-corrections.json' in printed.err
 
 
+def large_result(project, code_bytes, extra=6):
+    """The sample result with `extra` more function pairs and one body of `code_bytes`."""
+    raw = sample_diff(project)
+    version = raw['functions']['modified'][1]
+    for number in range(extra):
+        pair = copy.deepcopy(version)
+        for side, base in (('old', 0x180010000), ('new', 0x180020000)):
+            pair[side] |= {'name': f'extra_{number}', 'fullname': f'extra_{number}', 'address': f'{base + 16 * number:x}'}
+        raw['functions']['modified'].append(pair)
+    raw['functions']['added'][0]['code'] = 'x' * code_bytes
+    return raw
+
+
+@pytest.fixture
+def analysed(tmp_path):
+    """A closed project of a given size: two corrected relations, six accepted ones, and a new result as a file."""
+    def make(code_bytes):
+        raw = tmp_path / 'result.json'
+        with ProjectService.sample(tmp_path / 'project') as service:
+            raw.write_text(json.dumps(large_result(service.project, 0)), encoding='utf-8')
+            service.import_diff(raw)
+            for name in ('read_item', 'get_version'):
+                match = row(service, name)
+                service.correct_match(match.id, [match.older[0].id], [match.newer[0].id], 'unchanged', NOTE)
+            for number in range(6):
+                service.review_match(row(service, f'extra_{number}').id, 'accepted')
+            raw.write_text(json.dumps(large_result(service.project, code_bytes)), encoding='utf-8')
+            return service.root, raw, state(service.project)
+    return make
+
+
+def test_the_warning_of_a_mid_size_project_says_the_file_has_to_be_imported_in_parts(analysed, tmp_path, capsys):
+    """9 MiB of project text leave 64 MiB of planning work for 7 entries; the file has 8 (section 4)."""
+    root, raw, before = analysed(9 * 1024 * 1024)
+    assert cli.main(['project', 'import-json', str(root), str(raw), '--json']) == 0
+    envelope = json.loads(capsys.readouterr().out)
+    [warning], path = envelope['warnings'], root / envelope['result']['superseded_corrections']['path']
+    assert cli.main(['corrections', 'import', str(root), str(path)]) == 2  # what the warning is about
+    assert 'PT-CORR-LIMIT' in capsys.readouterr().err
+    assert 'cannot apply that file as it stands' in warning and f'PROJECT/{envelope["result"]["run_id"]}' not in warning
+    assert 'at most 7 entries' in warning and 'the file has 8' in warning
+    assert 'corrections before reviews' in warning and 'saved in runs/' in warning
+    whole = json.loads(path.read_text(encoding='ascii'))
+    reviews = whole['review'].pop('matches')
+    parts = [{**whole, 'review': {'findings': [], 'matches': []}},
+             {**whole, 'corrections': [], 'review': {'findings': [], 'matches': reviews}}]
+    for number, part in enumerate(parts):  # the advice works
+        edited = tmp_path / f'part-{number}.json'
+        edited.write_text(json.dumps(part), encoding='ascii')
+        assert cli.main(['corrections', 'import', str(root), str(edited)]) == 0, capsys.readouterr()
+    assert state(stored(root)[1]) == before
+
+
+def test_the_warning_of_a_project_over_the_snapshot_bound_says_that_no_import_is_accepted(analysed, tmp_path, capsys):
+    root, raw, _ = analysed(17 * 1024 * 1024)
+    assert cli.main(['project', 'import-json', str(root), str(raw), '--json']) == 0
+    envelope = json.loads(capsys.readouterr().out)
+    [warning], path = envelope['warnings'], root / envelope['result']['superseded_corrections']['path']
+    assert 'does not accept a project snapshot over 16 MiB' in warning and 'by hand' in warning
+    assert 'saved in runs/' in warning and 'at most' not in warning and 'PROJECT/' not in warning
+    one = json.loads(path.read_text(encoding='ascii')) | {'review': None}
+    one['corrections'] = one['corrections'][:1]
+    edited = tmp_path / 'one.json'
+    edited.write_text(json.dumps({k: v for k, v in one.items() if v is not None}), encoding='ascii')
+    for document in (path, edited):  # not even one entry
+        assert cli.main(['corrections', 'import', str(root), str(document)]) == 2
+        assert 'PT-CORR-LIMIT' in capsys.readouterr().err
+    match = next(m for m in stored(root)[1].matches if m.older and m.older[0].name == 'extra_0')
+    assert cli.main(['review', 'match', str(root), '--match', match.id, '--status', 'accepted']) == 0  # by hand
+
+
+@pytest.mark.parametrize('spare', [0, 1])
+def test_the_stated_capacity_is_the_one_an_import_applies(corrected, monkeypatch, spare):
+    """The warning and the refusal share one rule: at the exact bound the file is accepted, one byte over it is not."""
+    service, _ = corrected
+    document = exchange.build_superseded(service.project)
+    entries = len(document.corrections) + len(document.review.matches)
+    work = entries * len(exchange._project_bytes(service.project))
+    monkeypatch.setattr(exchange, 'MAX_IMPORT_WORK_BYTES', work - spare)
+    assert exchange.import_capacity(service.project) == entries - spare
+    if spare:
+        with pytest.raises(exchange.ExchangeError, match='bounded planning work'):
+            exchange.plan_import(service, document)
+    else:
+        assert not exchange.plan_import(service, document).writes
+
+
 def test_import_json_without_analyst_state_says_nothing_new(tmp_path, capsys):
     with ProjectService.sample(tmp_path / 'project') as service:
         root, raw = Path(service.root), tmp_path / 'result.json'

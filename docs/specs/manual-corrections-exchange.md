@@ -231,6 +231,13 @@ the project. Manual relations and relation review states therefore do not exist 
 - Nothing is applied to the new result. A new engine run may relate functions differently, so the analyst decides:
   `patchtrace corrections import PROJECT PROJECT/runs/<id>/superseded-corrections.json` follows section 4 and refuses
   the whole document when one relation no longer fits.
+- A saved document can hold more than one import takes, because the planning work of section 4 grows with the project:
+  `corrections_exchange.import_capacity(project)` is the most entries (corrections plus relation reviews) one import
+  accepts at that size, 0 for a snapshot over 16 MiB. `plan_import` applies the same rule. The warning of
+  `project import-json` and `compare --force` gives the import command only when the document is within that capacity.
+  Otherwise it says that the file cannot be applied as it stands, with both numbers and the way out (edited copies
+  with fewer entries, corrections before reviews), or that no import accepts a project of this size. The capacity is
+  an upper bound: each applied correction makes the project larger, so a document close to it can still be refused.
 - `ProjectService.superseded_by_import()` returns what would be replaced if a result were applied now
   (`SupersededCorrections`: `corrections`, `reviewed_matches`; a relation that is both counts in both), or `None`. It
   reads memory only, so a caller can ask before it starts an analysis. `apply_import`, `import_diff` and

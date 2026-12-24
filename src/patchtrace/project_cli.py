@@ -336,14 +336,25 @@ def _runs(args: Namespace, cancel: threading.Event) -> int:
 
 # --- import-json --------------------------------------------------------------------------------------------
 
-def superseded_report(saved) -> tuple[dict[str, Any], list[str]]:
-    """The additive result field and the warning for analyst state a new result replaced; empty when there was none."""
+def superseded_report(saved, project) -> tuple[dict[str, Any], list[str]]:
+    """The additive result field and the warning for analyst state a new result replaced; empty when there was none.
+    `project` holds the new result: its size decides whether one import can apply the saved file."""
     if saved is None:
         return {}, []
+    from .corrections_exchange import import_capacity
+    entries, capacity = saved.corrections + saved.reviewed_matches, import_capacity(project)
+    if entries <= capacity:
+        apply = f'; to apply them to the new relations: patchtrace corrections import PROJECT PROJECT/{saved.path}'
+    elif capacity:
+        apply = ('. "patchtrace corrections import" cannot apply that file as it stands: at this project size one import '
+                 f'takes at most {capacity} entries (corrections plus reviewed relations) and the file has {entries}. '
+                 'Import edited copies with fewer entries each, corrections before reviews')
+    else:
+        apply = ('. "patchtrace corrections import" cannot apply that file, because it does not accept a project '
+                 'snapshot over 16 MiB; repeat by hand the corrections and reviews you still need')
     return {'superseded_corrections': asdict(saved)}, [
         f'{saved.corrections} manual correction(s) and {saved.reviewed_matches} reviewed relation(s) were not carried '
-        f'over to the new result. They are saved in {saved.path}; to apply them to the new relations: '
-        f'patchtrace corrections import PROJECT PROJECT/{saved.path}']
+        f'over to the new result. They are saved in {saved.path}{apply}']
 
 
 def _import_json(args: Namespace, cancel: threading.Event) -> int:
@@ -369,7 +380,7 @@ def _import_json(args: Namespace, cancel: threading.Event) -> int:
         project, run = service.project, prepared.run
         result = {'run_id': run.id, 'backend': run.backend, 'revision': project.revision,
                   'raw_path': run.raw_path, 'raw_sha256': run.raw_sha256, 'matches': match_counts(project)}
-    extra, warnings = superseded_report(saved)
+    extra, warnings = superseded_report(saved, project)
     text = (f'imported run {run.id} ({run.backend}); project revision {result["revision"]}\n'
             f'matches: {counted(result["matches"]["total"], result["matches"]["by_category"])}\n'
             f'raw result preserved: {safe(run.raw_path)} sha256 {run.raw_sha256}')
