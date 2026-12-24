@@ -7,12 +7,21 @@ from __future__ import annotations
 
 from ..intelligence.tools.common import display_text
 from ..intelligence.tools.diec import PACKED_TYPES, PROTECTED_TYPES
-from .contracts import BuildFact, BuildFingerprint, FactSource, PreflightWarning, Severity, ToolchainVerdict
+from .contracts import (
+    PACKING_KEYS,
+    BuildFact,
+    BuildFingerprint,
+    FactSource,
+    PreflightWarning,
+    Severity,
+    ToolchainVerdict,
+)
 from .copy import GLYPHS, NOTICES
 
 OVERLAY_LARGE = 1024 * 1024  # bytes; PatchTrace's own threshold, the source documents none
 _SIDES = ('older', 'newer')
 _NAME_LIMIT = 60
+_UNREAD = frozenset({'die-truncated', 'facts-truncated', 'vocabulary-drift'})  # a hint may be among what is missing
 
 
 def human_size(size: int) -> str:
@@ -99,22 +108,23 @@ def _side_warnings(fp: BuildFingerprint) -> list[PreflightWarning]:
     return (_packed(fp) + _protected(fp) + _managed(fp) + _installer(fp) + _overlay(fp) + _heuristics(fp))
 
 
-def _one_sided_packing(older: BuildFingerprint, newer: BuildFingerprint) -> list[PreflightWarning]:
-    """That only one file looks packed also says something about the other file. So the source that found the packer
-    must have read the other file too (a cut Detect It Easy result does not count), without any hint there."""
-    packed = [(fp, other) for fp, other in ((older, newer), (newer, older)) if _packed(fp)]
-    if len(packed) != 1:
-        return []
-    fp, other = packed[0]
-    basis: list[FactSource] = []
-    if (_signature_facts(fp, 'packer', PACKED_TYPES) and other.die and other.die.produced()
-            and not {'die-truncated', 'facts-truncated'} & set(other.anomalies)):
-        basis.append('diec')
-    if _layout_hints(fp)[1] and other.pe is not None:
-        basis.append('sections')
-    if not basis:
-        return []
-    return [_warning('packed-one-side', fp.side, 'caution', 'packed-one-side', tuple(basis), 'build.packed')]
+def _one_sided_packing(older: BuildFingerprint, newer: BuildFingerprint,
+                       reasons: tuple[str, ...]) -> list[PreflightWarning]:
+    """That only one file looks packed also says that the other one does not. So the source that found the packer must
+    have read the other file too, with the same Detect It Easy setup, and nothing there may point to a packer: no
+    packing fact of any source or certainty, and no Detect It Easy result that was cut or not fully recognised."""
+    for fp, other in ((older, newer), (newer, older)):
+        if any(f.key in PACKING_KEYS for f in other.facts) or _UNREAD & set(other.anomalies):
+            continue
+        basis: list[FactSource] = []
+        if (_signature_facts(fp, 'packer', PACKED_TYPES) and other.die and other.die.produced()
+                and 'die-versions-differ' not in reasons):
+            basis.append('diec')
+        if _layout_hints(fp)[1] and other.pe is not None:
+            basis.append('sections')
+        if basis:
+            return [_warning('packed-one-side', fp.side, 'caution', 'packed-one-side', tuple(basis), 'build.packed')]
+    return []
 
 
 def _pair_warnings(older: BuildFingerprint, newer: BuildFingerprint, toolchain: ToolchainVerdict,
@@ -138,6 +148,6 @@ def build_preflight(older: BuildFingerprint, newer: BuildFingerprint, toolchain:
                     basis: tuple[FactSource, ...]) -> tuple[PreflightWarning, ...]:
     """Cautions first, then notices; each group keeps the order older, newer, pair."""
     per_side = {fp.side: _side_warnings(fp) for fp in (older, newer)}
-    ordered = [w for side in _SIDES for w in per_side[side]] + _one_sided_packing(older, newer) \
+    ordered = [w for side in _SIDES for w in per_side[side]] + _one_sided_packing(older, newer, reasons) \
         + _pair_warnings(older, newer, toolchain, reasons, toolchain_text, basis)
     return tuple(sorted(ordered, key=lambda w: w.severity != 'caution'))[:16]

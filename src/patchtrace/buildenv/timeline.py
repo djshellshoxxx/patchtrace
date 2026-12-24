@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from .contracts import BuildEnvError, BuildFact, BuildFingerprint, FactKey, Side
+from .contracts import PACKING_KEYS, BuildEnvError, BuildFact, BuildFingerprint, FactKey, Side
 from .copy import ROW_CHIP, TIMELINE_TOOLS_DIFFER
 from .delta import FIRM, compute_delta
 
@@ -20,7 +20,7 @@ FAMILY_KEYS: dict[str, tuple[FactKey, ...]] = {
     'toolchain': ('compiler', 'compiler_version', 'linker', 'linker_rich', 'build_tool', 'rich_signature',
                   'linker_field'),
     'runtime': ('runtime_family', 'language', 'target_os'),
-    'packing': ('packer', 'protector', 'obfuscator', 'installer'),
+    'packing': PACKING_KEYS,
     'managed': ('managed',),
     'options': ('gs_cookie', 'cfg', 'aslr', 'repro', 'debug_entry_types')}
 FAMILIES = tuple(FAMILY_KEYS)

@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 
 import pytest
 from pe_build_fixtures import BuildSpec, build_with_facts
 from pe_builder import CODE, PeSpec, SectionSpec, build_pe
-from test_buildenv_support import detects, fingerprint_of, pair_fingerprints
+from test_buildenv_support import WINDOWS_DB, detects, fingerprint_of, pair_fingerprints
 
 from patchtrace.buildenv import preflight
 from patchtrace.buildenv.copy import TEACH
@@ -96,6 +97,38 @@ def test_only_one_file_looks_packed_is_not_said_when_the_other_has_a_weak_hint(t
     found = warnings_for(tmp_path, older_pe=UPX_NAME_ONLY, newer_pe=UPX_LAYOUT)
     assert found[('packed', 'older')].severity == 'notice' and found[('packed', 'newer')].severity == 'caution'
     assert ('packed-one-side', 'newer') not in found
+
+
+def heuristic(kind: str, name: str) -> bytes:
+    doc = json.loads(detects((kind, name, '')))
+    doc['detects'][0]['values'][0].update(type=f'~{kind}', string=f'(Heur){kind}: {name}')
+    return json.dumps(doc).encode()
+
+
+@pytest.mark.parametrize('newer', [{'newer_die': detects(('packer', 'UPX', '3.96'))}, {'newer_pe': UPX_LAYOUT}],
+                         ids=['signature', 'layout'])
+@pytest.mark.parametrize('hint', [
+    heuristic('packer', 'Generic packer'), heuristic('cryptor', 'Generic'), heuristic('protector', 'Generic'),
+    detects(('protector', 'VMProtect', '3')), detects(('.net obfuscator', 'ConfuserEx', '1')),
+    detects(('joiner', 'Sample', '1')), detects(('installer', 'NSIS', '3')), detects(('sfx', 'WinRAR', '6'))],
+    ids=['packer-heur', 'cryptor-heur', 'protector-heur', 'protector', 'obfuscator', 'neutral', 'installer', 'sfx'])
+def test_no_file_is_called_unpacked_when_detect_it_easy_saw_a_wrapper_there(tmp_path, newer, hint):
+    found = warnings_for(tmp_path, older_die=hint, **newer)
+    assert ('packed', 'newer') in found and not any(code == 'packed-one-side' for code, _ in found)
+
+
+def test_only_one_file_looks_packed_is_not_said_across_detect_it_easy_setups(tmp_path):
+    """The report then says that the two results are not compared, so no caution may compare them."""
+    newer = fingerprint_of(tmp_path, CLEAN, 'newer', detects(('packer', 'UPX', '3.96')))
+    older = fingerprint_of(tmp_path, CLEAN, 'older', detects(), db=WINDOWS_DB)
+    codes = {w.code for w in compute_delta(older, newer).preflight}
+    assert {'stale-evidence', 'packed'} <= codes and 'packed-one-side' not in codes
+
+
+def test_an_unrecognised_detection_is_not_a_clean_file(tmp_path):
+    found = warnings_for(tmp_path, older_die=detects(('brand new type', 'X', '1')),
+                         newer_die=detects(('packer', 'UPX', '3.96')))
+    assert ('packed', 'newer') in found and ('packed-one-side', 'newer') not in found
 
 
 def test_medium_layout_hint_is_a_caution_and_a_name_hint_only_a_notice(tmp_path):
