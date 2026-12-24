@@ -21,7 +21,8 @@ from .copy import GLYPHS, NOTICES
 OVERLAY_LARGE = 1024 * 1024  # bytes; PatchTrace's own threshold, the source documents none
 _SIDES = ('older', 'newer')
 _NAME_LIMIT = 60
-_UNREAD = frozenset({'die-truncated', 'facts-truncated', 'vocabulary-drift'})  # a hint may be among what is missing
+# A packing hint may be among what is missing, or among what is no build fact.
+_UNREAD = frozenset({'die-truncated', 'facts-truncated', 'vocabulary-drift', 'die-possible-wrapper'})
 
 
 def human_size(size: int) -> str:
@@ -112,7 +113,8 @@ def _one_sided_packing(older: BuildFingerprint, newer: BuildFingerprint,
                        reasons: tuple[str, ...]) -> list[PreflightWarning]:
     """That only one file looks packed also says that the other one does not. So the source that found the packer must
     have read the other file too, with the same Detect It Easy setup, and nothing there may point to a packer: no
-    packing fact of any source or certainty, and no Detect It Easy result that was cut or not fully recognised."""
+    packing fact of any source or certainty, and no Detect It Easy result that was cut, was not fully recognised, or
+    holds a possible wrapper that is no fact."""
     for fp, other in ((older, newer), (newer, older)):
         if any(f.key in PACKING_KEYS for f in other.facts) or _UNREAD & set(other.anomalies):
             continue

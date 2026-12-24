@@ -110,11 +110,25 @@ def heuristic(kind: str, name: str) -> bytes:
 @pytest.mark.parametrize('hint', [
     heuristic('packer', 'Generic packer'), heuristic('cryptor', 'Generic'), heuristic('protector', 'Generic'),
     detects(('protector', 'VMProtect', '3')), detects(('.net obfuscator', 'ConfuserEx', '1')),
-    detects(('joiner', 'Sample', '1')), detects(('installer', 'NSIS', '3')), detects(('sfx', 'WinRAR', '6'))],
-    ids=['packer-heur', 'cryptor-heur', 'protector-heur', 'protector', 'obfuscator', 'neutral', 'installer', 'sfx'])
+    detects(('joiner', 'Sample', '1')), detects(('installer', 'NSIS', '3')), detects(('sfx', 'WinRAR', '6')),
+    detects(('Installer', 'Unknown', '')), detects(('Packer', 'Unknown', '')), heuristic('protector', 'Unknown'),
+    detects(('Stub', 'Unknown', '')), detects(('Protector data', 'Thing', '')), detects(('JAR obfuscator', 'Thing', '')),
+    detects(('Brand new type', 'Unknown', '')), detects(('Unknown', 'Thing', ''))],
+    ids=['packer-heur', 'cryptor-heur', 'protector-heur', 'protector', 'obfuscator', 'neutral', 'installer', 'sfx',
+         'installer-unnamed', 'packer-unnamed', 'protector-unnamed', 'neutral-unnamed', 'protector-data',
+         'jar-obfuscator', 'new-type-unnamed', 'no-type'])
 def test_no_file_is_called_unpacked_when_detect_it_easy_saw_a_wrapper_there(tmp_path, newer, hint):
     found = warnings_for(tmp_path, older_die=hint, **newer)
     assert ('packed', 'newer') in found and not any(code == 'packed-one-side' for code, _ in found)
+
+
+@pytest.mark.parametrize('nothing', [
+    detects(('Unknown', 'Unknown', '')), detects(('Compiler', 'Unknown', '')), detects(('Overlay', 'Thing', ''))],
+    ids=['no-result', 'compiler-unnamed', 'other-type'])
+def test_a_result_that_names_no_wrapper_is_still_a_clean_file(tmp_path, nothing):
+    """`Unknown: Unknown` is what Detect It Easy prints when nothing matched."""
+    found = warnings_for(tmp_path, older_die=nothing, newer_die=detects(('packer', 'UPX', '3.96')))
+    assert found[('packed-one-side', 'newer')].basis == ('diec',)
 
 
 def test_only_one_file_looks_packed_is_not_said_across_detect_it_easy_setups(tmp_path):
