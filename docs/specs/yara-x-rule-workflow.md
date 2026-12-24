@@ -337,6 +337,21 @@ is reported (`skipped_entries`). Neither changes the exit code. A given folder t
 the test partial (exit 3), because the files the analyst meant were not read. A message about a file that is too large, not a
 regular file or not readable ends with that file's base name, printable and bounded, never its path.
 
+### What the panel says about the feature and about a stored grid (December 24 UTC)
+
+**No proposals yet.** While `rules.cli.BACKEND` is `None`, `rules propose` refuses every pair. The panel (idle state), help pages
+28 and 71 and the CLI reference say `This version cannot propose rules yet`, and do not name the command as a way to start.
+A project whose rows were not read yet gets that sentence only: it may hold rules. The code that sets `BACKEND` changes these
+texts in the same slice.
+
+**A grid of another engine version (R-16).** When the run that the grid shows was made with another engine version, grammar or
+worker contract than this release has, the panel is `stale` with that reason, and so is the test state of every version whose
+newest test is such a run: `Grid stale: YARA-X version changed; <counts>`. The counts, the rules and their text stay. An older
+run beside a current one marks nothing.
+
+**The two builds of the pair.** Their expectation follows from the direction of each rule unless the analyst set one, so the
+grid says `By rule direction`, not `No expectation`. The derived value is never written into the stored target.
+
 ### What a proposal could not read or try (December 24 UTC)
 
 A proposal says what it held back. Nothing here changes an exit code or blocks a candidate; `rules propose` prints each note

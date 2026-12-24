@@ -584,6 +584,12 @@ class TargetRef(Record):
             raise ValueError('a series build has an ordinal')
         return self
 
+    @property
+    def by_direction(self) -> bool:
+        """A build of the pair without an expectation of the analyst: what a rule should do on it follows from
+        the direction of that rule, so it differs between the columns of a grid."""
+        return self.expect == 'unknown' and self.role in ('older-anchor', 'newer-anchor')
+
 
 class CellResult(Record):
     """One rule against one target. ``hits`` counts the matches of the first rule pattern that matched (capped by the

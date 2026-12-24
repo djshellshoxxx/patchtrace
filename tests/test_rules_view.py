@@ -99,6 +99,15 @@ def test_accessible_text_names_build_kb_rule_state_and_expectation():
     assert grid.accessible(1, 0) == 'Build 2 of 3, KB5000002, rule PT_0123456789ab_older: No match, no expectation'
 
 
+def test_the_builds_of_the_pair_are_expected_by_the_direction_of_the_rule():
+    targets = [target(1, 'older-anchor'), target(2, 'newer-anchor', 'hit'), target(3)]
+    grid = view.GridView(run(targets, [HIT, HIT, HIT]), ['PT_0123456789ab_older'])
+    assert [row.expectation for row in grid.rows] == ['expected by the rule direction', 'expected a match',
+                                                      'no expectation']
+    assert grid.accessible(0, 0) == ('Build 1 of 3, rule PT_0123456789ab_older: Match, '
+                                     'expected by the rule direction')
+
+
 def test_hostile_text_is_cleaned_and_bounded():
     hostile = 'a\x00b\u202ec\x1b[31md\n' + 'x' * 500
     text = view.clean(hostile)

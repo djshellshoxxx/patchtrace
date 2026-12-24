@@ -2,6 +2,8 @@
 
 The **Detection rules** panel shows the proposed rules, the test grid and the saved rule versions for a project. It is a right dock, shown with `Ctrl+Shift+R`. It needs an open project.
 
+This version cannot propose rules yet: it cannot read the evidence of a match, so `patchtrace rules propose` refuses every pair and changes nothing. A project therefore has no rules to decide, test or export, and the panel stays empty. The rest of this page describes what the panel shows once rules are stored.
+
 The panel has three tabs:
 
 - **Proposed rules** lists candidates. Search by name, function or label. Each row shows its decision: `Proposed`, `Accepted`, `Rejected` or `Deferred`.
@@ -10,14 +12,18 @@ The panel has three tabs:
 
 Buttons: **Copy rule text** copies the exact text of the selected rule. **Open pair** goes to the changed function that the rule came from.
 
-The panel shows stored results. It does not propose, accept or test rules. Use the command line for those steps:
+The panel shows stored results. It does not propose, accept or test rules. Those steps belong to the command line:
 
-- `patchtrace rules propose` creates candidates from one accepted changed-function pair. Nothing is accepted.
+- `patchtrace rules propose` will create candidates from one accepted changed-function pair. It refuses in this version. Nothing is accepted.
 - `patchtrace rules decide` accepts, rejects, defers or archives one candidate. Accepting needs `--label` and stores a version. It writes no file.
 - `patchtrace rules test` scans builds with one rule version.
 - `patchtrace rules export` saves one version as a `.yar` file on your computer. Nothing is uploaded.
 
 Test cells read `Match`, `No match`, `Timed out`, `Error` or `Not scanned`. A file that could not be read or was too large stays `Not scanned`. A match on a local test set does not show general selectivity. An unexpected result needs investigation, not a changed label.
+
+The **Expectation** column reads `Expect match`, `Expect no match` or `No expectation`. For the two builds of the pair it reads `By rule direction` unless you set one: a rule should match the build it describes and not the other one.
+
+`Grid stale: YARA-X version changed` in the **Tested** column means that the newest test of this version ran on another version of the rule engine than this release uses. The counts stay visible. Test the version again before you rely on them. The rule text is not affected.
 
 See [`patchtrace rules`](71-cli-rules.md) for every verb.
 

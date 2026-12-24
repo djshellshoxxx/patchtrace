@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from ..enrichment.identity import domain_id
-from .contracts import MatrixRun, RuleVersion
+from .contracts import ENGINE_PIN, GRAMMAR, WORKER_CONTRACT, MatrixRun, RuleVersion
 
 # the id of a run that holds the cells of an earlier scan, scored with other expectations or roles
 SCORED = 'score-'
@@ -54,6 +54,14 @@ def scored_again(run: MatrixRun, stored: Sequence[MatrixRun], now: str) -> Matri
     run_id = SCORED + domain_id('rule-test-score', 1,
                                 {'cache_key': run.cache_key, 'finished_at': finished})[:24]
     return MatrixRun.model_validate({**run.model_dump(), 'run_id': run_id, 'finished_at': finished})
+
+
+def moved(run: MatrixRun) -> str | None:
+    """What this release changed since the run was made: the pinned `engine`, the rule `format`, or nothing.
+    The cells of such a run are kept and stale; the rules it tested are not (spec R-16)."""
+    if run.engine.version != ENGINE_PIN:
+        return 'engine'
+    return None if (run.engine.grammar, run.engine.worker) == (GRAMMAR, WORKER_CONTRACT) else 'format'
 
 
 def scan_of(run: MatrixRun, stored: Iterable[MatrixRun]) -> MatrixRun | None:

@@ -262,11 +262,9 @@ def read_expectations(path: Path) -> dict[str, str]:
 # --- scoring ---------------------------------------------------------------------------------------------------------
 
 def expected(direction: str, target: TargetRef) -> str:
-    if target.expect != 'unknown':
-        return target.expect
-    if target.role in ('older-anchor', 'newer-anchor'):
+    if target.by_direction:
         return 'hit' if target.role.startswith(direction) else 'no-hit'
-    return 'unknown'
+    return target.expect
 
 
 def verdict(cell: CellResult, wanted: str) -> str:

@@ -49,6 +49,7 @@ REASONS = {'too-large': 'file is larger than the limit', 'unreadable': 'file cou
 VERDICTS = {'as-expected': 'as expected', 'unexpected-hit': 'unexpected match', 'unexpected-miss': 'unexpected no match',
             'unscored': 'no expectation'}
 EXPECTED = {'hit': 'expected a match', 'no-hit': 'expected no match', 'unknown': 'no expectation'}
+BY_DIRECTION = 'expected by the rule direction'
 SIDE_WORDS = {True: 'present', False: 'absent', None: 'unknown'}
 _DROPPED = ('Cc', 'Cf', 'Cn', 'Co', 'Cs', 'Zl', 'Zp')
 
@@ -160,10 +161,14 @@ def cell_text(cell: CellResult) -> str:
     return f'Not scanned: {REASONS.get(cell.reason or "", "reason not recorded")}'
 
 
+def expectation(target: TargetRef) -> str:
+    return BY_DIRECTION if target.by_direction else EXPECTED[target.expect]
+
+
 def accessible_cell(index: int, count: int, target: TargetRef, rule_name: str, cell: CellResult) -> str:
     """"Build 3 of 8, KB5034123, rule PT_...: No match, expected a match"."""
     kb = f', {target.kb}' if target.kb else ''
-    return clean(f'Build {index} of {count}{kb}, rule {rule_name}: {cell_text(cell)}, {EXPECTED[target.expect]}')
+    return clean(f'Build {index} of {count}{kb}, rule {rule_name}: {cell_text(cell)}, {expectation(target)}')
 
 
 @dataclass(frozen=True)
@@ -218,7 +223,7 @@ class GridView:
         cells = [self.cell(r, c) for c in range(self.columns)]
         advisory = clean(target.advisory_says.replace('_', ' '), 32)
         return GridRow(target.ordinal, clean(target.label), clean(target.kb or '', 32), clean(target.file_version or '', 64),
-                       target.role, EXPECTED[target.expect], f'Advisory says: {advisory}',
+                       target.role, expectation(target), f'Advisory says: {advisory}',
                        tuple(cell_text(c) for c in cells), tuple(VERDICTS[c.verdict] for c in cells),
                        tuple(c.state for c in cells), any(c.verdict.startswith('unexpected') for c in cells))
 

@@ -46,8 +46,8 @@ WARNING_WORDS = {
     'not-checked-on-clean-files': 'The last test read no clean file, so it says nothing about unwanted '
                                   'matches.',
     'unexpected-results': 'The last test had results that differ from what was expected.',
-    'other-unexpected-results': 'Another stored test of this rule version had results that differ from what was '
-                                'expected. The file header counts them separately.',
+    'other-unexpected-results': 'Another stored test of this rule version had results that differ from what '
+                                'was expected. The file header counts them separately.',
     'grid-stale': 'The last test used another engine version than the one in this installation.',
     'rejected-later': 'The rule was rejected after this version was accepted.',
     'archived-later': 'The rule was archived after this version was accepted.',
