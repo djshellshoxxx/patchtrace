@@ -171,3 +171,8 @@ The validator, loader and writer refuse a receipt whose values only look right:
 
 An invalid receipt is refused before its output directory is created. The schema
 version, the bytes of valid receipts and the rerun comparison are unchanged.
+
+If writing a receipt fails and its temporary file cannot be removed either, the
+write error is raised with a note about the leftover file. If the receipt was
+published and only the cleanup failed, the cleanup error is raised and the
+receipt stays.

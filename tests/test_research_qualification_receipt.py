@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import copy
+import errno
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -186,6 +188,38 @@ def test_write_is_atomic_and_immutable(tmp_path):
     with pytest.raises(R.ReceiptError, match="overwrite"):
         R.write_receipt(r, tmp_path)
     assert R.load_receipt(p) == r
+
+
+def refuse_cleanup(monkeypatch, failure):
+    unlink = os.unlink
+
+    def remove(path, *args, **kwargs):
+        if Path(path).name.startswith(".receipt-"):
+            raise failure
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", remove)
+
+
+@pytest.mark.parametrize("failure", [OSError(errno.EIO, "disk"), FileExistsError(errno.EEXIST, "appeared")])
+def test_cleanup_failure_does_not_replace_the_publication_error(tmp_path, monkeypatch, failure):
+    def fail_link(source, target):
+        raise failure
+
+    monkeypatch.setattr(os, "link", fail_link)
+    refuse_cleanup(monkeypatch, PermissionError(errno.EACCES, "in use"))
+    expected = R.ReceiptError if isinstance(failure, FileExistsError) else OSError
+    with pytest.raises(expected) as caught:
+        R.write_receipt(good(), tmp_path)
+    assert failure in (caught.value, caught.value.__cause__)
+    assert "temporary file" in "".join(caught.value.__notes__)
+
+
+def test_cleanup_failure_after_publication_is_reported_and_keeps_the_receipt(tmp_path, monkeypatch):
+    refuse_cleanup(monkeypatch, PermissionError(errno.EACCES, "in use"))
+    with pytest.raises(PermissionError):
+        R.write_receipt(good(), tmp_path)
+    assert R.load_receipt(tmp_path / R.receipt_filename(good())) == good()
 
 
 def test_invalid_receipt_is_never_written(tmp_path):
