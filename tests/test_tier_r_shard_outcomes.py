@@ -446,7 +446,7 @@ def test_a_build_that_stops_a_command_is_a_failure_with_its_reason(tmp_path, mon
 
 
 class ScriptedSession:
-    """Builds by optimisation level: an exception is raised, a string is the image digest."""
+    """Builds by optimisation level: an exception is raised, a string is the image digest of the base profile."""
     tools = T.Toolchain({})
 
     def __init__(self, images, sides=()):
@@ -456,7 +456,7 @@ class ScriptedSession:
         image = self.images[spec.opt]
         if isinstance(image, Exception):
             raise image
-        return SimpleNamespace(sha256=image)
+        return SimpleNamespace(sha256=image if spec.profile == 'msvc-free' else f'{spec.profile}-{image}')
 
     def side(self, result, root):
         side = self.sides.get(result.sha256, result.sha256)
@@ -473,7 +473,7 @@ class ScriptedSession:
     ({}, {'Os': T.ToolError('llvm-pdbutil failed (1)')}, {'O2-Os': 'failed'}),      # built, but not readable
     ({}, {'Os': C.ContractError('no project function')}, {'O2-Os': 'failed'}),      # built, but not labelled
     ({'O2': B.BuildError('x'), 'O0': T.Blocked('y')}, {},
-     {'O0-O1': 'blocked', 'O1-O2': 'failed', 'O2-O3': 'failed', 'O2-Os': 'failed'}),
+     {'O0-O1': 'blocked', 'O1-O2': 'failed', 'O2-O3': 'failed', 'O2-Os': 'failed', 'O2-mingw-gcc-O2': 'failed'}),
 ], ids=['blocked', 'build', 'archive', 'identical', 'inspect', 'label', 'mixed'])
 def test_every_noise_variant_is_a_pair_or_has_its_own_kind(monkeypatch, images, sides, kinds):
     monkeypatch.setattr(F, 'label_construction', lambda *a, **k: [])
@@ -483,4 +483,45 @@ def test_every_noise_variant_is_a_pair_or_has_its_own_kind(monkeypatch, images, 
     session = ScriptedSession({o: o for o in ('O0', 'O1', 'O2', 'O3', 'Os')} | images, sides)
     docs, unbuilt = F.run_noise(session, base)
     assert {u.variant.replace('msvc-free-', '').replace(' vs ', '-'): u.kind for u in unbuilt} == kinds
-    assert len(docs) + len(unbuilt) == len(F.NOISE_OPT_PAIRS)
+    assert len(docs) + len(unbuilt) == len(F.NOISE_OPT_PAIRS) + 1       # and the variant of the other compiler
+
+
+@pytest.mark.parametrize(('profile', 'host', 'missing', 'variant'), [
+    ('msvc-free', 'posix', 'mingw-gcc', 'msvc-free-O2 vs mingw-gcc-O2'),
+    ('msvc-free', 'posix', 'llvm-dwarfdump', 'msvc-free-O2 vs mingw-gcc-O2'),
+    ('mingw-gcc', 'posix', 'clang', 'mingw-gcc-O2 vs mingw-clang-O2'),
+    ('msvc', 'nt', 'clang', 'msvc-O2 vs msvc-free-O2'),
+    ('msvc', 'nt', 'lld-link', 'msvc-O2 vs msvc-free-O2'),
+])
+def test_a_missing_compiler_blocks_its_noise_variant_and_never_removes_it(tmp_path, monkeypatch, capsys, profile, host,
+                                                                          missing, variant):
+    """The variants are the real list, and the refusal is the real builder's; only a finished build is constructed."""
+    def build(spec, tools, store):
+        if tools.profile_status(spec.profile):
+            return B.build(spec, tools, store)      # raises Blocked before it touches a file
+        return SimpleNamespace(sha256=f'{spec.profile}-{spec.opt}')
+
+    monkeypatch.setattr(F, 'build', build)
+    monkeypatch.setattr(F.Session, 'side', lambda self, result, root: result.sha256)
+    monkeypatch.setattr(F, 'label_construction', lambda *a, **k: [])
+    monkeypatch.setattr(F, 'finalize', lambda **fields: {'pair_id': fields['pid']})
+    monkeypatch.setattr(cli, '_write_pairs', lambda store, written: [d['pair_id'] for d in written])
+    base = F.BaseSource(project='p', lineage='L-p', family='synthetic', source={}, root=Path('.'), files=('a.c',),
+                        output='p.dll', tag='v1', profile=profile)
+    monkeypatch.setattr(cli, '_base', lambda args, session: base)
+    ready = {n: T.Tool(n, f'/x/{n}', 'v') for names in T.PROFILE_TOOLS.values() for n in names}
+
+    def noise(tools):
+        monkeypatch.setattr(cli, '_session', lambda args: F.Session(T.Toolchain(tools, host=host), tmp_path))
+        code = cli.main(['noise', '--store', str(tmp_path), '--suite', 'corpus/ours/_template/tiny'])
+        captured = capsys.readouterr()
+        return code, json.loads(captured.out), captured.err
+
+    code, complete, err = noise(ready)
+    assert (code, complete['status'], err) == (cli.OK, 'ok', '') and 'blocked_variants' not in complete
+    code, partial, err = noise(ready | {missing: T.Tool(missing, None, reason='not installed')})
+    assert (code, partial['status']) == (cli.BLOCKED, 'blocked')
+    why = f'{variant}: {missing}: not installed'
+    assert partial['blocked_variants'] == [why] and why in err and variant in partial['reason']
+    assert set(complete['written']) - set(partial['written']) == {F.pair_id('noise', 'p', 'v1', *variant.split(' vs '))}
+    assert len(partial['written']) == len(F.NOISE_OPT_PAIRS)        # the pairs of the other variants are kept

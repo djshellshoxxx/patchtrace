@@ -362,16 +362,17 @@ def run_chains(session: Session, base: BaseSource, chains: Sequence[tuple[str, s
 
 
 def noise_variants(base: BaseSource, tools: Toolchain) -> list[tuple[str, str, str, str]]:
-    """(profile_a, opt_a, profile_b, opt_b) pairs that can build here."""
+    """(profile_a, opt_a, profile_b, opt_b) for every noise pair of this source. A variant whose tools are missing stays in
+    the list, so that `run_noise` reports it as blocked. Only the shift to `cl` is optional: it is listed where `msvc` builds."""
     out = [(base.profile, a, base.profile, b) for a, b in NOISE_OPT_PAIRS]
-    if base.profile == 'mingw-gcc' and tools.profile_status('mingw-clang') is None:
+    if base.profile == 'mingw-gcc':
         out.append(('mingw-gcc', 'O2', 'mingw-clang', 'O2'))
-    if base.profile == 'msvc-free' and tools.profile_status('mingw-gcc') is None:
+    if base.profile == 'msvc-free':
         out.append(('msvc-free', 'O2', 'mingw-gcc', 'O2'))
     # the real-compiler shift (LBL s2): the base profile against `cl`, and `cl` against the free MSVC-style leg
     if base.profile in ('mingw-gcc', 'msvc-free') and tools.profile_status('msvc') is None:
         out.append((base.profile, 'O2', 'msvc', 'O2'))
-    if base.profile == 'msvc' and tools.profile_status('msvc-free') is None:
+    if base.profile == 'msvc':
         out.append(('msvc', 'O2', 'msvc-free', 'O2'))
     return out
 

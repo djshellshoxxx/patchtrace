@@ -213,7 +213,8 @@ def test_noise_says_which_variants_failed_and_keeps_the_pairs_that_were_built(re
     assert 'no O0 build of this source' in unbuilt[0].reason
     missing = F.Session(T.Toolchain({}, host=tools.host), store)
     docs, unbuilt = F.run_noise(missing, source)
-    assert docs == [] and [u.kind for u in unbuilt] == ['blocked'] * len(F.NOISE_OPT_PAIRS)
+    assert docs == [] and [u.kind for u in unbuilt] == ['blocked'] * (len(F.NOISE_OPT_PAIRS) + 1)
+    assert unbuilt[-1].variant == 'msvc-free-O2 vs mingw-gcc-O2'       # listed although its compiler is missing
 
 
 def test_authored_suite_labels_and_cross_check(record_live_status, store, tmp_path):

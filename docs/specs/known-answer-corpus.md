@@ -413,6 +413,12 @@ ended by itself with exit 0, 1 or 3, also when a stopped one had printed its doc
 
 ### Noise variants without a pair (2026-12-24)
 
+The variants of a source follow from its build profile, not from the tools that are present: the four optimisation-level
+pairs, and one pair against another compiler (`msvc-free` against `mingw-gcc`, `mingw-gcc` against `mingw-clang`, `msvc`
+against `msvc-free`). A missing compiler therefore blocks its variant; it does not remove it from the list. The one exception
+is the pair of an `msvc-free` or `mingw-gcc` source against `msvc`: real `cl` is optional and builds only on Windows, so that
+variant exists only on a host where the `msvc` profile can build, and elsewhere the output does not mention it.
+
 `noise` writes every pair it can build and says for each other variant why it has none. One bad variant never removes the
 pairs of the others. The kinds are not interchangeable:
 
