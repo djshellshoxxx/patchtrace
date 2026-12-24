@@ -278,16 +278,18 @@ def _side(cve: str, index: ReverseIndex, scope_id: str | None, selected: frozens
         stated.add((doc_id, scope_for(doc_id, status['product_id'], status['product_name']).scope_id,
                     status['status_class']))
     dispute = index.disputes(cve, stated)
-    against, reasons = {*dispute.opposing, *dispute.both, *dispute.competing}, []
+    against, reasons = {*dispute.opposing, *dispute.both, *dispute.competing, *dispute.rows}, []
     for doc_ids, reason in (
-            (dispute.opposing, 'states the opposite for the same product, and neither statement is resolved.'),
-            (dispute.both, 'lists both a fix and "not affected" for the same product, and neither statement is '
+            (dispute.opposing, '{} states the opposite for the same product, and neither statement is resolved.'),
+            (dispute.both, '{} lists both a fix and "not affected" for the same product, and neither statement is '
                            'resolved.'),
-            (dispute.competing, 'is another active revision of the same advisory and does not say the same about the '
-                                'product; their order is unknown.')):
+            (dispute.competing, '{} is another active revision of the same advisory and does not say the same about the '
+                                'product; their order is unknown.'),
+            (dispute.rows, 'the loaded documents do not agree on a fix row for the same product ({}), so the index '
+                           'disputes it.')):
         if doc_ids:
             names = named_docs((index.get(doc_id).source.kind, doc_id) for doc_id in doc_ids)
-            reasons.append(f'applicability is contradictory; {names} {reason}')
+            reasons.append(f'applicability is contradictory; {reason.format(names)}')
     if against:
         resolution = 'contradictory'
     elif resolution in ('contradictory', 'ambiguous'):

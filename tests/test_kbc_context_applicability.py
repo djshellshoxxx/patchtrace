@@ -7,9 +7,11 @@ statement keeps its bytes and its key.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import re
+from itertools import combinations, combinations_with_replacement
 from pathlib import Path
 
 import kbc_helpers as h
@@ -351,6 +353,55 @@ def loaded(*edits, **options):
     return imported(raw)
 
 
+# What one document can say about the product of one file: nothing, a fix row, "not affected", or both (NEG-08).
+SAYINGS = ((), ('row',), ('na',), ('row', 'na'))
+SIDES = {'older': 'PT-801', 'newer': 'PT-901'}
+
+
+@functools.lru_cache(None)
+def saying(where: str, side: str, statements: tuple = (), number: int = 0, *, status: str | None = None,
+           sibling: bool = False, date: str | None = None):
+    """A synthetic document that says ``statements`` about the product of ``side`` and nothing else about it.
+
+    ``where`` is a CVRF month, another advisory, another revision of the statement's advisory, or the statement itself.
+    All but the statement are undated unless a month has a ``date``, so documents of one group stay active together.
+    ``status`` is what the statement calls the product; ``sibling`` adds a second product id with the same name that
+    is "not affected"."""
+    product_id, name = SIDES[side], product_name(SIDES[side])
+    if where == 'month':
+        fix = h.remediation(2, KB, ['P-Y', 'P-X'] if 'row' in statements else ['P-Y'])
+        row = h.vulnerability(CVE, f'CVRF title {number}', remediations=[fix],
+                              product_statuses={'Not affected': ['P-X']} if 'na' in statements else None)
+        value = h.cvrf_document([row], release_id='2099-Mar', products=(
+            {'product_id': 'P-X', 'name': name}, {'product_id': 'P-Y', 'name': 'Another product'}))
+        value['document']['current_release_date'] = date
+        if date is None:
+            del value['document']['current_release_date']
+        return doc(value)
+    states = {status} - {None} | ({'known_not_affected'} if 'na' in statements else set())
+
+    def edit(value) -> None:
+        if where != 'statement':
+            undated(value)
+        value['document']['title'] = f'SYNTHETIC {where} {side} {statements} {number}'
+        if where == 'other-advisory':
+            value['document']['tracking']['id'] = 'PT-SYNTH-OTHER'
+        vulnerability = value['vulnerabilities'][0]
+        fix, listed = vulnerability['remediations'][0], vulnerability['product_status']
+        fix['product_ids'] = [product_id] if 'row' in statements else ['PT-100-2']  # CSAF allows no empty list
+        for ids in listed.values():
+            if product_id in ids:
+                ids.remove(product_id)
+        for state in states:
+            listed.setdefault(state, []).append(product_id)
+        if sibling:
+            value['product_tree']['full_product_names'].append({'name': name, 'product_id': 'PT-SIBLING'})
+            listed.setdefault('known_not_affected', []).append('PT-SIBLING')
+        if 'known_not_affected' in listed:
+            vulnerability['flags'] = [{'label': 'component_not_present', 'product_ids': listed['known_not_affected']}]
+    return loaded(edit, shas=(OLD_SHA, NEW_SHA) if where == 'statement' else ('c' * 64, 'd' * 64))
+
+
 def test_a_document_that_lists_a_fix_and_not_affected_for_one_product_settles_nothing():
     """The index calls the row disputed (NEG-08); whether the vendor used one file or two must not matter."""
     both = loaded(fix_the_not_affected_product)
@@ -391,9 +442,11 @@ def test_active_revisions_that_say_the_same_do_not_dispute_each_other():
 @pytest.mark.parametrize('documents', [
     (REV1,), (loaded(fix_the_not_affected_product),), (loaded(newer_not_affected), month_that_disputes_its_own_fix()),
     (REV1, month_that_disputes_its_own_fix()), (REV1, loaded(undated, without_the_fix_rows)),
-    (REV1, loaded(undated, fix_the_not_affected_product))],
+    (REV1, loaded(undated, fix_the_not_affected_product)),
+    (REV1, saying('month', 'newer', ('row',)), saying('month', 'newer')),
+    (loaded(newer_not_affected), saying('month', 'newer', ('row',)), saying('month', 'newer'))],
     ids=['undisputed', 'one-document', 'another-document', 'another-document-against-a-fix', 'revision-without-the-row',
-         'revision-that-disputes-it'])
+         'revision-that-disputes-it', 'snapshots-of-one-month', 'snapshots-of-one-month-against-a-negative'])
 def test_a_card_never_settles_a_product_whose_row_the_index_disputes(documents):
     index = index_of(MONTH, *documents)
     disputed = {e.scope_id for e in index.lookup_cve(CVE, now=NOW).disputed}
@@ -401,6 +454,98 @@ def test_a_card_never_settles_a_product_whose_row_the_index_disputes(documents):
     for product, side in zip(('PT-801', 'PT-901'), sides, strict=True):
         assert (scope_of(REV1, product) in disputed) == (side == 'contradictory')
     assert bool(disputed) == (len(documents) > 1 or documents[0] is not REV1)
+
+
+def test_snapshots_of_one_month_that_disagree_on_the_fix_row_are_named():
+    """REVISION_EDGE_CONFLICT outside the advisory of the statement: no document states the opposite, and no
+    revision of the advisory competes, but the index does not present the fix of this product as current."""
+    lists, lacks = saying('month', 'newer', ('row',)), saying('month', 'newer')
+    index = index_of(REV1, lists, lacks)
+    assert any(w.startswith('REVISION_EDGE_CONFLICT: 2099-Mar ') for w in index.lookup_cve(CVE, now=NOW).warnings)
+    claimed = tied(index)
+    assert 'older file affected, newer file contradictory;' in card_text(claimed)
+    names = ', '.join(f'cvrf-month {doc_id}' for doc_id in sorted((lists.doc_id, lacks.doc_id)))
+    assert added(claimed, index) == [
+        f'{CVE} (CSAF): newer file: applicability is contradictory; the loaded documents do not agree on a fix row for '
+        f'the same product ({names}), so the index disputes it.']
+    assert {lists.doc_id, lacks.doc_id} <= {s.doc_id for s in claimed.sources}
+    revision = saying('own-revision', 'newer')  # a second dispute, with its own reason, does not hide the first one
+    more = tied(index_of(REV1, lists, lacks, revision))
+    assert any(names in x for x in more.context.unknowns) and any(revision.doc_id in x for x in more.context.unknowns)
+
+
+def test_a_disputed_row_always_leaves_a_document_in_the_answer():
+    """Also when every document that takes part in the dispute makes a statement that opposes nothing."""
+    row = saying('statement', 'newer', ('row',), status='under_investigation')
+    negative = saying('other-advisory', 'newer', ('na',))
+    index = index_of(row, negative)
+    product = scope_of(REV1, 'PT-901')
+    assert {e.scope_id for e in index.lookup_cve(CVE, now=NOW).disputed} >= {product}
+    dispute = index.disputes(CVE, {(d.doc_id, product, 'under_investigation') for d in (row, negative)})
+    assert dispute.rows == tuple(sorted((row.doc_id, negative.doc_id)))
+    assert (dispute.opposing, dispute.both, dispute.competing) == ((), (), ())
+
+
+def test_snapshots_of_one_month_stop_disputing_when_their_dates_order_them():
+    old, new = saying('month', 'newer', date='2099-03-01'), saying('month', 'newer', ('row',), date='2099-03-20')
+    index = index_of(REV1, old, new)
+    assert old.doc_id not in index.active_ids()
+    assert card_text(tied(index)) == f'{AFFECTED_FIXED}{TRACKING} revision 1' and added(tied(index), index) == []
+
+
+def surroundings():
+    """Every way in which up to two more active documents can speak about a product: one or two documents of one group,
+    or one of each of two groups."""
+    groups = ('month', 'other-advisory', 'own-revision')
+    yield ()
+    for where in groups:
+        for size in (1, 2):
+            for said in combinations_with_replacement(SAYINGS, size):
+                yield tuple((where, statements, number) for number, statements in enumerate(said))
+    for one, two in combinations(groups, 2):
+        yield from (((one, first, 0), (two, second, 0)) for first in SAYINGS for second in SAYINGS)
+
+
+@functools.lru_cache(None)
+def facts_of(sha256: str):
+    return PORT.parse_csaf(next(raw for raw in RAWS if hashlib.sha256(raw).hexdigest() == sha256), source_sha256=sha256)
+
+
+def ask_cached(cve, documents, superseded):
+    return PORT.report_for(cve, [facts_of(d.source.sha256) for d in documents], OLD_SHA, NEW_SHA, superseded=superseded)
+
+
+@pytest.mark.parametrize('side', SIDES)
+@pytest.mark.parametrize('own', ['no-row', 'row', 'not-affected-sibling'])
+@pytest.mark.parametrize('status', ['known_affected', 'fixed', 'known_not_affected', 'under_investigation'])
+def test_the_card_and_a_lookup_never_disagree_about_a_dispute(status, own, side):
+    """Generated: statement kind x what else is loaded x side, with the lookup as the reference. A side is contradictory
+    whenever a lookup disputes a fix row of its product, and reads as stated when nothing else is said about it."""
+    statement = saying('statement', side, ('row',) if own == 'row' else (), status=status,
+                       sibling=own == 'not-affected-sibling')
+    stated = {'older': 'affected', 'newer': 'fixed', side: status.removeprefix('known_')}
+    wrong, disputes, cases = [], 0, list(surroundings())
+    for case in cases:
+        others = [saying(where, side, statements, number) for where, statements, number in case]
+        index = index_of(MONTH, statement, *others)
+        assert index.active_ids() == {d.doc_id for d in index.documents}
+        disputed = {e.scope_id for e in index.lookup_cve(CVE, now=NOW).disputed}
+        disputes += scope_of(REV1, SIDES[side]) in disputed
+        claimed = build(index, report_for=ask_cached)
+        sides = re.search('older file (.*?), newer file (.*?);', card_text(claimed)).groups()
+        for name, shown in zip(SIDES, sides, strict=True):
+            if scope_of(REV1, SIDES[name]) in disputed:
+                named = ' '.join(u for u in claimed.context.unknowns if f'{name} file: applicability is contradic' in u)
+                right = shown == 'contradictory' and any(d.doc_id in named for d in (statement, *others))
+            elif name != side or not any(statements or where == 'own-revision' for where, statements, _number in case):
+                right = shown == stated[name]
+            else:  # a status alone can still contradict the statement
+                right = shown in (stated[name], 'contradictory', 'ambiguous')
+            if not right:
+                wrong.append((case, name, shown))
+    assert wrong == []
+    self_disputed = (status, own) == ('known_not_affected', 'row')  # NEG-08: every case, also with nothing else loaded
+    assert disputes == len(cases) if self_disputed else 0 < disputes < len(cases)
 
 
 def test_files_in_the_wrong_order_are_reported():
