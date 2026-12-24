@@ -189,6 +189,25 @@ def test_every_state_gives_a_true_reason_everywhere_it_is_shown(service, world, 
     assert said in ' '.join(read_model.contexts_of(assessment)[0].banners)
 
 
+@pytest.mark.parametrize('contexts', [1, 2])
+@pytest.mark.parametrize('count', [1, 2, 3, 4, 1234])
+def test_every_limitation_line_keeps_its_caution_within_the_line_limit(contexts, count):
+    """An assessment cuts a line at 300 characters; the caution at its end is the part that must not go."""
+    cves = [f'CVE-2099-{n:07d}' for n in range(5000000, 5000000 + count)]
+    source = kb_context.ProjectAdvisorySource.__new__(kb_context.ProjectAdvisorySource)
+    source.snapshot = kb_context.ContextSnapshot(bundles=(None,) * contexts)
+    source._cves = ()
+    for row in ROWS:
+        for coverage in CLAUSES:
+            reason = kb_context.missing_card_reason(row, coverage=coverage, product=True)
+            source._without_card = tuple((cve, reason) for cve in cves)
+            said, = source.limitations()
+            assert len(said) <= 300 and cves[0] in said and f'): {reason}. ' in said
+            assert said.endswith('unknown, not a negative result.')
+            named = sum(cve in said for cve in cves[:3])
+            assert named == count or f' and {count - named} more' in said
+
+
 def test_a_document_that_was_not_loaded_can_hold_the_undisputed_fix(service):  # noqa: F811
     """The March document exists and fixes the CVE. The context could not know, so the words must leave room."""
     february = tuple(map(doc, (cvrf([CLIENT]), csaf(not_affected=[CLIENT]))))

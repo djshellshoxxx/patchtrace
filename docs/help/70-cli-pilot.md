@@ -72,10 +72,14 @@ requested document was checked" means that a document of the search was not
 loaded or could not be read, and it may hold a fix. "Complete document coverage
 is not recorded" means that the project does not show whether all of them were.
 
+One line stands for each reason. It names at most three CVEs and counts the
+others. `pilot leads --cve CVE-...` gives the reason for any one of them.
+
 If the retained documents disagree about a vendor fix of a CVE that does have
-leads, the limitations say so. When the gate of these leads is "applies", the
-same sentence also stands above the list and beside the gate in the analysis
-report. It does not change the gate, the classes or the order.
+leads, `pilot why` and the exported report say so under the limitations of that
+CVE. When the gate of these leads is "applies", the same sentence also stands
+above the list and beside the gate in the analysis report. It does not change
+the gate, the classes or the order.
 
 ### When leads become stale
 

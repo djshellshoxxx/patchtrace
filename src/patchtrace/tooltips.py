@@ -797,8 +797,8 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Events mark where a function appeared, disappeared or changed shape between builds.',
         'Filters the table in the window only.'),
     'series.only_stale': _e(
-        'Show only chains that pass through, start at or stop at a pair whose saved result is out of date or '
-        'cannot be checked.',
+        'Show only chains that pass through, start at or stop at a pair whose saved result is out of date, is '
+        'missing or cannot be read. A pair locked by another window is not marked; the banner names it.',
         'Tells you which chains need `patchtrace series create` to be re-run.',
         'Filters the table in the window only.'),
     'series.only_scored': _e(

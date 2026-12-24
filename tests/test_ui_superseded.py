@@ -238,6 +238,14 @@ def test_an_unknown_commit_is_not_called_applied_but_the_saved_corrections_are_n
     assert 'were replaced' not in log and 'corrections import' not in log
 
 
+def test_an_unknown_commit_is_reported_when_nothing_was_corrected(flow, monkeypatch):
+    fail_after_commit(flow.window, monkeypatch, reload=False)
+    flow.start()
+    log = flow.window.logs.toPlainText()
+    assert flow.errors == ['late history failure'] and 'superseded-corrections.json' not in log
+    assert 'It is not known whether the new result was applied. Reopen the project to see its state.' in log
+
+
 def test_a_failure_before_the_commit_names_no_saved_file(flow, monkeypatch):
     correct(flow.window)
 

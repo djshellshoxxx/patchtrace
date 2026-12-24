@@ -21,9 +21,9 @@ SAVED = (
     '{corrections} manual correction(s) and {reviewed} reviewed function match(es) were replaced and NOT applied to '
     'the new result. They are saved in the project directory: {path}{advice}')
 CLOSE_FIRST = 'Close the project before you run "patchtrace corrections import".'
-UNKNOWN = (
-    'It is not known whether the new result was applied. Reopen the project to see its state. {corrections} '
-    'manual correction(s) and {reviewed} reviewed function match(es) from before are saved in the project '
+UNKNOWN = 'It is not known whether the new result was applied. Reopen the project to see its state.'
+UNKNOWN_SAVED = (
+    ' {corrections} manual correction(s) and {reviewed} reviewed function match(es) from before are saved in the project '
     'directory: {path}')
 KEPT = 'The refused result is kept in the project directory: {path}. Import JSON can apply it once the cause is fixed.'
 
@@ -51,16 +51,16 @@ def _report(window, saved) -> None:
 
 def _report_failed_save(window, run_id: str, at_risk) -> None:
     """After an exception from the service. When the result was committed all the same, show it and name the
-    saved file; when that is unknown, only name the file. A result refused before the commit needs neither."""
+    saved file; when that is unknown, say so and name the file, if any. A result refused before the commit needs neither."""
     service = window.service
     path = f'runs/{run_id}/{SUPERSEDED_CORRECTIONS}'
     saved = replace(at_risk, path=path) if at_risk is not None and (service.root / path).is_file() else None
     if any(run.id == run_id for run in service.project.runs):
         _report(window, saved)
         window._guard(window.refresh)  # its own error must not hide the one the caller raises
-    elif saved is not None and service._commit_uncertain:
-        window.logs.appendPlainText(UNKNOWN.format(
-            corrections=saved.corrections, reviewed=saved.reviewed_matches, path=path))
+    elif service._commit_uncertain:
+        window.logs.appendPlainText(UNKNOWN + (UNKNOWN_SAVED.format(
+            corrections=saved.corrections, reviewed=saved.reviewed_matches, path=path) if saved is not None else ''))
 
 
 def apply_imported(window, prepared) -> None:

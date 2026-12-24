@@ -334,9 +334,11 @@ def build_bundle(*, investigation_id: str, base_revision: int, lead: Lead, cves:
         retain(lookup.card_doc_ids)
         retain(_conflict_doc_ids(lookup))
         if not lookup.edges:
-            unknowns.append(f'{cve}: every vendor fix row for the selected documents and product is disputed; no '
-                            'interpretation was made.' if lookup.disputed else
-                            f'{cve} has no advisory text in the loaded documents; no interpretation was made.')
+            product = ' for the selected product' if scope_id is not None else ''
+            unknowns.append(f'{cve}: ' + (
+                f'every current fix row found{product} in the documents checked is disputed' if lookup.disputed else
+                f'no undisputed current fix row was found{product} in the documents checked'
+            ) + '; no interpretation was made.')
             continue
         # Do not let an unlocatable XML/duplicate-row card hide a bindable card.
         choice = choose_cards(lookup, index, scope_id)

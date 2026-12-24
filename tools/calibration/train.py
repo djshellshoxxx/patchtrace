@@ -985,8 +985,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             code, doc = _run(args, only_shift=args.cmd == 'shift')
     except TrainError as exc:
+        # A note says that the preregistration is spent; the length limit must not cost the user that sentence.
+        error = '; '.join([str(exc)[:600], *(note[:300] for note in getattr(exc, '__notes__', ()))])
         print(json.dumps({'command': args.cmd, 'status': 'blocked' if exc.exit_code == BLOCKED else 'error',
-                          'code': exc.code, 'error': str(exc)[:600]}, indent=1, sort_keys=True), file=sys.stderr)
+                          'code': exc.code, 'error': error}, indent=1, sort_keys=True), file=sys.stderr)
         return exc.exit_code
     print(json.dumps(doc, indent=1, sort_keys=True), file=sys.stderr if args.cmd == 'report' and not args.out else sys.stdout)
     return code

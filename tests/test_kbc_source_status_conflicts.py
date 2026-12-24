@@ -194,8 +194,8 @@ def test_context_states_the_conflict_and_retains_both_sources(lead):
     assert len(before.context.cards) == 1 and after.context.cards == ()
     text, = [u for u in after.context.unknowns if u.startswith(PREFIX)]
     assert fix.doc_id in text and negative.doc_id in text
-    assert not any('has no advisory text' in u for u in after.context.unknowns)
-    assert any(h.CVE_A in u and 'disputed' in u for u in after.context.unknowns if not u.startswith(PREFIX))
+    assert not any('no undisputed' in u for u in after.context.unknowns)
+    assert any(h.CVE_A in u and 'is disputed' in u for u in after.context.unknowns if not u.startswith(PREFIX))
     assert {s.doc_id for s in after.sources} == {fix.doc_id, negative.doc_id}
     assert before.context_key != after.context_key and before.edge_set_digest != after.edge_set_digest
 

@@ -24,7 +24,7 @@ from ...kbcorrelation.contracts import Coverage
 from ...kbcorrelation.wiring import IntelligenceRules
 from ...persistence import strict_json
 from ..contracts import MAX_SOURCES, ApplicabilitySummary, ChannelStatus
-from ..limits import Budget, PilotError
+from ..limits import DEFAULT_LIMITS, Budget, PilotError
 from ..why import RETAINED_CONFLICT, RETAINED_COPY, RETAINED_DISPUTES
 from . import advisory
 
@@ -508,18 +508,22 @@ class ProjectAdvisorySource:
         recorded conflicts of CVEs that have no context in this run to state them."""
         lines = []
         for reason in dict.fromkeys(reason for _cve, reason in self._without_card):
-            count, names = _counted([cve for cve, why in self._without_card if why == reason])
+            cves = [cve for cve, why in self._without_card if why == reason]
             who = ('The retained KB context names' if len(self.snapshot.bundles) == 1 else
-                   'A retained KB context names' if count == ONE else 'The retained KB contexts name')
-            lines.append(f'{who} {count} without a usable advisory card ({names}): {reason}. '
-                         f'No lead is matched to {"it" if count == ONE else "them"}; that is unknown, not a negative '
-                         'result.')
+                   'A retained KB context names' if len(cves) == 1 else 'The retained KB contexts name')
+            for named in range(NAMED_IN_NOTE, -1, -1):  # an assessment cuts a longer line, and with it the caution
+                count, names = _counted(cves, named)
+                line = (f'{who} {count} without a usable advisory card{f" ({names})" if names else ""}: {reason}. '
+                        'No lead is matched; that is unknown, not a negative result.')
+                if len(line) <= DEFAULT_LIMITS.p05_text_chars:
+                    break
+            lines.append(line)
         if left := [cve for cve in self.snapshot.conflicts if cve not in self._cves]:
             count, names = _counted(left)
             lines.append(f'Retained KB documents disagree about a vendor fix row of {count} ({names}).')
         return tuple(lines)
 
 
-def _counted(cves: Sequence[str]) -> tuple[str, str]:
-    more = f' and {len(cves) - NAMED_IN_NOTE} more' if len(cves) > NAMED_IN_NOTE else ''
-    return ONE if len(cves) == 1 else f'{len(cves)} CVEs', ', '.join(cves[:NAMED_IN_NOTE]) + more
+def _counted(cves: Sequence[str], named: int = NAMED_IN_NOTE) -> tuple[str, str]:
+    more = f' and {len(cves) - named} more' if named and len(cves) > named else ''
+    return ONE if len(cves) == 1 else f'{len(cves)} CVEs', ', '.join(cves[:named]) + more

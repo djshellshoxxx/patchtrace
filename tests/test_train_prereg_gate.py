@@ -166,7 +166,8 @@ def test_mistyped_input_path_does_not_spend_the_look(tmp_path, lock, no_inputs, 
 def test_input_check_opens_nothing_and_opened_input_spends_the_look(tmp_path, lock, capsys):
     """Content is only seen after the receipt, so an empty or malformed input still costs the look."""
     assert T.main(final(tmp_path, lock)) == T.BLOCKED                # an existing folder without feature rows
-    assert 'no tier-r-feature-rows/1 documents' in json.loads(capsys.readouterr().err)['error']
+    error = json.loads(capsys.readouterr().err)['error']
+    assert 'no tier-r-feature-rows/1 documents' in error and 'spent' in error
     assert len(receipts(tmp_path)) == 1
     assert 'already run' in refused(final(tmp_path, lock), capsys)
 
@@ -199,7 +200,7 @@ def test_receipt_precedes_the_inputs_and_survives_a_crash(tmp_path, lock, monkey
 
     monkeypatch.setattr(T, '_inputs', crash)
     if isinstance(failure, T.TrainError):
-        refused(final(tmp_path, lock), capsys, 'PT-KA-EVAL')
+        assert 'spent' in refused(final(tmp_path, lock), capsys, 'PT-KA-EVAL')
     else:
         with pytest.raises(type(failure)):
             T.main(final(tmp_path, lock))

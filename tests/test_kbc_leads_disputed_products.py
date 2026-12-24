@@ -121,6 +121,13 @@ def line(products, disputed):
     return row.text
 
 
+def test_disputed_products_are_shortened_only_when_the_line_is_full():
+    held = MANY[:8]
+    assert line((), held) == f'{OTHER} (disputed for {", ".join(held)})'
+    assert line(('Windows Server 2025',), held[:7]) == (f'{OTHER} (Windows Server 2025 only; disputed for '
+                                                         f'{", ".join(held[:7])})')
+
+
 def test_a_long_product_list_does_not_hide_the_dispute():
     text = line(MANY, ('Windows Server 2025',))
     assert text.endswith(' more only; disputed for Windows Server 2025)')

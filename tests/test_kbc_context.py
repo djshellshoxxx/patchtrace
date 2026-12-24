@@ -62,9 +62,19 @@ def test_a_chosen_product_is_still_not_verified(rules):
     assert 'no document verifies that these two files belong to it' in ' '.join(b.context.unknowns)
 
 
-def test_a_cve_without_advisory_text_is_an_unknown_not_a_card(rules):
-    b = bundle(index_of('cvrf-2099-Feb.json'), rules, cves=('CVE-2099-29999',))
-    assert b.context.cards == () and 'CVE-2099-29999 has no advisory text' in ' '.join(b.context.unknowns)
+def test_a_cve_without_a_fix_row_is_an_unknown_not_a_card(rules):
+    """Never 'no advisory text': the documents can describe the CVE, or fix it for another product only."""
+    index = index_of('cvrf-2099-Feb.json')
+    b = bundle(index, rules, cves=('CVE-2099-29999',))
+    assert b.context.cards == ()
+    assert ('CVE-2099-29999: no undisputed current fix row was found in the documents checked; no interpretation was '
+            'made.') in b.context.unknowns
+    client, = (s.scope_id for s in index.scopes() if s.architecture == 'amd64' and 'Server' not in s.display_name)
+    elsewhere = sorted({e.cve for d in index.documents for e in d.edges}
+                       - {e.cve for d in index.documents for e in d.edges if e.scope_id == client})
+    for cve in elsewhere:
+        text = ' '.join(bundle(index, rules, cves=(cve,), scope_id=client).context.unknowns)
+        assert f'{cve}: no undisputed current fix row was found for the selected product in the documents checked' in text
 
 
 def test_the_key_is_deterministic_and_follows_its_inputs(rules):

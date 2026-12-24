@@ -296,6 +296,9 @@ def _kev_chip(kev: KevFact) -> Chip:
     return _chip('exploitation', 'not-run' if kev.state == 'no-snapshot' else 'neutral', KEV_TEXTS[kev.state])
 
 
+TEXT_ROOM = 500  # characters of a chip or a not-applicable line
+
+
 def _names(names: Sequence[str], room: int) -> str:
     """The names within ``room`` characters: as many as fit, then the exact number of the others."""
     whole = ', '.join(names)
@@ -319,8 +322,8 @@ def _loose_chips(row: EngineRow, elsewhere: Sequence[NotApplicable], alignment: 
     if not attached:
         text = TEXT_NO_CONTEXT_CHIP
     elif other is not None:
-        where = _names(other.products, 300) or 'other products'
-        text = f'no applicable CVE: its aligned {other.stated_cwe} {other.cve} lists {where} only'
+        text = f'no applicable CVE: its aligned {other.stated_cwe} {other.cve} lists '
+        text += (_names(other.products, TEXT_ROOM - len(text) - len(' only')) or 'other products') + ' only'
     else:
         text = 'no applicable CVE in the context aligns with this change'
     chips = [_chip('applicability', 'neutral', text), _code_chip(row, (), aligned=False)]
@@ -376,8 +379,10 @@ def _not_applicable(items: Sequence[NotApplicable]) -> tuple[NotApplicableCve, .
     """``products`` and ``disputed`` of a row are complete; its text names what fits, with any dispute."""
     rows = []
     for item in sorted(items, key=lambda n: n.cve):
-        held = _names(item.disputed, 200)
-        stated = _names(item.products, 470 - len(item.cve) - len(held))
+        room = TEXT_ROOM - len(item.cve) - len(' ( only; disputed for )')
+        whole = len(', '.join(item.products) or 'other products')
+        held = _names(item.disputed, max(200, room - whole))
+        stated = _names(item.products, room - len(held))
         listed = [f'{stated or "other products"} only'] if stated or not held else []
         disputed = [f'disputed for {held}'] if held else []
         rows.append(NotApplicableCve(cve=item.cve, products=tuple(item.products), stated_cwe=item.stated_cwe,
