@@ -44,7 +44,9 @@ def table_of(overview: PeOverview) -> ImportTable | None:
 
 
 class PeImports:
-    """`overviews` maps a side to the `inspect_pe` result of that build (`None` for a build that was not inspected)."""
+    """`overviews` maps a side to the `inspect_pe` result of that build (`None` for a build that was not
+    inspected), with its imports as `PeTables.exact_imports` spells them: the text of the overview replaces
+    control bytes, and a rule must not name what only looks like the import."""
 
     def __init__(self, overviews: Mapping[Side, PeOverview | None]):
         self._overviews = overviews

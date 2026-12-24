@@ -350,7 +350,7 @@ The verdict of the unified engine is not a review. When `materiality` can be `ma
 
 | Channel | Evidence and adapter | `partial` | `unavailable` |
 |---|---|---|---|
-| imports | the import tables of both builds, `PeImports` | not used | a table that is truncated or partly unreadable (`None`, never an empty table) |
+| imports | the import tables of both builds with the names of the file (`PeTables.exact_imports`), `PeImports` | not used | a table that is truncated or partly unreadable (`None`, never an empty table) |
 | bytes | the executable sections of both builds, `BytesWindows` with `IcedMaskSource` | the exception data names parts that were not read | no iced-x86, no verified extent, bytes the decoder cannot read |
 | strings | the admitted FLOSS runs of both builds, `delta.compute`, `FlossStrings` with the two readers | evidence of that build is `truncated`, or the delta is (it is cut after its last shown change: both builds) | no produced run for a build, runs that are not comparable (another version, profile or options), evidence that failed admission |
 | capabilities | the admitted capa runs, `FunctionPairing` from the current matches and the verified raw matches, `delta.compute`, `CapaCapabilities` with the evidence sets and the import port | evidence of that build is `truncated` | as for strings, or no pairing. Without the raw capa document (`ToolRun.raw_sidecar` of `evidence_run`: a cache hit has none of its own; its bytes must match `stdout_digest`) the capability is offered without API gates |

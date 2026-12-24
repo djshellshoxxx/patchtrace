@@ -16,7 +16,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import islice
 
-from .contracts import CallPin, MaskKind, writable_name
+from .contracts import CallPin, MaskKind, writable_import
 from .errors import RuleError
 from .limits import DEFAULT_LIMITS
 from .ports import DecodedInstruction, MaskSpan
@@ -137,7 +137,7 @@ def call_pins(function: MaskedFunction, first: int, last: int, slots: Mapping[in
     pins = (CallPin(disp_offset=item.offset - base + disp.start, end_offset=item.offset - base + item.size,
                     dll=dll, name=name)
             for item, disp, (dll, name) in _import_calls(function, first, last, slots)
-            if writable_name(dll) and writable_name(name))
+            if writable_import(dll, name))
     return tuple(islice(pins, limit))
 
 
@@ -145,4 +145,4 @@ def unnamed_calls(function: MaskedFunction, first: int, last: int,
                   slots: Mapping[int, tuple[str, str]]) -> int:
     """How many calls of the window go through an import whose name a rule cannot hold."""
     return sum(1 for _item, _disp, slot in _import_calls(function, first, last, slots)
-               if not all(map(writable_name, slot)))
+               if not writable_import(*slot))

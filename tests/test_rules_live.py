@@ -161,12 +161,18 @@ def test_a_change_in_a_chained_part_of_the_function_is_not_reported_as_no_change
     assert [r.direction for r in split.rejected] == ['older', 'newer']
 
 
-@pytest.mark.parametrize('name', ['?insert@' + 'U?$pair@' * 40, 'Func\xe9'], ids=['long', 'latin-1'])
-def test_an_odd_import_name_costs_the_pin_and_not_the_proposal(bench, tmp_path, name):
+ODD_NAMES = {'long': ('MSVCP140.dll', '?insert@' + 'U?$pair@' * 40), 'latin-1': ('MSVCP140.dll', 'Func\xe9'),
+             'space': ('A.dll', 'Get Name'), 'control-byte': ('A.dll', 'Get\x01Name'),
+             'tab': ('A.dll', 'Get\tName'), 'dll-space': ('My Lib.dll', 'Plain'),
+             'dll-mark': ('A?.dll', 'Plain'), 'dll-control': ('A\x7f.dll', 'Plain')}
+
+
+@pytest.mark.parametrize('dll,name', ODD_NAMES.values(), ids=ODD_NAMES)
+def test_an_odd_import_name_costs_the_pin_and_not_the_proposal(bench, tmp_path, dll, name):
     def text(slot: int) -> bytes:
         call = b'\xff\x15' + struct.pack('<i', slot - (0x1000 + 15 + 6))
         return movs(1, 3) + call + movs(2, 3) + b'\xc3'
-    imports = {'older': {'MSVCP140.dll': [name]}}
+    imports = {'older': {dll: [name]}}
     tables, reader, _ = pe_image(tmp_path, text=text(0x9999), imports=imports['older'], name='probe.dll')
     with reader:
         (slot,) = tables.import_slots()
@@ -175,4 +181,5 @@ def test_an_odd_import_name_costs_the_pin_and_not_the_proposal(bench, tmp_path, 
     assert {c.direction for c in proposal.candidates} == set(rf.SIDES)
     older = next(c for c in proposal.candidates if c.direction == 'older')
     assert [f.pins for f in older.features if f.kind == 'bytes'] == [()]
-    assert proposal.notes == ('import-name-unusable:1', 'pin-name-unusable:1') and name not in older.rule_text
+    assert proposal.notes == ('import-name-unusable:1', 'pin-name-unusable:1')
+    assert name not in older.rule_text and dll not in older.rule_text

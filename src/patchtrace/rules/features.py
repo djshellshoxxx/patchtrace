@@ -26,7 +26,7 @@ from .contracts import (
     Feature,
     ImportFeature,
     StringFeature,
-    writable_name,
+    writable_import,
 )
 from .limits import DEFAULT_LIMITS, RuleLimits
 from .ports import CapabilityObservation, ImportEntry, ImportTable, StringObservation
@@ -157,7 +157,7 @@ def import_features(older: ImportTable | None, newer: ImportTable | None,
             entry, separation, side = old[key], 'older-only' if newer is not None else 'unknown', 'older'
         else:
             entry, separation, side = new[key], 'newer-only' if older is not None else 'unknown', 'newer'
-        if not writable_name(entry.dll) or (entry.name is not None and not writable_name(entry.name)):
+        if not writable_import(entry.dll, entry.name):
             notes['import-name-unusable'] += 1
             continue
         if key not in referenced:
@@ -185,8 +185,8 @@ def capability_features(observations: Iterable[CapabilityObservation]) -> Built:
         if key in found:
             continue
         gates = sorted({(g.dll, g.name) for g in item.api_gates})
-        named = [gate for gate in gates if all(map(writable_name, gate))]
-        notes['capability-api-unusable'] += len(gates) - len(named)
+        named = [gate for gate in gates if writable_import(*gate)]
+        notes['capability-api-unusable'] += item.unusable_gates + len(gates) - len(named)
         try:
             found[key] = CapabilityFeature(
                 included=False, rule_id=item.rule_id, namespace=item.namespace,

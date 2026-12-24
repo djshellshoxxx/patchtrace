@@ -25,7 +25,7 @@ from patchtrace.artifact_bytes import VerifiedArtifactReader
 from patchtrace.pe_overview import tables as pt
 from patchtrace.pe_overview.models import ImportDll, ImportsInfo
 from patchtrace.rules import masks, window
-from patchtrace.rules.contracts import FunctionRef, PairSource
+from patchtrace.rules.contracts import FunctionRef, PairSource, writable_import
 from patchtrace.rules.errors import RuleError
 from patchtrace.rules.limits import DEFAULT_LIMITS, RuleLimits
 from patchtrace.rules.ports import DecodedInstruction, MaskSpan
@@ -188,6 +188,49 @@ def test_import_slots_agree_with_the_engines_own_pe_parser(bench):
             theirs = {f['rva']: (d['library_name'], f['name']) for d in parsed['import_details']
                       for f in d['functions']}
             assert image.import_slots() == theirs and theirs, (pair, side)
+
+
+def test_a_rule_can_name_exactly_the_imports_the_engine_reports(tmp_path):
+    """Every byte of 7 bits, asked of YARA-X's own `pe` parser: a pin on a name that it leaves out can never
+    hold, so the rule would fail on its own build; a name that it reports is not given up."""
+    yara_x = pytest.importorskip('yara_x', reason='YARA-X is not installed')
+    odd = [f'a{chr(code)}b' for code in range(1, 128)] + [chr(code) for code in range(1, 128)]
+    tables, reader, _ = pe_image(tmp_path, imports={'A.dll': odd} | {name: ['Plain'] for name in odd})
+    parsed = yara_x.Module('pe').invoke((tmp_path / 'img.dll').read_bytes())
+    reported = {(d['library_name'], f['name']) for d in parsed['import_details'] for f in d['functions']}
+    with reader:
+        slots = tables.import_slots()
+    assert len(slots) == 2 * len(odd)
+    assert {slot for slot in slots.values() if writable_import(*slot)} == reported
+    assert len(reported) == 2 * (94 + 94 - 6)      # printable without the space; a DLL name six more
+
+
+def test_import_names_are_the_bytes_of_the_file_and_not_the_text_that_is_shown(tmp_path):
+    tables, reader, _ = pe_image(tmp_path, imports={'A.dll': ['Get\x01Name', '?f@@YAXXZ', 12],
+                                                    'B\t.dll': ['Two']})
+    with reader:
+        assert [dll.functions for dll in tables.overview.imports.dlls] == [
+            ('Get?Name', '?f@@YAXXZ', '#12'), ('Two',)]                    # what the PE overview shows
+        assert list(tables.import_slots().values()) == [('A.dll', 'Get\x01Name'), ('A.dll', '?f@@YAXXZ'),
+                                                        ('A.dll', '#12'), ('B\t.dll', 'Two')]
+
+
+def test_a_name_that_runs_out_of_its_section_is_no_plain_name(tmp_path):
+    """The parser stops at the end of the section and other readers of the file do not: they see another
+    name."""
+    _, reader, _ = pe_image(tmp_path, imports={'A.dll': ['One']})
+    reader.close()
+    data = bytearray((tmp_path / 'img.dll').read_bytes())
+    end = data.index(b'A.dll\0') + 5                                       # the last bytes of `.idata`
+    data[end] = ord('X')
+    header = data.index(b'.idata')
+    struct.pack_into('<I', data, header + 16, end - struct.unpack_from('<I', data, header + 20)[0])
+    (tmp_path / 'cut.dll').write_bytes(bytes(data))
+    with VerifiedArtifactReader.open_path(tmp_path / 'cut.dll') as cut:
+        tables = pt.PeTables.open(cut)
+        assert [dll.name for dll in tables.overview.imports.dlls] == ['A.dll']
+        (slot,) = tables.import_slots().values()
+    assert not writable_import(*slot)
 
 
 def test_import_slots_for_two_dlls_ordinals_and_the_unreadable(tmp_path):

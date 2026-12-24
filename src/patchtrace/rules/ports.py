@@ -84,6 +84,7 @@ class CapabilityObservation:
     attack: tuple[str, ...]
     classification: Classification  # only `newly-introduced` and `removed-with-code`; the rest is never offered
     api_gates: tuple[ApiRef, ...] = ()
+    unusable_gates: int = 0         # APIs whose import a rule cannot name
 
 
 @dataclass(frozen=True)

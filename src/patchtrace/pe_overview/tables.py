@@ -16,12 +16,12 @@ from __future__ import annotations
 
 import struct
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from patchtrace.artifact_bytes import MAX_READ_BYTES, ArtifactBytesError, VerifiedArtifactReader
 
 from .inspect import inspect_pe
-from .models import PeOverview
+from .models import ImportsInfo, PeOverview
 from .sections import SCN_MEM_EXECUTE
 
 MAX_TABLE = 64 * 1024 * 1024
@@ -275,15 +275,49 @@ class PeTables:
         self._relocs = ([e[0] for e in entries], [e[1] for e in entries])
         return self._relocs
 
+    def exact_imports(self) -> ImportsInfo | None:
+        """The import table of the overview with every name as the file spells it. The overview is text to
+        look at: it has `?` where a name holds a control byte, and it ends a name where its section does. Taken
+        for the name of an API, such text is another API. Here a name has its own bytes (Latin-1), and one
+        without an end in its section ends in NUL, so neither can pass for a plain name."""
+        info, found = self.overview.imports, self.overview.directory('Import')
+        if info is None or found is None:
+            return info
+        plus = self.overview.optional_magic == 'PE32+'
+        code, width = ('Q', 8) if plus else ('I', 4)
+        raw = self.read_rva(found.rva, 20 * len(info.dlls))
+        dlls = []
+        for index, dll in enumerate(info.dlls):
+            original, _stamp, _chain, name_rva, first = struct.unpack_from('<IIIII', raw, 20 * index)
+            thunks = struct.unpack(f'<{len(dll.functions)}{code}',
+                                   self.read_rva(original or first, width * len(dll.functions)))
+            # a thunk with a high bit is an ordinal or no name RVA
+            names = tuple(text if thunk >> 31 else self._spelled(thunk + 2, text)
+                          for thunk, text in zip(thunks, dll.functions, strict=True))
+            dlls.append(replace(dll, name=self._spelled(name_rva, dll.name), functions=names))
+        return replace(info, dlls=tuple(dlls))
+
+    def _spelled(self, rva: int, shown: str) -> str:
+        """The bytes of the name at `rva` of which `parse_imports` made `shown` (one character per byte)."""
+        if _placeholder(shown):
+            return shown
+        try:
+            held = self.read_backed(rva, len(shown) + 1)
+        except ArtifactBytesError as exc:
+            raise PeTableError(f'{exc.code}: {exc}') from exc
+        return held[:-1].decode('latin-1') if held is not None and not held[-1] else shown + '\0'
+
     def import_slots(self) -> dict[int, tuple[str, str]]:
-        """Import address table slot RVA -> (DLL, name) for every imported name (`#N` for an ordinal), as `parse_imports`
-        spelled them. The n-th descriptor owns the n-th DLL of the overview and its FirstThunk array is the table the
-        loader fills, so the slot of the j-th import is `FirstThunk + j * entry size`. An import table that is missing, cut
-        short or partly unreadable gives no slots (a wrong slot would pin a call to the wrong API)."""
+        """Import address table slot RVA -> (DLL, name) for every imported name (`#N` for an ordinal), as
+        `exact_imports` spells them. The n-th descriptor owns the n-th DLL of the overview and its FirstThunk
+        array is the table the loader fills, so the slot of the j-th import is `FirstThunk + j * entry size`.
+        An import table that is missing, cut short or partly unreadable gives no slots (a wrong slot would pin
+        a call to the wrong API)."""
         info = self.overview.imports
         found = self._directory('Import')
         if info is None or found is None or info.truncated or any(dll.truncated for dll in info.dlls):
             return {}
+        info = self.exact_imports()
         entry = 8 if self.overview.optional_magic == 'PE32+' else 4
         raw = self.read_rva(found[0], 20 * len(info.dlls))
         slots: dict[int, tuple[str, str]] = {}

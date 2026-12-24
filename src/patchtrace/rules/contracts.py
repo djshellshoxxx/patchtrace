@@ -79,11 +79,18 @@ def clean_line(value: object, limit: int) -> str:
     return ' '.join(text.split())[:limit].rstrip()
 
 
-def writable_name(value: str) -> bool:
-    """Whether a DLL or API name can stand in a rule exactly as the build spells it: 1 to 256 characters of
-    printable ASCII. A name that cannot is left out and counted, never cut or escaped: a changed name would be
+# What the `pe` module of YARA-X reports: it leaves out an API name, or a DLL name, with any other character
+# (a test asks the engine about each one). 256 is the length that a feature holds.
+_API_NAME = re.compile(r'[!-~]{1,256}')
+_DLL_NAME = re.compile(r'(?:(?!["*<>?|])[!-~]){1,256}')
+
+
+def writable_import(dll: str, name: str | None) -> bool:
+    """Whether a rule can name this import (`name` is None for an ordinal): both names stand in the rule
+    exactly as the build spells them, and the engine reports them, so that a condition on them can hold at all.
+    An import that cannot be named is left out and counted, never cut or escaped: a changed name would be
     another API."""
-    return 0 < len(value) <= 256 and value.isascii() and value.isprintable()
+    return _DLL_NAME.fullmatch(dll) is not None and (name is None or _API_NAME.fullmatch(name) is not None)
 
 
 def strict_json(text: str) -> object:

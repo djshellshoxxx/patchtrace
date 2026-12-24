@@ -386,7 +386,14 @@ builds.
 one with the most literal bytes first: each gets an even share of what is left, at least 4, and what remains after that round
 goes to the ranges that ran out. Ranges that still did are counted in `window-search-limit`, also beside a window that passed.
 
-**Names a rule cannot hold.** A DLL or API name stands in a rule exactly as the build spells it, so it must be 1 to 256
-characters of printable ASCII. An import with another name gives no call pin and no gate and is counted (`pin-name-unusable`,
+**Names a rule cannot hold.** A DLL or API name stands in a rule exactly as the build spells it, and the engine must report
+it, or the condition can never hold and the rule fails on its own build. An API name is 1 to 256 characters of printable
+ASCII without the space; a DLL name also has none of `" * < > ? |`. These are the names that the `pe` module of YARA-X 1.21.0
+reports: it leaves the others out without a word (a test asks it about every 7-bit character, so an engine update shows a
+change). An import with another name gives no call pin and no gate and is counted (`pin-name-unusable`,
 `import-name-unusable`, `capability-api-unusable`); it does not use up one of the four pins, and it never ends the proposal.
 The name is not shortened or escaped, because that would name another API.
+
+The import table of the PE overview is text to look at: a control byte reads `?` there, and a name without an end stops where
+its section does. `PeTables.exact_imports` gives the same table with the bytes of the file. Call pins and the live import
+channel use that one, so `Get\x01Name` is counted as a name that a rule cannot hold and is not taken for `Get?Name`.

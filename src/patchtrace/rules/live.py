@@ -16,7 +16,7 @@ from __future__ import annotations
 import importlib.util
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -86,12 +86,14 @@ def run_proposal(request: ProposeRequest, cancel: threading.Event | None = None,
     from ..pe_overview.tables import PeTableError, PeTables
     from .adapters.pe_imports import PeImports
     from .window import BytesWindows
-    readers, tables = {}, {}
+    readers, tables, exact = {}, {}, {}
     try:
         for side in SIDES:
             try:
                 readers[side] = VerifiedArtifactReader.open_path(request.builds[side], request.hashes[side])
                 tables[side] = PeTables.open(readers[side])
+                # a name in a rule is the name in the file, not the text that the overview shows for it
+                exact[side] = replace(tables[side].overview, imports=tables[side].exact_imports())
             except (ArtifactBytesError, PeTableError, OSError):
                 raise RuleError('PT-RULE-STALE', 'A build of the pair cannot be read as a PE image',
                                 reason='build-missing') from None
@@ -106,7 +108,7 @@ def run_proposal(request: ProposeRequest, cancel: threading.Event | None = None,
                               newer=refs.get('newer'))
         except ValidationError:
             raise RuleError('PT-RULE-INPUT', 'The match cannot seed a rule', reason='bad-pair') from None
-        imports = PeImports({side: tables[side].overview for side in SIDES})
+        imports = PeImports(exact)
         mask = mask_source if mask_source is not None else (_iced() if mask_available() else None)
         sources = cd.Sources(imports=imports, bytes=BytesWindows(mask, tables) if mask is not None else None)
         check = checker or cd.RunnerChecker({side: request.builds[side] for side in SIDES}, cancel=cancel)
