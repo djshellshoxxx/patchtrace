@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from collections.abc import Hashable, Iterable
 
 from .enrichment.identity import parse_address
 from .models import ComparisonProject, FunctionMatch, FunctionRecord
@@ -39,6 +40,26 @@ def verify_diff_identity(raw: dict, project: ComparisonProject) -> None:
         expected = next(a.sha256 for a in project.artifacts if a.side == side)
         if any(value.lower() != expected for value in hashes):
             raise ValueError(f'PT-SCHEMA: {side} diff input hash does not match this project')
+
+
+def relation_groups(pairs: Iterable[tuple[Hashable, Hashable]]) -> list[list[tuple]]:
+    """The connected components of an (older, newer) relation such as `matches.address_matches`, each with all its
+    pairs in input order. Only a group of one pair is 1:1. The grouping is the same whichever side keys the table, so
+    a reader that decides per group gives a swapped project the mirror of the unswapped one (docs/specs/nway.md s3)."""
+    pairs = list(pairs)
+    parent: dict = {}
+
+    def find(node):
+        while parent.setdefault(node, node) != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+    for older, newer in pairs:
+        parent[find(('older', older))] = find(('newer', newer))
+    groups: dict = {}
+    for pair in pairs:
+        groups.setdefault(find(('older', pair[0])), []).append(pair)
+    return list(groups.values())
 
 
 def is_abstention(match) -> bool:
