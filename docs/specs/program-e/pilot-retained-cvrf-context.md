@@ -218,9 +218,20 @@ Disagreeing CSAF cards withhold only their own CVE, because CSAF documents are s
 sources and not revisions of one month.
 
 **No silent omission.** `ContextSnapshot.left_out` lists each CVE a current context names
-without a card and one fixed reason: every vendor fix row is disputed; the card has no
-exact place in its source document; the documents have no advisory text for it; the
-retained CSAF cards disagree; or no card is recorded. The reason is derived from the
+without a card and one fixed reason, the first that applies:
+
+1. every vendor fix row for the selected documents and product is disputed;
+2. a vendor fix row for the selected KB is disputed (a KB lead whose own row it is);
+3. the card has no exact place in its source document;
+4. there is no current vendor fix row for the selected documents and product;
+5. the retained documents disagree about a vendor fix row (a conflict line alone, which
+   can concern one row of several and so never goes before a stated cause);
+6. the retained CSAF cards disagree;
+7. no card is recorded.
+
+A context covers only the documents, product and KB that were selected for it. The same
+documents can hold an undisputed fix of that CVE for another product or KB, so a reason
+never speaks about every fix row or all text of the CVE. The reason is derived from the
 unknowns that `kbcorrelation.context.build_bundle` records; only the CVE identifier is
 taken from such a line, never other text. A CVE that is only mentioned in advisory text
 was not selected and is not listed. For a CVE that no other context and no stored CSAF

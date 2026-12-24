@@ -12,7 +12,7 @@ import uuid
 
 import kbc_helpers as h
 import pytest
-from kbc_conflict_support import bundle, csaf, cvrf, doc, index_of, scope_id
+from kbc_conflict_support import NOW, bundle, csaf, cvrf, doc, index_of, scope_id
 from kbc_k1_support import json_bytes
 from pilot_freshness_support import loaded, put_current
 from test_pilot_kb_context import captured, gathered, import_csaf, publish, revised
@@ -28,7 +28,10 @@ from patchtrace.service import ProjectService
 
 A, B = h.CVE_A, h.CVE_B
 CLIENT, SERVER = h.PRODUCT_CLIENT, h.PRODUCT_SERVER
-DISPUTED = 'every vendor fix row it has is disputed'
+DISPUTED = 'every vendor fix row for the selected documents and product is disputed'
+KB_DISPUTED = 'a vendor fix row for the selected KB is disputed'
+ROW_CONFLICT = 'the retained documents disagree about a vendor fix row'
+NO_ROW = 'there is no current vendor fix row for the selected documents and product'
 
 
 @pytest.fixture(autouse=True)
@@ -201,7 +204,67 @@ def test_a_disputed_row_of_a_kb_lead_is_named_but_a_mere_mention_is_not(service)
     mention = f'{B} is mentioned in advisory text only and is left out of the context.'
     publish(service, revised(made, context=made.context.model_copy(update={
         'unknowns': (*made.context.unknowns, mention)})))
-    assert captured(service).left_out == ((A, DISPUTED),)
+    assert captured(service).left_out == ((A, KB_DISPUTED),)
+
+
+@pytest.mark.parametrize('case', ['another KB', 'another product of the KB', 'another product'])
+def test_a_disputed_row_claims_nothing_about_a_fix_the_context_did_not_select(service, case, capsys):
+    """The vendor fix of the server is undisputed. The context covers the client row alone, and so must the words."""
+    fix = cvrf([CLIENT])
+    if case == 'another product of the KB':
+        fix = cvrf([CLIENT, SERVER])
+    else:
+        fix['vulnerabilities'][0]['remediations'].append(
+            {**h.remediation(2, h.KB_SERVER, [SERVER]), 'supersedes': []})
+    documents = fix, csaf(not_affected=[CLIENT])
+    found = index_of(*map(doc, documents)).lookup_cve(A, now=NOW)
+    assert len(found.edges) == len(found.disputed) == 1 and found.edges[0].relation == 'vendor-remediation'
+    if case == 'another product':
+        retain(service, *documents, scope_id=scope_id(doc(csaf(fixed=[CLIENT]))))
+        reason = DISPUTED
+    else:
+        retain(service, *documents, lead=h.KB_CLIENT, cves=())
+        reason = KB_DISPUTED
+    assert captured(service).left_out == ((A, reason),)
+    assessment = ranked(service)
+    line, = (x for x in assessment.limitations if A in x)
+    root = service.root
+    service.close()
+    assert cli.main(['pilot', 'leads', str(root), '--cve', A, '--json']) == 4
+    refused, = json.loads(capsys.readouterr().out)['result']['limitations']
+    for said in (line, refused, advisory_channel(assessment).reason,
+                 ' '.join(read_model.contexts_of(assessment)[0].banners)):
+        assert reason in said and 'every vendor fix row it has' not in said
+
+
+def test_a_cve_without_a_fix_for_the_selected_product_is_not_said_to_be_missing_from_the_documents(service):
+    documents = cvrf([SERVER]), csaf(fixed=[CLIENT], cve=B)
+    assert index_of(*map(doc, documents)).lookup_cve(A, now=NOW).edges  # the server has a fix, with its text
+    retain(service, *documents, scope_id=scope_id(doc(csaf(fixed=[CLIENT]))))
+    assert captured(service).left_out == ((A, NO_ROW),)
+    line, = ranked(service).limitations
+    assert NO_ROW in line and 'no advisory text' not in line
+
+
+def test_a_bare_conflict_line_says_only_that_documents_disagree(service):
+    made = disputed(service)
+    conflict, = (u for u in made.context.unknowns if u.startswith('SOURCE_STATUS_CONFLICT:'))
+    publish(service, revised(made, lead=made.lead.model_copy(update={'kind': 'kb', 'value': h.KB_CLIENT}),
+                             context=made.context.model_copy(update={'unknowns': (conflict,)})))
+    assert captured(service).left_out == ((A, ROW_CONFLICT),)
+
+
+@pytest.mark.parametrize('line, reason', [
+    (f'CARD_FACT_SOURCE_MISSING: {A} has no JSON-located advisory card; the CVE was left out of the context '
+     '(cvrf: cve)', 'its card has no exact place in the source document'),
+    (f'{A} has no advisory text in the loaded documents; no interpretation was made.',
+     NO_ROW)])
+def test_the_stated_cause_goes_before_a_conflict_about_one_row(service, line, reason):
+    """A CVE can have a disputed row and an undisputed one: then the dispute is not why it has no card."""
+    made = disputed(service)
+    conflict, = (u for u in made.context.unknowns if u.startswith('SOURCE_STATUS_CONFLICT:'))
+    publish(service, revised(made, context=made.context.model_copy(update={'unknowns': (conflict, line)})))
+    assert captured(service).left_out == ((A, reason),)
 
 
 def test_an_earlier_card_that_is_now_disputed_reads_as_disputed(service):

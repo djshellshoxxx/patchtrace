@@ -46,10 +46,17 @@ OTHER_CWE = 'A retained CSAF card states another CWE for this CVE; the CVRF card
 OTHER_COPY = 'A retained KB context names this CVE without a usable advisory card: {reason}.'
 # Why a context names a CVE and has no card for it, the most telling first. The left column is what
 # `kbcorrelation.context.build_bundle` writes among its unknowns; only the CVE id is taken from such a line.
-DISPUTED = 'every vendor fix row it has is disputed'
-_NO_CARD = (('disputed', DISPUTED), ('SOURCE_STATUS_CONFLICT:', DISPUTED),
+# A context covers the documents, product and KB selected for it, so no reason may say more than that: the
+# CVE can have an undisputed fix for another product or KB in the same documents.
+DISPUTED = 'every vendor fix row for the selected documents and product is disputed'
+KB_DISPUTED = 'a vendor fix row for the selected KB is disputed'
+ROW_CONFLICT = 'the retained documents disagree about a vendor fix row'
+NO_ROW = 'there is no current vendor fix row for the selected documents and product'
+_NO_CARD = (('every vendor fix row', DISPUTED),
+            ('row is disputed', KB_DISPUTED),
             ('has no JSON-located advisory card', 'its card has no exact place in the source document'),
-            ('has no advisory text', 'the retained documents have no advisory text for it'))
+            ('has no advisory text', NO_ROW),
+            ('SOURCE_STATUS_CONFLICT:', ROW_CONFLICT))  # about one row, which need not be why there is no card
 CARDS_DISAGREE = 'the retained CSAF cards disagree'
 NO_CARD = 'the retained context has no advisory card for it'
 _REASONS = tuple(dict.fromkeys((*(words for _sign, words in _NO_CARD), CARDS_DISAGREE, NO_CARD)))
