@@ -438,6 +438,8 @@ class CallsController(ControllerBase):
             return self._render()
         self.data = result
         self.flags = {'raw-missing'} if result.raw_missing else set()
+        if result.raw_absent:
+            self.flags.add('raw-absent')
         if result.snapshot.completeness != 'whole-program':
             self.flags.add('no-instruction-data')
         self._refresh_rows()
@@ -468,7 +470,7 @@ class CallsController(ControllerBase):
         if not self._current(epoch):
             return
         self.rows = rows.view
-        (self.flags.add if rows.view.capped else self.flags.discard)('capped')
+        self._update_capped()
         self.panel.changes.set_prepared(rows.table)
         self._render()
 
@@ -498,7 +500,7 @@ class CallsController(ControllerBase):
         if data is None or seed is None:
             return
         spec = self._spec(seed)
-        self.flags -= {'not-in-set', 'no-lists', 'too-large', 'cancelled'}
+        self.flags -= {'not-in-set', 'no-lists', 'all-hidden', 'too-large', 'cancelled'}
         self.loading = True
         self._render()
         self.tasks.submit('graph-query', lambda token, _report: pd.query(data, spec, token),
@@ -524,12 +526,18 @@ class CallsController(ControllerBase):
             self.found = result
             self._apply_found(result)
             if not result.rows:
-                self.flags.add('no-lists')
-            if result.total > len(result.rows) or result.view.truncated:
-                self.flags.add('capped')
+                self.flags.add('all-hidden' if result.hidden else 'no-lists')
         if self.found is None:
             self._clear_views(keep_changes=True)
+        self._update_capped()
         self._render()
+
+    def _update_capped(self) -> None:
+        """'capped' follows both current results; either may arrive last."""
+        found = self.found
+        capped = ((self.rows is not None and self.rows.capped)
+                  or (found is not None and (found.total > len(found.rows) or found.view.truncated)))
+        (self.flags.add if capped else self.flags.discard)('capped')
 
     def _apply_found(self, found: pd.Neighbourhood) -> None:
         panel = self.panel
@@ -861,7 +869,8 @@ class CallsController(ControllerBase):
         found, total = self.found, self.found.total if self.found else 0
         shown = len(found.rows) if found else 0
         lines = status_lines(PanelState(frozenset(self.flags), shown=shown, total=total,
-                                        nodes=len(found.view.nodes) if found else 0))
+                                        nodes=len(found.view.nodes) if found else 0,
+                                        query_capped=bool(found and found.view.truncated)))
         if lines:
             return StateModel('partial', ' '.join(lines))
         if self.data is None:

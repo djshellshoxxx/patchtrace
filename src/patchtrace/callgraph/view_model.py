@@ -10,7 +10,7 @@ from typing import Literal
 
 from .contracts import GraphNode, GraphView, Pairing
 from .contracts_delta import CallDelta, CalleeChange, ChangeClass, EntryDistance, GraphLead
-from .query import MAX_DEPTH, NEIGHBOURS_PER_NODE
+from .query import CAPPED_VIEW_NOTE, MAX_DEPTH, NEIGHBOURS_PER_NODE
 from .text import one_line, sanitize
 
 ROW_CAP = 100_000  # E7
@@ -26,9 +26,9 @@ STATE_TEXT: dict[str, str] = {
     'E4': ('This function is not in the stored change set, so no call lists are stored for it. '
            'Unchanged functions have no stored call lists.'),
     'E5': 'No caller or callee names are stored for this function.',
-    'E6': ('The preserved Ghidriff output is missing or does not match its recorded hash, so names of '
-           'unchanged functions cannot be paired. Call changes are shown only where both names appear in '
-           'stored lists.'),
+    'E6': ('The preserved Ghidriff output is missing, unreadable or malformed, or does not match its recorded '
+           'hash, so names of unchanged functions cannot be paired. Call changes are shown only where both '
+           'names appear in stored lists.'),
     'E7': 'Showing {n} of {m} neighbours. Narrow the depth or the filters to see the rest.',
     'E8': 'Cancelled. Earlier results are unchanged.',
     'E9': 'Calls could not be read: {code}: {message}',
@@ -36,6 +36,10 @@ STATE_TEXT: dict[str, str] = {
     'E11': 'Too large to draw ({n} nodes). Use the Neighbours table or narrow the depth.',
     'E12': ('Whole-program paths need extracted instruction data (unified analysis), which this project '
             'does not have. Paths shown use stored call lists only.'),
+    'E13': ('This run has no unchanged-function pair data, so names of unchanged functions cannot be paired. '
+            'Call changes are shown only where both names appear in stored lists.'),
+    'E14': ('All direct neighbours in this view are unresolved or imported names, hidden while Unresolved is off. '
+            'Turn on Unresolved to see them.'),
 }
 FOOTER = ("Call lists are the distinct direct calls recorded by Ghidra's analysis. Jumps, calls through "
           'registers or tables, and the lists of unchanged functions are not included. Missing is unknown, '
@@ -56,7 +60,8 @@ DELTA_STATE_TEXT = {'compared': 'Compared', 'one-sided': 'Listed on one side onl
 ADDED, REMOVED = frozenset({'added-call', 'call-to-new-function'}), frozenset({'removed-call', 'callee-deleted'})
 
 PanelFlag = Literal['no-project', 'no-comparison', 'loading', 'cancelled', 'failed', 'stale', 'not-in-set',
-                    'no-lists', 'too-large', 'capped', 'raw-missing', 'no-instruction-data']
+                    'no-lists', 'all-hidden', 'too-large', 'capped', 'raw-missing', 'raw-absent',
+                    'no-instruction-data']
 
 
 @dataclass(frozen=True)
@@ -69,24 +74,33 @@ class PanelState:
     message: str = ''
     reason: str = ''
     nodes: int = 0
+    query_capped: bool = False
 
 
 # First flag present wins as the headline; the rest are appended as notes in this order.
 _HEADLINES: tuple[tuple[PanelFlag, str], ...] = (
     ('no-project', 'E0'), ('no-comparison', 'E1'), ('loading', 'E2'), ('cancelled', 'E8'), ('failed', 'E9'),
-    ('stale', 'E10'), ('not-in-set', 'E4'), ('no-lists', 'E5'), ('too-large', 'E11'), ('capped', 'E7'))
-_NOTES: tuple[tuple[PanelFlag, str], ...] = (('raw-missing', 'E6'), ('no-instruction-data', 'E12'))
+    ('stale', 'E10'), ('not-in-set', 'E4'), ('no-lists', 'E5'), ('all-hidden', 'E14'), ('too-large', 'E11'),
+    ('capped', 'E7'))
+_NOTES: tuple[tuple[PanelFlag, str], ...] = (('raw-missing', 'E6'), ('raw-absent', 'E13'),
+                                              ('no-instruction-data', 'E12'))
 
 
 def _word(key: str, state: PanelState) -> str:
+    if key == 'E7' and state.query_capped:
+        return CAPPED_VIEW_NOTE + ' Narrow the depth or choose another focus.'
     return STATE_TEXT[key].format(
         n=f'{state.nodes:,}' if key == 'E11' else f'{state.shown:,}', m=f'{state.total:,}',
         code=sanitize(state.code, 40), message=one_line(state.message, 300), reason=one_line(state.reason, 200))
 
 
 def status_lines(state: PanelState) -> tuple[str, ...]:
-    """Headline first, then notes; an empty tuple means nothing to say beyond the footer."""
-    out = [_word(key, state) for flag, key in _HEADLINES if flag in state.flags][:1]
+    """Headline first, then notes; an empty tuple means nothing to say beyond the footer. A query cap is said
+    even when another headline wins: an incomplete view never reads as a complete one."""
+    headline = [key for flag, key in _HEADLINES if flag in state.flags][:1]
+    if state.query_capped and 'capped' in state.flags and headline != ['E7']:
+        headline.append('E7')
+    out = [_word(key, state) for key in headline]
     out += [_word(key, state) for flag, key in _NOTES if flag in state.flags]
     return tuple(out)
 
