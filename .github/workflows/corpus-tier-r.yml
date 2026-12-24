@@ -1,7 +1,9 @@
 name: Corpus Tier R (sharded)
 # SPEC-32 s13. Heavy known-answer corpus work (compilers, pinned rizin, optional Ghidra/Ghidriff) runs here, not in agent
-# loops. plan -> matrix of shards -> merge. Artifacts hold labels metadata, feature tables and aggregate metrics only.
-# Never uploads images or binaries. Tier W (Microsoft-derived) data is local-only and refused by tools/calibration/tier_r/shard.py.
+# loops. plan -> matrix of shards -> merge. Shard files hold label metadata and aggregate metrics only. Beside them each shard
+# uploads the label documents and normalized engine outputs its reports reference (at most 256 MiB, kept 14 days); the merge
+# verifies every digest and adds the feature tables. Never uploads images or binaries. Tier W (Microsoft-derived) data is
+# local-only and refused by tools/calibration/tier_r/shard.py, which checks every string of every transferred file.
 on:
   workflow_dispatch:
     inputs:
@@ -147,7 +149,7 @@ jobs:
           python -m tools.calibration.tier_r.shard run-shard
           --shard "${{ matrix.shard }}" --of "${{ matrix.of }}" --seed "$SEED" --plan-sha256 "${{ matrix.plan }}"
           --cases "$SHARD_CASES" --engines "$ENGINES" --subset "$SUBSET" --out shard-out --timeout 1800
-          --eval-timeout 4500
+          --eval-timeout 4500 --collect-artifacts
       - name: Step summary
         if: always()
         shell: bash
@@ -158,6 +160,16 @@ jobs:
         with:
           name: tier-r-shard-${{ matrix.shard }}
           path: shard-out/shard-*.json
+          if-no-files-found: warn
+      # At most 256 MiB uncompressed (training_artifacts.MAX_SET_BYTES). A set that is missing or incomplete fails the merge.
+      # The managed-run marker of the outputs is a dotfile, which this action skips by default.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: tier-r-outputs-${{ matrix.shard }}
+          path: shard-out/training/
+          include-hidden-files: true
+          retention-days: 14
           if-no-files-found: warn
   merge:
     name: merge
@@ -180,8 +192,16 @@ jobs:
         with:
           name: tier-r-plan
           path: plan
-      - name: Merge (fails on missing, duplicate or foreign shards)
-        run: python -m tools.calibration.tier_r.shard merge --in shards --plan plan/plan.json --out merged
+      # Each set is a shard-<i> folder, so one destination keeps the managed files of different shards apart.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: tier-r-outputs-*
+          path: training
+          merge-multiple: true
+      - name: Merge (fails on missing, duplicate or foreign shards and on any difference in the transferred files)
+        run: >-
+          python -m tools.calibration.tier_r.shard merge
+          --in shards --plan plan/plan.json --artifacts training --out merged
       - name: Determinism (second merge of the same shards must give the same report_sha256)
         run: |
           python -m tools.calibration.tier_r.shard merge --in shards --plan plan/plan.json --out merged-again

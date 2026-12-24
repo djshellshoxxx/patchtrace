@@ -545,3 +545,12 @@ not detected, so the owner still records the look in `docs/qa.md`. The CLI does
 not check that the inputs belong to the locked role beyond the existing
 lineage-count halt, and it makes no accuracy claim. The library call
 `run_training` stays receipt-free for tests and rehearsals.
+
+### Merged feature rows from real shards (LBL-31, 2026-12-24)
+
+`shard.py merge --artifacts DIR` is the producer behind `train --merge` (section 20, item 1). It verifies the label documents
+and normalized engine outputs that the shard reports reference (SPEC-32 section 13) and writes one `tier-r-feature-rows/1`
+document for each labelled pair into `features`, with one column profile over all shards. The rows are the same as those
+of `train --labels --outputs` on the same verified files. A pair without a successful engine answer keeps its document with no
+rows, so `pairs_without_rows` still counts it. Row rules, exclusions, gates and the train key do not change, and a merge
+grants no preregistration, receipt or accuracy claim.
