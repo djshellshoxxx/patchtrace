@@ -134,6 +134,9 @@ def validate_response(raw: str, context: AnalysisContext) -> list[Finding]:
     try:
         parsed = json.loads(raw, object_pairs_hook=_no_duplicates,
                             parse_constant=lambda value: (_ for _ in ()).throw(ValueError('invalid JSON number')))
+        # A lone surrogate escape parses, and pydantic lets it through in list items; it cannot be saved.
+        for text in _strings(parsed):
+            text.encode('utf-8')
         response = Response.model_validate(parsed)
     except (ValueError, ValidationError, TypeError, RecursionError):
         raise InterpretationError('PT-PROVIDER: malformed response; raw text quarantined, no findings created') from None

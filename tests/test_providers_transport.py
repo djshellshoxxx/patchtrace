@@ -403,3 +403,12 @@ def test_real_stalled_body_cancel_returns_promptly(monkeypatch, settled):
         with pytest.raises(ProviderCancelled):
             call(ProviderConfig('ollama', server.endpoint, 'fixture'), cancel)
         assert time.perf_counter() - begun < 3.0
+
+
+@pytest.mark.parametrize('config', [OLLAMA, OPENAI], ids=['ollama', 'openai'])
+def test_unencodable_content_is_kept_as_escaped_text(monkeypatch, config):
+    # A token limit can cut through an emoji and leave half of the surrogate pair in the envelope.
+    message = {'message': {'content': 'cut emoji \ud83d'}}
+    body = message if config.kind == 'ollama' else {'choices': [message]}
+    install_opener(monkeypatch, FakeOpener(FakeResponse(json.dumps(body).encode())))
+    assert call(config) == 'cut emoji \\ud83d'

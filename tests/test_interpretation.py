@@ -3,7 +3,8 @@ import json
 import threading
 
 import pytest
-from providers_support import FakeOpener, Loopback, http_reply, install_opener, raw_reply
+from pe_meta_builder import meta_pe
+from providers_support import FakeOpener, FakeResponse, Loopback, http_reply, install_opener, raw_reply
 
 from patchtrace.evidence import EvidenceError, build_context, context_digest, resolve_evidence
 from patchtrace.interpretation import (
@@ -24,6 +25,7 @@ from patchtrace.models import (
 )
 from patchtrace.providers import ProviderConfig, ProviderError, request_completion
 from patchtrace.reports import ExportError, export_project
+from patchtrace.service import ProjectService
 
 
 @pytest.fixture
@@ -140,6 +142,45 @@ def test_malformed_quarantined(project, monkeypatch, raw):
     assert run.raw_response == raw
     assert run.findings == []
     assert 'quarantined' in run.error
+
+
+def broken_text_responses(context):
+    hypothesis = json.loads(response(context))['findings'][0]['hypothesis']
+    return {
+        'cut-text': 'cut emoji \ud83d',
+        # Half a surrogate pair inside otherwise valid JSON, sent by the envelope or written as an escape.
+        'in-summary': response(context, summary='Adds a check QQ').replace('QQ', '\ud83d'),
+        'escaped-in-list': response(context, hypothesis={**hypothesis, 'unknowns': ['Caller \ud83d']}),
+    }
+
+
+@pytest.mark.parametrize('case', ['cut-text', 'in-summary', 'escaped-in-list'])
+def test_unpaired_surrogate_is_a_saved_failed_attempt(project, monkeypatch, tmp_path, case):
+    older, newer = tmp_path / 'old.dll', tmp_path / 'new.dll'
+    older.write_bytes(meta_pe('1.0.0.1')[0])
+    newer.write_bytes(meta_pe('1.0.1.0')[0])
+    root = tmp_path / 'case'
+    with ProjectService.create(older, newer, 'surrogate', root) as service:
+        ids = {artifact.side: artifact.id for artifact in service.project.artifacts}
+        project.matches[0].older[0].artifact_id = ids['older']
+        project.matches[0].newer[0].artifact_id = ids['newer']
+        stored = service.project.model_copy(deep=True)
+        stored.runs, stored.matches = project.runs, project.matches
+        service.store.save(stored)
+    with ProjectService.open(root) as service:
+        context = build_context(service.project, ['match'])
+        content = broken_text_responses(context)[case]
+        body = json.dumps({'message': {'content': content}}).encode()
+        install_opener(monkeypatch, FakeOpener(FakeResponse(body)))
+        run = interpret(context, ProviderConfig('ollama', 'http://127.0.0.1:11434', 'fixture'),
+                        threading.Event())
+        assert run.status == 'failed' and run.findings == []
+        assert 'quarantined' in run.error
+        assert run.raw_response == content.encode('utf-8', 'backslashreplace').decode('utf-8')
+        service.add_interpretation(run)
+    with ProjectService.open(root) as service:
+        (saved,) = service.project.interpretations
+        assert (saved.status, saved.raw_response, saved.findings) == ('failed', run.raw_response, [])
 
 
 def test_qualitative_confidence_and_model_review_rejected(project):
