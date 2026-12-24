@@ -12,9 +12,9 @@ from pathlib import Path
 
 LOG_LIMIT = 2 * 1024 * 1024
 _PROGRESS_TAIL_LIMIT = 16 * 1024
-# Windows: inheritable pipe/NUL handles exist from CreatePipe until the parent closes the child ends after
-# CreateProcessW(bInheritHandles=True). Serialising that window stops a concurrent run_process child from
-# inheriting another run's pipe write end (which would keep that reader from ever seeing EOF).
+# Windows: inheritable pipe/NUL handles exist from CreatePipe until the parent closes the child ends. Each child
+# is limited to its own by an explicit handle list; serialising the window as well keeps one run's ends out of
+# another run_process call's window.
 _WINDOWS_SPAWN_LOCK = threading.Lock()
 # prlimit()/setrlimit() raise OverflowError (not OSError) beyond the rlim_t range; no real cap is this large.
 MEMORY_LIMIT_CEILING = 1 << 62
@@ -122,6 +122,9 @@ def _windows_process(argv: Sequence[str], cwd: Path, env: Mapping[str, str], sep
                     ('show', w.WORD), ('reserved_size', w.WORD), ('reserved2', c.c_void_p),
                     ('stdin', w.HANDLE), ('stdout', w.HANDLE), ('stderr', w.HANDLE)]
 
+    class StartupEx(c.Structure):
+        _fields_ = [('startup', Startup), ('attributes', c.c_void_p)]
+
     class ProcessInfo(c.Structure):
         _fields_ = [('process', w.HANDLE), ('thread', w.HANDLE), ('pid', w.DWORD), ('tid', w.DWORD)]
 
@@ -144,8 +147,13 @@ def _windows_process(argv: Sequence[str], cwd: Path, env: Mapping[str, str], sep
         'CreatePipe': ([c.POINTER(w.HANDLE), c.POINTER(w.HANDLE), c.POINTER(Security), w.DWORD], w.BOOL),
         'SetHandleInformation': ([w.HANDLE, w.DWORD, w.DWORD], w.BOOL),
         'CreateFileW': ([w.LPCWSTR, w.DWORD, w.DWORD, c.POINTER(Security), w.DWORD, w.DWORD, w.HANDLE], w.HANDLE),
+        # SIZE_T and DWORD_PTR are pointer-sized (c_size_t), not DWORD.
+        'InitializeProcThreadAttributeList': ([c.c_void_p, w.DWORD, w.DWORD, c.POINTER(c.c_size_t)], w.BOOL),
+        'UpdateProcThreadAttribute': ([c.c_void_p, w.DWORD, c.c_size_t, c.c_void_p, c.c_size_t,
+                                       c.c_void_p, c.POINTER(c.c_size_t)], w.BOOL),
+        'DeleteProcThreadAttributeList': ([c.c_void_p], None),
         'CreateProcessW': ([w.LPCWSTR, w.LPWSTR, c.c_void_p, c.c_void_p, w.BOOL,
-                            w.DWORD, c.c_void_p, w.LPCWSTR, c.POINTER(Startup), c.POINTER(ProcessInfo)], w.BOOL),
+                            w.DWORD, c.c_void_p, w.LPCWSTR, c.POINTER(StartupEx), c.POINTER(ProcessInfo)], w.BOOL),
         'CreateJobObjectW': ([c.c_void_p, w.LPCWSTR], w.HANDLE),
         'SetInformationJobObject': ([w.HANDLE, c.c_int, c.c_void_p, w.DWORD], w.BOOL),
         'AssignProcessToJobObject': ([w.HANDLE, w.HANDLE], w.BOOL),
@@ -171,7 +179,7 @@ def _windows_process(argv: Sequence[str], cwd: Path, env: Mapping[str, str], sep
     err_read, err_write = w.HANDLE(), w.HANDLE()
     security = Security(c.sizeof(Security), None, True)
     info = ProcessInfo()
-    job = null = None
+    job = null = attributes = None
     stdout = stderr = None
     _WINDOWS_SPAWN_LOCK.acquire()
     try:
@@ -182,14 +190,30 @@ def _windows_process(argv: Sequence[str], cwd: Path, env: Mapping[str, str], sep
             check(kernel.SetHandleInformation(err_read, 1, 0))
         null = kernel.CreateFileW('NUL', 0x80000000, 3, c.byref(security), 3, 0, None)
         if null == c.c_void_p(-1).value:
+            null = None  # INVALID_HANDLE_VALUE is not a handle to close.
             raise c.WinError(c.get_last_error())
-        startup = Startup()
-        startup.cb, startup.flags = c.sizeof(Startup), 0x100
-        startup.stdin, startup.stdout = null, write
-        startup.stderr = err_write if separate_streams else write
+        startup = StartupEx()
+        startup.startup.cb, startup.startup.flags = c.sizeof(StartupEx), 0x100  # STARTF_USESTDHANDLES
+        startup.startup.stdin, startup.startup.stdout = null, write
+        startup.startup.stderr = err_write if separate_streams else write
+        # The child inherits these handles and no others. Windows rejects a repeated entry, and merged output
+        # uses one pipe handle for both stdout and stderr.
+        listed = tuple(dict.fromkeys((null, write.value, startup.startup.stderr)))
+        # The list points into this array, so both stay referenced until DeleteProcThreadAttributeList.
+        inherited = (w.HANDLE * len(listed))(*listed)
+        size = c.c_size_t()
+        # The sizing call fails by design; if it gave no size, the initialising call below fails.
+        kernel.InitializeProcThreadAttributeList(None, 1, 0, c.byref(size))
+        buffer = c.create_string_buffer(size.value)
+        check(kernel.InitializeProcThreadAttributeList(buffer, 1, 0, c.byref(size)))
+        attributes = buffer  # initialised: the `finally` must now delete it
+        check(kernel.UpdateProcThreadAttribute(attributes, 0, 0x20002,  # PROC_THREAD_ATTRIBUTE_HANDLE_LIST
+                                               inherited, c.sizeof(inherited), None, None))
+        startup.attributes = c.addressof(attributes)
         command = c.create_unicode_buffer(subprocess.list2cmdline(list(argv)))
         check(kernel.CreateProcessW(str(argv[0]), command, None, None, True,
-                                    0x4 | 0x400 | 0x08000000, environment, str(cwd),
+                                    # SUSPENDED, UNICODE_ENVIRONMENT, NO_WINDOW, EXTENDED_STARTUPINFO_PRESENT
+                                    0x4 | 0x400 | 0x08000000 | 0x80000, environment, str(cwd),
                                     c.byref(startup), c.byref(info)))
         job = check(kernel.CreateJobObjectW(None, None))
         limits = ExtendedLimits()
@@ -221,6 +245,8 @@ def _windows_process(argv: Sequence[str], cwd: Path, env: Mapping[str, str], sep
         raise
     finally:
         try:
+            if attributes is not None:
+                kernel.DeleteProcThreadAttributeList(attributes)
             for handle in [write, read, err_write, err_read, null, info.thread]:
                 if handle:
                     kernel.CloseHandle(handle)
