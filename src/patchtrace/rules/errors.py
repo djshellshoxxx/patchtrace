@@ -1,8 +1,9 @@
 """``PT-RULE-*`` codes and ``RuleError`` (YRX-integration-plan section 7). Stdlib only, pure.
 
-A ``RuleError`` message is a fixed template (labels and numbers); rule text, file names and engine output are untrusted and
-never become part of it. ``diagnostics`` may carry a sanitized stderr tail for a support log and is never shown as the
-message.
+A ``RuleError`` message is a fixed template (labels and numbers); rule text and engine output are untrusted and never become
+part of it. One exception: a message about one file of a test may end with the base name of that file, made printable and
+bounded (``matrix``), because the analyst must find it in the folder they gave. A path never does. ``diagnostics`` may carry
+a sanitized stderr tail for a support log and is never shown as the message.
 """
 from __future__ import annotations
 

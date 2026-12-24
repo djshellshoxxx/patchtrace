@@ -327,3 +327,12 @@ analyst corrected later is not brought back. A version with stored cells but no 
 a reject, archive or defer, the export carries `rejected-later`, `archived-later` or `deferred-later` (acknowledged the same
 way) and one header line with that decision and its date. A later accept adds nothing. An export without such findings keeps
 the bytes it had before this section. `ExportRecord.warnings` was already an open list of slugs, so no record changes.
+
+**What a test did not use is said.** An expectations key is a SHA-256 in either case of the digits, or a file name. A hash
+decides before a name; a name as written decides before one that differs only in case, and two names that differ only in
+case and disagree decide nothing. One hash with two answers is refused (`PT-RULE-INPUT`, `expect-conflict`). A key that decided
+no row is not refused, because one file may serve several tests: the result lists it (`expectations_unused`: count and the
+first 20 keys) and so does the text. Folders and links inside `--series` and `--clean-dir` are still not followed; their number
+is reported (`skipped_entries`). Neither changes the exit code. A given folder that holds no regular file does: the warning makes
+the test partial (exit 3), because the files the analyst meant were not read. A message about a file that is too large, not a
+regular file or not readable ends with that file's base name, printable and bounded, never its path.

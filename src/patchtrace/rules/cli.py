@@ -367,8 +367,9 @@ def _anchors(service: ProjectService, pair: PairSource) -> dict[str, matrix.Anch
 
 def _test(args, command, cancel, service, rules: RuleStore) -> int:
     version = _need(rules.version(args.version), 'version')
-    entries, notes = matrix.gather(version.source, _anchors(service, version.source), series=args.series, extra=args.extra,
-                                   clean_dir=args.clean_dir, expect=matrix.read_expectations(args.expect) if args.expect else None)
+    chosen = matrix.select(version.source, _anchors(service, version.source), series=args.series, extra=args.extra,
+                           clean_dir=args.clean_dir, expect=matrix.read_expectations(args.expect) if args.expect else None)
+    entries = chosen.entries
     timeout = args.timeout
     engine_version = runner.probe(cancel=cancel).engine.version
     key = matrix.cache_key([version], [e.target for e in entries], engine_version,
@@ -384,10 +385,25 @@ def _test(args, command, cancel, service, rules: RuleStore) -> int:
         grid, reused = matrix.run_matrix(entries, [version], scan=runner.scan, timeout_s=timeout, cancel=cancel,
                                          now=lambda: stored_runs.stamp_after(held, matrix.utc_now())), False
         rules.add_test(grid, version.source)
-    return _report_grid(args, command, rules, grid, reused, notes)
+    return _report_grid(args, command, rules, grid, reused, chosen)
 
 
-def _report_grid(args, command, rules: RuleStore, grid: MatrixRun, reused: bool, notes: Sequence[str]) -> int:
+def _left_out(chosen: matrix.Selection) -> list[str]:
+    """What the test did not use, in words. It does not make the test partial: every file that was asked for was read."""
+    lines = []
+    if chosen.unused_count:
+        what = '1 expectation was' if chosen.unused_count == 1 else f'{chosen.unused_count} expectations were'
+        more = chosen.unused_count - len(chosen.unused)
+        lines.append(f'{what} not used (no file of this test has that name or SHA-256, or another entry says otherwise): '
+                     + ', '.join(chosen.unused) + (f' and {more} more' if more else ''))
+    if chosen.skipped:
+        what = ('1 folder, link or other special entry in the given folders was' if chosen.skipped == 1 else
+                f'{chosen.skipped} folders, links or other special entries in the given folders were')
+        lines.append(f'{what} not read; only files directly in a folder are')
+    return lines
+
+
+def _report_grid(args, command, rules: RuleStore, grid: MatrixRun, reused: bool, chosen: matrix.Selection) -> int:
     count = matrix.totals(grid, 0)
     rows = [{'target_id': t.target_id, 'label': t.label, 'role': t.role, 'sha256': t.sha256, 'expect': t.expect,
              'state': c.state, 'reason': c.reason, 'hits': c.hits, 'rvas': list(c.rvas), 'verdict': c.verdict}
@@ -395,11 +411,13 @@ def _report_grid(args, command, rules: RuleStore, grid: MatrixRun, reused: bool,
     result = {'record': 'test', 'run_id': grid.run_id, 'cache_key': grid.cache_key, 'status': grid.status, 'reused': reused,
               'totals': {'match': count.match, 'no_match': count.no_match, 'not_scanned': count.not_scanned,
                          'unexpected_hit': count.unexpected_hit, 'unexpected_miss': count.unexpected_miss},
-              'rows': rows, 'footer': FOOTER}
+              'rows': rows, 'expectations_unused': {'count': chosen.unused_count, 'keys': list(chosen.unused)},
+              'skipped_entries': chosen.skipped, 'footer': FOOTER}
     text = [f'{r["label"]} ({r["role"]}): {_cell_text(r)}' for r in rows]
+    text += _left_out(chosen)
     text.append(f'{count.match} match, {count.no_match} no match, {count.not_scanned} not scanned, '
                 f'{count.unexpected_hit + count.unexpected_miss} unexpected. {FOOTER}')
-    warnings = [*notes, *grid.anomalies]
+    warnings = [*chosen.notes, *grid.anomalies]
     if grid.status == 'cancelled':
         emit(args, command, 'cancelled', {'contract': CONTRACT, **result}, warnings, _lines(text))
         return CANCELLED

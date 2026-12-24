@@ -400,6 +400,29 @@ def test_the_same_expectations_again_store_nothing_and_withdrawn_ones_are_not_lo
     assert result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree')['warnings'] == []
 
 
+def test_unused_expectations_and_skipped_folders_are_said_and_do_not_fail_the_test(live, capsys, bench):
+    version = accepted_version(capsys, live)
+    series, clean = a_series(live, bench)
+    (clean / 'more').mkdir()
+    expect = live / 'expect.json'
+    expect.write_text(json.dumps({'0.dll': 'no-hit', 'filed.dll': 'no-hit'}), encoding='utf-8')
+    argv = ('test', str(live), '--version', version, '--series', str(series), '--clean-dir', str(clean), '--expect', str(expect))
+    out = result(capsys, *argv)
+    assert out['expectations_unused'] == {'count': 1, 'keys': ['filed.dll']} and out['skipped_entries'] == 1
+    code, text, _ = invoke(capsys, *argv)
+    assert code == 0 and '1 expectation was not used' in text and 'filed.dll' in text
+    assert '1 folder, link or other special entry in the given folders was not read' in text
+    plain = result(capsys, 'test', str(live), '--version', version, '--series', str(series))
+    assert plain['expectations_unused'] == {'count': 0, 'keys': []} and plain['skipped_entries'] == 0
+
+
+def test_a_clean_folder_without_a_file_makes_the_test_partial(live, capsys, tmp_path):
+    version = accepted_version(capsys, live)
+    (tmp_path / 'tree' / 'sub').mkdir(parents=True)
+    code, document, _ = invoke(capsys, 'test', str(live), '--version', version, '--clean-dir', str(tmp_path / 'tree'), '--json')
+    assert code == 3 and document['warnings'] == ['the clean folder holds no regular file, so nothing was read from it']
+
+
 def test_a_file_moved_into_the_clean_folder_is_scored_as_clean_everywhere(live, capsys, bench, tmp_path):
     version = accepted_version(capsys, live)
     field = tmp_path / 'field.dll'
