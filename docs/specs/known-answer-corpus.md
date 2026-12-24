@@ -390,6 +390,44 @@ observation.
 A `noise` command that builds no pair (every variant failed to build or gave identical images) measured nothing. It
 reports `skipped` with the number of skipped variants and the first reason, never `ok`.
 
+### Label and output transfer (LBL-31, 2026-12-24)
+
+A shard file stays aggregate-only. The label documents and normalized engine outputs that training needs travel beside it
+as a second artifact set, written by `tier_r/training_artifacts.py`.
+
+- **Export.** `run-shard --collect-artifacts` runs each engine evaluation with its own fresh `--outputs` directory and then
+  writes `<out>/training/shard-<i>/labels/<pair_id>.json` and `<out>/training/shard-<i>/outputs/`. Only what the shard's
+  finalized evaluation reports reference is copied: every input label whose `digest_sha256` equals `labels_digest`, and
+  every successful pair/engine answer whose bytes hash to `output_sha256`. Files that no report references, for example the
+  uncredited answer of a failed publication, are never adopted. `outputs/` is a managed run of section 10: the exporter
+  writes it through `OutputStore`, so it carries the run marker and a credit manifest of exactly the shard's reports, and
+  `train.load_outputs(..., allow_legacy=False)` accepts it.
+- **Failure.** A missing, altered, linked or oversized source file, a digest mismatch, an output for other images than the
+  label names (visible-symbol runs answer for the debug images) or an evaluation that ended well but left no readable
+  report fails the export. The exporter checks every file before it writes the first one and removes its own directory
+  when a later step fails, so an incomplete set is never left to upload. The shard file is still written, records
+  `evaluate:training-artifacts` as `failed`, and the shard exits 1. Without a finalized report there is nothing to
+  export: the row says `skipped`, and the evaluation's own failed, blocked or timed-out row stays the reason.
+- **Merge.** `merge --artifacts DIR` requires, for every shard with a report, a `shard-<i>` directory that holds exactly the
+  referenced labels, outputs, marker and credit manifest. A missing, extra, altered or linked file or directory is a
+  contract error (exit 2) and no merged file is written. The shard files stay usable: a merge without `--artifacts` gives
+  the aggregate alone. After verification the merge builds one `tier-r-feature-rows/1` document for each labelled pair
+  and puts it into `features` of `tier-r-merge.json`, which `train --merge` reads. Without a usable rz-diff or
+  Ghidriff output `features` stays empty and `train` reports BLOCKED.
+- **Refusal.** The Microsoft/Tier W refusal reads every string of every transferred file, on export and again on merge.
+- **Bounds.** One label or output file is at most 64 MiB. One shard's set is at most 256 MiB uncompressed (labels, outputs and
+  managed files together), so a run uploads at most 256 MiB for each shard. The merged feature rows are at most 256 MiB of
+  canonical JSON. Exceeding a bound fails; nothing is truncated. For scale: the label documents of 50 noise pairs built
+  locally on 2026-12-24 from pinned projects, with constructed answers that propose every truth pair, make a set of
+  4.7 MB and 2.8 MB of feature rows.
+- **Workflow.** The shard job uploads `tier-r-outputs-<shard>` with `retention-days: 14` and `include-hidden-files: true` (the
+  run marker is a dotfile). The merge job downloads these sets into one folder; the `shard-<i>` level keeps the managed
+  files of different shards apart. The Windows advisory leg does not export. There is no training job, and nothing here
+  writes a preregistration row or a final-run receipt.
+
+The tests use constructed providers and a fake runner. They establish the transfer and its refusals, not hosted artifact
+behavior, engine compatibility, training acceptance or accuracy.
+
 ## 14. Tests (`tests/test_tier_r_*.py`; synthetic C compiled inside the tests; BLOCKED, never silently skipped, without a compiler)
 Contracts and schema drift; examples valid/invalid; locator on hostile C (comments, strings, K&R, macros, `#if`);
 every mutation operator (applies, compiles, deterministic, records); identity join and decision table; PDB and DWARF
