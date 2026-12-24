@@ -144,6 +144,24 @@ Advisory revision ordering is defined by provider tracking revision sequence and
 
 Conflicts requiring review: same product ID mapped to incompatible releases; latest revisions with differing fixed build; vendor-remediation in one source and current known-not-affected in another; unparseable product groups; mismatched KB/article link type. Do not simply majority-vote three MSRC representations. Preserve source-lineage-group and conflict description.
 
+Cross-document status conflict (2026-12-24, SPEC-32B section 3 "Cross-revision conflicts"). Admission compares every
+vendor-remediation and vendor-association row of an active document with the negative product statuses ("known not
+affected", "Not affected") of every other active document, for the exact same CVE and `scope_id`; no name or date
+matching is added.
+- A contradicted row becomes `disputed` with a `kbc.status-conflict` id. It gives no fix, no lead, no KB for pair
+  proposals and no context card. The row's own document, reference and bytes are unchanged.
+- One `SOURCE_STATUS_CONFLICT` line per CVE, KB and fixing document names the fixing document and the contradicting
+  documents by kind and full id (the first two in order, then the exact remaining count; at most 500 characters).
+  `Lookup.status_conflicts` and the search result's `disputed[].contradicted_by` keep every document, status value and
+  JSON pointer. The plain text prints each disputed row, and an answer that has only disputed rows says so instead of
+  saying that the documents do not list the KB or CVE.
+- Superseded revisions neither contradict nor are contradicted. Mention-only rows are untouched. A negative status in
+  the row's own document stays the parser's in-document rule, shown with the same `contradicted_by` shape.
+- Like competing revisions, the comparison uses the whole loaded index, so a search or saved investigation limited to
+  the fixing document still shows counterevidence that is loaded but not selected. The context keeps the raw bytes of
+  both documents, and the edge-set digest and context key change because the disputed row has another edge id.
+- A conflict says that two vendor statements disagree. It says nothing about whether the files are vulnerable or fixed.
+
 Absence cases:
 - known-no-links: only when all required source release documents in declared window fetched, parsed and indexed; label "No KB/CVE link observed in scanned scope" even then.
 - index-partial: missing/rejected releases or active rate limit.
@@ -177,9 +195,11 @@ def reverse_lookup(kb, indexed_edges, coverage):
 A `provided_files` or `mixed` search that withholds matching rows from an explicitly named superseded source carries
 one `NAMED_SUPERSEDED` line: the first five source ids in lexical order, then the exact remaining count, at most 500
 characters. The search JSON (`warnings`) and the plain text shared by the CLI and the desktop carry the line of the
-product on screen; an old hit for another product does not add it. When the line is present the text must not say that
-the documents do not list the KB or CVE, because the named document does. Status, exit code, coverage, active rows and
-cards are unchanged, and ordinary absent results keep their wording.
+product on screen; an old hit for another product does not add it, and `SOURCE_STATUS_CONFLICT` (B4) follows the same
+rule. When the line is present the text must not say that the documents do not list the KB or CVE, because the named
+document does. Status, exit code, coverage, active rows and cards are unchanged, and ordinary absent results keep
+their wording. A disputed row is labelled "Fix and product status disagree" when a status contradicts it and
+"Revisions disagree" when only competing revisions do.
 
 Bound parsing to 16 MiB per per-CVE body unless existing adapter cap is smaller (existing MSRC/NVD enrichment cap 4 MiB and remains unchanged); large monthly release bodies use a separate 64 MiB maximum pending verified fixture benchmarking. Maximum 600 vendor documents per initiated scan, max two concurrent metadata requests, response/body limit enforced while streaming, parser normalized object count cap 250k, recursion/depth cap 64, 30s individual request deadline and 15 minute single-scan budget; these are provisional budgets that require performance fixtures. Rate limiting/retry defaults must not weaken existing enrichment safeguards.
 

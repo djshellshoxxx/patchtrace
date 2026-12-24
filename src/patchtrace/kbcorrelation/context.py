@@ -33,7 +33,7 @@ from .contracts import (
     Uuid,
     domain_id,
 )
-from .index import ReverseIndex
+from .index import Lookup, ReverseIndex
 from .products import clean_text
 from .saved_scope import resolve as saved_scope
 
@@ -44,6 +44,7 @@ HOOKS = ('kb.meaning.coverage', 'kb.meaning.hypothesis', 'kb.meaning.kev', 'kb.m
 LIMITATION = ('The context records what advisory documents state and which checks could not be made; it does not '
               'show that any changed function addresses a vulnerability.')
 APPLICABILITY = 'unknown (no loaded document states applicability to these two files)'
+STATED_CONFLICTS = ('CARD_FACT_CONFLICT:', 'SOURCE_STATUS_CONFLICT:')
 _VULN = re.compile(r'^(/vulnerabilities/[0-9]+)')
 
 
@@ -140,6 +141,11 @@ def vulnerability_pointer(pointer: str) -> str:
     return match.group(1) if match else '/'
 
 
+def _conflict_doc_ids(lookup: Lookup) -> set[str]:
+    """Both sides of every status conflict: the raw bytes behind a displayed contradiction are kept."""
+    return {doc_id for c in lookup.status_conflicts for doc_id in (c.fix.doc_id, *(s.doc_id for s in c.statuses))}
+
+
 def build_bundle(*, investigation_id: str, base_revision: int, lead: Lead, cves: Iterable[str], index: ReverseIndex,
                  rules: RulesPort, now: str, coverage: Sequence[Coverage], scope_id: str | None,
                  pair_id: str | None, older_sha: str | None, newer_sha: str | None,
@@ -159,15 +165,22 @@ def build_bundle(*, investigation_id: str, base_revision: int, lead: Lead, cves:
                 docs[source.doc_id] = SourceDigest(doc_id=source.doc_id, sha256=source.sha256, kind=source.kind,
                                                    release_id=source.release_id)
         unknowns.append('No KB/CVE was selected; product choice alone does not establish vulnerability attribution.')
-    for cve in sorted(set(cves)):
-        lookup = index.lookup_cve(cve, scope=scope, scope_id=scope_id, now=now)
-        unknowns.extend(w for w in lookup.warnings if w.startswith('CARD_FACT_CONFLICT:'))
-        for doc_id in lookup.card_doc_ids:
+
+    def retain(doc_ids: Iterable[str]) -> None:
+        for doc_id in doc_ids:
             source = index.get(doc_id).source
             docs[doc_id] = SourceDigest(doc_id=doc_id, sha256=source.sha256, kind=source.kind,
-                                       release_id=source.release_id)
+                                        release_id=source.release_id)
+
+    for cve in sorted(set(cves)):
+        lookup = index.lookup_cve(cve, scope=scope, scope_id=scope_id, now=now)
+        unknowns.extend(w for w in lookup.warnings if w.startswith(STATED_CONFLICTS))
+        retain(lookup.card_doc_ids)
+        retain(_conflict_doc_ids(lookup))
         if not lookup.edges:
-            unknowns.append(f'{cve} has no advisory text in the loaded documents; no interpretation was made.')
+            unknowns.append(f'{cve}: every vendor fix row for the selected documents and product is disputed; no '
+                            'interpretation was made.' if lookup.disputed else
+                            f'{cve} has no advisory text in the loaded documents; no interpretation was made.')
             continue
         # Prefer CVRF, then CSAF, but do not let an unlocatable XML/duplicate-row card hide a bindable card.
         candidates = sorted(lookup.cards, key=lambda item: (item.source_kind != 'cvrf', item.source_kind))
@@ -196,6 +209,13 @@ def build_bundle(*, investigation_id: str, base_revision: int, lead: Lead, cves:
         profiles.append(profile)
         hypotheses.append(hypothesis)
         facts.extend(refs)
+    if lead.kind == 'kb':  # a disputed row of the KB gives no card, but the analyst must see that it exists
+        held = index.lookup_kb(lead.value, scope=scope, scope_id=scope_id, now=now)
+        left_out = {e.cve for e in held.disputed} - set(cves)
+        unknowns += [w for w in held.warnings if w.startswith('SOURCE_STATUS_CONFLICT:') and w not in unknowns]
+        retain(_conflict_doc_ids(held))
+        unknowns += [f'{cve} is left out of the context: its {lead.value} row is disputed.'
+                     for cve in sorted(left_out)]
     unknowns += [f'{cve} is mentioned in advisory text only and is left out of the context.'
                  for cve in sorted(set(mention_only))]
     unknowns.append('Applicability of the advisory to these two files is unverified until you confirm the product.'

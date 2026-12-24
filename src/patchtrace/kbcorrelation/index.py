@@ -10,7 +10,8 @@ Honest answers:
   stated as `cached_corpus` with its digest); "not observed" is the strongest negative, and an empty result under
   partial coverage is `partial`, never "this KB has no CVEs";
 * `edges` are vendor-remediation / vendor-association rows only. Mention-only rows (a KB named in a known-issue
-  text) and disputed rows (a negative product status contradicts the fix) are listed apart; neither counts as a fix;
+  text) and disputed rows (a negative product status contradicts the fix) are listed apart; neither counts as a fix.
+  The negative status may come from another active document: `status_conflicts` then names both;
 * a revised document replaces an older one for the same release month (or CSAF tracking id) as the *active*
   revision; the older snapshot stays in the index and is reported as `superseded`, never silently dropped;
 * edges are product-scoped: a `scope_id` filter leaves other scopes out and reports how many, with no cross-join.
@@ -75,6 +76,27 @@ class TimelineEntry:
 
 
 @dataclass(frozen=True)
+class NegativeStatus:
+    """One "not affected" product status and the active document that states it."""
+    doc_id: str
+    kind: str
+    value: str
+    pointer: str
+
+
+@dataclass(frozen=True)
+class StatusConflict:
+    """A vendor-fix row and the negative statuses other active documents state for the same CVE and product."""
+    edge_id: str  # of the disputed row
+    kb: str
+    cve: str
+    scope_id: str
+    fix: SourceRef
+    fix_kind: str
+    statuses: tuple[NegativeStatus, ...]
+
+
+@dataclass(frozen=True)
 class Lookup:
     query_kind: str  # 'kb' | 'cve'
     query: str
@@ -90,6 +112,7 @@ class Lookup:
     cards: tuple[CveCard, ...]
     card_doc_ids: tuple[str, ...]  # exact active documents contributing card consensus, including warnings
     warnings: tuple[str, ...]
+    status_conflicts: tuple[StatusConflict, ...] = ()
 
     @property
     def exit_code(self) -> int:
@@ -190,6 +213,28 @@ def _card_consensus(docs: Iterable[ImportedDocument], active: frozenset[str], cv
     return tuple(cards), tuple(warnings), tuple(sorted(contributors))
 
 
+def _named_docs(docs: Iterable[tuple[str, str]], shown: int = 2) -> str:
+    """`kind doc_id` of the first documents and the exact number left out; keeps a warning under 500 characters."""
+    names = sorted(set(docs))
+    more = len(names) - shown
+    return ', '.join(f'{kind} {doc_id}' for kind, doc_id in names[:shown]) + (f' and {more} more' if more > 0 else '')
+
+
+def _status_conflict_warnings(conflicts: Iterable[StatusConflict]) -> tuple[str, ...]:
+    """One line per CVE, KB and fixing document; every source position stays in ``Lookup.status_conflicts``."""
+    grouped: dict[tuple, list[StatusConflict]] = {}
+    for item in conflicts:
+        grouped.setdefault((cve_sort_key(item.cve), kb_sort_key(item.kb), item.fix.doc_id), []).append(item)
+    out = []
+    for _key, items in sorted(grouped.items()):
+        first = items[0]
+        against = _named_docs((s.kind, s.doc_id) for item in items for s in item.statuses)
+        out.append(f'SOURCE_STATUS_CONFLICT: {first.cve} {first.kb}: a vendor fix in {first.fix_kind} '
+                   f'{first.fix.doc_id}, but not affected in {against}, for {len({i.scope_id for i in items})} '
+                   'product scope(s); disputed, not presented as a fix')
+    return tuple(out)
+
+
 def distinct_groups(edges: Iterable[KbCveEdge]) -> tuple[EdgeGroup, ...]:
     grouped: dict[tuple, list[KbCveEdge]] = {}
     for edge in edges:
@@ -213,6 +258,7 @@ class ReverseIndex:
 
     def __init__(self) -> None:
         self._docs: dict[str, ImportedDocument] = {}
+        self._negatives: tuple[frozenset[str], dict[tuple[str, str], tuple[NegativeStatus, ...]]] | None = None
 
     # ------------------------------------------------------------------------------------------ contents
 
@@ -221,6 +267,7 @@ class ReverseIndex:
         if doc.doc_id in self._docs:
             return False
         self._docs[doc.doc_id] = doc
+        self._negatives = None
         return True
 
     def get(self, doc_id: str) -> ImportedDocument | None:
@@ -254,6 +301,41 @@ class ReverseIndex:
             all_keys = set.union(*per_doc) if per_doc else set()
             conflicted.update((month, *key) for key in all_keys if any(key not in rows for rows in per_doc))
         return conflicted, ambiguous
+
+    def _negative_statuses(self, active: frozenset[str]) -> dict[tuple[str, str], tuple[NegativeStatus, ...]]:
+        """(CVE, product scope) -> every "not affected" status of the active documents, in document order."""
+        if self._negatives is None or self._negatives[0] != active:
+            found: dict[tuple[str, str], list[NegativeStatus]] = {}
+            for doc_id in sorted(active):
+                doc = self._docs[doc_id]
+                for row in doc.statuses:
+                    if row.klass == 'not_affected':
+                        found.setdefault((row.cve, row.scope_id), []).append(
+                            NegativeStatus(doc_id, doc.source.kind, row.value or 'unnamed', row.pointer))
+            self._negatives = active, {key: tuple(sorted(rows, key=lambda s: (s.doc_id, s.pointer, s.value)))
+                                       for key, rows in found.items()}
+        return self._negatives[1]
+
+    def _admit(self, doc: ImportedDocument, edge: KbCveEdge, conflicted: set[tuple],
+               negatives: dict[tuple[str, str], tuple[NegativeStatus, ...]]) -> tuple[KbCveEdge, StatusConflict | None]:
+        """An active document's row as a current claim: a fix that a competing revision lacks, or that another active
+        document contradicts with a negative product status, is disputed. Its own document's status is the parser's."""
+        if edge.relation not in REMEDIATION_RELATIONS:
+            return edge, None
+        ids = []
+        if (doc.source.release_id or '', edge.kb, edge.cve, edge.scope_id, edge.relation) in conflicted:
+            ids.append(domain_id('kbc.revision-conflict', 1, {
+                'release_id': edge.release_id, 'kb': edge.kb, 'cve': edge.cve, 'scope_id': edge.scope_id}))
+        against = tuple(s for s in negatives.get((edge.cve, edge.scope_id), ()) if s.doc_id != doc.doc_id)
+        if against:
+            ids.append(domain_id('kbc.status-conflict', 1, {
+                'kb': edge.kb, 'cve': edge.cve, 'scope_id': edge.scope_id, 'doc_id': doc.doc_id,
+                'not_affected_in': sorted({s.doc_id for s in against})}))
+        if not ids:
+            return edge, None
+        disputed = self._as_disputed(edge, ids)
+        return disputed, StatusConflict(disputed.edge_id, edge.kb, edge.cve, edge.scope_id, edge.ref, doc.source.kind,
+                                        against) if against else None
 
     def corpus_digest(self) -> str:
         return corpus_digest(self._docs)
@@ -344,12 +426,20 @@ class ReverseIndex:
         revision_conflicts = {(month, cve, kb, product) for month, kb, cve, product, _relation in conflicted_keys
                               if month in selected_months and (scope_id is None or product == scope_id)
                               and ((query_kind == 'cve' and cve == query) or (query_kind == 'kb' and kb == query))}
+        negatives = self._negative_statuses(active)
+        status_conflicts: list[StatusConflict] = []
         for doc in picked:
             rows = [e for e in doc.edges if match(e)]
-            rows = [self._as_revision_disputed(edge) if (doc.source.release_id or '', edge.kb, edge.cve,
-                                                          edge.scope_id, edge.relation) in conflicted_keys
-                    else edge for edge in rows]
-            (chosen if doc.doc_id in active else old).extend(rows)
+            if doc.doc_id not in active:
+                old.extend(rows)
+                continue
+            for edge in rows:
+                admitted, contradiction = self._admit(doc, edge, conflicted_keys, negatives)
+                chosen.append(admitted)
+                if contradiction is not None and scope_id in (None, edge.scope_id):
+                    status_conflicts.append(contradiction)
+        status_conflicts.sort(key=lambda c: (cve_sort_key(c.cve), kb_sort_key(c.kb), c.scope_id, c.fix.doc_id,
+                                             c.fix.pointer))
         excluded: dict[str, int] = {}
         if scope_id is not None:
             for edge in chosen:
@@ -378,16 +468,15 @@ class ReverseIndex:
                       + tuple(f'REVISION_EDGE_CONFLICT: {month} has competing snapshots for {cve} {kb}; '
                               'the applicability is disputed and is not presented as current'
                               for month, cve, kb, _scope in sorted(revision_conflicts))
-                      + card_warnings)
+                      + _status_conflict_warnings(status_conflicts) + card_warnings,
+                      status_conflicts=tuple(status_conflicts))
 
     @staticmethod
-    def _as_revision_disputed(edge: KbCveEdge) -> KbCveEdge:
-        conflict_id = domain_id('kbc.revision-conflict', 1, {
-            'release_id': edge.release_id, 'kb': edge.kb, 'cve': edge.cve, 'scope_id': edge.scope_id})
+    def _as_disputed(edge: KbCveEdge, conflict_ids: Iterable[str]) -> KbCveEdge:
         edge_id = domain_id('kbc.edge', 1, {'kb': edge.kb, 'cve': edge.cve, 'scope_id': edge.scope_id,
                                             'relation': 'disputed', 'doc_id': edge.ref.doc_id,
                                             'pointer': edge.ref.pointer})
-        return edge.model_copy(update={'relation': 'disputed', 'edge_id': edge_id, 'conflict_ids': (conflict_id,)})
+        return edge.model_copy(update={'relation': 'disputed', 'edge_id': edge_id, 'conflict_ids': tuple(sorted(conflict_ids))})
 
     @staticmethod
     def _status(coverage: Coverage, edges: tuple[KbCveEdge, ...]) -> str:
@@ -458,8 +547,8 @@ class ReverseIndex:
         active = self.active_ids()
         conflicted, _ = self._revision_conflicts(active)
         picked = self._docs.values() if scope is None else self._select(scope)[2]
-        ids = [self._as_revision_disputed(e).edge_id if (d.source.release_id or '', e.kb, e.cve,
-                                                          e.scope_id, e.relation) in conflicted else e.edge_id
+        negatives = self._negative_statuses(active)
+        ids = [self._admit(d, e, conflicted, negatives)[0].edge_id
                for d in picked if d.doc_id in active for e in d.edges]
         return domain_id('kbc.edgeset', 1, sorted(ids))
 
