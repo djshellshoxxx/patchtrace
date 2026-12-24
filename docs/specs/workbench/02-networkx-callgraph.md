@@ -195,9 +195,14 @@ export and desktop boundary. It uses the current `GraphView.truncated`,
   golden output. The label is fixed application text; untrusted labels retain
   existing sanitation, escaping, size bounds and non-execution behavior.
 - DOT also writes one dotted placeholder node per `MoreMarker`, labelled
-  `+N more` / `neighbours not shown` and joined to its origin without an
-  arrowhead (it is not a call). Placeholders are numbered after all function
-  nodes, in origin order, so function node ids do not move.
+  `+N neighbours over the limit of 64` / `may still be drawn elsewhere` and
+  joined to its origin without an arrowhead (it is not a call). `N` is
+  `MoreMarker.count`, so the label states what that one expansion skipped and
+  never a number of missing neighbours: at depth 2 or more another node may have
+  drawn all of them, and the node cap, edge cap or unresolved filter may drop
+  others. The graph label above carries the omission warning. Placeholders are
+  numbered after all function nodes, in origin order, so function node ids do
+  not move.
 - The Calls panel combines Changes-row limits with current neighbourhood limits.
   A later Changes-row delivery cannot clear a current query cap. A new uncapped
   query clears an earlier query cap when no Changes-row limit remains. A query

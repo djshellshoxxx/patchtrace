@@ -6,7 +6,7 @@ import re
 
 from .contracts import GraphEdge, GraphNode, GraphView
 from .export_json import GraphExport, check_size
-from .query import CAPPED_VIEW_NOTE
+from .query import CAPPED_VIEW_NOTE, NEIGHBOURS_PER_NODE
 from .text import one_line
 
 GRAPH_ID = 'patchtrace_calls'
@@ -60,13 +60,15 @@ def _edge_line(ids: dict[str, str], edge: GraphEdge, indent: str) -> str:
 
 
 def _more_lines(view: GraphView, ids: dict[str, str], first: int, indent: str) -> list[str]:
-    """One placeholder per `+N more` marker, numbered `n<first>...` after every function node, in origin order.
-    Only the count and fixed words reach the label. An origin filtered out of the view keeps the node alone."""
+    """One placeholder per `MoreMarker`, numbered `n<first>...` after every function node, in origin order.
+    The count is what one expansion skipped, not what the view lacks: another node may have drawn the same
+    neighbours, and other caps or filters may drop more. The label says only that; it holds the count and fixed
+    words. An origin filtered out of the view keeps the node alone."""
     end = len(ids) + 1
     markers = sorted(view.more, key=lambda m: (int(ids.get(m.node, f'n{end}')[1:]), m.node, m.count))
     out = []
     for k, marker in enumerate(markers, first):
-        label = f'+{marker.count} more\\nneighbours not shown'
+        label = f'+{marker.count} neighbours over the limit of {NEIGHBOURS_PER_NODE}\\nmay still be drawn elsewhere'
         out.append(f'{indent}n{k} [label="{label}", color="{_COLOURS["label-only"]}", style=dotted];')
         if marker.node in ids:
             out.append(f'{indent}{ids[marker.node]} -> n{k} [style=dotted, arrowhead=none];')

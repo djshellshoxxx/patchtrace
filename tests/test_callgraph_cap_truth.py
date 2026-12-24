@@ -10,7 +10,7 @@ from callgraph_graph_support import snapshot
 
 from patchtrace.callgraph.dot import render_dot
 from patchtrace.callgraph.export_json import build_export, to_json
-from patchtrace.callgraph.query import find_node, neighbourhood
+from patchtrace.callgraph.query import CAPPED_VIEW_NOTE, find_node, neighbourhood
 
 
 def test_actual_cycle_hub_is_partial_in_view_paired_json_and_dot():
@@ -84,17 +84,62 @@ def test_actual_cli_export_and_neighbours_return_partial_for_cycle_hub(tmp_path,
 
 
 def test_dot_shows_one_placeholder_per_neighbour_cap_numbered_after_the_function_nodes():
-    """A DOT reader sees which hub lost neighbours, not only that something somewhere is missing."""
+    """A DOT reader sees which hub passed the per-node limit, not only that something somewhere is capped."""
     snap = snapshot('cycle_hub')
     hub = find_node(snap, 'newer', 'TraceMessageHub')
     exported = build_export(snap, hub.match_id)
     text = render_dot(exported)
     functions = len(exported.older.nodes) + len(exported.newer.nodes)
-    placeholders = [line.strip() for line in text.splitlines() if 'neighbours not shown' in line]
+    placeholders = [line.strip() for line in text.splitlines() if 'neighbours over the limit' in line]
     markers = [*exported.older.more, *exported.newer.more]
     assert markers and placeholders == [
-        f'n{functions + k} [label="+{marker.count} more\\nneighbours not shown", color="#6e6e6e", style=dotted];'
+        f'n{functions + k} [label="+{marker.count} neighbours over the limit of 64\\nmay still be drawn elsewhere", '
+        'color="#6e6e6e", style=dotted];'
         for k, marker in enumerate(markers, 1)]
     for k in range(1, len(markers) + 1):
         assert f' -> n{functions + k} [style=dotted, arrowhead=none];' in text
     assert render_dot(exported) == text
+
+
+def _calls_snapshot(calls):
+    """One added function per caller, addressed in listing order."""
+    def mutate(raw):
+        raw['functions'] = {'added': [
+            {'name': name, 'fullname': name, 'address': f'{0x1000 * k:x}', 'called': called, 'calling': []}
+            for k, (name, called) in enumerate(calls.items(), 1)], 'modified': [], 'deleted': []}
+        raw['matches'] = {'name_matches': {}, 'address_matches': {}}
+    return snapshot('no_matches', mutate)
+
+
+def _limit_labels(text):
+    return [line.split('label="')[1].split('"')[0] for line in text.splitlines() if 'over the limit' in line]
+
+
+def test_dot_limit_marker_does_not_call_neighbours_missing_when_another_node_drew_them():
+    """`MoreMarker.count` is what one expansion skipped; at depth 2 the focus may reach the same functions."""
+    late = [f'Z{k}' for k in range(5)]
+    snap = _calls_snapshot({'Focus': ['Hub', *late], 'Hub': [f'Leaf{k:02d}' for k in range(63)] + late})
+    exported = build_export(snap, find_node(snap, 'newer', 'Focus').match_id, depth=2)
+    view = exported.newer
+    hub = find_node(snap, 'newer', 'Hub').id
+    assert [(marker.node, marker.count) for marker in view.more] == [(hub, 5)]
+    assert len(view.nodes) == len(snap.newer.nodes) == 70 and len(view.edges) == 74  # nothing is missing
+    text = render_dot(exported)
+    assert 'not shown' not in text
+    assert _limit_labels(text) == ['+5 neighbours over the limit of 64\\nmay still be drawn elsewhere']
+
+
+def test_dot_limit_marker_does_not_state_an_omission_total_when_the_node_cap_drops_more():
+    hubs = {f'H{k:02d}': [f'L{k:02d}x{n:02d}' for n in range(80)] for k in range(20)}
+    snap = _calls_snapshot({'Focus': list(hubs), **hubs})
+    exported = build_export(snap, find_node(snap, 'newer', 'Focus').match_id, depth=2)
+    view = exported.newer
+    drawn = {edge.src: 0 for edge in view.edges}
+    for edge in view.edges:
+        drawn[edge.src] += 1
+    absent = {marker.node: 80 - drawn.get(marker.node, 0) for marker in view.more}
+    assert len(view.nodes) == 500 and len(view.more) == 20
+    assert any(absent[marker.node] > marker.count for marker in view.more)  # the count understates the omission
+    text = render_dot(exported)
+    assert 'not shown' not in text and f'  label="{CAPPED_VIEW_NOTE}";' in text
+    assert set(_limit_labels(text)) == {'+17 neighbours over the limit of 64\\nmay still be drawn elsewhere'}
