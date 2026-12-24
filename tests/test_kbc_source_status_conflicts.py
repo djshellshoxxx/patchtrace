@@ -200,3 +200,19 @@ def test_attached_project_keeps_the_raw_bytes_of_the_contradicting_document(tmp_
     explained = service.explain(str(project), None)
     assert [c['cve'] for c in explained.result['cves']] == [h.CVE_B]
     assert negative.doc_id in conflicts(explained.result['unknowns'])[0] and negative.doc_id in explained.text
+
+
+@pytest.mark.parametrize('lead', [h.KB_CLIENT, h.CVE_A])
+def test_explain_shows_the_conflict_when_the_context_has_no_card(tmp_path, lead):
+    service, (fix, negative) = service_of(tmp_path, cvrf([CLIENT]), csaf(not_affected=[CLIENT]))
+    found = service.search(lead, product=scope_id(fix)).result['investigation_id']
+    old, new = write_pair(tmp_path)
+    assert service.import_pair(found, str(old), str(new), str(tmp_path / 'P')).exit == 0
+    for wanted in (None, h.CVE_A):
+        out = service.explain(str(tmp_path / 'P'), wanted)
+        assert (out.exit, out.status, out.result['cves']) == (4, 'unavailable', [])
+        assert 'None is' not in out.text and fix.doc_id in out.text and negative.doc_id in out.text
+        line, = [x for x in out.text.splitlines() if x.startswith(f'Unknown: {PREFIX}')]
+        assert h.CVE_A in line
+    other = service.explain(str(tmp_path / 'P'), h.CVE_B).text
+    assert other == f"{h.CVE_B} is not part of this project's advisory context."

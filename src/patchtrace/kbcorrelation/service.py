@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -1177,8 +1178,11 @@ class KbService:
                   'coverage': [c.model_dump(mode='json') for c in bundle.context.coverage],
                   'unknowns': list(bundle.context.unknowns), 'limitations': list(bundle.context.limitations),
                   'hooks': list(bundle.context.hooks), 'kev_source': kev_source_of(lookup).model_dump(mode='json')}
-        if not rows:
-            return Outcome(4, 'unavailable', result, f'{wanted} is not part of this project\'s advisory context.')
+        if not rows:  # a withheld CVE gives no card: say what the context records about it instead
+            first = (f'{wanted} is not part of this project\'s advisory context.' if wanted else
+                     'The advisory context of this project has no CVE card.')
+            about = [u for u in bundle.context.unknowns if wanted is None or re.search(rf'\b{wanted}\b', u)]
+            return Outcome(4, 'unavailable', result, '\n'.join([first, *(f'Unknown: {u}' for u in about)]))
         lines = []
         for row in rows:
             card = row['card']
