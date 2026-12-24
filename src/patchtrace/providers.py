@@ -57,7 +57,7 @@ def validate_endpoint(config: ProviderConfig) -> None:
     except ValueError as exc:
         raise ProviderError('PT-PROVIDER: invalid endpoint URL') from exc
     if (config.kind not in {'ollama', 'openai'} or not url.hostname or url.username is not None
-            or url.password is not None or url.fragment or url.query
+            or url.password is not None or '?' in config.endpoint or '#' in config.endpoint
             or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in config.endpoint)):
         raise ProviderError('PT-PROVIDER: endpoint must have no credentials, query, or fragment')
     if config.kind == 'openai':
@@ -191,4 +191,5 @@ def _completion_text(kind: str, body: bytes) -> str:
         raise ProviderError('PT-PROVIDER: malformed provider envelope') from None
     if not isinstance(text, str):
         raise ProviderError('PT-PROVIDER: malformed provider envelope')
-    return text
+    # A lone surrogate (a token limit can cut an emoji in half) cannot be stored as UTF-8; keep it as an escape.
+    return text.encode('utf-8', 'backslashreplace').decode('utf-8')
