@@ -68,6 +68,10 @@ Compatibility: `intelligence/1` and stored rows are unchanged; the report is der
 
 Not covered: two different documents that are both the newest revision of one tracking id (same release date and version), of which only one lists the CVE. Both are current (`supersession`), so the listing one still speaks.
 
+### 5.1 Validation limits in the report (KBF-02 section 4; BUILT 2026-12-24)
+
+CSAF validation does not run every CSAF 2.0 test, and a document that violates a test that is not run is accepted. The report therefore ends its `limitations` with one line naming those tests, taken from `facts.validation.tests_not_implemented` of the documents it reports (superseded ones included); the JSON and Markdown exports and the Leads context notes carry it, and `intelligence import` prints it in text mode. The stored list is untrusted: only well-formed test ids (`6.1.8`, `6.2.2-6.2.19`) are repeated, at most 32, with the number left out. No list, no line. Test: `tests/test_intel_limitations_list_untested_validation.py`.
+
 ## 6. Staleness for a later-loaded revision (KBB-03 part 2)
 
 Add (additive, no persisted field changes): `kb explain` and `kb leads` compute `current_edge_set_digest` from the CURRENT workspace index for the context's lead and compare with `bundle.edge_set_digest`; if different the report gets state `stale-advisory` (a new value of the existing free-text `stale_reasons`, not a new enum) and the sentence above. Algorithm:

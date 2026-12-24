@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Protocol
 
 from .anchors import anchors_for
@@ -36,6 +36,7 @@ from .contracts import (
     IntelError,
     IntelligenceReport,
     SourceSummary,
+    ValidationReport,
 )
 from .csaf.applicability import resolve, supersession
 from .csaf.validate import parse_date_time
@@ -48,6 +49,8 @@ REPORT_LIMITATIONS = (
     'This report restates vendor claims and PatchTrace rule hypotheses with their sources; it does not show that '
     'this CVE is present in, or fixed by, any function or binary.',
 )
+MAX_UNTESTED_SHOWN = 32
+_TEST_ID = re.compile(r'[0-9]{1,2}(?:\.[0-9]{1,2}){1,3}(?:-[0-9]{1,2}(?:\.[0-9]{1,2}){1,3})?')  # 6.1.8, 6.2.2-6.2.19
 _STATUS_RANK = {'explicit': 0, 'derived': 1, 'weak': 2, 'vague': 3, 'none': 4}
 
 
@@ -62,6 +65,17 @@ class AdvisoryLike(Protocol):
 
     @property
     def superseded(self) -> bool: ...
+
+
+def untested_validation(validations: Iterable[ValidationReport]) -> str | None:
+    """The limitation naming the CSAF tests that validation did not run on these documents, or None when it names none
+    (KBF-02 section 4). The stored list is data: only well-formed test ids are repeated, and at most a bounded number."""
+    ids = list(dict.fromkeys(t for v in validations for t in v.tests_not_implemented if _TEST_ID.fullmatch(t)))
+    if not ids:
+        return None
+    more = f' and {len(ids) - MAX_UNTESTED_SHOWN} more' if len(ids) > MAX_UNTESTED_SHOWN else ''
+    return (f'CSAF validation did not run tests {", ".join(ids[:MAX_UNTESTED_SHOWN])}{more}; a document that violates '
+            'one of them is still accepted.')
 
 
 def _check(cancel: threading.Event | None) -> None:
@@ -173,6 +187,8 @@ def build_report(cve: str, advisories: Sequence[AdvisoryLike], older: ArtifactId
                            'from superseded revisions only')
     for group in (applicability.limitations, profile.limitations, hypotheses.limitations, anchors.limitations):
         limitations += [item for item in group if item not in limitations]
+    if untested := untested_validation(a.facts.validation for a in relevant):
+        limitations.append(untested)
     return IntelligenceReport(
         cve=cve,
         sources=tuple(SourceSummary(source=a.source, facts_id=a.facts.facts_id,
