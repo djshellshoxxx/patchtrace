@@ -145,6 +145,10 @@ says that names shown alike differ in characters that are not displayed. The rec
 its bytes (`name_hex`, `functions_hex`, `names_hex`, `pdb_path_hex`), set only when the displayed text is not exact,
 so no record holds hostile text. These optional fields appear in `PeOverview.to_dict()`, which nothing persists.
 
+An imported DLL or function name that was cut (`name_truncated`) marks its DLL and the import table truncated, so the
+import API delta is `unavailable`: names that differ past the cut would otherwise compare equal. `Imported DLLs` is
+`unavailable`, not `unchanged`, when the listed names are equal and a DLL name was cut (`ImportDll.name_truncated`).
+
 ## SectionMap rules
 
 Header region (`rva < size_of_headers`) maps 1:1 to file offset 0. In a section, an RVA in

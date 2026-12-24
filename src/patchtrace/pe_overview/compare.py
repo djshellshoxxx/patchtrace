@@ -275,6 +275,14 @@ def _rows() -> list[tuple[str, str, Callable[[PeOverview], str | None]]]:
     ]
 
 
+def _cut_dll_names(older: PeOverview, newer: PeOverview) -> str:
+    """Why equal DLL lists prove nothing, or '' when every listed name was read whole."""
+    sides = [side for side, ov in (('older', older), ('newer', newer))
+             if ov.imports is not None and any(d.name_truncated for d in ov.imports.dlls)]
+    return f'{" and ".join(sides)}: an imported DLL name was cut short, so equal listed names do not show ' \
+           'equal DLL names' if sides else ''
+
+
 def compare_overviews(older: PeOverview, newer: PeOverview) -> tuple[FieldComparison, ...]:
     out = []
     for name, provenance, get in _rows():
@@ -289,7 +297,10 @@ def compare_overviews(older: PeOverview, newer: PeOverview) -> tuple[FieldCompar
         else:
             identity = _IDENTITIES.get(name)
             hidden = sa == sb and identity is not None and identity(older) != identity(newer)
-            if sa == sb and not hidden:
+            cut = _cut_dll_names(older, newer) if name == 'Imported DLLs' and sa == sb and not hidden else ''
+            if cut:
+                out.append(FieldComparison(name, sa, sb, 'unavailable', cut, provenance))
+            elif sa == sb and not hidden:
                 out.append(FieldComparison(name, sa, sb, 'unchanged', 'identical values', provenance))
             else:
                 explain = _REASONS.get(name)

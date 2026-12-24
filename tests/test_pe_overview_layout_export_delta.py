@@ -207,3 +207,33 @@ def test_pdb_path_hidden_by_sanitising_is_still_compared(tmp_path):
     old, new = pair(tmp_path, lambda c: PeSpec(rsds=(bytes(16), 1, f'a{c}.pdb')))
     row = rows(old, new)['PDB path']
     assert (row.status, row.older, row.newer) == ('changed', 'a?.pdb', 'a?.pdb') and 'not displayed' in row.reason
+
+
+def cut_pair(tmp_path, make):
+    """Two parses whose names differ only past an 8-byte name limit."""
+    return [parse(tmp_path, build_pe(make(c)), f'{i}.exe', Limits(max_name_length=8)) for i, c in enumerate('12')]
+
+
+def test_cut_import_function_name_makes_the_api_delta_unavailable(tmp_path):
+    old, new = cut_pair(tmp_path, lambda c: PeSpec(imports={'K.dll': ['abcdefgh' + c]}))
+    assert old.imports.truncated and old.imports.dlls[0].truncated
+    delta = compute_api_delta(older=old, newer=new)
+    assert delta.status == 'unavailable' and 'cut short' in delta.reason and not delta.changes
+    assert rows(old, new)['Imported DLLs'].status == 'unchanged'  # the DLL names themselves were read whole
+
+
+def test_cut_import_dll_name_is_never_reported_unchanged(tmp_path):
+    old, new = cut_pair(tmp_path, lambda c: PeSpec(imports={f'abcdefgh{c}.dll': ['f']}))
+    assert old.imports.truncated
+    assert compute_api_delta(older=old, newer=new).status == 'unavailable'
+    row = rows(old, new)['Imported DLLs']
+    assert (row.status, row.older, row.newer) == ('unavailable', 'abcdefgh', 'abcdefgh')
+    assert row.reason == ('older and newer: an imported DLL name was cut short, so equal listed names do not show '
+                          'equal DLL names')
+
+
+def test_import_name_of_exactly_the_limit_is_not_truncated(tmp_path):
+    old = parse(tmp_path, build_pe(PeSpec(imports={'abcd.dll': ['abcdefgh']})), 'x.exe', Limits(max_name_length=8))
+    assert not old.imports.truncated
+    assert rows(old, old)['Imported DLLs'].status == 'unchanged'
+    assert compute_api_delta(older=old, newer=old).status == 'unchanged'

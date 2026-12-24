@@ -94,6 +94,7 @@ class ImportDll:
     truncated: bool
     name_hex: str | None = None
     functions_hex: tuple[str | None, ...] = ()  # parallel to `functions`; empty when every name is exact
+    name_truncated: bool = False  # `name` itself was cut; `truncated` is also set
 
 
 @dataclass(frozen=True, slots=True)

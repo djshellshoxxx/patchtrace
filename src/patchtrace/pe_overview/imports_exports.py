@@ -89,11 +89,12 @@ def parse_imports(ctx: Ctx, smap: SectionMap, rva: int, plus: bool) -> ImportsIn
         total_dlls += 1
         named = _raw_name_at(ctx, smap, name_rva)
         dll_hex = None
+        name_cut = fn_cut = False  # a cut name may stand for several (PE-8)
         if named is None:
             ctx.warn('import_rva_out_of_file', 'an import DLL name RVA is not backed by file data')
             dll_name = f'<unreadable name @ {name_rva:#x}>'
         else:
-            dll_name, dll_hex = clean_text(named[0]), altered_hex(named[0])
+            dll_name, dll_hex, name_cut = clean_text(named[0]), altered_hex(named[0]), named[1]
         funcs: list[str] = []
         altered: dict[int, str] = {}
         count = 0
@@ -136,12 +137,14 @@ def parse_imports(ctx: Ctx, smap: SectionMap, rva: int, plus: bool) -> ImportsIn
                 fname = _raw_name_at(ctx, smap, name_ptr + 2)
                 if fname and (exact := altered_hex(fname[0])):
                     altered[len(funcs)] = exact
+                fn_cut = fn_cut or bool(fname and fname[1])
                 funcs.append(clean_text(fname[0]) if fname else f'<unreadable @ {name_ptr:#x}>')
                 if fname is None:
                     ctx.warn('import_rva_out_of_file', 'an import name RVA is not backed by file data')
             count += 1
             total_funcs += 1
-        dlls.append(ImportDll(dll_name, tuple(funcs), count, dll_trunc, dll_hex, _parallel(altered, len(funcs))))
+        dlls.append(ImportDll(dll_name, tuple(funcs), count, dll_trunc or name_cut or fn_cut, dll_hex,
+                              _parallel(altered, len(funcs)), name_cut))
         if total_funcs >= lim.max_total_names and dll_trunc:
             break
     return ImportsInfo(tuple(dlls), total_dlls, total_funcs, truncated or any(d.truncated for d in dlls))
