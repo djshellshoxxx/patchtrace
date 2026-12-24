@@ -4,6 +4,7 @@
 engine is needed (the panel reads stored rows and never loads the engine)."""
 from __future__ import annotations
 
+import argparse
 import dataclasses
 import os
 import sqlite3
@@ -190,6 +191,11 @@ def test_nothing_sends_the_analyst_to_a_step_that_always_refuses(qtbot):
     for page in ('help/28-detection-rules-panel.md', 'help/71-cli-rules.md', 'cli-reference.md',
                  'guide/16-cli-reference.md'):
         assert says in (docs / page).read_text(encoding='utf-8'), page
+    parser = rules_cli.add_parser(argparse.ArgumentParser(prog='patchtrace').add_subparsers())
+    (verbs,) = (action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
+    listed = ' '.join(parser.format_help().split())
+    assert 'accepted changed-function pair (refused in this version)' in listed
+    assert says in ' '.join(verbs.choices['propose'].format_help().split())
 
 
 def test_loading_then_ready_shows_all_three_tabs(qtbot, monkeypatch):

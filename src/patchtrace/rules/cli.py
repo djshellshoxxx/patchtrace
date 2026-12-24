@@ -101,7 +101,11 @@ def add_parser(sub) -> argparse.ArgumentParser:
         return item
 
     leaf('probe', 'check that the rule engine starts here (no project needed)', project=False)
-    propose = leaf('propose', 'propose rules for one accepted changed-function pair; nothing is accepted')
+    refused = BACKEND is None
+    propose = leaf('propose', 'propose rules for one accepted changed-function pair'
+                   + (' (refused in this version)' if refused else '; nothing is accepted'))
+    if refused:
+        propose.description = 'This version cannot propose rules yet: the command always exits 2.'
     propose.add_argument('--match', required=True, metavar='ID', help='the match of the accepted pair')
     propose.add_argument('--direction', choices=('older', 'newer', 'both'), default='both')
     propose.add_argument('--confirm-material', action='store_true',
