@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from ..secondary.evidence import MatchEvidence
 from .contracts import (
     Advisory,
     BuildFact,
@@ -35,7 +36,11 @@ class RedactionProfile:
 
 @dataclass(frozen=True)
 class SectionInputs:
-    """Sections built by `report2.sections.*` (each `None` when its producer is absent) plus their notes."""
+    """Sections built by `report2.sections.*` (each `None` when its producer is absent) plus their notes.
+
+    `excluded` names the sections that hold data but that the analyst left out, each with its number of stored
+    records: only this tells "left out by choice" from "there is none". `evidence_rows` are all rows behind
+    `engine_evidence`, before its cap, so that the exporter can filter by the selected matches first."""
     engine_evidence: EngineEvidence | None = None
     series: Series | None = None
     unified_result: UnifiedResult | None = None
@@ -45,3 +50,5 @@ class SectionInputs:
     leads: tuple[Lead, ...] | None = None
     truncated: tuple[Truncated, ...] = ()
     unknowns: tuple[str, ...] = ()
+    excluded: tuple[tuple[str, int], ...] = ()
+    evidence_rows: tuple[MatchEvidence, ...] = ()

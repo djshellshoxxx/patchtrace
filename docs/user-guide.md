@@ -45,7 +45,7 @@ An advisory says what the vendor claims. It does not show that a function contai
 | Profile | Local analysis | Share with others selects v2, excludes code and notes, removes file paths and makes web addresses inert |
 | Include function code | off | Adds decompiled code to the report |
 | Include analyst notes | on | Adds your notes |
-| Only selected findings | off | Limits the findings section; not an anonymisation of project metadata |
+| Only selected findings | off | Limits findings, their matches and the notes about them; not an anonymisation of project metadata |
 
 For Report v2, available **Sections** have counts and checkboxes; unavailable sections explain what is missing. No analysis is started to fill a missing section. The share profile disables the code and notes controls; switching back to v1 returns to the local profile.
 

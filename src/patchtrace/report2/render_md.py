@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from . import text
-from .blocks import Block, build_blocks
+from .blocks import NO_APPENDIX, Block, appendix_blocks, build_blocks
 from .render_json import render_json
 
 
@@ -33,6 +33,14 @@ def _block(block: Block) -> list[str]:
     return [text.md_fence(args[0])]
 
 
-def render_md(data: dict) -> str:
-    parts = [chunk for block in build_blocks(data, render_json(data).rstrip('\n')) for chunk in _block(block)]
-    return '\n\n'.join(parts) + '\n'
+def _chunks(blocks: list[Block]) -> str:
+    return '\n\n'.join(chunk for block in blocks for chunk in _block(block)) + '\n'
+
+
+def render_md(data: dict, *, appendix: str | None = None, max_bytes: int | None = None) -> str:
+    """`appendix` is the rendered JSON when the caller has it; with `max_bytes` it is left out if it does not fit."""
+    body = _chunks(build_blocks(data))
+    page = f'{body}\n{_chunks(appendix_blocks(appendix or render_json(data)))}'
+    if max_bytes is not None and len(text.encode_report(page)) > max_bytes:
+        page = f'{body}\n{_chunks(NO_APPENDIX)}'
+    return page
