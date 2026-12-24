@@ -370,7 +370,8 @@ The shard runner interprets the emitted command status as well as the process ex
 the evaluation phase, an explicit `status: failed` or `status: error` must remain a nonpassing outcome. With exit 0 or
 1 it is recorded as `failed`; exit 3 remains `blocked`, and a timed-out process remains `timeout`. Other nonzero error
 exits remain failures. This includes evaluator engine failures and `EvaluationRetentionError`, whose CLI exit 1 denotes
-failed output completion rather than ordinary findings. The failure must reach the shard CLI exit status and the
+failed output completion rather than ordinary findings. Exit 1 without a JSON document is `failed` as well, for every
+command: an uncaught exception ends with the same exit code as findings (added 2026-12-24). The failure must reach the shard CLI exit status and the
 merged `failing_cases` list and exit status, with the existing bounded diagnostic reason retained.
 
 Ordinary successful results, skipped cases and exit-1 findings keep their existing meanings, subject to the stricter

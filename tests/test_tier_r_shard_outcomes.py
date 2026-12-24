@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -132,6 +133,34 @@ def test_real_evaluation_retention_failure_reaches_shard_and_merge(tmp_path, mon
     assert evaluation['status'] == 'failed'
     assert 'evaluation output completion failed' in evaluation['reason']
     assert S.merge([doc])[1]['failing_cases'] == ['evaluate:rz-diff']
+
+
+@pytest.mark.parametrize(('case_id', 'command'), [
+    ('suite:_template/tiny', 'build-suite'),
+    ('mutate:_template/tiny:cmp-flip:7000', 'mutate'),
+    ('noise:_template/tiny', 'noise'),
+    ('suite:_template/tiny', 'evaluate'),
+])
+def test_a_command_that_crashed_is_not_a_finding(tmp_path, monkeypatch, capsys, case_id, command):
+    """An uncaught exception also exits 1, but it leaves no JSON document. A real child process raises it here."""
+    monkeypatch.delenv('PATCHTRACE_TIER_R_NO_EVAL', raising=False)
+    plan_path, shards = tmp_path / 'plan.json', tmp_path / 'shards'
+    plan_path.write_text(json.dumps(one_case_plan(case_id)), encoding='utf-8')
+    real = S.default_runner
+
+    def runner(argv, timeout, env):
+        if argv[3] == command:
+            return real([sys.executable, '-c', 'raise KeyError("authored crash")'], timeout, env)
+        return 0, '{"status":"ok"}', None
+
+    monkeypatch.setattr(S, 'default_runner', runner)
+    assert S.main(['run-shard', '--plan', str(plan_path), '--shard', '0', '--out', str(shards)]) == S.FINDINGS
+    crashed = 'evaluate:rz-diff' if command == 'evaluate' else case_id
+    assert json.loads(capsys.readouterr().out)['failed'] == [crashed]
+    row = next(c for c in json.loads((shards / 'shard-0.json').read_text(encoding='utf-8'))['cases'] if c['id'] == crashed)
+    assert row['status'] == 'failed' and row['reason'] == "exit 1: KeyError: 'authored crash'"
+    assert S.main(['merge', '--in', str(shards), '--plan', str(plan_path), '--out', str(tmp_path / 'merged')]) == S.FINDINGS
+    assert ci_summary.summarize(shards)['status'] == 'failed'
 
 
 def _budget_plan(count):

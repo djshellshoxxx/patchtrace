@@ -394,6 +394,8 @@ def _classify(rc: int | None, reason: str | None, summary: dict | None = None, *
     if rc is None:
         return 'timeout'
     status = {0: 'ok', 1: 'findings', 3: 'blocked'}.get(rc, 'failed')
+    if rc == FINDINGS and summary is None:      # findings come with a document; a Python traceback also exits 1
+        return 'failed'
     if status in ('ok', 'findings'):
         reported = (summary or {}).get('status')
         if reported in ('failed', 'error'):
