@@ -343,8 +343,10 @@ def superseded_report(saved, project) -> tuple[dict[str, Any], list[str]]:
         return {}, []
     from .corrections_exchange import import_capacity
     entries, capacity = saved.corrections + saved.reviewed_matches, import_capacity(project)
-    if entries <= capacity:
-        apply = f'; to apply them to the new relations: patchtrace corrections import PROJECT PROJECT/{saved.path}'
+    if entries <= capacity:  # an upper bound: what the import applies makes the project larger
+        apply = ('; to apply them to the new relations (if that is refused with PT-CORR-LIMIT, import edited copies with '
+                 'fewer entries each, corrections before reviews): '
+                 f'patchtrace corrections import PROJECT PROJECT/{saved.path}')
     elif capacity:
         apply = ('. "patchtrace corrections import" cannot apply that file as it stands: at this project size one import '
                  f'takes at most {capacity} entries (corrections plus reviewed relations) and the file has {entries}. '

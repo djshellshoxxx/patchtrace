@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -401,6 +402,18 @@ def analysed(tmp_path):
     return make
 
 
+def import_in_parts(root, path, tmp_path, capsys):
+    """What the warning advises: edited copies with fewer entries, corrections before reviews."""
+    whole = json.loads(path.read_text(encoding='ascii'))
+    reviews = whole['review'].pop('matches')
+    parts = [{**whole, 'review': {'findings': [], 'matches': []}},
+             {**whole, 'corrections': [], 'review': {'findings': [], 'matches': reviews}}]
+    for number, part in enumerate(parts):
+        edited = tmp_path / f'part-{number}.json'
+        edited.write_text(json.dumps(part), encoding='ascii')
+        assert cli.main(['corrections', 'import', str(root), str(edited)]) == 0, capsys.readouterr()
+
+
 def test_the_warning_of_a_mid_size_project_says_the_file_has_to_be_imported_in_parts(analysed, tmp_path, capsys):
     """9 MiB of project text leave 64 MiB of planning work for 7 entries; the file has 8 (section 4)."""
     root, raw, before = analysed(9 * 1024 * 1024)
@@ -412,14 +425,7 @@ def test_the_warning_of_a_mid_size_project_says_the_file_has_to_be_imported_in_p
     assert 'cannot apply that file as it stands' in warning and f'PROJECT/{envelope["result"]["run_id"]}' not in warning
     assert 'at most 7 entries' in warning and 'the file has 8' in warning
     assert 'corrections before reviews' in warning and 'saved in runs/' in warning
-    whole = json.loads(path.read_text(encoding='ascii'))
-    reviews = whole['review'].pop('matches')
-    parts = [{**whole, 'review': {'findings': [], 'matches': []}},
-             {**whole, 'corrections': [], 'review': {'findings': [], 'matches': reviews}}]
-    for number, part in enumerate(parts):  # the advice works
-        edited = tmp_path / f'part-{number}.json'
-        edited.write_text(json.dumps(part), encoding='ascii')
-        assert cli.main(['corrections', 'import', str(root), str(edited)]) == 0, capsys.readouterr()
+    import_in_parts(root, path, tmp_path, capsys)
     assert state(stored(root)[1]) == before
 
 
@@ -439,6 +445,28 @@ def test_the_warning_of_a_project_over_the_snapshot_bound_says_that_no_import_is
         assert 'PT-CORR-LIMIT' in capsys.readouterr().err
     match = next(m for m in stored(root)[1].matches if m.older and m.older[0].name == 'extra_0')
     assert cli.main(['review', 'match', str(root), '--match', match.id, '--status', 'accepted']) == 0  # by hand
+
+
+def test_the_printed_command_names_the_way_out_when_the_import_is_refused_for_growth(analysed, tmp_path, monkeypatch,
+                                                                                    capsys):
+    """The capacity is an upper bound: applied corrections make the project larger. A file with exactly that many
+    entries gets the command, so the warning also has to say what a refusal of that command calls for."""
+    root, raw, before = analysed(1024)
+    probe = tmp_path / 'probe'
+    shutil.copytree(root, probe)
+    assert cli.main(['project', 'import-json', str(probe), str(raw)]) == 0
+    monkeypatch.setattr(exchange, 'MAX_IMPORT_WORK_BYTES', 8 * len(exchange._project_bytes(stored(probe)[1])) + 256)
+    capsys.readouterr()
+    assert cli.main(['project', 'import-json', str(root), str(raw), '--json']) == 0
+    envelope = json.loads(capsys.readouterr().out)
+    [warning], saved = envelope['warnings'], envelope['result']['superseded_corrections']['path']
+    assert exchange.import_capacity(stored(root)[1]) == 8
+    assert warning.endswith(f'patchtrace corrections import PROJECT PROJECT/{saved}')
+    assert cli.main(['corrections', 'import', str(root), str(root / saved)]) == 2
+    assert 'PT-CORR-LIMIT' in capsys.readouterr().err
+    assert 'if that is refused with PT-CORR-LIMIT, import edited copies with fewer entries each' in warning
+    import_in_parts(root, root / saved, tmp_path, capsys)
+    assert state(stored(root)[1]) == before
 
 
 @pytest.mark.parametrize('spare', [0, 1])

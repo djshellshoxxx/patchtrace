@@ -238,6 +238,7 @@ the project. Manual relations and relation review states therefore do not exist 
   Otherwise it says that the file cannot be applied as it stands, with both numbers and the way out (edited copies
   with fewer entries, corrections before reviews), or that no import accepts a project of this size. The capacity is
   an upper bound: each applied correction makes the project larger, so a document close to it can still be refused.
+  The warning therefore names the same way out beside the command, for a refusal with `PT-CORR-LIMIT`.
 - `ProjectService.superseded_by_import()` returns what would be replaced if a result were applied now
   (`SupersededCorrections`: `corrections`, `reviewed_matches`; a relation that is both counts in both), or `None`. It
   reads memory only, so a caller can ask before it starts an analysis. `apply_import`, `import_diff` and
