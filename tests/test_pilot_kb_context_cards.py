@@ -28,10 +28,12 @@ from patchtrace.service import ProjectService
 
 A, B = h.CVE_A, h.CVE_B
 CLIENT, SERVER = h.PRODUCT_CLIENT, h.PRODUCT_SERVER
-DISPUTED = 'every vendor fix row for the selected documents and product is disputed'
+DISPUTED = 'every current fix row found in the documents checked is disputed'
+DISPUTED_HERE = 'every current fix row found for the selected product in the documents checked is disputed'
 KB_DISPUTED = 'a vendor fix row for the selected KB is disputed'
 ROW_CONFLICT = 'the retained documents disagree about a vendor fix row'
-NO_ROW = 'there is no current vendor fix row for the selected documents and product'
+NO_ROW = 'no undisputed current fix row was found in the documents checked'
+NO_ROW_HERE = 'no undisputed current fix row was found for the selected product in the documents checked'
 
 
 @pytest.fixture(autouse=True)
@@ -221,7 +223,7 @@ def test_a_disputed_row_claims_nothing_about_a_fix_the_context_did_not_select(se
     assert len(found.edges) == len(found.disputed) == 1 and found.edges[0].relation == 'vendor-remediation'
     if case == 'another product':
         retain(service, *documents, scope_id=scope_id(doc(csaf(fixed=[CLIENT]))))
-        reason = DISPUTED
+        reason = DISPUTED_HERE
     else:
         retain(service, *documents, lead=h.KB_CLIENT, cves=())
         reason = KB_DISPUTED
@@ -241,9 +243,9 @@ def test_a_cve_without_a_fix_for_the_selected_product_is_not_said_to_be_missing_
     documents = cvrf([SERVER]), csaf(fixed=[CLIENT], cve=B)
     assert index_of(*map(doc, documents)).lookup_cve(A, now=NOW).edges  # the server has a fix, with its text
     retain(service, *documents, scope_id=scope_id(doc(csaf(fixed=[CLIENT]))))
-    assert captured(service).left_out == ((A, NO_ROW),)
+    assert captured(service).left_out == ((A, NO_ROW_HERE),)
     line, = ranked(service).limitations
-    assert NO_ROW in line and 'no advisory text' not in line
+    assert NO_ROW_HERE in line and 'no advisory text' not in line
 
 
 def test_a_bare_conflict_line_says_only_that_documents_disagree(service):
@@ -256,7 +258,7 @@ def test_a_bare_conflict_line_says_only_that_documents_disagree(service):
 
 @pytest.mark.parametrize('line, reason', [
     (f'CARD_FACT_SOURCE_MISSING: {A} has no JSON-located advisory card; the CVE was left out of the context '
-     '(cvrf: cve)', 'its card has no exact place in the source document'),
+     '(cvrf: cve)', 'no advisory card could be tied to an exact place in a source document'),
     (f'{A} has no advisory text in the loaded documents; no interpretation was made.',
      NO_ROW)])
 def test_the_stated_cause_goes_before_a_conflict_about_one_row(service, line, reason):
@@ -317,7 +319,7 @@ def test_the_ranked_lists_show_a_dispute_beside_a_gate_that_applies(service, ret
         retain(service, cvrf([CLIENT]))
     else:
         retain(service, cvrf([SERVER]), csaf(fixed=[CLIENT], cve=B), scope_id=scope_id(doc(csaf(fixed=[CLIENT]))))
-        assert captured(service).left_out == ((A, NO_ROW),)
+        assert captured(service).left_out == ((A, NO_ROW_HERE),)
     import_csaf(service)
     assessment = ranked(service)
     assert next(c.gate for c in assessment.cves if c.cve == A) == 'applies'

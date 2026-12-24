@@ -229,9 +229,12 @@ def collect(service, enrichment: EnrichmentStore, *, named: Sequence[str] = (), 
         raise PilotError('PT-PILOT-STALE', 'Current advisory context is unavailable; CVRF fallback is unknown',
                          reason='advisory-context-unavailable')
     for cve in sorted(set(named) - csaf_cves - set(retained.cves)):
-        if reason := retained.no_card(cve):
-            raise PilotError('PT-PILOT-NOTFOUND', f'The retained KB context names {cve} without a usable '
-                             f'advisory card: {reason}', reason='kb-context-no-card')
+        if reasons := retained.no_card(cve):
+            also = '; the leads without --cve also give the reason of another context' if len(reasons) > 1 else ''
+            if cve in retained.conflicts:
+                also += '; retained KB documents disagree about a vendor fix row of it'
+            raise PilotError('PT-PILOT-NOTFOUND', f'A retained KB context names {cve} without a usable '
+                             f'advisory card: {reasons[0]}{also}', reason='kb-context-no-card')
     if set(named) & set(retained.withdrawn) - csaf_cves:
         raise PilotError('PT-PILOT-NOTFOUND', 'A newer retained context withdrew a named CVE; '
                          'older cards remain historical', reason='kb-context-withdrawn')
