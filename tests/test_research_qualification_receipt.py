@@ -122,6 +122,19 @@ def test_nonfinite_numbers_are_refused_before_any_output(tmp_path, section, numb
     assert not (tmp_path / "unpublished").exists()
 
 
+@pytest.mark.parametrize("hidden,needle", [
+    (float("nan"), "finite"), ("ghp_" + "A" * 36, "secret-like"), ("/home/analyst/x.bin", "home path"),
+], ids=["nan", "secret", "path"])
+def test_a_tuple_hides_nothing_from_the_value_checks(tmp_path, hidden, needle):
+    """JSON writes a tuple as a list, so a Python producer's tuple needs the same checks."""
+    document = good(observed={"metrics": ("fine", [{"pair": (1.5, hidden)}])})
+    assert any("observed.metrics[1][0].pair[1]" in problem and needle in problem
+               for problem in R.validate_receipt(document))
+    with pytest.raises(R.ReceiptError, match=needle):
+        R.write_receipt(document, tmp_path / "unpublished")
+    assert not (tmp_path / "unpublished").exists()
+
+
 @pytest.mark.parametrize("value", ["1e999", "-1e999", '{"twice": 1e999, "twice": 1.25}'])
 def test_load_refuses_numbers_that_overflow_even_when_a_repeated_key_hides_them(tmp_path, value):
     supplied = tmp_path / "overflow.json"

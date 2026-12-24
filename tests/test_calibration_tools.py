@@ -4,9 +4,12 @@ locked-test runner, schemas and train/serve feature identity. Synthetic data onl
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import hashlib
 import json
 import math
+import os
+import stat
 import struct
 import sys
 from pathlib import Path
@@ -358,6 +361,36 @@ def test_locked_test_runs_once_per_preregistration(tmp_path):
         run_locked_test(tmp_path, crashed, lambda: {})
     with pytest.raises(LockedTestError):
         run_locked_test(tmp_path, 'not-a-sha', lambda: {})
+
+
+def test_locked_test_receipt_reaches_the_disk_before_the_look(tmp_path, monkeypatch):
+    """A power loss during the look must not bring back an unspent preregistration."""
+    events, real = [], os.fsync
+
+    def fsync(fd):
+        info = os.fstat(fd)
+        events.append('folder' if stat.S_ISDIR(info.st_mode) else info.st_size)
+        real(fd)
+
+    monkeypatch.setattr(os, 'fsync', fsync)
+    out = run_locked_test(tmp_path, 'c' * 64, lambda: events.append('look') or {})
+    size = Path(out['receipt']).stat().st_size
+    assert size and events == [size, *([] if os.name == 'nt' else ['folder']), 'look']
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='Windows cannot open a folder to sync it')
+def test_locked_test_accepts_only_an_unsupported_folder_sync(tmp_path, monkeypatch):
+    def refuse(number):
+        def fsync(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(number, os.strerror(number))
+        return fsync
+
+    monkeypatch.setattr(os, 'fsync', refuse(errno.EINVAL))
+    assert run_locked_test(tmp_path, 'd' * 64, lambda: {'ran': True})['result'] == {'ran': True}
+    monkeypatch.setattr(os, 'fsync', refuse(errno.EIO))
+    with pytest.raises(OSError, match=os.strerror(errno.EIO)):
+        run_locked_test(tmp_path, 'e' * 64, lambda: pytest.fail('looked without a durable receipt'))
 
 
 def test_schemas_render_and_committed_copies_are_current():

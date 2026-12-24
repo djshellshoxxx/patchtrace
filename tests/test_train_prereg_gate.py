@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 
 import pytest
 
@@ -21,6 +22,7 @@ def lock(tmp_path):
     qa = tmp_path / 'qa.md'
     qa.write_text(f'| C9-PREREG-v1 | {digest} | 2000-01-01 | Owner approved |\n', encoding='utf-8')
     (tmp_path / 'corpus').mkdir()
+    (tmp_path / 'rows').mkdir()
     return protocol, qa, digest
 
 
@@ -29,7 +31,8 @@ def no_inputs(monkeypatch):
     monkeypatch.setattr(T, '_inputs', lambda *_: pytest.fail('evaluation inputs opened'))
 
 
-def request(tmp_path, lock, *extra, command='run', prereg=True, inputs=('--rows', 'rows')):
+def request(tmp_path, lock, *extra, command='run', prereg=True, inputs=None):
+    inputs = ('--rows', str(tmp_path / 'rows')) if inputs is None else inputs
     names = [command, *inputs, '--out', str(tmp_path / 'out'), '--qa', str(lock[1])]
     return [*names, *(['--prereg', str(lock[0])] if prereg else []), *extra]
 
@@ -97,6 +100,75 @@ def test_malformed_final_request_does_not_spend_the_look(tmp_path, lock, no_inpu
 def test_wrong_input_mode_does_not_spend_the_look(tmp_path, lock, capsys, inputs):
     refused(final(tmp_path, lock, inputs=inputs), capsys, 'PT-KA-EVAL')
     assert not receipts(tmp_path)
+
+
+@pytest.mark.parametrize('blocker', ['folder', 'dangling-link', 'read-only-file', 'read-only-folder'])
+@pytest.mark.parametrize('name', ['report.json', 'report.md', 'artifact.dev-only.json'])
+def test_output_that_cannot_be_written_does_not_spend_the_look(tmp_path, lock, no_inputs, capsys, name, blocker):
+    out = tmp_path / 'out'
+    out.mkdir()
+    if blocker.startswith('read-only') and getattr(os, 'geteuid', lambda: 1)() == 0:
+        pytest.skip('root ignores file modes')
+    if blocker == 'folder':
+        (out / name).mkdir()
+    elif blocker == 'dangling-link':
+        try:
+            (out / name).symlink_to(tmp_path / 'nowhere' / name)
+        except OSError:
+            pytest.skip('symbolic links are not available')
+    elif blocker == 'read-only-file':
+        (out / name).write_bytes(b'earlier result')
+        (out / name).chmod(0o444)
+    elif os.name == 'nt':
+        pytest.skip('Windows folders have no write mode')
+    else:
+        out.chmod(0o555)
+    before = sorted(p.name for p in out.iterdir())
+    try:
+        refused(final(tmp_path, lock, '--artifact'), capsys)
+        assert not receipts(tmp_path) and sorted(p.name for p in out.iterdir()) == before
+        assert blocker != 'read-only-file' or (out / name).read_bytes() == b'earlier result'
+    finally:
+        out.chmod(0o755)
+
+
+def test_output_check_leaves_an_earlier_report_and_no_probe_file(tmp_path, lock, monkeypatch, capsys):
+    out = tmp_path / 'out'
+    out.mkdir()
+    (out / 'report.json').write_bytes(b'earlier result')
+    seen = []
+
+    def crash(_args):
+        seen.append({p.name: p.read_bytes() for p in out.iterdir()})
+        raise T.TrainError('PT-KA-EVAL', 'bad rows')
+
+    monkeypatch.setattr(T, '_inputs', crash)
+    refused(final(tmp_path, lock), capsys, 'PT-KA-EVAL')
+    assert seen == [{'report.json': b'earlier result'}]
+
+
+@pytest.mark.parametrize('option', ['--rows', '--labels', '--outputs', '--merge', '--aggregate'])
+@pytest.mark.parametrize('wrong', ['missing', 'wrong-type'])
+def test_mistyped_input_path_does_not_spend_the_look(tmp_path, lock, no_inputs, capsys, option, wrong):
+    folder, file = tmp_path / 'rows', tmp_path / 'merge.json'
+    file.write_text('{}', encoding='utf-8')
+    given = {'--rows': {'--rows': folder}, '--labels': {'--labels': folder, '--outputs': folder},
+             '--merge': {'--merge': file, '--aggregate': file}}
+    given['--outputs'], given['--aggregate'] = given['--labels'], given['--merge']
+    paths = dict(given[option])
+    paths[option] = tmp_path / 'mistyped' if wrong == 'missing' else (file if paths[option] == folder else folder)
+    assert T.main(final(tmp_path, lock, inputs=[str(x) for pair in paths.items() for x in pair])) == T.BLOCKED
+    error = json.loads(capsys.readouterr().err)
+    assert error['code'] == 'PT-KA-BLOCKED' and option in error['error']
+    assert not receipts(tmp_path) and not (tmp_path / 'out').exists()
+
+
+def test_input_check_opens_nothing_and_opened_input_spends_the_look(tmp_path, lock, capsys):
+    """Content is only seen after the receipt, so an empty or malformed input still costs the look."""
+    assert T.main(final(tmp_path, lock)) == T.BLOCKED                # an existing folder without feature rows
+    assert 'no tier-r-feature-rows/1 documents' in json.loads(capsys.readouterr().err)['error']
+    assert len(receipts(tmp_path)) == 1
+    assert 'already run' in refused(final(tmp_path, lock), capsys)
 
 
 def test_repository_root_is_this_checkout():

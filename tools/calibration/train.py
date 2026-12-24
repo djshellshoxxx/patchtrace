@@ -55,7 +55,9 @@ import datetime as dt
 import hashlib
 import json
 import math
+import os
 import sys
+import tempfile
 import warnings
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -797,7 +799,8 @@ def _write(path: Path, data: bytes) -> None:
 
 
 def _final_corpus_dir(args, only_shift: bool) -> Path:
-    """Check a final request before its receipt exists, so that a usage error cannot spend the single look."""
+    """Check the options and the corpus folder of a final request, before its receipt exists. `_run_final` then
+    checks the input and output paths, also before the receipt."""
     if only_shift or not args.prereg or args.smoke or args.unlocked_prereg:
         raise TrainError('PT-KA-LOCK', '--final-locked-test needs the run command with --prereg, and excludes '
                                        '--smoke and --unlocked-prereg')
@@ -810,6 +813,32 @@ def _final_corpus_dir(args, only_shift: bool) -> Path:
     if not root.is_dir():
         raise TrainError('PT-KA-LOCK', '--corpus-dir must be an existing folder; a new one would hide an earlier receipt')
     return root
+
+
+def _check_input_paths(args) -> None:
+    """Existence and type only. Nothing is listed or opened, so a wrong but existing path is found only after
+    the receipt and then costs the look."""
+    for option, kind in (('labels', 'folder'), ('outputs', 'folder'), ('rows', 'folder'),
+                         ('merge', 'file'), ('aggregate', 'file')):
+        given = getattr(args, option)
+        if given and not (Path(given).is_dir() if kind == 'folder' else Path(given).is_file()):
+            raise TrainError('PT-KA-BLOCKED', f'--{option} is not an existing {kind}: {given} '
+                                              '(the final run did not start)', BLOCKED)
+
+
+def _check_output_folder(args) -> None:
+    """Prove that the folder takes a new file and that no existing name blocks a report. This cannot rule out
+    a full disk or a later change of the folder."""
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(prefix='.write-check-', dir=out):
+        pass
+    for name in ('report.json', 'report.md', *(['artifact.dev-only.json'] if args.artifact else [])):
+        path = out / name
+        if path.is_file():
+            path.open('r+b').close()                          # needs write access, changes nothing
+        elif os.path.lexists(path):
+            raise TrainError('PT-KA-LOCK', f'{name} in the output folder is not a file that can be replaced')
 
 
 def _run(args, only_shift: bool = False) -> tuple[int, dict]:
@@ -842,14 +871,16 @@ def _run_final(args, root: Path, selection: PG.Selection) -> tuple[int, dict]:
         return {'code': code, 'summary': summary}
 
     try:
-        Path(args.out).mkdir(parents=True, exist_ok=True)      # an unusable output folder must not cost the look
+        _check_input_paths(args)
+        _check_output_folder(args)
         locked = run_locked_test(root, selection.sha, evaluate)
     except LockedTestError as exc:
         raise TrainError('PT-KA-LOCK', str(exc)) from None
     except OSError as exc:
         if looking:
             raise
-        raise TrainError('PT-KA-LOCK', f'cannot prepare the output folder or the receipt: {exc.strerror or exc}') from None
+        raise TrainError('PT-KA-LOCK', 'cannot use the input paths, the output folder or the receipt: '
+                                       f'{exc.strerror or exc}') from None
     return locked['result']['code'], {**locked['result']['summary'], 'locked_test_receipt': locked['receipt'],
                                       'locked_form': bool(args.locked_form)}
 
