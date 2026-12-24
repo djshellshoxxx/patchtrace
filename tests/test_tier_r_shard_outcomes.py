@@ -233,6 +233,72 @@ def test_nonpositive_evaluation_budget_is_a_usage_error(tmp_path, value, capsys)
     assert 'eval-timeout' in capsys.readouterr().err
 
 
+# ---- the time limit of the whole shard: the job cap must not end the run before the shard file is written ----
+
+class Clock:
+    """`time` for the shard: every command takes its own number of seconds, or its whole budget when that is less."""
+
+    def __init__(self, seconds):
+        self.now, self.seconds, self.budgets = 1000.0, seconds, []
+
+    def monotonic(self):
+        return self.now
+
+    def runner(self, argv, timeout, env):
+        needed = self.seconds[argv[3]]
+        self.budgets.append((argv[3], timeout))
+        self.now += min(needed, timeout)
+        return (0, '{"status":"ok"}', None) if needed <= timeout else (None, '', f'timeout after {timeout}s')
+
+
+def _limited(monkeypatch, seconds, limit):
+    monkeypatch.delenv('PATCHTRACE_TIER_R_NO_EVAL', raising=False)
+    clock = Clock(seconds)
+    monkeypatch.setattr(S, 'time', clock)
+    doc = S.run_shard(_budget_plan(3), 0, timeout=1000, eval_timeout=4000, runner=clock.runner, log=lambda _: None,
+                      time_limit=limit)
+    return clock, [(c['status'], c['reason']) for c in doc['cases']]
+
+
+def test_the_shard_time_limit_cuts_the_evaluation_budget(monkeypatch):
+    clock, rows = _limited(monkeypatch, {'mutate': 400, 'evaluate': 3900}, 5000)
+    assert clock.budgets == [('mutate', 1000)] * 3 + [('evaluate', 3800)] and clock.now == 6000
+    assert rows == [('ok', None)] * 3 + [
+        ('timeout', 'timeout after 3800s, all that was left of the shard time limit of 5000s (0 pairs)')]
+
+
+def test_a_command_without_time_left_is_not_started_and_the_shard_still_ends(monkeypatch):
+    clock, rows = _limited(monkeypatch, {'mutate': 900, 'evaluate': 1}, 1500)
+    assert clock.budgets == [('mutate', 1000), ('mutate', 600)]
+    unstarted = 'not started: the shard time limit of 1500s is used up'
+    assert rows == [('ok', None), ('timeout', 'timeout after 600s, all that was left of the shard time limit of 1500s'),
+                    ('timeout', unstarted), ('timeout', f'{unstarted} (0 pairs)')]
+
+
+def test_without_a_time_limit_every_budget_stays_its_own(monkeypatch):
+    clock, rows = _limited(monkeypatch, {'mutate': 900, 'evaluate': 3900}, None)
+    assert clock.budgets == [('mutate', 1000)] * 3 + [('evaluate', 4000)] and rows == [('ok', None)] * 4
+
+
+@pytest.mark.parametrize('value', ['0', '-300'])
+def test_nonpositive_time_limit_is_a_usage_error(tmp_path, value, capsys):
+    plan_path = tmp_path / 'plan.json'
+    plan_path.write_text(json.dumps(_budget_plan(1)), encoding='utf-8')
+    assert S.main(['run-shard', '--plan', str(plan_path), '--shard', '0', '--out', str(tmp_path / 's'),
+                   f'--time-limit={value}']) == S.USAGE
+    assert '--time-limit must be' in capsys.readouterr().err
+
+
+def test_the_time_limit_option_reaches_the_commands(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv('PATCHTRACE_TIER_R_NO_EVAL', '1')
+    plan_path, seen = tmp_path / 'plan.json', {}
+    plan_path.write_text(json.dumps(_budget_plan(1)), encoding='utf-8')
+    monkeypatch.setattr(S, 'default_runner', _budget_runner(seen, 1))
+    assert S.main(['run-shard', '--plan', str(plan_path), '--shard', '0', '--out', str(tmp_path / 's'),
+                   '--timeout', '900', '--time-limit', '300']) == S.OK
+    assert 200 < seen['mutate'][0] <= 300
+
+
 # ---- noise controls: a variant without a pair is blocked, failed or identical, and only the last one is no problem ----
 
 GCC = [f'mingw-gcc-{a} vs mingw-gcc-{b}' for a, b in F.NOISE_OPT_PAIRS]

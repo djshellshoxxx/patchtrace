@@ -521,9 +521,13 @@ def _report_problem(case_id: str, status: str, detail: str | None, stderr: str, 
 def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner: Runner | None = None,
               python: str | None = None, scratch: Path | None = None, engines: Sequence[str] | None = None,
               verify_plan: bool = True, log: Callable[[str], None] | None = None,
-              eval_timeout: int | None = None, artifacts_dir: Path | None = None) -> dict:
-    if eval_timeout is not None and eval_timeout <= 0:
-        raise ShardError('--eval-timeout must be a positive number of seconds')
+              eval_timeout: int | None = None, artifacts_dir: Path | None = None, time_limit: int | None = None) -> dict:
+    """Run every case of the shard, then the engines over what they built. `time_limit` bounds all commands together, so a
+    caller with a hard cap of its own still gets the shard document: it is made after the last command."""
+    ends = None if time_limit is None else time.monotonic() + time_limit
+    for option, value in (('--eval-timeout', eval_timeout), ('--time-limit', time_limit)):
+        if value is not None and value <= 0:
+            raise ShardError(f'{option} must be a positive number of seconds')
     if artifacts_dir is not None:
         artifacts_dir = _outside_tier_w(artifacts_dir)
     runner = runner or default_runner       # looked up at call time so tests and callers can substitute it
@@ -536,6 +540,16 @@ def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner:
     steps_by_case = [(case_id, case_steps(case_id)) for case_id in entry['cases']]
     py = python or sys.executable
     engines = list(engines or plan['engines'])
+
+    def call(argv: list[str], budget: int) -> tuple[int | None, str, str | None, str]:
+        left = budget if ends is None else int(ends - time.monotonic())
+        if left <= 0:
+            return None, '', f'not started: the shard time limit of {time_limit}s is used up', ''
+        rc, out, reason, err = _call(runner, argv, min(budget, left), env)
+        if rc is None and left < budget:
+            reason = f'{reason}, all that was left of the shard time limit of {time_limit}s'
+        return rc, out, reason, err
+
     with tempfile.TemporaryDirectory(prefix=f'tier-r-shard{shard}-') as tmp:
         scope = Path(scratch or tmp)
         env = _env(scope)
@@ -547,7 +561,7 @@ def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner:
         for case_id, steps in steps_by_case:
             status, detail, summary = 'ok', None, None
             for step in steps:
-                rc, out, reason, err = _call(runner, [py, '-m', 'tools.calibration.tier_r', *step], timeout, env)
+                rc, out, reason, err = call([py, '-m', 'tools.calibration.tier_r', *step], timeout)
                 parsed = _summary(out)
                 status = _classify(rc, reason, parsed, command=step[0])
                 detail = None
@@ -579,7 +593,7 @@ def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner:
                         '--jobs', jobs]
                 if artifacts_dir is not None:
                     argv += ['--outputs', str(scope / 'known-answer' / 'outputs' / engine)]
-                rc, out, reason, err = _call(runner, argv, budget, env)
+                rc, out, reason, err = call(argv, budget)
                 known = len(reports)
                 if rc is None:
                     reason = f'{reason} ({len(built)} pairs)'
@@ -863,6 +877,9 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument('--timeout', type=int, default=DEFAULT_TIMEOUT, help='seconds per case')
     r.add_argument('--eval-timeout', type=int,
                    help=f'seconds per engine evaluation (default: {EVAL_PAIR_SECONDS} per built pair, at least --timeout)')
+    r.add_argument('--time-limit', type=int,
+                   help='seconds for all commands of the shard together (default: no limit); a command that has no time left '
+                        'is reported as a timeout, and the shard file is still written')
     r.add_argument('--out', type=Path, required=True)
     r.add_argument('--collect-artifacts', action='store_true',
                    help='also write the scored labels and normalized outputs to <out>/training/shard-<i>')
@@ -906,7 +923,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             plan = _plan_from_args(args)
             sets = args.out / 'training' / f'shard-{args.shard}' if args.collect_artifacts else None
             doc = run_shard(plan, args.shard, timeout=args.timeout, eval_timeout=args.eval_timeout,
-                            verify_plan=args.plan is not None, artifacts_dir=sets)
+                            verify_plan=args.plan is not None, artifacts_dir=sets, time_limit=args.time_limit)
             path = write_shard(doc, args.out)
             bad = [c['id'] for c in doc['cases'] if c['status'] in ('failed', 'timeout')]
             blocked = [c['id'] for c in doc['cases'] if c['status'] == 'blocked']

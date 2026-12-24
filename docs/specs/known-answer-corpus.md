@@ -385,8 +385,13 @@ successful output transfer, training acceptance or calibration accuracy.
 the shard built, so the case budget does not bound it. Its budget is `--eval-timeout` when given, otherwise 30 seconds for
 each label document in the shard store and never less than `--timeout`. A non-positive value is a usage error (exit 2).
 An evaluation that exceeds its budget still ends as `timeout`, reaches the shard and merge exit status, credits no
-metrics, and its reason names the number of pairs. The job-level `timeout-minutes` stays the outer bound. No report field
-or contract version changes.
+metrics, and its reason names the number of pairs. No report field or contract version changes.
+
+`run-shard --time-limit` bounds all commands of the shard together; without it there is no such bound. A command gets the
+smaller of its own budget and the time that is left, and its reason says when the shard limit cut it. With no time left a
+command is not started and is recorded as `timeout` with that reason. The shard file is written after the last command, so
+the workflow passes the job's `timeout-minutes` less the time already used and a reserve of 10 minutes: a slow shard then
+ends with a file that says what timed out, not with a cancelled job and no file.
 
 `evaluate --jobs N` (1 to 32, default 1) runs N pairs of one engine at once. Answers are scored and retained by one
 consumer in `pair_id` order, so the report and the retained outputs are the same for every N. A shard uses 4 jobs, or
