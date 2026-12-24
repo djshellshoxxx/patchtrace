@@ -31,6 +31,7 @@ class Reconciliation:
     alternatives: tuple[AlternativeMatch, ...] = ()
     alternative_rank: int | None = None
     disagreement_kind: str | None = None  # conflicting-endpoints | matches-alternative-rank-N
+    manual: bool = False  # additive: the endpoints are an analyst correction, not a Ghidriff pairing; attribution only
 
 
 @dataclass(frozen=True)
@@ -75,10 +76,12 @@ def reconcile(matches: Iterable[FunctionMatch], secondary: SecondaryMatchSet) ->
         if is_abstention(match):  # A-32: Ghidriff claimed several counterparts; no endpoint pair to compare
             rows.append(Reconciliation(match.id, 'not-comparable', None, None, (), 'Ghidriff abstained: one-to-many'))
             continue
+        manual = match.manual
+        owner = 'analyst correction' if manual else 'Ghidriff match'
         ends = _endpoints(match)
         if ends is None:
             rows.append(Reconciliation(match.id, 'not-comparable', None, None, (),
-                                       'Ghidriff match is many-to-many or has an unparsable address'))
+                                       f'{owner} is many-to-many or has an unparsable address', manual=manual))
             continue
         older, newer = ends
         related = {id(r): r for r in by_older.get(older, []) + by_newer.get(newer, [])}
@@ -88,19 +91,21 @@ def reconcile(matches: Iterable[FunctionMatch], secondary: SecondaryMatchSet) ->
         used.update(related)
         if not candidates:
             rows.append(Reconciliation(match.id, 'absent', older, newer, (),
-                                       f'{secondary.engine} has no record for these addresses'))
+                                       f'{secondary.engine} has no record for these addresses', manual=manual))
         elif all((r.older_address, r.newer_address) == (older, newer) for r in candidates):
             rows.append(Reconciliation(match.id, 'agreement', older, newer, candidates,
-                                       f'{secondary.engine} pairs the same endpoints (agreement, not proof)'))
+                                       f'{secondary.engine} pairs the same endpoints (agreement, not proof)',
+                                       manual=manual))
         else:
             rank = min((a.rank for a in alts if (a.candidate.older_address, a.candidate.newer_address) ==
                         (older, newer)), default=None)
             kind = 'conflicting-endpoints' if rank is None else f'matches-alternative-rank-{rank}'
             note = f'{secondary.engine} pairs at least one endpoint differently'
             if rank is not None:
-                note += f'; the Ghidriff pairing equals its alternative rank {rank}'
+                note += (f'; the {"analyst correction" if manual else "Ghidriff pairing"} equals its alternative '
+                         f'rank {rank}')
             rows.append(Reconciliation(match.id, 'disagreement', older, newer, candidates, note,
-                                       alts, rank, kind))
+                                       alts, rank, kind, manual))
             continue
         rows[-1] = replace(rows[-1], alternatives=alts)
     only = tuple(r for r in secondary.matches if id(r) not in used)
