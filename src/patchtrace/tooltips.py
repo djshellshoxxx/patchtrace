@@ -717,7 +717,7 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Adds saved notes to the report.', 'Notes stored in this project.'),
     'export.selected_only': _e(
         'Restrict the report to the findings currently selected.', 'Produces a focused report.',
-        'Excludes other findings.', availability='Needs findings selected in the main window.'),
+        'Excludes other findings, and matches that no selected finding cites.', availability='Needs findings selected in the main window.'),
     'export.preview': _e(
         'Read-only preview of the exact report.', 'You review what will be written.',
         'Nothing changes. Absolute source paths are redacted and raw provider responses excluded.',

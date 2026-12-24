@@ -402,7 +402,7 @@ def _check_destination(project: ComparisonProject, destination: Path, root: Path
 
 
 def _smaller_report(version: int, format: str, include_code: bool) -> str:
-    """The step that helps. Report v2 without code shortens its match list to fit, so it always has a way out."""
+    """The step that helps next. Report v2 without code shortens its match list, so only the other parts can still be too large."""
     if version == 1:
         return 'choose Report v2 (--report-version 2) without function code, which shortens its match list to fit'
     if include_code:
