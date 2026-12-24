@@ -2868,9 +2868,10 @@ class MainWindow(QMainWindow):
             if run.error:  # a partial quarantine is a completed run with a note; the analyst must see it
                 self.job_label.setText('Note · ' + run.error)
                 self.logs.appendPlainText('NOTE: ' + run.error)
-                self.statusBar().showMessage(run.error)
             if run.findings:
                 self.findings_list.setCurrentRow(self.findings_list.count() - len(run.findings))
+            if run.error:
+                self.statusBar().showMessage(run.error)  # last: the selection change can report a kept draft
 
     def start_job(self, title, task, complete):
         if self.worker:
