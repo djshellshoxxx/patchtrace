@@ -11,6 +11,7 @@ from test_buildenv_support import detects, fingerprint_of, pair_fingerprints
 from patchtrace.buildenv import preflight
 from patchtrace.buildenv.copy import TEACH
 from patchtrace.buildenv.delta import compute_delta
+from patchtrace.buildenv.fingerprint import build_fingerprint
 from patchtrace.intelligence.tools import diec
 
 CLEAN = build_with_facts(BuildSpec(rich=None))
@@ -57,6 +58,44 @@ def test_one_sided_packing_warns_once(tmp_path):
     assert ('packed-one-side', 'newer') in one and ('packed', 'newer') in one
     both = warnings_for(tmp_path, older_die=packed, newer_die=packed)
     assert not any(code == 'packed-one-side' for code, _ in both)
+
+
+def test_a_packer_signature_says_nothing_about_a_file_detect_it_easy_did_not_read(tmp_path):
+    packed = detects(('packer', 'UPX', '3.96'))
+    found = warnings_for(tmp_path, newer_die=packed)   # the older file has no Detect It Easy result
+    assert found[('packed', 'newer')].severity == 'caution' and ('packed-one-side', 'newer') not in found
+    mirrored = warnings_for(tmp_path, older_die=packed)
+    assert ('packed', 'older') in mirrored and ('packed-one-side', 'older') not in mirrored
+    # A run that finished and found nothing did read the file.
+    assert warnings_for(tmp_path, older_die=detects(), newer_die=packed)[('packed-one-side', 'newer')].basis == ('diec',)
+
+
+def test_a_failed_or_cut_detect_it_easy_run_is_not_a_clean_file(tmp_path):
+    newer = fingerprint_of(tmp_path, CLEAN, 'newer', detects(('packer', 'UPX', '3.96')))
+    older = fingerprint_of(tmp_path, CLEAN, 'older', detects(('compiler', 'GCC', '10')))
+
+    def one_sided(side):
+        return any(w.code == 'packed-one-side' for w in compute_delta(side, newer).preflight)
+    failed = build_fingerprint(older.artifact_sha256, 'older', pe=older.pe,
+                               die=older.die.model_copy(update={'status': 'timeout', 'cache_key': None}))
+    assert one_sided(older) and not one_sided(failed)
+    assert not one_sided(older.model_copy(update={'anomalies': ('die-truncated',)}))
+
+
+def test_a_layout_hint_needs_readable_headers_on_the_other_side(tmp_path):
+    newer = fingerprint_of(tmp_path, UPX_LAYOUT, 'newer')
+    older = fingerprint_of(tmp_path, CLEAN, 'older')
+    [found] = [w for w in compute_delta(older, newer).preflight if w.code == 'packed-one-side']
+    assert found.basis == ('sections',)
+    unreadable = build_fingerprint(older.artifact_sha256, 'older', pe=None)
+    codes = {(w.code, w.side) for w in compute_delta(unreadable, newer).preflight}
+    assert ('packed', 'newer') in codes and ('packed-one-side', 'newer') not in codes
+
+
+def test_only_one_file_looks_packed_is_not_said_when_the_other_has_a_weak_hint(tmp_path):
+    found = warnings_for(tmp_path, older_pe=UPX_NAME_ONLY, newer_pe=UPX_LAYOUT)
+    assert found[('packed', 'older')].severity == 'notice' and found[('packed', 'newer')].severity == 'caution'
+    assert ('packed-one-side', 'newer') not in found
 
 
 def test_medium_layout_hint_is_a_caution_and_a_name_hint_only_a_notice(tmp_path):

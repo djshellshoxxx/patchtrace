@@ -11,7 +11,7 @@ Controls:
 
 The build facts table has an entry for each fact on each side. A missing side is shown as missing. It is not treated as equal to the other side.
 
-Detect It Easy results are a tool's identification. The panel notes when it has not run on both files, or when the two results come from different tool setups. Those notes mean the comparison is partial.
+Detect It Easy results are a tool's identification. The panel notes when it has not run on both files, or when the two results come from different tool setups. Those notes mean the comparison is partial. The caution that only one file looks packed appears only when the same kind of check also read the other file.
 
 A difference in build facts can explain some code changes without a source edit. It does not show which function changed for that reason. Identical facts do not prove identical compiler options.
 

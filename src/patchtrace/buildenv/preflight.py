@@ -39,13 +39,18 @@ def _signature_facts(fp: BuildFingerprint, key: str, types: frozenset[str]) -> l
     return [f for f in fp.facts if f.key == key and f.certainty == 'signature' and f.raw_value('raw_type') in types]
 
 
+def _layout_hints(fp: BuildFingerprint) -> tuple[list[BuildFact], list[BuildFact]]:
+    """(every section-layout packer hint, the medium ones that raise a caution)."""
+    hints = [f for f in fp.facts if f.key == 'packer' and f.source == 'sections']
+    return hints, [f for f in hints if f.certainty == 'derived']
+
+
 def _packed(fp: BuildFingerprint) -> list[PreflightWarning]:
     side = fp.side
     found = _signature_facts(fp, 'packer', PACKED_TYPES)
     if found:
         return [_warning('packed', side, 'caution', 'packed', ('diec',), 'build.packed', name=_name(found[0]))]
-    hints = [f for f in fp.facts if f.key == 'packer' and f.source == 'sections']
-    strong = [f for f in hints if f.certainty == 'derived']
+    hints, strong = _layout_hints(fp)
     pick = (strong or hints)[:1]
     if not pick:
         return []
@@ -94,12 +99,22 @@ def _side_warnings(fp: BuildFingerprint) -> list[PreflightWarning]:
     return (_packed(fp) + _protected(fp) + _managed(fp) + _installer(fp) + _overlay(fp) + _heuristics(fp))
 
 
-def _one_sided_packing(found: dict[str, list[PreflightWarning]]) -> list[PreflightWarning]:
-    packed = [side for side in _SIDES if any(w.code == 'packed' and w.severity == 'caution' for w in found[side])]
+def _one_sided_packing(older: BuildFingerprint, newer: BuildFingerprint) -> list[PreflightWarning]:
+    """That only one file looks packed also says something about the other file. So the source that found the packer
+    must have read the other file too (a cut Detect It Easy result does not count), without any hint there."""
+    packed = [(fp, other) for fp, other in ((older, newer), (newer, older)) if _packed(fp)]
     if len(packed) != 1:
         return []
-    return [_warning('packed-one-side', packed[0], 'caution', 'packed-one-side', ('diec', 'sections'),
-                     'build.packed')]
+    fp, other = packed[0]
+    basis: list[FactSource] = []
+    if (_signature_facts(fp, 'packer', PACKED_TYPES) and other.die and other.die.produced()
+            and not {'die-truncated', 'facts-truncated'} & set(other.anomalies)):
+        basis.append('diec')
+    if _layout_hints(fp)[1] and other.pe is not None:
+        basis.append('sections')
+    if not basis:
+        return []
+    return [_warning('packed-one-side', fp.side, 'caution', 'packed-one-side', tuple(basis), 'build.packed')]
 
 
 def _pair_warnings(older: BuildFingerprint, newer: BuildFingerprint, toolchain: ToolchainVerdict,
@@ -123,6 +138,6 @@ def build_preflight(older: BuildFingerprint, newer: BuildFingerprint, toolchain:
                     basis: tuple[FactSource, ...]) -> tuple[PreflightWarning, ...]:
     """Cautions first, then notices; each group keeps the order older, newer, pair."""
     per_side = {fp.side: _side_warnings(fp) for fp in (older, newer)}
-    ordered = [w for side in _SIDES for w in per_side[side]] + _one_sided_packing(per_side) \
+    ordered = [w for side in _SIDES for w in per_side[side]] + _one_sided_packing(older, newer) \
         + _pair_warnings(older, newer, toolchain, reasons, toolchain_text, basis)
     return tuple(sorted(ordered, key=lambda w: w.severity != 'caution'))[:16]
