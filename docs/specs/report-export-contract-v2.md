@@ -242,3 +242,12 @@ Before A-8 every web address of the snapshot was removed by accident, so `urls` 
 `defanged` and `removed` now apply to every string that an analyst or a tool wrote: findings, notes, reasons, errors,
 optional sections and `unknowns`. Code, evidence text and advisory text keep theirs, and the row "Web addresses" says so. The
 optional sections and `unknowns` also pass the rules of A-7 and A-8, and `rules_applied` counts the markers of all of them.
+
+### A-10: "left out by choice" is not "none" (2026-12-24)
+
+A section that holds data but was unticked in the Export dialog reaches `build_report` as `SectionInputs.excluded` (key and
+number of stored records, including those a cap cut). `unknowns` then says `<section> left out by choice; the project holds
+N record(s).` in place of the sentence for a section without data, and the section's own notes and `truncated` record
+leave with it. Unticking Symbols now has an effect: the section is not rebuilt from the run, and the symbol keys of
+`analysis_runs[].settings` (mode, staged PDB names, input digest, launcher version, download consent) are left out too.
+The command line has no option to leave out a section. The contract fields do not change.

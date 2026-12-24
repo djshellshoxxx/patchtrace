@@ -734,7 +734,7 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Applied when the report is written; the preview shows the result.'),
     'export.sections': _e(
         'Optional Report v2 sections, each with the number of stored items.', 'Leave out what the reader does '
-        'not need.', 'Unchecked sections are not written. A section with no stored data is disabled with the reason.',
+        'not need.', 'Unchecked sections are left out and named as left out. A section with no stored data is disabled.',
         'Counts come from the secondary engines, advisories, pilot leads and PE files stored in this project.',
         availability='Needs Report v2.'),
     'export.accept': _e(

@@ -4,6 +4,7 @@ the preview can be built on a worker thread. The `ui.py` dialog only binds widge
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 
 from ..models import ComparisonProject
@@ -55,6 +56,12 @@ def _count(value) -> int:
         return 0
     rows = getattr(value, 'rows', None) or getattr(value, 'builds', None)
     return len(rows) if rows is not None else (len(value) if isinstance(value, tuple) else 1)
+
+
+def _note_key(note: str) -> str:
+    """The section a producer's note is about: `adapters` writes `<section key>: ...` or `<section key> (origin): ...`."""
+    match = re.match(r'([a-z_]+)(?: \([^()]*\))?: ', note)
+    return match[1] if match and match[1] in SECTION_LABELS else ''
 
 
 class ExportViewModel:
@@ -135,8 +142,14 @@ class ExportViewModel:
                        include_ordinal_index=include_ordinal_index)
 
     def sections_for_export(self) -> SectionInputs:
-        keep = {row.key for row in self.section_rows() if row.checked}
-        return replace(self._sections, **{key: None for key in SECTION_LABELS if key not in keep})
+        """The ticked sections. An unticked one leaves with its notes and its cut, and is named with its record count."""
+        rows = self.section_rows()
+        cut = {t.section: t.omitted_count for t in self._sections.truncated}
+        left_out = {row.key: row.count + cut.get(row.key, 0) for row in rows if row.enabled and not row.checked}
+        return replace(self._sections, **{row.key: None for row in rows if not row.checked},
+                       truncated=tuple(t for t in self._sections.truncated if t.section not in left_out),
+                       unknowns=tuple(u for u in self._sections.unknowns if _note_key(u) not in left_out),
+                       excluded=tuple(left_out.items()))
 
     def export_kwargs(self, **choices) -> dict:
         """Keyword arguments for `ProjectService.export_report` (the dialog adds format and destination)."""

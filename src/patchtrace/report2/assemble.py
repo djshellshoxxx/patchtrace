@@ -34,6 +34,8 @@ _ABSENT = {
     'advisories': 'Advisories not included: none were fetched or supplied.',
     'leads': 'Leads not included: no lead input was supplied.',
 }
+_NAMES = {'engine_evidence': 'Cross-engine evidence', 'series': 'Series context', 'unified_result': 'Unified result reference',
+          'build_facts': 'Build facts', 'symbols': 'Symbol mode', 'advisories': 'Advisories', 'leads': 'Leads'}
 
 
 def _cap(key: str | None, section: str | None) -> tuple[bool, int]:
@@ -125,8 +127,10 @@ def _dumped(section):
     return [v.model_dump() for v in section] if isinstance(section, list) else section and section.model_dump()
 
 
-def _absent_notes(found: dict) -> list[str]:
-    return [_ABSENT[key] for key in SECTION_KEYS if found[key] is None]
+def _absent_notes(found: dict, excluded: dict[str, int]) -> list[str]:
+    """Why each missing section is missing: left out by the analyst, or nothing stored."""
+    return [f'{_NAMES[key]} left out by choice; the project holds {excluded[key]} record{"s" * (excluded[key] != 1)}.'
+            if key in excluded else _ABSENT[key] for key in SECTION_KEYS if found[key] is None]
 
 
 def build_report(snapshot: dict, *, include_code: bool, include_notes: bool, sections: SectionInputs | None = None,
@@ -137,7 +141,7 @@ def build_report(snapshot: dict, *, include_code: bool, include_notes: bool, sec
     data['change_ranking'] = _ranking(data['change_ranking'])
     found = _with_policy(sections, profile)
     notes = [_addresses(_clean(u, profile.name == 'share'), profile.urls) for u in sections.unknowns]
-    unknowns = [*_absent_notes(found), *(text.normalize_text(u, max_chars=text.CAP_NAME) for u in notes)]
+    unknowns = [*_absent_notes(found, dict(sections.excluded)), *(text.normalize_text(u, max_chars=text.CAP_NAME) for u in notes)]
     present = sorted([k for k in SECTION_KEYS if found[k] is not None]
                      + (['change_ranking'] if data['change_ranking'] is not None else []))
     return Report2(

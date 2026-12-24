@@ -14,6 +14,8 @@ from .render_md import render_md
 from .sections import refuse
 from .sections.symbols import build_symbols
 
+SYMBOL_SETTINGS = frozenset({'symbol_mode', 'allow_symbol_downloads', 'symbol_input_digest', 'launcher_version',
+                             'staged_symbols'})
 RENDERERS = {'json': render_json, 'md': render_md, 'html': render_html}
 
 
@@ -28,12 +30,21 @@ class _LatestRun:
         return self._settings
 
 
+def _without_symbols(snapshot: dict) -> dict:
+    """The v1 key `analysis_runs[].settings` repeats the symbol mode and the PDB names of the section."""
+    runs = [{**run, 'settings': {k: v for k, v in run['settings'].items() if k not in SYMBOL_SETTINGS}}
+            for run in snapshot['analysis_runs']]
+    return {**snapshot, 'analysis_runs': runs}
+
+
 def render(project: ComparisonProject, format: str, snapshot: dict, *, include_code: bool, include_notes: bool,
            sections: SectionInputs | None, profile: RedactionProfile, calibration_profile: str | None = None,
            generated_at: str | None = None) -> tuple[str, dict]:
     """(rendered text, finalized report dict). `snapshot` was built with the profile's effective flags."""
     sections = sections or SectionInputs()
-    if sections.symbols is None:
+    if 'symbols' in dict(sections.excluded):
+        snapshot = _without_symbols(snapshot)
+    elif sections.symbols is None:
         built = build_symbols(_LatestRun(project))
         sections = replace(sections, symbols=None if built is None else built.value)
     from .calibration_block import build_calibration_block
