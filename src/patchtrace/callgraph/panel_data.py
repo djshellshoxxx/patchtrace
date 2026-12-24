@@ -90,14 +90,15 @@ def seed_label(data: GraphData, spec: QuerySpec) -> str | None:
 
 
 def query(data: GraphData, spec: QuerySpec, cancel: Cancel) -> Neighbourhood | Failure | PanelFlag | None:
-    """Worker: the bounded neighbourhood of the seed row. None means the seed has no node on this side, 'no-lists'
-    that no stored list names it (an import without callers has no node at all)."""
+    """Worker: the bounded neighbourhood of the seed row. None means the seed has no function on this side; a flag says
+    why it has no node: no entry that was read names it (an import has no node of its own)."""
     label = seed_label(data, spec)
     if label is None:
         return None
     try:
-        if label not in data.snapshot.side(spec.side).by_label and not _named(data.snapshot, spec.side, label, cancel):
-            return 'no-lists'
+        if (label not in data.snapshot.side(spec.side).by_label
+                and (missing := _why_empty(data.snapshot, spec, label, cancel)) != 'not-tied'):
+            return missing
         focus = find_node(data.snapshot, spec.side, label)
         view = neighbourhood(data.snapshot, spec.side, [focus.id], spec.direction, spec.depth,
                              NEIGHBOUR_NODES, NEIGHBOUR_EDGES, cancel)
@@ -107,7 +108,7 @@ def query(data: GraphData, spec: QuerySpec, cancel: Cancel) -> Neighbourhood | F
         pairings = {n.id: _pairing(data.snapshot, spec.side, n.id) for n in view.nodes}
         rows, total = neighbour_rows(view, focus.id, delta=delta, pairings=pairings)
         view = _only(view, {focus.id, *(row.node_id for row in rows)})  # the diagram and export show what the table lists
-        empty = None if rows else 'all-hidden' if hidden else _why_empty(data.snapshot, spec, focus.id, label, cancel)
+        empty = None if rows else 'all-hidden' if hidden else _why_empty(data.snapshot, spec, label, cancel)
         diagram = _diagram(view, focus.id, cancel)
     except GraphError as exc:
         return Failure(exc.code, exc.message)
@@ -128,24 +129,34 @@ def _pairing(snapshot: CallSnapshot, side: Side, node_id: str) -> Pairing:
     return partner(snapshot, side, node_id)
 
 
-def _named(snapshot: CallSnapshot, side: Side, label: str, cancel: Cancel) -> set[QueryDirection]:
-    """The directions in which a stored list names `label`, also where the entry never became an edge."""
-    found: set[QueryDirection] = set()
-    for claim in GhidriffListSource(snapshot.data).claims(side, cancel):
+def _named(snapshot: CallSnapshot, side: Side, label: str,
+           cancel: Cancel) -> tuple[set[QueryDirection], set[QueryDirection]]:
+    """The directions in which a stored list names `label`: in entries the graph read, also where they never became an
+    edge, and in entries past its cap. The cap counts the entries of both sides, the older ones first."""
+    source = GhidriffListSource(snapshot.data)
+    before = 0 if side == 'older' else sum(1 for _ in source.claims('older', cancel))
+    read: set[QueryDirection] = set()
+    unread: set[QueryDirection] = set()
+    for number, claim in enumerate(source.claims(side, cancel), before):
+        found = read if number < snapshot.claims else unread
         found |= {d for d, name in (('in', claim.callee), ('out', claim.caller)) if sanitize(name) == label}
-    return found
+    return read, unread
 
 
-def _why_empty(snapshot: CallSnapshot, spec: QuerySpec, focus: str, label: str, cancel: Cancel) -> PanelFlag:
-    """What the status line may say about a query without neighbours: names that are stored are never denied."""
+def _why_empty(snapshot: CallSnapshot, spec: QuerySpec, label: str, cancel: Cancel) -> PanelFlag:
+    """What the status line may say about a query without neighbours: names that are stored are never denied, and
+    entries the cap left out are not blamed on the function."""
+    read, unread = _named(snapshot, spec.side, label, cancel)
     graph = snapshot.side(spec.side)
-    position = graph.index[focus]
-    named = _named(snapshot, spec.side, label, cancel)
-    named |= {d for d, linked in (('in', graph.graph.predecessors(position)), ('out', graph.graph.successors(position)))
-              if len(linked)}
-    if not named:
+    for position in graph.by_label.get(label, ()):
+        read |= {d for d, linked in (('in', graph.graph.predecessors(position)),
+                                     ('out', graph.graph.successors(position))) if len(linked)}
+    chosen = {'in', 'out'} if spec.direction == 'both' else {spec.direction}
+    if not read | unread:
         return 'no-lists'
-    if spec.direction == 'both' or spec.direction in named:
+    if chosen & unread:
+        return 'not-read'
+    if chosen & read:
         return 'not-tied'
     return 'no-callers' if spec.direction == 'in' else 'no-callees'
 

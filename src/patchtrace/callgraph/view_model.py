@@ -11,6 +11,7 @@ from typing import Literal
 from .contracts import GraphNode, GraphView, Pairing
 from .contracts_delta import CallDelta, CalleeChange, ChangeClass, EntryDistance, GraphLead
 from .query import CAPPED_VIEW_NOTE, MAX_DEPTH, NEIGHBOURS_PER_NODE
+from .snapshot import MAX_CLAIMS
 from .text import one_line, sanitize
 
 ROW_CAP = 100_000  # E7
@@ -40,13 +41,15 @@ STATE_TEXT: dict[str, str] = {
             'Call changes are shown only where both names appear in stored lists.'),
     'E14': ('All direct neighbours in this view are unresolved or imported names, hidden while Unresolved is off. '
             'Turn on Unresolved to see them.'),
-    'E15': ('No caller names are stored for this function on the selected side. Callee names are stored, but '
-            'Direction is set to Callers.'),
-    'E16': ('No callee names are stored for this function on the selected side. Caller names are stored, but '
-            'Direction is set to Callees.'),
+    'E15': ('No caller names are stored for this function on the selected side. Callee names are stored '
+            'under this name, but Direction is set to Callers.'),
+    'E16': ('No callee names are stored for this function on the selected side. Caller names are stored '
+            'under this name, but Direction is set to Callees.'),
     'E17': ('The stored call lists name this function, but no entry for the chosen Direction could be tied to another '
             'function: the function may call itself, or same-named functions cannot be told apart.'),
     'E18': 'Showing {n} of {m} changed functions; the Changes table is capped.',
+    'E19': ('Call-list entries that name this function for the chosen Direction were not read: the call graph stops at '
+            f'{MAX_CLAIMS:,} entries, older side first, and this project has more.'),
 }
 FOOTER = ("Call lists are the distinct direct calls recorded by Ghidra's analysis. Jumps, calls through "
           'registers or tables, and the lists of unchanged functions are not included. Missing is unknown, '
@@ -67,10 +70,11 @@ DELTA_STATE_TEXT = {'compared': 'Compared', 'one-sided': 'Listed on one side onl
 ADDED, REMOVED = frozenset({'added-call', 'call-to-new-function'}), frozenset({'removed-call', 'callee-deleted'})
 
 PanelFlag = Literal['no-project', 'no-comparison', 'loading', 'cancelled', 'failed', 'stale', 'not-in-set',
-                    'no-lists', 'all-hidden', 'no-callers', 'no-callees', 'not-tied', 'too-large', 'capped',
-                    'raw-missing', 'raw-absent', 'no-instruction-data']
+                    'no-lists', 'all-hidden', 'no-callers', 'no-callees', 'not-tied', 'not-read', 'too-large',
+                    'capped', 'raw-missing', 'raw-absent', 'no-instruction-data']
 # Why a finished query has no neighbour to show; at most one is set.
-EMPTY_FLAGS: frozenset[PanelFlag] = frozenset({'no-lists', 'all-hidden', 'no-callers', 'no-callees', 'not-tied'})
+EMPTY_FLAGS: frozenset[PanelFlag] = frozenset(
+    {'no-lists', 'all-hidden', 'no-callers', 'no-callees', 'not-tied', 'not-read'})
 
 
 @dataclass(frozen=True)
@@ -92,7 +96,7 @@ class PanelState:
 _HEADLINES: tuple[tuple[PanelFlag, str], ...] = (
     ('no-project', 'E0'), ('no-comparison', 'E1'), ('loading', 'E2'), ('cancelled', 'E8'), ('failed', 'E9'),
     ('stale', 'E10'), ('not-in-set', 'E4'), ('no-lists', 'E5'), ('all-hidden', 'E14'), ('no-callers', 'E15'),
-    ('no-callees', 'E16'), ('not-tied', 'E17'), ('too-large', 'E11'), ('capped', 'E7'))
+    ('no-callees', 'E16'), ('not-tied', 'E17'), ('not-read', 'E19'), ('too-large', 'E11'), ('capped', 'E7'))
 _NOTES: tuple[tuple[PanelFlag, str], ...] = (('raw-missing', 'E6'), ('raw-absent', 'E13'),
                                               ('no-instruction-data', 'E12'))
 

@@ -12,15 +12,16 @@ from callgraph_graph_support import project_and_raw
 from test_ui_graph_panel import FakeProject, select_change, settle, start, status
 
 from patchtrace.callgraph import panel_data as pd
-from patchtrace.callgraph import panel_qt
+from patchtrace.callgraph import panel_qt, snapshot
 
 NOTHING = 'No caller or callee names are stored for this function'
 NO_CALLERS = 'No caller names are stored for this function'
 NO_CALLEES = 'No callee names are stored for this function'
 HIDDEN = 'All direct neighbours in this view are unresolved or imported names'
 UNTIED = 'no entry for the chosen Direction could be tied to another function'
+UNREAD = 'Call-list entries that name this function for the chosen Direction were not read'
 CAPPED = 'The view is capped; some nodes or edges may be omitted.'
-STATEMENTS = (NOTHING, NO_CALLERS, NO_CALLEES, HIDDEN, UNTIED)
+STATEMENTS = (NOTHING, NO_CALLERS, NO_CALLEES, HIDDEN, UNTIED, UNREAD)
 
 # What the stored lists name: resolved functions, names without a record, imports, or more names than one query shows
 # (they sort before the resolved ones, so the filter then hides everything the view holds).
@@ -57,6 +58,13 @@ def show(qtbot, controller, name, *, direction='both', unresolved=True, side='ne
     return status(controller)
 
 
+def stored_entries(project, side):
+    """The (caller, callee) names of one side's stored lists, in stored order."""
+    return [names for match in project.model.matches for record in getattr(match, side)
+            for names in [*((record.name, callee) for callee in record.callees),
+                          *((caller, record.name) for caller in record.callers)]]
+
+
 @pytest.fixture(scope='module')
 def every_shape():
     pairs = []
@@ -69,20 +77,37 @@ def every_shape():
     return project_of(pairs, [known])
 
 
+@pytest.mark.parametrize('read_share', [1, 0.6, 0.3], ids=['all-read', 'imports-cut', 'most-cut'])
 @pytest.mark.parametrize('unresolved', [True, False], ids=['unresolved-on', 'unresolved-off'])
 @pytest.mark.parametrize('direction', ['both', 'in', 'out'])
-def test_every_option_combination_says_only_what_the_stored_lists_support(qtbot, every_shape, direction, unresolved):
+def test_every_option_combination_says_only_what_the_stored_lists_support(qtbot, every_shape, monkeypatch, direction,
+                                                                          unresolved, read_share):
+    """`read_share` lowers the project-wide cap of the call graph (GL-01): it reads the older side first, so the cap
+    then falls among the newer entries, and what lies past it is stored but in no graph."""
+    entries, before = stored_entries(every_shape, 'newer'), len(stored_entries(every_shape, 'older'))
+    limit = int(len(entries) * read_share)
+    if limit < len(entries):
+        monkeypatch.setattr(snapshot, 'MAX_CLAIMS', before + limit)
     controller, *_ = start(qtbot, project=every_shape)
+    assert controller.data.snapshot.truncated == (limit < len(entries))
+
+    def named(name, entries):
+        callers = {caller for caller, callee in entries if callee == name}
+        callees = {callee for caller, callee in entries if caller == name}
+        return callers, callees, {'in': callers, 'out': callees, 'both': callers | callees}[direction]
     seen = set()
     for name, _external, callers, callees in SHAPES:
         line = show(qtbot, controller, name, direction=direction, unresolved=unresolved)
-        wanted = {'in': KINDS[callers], 'out': KINDS[callees], 'both': KINDS[callers] + KINDS[callees]}[direction]
-        in_view = sorted(set(wanted))[:64]  # one query lists at most 64 direct neighbours, by name
+        assert named(name, entries)[:2] == (set(KINDS[callers]), set(KINDS[callees]))
+        wanted, cut = named(name, entries[:limit])[2], named(name, entries[limit:])[2]
+        in_view = sorted(wanted)[:64]  # one query lists at most 64 direct neighbours, by name
         visible = [n for n in in_view if unresolved or n == 'Known1']
         if visible:
             expected = None
         elif in_view:
             expected = HIDDEN
+        elif cut:
+            expected = UNREAD
         elif not KINDS[callers] and not KINDS[callees]:
             expected = NOTHING
         else:
@@ -91,14 +116,15 @@ def test_every_option_combination_says_only_what_the_stored_lists_support(qtbot,
         found = controller.found
         assert sorted(row.name for row in (found.rows if found else ())) == visible, where
         assert [s for s in STATEMENTS if s in line] == ([expected] if expected else []), where
-        assert (CAPPED in line) == (len(set(wanted)) > 64), where
-        if found is None:  # an import that no list names has no node at all
-            assert name == 'Imp_none_none', where
+        assert 'could not be read' not in line, where
+        assert (CAPPED in line) == (found is not None and (len(wanted) > 64 or limit < len(entries))), where
+        if found is None:  # an import has a node only where an entry that was read names it
+            assert _external and not any(named(name, entries[:limit])[:2]), where
         else:
             assert found.focus_id in {n.id for n in found.view.nodes}, where
             assert 'layout seed' not in controller.panel.diagram_note.full_text(), where
         seen.add(expected)
-    assert seen == {None, NOTHING, *([] if unresolved else [HIDDEN]),
+    assert seen == {None, NOTHING, *([] if unresolved else [HIDDEN]), *([UNREAD] if limit < len(entries) else []),
                     *{'both': [], 'in': [NO_CALLERS], 'out': [NO_CALLEES]}[direction]}
 
 
@@ -125,6 +151,34 @@ def test_stored_names_that_lead_to_no_other_function_are_not_called_absent(qtbot
     for name, statement in expected.items():
         line = show(qtbot, controller, name, direction=direction, unresolved=unresolved)
         assert controller.found.rows == () and [s for s in STATEMENTS if s in line] == [statement], (name, line)
+
+
+@pytest.mark.parametrize('side', ['older', 'newer'])
+def test_entries_past_the_project_cap_are_not_blamed_on_the_function(qtbot, monkeypatch, side):
+    """Three functions that call each other, and an import they call: with the cap at the entries of F0, the lists of
+    F1 are stored and name ordinary functions, but no graph holds them."""
+    ring = [entry(f'F{k}', f'{0x1000 * (k + 1):x}', (f'F{(k + 1) % 3}', 'K.DLL::Imp'), (f'F{(k - 1) % 3}',))
+            for k in range(3)]
+    imported = entry('K.DLL::Imp', 'EXTERNAL:00000009', (), ('F1',))
+    project = project_of([(f, f) for f in (*ring[1:], imported)])
+    monkeypatch.setattr(snapshot, 'MAX_CLAIMS', 0 if side == 'older' else len(stored_entries(project, 'older')))
+    controller, *_ = start(qtbot, project=project)
+    for name, direction in product(('F1', 'K.DLL::Imp'), ('both', 'in', 'out')):
+        line = show(qtbot, controller, name, direction=direction, side=side)
+        expected = NO_CALLEES if (name, direction) == ('K.DLL::Imp', 'out') else UNREAD
+        assert [s for s in STATEMENTS if s in line] == [expected] and 'PT-GRAPH' not in line, (name, direction, line)
+    assert '250,000' in show(qtbot, controller, 'F1', side=side)
+
+
+def test_a_name_shared_with_another_function_is_not_stated_as_its_own(qtbot):
+    """Overloads share a full name: the callees stored under it are those of the other `ns::put`."""
+    put = entry('ns::put', '1000')
+    for other, direction, absent, present in (
+            (entry('ns::put', '7000', ('Leaf',)), 'in', NO_CALLERS, 'Callee names are stored under this name'),
+            (entry('ns::put', '7000', (), ('Leaf',)), 'out', NO_CALLEES, 'Caller names are stored under this name')):
+        controller, *_ = start(qtbot, project=project_of([(put, put)], [other]))
+        line = show(qtbot, controller, 'ns::put', direction=direction)
+        assert absent in line and present in line and 'names are stored, but' not in line, line
 
 
 def test_the_statement_is_about_the_selected_side(qtbot):

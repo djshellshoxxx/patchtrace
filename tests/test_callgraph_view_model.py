@@ -121,8 +121,8 @@ def test_tree_children_are_lazy_bounded_and_cycle_safe():
     ('no-project', 'E0'), ('no-comparison', 'E1'), ('loading', 'E2'), ('cancelled', 'E8'),
     ('failed', 'E9'), ('stale', 'E10'), ('not-in-set', 'E4'), ('no-lists', 'E5'),
     ('all-hidden', 'E14'), ('no-callers', 'E15'), ('no-callees', 'E16'), ('not-tied', 'E17'),
-    ('too-large', 'E11'), ('capped', 'E7')],
-    ids=['E0', 'E1', 'E2', 'E8', 'E9', 'E10', 'E4', 'E5', 'E14', 'E15', 'E16', 'E17', 'E11', 'E7'])
+    ('not-read', 'E19'), ('too-large', 'E11'), ('capped', 'E7')],
+    ids=['E0', 'E1', 'E2', 'E8', 'E9', 'E10', 'E4', 'E5', 'E14', 'E15', 'E16', 'E17', 'E19', 'E11', 'E7'])
 def test_every_headline_state_has_its_text(flag, key):
     state = vm.PanelState(frozenset({flag}), shown=3, total=9, code='PT-GRAPH-X', message='boom',
                           reason='run changed', nodes=2501)
@@ -138,7 +138,8 @@ def test_notes_follow_the_headline_and_headline_precedence():
 
 
 @pytest.mark.parametrize('flag, key', [('no-lists', 'E5'), ('all-hidden', 'E14'), ('no-callers', 'E15'),
-                                       ('no-callees', 'E16'), ('not-tied', 'E17'), ('too-large', 'E11')])
+                                       ('no-callees', 'E16'), ('not-tied', 'E17'), ('not-read', 'E19'),
+                                       ('too-large', 'E11')])
 def test_a_query_cap_is_stated_after_any_other_headline(flag, key):
     state = vm.PanelState(frozenset({flag, 'capped', 'no-instruction-data'}), nodes=2501, query_capped=True)
     headline, cap, note = vm.status_lines(state)
@@ -173,7 +174,7 @@ def test_status_keeps_hostile_error_text_plain_and_bounded():
 def test_footer_and_state_copy_exact():
     assert vm.STATE_TEXT['E0'] == 'Open a project to explore calls.'
     assert vm.FOOTER.endswith('Missing is unknown, not removed.')
-    assert set(vm.STATE_TEXT) == {f'E{i}' for i in range(19)} - {'E3'}  # the card defines no E3 text
+    assert set(vm.STATE_TEXT) == {f'E{i}' for i in range(20)} - {'E3'}  # the card defines no E3 text
 
 
 def test_entry_and_call_site_text():
