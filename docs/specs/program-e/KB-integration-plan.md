@@ -261,18 +261,19 @@ kb attach PROJECT --investigation INV [--repair] ; kb explain PROJECT --cve CVE 
 - `view_model.py` (Qt-free, banned-word swept, `secondary.evidence_view.sanitize_text` on every string) feeds `QAbstractTableModel`s with model-owned order (no proxy, no `ResizeToContents`, uniform row heights, `AccessibleTextRole` per cell with units spoken). Virtualization gate as C6: `data()` calls independent of row count at 10k and 100k leads.
 - `KbController(QObject)`: generation counters, `TaskThread` (no Qt parent, module `_LIVE_THREADS`), `shutdown()` sets cancel events and joins (no `terminate()`). Workers get immutable requests; index import uses its own workspace write connection; project create, attach and row publish run only in GUI-thread slots; late or wrong-project results are dropped.
 
-**States** (exact copy; `{}` is filled from data; all text is plain):
+**States** (exact copy; `{}` is filled from data; all text is plain). KB4, KB6 and KB8 follow SPEC-31-B B6.1 since 2026-12-24, which has
+their conditions and wins if they differ:
 | id | trigger | text |
 |---|---|---|
 | KB0 | no lead | "Type a KB number (KB5012345) or a CVE ID (CVE-2024-12345). Searching uses only advisory files already on this computer." |
 | KB1 | no documents | "No advisory documents are loaded, so nothing was searched. Import a saved CVRF or CSAF JSON file, or review a network plan." |
 | KB2 | searching | "Searching the local advisory index..." (indeterminate bar, Cancel) |
 | KB3 | found | coverage strip: "Checked {n} advisory documents ({first} to {last}); {f} unreadable. Nothing outside these documents was checked." |
-| KB4 | not found, complete | "{lead} was not found in the {n} documents checked ({first} to {last}). That does not mean it has no security updates; these documents do not list it." |
+| KB4 | not found, complete | "No usable row for {lead} was found in the documents checked. That does not mean it has no security updates." The lines for a lead whose rows are superseded, mentioned only or disputed are in [SPEC-31-B](../kb-cve/31-B-msrc-reverse-index.md) B6.1. |
 | KB5 | not found, partial | "{lead} was not found, but {f} of {n} requested documents could not be read, so this result may be incomplete." |
-| KB6 | several products | "This update applies to several products. Choose the product and architecture of the files you are analyzing." |
+| KB6 | several products | KB with undisputed fix rows for two or more products: "This update applies to several products. Choose the product and architecture of the files you are analyzing." Otherwise: "Several products are listed for this search. Choose the product and architecture of the files you are analyzing." |
 | KB7 | no filename | "The advisory does not name the changed file. Enter a file name such as clfs.sys, or choose two files you already have." |
-| KB8 | CVE not applicable | "Microsoft lists this CVE for other products only. It is left out of the leads for {product}." |
+| KB8 | CVE with a usable fix row for other products only | "In the documents checked, {CVE} has a usable current fix row for other products only.", then "Rows for other products are left out of the leads for {product}." A KB lead names its CVEs (B6.1). |
 | KB9 | pair blocked | the reason text below, adjacent to the disabled Create button |
 | KB10 | review plan (E1) | "Review before anything is downloaded: {n} requests to {hosts}. Files are checked against the expected SHA-256 and size and are never run." |
 | KB11 | acquiring (E1) | "Downloading {side}: {done} of {total}." Cancel: "Cancelling. The current request must finish; nothing is kept." |

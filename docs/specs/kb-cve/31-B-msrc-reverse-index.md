@@ -257,8 +257,11 @@ only if its condition holds:
 | the same, and rows for other products are disputed | also "Every current fix row that this search found for other products is disputed." |
 | no row of any kind, no supersedence, no card, and every requested document was checked | "No usable row for {lead} was found in the documents checked. That does not mean it has no security updates." |
 
-For a selected product this gives the following result. "None" stands for a superseded, mentioned or withheld row and
-for no row at all.
+For a selected product and one CVE this gives the following result. "None" stands for a superseded, mentioned or
+withheld row and for no row at all. A KB lead can have several CVEs, and then the conditions above decide: one
+undisputed fix row of any CVE, for any product, is enough to leave out the sentences about disputed and missing rows,
+and the "for {CVEs}" sentence names each CVE of the cell "none / undisputed fix row", also when the selected product has
+a fix row or a disputed row for another CVE of the KB.
 
 | Selected product | another product has an undisputed fix row | other products have only disputed rows | other products: none |
 |---|---|---|---|
@@ -279,6 +282,10 @@ current fix rows of the selected product. If there is none, they answer `unavail
 with a usable fix row" and say whether the rows that were found are disputed or none could be used. This answer comes
 before "file index not available offline" and before the request for a file name, because neither would help. Without a
 selected product that the lead lists, a missing file index is still the first answer. A KB lead keeps its own KB (B4).
+
+**No product chosen.** `kb components`, and with a file index `kb pairs`, `kb plan` and `kb acquire`, refuse an
+investigation without a chosen product (exit 2). The message asks for the product and does not count the listed ones, or
+it says that the investigation lists no product.
 
 ### B6.2. Supersedence stated by the vendor (2026-12-24)
 

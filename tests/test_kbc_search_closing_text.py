@@ -279,6 +279,17 @@ def test_the_sentences_of_each_cell_are_those_of_the_spec_table(here, there):
         assert closing(lead, CLIENT) == expected
 
 
+@pytest.mark.parametrize('here,there', list(combinations(STATES, STATES)))
+def test_a_kb_lead_with_a_second_cve_names_each_cve_that_only_other_products_get(here, there):
+    """Each CVE has its own cell in the table; the second one here is fixed by this KB for the other product only."""
+    kb, cve, second = CELLS[here, there, 'split']
+    only = [cve] if there == 'fix' and here not in ('fix', 'disputed') else []
+    assert closing(kb, CLIENT) == [
+        f'In the documents checked, {kb} has a usable current fix row for {", ".join([*only, second])} for other '
+        'products only. This search did not look for other KBs.',
+        f'Rows for other products are left out of the leads for {NAMES[CLIENT]}.']
+
+
 # ---------------------------------------------------------------- the reported cases, in their own words
 
 def note(products):
