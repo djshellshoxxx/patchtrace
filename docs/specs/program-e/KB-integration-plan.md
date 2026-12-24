@@ -396,7 +396,7 @@ E0 = K0, K0f, K1, K2, K3, K4a, K4b (K1 and K2 in parallel, K4a and K4b in parall
 
 CVRF release timestamps must be representable UTC instants, including after applying their stated offset. Out-of-range UTC conversion is a `DATE_INVALID` row problem. The reverse index treats such legacy stored dates as unknown, never an uncaught exception. A stated offset is at most `23:59` with minutes at most `59`. A rejected import date is not stored, and its problem says that the revision order is unknown; the document still imports.
 
-`text_field_bytes` is a UTF-8 byte limit. The synthetic `cvrf-json/0` and `cvrf-xml/0` readers cut a longer remediation description on a character boundary; the native MSRC reader refuses it (`TEXT_LIMIT`).
+`text_field_bytes` counts UTF-8 bytes in the native MSRC reader, which refuses a longer remediation description (`TEXT_LIMIT`, no edge). The synthetic `cvrf-json/0` and `cvrf-xml/0` readers apply the same number as characters (audit D-02): they read that many characters and report the cut as `TEXT_LIMIT`; a KB id at the cut may be incomplete. They must not count bytes: a stored document is parsed again on every read, so a tighter cut would lose or shorten KB ids that its recorded rows hold.
 
 A GUI local-pair approval supplies `expected_pair_id` from its dry-run preview to `KbService.import_pair`. A new hash/product-scope identity is refused with `PT-KBC-STALE` before approval, journal or project creation. The creation path retains its own ingestion identity checks after this preview guard.
 

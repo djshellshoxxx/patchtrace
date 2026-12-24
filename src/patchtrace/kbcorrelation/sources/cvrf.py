@@ -228,15 +228,16 @@ def _status_name_fits(name: str, index: int, problems: list[Problem]) -> bool:
     return False
 
 
-def clip_bytes(text: str, limit: int) -> str:
-    """``text`` cut to at most ``limit`` UTF-8 bytes on a character boundary (the limit is bytes, audit D-02). Text
-    within the limit, lone surrogates included, is returned unchanged."""
-    data = text.encode('utf-8', 'surrogatepass')
-    if len(data) <= limit:
-        return text
-    while limit and data[limit] & 0xC0 == 0x80:  # do not cut inside a character
-        limit -= 1
-    return data[:limit].decode('utf-8', 'surrogatepass')
+def _bounded_description(text: str, at: str, problems: list[Problem], limits: KbcLimits) -> str:
+    """The first ``text_field_bytes`` characters of a synthetic remediation description; a cut is one row problem.
+
+    Characters, not bytes (audit D-02): a stored document is parsed again on every read, so a tighter cut would lose or
+    shorten KB ids that its recorded rows already hold."""
+    limit = limits.text_field_bytes
+    if len(text) > limit:
+        problems.append(Problem('TEXT_LIMIT', at + '/description', f'only the first {limit} characters of the '
+                                'description were read; a KB id at the cut may be incomplete'))
+    return text[:limit]
 
 
 def parse_fixed_build(text: object) -> str | None:
@@ -538,7 +539,7 @@ def _json_remediation(ri: int, at: str, rem, problems: list[Problem], limits: Kb
         problems.append(Problem('SUPERSEDES_UNPARSED', at, 'supersedes is not a list of KB ids'))
         sup = []
     sub = rem.get('sub_type')
-    description = clip_bytes(desc, limits.text_field_bytes)
+    description = _bounded_description(desc, at, problems, limits)
     return RawRemediation(ri, at, kind, description, tuple(pids), rem.get('fixed_build'),
                           tuple(sup), clean_text(sub) or None if isinstance(sub, str) else None)
 
@@ -682,7 +683,7 @@ def _xml_vulnerability(index: int, el, problems: list[Problem], limits: KbcLimit
             continue
         kind = int(text)
         desc = next((c.text or '' for c in rem if _local(c.tag) == 'Description'), '')
-        desc = clip_bytes(desc, limits.text_field_bytes)
+        desc = _bounded_description(desc, rat, problems, limits)
         pids = tuple(c.text or '' for c in rem if _local(c.tag) == 'ProductID')
         rems.append(RawRemediation(ri, rat, kind, desc, pids, rem.get('FixedBuild'),
                                    tuple((rem.get('Supersedes') or '').split()),
