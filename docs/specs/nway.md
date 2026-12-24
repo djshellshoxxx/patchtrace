@@ -14,7 +14,7 @@ Ghidriff is pairwise: with >2 inputs it diffs adjacent pairs independently (plus
 - `Series`: `series_id = domain_id('series', 1, ordered sha256 list)`, `builds` (3–8, unique hashes, analyst order — never inferred from names/dates), `pair_projects` (one path per adjacent pair, each validated to contain exactly that ordered artifact pair).
 - `FunctionNode`: `(ordinal, address int|None, name|None)`; `PairEdge`: `(from_node, to_node, category, match_types, ratio_text|None, manual: bool)` taken from the pair project's current matches (manual corrections win over engine matches; one function may have several edges).
 - `Chain` (hypothesis): ordered nodes across ≥ 3 builds where every hop is a 1:1 edge; `weakest_match_type`, `hops`, `status: Literal['inferred','confirmed','contradicted']`, `gaps` (ordinals with no edge), `events` (`added`, `removed`, `split`, `merged`, `reverted` — reverted = code text at Bk equals Bi for i < k−1 after a change).
-- Series file `series.json` stored next to (not inside) the pair projects, strict JSON, schema `nway/1`.
+- Series file `series.json` stored next to (not inside) the pair projects, strict JSON, schema `nway/1`. Optional `raw_reader` (2026-12-24, additive): the version of the raw table reader that made the chains, today 2; absent in files written before it was recorded. Old files load unchanged; an application older than the field refuses a new file as invalid (`series create` there makes its own).
 
 ## 3. Rules
 
@@ -28,6 +28,7 @@ Ghidriff is pairwise: with >2 inputs it diffs adjacent pairs independently (plus
 - Ratios are carried as upstream text (Ghidriff emits them only for modified functions); no new similarity is computed. Two correlators share the name `NameParamHash`; match types are reported verbatim and not used for scoring.
 - Enrichment (SPEC-07) runs per pair project unchanged; the series view shows each hop's attention score and lets the analyst open the pair project at that function.
 - Changing a pair project (rematch, new run) invalidates chains passing through it (`stale`); recomputation is deterministic.
+- A file without `raw_reader` was made by the reader before the two 2026-12-24 rules above: over a swapped pair project it holds invented `unchanged` hops and lacks the real ones, although the project revision and run are the recorded ones. `staleness` therefore reads the preserved raw of each otherwise current pair of such a file (the direct one included) once more and keeps the pair current only when it is provably unaffected: there is no raw table, or the document names its inputs in the project's order (`forward`) and the relation-group rule drops no relation the entry rule kept (`graph.entry_rule_differs`). Everything else is stale with the reason `computed by an older reader of the raw matches`, a document that does not name its inputs and a raw that cannot be read included. `series create` makes the file current; reading never rewrites it. Files with `raw_reader` are not read twice.
 
 ## 4. Surfaces and limits
 

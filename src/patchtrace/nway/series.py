@@ -22,8 +22,15 @@ from ..enrichment.identity import parse_address
 from ..models import ComparisonProject
 from ..normalization import raw_orientation
 from ..persistence import strict_json
-from .contracts import MAX_BUILDS, BuildRef, Chain, NwayError, PairRef, Series
-from .graph import external_limitations, extract_chains, series_id, validate_builds, validate_pair
+from .contracts import MAX_BUILDS, RAW_READER, BuildRef, Chain, NwayError, PairRef, Series
+from .graph import (
+    entry_rule_differs,
+    external_limitations,
+    extract_chains,
+    series_id,
+    validate_builds,
+    validate_pair,
+)
 
 SERIES_FILE = 'series.json'
 MAX_SERIES_BYTES = 256 * 1024 * 1024
@@ -69,13 +76,31 @@ def read_raw_matches(path: Path, project: ComparisonProject) -> tuple[dict | Non
     a missing `matches` key only means no unchanged-pair edges, which is noted, not fatal.
     Entries at `EXTERNAL:<hex>` import locations are skipped by the chain reader and counted in the notes.
     """
+    matches, orientation, notes = _recorded_matches(path, project)
+    if matches is None:
+        return None, notes
+    if orientation == 'mismatch':
+        return None, ('raw output names other input files than this project; its matches are not used and unchanged '
+                      'functions have no edges',)
+    notes = external_limitations(matches)
+    if orientation == 'crosswise':
+        return _inverted(matches), (*notes, 'project was swapped after the run; the raw matches are read from the '
+                                    'side that is now older')
+    if orientation == 'unverified':
+        notes = (*notes, 'raw output does not name its two inputs; its matches are read in the recorded order')
+    return matches, notes
+
+
+def _recorded_matches(path: Path, project: ComparisonProject) -> tuple[dict | None, str, tuple[str, ...]]:
+    """(the verified upstream `matches` object as the run recorded it, how it lies against the project's current
+    sides, notes); without such an object (None, '', why)."""
     from ..ingestion import safe_path
     from ..service import MAX_RAW_BYTES
     run = next((r for r in reversed(project.runs) if r.status in {'completed', 'identical'}), None)
     if run is None or run.status == 'identical':
-        return None, ()
+        return None, '', ()
     if not run.raw_path or not run.raw_sha256:
-        return None, ('current run has no preserved raw output; unchanged functions have no edges',)
+        return None, '', ('current run has no preserved raw output; unchanged functions have no edges',)
     try:
         file = safe_path(Path(path).resolve(), run.raw_path)
         if not file.is_file() or file.stat().st_size > MAX_RAW_BYTES:
@@ -96,21 +121,11 @@ def read_raw_matches(path: Path, project: ComparisonProject) -> tuple[dict | Non
         raise NwayError('PT-NWAY-PAIR', f'{Path(path).name}: preserved raw output is not strict JSON') from exc
     matches = raw.get('matches') if isinstance(raw, dict) else None
     if matches is None:
-        return None, ('raw output has no matches section; unchanged functions have no edges',)
+        return None, '', ('raw output has no matches section; unchanged functions have no edges',)
     if not isinstance(matches, dict):
         raise NwayError('PT-NWAY-PAIR', f'{Path(path).name}: raw matches section must be an object')
     sides = {a.side: a.sha256 for a in project.artifacts}
-    orientation = raw_orientation(raw, sides['older'], sides['newer'])
-    if orientation == 'mismatch':
-        return None, ('raw output names other input files than this project; its matches are not used and unchanged '
-                      'functions have no edges',)
-    notes = external_limitations(matches)
-    if orientation == 'crosswise':
-        return _inverted(matches), (*notes, 'project was swapped after the run; the raw matches are read from the '
-                                    'side that is now older')
-    if orientation == 'unverified':
-        notes = (*notes, 'raw output does not name its two inputs; its matches are read in the recorded order')
-    return matches, notes
+    return matches, raw_orientation(raw, sides['older'], sides['newer']), ()
 
 
 def _inverted(matches: dict) -> dict:
@@ -265,7 +280,7 @@ def compute(plan: SeriesPlan) -> Series:
                             for i, (path, project, raw) in enumerate(zip(plan.pair_paths, pairs, raws, strict=True))),
         direct_project=None if direct is None else pair_ref(plan.root, plan.direct_path, direct, 0,
                                                             len(plan.hashes) - 1, direct_raw[1]),
-        node_count=node_count, chains=tuple(chains))
+        node_count=node_count, raw_reader=RAW_READER, chains=tuple(chains))
 
 
 def dumps(series: Series) -> str:
@@ -443,6 +458,14 @@ class Staleness:
         return self.direct and chain.nodes[0].ordinal == 0 and chain.nodes[-1].ordinal == last
 
 
+def _read_the_same_before(path: Path, project: ComparisonProject) -> bool:
+    """Whether the reader of files without `raw_reader` provably gave this pair the relations it has today: there is no
+    raw table, or the document names its inputs in the project's order and the relation-group rule drops nothing. An
+    order that is not known proves nothing."""
+    matches, orientation, _ = _recorded_matches(path, project)
+    return matches is None or (orientation == 'forward' and not entry_rule_differs(matches, project))
+
+
 def staleness(series: Series, series_path: Path) -> Staleness:
     root = Path(series_path).resolve().parent
     hashes = [b.artifact_sha256 for b in series.builds]
@@ -467,6 +490,9 @@ def staleness(series: Series, series_path: Path) -> Staleness:
                     reason = f'{label}: a different project now occupies {ref.path}'
                 elif (project.revision, current_run_id(project)) != (ref.revision, ref.run_id):
                     reason = f'{label}: project changed (revision {ref.revision}→{project.revision})'
+                elif series.raw_reader is None and not _read_the_same_before(target, project):
+                    reason = (f'{label}: computed by an older reader of the raw matches; its unchanged hops '
+                              'and events may be wrong or missing')
             except NwayError as exc:
                 reason = f'{label}: {str(exc).removeprefix("PT-NWAY-PAIR: ")}'
             except (ValueError, OSError, sqlite3.Error):

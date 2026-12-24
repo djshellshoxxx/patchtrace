@@ -1,6 +1,6 @@
 # SPEC-09b: N-way Series window and per-hop ranking (Phase C, item C7)
 
-Status: developer-ready, 2026-10-14. Extends SPEC-09 (`nway.md`, contract `nway/1` is **unchanged**) and SPEC-07 (`attention/1` is read, never recomputed). Base: `main` after `b7e819a`.
+Status: developer-ready, 2026-10-14. Extends SPEC-09 (`nway.md`, contract `nway/1` is **unchanged** by this slice) and SPEC-07 (`attention/1` is read, never recomputed). Base: `main` after `b7e819a`.
 Scope: a read-only GUI window over a stored `series.json`, per-hop attention scores from each pair project's stored default-profile ranking, and tolerance of unreadable sibling projects. No new persisted contract, no new engine runs, no writes to pair projects.
 
 ## 1. Verified current behaviour (defects this slice must close)
@@ -148,7 +148,7 @@ for ref in series.pair_projects:                   # direct_project is not ranke
 score(edge): raw edge -> 'unchanged'; pair state missing/unreadable/locked/mismatch -> 'pair-unavailable';
              snapshot.ranking None -> 'no-ranking' / 'stale-ranking' (by note); entry absent -> 'not-ranked'; else scored
 ```
-State derivation (first match wins): `failed` (series.json unreadable or invalid) > `empty` (valid file, zero chains: message "No 1:1 chain across 3 or more builds was found in the stored pair results") > `stale` (every pair affected or `staleness.reasons` non-empty and no pair `ok`) > `partial` (any pair state != ok, any skipped sibling, or any chain `degraded`) > `ready`. `loading` is produced by the window only. `stale` and `partial` still show rows; their banner names affected pairs ("pair 2->3: locked by another PatchTrace window").
+State derivation (first match wins): `failed` (series.json unreadable or invalid) > `empty` (valid file, zero chains: message "No 1:1 chain across 3 or more builds was found in the stored pair results") > `stale` (every pair affected or `staleness.reasons` non-empty and no pair `ok`) > `partial` (any pair state != ok, any skipped sibling, or any chain `degraded`) > `ready`. `loading` is produced by the window only. `stale` and `partial` still show rows; their banner names affected pairs ("pair 2->3: locked by another PatchTrace window"). A staleness reason about an intact pair project (a file of the older raw reader, `nway.md` s3) or about the direct pair, which has no pair row, counts as a pair problem too (2026-12-24): the pair is not `ok` for this derivation, the banner carries the reason, and the `empty` message is followed by it, because the older reader can also have missed chains.
 Ordering and determinism: default sort `max-score desc`, ties `sum-score desc`, then `chain_id` ascending; chains without any score sort after scored ones under score sorts. Identical inputs give identical `SeriesView` (tested). No score is ever averaged across pairs for ranking purposes: `max_score`/`sum_score` are display aids, labelled "highest hop" and "sum of hops", and never presented as a probability or a chain-level attention/1 score.
 
 ## 6. Qt module (`ui_series.py`) and states
