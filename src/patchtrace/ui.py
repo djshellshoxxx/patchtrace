@@ -2151,6 +2151,8 @@ class MainWindow(QMainWindow):
         self.hunk_list.blockSignals(False)
         if self._hunks:
             self.select_hunk(0)
+        else:
+            self.match_label.setText(self.match_label.text() + ' · no text differences in this view')
         if not self._finding:
             self.show_match_annotations()
         self.update_controls()
@@ -2960,8 +2962,8 @@ class MainWindow(QMainWindow):
         self.cancel_action.setEnabled(not idle and not self.worker.cancel.is_set())
         self.correct_button.setEnabled(bool(match) and idle)
         self.match_review.setEnabled(bool(match) and idle)
-        self.previous_diff.setEnabled(bool(self._hunks))
-        self.next_diff.setEnabled(bool(self._hunks))
+        for button in [self.previous_diff, self.next_diff]:
+            button.setEnabled(bool(match))  # navigate_hunk moves on, or says why it cannot
         self.hunk_list.setEnabled(bool(self._hunks))
         self.finding_review.setEnabled(bool(self._finding) and idle)
         self.conclusion.setEnabled(bool(self._finding) and idle)
