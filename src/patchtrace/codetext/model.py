@@ -52,6 +52,12 @@ class Found(NamedTuple):
     complete: bool  # False: the scan stopped at its limit before it could say there is none
 
 
+class Scan(NamedTuple):
+    found: Found
+    # the last row the scan compared (the start row when there was none): a next scan can start here
+    reached: int
+
+
 def utf16_length(text: str) -> int:
     """Length of `text` in UTF-16 code units (what `QString.size()` and `QTextBlock.length()` count)."""
     return len(text) if text.isascii() else len(text) + len(_ASTRAL.findall(text))
@@ -259,12 +265,20 @@ class CodeTextModel:
         return found.summary if found is not None else ''
 
     def find_change(self, row: int, step: int, *, limit: int = MAX_PAIRS_PER_REFRESH) -> Found:
-        """The nearest paired row after (`step` > 0) or before (`step` < 0) `row` that has a `changed` mark. Rows
-        whose marks are not computed yet are computed on the way, at most `limit` of them and `MAX_WORK_PER_REFRESH`
-        cells: `complete` is False when that stopped the scan, and a caller may continue from the last row it was
-        given."""
+        """The nearest paired row after (`step` > 0) or before (`step` < 0) `row` that has a `changed` mark.
+        Only rows with marks are stops: a row that has a line on one side only, and one that a gate left
+        without marks (too different, too long), are passed, so `Found(None, True)` does not say that nothing
+        else changed. Rows whose marks are not computed yet are computed on the way, at most `limit` of them
+        and `MAX_WORK_PER_REFRESH` cells: `complete` is False when that stopped the scan (`scan_change` says
+        where)."""
+        return self.scan_change(row, step, limit=limit).found
+
+    def scan_change(self, row: int, step: int, *, limit: int = MAX_PAIRS_PER_REFRESH) -> Scan:
+        """`find_change`, and the last row it compared. A caller that goes on from `reached` always gets
+        further, also when there are more rows than the mark cache holds."""
         if not self._marks or step == 0:
-            return Found(None, True)
+            return Scan(Found(None, True), row)
+        reached = row
         forward = step > 0
         index = _lower_bound(self._paired, row + 1) if forward else _lower_bound(self._paired, row) - 1
         fresh = work = 0
@@ -273,12 +287,13 @@ class CodeTextModel:
             computing = candidate not in self._pairs
             if computing:
                 if fresh >= limit or work >= MAX_WORK_PER_REFRESH:
-                    return Found(None, False)
+                    return Scan(Found(None, False), reached)
                 fresh += 1
             found = self.row_marks(candidate)
             if computing:
                 work += found.work
+            reached = candidate
             if found.has_change:
-                return Found(candidate, True)
+                return Scan(Found(candidate, True), reached)
             index += 1 if forward else -1
-        return Found(None, True)
+        return Scan(Found(None, True), reached)

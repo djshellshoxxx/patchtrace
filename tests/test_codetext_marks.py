@@ -1582,6 +1582,17 @@ def test_a_scan_for_the_next_change_is_bounded_and_resumes_where_the_cache_ends(
     assert model.find_change(3, 0) == Found(None, True)
 
 
+def test_a_scan_says_how_far_it_came_so_that_the_next_one_can_go_on():
+    model = changing_last_model(450)
+    first = model.scan_change(-1, +1, limit=100)
+    assert first == (Found(None, False), 99)                          # the last row it compared
+    assert model.scan_change(first.reached, +1, limit=100) == (Found(None, False), 199)
+    assert model.scan_change(448, +1) == (Found(449, True), 449)
+    assert model.scan_change(449, +1) == (Found(None, True), 449)     # no row after it: it did not move
+    assert model.scan_change(449, -1, limit=1000) == (Found(None, True), 0)
+    assert model.scan_change(3, 0) == (Found(None, True), 3)
+
+
 def test_the_scan_stops_when_the_alignment_work_is_spent():
     model = changing_last_model(450)
     assert diff_row('y = FUN_10000000(a);', 'y = FUN_10000001(a);', 'c').work == 2  # a one-token middle
