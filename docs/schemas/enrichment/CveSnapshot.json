@@ -215,6 +215,14 @@
       },
       "title": "Conflicts",
       "type": "array"
+    },
+    "record_status": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AttributedValue"
+      },
+      "title": "Record Status",
+      "type": "array"
     }
   },
   "required": [

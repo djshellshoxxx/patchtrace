@@ -45,7 +45,9 @@ from .contracts import (
     Status,
 )
 
-NORMALIZATION_VERSION = 1
+# 2: the NVD record status is kept, products marked not vulnerable are left out, and each provider list is bounded
+# after its duplicates are removed. A version 1 snapshot stays readable; its record status is unknown.
+NORMALIZATION_VERSION = 2
 DICTIONARY_VERSION = 1
 CVE_PATTERN = re.compile(r'CVE-\d{4}-\d{4,19}', re.ASCII)  # ASCII digits only: \d alone also matches Unicode digits
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -56,6 +58,8 @@ PROVIDERS = ('msrc', 'nvd')
 # "CWE-787" or "CWE-787: Out-of-bounds Write"; the number must end at a token boundary, or "CWE-1234567" and
 # "CWE-787-foo" would turn into identifiers the provider never wrote (audit C-10).
 _CWE = re.compile(r'CWE-([0-9]{1,6})(?![\w-])')
+# A withdrawn record keeps one of these openings as its NVD text, also in a snapshot without a stored status.
+_REJECT_TEXT = re.compile(r'\s*(?:\*\*\s*REJECT\s*\*\*|Rejected reason:)', re.IGNORECASE)
 _SURROGATE_ESCAPE = re.compile(rb'\\u[dD][89a-fA-F][0-9a-fA-F]{2}')
 _TOKEN = re.compile(r'[A-Za-z_][A-Za-z0-9_]{2,}')
 _CAMEL = re.compile(r'[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])')
@@ -243,7 +247,10 @@ def _parse_nvd(cve_id: str, doc) -> dict:
     cve = _dict(_dict(vulns[0], 'NVD vulnerability').get('cve'), 'NVD cve')
     if cve.get('id') != cve_id:
         raise _err('NVD response is for a different CVE')
-    out: dict = {'descriptions': [], 'cwes': [], 'cvss': [], 'products': [], 'advisories': [], 'published': []}
+    out: dict = {'descriptions': [], 'cwes': [], 'cvss': [], 'products': [], 'advisories': [], 'published': [],
+                 'record_status': []}
+    if cve.get('vulnStatus') is not None and (status := _str(cve['vulnStatus'], 'vulnStatus', 64).strip()):
+        out['record_status'].append(status)
     for d in _list(cve.get('descriptions'), 'NVD descriptions'):
         d = _dict(d, 'NVD description')
         out['descriptions'].append(AttributedText(source='nvd', lang=_str(d.get('lang', 'en'), 'lang', 16),
@@ -275,7 +282,10 @@ def _parse_nvd(cve_id: str, doc) -> dict:
     for conf in _list(cve.get('configurations'), 'NVD configurations'):
         for node in _list(_dict(conf, 'configuration').get('nodes'), 'nodes'):
             for match in _list(_dict(node, 'node').get('cpeMatch'), 'cpeMatch'):
-                parts = _str(_dict(match, 'cpeMatch').get('criteria', ''), 'cpe').split(':')
+                match = _dict(match, 'cpeMatch')
+                if match.get('vulnerable') is False:  # the platform an affected product runs on
+                    continue
+                parts = _str(match.get('criteria', ''), 'cpe').split(':')
                 if len(parts) > 4 and parts[4] not in ('*', '-'):
                     out['products'].append(parts[4])
     for r in _list(cve.get('references'), 'NVD references'):
@@ -289,7 +299,8 @@ def _parse_msrc(cve_id: str, doc) -> dict:
     doc = _dict(doc, 'MSRC document')
     if doc.get('cveNumber') != cve_id:
         raise _err('MSRC response is for a different CVE')
-    out: dict = {'descriptions': [], 'cwes': [], 'cvss': [], 'products': [], 'advisories': [], 'published': []}
+    out: dict = {'descriptions': [], 'cwes': [], 'cvss': [], 'products': [], 'advisories': [], 'published': [],
+                 'record_status': []}  # MSRC publishes none
     if doc.get('cveTitle') is not None:
         out['descriptions'].append(AttributedText(source='msrc', lang='en',
                                                   text=_str(doc['cveTitle'], 'title', 20000)))
@@ -387,7 +398,7 @@ def _snapshot(cve_id: str, responses: Mapping[str, bytes], retrieved_at: str) ->
     def attributed(field: str) -> tuple[AttributedValue, ...]:
         seen = {}
         for provider, data in parsed.items():
-            for value in data[field][:MAX_LIST]:
+            for value in list(dict.fromkeys(data[field]))[:MAX_LIST]:  # one product often has a row per version
                 seen.setdefault((provider, value), AttributedValue(source=provider, value=value))
         return tuple(seen[k] for k in sorted(seen))
 
@@ -399,6 +410,7 @@ def _snapshot(cve_id: str, responses: Mapping[str, bytes], retrieved_at: str) ->
         descriptions=tuple(d for data in parsed.values() for d in data['descriptions']),
         cwes=attributed('cwes'), cvss=tuple(cvss), products=attributed('products'),
         advisories=attributed('advisories'), published=attributed('published'),
+        record_status=attributed('record_status'),
         # Neither provider documents a WIL feature-ID field, so normalization never asserts one.
         feature_ids=(),
         conflicts=tuple(_conflicts({p: d['cwes'] for p, d in parsed.items()}, cvss)))
@@ -422,10 +434,35 @@ def _provider(source: str) -> str:
     return source.split(':', 1)[0]
 
 
+def is_rejected(snapshot: CveSnapshot) -> bool:
+    """The NVD record says that the CVE was rejected (withdrawn), by its status or by the text such a record keeps."""
+    return any(s.source == 'nvd' and s.value.lower() == 'rejected' for s in snapshot.record_status) or any(
+        _provider(d.source) == 'nvd' and _REJECT_TEXT.match(d.text) for d in snapshot.descriptions)
+
+
+def record_status_unknown(snapshot: CveSnapshot) -> bool:
+    """NVD data without a recorded status (every version 1 snapshot): a rejection would not be noticed. MSRC publishes
+    no status, so a snapshot without NVD data claims nothing here."""
+    return ('nvd' in snapshot.response_digests and not is_rejected(snapshot)
+            and not any(s.source == 'nvd' for s in snapshot.record_status))
+
+
+def record_status_warnings(snapshots: Iterable[CveSnapshot]) -> list[str]:
+    lines = []
+    for s in sorted(snapshots, key=lambda x: x.cve_id):
+        if is_rejected(s):
+            lines.append(f'{s.cve_id}: the NVD record says that this CVE is rejected; it adds no context points')
+        elif record_status_unknown(s):
+            lines.append(f'{s.cve_id}: the NVD record status is not recorded in this snapshot, so it is unknown '
+                         'whether the CVE was rejected')
+    return lines
+
+
 def _merge_snapshots(cve_id: str, chosen: Mapping[str, CveSnapshot]) -> CveSnapshot:
     """One snapshot built from each provider's newest data. Same recipe as `normalize`, so a merged
     snapshot and a fresh one over identical responses share an ID. `retrieved_at` is the OLDEST
-    contributing time (conservative for staleness; spec-decisions-20261014)."""
+    contributing time (conservative for staleness; spec-decisions-20261014) and `normalization_version` the
+    lowest contributing one: data normalized by an older version is never labelled as today's."""
     providers = sorted(chosen)
     digests = {p: chosen[p].response_digests[p] for p in providers}
 
@@ -439,18 +476,19 @@ def _merge_snapshots(cve_id: str, chosen: Mapping[str, CveSnapshot]) -> CveSnaps
 
     cvss = tuple(r for p in providers for r in chosen[p].cvss if _provider(r.source) == p)
     cwes = attributed('cwes')
-    contributors = {id(s): s for s in chosen.values()}.values()
+    contributors = tuple({id(s): s for s in chosen.values()}.values())
     oldest = min(contributors, key=lambda s: (_timestamp(s.retrieved_at).astimezone(UTC), s.snapshot_id))
+    version = min(s.normalization_version for s in contributors)
     cwes_by: dict[str, list[str]] = {p: [] for p in providers}
     for c in cwes:
         cwes_by.setdefault(c.source, []).append(c.value)
     return CveSnapshot(
-        snapshot_id=_snapshot_id(cve_id, NORMALIZATION_VERSION, digests),
-        cve_id=cve_id, normalization_version=NORMALIZATION_VERSION, response_digests=digests,
+        snapshot_id=_snapshot_id(cve_id, version, digests),
+        cve_id=cve_id, normalization_version=version, response_digests=digests,
         retrieved_at=oldest.retrieved_at,
         descriptions=tuple(d for p in providers for d in chosen[p].descriptions if _provider(d.source) == p),
         cwes=cwes, cvss=cvss, products=attributed('products'), advisories=attributed('advisories'),
-        published=attributed('published'), feature_ids=(),
+        published=attributed('published'), record_status=attributed('record_status'), feature_ids=(),
         conflicts=tuple(_conflicts(cwes_by, list(cvss))))
 
 
@@ -533,9 +571,15 @@ def contextual_rank(ranking: RankingResult, signal_sets: Iterable[SignalSet],
                     now: datetime | None = None, max_age_days: int | None = None) -> ContextualRanking:
     """Rerank B1 entries with advisory context. `match_names` maps pairing_id → function/callee names.
 
-    `ranking` is read only; its entries and scores are copied, never modified.
+    `ranking` is read only; its entries and scores are copied, never modified. A CVE that NVD marks as rejected is no
+    context: none of its data adds a point, whichever provider sent it, and the result is `partial`.
     """
-    snapshots = tuple(sorted(snapshots, key=lambda s: s.cve_id))
+    every = tuple(sorted(snapshots, key=lambda s: s.cve_id))
+    rejected = {s.cve_id for s in every if is_rejected(s)}
+    snapshots = tuple(s for s in every if s.cve_id not in rejected)
+    # What a rejected CVE would have matched, only to say in `blocked` why the entry got nothing for it.
+    withdrawn = [(c, {t for t, _ in context_terms([s for s in every if s.cve_id == c])},
+                  {w.value for s in every if s.cve_id == c for w in s.cwes}) for c in sorted(rejected)]
     signals = {s.pairing_id: s.signals for s in signal_sets}
     qualifying: dict[str, set[int]] = {}
     qualifying_ids: dict[str, list[str]] = {}
@@ -616,6 +660,11 @@ def contextual_rank(ranking: RankingResult, signal_sets: Iterable[SignalSet],
                 for s in pairing_signals))
             if would:
                 blocked.append(f'cwe: {cve_id} providers disagree ({",".join(would)})')
+        for cve_id, words, cwes in withdrawn:
+            if (evidence_ref and any(words & name_terms(name) for name in names)) or any(
+                    s.detector in CWE_DETECTORS.get(c, ()) and s.confidence in ALIGNING_CONFIDENCE
+                    for c in cwes for s in pairing_signals):
+                blocked.append(f'rejected: {cve_id} is rejected in its NVD record and adds no points')
         shared = sorted(qualifying.get(entry.pairing_id, set()) & set(features))
         if shared:
             contribs.append(ContextContribution(kind='feature', points=8,
@@ -636,11 +685,12 @@ def contextual_rank(ranking: RankingResult, signal_sets: Iterable[SignalSet],
         for index, (score, e, adj, contribs, blocked) in enumerate(rows, 1))
     stale = ()
     if now is not None and max_age_days is not None:
-        stale = tuple(s.cve_id for s in snapshots if is_stale(s, now, max_age_days))
-    status: Status = 'unavailable' if not snapshots else (
-        'partial' if stale or len(all_terms) > MAX_TERMS else 'complete')
+        stale = tuple(s.cve_id for s in every if is_stale(s, now, max_age_days))
+    status: Status = 'unavailable' if not every else (
+        'partial' if stale or rejected or len(all_terms) > MAX_TERMS or any(map(record_status_unknown, every))
+        else 'complete')
     return ContextualRanking(
         ranking_input=identity.domain_id('context-input', 1, {
             'ranking_input': ranking.input_digest, 'config_digest': ranking.config_digest}),
-        snapshot_ids=tuple(sorted(s.snapshot_id for s in snapshots)), dictionary_version=DICTIONARY_VERSION,
+        snapshot_ids=tuple(sorted(s.snapshot_id for s in every)), dictionary_version=DICTIONARY_VERSION,
         entries=entries, status=status, stale_snapshots=stale)
