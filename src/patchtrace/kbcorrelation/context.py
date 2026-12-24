@@ -12,9 +12,9 @@ from the reused ``intelligence`` rules through the :class:`RulesPort` that ``wir
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Annotated, Protocol
+from typing import Annotated, Any, Protocol
 
 from pydantic import Field, model_validator
 
@@ -35,9 +35,10 @@ from .contracts import (
     Uuid,
     domain_id,
 )
-from .index import Lookup, ReverseIndex
-from .products import clean_text
+from .index import Lookup, ReverseIndex, named_docs
+from .products import clean_text, scope_for
 from .saved_scope import resolve as saved_scope
+from .sources.importer import ImportedDocument
 
 BUNDLE_VERSION = 1
 CONTEXT_KEY_VERSION = 3  # New field attribution; old bundles remain readable as recorded.
@@ -46,6 +47,11 @@ HOOKS = ('kb.meaning.coverage', 'kb.meaning.hypothesis', 'kb.meaning.kev', 'kb.m
 LIMITATION = ('The context records what advisory documents state and which checks could not be made; it does not '
               'show that any changed function addresses a vulnerability.')
 APPLICABILITY = 'unknown (no loaded document states applicability to these two files)'
+#: Before the source list, so a reader that cuts the text (the Leads chip keeps 500 characters) still shows it.
+VENDOR_STATEMENT = ('a vendor statement about products tied to the recorded SHA-256 of each file (a candidate mapping, '
+                    'not verified), not proof that any changed function is the fix')
+#: ``AdvisoryPort.report_for`` bound to the two files: (CVE, the revisions of its advisories, replaced SHA-256s).
+ReportFor = Callable[[str, Sequence[ImportedDocument], Collection[str]], Mapping[str, Any]]
 STATED_CONFLICTS = ('CARD_FACT_CONFLICT:', 'CARD_SOURCE_CONFLICT:', 'SOURCE_STATUS_CONFLICT:')
 _VULN = re.compile(r'^(/vulnerabilities/[0-9]+)')
 
@@ -127,14 +133,20 @@ class ContextBundle(Contract):
 
 def context_key(*, investigation_id: str, base_revision: int, edge_set_digest: str, sources: Sequence[SourceDigest],
                 rules_digest: str, lexicon_digest: str, older_sha: str | None, newer_sha: str | None,
-                scope_id: str | None) -> str:
-    """Plan 7.4 context key; ``kev_snapshot_sha`` is None until the KEV adapter (K8) loads a snapshot."""
+                scope_id: str | None, context: ContextReport | None = None) -> str:
+    """Plan 7.4 context key; ``kev_snapshot_sha`` is None until the KEV adapter (K8) loads a snapshot.
+
+    ``context`` adds what its cards restate from CSAF: superseded documents decide that text and are not sources. A
+    context without such a card adds nothing, so its key is the one it always had."""
+    restated = {c.cve: c.applicability for c in (context.cards if context else ())
+                if c.applicability not in (None, APPLICABILITY)}
+    extra = {'csaf_applicability': {'cards': restated, 'unknowns': list(context.unknowns)}} if restated else {}
     return domain_id('kbc.context', CONTEXT_KEY_VERSION, {
         'inv': investigation_id, 'revision': base_revision, 'edge_set_digest': edge_set_digest,
         'advisory_sources': [d.model_dump(mode='json') for d in sorted(sources, key=lambda d: d.doc_id)],
         'rules_digest': rules_digest, 'lexicon_digest': lexicon_digest,
         'kev_snapshot_sha': None, 'older': older_sha, 'newer': newer_sha, 'scope_id': scope_id,
-        'versions': {'contract': CONTRACT, 'bundle': BUNDLE_VERSION}})
+        'versions': {'contract': CONTRACT, 'bundle': BUNDLE_VERSION}, **extra})
 
 
 def vulnerability_pointer(pointer: str) -> str:
@@ -197,10 +209,94 @@ def _conflict_doc_ids(lookup: Lookup) -> set[str]:
     return {doc_id for c in lookup.status_conflicts for doc_id in (c.fix.doc_id, *(s.doc_id for s in c.statuses))}
 
 
+@dataclass(frozen=True)
+class _Restated:
+    """What a card says about the two files, what stays unknown, and the current documents behind the unknowns."""
+    text: str
+    unknowns: tuple[str, ...]
+    doc_ids: frozenset[str]
+
+
+def _restate(cve: str, index: ReverseIndex, scope: SearchScope, scope_id: str | None, report_for: ReportFor
+             ) -> _Restated | None:
+    """The CSAF statements of the saved search about products tied to the two files (KBF-03 s5.3); None when no
+    document of the search states one, whatever another document says."""
+    documents = index.advisory_revisions(cve, scope)
+    if not documents:
+        return None
+    active, selected = index.active_ids(), index.selected_ids(scope)
+    by_sha = {d.source.sha256: d for d in documents}
+    answer = report_for(cve, documents, frozenset(sha for sha, d in by_sha.items() if d.doc_id not in active))
+    report = answer['applicability']
+    if report is None:
+        return None
+    stated = {(s['source_id'], s['tracking_id'], s['revision'], s['superseded'])
+              for side in ('older', 'newer') for s in report[side]['statuses']
+              if by_sha[s['source_id']].doc_id in selected}
+    if not stated:
+        return None
+    dropped = {d.doc_id for d in documents if d.doc_id in active and all(c.cve != cve for c in d.cards)}
+    unknowns = [clean_text(f'CSAF {text}.') for text in answer['withdrawn']] if dropped else []
+    doc_ids, resolutions = set(dropped), []
+    for side in ('older', 'newer'):
+        resolution, reasons, more = _side(cve, index, scope_id, selected, by_sha, report[side])
+        resolutions.append(resolution)
+        unknowns += [f'{cve} (CSAF): {side} file: {reason}' for reason in reasons]
+        doc_ids |= more
+    order = [d.source.sha256 for d in documents]
+    names = [f'{clean_text(tracking, 100)} revision {clean_text(revision, 40)}{" (superseded)" if old else ""}'
+             for _source, tracking, revision, old in sorted(stated, key=lambda s: (order.index(s[0]), s))]
+    assessment = 'unknown' if set(resolutions) == {'unknown'} else 'advisory-claim'
+    return _Restated(
+        f'{assessment}: older file {resolutions[0]}, newer file {resolutions[1]}; {VENDOR_STATEMENT}; restated from '
+        f'CSAF {", ".join(names[:3])}{f" and {len(names) - 3} more" if len(names) > 3 else ""}',
+        tuple(unknowns), frozenset(doc_ids))
+
+
+def _side(cve: str, index: ReverseIndex, scope_id: str | None, selected: frozenset[str],
+          by_sha: Mapping[str, ImportedDocument], side: Mapping[str, Any]) -> tuple[str, list[str], set[str]]:
+    """(resolution, what is unknown about it, documents to keep) for one file."""
+    current = [s for s in side['statuses'] if not s['superseded']]
+    outside = [s for s in current if by_sha[s['source_id']].doc_id not in selected]
+    if outside:
+        names = sorted({f'{clean_text(s["tracking_id"], 100)} revision {clean_text(s["revision"], 40)}'
+                        for s in outside})
+        more = f' and {len(names) - 2} more' if len(names) > 2 else ''
+        return 'unknown', [f'the current statement is outside the saved search ({", ".join(names[:2])}{more}) and was '
+                           'not used; repeat the search to include it.'], {by_sha[s['source_id']].doc_id for s in outside}
+    resolution = side['resolution']
+    if resolution == 'unknown':
+        return resolution, ['applicability is unknown.' if side['mappings'] else
+                            'no advisory product is tied to its SHA-256, so its applicability is unknown.'], set()
+    against, products = set(), set()
+    for status in current:
+        doc_id = by_sha[status['source_id']].doc_id
+        product = scope_for(doc_id, status['product_id'], status['product_name']).scope_id
+        products.add(product)
+        if status['status_class'] in ('affected', 'fixed', 'not_affected'):
+            against.update(index.opposing_docs(cve, product, doc_id,
+                                               negative=status['status_class'] == 'not_affected'))
+    reasons = []
+    if against:
+        resolution = 'contradictory'
+        names = named_docs((index.get(doc_id).source.kind, doc_id) for doc_id in against)
+        reasons.append(f'applicability is contradictory; {names} states the opposite for the same product, and '
+                       'neither statement is resolved.')
+    elif resolution in ('contradictory', 'ambiguous'):
+        one_status = len({s['status_class'] for s in current if s['status_class']}) == 1
+        reasons.append(f'applicability is {resolution}; ' + (
+            'a superseded revision stated another status for the same product.' if one_status else
+            'the CSAF statements for the products tied to it disagree.'))
+    if scope_id is not None and scope_id not in products:
+        reasons.append('the statement is not about the product you selected.')
+    return resolution, reasons, against
+
+
 def build_bundle(*, investigation_id: str, base_revision: int, lead: Lead, cves: Iterable[str], index: ReverseIndex,
                  rules: RulesPort, now: str, coverage: Sequence[Coverage], scope_id: str | None,
                  pair_id: str | None, older_sha: str | None, newer_sha: str | None,
-                 mention_only: Iterable[str] = (), scope: SearchScope | None = None) -> ContextBundle:
+                 mention_only: Iterable[str] = (), scope: SearchScope | None = None,
+                 report_for: ReportFor | None = None) -> ContextBundle:
     scope = saved_scope(lead, coverage, index=index, scope=scope)
     cards: list[CveCard] = []
     profiles: list[CweProfile] = []
@@ -261,8 +357,12 @@ def build_bundle(*, investigation_id: str, base_revision: int, lead: Lead, cves:
         if missing:
             unknowns.append(f'CARD_FACT_SOURCE_MISSING: {cve} {", ".join(missing)} has no complete JSON '
                             'field provenance; unavailable fields were withheld')
+        restated = _restate(cve, index, scope, scope_id, report_for) if report_for else None
+        if restated:
+            unknowns.extend(restated.unknowns)
+            retain(restated.doc_ids)
         shown = card.model_copy(update={'title': clean_text(card.title, 1000) if card.title else None,
-                                        'applicability': APPLICABILITY})
+                                        'applicability': restated.text if restated else APPLICABILITY})
         profile, hypothesis = rules.interpret(shown, refs)
         cards.append(shown)
         profiles.append(profile)
@@ -287,7 +387,7 @@ def build_bundle(*, investigation_id: str, base_revision: int, lead: Lead, cves:
                       edge_set_digest=edge_digest,
                       sources=tuple(docs.values()),
                       rules_digest=rules.rules_digest, lexicon_digest=rules.lexicon_digest, older_sha=older_sha,
-                      newer_sha=newer_sha, scope_id=scope_id)
+                      newer_sha=newer_sha, scope_id=scope_id, context=report)
     return ContextBundle(
         context_key=key, investigation_id=investigation_id, base_revision=base_revision, lead=lead,
         scope_id=scope_id, pair_id=pair_id, older_sha=older_sha, newer_sha=newer_sha,

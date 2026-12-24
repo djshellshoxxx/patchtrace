@@ -261,12 +261,12 @@ def _card_consensus(docs: Iterable[ImportedDocument], active: frozenset[str], cv
     for cve in sorted({cve for cve, _kind in groups}):
         rows = [card for card in cards if card.cve == cve and card.stated_cwe]
         if len({card.stated_cwe for card in rows}) > 1:
-            sides = ', '.join(f'{card.stated_cwe} in {_named_docs(stating[cve, card.source_kind], 1)}' for card in rows)
+            sides = ', '.join(f'{card.stated_cwe} in {named_docs(stating[cve, card.source_kind], 1)}' for card in rows)
             warnings.append(f'CARD_SOURCE_CONFLICT: {cve} active sources state different CWEs: {sides}')
     return tuple(cards), tuple(warnings), tuple(sorted(contributors))
 
 
-def _named_docs(docs: Iterable[tuple[str, str]], shown: int = 2) -> str:
+def named_docs(docs: Iterable[tuple[str, str]], shown: int = 2) -> str:
     """`kind doc_id` of the first documents and the exact number left out; keeps a warning under 500 characters."""
     names = sorted(set(docs))
     more = len(names) - shown
@@ -281,7 +281,7 @@ def _status_conflict_warnings(conflicts: Iterable[StatusConflict]) -> tuple[str,
     out = []
     for _key, items in sorted(grouped.items()):
         first = items[0]
-        against = _named_docs((s.kind, s.doc_id) for item in items for s in item.statuses)
+        against = named_docs((s.kind, s.doc_id) for item in items for s in item.statuses)
         out.append(f'SOURCE_STATUS_CONFLICT: {first.cve} {first.kb}: a vendor fix in {first.fix_kind} '
                    f'{first.fix.doc_id}, but not affected in {against}, for {len({i.scope_id for i in items})} '
                    'product scope(s); disputed, not presented as a fix')
@@ -405,6 +405,30 @@ class ReverseIndex:
             self._negatives = active, {key: tuple(sorted(rows, key=lambda s: (s.doc_id, s.pointer, s.value)))
                                        for key, rows in found.items()}
         return self._negatives[1]
+
+    def opposing_docs(self, cve: str, scope_id: str, doc_id: str, *, negative: bool) -> tuple[str, ...]:
+        """The other active documents that contradict what ``doc_id`` states about one CVE and product: those with a
+        "not affected" status, or, when its own statement is the ``negative`` one, those with a fix row or an affected
+        or fixed status."""
+        active = self.active_ids()
+        if negative:
+            found = {d.doc_id for d in self._docs.values() if d.doc_id in active and (
+                any(e.cve == cve and e.scope_id == scope_id and e.relation in REMEDIATION_RELATIONS for e in d.edges)
+                or any(s.cve == cve and s.scope_id == scope_id and s.klass in ('affected', 'fixed')
+                       for s in d.statuses))}
+        else:
+            found = {s.doc_id for s in self._negative_statuses(active).get((cve, scope_id), ())}
+        return tuple(sorted(found - {doc_id}))
+
+    def advisory_revisions(self, cve: str, scope: SearchScope) -> tuple[ImportedDocument, ...]:
+        """The CSAF advisories in which a document of ``scope`` lists ``cve``: their revisions in the scope and their
+        current revision, oldest first. The current one replaces the others even when it is outside the scope or
+        dropped the CVE; a replaced revision outside the scope has no say."""
+        picked = self._select(scope)[2]
+        groups = {_group_key(d) for d in picked if d.source.kind == 'csaf' and any(c.cve == cve for c in d.cards)}
+        wanted = self.active_ids() | {d.doc_id for d in picked}
+        return tuple(sorted((d for d in self._docs.values() if d.doc_id in wanted and _group_key(d) in groups),
+                            key=_revision_key))
 
     def _admit(self, doc: ImportedDocument, edge: KbCveEdge, conflicted: set[tuple],
                negatives: dict[tuple[str, str], tuple[NegativeStatus, ...]]) -> tuple[KbCveEdge, StatusConflict | None]:
