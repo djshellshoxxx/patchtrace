@@ -24,7 +24,7 @@ not establish whether a binary is affected by an advisory.
 - Output: the `enrichment-cli/1` envelope; `--json` where listed emits one JSON document on stdout.
 - Exit codes (`cli.py` module docstring, SPEC-44 section 4): 0 success; 2 invalid arguments, configuration or environment, including argparse errors; 3 runtime failure; 4 legitimate no result (complete evidence, zero rows); 5 cancelled. A `status: partial` result exits 0 for `rank` and `correlate`, and 3 for `flags`, `series create`, `secondary run`, `unified run`, `intelligence explain` and `intel-tools run`. Some verbs map these differently, see SPEC-44 section 4.
 - "Required: yes" covers positional arguments and required options. Examples show only the required arguments; replace placeholders with real values.
-- Verbs are either built in (`cli.py`) or discovered from `src/patchtrace/cli_commands/<verb>.py` (stdlib only, exports `COMMAND`; a file that fails to load is listed as unavailable and exits 3). Today the registry holds five verbs: `fabric`, `kev`, `panels`, `pilot` and `rules` (listed by `python -m patchtrace --help`). Built-in verbs `unified`, `intelligence`, `intel-tools` and `backend` register through package hooks.
+- Verbs are either built in (`cli.py`) or discovered from `src/patchtrace/cli_commands/<verb>.py` (stdlib only, exports `COMMAND`; a file that fails to load is listed as unavailable and exits 3). The registry holds `build-env`, `compare`, `corrections`, `diaphora`, `doctor`, `export`, `fabric`, `graph`, `inspect`, `kb`, `kev`, `panels`, `pilot`, `profile`, `project`, `review`, `rules`, `runtime`, `search`, `strings` and `version` (all listed by `python -m patchtrace --help`). Built-in verbs `unified`, `intelligence`, `intel-tools` and `backend` register through package hooks.
 
 ## `patchtrace rank`
 
@@ -506,16 +506,29 @@ These verbs are in `python -m patchtrace --help`. Their flags are in the parser,
 | Verb | Subcommands | Help page |
 |---|---|---|
 | `build-env` | `show`, `delta`, `timeline` | [64](help/64-cli-build-env.md) |
+| `compare` | (flags only) | [78](help/78-cli-compare.md) |
+| `corrections` | `list`, `export`, `import`, `undo` | [79](help/79-cli-corrections.md) |
+| `diaphora` | `inspect`, `import`, `show` | [74](help/74-cli-diaphora.md) |
+| `doctor` | (flags only) | [82](help/82-cli-doctor.md) |
+| `export` | (flags only) | [75](help/75-cli-export.md) |
 | `graph` | `neighbours`, `delta`, `leads`, `paths`, `export`, `series` | [66](help/66-cli-graph.md) |
-| `kb` | `index`, `search`, `attach`, `explain`, `export`, `products`, `components`, `pairs`, `import-pair`, `plan`, `leads`, `acquire` | [67](help/67-cli-kb.md) |
+| `inspect` | (flags only) | [76](help/76-cli-inspect.md) |
+| `kb` | `index`, `inventory`, `search`, `attach`, `explain`, `export`, `products`, `components`, `pairs`, `import-pair`, `plan`, `leads`, `acquire`, `acquisition` | [67](help/67-cli-kb.md) |
+| `profile` | `list`, `show`, `validate`, `save`, `delete` | [81](help/81-cli-profile.md) |
+| `project` | `create`, `sample`, `info`, `runs`, `import-json`, `backup`, `swap` | [77](help/77-cli-project.md) |
+| `review` | `match`, `finding`, `note` | [80](help/80-cli-review.md) |
+| `runtime` | `inspect-zip`, `install-zip` | [83](help/83-cli-runtime.md) |
 | `search` | (flags only; `--status`, `--rebuild`, `--probe` are modes) | [72](help/72-cli-search.md) |
 | `strings` | `list`, `delta`, `explain`, `scan`, `export` | [73](help/73-cli-strings.md) |
+| `version` | (flags only) | [84](help/84-cli-version.md) |
 
 ## Specified but not built (planned)
 
-None of these exist in the parser today; each will arrive as a `cli_commands/<verb>.py` adapter and owns its own spec. Do not rely on them.
+None of these exist in the parser today. Do not rely on them.
 
 | Verb | Source |
 |---|---|
 | `patch`, `pe-meta`, `calibration` | planned verbs listed in SPEC-44 section 9 (GUI plan 8.12) |
-| `doctor`, `export`, `import`, `show`, `project` | proposals in SPEC-44 section 7 |
+| `diff`, `config`, `interpret` | unbriefed proposals, SPEC-44 section 7 |
+
+There is no generic `import` or `show` verb either. Use `project import-json`, `intelligence import` or `secondary import-bindiff` to import, and `project info`, `project runs`, `profile show`, `unified show` or `unified explain` to read.
