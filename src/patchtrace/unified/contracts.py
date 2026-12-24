@@ -13,7 +13,7 @@ import dataclasses
 import json
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Literal, get_args
 
@@ -226,6 +226,24 @@ class Atom(_Strict):
         if self.cardinality == 'non-exclusive' and self.tier != 'W':
             raise ValueError('only tier W atoms may be non-exclusive')
         return self
+
+
+_SOLE_ANCHOR = re.compile(r'r\d{1,6} by 0x([0-9a-f]{1,8})>0x([0-9a-f]{1,8})')
+
+
+def ladder_ref(rnd: int, anchors: Sequence[tuple[int, int]] = ()) -> str:
+    """`Atom.ref` of a ladder pair: the round, plus the anchor pair (RVAs) when it is the only pair that
+    vouches for this one (04 s5): the change facts must not let such a pair prove its own anchor (05 s2.7 rule
+    5(i))."""
+    only = f' by {anchors[0][0]:#x}>{anchors[0][1]:#x}' if len(anchors) == 1 else ''
+    return f'r{rnd}{only}'
+
+
+def sole_anchor(ref: str | None) -> tuple[int, int] | None:
+    """The only anchor that `ladder_ref` recorded, as (older rva, newer rva); None when there is none or
+    several."""
+    found = _SOLE_ANCHOR.fullmatch(ref or '')
+    return None if found is None else (int(found.group(1), 16), int(found.group(2), 16))
 
 
 class SideRef(_Strict):

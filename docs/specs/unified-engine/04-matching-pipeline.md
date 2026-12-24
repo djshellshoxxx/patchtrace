@@ -100,7 +100,8 @@ def propagate_to_fixpoint(st, limits, budget, rnd):
                 Nb = [y for y in st.rel(b, rel) if st.is_unmatched_b(y) and not st.is_hub_b(y)][:limits.l18]
                 if Na and Nb:
                     for p in NEIGHBOUR_PASSES:                     # P04-P14 keys evaluated inside the neighbour sets
-                        for pair in find_local(st, p, Na, Nb):     # uniqueness RELATIVE to the neighbour sets
+                        for pair in find_local(st, p, Na, Nb):     # uniqueness RELATIVE to the neighbour sets, on the UNCUT lists
+                            if st.exact_partner_elsewhere(pair): continue   # P04 would pair one of the two elsewhere
                             tier = p.tier if p.id in ('P04', 'P05') else demote(p.tier)   # B -> C unless a 2nd key agrees (C-18)
                             if accept_local(st, pair, tier, via=(a, b), rnd=rnd): nxt.append(pair)
             votes.add_call_site_votes(st, a, b)                    # s5.1: collect only, never accept here
@@ -110,6 +111,12 @@ def propagate_to_fixpoint(st, limits, budget, rnd):
         wave = sorted(set(nxt))
 ```
 Hubs: callees with fan-in > L-17 (CRT, `__security_check_cookie`, CFG dispatch, R04 s6) are excluded from neighbour sets and from votes; they can only match by P01-P05. Neighbour lists are truncated deterministically (sorted by rva) at L-18 and the truncation is recorded (`limits_hit`).
+
+**Uniqueness is tested on the uncut lists (2026-12-24, `ladder/6`).** L-18 bounds how many functions are proposed, not which keys are unique: a pair proposed inside the cut window also needs a key that no second unmatched non-hub neighbour of the anchor carries, on either side, counted over the whole neighbour list (only for keys that were unique inside a window; the scan ticks the budget). Before, a dispatcher with more than 64 unmatched callees turned two look-alike callees on either side of the cut into a tier A pair, possibly crosswise, where the same two functions under 64 callees stay a tier C candidate (I2, 05 s1.5).
+
+**Exact bytes come first (2026-12-24, `ladder/6`).** Propagation after stage T0 runs before P04. A candidate (x, y) of any propagation rule (neighbour key, votes) is dropped while x or y has a P04 key that exactly one unmatched function per side carries and that is not the key of the other: P04 pairs that function elsewhere. The callee set of one *changed* call holds exactly the wrong function: `getB` -> `getA` was paired by P05 although both were still there byte for byte. Dropped candidates are counted (`exact-partner-elsewhere`); votes stay and are looked at again in a later wave.
+
+**The only anchor of a pair is recorded (2026-12-24).** `Atom.ref` of a ladder pair is `r<round>`; when exactly one accepted pair produced it, `r<round> by <older rva>><newer rva>` (`contracts.ladder_ref` writes it, `contracts.sole_anchor` reads it). The change facts need it: a callee pair read off one call is no evidence about that call (05 s2.7 rule 5(i)). `native` keeps the anchor as display text, which no rule reads. No schema change; an older release reads such a row like any other.
 
 ### 5.1 Implied matches (VT clean-room; votes and conflicts, R03 s1)
 For an accepted pair (a, b) align their call-site sequences (callee keys in site order; import keys and already-matched pair ids as tokens) with a bounded LCS (sequences <= 512; longer -> skip, recorded). Each aligned position whose callees (x, y) are both unmatched casts one vote for (x, y) from anchor (a, b) (one vote per anchor, however many call sites agree). Conflicts are symmetric: a vote for (x, z) with z != y OR for (w, y) with w != x from any anchor is a conflict for every pair sharing exactly one endpoint. Decision only after the whole wave was collected (the earlier draft accepted inside the worklist with partial counts, which made the result order-dependent, R-06): >= 2 votes and 0 conflicts -> tier B (class E-CALL); exactly 1 vote, 0 conflicts -> tier C candidate; any conflict -> no pair, hint `implied-conflict`. Votes and conflicts persist across waves, so a later wave can only add conflicts, never erase one. BinDiff "call reference matching" (positional callees of matched blocks, conf 0.75) is subsumed: it is the same alignment restricted to equal call counts and yields only tier C.

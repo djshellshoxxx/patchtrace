@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
-from ..contracts import Atom
+from ..contracts import Atom, ladder_ref
 
 TIER_RANK = {'M': 5, 'A': 4, 'B': 3, 'C': 2, 'W': 1}
 SOURCE_LADDER = 'pt-ladder'
@@ -115,7 +115,8 @@ class Correspondence:
                 source=SOURCE_BYTES if pair.family == FAMILY_BYTES else SOURCE_LADDER, step=pair.step,
                 tier=pair.tier, cardinality='1:1', cls=pair.cls,
                 older_rva=self.older_rva[pair.older_fid], newer_rva=self.newer_rva[pair.newer_fid],
-                native=tuple(native), ref=f'r{pair.round}'))
+                native=tuple(native), ref=ladder_ref(pair.round, [
+                    (self.older_rva[a], self.newer_rva[b]) for a, b in pair.anchors])))
         out.sort(key=lambda a: (a.older_rva, a.newer_rva, a.source, a.step))
         return tuple(out)
 
