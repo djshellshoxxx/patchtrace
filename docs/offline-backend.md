@@ -13,7 +13,7 @@ This is the implementation guide for [SPEC-06](specs/offline-backend-installer.m
 
 For command-line installation, use `patchtrace runtime inspect-zip` to verify the archive first. Then use `patchtrace runtime install-zip` with the independently obtained SHA-256 digest and `--confirm`. The command prints the installed paths for Setup. See the [CLI runtime guide](help/83-cli-runtime.md) for examples and exit codes.
 
-The imported archive is read-only; a failed or cancelled import leaves existing installations, analyst projects, and preferences intact. If antivirus or power loss strands a hidden staging directory, review and remove that specific directory manually after confirming no installer runs. A stale installation lock must likewise be reviewed, never stolen automatically. No runtime is automatically updated or overwritten.
+The imported archive is read-only; a failed or cancelled import leaves existing installations, analyst projects, and preferences intact. If antivirus or power loss strands a hidden staging directory, review and remove that specific directory manually after confirming no installer runs. A stale installation lock (the hidden file `.runtime-<runtime-id>.lock` in the `runtimes` directory) must likewise be reviewed, never stolen automatically. The refusal names its full path; delete that file only after confirming that no PatchTrace installer is running, then retry. No runtime is automatically updated or overwritten.
 
 **Security:** An archive's own file hashes detect corruption, but are not a digital signature. Check the full ZIP SHA-256 from an independent trusted source. Never import untrusted executables simply because the manifest validates.
 

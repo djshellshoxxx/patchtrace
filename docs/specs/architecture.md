@@ -38,6 +38,8 @@ Domain models are immutable by convention except project aggregate changes in th
 
 Project directory: `project.sqlite3`, `.patchtrace.lock`, `artifacts/{sha256}.bin`, `runs/{run_id}/raw/`, `exports/`. Relative artifact paths cannot escape root. Each DB commit stores current validated aggregate plus history. Backup uses SQLite backup API and copied artifact/run files. Interrupted runs are marked failed on load. Future schema versions fail closed; v1 needs no legacy migration. Migrations require backup and explicit ordered transforms, never reinterpret future data.
 
+Stored snapshot admission (2026-12-24): the SQLite column type does not prevent another program from storing a blob, a number or NULL as the snapshot payload. `ProjectStore.load` therefore reads the stored type and byte length in the same statement as the payload, and the payload reaches Python only when it is text of at most 256 MiB. Anything else is `PT-STORAGE: project snapshot is not stored as text` or `PT-STORAGE: project snapshot exceeds 256 MiB`; a changed text payload stays `PT-STORAGE: project snapshot hash failed`. A refusal changes nothing in the database. Backup verification uses the same load, so a copy with such a payload does not verify. No contract changes for a project PatchTrace wrote.
+
 Project backup builds the complete copy in a private directory alongside the requested destination. Publication moves that directory to the final name in one operation that refuses every existing destination. Service and CLI resolve parent directory aliases, retain the requested final component, and refuse an existing final link even when its target is absent. A parent alias resolving into the source project also fails admission. Callers must control the parent and private stage through publication and cleanup. Windows uses `os.rename`. Linux requires libc `renameat2` with `RENAME_NOREPLACE` support on the destination filesystem. A macOS source checkout, another unsupported OS, or a Linux filesystem lacking the primitive receives a publication error. The operation retains an existing destination and the source project on error. [Windows rename semantics](https://docs.python.org/3.12/library/os.html#os.rename) · [Linux filesystem support](https://man7.org/linux/man-pages/man2/rename.2.html)
 
 Project writer-lock admission requires the opened `.patchtrace.lock` handle and its current non-symlink pathname to identify the same regular, singly linked file. Check this before buffered IO and again after acquiring the kernel lock, before writing ownership metadata. Reject observed hardlinks, special files and pathname substitutions as PT-STORAGE, closing all owned handles without changing their bytes. Use nonblocking open where available so a substituted special file cannot wait for a peer. Retain the persistent lock inode on release for safe retry. This is a cooperative filesystem lock: checks do not atomically prevent a noncooperating writer from replacing the path after the last check, and native Windows/filesystem qualification remains separate.
@@ -171,6 +173,28 @@ connection and lock before propagating the interruption. It may clean up a newly
 reserved database, and must preserve any preexisting retry database. If cleanup
 also fails, the primary failure keeps its original identity or SQLite error
 mapping and receives a bounded diagnostic about possible residual resources.
+
+### Failed project open ownership (2026-12-06)
+
+After `ProjectStore(root)` returns, `ProjectService.open` owns that store until
+snapshot loading, service construction and the optional H8 maintenance call have
+all completed. Any `BaseException` before returning the service, including
+`KeyboardInterrupt` and `SystemExit`, attempts store closure exactly once and
+then propagates the original exception with its identity, traceback and cause
+intact. If closure also fails, attach only the fixed, bounded diagnostic
+`PT-STORAGE: project open cleanup failed; resources may remain` through the
+existing best-effort note helper. A diagnostic failure cannot replace the
+primary failure.
+
+Healthy closure releases the actual SQLite connection and kernel writer lock;
+the persistent lock inode, committed database, immutable artifacts and foreign
+files remain. A failed close retains the existing conservative store behavior:
+do not force-release the writer lock when connection closure is uncertain and
+do not claim residual resources were released. This boundary does not add file
+deletion, rollback or another load. Existing startup recovery and H8 maintenance
+semantics remain unchanged. A successful open returns its live service without
+closing it, and `maintenance=False` still skips H8 maintenance. This is failure
+cleanup, not a new open/load cancellation API or native Windows qualification.
 
 ### Ordinary creation read checkpoints (2026-12-01)
 

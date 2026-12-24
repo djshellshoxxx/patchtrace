@@ -8,7 +8,8 @@ Code: `src/patchtrace/corrections_exchange.py` (contract, export, import plan; n
 `src/patchtrace/corrections_cli.py`, `src/patchtrace/review_cli.py` (dispatchers), `src/patchtrace/cli_commands/corrections.py`
 and `review.py` (registry adapters). Schema: `docs/schemas/corrections/CorrectionsExchange.json`
 (`tools/generate_corrections_schemas.py`). Tests: `tests/test_corrections_cli.py`, `tests/test_review_cli.py`.
-Help: `docs/help/79-cli-corrections.md`, `docs/help/80-cli-review.md`.
+Help: `docs/help/79-cli-corrections.md`, `docs/help/80-cli-review.md`. Section 9: `src/patchtrace/service.py`,
+`tests/test_service_reimport_corrections.py`.
 
 ## 1. Purpose and limits
 
@@ -192,6 +193,46 @@ identifier, a project that cannot be opened; 3 storage failure or locked project
 
 - Live use on a project analysed by a real engine is UNVERIFIED by this slice.
 - No desktop control imports or exports a document yet.
+- Carrying corrections forward into a new result automatically is an open owner decision; section 9 only saves them.
+
+## 9. Corrections and reviews that a new result replaces (2026-12-24)
+
+Applying a completed analysis or an imported Ghidriff JSON (`ProjectService.apply_import`, and through it
+`import_diff`, `apply_analysis`, `project import-json`, `compare --force` and the desktop) replaces every relation of
+the project. Manual relations and relation review states therefore do not exist on the new result, and the
+`match-override` records become stale, so `undo` cannot bring them back either. They must not be lost silently.
+
+- When at least one current relation is `manual` or has a review state an analyst set, the service writes a
+  `corrections-exchange/1` document of them to `runs/<new run id>/superseded-corrections.json` before it commits the
+  new result. Nothing is written when there is no such relation.
+- A review state an analyst set is every state other than `unreviewed`, with one exception: `needs-review` on an
+  abstention row (`normalization.is_abstention`: the one-sided `ambiguous` relations of a Ghidriff one-to-many group,
+  architecture.md, SPEC-31 A-32). Normalization creates those rows with that state, so it is part of the replaced
+  result and a new result sets its own. Such a row is neither counted nor saved, and it cannot make the saved
+  document unimportable or refuse a new result. An abstention row the analyst accepted or rejected is counted and
+  saved. `corrections export --include-review` is not affected: it exports the state as it stands (section 3).
+- The document is the one of section 3 with `review` present. `review.findings` is always empty: finding reviews are
+  not replaced, they stay in the project and are marked stale. The 16 MiB bound applies to the document, not to the
+  project snapshot, so a large project can save its corrections although `corrections export` and `corrections import`
+  refuse it.
+- Publication is atomic and exclusive: synced temporary file in the run directory, hard link, then read-only. An
+  existing file of that name is never replaced.
+- Order and failure. The document exists before the snapshot transaction starts. If it cannot be written
+  (`PT-STORAGE`) or does not fit the contract bounds (`PT-CORR-LIMIT`), the new result is not applied: the project
+  keeps its relations, corrections and reviews, and the raw result stays where the caller's rules keep it (the
+  source file of an import, `runs/quarantine-<id>` for `compare`). When one relation is the cause, the refusal names
+  its id and its first function (escaped and bounded); it always says that undoing or repeating the correction, or
+  setting the review back to `unreviewed`, unblocks the new result. If the commit fails, the document of that attempt
+  is removed; if the snapshot was committed, or its state cannot be determined, the document is kept.
+- Nothing is applied to the new result. A new engine run may relate functions differently, so the analyst decides:
+  `patchtrace corrections import PROJECT PROJECT/runs/<id>/superseded-corrections.json` follows section 4 and refuses
+  the whole document when one relation no longer fits.
+- `ProjectService.superseded_by_import()` returns what would be replaced if a result were applied now
+  (`SupersededCorrections`: `corrections`, `reviewed_matches`; a relation that is both counts in both), or `None`. It
+  reads memory only, so a caller can ask before it starts an analysis. `apply_import`, `import_diff` and
+  `apply_analysis` return the same record with `path` (project-relative) and `sha256` set, or `None`.
+- The document lives under `runs/`, so `project backup` copies it. The snapshot does not refer to it: no persisted
+  contract changes, and older projects open unchanged.
 
 ## 2026-11-16 implementation amendments
 Read-only operations, dry runs, and refusal paths open `ProjectStore` and call `load(recover_interrupted=False)`; they never repair interrupted runs or perform raw cleanup. Lock contention is exit 3, consistent with project/compare CLI. Exports are immutable create-only publications (synced temporary bytes, exclusive link); existing identical content is a no-op, different content is refused. The unshipped `--force` proposal is withdrawn.
