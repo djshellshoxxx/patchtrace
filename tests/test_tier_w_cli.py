@@ -325,6 +325,9 @@ def test_pairs_names_the_families_that_yield_no_pair(tmp_path, root, invoke):
     assert invoke('catalogue', '--from-file', str(lone), '--data-date', '2026-10-01')[0] == 0
     code, doc = invoke('pairs', '--allow-incomplete')
     assert code == 0 and doc['excluded_builds'] == 0 and doc['without_pairs'] == ['afd.sys']
+    # run_local drops the names, so the number is what tells its reader that a family is absent.
+    view = R.aggregate_only(doc)
+    assert view['without_pairs_count'] == 1 and 'without_pairs' not in view
 
 
 @pytest.mark.parametrize('existing', [True, False], ids=['replace', 'first'])
@@ -514,6 +517,22 @@ def test_run_local_reports_real_stage_states(tmp_path, root, invoke):
     assert not any(name in out for name in names) and 'tw.' not in out
     log = Layout(root).base / 'run-local' / CID / 'labels.log'
     assert 'PT-TIERW-BLOCKED' in log.read_text(encoding='utf-8')
+
+
+@pytest.mark.parametrize('corpus_id, manifest_checked, findings', [(CID, True, 2), ('tier-w-typo', False, 0)],
+                         ids=['stored-binaries-in-the-repository', 'no-manifest'])
+def test_run_local_guard_compares_the_repository_with_the_corpus_binaries(tiny, corpus_id, manifest_checked,
+                                                                          findings):
+    """The self-made fixtures are tracked files, so a corpus of them must not end in `guard: ok`. No fake runner."""
+    lines = []
+    code = R.run_pipeline(R.build_parser().parse_args(['--corpus-id', corpus_id, '--only', 'status']),
+                          {corpus.ROOT_ENV: str(tiny.root)}, out=lines.append)
+    report = json.loads((tiny.base / 'reports' / f'{corpus_id}.run-local.json').read_text(encoding='utf-8'))
+    guard = report['stages']['guard']
+    assert code == 1 and (guard['status'], guard['exit']) == ('failed', 1), guard
+    assert guard['aggregate']['manifest_checked'] is manifest_checked and guard['aggregate']['findings'] == findings
+    log = (tiny.base / 'run-local' / corpus_id / 'guard.log').read_text(encoding='utf-8')
+    assert log.count('tests/fixtures/tier_w/tiny_v') == findings and 'tiny_v' not in '\n'.join(lines)
 
 
 def test_module_entry_point(tmp_path):

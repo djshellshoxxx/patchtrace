@@ -20,6 +20,8 @@ python -m tools.calibration.tier_w catalogue --corpus-id tier-w-2026q4 --data-da
 python -m tools.calibration.tier_w pairs --corpus-id tier-w-2026q4
 python -m tools.calibration.tier_w fetch-plan --corpus-id tier-w-2026q4
 ```
+   `pairs` lists every imported family that yields no pair as `without_pairs`; `run_local` shows only their number,
+   `without_pairs_count`.
 3. Store each file from `downloads` at its `path` under the root, then run `fetch-plan` again: a PDB is listed only once
    its binary is stored. A stored PDB that is damaged or belongs to another build is listed again: replace the file.
 4. `python -m tools.calibration.tier_w.run_local --corpus-id tier-w-2026q4` without `--consent-hosts` (the network
@@ -27,8 +29,9 @@ python -m tools.calibration.tier_w fetch-plan --corpus-id tier-w-2026q4
    It always runs `pairs` with the default options and replaces the stored pairs. If you built them with options
    (`--lines`, `--max-adjacent`, `--allow-incomplete`, ...), use `run_local --only symbols,status` instead.
    A stopped run does not reach its guard stage, so finish with
-   `python -m tools.calibration.tier_w guard --corpus-id tier-w-2026q4`. A mistyped id exits 1, because then there is
-   no manifest to compare the repository with.
+   `python -m tools.calibration.tier_w guard --corpus-id tier-w-2026q4`. An `--only symbols,status` run that is not
+   stopped ends with that same guard, so there it is enough that the summary shows the `guard` stage as `ok`. A
+   mistyped id exits 1, because then there is no manifest to compare the repository with.
 
 ## Prerequisites
 - A short directory outside the repository, no dot-prefixed component, for example `D:\ptcal` (Windows) or `/srv/ptcal`.
@@ -54,7 +57,8 @@ PATCHTRACE_CALIB_ROOT=/srv/ptcal PYTHONPATH=src python -m tools.calibration.tier
   --consent-hosts winbindex.m417z.com,msdl.microsoft.com --python ~/venvs/ghidra/bin/python --ghidra-dir ~/ghidra
 ```
 Stages run in order: `catalogue`, `resolve`, `pairs`, `fetch`, `symbols`, `labels`, `run`, `evaluate`, `status`, then
-the repository guard (`python -m tools.calibration.corpus guard`). Options:
+the repository guard (`python -m tools.calibration.tier_w guard`), which also compares the repository with the hashes
+of this corpus's binaries. Options:
 - `--dry-run` validates the environment and lists the stages without running anything.
 - `--only run,evaluate` resumes from specific stages (runs resume per pair; completed runs are reused).
 - Without `--consent-hosts` the network stages are skipped and say so; any host other than the two above is refused.
@@ -73,9 +77,9 @@ symbol or function names, free-text reasons). Full stage output is written to
 Both stay on this machine. Read the reports there; do not paste them into issues, PRs or chat.
 
 ## Exit codes
-0 ok, 1 partial failure or guard findings, 2 configuration, consent or input error, 3 BLOCKED (tool, network or CLI
-missing), 5 cancelled. Report a non-zero exit with the aggregate output only. A BLOCKED or failed stage is never
-evidence of a passing result.
+0 ok, 1 partial failure, guard findings or no manifest for the guard to compare with, 2 configuration, consent or input
+error, 3 BLOCKED (tool, network or CLI missing), 5 cancelled. Report a non-zero exit with the aggregate output only. A
+BLOCKED or failed stage is never evidence of a passing result.
 
 ## After the run
 1. Confirm the last line says nothing was uploaded and the `guard` stage is `ok`.
