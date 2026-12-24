@@ -446,9 +446,10 @@ as a second artifact set, written by `tier_r/training_artifacts.py`.
   writes it through `OutputStore`, so it carries the run marker and a credit manifest of exactly the shard's reports, and
   `train.load_outputs(..., allow_legacy=False)` accepts it.
 - **Failure.** A missing, altered, linked or oversized source file, a digest mismatch, an output for other images than the
-  label names (visible-symbol runs answer for the debug images) or an evaluation that ended well but left no readable
-  report fails the export. The exporter checks every file before it writes the first one and removes its own directory
-  when a later step fails, so an incomplete set is never left to upload. The shard file is still written, records
+  label names, an output made with visible symbols (also when the debug image is the engine image) or an evaluation that
+  ended well but left no readable report fails the export. The exporter checks every file before it writes the first one
+  and removes its own directory when a later step fails, so an incomplete set is never left to upload. The shard file is
+  still written, records
   `evaluate:training-artifacts` as `failed`, and the shard exits 1. Without a finalized report there is nothing to
   export: the row says `skipped`, and the evaluation's own failed, blocked or timed-out row stays the reason.
 - **Merge.** `merge --artifacts DIR` requires, for every shard with a report, a `shard-<i>` directory that holds exactly the

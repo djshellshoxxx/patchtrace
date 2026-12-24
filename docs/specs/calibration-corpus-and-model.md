@@ -563,5 +563,6 @@ lineage-count halt, and it makes no accuracy claim. The library call
 and normalized engine outputs that the shard reports reference (SPEC-32 section 13) and writes one `tier-r-feature-rows/1`
 document for each labelled pair into `features`, with one column profile over all shards. The rows are the same as those
 of `train --labels --outputs` on the same verified files. A pair without a successful engine answer keeps its document with no
-rows, so `pairs_without_rows` still counts it. Row rules, exclusions, gates and the train key do not change, and a merge
+rows, so `pairs_without_rows` still counts it. When two pairs of a shard share both images, the merge keeps a document for each
+pair id, while `train --labels --outputs` refuses the folder, because it finds an output by its image hashes. Row rules, exclusions, gates and the train key do not change, and a merge
 grants no preregistration, receipt or accuracy claim.

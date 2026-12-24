@@ -96,10 +96,11 @@ def _load(labels_dir: Path, runs: Sequence[tuple[Path, Sequence[dict]]], refuse:
             raise ArtifactError(f'labels {path.name}: bytes differ from the written form')
         refuse(*_strings(plain))
         outputs = answers.get(pair_id, {})
-        # Outputs scored with visible symbols name the debug images, so they are refused here too.
         for engine, (_, output, _) in outputs.items():
             if (output.older_sha256, output.newer_sha256) != (doc.older.sha256, doc.newer.sha256):
                 raise ArtifactError(f'{pair_id}: the {engine} output belongs to other images')
+            if output.symbols != 'hidden':      # its debug images can be the engine images, so the hashes do not show it
+                raise ArtifactError(f'{pair_id}: the {engine} output was made with visible symbols')
         pairs.append(Pair(doc, raw, outputs))
     return pairs
 
@@ -178,7 +179,7 @@ def feature_rows(shards: Sequence[dict], root: Path, refuse: Refuse) -> list[dic
 
     referenced = {f'shard-{doc["shard"]}': doc['reports'] for doc in shards if doc['reports']}
     _require_same('transferred shard sets', referenced, [p.name for p in root.iterdir()] if root.is_dir() else [])
-    engines = {p['engine'] for reports in referenced.values() for r in reports for p in r['pairs'] if p['status'] == 'ok'}
+    engines = {engine for reports in referenced.values() for _, engine in _references(reports)[1]}
     usable = bool(engines & set(T.FEATURE_ENGINES))
     documents, size = [], 0
     for name, reports in referenced.items():
