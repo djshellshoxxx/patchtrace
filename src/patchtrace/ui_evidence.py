@@ -935,7 +935,10 @@ class EvidenceController(ControllerBase):
 
     def _set_validation_project(self, key) -> None:
         if self.bindiff is not None:  # validation answers one project and artifact pair only
-            self.bindiff.set_project(None if key is None or not key[4] or not key[5] else (key[1], key[4], key[5]))
+            if key is None or not key[4] or not key[5]:
+                self.bindiff.set_project(None)
+            else:
+                self.bindiff.set_project((key[1], key[4], key[5]), self.port.artifact_paths()[:2])
 
     @property
     def dock(self) -> QDockWidget | None:

@@ -25,7 +25,16 @@ from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 from shiboken6 import isValid
 from test_evidence_view import build
 from test_tooltips import controls
-from test_ui_engine_setup_service import MD5_OLDER, NEW_SHA, NEWER, OLD_SHA, OLDER, fake_acceptor_factory
+from test_ui_engine_setup_service import (
+    FIXTURES,
+    MD5_OLDER,
+    NEW_SHA,
+    NEWER,
+    OLD_SHA,
+    OLDER,
+    fake_acceptor_factory,
+    synthetic_pe,
+)
 
 from patchtrace import cli, ui_engine_setup
 from patchtrace.secondary import bindiff_probe, cli_bindiff
@@ -710,6 +719,59 @@ def test_gui_bindiff_run_matches_cli_provenance(window, qtbot, tmp_path, monkeyp
     finally:
         reopened.close()
     assert from_cli.provenance == gui.provenance
+
+
+def test_validate_reads_the_project_artifacts_on_the_worker(qtbot, tmp_path, settings, monkeypatch):
+    """Real C3 on the synthetic exports in a project of their synthetic PE pair: the address basis is known, so the
+    GUI refuses the mixed pair a run would refuse. The artifacts are read on the worker thread only."""
+    paths = [tmp_path / 'older.sys', tmp_path / 'newer.sys']
+    for index, path in enumerate(paths):
+        path.write_bytes(synthetic_pe(index))
+    read = []
+    original = svc.artifact_pe_layout
+
+    def spy(path, sha256, cancel):
+        read.append((path, QThread.currentThread() is QApplication.instance().thread()))
+        return original(path, sha256, cancel)
+    monkeypatch.setattr(svc, 'artifact_pe_layout', spy)
+    view = MainWindow(ProjectService.create(*paths, 'basis', tmp_path / 'p'), settings, tmp_path / 'profiles')
+    qtbot.addWidget(view)
+    controller = view.panels.controller('evidence')
+    controller.auto_probe = False
+    try:
+        open_dock(view, qtbot)
+        setup, bindiff = controller.panel.bindiff_setup, controller.bindiff
+        setup.toggle_button.click()
+        setup.older.setText(str(OLDER))
+        setup.newer.setText(str(NEWER))
+        setup.validate_button.click()
+        qtbot.waitUntil(lambda: bindiff.validation is not None, timeout=60000)
+        assert bindiff.validation.status == 'ok', bindiff.validation.message
+        assert bindiff.validation.technical.count('address basis va') == 2
+        assert read == [(path, False) for path in view.panels.port.artifact_paths()[:2]]
+        setup.newer.setText(str(FIXTURES / 'synthetic-newer-rva.BinExport'))
+        setup.validate_button.click()
+        qtbot.waitUntil(lambda: bindiff.validation is not None, timeout=60000)
+        assert bindiff.validation.problem.kind == 'binexport-basis-mixed', bindiff.validation
+        assert 'Subtract Imagebase' in setup.validation_status.text()
+    finally:
+        view.close()
+
+
+def test_a_copy_of_the_project_validates_its_own_artifact_files(make_host, tmp_path):
+    """A backup copy has the same project id and hashes: the validation still holds, only the files move."""
+    host = make_host()
+    identity, first, second = ('p1', OLD_SHA, NEW_SHA), (tmp_path / 'a', tmp_path / 'b'), (tmp_path / 'c', tmp_path / 'd')
+    host.panel.set_state(has_project=True, locked=False)
+    host.controller.set_project(identity, first)
+    host.panel.older.setText(str(OLDER))
+    host.panel.newer.setText(str(NEWER))
+    host.controller.validation = kept = svc.BinExportValidation('ok', host.controller.request().key)
+    for artifacts in (first, second):
+        host.controller.set_project(identity, artifacts)
+        request = host.controller.request()
+        assert (request.older_artifact, request.newer_artifact) == artifacts
+        assert host.controller.validation is kept and host.panel.older_path()
 
 
 def test_bindiff_checkbox_follows_setup(window, qtbot):
