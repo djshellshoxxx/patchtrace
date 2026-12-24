@@ -172,6 +172,15 @@ def reverse_lookup(kb, indexed_edges, coverage):
                         coverage=coverage, status=derive_status(claims, coverage))
 ~~~
 
+### B6.1. What a search result says about withheld and disputed rows (2026-12-24)
+
+A `provided_files` or `mixed` search that withholds matching rows from an explicitly named superseded source carries
+one `NAMED_SUPERSEDED` line: the first five source ids in lexical order, then the exact remaining count, at most 500
+characters. The search JSON (`warnings`) and the plain text shared by the CLI and the desktop carry the line of the
+product on screen; an old hit for another product does not add it. When the line is present the text must not say that
+the documents do not list the KB or CVE, because the named document does. Status, exit code, coverage, active rows and
+cards are unchanged, and ordinary absent results keep their wording.
+
 Bound parsing to 16 MiB per per-CVE body unless existing adapter cap is smaller (existing MSRC/NVD enrichment cap 4 MiB and remains unchanged); large monthly release bodies use a separate 64 MiB maximum pending verified fixture benchmarking. Maximum 600 vendor documents per initiated scan, max two concurrent metadata requests, response/body limit enforced while streaming, parser normalized object count cap 250k, recursion/depth cap 64, 30s individual request deadline and 15 minute single-scan budget; these are provisional budgets that require performance fixtures. Rate limiting/retry defaults must not weaken existing enrichment safeguards.
 
 ## B7. Acceptance examples and tests
