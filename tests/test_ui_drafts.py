@@ -195,6 +195,33 @@ def test_note_draft_of_a_replaced_match_is_reported_not_lost_or_retargeted(windo
     assert window.logs.toPlainText().count('note typed while the comparison ran') == 1
 
 
+def replace_matches(window, prefix):
+    replaced = [match.model_copy(update={'id': f'{prefix}-{index}'})
+                for index, match in enumerate(window.project.matches)]
+    window.service.project = window.project.model_copy(update={'matches': replaced})
+    window.refresh()
+
+
+def test_a_replaced_note_longer_than_the_log_is_kept_whole(window):
+    text = '\n'.join(f'line {number}' for number in range(5000))
+    window.note_target.setCurrentIndex(0)
+    window.notes.setPlainText(text)
+    replace_matches(window, 'new')
+    assert text in window.logs.toPlainText()
+
+
+def test_a_replaced_note_returns_to_the_log_after_later_output_pushed_it_out(window):
+    window.note_target.setCurrentIndex(0)
+    window.notes.setPlainText('first\nsecond')
+    replace_matches(window, 'new')
+    for number in range(2100):
+        window.logs.appendPlainText(f'backend output {number}')
+    assert 'first' not in window.logs.toPlainText()
+    window.refresh()
+    window.refresh()
+    assert window.logs.toPlainText().count('was not saved:\nfirst\nsecond') == 1
+
+
 # ---- projects ----------------------------------------------------------------------------------------------------
 
 def test_drafts_never_cross_projects_and_return_with_their_own(window, tmp_path):

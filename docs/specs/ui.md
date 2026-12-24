@@ -14,8 +14,8 @@ Findings panel: structured summaries/support/counterevidence/unknowns/alternativ
 
 - The note editor is disabled while no match or finding is selected as its target.
 - When the saved review changed after a draft was started, the draft stays visible and Save finding review asks before it replaces the saved value. The question quotes the saved review as plain text and defaults to No.
-- When a new result or a manual correction replaces the match of an unsaved note, the note text is written once to the analysis log, with the replaced match ID.
-- Leaving a target that has a draft reports in the status bar that the text is kept.
+- When a new result or a manual correction replaces the match of an unsaved note, the note text is written to the analysis log with the replaced match ID, as one entry. The log keeps its last 2,000 entries and drops them whole, so it never cuts the note; the next refresh writes the note again if later output has pushed it out.
+- Leaving a target that has a draft reports in the status bar that the text is kept. This hint never replaces the error of a completed interpretation.
 
 Interpret control enabled for selected matches and idle state; builds exact context first, opens preview with selected/omitted/unavailable records and estimated budget, provider/model/endpoint and session credential field. Send initiates explicit request; Cancel preview sends nothing. Running interpretation keeps controls responsive. No provider config required for comparison. Errors/raw malformed response inspectable without accepted finding promotion.
 

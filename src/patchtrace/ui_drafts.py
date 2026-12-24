@@ -137,16 +137,20 @@ class DraftEditors:
         self._reviews.pop(self._review_key, None)
 
     def report_replaced(self) -> None:
-        """A new result or a correction can replace a match that has a note draft. Put that text in the analysis log
-        once: it is neither lost nor moved to another match, and it returns if the match does."""
+        """A new result or a correction can replace a match that has a note draft. Put that text in the analysis log:
+        it is neither lost nor moved to another match, and it returns if the match does."""
         if not self._window.service:
             return
         root, project = str(self._window.service.root), self._window.project
         live = {match.id for match in project.matches}
         live.update(finding.id for run in project.interpretations for finding in run.findings)
         for key, text in self._notes.items():
-            if key[:2] == (root, project.id) and key[2] not in live and self._reported.get(key) != text:
-                self._reported[key] = text
-                self._window.logs.appendPlainText(
-                    f'Unsaved note: function match {key[2]} was replaced, so this note was not saved:\n{text}')
-                self._window.statusBar().showMessage(REPLACED)
+            if key[:2] != (root, project.id) or key[2] in live:
+                continue
+            title = f'Unsaved note: function match {key[2]} was replaced, so this note was not saved:'
+            if self._reported.get(key) == text and title in self._window.logs.toPlainText():
+                continue  # still there; later output may have pushed an earlier entry out
+            self._reported[key] = text
+            # Soft line breaks make this one entry. The log drops its oldest entries whole, so it never cuts the note.
+            self._window.logs.appendPlainText(f'{title}\n{text}'.replace('\n', '\u2028'))
+            self._window.statusBar().showMessage(REPLACED)
