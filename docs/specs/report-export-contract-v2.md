@@ -169,3 +169,13 @@ exports through the existing section builder and layout. This freshness read doe
 not recompute, rewrite or erase the historical assessment or source evidence.
 Checking the local KEV identity of a PIL assessment does not add KEV claims to the
 separate KB advisory records in A-3. No report schema or layout changes.
+
+### A-5: withheld values and contradictions in `cve` records (2026-12-24)
+
+A `cve` record of the KB context (A-2) says why its title or CWE is empty: withheld because the sources disagree,
+withheld because its place in the source could not be located, or not stated in the source of the card. It no longer
+says "not stated by the vendor", which was false when a source stated a value that the context withheld
+([SPEC-31-E](kb-cve/31-E-evidence-intent.md) E7). The stored `CARD_SOURCE_CONFLICT`, `CARD_FACT_CONFLICT` and
+`SOURCE_STATUS_CONFLICT` lines of the CVE follow as `Conflict:` lines, because `unknowns` restates only the first five
+context unknowns. Whole lines are listed while the 4096 cap leaves room, then the exact number left out, so the
+limitation still ends every record. No report schema or layout changes.

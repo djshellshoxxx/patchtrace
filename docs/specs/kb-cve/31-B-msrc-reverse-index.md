@@ -116,7 +116,7 @@ All document and vulnerability revision histories remain in the raw snapshot; th
 parser also retains revision numbers, raw dates and pointers. A native current-release timestamp
 without a zone is diagnosed and is **not** coerced to UTC or retrieval time. A same-month group
 containing native snapshots with unknown revision instants, or tied distinct native snapshots,
-keeps all snapshots active with `REVISION_ORDER_UNKNOWN`; no digest tie-break declares one newest.
+keeps all snapshots active with `REVISION_ORDER_UNKNOWN` (B4 has the rule for other groups); no digest tie-break declares one newest.
 Comparable explicit-zone revisions retain normal latest-instant selection and all prior history.
 When an active native snapshot shares a release month with an active snapshot of another dialect,
 and their current-release instants cannot establish an order (missing or tied), compare applicability
@@ -142,7 +142,53 @@ limit remains unchanged; captures exceeding limits fail explicitly.
 
 Advisory revision ordering is defined by provider tracking revision sequence and issued/updated fields when available; raw retrieval timestamp is NOT a substitute for advisory revision. Handle revocation: latest vendor revision may withdraw or narrow earlier product applicability; mark affected earlier links 'superseded' and retain source snapshot.
 
+Unknown revision order (2026-12-24, issue #105 BUG-KBC-6). A missing or unreadable release date is unknown, never
+"oldest". This rule covers every group of revisions: one release month in any CVRF dialect, or one CSAF publisher and
+tracking id. The stricter native MSRC rule of B3.1 stays.
+- The newest readable instant replaces every revision with an older readable instant.
+- Revisions that share the newest instant and revisions without a readable one are ordered by the CSAF revision number,
+  if each of them states a usable one; the highest number wins. Import order and retrieval time never decide.
+- Different files with the same readable date and the same CSAF revision number are one revision to their publisher.
+  One of them (the highest document id) stays active, as before; the others are listed as superseded, and a
+  `REVISION_ORDER_UNKNOWN` line says that this is not a known order.
+- If that leaves several revisions, all stay active. `REVISION_ORDER_UNKNOWN` names the groups (three, then the exact
+  remaining count) and the search text prints it beside the rows. As in B3.1, a KB/CVE/product relation that not all of
+  them state is disputed with a revision-conflict reference and a `REVISION_EDGE_CONFLICT` line; shared rows stay current.
+- The timeline lists revisions without a readable date last, with `date_known` false.
+
+This rule decides admission, not accounting: a coverage receipt still counts one document per CSAF group in the way
+stored receipts do, because a saved search is refused when its recomputed receipt differs. A workspace that was indexed
+before this rule can show such rows as disputed after the update. No stored document or saved context is rewritten.
+
 Conflicts requiring review: same product ID mapped to incompatible releases; latest revisions with differing fixed build; vendor-remediation in one source and current known-not-affected in another; unparseable product groups; mismatched KB/article link type. Do not simply majority-vote three MSRC representations. Preserve source-lineage-group and conflict description.
+
+Cross-document status conflict (2026-12-24, SPEC-32B section 3 "Cross-revision conflicts"). Admission compares every
+vendor-remediation and vendor-association row of an active document with the negative product statuses ("known not
+affected", "Not affected") of every other active document, for the exact same CVE and `scope_id`; no name or date
+matching is added.
+- A contradicted row becomes `disputed` with a `kbc.status-conflict` id. It gives no fix, no lead, no fixed build and
+  no context card. A CVE lead gets no KB for pair proposals from it. A KB lead still names the KB the analyst asked for,
+  without a fixed build: which files an update ships does not depend on the disputed statement. The row's own document,
+  reference and bytes are unchanged.
+- One `SOURCE_STATUS_CONFLICT` line per CVE, KB and fixing document names the fixing document and the contradicting
+  documents by kind and full id (the first two in order, then the exact remaining count; at most 500 characters).
+  `Lookup.status_conflicts` and the search result's `disputed[].contradicted_by` keep every document, status value and
+  JSON pointer. The plain text prints each disputed row, and an answer that has only disputed rows says so instead of
+  saying that the documents do not list the KB or CVE.
+- Superseded revisions neither contradict nor are contradicted. Mention-only rows are untouched. A negative status in
+  the row's own document stays the parser's in-document rule, shown with the same `contradicted_by` shape.
+- Like competing revisions, the comparison uses the whole loaded index, so a search or saved investigation limited to
+  the fixing document still shows counterevidence that is loaded but not selected. The context keeps the raw bytes of
+  both documents, and the edge-set digest and context key change because the disputed row has another edge id. A
+  contradicting document outside the saved scope is a source of the context as counterevidence only: `kb leads` does not
+  list its unrelated CVEs as not applicable, because that document was never searched.
+- A conflict says that two vendor statements disagree. It says nothing about whether the files are vulnerable or fixed.
+
+Cross-source card conflict (2026-12-24). CVRF and CSAF cards of a CVE stay separate in every lookup. When both state a
+CWE and the values differ, KB and CVE lookups add one `CARD_SOURCE_CONFLICT` line with each value, its source kind and
+the id of a document that states it (then the exact number of further documents). A CWE that only one source states and
+a different title wording are not conflicts. `CARD_FACT_CONFLICT` keeps its meaning: documents of one source kind
+disagree. [SPEC-31-E](31-E-evidence-intent.md) E7 says which card a context may show.
 
 Absence cases:
 - known-no-links: only when all required source release documents in declared window fetched, parsed and indexed; label "No KB/CVE link observed in scanned scope" even then.
@@ -171,6 +217,34 @@ def reverse_lookup(kb, indexed_edges, coverage):
     return LookupResult(edges=sorted(claims, key=stable_key),
                         coverage=coverage, status=derive_status(claims, coverage))
 ~~~
+
+### B6.1. What a search result says about withheld and disputed rows (2026-12-24)
+
+A `provided_files` or `mixed` search that withholds matching rows from an explicitly named superseded source carries
+one `NAMED_SUPERSEDED` line: the first five source ids in lexical order, then the exact remaining count, at most 500
+characters. The search JSON (`warnings`) and the plain text shared by the CLI and the desktop carry the line of the
+product on screen; an old hit for another product does not add it, and `SOURCE_STATUS_CONFLICT` (B4) follows the same
+rule. When the line is present the text must not say that the documents do not list the KB or CVE, because the named
+document does. Status, exit code, coverage, active rows and cards are unchanged, and ordinary absent results keep
+their wording. A disputed row is labelled "Fix and product status disagree" when a status contradicts it and
+"Revisions disagree" when only competing revisions do. With a selected product, "Microsoft lists this CVE for other
+products only" is said only if a listed CVE has neither a fix row nor a disputed row for that product, and a KB search
+names those CVEs (five, then the exact remaining count); otherwise the text says that rows for other products are left out.
+
+### B6.2. Supersedence stated by the vendor (2026-12-24)
+
+The `supersedes` ids of a vendor row (MSRC `Supercedence`) are shown, not interpreted (SPEC-32 F02, A03).
+- Every result group and search row (`edges[].supersedes`, `disputed[].supersedes`) carries the union its rows state.
+- A KB lookup also returns `superseded_by`: for each update and product whose active, selected rows name the queried KB,
+  the update, the product and every document pointer. The text prints one `SUPERSEDED_BY: KBx (vendor-stated)` line
+  per entry. A `scope_id` filter and a finite document scope apply as they do to edges; superseded revisions are left out.
+- It is information only. It adds no edge, product, exit code, pair, order or rank, and a KB that is known only because
+  a newer update supersedes it stays `not_observed` with a sentence that says so and claims no more: the KB can also be
+  mentioned in advisory text or listed as a fix by an older revision. Only direct statements are listed;
+  a missing entry means that no selected document states one. CSAF rows have no supersedence field and get none.
+- If the statements for one product lead from the queried KB back to itself, one `SUPERSEDENCE_CYCLE` warning lists the
+  updates in KB order (ten, then the exact remaining count) and no order is derived (SPEC-31-C C7). Opposite statements
+  for different products are not a cycle.
 
 Bound parsing to 16 MiB per per-CVE body unless existing adapter cap is smaller (existing MSRC/NVD enrichment cap 4 MiB and remains unchanged); large monthly release bodies use a separate 64 MiB maximum pending verified fixture benchmarking. Maximum 600 vendor documents per initiated scan, max two concurrent metadata requests, response/body limit enforced while streaming, parser normalized object count cap 250k, recursion/depth cap 64, 30s individual request deadline and 15 minute single-scan budget; these are provisional budgets that require performance fixtures. Rate limiting/retry defaults must not weaken existing enrichment safeguards.
 

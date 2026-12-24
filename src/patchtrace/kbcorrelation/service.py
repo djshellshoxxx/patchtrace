@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -28,7 +29,15 @@ from .acquire import AcquirePlan, AcquirePort, build_plan, row_for, target_row_m
 from .acquire import acquire_pair as run_acquire
 from .acquisition_evidence import EvidenceLimitError, make_evidence
 from .cli_index import IndexPorts, load_index
-from .context import ContextBundle, RulesPort, build_bundle, vulnerability_pointer
+from .context import (
+    ContextBundle,
+    RulesPort,
+    build_bundle,
+    card_kind,
+    choose_cards,
+    vulnerability_pointer,
+    withheld_reason,
+)
 from .contracts import (
     HARD_BLOCKS,
     AnalystDecision,
@@ -42,8 +51,8 @@ from .contracts import (
     domain_id,
 )
 from .export import EXTENSIONS, to_json, to_markdown
-from .ids import KbSyntaxError, normalise_cve, normalise_kb_edge
-from .index import Lookup, ReverseIndex
+from .ids import KbSyntaxError, cve_sort_key, normalise_cve, normalise_kb_edge
+from .index import Lookup, ReverseIndex, StatusConflict
 from .index_replay import (
     MAX_CAPTURE_BYTES,
     MAX_REPLAY_ROWS,
@@ -76,6 +85,7 @@ RELATION_LABEL = {
 }
 OUTCOME_BY_STATUS = {'found': 'METADATA_READY', 'partial': 'METADATA_PARTIAL', 'not_observed': 'NOT_OBSERVED',
                      'not_searched': 'SCOPE_REQUIRED'}
+LABEL_STATUS_CONFLICT = 'Fix and product status disagree'  # a negative product status contradicts the vendor fix
 UNSELECTED_SCOPE = domain_id('kbc.scope', 1, {'unselected': True})
 SCOPE_FILE_BYTES = 64 * 1024
 PRODUCTS_SHOWN = 200
@@ -83,6 +93,12 @@ TEXT_KB6 = 'This update applies to several products. Choose the product and arch
 TEXT_KB7 = ('The advisory does not name the changed file. Enter a file name such as clfs.sys, or choose two files '
             'you already have.')
 TEXT_KB8 = 'Microsoft lists this CVE for other products only. It is left out of the leads for {product}.'
+TEXT_KB8_NAMED = 'Microsoft lists {cves} for other products only. Left out of the leads for {product}.'
+TEXT_OTHER_PRODUCTS = 'Rows for other products are left out of the leads for {product}.'
+TEXT_DISPUTED = ('Every fix row for {value} in the documents checked is disputed. The statements contradict each other, so '
+                 'no row is presented as a fix.')
+TEXT_SUPERSEDED = ('{value} has no current fix row in the documents checked; they name it as an update that a newer one '
+                   'supersedes. That does not mean it has no security updates.')
 TEXT_KB13 = ('Advisory context is attached. It records what the vendor states and which checks could not be made; '
              'it does not show that any changed function addresses a vulnerability.')
 TEXT_KB17 = ('This project has no advisory context. Search a KB or CVE to attach one; applicability to these two '
@@ -166,6 +182,7 @@ def _edge_dict(group, names: Mapping[str, str], kev: ExploitationLookup | None =
     return {'kb': group.kb, 'cve': group.cve, 'scope_id': group.scope_id, 'product': names.get(group.scope_id, ''),
             'relation': group.relation, 'label': RELATION_LABEL.get(group.relation, group.relation),
             'fixed_builds': list(group.fixed_builds), 'releases': list(group.release_ids), 'kev': 'not-loaded',
+            'supersedes': list(group.supersedes),
             'refs': [{'doc_id': r.doc_id, 'pointer': r.pointer} for r in group.refs], **context}
 
 
@@ -173,6 +190,17 @@ def _plain_edge(edge, names: Mapping[str, str]) -> dict:
     return {'kb': edge.kb, 'cve': edge.cve, 'scope_id': edge.scope_id, 'product': names.get(edge.scope_id, ''),
             'relation': edge.relation, 'label': RELATION_LABEL.get(edge.relation, edge.relation),
             'ref': {'doc_id': edge.ref.doc_id, 'pointer': edge.ref.pointer}}
+
+
+def _disputed_edge(edge, names: Mapping[str, str], conflicts: Mapping[str, StatusConflict]) -> dict:
+    """A disputed row with the statements against it: from other documents, or from its own product status."""
+    row = _plain_edge(edge, names)
+    found = conflicts.get(edge.edge_id)
+    against = [{'doc_id': s.doc_id, 'status': s.value, 'pointer': s.pointer} for s in found.statuses] if found else \
+        [{'doc_id': edge.ref.doc_id, 'status': edge.product_status.value, 'pointer': edge.product_status.pointer}] \
+        if edge.product_status is not None and not edge.conflict_ids else []
+    return {**row, 'label': LABEL_STATUS_CONFLICT if against else row['label'], 'contradicted_by': against,
+            'supersedes': list(edge.supersedes)}
 
 
 def _card_dict(card: CveCard) -> dict:
@@ -340,7 +368,12 @@ class KbService:
         scopes = [_scope_dict(s) for s in full.scopes]
         kept = {(e.cve, e.kb, e.scope_id) for e in shown.edges}
         elsewhere = [_plain_edge(e, names) for e in full.edges if (e.cve, e.kb, e.scope_id) not in kept]
-        warnings = list(full.warnings)
+        # These explanations belong to the product on screen, not to the unfiltered lookup.
+        named = [w for w in shown.warnings if w.startswith('NAMED_SUPERSEDED:')]
+        contradicted = [w for w in shown.warnings if w.startswith('SOURCE_STATUS_CONFLICT:')]
+        warnings = [w for w in full.warnings if not w.startswith(('NAMED_SUPERSEDED:', 'SOURCE_STATUS_CONFLICT:'))]
+        warnings += contradicted + named
+        conflicts = {c.edge_id: c for c in shown.status_conflicts}
         if unreadable:
             warnings.append(f'{len(unreadable)} stored document(s) could not be read and were not searched')
         status = 'partial' if full.status in ('partial', 'not_searched') or (
@@ -352,21 +385,40 @@ class KbService:
                                                                        .model_dump(mode='json')},
                   'scopes': scopes, 'edges': [_edge_dict(g, names, kev) for g in shown.groups], 'cards': cards,
                   'mention_only': [_plain_edge(e, names) for e in shown.mention_only],
-                  'not_applicable': elsewhere, 'disputed': [_plain_edge(e, names) for e in shown.disputed],
+                  'not_applicable': elsewhere, 'disputed': [_disputed_edge(e, names, conflicts) for e in shown.disputed],
+                  'superseded_by': [{'kb': s.kb, 'scope_id': s.scope_id, 'product': s.product,
+                                     'refs': [{'doc_id': r.doc_id, 'pointer': r.pointer} for r in s.refs]}
+                                    for s in shown.superseded_by],
                   'warnings': warnings, 'next': 'kb.next.choose_product' if len(scopes) > 1 and not product else None}
         lines = [full.text]
         if kev is not None:
             result['kev_source'] = kev_source_of(kev).model_dump(mode='json')
             result['cards'] = [{**card, 'kev': CARD_KEV[kev.status(card['cve']).state]} for card in cards]
         lines += [f'{e["kb"]}  {e["cve"]}  {e["product"]}  {e["label"]}' for e in result['edges']]
+        lines += dict.fromkeys(f'{e["kb"]} supersedes {", ".join(e["supersedes"])} (vendor-stated)  {e["product"]}'
+                               for e in result['edges'] if e['supersedes'])
+        lines += [f'SUPERSEDED_BY: {s["kb"]} (vendor-stated)  {s["product"]}' for s in result['superseded_by']]
+        lines += [f'Disputed: {e["kb"]}  {e["cve"]}  {e["product"]}  {e["label"]}' for e in result['disputed']]
+        lines += contradicted
+        if result['edges'] or result['disputed']:
+            lines += [w for w in warnings if w.startswith('REVISION_ORDER_UNKNOWN:')]
         lines += [f'Mentioned only: {e["cve"]} (advisory text, not a remediation)' for e in result['mention_only']]
         if len(scopes) > 1 and not product:
             lines.append(TEXT_KB6)
         if elsewhere and product:
-            lines.append(TEXT_KB8.format(product=names.get(product, product)))
+            other_only = sorted({e['cve'] for e in elsewhere} - {e.cve for e in (*shown.edges, *shown.disputed)},
+                                key=cve_sort_key)
+            listed = ', '.join(other_only[:5]) + (f' and {len(other_only) - 5} more' if len(other_only) > 5 else '')
+            line = TEXT_OTHER_PRODUCTS if not other_only else TEXT_KB8 if kind == 'cve' else TEXT_KB8_NAMED
+            lines.append(line.format(product=names.get(product, product), cves=listed))
         exit_code = {'found': 0, 'not_observed': 4}.get(status, 3)
         public = {'found': 'complete', 'not_observed': 'unavailable'}.get(status, 'partial')
-        if status == 'not_observed':
+        lines += named
+        if status == 'not_observed' and shown.disputed:
+            lines.append(TEXT_DISPUTED.format(value=value))
+        elif status == 'not_observed' and shown.superseded_by and not named:
+            lines.append(TEXT_SUPERSEDED.format(value=value))
+        elif status == 'not_observed' and not named:
             lines.append(f'{value} was not found in the documents checked. That does not mean it has no security '
                          'updates; these documents do not list it.')
         return Outcome(exit_code, public, result, '\n'.join(lines), warnings)
@@ -511,9 +563,11 @@ class KbService:
         refs: dict[str, SourceRef] = {}
         for cve in cves:
             look = index.lookup_cve(cve, scope=scope, scope_id=rev.selected_scope_id, now=self._now())
-            cards += look.cards[:1]
+            chosen = choose_cards(look, index, rev.selected_scope_id).cards[:1]  # the card the context prefers
+            cards += chosen
             if look.edges:
-                edge = look.edges[0]
+                edge = next((e for e in look.edges for c in chosen if card_kind(index, e) == c.source_kind),
+                            look.edges[0])
                 refs[cve] = SourceRef(doc_id=edge.ref.doc_id, pointer=vulnerability_pointer(edge.ref.pointer),
                                       assertion='advisory_fact')
         return cards, refs
@@ -1121,21 +1175,26 @@ class KbService:
                 fact = lookup.status(card.cve)
                 rows.append({'cve': card.cve, 'card': _card_dict(card.model_copy(update={'kev': CARD_KEV[fact.state]})),
                              'kev_text': kev_text(fact),
-                             'cwe_status': profile.status,
+                             'cwe_status': profile.status, 'cwe_withheld': withheld_reason(bundle, card, 'stated_cwe'),
                              'hypotheses': [h.model_dump(mode='json') for h in hypothesis.hypotheses],
                              'hypothesis_unknowns': list(hypothesis.unknowns)})
         result = {'contract': 'kbcorrelation/1', 'context_key': bundle.context_key, 'cves': rows,
                   'coverage': [c.model_dump(mode='json') for c in bundle.context.coverage],
                   'unknowns': list(bundle.context.unknowns), 'limitations': list(bundle.context.limitations),
                   'hooks': list(bundle.context.hooks), 'kev_source': kev_source_of(lookup).model_dump(mode='json')}
-        if not rows:
-            return Outcome(4, 'unavailable', result, f'{wanted} is not part of this project\'s advisory context.')
+        if not rows:  # a withheld CVE gives no card: say what the context records about it instead
+            first = (f'{wanted} is not part of this project\'s advisory context.' if wanted else
+                     'The advisory context of this project has no CVE card.')
+            about = [u for u in bundle.context.unknowns if wanted is None or re.search(rf'\b{wanted}\b', u)]
+            return Outcome(4, 'unavailable', result, '\n'.join([first, *(f'Unknown: {u}' for u in about)]))
         lines = []
         for row in rows:
             card = row['card']
             lines.append(f'{row["cve"]}: {card["title"] or "no title"}')
             if card['stated_cwe']:
                 lines.append(f'  {card["stated_cwe"]} {card["stated_by"]}')
+            elif row['cwe_withheld']:
+                lines.append(f'  CWE: {row["cwe_withheld"]} (see the unknowns below)')
             lines += [f'  Hypothesis {h["rule_id"]}: {"; ".join(h["expected_operations"])}' for h in row['hypotheses']]
             lines.append(f'  Applicability: {card["applicability"]}; {row["kev_text"]}')
         lines += [f'Unknown: {u}' for u in bundle.context.unknowns] + [f'Limit: {x}' for x in bundle.context.limitations]

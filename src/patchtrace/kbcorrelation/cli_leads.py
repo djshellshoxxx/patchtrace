@@ -208,7 +208,8 @@ def leads_from_snapshot(service: KbService, snapshot: KbSnapshot, **options) -> 
 def _elsewhere(service: KbService, bundle: ContextBundle) -> tuple[list[NotApplicable], list[str], list[str]]:
     """CVEs of the bundle's source documents that the context leaves out (other products only, or a mention only), and
     the bundle's source documents that a newer imported revision has replaced (``ReverseIndex.active_ids``). A source
-    no longer in the workspace is not called replaced: that is unknown, not newer."""
+    no longer in the workspace is not called replaced: that is unknown, not newer. A source outside the saved search
+    scope is kept as counterevidence only (SPEC-31-B B4); its other rows were never part of the search."""
     if not (service.root / DB_NAME).is_file():
         return [], [], []
     with service._open(create=False) as ws:
@@ -226,9 +227,11 @@ def _elsewhere(service: KbService, bundle: ContextBundle) -> tuple[list[NotAppli
     edges: dict[str, list] = defaultdict(list)
     names: dict[str, str] = {}
     cwes: dict[str, str] = {}
+    searched = {doc_id for c in bundle.context.coverage for doc_id in index.selected_ids(c.scope)} \
+        if bundle.lead.kind in ('kb', 'cve') else set()  # empty: no recorded search limits the sources
     for source in bundle.sources:
         doc = index.get(source.doc_id)
-        if doc is None:
+        if doc is None or (searched and source.doc_id not in searched):
             continue
         names.update({s.scope_id: s.display_name for s in doc.scopes})
         cwes.update({c.cve: c.stated_cwe for c in doc.cards if c.stated_cwe})
