@@ -394,16 +394,17 @@ def _normalize_available(cve, cve_id: str, bodies: dict, now: str, warnings: lis
     except EnrichmentError as combined:
         if len(bodies) == 1:
             raise
-        kept = {}
+        kept, refused = {}, []
         for provider, body in sorted(bodies.items()):
             try:
                 cve.normalize(cve_id, {provider: body}, now)
                 kept[provider] = body
             except EnrichmentError as exc:
-                warnings.append(f'{cve_id}: provider {provider} response rejected ({exc.code}); '
-                                'normalized the remaining provider responses')
+                refused.append(f'{cve_id}: provider {provider} response rejected ({exc.code}); '
+                               'normalized the remaining provider responses')
         if not kept:
             raise combined
+        warnings += refused
         return [cve.normalize(cve_id, kept, now)]
 
 
@@ -454,21 +455,27 @@ def cmd_correlate(args, cancel) -> int:
         try:
             responses, failures = intelligence.fetch_all(plan, fetch_consent,
                                                          api_key=key, cancel=cancel)
-            if failures and not responses:
-                raise next(iter(failures.values()))
+            first_error = next(((c, exc) for (c, _), exc in failures.items()), None)
             for (cve_id, provider), exc in sorted(failures.items()):
                 fetch_failed = True
-                warnings.append(f'{cve_id}: provider {provider} failed ({exc.code}); '
-                                'normalized the remaining provider responses')
+                warnings.append(f'{cve_id}: provider {provider} failed ({exc.code})')
             now = datetime.now(UTC).isoformat()
             for cve_id in sorted(requested):
                 bodies = {provider: r.body for provider, r in responses.get(cve_id, {}).items()}
                 if bodies:
                     before = len(warnings)
-                    snapshots.extend(_normalize_available(cve, cve_id, bodies, now, warnings))
+                    try:
+                        snapshots.extend(_normalize_available(cve, cve_id, bodies, now, warnings))
+                    except EnrichmentError as exc:  # one CVE without a usable record never discards the others
+                        if exc.code == 'PT-ENRICH-CANCEL':
+                            raise
+                        first_error = first_error or (cve_id, exc)
+                        warnings.append(f'{cve_id}: no usable response from {", ".join(sorted(bodies))} ({exc})')
                     fetch_failed = fetch_failed or len(warnings) > before
                 else:
                     warnings.append(f'{cve_id}: no provider response')
+            if first_error and not any(s.cve_id in requested for s in snapshots):
+                raise CliError(RUNTIME, f'{first_error[0]}: {first_error[1]}')
         except EnrichmentError as exc:
             if exc.code == 'PT-ENRICH-CANCEL':
                 raise CliError(CANCELLED, str(exc)) from None
@@ -503,13 +510,14 @@ def cmd_correlate(args, cancel) -> int:
     warnings += [f'{c}: snapshot loaded from file is unverified (provider bodies unavailable); '
                  'feature-ID claims ignored' for c in sorted({s.cve_id for s in snapshots if s.snapshot_id in unverified})]
     warnings += [f'{c}: CVE snapshot is stale; check its retrieval date' for c in result.contextual.stale_snapshots]
-    status = 'partial' if (result.contextual.stale_snapshots or fetch_failed) \
+    warnings += cve.record_status_warnings(snapshots)
+    status = 'partial' if (result.contextual.stale_snapshots or fetch_failed or missing) \
         and result.contextual.status == 'complete' else result.contextual.status
     names = _match_names(result.views.matches)
     text = '\n'.join(f'{e.context_rank:>4} ctx {e.context_score:>3} base {e.base_score:>3} (#{e.base_rank}) '
                      f'+{e.adjustment:<2} {names.get(e.match_id, "")}' for e in result.contextual.entries)
-    _emit(args, 'correlate', status, result.contextual.model_dump(mode='json') | {'profile': _profile_info(profile)},
-          warnings,
+    _emit(args, 'correlate', status, result.contextual.model_dump(mode='json')
+          | {'profile': _profile_info(profile), 'missing_cves': sorted(missing)}, warnings,
           text + '\nContext descriptions never prove code behavior; base scores are unchanged.')
     return OK
 

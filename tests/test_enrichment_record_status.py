@@ -3,12 +3,15 @@ requested CVE has current data. Variants of the captured NVD and MSRC responses 
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 import pytest
 from test_enrichment_cve import CVE_ID, MSRC, NEW, NVD, OLD, WHEN, edited, names, pid, scenario, snap
 
-from patchtrace.enrichment import cve
+from patchtrace import cli
+from patchtrace.enrichment import cve, intelligence
 from patchtrace.enrichment.contracts import CveSnapshot, EnrichmentError
+from patchtrace.service import ProjectService
 
 OTHER = 'CVE-2024-99999'
 # The two boilerplate openings of a withdrawn record's text, with words that also name functions.
@@ -175,3 +178,120 @@ def test_repeated_products_do_not_use_up_the_list_limit():
     assert products([*rows, cpe('tcpip')]) == ['edge', 'tcpip']
     many = products([cpe(f'product{n:03}') for n in range(cve.MAX_LIST + 5)])
     assert len(many) == cve.MAX_LIST  # distinct values are still bounded
+
+
+# --- correlate ------------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def project(tmp_path):
+    service = ProjectService.sample(tmp_path / 'case')
+    root = service.root
+    service.close()
+    return root
+
+
+@pytest.fixture
+def correlate(project, capsys):
+    def run(*argv, cves=(CVE_ID,)):
+        code = cli.main(['correlate', str(project), *(a for c in cves for a in ('--cve', c)), '--json', '--dry-run',
+                         *argv])
+        return code, json.loads(capsys.readouterr().out)
+    return run
+
+
+def saved(path, *snapshots):
+    path.write_text(json.dumps([s.model_dump(mode='json') for s in snapshots]), encoding='utf-8')
+    return str(path)
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def fetching(monkeypatch, bodies: dict[tuple[str, str], bytes | EnrichmentError]):
+    """`fetch_all` answers from ``bodies``; the plan and the consent are still checked by the real code."""
+    def fake(plan, consent, **_kw):
+        plan = tuple(plan)
+        intelligence._validate(plan, consent, None)
+        responses, failures = {}, {}
+        for request in plan:
+            body = bodies[(request.cve_id, request.provider)]
+            if isinstance(body, EnrichmentError):
+                failures[(request.cve_id, request.provider)] = body
+            else:
+                responses.setdefault(request.cve_id, {})[request.provider] = intelligence.RawResponse(
+                    request.provider, request.cve_id, body, 'x', request.url, now())
+        return responses, failures
+    monkeypatch.setattr(intelligence, 'fetch_all', fake)
+    return lambda providers: ('--fetch', '--providers', providers, '--consent-providers', providers)
+
+
+EMPTY = json.dumps({'totalResults': 0, 'vulnerabilities': []}).encode()
+NOT_FOUND = EnrichmentError('PT-ENRICH-PROVIDER', 'provider returned HTTP 404')
+
+
+def test_correlate_says_that_a_cve_is_rejected(correlate, tmp_path):
+    path = saved(tmp_path / 's.json', cve.normalize(CVE_ID, {'nvd': rejected(), 'msrc': MSRC}, now()))
+    code, doc = correlate('--snapshot', path)
+    assert (code, doc['status'], doc['result']['status']) == (0, 'partial', 'partial')
+    assert any(CVE_ID in w and 'rejected' in w and 'no context points' in w for w in doc['warnings'])
+
+
+def test_correlate_says_when_the_record_status_is_unknown(correlate, tmp_path):
+    current = cve.normalize(CVE_ID, {'nvd': NVD}, now())
+    code, doc = correlate('--snapshot', saved(tmp_path / 'old.json', released(current)))
+    assert (code, doc['status']) == (0, 'partial')
+    assert any(CVE_ID in w and 'status is not recorded' in w for w in doc['warnings'])
+    code, doc = correlate('--snapshot', saved(tmp_path / 'new.json', current))
+    assert (code, doc['status']) == (0, 'complete')
+    assert not any('rejected' in w or 'not recorded' in w for w in doc['warnings'])
+
+
+def test_correlate_is_partial_when_a_requested_cve_has_no_data(correlate, tmp_path):
+    path = saved(tmp_path / 's.json', cve.normalize(CVE_ID, {'nvd': NVD}, now()))
+    code, doc = correlate('--snapshot', path, cves=(CVE_ID, OTHER))
+    assert (code, doc['status']) == (0, 'partial')
+    assert doc['result']['missing_cves'] == [OTHER]
+    code, doc = correlate('--snapshot', path)
+    assert (code, doc['status'], doc['result']['missing_cves']) == (0, 'complete', [])
+
+
+@pytest.mark.parametrize('providers', ['nvd', 'msrc,nvd'])
+def test_one_cve_unknown_to_nvd_keeps_the_other_cves(correlate, monkeypatch, tmp_path, providers):
+    fetch = fetching(monkeypatch, {(CVE_ID, 'nvd'): NVD, (CVE_ID, 'msrc'): MSRC,
+                                   (OTHER, 'nvd'): EMPTY, (OTHER, 'msrc'): NOT_FOUND})
+    target = tmp_path / 'saved.json'
+    code, doc = correlate(*fetch(providers), '--save-snapshot', str(target), cves=(CVE_ID, OTHER))
+    assert (code, doc['status']) == (0, 'partial')
+    assert doc['result']['missing_cves'] == [OTHER]
+    assert [s.cve_id for s in cve.parse_snapshots(target.read_bytes())] == [CVE_ID]
+    assert any(OTHER in w and 'nvd' in w and 'PT-ENRICH-PROVIDER' in w and '0 records' in w for w in doc['warnings'])
+    # Nothing was left to normalize for the second CVE, so no warning may say so.
+    assert not any(OTHER in w and 'remaining provider' in w for w in doc['warnings'])
+
+
+def test_the_error_names_the_cve_when_nothing_could_be_used(correlate, monkeypatch, tmp_path):
+    fetch = fetching(monkeypatch, {(CVE_ID, 'nvd'): EMPTY, (OTHER, 'nvd'): EMPTY})
+    target = tmp_path / 'saved.json'
+    code, doc = correlate(*fetch('nvd'), '--save-snapshot', str(target), cves=(CVE_ID, OTHER))
+    assert (code, doc['status'], doc['result']) == (3, 'failed', None)
+    assert CVE_ID in doc['error'] and '0 records' in doc['error'] and not target.exists()
+
+
+@pytest.mark.parametrize('answer', [EMPTY, NOT_FOUND], ids=['no-record', 'http-404'])
+def test_a_failed_fetch_keeps_a_snapshot_loaded_from_a_file(correlate, monkeypatch, tmp_path, answer):
+    fetch = fetching(monkeypatch, {(CVE_ID, 'nvd'): answer})
+    path = saved(tmp_path / 's.json', cve.normalize(CVE_ID, {'nvd': NVD}, now()))
+    code, doc = correlate(*fetch('nvd'), '--snapshot', path)
+    assert (code, doc['status']) == (0, 'partial') and len(doc['result']['snapshot_ids']) == 1
+    assert any(CVE_ID in w and 'nvd' in w and 'PT-ENRICH-PROVIDER' in w for w in doc['warnings'])
+
+
+def test_a_cancelled_normalization_still_cancels(correlate, monkeypatch):
+    fetch = fetching(monkeypatch, {(CVE_ID, 'nvd'): NVD})
+
+    def cancelled(*_a, **_k):
+        raise EnrichmentError('PT-ENRICH-CANCEL', 'cancelled')
+    monkeypatch.setattr(cve, 'normalize', cancelled)
+    code, doc = correlate(*fetch('nvd'))
+    assert (code, doc['status']) == (5, 'cancelled')

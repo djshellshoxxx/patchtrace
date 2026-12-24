@@ -28,7 +28,7 @@ Never read a high score or a corroborated verdict as "this is the vulnerable fun
 
 ## KB and CVE context
 
-- **Rank with CVE context**: `correlate PROJECT --cve CVE-YYYY-NNNN --snapshot saved.json` reranks offline from a saved snapshot. The base ranking is unchanged.
+- **Rank with CVE context**: `correlate PROJECT --cve CVE-YYYY-NNNN --snapshot saved.json` reranks offline from a saved snapshot. The base ranking is unchanged. A CVE that NVD marks as rejected adds nothing.
 - **Fetch (online, consent)**: add `--fetch --consent-providers nvd,msrc --providers nvd,msrc`. Only the CVE ID is sent (plus an NVD key if you name an environment variable with `--api-key-env`). `--save-snapshot out.json` keeps the result for later offline use.
 - **Advisories (CSAF)**: `intelligence import PROJECT FILE --cve CVE-...` validates and stores a local CSAF 2.0 file, nothing sent. `intelligence fetch PROJECT --cve CVE-... --consent-hosts msrc.microsoft.com` downloads from MSRC; add `--offline` to read only the cache. `intelligence explain PROJECT --cve CVE-...` is offline and restates vendor claims with explicit unknowns. A file name never maps to a product; use `--older-product` and `--newer-product` to state your own assertion.
 - **KB number search** (`patchtrace patch ...` and a Patch Search panel): planned. The specifications exist (`docs/specs/kb-patch-search-ui-cli-contract.md`), but the verb is not in this build.
