@@ -32,7 +32,7 @@ Components alone over-count: Ghidriff's ExactMnemonics and `pt-bytes` P08 are th
 | E-DECOMP | Ghidriff BSIM, Decomp Match; Diaphora pseudo-code rules (registry maps DA-01 descriptions) |
 | E-LAYOUT / E-RESID / E-MANUAL | P18, BinDiff address sequence / P16, P17, P19 / P00 |
 
-`support` is the per-component max-pool inventory defined in 02 s4, not a list of mutually corroborating classes. Two same-class atoms in different components retain one support entry per component and both atoms; their decision remains `tentative` unless another rule establishes a match. Class independence is checked by `base_decision` and is explained separately from support by component (07 s11). Native confidence text never changes that inventory or decision.
+`support` is the per-component max-pool inventory defined in 02 s4, not a list of mutually corroborating classes, with one exception: a row accepted on tier B evidence alone names the two atoms that corroborate (s1.4, L-39 witness amendment). Two same-class atoms in different components retain one support entry per component and both atoms; their decision remains `tentative` unless another rule establishes a match. Class independence is checked by `base_decision` and is explained separately from support by component (07 s11). Native confidence text never changes that inventory or decision.
 
 Assumption **A-IND-1** (narrowed): an E-BODY atom of K2 (pdata-confirmed extents) and a non-E-BODY atom of K1 err independently enough to corroborate; G-U7 (08) measures it per class pair and can join classes by configuration.
 
@@ -91,6 +91,23 @@ cached results without rolling back newer channel or proof versions. The
 selected support atom can name either member of an indistinguishable mirror
 twin pair; support component and strength are invariant. Regression coverage
 includes the real 64-atom cap and bounded dense mirror properties.
+
+L-39 witness amendment (2026-12-24; found by PRs #144 and #316): the tier B acceptance rule of s1.3 looks at every
+atom of the pair, while `support` and the cap kept only the first of the strongest atoms per component. A `matched`
+row could therefore name two atoms of one class (Ghidriff ExactMnemonics and `pt-bytes` P08) and, past L-39, lose
+the E-DATA atom that justified it. Now a 1:1 pair without a tier M or A atom whose evidence corroborates, whether it
+ends `matched` or `contested` with `uncontested:matched`, has a **witness**: the first two tier A/B atoms, in the
+orientation-free order, that differ in component and in (known) class. `base_decision` accepts on that same function.
+- `Support.atom_index` of the two components names the witness. All tier B atoms are equally strong here, so support
+  components, tiers and the max-pool rule do not change; every other row names the strongest atom as before.
+- The cut reserves the named atom of every component, each with its mirror twin, and the strongest against-atom (two
+  when it is a twin). A cap that cannot hold them is refused with `PT-UNIFIED-LIMIT` / `atoms-cap` in both
+  orientations; a row never exceeds L-39 and never loses its witness or its contest. The default of 64 always fits
+  (at most three components); only a custom limit of the in-process API can be refused.
+- Native values, input order and the side called older do not affect the choice (native text only orders atoms that
+  are equal in everything else).
+
+Register `arbiter=3`: results of version 2 stay readable as they were stored, are shown as stale and are recomputed.
 
 Analyst attribution (2026-12-24): the reason a row shows for its decision (`read_text.reason_text`, 07 s4) names
 the analyst whenever an analyst claim decided it. Manual group rows and manual one-sided rows carry no `support`,
