@@ -69,6 +69,11 @@ The factory still runs no such script. The recipe gives those commits a `variant
 `notes` say so. Both sides of a card use the same variant, and release pins keep the default configuration. Example:
 the mbedTLS CVE-2025-52497 pair lacks `psa_crypto_driver_wrappers.h` and four more files, so it is built with
 `MBEDTLS_USER_CONFIG_FILE` and without PSA, TLS 1.3, LMS, debug, `strerror` and the feature list.
+A pair that builds is not yet a positive fix label. In this one (`mingw-gcc`, O2) the declared changed function
+`pem_check_pkcs_padding` is inlined and has no code in either image, so the label document lists it under
+`case.declared_missing_in_images` and holds no `changed` label (1181 `unchanged`, 27 `ambiguous`). The code difference
+shows only as `ambiguous` on `mbedtls_pem_read_buffer`. Its `unchanged` labels are usable, but it adds no known fix
+to a recall measurement.
 
 ## 4. Build profiles and reproducibility
 | Profile | Toolchain | Debug truth | Use |
