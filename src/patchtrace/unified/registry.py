@@ -163,10 +163,12 @@ PASSES: tuple[PassSpec, ...] = (
 # atoms; version 2 named the strongest atom of each component, which can share one class, and could cut the witness.
 # ghidriff-adapter 2 (2026-12-24, 06 s10 item 3): the function a correction leaves without a counterpart is a one-sided
 # observation; it was skipped, and an originally added or deleted function lost its row. Version 1 had no entry here.
+# ghidriff-adapter 3 (2026-12-24): with an unusable raw table that function is counted and stays unknown; version 2 stored
+# it as `one-sided-by:ghidriff`, which Ghidriff never reported.
 CHANNEL_VERSIONS: tuple[tuple[str, int], ...] = (
     ('C0', 1), ('C1', 2), ('C2', 2), ('C3', 1), ('C4', 1), ('C4n', 1), ('C5', 1), ('C5t', 1), ('C6', 1), ('C8', 1),
     ('align', 2), ('arbiter', 3), ('canon', 2), ('datamap', 3), ('eh-eq', 1),
-    ('ghidriff-adapter', 2))
+    ('ghidriff-adapter', 3))
 PROOF_VERSIONS: tuple[tuple[str, int], ...] = (
     ('COS-ADDR/1', 1), ('COS-LAYOUT/1', 2), ('COS-PSEUDO/1', 3), ('UNCH/1', 1))
 RZDIFF_META: tuple[str, Tier, EvidenceClass] = ('levenshtein-bytes', 'W', 'E-BODY')
