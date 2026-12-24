@@ -15,7 +15,7 @@ from ._common import Cancelled, Ctx
 from .manifest import ManifestObservation, parse_manifests
 from .models import Limits, PeOverview, PeWarning, SignatureInfo
 from .resources import ResourceInventory, parse_resources
-from .signature import verify_embedded
+from .signature import TABLE_UNREADABLE, unread_signatures, verify_embedded
 from .version_info import VersionInfoSet, parse_version_info
 
 DEFAULT_LIMITS = Limits()
@@ -70,4 +70,7 @@ def _run(ctx: Ctx, overview: PeOverview, found: dict[str, Any], limits: Limits) 
             found['version'] = _stage(ctx, 'version', lambda: parse_version_info(ctx, smap, inventory))
             found['manifests'] = _stage(ctx, 'manifest', lambda: parse_manifests(ctx, smap, inventory), ())
     found['signatures'] = _stage(
-        ctx, 'signature', lambda: verify_embedded(ctx.reader, overview, ctx.cancel, limits), ())
+        ctx, 'signature', lambda: verify_embedded(ctx.reader, overview, ctx.cancel, limits),
+        unread_signatures(overview))
+    if any(TABLE_UNREADABLE in sig.warnings for sig in found['signatures']):
+        ctx.warn(TABLE_UNREADABLE, 'the certificate table could not be read completely')

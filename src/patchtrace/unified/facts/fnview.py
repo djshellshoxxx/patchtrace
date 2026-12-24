@@ -82,6 +82,17 @@ class FnView:
         first = members[position]
         return first if self.insns[first].flags & F_CALL else self._next_calls[first]
 
+    @cached_property
+    def entry(self) -> tuple[int, int] | None:
+        """Where the function is entered: (block ordinal, non-NOP instructions of that block in front of the
+        entry), or None when no instruction starts at the entry. The entry need not be the first block nor a
+        block start."""
+        index = self.index_of.get(self.rva)
+        if index is None:
+            return None
+        block = self.block_of[index]
+        return block, sum(1 for k in self.block_kept[block] if k < index)
+
     def text(self, index: int) -> str:
         if 0 <= index < len(self.texts):
             return self.texts[index]

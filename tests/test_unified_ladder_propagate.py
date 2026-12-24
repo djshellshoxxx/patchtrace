@@ -4,9 +4,12 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from unified_ir_builder import SyntheticIr, pairs_by_tag, tag_pairs  # noqa: E402
 
+from patchtrace.unified.contracts import sole_anchor  # noqa: E402
 from patchtrace.unified.ladder.engine import run_ladder  # noqa: E402
 from patchtrace.unified.ladder.passes import PASSES  # noqa: E402
 from patchtrace.unified.ladder.propagate import _neighbour_set, dirty_anchors  # noqa: E402
@@ -140,6 +143,91 @@ def test_neighbour_truncation_is_deterministic_and_recorded():
     st = State(SideData.from_ir(older), SideData.from_ir(newer), DEFAULT_LIMITS, Budget(), PASSES)
     kept = _neighbour_set(st, 'a', older.fid('top'), 'callees')
     assert kept == sorted(older.fid(f'k{i:03d}') for i in range(count))[:DEFAULT_LIMITS.l18_neighbour_cap]
+
+
+def _dispatcher(fillers: int, twins: tuple[str, ...]) -> SyntheticIr:
+    """`top` calls `fillers` tiny identical stubs (never matched) and then byte-identical functions, in RVA
+    order."""
+    ir = SyntheticIr()
+    stubs = tuple(f'k{i:03d}' for i in range(fillers))
+    ir.add('top', seed=1, calls=(*stubs, *twins))
+    for tag in stubs:
+        ir.add(tag, seed=500, n_insn=4)
+    for tag in twins:
+        ir.add(tag, seed=77)
+    return ir
+
+
+def _twin_pairs(older: SyntheticIr, newer: SyntheticIr) -> tuple[dict, dict]:
+    corr = run_ladder(older, newer)
+    pairs = pairs_by_tag(corr, older, newer).items()
+    return {k: (p.pass_id, p.tier) for k, p in pairs if k[0] in ('t1', 't2')}, dict(corr.limits_hit)
+
+
+@pytest.mark.parametrize(('older_twins', 'newer_twins'), [
+    (('t1', 't2'), ('t1', 't2')), (('t1', 't2'), ('t2', 't1')),
+    (('t1', 't2'), ('t2',)), (('t1',), ('t1', 't2'))])     # a twin was removed or added: one side only is cut
+def test_a_cut_neighbour_list_does_not_make_twins_unique(older_twins, newer_twins):
+    """L-18 keeps the first twin of a side in front of the cut and drops the other one: the key looks
+    unique."""
+    few, many = 10, DEFAULT_LIMITS.l18_neighbour_cap - 1
+    small, _ = _twin_pairs(_dispatcher(few, older_twins), _dispatcher(few, newer_twins))
+    large, hits = _twin_pairs(_dispatcher(many, older_twins), _dispatcher(many, newer_twins))
+    assert hits['neighbour-cap'] >= 1
+    assert {tier for _pass, tier in small.values()} <= {'C'}     # call position only: never a match
+    assert large == small                          # the number of other callees proves nothing about twins
+
+
+def test_a_cut_neighbour_list_still_pairs_what_is_unique_in_the_whole_list():
+    older, newer = SyntheticIr(), SyntheticIr()
+    stubs = tuple(f'k{i:03d}' for i in range(DEFAULT_LIMITS.l18_neighbour_cap + 6))
+    for ir in (older, newer):
+        ir.add('top', seed=1, calls=('t1', *stubs))
+        for tag in ('t1', 't2'):                                 # `t2` is no callee of `top`
+            ir.add(tag, seed=77)
+        for tag in stubs:
+            ir.add(tag, seed=500, n_insn=4)
+    found, hits = _twin_pairs(older, newer)
+    assert hits['neighbour-cap'] >= 2
+    assert found[('t1', 't1')] == ('P04', 'A') and set(found) == {('t1', 't1'), ('t2', 't2')}
+
+
+def _accessors(target: str, *, h0_newer=(701, 702), callers: int = 1) -> SyntheticIr:
+    """Named callers that call `target`, one of two unnamed functions which differ only in the address they
+    read (equal masked keys, two `h0`)."""
+    ir = SyntheticIr()
+    for i in range(callers):
+        ir.add(f'dispatch{i}', seed=1 + i, name=f'dispatch{i}', calls=(target,))
+    for tag, h0 in zip(('get_a', 'get_b'), h0_newer, strict=True):
+        ir.add(tag, seed=77, keys={'h0': h0})
+    return ir
+
+
+@pytest.mark.parametrize('callers', [1, 2])      # one caller: a neighbour key; two callers: two votes as well
+def test_a_neighbour_key_never_overrides_a_unique_exact_partner(callers):
+    """The call moved from `get_b` to `get_a`: inside the callee set of the caller the masked key is unique,
+    but both functions still exist byte for byte."""
+    older, newer = _accessors('get_b', callers=callers), _accessors('get_a', callers=callers)
+    pairs = pairs_by_tag(run_ladder(older, newer), older, newer)
+    assert {k for k in pairs if k[0].startswith('get')} == {('get_a', 'get_a'), ('get_b', 'get_b')}
+    assert {pairs[(t, t)].pass_id for t in ('get_a', 'get_b')} == {'P04'}
+    assert pairs_by_tag(run_ladder(newer, older), newer, older).keys() == pairs.keys()        # symmetric
+
+
+def test_without_an_exact_partner_a_neighbour_key_still_pairs_and_names_its_only_anchor():
+    """The globals moved, so no body is byte-identical: the pair rests on the one call, and its atom says
+    so."""
+    older, newer = _accessors('get_b'), _accessors('get_a', h0_newer=(801, 802))
+    corr = run_ladder(older, newer)
+    pair = pairs_by_tag(corr, older, newer)[('get_b', 'get_a')]
+    assert (pair.pass_id, pair.tier) == ('P05', 'A')
+    atoms = {(a.older_rva, a.newer_rva): a for a in corr.atoms()}
+    caller = (older.rva_of('dispatch0'), newer.rva_of('dispatch0'))
+    assert sole_anchor(atoms[(older.rva_of('get_b'), newer.rva_of('get_a'))].ref) == caller
+    assert sole_anchor(atoms[caller].ref) is None
+    two = [_accessors(t, h0_newer=h, callers=2) for t, h in (('get_b', (701, 702)), ('get_a', (801, 802)))]
+    refs = {(a.older_rva, a.newer_rva): a.ref for a in run_ladder(*two).atoms()}
+    assert sole_anchor(refs[(two[0].rva_of('get_b'), two[1].rva_of('get_a'))]) is None     # two callers vouch
 
 
 def test_local_conflict_drops_both_candidates():

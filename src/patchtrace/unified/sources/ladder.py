@@ -2,9 +2,10 @@
 in, and a `Correspondence` over two real sidecars coming out as the `AdapterOutput` the arbiter takes.
 
 Fusion never sees function ids, only RVAs: the atoms of sources `pt-ladder` and `pt-bytes` (one per pair, with the pass,
-tier and evidence class of the pair) and the display names of the paired functions. What the row model cannot hold yet
-is counted instead of dropped: the N:M groups of the ladder (`duplicate`, `icf`, `inlined-into`, `outlined-from`) and
-the leftovers appear in `limitations`, so a reader sees that the ladder knew more than the rows show.
+tier and evidence class of the pair) and the display names of the paired functions. A function that the ladder
+does not pair is a one-sided observation with a reason: a leftover, or a member of a group (`duplicate`,
+`icf`, `inlined-into`, `outlined-from`). A group is never a `SourceGroup`: that would take its functions away
+from the pairs of other sources. Imports and externals have no rows; `limitations` counts them.
 """
 from __future__ import annotations
 
@@ -46,26 +47,29 @@ def _node(side: str, reader: IrReader, fid: int) -> NodeRecord:
 def ladder_output(corr: Correspondence, older: IrReader, newer: IrReader, *, anchors_skipped: int = 0,
                   budget: Budget | None = None) -> AdapterOutput:
     """Atoms, names and limitations of one ladder run. A `partial` run (deadline or cancel) names its stop reason: it is
-    a degrading limitation, so the result is `partial` too. Leftovers of kind `function` or `thunk` become one-sided
-    tier-W atoms with a node each (A-29: an IR-only result shows them as `older-only`/`newer-only` rows); imports and
-    externals are only counted."""
+    a degrading limitation, so the result is `partial` too. Leftovers and group members of kind `function` or
+    `thunk` become one-sided tier-W atoms with a node each (A-29: an IR-only result shows them as
+    `older-only`/`newer-only` rows); imports and externals are only counted."""
     ledger = Ledger()
     if corr.status == 'partial':
         ledger.flag(f'ladder-partial:{corr.stop_reason}')
     for slug, count in corr.limits_hit:
         ledger.count(f'ladder-limit-{slug}', count)
-    ledger.count('ladder-groups-not-shown', len(corr.groups))
     ledger.count('ladder-anchors-outside-ir', anchors_skipped)
     nodes = {(pair.older_fid, pair.newer_fid) for pair in corr.pairs}
     records = [_node('older', older, o) for o, _ in sorted(nodes)] + [_node('newer', newer, n) for _, n in sorted(nodes)]
     atoms = list(corr.atoms())
     for side, reader, items in (('older', older, corr.older_only), ('newer', newer, corr.newer_only)):
-        for item in sorted(items, key=lambda i: (corr.older_rva if side == 'older' else corr.newer_rva)[i.fid]):
+        rvas = corr.older_rva if side == 'older' else corr.newer_rva
+        single = [(item.fid, corr.leftover_atom(side, item)) for item in items]  # type: ignore[arg-type]
+        single += [(fid, corr.member_atom(side, fid, group))  # type: ignore[arg-type]
+                   for fid, group in corr.group_members(side)]  # type: ignore[arg-type]
+        for fid, atom in sorted(single, key=lambda x: rvas[x[0]]):
             if budget is not None:
                 budget.tick()
-            record = _node(side, reader, item.fid)  # type: ignore[arg-type]
+            record = _node(side, reader, fid)  # type: ignore[arg-type]
             if record.kind in ('function', 'thunk'):
-                atoms.append(corr.leftover_atom(side, item))  # type: ignore[arg-type]
+                atoms.append(atom)
                 records.append(record)
             else:
                 ledger.count(f'ladder-leftovers-not-shown:{record.kind}', 1)

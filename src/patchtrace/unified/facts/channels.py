@@ -17,7 +17,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from .. import keys
 from ..addressing import AddressMap, parse_va_text
-from ..contracts import Delta
+from ..contracts import Delta, sole_anchor
 from ..fusion.arbiter import Decided
 from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
 from ..sources import SnapshotFunction, SnapshotMatch
@@ -53,6 +53,19 @@ class PairMap:
 
     def token(self, side: str, rva: int) -> str | None:
         return self._tokens[side].get(rva)
+
+
+def call_graph_pairs(rows: Iterable[Decided]) -> dict[tuple[int, int], tuple[int, int] | None]:
+    """The mapped pairs that only the ladder's call-graph propagation supports at tier A -> the one pair they
+    rest on, None when several do (05 s2.7 rule 5(i)). A pair another source or a content key supports is not
+    listed."""
+    out = {}
+    for row in rows:
+        if row.mapped and row.pair:
+            strong = [a for a in row.atoms if a.tier in ('A', 'M') and (a.older_rva, a.newer_rva) == row.pair]
+            if strong and all(a.source == 'pt-ladder' and a.cls == 'E-CALL' for a in strong):
+                out[row.pair] = sole_anchor(strong[0].ref) if len(strong) == 1 else None
+    return out
 
 
 def _show_number(token: str) -> str:
@@ -137,8 +150,8 @@ class FactsContext:
                     modified.add((rvas['older'][0], rvas['newer'][0]))
         unique = {side: {name: next(iter(found)) for name, found in table.items() if len(found) == 1}
                   for side, table in names.items()}
-        ir = IrFacts(ir_sides, [r.pair for r in rows if r.mapped and r.pair], limits=limits, budget=budget) \
-            if ir_sides is not None else None
+        ir = IrFacts(ir_sides, [r.pair for r in rows if r.mapped and r.pair], limits=limits, budget=budget,
+                     call_pairs=call_graph_pairs(rows)) if ir_sides is not None else None
         return cls(older_sha256, newer_sha256, addr, 'va' if basis == 'not-comparable' else basis,
                    PairMap.from_rows(older_sha256, newer_sha256, rows), functions, unique, frozenset(modified),
                    dict(bindiff_flags), limits, ir, decompiled)

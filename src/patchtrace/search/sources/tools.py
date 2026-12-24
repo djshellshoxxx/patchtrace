@@ -11,12 +11,12 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from typing import Any, Protocol
 
-from patchtrace.intelligence.tools.common import redacted_display, secret_kind
+from patchtrace.intelligence.tools.common import DISPLAY_LIMIT, redacted_display, secret_kind
 from patchtrace.search.segment import Flag, SegmentDoc
 from patchtrace.search.sources.base import SourceSpec, name_fields, skipped
 
 SIDES = ('older', 'newer')
-TOOLS_VERSION = 1
+TOOLS_VERSION = 2  # 2: a string of which the evidence keeps only a prefix is a cut document
 PRODUCED = ('ok', 'none-found')
 NO_PORT = 'Tool results are not available for this project.'
 TRUNCATED = 'The tool kept only part of its output, so absence from this list proves nothing.'
@@ -36,6 +36,14 @@ def _rva(link: Any) -> int | None:
     return link.rva if link.rva is not None else link.data_rva
 
 
+def _prefix_only(item: Any) -> bool:
+    """Whether `display_value` lost the end of the string. `display_text` ends a cut value with '...', at most
+    twelve characters below its limit; a value of the same length as the string is the string."""
+    shown = item.display_value
+    return shown.endswith('...') and len(shown) > DISPLAY_LIMIT - 13 and not (
+        len(shown) == item.length <= DISPLAY_LIMIT - 3)
+
+
 def _string_docs(side: str, evidence: Any) -> Iterable[SegmentDoc]:
     rows = sorted(((s.value_hash, _subject(s.source_location, s.value_hash[:16]), _rva(s.source_location) or 0,
                     s.extraction_method, s.encoding, s.type, s) for s in evidence.strings),
@@ -46,7 +54,7 @@ def _string_docs(side: str, evidence: Any) -> Iterable[SegmentDoc]:
         yield SegmentDoc('string', side, _subject(item.source_location, item.value_hash[:16]), shown, ref,
                          extra=f'{item.type}; {item.encoding}; {item.extraction_method}; {item.confidence_class}',
                          rva=_rva(item.source_location), flags=int(Flag.SECRET) if kind else 0,
-                         value_sha=item.value_hash, text_title=shown)
+                         value_sha=item.value_hash, text_title=shown, cut=not kind and _prefix_only(item))
 
 
 def _capability_text(item: Any) -> str:
@@ -93,7 +101,8 @@ def _one(port: ToolEvidencePort, engine: str, side: str) -> SourceSpec:
                        f'No {title} run has produced results for the {side} build. Run {title} to add them.')
     evidence = found[1]
     return SourceSpec(group, (kind,), table_sets, side, {'cache_key': evidence.cache_key, 'version': TOOLS_VERSION},
-                      lambda: documents(side, evidence), reason=TRUNCATED if evidence.truncated else '')
+                      lambda: documents(side, evidence), reason=TRUNCATED if evidence.truncated else '',
+                      partial=bool(evidence.truncated))
 
 
 def tool_specs(port: ToolEvidencePort | None) -> tuple[SourceSpec, ...]:

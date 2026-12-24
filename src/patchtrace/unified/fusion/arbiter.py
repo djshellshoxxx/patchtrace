@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from itertools import combinations
 
 from .. import keys
-from ..contracts import Atom, Contest, SideRef, Support, UnifiedMatch
+from ..contracts import GROUP_KINDS, Atom, Contest, SideRef, Support, UnifiedMatch
 from ..limits import DEFAULT_LIMITS, Budget, UnifiedError, UnifiedLimits
 from ..registry import REGISTRY, TIER_RANK, Registry
 from ..sources import NodeRecord, SourceGroup
@@ -216,7 +216,7 @@ def decide(atoms: Sequence[Atom], groups: Sequence[SourceGroup], nodes: Mapping 
         obs = observations([edge[0]], [edge[1]])
         manual_pair = any(a.tier == 'M' for a in own)
         base = 'matched' if manual_pair else base_decision(own)
-        hints = [f'one-sided-by:{s}' for s in sorted({a.source for a in obs})]
+        hints = _observation_hints(obs)
         decision = base
         if against and not manual_pair:
             decision = 'contested'
@@ -242,7 +242,7 @@ def decide(atoms: Sequence[Atom], groups: Sequence[SourceGroup], nodes: Mapping 
         for rva in nodes_:
             budget.tick()
             lost = adj.get(rva, [])
-            hints = [f'one-sided-by:{s}' for s in sorted({a.source for a in table.get(rva, ())})]
+            hints = _observation_hints(table.get(rva, ()))
             if lost:
                 others = [(e[1] if side == 'older' else e[0]) for e in lost]
                 other_group = group_new if side == 'older' else group_old
@@ -260,6 +260,13 @@ def decide(atoms: Sequence[Atom], groups: Sequence[SourceGroup], nodes: Mapping 
     rows.sort(key=lambda r: (min(r.older, default=ONE_SIDED_SORT), min(r.newer, default=ONE_SIDED_SORT),
                              r.older, r.newer))
     return rows
+
+
+def _observation_hints(atoms: Iterable[Atom]) -> list[str]:
+    """What the one-sided observations of a row say: a source has no partner for the function, or the ladder
+    keeps it in a group because several partners are possible or because another function may contain it."""
+    return sorted({f'ladder-group:{a.step}' if a.source == 'pt-ladder' and a.step in GROUP_KINDS else
+                   f'one-sided-by:{a.source}' for a in atoms})
 
 
 def _merge_pools(pools: list[tuple[set[int], set[int], list[Atom], str]]):

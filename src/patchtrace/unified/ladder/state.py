@@ -16,6 +16,8 @@ from .passspec import PassSpec
 from .side import SideData
 from .types import CorrPair
 
+EXACT_PASS = 'P04'      # bytes-exact: the strongest content key
+
 
 @dataclass(slots=True)
 class PassData:
@@ -99,6 +101,7 @@ class State:
         self.stats: Counter[str] = Counter()
         self.pass_start_seq = 0           # pairs with seq below this existed before the current pass began
         self._pass_data: dict[str, PassData] = {}
+        self._open_exact: tuple[Counter, Counter] | None = None   # exact key -> open functions per side
         self.icf_a, self.icf_b = icf_suspects(a, b)
         self._icf_fids_a = [f for f, flag in enumerate(self.icf_a) if flag]
         self._icf_fids_b = [f for f, flag in enumerate(self.icf_b) if flag]
@@ -114,6 +117,7 @@ class State:
         self.mate_a[x], self.mate_b[y] = y, x
         self.pair_a[x] = self.pair_b[y] = len(self.pairs)
         self.pairs.append(pair)
+        self._count_exact(x, y, -1)
         return pair
 
     def begin(self) -> int:
@@ -125,6 +129,7 @@ class State:
         for pair in self.pairs[mark:]:
             self.mate_a[pair.older_fid] = self.mate_b[pair.newer_fid] = -1
             self.pair_a[pair.older_fid] = self.pair_b[pair.newer_fid] = -1
+            self._count_exact(pair.older_fid, pair.newer_fid, 1)
         del self.pairs[mark:]
         self.cursor = min(self.cursor, mark)
 
@@ -133,6 +138,28 @@ class State:
 
     def mark_propagated(self) -> None:
         self.cursor = len(self.pairs)
+
+    # ---- exact-bytes partners ------------------------------------------------------------------------------
+    def _count_exact(self, x: int, y: int, step: int) -> None:
+        if self._open_exact is not None:
+            data = self.pass_data(self.pass_by_id[EXACT_PASS])
+            self._open_exact[0][data.keys_a[x]] += step
+            self._open_exact[1][data.keys_b[y]] += step
+
+    def exact_partner_elsewhere(self, x: int, y: int) -> bool:
+        """x or y has an exact-bytes key that exactly one unmatched function per side carries, and it is not
+        the key of the other one: the global exact pass would pair it elsewhere, so no weaker relation may
+        pair x with y (04 s5)."""
+        spec = self.pass_by_id.get(EXACT_PASS)
+        if spec is None:
+            return False
+        data = self.pass_data(spec)
+        if self._open_exact is None:
+            self._open_exact = tuple(Counter(k for k, mate in zip(keys, mates, strict=True) if mate < 0) for
+                                     keys, mates in ((data.keys_a, self.mate_a), (data.keys_b, self.mate_b)))
+        kx, ky = data.keys_a[x], data.keys_b[y]
+        open_a, open_b = self._open_exact
+        return kx != ky and any(k is not None and open_a[k] == 1 == open_b[k] for k in (kx, ky))
 
     # ---- soft (tier C) candidates --------------------------------------------------------------------------------------
     def add_soft(self, cand: SoftCand) -> None:

@@ -33,12 +33,12 @@ from patchtrace.search.limits import (
     SEGMENT_USER_VERSION,
     SearchLimits,
 )
-from patchtrace.search.normalize import sanitize_text
+from patchtrace.search.normalize import sanitize_bounded, sanitize_text
 
-BUILDER_VERSION = 1
+BUILDER_VERSION = 2  # 2: a segment records which text was cut or not read (`gaps`)
 NORM_VERSION = 1
 CODE_CHARS = 2 * MIB  # decompiled body cap per function (section 7 'Index sources')
-SUBJECT_CHARS, DISPLAY_CHARS, EXTRA_CHARS = 64, 200, 200
+SUBJECT_CHARS, DISPLAY_CHARS, EXTRA_CHARS, GAP_CHARS = 64, 200, 4096, 160
 SQLITE_MAGIC = b'SQLite format 3\x00'
 TABLE_SETS = {'name': ('fts_name', 'tri_name'), 'code': ('fts_code',), 'text': ('fts_text',)}
 _DDL = {
@@ -90,6 +90,14 @@ class SegmentDoc:
     code_idents: str = ''
     text_title: str | None = None
     text_body: str = ''
+    cut: bool = False  # the source kept only part of the text; the builder counts what it cuts itself
+
+
+@dataclass(frozen=True, slots=True)
+class SegmentGap:
+    """An item of a document stream that is no document: a part of the source that was not read or not
+    complete. The segment is then truncated and keeps the reason, a fixed text."""
+    reason: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +111,7 @@ class SegmentInfo:
     built_utc: str
     sqlite_version: str
     path: Path
+    gaps: str = ''  # why the segment does not hold all text of its source
 
 
 def _source_error(message: str) -> SearchError:
@@ -148,6 +157,13 @@ def _clean(text: str, limit: int) -> str:
     return sanitize_text(text, limit, multiline=True)
 
 
+def _clean_field(text: str, limit: int) -> tuple[str, bool]:
+    """Text of a searchable field, and whether it was cut."""
+    if len(text) <= limit and _PLAIN_ASCII.fullmatch(text):
+        return text, False
+    return sanitize_bounded(text, limit, multiline=True)
+
+
 def _valid(doc: SegmentDoc) -> None:
     bad = (doc.kind not in _KINDS or doc.side not in (None, 'older', 'newer') or doc.ref < 0
            or not 0 <= doc.flags < 1 << 31)
@@ -157,29 +173,51 @@ def _valid(doc: SegmentDoc) -> None:
         raise _source_error('a document has an invalid kind, side, reference, address, flag or hash')
 
 
-def _rows(chunk: tuple[SegmentDoc, ...], first_id: int, sets: tuple[str, ...], limits: SearchLimits) -> dict[str, list]:
+def _rows(chunk: tuple[SegmentDoc, ...], first_id: int, sets: tuple[str, ...],
+          limits: SearchLimits) -> tuple[dict[str, list], int]:
+    """The rows of every table, and how many documents hold cut text (`display` is a label and does not
+    count)."""
     rows: dict[str, list] = {name: [] for name in ('doc', *_fts_names(sets))}
-    field = limits.field_bytes
+    field, cut = limits.field_bytes, 0
 
-    def add(table: str, doc_id: int, *values: str) -> None:
+    def add(table: str, doc_id: int, *values: tuple[str, bool]) -> bool:
         if table not in rows:
             raise _source_error(f'a document carries text for {table}, which this segment does not have')
-        rows[table].append((doc_id, *values))
+        rows[table].append((doc_id, *(text for text, _cut in values)))
+        return any(was_cut for _text, was_cut in values)
 
     for doc_id, doc in enumerate(chunk, first_id):
         _valid(doc)
+        extra, lost = _clean_field(doc.extra, EXTRA_CHARS)
+        lost = lost or doc.cut
         rows['doc'].append((doc_id, doc.kind, doc.side, _clean(doc.subject, SUBJECT_CHARS),
-                            _clean(doc.display, DISPLAY_CHARS), _clean(doc.extra, EXTRA_CHARS), doc.ref, doc.rva,
-                            doc.flags, doc.value_sha))
+                            _clean(doc.display, DISPLAY_CHARS), extra, doc.ref, doc.rva, doc.flags,
+                            doc.value_sha))
         if doc.name_raw is not None:
-            raw = _clean(doc.name_raw, field)
-            add('fts_name', doc_id, raw, _clean(doc.name_words, field))
+            raw = _clean_field(doc.name_raw, field)
+            lost |= add('fts_name', doc_id, raw, _clean_field(doc.name_words, field))
             add('tri_name', doc_id, raw)
         if doc.code_body is not None:
-            add('fts_code', doc_id, _clean(doc.code_body, CODE_CHARS), _clean(doc.code_idents, field))
+            lost |= add('fts_code', doc_id, _clean_field(doc.code_body, CODE_CHARS),
+                        _clean_field(doc.code_idents, field))
         if doc.text_title is not None:
-            add('fts_text', doc_id, _clean(doc.text_title, field), _clean(doc.text_body, field))
-    return rows
+            lost |= add('fts_text', doc_id, _clean_field(doc.text_title, field),
+                        _clean_field(doc.text_body, field))
+        cut += lost
+    return rows, cut
+
+
+def _documents(items: Iterable[SegmentDoc | SegmentGap], gaps: list[str]) -> Iterator[SegmentDoc]:
+    for item in items:
+        if isinstance(item, SegmentGap):
+            gaps.append(item.reason)
+        else:
+            yield item
+
+
+def _gaps_text(gaps: list[str], cut: int, count: int) -> str:
+    parts = [*dict.fromkeys(gaps), *([f'text cut in {cut} of {count} documents'] if cut else ())]
+    return sanitize_text('; '.join(parts), GAP_CHARS)
 
 
 def _create_schema(db: sqlite3.Connection, table_sets: tuple[str, ...]) -> None:
@@ -212,13 +250,14 @@ def _utc_now() -> str:
     return datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-def build_segment(directory: Path, group: str, digest16: str, docs: Iterable[SegmentDoc],
+def build_segment(directory: Path, group: str, digest16: str, docs: Iterable[SegmentDoc | SegmentGap],
                   table_sets: Iterable[str], *, cancel: Callable[[], bool] = lambda: False,
                   limits: SearchLimits = DEFAULT_LIMITS, max_docs: int | None = None,
                   clock: Callable[[], float] = time.monotonic, built_utc: str | None = None) -> SegmentInfo:
     """Build and publish `<group>-<digest16>.sqlite3` in `directory`. Doc ids are 1.. in iteration order, so the
-    caller's sort order is the index order. `max_docs` stops early and marks the segment truncated. Cancel and the
-    build deadline are checked every `limits.cancel_check_docs` documents; either removes the staging file."""
+    caller's sort order is the index order. `max_docs` stops early and marks the segment truncated, and so do
+    cut text and a `SegmentGap` in the stream. Cancel and the build deadline are checked every
+    `limits.cancel_check_docs` documents; either removes the staging file."""
     target = paths.segment_path(directory, group, digest16)
     sets = _tables(table_sets)
     paths.ensure_writable(directory)
@@ -231,11 +270,13 @@ def build_segment(directory: Path, group: str, digest16: str, docs: Iterable[Seg
         _discard_files(staging)
 
 
-def _build_staging(staging: Path, group: str, digest16: str, docs: Iterable[SegmentDoc], sets: tuple[str, ...],
-                   cancel: Callable[[], bool], limits: SearchLimits, max_docs: int | None,
-                   clock: Callable[[], float], built_utc: str, target: Path) -> SegmentInfo:
-    started, count, truncated = clock(), 0, False
-    stream: Iterator[SegmentDoc] = iter(docs)
+def _build_staging(staging: Path, group: str, digest16: str, docs: Iterable[SegmentDoc | SegmentGap],
+                   sets: tuple[str, ...], cancel: Callable[[], bool], limits: SearchLimits,
+                   max_docs: int | None, clock: Callable[[], float], built_utc: str,
+                   target: Path) -> SegmentInfo:
+    started, count, truncated, cut = clock(), 0, False, 0
+    missing: list[str] = []
+    stream: Iterator[SegmentDoc] = _documents(docs, missing)
     if max_docs is not None:
         stream = itertools.islice(stream, max_docs + 1)
     db = sqlite3.connect(staging, isolation_level=None)
@@ -247,7 +288,9 @@ def _build_staging(staging: Path, group: str, digest16: str, docs: Iterable[Segm
         for chunk in itertools.batched(stream, limits.cancel_check_docs):
             if max_docs is not None and count + len(chunk) > max_docs:
                 chunk, truncated = chunk[:max_docs - count], True
-            _insert(db, _rows(chunk, count + 1, sets, limits))
+            rows, lost = _rows(chunk, count + 1, sets, limits)
+            _insert(db, rows)
+            cut += lost
             count += len(chunk)
             if cancel():
                 raise SearchError('PT-SEARCH-CANCEL', 'the index build was cancelled')
@@ -257,11 +300,14 @@ def _build_staging(staging: Path, group: str, digest16: str, docs: Iterable[Segm
         size = db.execute('PRAGMA page_count').fetchone()[0] * db.execute('PRAGMA page_size').fetchone()[0]
         if size > limits.bytes_per_project:
             raise SearchError('PT-SEARCH-LIMIT', 'one search index segment exceeds the per-project size limit')
+        gaps = _gaps_text(missing, cut, count)
+        truncated = truncated or bool(gaps)
         _write_meta(db, {
             'contract': SEGMENT_CONTRACT, 'group': group, 'digest16': digest16, 'tables': ','.join(sets),
             'tokenizer_digest': tokenizer_digest(sets), 'sqlite_version': sqlite3.sqlite_version,
             'builder_version': str(BUILDER_VERSION), 'norm_version': str(NORM_VERSION), 'docs': str(count),
-            'size_bytes': str(size), 'truncated': '1' if truncated else '0', 'built_utc': built_utc})
+            'size_bytes': str(size), 'truncated': '1' if truncated else '0', 'gaps': gaps,
+            'built_utc': built_utc})
         if db.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
             raise _corrupt('self-check failed')
     except sqlite3.Error as exc:
@@ -270,7 +316,8 @@ def _build_staging(staging: Path, group: str, digest16: str, docs: Iterable[Segm
     finally:
         db.close()
     _fsync(staging)
-    return SegmentInfo(group, digest16, sets, count, size, truncated, built_utc, sqlite3.sqlite_version, target)
+    return SegmentInfo(group, digest16, sets, count, size, truncated, built_utc, sqlite3.sqlite_version,
+                       target, gaps)
 
 
 def _publish(staging: Path, target: Path, info: SegmentInfo) -> SegmentInfo:
@@ -351,7 +398,7 @@ def _check_schema(db: sqlite3.Connection) -> tuple[str, ...]:
 def _read_meta(db: sqlite3.Connection) -> dict[str, str]:
     meta = dict(db.execute('SELECT key, value FROM meta'))
     keys = {'contract', 'group', 'digest16', 'tables', 'tokenizer_digest', 'sqlite_version', 'builder_version',
-            'norm_version', 'docs', 'size_bytes', 'truncated', 'built_utc'}
+            'norm_version', 'docs', 'size_bytes', 'truncated', 'gaps', 'built_utc'}
     if set(meta) != keys:
         raise _corrupt('meta is incomplete')
     return meta
@@ -368,7 +415,8 @@ def _info(meta: dict[str, str], path: Path, fts: tuple[str, ...]) -> SegmentInfo
         raise _corrupt('meta does not match the file name')
     try:
         return SegmentInfo(meta['group'], meta['digest16'], sets, int(meta['docs']), int(meta['size_bytes']),
-                           meta['truncated'] == '1', meta['built_utc'], meta['sqlite_version'], path)
+                           meta['truncated'] == '1', meta['built_utc'], meta['sqlite_version'], path,
+                           sanitize_text(meta['gaps'], GAP_CHARS))
     except ValueError:
         raise _corrupt('meta numbers are malformed') from None
 

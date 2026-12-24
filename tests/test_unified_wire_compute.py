@@ -239,14 +239,16 @@ def test_a_ladder_that_the_budget_stopped_is_a_degrading_limitation(tmp_path):
     assert not compute.is_degrading('ladder-limit-neighbour-cap:3')
 
 
-def test_the_ladders_groups_and_limits_are_counted_in_the_limitations(tmp_path):
+def test_the_ladders_limits_are_counted_in_the_limitations_and_its_groups_are_atoms(tmp_path):
     _inputs, _addr, ir = probe(tmp_path)
     done = run_ladder(ReaderSide(ir.older), ReaderSide(ir.newer))
     assert ladder_output(done, ir.older, ir.newer).limitations == ()
     duplicates = (CorrGroup('duplicate', (0,), (1,), 'content-identical'), CorrGroup('icf', (2,), (3,), 'alias-fold'))
     grouped = dataclasses.replace(done, groups=duplicates, limits_hit=(('neighbour-cap', 3), ('block-cap', 1)))
-    assert ladder_output(grouped, ir.older, ir.newer).limitations == (
-        'ladder-groups-not-shown:2', 'ladder-limit-block-cap:1', 'ladder-limit-neighbour-cap:3')
+    output = ladder_output(grouped, ir.older, ir.newer)
+    assert output.limitations == ('ladder-limit-block-cap:1', 'ladder-limit-neighbour-cap:3')
+    grouped = sorted(a.step for a in output.atoms if a.step in ('duplicate', 'icf'))
+    assert grouped == ['duplicate'] * 2 + ['icf'] * 2
 
 
 # --- the row flags -----------------------------------------------------------------------------------------------------------------

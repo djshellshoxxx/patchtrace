@@ -10,7 +10,7 @@ verdict rules of `verdict.py` read this output. Pure; the readers are only read.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from ..contracts import Delta
@@ -97,7 +97,8 @@ def _same_callee(a: CallTarget, b: CallTarget, targets: TargetMap, voter: Voter 
     if a.kind == b.kind == 'imp':
         return a.value == b.value
     if a.kind == b.kind == 'fn':
-        return targets.function_state(a.value, b.value, voter) == MAPPED
+        return (targets.function_state(a.value, b.value, voter) == MAPPED
+                or targets.rests_on(a.value, b.value, voter))
     if a.kind == 'imp':
         return targets.import_key('newer', b.value) == a.value
     return targets.import_key('older', a.value) == b.value
@@ -137,6 +138,14 @@ def callee_leftovers(old: FnView, new: FnView, targets: TargetMap, voter: Voter 
                 left -= taken
         only_old.extend([a] * left)
     return only_old, [b for (b, _total), left in zip(distinct_new, remaining, strict=True) for _ in range(left)]
+
+
+def _circular(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None) -> bool:
+    """A callee of the older function has its partner among the newer callees only through a pair that this
+    very row produced: whether the callees are equal is unknown."""
+    newer = {b.value for b in _targets_of(new) if b.kind == 'fn'}
+    pairs = ((a.value, targets.pair_old.get(a.value)) for a in _targets_of(old) if a.kind == 'fn')
+    return any(u in newer and targets.rests_on(t, u, voter) for t, u in pairs)
 
 
 def _text_of(target: CallTarget) -> str:
@@ -262,11 +271,11 @@ class IrFacts:
     """Per-run state: the target map (votes over all matched pairs) and the two readers. `analyze` is O(the pair)."""
 
     def __init__(self, sides: IrSides, pairs: Iterable[tuple[int, int]], *, limits: UnifiedLimits = DEFAULT_LIMITS,
-                 budget: Budget | None = None):
+                 budget: Budget | None = None, call_pairs: Mapping[Voter, Voter | None] | None = None):
         self.sides, self.limits, self.budget = sides, limits, budget or Budget()
         self.targets = TargetMap(sides.older, sides.newer, pairs, older_sections=sides.older_sections,
-                                 newer_sections=sides.newer_sections, identical=sides.identical, limits=limits,
-                                 budget=self.budget)
+                                 newer_sections=sides.newer_sections, identical=sides.identical,
+                                 call_pairs=call_pairs, limits=limits, budget=self.budget)
         self.unreadable = tuple(
             any('pdata-unreadable' in warning for warning in (reader.manifest.warnings if reader.manifest else ()))
             for reader in (sides.older, sides.newer))
@@ -295,7 +304,8 @@ class IrFacts:
         cons = Consistency(*(a + b for a, b in zip(operands.cons.as_tuple(), cfg.cons.as_tuple(), strict=True)))
         deltas = [*operands.deltas, *cfg.deltas]
         only_old, only_new = callee_leftovers(old, new, self.targets, voter, self.budget)
-        states['C4'] = 'equal' if not only_old and not only_new else 'differs'
+        states['C4'] = 'differs' if only_old or only_new else \
+            'unavailable' if _circular(old, new, self.targets, voter) else 'equal'
         deltas += _call_deltas(old, new, only_old, only_new, _explained_calls(deltas))
         residue = _constant_residue(old, new, deltas)
         deltas += residue
