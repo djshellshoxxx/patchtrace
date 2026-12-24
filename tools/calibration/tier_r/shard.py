@@ -25,13 +25,17 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
 from patchtrace.calibration.scope import TIER_R_CLAIM
+from patchtrace.jobs import run_process
 
 from ...corpus_check import catalog_paths
 from ..common import canonical_json, digest, r12
@@ -57,6 +61,8 @@ DEFAULT_TIMEOUT = 900
 # One `evaluate` command scores every pair the shard built, so its budget grows with that count (SPEC-32 s13).
 EVAL_PAIR_SECONDS = 30
 EVAL_JOBS = 4                         # engine processes at once, never more than the machine's CPUs
+STOP_GRACE = 15.0                     # seconds a timed-out command gets to stop its engines before it is killed
+STDOUT_BYTES = 4_000_000              # the kept end of a command's stdout; it holds the JSON summary
 MAX_SHARD_BYTES = 8 * 1024 * 1024
 OK, FINDINGS, USAGE, BLOCKED = 0, 1, 2, 3
 SMOKE_SUITE = '_template/tiny'
@@ -250,15 +256,84 @@ REASON_CHARS = 240
 
 
 def default_runner(argv: list[str], timeout: int, env: dict[str, str]) -> tuple[int | None, str, str | None, str]:
-    """(returncode, stdout, reason, stderr). `shell=False`, bounded timeout; returncode None on timeout."""
+    """(returncode, stdout, reason, stderr). `shell=False`, bounded timeout; returncode None on timeout. A command that is
+    stopped takes its engine processes with it, although `run_process` gives each of them a session (or job) of its own."""
+    if os.name == 'nt':
+        return _run_in_job(argv, timeout, env)
     try:
-        done = subprocess.run(argv, cwd=REPO_ROOT, env=env, capture_output=True, timeout=timeout, check=False)
-    except subprocess.TimeoutExpired as exc:
-        return None, '', f'timeout after {timeout}s', (exc.stderr or b'')[-STDERR_CHARS * 4:].decode('utf-8', 'replace')
+        child = subprocess.Popen(argv, cwd=REPO_ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except OSError as exc:
         return 127, '', f'cannot start: {exc.strerror or exc}', ''
-    return (done.returncode, done.stdout[-4_000_000:].decode('utf-8', 'replace'), None,
-            done.stderr[-STDERR_CHARS * 4:].decode('utf-8', 'replace'))
+    with child:
+        try:
+            out, err = child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return None, '', f'timeout after {timeout}s', _stderr_text(_stop(child))
+        except BaseException:
+            _stop(child)
+            raise
+    return child.returncode, out[-STDOUT_BYTES:].decode('utf-8', 'replace'), None, _stderr_text(err)
+
+
+def _stderr_text(data: bytes) -> str:
+    return data[-STDERR_CHARS * 4:].decode('utf-8', 'replace')
+
+
+def _run_in_job(argv: list[str], timeout: int, env: dict[str, str]) -> tuple[int | None, str, str | None, str]:
+    """Windows: `run_process` puts the command in a job object. The jobs of its engines nest in that one and end with it."""
+    try:
+        done = run_process(argv, cwd=REPO_ROOT, env=env, cancel=threading.Event(), timeout_seconds=timeout,
+                           separate_streams=True, log_limit=STDOUT_BYTES, stderr_limit=STDERR_CHARS * 4)
+    except (OSError, ValueError) as exc:
+        return 127, '', f'cannot start: {getattr(exc, "strerror", None) or exc}', ''
+    if done.reason:
+        return None, '', f'timeout after {timeout}s', done.stderr_tail
+    return done.returncode, done.log_tail, None, done.stderr_tail
+
+
+def _stop(child: subprocess.Popen) -> bytes:
+    """End a POSIX command and return its stderr. SIGTERM lets it cancel its engines and remove its scratch folders. What
+    does not end in time is frozen, so it starts nothing new, and then killed together with the engines it still has."""
+    child.terminate()
+    try:
+        return child.communicate(timeout=STOP_GRACE)[1] or b''
+    except subprocess.TimeoutExpired:
+        pass
+    child.send_signal(signal.SIGSTOP)
+    limit = time.monotonic() + 5
+    while (os.waitid(os.P_PID, child.pid, os.WSTOPPED | os.WEXITED | os.WNOWAIT | os.WNOHANG) is None
+           and time.monotonic() < limit):
+        time.sleep(0.01)
+    for pid in _children(child.pid):
+        try:
+            os.killpg(pid, signal.SIGKILL)      # an engine leads its own group
+        except ProcessLookupError:
+            _kill(pid)                          # not a group leader (or gone already)
+    child.kill()
+    try:
+        return child.communicate(timeout=5)[1] or b''
+    except subprocess.TimeoutExpired as exc:    # a survivor holds the pipe: the command itself is gone
+        return exc.stderr or b''
+
+
+def _kill(pid: int) -> None:
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def _children(pid: int) -> list[int]:
+    """Direct children of a process, from Linux `/proc`; none where `/proc` does not exist."""
+    found = []
+    for stat in Path('/proc').glob('[0-9]*/stat'):
+        try:
+            fields = stat.read_bytes().rpartition(b')')[2].split()      # the name may hold spaces and parentheses
+        except OSError:
+            continue        # ended while listing
+        if len(fields) > 1 and int(fields[1]) == pid:
+            found.append(int(stat.parent.name))
+    return found
 
 
 def _call(runner: Runner, argv: list[str], timeout: int, env: dict[str, str]) -> tuple[int | None, str, str | None, str]:
@@ -509,6 +584,9 @@ def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner:
                 if rc is None:
                     reason = f'{reason} ({len(built)} pairs)'
                 parsed = _summary(out)
+                if parsed is not None and rc not in (OK, FINDINGS, BLOCKED):
+                    # Timed out, killed or refused: keep the diagnosis, never the result of a run that did not finish.
+                    parsed = {k: v for k, v in parsed.items() if k in ('command', 'status', 'error', 'reason')}
                 if parsed is not None:
                     report_doc = _scratch_json(scope, parsed.get('report')) if isinstance(parsed.get('report'), str) else None
                     parsed = sanitize(parsed)

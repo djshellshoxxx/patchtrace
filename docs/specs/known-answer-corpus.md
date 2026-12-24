@@ -399,6 +399,13 @@ their deadline. A provider may expose a `cancel` event; the rz-diff provider doe
 After a cancel the provider is spent. An interrupted `evaluate` stops its engine processes, removes its scratch folders,
 exits with neither 0, 1 nor 3, and writes no report, so nothing of it is credited.
 
+A command that exceeds its budget is stopped together with the engines it started, although each engine has its own session
+or job object. On Windows the shard runs every command in a job object through `run_process`, and the jobs of the engines
+nest in it. On POSIX the command first gets SIGTERM and 15 seconds to end as described above; what still runs is frozen and
+killed together with its child processes, which are listed through `/proc` (Linux). A command that is killed from outside
+the shard, for example by the kernel, cannot stop its engines. The shard credits a report only from an `evaluate` that
+ended by itself with exit 0, 1 or 3, also when a stopped one had printed its document already.
+
 ### Noise variants without a pair (2026-12-24)
 
 `noise` writes every pair it can build and says for each other variant why it has none. One bad variant never removes the

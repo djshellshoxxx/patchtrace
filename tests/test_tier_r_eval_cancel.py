@@ -2,6 +2,7 @@
 script that only writes a heartbeat; no target and no real rz-diff runs."""
 from __future__ import annotations
 
+import json
 import os
 import signal
 import stat
@@ -15,9 +16,11 @@ import pytest
 from liveness_support import heartbeat_code, wait_for
 from test_evalcore_report import _many, _output
 from test_tier_r_eval_engines import LABELS, _store, posix_only
+from test_tier_r_shard_outcomes import one_case_plan
 
 from tools.calibration.tier_r import contracts as C
 from tools.calibration.tier_r import evaluate as E
+from tools.calibration.tier_r import shard as S
 
 ROOT = Path(__file__).resolve().parents[1]
 BOUND = 15.0        # far above a loaded machine's cancel latency, far below the 20 s heartbeat and the 1800 s pair deadline
@@ -76,6 +79,24 @@ def _slow_rz(folder: Path) -> tuple[Path, Path]:
     return script, beats
 
 
+def _evaluate_command(folder: Path, jobs: int):
+    """(the real evaluate command and its environment), (beat folder, store, scratch folder) for four slow pairs."""
+    store, (script, beats), scratch = _store(folder), _slow_rz(folder), folder / 'tmp'
+    scratch.mkdir()
+    (store / 'labels').mkdir()
+    for name in ('p0', 'p1', 'p2', 'p3'):
+        doc = C.finalize_labels(LABELS.model_dump(mode='json') | {'pair_id': f'syn-{name}', 'digest_sha256': '0' * 64})
+        (store / 'labels' / f'syn-{name}.json').write_bytes(C.dump_json(doc))
+    argv = [sys.executable, '-m', 'tools.calibration.tier_r', 'evaluate', '--store', str(store), '--engines', 'rz-diff',
+            '--rz-diff', str(script), '--jobs', str(jobs)]
+    return (argv, {**os.environ, 'PYTHONPATH': str(ROOT / 'src'), 'TMPDIR': str(scratch)}), (beats, store, scratch)
+
+
+def _left_nothing(store: Path, scratch: Path) -> None:
+    assert not list(store.glob('reports/*')), 'a stopped evaluation has no report'
+    assert not list(scratch.glob('patchtrace-engine-*'))
+
+
 def _grew(beats: Path, settle: float = 0.5) -> int:
     """Bytes the heartbeats gained in `settle` seconds; every engine that still runs adds some."""
     sizes = sum(f.stat().st_size for f in beats.iterdir())
@@ -86,25 +107,96 @@ def _grew(beats: Path, settle: float = 0.5) -> int:
 @posix_only
 @pytest.mark.parametrize(('sig', 'jobs'), [('SIGINT', 4), ('SIGTERM', 4), ('SIGTERM', 1)])
 def test_a_signal_stops_the_evaluate_command_and_its_engines(tmp_path, sig, jobs):
-    store, (script, beats) = _store(tmp_path), _slow_rz(tmp_path)
-    (store / 'labels').mkdir()
-    for name in ('p0', 'p1', 'p2', 'p3'):
-        doc = C.finalize_labels(LABELS.model_dump(mode='json') | {'pair_id': f'syn-{name}', 'digest_sha256': '0' * 64})
-        (store / 'labels' / f'syn-{name}.json').write_bytes(C.dump_json(doc))
-    scratch = tmp_path / 'tmp'
-    scratch.mkdir()
-    env = {**os.environ, 'PYTHONPATH': str(ROOT / 'src'), 'TMPDIR': str(scratch)}
-    child = subprocess.Popen([sys.executable, '-m', 'tools.calibration.tier_r', 'evaluate', '--store', str(store), '--engines',
-                              'rz-diff', '--rz-diff', str(script), '--jobs', str(jobs)], cwd=ROOT, env=env,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    (argv, env), (beats, store, scratch) = _evaluate_command(tmp_path, jobs)
+    child = subprocess.Popen(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         assert wait_for(lambda: len(list(beats.iterdir())) == jobs, timeout=30)
         child.send_signal(getattr(signal, sig))
         out, _ = child.communicate(timeout=BOUND)
         assert child.returncode not in (0, 1, 3) and out == b''
         assert _grew(beats) == 0
-        assert not list((store).glob('reports/*')), 'an interrupted evaluation has no report'
-        assert not list(scratch.glob('patchtrace-engine-*'))
+        _left_nothing(store, scratch)
     finally:
         child.kill()
         child.communicate()
+
+
+def _timed_out(argv, env, beats: Path):
+    """The shard runner's answer for a command whose budget ends after its engines started (a slow machine gets more)."""
+    for budget in (4, 12, 40):
+        result = S.default_runner(argv, budget, env)
+        if list(beats.iterdir()):
+            return budget, result
+    raise AssertionError('the engines never started')
+
+
+@posix_only
+def test_a_timed_out_evaluation_leaves_no_engine_and_no_report(tmp_path):
+    (argv, env), (beats, store, scratch) = _evaluate_command(tmp_path, 4)
+    budget, (rc, out, reason, _) = _timed_out(argv, env, beats)
+    assert (rc, out, reason) == (None, '', f'timeout after {budget}s')
+    assert _grew(beats) == 0
+    _left_nothing(store, scratch)
+
+
+NESTED = '''
+import os, signal, sys, threading
+from pathlib import Path
+from patchtrace.jobs import run_process
+if sys.argv[1] == "ignores":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+def engine(name):
+    run_process([sys.executable, "-c", Path(sys.argv[2], name).read_text()], cwd=Path(sys.argv[2]), env=dict(os.environ),
+                cancel=threading.Event(), timeout_seconds=60)
+print("started", file=sys.stderr, flush=True)
+threads = [threading.Thread(target=engine, args=(name,)) for name in ("a.py", "b.py")]
+[t.start() for t in threads]
+[t.join() for t in threads]
+'''
+
+
+@pytest.mark.skipif(not sys.platform.startswith(('linux', 'win')), reason='descendants are listed through /proc or a job')
+def test_a_command_that_ignores_the_stop_request_is_killed_with_its_engines(tmp_path, monkeypatch):
+    """The same containment `run_process` gives each engine (own session, or nested job) must not hide it from the shard."""
+    monkeypatch.setattr(S, 'STOP_GRACE', 1.0, raising=False)
+    beats = tmp_path / 'beats'
+    beats.mkdir()
+    for name in ('a', 'b'):
+        (tmp_path / f'{name}.py').write_text(heartbeat_code(beats / name), encoding='utf-8')
+    env = {**os.environ, 'PYTHONPATH': str(ROOT / 'src')}
+    started = time.monotonic()
+    budget, (rc, out, reason, err) = _timed_out([sys.executable, '-c', NESTED, 'ignores', str(tmp_path)], env, beats)
+    assert (rc, out, reason) == (None, '', f'timeout after {budget}s') and err.strip() == 'started'
+    assert _grew(beats) == 0 and time.monotonic() - started < 60
+
+
+def test_the_contained_runner_answers_like_the_other_one(tmp_path):
+    """Windows runs shard commands in a job object through `run_process`; its answers must have the same shape."""
+    env = {**os.environ, 'PYTHONPATH': str(ROOT / 'src')}
+    code = 'import sys; print("out"); print("err", file=sys.stderr); sys.exit(3)'
+    for run in (S.default_runner, S._run_in_job):
+        rc, out, reason, err = run([sys.executable, '-c', code], 60, env)
+        assert (rc, out.strip(), reason, err.strip()) == (3, 'out', None, 'err')
+        rc, out, reason, err = run([sys.executable, '-c', 'import time; print("part", flush=True); time.sleep(60)'], 1, env)
+        assert (rc, out, reason, err) == (None, '', 'timeout after 1s', '')
+        rc, out, reason, err = run([str(tmp_path / 'missing')], 5, env)
+        assert (rc, out, err) == (127, '', '') and reason.startswith('cannot start: ')
+
+
+@pytest.mark.parametrize('rc', [None, -signal.SIGTERM, 128 + signal.SIGTERM, 137, 2])
+def test_a_stopped_evaluation_is_not_credited_even_when_it_printed_its_result(monkeypatch, rc):
+    """The document may be complete before the command dies; its report is still not the result of a finished run."""
+    monkeypatch.delenv('PATCHTRACE_TIER_R_NO_EVAL', raising=False)
+    report = E.evaluate(_many(1), [E.StaticProvider('rz-diff', {'synergy-1-n0': _output('rz-diff')})], b_count=20)
+    answer = {'command': 'evaluate', 'status': 'ok', 'report': report}
+
+    def runner(argv, timeout, env):
+        if argv[3] == 'evaluate':
+            return rc, json.dumps(answer), 'timeout after 5s' if rc is None else None
+        return 0, '{"status":"ok"}', None
+
+    doc = S.run_shard(one_case_plan(), 0, runner=runner, log=lambda _: None)
+    row = next(c for c in doc['cases'] if c['id'] == 'evaluate:rz-diff')
+    assert row['status'] == ('timeout' if rc is None else 'failed') and doc['reports'] == []
+    merged, prov = S.merge([doc])
+    assert merged['pairs'] == [] and prov['failing_cases'] == ['evaluate:rz-diff']
