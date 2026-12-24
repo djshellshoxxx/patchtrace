@@ -211,30 +211,58 @@ A hidden value is written as `[REDACTED]`, which `redaction.rules_applied.creden
 written as `[CREDENTIAL URL REDACTED]` as a whole. Redaction works on patterns and is best effort: a secret that has none
 of these forms stays.
 
-### A-8: a local path leaves no part of a name (2026-12-24)
+### A-8: the start of a path is a pattern, its end is a rule (2026-12-24)
 
-`path_redaction.redact_paths` (pure, no Qt) replaces the two path patterns of `reports.py`. It writes one
-`[PATH REDACTED]` for a whole path: drive (`C:\`, `C:/`, `C:x\y`), UNC (`\\server\share`, `//server/share/x`), `\\?\`
-and `\??\`, `\Users\...` and `\Device\HarddiskVolumeN\...`, POSIX, `~/`, `./`, environment forms (`%X%\`, `$X/`,
-`${X}/`, `$env:X\`), `user@host:/path`, `file:`, `smb:`, `nfs:`, `afp:`, `ssh:` and `sftp:` addresses. Where a path ends is
-decided in this order: a closing quote; a known file extension with no separator after it; the next separator on the line
-(a folder name has spaces, apostrophes, `&`, `-`, commas and brackets); the words after a last folder without extension
-that still look like a name. The sentence after the path stays.
+`path_redaction.redact_paths` (pure, no Qt) replaces the two path patterns of `reports.py`. A path in prose has no end
+marker, and no list of words or file extensions can supply one: `U.S. Bank`, `Theresa May` and `Node.js Foundation` are
+names. So only the start is recognised, and each path is replaced by one `[PATH REDACTED]`:
 
-Not a path, so it stays: a web address (`http`, `https`, `hxxp`, `ftp`, `ws`, `git`, or a host name with a public suffix), a
-registry key, an NT object name, `n /= 2`, `and/or`, `/GS`. A drive path inside a web address is removed, the address stays.
+| | path in quotes (`"`, `'`, `` ` ``, `<>`, typographic) | any other path |
+| --- | --- | --- |
+| `share` | up to the closing quote | up to the end of the line; the rest of a sentence is lost |
+| `local` | up to the closing quote | up to the end of the word after its last separator on the line |
 
-Limits, stated instead of hidden: in the `local` profile an unquoted folder without extension can keep lower-case words that
-follow `and`, `of`, `for`, `in` or a comma (`C:\x\Reports for contoso`), because the same words can be the sentence. In the
-`share` profile an unquoted path without extension therefore takes the rest of its line, and relative paths with
-separators (`Contoso\case\x.dll`, `src/net/x.c`, also `DOMAIN\user`) are removed as well; the row "Local paths" of the
-readable report says so. `interpretations[].endpoint` is `[URL REMOVED]` in `share`, because it can name a private host.
-Code, assembly and evidence text keep their paths (7.3), and so does advisory text, which quotes a vendor.
+**What can stay of a path in a `local` report**: of an unquoted path the words after the first space of its last name
+(`C:\Clients\Contoso Legal Ltd` leaves `Legal Ltd`, `/home/Ann Lee` leaves `Lee`). Nothing else of it stays.
+`tests/test_report_paths.py` generates paths with natural names in many sentences and compares the whole text with this
+table, for both profiles. It also proves that no word that the patterns before A-8 removed comes back.
+
+**Starts.** Drive (`C:\`, `C:/`, `C:x\y`), UNC (`\\server`, `//server/share`), `\\?\`, `\??\`, `\Users\...`,
+`\Device\HarddiskVolumeN\...` and any other `\Name\name`, any `/name`, `~/`, `~user/`, `./`, `../`, environment forms (`%X%\`,
+`!X!\`, `$X/`, `${X}/`, `$(X)/`, `$env:X\`), `user@host:path`; the addresses `file:`, `smb:`, `cifs:`, `nfs:`, `afp:`, `ssh:`, `sftp:`,
+`scp:`, `dav:`, `rsync:`, `svn:`, `vscode:` and every scheme with a `+` (`git+file:`, `svn+ssh:`, also `git+https:`). The `//` of
+any other scheme starts a path as well; then the name of the scheme stays. A path glued to a compiler or command switch
+starts behind it (`-I/home/x`, `-LC:\x`, `/I"C:\x"`, `--out=/x`); `/IC:\x` goes as a whole.
+
+**Not a path, so it stays:** a web address (`http`, `https`, `hxxp`, `ftp`, `ws`, `git`, or a host name with a public suffix), a
+registry key, an NT object or account name, a run of byte or character escapes (`\x41\x42`, `\u0041`, `\0\0`, `\r\n`), a
+one-letter switch or one of a closed list of Microsoft tool switches (`/GS`, `/O2`, `/guard:cf`), `</b>`, `n /= 2`, `and/or`. A
+drive path or a home directory inside a web address is removed; in `local` the address before it stays, and of an encoded
+one also the next parameters.
+
+**Limits, stated instead of hidden:**
+
+- `local`, unquoted: a path with `/` runs to the last `/` on its line, so words between two such places are lost
+  (`/a/b.so drops the read/write check` leaves `check`). A path with `\` runs to its last `\`. Both stop before the next
+  web address, registry key, escape run or path start.
+- An apostrophe before a space reads as the closing quote inside single quotes (`'C:\x\Smiths' Bakery'` leaves `Bakery'`).
+  `share` takes the last single quote of the line instead, which can remove words between two quoted items.
+- `local` keeps relative paths without a dot (`Contoso\case\x.dll`, `src/net/x.c`, also `DOMAIN\user`). `share` removes them:
+  with `\` from the capitalised words before the first separator or from the opening quote; with `/` only when a file with
+  an extension follows on the line. Lower-case words directly before an unquoted relative path can stay (`see contoso
+  legal\case x` leaves `contoso`), and so does a relative `/` path without an extension.
+- After a drive letter an escape is a path (`C:\x41\x42`). A line number after a path stays (`:12:5`), a symbol after `!` goes.
+- A file name or a project name without a separator is not a path and stays.
+
+The row "Local paths" of the readable report states the rule of its profile. `interpretations[].endpoint` is `[URL REMOVED]`
+in `share`, because it can name a private host. Code, assembly and evidence text keep their paths (7.3), and so does
+advisory text, which quotes a vendor. An address that held a credential is written as `[CREDENTIAL URL REDACTED]`; what follows
+it is treated like the path it is, so no later word of its folder stays.
 
 A correction record inside `annotations[].text` is redacted field by field, so it stays valid JSON.
 
-v1 reports use the same rules (`local`). Their bytes change only where the old patterns left a part of a path or removed a
-web address.
+v1 reports use the `local` rules. Their bytes change where the old patterns left a part of a path, or removed a web address,
+an escape run or a function name after a path.
 
 ### A-9: the `urls` choice covers the whole report (2026-12-24)
 

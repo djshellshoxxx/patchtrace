@@ -1,58 +1,29 @@
-"""Remove local paths from report text without leaving a part of a name behind (SPEC-50 amendment A-8). Pure, no Qt.
+"""Remove local paths from report text (SPEC-50 amendment A-8). Pure, no Qt.
 
-A path in prose has no end marker: `C:\\Users\\Mary Ann\\x.dll crashes` and `D:\\Cases\\Contoso Ltd` both go on after a
-space. So the start of a path is a pattern (`_START`) and its end is decided step by step (`_end`): a closing quote, a
-known file extension, a later separator on the same line, or the words that can still belong to a folder name. In
-doubt a word too many goes, because a word too few can be the name of a client. Web addresses, registry keys and object
-manager names are no paths and stay.
+A path in prose has no end marker, and no list of words or file extensions can tell where a name ends
+(`U.S. Bank`, `Theresa May`, `Node.js Foundation`). So only the start of a path is a pattern (`_ROOTS`). Its
+end is a rule:
 
-Linear on any input: every pattern has bounded or possessive repeats, and every look ahead covers a bounded number of
-bounded words."""
+- share: a quoted path ends at its closing quote, any other path at the end of its line.
+- local: a quoted path ends at its closing quote. Any other path ends with the word after its last separator
+  on the line, so of a name with spaces only the words after the first space of the last name can stay.
+
+Web addresses, registry keys, object manager names and runs of byte or character escapes are not paths.
+
+Linear on any input: repeats are bounded or possessive, and what is searched ahead is remembered."""
 from __future__ import annotations
 
 import re
 
 MARKER = '[PATH REDACTED]'
+LOGIN_MARKER = '[CREDENTIAL URL REDACTED]'
 
-_EXTENSIONS = (
-    'exe dll sys drv ocx cpl scr msi msp msu msix cab mui efi pdb lib obj a o so dylib ko elf bin rom '
-    'c cc cpp cxx h hh hpp hxx inl rs go py pyc js ts cs vb java class jar asm s idl def rc res pl rb lua sh bat cmd ps1 psm1 vbs '
-    'manifest inf cat ini cfg conf config json jsonl xml xsd yaml yml toml md rst txt log csv tsv html htm mht pdf doc docx '
-    'docm xls xlsx xlsm ppt pptx rtf odt ods eml msg pst ost one zip 7z rar gz tgz tar bz2 xz iso img vhd vhdx vmdk ova wim dat '
-    'db sqlite sqlite3 mdb accdb gzf gpr rep i64 idb bndb bindiff binexport diff patch dmp mdmp hdmp core etl evtx evt reg lnk '
-    'url tmp bak old orig png jpg jpeg gif bmp svg ico tif tiff pcap pcapng key pem crt cer pfx p12 sln csproj vcxproj nupkg whl '
-    'ipynb yar yara sarif'
-).split()
-_KNOWN = '(?:' + '|'.join(sorted(_EXTENSIONS, key=len, reverse=True)) + ')'
-_FILE_END = re.compile(rf'(?i)\.{_KNOWN}(?:\.[0-9]{{1,6}}){{0,4}}(?![\w\\/-]|\.\w)')
-
-# Words that never belong to a folder name when nothing else says so: the sentence goes on with them.
-_BREAK = frozenset('''
-    is was are were be been being has have had having does did do done can could will would shall should may might must not never
-    because then when while where which who that this these those but so if unless until since although though however or nor
-    also only still again already here there it its they them we i you he she as than via per about before after during
-    against without within into onto over under between through crash crashes crashed fail fails failed fault faults faulted
-    load loads loaded loading call calls called return returns returned contain contains contained show shows showed shown
-    open opens opened close closes closed read reads write writes written wrote run runs ran running exit exits exited hang
-    hangs stop stops stopped start starts started use uses used using need needs needed add adds added remove removes removed
-    change changes changed differ differs match matches matched miss misses missing exist exists existed get gets got give
-    gives given keep keeps kept look looks looked make makes made see sees saw seen say says said come comes came go goes
-    went work works worked trigger triggers triggered cause causes caused validate validates validated check checks checked
-    leak leaks leaked overflow overflows free frees freed allocate allocates allocated copy copies copied install installs
-    installed import imports imported export exports exported build builds built compile compiles compiled patch patched
-    patches fix fixes fixed report reports reported replace replaces replaced update updates updated twice once instead
-    today yesterday now next first last both all any some each every no none same different successfully correctly
-    older newer old new original default empty full whole deleted missing vulnerable unpatched fixed debug release'''.split())
-_LINK = frozenset('and of for the a an in on at to from by with de la le du des da do van von der den und et e y & + - \u2013 \u2014'.split())
-# Capitalised words of a sentence about Windows software that are no person, client or folder.
-_PRODUCT = re.compile(r'(?i)(?:windows|microsoft|linux|macos|ghidra|bindiff|ida|win(?:32|64|11|10|7)|x(?:64|86)|(?:cve|cwe|kb)-?[0-9].*)\Z')
-_IDIOM = re.compile(r'(?i)(?:and/or|n/a|i/o|tcp/ip|read/write|r/w|client/server|input/output|on/off|yes/no|true/false|w/o?|s/he'
-                    r'|either/or|before/after|old(?:er)?/new(?:er)?|[0-9.,]+/.*|[a-z]/[a-z])\Z')
-
-_SEP = r'[\\/]'
-_NAME = r'[^\s\\/<>"|`:*?\u201c\u201d]'  # a character that a file name can start with
-_BOUNDARY = r'(?<![^\s"\'`(\[{<>=:,;|\u2018\u2019\u201c\u201d\u00ab\u00bb])'
-_WEB = r'''(?:h(?:tt|xx)ps?|ftps?|wss?|git)(?:\[:\]|:)//[^\s<>"'`|\\\u201c\u201d]{0,8192}'''
+_LINE = '\\n\\r\\x0b\\x0c\\x1c-\\x1e\\x85\\u2028\\u2029'
+_NEXT = r'(?=[^\s<>"\'`|\\/])'  # a root counts only when a name follows it: `C:\ is the drive` stays
+_NEAR = r'(?=[^\s<>"\'`|\\/]|[ \t]{1,4}[^\s<>"\'\\/]{1,255}[\\/])'  # `C:\ Contoso\x`
+# After a slash, which code uses too: `/*`, `/=`, `+/- 3`.
+_NAME = r'(?=[!.\\-]{0,3}[^\s/<>"\'`|=*,;:)\]}?!.-])'
+_WEB = r'''(?:h(?:tt|xx)ps?|(?<![a-z])(?:ftps?|wss?|git))(?:\[:\]|:)//[^\s<>"'`|\\\u201c\u201d]{0,8192}'''
 _HOST = (r'(?<![\w.@\\/%-])(?:[a-z0-9-]{1,63}\.){1,8}(?:com|org|net|io|gov|mil|edu|int|dev|app|info|eu|uk|de|fr|nl|ch|at|us|ca|au|jp|cn|ru'
          r'''|in|br|it|es|pl|se|no|example|invalid|test)(?::[0-9]{1,5})?/(?!/)[^\s<>"'`|\\\u201c\u201d]{0,8192}''')
 _SPACED_KEYS = (r'(?:Windows[ ](?:NT|Defender|Script[ ]Host|Error[ ]Reporting)|(?:User[ ])?Shell[ ]Folders|Control[ ]Panel|Session[ ]Manager'
@@ -62,54 +33,102 @@ _REGISTRY = (rf'\b(?:HK(?:LM|CU|CR|U|CC|EY_[A-Z_]{{4,24}})|Registry::[A-Z_]{{4,2
              r'|(?<![\w\\])\\(?:Registry|BaseNamedObjects|KernelObjects|ObjectTypes|Driver|FileSystem|Callback|Sessions|RPC[ ]Control'
              r'|Device(?!\\+(?:Harddisk|Mup|LanmanRedirector|CdRom|Floppy)))\\[^\s<>"|`]{0,1024}'
              r'|\b(?:NT[ ]AUTHORITY|NT[ ]SERVICE|BUILTIN|Window[ ]Manager)\\\w{1,64}')
+_KEY_HEADS = ''.join(rf'(?<!{head})' for head in (
+    'HKLM', 'HKCU', 'HKCR', 'HKCC', 'HKU', 'HKEY_LOCAL_MACHINE', 'HKEY_CURRENT_USER', 'HKEY_CLASSES_ROOT',
+    'HKEY_USERS', 'HKEY_CURRENT_CONFIG', 'NT[ ]AUTHORITY', 'NT[ ]SERVICE', 'BUILTIN', 'Window[ ]Manager'))
+# `\x41\x42`, `\u0041`, `\0\0`, `\r\n`: every backslash of the word starts an escape. One alone counts with
+# nothing glued to it. `\\10.0.0.5\x` and `\\a-server` are no escapes.
+_CODED = r'(?:x[0-9a-f]{2}|u[0-9a-f]{4}|(?-i:U)[0-9a-f]{8})'
+_SHORT = r'(?:[0-7]{1,3}|[abefnrtv])(?![\w$-]|\.\w)'
+_ESCAPE = rf'\\{{1,2}}(?:{_CODED}|{_SHORT})[^\s\\/]{{0,64}}+'
+_ESCAPES = (rf'(?:(?:{_ESCAPE}){{2,32}}+(?!\\)|(?:{_ESCAPE}){{32}}'
+            rf'|\\{{1,2}}(?:{_CODED}(?![\w$-]|\.\w)|{_SHORT})(?!\\))')
+# Command switches of the Microsoft tools. Closed, because every other `/word` can be a folder.
+_SWITCH = (r'(?:[a-z?](?=[\s,;)\]}"`|]|\'(?!\w)|\Z)'
+           r'|(?:o[12dxtisy]|w(?:[0-4x]|all)|[fg][a-z]|mdd?|mtd?|ldd?|z[i7]|eh[a-z]{1,3}|nologo|sdl|guard'
+           r'|dynamicbase|nxcompat|integritycheck|safeseh|highentropyva|cetcompat|ltcg|opt|debug|release'
+           r'|optimize|analyze|permissive|brepro|qspectre|kernel)'
+           r'(?::[\w,]{1,32}|-)?(?="|[,;:.)\]}\'`|]{0,4}(?:\s|\Z)))')
 _DRIVE = r'[a-z]:'
-_ROOTS = {  # name: (pattern of the root, True when a folder with spaces is likely after it)
-    'url': rf'(?<![a-z0-9+.-])(?:file|smb|cifs|nfs|afp|ssh|sftp|scp|davs?):{_SEP}{{1,5}}(?:{_DRIVE}{_SEP}{{1,4}})?(?={_NAME})',
-    'scp': r'(?<![\w.@-])[\w.-]{1,64}@[\w.-]{1,255}:(?=[~/])/?',
-    'encoded': r'(?<![a-z])[a-z](?::|%3A)(?:%5C|%2F)',
-    'device': rf'(?:\\{{2,8}}[?.]|\\\?\?)\\{{1,4}}(?:UNC\\{{1,4}}|{_DRIVE}\\{{1,4}})?(?={_NAME})',
-    'unc': rf'\\{{2,8}}(?={_NAME})',
-    'drive': rf'(?:(?<![a-z])|(?<=(?-i:[a-z0-9_]))(?=(?-i:[A-Z]))){_DRIVE}\\{{1,8}}(?={_NAME})',
-    # `error:\\Users\\x`, but not the escape in `error:\\nnext line`
-    'glued': rf'(?<=[a-z]{{2}}:)\\{{1,8}}(?![nrt0"\'](?![^\s\\]{{0,64}}\\{{1,2}}[\w.$~-]{{2}}))(?={_NAME})',
-    'slashed': rf'(?<![a-z]){_DRIVE}/{{1,4}}(?={_NAME})',
-    'relative': rf'(?<![\w.\\/]){_DRIVE}(?=[\w.$~-]{{1,64}}\\)',
-    'shared': rf'(?<![/\w])//(?=[\w.$-]{{1,128}}/{_NAME})',
-    'rooted': r'(?<![\w\\/.%)\]}])\\(?=(?:Users|home)\\|[a-z$][\w $.~-]{2,64}\\{1,2}[\w.$~-]{2})',
-    'env': rf'(?<![\\/])(?:(?:%[a-z_][\w()]{{0,64}}%){{1,4}}|![a-z_]\w{{0,64}}!){_SEP}{{1,4}}(?={_NAME})',
-    'variable': rf'(?<![\w\\/])\$(?:env:[a-z_]\w{{0,64}}|\{{(?:env:)?[a-z_][\w()]{{0,64}}\}}|\([a-z_]\w{{0,64}}\)|[a-z_]\w{{0,64}}){_SEP}{{1,4}}(?={_NAME})',
-    'home': rf'(?<![\w\\/~)\]])~(?:[a-z_][\w.-]{{0,64}})?{_SEP}{{1,4}}(?={_NAME})',
-    'dots': rf'(?<![\w\\/.)\]])\.{{1,2}}{_SEP}(?:\.{{1,2}}{_SEP}){{0,32}}(?=[\w$~@+-])',
-    'tag': r'(?<=<)/(?=[^\s/<>]{1,255}/[^\s/<>])',
-    'user': r'(?-i:(?:(?<=[\w.)\]}-])|(?<![\w/<]))/(?:home|Users)/)(?=[^\s/<>"\'])',
-    'posix': r'(?<![\w/<.\\])/(?![a-z0-9]{1,2}-?(?![\w/.-])|(?-i:[A-Z]{1,16}-?)(?![\w/.-])|(?:guard|dynamicbase|nxcompat|integritycheck|safeseh|highentropyva|cetcompat|debug'
-             r'|release|optimize|analyze|permissive)(?![\w/.-]))(?=[\w.$@+~])',
+# What `redact_credentials` leaves of `https://bob:pw@host/x`.
+_LOGIN = r'(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,30}://\[REDACTED\]@'
+# Addresses of files and hosts. The `//` of any other scheme counts too (`shared`), only its name stays.
+_SCHEME = (r'(?:(?:[a-z][a-z0-9.-]{0,30}(?:\+[a-z0-9.-]{1,30}){1,4}|file|smb|cifs|nfs|afp|ssh|sftp|scp|davs?'
+           r'|rsync|svn|tftp|ldaps?|s3|vscode):[\\/]{1,5})')
+_ROOTS = {
+    'url': rf'(?<![a-z0-9+.-]){_SCHEME}(?:{_DRIVE}[\\/]{{1,4}})?{_NEXT}',
+    'scp': r'(?<![\w.@-])[\w.-]{1,64}@[\w.-]{1,255}:(?=[~/]|[\w.-]{1,128}/)',
+    'encoded': r'(?<![a-z])(?:[a-z](?::|%3A)(?:%5C|%2F)|file(?::|%3A)%2F)',
+    # `\\server`, `\\?\C:\`, `\??\C:\`
+    'unc': rf'(?:\\{{2,8}}(?:[?.]\\{{1,4}})?|\\\?\?\\)(?:{_DRIVE}\\{{1,4}})?{_NEAR}',
+    'drive': rf'(?:(?<![a-z])|(?<=(?-i:[a-z0-9_]))(?=(?-i:[A-Z]))){_DRIVE}\\{{1,8}}{_NEAR}',
+    'slashed': rf'(?<![a-z]){_DRIVE}/{{1,4}}{_NEAR}',
+    'relative': rf'(?<![\w.\\/]){_DRIVE}(?=[\w.$~-][\w.$~ -]{{0,64}}\\[\w.$~-])',
+    'glued': rf'(?<=[a-z]{{2}}:)\\{_NEXT}',  # `error:\Users\x`
+    'shared': rf'(?<![/\w])/{{2,8}}{_NAME}',  # also what follows the colon of any other scheme
+    'rooted': (r'(?<![\w\\/.%)\]}])\\(?=(?:Users|home)\\'
+               r'|(?:[a-z$][\w$.~-]{1,64}|(?-i:[A-Z])[\w$.~-][\w $.~()&\'+,-]{0,64})'
+               r'\\{1,2}[\w.$~-]{2})'),
+    'env': rf'(?<![\\/])(?:(?:%[a-z_][\w()]{{0,64}}%){{1,4}}|![a-z_]\w{{0,64}}!)[\\/]{{1,4}}{_NEXT}',
+    'variable': (r'(?<![\w\\/])\$(?:env:[a-z_]\w{0,64}|\{(?:env:)?[a-z_][\w()]{0,64}\}|\([a-z_]\w{0,64}\)'
+                 r'|[a-z_]\w{0,64})'
+                 rf'[\\/]{{1,4}}{_NEXT}'),
+    'home': rf'(?<![\w\\/~)\]])~(?:[a-z_][\w.-]{{0,64}})?[\\/]{{1,4}}{_NEXT}',
+    'dots': r'(?<![\w\\/.)\]])\.{1,2}[\\/](?:\.{1,2}[\\/]){0,32}(?=[\w$~@+%({\[-])',
+    # `</home/x>`, but not `</b>`
+    'tag': rf'(?<=<)/(?=[^/<>{_LINE}]{{1,255}}/[^/<>]|[^/<> {_LINE}]{{1,255}}[ ][^<>])',
+    'user': rf'(?-i:(?<![/<])/(?:home|Users)/){_NEXT}',
+    'posix': (rf'(?<![\w/<])(?<![0-9]%)(?:(?<!\.)|(?=/(?!\.)))/(?!{_SWITCH}){_NAME}'),
 }
-_STRICT_ROOTS = {
-    # `Contoso Corp\Case\x`: the capitalised words before the first separator belong to the folder.
-    'chain': r'(?<![\w\\/.])(?:(?-i:[A-Z])[\w.&\'-]{0,63}[ ]){0,3}[\w.$&\'+~()-]{1,128}\\{1,2}(?=[\w.$~-]{2})',
-    'source': rf'(?<![\w\\/.])(?=(?:[\w.+@~-]{{1,128}}+/){{1,32}}+[\w.+@~-]{{0,128}}\.{_KNOWN}(?![\w-]))',
+# `-I/home/x`, `--sysroot~/x`: the switch stays, the path starts behind it. `/IC:\x` is a word that starts
+# with a slash.
+_FLAG = (rf'(?<![\w-])-{{1,2}}[a-z][\w-]{{0,40}}?(?=/[\w.$@~]|{_DRIVE}[\\/]|\\\\|\\\w{{2,64}}\\'
+         r'|[~%$][\w{}():%]{0,64}[\\/]|\.{1,2}[\\/]'
+         r'|(?:file|smb):)')
+_BEHIND_FLAG = re.compile(r'(?i)[a-z]{1,8}:[\\/]+|(?s:.)')
+# A relative path has no root. In a share report it starts with the capitalised words before its first
+# separator (`Bank of New York\case\x`), in quotes at the opening quote.
+_HEAD = (r'(?:(?<=["\'`\u201c\u2018<\u00ab])(?=\S)'
+         r'[^"\'`\u201c\u201d\u00ab\u00bb<>\\/$%~!{@' + _LINE + r']{1,200}+(?<=[\w.&+-])'
+         r"(?<![^\w.]\.)(?<![^\w.]\.\.)"
+         r"|(?<![\w\\/.])(?:(?-i:[A-Z])[\w.&',-]{0,63}[ ](?:(?:[&+-]|(?-i:[a-z]{1,3}))[ ]){0,2}){0,5}"
+         r"[\w.$&+~@-][\w.$&'+~()@-]{0,127})")
+_SHARE_ROOTS = {
+    'chain': rf'{_HEAD}{_KEY_HEADS}(?!{_ESCAPES})\\{{1,2}}(?=[\w.$~%-]{{2}}|\w\\)',
+    'slashes': rf'{_HEAD}/(?=[\w.$~@%-])',  # counts only when a file with an extension follows, see `_FILE`
 }
-_CUT_FREE = ('encoded', 'unc', 'drive', 'glued', 'user', 'posix')  # glued spellings: a start of a path, but no proof that the last one ended
-_SPACED = {'url', 'device', 'unc', 'drive', 'glued', 'slashed', 'relative', 'shared', 'rooted', 'env', 'variable', 'home', 'user', 'chain'}
-_SPACED_POSIX = re.compile(r'/(?:Volumes|mnt|media|cygdrive|srv|opt|data|private|run/media)/')
 
 
-def _compile(roots: dict[str, str]) -> re.Pattern:
-    named = '|'.join(f'(?P<{name}>{pattern})' for name, pattern in roots.items())
-    return re.compile(f'(?i)(?P<web>{_WEB}|{_HOST})|(?P<registry>{_REGISTRY})|{named}')
+def _compile(first: dict[str, str], roots: dict[str, str]) -> re.Pattern:
+    return re.compile('(?i)' + '|'.join(f'(?P<{name}>{form})' for name, form in {**first, **roots}.items()))
 
 
 _ADDRESS = re.compile(f'(?i){_WEB}|{_HOST}')
-_START = {False: _compile(_ROOTS), True: _compile({**_ROOTS, **_STRICT_ROOTS})}
-_CUT = _compile({**{k: v for k, v in _ROOTS.items() if k not in _CUT_FREE}, **{k: _BOUNDARY + _ROOTS[k] for k in _CUT_FREE}})
-_LOCAL_IN_WEB = re.compile(r'(?i)(?<![a-z])[a-z](?::|%3A)(?:[\\/]|%5C|%2F)')
-_HARD = re.compile(r'[\x00-\x1f\x7f\x85\u2028\u2029<>"|`\u201c\u201d\u00ab\u00bb]')
-_TOKEN = re.compile(r'(?:\\[ ](?=\S)|\S)*+')
-_WORD = re.compile(r'([^\S\r\n]{1,8})(\S{1,128})')
-_TO_BACKSLASH = re.compile(r'(?:[^\S\r\n]{1,8}[^\s\\]{1,64}+(?=\s)){0,7}[^\S\r\n]{1,8}[^\s\\]{0,64}+\\')
-_CLOSERS = {'"': '"', '`': '`', '<': '>', '\u201c': '\u201d', '\u00ab': '\u00bb'}
-_SINGLE = re.compile("['\u2019](?!\\w)")
+_FIRST = {'login': _LOGIN, 'web': f'{_WEB}|{_HOST}', 'registry': _REGISTRY, 'escape': _ESCAPES, 'flag': _FLAG}
+_START = {False: _compile(_FIRST, _ROOTS), True: _compile(_FIRST, {**_ROOTS, **_SHARE_ROOTS})}
+# Where a local path ends at the latest: the next thing with a start of its own. A host name without a scheme
+# does not count, because `Contoso Acme.com/x` is a folder name as well.
+_CUT = re.compile(r'(?i)(?<![^\s"\'`(\[{<>=:,;|\u2018\u2019\u201c\u201d\u00ab\u00bb])'
+                  r'(?<![\\/][a-z]:)(?<!\w[\'\u2019])(?:'
+                  + '|'.join([_LOGIN, _WEB, r'www\.', _REGISTRY, _ESCAPES,
+                              *(rf'(?<!:){form}' if name == 'rooted' else form
+                                for name, form in _ROOTS.items() if name != 'glued')]) + ')')
+_WHOLE_WEB = re.compile(r'(?i)(?:h(?:tt|xx)ps?|ftps?|wss?|git)://[^\s<>"\']*')
+_LOCAL_IN_WEB = re.compile(r'(?i)(?<![a-z])[a-z](?::|%3A)(?:[\\/]|%5C|%2F)'
+                           r'|(?<==)(?:/|%2F)(?:home|Users)(?:/|%2F)')
+_FILE = re.compile(rf'(?i)(?P<web>{_WEB}|{_HOST})'
+                   r'|(?<=[^\s/<])/[^\s/\\<>"|]{0,128}\.[0-9]?[a-z][a-z0-9]{0,7}(?![\w-])')
+_END_OF_LINE = re.compile(f'[{_LINE}]')
+_STOP = re.compile(rf'[{_LINE}<>"`|\u201c\u201d\u00ab\u00bb]')  # no name goes on behind one of these
+_WORD = {False: re.compile(rf'[^ \t<>"{_LINE}]*+'),
+         True: re.compile(rf'(?:\\[ ](?=\S)|[^ \t<>"{_LINE}])*+')}  # a slash path: `a\ b/c`
+_LEAD = re.compile(r'[ \t]{0,4}')  # of `C:\ Contoso\x`, see `_NEAR`
+_SPACES = re.compile(r'[ \t]+(?=[^\s<>"\\/]*+[\\/])')
+_LAST = {'\\': re.compile(r'(?s).*\S\\'), '/': re.compile(r'(?s).*[^\s/*<]/(?![=*/])'),
+         '\\/': re.compile(r'(?s).*(?:\S\\|[^\s/*<]/(?![=*/]))')}
+_POSITION = re.compile(r'(?::[0-9]{1,7}){1,3}\Z')
+_CLOSERS = {'"': '"', '`': '`', '<': '>', '\u201c': '\u201d', '\u00ab': '\u00bb',
+            "'": "['\u2019](?!\\w)", '\u2018': "['\u2019](?!\\w)"}
 _PAIRS = {')': '(', ']': '[', '}': '{'}
 
 
@@ -122,8 +141,35 @@ class _Ahead:
     def __call__(self, position: int) -> int:
         if not self.asked <= position <= self.found:
             match = self.pattern.search(self.text, position)
+            while match and match.groupdict().get('web'):
+                match = self.pattern.search(self.text, match.end())
             self.asked, self.found = position, match.start() if match else len(self.text)
         return self.found
+
+
+class _Line:
+    """What lies ahead on the line of a path."""
+
+    def __init__(self, text: str):
+        self.text = text
+        self.end, self.stop = _Ahead(_END_OF_LINE, text), _Ahead(_STOP, text)
+        self.cut, self.file = _Ahead(_CUT, text), _Ahead(_FILE, text)
+        self.closers = {opener: _Ahead(re.compile(closer), text) for opener, closer in _CLOSERS.items()}
+
+    def closing(self, begin: int, last: bool) -> int:
+        """The closing quote of a path that starts right behind an opening one, else -1. A single quote is an
+        apostrophe too (`'C:\\Smiths' Bakery'`): with `last` the last one of the line counts, so that no
+        part of the name can stay."""
+        opener = self.text[begin - 1:begin]
+        if opener not in self.closers or not opener:
+            return -1
+        end, found = self.end(begin), self.closers[opener](begin)
+        if found >= end:
+            return -1
+        if last and opener in "'\u2018":
+            found = [m.start() for m in self.closers[opener].pattern.finditer(self.text, found, end)][-1]
+        escaped = self.text[begin - 2:begin - 1] == '\\' == self.text[found - 1]
+        return max(begin, found - escaped)
 
 
 def _trimmed(text: str, start: int, end: int) -> int:
@@ -133,167 +179,73 @@ def _trimmed(text: str, start: int, end: int) -> int:
         last = text[end - 1]
         if counts.get(last, 0) > 0:
             counts[last] -= 1
-        elif last not in '.,;:!?*\'\u2019\u2018' and not last.isspace():
+        elif last not in '.,;:!?*|`\'\u2019\u2018\u201d\u00bb' and not last.isspace():
             break
         end -= 1
     return end
 
 
-def _core(word: str) -> str:
-    return word.strip('.,;:!?()[]{}\'"\u2019\u2018*')
-
-
-def _ends_clause(word: str, comma: bool = True) -> bool:
-    core = word.rstrip('\'\u2019*')
-    if core[-1:] in (',;:!?' if comma else ';:!?'):
-        return True
-    if core[-1:] in ')]}':
-        return core.count(core[-1]) > core.count(_PAIRS[core[-1]])
-    return core[-1:] == '.' and len(core) > 5  # `J.`, `St.`, `Inc.` and `Corp.` end no sentence
-
-
-def _balanced(text: str) -> bool:
-    return all(text.count(opener) == text.count(closer) for closer, opener in _PAIRS.items())
-
-
-def _to_slash(text: str, at: int, limit: int, spaced: bool) -> int:
-    """End of the word that carries the next `/` when the words before it can be a folder name, else -1."""
-    first = at
-    for _ in range(6):
-        word = _WORD.match(text, at, limit)
-        if not word:
-            return -1
-        value, core = word[2], _core(word[2])
-        if '/' in value:
-            end = word.start(2) + value.index('/') + 1
-            return end if value[0] != '/' and not _IDIOM.match(core) and _balanced(text[first:end]) else -1
-        if core.casefold() in _BREAK or (value[0] in '([{' and not spaced) or _ends_clause(value, comma=not spaced):
-            return -1
-        at = word.end()
-    return -1
-
-
-def _to_file(text: str, at: int, limit: int) -> int:
-    """End of the word with a known extension that finishes a name with spaces (`Report for Contoso.docx`), else -1."""
-    first = at
-    for _ in range(6):
-        word = _WORD.match(text, at, limit)
-        if not word or _core(word[2]).casefold() in _BREAK or word[2].startswith('--'):
-            return -1
-        found = _FILE_END.search(text, word.start(2), word.end())
-        if found:
-            return found.end() if _balanced(text[first:found.end()]) else -1
-        if _ends_clause(word[2], comma=False):
-            return -1
-        at = word.end()
-    return -1
-
-
-def _more_words(text: str, at: int, limit: int, spaced: bool) -> int:
-    """End of the words after an extensionless path that can still be its last folder: names, and a few plain words."""
-    end, plain, links, symbol, clause = at, 0, 0, False, text[at - 1:at] == ','
-    while end - at < 512:
-        word = _WORD.match(text, at, limit)
-        if not word:
-            break
-        value, core = word[2], _core(word[2])
-        folded = core.casefold()
-        if value in _LINK or folded in _LINK:
-            links, symbol = links + 1, not core.isalpha()
-            if links > 2 or clause or _ends_clause(value):
-                break
-        elif not core or folded in _BREAK or _PRODUCT.match(core) or _IDIOM.match(core) or value[0] in '-[{' or value[0] == '(' and ')' not in value:
-            break
-        elif core == core.lower() and core != core.upper():
-            plain += 1
-            if clause or links and not symbol or plain > 3 or not spaced:
-                break
-            links, end = 0, word.end()
-        else:
-            links, end = 0, word.end()
-        at, clause = word.end(), value[-1:] == ','
-        if _ends_clause(value, comma=False):
-            break
-    return end
-
-
-def _end(text: str, start: int, body: int, limit: int, spaced: bool, strict: bool) -> int:
-    """Where the path that starts at `start` ends. `limit` is the next hard end: quote, line end, or the next path."""
-    opener = text[start - 1] if start else ''
-    closed = -1
-    if opener in ("'", '\u2018'):
-        found = _SINGLE.search(text, body, min(limit, body + 1024))
-        closed = found.start() if found else -1
-    elif opener and text[limit:limit + 1] == _CLOSERS.get(opener):
-        closed = limit - 1 if text[start - 2:start - 1] == '\\' and text[limit - 1] == '\\' else limit  # an escaped quote
-    elif opener == '(' and text[start - 2:start - 1] == ']':  # the target of a Markdown link
-        found = re.compile(r'[^()\r\n]{0,512}(?:\([^()\r\n]{0,512}\)[^()\r\n]{0,512}){0,8}(?=\))').match(text, body, limit + 1)
-        closed = found.end() if found else -1
-    if closed >= 0:
-        early = _FILE_END.search(text, body, min(closed, body + 1024))
-        if not early or len(text[early.end():closed].split()) <= 3 or '\\' in text[early.end():closed]:
-            return closed
-        limit = closed
-    at = body
-    while True:
-        token = _TOKEN.match(text, at, limit).end()
-        last = max(text.rfind('\\', at, token), text.rfind('/', at, token), at - 1) + 1
-        found = _FILE_END.search(text, last, token)
-        if found:
-            ahead = _TO_BACKSLASH.match(text, found.end(), limit) if found.end() == token else None
-            words = ahead and [_core(w).casefold() for w in ahead.group().split()]
-            if not words or not strict and (len(words) > 2 or any(w in _BREAK or w in _LINK for w in words)):
-                return found.end()
-            at = ahead.end()
-            continue
-        if token >= limit:
-            return token
-        ahead = _TO_BACKSLASH.match(text, token, limit)
-        if ahead:
-            at = ahead.end()
-            continue
-        if strict and spaced:
-            return limit
-        if _ends_clause(text[last:token], comma=not spaced):
-            return token
-        slash = _to_slash(text, token, limit, spaced) if '/' in text[start:token] else -1
-        if slash >= 0:
-            at = slash
-            continue
-        name = _to_file(text, token, limit)
-        return name if name >= 0 else _more_words(text, token, limit, spaced)
+def _local_end(text: str, begin: int, body: int, line: _Line) -> int:
+    """End of the word after the last separator of the path's kind, and of each next word that holds one."""
+    cut = max(line.cut(body + 1), body + 1)
+    word = _WORD['/' in text[begin:body]]
+    end = word.match(text, _LEAD.match(text, body).end(), cut).end()
+    stop = min(line.stop(end), cut)
+    own = ('\\' if re.search(r'\\(?! )', text[begin:end]) else '') + ('/' if '/' in text[begin:end] else '')
+    last = _LAST[own].match(text, end, stop) if own else None
+    if last:
+        end = word.match(text, last.end(), cut).end()
+    while spaces := _SPACES.match(text, end, cut):
+        end = word.match(text, spaces.end(), cut).end()
+    end = _trimmed(text, body, end)
+    position = _POSITION.search(text, max(body, end - 24), end)
+    return position.start() if position else end
 
 
 def redact_paths(text: str, marker: str = MARKER, *, strict: bool = False) -> str:
-    """`text` with every local path replaced by `marker`.
+    """`text` with `marker` for every local path and `LOGIN_MARKER` for an address that held a credential.
 
-    `strict` is for a report that leaves the analyst's hands: an unquoted path without a file extension then takes the
-    rest of its line, and relative paths with separators (`Contoso\\case\\x.dll`, `src/net/x.c`) go as well."""
+    `strict` is for a report that leaves the analyst's hands: an unquoted path takes the rest of its line, and
+    relative paths with separators (`Contoso\\case\\x.dll`, `src/net/x.c`) go as well."""
     if '\\' not in text and '/' not in text and '%' not in text:
         return text
-    start, cut, hard = _START[strict], _Ahead(_CUT, text), _Ahead(_HARD, text)
+    start, line = _START[strict], _Line(text)
     out: list[str] = []
     done = at = 0
     while match := start.search(text, at):
         begin, body = match.span()
-        if match['web'] is not None:
+        kind = match.lastgroup
+        shown = marker
+        if kind == 'login':
+            shown, address = LOGIN_MARKER, _WHOLE_WEB.match(text, begin)
+            if address and not _LOCAL_IN_WEB.search(text, body, address.end()):
+                end = max(_trimmed(text, body, address.end()), body)
+                out += text[done:begin], shown
+                done = at = end
+                continue
+        elif kind == 'web':
             local = _LOCAL_IN_WEB.search(text, begin + 8, body + 1)  # the address ends before a backslash
             if not local:
                 at = body
                 continue
             begin, body = local.span()
-            if '%' in local.group():  # an encoded path is one parameter of the address
+            if '%' in local.group() and not strict:  # an encoded path is one parameter of the address
                 end = re.compile(r'[^\s&#;<>"\']*').match(text, body).end()
                 out += text[done:begin], marker
                 done = at = end
                 continue
-        elif match['registry'] is not None:
+        elif kind in ('registry', 'escape'):
             at = body
             continue
-        spaced = match.lastgroup in _SPACED or bool(_SPACED_POSIX.match(text, begin))
-        limit = min(hard(body), max(cut(body + 1), body + 1))
-        end = _trimmed(text, body, _end(text, begin, body, limit, spaced, strict))
-        out += text[done:begin], marker
+        elif kind == 'flag':
+            begin, body = body, _BEHIND_FLAG.match(text, body).end()
+        elif kind == 'slashes' and line.file(begin) >= line.end(begin):
+            at = begin + 1  # not behind it: a root can start inside, as in `($HOME/x`
+            continue
+        end = line.closing(begin, strict)
+        if end < 0:
+            end = line.end(body) if strict else _local_end(text, begin, body, line)
+        out += text[done:begin], shown
         done = at = max(end, body)
     return ''.join(out) + text[done:] if out else text
 

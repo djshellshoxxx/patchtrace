@@ -1,10 +1,14 @@
-"""No part of a local path reaches a report, and nothing that only looks like one is lost (SPEC-50 amendment A-8).
+"""What of a local path may stay in a report, and what only looks like one and stays (SPEC-50 amendment A-8).
 
-A generated matrix: every spelling of a path that holds names, in every surrounding text an analyst or a tool writes
-around it. The names are synthetic markers, so a leak of one fragment is visible. Hermetic."""
+The generators do not list examples, they state the rule and compare the whole text with it:
+- share: a quoted path becomes the marker, any other path takes the rest of its line with it;
+- local: of an unquoted path only the words after the first space of its last name may stay.
+The names are synthetic markers, or words that a list of break words or file extensions once took for the end
+of a name. Hermetic."""
 from __future__ import annotations
 
 import html
+import itertools
 import json
 import random
 import re
@@ -37,6 +41,9 @@ WINDOWS = {
     'delayed': r'!CLIENT!\Qcase\Qacme.dll', 'tilde': r'~\Qcase\Qacme.dll', 'dots': r'..\Qacme\Qcase\Qclient.dll',
     'unicode': 'C:\\Users\\Qmary\\Qcase \u00c4\u00f6\u00fc\\Qacme.dll', 'short-name': r'C:\Users\QSMITH~1\Qacme.dll',
     'stream': r'C:\Users\Qmary\Qacme.dll:Zone.Identifier', 'mixed': r'C:\Users/Qmary Qann\Qcase/Qacme.dll',
+    'initials': r'C:\Users\Q.A. Qsmith\Desktop\Qacme.dll',
+    'break-words': r'C:\Clients\Free Will of New Qacme May\Qcase.dll',
+    'long-name': r'D:\Qcase of the Qacme, Qjones and Qsmith companies - Qnotes for Qlaw\Qclient.dll',
 }
 POSIX = {
     'home': '/home/Qmary/Qcase/Qacme.so', 'mac': '/Users/Qmary/Qcase/Qacme.c',
@@ -46,13 +53,16 @@ POSIX = {
     'home-make': '$(HOME)/Qcase/Qacme.c', 'tilde': '~/Qcase/Qacme.c', 'tilde-user': '~Qmary/Qcase/Qacme.c',
     'dots': '../Qacme/Qcase/Qclient.c', 'dot': './Qacme/Qclient.c', 'scp': 'Qmary@Qsrv:/home/Qmary/Qacme.c',
     'hidden': '/home/Qmary/.config/Qacme.conf', 'no-extension': '/home/Qmary/Qcase', 'user-only': '/home/Qmary',
+    'any-root': '/Qcase/Qacme Qfiles/Qclient.c', 'dots-spaces': '../Qacme Qcase/Qfiles Qlaw/Qclient.c',
 }
 URLS = {
     'file-win': 'file:///C:/Users/Qmary%20Qann/Qcase/Qacme.dll', 'file-posix': 'file:///home/Qmary/Qcase/Qacme.so',
     'file-host': 'file://Qsrv/Qshare/Qcase/Qacme.dll', 'file-short': 'file:/home/Qmary/Qacme.so',
     'file-spaces': 'file:///C:/Users/Qmary Qann/Qcase/Qacme.dll', 'file-backslash': r'file:\\Qsrv\Qshare\Qacme.dll',
     'smb': 'smb://Qsrv/Qshare/Qcase/Qacme.dll', 'sftp': 'sftp://Qsrv/home/Qmary/Qacme.c',
-    'vscode': 'vscode://file/C:/Users/Qmary/Qcase/Qacme.c',
+    'vscode': 'vscode://file/C:/Users/Qmary/Qcase/Qacme.c', 'git-file': 'git+file:///home/Qmary/Qacme',
+    'svn-ssh': 'svn+ssh://Qmary@Qsrv/Qcase/Qacme.c', 'git-https': 'git+https://Qsrv.example/Qacme/Qcase.git',
+    'rsync': 'rsync://Qsrv/Qcase',
 }
 PATHS = {**{f'win-{k}': v for k, v in WINDOWS.items()}, **{f'posix-{k}': v for k, v in POSIX.items()},
          **{f'url-{k}': v for k, v in URLS.items()}}
@@ -66,10 +76,13 @@ AROUND = {
     'position': ('(1):', ': error: bad token'), 'tab': ('older\t', '\tnewer'), 'pair': ('', ' and https://example.com/a/b'),
     'argument': ('--input=', ' --verbose'), 'question': ('is it ', '?'), 'semicolon': ('PATH=', ';'), 'two-paths': (r'C:\t.exe ', ''),
 }
-# An unquoted path with no extension ends where the sentence goes on; the words that follow a name can be part of it.
+# Unquoted names with spaces at the end of a path: a local report cannot know where they end.
 OPEN_ENDED = {'C:\\Users\\Qmary Qsmith', 'D:\\Qcase\\Qacme Qclient Ltd', r'\\Qsrv\Qshare\Qsmith & Qjones', 'C:\\Users\\Qmary',
               'D:\\Qnotes of Qacme', 'C:\\Users\\Qmary Qann Qsmith', '/Users/Qmary Qann', '/Volumes/Qacme Qcase', 'D:\\Qcase for Qacme',
-              '%USERPROFILE%\\Qcase Qfiles', '~/Qcase Qfiles', 'C:\\Qcase 12'}
+              '%USERPROFILE%\\Qcase Qfiles', '~/Qcase Qfiles', 'C:\\Qcase 12',
+              'C:\\Clients\\Q.S. Qclient National', '/Qcase/Qacme legal case',
+              r'..\Qacme legal case', '/Qclient/Bank of New Qacme.docx', r'C:\Users\Qann May',
+              r'C:\Clients\Qnode.js Foundation'}
 KEPT = [
     'fixed per https://msrc.microsoft.com/update-guide/vulnerability/CVE-2024-1234 (see also https://github.com/a/b/commit/dead)',
     'see http://example.com:8080/a/b?c=d/e#f, ftp://example.com/pub/x.zip and hxxps://bad.example/x/y.',
@@ -80,6 +93,13 @@ KEPT = [
     r'\Registry\Machine\System\CurrentControlSet', r'runs as NT AUTHORITY\SYSTEM', 'a::operator/ and a::operator/=(b)',
     'std::vector<int>::~vector', '100%/50% of $5/unit', '+/- 3 bytes', 'I/O error', 'error:\\n second', 'application/json',
     'KERNEL32.DLL!CreateFileW+0x10', '~5 of 10', '.../... and ...', 'the C: drive', 's:// is no scheme', '-/-', 'a // b',
+    r'overflow with \x41\x41\x41\x41 in the header', r'checks the magic \x7fELF\x02\x01 first',
+    r'NOP sled \x90\x90\x90 then shellcode',
+    r'UTF-16 \u0041\u0042 is accepted', r'ends in \0\0', r'the string "\xff\xfe\x00\x00"',
+    r'payload:\x41\x42, then \\x43\\x44',
+    r'AAAA\x41\x42\x43 and \U0001F600', r'splits at \r\n\r\n.', r'error:\n', 'sled ' + r'\x90' * 300 + ' end',
+    '/O1, /Zi /MD /nologo and /Qspectre', 'cmd /c dir',
+    r'see (https://example.com/a/b) and HKLM\Software\Q x',
 ]
 
 
@@ -93,37 +113,56 @@ def leaks(text: str) -> list[str]:
     return [name for name in (*NAMES, '%20Q', 'SMITH~1') if name.casefold() in folded]
 
 
+def may_stay(path: str) -> str:
+    """The rule for an unquoted path in a local report: of its last name the words after the first space."""
+    last = re.split(r'[\\/]', path)[-1]
+    return last[last.index(' '):] if ' ' in last else ''
+
+
+def quoted(before: str, after: str) -> bool:
+    return before[-1:] in tuple('"\'`<\u201c') and after[:1] in tuple('"\'`>\u201d')
+
+
+def is_local(written: str, before: str, path: str, after: str) -> bool:
+    """The text before, the marker, at most punctuation, then exactly what may stay and the text after."""
+    tail = after if quoted(before, after) else may_stay(path) + after
+    between = written[len(before + MARKER):len(written) - len(tail)]
+    return written.startswith(before + MARKER) and written.endswith(tail) and not re.search(r'\w', between)
+
+
+def in_share(before: str, after: str) -> str:
+    return before + MARKER + (after if quoted(before,
+                                              after) else after[after.index('\n'):] if '\n' in after else '')
+
+
 @pytest.mark.parametrize('around', AROUND.values(), ids=AROUND)
 @pytest.mark.parametrize('path', PATHS.values(), ids=PATHS)
 def test_every_spelling_of_a_path_is_removed_whole(path, around):
     before, after = around
     written = redact_paths(before + path + after)
-    assert leaks(written) == [], written
-    assert written.count(MARKER) >= 1
     if around is AROUND['two-paths']:
-        assert written.startswith(MARKER)
-        return
-    assert written.startswith(before), written
-    # `x.dll:Zone.Identifier` keeps the stream name, and a path without an extension may take the word after it along.
-    tail = after if path not in (WINDOWS['stream'], POSIX['no-extension'], POSIX['user-only']) else after[-4:]
-    assert written.endswith(tail), written
+        before, written = '', written.removeprefix(MARKER + ' ')
+    assert is_local(written, before, path, after), written
+    assert set(leaks(written)) <= set(leaks('' if quoted(before, after) else may_stay(path))), written
     assert redact_paths(written) == written
 
 
 @pytest.mark.parametrize('path', PATHS.values(), ids=PATHS)
 def test_a_share_report_removes_every_spelling_too(path):
-    for before, after in AROUND.values():
+    for name, (before, after) in AROUND.items():
         written = redact_paths(before + path + after, strict=True)
-        assert leaks(written) == [] and MARKER in written, written
+        assert written == (MARKER if name == 'two-paths' else in_share(before, after)), written
 
 
 @pytest.mark.parametrize('path', sorted(OPEN_ENDED))
 @pytest.mark.parametrize('after', ['', '.', ' crashes when it is loaded', ' is the older file', ', then the newer one', ' because of it',
-                                   ' and then it stops', '; done', ' (older)', ' was opened by the tool'])
-def test_a_folder_with_spaces_is_removed_and_the_sentence_after_it_stays(path, after):
+                                   ' and then it stops', '; done', ' (older)', ' was opened by the tool',
+                                   ' FUN_140001234 overflows'])
+def test_a_name_with_spaces_keeps_only_the_words_that_the_spec_names(path, after):
     written = redact_paths(f'the file in {path}{after}')
-    assert leaks(written) == [], written
-    assert written == f'the file in {MARKER}{after}'
+    assert is_local(written, 'the file in ', path, after), written
+    assert redact_paths(f'the file in {path}{after}', strict=True) == f'the file in {MARKER}'
+    assert redact_paths(f'the file in "{path}"{after}') == f'the file in "{MARKER}"{after}'
 
 
 @pytest.mark.parametrize('text', KEPT)
@@ -137,51 +176,135 @@ def test_addresses_and_prose_stay(text):
     ('https://viewer.example/?f=C%3A%5CUsers%5CQmary%5CQacme.dll&x=1', f'https://viewer.example/?f={MARKER}&x=1'),
     (r'dirC:\Users\Qmary\Qacme.dll ok', f'dir{MARKER} ok'), ('older/home/Qmary/Qacme.c ok', f'older{MARKER} ok'),
     (r'C:\Users\Qmary\a.dll;D:\Qcase\b.dll', f'{MARKER};{MARKER}'), ('/usr/bin:/home/Qmary/bin', f'{MARKER}:{MARKER}'),
-    (r'C:\Users\Qmary\a.dll!Parse+0x10 faults', f'{MARKER}!Parse+0x10 faults'), ('/home/Qmary/a.c:12:5: error', f'{MARKER}:12:5: error'),
-    ('</home/Qmary/x>', f'<{MARKER}>'), (r'"C:\t\a.dll crashes because the length is wrong"', f'"{MARKER} crashes because the length is wrong"'),
+    (r'C:\Users\Qmary\a.dll!Parse+0x10 faults', f'{MARKER} faults'),
+    ('/home/Qmary/a.c:12:5: error', f'{MARKER}:12:5: error'),
+    ('</home/Qmary/x>', f'<{MARKER}>'), (r'"C:\t\a.dll crashes because the length is wrong"', f'"{MARKER}"'),
+    (r'"see C:\t\a.dll crashes because the length is wrong"',
+     f'"see {MARKER} crashes because the length is wrong"'),
     (r'{\"path\": \"C:\\Users\\Qmary Qann\\x.dll\"}', '{\\"path\\": \\"' + MARKER + '\\"}'),
     ('user@example.com wrote /tmp/Qacme.txt', f'user@example.com wrote {MARKER}'),
+    ('cl -I/Qcase/Qacme/include -DX=1', f'cl -I{MARKER} -DX=1'),
+    (r'cl /I"C:\Qcase Qacme\inc" /GS', f'cl /I"{MARKER}" /GS'),
+    (r'cl -IC:\Qcase\inc a.c', f'cl -I{MARKER} a.c'), ('cl -Lc:/Qacme/lib a.c', f'cl -L{MARKER} a.c'),
+    (r'cl /IC:\Qcase\inc a.c', f'cl {MARKER} a.c'),
+    ('cannot open /Qacme twice', f'cannot open {MARKER} twice'),
+    ('<b>x</b> and </Qacme case/x>', f'<b>x</b> and <{MARKER}>'),
+    ('ld --out=/Qcase/Qacme.so ok', f'ld --out={MARKER} ok'),
+    ('gcc -isystem/Qcase/inc a.c', f'gcc -isystem{MARKER} a.c'),
+    ('gcc -I../Qcase/inc a.c', f'gcc -I{MARKER} a.c'), ('gcc -I$HOME/Qcase a.c', f'gcc -I{MARKER} a.c'),
+    ('gcc -I~/Qcase a.c', f'gcc -I{MARKER} a.c'),
+    (r'C:\Qcase\a.dll drops the read/write check, see and/or N/A',
+     f'{MARKER} drops the read/write check, see and/or N/A'),
+    ('/Qcase/a.so drops the read/write check', f'{MARKER} check'),  # stated: it runs to the last slash
+    (r'C:\Qcase\a.dll sends \x41\x42 and HKLM\Software\X to www.example.com/a',
+     MARKER + r' sends \x41\x42 and HKLM\Software\X to www.example.com/a'),
+    (r"'C:\Qcase\Smiths' Bakery' twice", f"'{MARKER}' Bakery' twice"),  # a stated limit
+    (r'C:\x41\x42', MARKER), (r'\\10.0.0.5\Qshare', MARKER), (r'\\xabQsrv', MARKER),
+    (r'opened \x64\Qcase\a.dll ok', f'opened {MARKER} ok'),
 ])
 def test_boundaries_of_a_path(text, expected):
     assert redact_paths(text) == expected
 
 
+@pytest.mark.parametrize('text, expected', [
+    (r"'C:\Qcase\Smiths' Bakery' twice", f"'{MARKER}' twice"),
+    (r'cl /I"C:\Qcase Qacme\inc" /GS', f'cl /I"{MARKER}" /GS'),
+    ('cl -I/Qcase/Qacme/include -DX=1', f'cl -I{MARKER}'),
+    ('see https://example.com/a and /Qcase x\nnext', f'see https://example.com/a and {MARKER}\nnext'),
+    (r'{"error": "cannot read C:\Qcase Qacme", "n": 1}', '{"error": "cannot read ' + MARKER),
+    ('"/Qcase x" and "/Qacme y" z', f'"{MARKER}" and "{MARKER}" z'),
+    ('https://viewer.example/?f=C%3A%5CQcase%5Cx&y=1 z', f'https://viewer.example/?f={MARKER}'),
+])
+def test_boundaries_of_a_path_in_a_share_report(text, expected):
+    assert redact_paths(text, strict=True) == expected
+
+
 @pytest.mark.parametrize('text', [r'opened Qacme\Qcase Qfiles\Qclient.dll', r'opened Qacme Corp\Qcase\x.dll', 'opened Qacme/Qcase/Qclient.c',
-                                  r'opened C:\Qcase\report about the Qacme merger', 'opened /home/Qmary/notes about the Qacme case'])
+                                  r'opened C:\Qcase\report about the Qacme merger',
+                                  'opened /home/Qmary/notes about the Qacme case',
+                                  r'opened Qbank of New Qacme\Qcase\x.dll',
+                                  'opened Qcase/Qacme Qfiles/Qclient.c', r'opened "qacme legal\Qcase x"',
+                                  "opened 'the qacme legal/Qcase.docx'", r'opened Qacme\a\Qcase.dll'])
 def test_a_share_report_prefers_a_lost_word_to_a_leaked_name(text):
     written = redact_paths(text, strict=True)
     assert leaks(written) == [] and written.startswith('opened ')
 
 
-# Generated folder names: these fragments, joined the way people name folders.
-PARTS = ['Qalpha', 'Qbravo', 'qcharlie', 'QDELTA', "Q'echo", 'Qfox-trot', 'Qgolf_1', 'Q.hotel', 'Q\u00efndia', 'qjul']
-JOINS = [' ', ' & ', ' - ', ' and ', ' of ', ', ', ' for ', ' + ', ' (', ' in ']
-STYLES = ['D:\\', 'C:\\Users\\', '\\\\Qalpha\\', '\\\\?\\C:\\', '%USERPROFILE%\\', 'C:/Users/', '/Users/', '/mnt/', '~/', 'file:///D:/']
+# --- generated paths ------------------------------------------------------------------------------------
+# Words of real names. No list of break words or of file extensions can tell them from a sentence.
+WORDS = (
+    "Bank New York U.S. J.C. A.O. Penney Theresa May Will Read Free Windows Fix Node.js Vue.js Foundation St. "
+    "Jude Dr. No One 3M Best Buy First Data H&R O'Reilly L'Oreal Jean-Luc van der Berg Contoso Ltd. (UK) "
+    "Contoso_Legal contoso legal case team Yahoo! Inc Case 12 v. Acme.com Match Group Open Text 2024 Q3 "
+    "\u00c4rzte Smiths' and of for the in is not crashes when \u5317\u4eac").split()
+JOINS = [' '] * 8 + [' & ', ' - ', ', ', ' + ', ' \u2013 ', '  ', '.']
+BACKSLASH = ['C:\\', 'd:\\', 'D:\\Clients\\', '\\\\srv\\share\\', '\\\\10.0.0.5\\', '\\\\?\\C:\\',
+             '\\\\?\\UNC\\srv\\', '\\??\\C:\\', '\\Users\\',
+             '%USERPROFILE%\\', '%HOMEDRIVE%%HOMEPATH%\\', '$env:TEMP\\', '!X!\\', '~\\', '..\\', '.\\',
+             '..\\..\\', '\\Device\\HarddiskVolume3\\']
+SLASH = ['C:/', 'd:/Clients/', '/', '/home/', '/Users/', '/work/', '/backup/', '/cases/', '/nas/', '/mnt/c/',
+         '//srv/share/', '~/', '~bob/', './', '../',
+         '../../', '$HOME/', '${HOME}/', '$(HOME)/', 'bob@srv:/', 'file:///home/', 'file:///C:/',
+         'file://srv/', 'file:/home/', 'smb://srv/',
+         'sftp://srv/', 'git+file:///home/', 'svn+ssh://bob@srv/', 'hg+http://srv/', 'rsync://srv/',
+         'vscode://file/C:/']
+CONTEXT = [('', ''), ('see ', ''), ('cannot read ', ' because it is locked'), ('Access is denied: ', '.'),
+           ('older=', '; newer=3'), ('(1):', ': error'),
+           ('copied from ', ', then opened twice'), ('(from ', ') today'), ('first line\n', '\nlast line'),
+           ('see ', ' and https://example.com/a'),
+           ('in ', ' FUN_140001234 overflows'), ('"', '"'), ('opened "', '" twice'), ("opened '", "' twice"),
+           ('opened `', '` twice'),
+           ('{"e": "cannot read ', '", "n": 1}'), ('opened <', '> twice'), ('opened \u201c', '\u201d twice'),
+           ('{"p": "', '", "n": 1}'), ('cl /I"', '" /GS'), ('--out="', '" -v')]
 
 
-def generated(rng: random.Random, extension: bool) -> str:
-    root = rng.choice(STYLES)
-    folders = []
-    for _ in range(rng.randint(1, 4)):
-        name = rng.choice(PARTS)
-        for _ in range(rng.choice([0, 0, 1, 1, 2])):
-            join = rng.choice(JOINS)
-            name += join + rng.choice(PARTS) + (')' if join == ' (' else '')
-        folders.append(name)
-    path = root + ('/' if '/' in root else '\\').join(folders)
-    return path + (rng.choice(['.dll', '.exe', '.docx', '.c', '.pdb', '.zip']) if extension else '')
+def generated(rng: random.Random, word) -> str:
+    def name() -> str:
+        return word() + ''.join(rng.choice(JOINS) + word() for _ in range(rng.choice([0, 0, 1, 1, 2, 3, 5])))
+    root = rng.choice(BACKSLASH + SLASH)
+    path = root + ('/' if '/' in root else '\\').join(name() for _ in range(rng.randint(1, 4)))
+    return path + rng.choice(['', '', '.dll', '.exe', '.docx', '.c', '.tar.gz'])
 
 
-@pytest.mark.parametrize('strict', [False, True])
-def test_generated_folder_names_never_leave_a_part(strict):
-    """With an extension or in a share report the end of the name is certain, so not one fragment may stay."""
+@pytest.mark.parametrize('strict', [False, True], ids=['local', 'share'])
+def test_what_stays_of_a_generated_path_is_exactly_what_the_rule_says(strict):
     rng = random.Random(20261224)
-    for _ in range(6000):
-        before, after = rng.choice(list(AROUND.values()))
-        text = before + generated(rng, extension=not strict or rng.random() < 0.5) + after
-        written = redact_paths(text, strict=strict)
-        assert [part for part in PARTS if part.casefold() in written.casefold()] == [], (text, written)
-        assert strict or written.endswith(after), (text, written)
+    for number in range(30_000):
+        path = generated(rng, lambda: rng.choice(WORDS))
+        before, after = rng.choice(CONTEXT)
+        if before[-1:] == "'" and re.search(r"'(?!\w)", path) and not strict:
+            continue  # the stated limit of single quotes
+        if before[-1:] == '<' and re.fullmatch('/[^/ ]+', path):
+            continue  # `</name>` reads as a closing tag, also stated
+        written = redact_paths(before + path + after, strict=strict)
+        if strict:
+            assert written == in_share(before, after), (number, before + path + after)
+        else:
+            assert is_local(written, before, path, after), (number, before + path + after, written)
+
+
+def base_rule(text: str) -> str:
+    """The two path patterns of commit 101c85b2. They ate web addresses too. No removed path may come back."""
+    text = re.sub(r'(?i)(?:[a-z]:[\\/]|\\\\)[^\s<>"\']*(?:[ \t]+[^\s<>"\'\\/]*[\\/][^\s<>"\']*)*', MARKER,
+                  text)
+    return re.sub(r'(?<![\w:/<])/(?:[^\s/<>"\']+/)*[^\s<>"\']+', MARKER, text)
+
+
+def test_a_local_report_removes_every_word_that_the_old_patterns_removed():
+    rng = random.Random(1015)
+    glued = ['\\', '/', '\\\\', '//', '-I/', '-LC:\\', '/IC:\\', 'x\\', 'x/', 'C:\\ ', 'x../', ')/', '\\/',
+             '/-', '/_']
+    apart = [' '] * 4 + ['  ', '\t', '\n', ', ', ': ', '; ', ' (', ' "', '" ', ' <',
+                         '> ']  # `newer=C:\\x` keeps `newer=`, which the old patterns ate
+    between = [' '] * 6 + ['\t', '  ', '.', ', ', ': ', '; ', ' (', ') ', "'", '"', ' "', '" ', ' <', '> ',
+                           '|', '`', '=', '-', ' - ', '\n', '\u00a0', ',', '!', '+']
+    for _ in range(60_000):
+        text = ''.join(rng.choice([rng.choice(apart) + rng.choice([*BACKSLASH, *SLASH, 'a:/', '1:\\']),
+                                   rng.choice(glued), rng.choice(between)])
+                       + f'{rng.choice("Qq")}a{n}' for n in range(rng.randint(1, 5)))
+        written = redact_paths(text)
+        assert set(re.findall(r'(?i)qa[0-9]', written)) <= set(re.findall(r'(?i)qa[0-9]',
+                                                                          base_rule(text))), (text, written)
 
 
 def test_code_and_evidence_keep_their_text():
@@ -194,7 +317,17 @@ HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a
            'percent': ('', '%a'), 'env': ('', '%a%'), 'dollar': ('', '$a'), 'tilde': ('', '~a'), 'at': ('', 'a@b:'), 'host': ('', 'a.com'),
            'dots': ('', '../'), 'parens': ('C:\\a', '('), 'closers': ('C:\\a', ')'), 'web': ('', 'http://'), 'web-drive': ('https://h/', 'C:/'),
            'letters': ('', 'a'), 'capitals': ('', 'Aa '), 'extension': ('C:\\', 'a.dll\\'), 'dash': ('', 'a-'), 'dotted': ('', 'a.'),
-           'registry': ('', 'HKLM\\a '), 'file': ('', 'file:/a '), 'unc': ('', '\\\\a\\b '), 'punctuation': ('C:\\a', '.')}
+           'registry': ('', 'HKLM\\a '), 'file': ('', 'file:/a '), 'unc': ('', '\\\\a\\b '),
+           'punctuation': ('C:\\a', '.'),
+           'escapes': ('', '\\x41'), 'escapes-word': ('a', '\\x41'), 'escapes-double': ('', '\\\\x41'),
+           'escapes-tail': ('', '\\x41' + 'b' * 64),
+           'escape-path': ('', '\\x41 '), 'single': ('', "'C:\\a' "), 'opened': ('', "'C:\\a "),
+           'angle': ('', '<C:\\a '), 'flag': ('', '-a'),
+           'flag-path': ('', '-I/a '), 'relative': ('', 'a/b '), 'relative-file': ('', 'a/b.c '),
+           'names': ('', 'Aa of '), 'name-path': ('', 'Aa b\\cc '),
+           'commas': ('C:\\a', ',b'), 'positions': ('C:\\a', ':1'), 'plus': ('', 'a+'),
+           'switch': ('', '/GS '), 'spaces': ('C:\\a', ' '),
+           'space-path': ('', 'C:\\a  '), 'parenthesis': ('', "('a"), 'lines': ('', 'C:\\a b\n')}
 
 
 @pytest.mark.parametrize('strict', [False, True])
@@ -210,25 +343,56 @@ def test_hostile_text_is_scanned_in_linear_time(strict):
         assert time.perf_counter() - began < 3.0, name
 
 
-@pytest.mark.parametrize('version', [1, 2])
+def plain(written: str, fmt: str) -> str:
+    """The text of a report without the escapes of its format."""
+    if fmt == 'json':
+        return written
+    return html.unescape(written) if fmt == 'html' else re.sub(r'\\([^\w\s])', r'\1', html.unescape(written))
+
+
+@pytest.mark.parametrize('kind', ['v1', 'v2', 'share'])
 @pytest.mark.parametrize('fmt', ['json', 'md', 'html'])
-def test_a_whole_report_holds_no_path_and_keeps_its_references(tmp_path, fmt, version):
+def test_a_whole_report_keeps_no_word_of_a_path_that_the_rule_removes(tmp_path, fmt, kind):
+    """Generated paths in every free text of a project. Each word of a path is unique, so it can be found."""
+    from patchtrace.report2.inputs import RedactionProfile
     reference = 'https://msrc.microsoft.com/update-guide/vulnerability/CVE-2024-1234'
+    rng, made, gone, kept = random.Random(f'{fmt}{kind}'), itertools.count(), set(), set()
+
+    def text() -> str:
+        words = []
+        path = generated(rng, lambda: words.append(f'{rng.choice("Qq")}w{next(made)}z') or words[-1])
+        before, after = rng.choice([c for c in CONTEXT if c[0][-1:] != "'"])
+        stays = set() if kind == 'share' or quoted(before,
+                                                   after) else set(re.findall(r'(?i)qw[0-9]+z',
+                                                                              may_stay(path)))
+        gone.update(set(words) - stays)
+        kept.update(stays)
+        return before + path + after
     with create_sample(tmp_path / 'p') as service:
         match = next(m for m in service.project.matches if m.older and m.newer)
-        service.annotate(match.id, f'fixed per {reference} (see also https://example.com/a/b)')
-        for path in PATHS.values():
-            service.annotate(match.id, f'compared with {path} because of it')
-        service.correct_match(match.id, [match.older[0].id], [match.newer[0].id], 'modified', f'see {WINDOWS["onedrive"]} "quoted"')
-        out = tmp_path / f'r.{fmt}'
-        export_project(service.project, fmt, out, report_version=version)
-        written = out.read_text(encoding='utf-8')
-        records = [json.loads(a['text']) for a in json.loads(written)['annotations'] if a['kind'] == 'match-override'] if fmt == 'json' else []
-    written = html.unescape(written) if fmt == 'html' else re.sub(r'\\([^\w\s])', r'\1', html.unescape(written)) if fmt == 'md' else written
-    assert leaks(written) == []
-    if fmt == 'json':
-        assert [record['reason'] for record in records] == [f'see {MARKER} "quoted"']  # the record stays valid JSON
-    assert reference in written and 'https://example.com/a/b' in written
+        for _ in range(60):
+            service.annotate(match.id, f'fixed per {reference} (see also https://example.com/a/b): ' + text())
+        service.correct_match(match.id, [match.older[0].id], [match.newer[0].id], 'modified', text())
+        project = service.project.model_copy(deep=True)
+    project.runs[0].error = text()
+    finding = project.interpretations[0].findings[0]
+    finding.summary, finding.fix_purpose, finding.analyst_conclusion = text(), text(), 'closed'
+    finding.hypothesis = finding.hypothesis.model_copy(update={
+        'explanation': text(), 'unknowns': [text() for _ in range(20)],
+        'verification': [text() for _ in range(20)]})
+    options = {} if kind == 'v1' else {'report_version': 2,
+                                       'redaction': RedactionProfile.share() if kind == 'share' else None}
+    out = tmp_path / f'r.{fmt}'
+    export_project(project, fmt, out, **options)
+    found = set(re.findall(r'(?i)qw[0-9]+z', plain(out.read_text(encoding='utf-8'), fmt)))
+    assert found & gone == set() and found <= kept
+    if kind != 'share':
+        assert found == kept and kept
+        assert reference in plain(out.read_text(encoding='utf-8'), fmt)
+    if fmt == 'json' and kind != 'share':
+        notes = json.loads(out.read_text(encoding='utf-8'))['annotations']
+        records = [note['text'] for note in notes if note['kind'] == 'match-override']
+        assert len(records) == 1 and MARKER in json.loads(records[0])['reason']  # the record stays valid JSON
 
 
 def test_the_error_of_a_failed_run_is_redacted_in_a_share_report(tmp_path):

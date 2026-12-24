@@ -54,8 +54,11 @@ def _except(d: dict) -> str:
 
 
 def _local_paths(d: dict) -> str:
-    share = '; words after an unquoted path can be removed with it' if d['redaction']['profile'] == 'share' else ''
-    return f'removed{_except(d)}{share}'
+    # What the rule of `path_redaction` loses or leaves (SPEC-50 A-8). The profile 'custom' redacts like 'local'.
+    rule = ('words after an unquoted path can be removed with it, up to the end of the line'
+            if d['redaction']['profile'] == 'share' else
+            'of an unquoted path, words after the first space of its last name can remain')
+    return f'removed{_except(d)}; {rule}'
 
 
 def _web_addresses(d: dict) -> str:

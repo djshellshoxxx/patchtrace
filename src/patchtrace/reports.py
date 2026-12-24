@@ -38,7 +38,6 @@ def _redact(text: str, verbatim: bool = False, strict: bool = False) -> str:
     text = redact_credentials(text, '[REDACTED]', style='code' if verbatim else 'prose')
     if verbatim:
         return text
-    text = re.sub(r'(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,30}://\[REDACTED\]@[^\s<>"\']*', '[CREDENTIAL URL REDACTED]', text)
     return redact_paths(text, strict=strict)
 
 
