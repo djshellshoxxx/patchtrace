@@ -546,6 +546,16 @@ interrupted or crashed. The receipt is flushed to disk before the inputs are ope
 and so is its folder entry where the platform can sync a folder (not on Windows), so
 a power loss does not give the look back.
 
+Where the platform can sync a folder, the corpus folder is opened and flushed once
+before the receipt is created. A folder that cannot be opened (for example one that
+can be written but not listed) or flushed is therefore refused while the SHA is
+unspent. A file system that does not support folder sync is accepted. A write or
+flush that fails after the receipt was created stops the run with `PT-KA-LOCK` before
+the inputs are opened, and the message says that the SHA is spent. The receipt stays:
+nobody can tell whether it would survive a power loss, so it is never removed to give
+the look back. An error raised by the evaluation itself keeps its type and carries
+the same statement as an exception note.
+
 The command summary names the receipt and says whether `--locked-form` was
 requested. That option stays separate: it adds the 12-lineage floor for a
 locked-role look, while the preregistration draft (Q1) computes G1 out of fold

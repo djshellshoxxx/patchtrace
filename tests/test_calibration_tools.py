@@ -374,8 +374,8 @@ def test_locked_test_receipt_reaches_the_disk_before_the_look(tmp_path, monkeypa
 
     monkeypatch.setattr(os, 'fsync', fsync)
     out = run_locked_test(tmp_path, 'c' * 64, lambda: events.append('look') or {})
-    size = Path(out['receipt']).stat().st_size
-    assert size and events == [size, *([] if os.name == 'nt' else ['folder']), 'look']
+    size, folder = Path(out['receipt']).stat().st_size, [] if os.name == 'nt' else ['folder']
+    assert size and events == [*folder, size, *folder, 'look']        # the first proves that the folder can be flushed
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='Windows cannot open a folder to sync it')
@@ -391,6 +391,81 @@ def test_locked_test_accepts_only_an_unsupported_folder_sync(tmp_path, monkeypat
     monkeypatch.setattr(os, 'fsync', refuse(errno.EIO))
     with pytest.raises(OSError, match=os.strerror(errno.EIO)):
         run_locked_test(tmp_path, 'e' * 64, lambda: pytest.fail('looked without a durable receipt'))
+
+
+def locked_retry(tmp_path, sha):
+    return run_locked_test(tmp_path, sha, lambda: pytest.fail('a second look'))
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='Windows cannot open a folder to sync it')
+@pytest.mark.parametrize('call', ['open', 'fsync'])
+def test_a_folder_that_cannot_be_opened_or_flushed_does_not_cost_the_look(tmp_path, call):
+    """A folder that can be entered and written but not listed (mode 0333) takes a receipt, yet cannot be flushed."""
+    real = getattr(os, call)
+
+    def refuse(target, *args, **kwargs):
+        if stat.S_ISDIR(os.stat(target).st_mode):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        return real(target, *args, **kwargs)
+
+    sha = 'f' * 64
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(os, call, refuse)
+        with pytest.raises(PermissionError):
+            run_locked_test(tmp_path, sha, lambda: pytest.fail('looked without a durable receipt'))
+    assert not list(tmp_path.iterdir())
+    assert run_locked_test(tmp_path, sha, lambda: {'ran': True})['result'] == {'ran': True}
+
+
+@pytest.mark.parametrize('failing', ['receipt', pytest.param('folder', marks=pytest.mark.skipif(
+    os.name == 'nt', reason='Windows cannot open a folder to sync it'))])
+def test_a_failed_flush_after_the_receipt_says_that_the_preregistration_is_spent(tmp_path, failing):
+    real = os.fsync
+
+    def fsync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode) == (failing == 'folder') and list(tmp_path.iterdir()):
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+        real(fd)
+
+    sha = '1' * 64
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(os, 'fsync', fsync)
+        with pytest.raises(LockedTestError) as caught:
+            run_locked_test(tmp_path, sha, lambda: pytest.fail('looked without a durable receipt'))
+        with pytest.raises(LockedTestError, match='spent'):          # not the disk error, which would hide it
+            locked_retry(tmp_path, sha)
+    message = str(caught.value)
+    assert 'spent' in message and 'did not start' in message and os.strerror(errno.EIO) in message
+    assert [path.name for path in tmp_path.iterdir()] == [f'locked-test-{sha}.lock']
+    with pytest.raises(LockedTestError, match='spent'):
+        locked_retry(tmp_path, sha)
+
+
+def test_an_interrupted_flush_says_that_the_preregistration_is_spent(tmp_path, monkeypatch):
+    def fsync(_fd):
+        if list(tmp_path.iterdir()):
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, 'fsync', fsync)
+    with pytest.raises(KeyboardInterrupt) as caught:
+        run_locked_test(tmp_path, '3' * 64, lambda: pytest.fail('looked without a durable receipt'))
+    assert any('spent' in note for note in caught.value.__notes__)
+    with pytest.raises(LockedTestError, match='spent'):
+        locked_retry(tmp_path, '3' * 64)
+
+
+@pytest.mark.parametrize('failure', [RuntimeError('boom'), OSError(errno.ENOSPC, 'full'), KeyboardInterrupt()],
+                         ids=['error', 'disk-full', 'interrupt'])
+def test_a_failed_look_keeps_its_error_and_says_that_the_preregistration_is_spent(tmp_path, failure):
+    def look():
+        raise failure
+
+    sha = '2' * 64
+    with pytest.raises(type(failure)) as caught:
+        run_locked_test(tmp_path, sha, look)
+    assert caught.value is failure and any('spent' in note for note in failure.__notes__)
+    with pytest.raises(LockedTestError, match='spent'):
+        locked_retry(tmp_path, sha)
 
 
 def test_schemas_render_and_committed_copies_are_current():
