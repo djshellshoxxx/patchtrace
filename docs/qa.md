@@ -1,3 +1,43 @@
+## December 24 — accuracy, data-safety and calibration consolidation (PR #393)
+
+One branch merges file-exclusive packages, each written and reviewed by different workers. Review found blocking
+defects in most packages before the merge, and again in the merged tree; all were fixed and reviewed once more.
+Numbers below are observations on Linux with synthetic or self-made inputs unless a line says otherwise.
+
+- **Whole suite, merged tree:** 28372 passed, 1 failed, 94 skipped, 3 xfailed in 1230 s on `a9260e3b`; the failure is
+  the sandbox refusal named below. The next commit `62f2aa5c` changes how a Tier R shard stops a command and reads its
+  case rows; for it the test files that name Tier R, its CI summary or the process code were run again: every
+  test passes. The hosted jobs test the exact head.
+- **Main before the change** (`2ba412f4`, same machine): 26458 passed, 5 failed, 83 skipped, 3 xfailed. The failures
+  were two test races, two load-sensitive time limits and the sandbox refusal of
+  `test_dry_run_with_fake_bundle_proves_denial_and_equal_digest`, which still fails here: this sandbox does not let
+  the test read network connections.
+- **Tier R:** `evaluate --jobs 1` and `--jobs 3` give the same report digest with rizin 0.9.1. A command that dies
+  without a summary, a noise variant that cannot be built and a missing compiler are failures or BLOCKED, never a
+  pass. On a complete two-shard run with real compilers and rz-diff the merged files are byte-identical before and
+  after these outcome changes. An interrupted or timed-out evaluation leaves no engine behind (Linux only). The nightly
+  time budget is proven only by a nightly run on main.
+- **LBL-31 label and output transfer:** real rz-diff 0.9.1 on 4 built noise pairs gave 4 feature documents that
+  `train.read_merge` accepts. Hosted artifact upload was not observed. No training, receipt or accuracy claim.
+- **LBL-25 offline Tier W command line:** synthetic Winbindex records and the self-made tiny PE and PDB fixtures only.
+  No Microsoft binary or PDB was used.
+- **Calibration follow-ups:** the locked-test receipt is written and flushed before any input is opened. The mbedTLS
+  CVE-2025-52497 pair builds (1208 functions, 0 disagreements), but the fixed function is inlined at O2, so the pair
+  has no `changed` label: it serves noise and A/A, not as a positive fix example. No locked evaluation was consumed.
+- **KB and CVE text:** the sentences under a KB search and the reasons for a missing card come from pure functions with
+  a truth table; every cell is tested against the authored facts. Synthetic advisories only.
+- **Desktop:** a comparison or import asks before it replaces corrections and reviews. Five typed characters in the
+  navigator at 10,000 matches blocked the window for 2.3 s before and 0 ms after. Offscreen only: no Narrator, NVDA or
+  live Windows desktop run.
+- **Interrupts:** a real Ctrl+C sent while a tool starts left 35 of 60 tools running before and 0 of 330 after (Linux;
+  the Windows path was only read).
+- **Windows child handles:** the handle list is tested with a fake kernel32 here; native proof is the hosted Windows leg
+  of `tests/test_jobs_windows_handles_native.py`.
+- **H7:** the environment allowlist default is on and the rz-diff path uses it. This supersedes the older
+  "Default OFF" line.
+
+Not run: live Ghidriff, BinDiff or IDA here, signing, installer or disconnected acceptance, and any locked evaluation.
+
 ## December 2 Pacific — retained native research workflow portability
 
 Existing draft PR #168 retains donor `ab542a4d` and composes it with the frozen
