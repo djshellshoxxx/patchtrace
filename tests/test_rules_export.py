@@ -254,7 +254,8 @@ TRACES = {
     'grid-stale': 'The test ran on YARA-X 1.21.0; PatchTrace 0.1.0 uses YARA-X 1.22.0',
     'rejected-later': 'This rule was rejected on',
     'archived-later': 'This rule was archived on',
-    'deferred-later': 'This rule was deferred on'}
+    'deferred-later': 'This rule was deferred on',
+    'stored-rows-unreadable': '2 stored test or decision rows of the project could not be read'}
 
 
 def test_every_finding_of_an_export_is_written_into_its_header(rule):
@@ -267,7 +268,8 @@ def test_every_finding_of_an_export_is_written_into_its_header(rule):
     plans = {'not-tested': rule.build(), 'not-scanned': rule.build([unread]),
              'not-checked-on-clean-files': rule.build([pair]), 'unexpected-results': rule.build([missed]),
              'other-unexpected-results': rule.build([pair, leaked]),
-             'grid-stale': rule.build([good], engine_version='1.22.0')}
+             'grid-stale': rule.build([good], engine_version='1.22.0'),
+             'stored-rows-unreadable': rule.build([good], unreadable=2)}
     for action, word in (('reject', 'rejected'), ('archive', 'archived'), ('defer', 'deferred')):
         later = store.decision_for(rule.candidate, action, '2026-10-15T08:00:00+00:00')
         plans[f'{word}-later'] = rule.build([good], in_force=later)
@@ -276,6 +278,12 @@ def test_every_finding_of_an_export_is_written_into_its_header(rule):
     for slug, plan in plans.items():
         assert slug in plan.warnings, slug
         assert TRACES[slug] in '\n'.join(header_of(plan.text)) and TRACES[slug] not in silent, slug
+
+
+def test_a_version_whose_tests_could_not_be_read_is_not_called_untested(rule):
+    line = header_of(rule.build(unreadable=1).text)[6]
+    assert line.endswith('. No test of this version was found among the rows that could be read')
+    assert header_of(rule.build().text)[6].endswith('. Not tested')
 
 
 def test_clean_files_that_were_not_read_are_not_counted_as_checked(rule):

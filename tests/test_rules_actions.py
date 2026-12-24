@@ -209,6 +209,10 @@ def test_the_preview_follows_the_decision_in_force(candidate):
     assert preview.warning_sentences[1] == 'The rule was rejected after this version was accepted.'
     assert f'This rule was rejected on {LATER}' in preview.text and 'matches too much' not in preview.text
     assert actions.plan_export(version, [decision, foreign], candidate, [])[0].warnings == ('not-tested',)
+    # a row that could not be read is not in the lists, so the caller says how many there were
+    unsure = actions.plan_export(version, [decision], candidate, [], unreadable=1)[0]
+    assert unsure.warnings == ('not-tested', 'stored-rows-unreadable')
+    assert '1 stored test or decision row of the project could not be read' in unsure.text
 
 
 def test_export_record_is_appended_and_a_git_tree_needs_consent(candidate, tmp_path):

@@ -451,9 +451,10 @@ def _export(args, command, cancel, service, rules: RuleStore) -> int:
     decision = next((d for d in decisions if d.decision_id == version.decision_id), None)
     basenames = {a.side: a.name for a in service.project.artifacts
                  if a.sha256 == (version.source.older_sha256 if a.side == 'older' else version.source.newer_sha256)}
-    plan = exporting.build(version, _need(decision, 'decision'), rules.candidate(version.candidate_id), rules.tests(),
+    decision, candidate, runs = _need(decision, 'decision'), rules.candidate(version.candidate_id), rules.tests()
+    plan = exporting.build(version, decision, candidate, runs,
                            include_names=args.include_names, basenames=basenames, engine_version=ENGINE_PIN,
-                           in_force=decisions[-1])
+                           in_force=decisions[-1], unreadable=rules.unread(store.DECISION, store.TEST))
     if plan.warnings and not args.with_warnings:
         raise RuleError('PT-RULE-EXPORT', f'The export has warnings ({", ".join(plan.warnings)}); repeat with --with-warnings '
                         'to export anyway', reason='warnings')

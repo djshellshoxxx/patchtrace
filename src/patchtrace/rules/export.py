@@ -6,7 +6,8 @@ reads a stored version and writes one file the analyst names. Nothing is uploade
 Hard checks refuse the export (`PT-RULE-GATE`): the stored rule must separate its pair, compile and hold no secret-looking
 string (the strings are checked again here, from the text that would be written). Informational findings (never tested, the
 grid is incomplete, no clean file was read, it or another stored test has unexpected results, the engine moved
-since, the analyst rejected, archived or deferred the rule after accepting this version) do not refuse, but
+since, the analyst rejected, archived or deferred the rule after accepting this version, a stored test or
+decision could not be read) do not refuse, but
 they are returned as warnings and the caller must say it accepts them, and each one is written into the header:
 who reads the file did not see the warnings. The header carries no path and no user
 name; function names only when asked for. The newest finished grid describes the version; what other stored
@@ -46,7 +47,8 @@ HARD_GATES = ('sep', 'compile', 'secret')
 # decisions that take an accept back
 LATER = {'reject': 'rejected', 'archive': 'archived', 'defer': 'deferred'}
 WARNINGS = ('not-tested', 'not-scanned', 'not-checked-on-clean-files', 'unexpected-results',
-            'other-unexpected-results', 'grid-stale', *(f'{word}-later' for word in LATER.values()))
+            'other-unexpected-results', 'grid-stale', *(f'{word}-later' for word in LATER.values()),
+            'stored-rows-unreadable')
 ORIGIN = ('Origin: byte patterns copied from the analysed files on the analyst\'s computer. If those files are third-party '
           'software, check its licence before sharing this rule or committing it to a repository.')
 _STRING_LINE = re.compile(r'(?m)^\s*\$s[0-9]+ = "(.*)"')
@@ -89,9 +91,11 @@ def _stale(run: MatrixRun | None, engine_version: str | None) -> bool:
     return run is not None and engine_version is not None and run.engine.version != engine_version
 
 
-def _tested_line(version: RuleVersion, run: MatrixRun | None, stored: Sequence[MatrixRun]) -> str:
+def _tested_line(version: RuleVersion, run: MatrixRun | None, stored: Sequence[MatrixRun], unreadable: int) -> str:
     if run is None:
         started = any(r.cells and stored_runs.column_of(r, version) is not None for r in stored)
+        if unreadable and not started:     # one of them may be its test
+            return 'No test of this version was found among the rows that could be read'
         return 'No finished test' if started else 'Not tested'
     column = stored_runs.column_of(run, version)
     count = totals(run, column)
@@ -115,10 +119,12 @@ def later_decision(decision: RuleDecision, in_force: RuleDecision | None) -> Rul
 
 
 def warnings_for(version: RuleVersion, run: MatrixRun | None, engine_version: str | None,
-                 stored: Sequence[MatrixRun] = (), later: RuleDecision | None = None) -> tuple[str, ...]:
+                 stored: Sequence[MatrixRun] = (), later: RuleDecision | None = None,
+                 unreadable: int = 0) -> tuple[str, ...]:
     """The informational findings, in the order of `WARNINGS`. `run` describes the version; `stored` are all
-    its runs."""
-    found = {'other-unexpected-results': bool(stored_runs.other_unexpected(version, stored, run)),
+    its runs; `unreadable` rows are not among them."""
+    found = {'stored-rows-unreadable': unreadable > 0,
+             'other-unexpected-results': bool(stored_runs.other_unexpected(version, stored, run)),
              'not-tested': run is None}
     if later is not None:
         found[f'{LATER[later.action]}-later'] = True
@@ -142,7 +148,8 @@ def _change_line(version: RuleVersion, candidate: RuleCandidate, include_names: 
 
 def header_lines(version: RuleVersion, decision: RuleDecision, candidate: RuleCandidate, run: MatrixRun | None, *,
                  include_names: bool, basenames: Mapping[str, str], stored: Sequence[MatrixRun] = (),
-                 later: RuleDecision | None = None, engine_version: str | None = None) -> list[str]:
+                 later: RuleDecision | None = None, engine_version: str | None = None,
+                 unreadable: int = 0) -> list[str]:
     """`engine_version` is the engine of this installation. Every slug of `WARNINGS` leaves words here."""
     source, engine = version.source, version.engine
     decoder = '' if engine.decoder == 'none' else f' and {engine.decoder} {engine.decoder_version or DECODER_PIN}'
@@ -154,7 +161,7 @@ def header_lines(version: RuleVersion, decision: RuleDecision, candidate: RuleCa
         f'Project {source.project_id}, analysis run {source.run_id}',
         f'Older build {named["older"]}sha256 {source.older_sha256}; newer build {named["newer"]}sha256 {source.newer_sha256}',
         _change_line(version, candidate, include_names),
-        f'Accepted {version.created_at}. {_tested_line(version, run, stored)}']
+        f'Accepted {version.created_at}. {_tested_line(version, run, stored, unreadable)}']
     if _stale(run, engine_version):
         lines.append(f'The test ran on YARA-X {run.engine.version}; PatchTrace {__version__} uses YARA-X '
                      f'{engine_version}')
@@ -165,6 +172,9 @@ def header_lines(version: RuleVersion, decision: RuleDecision, candidate: RuleCa
     if later is not None:
         lines.append(f'This rule was {LATER[later.action]} on {later.decided_at}, after this version was '
                      'accepted; that decision is in force')
+    if unreadable:
+        lines.append(f'{unreadable} stored test or decision {"row" if unreadable == 1 else "rows"} of the project could '
+                     'not be read; a result or a decision about this rule may be missing here')
     advisories = [*decision.cve, *decision.kb, *decision.cwe]
     if advisories:
         lines.append('Advisory anchors given by the analyst and not checked by this rule: ' + ' '.join(advisories))
@@ -175,12 +185,13 @@ def header_lines(version: RuleVersion, decision: RuleDecision, candidate: RuleCa
 def build(version: RuleVersion, decision: RuleDecision, candidate: RuleCandidate | None, runs: list[MatrixRun], *,
           include_names: bool = False, basenames: Mapping[str, str] | None = None,
           engine_version: str | None = None,
-          in_force: RuleDecision | None = None) -> ExportPlan:
+          in_force: RuleDecision | None = None, unreadable: int = 0) -> ExportPlan:
     """The text of the file and the informational warnings; raises `PT-RULE-GATE` or `PT-RULE-INTEGRITY` when a hard check
     fails. With `include_names` the rule is written again with the function names the pair carries (they may come from
     symbol files), so its text differs from the stored version in exactly those meta lines. `decision` is the
     accept that made the version, `in_force` the last decision on its candidate, `runs` every stored run,
-    newest first."""
+    newest first, `unreadable` how many stored tests and decisions could not be read: one of them may be about
+    this rule, and nobody can say which."""
     if decision.decision_id != version.decision_id or decision.action != 'accept':
         raise RuleError('PT-RULE-INTEGRITY', 'The decision does not belong to this version', reason='decision-mismatch')
     text = version.rule_text
@@ -190,9 +201,9 @@ def build(version: RuleVersion, decision: RuleDecision, candidate: RuleCandidate
     run, later = tested_run(version, runs), later_decision(decision, in_force)
     lines = header_lines(version, decision, candidate, run, include_names=include_names,
                          basenames=basenames or {},
-                         stored=runs, later=later, engine_version=engine_version)
-    return ExportPlan(synth.with_header(text, lines), warnings_for(version, run, engine_version, runs, later),
-                      candidate.rule_name)
+                         stored=runs, later=later, engine_version=engine_version, unreadable=unreadable)
+    warnings = warnings_for(version, run, engine_version, runs, later, unreadable)
+    return ExportPlan(synth.with_header(text, lines), warnings, candidate.rule_name)
 
 
 # --- the file --------------------------------------------------------------------------------------------------------

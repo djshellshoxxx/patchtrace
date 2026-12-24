@@ -51,7 +51,9 @@ WARNING_WORDS = {
     'grid-stale': 'The last test used another engine version than the one in this installation.',
     'rejected-later': 'The rule was rejected after this version was accepted.',
     'archived-later': 'The rule was archived after this version was accepted.',
-    'deferred-later': 'The rule was deferred after this version was accepted.'}
+    'deferred-later': 'The rule was deferred after this version was accepted.',
+    'stored-rows-unreadable': 'Some stored tests or decisions of the project could not be read. One of them may be '
+                              'about this rule.'}
 EXPORT_LICENCE = ('The rule contains byte patterns copied from the analysed files. If those files are third-party software, '
                   'check its licence before sharing the rule or committing it to a repository.')
 ILLEGAL_NAME = re.compile(r'[\x00-\x1f\x7f<>:"|?*\\/]')
@@ -236,18 +238,20 @@ class ExportPreview:
 
 
 def plan_export(version: RuleVersion, decisions: Sequence[RuleDecision], candidate: RuleCandidate | None,
-                runs: Sequence[MatrixRun], *, basenames: Mapping[str, str] | None = None, include_names: bool = False
-                ) -> tuple[ExportPreview, exporting.ExportPlan]:
+                runs: Sequence[MatrixRun], *, basenames: Mapping[str, str] | None = None, include_names: bool = False,
+                unreadable: int = 0) -> tuple[ExportPreview, exporting.ExportPlan]:
     """Pure. The text of the file and its informational warnings; a failed hard check (separation, compile, secret,
     integrity) raises `PT-RULE-GATE` or `PT-RULE-INTEGRITY` and nothing can be exported. `decisions` are
     oldest first, so the last one of the rule's candidate is the one in force; `runs` are every stored run,
-    newest first."""
+    newest first; `unreadable` is how many stored tests and decisions are missing from both
+    (`RuleStore.unread`)."""
     mine = [d for d in decisions if d.candidate_id == version.candidate_id]
     decision = next((d for d in mine if d.decision_id == version.decision_id), None)
     if decision is None:
         raise RuleError('PT-RULE-INTEGRITY', 'The decision of this rule version is not stored', reason='decision-missing')
     plan = exporting.build(version, decision, candidate, list(runs), include_names=include_names,
-                           basenames=basenames or {}, engine_version=ENGINE_PIN, in_force=mine[-1])
+                           basenames=basenames or {}, engine_version=ENGINE_PIN, in_force=mine[-1],
+                           unreadable=unreadable)
     return ExportPreview(version.version_id, plan.rule_name, f'{plan.rule_name}.yar', plan.text, plan.warnings), plan
 
 

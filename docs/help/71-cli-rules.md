@@ -19,7 +19,7 @@ patchtrace rules history ...   # decisions, versions, tests and exports in time 
 - A match on a local test set does not show general selectivity.
 - `test --expect FILE` reads a JSON object: the SHA-256 or the file name of a build, and `hit`, `no-hit` or `unknown`. A SHA-256 decides before a name. Keys that decided nothing are listed in the result.
 - `test` reads the regular files directly in the folders of `--series` and `--clean-dir`. It does not follow links or enter subfolders, and says how many such entries it left out.
-- `export` stops at findings such as a missing test, an unexpected result of any stored test, or a rule you rejected later, until you add `--with-warnings`. The findings are then written into the header of the file.
+- `export` stops at findings such as a missing test, an unexpected result of any stored test, a rule you rejected later, or a stored test or decision that cannot be read, until you add `--with-warnings`. The findings are then written into the header of the file.
 
 Desktop equivalent: the [Detection rules panel](28-detection-rules-panel.md). It shows proposed rules, the test grid and saved versions. It copies rule text and goes to the changed function. Decisions are made with `decide`.
 

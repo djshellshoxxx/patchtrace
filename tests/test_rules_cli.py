@@ -618,6 +618,56 @@ def test_a_pair_only_test_after_a_clean_folder_test_keeps_the_known_match_in_the
     assert code == 2 and 'not-checked-on-clean-files, other-unexpected-results' in err and not out.exists()
 
 
+def corrupt(root: Path, kind: str, words: str) -> str:
+    """The id of the one row of this kind that holds `words`, after its body was damaged."""
+    db = sqlite3.connect(root / 'project.sqlite3')
+    try:
+        (entry,), = db.execute('SELECT id FROM enrichment_entries WHERE kind=? AND instr(body, ?) > 0',
+                               (kind, words)).fetchall()
+        db.execute("UPDATE enrichment_entries SET body=body || ' ' WHERE id=?", (entry,))
+        db.commit()
+        return entry
+    finally:
+        db.close()
+
+
+def test_a_decision_or_test_that_cannot_be_read_needs_the_word_before_the_file_exists(live, capsys, bench,
+                                                                                      tmp_path):
+    """The damaged rows held the known match and the later reject: the file must not deny what is not known."""
+    version = accepted_version(capsys, live)
+    clean, fine = tmp_path / 'clean', tmp_path / 'fine'
+    clean.mkdir()
+    fine.mkdir()
+    (clean / 'third.dll').write_bytes(bench.build('capa-api', 'older').data + b'overlay')
+    (fine / 'ok.dll').write_bytes(bench.build('floss-static', 'older').data)
+    leaked = result(capsys, 'test', str(live), '--version', version, '--clean-dir', str(clean))
+    result(capsys, 'test', str(live), '--version', version, '--clean-dir', str(fine))
+    candidate = result(capsys, 'show', str(live))['candidates'][0]['candidate_id']
+    result(capsys, 'decide', str(live), '--candidate', candidate, '--reject')
+    out = tmp_path / 'term.yar'
+    argv = ('export', str(live), '--version', version, '--out', str(out), '--allow-git-tree')
+    code, _, err = invoke(capsys, *argv)
+    assert code == 2 and 'other-unexpected-results, rejected-later' in err
+    damaged = {corrupt(live, 'rule-test', leaked['run_id']), corrupt(live, 'rule-decision', '"reject"')}
+    code, _, err = invoke(capsys, *argv)
+    assert code == 2 and '(stored-rows-unreadable)' in err and not out.exists()
+    code, document, _ = invoke(capsys, *argv, '--with-warnings', '--json')
+    assert code == 3 and document['result']['warnings'] == ['stored-rows-unreadable']
+    assert damaged == {row.split(' ')[0] for row in document['warnings'] if 'could not be read' in row}
+    assert any('2 stored test or decision rows of the project could not be read' in line
+               for line in header(out))
+
+
+def test_an_unreadable_row_that_says_nothing_about_a_test_or_a_decision_is_no_export_finding(live, capsys,
+                                                                                            tmp_path):
+    version = accepted_version(capsys, live)
+    proposed(capsys, live, 'match-log')
+    corrupt(live, 'rule-candidate', 'match-log')
+    code, document, _ = invoke(capsys, 'export', str(live), '--version', version, '--out',
+                               str(tmp_path / 'term.yar'), '--allow-git-tree', '--with-warnings', '--json')
+    assert code == 3 and document['result']['warnings'] == ['not-tested']
+
+
 def test_an_untested_rule_exports_only_with_its_warning_acknowledged(live, capsys, tmp_path):
     version = accepted_version(capsys, live)
     out = tmp_path / 'untested.yar'

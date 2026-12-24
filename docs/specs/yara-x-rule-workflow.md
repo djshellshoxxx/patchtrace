@@ -330,8 +330,14 @@ analyst corrected later is not brought back. A version with stored cells but no 
 checklist has its text there. Beside the lines above: `N unexpected no matches` in the tested line when there are any; `no clean
 file was read` when clean files were listed and none could be read (`4 clean files, 0 unexpected matches` alone would read as a
 check); and `The test ran on YARA-X <version>; PatchTrace <version> uses YARA-X <version>` for `grid-stale`. Each is written only
-when it applies, so an export without findings is byte for byte the same. A new slug needs its words here (a test compares the
-two lists).
+when it applies, so an export without findings is byte for byte the same. A new slug needs its words here (a test compares
+the two lists).
+
+**A stored test or decision that cannot be read** may be the unexpected match or the later reject of this very rule, and
+nobody can say whether it is. The export then carries `stored-rows-unreadable`, acknowledged like the others, and the header
+says how many such rows the project holds; a version without a readable test then reads `No test of this version was found among
+the rows that could be read`, not `Not tested`. Unreadable rows of other kinds (another candidate, an export record) stay a
+warning of the command only.
 
 **The decision in force.** Versions are immutable and stay exportable. When the last decision on the version's candidate is
 a reject, archive or defer, the export carries `rejected-later`, `archived-later` or `deferred-later` (acknowledged the same
