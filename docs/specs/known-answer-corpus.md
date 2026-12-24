@@ -410,7 +410,8 @@ After a cancel the provider is spent. An interrupted `evaluate` stops its engine
 exits with neither 0, 1 nor 3, and writes no report, so nothing of it is credited. This holds for both entries,
 `tools.calibration.tier_r` and `tools.calibration.corpus known-answer`, and for a signal to `run-shard`, which stops its
 running command first and writes no shard file. A second SIGTERM during this clean-up is ignored. Windows has no SIGTERM
-between processes: a termination there ends the process at once, without this clean-up.
+between processes: a termination there ends the process at once, without this clean-up. When a stop request reaches
+`run-shard` while it already stops a command, the command gets no more time: it is frozen and killed at once, as below.
 
 A command that exceeds its budget is stopped together with the engines it started, although each engine has its own session
 or job object. On Windows the shard runs every command in a job object through `run_process`, and the jobs of the engines
@@ -448,7 +449,8 @@ The shard file keeps the case status and the reason. `tier-r-report.md` lists ev
 reason, the notes of the aggregate report name the first five, and `ci_summary` adds `failing_cases` (id, status, reason)
 when there are any and shows them in the job summary. A blocked case makes the CI summary at least a warning; a failed or
 timed-out case makes it `failed`. A shard file with a good digest but a damaged row gives the status `error` with its
-reason; the summary files are written then as well. The output for a run without failing cases is unchanged.
+reason; the summary files are written then as well. A case row needs a text `id`, a text `status` and a `reason` that is a
+text or null; `shard merge` refuses anything else by file name. The output for a run without failing cases is unchanged.
 
 ### Label and output transfer (LBL-31, 2026-12-24)
 

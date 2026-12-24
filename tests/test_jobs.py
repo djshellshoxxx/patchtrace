@@ -731,7 +731,7 @@ def test_a_handler_that_stayed_replaced_still_runs_after_the_spawn(monkeypatch):
     calls = []
     previous = signal.signal(signal.SIGINT, lambda number, _frame: calls.append(number))
     try:
-        with jobs._signals_held():
+        with jobs.signals_held():
             stand_in = signal.getsignal(signal.SIGINT)
             signal.raise_signal(signal.SIGINT)
             assert calls == []

@@ -239,6 +239,42 @@ def test_a_command_that_ignores_the_stop_request_is_killed_with_its_engines(tmp_
     assert _grew(beats) == 0 and time.monotonic() - started < 60
 
 
+@posix_only
+@pytest.mark.parametrize('moment', ['while-it-may-end-well', 'while-it-is-frozen'])
+def test_a_stop_request_during_the_stop_of_a_command_still_kills_it(monkeypatch, moment):
+    """The runner waits for the command when it unwinds, so a command that survives would hold it for as long as it lives."""
+    monkeypatch.setattr(S, 'STOP_GRACE', 40.0 if moment == 'while-it-may-end-well' else 0.5)
+    children, timers, terminate, listed = [], [], subprocess.Popen.terminate, S._children
+
+    def later(seconds, action):
+        timers.append(threading.Timer(seconds, action))
+        timers[-1].start()
+
+    def stop(child):
+        children.append(child)
+        terminate(child)
+        later(25, child.kill)       # so that a runner which waits for ever fails the test instead
+        if moment == 'while-it-may-end-well':
+            later(0.5, lambda: os.kill(os.getpid(), signal.SIGTERM))
+
+    def children_of(pid):
+        if moment == 'while-it-is-frozen':
+            signal.raise_signal(signal.SIGTERM)
+        return listed(pid)
+    monkeypatch.setattr(subprocess.Popen, 'terminate', stop)
+    monkeypatch.setattr(S, '_children', children_of)
+    code = 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(1, flush=True); time.sleep(60)'
+    before, started = signal.getsignal(signal.SIGTERM), time.monotonic()
+    try:
+        with pytest.raises(SystemExit), T.exits_on_sigterm():
+            S.default_runner([sys.executable, '-c', code], 2, dict(os.environ))
+        assert time.monotonic() - started < BOUND and children[0].returncode == -signal.SIGKILL
+    finally:
+        for timer in timers:
+            timer.cancel()
+    assert signal.getsignal(signal.SIGTERM) is before
+
+
 SURVIVOR = '''
 import subprocess, sys, time
 print("said", file=sys.stderr, flush=True)

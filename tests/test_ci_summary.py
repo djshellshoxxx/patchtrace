@@ -120,7 +120,10 @@ def test_a_blocked_case_beside_a_complete_evaluation_is_a_warning(tmp_path):
     lambda doc: doc['cases'][0].pop('reason'), lambda doc: doc['cases'][0].pop('status'),
     lambda doc: doc['cases'].append('row'), lambda doc: doc.pop('cases'), lambda doc: doc.pop('shard'),
     lambda doc: doc['reports'][0]['pairs'][0].pop('engine'), lambda doc: doc.update(reports=None),
-], ids=['no-reason', 'no-status', 'row-type', 'no-cases', 'no-index', 'no-engine', 'reports-type'])
+    lambda doc: doc['cases'][0].update(reason=7), lambda doc: doc['cases'][0].update(reason=['x'], status='blocked'),
+    lambda doc: doc['cases'][0].update(id=3), lambda doc: doc['cases'][0].update(status=['failed']),
+], ids=['no-reason', 'no-status', 'row-type', 'no-cases', 'no-index', 'no-engine', 'reports-type',
+        'reason-number', 'reason-list', 'id-number', 'status-list'])
 def test_a_shard_with_a_good_digest_and_a_damaged_row_still_gets_a_summary_file(tmp_path, capsys, spoil):
     shards = write_shards(tmp_path / 's', [report('rz-diff', ['ok'])], case_status='failed')
     path = shards / 'shard-0.json'
@@ -133,6 +136,20 @@ def test_a_shard_with_a_good_digest_and_a_damaged_row_still_gets_a_summary_file(
     summary = json.loads(out.read_text(encoding='utf-8'))
     assert summary['status'] == 'error' and summary['reason'] and summary['report_sha256'] is None
     assert 'Tier R CI status: error' in out.with_suffix('.md').read_text(encoding='utf-8')
+
+
+@pytest.mark.parametrize('row', [{'reason': 7}, {'reason': None, 'id': 3}, {'reason': 'x', 'status': None}, {}],
+                         ids=['reason-number', 'id-number', 'no-status', 'no-reason'])
+def test_the_merge_refuses_a_damaged_case_row_by_name(tmp_path, capsys, row):
+    shards = write_shards(tmp_path / 's', [report('rz-diff', ['ok'])], case_status='failed')
+    path = shards / 'shard-0.json'
+    doc = json.loads(path.read_text(encoding='utf-8'))
+    del doc['cases'][0]['reason']
+    doc['cases'][0].update(row)
+    doc['shard_sha256'] = S.digest(doc, 'shard_sha256')
+    path.write_text(json.dumps(doc), encoding='utf-8')
+    with pytest.raises(S.ShardError, match='shard-0.json: damaged case row'):
+        S.load_shards(shards)
 
 
 def test_summary_is_deterministic_and_main_writes_both_files(tmp_path, capsys):

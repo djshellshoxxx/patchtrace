@@ -316,7 +316,7 @@ def _posix_prlimit(child, memory_limit_bytes: int) -> None:
 
 
 @contextlib.contextmanager
-def _signals_held() -> Iterator[None]:
+def signals_held() -> Iterator[None]:
     """Run Python signal handlers only after the block. One that raises (Ctrl+C) inside the spawn, or before its
     result is assigned, would lose a child that only the operating system knows. Handlers run on the main thread, so
     no other thread needs this. A signal without a Python handler keeps its effect."""
@@ -469,7 +469,7 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
     try:
         # The `finally` covers everything from the spawn on: a failed memory cap, a reader thread that cannot start
         # (thread exhaustion) or an interrupt must not leave the child tree running or its pipes open.
-        with _signals_held():
+        with signals_held():
             if os.name == 'nt':
                 child = _windows_process(argv, cwd, env, separate_streams, memory_limit_bytes)
             else:

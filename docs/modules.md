@@ -32,7 +32,13 @@
 - `Staleness.chain_stale` in `nway/series.py` marks every chain that touches a build of a stale pair; `staleness`
   accepts a cancel event.
 - `jobs.run_process` and `intelligence/tools/runner.py` stop every child when an interrupt arrives before or while its
-  output is read; `tests/test_jobs.py`, `tests/test_intel_tools_runner.py`.
+  output is read. `jobs.signals_held` holds the Python signal handlers back during the spawn; `tests/test_jobs.py`,
+  `tests/test_intel_tools_runner.py`.
+- `tools/calibration/tier_r`: `factory.run_noise` returns every variant without a pair as blocked, failed or identical,
+  and the variant against the other free compiler is always listed. `toolchain.exits_on_sigterm` serves `cli.main` and
+  `shard.main`; `shard.py run-shard --time-limit` bounds all commands of a shard by the job time that is left.
+  Contract: `docs/specs/known-answer-corpus.md` section 13; `tests/test_tier_r_shard_outcomes.py`,
+  `tests/test_tier_r_eval_cancel.py`.
 - `tests/test_docs_code_facts.py` compares the offline-bundle and child-environment documents with the code.
 
 ## Fixed-offset raw paging (2026-12-02)

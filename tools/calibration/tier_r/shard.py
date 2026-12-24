@@ -35,7 +35,7 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
 from patchtrace.calibration.scope import TIER_R_CLAIM
-from patchtrace.jobs import run_process
+from patchtrace.jobs import run_process, signals_held
 
 from ...corpus_check import catalog_paths
 from ..common import canonical_json, digest, r12
@@ -273,6 +273,9 @@ def default_runner(argv: list[str], timeout: int, env: dict[str, str]) -> tuple[
         except BaseException:
             _stop(child)
             raise
+        finally:                                # a further stop request can end `_stop`; `with` would then wait for ever
+            if child.returncode is None:
+                _kill_tree(child)
     return child.returncode, out[-STDOUT_BYTES:].decode('utf-8', 'replace'), None, _stderr_text(err)
 
 
@@ -293,13 +296,22 @@ def _run_in_job(argv: list[str], timeout: int, env: dict[str, str]) -> tuple[int
 
 
 def _stop(child: subprocess.Popen) -> bytes:
-    """End a POSIX command and return its stderr. SIGTERM lets it cancel its engines and remove its scratch folders. What
-    does not end in time is frozen, so it starts nothing new, and then killed together with the engines it still has."""
+    """End a POSIX command and return its stderr. SIGTERM lets it cancel its engines and remove its scratch folders."""
     child.terminate()
     try:
         return child.communicate(timeout=STOP_GRACE)[1] or b''
     except subprocess.TimeoutExpired:
-        pass
+        return _kill_tree(child)
+
+
+def _kill_tree(child: subprocess.Popen) -> bytes:
+    """Freeze a command, so it starts nothing new, and kill it together with the engines it still has. This takes a few
+    seconds at most, and a signal handler of the runner has to wait: a command left frozen would never end."""
+    with signals_held():
+        return _freeze_and_kill(child)
+
+
+def _freeze_and_kill(child: subprocess.Popen) -> bytes:
     child.send_signal(signal.SIGSTOP)
     if child.returncode is None:                # else the command is gone and only a descendant still holds its pipes
         limit = time.monotonic() + 5
@@ -315,6 +327,7 @@ def _stop(child: subprocess.Popen) -> bytes:
     try:
         return child.communicate(timeout=5)[1] or b''
     except subprocess.TimeoutExpired as exc:    # a survivor holds the pipe: the command itself is gone
+        child.wait(timeout=5)
         return exc.stderr or b''
 
 
@@ -698,6 +711,10 @@ def load_shards(directory: Path, *, plan: dict | None = None) -> list[dict]:
             raise ShardError(f'{path.name}: shard digest mismatch')
         if path.name != f'shard-{doc["shard"]}.json':
             raise ShardError(f'{path.name}: file name does not match shard index {doc["shard"]}')
+        for row in doc['cases']:
+            if not (isinstance(row, dict) and isinstance(row.get('id'), str) and isinstance(row.get('status'), str)
+                    and 'reason' in row and isinstance(row['reason'], str | None)):
+                raise ShardError(f'{path.name}: damaged case row {str(row)[:REASON_CHARS]}')
         docs.append(doc)
     if not docs:
         raise ShardError(f'no shard-*.json files in {directory}')
