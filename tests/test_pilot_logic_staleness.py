@@ -6,6 +6,7 @@ build is modelled by what such a build wrote: the same record without the gate v
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -27,6 +28,7 @@ from patchtrace.pilot.sources import advisory as advisory_source
 from patchtrace.report2.adapters import collect_from_service
 from patchtrace.service import ProjectService
 from patchtrace.unified import compute
+from patchtrace.unified import store as unified_store
 from patchtrace.unified.pipeline import UnifiedOptions, run_unified
 
 CONFIG = keys.default_config()
@@ -298,6 +300,37 @@ def test_computing_the_same_unified_result_again_keeps_its_leads_current(unified
     run_unified(unified_service, replace(S0, refresh=True))
     after = newest_unified(unified_service)
     assert after.created > before.created and after.body == before.body
+    assert loaded(unified_service, route).state == 'current'
+
+
+class Later(datetime):
+    """The clock of a later run; a manifest records whole seconds."""
+    @classmethod
+    def now(cls, tz=None):
+        return datetime.now(tz) + timedelta(seconds=5)
+
+
+@ROUTES
+@pytest.mark.parametrize('damage', ['lost', 'damaged'])
+def test_the_same_unified_result_in_a_new_folder_makes_its_leads_stale_until_prepared_again(
+        unified_service, route, damage, monkeypatch):
+    """The digest covers the manifest's creation time, so equal content written anew is not taken for the same."""
+    old = prepare(unified_service, clock=lambda: datetime.now(UTC) - timedelta(seconds=2))
+    before = newest_unified(unified_service)
+    folder = unified_service.root / before.body['relative_dir']
+    manifest = json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))
+    if damage == 'lost':
+        shutil.rmtree(folder)
+    else:
+        (folder / 'manifest.json').write_text('{}', encoding='utf-8')
+    monkeypatch.setattr(unified_store, 'datetime', Later)
+    run_unified(unified_service, replace(S0, refresh=True))
+    again = json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))
+    assert again['created_utc'] != manifest['created_utc']
+    assert {**again, 'created_utc': None} == {**manifest, 'created_utc': None}
+    after = loaded(unified_service, route)
+    assert (after.state, after.changed) == ('stale', ('unified_manifest_sha256',)) and after.assessment == old
+    prepare(unified_service)
     assert loaded(unified_service, route).state == 'current'
 
 
