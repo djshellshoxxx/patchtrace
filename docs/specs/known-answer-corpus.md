@@ -442,7 +442,8 @@ with that reason and exit 1, not as a traceback.
 The shard file keeps the case status and the reason. `tier-r-report.md` lists every failing case with its status and
 reason, the notes of the aggregate report name the first five, and `ci_summary` adds `failing_cases` (id, status, reason)
 when there are any and shows them in the job summary. A blocked case makes the CI summary at least a warning; a failed or
-timed-out case makes it `failed`. The output for a run without failing cases is unchanged.
+timed-out case makes it `failed`. A shard file with a good digest but a damaged row gives the status `error` with its
+reason; the summary files are written then as well. The output for a run without failing cases is unchanged.
 
 ### Label and output transfer (LBL-31, 2026-12-24)
 

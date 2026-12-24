@@ -107,6 +107,34 @@ def test_damaged_shard_set_is_an_error_status_never_silence(tmp_path, damage):
     assert 'Tier R CI status: error' in out.with_suffix('.md').read_text(encoding='utf-8')
 
 
+def test_a_blocked_case_beside_a_complete_evaluation_is_a_warning(tmp_path):
+    """Every built pair was scored, so nothing but the case row says that a part was not measured."""
+    doc = C.summarize(write_shards(tmp_path / 's', [report('rz-diff', ['ok', 'ok'])], case_status='blocked'))
+    assert cell(doc)['completion'] == 1.0 and [c['status'] for c in doc['failing_cases']] == ['blocked']
+    assert doc['warnings'] == ['1 case(s) blocked: nothing or only a part was measured']
+    assert doc['status'] == 'warning' and C.EXIT[doc['status']] == C.OK
+    assert f'WARNING {doc["warnings"][0]}' in C.render_markdown(doc)
+
+
+@pytest.mark.parametrize('spoil', [
+    lambda doc: doc['cases'][0].pop('reason'), lambda doc: doc['cases'][0].pop('status'),
+    lambda doc: doc['cases'].append('row'), lambda doc: doc.pop('cases'), lambda doc: doc.pop('shard'),
+    lambda doc: doc['reports'][0]['pairs'][0].pop('engine'), lambda doc: doc.update(reports=None),
+], ids=['no-reason', 'no-status', 'row-type', 'no-cases', 'no-index', 'no-engine', 'reports-type'])
+def test_a_shard_with_a_good_digest_and_a_damaged_row_still_gets_a_summary_file(tmp_path, capsys, spoil):
+    shards = write_shards(tmp_path / 's', [report('rz-diff', ['ok'])], case_status='failed')
+    path = shards / 'shard-0.json'
+    doc = json.loads(path.read_text(encoding='utf-8'))
+    spoil(doc)
+    doc['shard_sha256'] = S.digest(doc, 'shard_sha256')
+    path.write_text(json.dumps(doc), encoding='utf-8')
+    out = tmp_path / 'ci-summary.json'
+    assert C.main(['summarize', '--shards', str(shards), '--out', str(out)]) == C.USAGE
+    summary = json.loads(out.read_text(encoding='utf-8'))
+    assert summary['status'] == 'error' and summary['reason'] and summary['report_sha256'] is None
+    assert 'Tier R CI status: error' in out.with_suffix('.md').read_text(encoding='utf-8')
+
+
 def test_summary_is_deterministic_and_main_writes_both_files(tmp_path, capsys):
     shards = write_shards(tmp_path / 's', [report('rz-diff', ['ok', 'ok'])])
     a, b = tmp_path / 'a' / 'ci-summary.json', tmp_path / 'b' / 'ci-summary.json'

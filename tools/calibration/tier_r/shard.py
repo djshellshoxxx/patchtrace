@@ -728,7 +728,7 @@ def load_shards(directory: Path, *, plan: dict | None = None) -> list[dict]:
 
 def failing_rows(docs: Iterable[dict]) -> list[dict]:
     """Every case that failed, timed out or was blocked, with its reason, ordered by case id."""
-    return sorted(({'id': c['id'], 'status': c['status'], 'reason': c['reason']} for d in docs for c in d['cases']
+    return sorted(({'id': c['id'], 'status': c['status'], 'reason': c.get('reason')} for d in docs for c in d['cases']
                    if c['status'] not in PASSING), key=lambda c: c['id'])
 
 
