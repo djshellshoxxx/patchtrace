@@ -67,7 +67,7 @@ The decisions that shape PatchTrace, why they were taken, what they cost, and wh
 - **Prerelease on every third counted merge, fail-open gate** (`tools/release_gate.py`): so a broken gate never withholds the Windows alpha. No final release is automatic.
 - **Unsigned portable zip**; signing policy SPEC-52 is documented, not applied. A checksum detects corruption, not origin.
 - **Cheapest capable model per task; top tier only after a demonstrated blocker**; shared files have single owners; ledgers per instance ([30](30-history-and-process.md)).
-- **Environment allow-list for child processes ships behind a green native Windows run**; until then it is opt-in (`restrict_env`, `env_passthrough`, `PATCHTRACE_CHILD_ENV=inherit`), except in bundle mode where it is forced. Cost: default Ghidriff inherits the full environment.
+- **Child processes get an environment allow-list by default** (`restrict_env` on; `env_passthrough` adds names; turning it off or `PATCHTRACE_CHILD_ENV=inherit` opts out; bundle mode forces it). Cost: a variable a local setup needs may have to be named. A native Windows qualification is not recorded here.
 - **Symbol lookups off by default**: `--no-symbols`; online lookup is a Setup opt-in recorded with every run. A PatchTrace-owned Ghidriff launcher for a truly local-only policy is specified (SPEC-53) and not built.
 - **Docs-only merges carry `[skip ci]`** and do not count toward a release; the marker anywhere in a message suppresses the build.
 

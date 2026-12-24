@@ -88,7 +88,7 @@ means the code was read and no run was done.
 |---|---|---|---|
 | C-01 | Medium | Fixed | Input now fails schema validation with `PT-INTEL-VALIDATE`, not `TypeError` (reproduced). |
 | C-02 | Medium | Fixed | `x_extension: 5` loads with no crash (reproduced). |
-| C-03 | Medium | **Still open on the explain path** (Medium) | `resolve` now uses every document (`csaf/applicability.py:298`, test `test_c03_*`). `explain.py:151` passes only the documents that list the CVE and no `superseded` map. Reproduced: all documents give `older.resolution = unknown`, the listing-only call gives `affected` with `superseded_sources = ()` (`repro7.py`). Fix: pass all unique advisories (or the store-wide map) from `explain`. |
+| C-03 | Medium | **Still open on the explain path** (Medium) | `resolve` now uses every document (`csaf/applicability.py:298`, test `test_c03_*`). `explain.py:151` passes only the documents that list the CVE and no `superseded` map. Reproduced: all documents give `older.resolution = unknown`, the listing-only call gives `affected` with `superseded_sources = ()` (`repro7.py`). Fix: pass all unique advisories (or the store-wide map) from `explain`. **Closed 2026-12-24:** `explain` now passes every stored advisory and the store's `superseded` flags. |
 | C-06 | Medium | Fixed | `_anchor` returns `None` for empty values (`intelligence/anchors.py:44-48`). |
 | C-07 | Medium | Fixed | Trailing "requires no" no longer marks `heap-overflow` as negated (reproduced). |
 | C-08 | Medium | Fixed | 2.5 million values are refused in 0.04 s, 247 MB peak (reproduced; pre-check in `csaf/validate.py:179`). |
@@ -96,11 +96,11 @@ means the code was read and no run was done.
 | C-13 | Low | Fixed | Lone surrogate gives `PT-INTEL-FORMAT` (reproduced). |
 | C-14 | Low | Addressed | `tools/delta.py` has a per-link pass (`_unmatched`, TA-2 note). By reading. |
 | C-15 | Low | Fixed | FLOSS records `base-differs` (`tools/floss.py:367-371`). By reading. |
-| C-16 | Low | **Open** | `process.sanitize` keeps the part of a user name after a space: `'error opening John Smithx.dll'` (reproduced). `tool_text` is correct for DiE names. |
+| C-16 | Low | **Open** | `process.sanitize` keeps the part of a user name after a space: `'error opening John Smithx.dll'` (reproduced). `tool_text` is correct for DiE names. **Closed 2026-12-24:** `sanitize` drops a rooted path through a user folder, spaces included. |
 | C-17 | Low | Fixed | DiE labels go through `tool_text`, which escapes bidi and NUL (`tools/diec.py:245`). |
 | C-18 | Low | Fixed | `1e999` gives `PT-TOOL-OUTPUT` (reproduced). |
-| C-19 | Low | Open (by reading) | `_FUNCTION_ID` uses `$` with `.match`; `'rva:0x10\n'` matches (regex verified in Python). `tools/common.py:53`. |
-| C-20 | Low | Open | `delta.compute(None, None, None, None)` raises `AttributeError: 'NoneType' ... 'engine'` (reproduced). |
+| C-19 | Low | Open (by reading) | `_FUNCTION_ID` uses `$` with `.match`; `'rva:0x10\n'` matches (regex verified in Python). `tools/common.py:53`. **Closed 2026-12-24:** `function_id` is checked with `fullmatch`. |
+| C-20 | Low | Open | `delta.compute(None, None, None, None)` raises `AttributeError: 'NoneType' ... 'engine'` (reproduced). **Closed 2026-12-24:** `compute` with no run on either side raises `PT-TOOL-INPUT`. |
 | C-21 | Low | Not re-verified | `storage.py:137-149` (by reading the start of `_facts`). |
 | C-22 | Low | Not re-verified | `csaf/transport.py:215-223` (`put`); reads only. |
 | TA-1 | Medium | Fixed | `ValidationError` is turned into `ToolError` (`tools/capa.py:424,434`). By reading. |
@@ -120,7 +120,7 @@ Missing tests found while reviewing (tied to the findings above):
 - No test that duplicate keys in the expectations file are refused, nor a size cap (INT-2).
 - No test for expectation-key case (INT-3).
 - No test that a capped hit count is flagged (INT-4).
-- No test on the `explain` supersession path (C-03 residual).
+- No test on the `explain` supersession path (C-03 residual). Closed 2026-12-24: C-03 is fixed on this path, with tests.
 - `kev/store.py` prune and `rules/matrix.py` read paths have no hostile-input test.
 
 ## Test and gate evidence (automated; this host, Linux, Python 3.13)

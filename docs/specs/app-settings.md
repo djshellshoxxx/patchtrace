@@ -21,7 +21,7 @@ Method: grep of `src/patchtrace` for `settings.value(`, `setValue(`, `_save(`, `
 | `backend/ghidra` | string, path | `""` | r `ui.py:1001, 2567`; w `ui.py:3049` | PATH |
 | `backend/java_home` | string, path | `""` | r `ui.py:1002, 2570`; w `ui.py:3050` | PATH |
 | `backend/allow_symbol_downloads` | bool | `False` | r `ui.py:1018, 2562`; w `ui.py:3054` | POLICY (network consent) |
-| `backend/restrict_env` | bool | `False` | r `ui.py:1021, 2571`; w `ui.py:3051` | POLICY (experimental) |
+| `backend/restrict_env` | bool | `True` (`False` before the 2026-11-29 amendment) | r `ui.py:1021, 2571`; w `ui.py:3051` | POLICY (experimental) |
 | `backend/env_passthrough` | string, comma or semicolon separated names | `""` | r `ui.py:1023, 2572`; w `ui.py:3052` | POLICY (names only) |
 | `backend/timeout` | int seconds, 10 to 86400 | `3600` | r `ui.py:1028, 2568`; w `ui.py:3053` | POLICY |
 | `desktop/font_size` | int points, 8 to 28 | `11` | r `ui.py:1032, 3123`; w `ui.py:3055` | UI |

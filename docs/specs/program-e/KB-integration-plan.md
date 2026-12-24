@@ -296,7 +296,7 @@ Pair reasons shown for KB9 (reason code, then exact text):
 | WINDOW_CONFOUNDED | "{k} other updates ship between these builds; differences may belong to any of them." |
 | SERVER_NOT_COVERED | "The file index covers Windows 10/11 client updates only; Server-only builds are not listed." |
 | NAME_MISMATCH | "The two files have different names. Confirm they are the same component to continue." |
-Relation labels: "Vendor remediation (MSRC CVRF, product-specific)", "Vendor reference (CSAF text or URL)", "Mentioned in advisory text only", "Entered by you", "Revisions disagree".
+Relation labels: "Vendor remediation (MSRC CVRF, product-specific)", "Vendor reference (CSAF text or URL)", "Mentioned in advisory text only", "Entered by you", "Revisions disagree". A disputed row reads "Fix and product status disagree" instead when a product status contradicts its fix (`31-B`).
 
 **Accessibility** (docs [unverified], section 2).
 - Accessible names: "KB / CVE investigation panel", "Lead", "Investigation steps", "Advisory documents", "Security updates for the lead", "Candidate files", "Older build candidates", "Newer build candidates", "Leads", "Advisory context details".

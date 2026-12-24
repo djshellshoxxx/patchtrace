@@ -52,11 +52,11 @@ python tools/make_offline_bundle.py `
   --runtime-id "ghidra-12.0.4-ghidriff-windows-amd64" `
   --python-version "3.12.10" `
   --ghidra-version "12.0.4" `
-  --jdk-version "25" `
+  --jdk-version "21.0.12.1+1" `
   --ghidriff-revision "4f5d895fcbb1eacd65efd81145922c15bb7e741d"
 ```
 
-This producer creates the inventory/strict manifest, ZIP and a `.zip.sha256` checksum file. It does not fetch dependencies, install Python, run the payload, or assert license compatibility. Version arguments must be verified against the actual payload. The ZIP has a top-level `manifest.json` and every payload file below `payload/`; ZIP integrity and schema are checked again after assembly.
+This producer creates the inventory/strict manifest, ZIP and a `.zip.sha256` checksum file. It does not fetch dependencies, install Python, run the payload, or assert license compatibility. Version arguments must be verified against the actual payload: the tool records what you type and does not check it. The versions above are the pinned ones (`tools/backend_pin.json`). The bundle uses JDK 21, which Ghidra 12.0.4 documents; the live-backend CI job runs on Temurin 25 instead. The ZIP has a top-level `manifest.json` and every payload file below `payload/`; ZIP integrity and schema are checked again after assembly.
 
 The official runtime must be built from pinned, auditable distributions and dependency wheels, with a full source/license notice inventory. The binary package release gate requires (1) isolated disconnected Windows install, (2) `python -m ghidriff --help`, (3) real Ghidra/JDK launch, (4) known-patch static diff and proper normalization, (5) no external network traffic, (6) hash/ZIP/license audit, (7) cancellation/partial-install recovery, and (8) successful Windows application QA and packaging. A synthetic ZIP test only verifies installer mechanics.
 
