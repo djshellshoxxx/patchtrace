@@ -984,10 +984,11 @@ def test_a_wide_change_in_duplicated_code_leaves_attempts_for_a_small_unique_one
 
 
 def test_the_change_with_the_most_literal_bytes_is_tried_first_when_the_attempts_do_not_reach_all():
-    """Nine one-byte changes in the same filler take the smallest share each, and that is more than there is."""
-    filler, tail = b'\x90' * 90, body(*range(10, 14))
+    """Nine one-byte changes in the same filler come first by address. The smallest share for each of them is
+    already more than there is."""
+    filler, tail = b'\x90' * 16, body(*range(10, 14))
     old = (filler + b'\xcc' + filler) * 9 + body(4) + body(1, 2, 3) + tail
-    new = b'\x90' * (181 * 9) + body(4) + body(0x91, 0x92, 0x93) + tail
+    new = b'\x90' * (33 * 9) + body(4) + body(0x91, 0x92, 0x93) + tail
     pair = fake_pair(ref(0x1000, len(old)), ref(0x1000, len(new)))
     assert 9 * window.MIN_SHARE > window.MAX_EVALUATIONS
     result = tool_for(old, new).windows(pair, 'older')
