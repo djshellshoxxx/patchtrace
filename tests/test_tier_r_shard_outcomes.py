@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_tier_r_output_persistence import provider, store_labels
+from test_tier_r_output_persistence import LABELS, provider, store_labels
 
 from tools.calibration import ci_summary
 from tools.calibration.tier_r import build as B
@@ -231,6 +232,45 @@ def test_nonpositive_evaluation_budget_is_a_usage_error(tmp_path, value, capsys)
     assert S.main(['run-shard', '--plan', str(plan_path), '--shard', '0', '--out', str(tmp_path / 's'),
                    f'--eval-timeout={value}']) == S.USAGE
     assert 'eval-timeout' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(('cpus', 'jobs'), [(8, 4), (4, 4), (2, 2), (None, 1)])
+def test_a_shard_evaluates_with_as_many_jobs_as_the_machine_has_cpus_up_to_four(monkeypatch, cpus, jobs):
+    monkeypatch.delenv('PATCHTRACE_TIER_R_NO_EVAL', raising=False)
+    monkeypatch.setattr(S.os, 'cpu_count', lambda: cpus)
+    commands = []
+
+    def runner(argv, timeout, env):
+        commands.append(argv)
+        return 0, '{"status":"ok"}', None
+
+    S.run_shard(one_case_plan(), 0, runner=runner, log=lambda _: None)
+    evaluate = next(argv for argv in commands if argv[3] == 'evaluate')
+    assert cli.build_parser().parse_args(evaluate[3:]).jobs == jobs
+
+
+class _Meeting:
+    """A provider whose pairs wait for each other: all three must run at once, or the barrier breaks."""
+    engine = 'rz-diff'
+
+    def __init__(self):
+        self.barrier = threading.Barrier(3)
+
+    def __call__(self, labels, symbols):
+        self.barrier.wait(timeout=5)
+        return provider()(LABELS, symbols)
+
+
+def test_the_evaluate_command_runs_the_pairs_of_its_jobs_option_at_once(tmp_path, monkeypatch, capsys):
+    store = store_labels(tmp_path)
+    document = json.loads(next((store / 'labels').glob('*.json')).read_text(encoding='utf-8'))
+    for n in range(2):
+        copy = C.finalize_labels(document | {'pair_id': f'{document["pair_id"]}-{n}', 'digest_sha256': '0' * 64})
+        (store / 'labels' / f'{copy["pair_id"]}.json').write_bytes(C.dump_json(copy))
+    monkeypatch.setattr(cli.E, 'default_providers', lambda *args, **kwargs: [_Meeting()])
+    assert cli.main(['evaluate', '--store', str(store), '--engines', 'rz-diff', '--jobs', '3']) == cli.OK
+    report = json.loads(Path(json.loads(capsys.readouterr().out)['report']).read_text(encoding='utf-8'))
+    assert [pair['status'] for pair in report['pairs']] == ['ok'] * 3
 
 
 # ---- the time limit of the whole shard: the job cap must not end the run before the shard file is written ----
