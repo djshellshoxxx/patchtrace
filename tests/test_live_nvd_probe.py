@@ -120,6 +120,18 @@ def test_rate_limit_is_blocked(monkeypatch, tmp_path):
     assert result['providers']['nvd']['result'] == 'ok'
 
 
+@pytest.mark.parametrize('nvd,msrc,expected', [
+    ((404, b''), (429, b''), {'nvd': 'failed', 'msrc': 'blocked'}),
+    ((429, b''), (404, b''), {'nvd': 'blocked', 'msrc': 'failed'}),
+    ((200, b'{"vulnerabilities": 1}'), (429, b''), {'nvd': 'failed', 'msrc': 'blocked'})],
+    ids=['msrc-limited', 'nvd-limited', 'nvd-drift'])
+def test_each_provider_keeps_its_own_reason_when_nothing_was_usable(monkeypatch, tmp_path, nvd, msrc, expected):
+    """The CLI then puts every reason into one error text; a rate limit must not hide the drift next to it."""
+    _serve(monkeypatch, nvd=nvd, msrc=msrc)
+    result = probe_mod.probe([CVE], ['nvd', 'msrc'], tmp_path, 60, check_host=_up, runner=_inprocess)
+    assert {p: d['result'] for p, d in result['providers'].items()} == expected and result['status'] == 'failed'
+
+
 def test_probe_timeout_is_blocked(tmp_path):
     def stalled(_argv, timeout):
         return probe_mod.CliRun(None, '', '', timeout)

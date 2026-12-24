@@ -302,6 +302,22 @@ def test_the_error_names_the_cve_when_nothing_could_be_used(correlate, monkeypat
     assert CVE_ID in doc['error'] and '0 records' in doc['error'] and not target.exists()
 
 
+def test_the_error_names_every_request_that_failed(correlate, monkeypatch):
+    late = EnrichmentError('PT-ENRICH-NETWORK', 'overall fetch deadline exceeded', recoverable=True)
+    fetch = fetching(monkeypatch, {(CVE_ID, 'nvd'): NOT_FOUND, (OTHER, 'nvd'): late})
+    code, doc = correlate(*fetch('nvd'), cves=(CVE_ID, OTHER))
+    assert (code, doc['status'], doc['result']) == (3, 'failed', None)
+    first, second = doc['error'].index(CVE_ID), doc['error'].index(OTHER)
+    assert first < doc['error'].index('nvd failed (PT-ENRICH-PROVIDER): provider returned HTTP 404') < second
+    assert second < doc['error'].index('nvd failed (PT-ENRICH-NETWORK): overall fetch deadline exceeded')
+    fetch = fetching(monkeypatch, {(CVE_ID, 'nvd'): EMPTY, (CVE_ID, 'msrc'): late})
+    _, doc = correlate(*fetch('msrc,nvd'))
+    assert '0 records' in doc['error'] and 'overall fetch deadline exceeded' in doc['error']
+    fetch = fetching(monkeypatch, {(CVE_ID, 'nvd'): EMPTY, (CVE_ID, 'msrc'): MSRC.replace(b'38063', b'11111')})
+    _, doc = correlate(*fetch('msrc,nvd'))
+    assert '0 records' in doc['error'] and 'MSRC response is for a different CVE' in doc['error']
+
+
 @pytest.mark.parametrize('answer', [EMPTY, NOT_FOUND], ids=['no-record', 'http-404'])
 def test_a_failed_fetch_keeps_a_snapshot_loaded_from_a_file(correlate, monkeypatch, tmp_path, answer):
     fetch = fetching(monkeypatch, {(CVE_ID, 'nvd'): answer})

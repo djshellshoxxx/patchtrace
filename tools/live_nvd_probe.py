@@ -40,7 +40,9 @@ DEFAULT_CVES = ('CVE-2024-38063', 'CVE-2024-30088')  # two Microsoft CVEs: two k
 HOSTS = {'nvd': 'services.nvd.nist.gov', 'msrc': 'api.msrc.microsoft.com'}
 NVD_KEYLESS_INTERVAL = 6.0
 ENGINE = 'cve-providers'
-_CODE = re.compile(r'\((PT-ENRICH-[A-Z]+)\)')
+# The two forms in which `correlate` names a provider and its error code; one text can hold several.
+_FAILURE = re.compile(r'(?:provider|no usable response from) ((?:nvd|msrc)(?:, (?:nvd|msrc))*) '
+                      r'(?:failed )?\((PT-ENRICH-[A-Z]+)')
 
 
 @dataclass(frozen=True)
@@ -77,10 +79,8 @@ def _provider_errors(warnings: Sequence[str], error: str) -> dict[str, str]:
     """provider -> error code named in CLI warnings/errors ('' when the provider is not mentioned)."""
     out: dict[str, str] = {}
     for text in [*warnings, error]:
-        for provider in HOSTS:
-            if f'provider {provider} failed' in text:
-                match = _CODE.search(text)
-                out[provider] = match.group(1) if match else 'PT-ENRICH-PROVIDER'
+        for match in _FAILURE.finditer(text):
+            out.update(dict.fromkeys(match.group(1).split(', '), match.group(2)))
     return out
 
 

@@ -394,17 +394,17 @@ def _normalize_available(cve, cve_id: str, bodies: dict, now: str, warnings: lis
     except EnrichmentError as combined:
         if len(bodies) == 1:
             raise
-        kept, refused = {}, []
+        kept, refused = {}, {}
         for provider, body in sorted(bodies.items()):
             try:
                 cve.normalize(cve_id, {provider: body}, now)
                 kept[provider] = body
             except EnrichmentError as exc:
-                refused.append(f'{cve_id}: provider {provider} response rejected ({exc.code}); '
-                               'normalized the remaining provider responses')
+                refused[provider] = exc
         if not kept:
-            raise combined
-        warnings += refused
+            raise EnrichmentError(combined.code, '; '.join(f'{p}: {e.message}' for p, e in refused.items())) from None
+        warnings += [f'{cve_id}: provider {p} response rejected ({e.code}): {e.message}; '
+                     'normalized the remaining provider responses' for p, e in refused.items()]
         return [cve.normalize(cve_id, kept, now)]
 
 
@@ -455,10 +455,9 @@ def cmd_correlate(args, cancel) -> int:
         try:
             responses, failures = intelligence.fetch_all(plan, fetch_consent,
                                                          api_key=key, cancel=cancel)
-            first_error = next(((c, exc) for (c, _), exc in failures.items()), None)
             for (cve_id, provider), exc in sorted(failures.items()):
                 fetch_failed = True
-                warnings.append(f'{cve_id}: provider {provider} failed ({exc.code})')
+                warnings.append(f'{cve_id}: provider {provider} failed ({exc.code}): {exc.message}')
             now = datetime.now(UTC).isoformat()
             for cve_id in sorted(requested):
                 bodies = {provider: r.body for provider, r in responses.get(cve_id, {}).items()}
@@ -469,13 +468,12 @@ def cmd_correlate(args, cancel) -> int:
                     except EnrichmentError as exc:  # one CVE without a usable record never discards the others
                         if exc.code == 'PT-ENRICH-CANCEL':
                             raise
-                        first_error = first_error or (cve_id, exc)
                         warnings.append(f'{cve_id}: no usable response from {", ".join(sorted(bodies))} ({exc})')
                     fetch_failed = fetch_failed or len(warnings) > before
                 else:
                     warnings.append(f'{cve_id}: no provider response')
-            if first_error and not any(s.cve_id in requested for s in snapshots):
-                raise CliError(RUNTIME, f'{first_error[0]}: {first_error[1]}')
+            if not any(s.cve_id in requested for s in snapshots):  # each CVE has its own reason above
+                raise CliError(RUNTIME, '; '.join(warnings))
         except EnrichmentError as exc:
             if exc.code == 'PT-ENRICH-CANCEL':
                 raise CliError(CANCELLED, str(exc)) from None
