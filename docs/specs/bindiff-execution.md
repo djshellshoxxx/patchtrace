@@ -233,7 +233,7 @@ tools/provision_bindiff.py           NEW  download+verify+extract (CI only; stdl
 tests/ …                             see §9
 docs/qa.md, tasks/todo.md            record live status (§9.4)
 ```
-`runtime_discovery` additions (read-only, no execution, no `PATH`): env `PATCHTRACE_BINDIFF`; Windows `%ProgramFiles%\BinDiff\bin\bindiff.exe`, `%LOCALAPPDATA%\PatchTrace\runtimes\bindiff*\bin\bindiff.exe`; Linux `/opt/bindiff/bin/bindiff` **[M: deb layout]**, `~/.local/share/patchtrace/runtimes/bindiff*/bin/bindiff`. Candidates must be regular non-symlink files (so `/usr/bin/bindiff`, a symlink to `/opt/bindiff/bin/bindiff` in the `.deb` **[M]**, is intentionally not discovered; users can still select it explicitly, where it is resolved and probed). One-level `bindiff*` scan, bounded by `MAX_CHILDREN_PER_ROOT`.
+`runtime_discovery` additions (read-only, no execution, no `PATH`): env `PATCHTRACE_BINDIFF`; Windows `%ProgramFiles%\BinDiff\bin\bindiff.exe`, `%LOCALAPPDATA%\PatchTrace\runtimes\bindiff*\bin\bindiff.exe`; Linux `/opt/bindiff/bin/bindiff` **[M: deb layout]**, `~/.local/share/patchtrace/runtimes/bindiff*/bin/bindiff`. Candidates must be regular non-symlink files (so `/usr/bin/bindiff`, a symlink to `/opt/bindiff/bin/bindiff` in the `.deb` **[M]**, is intentionally not discovered; users can still select it explicitly, where it is resolved and probed). One-level `bindiff*` scan, bounded by `MAX_CHILDREN_PER_ROOT`. Candidate order is the discovery precedence (BUNDLE plan 7.6): the `PATCHTRACE_BINDIFF` hint, then the per-user runtime folders, then other installs, sorted by path inside each tier; a file found twice is listed once, in its highest tier. BinDiff is never bundled.
 
 `ui.py` untouched in C4. Setup-tab fields belong to C6.
 
