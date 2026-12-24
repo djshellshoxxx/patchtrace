@@ -483,8 +483,8 @@ With no protocol option, the existing unlocked behavior remains unchanged.
 
 This selection proves only the recorded protocol identity. It does not complete
 the pre-lock audit, assert owner sign-off, consume a final evaluation, or replace
-the section 2.1 single-use final-run gate. The declared-final CLI integration from
-preserved PR #85 remains separate acceptance work. The low-level `run_training`
+the section 2.1 single-use final-run gate, which the next subsection wires into
+the CLI. The low-level `run_training`
 library accepts a caller-validated SHA; CLI validation must not be bypassed by
 production command paths. No frozen preregistration bytes or numeric thresholds
 change in this repair.
@@ -508,3 +508,40 @@ backtick run. See CommonMark 0.31.2 [backslash escapes](https://spec.commonmark.
 [code spans](https://spec.commonmark.org/0.31.2/#code-spans) and
 [raw HTML](https://spec.commonmark.org/0.31.2/#raw-html). Unsupported multiline
 code still fails conservatively; comment-hidden rows cannot record an identity.
+
+### Single-use final run from the training CLI (LBL-30, 2026-12-24)
+
+A recorded protocol is spent by one look, so the CLI no longer runs it as an
+ordinary command. `train run --final-locked-test` is the only path that accepts a
+recorded `--prereg` SHA or `--locked-form`. Without it both are refused with
+`PT-KA-LOCK` before any corpus input is opened; rehearsals use
+`--unlocked-prereg` and keep the unlocked placeholder.
+
+A final run needs all of these, checked before the receipt is written:
+
+- `run` (not `shift`) with `--prereg` and exactly one input mode, and without
+  `--smoke` or `--unlocked-prereg`;
+- `--corpus-dir DIR`, the local corpus root of section 2.1. It must already exist
+  and lie outside the repository. A mistyped folder is refused because a fresh
+  folder would hide an earlier receipt;
+- a QA row that matches the protocol bytes and also has one complete plain cell
+  `owner approved` (any letter case). Other wording, or the same words in another
+  row, is not a sign-off (`PT-KA-PREREG`);
+- an output folder that exists or can be created.
+
+`run_locked_test` then creates `locked-test-<sha>.lock` in the corpus folder with
+exclusive create, and only after that are the evaluation inputs opened. A receipt
+that cannot be written stops the run before the inputs. A second attempt for the
+same SHA is refused with `PT-KA-LOCK`, also when the first one failed, was
+interrupted or crashed.
+
+The command summary names the receipt and says whether `--locked-form` was
+requested. That option stays separate: it adds the 12-lineage floor for a
+locked-role look, while the preregistration draft (Q1) computes G1 out of fold
+over all Tier R lineages. Either way the SHA gets one run, not one per form.
+
+Limits: the receipt is local to one folder. Another folder or another machine is
+not detected, so the owner still records the look in `docs/qa.md`. The CLI does
+not check that the inputs belong to the locked role beyond the existing
+lineage-count halt, and it makes no accuracy claim. The library call
+`run_training` stays receipt-free for tests and rehearsals.

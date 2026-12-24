@@ -99,6 +99,9 @@ def test_real_small_report_uses_only_verified_protocol_sha(tmp_path, protocol, u
     args.rows, args.labels, args.outputs = None, str(labels), str(outputs)
     if unlocked:
         protocol[1].unlink()  # An explicit rehearsal needs no claimed lock.
+    else:  # A recorded protocol runs only as the declared final look, with a receipt in the corpus folder.
+        protocol[1].write_text(f'| C9-PREREG-v1 | {protocol[2]} | owner approved |\n', encoding='utf-8')
+        args.final_locked_test, args.corpus_dir = True, str(tmp_path)
     code, summary = T._run(args)
     assert code == T.FINDINGS  # Too few independent lineages, never a passing calibration.
     report = json.loads((tmp_path / 'out' / 'report.json').read_bytes())
@@ -111,7 +114,7 @@ def test_real_small_report_uses_only_verified_protocol_sha(tmp_path, protocol, u
         _, plain = T._run(args)
         assert summary['train_key'] == plain['train_key']
         assert (tmp_path / 'plain' / 'report.json').read_bytes() == (tmp_path / 'out' / 'report.json').read_bytes()
-    assert not list(tmp_path.rglob('*.lock'))
+    assert [p.name for p in tmp_path.rglob('*.lock')] == ([] if unlocked else [f'locked-test-{protocol[2]}.lock'])
 
 
 @pytest.mark.parametrize('command', ['run', 'shift'])
