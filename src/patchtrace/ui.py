@@ -49,10 +49,9 @@ from .acquisition.transport import BLOB_SUFFIX, METADATA_HOST, SYMBOL_HOST, Acqu
 from .alignment import alignment_strategy, diff_hunks
 from .backend import BackendConfig, diagnose, parse_env_passthrough, quarantine_failed_run, run_comparison
 from .evidence import build_context, resolve_evidence
-from .gui.qt.codediff import clear_selections, compose_selections, row_selection, view_text
+from .gui.qt.codediff import clear_selections, compose_selections, hunk_selection, view_text
 from .gui.qt.host import PanelHost
 from .gui.qt.project_adoption import adopt_project, project_path_hint, recent_projects
-from .gui.qt.theme import DARK
 from .input_readers import InputReadError
 from .interpretation import interpret, system_prompt
 from .offline_bundle import inspect_offline_bundle, install_offline_bundle
@@ -2158,8 +2157,7 @@ class MainWindow(QMainWindow):
         self.update_controls()
 
     def _highlight_hunks(self, view):
-        selections = (row_selection(view, start, start + length - 1,
-                                    DARK.hunk_replace if operation == 'replace' else DARK.hunk_other)
+        selections = (hunk_selection(view, start, start + length - 1, operation)
                       for start, length, operation in self._hunks)
         compose_selections(view, 'diff', [item for item in selections if item])
 

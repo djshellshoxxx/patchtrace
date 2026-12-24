@@ -21,6 +21,7 @@ from PySide6.QtGui import (
     QTextCharFormat,
     QTextCursor,
     QTextDocument,
+    QTextFormat,
 )
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -45,8 +46,10 @@ TRUNCATION_NOTICE = '[View truncated at 200,000 characters; provenance copy uses
 SIDES = ('older', 'newer')
 PANE_NAMES = {'older': 'Older artifact code', 'newer': 'Newer artifact code'}
 PROVENANCE_LIMIT = 400
+_OPERATION = QTextFormat.Property.UserProperty + 1  # the hunk operation, kept on the selection for `set_hunk_tokens`
 
 _layers: WeakKeyDictionary[QPlainTextEdit, dict[str, list[QTextEdit.ExtraSelection]]] = WeakKeyDictionary()
+_tokens: WeakKeyDictionary[QPlainTextEdit, ThemeTokens] = WeakKeyDictionary()
 
 
 def compose_selections(view: QPlainTextEdit, layer: str, selections: Sequence[QTextEdit.ExtraSelection]) -> None:
@@ -89,6 +92,30 @@ def row_selection(view: QPlainTextEdit, first_row: int, last_row: int, color: st
         selection.format.setUnderlineColor(QColor(underline))
     selection.format.setProperty(QTextCharFormat.Property.FullWidthSelection, True)
     return selection
+
+
+def hunk_selection(view: QPlainTextEdit, first_row: int, last_row: int,
+                   operation: str) -> QTextEdit.ExtraSelection | None:
+    """``row_selection`` in the hunk colours of the view's theme (`set_hunk_tokens`; DARK until it is called). High
+    contrast has no tint, so it underlines instead."""
+    tokens = _tokens.get(view, DARK)
+    selection = row_selection(view, first_row, last_row, hunk_background(operation, tokens),
+                              tokens.text if tokens.high_contrast else None)
+    if selection is not None:
+        selection.format.setProperty(_OPERATION, operation)
+    return selection
+
+
+def set_hunk_tokens(view: QPlainTextEdit, tokens: ThemeTokens) -> None:
+    """Set the theme of ``view``'s hunk colours and repaint its diff layer; text, cursor and other layers stay."""
+    _tokens[view] = tokens
+    document, repainted = view.document(), []
+    for item in _layers.get(view, {}).get('diff', ()):
+        first, last = (document.findBlock(position).blockNumber()
+                       for position in (item.cursor.selectionStart(), item.cursor.selectionEnd()))
+        repainted.append(hunk_selection(view, first, last, item.format.property(_OPERATION)))
+    if repainted:
+        compose_selections(view, 'diff', repainted)
 
 
 # A lone CR, VT, FF or NEL inside a source line: the sanitizer would turn it into a row break, so the pane would
@@ -219,13 +246,12 @@ class CodeDiffView(QWidget):
             palette.setColor(QPalette.ColorRole.Base, QColor(tokens.surface_alt))
             palette.setColor(QPalette.ColorRole.Text, QColor(tokens.text))
             pane.setPalette(palette)
-        self._paint_hunks()
+            set_hunk_tokens(pane, tokens)
 
     def _paint_hunks(self) -> None:
         for pane in self.panes.values():
-            mark = self._tokens.text if self._tokens.high_contrast else None
-            selections = (row_selection(pane, h.start, h.start + h.length - 1,
-                                         hunk_background(h.operation, self._tokens), mark) for h in self._hunks)
+            selections = (hunk_selection(pane, h.start, h.start + h.length - 1, h.operation)
+                          for h in self._hunks)
             compose_selections(pane, 'diff', [item for item in selections if item is not None])
 
     # --- hunks ---
@@ -325,4 +351,4 @@ def _side(side: str) -> str:
 
 
 __all__ = ['CodeDiffView', 'LAYERS', 'MAX_VIEW_CHARS', 'TRUNCATION_NOTICE', 'clear_selections', 'compose_selections', 'view_text',
-           'hunk_background']
+           'hunk_background', 'hunk_selection', 'set_hunk_tokens']
