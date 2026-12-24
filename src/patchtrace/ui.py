@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QFont, QKeySequence, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -177,6 +177,23 @@ def plain_view(text='', parent=None):
     view.setPlainText(text)
     view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
     return view
+
+
+def restore_rows(items, current_id, selected_ids):
+    """Restore the current row and the selection of a rebuilt list by ID, in one selection change. Selecting row by
+    row takes quadratic time, because the view recomputes the whole selection after every call."""
+    model, chooser, flags = items.model(), items.selectionModel(), QItemSelectionModel.SelectionFlag
+    selection, first = QItemSelection(), None
+    ids = [items.item(row).data(Qt.ItemDataRole.UserRole) for row in range(items.count())]
+    if current_id in ids:
+        chooser.setCurrentIndex(model.index(ids.index(current_id), 0), flags.NoUpdate)
+    for row, item_id in enumerate([*ids, None]):  # the end closes the last block of adjacent rows
+        if item_id in selected_ids:
+            first = row if first is None else first
+        elif first is not None:
+            selection.select(model.index(first, 0), model.index(row - 1, 0))
+            first = None
+    chooser.select(selection, flags.Select)
 
 
 def dialog_buttons(dialog, accepted='OK', scope=None):
@@ -2000,6 +2017,7 @@ class MainWindow(QMainWindow):
         selected_id = previous.data(Qt.ItemDataRole.UserRole) if previous else None
         selected_ids = {item.data(Qt.ItemDataRole.UserRole) for item in self.navigator.selectedItems()}
         self.navigator.blockSignals(True)
+        self.navigator.clearSelection()  # clear() alone deselects row by row
         self.navigator.clear()
         query = self.search.text().lower().strip()
         total = len(self.project.matches) if self.project else 0
@@ -2039,9 +2057,7 @@ class MainWindow(QMainWindow):
                         f'{len(entry.groups)} edit group(s), evidence {entry.evidence})')
             item.setToolTip(plain_tip(tip))
             self.navigator.addItem(item)
-            if match.id == selected_id:
-                self.navigator.setCurrentItem(item)
-            item.setSelected(match.id in selected_ids)
+        restore_rows(self.navigator, selected_id, selected_ids)
         if self.navigator.currentRow() < 0 and self.navigator.count():
             first_modified = next((index for index in range(self.navigator.count())
                                    if self.navigator.item(index).text().split('\n')[-1].startswith('modified')), 0)
@@ -2249,6 +2265,7 @@ class MainWindow(QMainWindow):
         current_id = self._finding.id if self._finding else None
         selected_ids = {item.data(Qt.ItemDataRole.UserRole) for item in self.findings_list.selectedItems()}
         self.findings_list.blockSignals(True)
+        self.findings_list.clearSelection()
         self.findings_list.clear()
         for run in self.project.interpretations if self.project else []:
             for finding in run.findings:
@@ -2265,9 +2282,7 @@ class MainWindow(QMainWindow):
                 item.setData(Qt.ItemDataRole.UserRole, finding.id)
                 item.setToolTip(plain_tip(finding.summary))
                 self.findings_list.addItem(item)
-                if finding.id == current_id:
-                    self.findings_list.setCurrentItem(item)
-                item.setSelected(finding.id in selected_ids)
+        restore_rows(self.findings_list, current_id, selected_ids)
         self.findings_list.blockSignals(False)
         self.select_finding()
 
