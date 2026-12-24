@@ -21,6 +21,8 @@ HIDDEN = 'All direct neighbours in this view are unresolved or imported names'
 UNTIED = 'no entry for the chosen Direction could be tied to another function'
 UNREAD = 'Call-list entries that name this function for the chosen Direction were not read'
 CAPPED = 'The view is capped; some nodes or edges may be omitted.'
+ADVICE = 'Narrow the depth or choose another focus.'  # helps only against the limits of one query
+PROJECT_CAP = 'and this project has more.'
 STATEMENTS = (NOTHING, NO_CALLERS, NO_CALLEES, HIDDEN, UNTIED, UNREAD)
 
 # What the stored lists name: resolved functions, names without a record, imports, or more names than one query shows
@@ -118,6 +120,8 @@ def test_every_option_combination_says_only_what_the_stored_lists_support(qtbot,
         assert [s for s in STATEMENTS if s in line] == ([expected] if expected else []), where
         assert 'could not be read' not in line, where
         assert (CAPPED in line) == (found is not None and (len(wanted) > 64 or limit < len(entries))), where
+        assert (ADVICE in line) == (found is not None and len(wanted) > 64), where
+        assert line.count(PROJECT_CAP) == (limit < len(entries) and (found is not None or expected == UNREAD)), where
         if found is None:  # an import has a node only where an entry that was read names it
             assert _external and not any(named(name, entries[:limit])[:2]), where
         else:
@@ -221,3 +225,20 @@ def test_a_capped_changes_table_is_not_described_as_a_neighbour_count(qtbot, mon
         line = status(controller)
         assert 'Showing 1 of 3 changed functions' in line and 'neighbours' not in line
         select_change(qtbot, controller, 'F')
+
+
+@pytest.mark.parametrize('limit', ['NEIGHBOUR_NODES', 'NEIGHBOUR_EDGES', None])
+def test_narrowing_is_advised_only_when_a_limit_of_the_query_was_reached(qtbot, monkeypatch, limit):
+    """A chain of functions at depth 2 in a project over its cap: with room for every node and edge that was read, only
+    the project cap is left, and no depth or focus changes that."""
+    chain = [entry(f'F{k}', f'{0x1000 * (k + 1):x}', (f'F{k + 1}',) if k < 4 else (), (f'F{k - 1}',) if k else ())
+             for k in range(5)]
+    project = project_of([(f, f) for f in chain])
+    monkeypatch.setattr(snapshot, 'MAX_CLAIMS', len(stored_entries(project, 'older')) + 7)
+    if limit:
+        monkeypatch.setattr(pd, limit, 2)
+    controller, *_ = start(qtbot, project=project)
+    line = show(qtbot, controller, 'F0', depth=2)
+    assert controller.data.snapshot.truncated and controller.found.view.truncated and controller.found.rows
+    assert CAPPED in line and PROJECT_CAP in line and (ADVICE in line) is bool(limit)
+    assert ('some nodes or edges may be omitted' in pd.dot_text(controller.data, controller.found))

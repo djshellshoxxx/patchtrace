@@ -870,7 +870,8 @@ class CallsController(ControllerBase):
         shown = len(found.rows) if found else 0
         lines = status_lines(PanelState(frozenset(self.flags), shown=shown, total=total,
                                         nodes=len(found.view.nodes) if found else 0,
-                                        query_capped=bool(found and found.view.truncated),
+                                        query_capped=bool(found and found.query_capped),
+                                        project_capped=bool(found and self.data and self.data.snapshot.truncated),
                                         changes_shown=len(changes.rows) if changes else 0,
                                         changes_total=changes.total if changes else 0))
         if lines:

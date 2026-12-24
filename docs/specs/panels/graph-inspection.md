@@ -57,9 +57,14 @@ disables Export DOT, hides the minimap and empties the call-site tables.
 The visible neighbourhood's query cap remains a partial state when an independent
 Changes-table task completes. The controller recomputes its capped state from
 both current results; narrowing to an uncapped neighbourhood removes the old
-query warning only when the Changes result is also uncapped. Query truncation
-uses `The view is capped; some nodes or edges may be omitted.` followed by a
-narrowing suggestion. It must not present a displayed-table count such as
+query warning only when the Changes result is also uncapped. A truncated view
+uses `The view is capped; some nodes or edges may be omitted.` What follows
+depends on the cause: a narrowing suggestion only when the query reached a limit
+of its own (more than 64 neighbours of one node, the node limit or the edge
+limit), because no depth or focus brings back entries past the project cap; and
+for the project cap `The call graph stops at 250,000 call-list entries, and this
+project has more.`, unless E19 has just said it. With both causes both follow.
+The view must not present a displayed-table count such as
 `64 of 64` as the total of an incomplete graph. When another
 headline of the partial state (E5, E11, E14 to E17 or E19) comes first, the
 warning follows it. The loading, cancelled, error and stale states keep their own text.

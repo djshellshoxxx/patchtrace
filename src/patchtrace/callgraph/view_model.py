@@ -51,6 +51,8 @@ STATE_TEXT: dict[str, str] = {
     'E19': ('Call-list entries that name this function for the chosen Direction were not read: the call graph stops at '
             f'{MAX_CLAIMS:,} entries, older side first, and this project has more.'),
 }
+NARROW_ADVICE = 'Narrow the depth or choose another focus.'
+PROJECT_CAP_TEXT = f'The call graph stops at {MAX_CLAIMS:,} call-list entries, and this project has more.'
 FOOTER = ("Call lists are the distinct direct calls recorded by Ghidra's analysis. Jumps, calls through "
           'registers or tables, and the lists of unchanged functions are not included. Missing is unknown, '
           'not removed.')
@@ -87,7 +89,8 @@ class PanelState:
     message: str = ''
     reason: str = ''
     nodes: int = 0
-    query_capped: bool = False
+    query_capped: bool = False    # the query reached a limit of its own, which another depth or focus can avoid
+    project_capped: bool = False  # the call graph itself lacks entries past the project cap; no query changes that
     changes_shown: int = 0
     changes_total: int = 0
 
@@ -102,8 +105,10 @@ _NOTES: tuple[tuple[PanelFlag, str], ...] = (('raw-missing', 'E6'), ('raw-absent
 
 
 def _word(key: str, state: PanelState) -> str:
-    if key == 'E7' and state.query_capped:
-        return CAPPED_VIEW_NOTE + ' Narrow the depth or choose another focus.'
+    if key == 'E7' and (state.query_capped or state.project_capped):
+        cause = state.project_capped and 'not-read' not in state.flags  # E19 has just named it
+        return ' '.join([CAPPED_VIEW_NOTE, *([NARROW_ADVICE] if state.query_capped else []),
+                         *([PROJECT_CAP_TEXT] if cause else [])])
     if key == 'E7' and state.total <= state.shown and state.changes_total > state.changes_shown:
         return STATE_TEXT['E18'].format(n=f'{state.changes_shown:,}', m=f'{state.changes_total:,}')
     return STATE_TEXT[key].format(
@@ -112,10 +117,10 @@ def _word(key: str, state: PanelState) -> str:
 
 
 def status_lines(state: PanelState) -> tuple[str, ...]:
-    """Headline first, then notes; an empty tuple means nothing to say beyond the footer. A query cap is said
+    """Headline first, then notes; an empty tuple means nothing to say beyond the footer. A cap on the view is said
     even when another headline wins: an incomplete view never reads as a complete one."""
     headline = [key for flag, key in _HEADLINES if flag in state.flags][:1]
-    if state.query_capped and 'capped' in state.flags and headline != ['E7']:
+    if (state.query_capped or state.project_capped) and 'capped' in state.flags and headline != ['E7']:
         headline.append('E7')
     out = [_word(key, state) for key in headline]
     out += [_word(key, state) for flag, key in _NOTES if flag in state.flags]

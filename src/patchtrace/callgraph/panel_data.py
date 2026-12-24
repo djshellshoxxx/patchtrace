@@ -60,6 +60,7 @@ class Neighbourhood:
     total: int
     diagram: Layout | Failure
     empty: PanelFlag | None = None  # why there is no row, when there is none
+    query_capped: bool = False  # a limit of this query was reached; `view.truncated` is also set by the project cap
 
 
 def load_graph_data(project: ComparisonProject, root: Path | None, cancel: Cancel) -> GraphData | Failure:
@@ -102,6 +103,7 @@ def query(data: GraphData, spec: QuerySpec, cancel: Cancel) -> Neighbourhood | F
         focus = find_node(data.snapshot, spec.side, label)
         view = neighbourhood(data.snapshot, spec.side, [focus.id], spec.direction, spec.depth,
                              NEIGHBOUR_NODES, NEIGHBOUR_EDGES, cancel)
+        capped = _query_capped(data.snapshot, view)
         hidden = set() if spec.show_unresolved else _unresolved(view) - {focus.id}  # the centre is never filtered
         view = _only(view, {n.id for n in view.nodes} - hidden)
         delta = next((d for d in data.deltas if d.match_id == spec.match_id), None)
@@ -112,7 +114,15 @@ def query(data: GraphData, spec: QuerySpec, cancel: Cancel) -> Neighbourhood | F
         diagram = _diagram(view, focus.id, cancel)
     except GraphError as exc:
         return Failure(exc.code, exc.message)
-    return Neighbourhood(spec, view, focus.id, rows, total, diagram, empty)
+    return Neighbourhood(spec, view, focus.id, rows, total, diagram, empty, capped)
+
+
+def _query_capped(snapshot: CallSnapshot, view: GraphView) -> bool:
+    """Whether the unfiltered `view` reached a limit of the query. A graph over the project cap marks every view as
+    truncated, so the view's own size decides there; a view of exactly that size counts as capped."""
+    if not snapshot.truncated:
+        return view.truncated
+    return bool(view.more) or len(view.nodes) >= NEIGHBOUR_NODES or len(view.edges) >= NEIGHBOUR_EDGES
 
 
 def _diagram(view: GraphView, focus: str, cancel: Cancel) -> Layout | Failure:
