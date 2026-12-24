@@ -9,7 +9,15 @@ from kbc_k1_support import no_sockets  # noqa: F401
 from kbc_k3_support import write_pair
 
 from patchtrace.kbcorrelation.cli_leads import default_alignment, leads_report
-from patchtrace.kbcorrelation.leads import EngineRow, EngineSignal, EngineView, render_text
+from patchtrace.kbcorrelation.leads import (
+    EngineRow,
+    EngineSignal,
+    EngineView,
+    NotApplicable,
+    _loose_chips,
+    build_leads,
+    render_text,
+)
 
 pytestmark = pytest.mark.usefixtures('no_sockets')
 CLIENT, SERVER, ARM = h.PRODUCT_CLIENT, h.PRODUCT_SERVER, h.PRODUCT_ARM
@@ -97,3 +105,50 @@ def test_rows_of_a_replaced_source_stay_listed_in_the_stale_report(tmp_path):
     report = leads(tmp_path, month(fixes(ARM)), later=[month(released='2099-02-20')])
     assert report.stale_reasons[-1] == 'advisory-revision'
     assert [row.text for row in report.not_applicable] == [f'{OTHER} ({NAMES[ARM]} only)']
+
+
+# ---------------------------------------------------------------- long product lists
+
+MANY = tuple(f'Windows 10 Version {n} for x64-based Systems' for n in range(1601, 1641))
+
+
+def line(products, disputed):
+    """The row of one CVE as the report holds it, without documents: `build_leads` words it."""
+    row, = build_leads(None, None, alignment=default_alignment(),
+                       elsewhere=[NotApplicable(OTHER, products, None, disputed)]).not_applicable
+    assert row.products == products and row.disputed == disputed  # the JSON lists all of them
+    assert len(row.text) <= 500 and row.text.startswith(f'{OTHER} (') and row.text.endswith(')')
+    return row.text
+
+
+def test_a_long_product_list_does_not_hide_the_dispute():
+    text = line(MANY, ('Windows Server 2025',))
+    assert text.endswith(' more only; disputed for Windows Server 2025)')
+    shown = [name for name in MANY if name in text]
+    assert shown == list(MANY[:len(shown)]) and f' and {len(MANY) - len(shown)} more only' in text
+
+
+def test_both_long_lists_say_how_many_products_they_leave_out():
+    stated, held = line(MANY, MANY).split(' only; disputed for ')
+    for part, end in ((stated, ''), (held, ')')):
+        shown = part.count('Version')
+        assert shown >= 3 and part.endswith(f' and {len(MANY) - shown} more{end}')
+
+
+def test_a_list_that_just_fits_is_complete_and_one_overlong_name_is_marked():
+    for size in range(400, 520):
+        text = line(('A' * (size // 2), 'B' * (size - size // 2)), ())
+        assert ('B' in text and 'more' not in text) or text.endswith(' and 1 more only)')
+    assert line(('C' * 900,), ('D' * 900, 'E')).count('...') == 2
+    assert line((), ('Windows Server 2025',)) == f'{OTHER} (disputed for Windows Server 2025)'
+    assert line((), ()) == f'{OTHER} (other products only)'
+
+
+def test_the_reason_beside_a_function_ends_its_product_list_too():
+    view = Engine().read('')
+    report = build_leads(None, view, alignment=default_alignment())  # no context: nothing is compared
+    assert 'only' not in chip(report)
+    chips = _loose_chips(view.rows[0], [NotApplicable(OTHER, MANY, 'CWE-125')], default_alignment(), False, True)
+    text = next(c.text for c in chips if c.channel == 'applicability')
+    assert text.startswith(f'no applicable CVE: its aligned CWE-125 {OTHER} lists {MANY[0]}, ')
+    assert text.endswith(f' and {len(MANY) - text.count("Version")} more only')
