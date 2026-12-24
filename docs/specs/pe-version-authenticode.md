@@ -164,6 +164,14 @@ table. Otherwise:
   certificate, a key usage list cannot be read (`eku_code_signing` is then `None`) or an unsigned attribute is not
   an OID with a SET of values, or is a timestamp or nested-signature attribute with no value (that attribute is not
   read). A key usage list over its cap carries `signature_der_over_cap`.
+- The containers around a signer are checked, and `signature_der_invalid` is stated when: `SignedData` holds
+  anything but a constructed `[0]` then `[1]` between its content and `signerInfos`; `signerInfos` is empty; a
+  certificate is under another tag (including under `[1]`), or a certificate choice is not constructed; a
+  `SignerInfo` lacks a signature algorithm OID or a primitive signature OCTET STRING, or holds after it anything
+  but one constructed `[1]`; a certificate's extensions are not a tagged SEQUENCE of extensions. A primitive
+  SEQUENCE or SET makes the element that holds it `malformed`. A signer whose certificate was not read is shown
+  as "(no matching certificate was read)", never as absent from the file.
+- At most 8 timestamp claims are kept per signature; more adds `signature_der_over_cap`.
 
 These are part of metadata cache version 5, which no release has shipped, so the version does not change again.
 Only complete results are reused, so a cached `ok` result can hold an unread timestamp; releases up to

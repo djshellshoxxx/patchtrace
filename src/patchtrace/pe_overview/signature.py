@@ -201,10 +201,18 @@ def _signature(ctx: Ctx, content_info: Node, sig: _Parsed, out: list[_Parsed]) -
     if sig.algorithm == 'unknown':
         sig.warn('signature_digest_unsupported')
     found: list[_Cert] = []
-    for node in kids[3:-1]:
+    between = kids[3:-1]  # [0] certificates, then [1] CRLs, each at most once
+    if [n.tag for n in between] != sorted({n.tag for n in between}) \
+            or not all(n.cls == 2 and n.tag <= 1 and n.constructed for n in between):
+        sig.warn('signature_der_invalid')
+    for node in between:
         if node.is_context(0):
             sig.certificates, found = _certificates(ctx, node, sig)
+        elif any(_certificate(child) is not None for child in node.children):
+            sig.warn('signature_der_invalid')  # certificates under the CRL tag
     signers = kids[-1].children
+    if not signers:
+        sig.warn('signature_der_invalid')
     if len(signers) > ctx.limits.max_signers:
         sig.warn('signature_der_over_cap')
     for signer in signers[:ctx.limits.max_signers]:
@@ -241,8 +249,10 @@ def _certificates(ctx: Ctx, node: Node, sig: _Parsed) -> tuple[list[CertificateS
             sig.warn('signature_certs_over_cap')
             break
         cert = _certificate(child)
-        if cert is None:
-            if child.is_universal(SEQUENCE):  # other CertificateChoices are context tagged and simply not read
+        if cert is None or not child.is_universal(SEQUENCE):
+            # Other CertificateChoices are constructed context tags and are not read; one that holds a certificate
+            # is a certificate under the wrong tag.
+            if cert is not None or child.cls != 2 or not child.constructed:
                 sig.warn('signature_der_invalid')
             continue
         if cert.damage is not None:
@@ -268,8 +278,9 @@ def _name(node: Node) -> tuple[str, str | None]:
 
 
 def _certificate(node: Node) -> _Cert | None:
-    """Identity fields of an X.509 certificate, or None when its shape is unexpected."""
-    if not node.is_universal(SEQUENCE) or not node.children or not node.children[0].is_universal(SEQUENCE):
+    """Identity fields of an X.509 certificate, or None when its shape is unexpected. The outer tag is the
+    caller's to check."""
+    if not node.children or not node.children[0].is_universal(SEQUENCE):
         return None
     items = node.children[0].children
     base = 1 if items and items[0].is_context(0) else 0
@@ -299,11 +310,18 @@ def _serial_hex(node: Node) -> str:
 def _code_signing(extensions: list[Node]) -> bool | None:
     """Whether the extended key usage lists code signing; None when the certificate has no such extension.
     Raises `DerError` for a usage list that cannot be read."""
-    for container in extensions:
-        if not container.is_context(3) or not container.children:
+    for container in extensions:  # [1] and [2] unique identifiers, [3] extensions
+        if container.cls != 2 or container.tag not in (1, 2, 3):
+            raise DerError(INVALID, 'unexpected element after the public key')
+        if container.tag != 3:
             continue
+        if not container.constructed or len(container.children) != 1 \
+                or not container.children[0].is_universal(SEQUENCE):
+            raise DerError(INVALID, 'the extensions are not a SEQUENCE')
         for ext in container.children[0].children:
-            if len(ext.children) >= 2 and decode_oid(ext.children[0]) == EXTENDED_KEY_USAGE:
+            if len(ext.children) < 2 or decode_oid(ext.children[0]) is None:
+                raise DerError(INVALID, 'an extension has an unexpected shape')
+            if decode_oid(ext.children[0]) == EXTENDED_KEY_USAGE:
                 usages = parse(ext.children[-1].content, DerLimits(4096, 4, 64)).children
                 return any(decode_oid(u) == CODE_SIGNING for u in usages)
     return None
@@ -324,7 +342,13 @@ def _signer(ctx: Ctx, node: Node, sig: _Parsed, certs: list[_Cert], out: list[_P
         sig.warn('signature_der_invalid')
         return
     sig_oid = decode_oid(kids[position].children[0])
-    unauth = next((k for k in kids[position + 1:] if k.is_context(1)), None)
+    # [0] authenticated attributes, the signature algorithm, the signature, then [1] unsigned attributes or nothing
+    signature, tail = kids[position + 1:position + 2], kids[position + 2:]
+    if (position == 4 and not kids[3].constructed) or sig_oid is None \
+            or not (signature and signature[0].is_universal(OCTET_STRING) and not signature[0].constructed) \
+            or len(tail) > 1 or any(not (k.is_context(1) and k.constructed) for k in tail):
+        sig.warn('signature_der_invalid')
+    unauth = next((k for k in tail if k.is_context(1)), None)
     digest_alg = ALGORITHMS.get(decode_oid(kids[2].children[0]) or '', 'unknown')
     match = next((c for c in certs if c.issuer == issuer.raw and c.serial == serial), None)
     issuer_dn, issuer_cn = _name(issuer)
@@ -386,6 +410,8 @@ def _unauthenticated(ctx: Ctx, attrs: Node, sig: _Parsed, out: list[_Parsed]) ->
 def _add_timestamp(sig: _Parsed, claim: TimestampClaim) -> None:
     if len(sig.timestamps) < _MAX_TIMESTAMPS:
         sig.timestamps.append(claim)
+    else:
+        sig.warn('signature_der_over_cap')
 
 
 def _countersignature_time(signer: Node) -> tuple[str | None, bool]:

@@ -1,7 +1,7 @@
 """Bounded reader for DER/BER-shaped data with definite lengths (SPEC-51 7.3), used on attacker-controlled PKCS#7.
 
-Reads structure only: tag, length, children. It is not a validator and makes no signature claim. Indefinite
-lengths, lengths that run past their parent, tag numbers over four continuation bytes, more than `max_depth`
+Reads structure only: tag, length, children. It is not a validator and makes no signature claim. A primitive
+SEQUENCE or SET (its members would be skipped unseen), indefinite lengths, lengths that run past their parent, tag numbers over four continuation bytes, more than `max_depth`
 levels, more than `max_nodes` nodes and inputs over `max_bytes` are refused with a typed `DerError`. The parse is
 iterative, so a deeply nested input cannot exhaust the Python stack. Nothing else is ever raised by `parse`.
 """
@@ -111,6 +111,8 @@ def _header(data: bytes, pos: int, end: int) -> tuple[int, bool, int, int, int]:
         pos += count
     if size > end - pos:
         raise DerError(INVALID, 'declared length runs past its parent')
+    if cls == 0 and tag in (SEQUENCE, SET) and not constructed:
+        raise DerError(INVALID, 'a SEQUENCE or SET is not constructed')
     return cls, constructed, tag, pos, pos + size
 
 

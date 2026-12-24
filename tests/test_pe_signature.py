@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import random
 import socket
+import struct
 from contextlib import contextmanager
 from dataclasses import asdict, replace
+from types import SimpleNamespace
 
 import pytest
 from pe_builder import build_pe_ex
@@ -20,10 +22,12 @@ from pe_meta_builder import (
     base_spec,
     bit_string,
     certificate,
+    content_info_signed,
     counter_signature,
     dual_signature,
     explicit,
     flip,
+    implicit_set,
     integer,
     name,
     octets,
@@ -33,9 +37,12 @@ from pe_meta_builder import (
     seq,
     set_,
     set_entry_type,
+    signed_data,
     signed_pe,
+    signer_info,
     signing_certificate_v2,
     single_signature,
+    spc_indirect,
     token_for,
     tst_token,
     utc_time,
@@ -43,7 +50,7 @@ from pe_meta_builder import (
 
 from patchtrace.artifact_bytes import VerifiedArtifactReader
 from patchtrace.pe_overview import Limits, inspect_pe
-from patchtrace.pe_overview.signature import verify_embedded
+from patchtrace.pe_overview.signature import _read_entry, verify_embedded
 
 DEFAULT = Limits()
 
@@ -401,3 +408,58 @@ def test_digest_survives_pe32(tmp_path):
     data, info = signed_pe(lambda d: [authenticode_blob('sha256', d['sha256'])], spec)
     (sig,) = verify(tmp_path, data)
     assert sig.digest_computed_hex == reference_digest(data, info, 'sha256').hex() and sig.digest_match is True
+
+
+def read_blob(blob):
+    data = struct.pack('<IHH', len(blob) + 8, 0x200, 2) + blob
+    context = SimpleNamespace(limits=DEFAULT, read=lambda offset, size: data[offset:offset + size])
+    entry = SimpleNamespace(offset=0, length=len(data), cert_type=2, revision=0x200)
+    return _read_entry(context, 0, entry)
+
+
+def _signer_parts():
+    """(certificate, signer, unsigned attributes, signature blob) of one signature with a nested one."""
+    content = spc_indirect('sha256', b'\x01' * 32)
+    nested = content_info_signed(signed_data('sha256', content, (certificate('N', 'R', 6),),
+                                             (signer_info('R', 6, 'sha256'),)))
+    attrs = (attribute(NESTED_SIG, nested),)
+    cert = certificate('P', 'R', 5)
+    signer = signer_info('R', 5, 'sha256', unauth_attrs=attrs)
+    return cert, signer, implicit_set(1, *attrs), content_info_signed(signed_data('sha256', content, (cert,),
+                                                                                  (signer,)))
+
+
+def _retag(blob, element, tag, offset=0):
+    at = blob.index(element) + offset
+    assert blob[at] != tag
+    return blob[:at] + bytes([tag]) + blob[at + 1:]
+
+
+@pytest.mark.parametrize('part,tag', [
+    ('unsigned', 0x81), ('unsigned', 0xA0), ('unsigned', 0xA2), ('unsigned', 0x31),
+    ('signers', 0x11), ('signers', 0x04),
+    ('signer', 0x10), ('signer', 0x31 ^ 0x20),
+    ('certificates', 0x80), ('certificates', 0xA1), ('certificates', 0xA2), ('certificates', 0x31),
+    ('certificate', 0x04), ('certificate', 0xA0), ('certificate', 0x10),
+])
+def test_a_retagged_container_around_a_signer_is_stated(part, tag):
+    cert, signer, unsigned, blob = _signer_parts()
+    element = {'unsigned': unsigned, 'signers': set_(signer), 'signer': signer,
+               'certificates': implicit_set(0, cert), 'certificate': cert}[part]
+    damaged = _retag(blob, element, tag)
+    top = read_blob(damaged)[0]
+    assert top.structure != 'ok' or 'signature_der_invalid' in top.warnings
+
+
+def test_a_signature_with_no_signer_is_stated():
+    content = spc_indirect('sha256', b'\x01' * 32)
+    (sig,) = read_blob(content_info_signed(signed_data('sha256', content, (certificate('P', 'R', 5),), ())))
+    assert sig.signers == [] and sig.warnings == ['signature_der_invalid']
+
+
+def test_timestamp_claims_over_the_cap_are_stated():
+    content = spc_indirect('sha256', b'\x01' * 32)
+    stamps = tuple(attribute(COUNTERSIG, counter_signature('20230615080910')) for _ in range(9))
+    signer = signer_info('R', 5, 'sha256', unauth_attrs=stamps)
+    (sig,) = read_blob(content_info_signed(signed_data('sha256', content, (certificate('P', 'R', 5),), (signer,))))
+    assert len(sig.timestamps) == 8 and sig.warnings == ['signature_der_over_cap']

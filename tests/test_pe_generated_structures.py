@@ -127,7 +127,7 @@ def signatures(draw, level: int = 0):
                 nested = [entry for _, entries in inner for entry in entries]
         certs.append(certificate(f'Signer {number}', 'PT Test Root', 100 + number))
         signers.append(signer_info('PT Test Root', 100 + number, 'sha256', unauth_attrs=tuple(unsigned)))
-    shape.append((level, count, kinds[:8]))
+    shape.append((level, count, kinds))
     content = spc_indirect('sha256', b'\x01' * 32)
     return content_info_signed(signed_data('sha256', content, tuple(certs), tuple(signers))), shape + nested
 
@@ -147,8 +147,10 @@ def parsed_signatures(blob: bytes):
 def test_a_valid_signature_is_read_in_full(case):
     blob, expected = case
     found = parsed_signatures(blob)
-    assert [(p.structure, p.warnings) for p in found] == [('ok', [])] * len(expected)
-    assert [(p.depth, len(p.signers), [t.kind for t in p.timestamps]) for p in found] == expected
+    over = ['signature_der_over_cap']  # claims past the eighth are left out and said so
+    assert [(p.structure, p.warnings) for p in found] == [('ok', over if len(k) > 8 else []) for *_, k in expected]
+    assert [(p.depth, len(p.signers), [t.kind for t in p.timestamps]) for p in found] == \
+        [(depth, count, kinds[:8]) for depth, count, kinds in expected]
     assert all(t.token_structure_ok for p in found for t in p.timestamps)
 
 
