@@ -19,6 +19,7 @@ from pe_meta_builder import (
     rfc3161_tst_info,
     signed_data,
     signer_info,
+    signing_certificate_v2,
     spc_indirect,
     token_for,
 )
@@ -114,11 +115,13 @@ def signatures(draw, level: int = 0):
         unsigned = []
         for kind in draw(st.lists(st.sampled_from(['rfc3161', 'ms_countersignature']), max_size=2)):
             fraction = draw(st.sampled_from([b'', b'.5', b'.268', b'.1234567']))
-            unsigned.append(attribute(RFC3161_ATTR, token_for(rfc3161_tst_info(b'20260308231135' + fraction + b'Z')))
+            named = (signing_certificate_v2(),) if draw(st.booleans()) else ()
+            info = rfc3161_tst_info(b'20260308231135' + fraction + b'Z')
+            unsigned.append(attribute(RFC3161_ATTR, token_for(info, auth_attrs=named))
                             if kind == 'rfc3161' else attribute(COUNTERSIG, counter_signature('20230615080910')))
             kinds.append(kind)
-        if level == 0 and number == 0:
-            inner = draw(st.lists(signatures(level=1), max_size=2))
+        if level < 2 and number == 0:
+            inner = draw(st.lists(signatures(level=level + 1), max_size=2 - level))
             if inner:
                 unsigned.append(attribute(NESTED_SIG, *(blob for blob, _ in inner)))
                 nested = [entry for _, entries in inner for entry in entries]

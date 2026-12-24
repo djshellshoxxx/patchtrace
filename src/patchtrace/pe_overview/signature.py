@@ -177,7 +177,9 @@ def _der_limits(limits: Limits) -> DerLimits:
     """Caps for a signature blob and for the TSTInfo inside its timestamp token. The TSTInfo is a slice of a blob
     that already passed them, so a smaller number could only refuse a token the file really holds: `tsa` (a
     GeneralName) and extension values nest as deeply as their own types do. Each cap bounds: bytes read and held,
-    levels of nesting (a timestamped signature needs about 18), and elements built."""
+    levels of nesting, and elements built. A timestamp signer that names its certificate by issuer and serial (RFC
+    5035) is 26 levels deep, and every nested signature around it adds 8: 34 for a dual-signed file, 58 at
+    `max_nested_signatures`."""
     return DerLimits(limits.max_der_bytes, limits.max_der_depth, limits.max_der_nodes)
 
 

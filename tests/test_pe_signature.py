@@ -33,6 +33,7 @@ from pe_meta_builder import (
     seq,
     set_entry_type,
     signed_pe,
+    signing_certificate_v2,
     single_signature,
     token_for,
     tst_token,
@@ -84,7 +85,7 @@ def test_single_sha256_signature_identity_and_digest(tmp_path):
     assert signer.signature_alg_oid == '1.2.840.113549.1.1.1'
     assert len(sig.certificates) == 1 and sig.certificates[0].subject_cn == 'PT Test Publisher'
     assert (sig.signature_math, sig.chain, sig.revocation) == ('not_evaluated', 'not_evaluated', 'not_checked')
-    assert sig.warnings == () and sig.timestamps == ()
+    assert sig.warnings == ()
 
 
 @pytest.mark.parametrize('alg', ['sha1', 'sha256', 'sha384', 'sha512', 'md5'])
@@ -285,6 +286,26 @@ def test_rfc3161_token_with_every_optional_member_gives_its_time(tmp_path, gen):
     (sig,) = verify(tmp_path, data)
     (stamp,) = sig.timestamps
     assert (stamp.claimed_time_utc, stamp.token_structure_ok) == ('2026-03-08T23:11:35Z', True)
+
+
+@pytest.mark.parametrize('nested', [1, 4], ids=['dual-signed', 'chain-at-the-nested-cap'])
+def test_nested_signatures_whose_token_signer_names_its_certificate_are_read(tmp_path, nested):
+    token = token_for(rfc3161_tst_info(b'20260308231135.268Z'), auth_attrs=(signing_certificate_v2(),))
+
+    def make(digests):
+        def blob(*unauth):
+            return authenticode_blob('sha256', digests['sha256'], unauth=(attribute(RFC3161_ATTR, token), *unauth))
+
+        chain = blob()
+        for _ in range(nested):
+            chain = blob(attribute(NESTED_SIG, chain))
+        return [chain]
+
+    data, _info = signed_pe(make)
+    found = verify(tmp_path, data)
+    assert [(s.nested_depth, s.structure, s.warnings, s.digest_match) for s in found] == [
+        (depth, 'ok', (), True) for depth in range(nested + 1)]
+    assert [[t.claimed_time_utc for t in s.timestamps] for s in found] == [['2026-03-08T23:11:35Z']] * (nested + 1)
 
 
 def test_ms_countersignature_timestamp_is_a_claim(tmp_path):

@@ -21,6 +21,7 @@ RFC3161_ATTR = '1.3.6.1.4.1.311.3.3.1'
 COUNTERSIG = '1.2.840.113549.1.9.6'
 SIGNING_TIME = '1.2.840.113549.1.9.5'
 TST_INFO = '1.2.840.113549.1.9.16.1.4'
+SIGNING_CERTIFICATE_V2 = '1.2.840.113549.1.9.16.2.47'
 ALG_OIDS = {'sha1': '1.3.14.3.2.26', 'sha256': '2.16.840.1.101.3.4.2.1', 'sha384': '2.16.840.1.101.3.4.2.2',
             'sha512': '2.16.840.1.101.3.4.2.3', 'md5': '1.2.840.113549.2.5'}
 RSA_ENCRYPTION = '1.2.840.113549.1.1.1'
@@ -184,9 +185,16 @@ def rfc3161_tst_info(gen: bytes) -> bytes:
                tlv(0x18, gen), accuracy, ordering, integer(0x1122334455667788), tsa, extensions)
 
 
-def token_for(info: bytes, sha: str = 'sha256') -> bytes:
+def signing_certificate_v2() -> bytes:
+    """The RFC 5035 signed attribute of a timestamp signer, with its optional issuerSerial: the issuer is a
+    directoryName inside GeneralNames, which is the deepest thing an ordinary token holds."""
+    issuer_serial = seq(seq(explicit(4, name('PT Test Root'))), integer(900))
+    return attribute(SIGNING_CERTIFICATE_V2, seq(seq(seq(octets(b'\x11' * 32), issuer_serial))))
+
+
+def token_for(info: bytes, sha: str = 'sha256', *, auth_attrs: tuple[bytes, ...] = ()) -> bytes:
     """An RFC 3161 timestamp token carrying `info` as its TSTInfo."""
-    signer = signer_info('PT Test Root', 900, sha)
+    signer = signer_info('PT Test Root', 900, sha, auth_attrs=auth_attrs)
     sd = signed_data(sha, octets(info), (certificate('PT Test TSA', 'PT Test Root', 900),), (signer,),
                      content_type=TST_INFO)
     return content_info_signed(sd)
