@@ -120,6 +120,15 @@ def test_trailing_padding_after_the_root_is_ignored(tmp_path):
     assert block.status == 'ok' and codes == set()
 
 
+@pytest.mark.parametrize('tail', [b'\0\0AA', b'\0\0AAA', b'\0\0AAAA', b'\x01', b'\0\0\0\0\x01'])
+def test_non_zero_bytes_after_the_last_child_are_stated_whatever_their_number(tmp_path, tail):
+    blob = bytearray(version_blob())
+    blob += bytes(-len(blob) % 4) + tail
+    struct.pack_into('<H', blob, 0, len(blob))
+    block, codes = one(tmp_path, bytes(blob))
+    assert block.warnings == ('version_block_malformed',) and block.fixed is not None
+
+
 @pytest.mark.parametrize('parent', ['VS_VERSION_INFO', 'StringFileInfo', '040904B0', 'VarFileInfo'])
 def test_a_zero_tail_inside_a_parent_ends_its_children(tmp_path, parent):
     def tail(key):

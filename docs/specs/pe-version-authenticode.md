@@ -156,7 +156,7 @@ table. Otherwise:
   empty fraction, a trailing zero, an offset or a fraction on a `UTCTime` gives no time.
 - In a version resource, bytes that are all zero from where a child would start to the end of the parent's
   `wLength` are padding and end its children. A zero length followed by non-zero bytes stays
-  `version_block_malformed`.
+  `version_block_malformed`, and so does any non-zero byte in a tail too short to hold a node header.
 - A String's `wValueLength` counts UTF-16 units. A count in bytes is accepted only when it is exactly the size of
   the terminated string.
 - A `Translation` value length that is not a multiple of 4 gives `version_block_malformed`; complete pairs are kept.

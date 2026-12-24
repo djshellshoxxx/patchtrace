@@ -249,6 +249,9 @@ class _Parser:
                 return
             yield child
             pos = _align4(child.end)
+        # Too few bytes are left for another header: only zeros are padding.
+        if any(self.data[pos:parent.end]):
+            self.flag('version_block_malformed')
 
     def _string_file_info(self, node: _Node) -> None:
         for table in self._children(node):
