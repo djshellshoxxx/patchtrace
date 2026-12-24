@@ -31,6 +31,7 @@ from pe_meta_builder import (
     reference_digest,
     rfc3161_tst_info,
     seq,
+    set_,
     set_entry_type,
     signed_pe,
     signing_certificate_v2,
@@ -85,7 +86,7 @@ def test_single_sha256_signature_identity_and_digest(tmp_path):
     assert signer.signature_alg_oid == '1.2.840.113549.1.1.1'
     assert len(sig.certificates) == 1 and sig.certificates[0].subject_cn == 'PT Test Publisher'
     assert (sig.signature_math, sig.chain, sig.revocation) == ('not_evaluated', 'not_evaluated', 'not_checked')
-    assert sig.warnings == ()
+    assert sig.warnings == () and sig.timestamps == ()
 
 
 @pytest.mark.parametrize('alg', ['sha1', 'sha256', 'sha384', 'sha512', 'md5'])
@@ -336,16 +337,27 @@ def _damaged_certificate():
     return seq(tbs, alg_id('1.2.840.113549.1.1.11'), bit_string(b'\xaa' * 16))
 
 
-@pytest.mark.parametrize('damage', ['certificate', 'key-usage', 'attribute-without-values', 'attribute-not-a-pair'])
+_UNREADABLE_ATTRIBUTES = {
+    'attribute-without-values': seq(oid(NESTED_SIG)),
+    'attribute-not-a-pair': integer(1),
+    'attribute-values-primitive': seq(oid(RFC3161_ATTR), integer(1)),
+    'attribute-values-not-a-set': seq(oid(COUNTERSIG), seq(counter_signature('20230615080910'))),
+    'attribute-type-not-an-oid': seq(integer(1), set_(integer(1))),
+    'timestamp-without-a-value': attribute(RFC3161_ATTR),
+    'countersignature-without-a-value': attribute(COUNTERSIG),
+    'nested-signature-without-a-value': attribute(NESTED_SIG),
+}
+
+
+@pytest.mark.parametrize('damage', ['certificate', 'key-usage', *_UNREADABLE_ATTRIBUTES])
 def test_a_part_that_cannot_be_read_is_stated(tmp_path, damage):
-    unauth = {'attribute-without-values': (seq(oid(NESTED_SIG)),),
-              'attribute-not-a-pair': (integer(1),)}.get(damage, ())
+    unauth = (_UNREADABLE_ATTRIBUTES[damage],) if damage in _UNREADABLE_ATTRIBUTES else ()
     certs = {'certificate': (seq(seq(integer(1))),), 'key-usage': (_damaged_certificate(),)}.get(damage, ())
     data, _info = signed_pe(lambda d: [authenticode_blob(
         'sha256', d['sha256'], unauth=unauth, extra_certs=certs, signer_cert=damage != 'key-usage')])
     (sig,) = verify(tmp_path, data)
     assert (sig.structure, sig.digest_match, len(sig.signers)) == ('ok', True, 1)
-    assert sig.warnings == ('signature_der_invalid',)
+    assert sig.warnings == ('signature_der_invalid',) and sig.timestamps == ()
     if damage == 'key-usage':
         assert sig.signers[0].eku_code_signing is None and sig.signers[0].signer_cert_found
 

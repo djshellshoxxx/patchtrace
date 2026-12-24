@@ -55,6 +55,7 @@ NESTED_SIGNATURE = '1.3.6.1.4.1.311.2.4.1'
 RFC3161_TIMESTAMP = '1.3.6.1.4.1.311.3.3.1'
 COUNTERSIGNATURE = '1.2.840.113549.1.9.6'
 SIGNING_TIME = '1.2.840.113549.1.9.5'
+_READ_ATTRIBUTES = frozenset({NESTED_SIGNATURE, RFC3161_TIMESTAMP, COUNTERSIGNATURE})
 EXTENDED_KEY_USAGE = '2.5.29.37'
 CODE_SIGNING = '1.3.6.1.5.5.7.3.3'
 WIN_CERT_REVISION = 0x0200
@@ -368,10 +369,11 @@ def _math_state(states: list[str]) -> str:
 
 def _unauthenticated(ctx: Ctx, attrs: Node, sig: _Parsed, out: list[_Parsed]) -> None:
     for attr in attrs.children:
-        if len(attr.children) != 2:
-            sig.warn('signature_der_invalid')  # an attribute is a type and its values; what it held is unknown
+        kind = decode_oid(attr.children[0]) if len(attr.children) == 2 else None
+        if kind is None or not attr.children[1].is_universal(SET) \
+                or (kind in _READ_ATTRIBUTES and not attr.children[1].children):
+            sig.warn('signature_der_invalid')  # an attribute is a type and a SET of values; what it held is unknown
             continue
-        kind = decode_oid(attr.children[0])
         for value in attr.children[1].children:
             if kind == COUNTERSIGNATURE:
                 _add_timestamp(sig, TimestampClaim('ms_countersignature', *_countersignature_time(value)))

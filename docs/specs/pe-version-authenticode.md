@@ -162,7 +162,8 @@ table. Otherwise:
 - A `Translation` value length that is not a multiple of 4 gives `version_block_malformed`; complete pairs are kept.
 - A signature stays `ok` but carries `signature_der_invalid` when a certificate SEQUENCE is not an X.509
   certificate, a key usage list cannot be read (`eku_code_signing` is then `None`) or an unsigned attribute is not
-  a type with values (that attribute is not read). A key usage list over its cap carries `signature_der_over_cap`.
+  an OID with a SET of values, or is a timestamp or nested-signature attribute with no value (that attribute is not
+  read). A key usage list over its cap carries `signature_der_over_cap`.
 
 These are part of metadata cache version 5, which no release has shipped, so the version does not change again.
 Only complete results are reused, so a cached `ok` result can hold an unread timestamp; releases up to
