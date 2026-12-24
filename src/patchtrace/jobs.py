@@ -1,12 +1,13 @@
 """Bounded child-process execution. Targets are never executed by this module."""
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -314,6 +315,32 @@ def _posix_prlimit(child, memory_limit_bytes: int) -> None:
         raise
 
 
+@contextlib.contextmanager
+def _signals_held() -> Iterator[None]:
+    """Run Python signal handlers only after the block. One that raises (Ctrl+C) inside the spawn, or before its
+    result is assigned, would lose a child that only the operating system knows. Handlers run on the main thread, so
+    no other thread needs this. A signal without a Python handler keeps its effect."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    old: dict[int, Callable] = {}
+    seen: list[tuple] = []
+
+    def replay() -> None:
+        with contextlib.ExitStack() as handlers:  # each one runs, also after one that raises
+            for number, frame in reversed(seen):
+                handlers.callback(old[number], number, frame)
+
+    with contextlib.ExitStack() as after:  # last in, first out: SIGINT comes back last, then the handlers run
+        after.callback(replay)
+        for number in (getattr(signal, name, None) for name in ('SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK')):
+            if number is not None and callable(handler := signal.getsignal(number)):
+                old[number] = handler
+                after.callback(signal.signal, number, handler)
+                signal.signal(number, lambda *args: seen.append(args))
+        yield
+
+
 def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
                 cancel: threading.Event, timeout_seconds: float,
                 check_output: Callable[[], str | None] | None = None,
@@ -431,14 +458,15 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
     try:
         # The `finally` covers everything from the spawn on: a failed memory cap, a reader thread that cannot start
         # (thread exhaustion) or an interrupt must not leave the child tree running or its pipes open.
-        if os.name == 'nt':
-            child = _windows_process(argv, cwd, env, separate_streams, memory_limit_bytes)
-        else:
-            child = subprocess.Popen(list(argv), cwd=cwd, env=dict(env), shell=False,
-                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE if separate_streams else subprocess.STDOUT,
-                                     start_new_session=True, bufsize=0,
-                                     preexec_fn=_posix_preexec(memory_limit_bytes))
+        with _signals_held():
+            if os.name == 'nt':
+                child = _windows_process(argv, cwd, env, separate_streams, memory_limit_bytes)
+            else:
+                child = subprocess.Popen(list(argv), cwd=cwd, env=dict(env), shell=False,
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE if separate_streams else subprocess.STDOUT,
+                                         start_new_session=True, bufsize=0,
+                                         preexec_fn=_posix_preexec(memory_limit_bytes))
         readers.append(threading.Thread(target=collect, args=(child.stdout, tail, log_limit, 'out'),
                                         name='patchtrace-log', daemon=True))
         if separate_streams:

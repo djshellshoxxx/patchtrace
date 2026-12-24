@@ -158,7 +158,7 @@ def _row(chain, hops: tuple[HopView, ...], stale: bool) -> ChainRow:
 
 
 def _derive_state(series: Series, pairs: tuple[PairHealth, ...], reasons: tuple[str, ...],
-                  rows: tuple[ChainRow, ...]) -> tuple[ViewState, str]:
+                  rows: tuple[ChainRow, ...], unknown: tuple[str, ...]) -> tuple[ViewState, str]:
     def prefix(pair: PairHealth) -> str:
         return f'pair {pair.from_ordinal}→{pair.to_ordinal}:'  # of a staleness reason
     problems = [f'pair {p.from_ordinal}->{p.to_ordinal}: {p.reason or p.state}' for p in pairs if p.state != 'ok']
@@ -170,6 +170,7 @@ def _derive_state(series: Series, pairs: tuple[PairHealth, ...], reasons: tuple[
     if reasons and pairs and not any(p.state == 'ok' and not any(r.startswith(prefix(p)) for r in reasons)
                                      for p in pairs):
         return 'stale', 'Stored chains are out of date for: ' + '; '.join(problems or reasons)
+    problems += unknown
     if problems or any(r.degraded for r in rows):
         return 'partial', '; '.join(problems) or 'some hops have no usable ranking'
     return 'ready', ''
@@ -205,10 +206,10 @@ def load_view(series_path: Path, reader: PairReader, cancel: threading.Event) ->
     direct_prefix = f'pair 0→{last}: cannot open'
     direct_locked = staleness.direct and any(
         r.startswith(direct_prefix) and 'locked' in r.lower() for r in staleness.reasons)
+    unknown = tuple(r for r in staleness.reasons if direct_locked and r.startswith(direct_prefix))
     effective = series_store.Staleness(staleness.pairs - locked, staleness.direct and not direct_locked, tuple(
         r for r in staleness.reasons
-        if not any(r.startswith(f'pair {i}→{i + 1}:') for i in locked)
-        and not (direct_locked and r.startswith(direct_prefix))))
+        if r not in unknown and not any(r.startswith(f'pair {i}→{i + 1}:') for i in locked)))
     entries = {i: ({e.match_id: e for e in s.ranking.entries} if s.ranking is not None else {})
                for i, s in snapshots.items()}
     totals = {i: (len(s.ranking.entries) if s.ranking is not None else 0) for i, s in snapshots.items()}
@@ -218,7 +219,7 @@ def load_view(series_path: Path, reader: PairReader, cancel: threading.Event) ->
                  for chain in series.chains)
     pairs = tuple(PairHealth(r.from_ordinal, r.to_ordinal, snapshots[r.from_ordinal].state,
                              snapshots[r.from_ordinal].reason, r.path) for r in series.pair_projects)
-    state, message = _derive_state(series, pairs, effective.reasons, rows)
+    state, message = _derive_state(series, pairs, effective.reasons, rows, unknown)
     return LoadedSeries(state, message, series.builds, pairs, rows, effective.reasons)
 
 

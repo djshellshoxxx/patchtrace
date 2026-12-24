@@ -49,7 +49,7 @@ def _report(window, saved) -> None:
         window.logs.appendPlainText(CLOSE_FIRST)
 
 
-def _report_failed_save(window, run_id: str, at_risk) -> None:
+def _report_failed_save(window, run_id: str, at_risk, uncertain_before: bool) -> None:
     """After an exception from the service. When the result was committed all the same, show it and name the
     saved file; when that is unknown, say so and name the file, if any. A result refused before the commit needs neither."""
     service = window.service
@@ -58,19 +58,19 @@ def _report_failed_save(window, run_id: str, at_risk) -> None:
     if any(run.id == run_id for run in service.project.runs):
         _report(window, saved)
         window._guard(window.refresh)  # its own error must not hide the one the caller raises
-    elif service._commit_uncertain:
+    elif service._commit_uncertain and not uncertain_before:  # else this result was refused before any write
         window.logs.appendPlainText(UNKNOWN + (UNKNOWN_SAVED.format(
             corrections=saved.corrections, reviewed=saved.reviewed_matches, path=path) if saved is not None else ''))
 
 
 def apply_imported(window, prepared) -> None:
     """Apply a prepared JSON import. A refused one leaves no staged copy behind; the analyst still has the file."""
-    at_risk = window.service.superseded_by_import()
+    at_risk, uncertain = window.service.superseded_by_import(), window.service._commit_uncertain
     try:
         saved = window.service.apply_import(prepared)
     except Exception:
         window.service.discard_import(prepared)
-        _report_failed_save(window, prepared.run.id, at_risk)
+        _report_failed_save(window, prepared.run.id, at_risk, uncertain)
         raise
     _report(window, saved)
 
@@ -79,13 +79,13 @@ def apply_completed(window, raw_path, run: AnalysisRun, prepared) -> AnalysisRun
     """Apply a completed comparison and return its run. A result refused before the commit comes back as a failed run
     with its output in quarantine, as `patchtrace compare` records it."""
     service = window.service
-    at_risk = service.superseded_by_import()
+    at_risk, uncertain = service.superseded_by_import(), service._commit_uncertain
     try:
         saved = service.apply_import(prepared) if prepared is not None else service.apply_analysis(raw_path, run)
     except Exception as refusal:
         from .compare_cli import _must_preserve_output  # only here: the module loads the whole command line
         if _must_preserve_output(service, run):
-            _report_failed_save(window, run.id, at_risk)
+            _report_failed_save(window, run.id, at_risk, uncertain)
             raise
         try:
             failed = quarantine_failed_run(service.root, run, str(refusal))

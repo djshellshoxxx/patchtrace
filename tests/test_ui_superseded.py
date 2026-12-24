@@ -246,6 +246,17 @@ def test_an_unknown_commit_is_reported_when_nothing_was_corrected(flow, monkeypa
     assert 'It is not known whether the new result was applied. Reopen the project to see its state.' in log
 
 
+def test_a_later_result_that_was_refused_is_not_called_unknown(flow, monkeypatch):
+    """An earlier save can leave the project unreconciled; every later result is then refused before it is written."""
+    fail_after_commit(flow.window, monkeypatch, reload=False)
+    [first, *_] = flow.window.service.project.matches
+    with pytest.raises(OSError, match='late history failure'):
+        flow.window.service.review_match(first.id, 'accepted')
+    flow.start()
+    assert 'reopen the project' in flow.errors[-1]
+    assert 'not known whether the new result was applied' not in flow.window.logs.toPlainText()
+
+
 def test_a_failure_before_the_commit_names_no_saved_file(flow, monkeypatch):
     correct(flow.window)
 

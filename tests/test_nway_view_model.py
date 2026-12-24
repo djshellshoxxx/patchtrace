@@ -267,3 +267,4 @@ def test_ser4_locked_direct_pair_is_degraded_not_stale(series_file, monkeypatch)
     loaded = load(path, {0: ok({first: 70}), 1: ok({second: 40})})
     [row] = vm.apply_query(loaded, vm.ViewQuery()).rows
     assert not row.stale and reason not in loaded.warnings
+    assert loaded.state == 'partial' and loaded.message == reason  # nothing else says that it was not compared

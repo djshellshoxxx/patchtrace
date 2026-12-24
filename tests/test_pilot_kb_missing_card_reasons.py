@@ -203,7 +203,8 @@ def test_every_limitation_line_keeps_its_caution_within_the_line_limit(contexts,
             source._without_card = tuple((cve, reason) for cve in cves)
             said, = source.limitations()
             assert len(said) <= 300 and cves[0] in said and f'): {reason}. ' in said
-            assert said.endswith('unknown, not a negative result.')
+            assert said.endswith(f'No lead for {"it" if count == 1 else "them"}; that is unknown, not a negative '
+                                 'result.')  # other CVEs can have leads in the same assessment
             named = sum(cve in said for cve in cves[:3])
             assert named == count or f' and {count - named} more' in said
 

@@ -379,9 +379,11 @@ def _not_applicable(items: Sequence[NotApplicable]) -> tuple[NotApplicableCve, .
     """``products`` and ``disputed`` of a row are complete; its text names what fits, with any dispute."""
     rows = []
     for item in sorted(items, key=lambda n: n.cve):
-        room = TEXT_ROOM - len(item.cve) - len(' ( only; disputed for )')
-        whole = len(', '.join(item.products) or 'other products')
-        held = _names(item.disputed, max(200, room - whole))
+        first = ', '.join(item.products) or ('' if item.disputed else 'other products')
+        words = (' only' if first else '') + ('; ' if first and item.disputed else '') + (
+            'disputed for ' if item.disputed else '')
+        room = TEXT_ROOM - len(f'{item.cve} ({words})')
+        held = _names(item.disputed, max(200, room - len(first)))
         stated = _names(item.products, room - len(held))
         listed = [f'{stated or "other products"} only'] if stated or not held else []
         disputed = [f'disputed for {held}'] if held else []

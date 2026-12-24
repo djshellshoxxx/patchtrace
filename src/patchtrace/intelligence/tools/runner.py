@@ -289,9 +289,9 @@ def run_tools(request: RunRequest, store: ToolStore, cancel: threading.Event, *,
                 pending.append(job)
     if pending:
         with ThreadPoolExecutor(max_workers=request.max_parallel, thread_name_prefix='patchtrace-tool') as pool:
-            futures = {pool.submit(run_job, engine, sides[side], manifests[engine], request, cancel, runner,
-                                   store.project_dir): (engine, side) for engine, side in pending}
             try:
+                futures = {pool.submit(run_job, engine, sides[side], manifests[engine], request, cancel, runner,
+                                       store.project_dir): (engine, side) for engine, side in pending}
                 for future in as_completed(futures):
                     finish(futures[future], future.result())
             except BaseException:  # Ctrl+C, or a result that cannot be stored: leaving the pool waits for its jobs

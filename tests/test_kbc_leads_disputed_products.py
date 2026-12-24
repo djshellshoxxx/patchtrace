@@ -128,6 +128,15 @@ def test_disputed_products_are_shortened_only_when_the_line_is_full():
                                                          f'{", ".join(held[:7])})')
 
 
+@pytest.mark.parametrize('products', [(), ('Windows Server 2025',)])
+def test_a_line_that_is_exactly_full_names_every_disputed_product(products):
+    words = len(line(products, ('x',))) - 1
+    for spare in (0, -1):
+        names = ('A' * 200, 'B' * (500 - words - 202 - spare))
+        text = line(products, names)
+        assert (len(text) == 500 and ', '.join(names) in text) if spare == 0 else ' and 1 more)' in text
+
+
 def test_a_long_product_list_does_not_hide_the_dispute():
     text = line(MANY, ('Windows Server 2025',))
     assert text.endswith(' more only; disputed for Windows Server 2025)')

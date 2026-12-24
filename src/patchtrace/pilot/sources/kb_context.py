@@ -514,7 +514,8 @@ class ProjectAdvisorySource:
             for named in range(NAMED_IN_NOTE, -1, -1):  # an assessment cuts a longer line, and with it the caution
                 count, names = _counted(cves, named)
                 line = (f'{who} {count} without a usable advisory card{f" ({names})" if names else ""}: {reason}. '
-                        'No lead is matched; that is unknown, not a negative result.')
+                        f'No lead for {"it" if len(cves) == 1 else "them"}; that is unknown, not a negative '
+                        'result.')
                 if len(line) <= DEFAULT_LIMITS.p05_text_chars:
                     break
             lines.append(line)

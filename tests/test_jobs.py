@@ -682,6 +682,46 @@ def test_interrupt_right_after_the_spawn_kills_the_child_and_closes_its_pipes(tm
     assert len(pipes) == 1 and pipes[0].closed
 
 
+@pytest.mark.skipif(threading.current_thread() is not threading.main_thread(), reason='signals need the main thread')
+@pytest.mark.parametrize('handler', ['raises', 'records'])
+def test_a_signal_during_the_spawn_waits_until_the_child_can_be_stopped(tmp_path, monkeypatch, handler):
+    """The handler runs between two bytecodes, so it can raise while only the operating system knows the child."""
+    import signal
+
+    from patchtrace import jobs
+    beat, calls = tmp_path / 'beat', []
+
+    def on_signal(number, _frame):
+        calls.append(number)
+        if handler == 'raises':
+            raise KeyboardInterrupt
+    owner, name = (jobs, '_windows_process') if os.name == 'nt' else (jobs.subprocess, 'Popen')
+    spawn = getattr(owner, name)
+
+    def interrupted(*args, **kwargs):
+        child = spawn(*args, **kwargs)
+        assert wait_for(lambda: beat.exists() and beat.stat().st_size > 0), 'the child never started'
+        signal.raise_signal(signal.SIGINT)
+        signal.raise_signal(signal.SIGTERM)
+        return child
+
+    previous = {number: signal.signal(number, on_signal) for number in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        monkeypatch.setattr(owner, name, interrupted)
+        if handler == 'raises':
+            with pytest.raises(KeyboardInterrupt):
+                execute(tmp_path, heartbeat_code(beat), timeout=30)
+        else:
+            assert execute(tmp_path, heartbeat_code(beat), timeout=1).reason == 'timeout'
+        assert {number: signal.getsignal(number) for number in previous} == dict.fromkeys(previous, on_signal)
+    finally:
+        for number, old in previous.items():
+            signal.signal(number, old)
+        monkeypatch.undo()
+    assert calls == [signal.SIGINT, signal.SIGTERM]  # both ran, also after the first one raised
+    assert heartbeat_stopped(beat), 'the child never started, or kept running after run_process raised'
+
+
 @pytest.mark.parametrize('limit', [1 << 62, 1 << 64, 1 << 80])
 def test_memory_limit_outside_the_rlimit_range_is_rejected_before_spawn(tmp_path, limit):
     """prlimit() raises OverflowError (not OSError) for huge values, after the child is already running."""

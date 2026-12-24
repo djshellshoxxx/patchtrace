@@ -164,6 +164,28 @@ def test_an_interrupt_cancels_the_other_job_instead_of_waiting_for_it(tmp_path, 
     assert first == [False] and waited == [True] and cancel.is_set()
 
 
+def test_an_interrupt_while_jobs_are_handed_out_cancels_the_started_one(tmp_path, project, monkeypatch):
+    setup, _counter = capa_setup(tmp_path, project)
+    cancel, running, waited = threading.Event(), threading.Event(), []
+    submit = runner.ThreadPoolExecutor.submit
+
+    def fake_run(argv, **options):
+        if threading.current_thread().name.startswith('patchtrace-tool'):
+            running.set()
+            waited.append(options['cancel'].wait(20))
+        return runner.run_process(argv, **options)
+
+    def interrupted(pool, *args, **kwargs):
+        submit(pool, *args, **kwargs)
+        assert running.wait(20), 'the job never started'
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner.ThreadPoolExecutor, 'submit', interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        runner.run_tools(request(project, setup, max_parallel=2), tool_store(project), cancel, runner=fake_run)
+    assert waited == [True] and cancel.is_set()
+
+
 def test_oversize_output_is_a_limit_failure(tmp_path, project, monkeypatch):
     monkeypatch.setitem(runner.DEFAULT_LIMITS, 'capa', ToolLimits(1000, 4096))
     setup, _counter = capa_setup(tmp_path, project)
