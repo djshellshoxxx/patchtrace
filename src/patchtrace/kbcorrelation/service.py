@@ -105,6 +105,8 @@ TEXT_NO_FIX = ('In the documents checked, {value} has no current fix row{where} 
                'That does not mean it has no security updates.')
 TEXT_NOT_FOUND = ('{value} was not found in the documents checked. That does not mean it has no security '
                   'updates; these documents do not list it in a row that could be used.')
+TEXT_NO_KB = ('{value} gives no KB for {product}, so there is no pair candidate. In the documents checked, '
+              '{why}. Search a KB itself to look for its files.')
 TEXT_KB13 = ('Advisory context is attached. It records what the vendor states and which checks could not be made; '
              'it does not show that any changed function addresses a vulnerability.')
 TEXT_KB17 = ('This project has no advisory context. Search a KB or CVE to attach one; applicability to these two '
@@ -637,7 +639,8 @@ class KbService:
     def _resolve_pairs(self, investigation: str, product: str | None, files: Iterable[str], *,
                        _file_index=None, _captures: dict | None = None):
         """``(revision, resolutions, skipped_rows, files_without_record)``, or ``(revision, Outcome)`` when the
-        offline file index cannot answer. Read-only: the investigation is not advanced."""
+        offline file index cannot answer, or the lead gives no KB or file name. Read-only: the investigation
+        is not advanced."""
         try:
             names = [comp.normalise_name(f) for f in files]
         except ValueError as exc:
@@ -668,7 +671,14 @@ class KbService:
             hints, _ = comp.hints_for(cards, refs, entered, scope_id)
             hints, _ = comp.with_inventory(hints, inventory_hints)
             chosen = sorted({h.basename for h in hints if h.tier in comp.SELECTING_TIERS})
-            kbs = self._lead_kbs(index, rev, self._stored_scope(ws, rev, index))
+            searched = self._stored_scope(ws, rev, index)
+            kbs = self._lead_kbs(index, rev, searched)
+            if not kbs:  # a CVE lead without an undisputed fix row; a file name would not change that
+                look = self._lookup(index, rev.lead.kind, rev.lead.value, searched, scope_id, self._now())
+                why = 'every current fix row for this CVE and product is disputed' if look.disputed else \
+                    'this CVE has no current fix row for this product that could be used'
+                return rev, self._unanswered(rev, 'no KB with a usable fix row', TEXT_NO_KB.format(
+                    value=rev.lead.value, product=clean_text(scope.display_name, 200), why=why))
         if not chosen:
             return rev, self._unanswered(rev, 'no file name', TEXT_KB7)
         covered = scope.family != 'windows-server' and scope.winbindex_key is not None

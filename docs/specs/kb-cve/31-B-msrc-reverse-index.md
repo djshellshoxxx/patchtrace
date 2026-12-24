@@ -253,6 +253,11 @@ sentences about a missing row say "usable" or "that could be used". Each sentenc
   states of two products (current fix, disputed, superseded, mention only, not listed), with a CVE that another KB fixes
   and with a supersedence stated for either product, for KB and CVE leads. A new sentence needs its condition there.
 
+**Pair candidates of a CVE lead.** `kb pairs`, `kb plan` and `kb acquire` take the KBs of a CVE lead from the undisputed
+current fix rows of the selected product. If there is none, they answer `unavailable` (exit 4) with the reason "no KB
+with a usable fix row" and say whether the rows are disputed or missing; a file name is not asked for, because it would
+not help. A KB lead keeps its own KB (B4).
+
 ### B6.2. Supersedence stated by the vendor (2026-12-24)
 
 The `supersedes` ids of a vendor row (MSRC `Supercedence`) are shown, not interpreted (SPEC-32 F02, A03).

@@ -283,6 +283,47 @@ def test_without_a_file_name_the_answer_is_the_kb7_text(ready):
     assert code == 4 and doc['result']['reason'] == 'no file name'
 
 
+WINDOWS = 'Windows 11 Version 24H2 for x64-based Systems'
+NO_FIX_ROW = 'this CVE has no current fix row for this product that could be used'
+
+
+@pytest.mark.parametrize('state,why', [
+    ('disputed', 'every current fix row for this CVE and product is disputed'), ('mention', NO_FIX_ROW),
+    ('superseded', NO_FIX_ROW)], ids=['disputed', 'mention', 'superseded'])
+def test_a_cve_without_an_undisputed_fix_row_says_why_there_is_no_pair(kb, state, why):
+    """The rows of a CVE lead name its KBs. When the selected product has none, although another product has a
+    fix row, "pairs", "plan" and "acquire" state the reason for this product."""
+    cve, client, arm = 'CVE-2099-20001', h.PRODUCT_CLIENT, h.PRODUCT_ARM
+    rows = [h.remediation(2, h.KB_CLIENT, [client, arm] if state == 'disputed' else [arm])]
+    if state == 'mention':
+        rows.append(h.remediation(5, f'Known issue {h.KB_CLIENT}', [client]))
+    months = [h.cvrf_document([h.vulnerability(cve, 'T', remediations=rows, product_statuses={
+        'Not affected': [client]} if state == 'disputed' else None)])]
+    if state == 'superseded':
+        both = h.remediation(2, h.KB_CLIENT, [client, arm])
+        months.append(h.cvrf_document([h.vulnerability(cve, 'T', remediations=[both])]))
+        months[1]['document']['current_release_date'] = '2099-02-01'
+    with WorkspaceStore(kb.workspace) as ws:
+        for value in months:
+            raw = h.render_json(value).replace(b'Example OS 24H2 x64', WINDOWS.encode())
+            ws.add_document(import_bytes(raw, now=NOW), raw)
+    save_record(kb)
+    _, found = kb.search(cve)
+    product, = [s['scope_id'] for s in found['result']['scopes'] if s['display_name'] == WINDOWS]
+    inv = found['result']['investigation_id']
+    for files in (('--file', DRV), ()):  # a file name cannot help, so the answer does not ask for one
+        for verb in (('pairs',), ('plan',), ('acquire', '--project', str(kb.workspace.parent / 'P'))):
+            argv = (verb[0], inv, *verb[1:], '--product', product, *files)
+            code, out, _ = kb(*argv)
+            assert (code, out['status'], out['result']['pairs']) == (4, 'unavailable', [])
+            assert out['result']['reason'] == 'no KB with a usable fix row'
+            text = kb(*argv, as_json=False)[1]
+            assert f'{cve} gives no KB for {WINDOWS}' in text and why in text
+    _, named = kb.search(h.KB_CLIENT)  # a KB that the analyst names keeps its files, as the text says
+    _, out, _ = kb('pairs', named['result']['investigation_id'], '--product', product, '--file', DRV)
+    assert out['result']['pairs'] and out['result']['resolutions'][0]['kb'] == h.KB_CLIENT
+
+
 def test_pairs_does_not_advance_the_investigation(ready):
     kb, inv, scopes = ready
     save_record(kb, NET)
