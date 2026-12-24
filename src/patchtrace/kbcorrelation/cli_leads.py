@@ -209,7 +209,10 @@ def _elsewhere(service: KbService, bundle: ContextBundle) -> tuple[list[NotAppli
     """CVEs of the bundle's source documents that the context leaves out (other products only, or a mention only), and
     the bundle's source documents that a newer imported revision has replaced (``ReverseIndex.active_ids``). A source
     no longer in the workspace is not called replaced: that is unknown, not newer. A source outside the saved search
-    scope is kept as counterevidence only (SPEC-31-B B4); its other rows were never part of the search."""
+    scope is kept as counterevidence only (SPEC-31-B B4); its other rows were never part of the search.
+
+    The rows are those the whole index admits, so a fix that another document or revision disputes is named as disputed.
+    A replaced source keeps its rows as the context read them: the report is stale then and says so."""
     if not (service.root / DB_NAME).is_file():
         return [], [], []
     with service._open(create=False) as ws:
@@ -229,22 +232,26 @@ def _elsewhere(service: KbService, bundle: ContextBundle) -> tuple[list[NotAppli
     cwes: dict[str, str] = {}
     searched = {doc_id for c in bundle.context.coverage for doc_id in index.selected_ids(c.scope)} \
         if bundle.lead.kind in ('kb', 'cve') else set()  # empty: no recorded search limits the sources
-    for source in bundle.sources:
-        doc = index.get(source.doc_id)
-        if doc is None or (searched and source.doc_id not in searched):
-            continue
+    docs = [doc for source in bundle.sources if (doc := index.get(source.doc_id)) is not None
+            and (not searched or source.doc_id in searched)]
+    for doc in docs:
         names.update({s.scope_id: s.display_name for s in doc.scopes})
         cwes.update({c.cve: c.stated_cwe for c in doc.cards if c.stated_cwe})
-        for edge in doc.edges:
-            edges[edge.cve].append(edge)
+    for edge in (*index.admitted(docs), *(e for doc in docs if doc.doc_id not in active for e in doc.edges)):
+        edges[edge.cve].append(edge)
+
+    def named(scope_ids: set[str]) -> tuple[str, ...]:
+        return tuple(sorted({names.get(s, 'another product') for s in scope_ids}))
+
     elsewhere, mentions = [], []
     for cve in sorted(set(edges) - known):
-        real = [e for e in edges[cve] if e.relation not in MINOR_RELATIONS]
-        if any(e.scope_id in mine for e in real):
+        stated = {e.scope_id for e in edges[cve] if e.relation not in MINOR_RELATIONS}
+        # Only the index sets conflict ids: a row its own document contradicts is no fix row here, as before.
+        disputed = {e.scope_id for e in edges[cve] if e.relation == 'disputed' and e.conflict_ids} - stated
+        if mine & (stated | disputed):
             continue
-        if real:
-            products = tuple(sorted({names.get(e.scope_id, 'another product') for e in real}))
-            elsewhere.append(NotApplicable(cve, products, cwes.get(cve)))
+        if stated or disputed:
+            elsewhere.append(NotApplicable(cve, named(stated), cwes.get(cve), named(disputed)))
         elif any(e.relation == 'mention-only' for e in edges[cve]):
             mentions.append(cve)
     return elsewhere, mentions, replaced
