@@ -1,9 +1,11 @@
-"""BinExport2 identity, pair orientation and address basis (SPEC-10b §6.6). Pure."""
+"""BinExport2 identity, pair orientation and address basis (SPEC-10b §6.6). Pure apart from `artifact_pe_layout`."""
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from .binexport_limits import err
@@ -52,6 +54,28 @@ def detect_address_basis(addresses: Sequence[int], layout: PeLayout | None) -> A
     if hi < layout.size_of_image:
         return 'rva'  # "Subtract Imagebase" was chosen at export
     return 'unknown'
+
+
+def proven_address_basis(addresses: Sequence[int], layout: PeLayout | None) -> AddressBasis:
+    """`detect_address_basis`, but `unknown` when the addresses fit the image both as VAs and as RVAs (possible
+    when ImageBase < SizeOfImage): the summary basis can refuse a pair, so it must not rest on a guess."""
+    basis = detect_address_basis(addresses, layout)
+    return 'unknown' if basis == 'va' and addresses[-1] < layout.size_of_image else basis
+
+
+def artifact_pe_layout(path: Path, sha256: str, cancel: threading.Event) -> PeLayout | None:
+    """ImageBase/SizeOfImage from the artifact's own hash-verified bytes. None when the file is missing, has other
+    bytes or is not a PE image: the basis then stays `unknown`, which never refuses an export."""
+    from ..artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
+    from ..pe_overview.headers import read_image_layout
+    try:
+        with VerifiedArtifactReader.open_path(path, sha256, cancel=cancel.is_set) as reader:
+            layout = read_image_layout(reader)
+    except ArtifactBytesError as exc:
+        if exc.code == 'cancelled':
+            raise err('PT-SECONDARY-CANCEL', 'cancelled') from None
+        return None
+    return None if layout is None else PeLayout(*layout)
 
 
 def architecture_warning(architecture_name: str, layout: PeLayout | None) -> str | None:

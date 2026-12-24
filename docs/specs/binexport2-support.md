@@ -209,7 +209,7 @@ def inspect_binexport(req, budget):
     del data                                                       # free 1x before the long Python passes
     report = check_message(msg, limits, budget)                    # §6.5
     ident = classify_identity(msg.meta_information, req.artifact_sha256, req.accept_unbound)   # §6.6
-    basis = detect_address_basis(report.vertex_addresses, req.pe_layout)
+    basis = proven_address_basis(report.vertex_addresses, req.pe_layout)
     return BinExportSummary(...)
 ```
 
@@ -404,8 +404,12 @@ def detect_address_basis(addrs, layout):
     if hi < layout.size_of_image: return 'rva'    # 'Subtract Imagebase' was used
     return 'unknown'
 # later (C4): BinDiff file.hash(1/2) must equal summary.executable_id of the primary/secondary snapshot, else ORIENTATION/PAIR.
-# Mixed bases across the two files (one 'va', one 'rva') -> reject at accept_pair: reason='address_basis_mixed' (matches would be garbage).
+def proven_address_basis(addrs, layout):          # the value stored in summary.address_basis
+    basis = detect_address_basis(addrs, layout)   # unchanged; the unified engine applies it per engine SET
+    return 'unknown' if basis == 'va' and addrs[-1] < layout.size_of_image else basis    # fits both ways: no guess
+# Mixed bases across the two files (one 'va', one 'rva') -> reject the pair: reason='address_basis_mixed' (matches would be garbage).
 ```
+The mixed-basis rule applies in `accept_pair` and, for every BinDiff run and GUI validation, in C4 `bindiff_inputs.bind_pair`. The layout comes from the artifact itself: `artifact_pe_layout(path, sha256, cancel)` reads `ImageBase`/`SizeOfImage` from bytes verified against the recorded SHA-256. A missing file, other bytes, a non-PE artifact or an address set that fits the image both as VAs and as RVAs (possible when `ImageBase < SizeOfImage`) gives `unknown`. `unknown` is recorded and shown and is never a reason to refuse; only a proven `va`/`rva` mix is.
 Architecture check is advisory: `architecture_name` is compared (case-insensitive prefix `x86-64`/`x86-32`/`AARCH64-64`/`ARM-32`) with the PE `Machine`; mismatch -> warning `architecture_mismatch` (live naming per exporter unverified, §12 U6).
 
 ## 7. Failure taxonomy (`SecondaryError.code` + `reason`; messages are fixed English templates with labels/numbers only)

@@ -11,6 +11,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -140,6 +141,32 @@ def test_architecture_mismatch_refused(tmp_path):
     with pytest.raises(SecondaryError) as info:
         bind_pair(accepted(tmp_path, 'o', OLD), accepted(tmp_path, 'n', NEW, arch='arm64'), OLD, NEW)
     assert kinds(info) == ('PT-SECONDARY-PAIR', 'binexport-arch-mismatch')
+
+
+def with_basis(item: Accepted, basis: str) -> Accepted:
+    return Accepted(item.snapshot_path, SimpleNamespace(**vars(item.summary), address_basis=basis))
+
+
+@pytest.mark.parametrize('bases', [('va', 'rva'), ('rva', 'va')])
+def test_proven_mixed_address_basis_refused(tmp_path, bases):
+    with pytest.raises(SecondaryError) as info:
+        bind_pair(with_basis(accepted(tmp_path, 'o', OLD), bases[0]),
+                  with_basis(accepted(tmp_path, 'n', NEW), bases[1]), OLD, NEW)
+    assert kinds(info) == ('PT-SECONDARY-PAIR', 'binexport-basis-mixed')
+    assert info.value.reason == 'address_basis_mixed' and 'Subtract Imagebase' in info.value.message
+
+
+@pytest.mark.parametrize('bases', [('va', 'va'), ('rva', 'rva'), ('unknown', 'rva'), ('va', 'unknown'),
+                                   ('unknown', 'unknown')])
+def test_equal_or_undetermined_address_basis_binds_and_is_recorded(tmp_path, bases):
+    pair = bind_pair(with_basis(accepted(tmp_path, 'o', OLD), bases[0]),
+                     with_basis(accepted(tmp_path, 'n', NEW), bases[1]), OLD, NEW)
+    assert pair.provenance()['binexport_address_basis'] == f'older={bases[0]},newer={bases[1]}'
+
+
+def test_summary_without_an_address_basis_is_recorded_as_unknown(tmp_path):
+    pair = bind_pair(accepted(tmp_path, 'o', OLD), accepted(tmp_path, 'n', NEW), OLD, NEW)
+    assert pair.provenance()['binexport_address_basis'] == 'older=unknown,newer=unknown'
 
 
 def test_copy_and_hash_copies_and_refuses_existing_destination(tmp_path):

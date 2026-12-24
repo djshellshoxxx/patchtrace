@@ -60,7 +60,7 @@ classify:
     if side=='newer' and id==project.older_sha256 ...                              : ORIENTATION
     else                                                                            : PAIR ('binexport-wrong-artifact')
 ```
-Cross-checks after both bind: `architecture_name` equal on both sides (else `binexport-arch-mismatch`, PT-SECONDARY-PAIR: BinDiff can still diff but the result is meaningless for a patch pair, refuse); `older != newer` ids; both non-empty call graphs (C3 already). `executable_name` is informational only (basename of the imported file; never trusted for identity).
+Cross-checks after both bind: `architecture_name` equal on both sides (else `binexport-arch-mismatch`, PT-SECONDARY-PAIR: BinDiff can still diff but the result is meaningless for a patch pair, refuse); `older != newer` ids; both non-empty call graphs (C3 already); not one proven VA export with one proven RVA export (else `binexport-basis-mixed`, PT-SECONDARY-PAIR: one side was exported with "Subtract Imagebase", so its addresses do not match the analysis; binexport2-support §6.6). An `unknown` basis on either side is accepted and recorded. `executable_name` is informational only (basename of the imported file; never trusted for identity).
 
 Why `executable_id` is sufficient: the Ghidra exporter writes `program.getExecutableSHA256()` **[src BinExport2Builder]**, which is the SHA-256 of the file Ghidra imported; PatchTrace stores an immutable copy whose SHA-256 is the artifact hash, so equality proves "exported from byte-identical input". It does **not** prove the exporter did not tamper with the protobuf; the file is still an untrusted input to BinDiff (§7). IDA's `executable_id` format is unverified **[inf]** (the `.BinDiff` `file.hash` column is `CHARACTER(40)`, suggesting legacy SHA-1/MD5); v1 refuses non-64-hex ids with the message in §6 rather than comparing a weaker digest. A later slice may accept `md5`/`sha1` by hashing the stored artifact bytes, with a distinct provenance field `binding_digest='md5'` and a UI limitation.
 
@@ -189,6 +189,7 @@ Cache key (SPEC-28 §5.1) = `sha256(["bindiff", cap.version, argv_digest, older_
 | `binexport-wrong-artifact` | PAIR | id ≠ artifact hash | "The {side} .BinExport was exported from a different file than this project's {side} artifact." |
 | `binexport-orientation` | ORIENTATION | ids swapped | "The .BinExport files are swapped: older and newer are reversed." |
 | `binexport-arch-mismatch` | PAIR | architecture names differ | "The two .BinExport files describe different architectures." |
+| `binexport-basis-mixed` | PAIR | one side proven VA, the other proven RVA | "One .BinExport uses virtual addresses and the other subtracted the image base. Export both with the same "Subtract Imagebase" choice." |
 | `workdir-error` | RUN | temp dir/copy/hash mismatch/disk full | "Could not prepare a private working folder ({OS error name})." |
 | `spawn-failed` | RUN | `OSError`/containment failure | "Could not start BinDiff ({reason}); the process could not be contained." |
 | `timeout` | RUN | `reason=='timeout'` | "BinDiff exceeded the {N} s limit and was stopped. Increase the timeout or use smaller inputs." |
@@ -340,3 +341,7 @@ Implemented P1-P5 against fakes; P6 (live run, real pin, real golden) stays open
 The in-process SQLite importer rejects more than 100,000 function rows before allocating match models, more than 256 schema objects, or more than 1,024 function algorithms. Metadata/file queries fetch at most two/three rows to enforce their exact cardinalities. Aggregate function-name characters are capped at 16 Mi characters; algorithm names and the metadata version at 256 characters. SQLite's decoded record length is capped at 1 MiB before reads. These are conservative application import budgets, not native-process memory caps or measured platform RSS guarantees. Exceeding a resource budget returns `PT-SECONDARY-LIMIT`, never a truncated successful set.
 
 Final output size is rechecked before hashing or preservation, including output written between supervision polls. Post-exit directory listing, stat, or hash failures return `PT-SECONDARY-RUN`, kind `output-invalid`; no result is published and private work directories are cleaned. A database changed or unreadable during input hashing is a typed input error. Missing/unreadable `secondary import-bindiff` input is rejected before opening the project or creating its raw preservation directory.
+
+### Address-basis check (2026-12-24)
+
+`BinDiffAdapter` reads the PE layout of the two project artifacts (hash-verified bytes) and passes it to C3 acceptance as `pe_layout`, so `BinExportSummary.address_basis` is known for PE artifacts. `bind_pair` refuses a proven `va`/`rva` mix before BinDiff starts. `EngineRun.provenance['binexport_address_basis']` (additive) records `older=<va|rva|unknown>,newer=<va|rva|unknown>`; a summary without the field counts as `unknown`.

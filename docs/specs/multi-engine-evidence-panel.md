@@ -598,7 +598,7 @@ Pin status (`{pin}`) compares `Capability.version` with the measured pin `8 (@56
 | `binexport-same-file`, `same_file_twice` | The same .BinExport was chosen for both sides. Choose one export of the older file and one of the newer file. |
 | `binexport-arch-mismatch` | The two .BinExport files describe different processor architectures, so they cannot be a patch pair. |
 | `binexport-unbound`, `executable_id_md5/empty/other` | The {side} .BinExport {does not record a SHA-256 of its source file / records only an MD5 hash of its source file, not a SHA-256 / records no hash of its source file / records an id that is not a SHA-256 of its source file}, so PatchTrace cannot check that it belongs to this project. Re-export it with an exporter that records SHA-256 (Ghidra does), or tick the confirmation below if you exported it from exactly this file yourself. |
-| `address_basis_mixed` | One file uses virtual addresses and the other subtracted the image base. Export both with the same "Subtract Imagebase" choice. |
+| `binexport-basis-mixed`, `address_basis_mixed` | One file uses virtual addresses and the other subtracted the image base. Export both with the same "Subtract Imagebase" choice. |
 | `binexport-too-large`, `too_large` | The {side} .BinExport is larger than the 256 MiB limit. |
 | `memory_cap`, `record_too_large`, `count_cap:*` | The {side} .BinExport exceeds a size or record-count limit of the checker. |
 | `unreadable`, `not_regular_file`, `empty_file`, `file_changed_during_read` | could not be opened / is not a regular file / is empty / changed while it was being read |
