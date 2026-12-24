@@ -170,6 +170,7 @@ Note = _text(200, 1)
 Tier = Literal['M', 'A', 'B', 'C', 'W']
 Card = Literal['1:1', '1:N', 'N:1', 'N:M', 'non-exclusive']
 Decision = Literal['matched', 'tentative', 'candidate', 'contested', 'ambiguous', 'older-only', 'newer-only', 'unknown']
+GROUP_KINDS = ('duplicate', 'icf', 'inlined-into', 'outlined-from')  # what the ladder does not pair 1:1 (04 s7)
 Materiality = Literal['unchanged', 'cosmetic', 'material', 'review', 'unknown', 'not-applicable']
 ChannelId = Literal['C0', 'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8']
 ChannelState = Literal['equal', 'differs', 'unavailable', 'not-applicable']

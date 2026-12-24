@@ -142,6 +142,7 @@ Within one blocked bucket (<= L-24 functions per side): in-house similarity `s(a
 - ICF: one function carrying several alias names on one side whose names map to several functions on the other -> group `icf` (N:1); materiality (05) `review` ("fold set changed"), never added/removed (R04 s6).
 - Inline/outline hints (R05 F11): an older-only function whose >= 2 rare blocks (`h1`, >= 4 instructions) all occur inside one matched newer function -> group `inlined-into` (tier C); symmetric `outlined-from`. Partial containment -> hint `moved-or-inlined` only.
 - Leftovers: `older-only` / `newer-only` with reason `no-unique-evidence` (default), `tiny`, `oversize`, `thunk-unresolved`.
+- Rows (2026-12-24, `ladder/6`): every function that a group keeps out of a pair becomes a one-sided observation, like a leftover (A-29): one tier-W atom with step = group kind, class E-UNKNOWN and, as `native` text, the reason and the size of the group or the address of the host, plus a `NodeRecord`. The host of `inlined-into` / `outlined-from` is no member; it has its own pair. Until then only a counter (`ladder-groups-not-shown:<groups>`) reported them, in a result that said `complete`; an IR-only result had no row for these functions. A group is not passed on as a `SourceGroup`: that would take its functions away from the pairs of other sources. Imports and externals stay counted (`ladder-leftovers-not-shown:<kind>`).
 
 ## 8. Failure modes
 

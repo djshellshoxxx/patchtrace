@@ -171,10 +171,12 @@ PASSES: tuple[PassSpec, ...] = (
 # datamap 4 / C4 2 (2026-12-24, 05 s2.7 rule 5(i)): a callee pair that the call graph derived from one caller
 # alone is no evidence about that caller. `getB` -> `getA` was paired from the retargeted call and then proved
 # the call unchanged.
+# arbiter 4 (2026-12-24, A-29): a function that the ladder keeps in a group has the hint `ladder-group:<kind>`, not
+# `one-sided-by:pt-ladder`: the ladder saw possible partners or a possible host.
 CHANNEL_VERSIONS: tuple[tuple[str, int], ...] = (
     ('C0', 1), ('C1', 2), ('C2', 3), ('C3', 1), ('C4', 2), ('C4n', 1), ('C5', 1), ('C5t', 1), ('C6', 1),
     ('C8', 1),
-    ('align', 2), ('arbiter', 3), ('canon', 2), ('datamap', 4), ('eh-eq', 1),
+    ('align', 2), ('arbiter', 4), ('canon', 2), ('datamap', 4), ('eh-eq', 1),
     ('ghidriff-adapter', 3))
 PROOF_VERSIONS: tuple[tuple[str, int], ...] = (
     ('COS-ADDR/1', 2), ('COS-LAYOUT/1', 3), ('COS-PSEUDO/1', 3), ('UNCH/1', 2))

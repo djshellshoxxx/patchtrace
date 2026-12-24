@@ -198,6 +198,16 @@ def facts_lines(facts: ChangeFacts | None) -> list[str]:
 
 MANUAL_GROUP = 'manual-group:'      # the arbiter's hints on the rows an analyst claim decides (02 s10 item 5)
 MANUAL_ONE_SIDED = 'manual-one-sided'
+LADDER_GROUP = 'ladder-group:'      # the arbiter's hint on a row whose function the ladder keeps in a group (04 s7)
+GROUP_REASON: dict[str, str] = {
+    'duplicate': 'Several functions have the same code (addresses ignored), so none is chosen as the partner of this '
+                 'one.',
+    'icf': 'The two builds spread the names of this function over different functions, as when a linker folds identical '
+           'functions. No single pairing is chosen.',
+    'inlined-into': 'The distinctive code blocks of this function also occur in one function of the newer build. It '
+                    'may have been inlined there. This is a hint, not a finding.',
+    'outlined-from': 'The distinctive code blocks of this function also occur in one function of the older build. It '
+                     'may have been split off from it. This is a hint, not a finding.'}
 
 
 def _analyst_claim(match: UnifiedMatch) -> str | None:
@@ -231,6 +241,10 @@ def reason_text(match: UnifiedMatch) -> str:
         strength = match.contest.strength if match.contest else 'unknown'
         against = len(match.contest.against) if match.contest else 0
         return f'{strength.capitalize()} contest: {against} piece(s) of evidence pair an endpoint differently.'
+    if decision in ('older-only', 'newer-only'):
+        kinds = (h.removeprefix(LADDER_GROUP) for h in match.hints if h.startswith(LADDER_GROUP))
+        if (group := next((GROUP_REASON[k] for k in kinds if k in GROUP_REASON), None)) is not None:
+            return group
     return DECISION_MEANING[decision]
 
 
