@@ -43,7 +43,7 @@ class Navigator(Protocol):
 class AdvisoryRuleView(Protocol):
     """The rule inputs used by pilot; a CSAF IntelligenceReport also satisfies this view.
 
-    Retained CVRF context supplies these fields without inventing CSAF source metadata.
+    Retained KB context supplies these fields without inventing CSAF source metadata.
     Applicability and field observations travel through the existing AdvisoryContext.
     """
 

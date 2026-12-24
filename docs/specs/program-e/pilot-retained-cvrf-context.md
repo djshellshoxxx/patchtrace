@@ -27,10 +27,11 @@ freshness were not reverified. Imported authenticity remains unestablished.
 - `capture(service, enrichment, project=None, budget=...) -> ContextSnapshot`: reads only the
   already-owned project store. The result contains immutable validated current heads,
   plain warnings, and `digest: str | None` for the retained context state.
-- `ContextSnapshot.cves`: sorted eligible CVRF CVEs. An unavailable snapshot supplies
-  none; unavailable evidence is unknown, never a negative assertion.
+- `ContextSnapshot.cves`: sorted CVEs with a usable card (CVRF, or CSAF where no CVRF card
+  exists; amendment of 2026-12-24 below). An unavailable snapshot supplies none;
+  unavailable evidence is unknown, never a negative assertion.
 - `fallback_facts_ids(snapshot, csaf_cves, selected)`: exact recorded source SHA-256
-  values behind selected CVRF fallback cards. CSAF overlap contributes no CVRF vote.
+  values behind the selected fallback cards. Stored CSAF overlap contributes no vote.
 - `available_cves(snapshot, csaf_cves, csaf_readable=...)`: shared pure universe for
   collection and stored-result comparison. Both helpers accept `csaf_readable=False`
   to suppress fallback when the CSAF universe could not be fully read.
@@ -193,3 +194,48 @@ cover each variable text column, UTF-8/NUL byte accounting, aggregate multiple r
 and acceptance exactly at the complete selected-row budget with refusal one byte
 below it. Preserve the independent metadata-budget failures separately from the
 earlier storage-class qualification.
+
+## CSAF cards and CVEs without a usable card (2026-12-24 amendment)
+
+The KB feature shows the CSAF card of a CVE when only CSAF states a fix for the selected
+product, and no card when the fix rows are disputed between documents. Pilot read only
+CVRF cards, so such a CVE left the Leads without a word while the advisory channel said
+that no eligible context was retained.
+
+**CSAF cards.** A retained CSAF card is fallback context under the same admission,
+integrity, revision and precedence rules as a CVRF card, with its own recorded source
+digest, its native pointers (for example `/vulnerabilities/0/cwe/id`), the observation
+reference kind `csaf-card-fact` and the hypothesis basis `explicit-csaf-cwe`. It is a card
+of a stored investigation, not an advisory of the project's CSAF store: it carries no
+product mapping, no applicability and no code-locality anchor. Its gate is `unverified`,
+or `asserted` under the explicit analyst assumption, and never `applies`. The project's
+own CSAF store still takes precedence for every CVE it lists.
+
+**One card per CVE.** A CVRF card is used where one exists. A CSAF card of another
+retained context then adds no observation, source or vote; if both state a CWE and the two
+differ, the context says so. Disagreeing CVRF cards still withhold the whole fallback.
+Disagreeing CSAF cards withhold only their own CVE, because CSAF documents are separate
+sources and not revisions of one month.
+
+**No silent omission.** `ContextSnapshot.left_out` lists each CVE a current context names
+without a card and one fixed reason: every vendor fix row is disputed; the card has no
+exact place in its source document; the documents have no advisory text for it; the
+retained CSAF cards disagree; or no card is recorded. The reason is derived from the
+unknowns that `kbcorrelation.context.build_bundle` records; only the CVE identifier is
+taken from such a line, never other text. A CVE that is only mentioned in advisory text
+was not selected and is not listed. For a CVE that no other context and no stored CSAF
+advisory covers:
+
+- it gets no CVE context, no gate and no lead, and an assumption cannot give it one;
+- the advisory channel is `partial` when other CVEs are usable, else `not-run` (`failed`
+  when a newer context withdrew an earlier card, as before), with the CVE and the reason;
+- the assessment's `limitations` name the CVEs, at most three per reason and then a count,
+  and say that this is unknown and not a negative result. This alone does not make the
+  result `partial`: the code evidence and every listed CVE were assessed;
+- the desktop shows the channel reason below the "No advisory is loaded" text;
+- naming it with `--cve` stays exit code 4 and states the reason (`kb-context-no-card`).
+  The reason of the newest context goes before the general withdrawal message.
+
+When another context or the CSAF store does cover the CVE, its context records the
+disagreement among its limitations. A gate from stored CSAF is not changed by it: that
+advisory was matched to these two files, and the retained context was not.

@@ -97,7 +97,9 @@ class LocalizeInputs(Protocol):
     ledger entries of every source that repeats the CWE. `advisory` may also offer `status() -> ChannelStatus` (the
     stored-advisory adapter does); without it the advisory channel is `available` when contexts exist, else `not-run`.
     Its optional `kb_link_digest` identifies retained project context; absent means no KB context was read.
-    Its optional `gate_version` is the version of the logic behind the gates; absent means not stated."""
+    Its optional `gate_version` is the version of the logic behind the gates; absent means not stated.
+    Its optional `limitations()` names CVEs no advisory context could be made for; the result says so and is
+    not partial because of it, since it covers every CVE it lists."""
     project_id: str
     revision: int
     older_sha256: str
@@ -394,6 +396,11 @@ def _inputs_record(inputs: LocalizeInputs, config: PilotConfig, contexts: Sequen
         raise _invalid('The identity inputs of the sources are malformed', 'inputs-invalid') from exc
 
 
+def _advisory_notes(inputs: LocalizeInputs) -> list[str]:
+    stated = getattr(inputs.advisory, 'limitations', None)
+    return [clean_line(line) for line in stated()] if callable(stated) else []
+
+
 def _limitations(channels: Mapping[str, ChannelStatus], outcomes: Iterable[_Outcome], gaps: Iterable[str]) -> list[str]:
     """One plain line for everything that makes a result partial: an unusable channel, a source that was missing for a
     CVE, and whatever a limit cut. No line means a complete result."""
@@ -442,7 +449,8 @@ def _abstained(inputs: LocalizeInputs, record: PilotInputs, channels: Mapping[st
     reason = (f'The pairing channel is {pairing.state}, so there is no candidate function pair.'
               if pairing.state not in _USABLE else 'There is no candidate function pair.')
     ranking = _Ranking(cves=[_counted(c, None, ()) for c in contexts])
-    return _assessment(inputs, record, channels, ranking, {}, [reason], (), 'abstained', created)
+    return _assessment(inputs, record, channels, ranking, {}, [reason, *_advisory_notes(inputs)], (),
+                       'abstained', created)
 
 
 def _localize(inputs: LocalizeInputs, config: PilotConfig, cancel: threading.Event, registry: OriginRegistry,
@@ -471,8 +479,9 @@ def _localize(inputs: LocalizeInputs, config: PilotConfig, cancel: threading.Eve
                                          ('queue-cut', any(o.queue_cut for o in ranking.outcomes)),
                                          ('observations-cut', any(o.trimmed for o in ranking.outcomes))) if hit]
     lines = _limitations(channels, ranking.outcomes, ranking.gaps)
-    return _assessment(inputs, record, channels, ranking, {**run.pool, **work.extra}, lines, limits_hit,
-                       'partial' if lines else 'complete', created)
+    return _assessment(inputs, record, channels, ranking, {**run.pool, **work.extra},
+                       [*_advisory_notes(inputs), *lines], limits_hit, 'partial' if lines else 'complete',
+                       created)
 
 
 def localize(inputs: LocalizeInputs, config: PilotConfig, cancel: threading.Event, *,

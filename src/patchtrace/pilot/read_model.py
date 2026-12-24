@@ -48,6 +48,7 @@ L5 = 'Leads could not be prepared: {code}: {message}. The stored comparison and 
 L6 = 'These leads are out of date: {changed}. They are shown for reference only.'
 L7 = ('No advisory is loaded. Leads use code evidence only and are not matched to a CVE. Import an advisory to rank '
       'by fit.')
+L7_RETAINED = 'Advisory context kept with this project was not used: {reason}.'
 L8 = 'Too many rows to display ({n}). Narrow the filter.'
 GATE_TEXT = MappingProxyType({
     'not-applicable': 'The advisory says these builds are not affected by {cve}, or the newer build is still '
@@ -143,11 +144,19 @@ def _context(context: CveContext) -> Context:
                    context.gate == 'not-applicable')
 
 
+def _no_advisory(assessment: PilotAssessment) -> tuple[str, ...]:
+    """L7, and why the KB context the project does hold gives no CVE to rank by."""
+    reason = next((c.reason for c in assessment.channels if c.channel == 'advisory'), None)
+    if assessment.inputs.kb_link_digest is None or reason is None:
+        return (L7,)
+    return L7, L7_RETAINED.format(reason=clip(reason, 200))
+
+
 def contexts_of(assessment: PilotAssessment) -> tuple[Context, ...]:
     """KEV-listed CVEs first, then by identifier; the code-evidence-only list closes the combo, or is the only entry."""
     ordered = sorted(assessment.cves, key=lambda c: (c.kev.state != 'listed', c.cve))
     found = tuple(_context(c) for c in ordered)
-    code_only = Context(None, NO_ADVISORY, (L7,) if not found else (), None, '', False)
+    code_only = Context(None, NO_ADVISORY, _no_advisory(assessment) if not found else (), None, '', False)
     return (*found, code_only) if found else (code_only,)
 
 

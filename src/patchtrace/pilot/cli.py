@@ -293,6 +293,9 @@ def _nothing_to_rank(args, command: str, exc: PilotError) -> int:
     empty = {'result_id': None, 'leads': [], 'cves': [], 'channels': [], 'limitations': [exc.message]}
     if exc.reason == 'no-run':
         return _none(args, command, empty | {'status': 'abstained'}, NO_RUN)
+    if exc.reason == 'kb-context-no-card':
+        return _none(args, command, empty | {'status': 'complete'}, f'{exc.message}. That is unknown, not a '
+                     'negative result; `patchtrace intelligence import` can add a CSAF advisory for it')
     return _none(args, command, empty | {'status': 'complete'}, f'{exc.message}; import it with '
                  '`patchtrace intelligence import` first')
 
