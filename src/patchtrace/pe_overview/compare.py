@@ -5,6 +5,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any
 
+from ._common import exact_text, shown_text
 from .labels import embedded_label
 from .metadata import PeMetadata
 from .models import FieldComparison, PeOverview, SectionInfo
@@ -28,6 +29,7 @@ WX_FIELD = 'Writable and executable sections'
 EXPORT_NAMES_FIELD = 'Export names in one file only'
 EXPORT_NAMES_SRC = 'export name table only; ordinal-only exports have no name and are not compared'
 MAX_EXPORT_DELTA_NAMES = 50  # per side
+ALIKE = 'names shown alike differ in characters that are not displayed'
 _INCOMPLETE_SECTIONS = frozenset({'section_count_over_cap', 'section_table_truncated'})
 
 
@@ -49,7 +51,11 @@ def _dir_present(ov: PeOverview, name: str) -> str | None:
 
 
 def _dll_names(ov: PeOverview) -> list[str] | None:
-    return None if ov.imports is None else sorted({d.name.lower() for d in ov.imports.dlls})
+    """Lower-cased names as they are in the file, in display order; pass through `shown_text` to show them."""
+    if ov.imports is None:
+        return None
+    return sorted({exact_text(d.name, d.name_hex).lower() for d in ov.imports.dlls},
+                  key=lambda n: (shown_text(n), n))
 
 
 def _imports_absent(ov: PeOverview) -> bool:
@@ -61,15 +67,15 @@ def _import_reason(old: PeOverview, new: PeOverview) -> str:
     a, b = set(_dll_names(old) or ()), set(_dll_names(new) or ())
     parts = []
     if b - a:
-        parts.append('added: ' + ', '.join(sorted(b - a)))
+        parts.append('added: ' + ', '.join(sorted(map(shown_text, b - a))))
     if a - b:
-        parts.append('removed: ' + ', '.join(sorted(a - b)))
+        parts.append('removed: ' + ', '.join(sorted(map(shown_text, a - b))))
     return '; '.join(parts) or 'same DLL set'
 
 
 # --- section layout ---------------------------------------------------------------------------------------------
 
-_SectionKey = tuple[str, int]  # (name, occurrence of that name)
+_SectionKey = tuple[str, int]  # (name as in the file, occurrence of that name)
 
 
 def _sections(ov: PeOverview) -> dict[_SectionKey, SectionInfo] | None:
@@ -79,13 +85,14 @@ def _sections(ov: PeOverview) -> dict[_SectionKey, SectionInfo] | None:
     seen: dict[str, int] = {}
     out = {}
     for s in ov.sections:
-        seen[s.name] = seen.get(s.name, 0) + 1
-        out[s.name, seen[s.name]] = s
+        name = exact_text(s.name, s.name_hex)
+        seen[name] = seen.get(name, 0) + 1
+        out[name, seen[name]] = s
     return out
 
 
 def _section_label(key: _SectionKey) -> str:
-    name = key[0] or '(unnamed)'
+    name = shown_text(key[0]) or '(unnamed)'
     return name if key[1] == 1 else f'{name}#{key[1]}'
 
 
@@ -107,6 +114,24 @@ def _is_wx(s: SectionInfo) -> bool:
 def _wx_names(ov: PeOverview) -> str | None:
     found = _sections(ov)
     return None if found is None else _join(tuple(_section_label(k) for k, s in found.items() if _is_wx(s)))
+
+
+def _exact_sections(ov: PeOverview) -> list[str]:
+    return [exact_text(s.name, s.name_hex) for s in ov.sections or ()]
+
+
+def _exact_pdb_path(ov: PeOverview) -> str | None:
+    return ov.codeview and exact_text(ov.codeview.pdb_path, ov.codeview.pdb_path_hex)
+
+
+# Rows that show names: what is compared besides the displayed text, so that sanitising cannot hide a change.
+_IDENTITIES: dict[str, Callable[[PeOverview], Any]] = {
+    **dict.fromkeys(('Section names', 'Section sizes (virtual/raw)', RVA_FIELD, RAW_FIELD, CHARS_FIELD),
+                    _exact_sections),
+    WX_FIELD: lambda ov: [k for k, s in (_sections(ov) or {}).items() if _is_wx(s)],
+    'Imported DLLs': _dll_names,
+    'PDB path': _exact_pdb_path,
+}
 
 
 def _offset_delta(attr: str) -> Callable[[SectionInfo, SectionInfo], str | None]:
@@ -170,12 +195,13 @@ def _export_set(ov: PeOverview, side: str) -> tuple[frozenset[str] | None, str]:
         return None, f'{side} file: exports could not be read (status {ov.status})'
     if info.truncated:
         return None, f'{side} file: export table was cut short (safety limit or unreadable data)'
-    return frozenset(info.names), ''
+    hexes = info.names_hex or (None,) * len(info.names)
+    return frozenset(exact_text(n, h) for n, h in zip(info.names, hexes, strict=True)), ''
 
 
 def _name_list(names: frozenset[str]) -> str:
-    ordered = sorted(names, key=lambda n: (n.casefold(), n))
-    text = _join(tuple(ordered[:MAX_EXPORT_DELTA_NAMES]))
+    ordered = sorted(names, key=lambda n: (shown_text(n).casefold(), shown_text(n), n))
+    text = _join(tuple(map(shown_text, ordered[:MAX_EXPORT_DELTA_NAMES])))
     hidden = len(ordered) - MAX_EXPORT_DELTA_NAMES
     return f'{text} (+{hidden} more not shown)' if hidden > 0 else text
 
@@ -193,6 +219,8 @@ def _export_names(older: PeOverview, newer: PeOverview) -> FieldComparison:
     reason = f'{len(added)} added, {len(removed)} removed (older to newer)'
     if max(len(added), len(removed)) > MAX_EXPORT_DELTA_NAMES:
         reason += f'; lists show the first {MAX_EXPORT_DELTA_NAMES} names per side'
+    if set(map(shown_text, added)) & set(map(shown_text, removed)):
+        reason += f'; {ALIKE}'
     return FieldComparison(EXPORT_NAMES_FIELD, _name_list(removed), _name_list(added), 'changed', reason,
                            EXPORT_NAMES_SRC)
 
@@ -227,7 +255,7 @@ def _rows() -> list[tuple[str, str, Callable[[PeOverview], str | None]]]:
         (RAW_FIELD, SECT, _per_section(lambda s: f'{s.raw_offset:#x}')),
         (CHARS_FIELD, SECT, _per_section(lambda s: f'{s.characteristics:#010x} ({_flag_list(s.characteristics)})')),
         (WX_FIELD, SECT, _wx_names),
-        ('Imported DLLs', IMPORT, lambda o: _join(tuple(_dll_names(o))) if _dll_names(o) is not None else (
+        ('Imported DLLs', IMPORT, lambda o: _join(tuple(map(shown_text, _dll_names(o)))) if _dll_names(o) is not None else (
             '(none)' if _imports_absent(o) else None)),
         ('Imported function count', IMPORT, lambda o: None if o.imports is None else str(o.imports.total_functions)),
         ('Export count', EXPORT, lambda o: None if o.exports is None else str(o.exports.count)),
@@ -258,12 +286,17 @@ def compare_overviews(older: PeOverview, newer: PeOverview) -> tuple[FieldCompar
             out.append(FieldComparison(name, sa, sb, 'unavailable',
                                        f'not available in {" and ".join(missing)} file '
                                        f'(status: older {older.status}, newer {newer.status})', provenance))
-        elif sa == sb:
-            out.append(FieldComparison(name, sa, sb, 'unchanged', 'identical values', provenance))
         else:
-            explain = _REASONS.get(name)
-            reason = explain(older, newer) if explain else 'values differ'
-            out.append(FieldComparison(name, sa, sb, 'changed', reason, provenance))
+            identity = _IDENTITIES.get(name)
+            hidden = sa == sb and identity is not None and identity(older) != identity(newer)
+            if sa == sb and not hidden:
+                out.append(FieldComparison(name, sa, sb, 'unchanged', 'identical values', provenance))
+            else:
+                explain = _REASONS.get(name)
+                reason = explain(older, newer) if explain else 'values differ'
+                if hidden:
+                    reason += f'; {ALIKE}'
+                out.append(FieldComparison(name, sa, sb, 'changed', reason, provenance))
         if name == 'Export count':
             out.append(_export_names(older, newer))
     return tuple(out)

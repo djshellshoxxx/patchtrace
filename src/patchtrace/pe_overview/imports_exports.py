@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import struct
 
-from ._common import Ctx
+from ._common import Ctx, altered_hex, clean_text
 from .models import ExportsInfo, ImportDll, ImportsInfo, SectionMap
 
 
@@ -30,17 +30,26 @@ def _readable(smap: SectionMap, rva: int, want: int) -> int:
 
 
 def _name_at(ctx: Ctx, smap: SectionMap, rva: int) -> tuple[str, bool] | None:
+    found = _raw_name_at(ctx, smap, rva)
+    return None if found is None else (clean_text(found[0]), found[1])
+
+
+def _raw_name_at(ctx: Ctx, smap: SectionMap, rva: int) -> tuple[bytes, bool] | None:
     if rva == 0:                                    # RVA 0 is the DOS header, never a name (issue #105 BUG-PE-2)
         return None
     available = _readable(smap, rva, ctx.limits.max_name_length + 1)
     if not available:
         return None
-    return ctx.cstring(_span(smap, rva, available), available)
+    return ctx.cstring_bytes(_span(smap, rva, available), available)
 
 
 def _read_span(ctx: Ctx, smap: SectionMap, rva: int, length: int) -> bytes:
     off = _span(smap, rva, length)
     return ctx.read(off, length) if off is not None else b''
+
+
+def _parallel(altered: dict[int, str], length: int) -> tuple[str | None, ...]:
+    return tuple(map(altered.get, range(length))) if altered else ()
 
 
 def parse_imports(ctx: Ctx, smap: SectionMap, rva: int, plus: bool) -> ImportsInfo | None:
@@ -78,13 +87,15 @@ def parse_imports(ctx: Ctx, smap: SectionMap, rva: int, plus: bool) -> ImportsIn
         seen_desc.add(key)
         index += 1
         total_dlls += 1
-        named = _name_at(ctx, smap, name_rva)
+        named = _raw_name_at(ctx, smap, name_rva)
+        dll_hex = None
         if named is None:
             ctx.warn('import_rva_out_of_file', 'an import DLL name RVA is not backed by file data')
             dll_name = f'<unreadable name @ {name_rva:#x}>'
         else:
-            dll_name = named[0]
+            dll_name, dll_hex = clean_text(named[0]), altered_hex(named[0])
         funcs: list[str] = []
+        altered: dict[int, str] = {}
         count = 0
         dll_trunc = False
         thunk_rva = oft or ft
@@ -122,13 +133,15 @@ def parse_imports(ctx: Ctx, smap: SectionMap, rva: int, plus: bool) -> ImportsIn
                     dll_trunc = True
                     break
                 seen_names.add(name_ptr)
-                fname = _name_at(ctx, smap, name_ptr + 2)
-                funcs.append(fname[0] if fname else f'<unreadable @ {name_ptr:#x}>')
+                fname = _raw_name_at(ctx, smap, name_ptr + 2)
+                if fname and (exact := altered_hex(fname[0])):
+                    altered[len(funcs)] = exact
+                funcs.append(clean_text(fname[0]) if fname else f'<unreadable @ {name_ptr:#x}>')
                 if fname is None:
                     ctx.warn('import_rva_out_of_file', 'an import name RVA is not backed by file data')
             count += 1
             total_funcs += 1
-        dlls.append(ImportDll(dll_name, tuple(funcs), count, dll_trunc))
+        dlls.append(ImportDll(dll_name, tuple(funcs), count, dll_trunc, dll_hex, _parallel(altered, len(funcs))))
         if total_funcs >= lim.max_total_names and dll_trunc:
             break
     return ImportsInfo(tuple(dlls), total_dlls, total_funcs, truncated or any(d.truncated for d in dlls))
@@ -152,6 +165,7 @@ def parse_exports(ctx: Ctx, smap: SectionMap, rva: int) -> ExportsInfo | None:
     if truncated:
         ctx.warn('export_names_over_cap', f'{nnames} export names declared; reading {to_read}')
     names: list[str] = []
+    altered: dict[int, str] = {}
     i = 0
     while i < to_read:
         ctx.check()
@@ -163,16 +177,18 @@ def parse_exports(ctx: Ctx, smap: SectionMap, rva: int) -> ExportsInfo | None:
             break
         got = len(traw) // 4
         for ptr in struct.unpack(f'<{got}I', traw[:got * 4]):
-            fname = _name_at(ctx, smap, ptr)
+            fname = _raw_name_at(ctx, smap, ptr)
             if fname is None:
                 ctx.warn('export_rva_out_of_file', 'an export name RVA is not backed by file data')
                 truncated = True
             else:
-                names.append(fname[0])
+                if exact := altered_hex(fname[0]):
+                    altered[len(names)] = exact
+                names.append(clean_text(fname[0]))
                 truncated = truncated or fname[1]  # a cut name may stand for several (PE-8)
         i += got
         if got < batch:
             truncated = True
             ctx.warn('export_rva_out_of_file', 'export name pointer table ends early')
             break
-    return ExportsInfo(dll_name, nfuncs, nnames, tuple(names), truncated)
+    return ExportsInfo(dll_name, nfuncs, nnames, tuple(names), truncated, _parallel(altered, len(names)))

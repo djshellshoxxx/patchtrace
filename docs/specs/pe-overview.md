@@ -137,6 +137,14 @@ empty set. The row is `unavailable`, listing nothing, when a side's table could 
 removed. Each side lists at most 50 names, sorted; a longer list ends with `(+N more not shown)` and the reason says
 the list was shortened while keeping the full counts.
 
+Names that sanitising changes (see Sections under Semantics) are compared as they are in the file and displayed
+sanitised, so a change to a hidden character is not reported as unchanged. This applies to section names (every row
+above and the section names and sizes rows), imported DLL names (case still ignored), imported function names (API
+delta), export names and the PDB path. The row is `changed` even when both displayed values are equal, and its reason
+says that names shown alike differ in characters that are not displayed. The records keep such a name as ASCII hex of
+its bytes (`name_hex`, `functions_hex`, `names_hex`, `pdb_path_hex`), set only when the displayed text is not exact,
+so no record holds hostile text. These optional fields appear in `PeOverview.to_dict()`, which nothing persists.
+
 ## SectionMap rules
 
 Header region (`rva < size_of_headers`) maps 1:1 to file offset 0. In a section, an RVA in

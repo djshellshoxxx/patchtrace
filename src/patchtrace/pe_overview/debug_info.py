@@ -4,7 +4,7 @@ from __future__ import annotations
 import struct
 import uuid
 
-from ._common import Ctx, clean_text
+from ._common import Ctx, altered_hex, clean_text
 from .models import CodeViewInfo, SectionMap
 
 IMAGE_DEBUG_TYPE_CODEVIEW = 2
@@ -40,5 +40,5 @@ def parse_codeview(ctx: Ctx, smap: SectionMap, rva: int, size: int) -> CodeViewI
             path = path[:cap]
         else:
             path = path[:end]
-        return CodeViewInfo(clean_text(path), guid, age)
+        return CodeViewInfo(clean_text(path), guid, age, altered_hex(path))
     return None

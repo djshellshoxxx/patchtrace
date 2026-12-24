@@ -7,6 +7,7 @@ from pe_builder import PeSpec, SectionSpec, build_pe
 
 from patchtrace.artifact_bytes import VerifiedArtifactReader
 from patchtrace.pe_overview import Limits, PeOverview, SectionInfo, compare_overviews, inspect_pe
+from patchtrace.pe_overview.api_delta import compute_api_delta
 from patchtrace.pe_overview.models import DataDirectory, ExportsInfo, PeWarning
 
 RX, RWX, RW = 0x60000020, 0xE0000020, 0xC0000040
@@ -143,3 +144,66 @@ def test_truncated_export_name_marks_the_table_truncated(tmp_path):
     ov = parse(tmp_path, data, 'long.dll', Limits(max_name_length=8))
     assert ov.exports.truncated
     assert rows(ov, ov)[EXP].status == 'unavailable'
+
+
+# -- names that differ only in characters the display replaces -----------------------------------------------------
+
+def pair(tmp_path, make):
+    """Two parses whose names differ only in a control byte (`\\x01` against `\\x02`), both displayed as `?`."""
+    return [parse(tmp_path, build_pe(make(c)), f'{i}.dll') for i, c in enumerate('\x01\x02')]
+
+
+def assert_shown_clean(got):
+    assert not any(c in r.older + r.newer + r.reason for r in got.values() for c in '\x01\x02')
+
+
+def test_export_names_hidden_by_sanitising_are_still_compared(tmp_path):
+    old, new = pair(tmp_path, lambda c: PeSpec(exports=('x', ['f' + c, '?mangled@@'])))
+    got = rows(old, new)
+    assert (got[EXP].status, got[EXP].older, got[EXP].newer) == ('changed', 'f?', 'f?')
+    assert got[EXP].reason == ('1 added, 1 removed (older to newer); '
+                               'names shown alike differ in characters that are not displayed')
+    assert rows(old, old)[EXP].status == 'unchanged'
+    assert_shown_clean(got)
+
+
+def test_section_names_hidden_by_sanitising_are_still_compared(tmp_path):
+    old, new = pair(tmp_path, lambda c: PeSpec(sections=[SectionSpec('.a' + c, characteristics=RWX)]))
+    got = rows(old, new)
+    for field in ('Section names', 'Section sizes (virtual/raw)', *SECTION_ROWS):
+        assert got[field].status == 'changed' and got[field].older == got[field].newer, field
+        assert 'not displayed' in got[field].reason, field
+    assert got[RVA].reason.startswith('only in older: .a?; only in newer: .a?')
+    assert all(rows(old, old)[f].status == 'unchanged' for f in ('Section names', *SECTION_ROWS))
+    assert_shown_clean(got)
+
+
+def test_import_dll_names_hidden_by_sanitising_are_still_compared(tmp_path):
+    old, new = pair(tmp_path, lambda c: PeSpec(imports={f'K{c}.dll': ['f']}))
+    row = rows(old, new)['Imported DLLs']
+    assert (row.status, row.older, row.newer) == ('changed', 'k?.dll', 'k?.dll')
+    assert row.reason.startswith('added: k?.dll; removed: k?.dll') and 'not displayed' in row.reason
+    changes = compute_api_delta(older=old, newer=new).changes
+    assert sorted((c.change, c.dll, c.name) for c in changes) == [('added', 'k?.dll', 'f'), ('removed', 'k?.dll', 'f')]
+
+
+def test_imported_function_names_hidden_by_sanitising_are_still_compared(tmp_path):
+    old, new = pair(tmp_path, lambda c: PeSpec(imports={'K.dll': ['f' + c]}))
+    delta = compute_api_delta(older=old, newer=new)
+    assert delta.status == 'changed'
+    assert sorted((c.change, c.dll, c.name) for c in delta.changes) == [
+        ('added', 'k.dll', 'f?'), ('removed', 'k.dll', 'f?')]
+    assert compute_api_delta(older=old, newer=old).status == 'unchanged'
+
+
+def test_dll_name_case_still_ignored_for_hidden_characters(tmp_path):
+    old = parse(tmp_path, build_pe(PeSpec(imports={'K\x01.DLL': ['f']})), 'u.exe')
+    new = parse(tmp_path, build_pe(PeSpec(imports={'k\x01.dll': ['f']})), 'l.exe')
+    assert rows(old, new)['Imported DLLs'].status == 'unchanged'
+    assert compute_api_delta(older=old, newer=new).status == 'unchanged'
+
+
+def test_pdb_path_hidden_by_sanitising_is_still_compared(tmp_path):
+    old, new = pair(tmp_path, lambda c: PeSpec(rsds=(bytes(16), 1, f'a{c}.pdb')))
+    row = rows(old, new)['PDB path']
+    assert (row.status, row.older, row.newer) == ('changed', 'a?.pdb', 'a?.pdb') and 'not displayed' in row.reason
