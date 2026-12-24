@@ -92,6 +92,14 @@ selected support atom can name either member of an indistinguishable mirror
 twin pair; support component and strength are invariant. Regression coverage
 includes the real 64-atom cap and bounded dense mirror properties.
 
+Analyst attribution (2026-12-24): the reason a row shows for its decision (`read_text.reason_text`, 07 s4) names
+the analyst whenever an analyst claim decided it. Manual group rows and manual one-sided rows carry no `support`,
+so they are recognised by the arbiter's `manual-group:<category>` / `manual-one-sided` hint together with a tier M
+atom of source `manual` in the row; a hint without that atom proves nothing and the row keeps the automatic text. An
+analyst's split, merged or ambiguous group is never explained as tier B corroboration or shared engine evidence, and
+an inferred engine group never claims an analyst decision. The text is derived when shown: no stored field changes
+and results of earlier versions get the corrected reason too.
+
 Never averages, sums or ranks native scores across sources; never treats a missing atom as a vote (absent sources leave `support` shorter, nothing else); never converts counts of agreeing sources into a number shown to users; never lets a model override `contested` (SPEC-28 calibration s9.5). Display level is read from `calibration.policy.display_level()` and is `'ordinal'` today; a future validated artifact for a unified profile may add bands through the read model only (C-09). Tests: `test_fusion_never_emits_numbers`, `test_absent_source_is_not_a_vote`, `test_weak_contest_still_contested`, `test_two_ghidra_derived_sources_are_one_component`, `test_same_class_never_corroborates_across_components` (Ghidriff ExactMnemonics + `pt-bytes` P08 -> `tentative`), `test_manual_row_accepted_with_contest_shown`, `test_greedy_matching_keeps_every_against_atom`, `test_one_sided_observation_never_contests`.
 
 ### 1.5 How the L1 false-positive rate is bounded
