@@ -362,18 +362,12 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
                                        ('waitid', 'P_PID', 'WEXITED', 'WNOHANG', 'WNOWAIT'))
     if os.name != 'nt' and not peek_exit:
         raise OSError('PT-BACKEND: safe process supervision requires POSIX waitid with WNOWAIT')
-    if os.name == 'nt':
-        child = _windows_process(argv, cwd, env, separate_streams, memory_limit_bytes)
-    else:
-        if signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN:
-            # The kernel then reaps children itself and Popen reports every exit status (even a crash) as 0.
-            raise OSError('PT-BACKEND: SIGCHLD is ignored by this process, so child exit statuses would be lost; '
-                          'restore it with signal.signal(signal.SIGCHLD, signal.SIG_DFL)')
-        child = subprocess.Popen(list(argv), cwd=cwd, env=dict(env), shell=False,
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE if separate_streams else subprocess.STDOUT,
-                                 start_new_session=True, bufsize=0,
-                                 preexec_fn=_posix_preexec(memory_limit_bytes))
+    if os.name != 'nt' and signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN:
+        # The kernel then reaps children itself and Popen reports every exit status (even a crash) as 0.
+        raise OSError('PT-BACKEND: SIGCHLD is ignored by this process, so child exit statuses would be lost; '
+                      'restore it with signal.signal(signal.SIGCHLD, signal.SIG_DFL)')
+    child = None
+    readers: list[threading.Thread] = []
     tail, err_tail = bytearray(), bytearray()
     totals = {'out': 0, 'err': 0}
     last_output_at: float | None = None
@@ -392,11 +386,6 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
         except (OSError, ValueError):
             pass
 
-    readers = [threading.Thread(target=collect, args=(child.stdout, tail, log_limit, 'out'),
-                                name='patchtrace-log', daemon=True)]
-    if separate_streams:
-        readers.append(threading.Thread(target=collect, args=(child.stderr, err_tail, stderr_limit, 'err'),
-                                        name='patchtrace-err', daemon=True))
     # POSIX invariant (TB-09): the group is signalled only while its leader is unreaped. A reaped leader's pid can
     # be recycled, and killpg would then reach an unrelated group. So the exit is observed without reaping (WNOWAIT
     # leaves the zombie holding the pid), the group is killed, and only then does wait() reap. Unsupported POSIX
@@ -440,8 +429,21 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
             pass  # Observation cannot change child supervision, exit status, or failure evidence.
 
     try:
-        # Everything after the spawn is covered by the `finally`: a failed memory cap, a reader thread that
-        # cannot start (thread exhaustion) or an interrupt must not leave the child tree running or its pipes open.
+        # The `finally` covers everything from the spawn on: a failed memory cap, a reader thread that cannot start
+        # (thread exhaustion) or an interrupt must not leave the child tree running or its pipes open.
+        if os.name == 'nt':
+            child = _windows_process(argv, cwd, env, separate_streams, memory_limit_bytes)
+        else:
+            child = subprocess.Popen(list(argv), cwd=cwd, env=dict(env), shell=False,
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE if separate_streams else subprocess.STDOUT,
+                                     start_new_session=True, bufsize=0,
+                                     preexec_fn=_posix_preexec(memory_limit_bytes))
+        readers.append(threading.Thread(target=collect, args=(child.stdout, tail, log_limit, 'out'),
+                                        name='patchtrace-log', daemon=True))
+        if separate_streams:
+            readers.append(threading.Thread(target=collect, args=(child.stderr, err_tail, stderr_limit, 'err'),
+                                            name='patchtrace-err', daemon=True))
         if os.name != 'nt' and memory_limit_bytes is not None:
             _posix_prlimit(child, memory_limit_bytes)
         for reader in readers:
@@ -506,17 +508,17 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
         return ProcessResult(returncode, log, reason, err, peak, log_raw, err_raw, out_total, err_total,
                              elapsed_seconds, activity_elapsed(elapsed_seconds, output_at))
     finally:
-        try:
-            terminate()
-        finally:  # a failing kill must not leak the Job/process handles or the pipes
-            if os.name != 'nt':
-                try:
-                    child.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    pass  # Already reported above; do not mask the primary error.
-            if os.name == 'nt':
-                child.close()
-            streams = [child.stdout, child.stderr][:len(readers)]
-            for reader, stream in zip(readers, streams, strict=True):
-                if not reader.is_alive():
-                    stream.close()
+        if child is not None:
+            try:
+                terminate()
+            finally:  # a failing kill must not leak the Job/process handles or the pipes
+                if os.name != 'nt':
+                    try:
+                        child.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        pass  # Already reported above; do not mask the primary error.
+                if os.name == 'nt':
+                    child.close()
+                for index, stream in enumerate((child.stdout, child.stderr)):
+                    if stream is not None and not (index < len(readers) and readers[index].is_alive()):
+                        stream.close()

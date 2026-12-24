@@ -142,6 +142,28 @@ def test_cancel_stops_a_running_job_and_pending_jobs_never_spawn(tmp_path, proje
     assert spawns(counter) == 1                      # the second job was cancelled before it was spawned
 
 
+def test_an_interrupt_cancels_the_other_job_instead_of_waiting_for_it(tmp_path, project):
+    """Ctrl+C reaches the thread that collects results; the tool that still runs must stop, not run to its timeout."""
+    setup, _counter = capa_setup(tmp_path, project)
+    cancel, both, waited, first = threading.Event(), threading.Barrier(2), [], []
+
+    def fake_run(argv, **options):
+        if threading.current_thread().name.startswith('patchtrace-tool'):  # a job; the probes run on this thread
+            if both.wait(20) == 0:
+                waited.append(options['cancel'].wait(20))  # this job runs until somebody cancels it
+            else:
+                first.append(options['cancel'].is_set())
+        return runner.run_process(argv, **options)
+
+    def interrupt(_result):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        runner.run_tools(request(project, setup, max_parallel=2), tool_store(project), cancel, runner=fake_run,
+                         on_result=interrupt)
+    assert first == [False] and waited == [True] and cancel.is_set()
+
+
 def test_oversize_output_is_a_limit_failure(tmp_path, project, monkeypatch):
     monkeypatch.setitem(runner.DEFAULT_LIMITS, 'capa', ToolLimits(1000, 4096))
     setup, _counter = capa_setup(tmp_path, project)

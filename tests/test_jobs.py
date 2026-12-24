@@ -662,6 +662,26 @@ def test_failure_between_spawn_and_supervision_still_kills_the_child(tmp_path, m
     assert heartbeat_stopped(beat), 'the child never started, or kept running after run_process raised'
 
 
+def test_interrupt_right_after_the_spawn_kills_the_child_and_closes_its_pipes(tmp_path, monkeypatch):
+    """Ctrl+C or a termination signal can arrive before any reader thread object exists."""
+    beat = tmp_path / 'beat'
+    real_thread, pipes = threading.Thread, []
+
+    def interrupted(*args, **kwargs):
+        if kwargs.get('name') == 'patchtrace-log':
+            pipes.append(kwargs['args'][0])
+            assert wait_for(lambda: beat.exists() and beat.stat().st_size > 0), 'the child never started'
+            raise KeyboardInterrupt
+        return real_thread(*args, **kwargs)
+
+    monkeypatch.setattr(threading, 'Thread', interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        execute(tmp_path, heartbeat_code(beat), timeout=30)
+    monkeypatch.undo()
+    assert heartbeat_stopped(beat), 'the child never started, or kept running after run_process raised'
+    assert len(pipes) == 1 and pipes[0].closed
+
+
 @pytest.mark.parametrize('limit', [1 << 62, 1 << 64, 1 << 80])
 def test_memory_limit_outside_the_rlimit_range_is_rejected_before_spawn(tmp_path, limit):
     """prlimit() raises OverflowError (not OSError) for huge values, after the child is already running."""
