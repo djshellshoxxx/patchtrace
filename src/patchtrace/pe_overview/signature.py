@@ -37,6 +37,7 @@ from .der import (
 )
 from .models import (
     CertificateSummary,
+    CertificateTable,
     Limits,
     PeOverview,
     SignatureInfo,
@@ -68,6 +69,7 @@ _NAME_KEYS = {'2.5.4.3': 'CN', '2.5.4.10': 'O', '2.5.4.11': 'OU', '2.5.4.6': 'C'
 _COMMON_NAME = '2.5.4.3'
 _MAX_DN = 512
 _MAX_TIMESTAMPS = 8
+TABLE_UNREADABLE = 'signature_table_unreadable'
 
 
 @dataclass(slots=True)
@@ -93,21 +95,58 @@ class _Parsed:
 
 def verify_embedded(reader: VerifiedArtifactReader, overview: PeOverview,
                     cancel: Callable[[], bool] | None = None, limits: Limits = DEFAULT_LIMITS) -> tuple[SignatureInfo, ...]:
-    """Every embedded signature of `reader`, nested ones flattened after their parent. Never raises for file
-    content; on cancellation the signatures read so far are returned without a digest verdict."""
+    """Every embedded signature of `reader`, nested ones flattened after their parent. An empty result means that the
+    file has no certificate table; a part of the table that cannot be read is one more `malformed` item. Never raises
+    for file content; on cancellation the signatures read so far are returned without a digest verdict."""
     table = overview.certificates
     if table is None or not table.present or not table.entries:
-        return ()
+        return unread_signatures(overview)
     ctx = Ctx(reader, cancel, limits)
     parsed: list[_Parsed] = []
     try:
         for index, entry in enumerate(table.entries):
             ctx.check()
             parsed.extend(_read_entry(ctx, index, entry))
+        if not _read_completely(ctx, table):
+            parsed.append(_unread(len(table.entries), 'malformed'))
         digests = _digests(ctx, overview, {p.algorithm for p in parsed if p.structure == 'ok'}, parsed)
     except Cancelled:
         return tuple(_freeze(p, {}) for p in parsed)
     return tuple(_freeze(p, digests) for p in parsed)
+
+
+def unread_signatures(overview: PeOverview) -> tuple[SignatureInfo, ...]:
+    """What the headers alone say: nothing without a certificate table, one `malformed` item for a table that is there
+    and gave no entry, one `unread` item when the headers end before the directory entry of the table."""
+    if overview.status == 'not_pe':
+        return ()
+    entry = overview.directory('Security')
+    if entry is not None:
+        state = 'unread' if overview.status == 'cancelled' else 'malformed'
+        return (_freeze(_unread(0, state), {}),) if entry.present else ()
+    known = overview.data_directories is not None and not any(
+        w.code == 'optional_header_truncated' for w in overview.warnings)
+    return () if known else (_freeze(_unread(0, 'unread'), {}),)
+
+
+def _unread(index: int, structure: str) -> _Parsed:
+    return _Parsed(index, 0, structure, warnings=[TABLE_UNREADABLE])
+
+
+def _read_completely(ctx: Ctx, table: CertificateTable) -> bool:
+    """Whether the entries fill the declared table. Zero bytes after the last entry are padding."""
+    last = table.entries[-1]
+    position = last.offset + ((last.length + 7) & ~7)
+    end = table.file_offset + table.size
+    if position + 8 > end:
+        return True
+    while position < end:
+        ctx.check()
+        block = ctx.read(position, min(ctx.limits.chunk, end - position))
+        if not block or block.count(0) != len(block):
+            return False
+        position += len(block)
+    return True
 
 
 def _read_entry(ctx: Ctx, index: int, entry) -> list[_Parsed]:
@@ -369,7 +408,8 @@ def _ranges(ctx: Ctx, overview: PeOverview) -> list[tuple[int, int]] | None:
     """File ranges that make up the Authenticode digest, or None when the headers cannot say."""
     table = overview.certificates
     if table is None or overview.size_of_headers is None or overview.sections is None \
-            or overview.optional_magic not in ('PE32', 'PE32+'):
+            or overview.optional_magic not in ('PE32', 'PE32+') \
+            or table.file_offset + table.size > overview.size:  # a cut table: its size says no longer where it starts
         return None
     pointer = ctx.read(0x3C, 4)
     if len(pointer) < 4:
@@ -435,4 +475,4 @@ def _freeze(item: _Parsed, digests: dict[str, str]) -> SignatureInfo:
         signature_math=_math_state(item.math), warnings=tuple(warnings))
 
 
-__all__ = ['verify_embedded']
+__all__ = ['TABLE_UNREADABLE', 'unread_signatures', 'verify_embedded']

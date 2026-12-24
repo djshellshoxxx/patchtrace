@@ -205,7 +205,7 @@ class SignatureInfo:
     """
     index: int
     nested_depth: int
-    structure: str  # ok | malformed | unsupported_type
+    structure: str  # ok | malformed | unsupported_type | unread (the headers do not say whether there is a table)
     digest_algorithm: str  # sha1 | sha256 | sha384 | sha512 | md5 | unknown
     digest_claimed_hex: str | None
     digest_computed_hex: str | None

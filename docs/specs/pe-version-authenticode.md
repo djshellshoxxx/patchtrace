@@ -129,14 +129,31 @@ Metadata cache version 4 preserves older rows as history. Current inspection
 reparses verified bytes because an older result could report an unqualified
 version block. Only complete results qualify for reuse under §7.6.
 
-All additive. New frozen slotted dataclasses in `pe_overview/models.py`; `PeOverview` gains optional fields defaulting to `None` or `()`. Persisted metadata-cache JSON carries `overview_version: 4` (constant `OVERVIEW_VERSION`); the public metadata shape is unchanged.
+Metadata cache version 5 (2026-12-24) does the same for version 4 results, which
+could say "Not signed" for a file whose certificate table is there but cannot be
+read. The empty `signatures` tuple now means only that the file has no certificate
+table. Otherwise:
+
+- a table without a readable entry, or with bytes that are no entry after its last
+  readable one, gives one more item with `structure: malformed`. This covers a file
+  cut inside the table, a damaged `WIN_CERTIFICATE` length, more entries than the
+  cap, and a failed certificate or signature stage. Zero bytes after the last entry
+  are padding;
+- when the optional header ends before the directory entry of the table, nobody can
+  say whether there is a signature: one item with `structure: unread`;
+- both items carry the warning `signature_table_unreadable`, and the metadata has
+  the same warning, so its status is `partial` and it is never cached;
+- the digest is not computed when the declared table ends after the file, because
+  the hashed range depends on the size of the table.
+
+All additive. New frozen slotted dataclasses in `pe_overview/models.py`; `PeOverview` gains optional fields defaulting to `None` or `()`. Persisted metadata-cache JSON carries `overview_version: 5` (constant `OVERVIEW_VERSION`); the public metadata shape is unchanged.
 
 ### 7.1 Models
 
 - `ResourceSummary`: `present`, `types: tuple[ResourceTypeCount]` (`type_id`, `type_name`, `entries`), `total_nodes`, `truncated`.
 - `VersionInfo`: `fixed: FixedFileInfo | None` (`file_version`, `product_version` as 4-tuples, `file_flags`, `file_os`, `file_type`), `translations: tuple[str, ...]` (e.g. `'040904B0'`), `strings: tuple[VersionTable, ...]` (`lang_codepage`, `values: tuple[tuple[str, str], ...]`, `truncated`), `rva`, `size`, `fixed_vs_string_mismatch`.
 - `ManifestInfo`: `encoding`, `size`, `assembly_identity` (`name`, `version`, `processor_architecture`, `type`), `requested_execution_level`, `ui_access`, `supported_os` (GUIDs plus name from a fixed table), `dependent_assemblies`, `long_path_aware`, `dpi_awareness`, `active_code_page`, `status` in `ok | rejected_doctype | too_large | not_xml | absent`.
-- `SignatureInfo` (one per `WIN_CERTIFICATE`; nested signatures flattened with `nested_depth`): `index`, `nested_depth`, `structure` (`ok | malformed | unsupported_type`), `digest_algorithm` (`sha1 | sha256 | sha384 | sha512 | md5 | unknown`), `digest_claimed_hex`, `digest_computed_hex`, `digest_match: bool | None`, `weak_digest`, `signers`, `certificates`, `timestamps`, `signature_math: 'not_evaluated'`, `chain` (`not_evaluated` or a WinVerifyTrust status), `revocation` (`not_checked | checked_cache | checked_online`).
+- `SignatureInfo` (one per `WIN_CERTIFICATE`; nested signatures flattened with `nested_depth`): `index`, `nested_depth`, `structure` (`ok | malformed | unsupported_type | unread`), `digest_algorithm` (`sha1 | sha256 | sha384 | sha512 | md5 | unknown`), `digest_claimed_hex`, `digest_computed_hex`, `digest_match: bool | None`, `weak_digest`, `signers`, `certificates`, `timestamps`, `signature_math: 'not_evaluated'`, `chain` (`not_evaluated` or a WinVerifyTrust status), `revocation` (`not_checked | checked_cache | checked_online`).
 - `SignerInfo`: `issuer_cn`, `issuer_dn`, `serial_hex`, `subject_cn`, `subject_dn`, `not_before`, `not_after` (ISO UTC from the certificate), `eku_code_signing`, `digest_alg`, `signature_alg_oid`, `signer_cert_found`.
 - `TimestampClaim`: `kind` (`rfc3161 | ms_countersignature`), `claimed_time_utc`, `token_structure_ok`, fixed `note` "Claimed by the signature container; its signature and chain were not verified."
 - `CatalogResult` (Windows): `state` (`present_trusted_no_revocation_check | present_untrusted | absent | not_checked | unavailable`), `catalog_name` (basename, cleaned), `hresult`.
@@ -144,7 +161,7 @@ All additive. New frozen slotted dataclasses in `pe_overview/models.py`; `PeOver
 
 ### 7.2 Warning codes (added to the pe-overview list)
 
-`resource_dir_out_of_file`, `resource_depth_exceeded`, `resource_cycle`, `resource_nodes_over_cap`, `resource_data_out_of_file`, `version_unparseable`, `version_over_cap`, `version_strings_over_cap`, `manifest_over_cap`, `manifest_doctype_rejected`, `manifest_not_xml`, `signature_der_invalid`, `signature_der_over_cap`, `signature_unsupported_type`, `signature_digest_unsupported`, `signature_certs_over_cap`, `signature_nested_over_cap`, `signature_digest_mismatch`, `digest_skipped_large`.
+`resource_dir_out_of_file`, `resource_depth_exceeded`, `resource_cycle`, `resource_nodes_over_cap`, `resource_data_out_of_file`, `version_unparseable`, `version_over_cap`, `version_strings_over_cap`, `manifest_over_cap`, `manifest_doctype_rejected`, `manifest_not_xml`, `signature_der_invalid`, `signature_der_over_cap`, `signature_unsupported_type`, `signature_digest_unsupported`, `signature_certs_over_cap`, `signature_nested_over_cap`, `signature_digest_mismatch`, `signature_table_unreadable`, `digest_skipped_large`.
 
 ### 7.3 Limits (added to `Limits`)
 
@@ -152,7 +169,7 @@ All additive. New frozen slotted dataclasses in `pe_overview/models.py`; `PeOver
 
 ### 7.4 Closed label set (UI and export)
 
-Row "Signature (embedded)": `Not signed`; `Signature present, structure unreadable`; `Signature present, digest does NOT match file`; `Signature present, digest matches file; trust not evaluated on this platform`; on Windows the existing `trusted_no_revocation_check` text. Row "Catalog": `Not checked`, `Catalog signature present (no revocation check)`, `No catalog signature found`. Test `test_label_set_is_closed` enumerates them.
+Row "Signature (embedded)": `Not signed`; `Signature present, structure unreadable`; `Signature unknown, file headers unreadable` (`structure: unread`, 2026-12-24); `Signature present, digest does NOT match file`; `Signature present, digest matches file; trust not evaluated on this platform`; on Windows the existing `trusted_no_revocation_check` text. Row "Catalog": `Not checked`, `Catalog signature present (no revocation check)`, `No catalog signature found`. Test `test_label_set_is_closed` enumerates them.
 
 ### 7.5 Trust and network policy
 

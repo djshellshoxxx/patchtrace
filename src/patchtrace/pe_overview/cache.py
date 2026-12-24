@@ -17,8 +17,9 @@ from .resources import DEFAULT_RESOURCE_LIMITS
 
 KIND = 'pe-metadata'
 # Version 2 may contain entity-expanded manifest facts. Version 3 may report
-# unbacked VERSIONINFO tails as complete. Older rows remain historical evidence.
-OVERVIEW_VERSION = 4
+# unbacked VERSIONINFO tails as complete. Version 4 may report a certificate table
+# that could not be read as "no signature". Older rows remain historical evidence.
+OVERVIEW_VERSION = 5
 TRUST_MODES = ('offline', 'cache', 'online')
 
 
