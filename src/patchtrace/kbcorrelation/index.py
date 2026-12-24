@@ -190,14 +190,17 @@ def _revision_heads(documents: Iterable[ImportedDocument]) -> frozenset[str]:
 
 def _card_consensus(docs: Iterable[ImportedDocument], active: frozenset[str], cves: set[str]
                     ) -> tuple[tuple[CveCard, ...], tuple[str, ...], tuple[str, ...]]:
-    """Keep agreeing vendor facts by CVE/source kind; never pick a conflicting active snapshot's metadata."""
+    """Keep agreeing vendor facts by CVE/source kind; never pick a conflicting active snapshot's metadata. The CVRF
+    and CSAF cards stay apart, and different stated CWEs are reported with a document of each."""
     groups: dict[tuple[str, str], list[CveCard]] = {}
+    stating: dict[tuple[str, str], set[tuple[str, str]]] = {}
     contributors: set[str] = set()
     for doc in docs:
         if doc.doc_id in active:
             for card in doc.cards:
                 if card.cve in cves:
                     groups.setdefault((card.cve, card.source_kind), []).append(card)
+                    stating.setdefault((card.cve, card.source_kind), set()).add((doc.source.kind, doc.doc_id))
                     contributors.add(doc.doc_id)
     cards, warnings = [], []
     for (cve, kind), group in sorted(groups.items()):
@@ -210,6 +213,11 @@ def _card_consensus(docs: Iterable[ImportedDocument], active: frozenset[str], cv
         if conflict:
             warnings.append(f'CARD_FACT_CONFLICT: {cve} {kind} active source cards disagree on '
                             f'{", ".join(conflict)}; conflicting facts were withheld')
+    for cve in sorted({cve for cve, _kind in groups}):
+        rows = [card for card in cards if card.cve == cve and card.stated_cwe]
+        if len({card.stated_cwe for card in rows}) > 1:
+            sides = ', '.join(f'{card.stated_cwe} in {_named_docs(stating[cve, card.source_kind], 1)}' for card in rows)
+            warnings.append(f'CARD_SOURCE_CONFLICT: {cve} active sources state different CWEs: {sides}')
     return tuple(cards), tuple(warnings), tuple(sorted(contributors))
 
 

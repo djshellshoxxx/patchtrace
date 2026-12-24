@@ -85,6 +85,23 @@ from older keys; this is an internal identity version, not a wire bundle schema 
 version-1 bundles remain readable and are not rewritten. Raw cards, source-kind separation, revision selection,
 and saved investigation scope remain unchanged.
 
+### Card choice between source kinds (2026-12-24)
+
+A context shows one card per CVE and must not pick it silently:
+- With a selected product, the card of a source kind that has an undisputed fix row for that product comes before one
+  that has none. Without a selected product, or when both or neither qualify, CVRF comes before CSAF.
+- When both kinds have such a row (for any product if none is selected) and state different CWEs, the CWE is withheld
+  from the card, its field references and the explicit hypothesis. No kind wins by its name.
+- Otherwise the shown card keeps its CWE. In both cases the unknowns carry the `CARD_SOURCE_CONFLICT` line of
+  [SPEC-31-B](31-B-msrc-reverse-index.md) B4, which names both sources, and one sentence on what is shown.
+- If only a card from a source without a fix for the selected product can be bound to JSON fields, it is shown and the
+  unknowns say that this source states no fix for the product.
+- Component hints use the same choice and cite a fix row of the chosen source kind.
+
+The key policy stays at version 3. The inputs the key names (admitted edges, source documents, rules) already bind
+both sides of the conflict, and a reader recomputes the key of a stored bundle with the current version, so a new
+version would refuse every retained version-3 context. Stored bundles are never rewritten.
+
 ### Card field attribution
 
 Every new context card's CVE, title and stated CWE must carry source-bound field references: document ID,

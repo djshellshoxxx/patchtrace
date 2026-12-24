@@ -28,7 +28,7 @@ from .acquire import AcquirePlan, AcquirePort, build_plan, row_for, target_row_m
 from .acquire import acquire_pair as run_acquire
 from .acquisition_evidence import EvidenceLimitError, make_evidence
 from .cli_index import IndexPorts, load_index
-from .context import ContextBundle, RulesPort, build_bundle, vulnerability_pointer
+from .context import ContextBundle, RulesPort, build_bundle, card_kind, choose_cards, vulnerability_pointer
 from .contracts import (
     HARD_BLOCKS,
     AnalystDecision,
@@ -534,9 +534,11 @@ class KbService:
         refs: dict[str, SourceRef] = {}
         for cve in cves:
             look = index.lookup_cve(cve, scope=scope, scope_id=rev.selected_scope_id, now=self._now())
-            cards += look.cards[:1]
+            chosen = choose_cards(look, index, rev.selected_scope_id).cards[:1]  # the card the context prefers
+            cards += chosen
             if look.edges:
-                edge = look.edges[0]
+                edge = next((e for e in look.edges for c in chosen if card_kind(index, e) == c.source_kind),
+                            look.edges[0])
                 refs[cve] = SourceRef(doc_id=edge.ref.doc_id, pointer=vulnerability_pointer(edge.ref.pointer),
                                       assertion='advisory_fact')
         return cards, refs

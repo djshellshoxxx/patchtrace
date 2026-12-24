@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from typing import Annotated, Protocol
 
 from pydantic import Field, model_validator
@@ -25,6 +26,7 @@ from .contracts import (
     Contract,
     Coverage,
     CveCard,
+    KbCveEdge,
     Lead,
     Record,
     SearchScope,
@@ -44,7 +46,7 @@ HOOKS = ('kb.meaning.coverage', 'kb.meaning.hypothesis', 'kb.meaning.kev', 'kb.m
 LIMITATION = ('The context records what advisory documents state and which checks could not be made; it does not '
               'show that any changed function addresses a vulnerability.')
 APPLICABILITY = 'unknown (no loaded document states applicability to these two files)'
-STATED_CONFLICTS = ('CARD_FACT_CONFLICT:', 'SOURCE_STATUS_CONFLICT:')
+STATED_CONFLICTS = ('CARD_FACT_CONFLICT:', 'CARD_SOURCE_CONFLICT:', 'SOURCE_STATUS_CONFLICT:')
 _VULN = re.compile(r'^(/vulnerabilities/[0-9]+)')
 
 
@@ -141,6 +143,31 @@ def vulnerability_pointer(pointer: str) -> str:
     return match.group(1) if match else '/'
 
 
+def card_kind(index: ReverseIndex, edge: KbCveEdge) -> str:
+    """The card source kind ("cvrf" or "csaf") of the document an edge cites."""
+    return 'csaf' if index.get(edge.ref.doc_id).source.kind == 'csaf' else 'cvrf'
+
+
+@dataclass(frozen=True)
+class CardChoice:
+    """The cards of one CVE lookup, best first; never the only record of a disagreement (the lookup warns)."""
+    cards: tuple[CveCard, ...]
+    stating: frozenset[str]  # source kinds with an undisputed fix row in the lookup
+    cwe_withheld: bool
+
+
+def choose_cards(lookup: Lookup, index: ReverseIndex, scope_id: str | None) -> CardChoice:
+    """With a selected product, a source that states a fix for it comes before one that does not; then CVRF before
+    CSAF. When both state the fix but different CWEs there is no winner: the CWE is withheld from both cards."""
+    stating = frozenset(card_kind(index, edge) for edge in lookup.edges)
+    cards = sorted(lookup.cards, key=lambda c: (scope_id is not None and c.source_kind not in stating,
+                                                c.source_kind != 'cvrf', c.source_kind))
+    withheld = len({c.stated_cwe for c in cards if c.stated_cwe and c.source_kind in stating}) > 1
+    if withheld:
+        cards = [c.model_copy(update={'stated_cwe': None}) if c.source_kind in stating else c for c in cards]
+    return CardChoice(tuple(cards), stating, withheld)
+
+
 def _conflict_doc_ids(lookup: Lookup) -> set[str]:
     """Both sides of every status conflict: the raw bytes behind a displayed contradiction are kept."""
     return {doc_id for c in lookup.status_conflicts for doc_id in (c.fix.doc_id, *(s.doc_id for s in c.statuses))}
@@ -182,11 +209,11 @@ def build_bundle(*, investigation_id: str, base_revision: int, lead: Lead, cves:
                             'interpretation was made.' if lookup.disputed else
                             f'{cve} has no advisory text in the loaded documents; no interpretation was made.')
             continue
-        # Prefer CVRF, then CSAF, but do not let an unlocatable XML/duplicate-row card hide a bindable card.
-        candidates = sorted(lookup.cards, key=lambda item: (item.source_kind != 'cvrf', item.source_kind))
+        # Do not let an unlocatable XML/duplicate-row card hide a bindable card.
+        choice = choose_cards(lookup, index, scope_id)
         bound = None
         missing_by_kind = {}
-        for candidate in candidates:
+        for candidate in choice.cards:
             candidate_card, refs, missing = bind_consensus(
                 candidate, (index.get(doc_id) for doc_id in lookup.card_doc_ids))
             if candidate_card is not None:
@@ -199,6 +226,14 @@ def build_bundle(*, investigation_id: str, base_revision: int, lead: Lead, cves:
                             f'the CVE was left out of the context ({details or "no source card"})')
             continue
         card, refs, missing = bound
+        if choice.cwe_withheld:
+            unknowns.append(f'{cve}: no CWE is shown, because the sources that state its fix disagree.')
+        elif card.stated_cwe and any(w.startswith('CARD_SOURCE_CONFLICT:') for w in lookup.warnings):
+            unknowns.append(f'{cve}: the CWE shown is the {card.source_kind} statement; the other source states '
+                            'another one.')
+        if scope_id is not None and card.source_kind not in choice.stating:
+            unknowns.append(f'{cve}: the card comes from a {card.source_kind} source that states no fix for the '
+                            'selected product.')
         if missing:
             unknowns.append(f'CARD_FACT_SOURCE_MISSING: {cve} {", ".join(missing)} has no complete JSON '
                             'field provenance; unavailable fields were withheld')

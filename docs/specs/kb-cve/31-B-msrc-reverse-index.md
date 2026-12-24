@@ -162,6 +162,12 @@ matching is added.
   both documents, and the edge-set digest and context key change because the disputed row has another edge id.
 - A conflict says that two vendor statements disagree. It says nothing about whether the files are vulnerable or fixed.
 
+Cross-source card conflict (2026-12-24). CVRF and CSAF cards of a CVE stay separate in every lookup. When both state a
+CWE and the values differ, KB and CVE lookups add one `CARD_SOURCE_CONFLICT` line with each value, its source kind and
+the id of a document that states it (then the exact number of further documents). A CWE that only one source states and
+a different title wording are not conflicts. `CARD_FACT_CONFLICT` keeps its meaning: documents of one source kind
+disagree. [SPEC-31-E](31-E-evidence-intent.md) E7 says which card a context may show.
+
 Absence cases:
 - known-no-links: only when all required source release documents in declared window fetched, parsed and indexed; label "No KB/CVE link observed in scanned scope" even then.
 - index-partial: missing/rejected releases or active rate limit.
