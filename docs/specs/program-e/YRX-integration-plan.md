@@ -322,3 +322,52 @@ Test and QA plan:
 | Expectations for series builds | analyst sets them; CSAF/KB applicability is shown separately as "advisory says" |
 | Per-crate licence texts for the 303 Rust crates | ship the SBOM and upstream LICENSE now; the owner decides whether `cargo-about` output is required |
 | A blocked JIT (ACG/EDR): defect or limitation | documented limitation: state R1 with the probe's reason |
+
+## 12. Live backend (design, December 24 UTC; not built)
+`rules.cli.BACKEND` is `None`, so `rules propose` refuses every pair (exit 2, `pair-source-missing`) and the panel and the help pages say so. This section fixes what the `PairBackend` behind it reads. `rules/live.py` (`prepare`, `run_proposal`) already does the import and byte part and only its tests call it: the backend extends it, so that the command and a later panel button share one path.
+
+**Two steps.** *Capture* runs on the thread that owns the project store and returns values only: the match, the run id, the finding, the unified row, `capture_tool_sources(service)`, the build paths. *Open* runs on a worker: it opens both builds with `VerifiedArtifactReader.open_path(path, sha256)`, parses `PeTables` and composes `candidates.Sources`. Neither step writes, runs a tool, starts an analysis or uses the network. The open readers live as long as the proposal, so `Loaded` gets a `close()` that `_propose` calls in a `finally` (an open handle blocks a file replace on Windows). A caller that captured, waited and now stores candidates checks first that the match is still accepted and the artifact hashes are the same, else `PT-RULE-STALE`.
+
+**Where each `PairSource` field comes from.**
+
+| Field | Stored evidence | Missing, or it does not fit |
+|---|---|---|
+| `project_id`, `revision` | the open project, at capture | none |
+| `run_id` | `FunctionMatch.run_id`; it must be `current_run_id(project)` | another run: `PT-RULE-STALE` |
+| `older_sha256`, `newer_sha256` | `Artifact.sha256` by `side`; checked against the bytes when the build is opened | a build that is gone, changed or not a readable PE: `PT-RULE-STALE` (`build-missing`), for both directions, because every rule is tested on both builds |
+| `match_id`, `category` | the `FunctionMatch`, manual corrections included | no such id: `no-such-match`; a category other than modified, added or removed, or more than one function on a side: `not-one-to-one` |
+| `review` | `FunctionMatch.review == 'accepted'` | anything else: `not-accepted` |
+| `materiality` | the verdict of the unified row that has exactly the two RVAs of the pair, when the result is `current` (`unified.pipeline.load_current` with the plan) and the decision is `matched`. A `ghidriff_match_id` of another match rules the row out; a row from a manual correction has none | `unknown`: no result, a stale or damaged one, no such row, a contested or tentative row, `not-applicable` (every added or removed function) |
+| `analyst_confirmed_material` | only `--confirm-material`, or the same question in the panel | `False`. It is never derived from an accepted match, a finding or a note |
+| `finding_id`, `cwe` | the one stored `Finding` whose `match_ids` hold the match, is `accepted` and is not `stale` | none, or more than one: both `None`. A CWE that is not `CWE-<number>` is `None`. Neither is a reason to propose, and neither goes into an export: advisory ids there come only from the decision |
+| `older`, `newer`: `rva` | the address of the `FunctionRecord`, against the image base of the build itself | no address, or one outside the image: `no-address` |
+| `size`, `extent` | `.pdata`: `PeTables.function_extent` (first range) and `function_parts` (chained ranges) | no entry: `unknown`, no size, and so no byte feature. `unified-ir` stays unused in the first slice: a ProgramIR size is a sum of ranges and does not prove one contiguous body |
+| `name` | the `FunctionRecord`, bounded and sanitized | `None`; it stays out of exports by default |
+
+The verdict of the unified engine is not a review. When `materiality` can be `material` without an analyst, the wording of the `elig` gate, of the refusal and of the export header ("reviewed as material") changes with it to say that the stored result classes the change as material; candidates that are already stored keep the text they have.
+
+**Channels.** A channel says what it read for each build: `complete`, `partial` or `unavailable`. Only `complete` may say that something is absent.
+
+| Channel | Evidence and adapter | `partial` | `unavailable` |
+|---|---|---|---|
+| imports | the import tables of both builds, `PeImports` | not used | a table that is truncated or partly unreadable (`None`, never an empty table) |
+| bytes | the executable sections of both builds, `BytesWindows` with `IcedMaskSource` | the exception data names parts that were not read | no iced-x86, no verified extent, bytes the decoder cannot read |
+| strings | the admitted FLOSS runs of both builds, `delta.compute`, `FlossStrings` with the two readers | evidence of that build is `truncated`, or the delta is (it is cut after its last shown change: both builds) | no produced run for a build, runs that are not comparable (another version, profile or options), evidence that failed admission |
+| capabilities | the admitted capa runs, `FunctionPairing` from the current matches and the verified raw matches, `delta.compute`, `CapaCapabilities` with the evidence sets and the import port | evidence of that build is `truncated` | as for strings, or no pairing. Without the raw capa document (`ToolRun.raw_sidecar` of `evidence_run`: a cache hit has none of its own; its bytes must match `stdout_digest`) the capability is offered without API gates |
+| DiE flags | the codes of `delta.quality_flags` from the two admitted DiE sets | none | either set is missing: `flags=None`, "toolchain not checked", not a pass |
+
+`FlossStrings` and `CapaCapabilities` return `complete` for truncated evidence today; the slice that builds the backend changes that first. The image base and the artifact hash in tool evidence must equal those of the build, else the channel is `unavailable`. A stored row that exists but was refused is a note with its reason, not "no run": the analyst can run the tool again. One unusable store never ends a proposal; only the fields in the first table that name an error do.
+
+**Acceptance tests** (synthetic builds of `tests/rules_fixtures.py`, a real project store, no tool started):
+1. `rules propose` on an accepted modified pair with `--confirm-material` stores the same candidates as `live.run_proposal`, `unvetted`, exit 0; without it, and without a current unified verdict, exit 2 and a sentence that names `--confirm-material`.
+2. Each error of the first table has its reason and stores nothing: unknown id, unreviewed, rejected, ambiguous or split match, an older run, a build that was removed, replaced or cut.
+3. A current unified row with the verdict `material` gives candidates that are not `unvetted`. The same row in a stale result, as `contested`, with another RVA or with the id of another match gives `unknown`; so does an added function. A manual correction uses its row by the RVAs.
+4. For each of the six tool sets (three engines, two builds) removed, truncated and corrupted in turn: the coverage, the notes and the flags are as in the second table, the other channels are unchanged, and nothing that depends on the missing set is called `older-only` or `newer-only`.
+5. A cached capa run finds its raw document through `evidence_run`; a changed document gives no API gates and a note.
+6. Two accepted findings for one match give no `finding_id` and no `cwe`; a stale finding is not used; the CWE of a finding is not in the exported header.
+7. A function with chained `.pdata` parts is `partial` in the coverage and in the text; one without `.pdata` gives import, string and capability rules or says why there are none.
+8. Capture is refused on another thread, open touches no database, and after `propose` ends, fails or is cancelled both build files can be renamed (Windows CI).
+9. A project written before this slice opens, proposes and shows its stored rules; a proposal changes no match, review, annotation or stored result.
+10. The texts that say the feature is not there go in the same change: `view_model.NO_PROPOSALS` and `IDLE_HINT`, help pages 28 and 71, `docs/cli-reference.md`, guide pages 12, 16 and 99. `test_nothing_sends_the_analyst_to_a_step_that_always_refuses` fails until then.
+
+Live evidence that only CI or the owner can give: a real Ghidriff run with stored capa, FLOSS and DiE results on Windows, and the frozen command.
