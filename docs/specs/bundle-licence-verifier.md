@@ -20,7 +20,7 @@ The manifest is self-hashed: a bundle whose manifest and files were changed toge
 * `payload/LICENSES/THIRD-PARTY.json` (schema `patchtrace-third-party/1`): at most 2 MiB, same strict JSON, exact field sets.
 * NOTICE.txt at most 2 MiB, SOURCE-OFFER.txt at most 64 KiB, each licence file at most 8 MiB, each dist `RECORD` at most 4 MiB.
 * A file is opened only when its path is in the manifest inventory. Every path component is checked with `lstat`; symbolic links, Windows reparse points and special files are refused and never followed.
-* The directory walk stops above `MAX_MEMBERS` files. At most 200 findings are listed; `finding_count` is the true total.
+* The directory walk is blocked above 2 x `MAX_MEMBERS` entries, counting files, directories and anything else together. At most 200 findings are listed; `finding_count` is the true total.
 
 ## 3. Checks
 
@@ -28,7 +28,7 @@ Finding codes are stable.
 
 | Code | Condition |
 |---|---|
-| `inventory-invalid` | THIRD-PARTY.json is missing, unreadable, oversized, not strict JSON, has unexpected or missing fields, a duplicate component id, or `modified` other than false |
+| `inventory-invalid` | THIRD-PARTY.json is missing, unreadable, oversized, not strict JSON, has unexpected or missing fields, a duplicate component id, `modified` other than false, a `source.sha256` that is not 64 lowercase hex digits, or a `source.url` that is not an `https://` URL |
 | `notice-missing-component` | NOTICE.txt has no `<name> <version>` for a declared component |
 | `not-in-manifest` | a licence, source or notice path used by the inventory is absent from the manifest |
 | `unsafe-path` | such a path is absolute, contains `..` or a backslash, or a licence path is outside `LICENSES/` |
@@ -37,7 +37,7 @@ Finding codes are stable.
 | `empty-file` | a licence, notice, offer or source file has no bytes |
 | `too-large` | a file is over its read bound |
 | `hash-mismatch` | size or SHA-256 of a licence, notice, offer, source or inventory file differs from the manifest, or an in-bundle `source.sha256` does |
-| `offer-mismatch` | SOURCE-OFFER.txt lacks the manifest digest of an in-bundle source, or the URL or digest of an offered source |
+| `offer-mismatch` | SOURCE-OFFER.txt lacks the manifest digest of an in-bundle source, or the URL (as a whole whitespace-delimited word) or digest of an offered source |
 | `version-mismatch` | a component version differs from `manifest.versions`, or the Ghidriff source name from `ghidriff_revision` |
 | `component-absent` | `python`, `ghidra`, `jdk` or `ghidriff` is not declared, or a declared Python distribution has no `dist-info` |
 | `undeclared-component` | see below |
@@ -48,7 +48,7 @@ A component is **undeclared** when any of these holds:
 * a payload top-level entry other than `python`, `ghidra`, `jdk`, `LICENSES`, `SOURCES`, `config`;
 * a file in `config/` other than `runtime-policy.json`, or in `SOURCES/` other than `SOURCE-OFFER.txt` and the declared in-bundle sources;
 * a `LICENSES/<dir>/` whose name is not a declared component id, or a file directly in `LICENSES/` other than `NOTICE.txt`, `THIRD-PARTY.json`, `GPL-3.0.txt`;
-* a `*.dist-info` or `*.egg-info` in the bundled interpreter's `site-packages` that matches no declared component name and version;
+* a `*.dist-info` or `*.egg-info` in the bundled interpreter's `site-packages` that matches no declared component name and version (`site-packages` paths are matched without regard to case for a `windows` bundle);
 * a `site-packages` entry that no declared distribution claims (by name, `top_level.txt` or `RECORD`); `__pycache__` and `README.txt` are ignored.
 
 Only the licence-related files are hashed. Other payload files are checked for presence and type; full-tree hashing stays with the runtime's own bundle verification.
@@ -65,7 +65,7 @@ One JSON object on stdout:
  "finding_count": 0, "findings": [{"code", "path", "detail"}], "error": null}
 ```
 
-Exit 0: no findings. Exit 1: findings. Exit 2: usage error, or blocked (the root or manifest cannot be trusted enough to check against: not a real directory, `manifest.json` or `payload/` missing or linked, invalid manifest, too many files, read error).
+Exit 0: no findings. Exit 1: findings. Exit 2: usage error, or blocked (the root or manifest cannot be trusted enough to check against: not a real directory, `manifest.json` or `payload/` missing or linked, invalid manifest, too many entries, read error).
 
 ## 5. Acceptance
 

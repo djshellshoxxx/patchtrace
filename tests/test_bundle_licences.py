@@ -235,6 +235,28 @@ def test_listed_but_undeclared_component(bundle, capsys, relative):
     assert_finding(bundle, capsys, 'undeclared-component')
 
 
+@pytest.mark.parametrize('site', ['python/lib/site-packages', 'python/LIB/Site-Packages'])
+@pytest.mark.parametrize('relative', ['evil.py', 'evil-1.0.dist-info/METADATA'])
+def test_windows_site_packages_is_matched_whatever_its_case(bundle, capsys, site, relative):
+    put(bundle, f'{site}/{relative}', b'x')
+    assert_finding(bundle, capsys, 'undeclared-component', 'evil')
+
+
+@pytest.mark.parametrize('name,field,value', [
+    ('jdk', 'sha256', 'a'), ('jdk', 'sha256', 'c' * 63), ('jdk', 'sha256', 'g' * 64),
+    ('jdk', 'url', 'h'), ('jdk', 'url', 'http://example.invalid/jdk'), ('jdk', 'url', 'https://'),
+    ('ghidriff', 'sha256', 'a'), ('python', 'url', 'h'), ('jpype1', 'sha256', 'a')])
+def test_source_digest_and_url_must_be_well_formed(bundle, capsys, name, field, value):
+    edit_inventory(bundle, lambda doc: component(doc, name)['source'].update({field: value}))
+    assert_finding(bundle, capsys, 'inventory-invalid')
+
+
+def test_offer_must_quote_the_whole_url(bundle, capsys):
+    edit_inventory(bundle, lambda doc: component(doc, 'jdk')['source'].update(
+        url=component(doc, 'jdk')['source']['url'][:-3]))
+    assert_finding(bundle, capsys, 'offer-mismatch', OFFER)
+
+
 def test_record_claims_extra_site_packages_entries(bundle, capsys):
     site = 'python/Lib/site-packages'
     put(bundle, f'{site}/_jpype.pyd', b'MZ')
@@ -318,8 +340,10 @@ def test_blocked_on_an_oversized_manifest(bundle, capsys, monkeypatch):
     _blocked(bundle, capsys)
 
 
-def test_blocked_on_too_many_files(bundle, capsys, monkeypatch):
-    monkeypatch.setattr(check, 'MAX_ENTRIES', 3)
+def test_blocked_on_too_many_entries_counting_directories(bundle, capsys, monkeypatch):
+    monkeypatch.setattr(check, 'MAX_ENTRIES', sum(1 for _ in bundle.rglob('*')))
+    assert run(bundle, capsys)[0] == 0
+    (bundle / 'payload' / 'ghidra' / 'empty').mkdir()
     _blocked(bundle, capsys)
 
 

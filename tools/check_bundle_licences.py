@@ -41,7 +41,8 @@ COMPONENT_KEYS = {'id', 'name', 'version', 'spdx', 'role', 'upstream_url', 'arti
                   'source', 'modified', 'process_boundary'}
 ARTIFACT_KEYS = {'name', 'sha256', 'size', 'url'}
 SOURCE_NEEDS = {'in-bundle': ('path', 'sha256'), 'offer': ('url', 'sha256'), 'upstream-public': ('url',)}
-SITE_PACKAGES = re.compile(r'^(python/(?:Lib|lib/python3\.\d+)/site-packages)/([^/]+)')
+SITE_PACKAGES = r'^(python/(?:Lib|lib/python3\.\d+)/site-packages)/([^/]+)'
+HTTPS_URL = re.compile(r'https://[^\s/]\S*')
 DIST_DIR = re.compile(r'^([^-]+)-([^-]+)(?:-py[\d.]+)?\.(?:dist|egg)-info$')
 
 
@@ -224,7 +225,7 @@ class _Check:
                 continue
             offer = (self.verify(OFFER, MAX_OFFER_BYTES) or b'').decode('utf-8', errors='replace')
             if source['kind'] == 'offer':
-                if source['url'] not in offer or source['sha256'] not in offer:
+                if source['url'] not in offer.split() or source['sha256'] not in offer:
                     self.add('offer-mismatch', OFFER, f'URL or digest of {name} is not quoted')
                 continue
             path = source['path']
@@ -248,6 +249,8 @@ class _Check:
         ids = {item['id'] for item in components}
         paths = set(self.records) | {path for path, kind in self.disk.items() if kind == 'file'}
         site: dict[str, set[str]] = {}
+        # Windows finds Lib/site-packages under any spelling of its case, so the check must too.
+        folding = re.IGNORECASE if self.manifest['platform'] == 'windows' else 0
         for path in paths:
             parts = path.split('/')
             if parts[0] not in PAYLOAD_TOP or len(parts) == 1:
@@ -261,7 +264,7 @@ class _Check:
                     self.add('undeclared-component', path)
                 elif len(parts) > 2 and parts[1] not in ids:
                     self.add('undeclared-component', f'LICENSES/{parts[1]}', 'licences of no declared component')
-            elif found := SITE_PACKAGES.match(path):
+            elif found := re.match(SITE_PACKAGES, path, folding):
                 site.setdefault(found[1], set()).add(found[2])
         declared = {_dist_name(item['id']): item for item in components if item['id'] not in TREE_COMPONENTS}
         installed: set[str] = set()
@@ -336,6 +339,10 @@ def _component_problem(item: object) -> str:
             and set(source) <= {'kind', 'path', 'url', 'sha256'}
             and all(_text(source.get(key)) for key in SOURCE_NEEDS[source['kind']])):
         return 'invalid source'
+    if 'sha256' in source and not (_text(source['sha256']) and policy.HEX.fullmatch(source['sha256'])):
+        return 'source.sha256 must be 64 lowercase hex digits'
+    if 'url' in source and not (_text(source['url']) and HTTPS_URL.fullmatch(source['url'])):
+        return 'source.url must be an https:// URL'
     return ''
 
 
