@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -63,19 +63,28 @@ def proven_address_basis(addresses: Sequence[int], layout: PeLayout | None) -> A
     return 'unknown' if basis == 'va' and addresses[-1] < layout.size_of_image else basis
 
 
-def artifact_pe_layout(path: Path, sha256: str, cancel: threading.Event) -> PeLayout | None:
-    """ImageBase/SizeOfImage from the artifact's own hash-verified bytes. None when the file is missing, has other
-    bytes or is not a PE image: the basis then stays `unknown`, which never refuses an export."""
+def artifact_pe_layout(path: Path, sha256: str, cancel: threading.Event,
+                       unknown: Callable[[str], None] | None = None) -> PeLayout | None:
+    """ImageBase/SizeOfImage from the artifact's own hash-verified bytes. None when the file is missing, cannot be
+    read, has other bytes or is not a PE image: the basis then stays `unknown`, which never refuses an export, and
+    `unknown` is called with the reason (no path in it)."""
     from ..artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
     from ..pe_overview.headers import read_image_layout
+    layout, why = None, 'no PE image layout'
     try:
         with VerifiedArtifactReader.open_path(path, sha256, cancel=cancel.is_set) as reader:
             layout = read_image_layout(reader)
     except ArtifactBytesError as exc:
         if exc.code == 'cancelled':
             raise err('PT-SECONDARY-CANCEL', 'cancelled') from None
-        return None
-    return None if layout is None else PeLayout(*layout)
+        why = str(exc)
+    except OSError as exc:  # a disk or share that fails while the file is being hashed
+        why = f'unreadable: {exc.strerror or type(exc).__name__}'
+    if layout is not None:
+        return PeLayout(*layout)
+    if unknown is not None:
+        unknown(why)
+    return None
 
 
 def architecture_warning(architecture_name: str, layout: PeLayout | None) -> str | None:

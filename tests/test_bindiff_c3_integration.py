@@ -5,12 +5,15 @@ not live-compatibility evidence (tests/fixtures/binexport/PROVENANCE.json).
 """
 from __future__ import annotations
 
+import errno
 import json
 import threading
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
 
+from patchtrace import artifact_bytes
 from patchtrace.sample import synthetic_pe
 from patchtrace.secondary.bindiff_inputs import AcceptedBinExportLike, bind_pair
 from patchtrace.secondary.cli_bindiff import c3_acceptor
@@ -48,34 +51,67 @@ def test_real_acceptor_output_satisfies_the_c4_protocol_and_binds_the_pair(accep
     assert bound.expected_file_hashes() == (OLDER_SHA, NEWER_SHA)
 
 
-def _bound(tmp_path, accept, newer_file: Path = NEWER_FILE, artifacts=ARTIFACTS):
-    """BinDiffAdapter.bound over real artifact files (None: no file) and the real capped worker."""
+def _adapter(tmp_path, accept, newer_file: Path = NEWER_FILE, artifacts=ARTIFACTS) -> BinDiffAdapter:
+    """A BinDiffAdapter bound over real artifact files (None: no file) and the real capped worker."""
     paths = []
     for name, data in zip(('older.sys', 'newer.sys'), artifacts, strict=True):
         paths.append(tmp_path / name)
         if data is not None:
             paths[-1].write_bytes(data)
     job = EngineJob(*paths, OLDER_SHA, NEWER_SHA, {}, tmp_path, threading.Event(), 60.0)
-    return BinDiffAdapter(older=OLDER_FILE, newer=newer_file, raw_dir=tmp_path / 'raw', acceptor=accept).bound(job)
+    adapter = BinDiffAdapter(older=OLDER_FILE, newer=newer_file, raw_dir=tmp_path / 'raw', acceptor=accept)
+    adapter.bound(job)
+    return adapter
 
 
 def test_adapter_reads_the_address_basis_from_the_artifact_layout(acceptor, tmp_path):
-    assert _bound(tmp_path, acceptor).provenance()['binexport_address_basis'] == 'older=va,newer=va'
+    provenance = _adapter(tmp_path, acceptor).provenance()
+    assert provenance['binexport_address_basis'] == 'older=va,newer=va'
+    assert not [key for key in provenance if key.endswith('_layout_unknown')]
 
 
 def test_adapter_refuses_an_export_with_the_image_base_subtracted(acceptor, tmp_path):
     with pytest.raises(SecondaryError) as info:
-        _bound(tmp_path, acceptor, RVA_FILE)
+        _adapter(tmp_path, acceptor, RVA_FILE)
     assert (info.value.code, info.value.kind, info.value.reason) == (
         'PT-SECONDARY-PAIR', 'binexport-basis-mixed', 'address_basis_mixed')
 
 
-@pytest.mark.parametrize('artifact', [None, b'\x7fELF not a PE image', synthetic_pe(1) + b'changed on disk'],
-                         ids=['missing', 'not-pe', 'other-bytes'])
-def test_undetermined_basis_is_recorded_and_never_refused(acceptor, tmp_path, artifact):
-    """Only verified PE bytes give a layout; without one the basis stays `unknown`, even for an RVA export."""
-    pair = _bound(tmp_path, acceptor, RVA_FILE, (ARTIFACTS[0], artifact))
-    assert pair.provenance()['binexport_address_basis'] == 'older=va,newer=unknown'
+@pytest.mark.parametrize('artifact, why', [
+    (None, 'cannot open input'), (b'\x7fELF not a PE image', 'hash_mismatch'),
+    (synthetic_pe(1) + b'changed on disk', 'hash_mismatch')], ids=['missing', 'not-pe', 'other-bytes'])
+def test_undetermined_basis_is_recorded_and_never_refused(acceptor, tmp_path, artifact, why):
+    """Only verified PE bytes give a layout; without one the basis stays `unknown`, even for an RVA export, and the
+    run says why."""
+    provenance = _adapter(tmp_path, acceptor, RVA_FILE, (ARTIFACTS[0], artifact)).provenance()
+    assert provenance['binexport_address_basis'] == 'older=va,newer=unknown'
+    assert why in provenance['newer_layout_unknown'] and 'older_layout_unknown' not in provenance
+    assert str(tmp_path) not in provenance['newer_layout_unknown']
+
+
+@pytest.fixture
+def failing_disk(monkeypatch):
+    """Every artifact opens, and reading it fails half way, as on a bad sector or a network share that went away."""
+    def fail(error: OSError) -> None:
+        real = artifact_bytes._read_exact
+
+        def read(stream, size, cancel=None):
+            if stream.tell() >= 512:
+                raise error
+            return real(stream, size, cancel)
+        monkeypatch.setattr(artifact_bytes, 'HASH_CHUNK', 256)
+        monkeypatch.setattr(artifact_bytes, '_read_exact', read)
+    return fail
+
+
+@pytest.mark.parametrize('error, why', [(OSError(errno.EIO, 'Input/output error'), 'Input/output error'),
+                                        (OSError('/home/somebody: gone'), 'OSError')], ids=['errno', 'bare'])
+def test_a_read_error_while_hashing_leaves_the_basis_unknown_and_the_run_going(acceptor, tmp_path, failing_disk,
+                                                                               error, why):
+    failing_disk(error)
+    provenance = _adapter(tmp_path, acceptor, RVA_FILE).provenance()
+    assert provenance['binexport_address_basis'] == 'older=unknown,newer=unknown'
+    assert provenance['older_layout_unknown'] == provenance['newer_layout_unknown'] == f'unreadable: {why}'
 
 
 def test_layout_of_real_bytes_only_and_cancel_is_a_cancel(tmp_path):
@@ -85,6 +121,10 @@ def test_layout_of_real_bytes_only_and_cancel_is_a_cancel(tmp_path):
     cancel = threading.Event()
     assert artifact_pe_layout(path, OLDER_SHA, cancel) == PeLayout(0x180000000, 0x2000)
     assert artifact_pe_layout(path, NEWER_SHA, cancel) is None
+    other, reasons = tmp_path / 'other.sys', []
+    other.write_bytes(b'\x7fELF not a PE image')
+    assert artifact_pe_layout(other, sha256(other.read_bytes()).hexdigest(), cancel, reasons.append) is None
+    assert reasons == ['no PE image layout']
     cancel.set()
     with pytest.raises(SecondaryError) as info:
         artifact_pe_layout(path, OLDER_SHA, cancel)
