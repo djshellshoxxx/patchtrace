@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -51,6 +51,7 @@ from .sources.scope import (
 )
 
 REMEDIATION_RELATIONS = ('vendor-remediation', 'vendor-association')
+FIX_ROWS = (*REMEDIATION_RELATIONS, 'disputed')  # a disputed row is a fix that its own document contradicts
 EXIT_BY_STATUS = {'found': 0, 'not_observed': 4, 'partial': 3, 'not_searched': 3}
 
 
@@ -109,6 +110,15 @@ class StatusConflict:
     fix: SourceRef
     fix_kind: str
     statuses: tuple[NegativeStatus, ...]
+
+
+@dataclass(frozen=True)
+class Dispute:
+    """The active documents that keep a product statement from being settled, by reason."""
+    opposing: tuple[str, ...]  # state the opposite for the same product
+    both: tuple[str, ...]  # make the statement, and list both a fix and "not affected" for the product (NEG-08)
+    competing: tuple[str, ...]  # other revisions of the same advisory, order unknown, that do not say the same
+    rows: tuple[str, ...]  # do not agree on a fix row that a lookup disputes, and no other field names one of them
 
 
 @dataclass(frozen=True)
@@ -261,12 +271,12 @@ def _card_consensus(docs: Iterable[ImportedDocument], active: frozenset[str], cv
     for cve in sorted({cve for cve, _kind in groups}):
         rows = [card for card in cards if card.cve == cve and card.stated_cwe]
         if len({card.stated_cwe for card in rows}) > 1:
-            sides = ', '.join(f'{card.stated_cwe} in {_named_docs(stating[cve, card.source_kind], 1)}' for card in rows)
+            sides = ', '.join(f'{card.stated_cwe} in {named_docs(stating[cve, card.source_kind], 1)}' for card in rows)
             warnings.append(f'CARD_SOURCE_CONFLICT: {cve} active sources state different CWEs: {sides}')
     return tuple(cards), tuple(warnings), tuple(sorted(contributors))
 
 
-def _named_docs(docs: Iterable[tuple[str, str]], shown: int = 2) -> str:
+def named_docs(docs: Iterable[tuple[str, str]], shown: int = 2) -> str:
     """`kind doc_id` of the first documents and the exact number left out; keeps a warning under 500 characters."""
     names = sorted(set(docs))
     more = len(names) - shown
@@ -281,7 +291,7 @@ def _status_conflict_warnings(conflicts: Iterable[StatusConflict]) -> tuple[str,
     out = []
     for _key, items in sorted(grouped.items()):
         first = items[0]
-        against = _named_docs((s.kind, s.doc_id) for item in items for s in item.statuses)
+        against = named_docs((s.kind, s.doc_id) for item in items for s in item.statuses)
         out.append(f'SOURCE_STATUS_CONFLICT: {first.cve} {first.kb}: a vendor fix in {first.fix_kind} '
                    f'{first.fix.doc_id}, but not affected in {against}, for {len({i.scope_id for i in items})} '
                    'product scope(s); disputed, not presented as a fix')
@@ -349,6 +359,7 @@ class ReverseIndex:
     def __init__(self) -> None:
         self._docs: dict[str, ImportedDocument] = {}
         self._negatives: tuple[frozenset[str], dict[tuple[str, str], tuple[NegativeStatus, ...]]] | None = None
+        self._conflicts: tuple[frozenset[str], tuple[dict[tuple, frozenset[str]], dict[tuple, str]]] | None = None
 
     # ------------------------------------------------------------------------------------------ contents
 
@@ -357,7 +368,7 @@ class ReverseIndex:
         if doc.doc_id in self._docs:
             return False
         self._docs[doc.doc_id] = doc
-        self._negatives = None
+        self._negatives = self._conflicts = None
         return True
 
     def get(self, doc_id: str) -> ImportedDocument | None:
@@ -375,13 +386,16 @@ class ReverseIndex:
         """The newest revision of each group; revisions whose order is unknown all remain active, never hash-ordered."""
         return _revision_heads(self._docs.values())
 
-    def _revision_conflicts(self, active: frozenset[str]) -> tuple[set[tuple], dict[tuple, str]]:
-        """Disputed edge keys, and the label of every group with several active revisions, across ALL source inputs."""
+    def _revision_conflicts(self, active: frozenset[str]) -> tuple[dict[tuple, frozenset[str]], dict[tuple, str]]:
+        """Disputed edge keys with the active revisions of their group, and the label of every group with several active
+        revisions, across ALL source inputs. Kept until a document is added: a context asks per CVE and side."""
+        if self._conflicts is not None and self._conflicts[0] == active:
+            return self._conflicts[1]
         groups: dict[tuple, list[ImportedDocument]] = {}
         for doc in self._docs.values():
             if doc.doc_id in active:
                 groups.setdefault(_group_key(doc), []).append(doc)
-        conflicted, ambiguous = set(), {}
+        conflicted, ambiguous = {}, {}
         for group, docs in groups.items():
             if len(docs) < 2:
                 continue
@@ -389,7 +403,10 @@ class ReverseIndex:
             per_doc = [{(edge.kb, edge.cve, edge.scope_id, edge.relation) for edge in doc.edges
                         if edge.relation in REMEDIATION_RELATIONS} for doc in docs]
             all_keys = set.union(*per_doc)
-            conflicted.update((group, *key) for key in all_keys if any(key not in rows for rows in per_doc))
+            revisions = frozenset(doc.doc_id for doc in docs)
+            conflicted.update(((group, *key), revisions) for key in all_keys
+                              if any(key not in rows for rows in per_doc))
+        self._conflicts = active, (conflicted, ambiguous)
         return conflicted, ambiguous
 
     def _negative_statuses(self, active: frozenset[str]) -> dict[tuple[str, str], tuple[NegativeStatus, ...]]:
@@ -406,14 +423,71 @@ class ReverseIndex:
                                        for key, rows in found.items()}
         return self._negatives[1]
 
-    def _admit(self, doc: ImportedDocument, edge: KbCveEdge, conflicted: set[tuple],
-               negatives: dict[tuple[str, str], tuple[NegativeStatus, ...]]) -> tuple[KbCveEdge, StatusConflict | None]:
+    def disputes(self, cve: str, stated: Collection[tuple[str, str, str | None]]) -> Dispute:
+        """What keeps the ``stated`` statements about one CVE, each (active document, product scope, status class), from
+        being settled; nothing does when every field is empty. ``_admit`` decides which fix rows of the products are
+        disputed, as it does for a lookup, and every such row puts a document in some field. The first three fields
+        also name what contradicts a status without a fix row. One pass over the index, however many statements."""
+        wanted = {scope_id for _doc_id, scope_id, _klass in stated}
+        active = self.active_ids()
+        conflicted, _labels = self._revision_conflicts(active)
+        negatives = self._negative_statuses(active)
+        revisions: dict[tuple, set[str]] = {}
+        says: dict[str, dict[str, set[tuple[str, str]]]] = {scope_id: {} for scope_id in wanted}
+        disputed: set[frozenset[str]] = set()
+        for doc_id in active:
+            doc = self._docs[doc_id]
+            revisions.setdefault(_group_key(doc), set()).add(doc_id)
+            for edge in doc.edges:
+                if edge.cve == cve and edge.scope_id in wanted and edge.relation in FIX_ROWS:
+                    says[edge.scope_id].setdefault(doc_id, set()).add((edge.relation, edge.kb))
+                    admitted, _conflict, parties = self._admit(doc, edge, conflicted, negatives)
+                    if admitted.relation == 'disputed':
+                        disputed.add(parties)
+            for row in doc.statuses:
+                if row.cve == cve and row.scope_id in wanted:
+                    says[row.scope_id].setdefault(doc_id, set()).add(('status', row.klass))
+
+        def opposes(facts: set[tuple[str, str]], klass: str | None) -> bool:
+            classes = {value for kind, value in facts if kind == 'status'}
+            if klass == 'not_affected':
+                return bool(classes & {'affected', 'fixed'}) or any(kind != 'status' for kind, _value in facts)
+            return klass in ('affected', 'fixed') and 'not_affected' in classes
+
+        opposing, both, competing = set(), set(), set()
+        for doc_id, scope_id, klass in stated:
+            product = says[scope_id]
+            own = product.get(doc_id, set())
+            opposing |= {d for d, facts in product.items() if d != doc_id and opposes(facts, klass)}
+            competing |= {d for d in revisions[_group_key(self._docs[doc_id])] if product.get(d, set()) != own}
+            if any(kind == 'disputed' for kind, _kb in own):
+                both.add(doc_id)
+        named = opposing | both | competing
+        rows = {doc_id for parties in disputed if not parties & named for doc_id in parties}
+        return Dispute(tuple(sorted(opposing)), tuple(sorted(both)), tuple(sorted(competing)), tuple(sorted(rows)))
+
+    def advisory_revisions(self, cve: str, scope: SearchScope) -> tuple[ImportedDocument, ...]:
+        """The CSAF advisories in which a document of ``scope`` lists ``cve``: their revisions in the scope and their
+        current revision, oldest first. The current one replaces the others even when it is outside the scope or
+        dropped the CVE; a replaced revision outside the scope has no say."""
+        picked = self._select(scope)[2]
+        groups = {_group_key(d) for d in picked if d.source.kind == 'csaf' and any(c.cve == cve for c in d.cards)}
+        wanted = self.active_ids() | {d.doc_id for d in picked}
+        return tuple(sorted((d for d in self._docs.values() if d.doc_id in wanted and _group_key(d) in groups),
+                            key=_revision_key))
+
+    def _admit(self, doc: ImportedDocument, edge: KbCveEdge, conflicted: dict[tuple, frozenset[str]],
+               negatives: dict[tuple[str, str], tuple[NegativeStatus, ...]]
+               ) -> tuple[KbCveEdge, StatusConflict | None, frozenset[str]]:
         """An active document's row as a current claim: a fix that a competing revision lacks, or that another active
-        document contradicts with a negative product status, is disputed. Its own document's status is the parser's."""
+        document contradicts with a negative product status, is disputed. Its own document's status is the parser's.
+        The one decision for lookups, digests and cards; the last value names every document that takes part in a
+        dispute, and is empty when the row stands."""
         if edge.relation not in REMEDIATION_RELATIONS:
-            return edge, None
+            return edge, None, frozenset([doc.doc_id] if edge.relation == 'disputed' else ())
         ids = []
-        if (_group_key(doc), edge.kb, edge.cve, edge.scope_id, edge.relation) in conflicted:
+        revisions = conflicted.get((_group_key(doc), edge.kb, edge.cve, edge.scope_id, edge.relation), frozenset())
+        if revisions:
             advisory = {} if doc.source.release_id else {'publisher': doc.publisher, 'tracking_id': doc.tracking_id}
             ids.append(domain_id('kbc.revision-conflict', 1, {
                 'release_id': edge.release_id, 'kb': edge.kb, 'cve': edge.cve, 'scope_id': edge.scope_id, **advisory}))
@@ -423,10 +497,11 @@ class ReverseIndex:
                 'kb': edge.kb, 'cve': edge.cve, 'scope_id': edge.scope_id, 'doc_id': doc.doc_id,
                 'not_affected_in': sorted({s.doc_id for s in against})}))
         if not ids:
-            return edge, None
+            return edge, None, frozenset()
         disputed = self._as_disputed(edge, ids)
-        return disputed, StatusConflict(disputed.edge_id, edge.kb, edge.cve, edge.scope_id, edge.ref, doc.source.kind,
-                                        against) if against else None
+        conflict = StatusConflict(disputed.edge_id, edge.kb, edge.cve, edge.scope_id, edge.ref, doc.source.kind,
+                                  against) if against else None
+        return disputed, conflict, frozenset([doc.doc_id, *revisions, *(s.doc_id for s in against)])
 
     def corpus_digest(self) -> str:
         return corpus_digest(self._docs)
@@ -534,7 +609,7 @@ class ReverseIndex:
                 old.extend(rows)
                 continue
             for edge in rows:
-                admitted, contradiction = self._admit(doc, edge, conflicted_keys, negatives)
+                admitted, contradiction, _parties = self._admit(doc, edge, conflicted_keys, negatives)
                 chosen.append(admitted)
                 if contradiction is not None and scope_id in (None, edge.scope_id):
                     status_conflicts.append(contradiction)

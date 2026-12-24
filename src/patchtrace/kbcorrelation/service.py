@@ -1099,10 +1099,19 @@ class KbService:
                 pair_id: str | None, older: str | None, newer: str | None, saved=None) -> ContextBundle:
         saved = saved if saved is not None else self._saved_search(ws, rev, index)
         cves, mention, coverage = self._lead_cves(index, rev, ws, saved=saved)
+        parsed: dict[str, Any] = {}  # one document can state many CVEs of the lead
+
+        def report_for(cve, documents, superseded):
+            for sha in (d.source.sha256 for d in documents):
+                if sha not in parsed:
+                    parsed[sha] = self.env.advisory.parse_csaf(ws.read_object(sha), source_sha256=sha)
+            return self.env.advisory.report_for(cve, [parsed[d.source.sha256] for d in documents], older, newer,
+                                                superseded=superseded)
+
         return build_bundle(investigation_id=rev.investigation_id, base_revision=base, lead=rev.lead, cves=cves,
                             index=index, rules=self.env.rules, now=self._now(), coverage=coverage,
                             scope_id=rev.selected_scope_id, pair_id=pair_id, older_sha=older, newer_sha=newer,
-                            mention_only=mention, scope=saved[1])
+                            mention_only=mention, scope=saved[1], report_for=report_for if older and newer else None)
 
     def _attach_outcome(self, outcome, investigation_id: str, pair, plan_sha: str, context_key: str) -> Outcome:
         link = outcome.value

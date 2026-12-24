@@ -127,7 +127,8 @@ def _key(bundle: ContextBundle) -> str:
     return context_key(investigation_id=bundle.investigation_id, base_revision=bundle.base_revision,
                        edge_set_digest=bundle.edge_set_digest, sources=bundle.sources,
                        rules_digest=bundle.rules_digest, lexicon_digest=bundle.lexicon_digest,
-                       older_sha=bundle.older_sha, newer_sha=bundle.newer_sha, scope_id=bundle.scope_id)
+                       older_sha=bundle.older_sha, newer_sha=bundle.newer_sha, scope_id=bundle.scope_id,
+                       context=bundle.context)
 
 
 def _fields(bundle: ContextBundle, budget: Budget) -> None:
