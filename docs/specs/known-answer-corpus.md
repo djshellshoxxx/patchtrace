@@ -408,8 +408,10 @@ A command that exceeds its budget is stopped together with the engines it starte
 or job object. On Windows the shard runs every command in a job object through `run_process`, and the jobs of the engines
 nest in it. On POSIX the command first gets SIGTERM and 15 seconds to end as described above; what still runs is frozen and
 killed together with its child processes, which are listed through `/proc` (Linux). A command that is killed from outside
-the shard, for example by the kernel, cannot stop its engines. The shard credits a report only from an `evaluate` that
-ended by itself with exit 0, 1 or 3, also when a stopped one had printed its document already.
+the shard, for example by the kernel, cannot stop its engines. Nor does the shard find a process that a command left behind
+on POSIX when it ended: it is no longer a child of the command. When such a process keeps the output of the command open,
+the command is a `timeout` like any other. The shard credits a report only from an `evaluate` that ended by itself with exit
+0, 1 or 3, also when a stopped one had printed its document already.
 
 ### Noise variants without a pair (2026-12-24)
 

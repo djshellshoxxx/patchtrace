@@ -170,6 +170,25 @@ def test_a_command_that_ignores_the_stop_request_is_killed_with_its_engines(tmp_
     assert _grew(beats) == 0 and time.monotonic() - started < 60
 
 
+SURVIVOR = '''
+import subprocess, sys, time
+print("said", file=sys.stderr, flush=True)
+subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"], start_new_session=True)
+time.sleep(float(sys.argv[1]))
+'''
+
+
+@posix_only
+@pytest.mark.parametrize('lives', ['60', '0'], ids=['ends-on-the-stop-request', 'ended-before'])
+def test_a_command_that_is_gone_while_a_descendant_holds_its_pipes_is_a_timeout(monkeypatch, lives):
+    """The runner reaps the command while it still waits for the end of its output; that must not raise."""
+    monkeypatch.setattr(S, 'STOP_GRACE', 1.0)
+    started = time.monotonic()
+    rc, out, reason, err = S.default_runner([sys.executable, '-c', SURVIVOR, lives], 3, dict(os.environ))
+    assert (rc, out, reason) == (None, '', 'timeout after 3s') and err.strip() == 'said'
+    assert time.monotonic() - started < BOUND
+
+
 def test_the_contained_runner_answers_like_the_other_one(tmp_path):
     """Windows runs shard commands in a job object through `run_process`; its answers must have the same shape."""
     env = {**os.environ, 'PYTHONPATH': str(ROOT / 'src')}

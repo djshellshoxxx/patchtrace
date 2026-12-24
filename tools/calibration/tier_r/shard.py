@@ -300,15 +300,16 @@ def _stop(child: subprocess.Popen) -> bytes:
     except subprocess.TimeoutExpired:
         pass
     child.send_signal(signal.SIGSTOP)
-    limit = time.monotonic() + 5
-    while (os.waitid(os.P_PID, child.pid, os.WSTOPPED | os.WEXITED | os.WNOWAIT | os.WNOHANG) is None
-           and time.monotonic() < limit):
-        time.sleep(0.01)
-    for pid in _children(child.pid):
-        try:
-            os.killpg(pid, signal.SIGKILL)      # an engine leads its own group
-        except ProcessLookupError:
-            _kill(pid)                          # not a group leader (or gone already)
+    if child.returncode is None:                # else the command is gone and only a descendant still holds its pipes
+        limit = time.monotonic() + 5
+        while (os.waitid(os.P_PID, child.pid, os.WSTOPPED | os.WEXITED | os.WNOWAIT | os.WNOHANG) is None
+               and time.monotonic() < limit):
+            time.sleep(0.01)
+        for pid in _children(child.pid):
+            try:
+                os.killpg(pid, signal.SIGKILL)  # an engine leads its own group
+            except ProcessLookupError:
+                _kill(pid)                      # not a group leader (or gone already)
     child.kill()
     try:
         return child.communicate(timeout=5)[1] or b''
