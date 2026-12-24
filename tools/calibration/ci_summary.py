@@ -19,7 +19,6 @@ CONTRACT = 'tier-r-ci-summary/1'
 COMPLETION_WARNING = 0.9          # same threshold as tier_r.evaluate; PREREG stop-and-ask 5
 OK, FINDINGS, USAGE = S.OK, S.FINDINGS, S.USAGE
 EXIT = {'ok': OK, 'warning': OK, 'failed': FINDINGS, 'error': USAGE}
-OK_CASE = ('ok', 'findings', 'skipped')
 
 
 def _tally() -> dict[str, int]:
@@ -83,16 +82,16 @@ def summarize(shards: Path, plan: dict | None = None) -> dict:
                 'shards': 0, 'cases': {}, 'engines': [], 'warnings': []}
     engines, strata = tally_pairs(docs)
     digest, problem = _merged_digest(docs)
-    cases = tally_cases(docs)
-    warnings = _warnings(engines)
-    failed_cases = sum(n for status, n in cases.items() if status not in OK_CASE and status != 'blocked')
-    status = ('error' if problem else 'failed' if failed_cases else 'warning' if warnings else 'ok')
+    failing = S.failing_rows(docs)
+    blocked = sum(case['status'] == 'blocked' for case in failing)
+    warnings = _warnings(engines) + ([f'{blocked} case(s) blocked: nothing or only a part was measured'] if blocked else [])
+    status = ('error' if problem else 'failed' if len(failing) > blocked else 'warning' if warnings else 'ok')
     rows = [{'engine': name, **cell, 'completion': _rate(cell),
              'strata': [{'stratum': s, **c, 'completion': _rate(c)} for s, c in sorted(strata.get(name, {}).items())]}
             for name, cell in sorted(engines.items())]
     return {'contract': CONTRACT, 'status': status, 'reason': problem, 'report_sha256': digest, 'shards': len(docs),
-            'plan_sha256': docs[0]['plan_sha256'], 'subset': docs[0]['subset'], 'cases': cases, 'engines': rows,
-            'warnings': warnings}
+            'plan_sha256': docs[0]['plan_sha256'], 'subset': docs[0]['subset'], 'cases': tally_cases(docs),
+            **({'failing_cases': failing} if failing else {}), 'engines': rows, 'warnings': warnings}
 
 
 def write_summary(doc: dict, out: Path) -> None:
@@ -111,6 +110,8 @@ def render_markdown(doc: dict) -> str:
             for cell in [{**row, 'stratum': 'all'}, *row['strata']]:
                 lines.append(f'| {row["engine"]} | {cell["stratum"]} | {cell["attempted"]} | {cell["completed"]} | '
                              f'{cell["blocked"]} | {cell["failed"]} |')
+    if doc.get('failing_cases'):
+        lines += ['', 'Failing cases:', '', *(S.failing_line(case) for case in doc['failing_cases'])]
     lines += ['', *(f'- WARNING {w}' for w in doc['warnings'])]
     return '\n'.join(lines) + '\n'
 

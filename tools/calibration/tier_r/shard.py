@@ -68,6 +68,8 @@ MS_PATTERN = re.compile(r'microsoft|tier[-_]w|(^|[^a-z0-9])tw\.|ntoskrnl|ntkrnl|
                         r'|\.msu\b|\.cab\b', re.IGNORECASE)
 ENV_KEEP = ('PATH', 'HOME', 'LC_ALL', 'TZ', 'SYSTEMROOT', 'TEMP', 'TMP', 'RZ_DIFF', 'GHIDRA_INSTALL_DIR', 'JAVA_HOME',
             'SOURCE_DATE_EPOCH')
+PASSING = ('ok', 'findings', 'skipped')      # every other case status is a failing case
+NAMED_CASES = 5                              # failing cases named in the notes of the merged report
 STATUS_ORDER = {'ok': 0, 'skipped': 0, 'findings': 1, 'blocked': 2, 'timeout': 3, 'failed': 4}
 
 
@@ -628,6 +630,12 @@ def load_shards(directory: Path, *, plan: dict | None = None) -> list[dict]:
     return sorted(docs, key=lambda d: d['shard'])
 
 
+def failing_rows(docs: Iterable[dict]) -> list[dict]:
+    """Every case that failed, timed out or was blocked, with its reason, ordered by case id."""
+    return sorted(({'id': c['id'], 'status': c['status'], 'reason': c['reason']} for d in docs for c in d['cases']
+                   if c['status'] not in PASSING), key=lambda c: c['id'])
+
+
 def merge(docs: list[dict], feature_rows: Sequence[dict] = ()) -> tuple[dict, dict]:
     """(tier-r-report/1 aggregate, tier-r-merge/1 provenance). Both carry deterministic digests. `feature_rows` are the
     documents built from the shards' verified label and output sets; they join `features` of the provenance."""
@@ -669,11 +677,13 @@ def merge(docs: list[dict], feature_rows: Sequence[dict] = ()) -> tuple[dict, di
     wrong.sort(key=lambda w: (w['pair_id'], w['engine'], w['old_rva'] is None, w['old_rva'] or 0,
                               w['new_rva'] or 0, w['kind']))
     kept = wrong[:5000]
-    failing = sorted(c['id'] for d in docs for c in d['cases'] if c['status'] not in ('ok', 'findings', 'skipped'))
+    failing = [c['id'] for c in failing_rows(docs)]
     notes = [f'merged {len(docs)} shard(s), seed {docs[0]["seed"]}, subset {docs[0]["subset"]}, '
              f'plan {docs[0]["plan_sha256"][:12]}']
     if failing:
-        notes.append(f'{len(failing)} case(s) failed, timed out or were blocked; see the merge provenance file')
+        named = ', '.join(failing[:NAMED_CASES]) + (f' and {len(failing) - NAMED_CASES} more' * (len(failing) > NAMED_CASES))
+        notes.append(f'{len(failing)} case(s) failed, timed out or were blocked (reasons in the merge provenance file): '
+                     f'{named}'[:500])
     report = {'contract': 'tier-r-report/1', 'symbols': next(iter(symbols), 'hidden'),
               'inputs': sorted(inputs.values(), key=lambda r: r['pair_id']),
               'engines': [_engine_status(engine_rows[e]) for e in sorted(engine_rows)],
@@ -701,6 +711,11 @@ def _fmt(value) -> str:
     return '-' if value is None else (f'{value:.4f}' if isinstance(value, float) else str(value))
 
 
+def failing_line(row: dict) -> str:
+    reason = re.sub(r'[`|<>\s]+', ' ', row['reason'] or 'no reason recorded')
+    return f'- `{row["id"]}` {row["status"]}: {reason}'
+
+
 def render_markdown(report: dict, prov: dict) -> str:
     lines = ['# Tier R aggregate report', '', f'> {TIER_R_CLAIM}', '',
              f'- report_sha256: `{report["report_sha256"]}`', f'- symbols: {report["symbols"]}',
@@ -717,7 +732,7 @@ def render_markdown(report: dict, prov: dict) -> str:
                          f'{_fmt(m["identity_recall"])} | {_fmt(m["changed_precision"])} | '
                          f'{_fmt(m["changed_recall"])} | {_fmt(m["fp_rate"])} |')
     if prov['failing_cases']:
-        lines += ['', '## Failing cases', ''] + [f'- `{c}`' for c in prov['failing_cases']]
+        lines += ['', '## Failing cases', ''] + [failing_line(c) for c in failing_rows([prov])]
     lines += ['', 'Aggregate metrics only. No images, binaries or function tables are included.', '']
     return '\n'.join(lines)
 

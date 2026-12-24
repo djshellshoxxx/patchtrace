@@ -12,6 +12,7 @@ from tier_r_helpers import ROOT, require, write_tree
 
 from tools.calibration.tier_r import contracts as C
 from tools.calibration.tier_r import factory as F
+from tools.calibration.tier_r import toolchain as T
 from tools.calibration.tier_r.labeler import label_diff
 from tools.calibration.tier_r.pe import loaded_view, read_pe
 
@@ -196,6 +197,23 @@ def test_aa_rebuild_layout_and_noise_pairs(record_live_status, store, trees):
     assert any(f['body'] == 'different' for f in noise[0]['functions'])
     for doc in docs + noise:
         assert C.load_labels(C.dump_json(doc)).pair_id == doc['pair_id']
+
+
+def test_noise_says_which_variants_failed_and_keeps_the_pairs_that_were_built(record_live_status, store, tmp_path):
+    """Two real compiles that differ only in `__OPTIMIZE__`: the O0 build stops, O1 and O2 build."""
+    tools = require(record_live_status, 'msvc-free')
+    source = base(tmp_path / 'optimized-only', {'f.c': '#ifndef __OPTIMIZE__\n#error no O0 build of this source\n#endif\n'
+                                                       + A_OLD.partition('\n')[2].replace('SCALE', '3')}, 'v')
+    session = F.Session(tools, store)
+    variants = [('msvc-free', a, 'msvc-free', b) for a, b in (('O0', 'O1'), ('O1', 'Os'), ('O1', 'O1'))]
+    docs, unbuilt = F.run_noise(session, source, variants)
+    assert [(d['case']['older'], d['case']['newer']) for d in docs] == [('msvc-free/O1', 'msvc-free/Os')]
+    assert [(u.kind, u.variant) for u in unbuilt] == [('failed', 'msvc-free-O0 vs msvc-free-O1'),
+                                                      ('identical', 'msvc-free-O1 vs msvc-free-O1')]
+    assert 'no O0 build of this source' in unbuilt[0].reason
+    missing = F.Session(T.Toolchain({}, host=tools.host), store)
+    docs, unbuilt = F.run_noise(missing, source)
+    assert docs == [] and [u.kind for u in unbuilt] == ['blocked'] * len(F.NOISE_OPT_PAIRS)
 
 
 def test_authored_suite_labels_and_cross_check(record_live_status, store, tmp_path):

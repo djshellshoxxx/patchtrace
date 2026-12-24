@@ -24,8 +24,8 @@ from .labeler import (
     label_diff,
     summary_extra,
 )
-from .pe import compare_images, read_pe
-from .toolchain import Blocked, Toolchain
+from .pe import PEError, compare_images, read_pe
+from .toolchain import Blocked, Toolchain, ToolError
 
 NOISE_OPT_PAIRS = (('O0', 'O1'), ('O1', 'O2'), ('O2', 'O3'), ('O2', 'Os'))
 
@@ -40,6 +40,18 @@ class DuplicateCardId(C.ContractError):
 
 class IdenticalImages(FactoryError):
     """Old and new engine images are byte-identical (e.g. a comment-only commit): there is no pair to label."""
+
+
+@dataclass(frozen=True)
+class Unbuilt:
+    """A noise variant without a pair, and why: `blocked` (a tool is missing), `failed` (its build, inspection or labelling
+    stopped) or `identical` (both builds gave the same engine image, so there is no noise to measure)."""
+    kind: str
+    variant: str
+    reason: str
+
+    def __str__(self) -> str:
+        return f'{self.variant}: {self.reason}'[:300]
 
 
 def store_dir(environ=None, worktree: Path | None = None) -> Path:
@@ -365,26 +377,29 @@ def noise_variants(base: BaseSource, tools: Toolchain) -> list[tuple[str, str, s
 
 
 def run_noise(session: Session, base: BaseSource, variants: Sequence[tuple[str, str, str, str]] | None = None
-              ) -> tuple[list[dict], list[str]]:
-    docs, skipped = [], []
+              ) -> tuple[list[dict], list[Unbuilt]]:
+    """One pair for each variant, or the reason why that variant has none. One bad variant does not cost the others."""
+    docs, unbuilt = [], []
     for pa, oa, pb, ob in variants or noise_variants(base, session.tools):
+        variant = f'{pa}-{oa} vs {pb}-{ob}'
         try:
             a = session.build(base.spec(opt=oa, profile=pa, variant=f'noise-{pa}-{oa}'.lower()))
             b = session.build(base.spec(opt=ob, profile=pb, variant=f'noise-{pb}-{ob}'.lower()))
-        except (Blocked, BuildError) as exc:
-            skipped.append(f'{pa}-{oa} vs {pb}-{ob}: {exc}'[:300])
-            continue
-        if a.sha256 == b.sha256:
-            skipped.append(f'{pa}-{oa} vs {pb}-{ob}: identical images (no noise to measure)')
-            continue
-        sa, sb = session.side(a, base.root), session.side(b, base.root)
-        old_base, new_base = replace(base, profile=pa), replace(base, profile=pb)
-        docs.append(finalize(pid=pair_id('noise', base.project, base.tag, f'{pa}-{oa}', f'{pb}-{ob}'),
-                             stratum='noise', method='toolchain-noise', base_old=old_base, base_new=new_base,
-                             old=sa, new=sb, label_source='same-source',
-                             functions=label_construction(sa, sb, label_source='same-source', semantic=False),
-                             case={'kind': 'toolchain', 'older': f'{pa}/{oa}', 'newer': f'{pb}/{ob}'}))
-    return docs, skipped
+            if a.sha256 == b.sha256:
+                unbuilt.append(Unbuilt('identical', variant, 'identical images (no noise to measure)'))
+                continue
+            sa, sb = session.side(a, base.root), session.side(b, base.root)
+            old_base, new_base = replace(base, profile=pa), replace(base, profile=pb)
+            docs.append(finalize(pid=pair_id('noise', base.project, base.tag, f'{pa}-{oa}', f'{pb}-{ob}'),
+                                 stratum='noise', method='toolchain-noise', base_old=old_base, base_new=new_base,
+                                 old=sa, new=sb, label_source='same-source',
+                                 functions=label_construction(sa, sb, label_source='same-source', semantic=False),
+                                 case={'kind': 'toolchain', 'older': f'{pa}/{oa}', 'newer': f'{pb}/{ob}'}))
+        except Blocked as exc:
+            unbuilt.append(Unbuilt('blocked', variant, str(exc)))
+        except (BuildError, ToolError, C.ContractError, PEError) as exc:
+            unbuilt.append(Unbuilt('failed', variant, str(exc)))
+    return docs, unbuilt
 
 
 # ---- I5 planted mutations ------------------------------------------------------------------------------------------

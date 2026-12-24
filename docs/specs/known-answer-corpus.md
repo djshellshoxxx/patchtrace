@@ -393,8 +393,27 @@ fewer on a smaller machine. The scheduled noise subset uses 6 shards. Local timi
 6 to 50 CPU seconds for most pairs, 97 and 186 for two zstd pairs and up to 481 for one brotli pair; hosted timing is a separate
 observation.
 
-A `noise` command that builds no pair (every variant failed to build or gave identical images) measured nothing. It
-reports `skipped` with the number of skipped variants and the first reason, never `ok`.
+### Noise variants without a pair (2026-12-24)
+
+`noise` writes every pair it can build and says for each other variant why it has none. One bad variant never removes the
+pairs of the others. The kinds are not interchangeable:
+
+| kind | meaning | listed in | command status and exit code |
+|---|---|---|---|
+| failed | a build, an inspection of a built image or the labelling stopped | `failed_variants` | `failed`, 1 |
+| blocked | a tool or an input of the variant is missing | `blocked_variants` | `blocked`, 3 |
+| identical | both builds gave the same engine image, so there is no noise to measure | `skipped` | `ok`, 0; `skipped`, 0 when no pair was built |
+
+A failed variant decides before a blocked one, and both before identical images. `reason` counts and names the failed and
+blocked variants and quotes the first reason; stderr gets one line for each of them. `failed_variants` and
+`blocked_variants` are present only when they are not empty, so a run without them emits the document it emitted before.
+A command that measured nothing never says `ok`. Any other command whose build or inspection tool fails ends as `failed`
+with that reason and exit 1, not as a traceback.
+
+The shard file keeps the case status and the reason. `tier-r-report.md` lists every failing case with its status and
+reason, the notes of the aggregate report name the first five, and `ci_summary` adds `failing_cases` (id, status, reason)
+when there are any and shows them in the job summary. A blocked case makes the CI summary at least a warning; a failed or
+timed-out case makes it `failed`. The output for a run without failing cases is unchanged.
 
 ### Label and output transfer (LBL-31, 2026-12-24)
 

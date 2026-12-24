@@ -3,13 +3,19 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_tier_r_output_persistence import provider, store_labels
 
+from tools.calibration import ci_summary
+from tools.calibration.tier_r import build as B
 from tools.calibration.tier_r import cli
+from tools.calibration.tier_r import contracts as C
+from tools.calibration.tier_r import factory as F
 from tools.calibration.tier_r import report_schemas as RS
 from tools.calibration.tier_r import shard as S
+from tools.calibration.tier_r import toolchain as T
 
 
 def one_case_plan(case_id='suite:_template/tiny'):
@@ -198,25 +204,148 @@ def test_nonpositive_evaluation_budget_is_a_usage_error(tmp_path, value, capsys)
     assert 'eval-timeout' in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(('docs', 'skipped', 'status'), [
-    ([], ['mingw-gcc-O0 vs mingw-gcc-O1: compile a.c: fatal error', 'mingw-gcc-O2 vs mingw-gcc-O3: identical images'],
-     'skipped'),
-    ([{'pair_id': 'p'}], ['mingw-gcc-O2 vs mingw-gcc-O3: identical images'], 'ok'),
-])
-def test_noise_control_that_built_no_pair_is_not_reported_ok(tmp_path, monkeypatch, capsys, docs, skipped, status):
+# ---- noise controls: a variant without a pair is blocked, failed or identical, and only the last one is no problem ----
+
+GCC = [f'mingw-gcc-{a} vs mingw-gcc-{b}' for a, b in F.NOISE_OPT_PAIRS]
+MISSING_HEADER = 'compile library/psa_crypto.c: x86_64-w64-mingw32-gcc failed (1): fatal error: psa_wrappers.h'
+
+
+def unbuilt(kind, *variants, reason='identical images (no noise to measure)'):
+    return [F.Unbuilt(kind, variant, reason) for variant in variants]
+
+
+def noise_command(tmp_path, monkeypatch, capsys, docs, missing):
+    """The real `noise` command over a constructed factory result: (exit code, stdout, stderr)."""
     monkeypatch.setattr(cli, '_session', lambda args: type('Session', (), {'store': tmp_path})())
     monkeypatch.setattr(cli, '_base', lambda args, session: None)
     monkeypatch.setattr(cli, '_write_pairs', lambda store, written: [d['pair_id'] for d in written])
-    monkeypatch.setattr(cli.F, 'run_noise', lambda session, base: (docs, skipped))
-    assert cli.main(['noise', '--store', str(tmp_path), '--suite', 'corpus/ours/_template/tiny']) == cli.OK
-    output = capsys.readouterr().out
+    monkeypatch.setattr(cli.F, 'run_noise', lambda session, base: (docs, missing))
+    code = cli.main(['noise', '--store', str(tmp_path), '--suite', 'corpus/ours/_template/tiny'])
+    return code, *capsys.readouterr()
+
+
+@pytest.mark.parametrize(('docs', 'status'), [([], 'skipped'), ([{'pair_id': 'p'}], 'ok')])
+def test_identical_images_alone_keep_a_noise_control_passing(tmp_path, monkeypatch, capsys, docs, status):
+    """A control that measured nothing says `skipped`; one identical variant beside a built pair is still `ok`."""
+    code, output, _ = noise_command(tmp_path, monkeypatch, capsys, docs, unbuilt('identical', *GCC[1:3]))
+    skipped = [f'{v}: identical images (no noise to measure)' for v in GCC[1:3]]
     emitted = json.loads(output)
-    assert emitted['status'] == status and emitted['skipped'] == skipped
+    reason = {'reason': f'no noise pair was built; 2 skipped, first: {skipped[0]}'} if not docs else {}
+    assert code == cli.OK
+    assert emitted == {'command': 'noise', 'status': status, 'written': [d['pair_id'] for d in docs],
+                       'skipped': skipped, **reason}
 
     monkeypatch.setenv('PATCHTRACE_TIER_R_NO_EVAL', '1')
     lines = []
-    doc = S.run_shard(one_case_plan('noise:_template/tiny'), 0, runner=lambda *_: (0, output, None), log=lines.append)
-    assert doc['cases'][0]['status'] == status
+    doc = S.run_shard(one_case_plan('noise:_template/tiny'), 0, runner=lambda *_: (code, output, None),
+                      log=lines.append)
+    assert doc['cases'][0]['status'] == status and doc['cases'][0]['reason'] == reason.get('reason')
     if status == 'skipped':
-        assert doc['cases'][0]['reason'] == f'no noise pair was built; 2 skipped, first: {skipped[0]}'
         assert lines and lines[0].startswith('[SKIPPED] noise:_template/tiny')
+
+
+@pytest.mark.parametrize(('docs', 'missing', 'code', 'status', 'named'), [
+    ([], unbuilt('failed', *GCC, reason=MISSING_HEADER), cli.FINDINGS, 'failed', '4 of 4 noise variants failed'),
+    ([{'pair_id': 'p'}], unbuilt('failed', GCC[0], reason=MISSING_HEADER) + unbuilt('identical', GCC[2]),
+     cli.FINDINGS, 'failed', '1 of 3 noise variants failed'),
+    ([], unbuilt('blocked', *GCC, reason='mingw-gcc: not installed (not on PATH)'), cli.BLOCKED, 'blocked',
+     '4 of 4 noise variants blocked'),
+    ([{'pair_id': 'p'}], unbuilt('blocked', GCC[0], reason='mingw-clang: not installed') +
+     unbuilt('failed', GCC[1], reason=MISSING_HEADER), cli.FINDINGS, 'failed', '1 of 3 noise variants failed'),
+], ids=['all-failed', 'one-failed', 'all-blocked', 'blocked-and-failed'])
+def test_a_noise_variant_that_failed_or_was_blocked_reaches_every_report(tmp_path, monkeypatch, capsys, docs, missing,
+                                                                         code, status, named):
+    actual, output, diagnostics = noise_command(tmp_path, monkeypatch, capsys, docs, missing)
+    emitted = json.loads(output)
+    assert (actual, emitted['status']) == (code, status)
+    assert emitted['written'] == [d['pair_id'] for d in docs]                   # what was built is kept
+    for kind, key in (('blocked', 'blocked_variants'), ('failed', 'failed_variants'), ('identical', 'skipped')):
+        listed = [f'{m.variant}: {m.reason}' for m in missing if m.kind == kind]
+        assert emitted.get(key, []) == listed, key
+        if kind != 'identical':
+            assert all(line in diagnostics for line in listed)                  # the job log gets every reason
+
+    monkeypatch.setenv('PATCHTRACE_TIER_R_NO_EVAL', '1')
+    case = 'noise:_template/tiny'
+    plan = one_case_plan(case)
+    plan['shards'][0]['cases'] = [case, 'suite:_template/tiny']                 # a good case must not hide the bad one
+    plan['plan_sha256'] = S.digest(plan, 'plan_sha256')
+    plan_path, shards, merged = tmp_path / 'plan.json', tmp_path / 'shards', tmp_path / 'merged'
+    plan_path.write_text(json.dumps(plan), encoding='utf-8')
+    monkeypatch.setattr(S, 'default_runner', lambda argv, *_: (
+        (actual, output, None, diagnostics) if argv[3] == 'noise' else (0, '{"status":"ok"}', None)))
+    assert S.main(['run-shard', '--plan', str(plan_path), '--shard', '0', '--out', str(shards)]) == code
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)[status] == [case]
+    assert all(m.reason in captured.err for m in missing if m.kind != 'identical')
+    assert S.main(['merge', '--in', str(shards), '--plan', str(plan_path), '--out', str(merged)]) == S.FINDINGS
+    text = (merged / 'tier-r-report.md').read_text(encoding='utf-8')
+    row = next(line for line in text.splitlines() if line.startswith(f'- `{case}`'))
+    assert named in row and all(m.variant in row for m in missing if m.kind != 'identical')
+    assert case in ' '.join(json.loads((merged / 'tier-r-aggregate.json').read_text(encoding='utf-8'))['notes'])
+
+    summary = tmp_path / 'ci-summary.json'
+    assert ci_summary.main(['summarize', '--shards', str(shards), '--plan', str(plan_path), '--out', str(summary)]) == (
+        ci_summary.FINDINGS if status == 'failed' else ci_summary.OK)
+    doc = json.loads(summary.read_text(encoding='utf-8'))
+    assert doc['status'] == ('failed' if status == 'failed' else 'warning')
+    assert [(c['id'], c['status']) for c in doc['failing_cases']] == [(case, status)]
+    assert named in doc['failing_cases'][0]['reason']
+    line = next(ln for ln in summary.with_suffix('.md').read_text(encoding='utf-8').splitlines() if case in ln)
+    assert named in line and status in line
+
+
+@pytest.mark.parametrize('exc', [B.BuildError(MISSING_HEADER), T.ToolError('llvm-pdbutil failed (1): bad image')],
+                         ids=['build', 'inspector'])
+def test_a_build_that_stops_a_command_is_a_failure_with_its_reason(tmp_path, monkeypatch, capsys, exc):
+    """`build-card`, `build-suite`, `aa` and `mutate` have no pair to keep, so the first failed build ends them."""
+    def stop(*_, **__):
+        raise exc
+
+    monkeypatch.setattr(cli, '_session', lambda args: None)
+    monkeypatch.setattr(cli.F, 'run_suite', stop)
+    code = cli.main(['build-suite', 'corpus/ours/_template/tiny'])
+    emitted = json.loads(capsys.readouterr().out)
+    assert code == cli.FINDINGS
+    assert emitted == {'command': 'build-suite', 'status': 'failed', 'error': str(exc)}
+
+
+class ScriptedSession:
+    """Builds by optimisation level: an exception is raised, a string is the image digest."""
+    tools = T.Toolchain({})
+
+    def __init__(self, images, sides=()):
+        self.images, self.sides = images, dict(sides)
+
+    def build(self, spec):
+        image = self.images[spec.opt]
+        if isinstance(image, Exception):
+            raise image
+        return SimpleNamespace(sha256=image)
+
+    def side(self, result, root):
+        side = self.sides.get(result.sha256, result.sha256)
+        if isinstance(side, Exception):
+            raise side
+        return side
+
+
+@pytest.mark.parametrize(('images', 'sides', 'kinds'), [
+    ({'O0': T.Blocked('clang: gone')}, {}, {'O0-O1': 'blocked'}),
+    ({'O0': B.BuildError('compile a.c: no')}, {}, {'O0-O1': 'failed'}),
+    ({'O0': T.ToolError('lld-link failed (1)')}, {}, {'O0-O1': 'failed'}),        # the helper archive
+    ({'O3': 'O2'}, {}, {'O2-O3': 'identical'}),
+    ({}, {'Os': T.ToolError('llvm-pdbutil failed (1)')}, {'O2-Os': 'failed'}),      # built, but not readable
+    ({}, {'Os': C.ContractError('no project function')}, {'O2-Os': 'failed'}),      # built, but not labelled
+    ({'O2': B.BuildError('x'), 'O0': T.Blocked('y')}, {},
+     {'O0-O1': 'blocked', 'O1-O2': 'failed', 'O2-O3': 'failed', 'O2-Os': 'failed'}),
+], ids=['blocked', 'build', 'archive', 'identical', 'inspect', 'label', 'mixed'])
+def test_every_noise_variant_is_a_pair_or_has_its_own_kind(monkeypatch, images, sides, kinds):
+    monkeypatch.setattr(F, 'label_construction', lambda *a, **k: [])
+    monkeypatch.setattr(F, 'finalize', lambda **fields: {'pair_id': fields['pid']})
+    base = F.BaseSource(project='p', lineage='L-p', family='synthetic', source={}, root=Path('.'), files=('a.c',),
+                        output='p.dll', tag='v1')
+    session = ScriptedSession({o: o for o in ('O0', 'O1', 'O2', 'O3', 'Os')} | images, sides)
+    docs, unbuilt = F.run_noise(session, base)
+    assert {u.variant.replace('msvc-free-', '').replace(' vs ', '-'): u.kind for u in unbuilt} == kinds
+    assert len(docs) + len(unbuilt) == len(F.NOISE_OPT_PAIRS)

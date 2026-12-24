@@ -1,8 +1,8 @@
 """SPEC-32 s12 CLI: `python -m tools.calibration.tier_r <cmd>` (also `python -m tools.calibration.corpus known-answer <cmd>`).
 
-Exit codes: 0 ok, 1 findings / disagreements / failed engines, 2 usage or contract error, 3 BLOCKED (a tool or input that
-is not available here: reported with its reason, never a pass). Output is one JSON document on stdout. Dev-only: nothing
-here ships, and no built image is ever executed.
+Exit codes: 0 ok, 1 findings / disagreements / failed builds or engines, 2 usage or contract error, 3 BLOCKED (a tool or
+input that is not available here: reported with its reason, never a pass). Output is one JSON document on stdout. Dev-only:
+nothing here ships, and no built image is ever executed.
 """
 from __future__ import annotations
 
@@ -28,7 +28,8 @@ from . import manifest as M
 from . import output_store as OS
 from . import report_schemas as RS
 from . import schemas as S
-from .toolchain import PROFILE_TOOLS, Blocked, probe
+from .build import BuildError
+from .toolchain import PROFILE_TOOLS, Blocked, ToolError, probe
 
 OK, FINDINGS, USAGE, BLOCKED = 0, 1, 2, 3
 REPO = Path(__file__).resolve().parents[3]
@@ -190,9 +191,22 @@ def cmd_aa(args) -> tuple[int, dict]:
 
 
 def cmd_noise(args) -> tuple[int, dict]:
+    """Every built pair is written. A failed variant fails the control, a blocked one blocks it, identical images do neither."""
     session = _session(args)
-    docs, skipped = F.run_noise(session, _base(args, session))
+    docs, unbuilt = F.run_noise(session, _base(args, session))
+    skipped = [str(u) for u in unbuilt if u.kind == 'identical']
     doc = {'command': 'noise', 'status': 'ok', 'written': _write_pairs(session.store, docs), 'skipped': skipped}
+    named, first = [], ''
+    for kind in ('blocked', 'failed'):      # in this order: when both happened, the failure is the outcome
+        if found := [u for u in unbuilt if u.kind == kind]:
+            doc['status'], doc[f'{kind}_variants'], first = kind, [str(u) for u in found], found[0].reason
+            named.insert(0, f'{len(found)} of {len(docs) + len(unbuilt)} noise variants {kind}: '
+                            + ', '.join(u.variant for u in found))
+            for u in found:                 # a shard keeps only a digest of this document; its job log keeps stderr
+                print(f'{kind}: {" ".join(str(u).split())}', file=sys.stderr)
+    if named:
+        doc['reason'] = f'{"; ".join(named)}; first reason: {first}'[:500]
+        return (FINDINGS if doc['status'] == 'failed' else BLOCKED), doc
     if not docs:    # nothing was measured, so the control did not pass
         doc['status'] = 'skipped'
         doc['reason'] = f'no noise pair was built; {len(skipped)} skipped' + (f', first: {skipped[0]}' if skipped else '')
@@ -425,6 +439,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except F.IdenticalImages as exc:
         _emit({'command': args.cmd, 'status': 'skipped', 'reason': str(exc)[:500]})
         return OK
+    except (BuildError, ToolError) as exc:
+        _emit({'command': args.cmd, 'status': 'failed', 'error': str(exc)[:500]})
+        return FINDINGS
     except (C.ContractError, F.FactoryError, ValueError) as exc:
         _emit({'command': args.cmd, 'status': 'error', 'error': str(exc)[:500]})
         return USAGE
