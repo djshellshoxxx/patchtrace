@@ -249,6 +249,30 @@ def test_catalogue_writes_all_or_nothing(tmp_path, root, invoke, second):
     assert code == 2 and doc['code'] == 'PT-TIERW-INPUT' and not root.exists()
 
 
+NOTHING_USABLE = {
+    'empty': lambda good: {}, 'error-body': lambda good: {'error': 'not found'},
+    'uppercase-hashes': lambda good: {digest.upper(): entry for digest, entry in good.items()},
+    'no-x64': lambda good: {digest: {**entry, 'fileInfo': {**entry['fileInfo'], 'machineType': 332}}
+                            for digest, entry in good.items()}}
+
+
+@pytest.mark.parametrize('existing', [True, False], ids=['replace', 'first'])
+@pytest.mark.parametrize('damage', NOTHING_USABLE)
+def test_a_document_without_a_usable_build_is_not_a_catalogue(tmp_path, root, invoke, damage, existing):
+    """Stored, it would drop the family out of the corpus while `pairs` still reports full coverage."""
+    if existing:
+        assert import_tiny(tmp_path, invoke)[0] == 0
+    before = tree(root)
+    good = source(tmp_path, 'afd.sys.json', wb_doc(*monthly_line('a', '11-24H2', 26100, 3)))
+    bad = source(tmp_path, f'{NAME}.json', NOTHING_USABLE[damage](tiny_winbindex_doc()))
+    code, doc = invoke('catalogue', '--from-file', str(good), '--from-file', str(bad),
+                       '--data-date', '2026-10-02', '--family', f'{NAME}=usermode-dll')
+    assert code == 2 and doc['code'] == 'PT-TIERW-INPUT' and NAME in doc['message'], doc
+    skipped, non_x64 = {'empty': (0, 0), 'error-body': (1, 0), 'uppercase-hashes': (2, 0), 'no-x64': (0, 2)}[damage]
+    assert f'{skipped} skipped' in doc['message'] and f'{non_x64} not x64' in doc['message']
+    assert tree(root) == before
+
+
 # ---- pairs: one generation of two documents --------------------------------------------------------------
 
 def test_pairs_input_errors(tmp_path, root, invoke):
@@ -270,6 +294,15 @@ def test_pairs_options_reach_the_builder(tmp_path, root, invoke):
     assert params == {'lines': ('11-24H2', '11-26H1'), 'since': '2025-01-01', 'max_adjacent': 7,
                       'recent_lines': 3, 'security_only': True, 'cross': True}
     assert invoke('symbols')[0] == 1  # nothing to export is not a success
+
+
+def test_pairs_names_the_families_that_yield_no_pair(tmp_path, root, invoke):
+    """One build makes no pair and is not an exclusion either, so nothing else in the summary shows it."""
+    import_tiny(tmp_path, invoke)
+    lone = source(tmp_path, 'afd.sys.json', wb_doc(*monthly_line('a', '11-24H2', 26100, 1)))
+    assert invoke('catalogue', '--from-file', str(lone), '--data-date', '2026-10-01')[0] == 0
+    code, doc = invoke('pairs', '--allow-incomplete')
+    assert code == 0 and doc['excluded_builds'] == 0 and doc['without_pairs'] == ['afd.sys']
 
 
 @pytest.mark.parametrize('existing', [True, False], ids=['replace', 'first'])

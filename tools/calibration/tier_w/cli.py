@@ -141,9 +141,10 @@ def _pairs(args, layout: Layout) -> Result:
     lines = tuple(line.strip() for line in args.lines.split(',') if line.strip()) or None
     params = PA.PairParams(lines=lines, recent_lines=args.recent_lines, max_adjacent=args.max_adjacent,
                            since=args.since, security_only=args.security_only)
+    catalogues = [load_catalogue(read_bytes(path, CATALOGUE_LIMIT)) for path in stored]
     manifest, sidecar = PA.build_corpus(
-        [load_catalogue(read_bytes(path, CATALOGUE_LIMIT)) for path in stored], params,
-        corpus_id=args.corpus_id, created=dt.datetime.now(dt.UTC).strftime('%Y-%m-%dT%H:%M:%SZ'),
+        catalogues, params, corpus_id=args.corpus_id,
+        created=dt.datetime.now(dt.UTC).strftime('%Y-%m-%dT%H:%M:%SZ'),
         allow_incomplete=args.allow_incomplete)
     target = layout.manifest(args.corpus_id)
     previous = read_bytes(target, DOC_LIMIT) if target.is_file() else None
@@ -157,7 +158,9 @@ def _pairs(args, layout: Layout) -> Result:
             atomic_write(target, previous)
         raise
     coverage = sidecar.coverage
-    return OK, {'catalogues': len(stored), 'pairs': len(sidecar.pairs), 'binaries': len(sidecar.binaries),
+    without_pairs = sorted({c.file_name for c in catalogues} - set(coverage.files_with_pairs))
+    return OK, {'catalogues': len(stored), 'without_pairs': without_pairs,
+                'pairs': len(sidecar.pairs), 'binaries': len(sidecar.binaries),
                 'classes': len(coverage.classes), 'complete': coverage.complete,
                 'missing': list(coverage.missing), 'excluded_builds': sum(sidecar.exclusions.values())}
 
