@@ -285,8 +285,7 @@ def _side(cve: str, index: ReverseIndex, scope_id: str | None, selected: frozens
                            'resolved.'),
             (dispute.competing, '{} is another active revision of the same advisory and does not say the same about the '
                                 'product; their order is unknown.'),
-            (dispute.rows, 'the loaded documents do not agree on a fix row for the same product ({}), so the index '
-                           'disputes it.')):
+            (dispute.rows, 'the index disputes a fix row for the same product (documents: {}).')):
         if doc_ids:
             names = named_docs((index.get(doc_id).source.kind, doc_id) for doc_id in doc_ids)
             reasons.append(f'applicability is contradictory; {reason.format(names)}')

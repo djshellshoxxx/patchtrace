@@ -466,12 +466,23 @@ def test_snapshots_of_one_month_that_disagree_on_the_fix_row_are_named():
     assert 'older file affected, newer file contradictory;' in card_text(claimed)
     names = ', '.join(f'cvrf-month {doc_id}' for doc_id in sorted((lists.doc_id, lacks.doc_id)))
     assert added(claimed, index) == [
-        f'{CVE} (CSAF): newer file: applicability is contradictory; the loaded documents do not agree on a fix row for '
-        f'the same product ({names}), so the index disputes it.']
+        f'{CVE} (CSAF): newer file: applicability is contradictory; the index disputes a fix row for the same '
+        f'product (documents: {names}).']
     assert {lists.doc_id, lacks.doc_id} <= {s.doc_id for s in claimed.sources}
     revision = saying('own-revision', 'newer')  # a second dispute, with its own reason, does not hide the first one
     more = tied(index_of(REV1, lists, lacks, revision))
     assert any(names in x for x in more.context.unknowns) and any(revision.doc_id in x for x in more.context.unknowns)
+
+
+def test_a_document_that_disputes_only_its_own_row_is_not_said_to_disagree_with_others():
+    """One document lists the fix and calls the product not affected; the CSAF statement opposes neither."""
+    alone = saying('month', 'newer', ('row', 'na'))
+    index = index_of(MONTH, saying('statement', 'newer', (), status='under_investigation'), alone)
+    claimed = build(index, report_for=ask_cached)
+    assert 'newer file contradictory;' in card_text(claimed)
+    assert [x for x in added(claimed, index) if 'newer file' in x] == [
+        f'{CVE} (CSAF): newer file: applicability is contradictory; the index disputes a fix row for the same product '
+        f'(documents: cvrf-month {alone.doc_id}).']
 
 
 def test_a_disputed_row_always_leaves_a_document_in_the_answer():

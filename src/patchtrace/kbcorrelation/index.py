@@ -118,7 +118,7 @@ class Dispute:
     opposing: tuple[str, ...]  # state the opposite for the same product
     both: tuple[str, ...]  # make the statement, and list both a fix and "not affected" for the product (NEG-08)
     competing: tuple[str, ...]  # other revisions of the same advisory, order unknown, that do not say the same
-    rows: tuple[str, ...]  # do not agree on a fix row that a lookup disputes, and no other field names one of them
+    rows: tuple[str, ...]  # take part in the dispute of a fix row, and no other field names one of them
 
 
 @dataclass(frozen=True)
@@ -680,7 +680,8 @@ class ReverseIndex:
         if inspected and all(d.vulnerabilities == 0 for d in inspected):
             out.append('EMPTY_DOCUMENTS: the inspected documents contain no vulnerability rows; this is not "0 CVEs"')
         if status == 'not_observed' and mention and not disputed:
-            out.append('MENTION_ONLY: the KB appears only in known-issue text, which is not a remediation')
+            out.append('MENTION_ONLY: the current documents give no fix row for this search, only known-issue text, which '
+                       'is not a remediation')
         if disputed:
             out.append('DISPUTED: a negative product status or another active revision contradicts the fix; the row is '
                        'left out of leads')
