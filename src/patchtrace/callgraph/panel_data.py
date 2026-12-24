@@ -17,8 +17,9 @@ from .leads import build_leads
 from .limits import GraphError
 from .project_input import ProjectInput, read_project_input
 from .query import QueryDirection, find_node, neighbourhood, partner
-from .snapshot import CallSnapshot, build_snapshot
-from .view_model import NeighbourRow, neighbour_rows
+from .snapshot import CallSnapshot, GhidriffListSource, build_snapshot
+from .text import sanitize
+from .view_model import NeighbourRow, PanelFlag, neighbour_rows
 
 Cancel = Callable[[], bool]
 NEIGHBOUR_NODES = 500   # normal cap of the spec (the default query is 100)
@@ -58,7 +59,7 @@ class Neighbourhood:
     rows: tuple[NeighbourRow, ...]
     total: int
     diagram: Layout | Failure
-    hidden: int = 0  # nodes the query found and the Unresolved filter removed
+    empty: PanelFlag | None = None  # why there is no row, when there is none
 
 
 def load_graph_data(project: ComparisonProject, root: Path | None, cancel: Cancel) -> GraphData | Failure:
@@ -88,24 +89,29 @@ def seed_label(data: GraphData, spec: QuerySpec) -> str | None:
     return delta.newer_label if spec.side == 'newer' else delta.older_label
 
 
-def query(data: GraphData, spec: QuerySpec, cancel: Cancel) -> Neighbourhood | Failure | None:
-    """Worker: the bounded neighbourhood of the seed row. None means the seed has no node on this side."""
+def query(data: GraphData, spec: QuerySpec, cancel: Cancel) -> Neighbourhood | Failure | PanelFlag | None:
+    """Worker: the bounded neighbourhood of the seed row. None means the seed has no node on this side, 'no-lists'
+    that no stored list names it (an import without callers has no node at all)."""
     label = seed_label(data, spec)
     if label is None:
         return None
     try:
+        if label not in data.snapshot.side(spec.side).by_label and not _named(data.snapshot, spec.side, label, cancel):
+            return 'no-lists'
         focus = find_node(data.snapshot, spec.side, label)
         view = neighbourhood(data.snapshot, spec.side, [focus.id], spec.direction, spec.depth,
                              NEIGHBOUR_NODES, NEIGHBOUR_EDGES, cancel)
-        queried = len(view.nodes)
-        view = _without_unresolved(view) if not spec.show_unresolved else view
+        hidden = set() if spec.show_unresolved else _unresolved(view) - {focus.id}  # the centre is never filtered
+        view = _only(view, {n.id for n in view.nodes} - hidden)
         delta = next((d for d in data.deltas if d.match_id == spec.match_id), None)
         pairings = {n.id: _pairing(data.snapshot, spec.side, n.id) for n in view.nodes}
         rows, total = neighbour_rows(view, focus.id, delta=delta, pairings=pairings)
+        view = _only(view, {focus.id, *(row.node_id for row in rows)})  # the diagram and export show what the table lists
+        empty = None if rows else 'all-hidden' if hidden else _why_empty(data.snapshot, spec, focus.id, label, cancel)
         diagram = _diagram(view, focus.id, cancel)
     except GraphError as exc:
         return Failure(exc.code, exc.message)
-    return Neighbourhood(spec, view, focus.id, rows, total, diagram, queried - len(view.nodes))
+    return Neighbourhood(spec, view, focus.id, rows, total, diagram, empty)
 
 
 def _diagram(view: GraphView, focus: str, cancel: Cancel) -> Layout | Failure:
@@ -122,8 +128,33 @@ def _pairing(snapshot: CallSnapshot, side: Side, node_id: str) -> Pairing:
     return partner(snapshot, side, node_id)
 
 
-def _without_unresolved(view: GraphView) -> GraphView:
-    keep = {n.id for n in view.nodes if n.kind not in ('label-only', 'external')}
+def _named(snapshot: CallSnapshot, side: Side, label: str, cancel: Cancel) -> set[QueryDirection]:
+    """The directions in which a stored list names `label`, also where the entry never became an edge."""
+    found: set[QueryDirection] = set()
+    for claim in GhidriffListSource(snapshot.data).claims(side, cancel):
+        found |= {d for d, name in (('in', claim.callee), ('out', claim.caller)) if sanitize(name) == label}
+    return found
+
+
+def _why_empty(snapshot: CallSnapshot, spec: QuerySpec, focus: str, label: str, cancel: Cancel) -> PanelFlag:
+    """What the status line may say about a query without neighbours: names that are stored are never denied."""
+    graph = snapshot.side(spec.side)
+    position = graph.index[focus]
+    named = _named(snapshot, spec.side, label, cancel)
+    named |= {d for d, linked in (('in', graph.graph.predecessors(position)), ('out', graph.graph.successors(position)))
+              if len(linked)}
+    if not named:
+        return 'no-lists'
+    if spec.direction == 'both' or spec.direction in named:
+        return 'not-tied'
+    return 'no-callers' if spec.direction == 'in' else 'no-callees'
+
+
+def _unresolved(view: GraphView) -> set[str]:
+    return {n.id for n in view.nodes if n.kind in ('label-only', 'external')}
+
+
+def _only(view: GraphView, keep: set[str]) -> GraphView:
     return view.model_copy(update={
         'nodes': tuple(n for n in view.nodes if n.id in keep),
         'edges': tuple(e for e in view.edges if e.src in keep and e.dst in keep)})
