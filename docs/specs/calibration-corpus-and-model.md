@@ -527,7 +527,16 @@ A final run needs all of these, checked before the receipt is written:
 - a QA row that matches the protocol bytes and also has one complete plain cell
   `owner approved` (any letter case). Other wording, or the same words in another
   row, is not a sign-off (`PT-KA-PREREG`);
-- an output folder that exists or can be created.
+- every given `--rows`, `--labels` and `--outputs` names an existing folder, and every
+  given `--merge` and `--aggregate` an existing file (`PT-KA-BLOCKED`, exit 3). Only
+  existence and type are checked; nothing is listed or opened;
+- an output folder that exists or can be created and takes a new file, where any
+  existing `report.json`, `report.md` or (with `--artifact`) `artifact.dev-only.json`
+  is a file that can be written. The check leaves those files unchanged.
+
+These checks catch a mistyped path, not a wrong one. An existing folder with the
+wrong or malformed documents is found only after the inputs are opened, and so are a
+full disk and an output folder that changes during the run. The SHA is then spent.
 
 `run_locked_test` then creates `locked-test-<sha>.lock` in the corpus folder with
 exclusive create, and only after that are the evaluation inputs opened. A receipt
