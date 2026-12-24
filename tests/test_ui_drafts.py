@@ -182,6 +182,13 @@ def test_note_draft_survives_refresh_and_navigator_search(window):
     assert window.notes.toPlainText() == 'half a thought' and window.notes.isEnabled()
 
 
+def test_the_note_editor_says_what_it_needs(window):
+    window.search.setText('no function has this name')
+    window.note_target.setCurrentIndex(0)
+    assert not window.notes.isEnabled() and window.project is not None
+    assert 'Needs a selected match or finding as the note target, and no running job.' in window.notes.toolTip()
+
+
 def test_note_draft_of_a_replaced_match_is_reported_not_lost_or_retargeted(window):
     window.navigator.setCurrentRow(1)
     old = window.current_match()

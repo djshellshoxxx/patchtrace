@@ -367,7 +367,7 @@ REGISTRY: dict[str, TooltipEntry] = {
     'findings.notes': _e(
         'Type an analyst note, free text.', 'Records observations without involving AI.',
         'Saved to the chosen target when you choose Save note.',
-        availability='Needs an open project and no running job.'),
+        availability='Needs a selected match or finding as the note target, and no running job.'),
     'findings.save_note': _e(
         'Save the typed note to the selected match or finding.', 'Keeps your reasoning with the data.',
         'Adds a note annotation to the project.',
