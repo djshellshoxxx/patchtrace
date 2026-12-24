@@ -26,9 +26,9 @@ STATE_TEXT: dict[str, str] = {
     'E4': ('This function is not in the stored change set, so no call lists are stored for it. '
            'Unchanged functions have no stored call lists.'),
     'E5': 'No caller or callee names are stored for this function.',
-    'E6': ('The preserved Ghidriff output is missing or does not match its recorded hash, so names of '
-           'unchanged functions cannot be paired. Call changes are shown only where both names appear in '
-           'stored lists.'),
+    'E6': ('The preserved Ghidriff output is missing, unreadable or malformed, or does not match its recorded '
+           'hash, so names of unchanged functions cannot be paired. Call changes are shown only where both '
+           'names appear in stored lists.'),
     'E7': 'Showing {n} of {m} neighbours. Narrow the depth or the filters to see the rest.',
     'E8': 'Cancelled. Earlier results are unchanged.',
     'E9': 'Calls could not be read: {code}: {message}',

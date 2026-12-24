@@ -9,6 +9,8 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from callgraph_cli_support import make_project
+from callgraph_fixtures import build_fixture
 from callgraph_graph_support import project_and_raw, reader_for
 from PySide6.QtWidgets import QApplication
 from qt_support import HOSTILE_PARAMS, a11y_audit, join_gui_threads  # noqa: F401
@@ -24,6 +26,7 @@ from patchtrace.gui.projection import ProjectKey
 from patchtrace.gui.qt.tasks import TaskRunner
 from patchtrace.gui.registry import PanelContext
 from patchtrace.panel_manifest import MANIFEST
+from patchtrace.service import ProjectService
 
 SHA = 'a' * 64
 
@@ -175,6 +178,18 @@ def test_verified_raw_output_without_matches_is_not_called_missing_or_tampered(q
     line = status(controller)
     assert controller.panel.state.kind == 'partial' and vm.STATE_TEXT['E13'] in line
     assert vm.STATE_TEXT['E6'] not in line and 'hash' not in line
+
+
+@pytest.mark.parametrize('matches', [[], {'address_matches': []}], ids=['section-list', 'table-list'])
+def test_verified_but_malformed_raw_output_is_named_as_a_possible_cause(qtbot, tmp_path, matches):
+    """The stored file passes its hash check, so 'missing or hash mismatch' alone would be a false statement."""
+    root = make_project(tmp_path / 'project', {**build_fixture('svc_pair'), 'matches': matches})
+    with ProjectService.open(root, maintenance=False) as service:
+        stored = service.project.model_copy(deep=True)
+    controller, *_ = start(qtbot, loader=lambda _model, _root, cancel: pd.load_graph_data(stored, root, cancel))
+    assert controller.data.raw_missing and not controller.data.raw_absent
+    assert controller.panel.state.kind == 'partial'
+    assert 'missing, unreadable or malformed, or does not match its recorded hash' in status(controller)
 
 
 def test_unchanged_function_seed_is_not_in_the_change_set(qtbot):

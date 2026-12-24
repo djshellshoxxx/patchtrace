@@ -31,7 +31,7 @@ class GraphData:
     snapshot: CallSnapshot
     deltas: tuple[CallDelta, ...]
     leads: tuple[GraphLead, ...]
-    raw_missing: bool  # preserved raw output unusable: missing, unreadable, unparsable or hash mismatch
+    raw_missing: bool  # preserved raw output unusable: missing, unreadable, malformed or hash mismatch
     raw_absent: bool = False  # nothing wrong with the file, but no unchanged-pair data to read
 
 

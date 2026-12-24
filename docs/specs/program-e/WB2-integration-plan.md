@@ -172,7 +172,7 @@ A scratch prototype of A1-A3 over the repo's real `normalize_ghidriff` reproduce
 | E2 | Reading call lists... |
 | E4 | This function is not in the stored change set, so no call lists are stored for it. Unchanged functions have no stored call lists. |
 | E5 | No caller or callee names are stored for this function. |
-| E6 | The preserved Ghidriff output is missing or does not match its recorded hash, so names of unchanged functions cannot be paired. Call changes are shown only where both names appear in stored lists. |
+| E6 | The preserved Ghidriff output is missing, unreadable or malformed, or does not match its recorded hash, so names of unchanged functions cannot be paired. Call changes are shown only where both names appear in stored lists. |
 | E7 | Showing {n} of {m} neighbours. Narrow the depth or the filters to see the rest. |
 | E8 | Cancelled. Earlier results are unchanged. |
 | E9 | Calls could not be read: {code}: {message} |
@@ -185,10 +185,11 @@ A scratch prototype of A1-A3 over the repo's real `normalize_ghidriff` reproduce
 | cells | Call change: Added / Removed / Same / Not comparable / Hub, not compared. Pairing: Paired / New in newer build / Deleted from older build / No pairing data / Ambiguous (N). Entry: "Reachable from export NAME in at most K calls (observed path)" or "No observed path from an export or the entry point; stored call lists are partial". |
 | call site | "text match in decompiled code" (first line whose identifier token equals the callee); else "Call site not found in the decompiled text (it may be inlined or renamed)." |
 
-Amendment 2026-12-24: E6 is only for a preserved raw output that is unusable (missing, unreadable, unparsable or hash
-mismatch). A run whose raw output is verified but has no `matches` section, or that preserved none, shows E13 and makes
-no integrity claim. E14 replaces E5 when the query found neighbours and the Unresolved filter hid them. A query cap (E7)
-follows an E5, E11 or E14 headline.
+Amendment 2026-12-24: E6 is only for a preserved raw output that is unusable (missing, unreadable, malformed or hash
+mismatch), and its text names all four causes because a file that passes its hash check can still be malformed. A run
+whose raw output is verified but has no `matches` section, or that preserved none, shows E13 and makes no integrity
+claim. E14 replaces E5 when the query found neighbours and the Unresolved filter hid them. A query cap (E7) follows an
+E5, E11 or E14 headline.
 - **Tooltips, names, settings**: ids `graph.dock graph.action graph.tabs graph.side graph.direction graph.depth graph.show_unresolved graph.changed_only graph.hide_noise graph.follow graph.changes_table graph.table graph.tree graph.diagram graph.minimap graph.detail graph.open graph.callsite graph.focus graph.back graph.copy graph.export_dot graph.status` plus templates `graph.row graph.cell graph.node` (WHAT/WHY/EFFECT, no `<` or `>`). Accessible names (exact): "Calls panel", "Calls views", "Changed calls table", "Neighbours of the selected function", "Call tree of the selected function", "Call diagram (visual only; the Neighbours table has the same information)", "Selected call details", "Open selected function", "Show call site", "Export DOT file". QSettings `graph/{side,direction,depth,show_unresolved,changed_only,hide_noise,diagram}` hold view options only, each read in try/except.
 - **Threads** (C6 s5.3): `CallsLoadThread` (reads raw `matches` by path and hash, builds the snapshot from an immutable `GraphInput` extracted on the GUI thread) and `CallsLayoutThread` (pure positions); unparented, held in `_LIVE_THREADS`, generation counter, results applied in GUI slots only, `shutdown()` joins; scene and items are created and destroyed on the GUI thread only.
 - **Qt pitfalls**: items invisible to assistive technology; Python `paint()` is slow; `scene.clear()` took 448 ms at 50k (swap in a new scene and `deleteLater` the old one); never touch an item wrapper after its scene is cleared (store ids and positions, not items); row heights and node boxes from `QFontMetrics`, no fixed pixels; antialiasing only at s >= 0.5; QSettings reads guarded; BSP index for static scenes, `NoIndex` if the scene is rebuilt often.
