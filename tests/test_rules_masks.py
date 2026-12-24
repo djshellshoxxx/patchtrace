@@ -967,6 +967,33 @@ def test_one_change_does_not_spend_the_attempts_of_the_others(monkeypatch):
     assert len(calls) <= 2 * window.MAX_EVALUATIONS
 
 
+def test_a_wide_change_in_duplicated_code_leaves_attempts_for_a_small_unique_one(monkeypatch):
+    """The order alone does not save the small change: the duplicated one has more literal bytes and is tried
+    first."""
+    twin = b'\x90' * 90 + body(*range(700, 706)) + b'\x90' * 90
+    unique, tail = body(1, 2), body(*range(10, 14))
+    old, new = twin + body(4) + unique + tail, b'\x90' * 180 + body(4) + body(0x91, 2) + tail
+    pair = fake_pair(ref(0x1000, len(old)), ref(0x1000, len(new)))
+    calls = spy_on_count(monkeypatch)
+    result = tool_for(old + gap() + twin, new).windows(pair, 'older')
+    (found,) = result.windows
+    start = 0x1000 + len(twin) + 7                                                    # where `unique` begins
+    assert found.window_rva <= start < found.window_rva + found.length and found.source_hits == 1
+    assert result.unsearched == 1 and result.failures == ()
+    assert len(calls) <= 2 * window.MAX_EVALUATIONS
+
+
+def test_the_change_with_the_most_literal_bytes_is_tried_first_when_the_attempts_do_not_reach_all():
+    """Nine one-byte changes in the same filler take the smallest share each, and that is more than there is."""
+    filler, tail = b'\x90' * 90, body(*range(10, 14))
+    old = (filler + b'\xcc' + filler) * 9 + body(4) + body(1, 2, 3) + tail
+    new = b'\x90' * (181 * 9) + body(4) + body(0x91, 0x92, 0x93) + tail
+    pair = fake_pair(ref(0x1000, len(old)), ref(0x1000, len(new)))
+    assert 9 * window.MIN_SHARE > window.MAX_EVALUATIONS
+    result = tool_for(old, new).windows(pair, 'older')
+    assert [w.pattern for w in result.windows] == [pattern(4, 1, 2, 3, 10)] and result.unsearched == 9
+
+
 def test_a_change_that_was_not_searched_to_the_end_is_counted_even_beside_a_window(monkeypatch):
     twin = b'\x90' * 90 + b'\xcc' + b'\x90' * 90
     old, new = body(1, 2, 3) + twin, body(1, 0x92, 3) + b'\x90' * 181
