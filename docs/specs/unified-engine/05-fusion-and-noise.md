@@ -114,8 +114,9 @@ the analyst whenever an analyst claim decided it. Manual group rows and manual o
 so they are recognised by the arbiter's `manual-group:<category>` / `manual-one-sided` hint together with a tier M
 atom of source `manual` in the row; a hint without that atom proves nothing and the row keeps the automatic text. An
 analyst's split, merged or ambiguous group is never explained as tier B corroboration or shared engine evidence, and
-an inferred engine group never claims an analyst decision. The text is derived when shown: no stored field changes
-and results of earlier versions get the corrected reason too.
+an inferred engine group never claims an analyst decision. The detail pane, `unified explain` and the table's decision
+tooltip use this one text. It is derived when shown: no stored field changes and results of earlier versions get the
+corrected reason too.
 
 Never averages, sums or ranks native scores across sources; never treats a missing atom as a vote (absent sources leave `support` shorter, nothing else); never converts counts of agreeing sources into a number shown to users; never lets a model override `contested` (SPEC-28 calibration s9.5). Display level is read from `calibration.policy.display_level()` and is `'ordinal'` today; a future validated artifact for a unified profile may add bands through the read model only (C-09). Tests: `test_fusion_never_emits_numbers`, `test_absent_source_is_not_a_vote`, `test_weak_contest_still_contested`, `test_two_ghidra_derived_sources_are_one_component`, `test_same_class_never_corroborates_across_components` (Ghidriff ExactMnemonics + `pt-bytes` P08 -> `tentative`), `test_manual_row_accepted_with_contest_shown`, `test_greedy_matching_keeps_every_against_atom`, `test_one_sided_observation_never_contests`.
 

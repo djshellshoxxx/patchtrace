@@ -220,7 +220,7 @@ the project. Manual relations and relation review states therefore do not exist 
 - Order and failure. The document exists before the snapshot transaction starts. If it cannot be written
   (`PT-STORAGE`) or does not fit the contract bounds (`PT-CORR-LIMIT`), the new result is not applied: the project
   keeps its relations, corrections and reviews, and the raw result stays where the caller's rules keep it (the
-  source file of an import, `runs/quarantine-<id>` for `compare`). When one relation is the cause, the refusal names
+  source file of an import, `runs/quarantine-<id>` for `compare` and the desktop). When one relation is the cause, the refusal names
   its id and its first function (escaped and bounded); it always says that undoing or repeating the correction, or
   setting the review back to `unreviewed`, unblocks the new result. If the commit fails, the document of that attempt
   is removed; if the snapshot was committed, or its state cannot be determined, the document is kept.
@@ -231,6 +231,8 @@ the project. Manual relations and relation review states therefore do not exist 
   (`SupersededCorrections`: `corrections`, `reviewed_matches`; a relation that is both counts in both), or `None`. It
   reads memory only, so a caller can ask before it starts an analysis. `apply_import`, `import_diff` and
   `apply_analysis` return the same record with `path` (project-relative) and `sha256` set, or `None`.
+- The desktop asks with both counts before it starts a comparison or an import, and the analysis log names the counts
+  and the document afterwards (ui.md, "Replacing corrected results").
 - The document lives under `runs/`, so `project backup` copies it. The snapshot does not refer to it: no persisted
   contract changes, and older projects open unchanged.
 

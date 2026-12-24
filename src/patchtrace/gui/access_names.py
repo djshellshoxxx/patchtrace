@@ -45,6 +45,15 @@ NAMES: dict[str, str] = {
     'correct.newer_list': 'Newer functions of the corrected match',
     'export.destination': 'Report destination file',
     'export.preview': 'Exact report preview',
+    # Every one of these buttons reads "Browse…"; the name says what it chooses (R-N2).
+    'new_project.older_browse': 'Browse for the older artifact file',
+    'new_project.newer_browse': 'Browse for the newer artifact file',
+    'new_project.root_browse': 'Browse for the new project directory',
+    'acquire.browse': 'Browse for the project directory of the downloaded pair',
+    'setup.python_browse': 'Browse for the external Python executable',
+    'setup.ghidra_browse': 'Browse for the Ghidra installation directory',
+    'setup.java_browse': 'Browse for the private Java installation directory',
+    'export.browse': 'Browse for the report destination file',
 }
 
 _POPUP_SUFFIX = ' options'

@@ -29,10 +29,8 @@ class SymbolChoice:
         self.off = QRadioButton('Do not load symbols (default)')
         self.local = QRadioButton('Use matching local PDB files (no network)')
         self.online = online
-        self.off.setAccessibleName('setup.symbols.off')
-        self.local.setAccessibleName('setup.symbols.local')
-        self.online.setAccessibleName('setup.symbols.online')
         for button in (self.off, self.local, self.online):
+            button.setAccessibleName(button.text())
             self.group.addButton(button)
             form.addRow(button)
 
@@ -42,7 +40,7 @@ class SymbolChoice:
         {'off': self.off, 'local': self.local, 'online': self.online}[saved_mode].setChecked(True)
 
         self.folder_list = QListWidget()
-        self.folder_list.setAccessibleName('setup.symbols.dirs')
+        self.folder_list.setAccessibleName('Local PDB folders')
         # Keep the semicolon-delimited settings/config seam for existing callers; the visible control is the list.
         self.dirs = QLineEdit(str(settings.value('backend/symbol_dirs', '')), self.folder_list)
         self.dirs.hide()

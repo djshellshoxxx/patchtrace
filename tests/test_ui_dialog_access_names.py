@@ -80,10 +80,28 @@ def test_every_focusable_control_of_a_dialog_has_a_name(dialog):
     assert not unnamed, sorted(unnamed)
 
 
-def test_inputs_of_a_dialog_have_distinct_names(dialog):
+def test_the_controls_of_a_dialog_have_distinct_names(dialog):
     buddies = {label.buddy(): label.text() for label in dialog.findChildren(QLabel) if label.buddy() is not None}
-    names = Counter(name(widget, buddies) for widget in controls(dialog) if not isinstance(widget, QAbstractButton))
+    names = Counter(name(widget, buddies) for widget in controls(dialog))
     assert not {text: count for text, count in names.items() if count > 1}
+
+
+def test_a_browse_button_names_what_it_chooses(dialog):
+    buttons = [widget for widget in controls(dialog) if isinstance(widget, QAbstractButton)
+               and widget.text().startswith('Browse')]
+    assert all(button.accessibleName().startswith('Browse for the ') for button in buttons)
+    assert all(button.objectName().endswith('browse') for button in buttons)  # the ids stay
+
+
+def test_the_symbol_choice_reads_as_text(main_window):  # noqa: F811
+    setup = ui.SetupDialog(main_window.settings, main_window, main_window.profile_directory)
+    symbols = setup.symbols
+    for button in (symbols.off, symbols.local, symbols.online):  # speech input needs the visible label in the name
+        assert button.accessibleName() == button.text()
+    assert symbols.folder_list.accessibleName() == 'Local PDB folders'
+    assert [w.objectName() for w in (symbols.off, symbols.local, symbols.online, symbols.folder_list)] == [
+        'setup.symbol_off', 'setup.symbol_local', 'setup.symbol_downloads', 'setup.symbol_dirs']
+    setup.close()
 
 
 def test_the_profile_rows_name_their_detector(main_window):  # noqa: F811

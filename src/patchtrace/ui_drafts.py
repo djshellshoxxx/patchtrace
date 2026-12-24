@@ -8,10 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox
-
-from .tooltips import apply_tooltip
+from .ui_persistence import confirm_replacing
 
 Key = tuple[str, str, str]  # project directory (a backup copy keeps the project id), project id, finding or match id
 UNREVIEWED = ('unreviewed', '')
@@ -121,17 +118,10 @@ class DraftEditors:
         saved = finding.analyst_conclusion
         if len(saved) > SHOWN_CONCLUSION:
             saved = saved[:SHOWN_CONCLUSION] + '…'
-        choices = QMessageBox.StandardButton
-        box = QMessageBox(QMessageBox.Icon.Question, 'Replace saved finding review',
-                          'The saved review of this finding changed after this draft was started.\n\n'
-                          f'Saved status: {finding.review}\nSaved conclusion: {saved or "(empty)"}\n\n'
-                          'Yes replaces it with the draft; No keeps both the saved review and the draft.',
-                          choices.Yes | choices.No, self._window)
-        box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setDefaultButton(choices.No)
-        apply_tooltip(box.button(choices.Yes), 'confirm.yes')
-        apply_tooltip(box.button(choices.No), 'confirm.no')
-        return box.exec() == choices.Yes
+        return confirm_replacing(self._window, 'Replace saved finding review',
+                                 'The saved review of this finding changed after this draft was started.\n\n'
+                                 f'Saved status: {finding.review}\nSaved conclusion: {saved or "(empty)"}\n\n'
+                                 'Yes replaces it with the draft; No keeps both the saved review and the draft.')
 
     def review_saved(self) -> None:
         self._reviews.pop(self._review_key, None)
