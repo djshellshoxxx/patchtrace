@@ -223,7 +223,9 @@ product on screen; an old hit for another product does not add it, and `SOURCE_S
 rule. When the line is present the text must not say that the documents do not list the KB or CVE, because the named
 document does. Status, exit code, coverage, active rows and cards are unchanged, and ordinary absent results keep
 their wording. A disputed row is labelled "Fix and product status disagree" when a status contradicts it and
-"Revisions disagree" when only competing revisions do.
+"Revisions disagree" when only competing revisions do. With a selected product, "Microsoft lists this CVE for other
+products only" is said only if a listed CVE has neither a fix row nor a disputed row for that product; otherwise the
+text says that rows for other products are left out.
 
 ### B6.2. Supersedence stated by the vendor (2026-12-24)
 
@@ -233,7 +235,8 @@ The `supersedes` ids of a vendor row (MSRC `Supercedence`) are shown, not interp
   the update, the product and every document pointer. The text prints one `SUPERSEDED_BY: KBx (vendor-stated)` line
   per entry. A `scope_id` filter and a finite document scope apply as they do to edges; superseded revisions are left out.
 - It is information only. It adds no edge, product, exit code, pair, order or rank, and a KB that is known only because
-  a newer update supersedes it stays `not_observed` with a sentence that says so. Only direct statements are listed;
+  a newer update supersedes it stays `not_observed` with a sentence that says so and claims no more: the KB can also be
+  mentioned in advisory text or listed as a fix by an older revision. Only direct statements are listed;
   a missing entry means that no selected document states one. CSAF rows have no supersedence field and get none.
 - If the statements for one product lead from the queried KB back to itself, one `SUPERSEDENCE_CYCLE` warning lists the
   updates in KB order (ten, then the exact remaining count) and no order is derived (SPEC-31-C C7). Opposite statements

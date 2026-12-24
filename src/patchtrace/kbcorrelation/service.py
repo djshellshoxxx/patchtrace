@@ -84,10 +84,11 @@ TEXT_KB6 = 'This update applies to several products. Choose the product and arch
 TEXT_KB7 = ('The advisory does not name the changed file. Enter a file name such as clfs.sys, or choose two files '
             'you already have.')
 TEXT_KB8 = 'Microsoft lists this CVE for other products only. It is left out of the leads for {product}.'
-TEXT_DISPUTED = ('{value} appears only in rows that the documents checked dispute. The statements contradict each other, '
-                 'so no row is presented as a fix.')
-TEXT_SUPERSEDED_ONLY = ('{value} has no fix row in the documents checked; they name it only as an update that a newer one '
-                        'supersedes. That does not mean it has no security updates.')
+TEXT_OTHER_PRODUCTS = 'Rows for other products are left out of the leads for {product}.'
+TEXT_DISPUTED = ('Every fix row for {value} in the documents checked is disputed. The statements contradict each other, so '
+                 'no row is presented as a fix.')
+TEXT_SUPERSEDED = ('{value} has no current fix row in the documents checked; they name it as an update that a newer one '
+                   'supersedes. That does not mean it has no security updates.')
 TEXT_KB13 = ('Advisory context is attached. It records what the vendor states and which checks could not be made; '
              'it does not show that any changed function addresses a vulnerability.')
 TEXT_KB17 = ('This project has no advisory context. Search a KB or CVE to attach one; applicability to these two '
@@ -395,14 +396,15 @@ class KbService:
         if len(scopes) > 1 and not product:
             lines.append(TEXT_KB6)
         if elsewhere and product:
-            lines.append(TEXT_KB8.format(product=names.get(product, product)))
+            other_only = {e['cve'] for e in elsewhere} - {e.cve for e in (*shown.edges, *shown.disputed)}
+            lines.append((TEXT_KB8 if other_only else TEXT_OTHER_PRODUCTS).format(product=names.get(product, product)))
         exit_code = {'found': 0, 'not_observed': 4}.get(status, 3)
         public = {'found': 'complete', 'not_observed': 'unavailable'}.get(status, 'partial')
         lines += named
         if status == 'not_observed' and shown.disputed:
             lines.append(TEXT_DISPUTED.format(value=value))
         elif status == 'not_observed' and shown.superseded_by and not named:
-            lines.append(TEXT_SUPERSEDED_ONLY.format(value=value))
+            lines.append(TEXT_SUPERSEDED.format(value=value))
         elif status == 'not_observed' and not named:
             lines.append(f'{value} was not found in the documents checked. That does not mean it has no security '
                          'updates; these documents do not list it.')

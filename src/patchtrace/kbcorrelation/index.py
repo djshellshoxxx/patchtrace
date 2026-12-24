@@ -600,7 +600,7 @@ class ReverseIndex:
                      set(coverage.inspected_ids)]
         if inspected and all(d.vulnerabilities == 0 for d in inspected):
             out.append('EMPTY_DOCUMENTS: the inspected documents contain no vulnerability rows; this is not "0 CVEs"')
-        if status == 'not_observed' and mention:
+        if status == 'not_observed' and mention and not disputed:
             out.append('MENTION_ONLY: the KB appears only in known-issue text, which is not a remediation')
         if disputed:
             out.append('DISPUTED: a negative product status or another active revision contradicts the fix; the row is '

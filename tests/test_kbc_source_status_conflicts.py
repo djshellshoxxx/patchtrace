@@ -136,6 +136,31 @@ def test_search_for_one_product_shows_that_products_conflicts_only(tmp_path):
     assert not held.result['edges'] and len(held.result['disputed']) == 1 and len(conflicts(held.warnings)) == 1
 
 
+@pytest.mark.parametrize('lead', [h.KB_CLIENT, h.CVE_A])
+def test_other_products_only_is_said_of_a_cve_without_a_row_for_the_selected_product(tmp_path, lead):
+    other_products, rows = 'for other products only', 'Rows for other products are left out of the leads for'
+    values = cvrf([CLIENT, ARM]), csaf(not_affected=[ARM])
+    service, (fix, _negative) = service_of(tmp_path / 'one', *values)
+    held = service.search(lead, product=scope_id(fix, ARM))
+    assert held.result['not_applicable'] and 'Disputed:' in held.text
+    assert rows in held.text and other_products not in held.text
+    service, (fix,) = service_of(tmp_path / 'fixed', values[0])  # a fix row for the selected product says the same
+    fixed = service.search(lead, product=scope_id(fix))
+    assert fixed.result['edges'] and rows in fixed.text and other_products not in fixed.text
+    second = h.vulnerability(h.CVE_B, 'B', remediations=[h.remediation(2, h.KB_CLIENT, [CLIENT])])
+    service, (fix, _negative) = service_of(tmp_path / 'two', cvrf([CLIENT, ARM], others=[second]), values[1])
+    out = service.search(h.KB_CLIENT, product=scope_id(fix, ARM))
+    assert h.CVE_B in {row['cve'] for row in out.result['not_applicable']} and other_products in out.text
+
+
+def test_the_disputed_sentence_stays_true_when_the_kb_is_also_mentioned(tmp_path):
+    note = h.vulnerability(h.CVE_B, 'note', remediations=[h.remediation(5, f'Known issue {h.KB_CLIENT}', [CLIENT])])
+    service, _docs = service_of(tmp_path, cvrf([CLIENT], others=[note]), csaf(not_affected=[CLIENT]))
+    out = service.search(h.KB_CLIENT)
+    assert 'Mentioned only:' in out.text and f'Every fix row for {h.KB_CLIENT}' in out.text
+    assert 'appears only' not in out.text + '\n'.join(out.warnings)
+
+
 def test_a_row_disputed_inside_one_document_is_explained_from_that_document(tmp_path):
     service, (only,) = service_of(tmp_path, cvrf([CLIENT], not_affected=[CLIENT]))
     out = service.search(h.KB_CLIENT)
