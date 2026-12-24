@@ -172,6 +172,28 @@ reserved database, and must preserve any preexisting retry database. If cleanup
 also fails, the primary failure keeps its original identity or SQLite error
 mapping and receives a bounded diagnostic about possible residual resources.
 
+### Failed project open ownership (2026-12-06)
+
+After `ProjectStore(root)` returns, `ProjectService.open` owns that store until
+snapshot loading, service construction and the optional H8 maintenance call have
+all completed. Any `BaseException` before returning the service, including
+`KeyboardInterrupt` and `SystemExit`, attempts store closure exactly once and
+then propagates the original exception with its identity, traceback and cause
+intact. If closure also fails, attach only the fixed, bounded diagnostic
+`PT-STORAGE: project open cleanup failed; resources may remain` through the
+existing best-effort note helper. A diagnostic failure cannot replace the
+primary failure.
+
+Healthy closure releases the actual SQLite connection and kernel writer lock;
+the persistent lock inode, committed database, immutable artifacts and foreign
+files remain. A failed close retains the existing conservative store behavior:
+do not force-release the writer lock when connection closure is uncertain and
+do not claim residual resources were released. This boundary does not add file
+deletion, rollback or another load. Existing startup recovery and H8 maintenance
+semantics remain unchanged. A successful open returns its live service without
+closing it, and `maintenance=False` still skips H8 maintenance. This is failure
+cleanup, not a new open/load cancellation API or native Windows qualification.
+
 ### Ordinary creation read checkpoints (2026-12-01)
 
 `ProjectService.create(..., checkpoint=None)` accepts an optional keyword-only
