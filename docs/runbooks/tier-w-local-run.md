@@ -24,8 +24,11 @@ python -m tools.calibration.tier_w fetch-plan --corpus-id tier-w-2026q4
    its binary is stored. A stored PDB that is damaged or belongs to another build is listed again: replace the file.
 4. `python -m tools.calibration.tier_w.run_local --corpus-id tier-w-2026q4` without `--consent-hosts` (the network
    stages are then skipped) runs `pairs` and `symbols` and stops at `labels` with exit 3. That is the expected result.
+   It always runs `pairs` with the default options and replaces the stored pairs. If you built them with options
+   (`--lines`, `--max-adjacent`, `--allow-incomplete`, ...), use `run_local --only symbols,status` instead.
    A stopped run does not reach its guard stage, so finish with
-   `python -m tools.calibration.tier_w guard --corpus-id tier-w-2026q4`.
+   `python -m tools.calibration.tier_w guard --corpus-id tier-w-2026q4`. A mistyped id exits 1, because then there is
+   no manifest to compare the repository with.
 
 ## Prerequisites
 - A short directory outside the repository, no dot-prefixed component, for example `D:\ptcal` (Windows) or `/srv/ptcal`.
