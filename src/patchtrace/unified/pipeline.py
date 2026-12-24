@@ -13,7 +13,7 @@ run on a plain thread (S4's `UnifiedRunThread`):
   process (`compute.run_request`). In IR mode the pairs worth a decompile come back with the report: the extractor
   child (never the memory-capped worker, whose limit a JVM would inherit) decompiles them on both sides over the
   retained programs, and a second worker call judges those rows again (S3b). It returns a `WorkerOutput` value and
-  never raises for a worker failure; a decompile that cannot run only adds a limitation.
+  never raises for a worker failure; a decompile or second call that fails only adds a limitation.
 * `publish` (owner): re-derive the identity from what the worker observed, verify every part of the staged result,
   publish the pointer row and record the `unified-run` row. A failure never replaces the current result.
 
@@ -67,6 +67,7 @@ from .exchange import (
     WorkerRequest,
     fail,
     read_report,
+    slug,
     write_refacts,
 )
 from .extract.decomp import DecompRecord, part_lines
@@ -654,6 +655,8 @@ def _decompile(request: UnifiedRequest, pairs: tuple[tuple[int, int], ...], canc
             return texts, 'timeout', records
         except UnifiedError as exc:
             return texts, exc.reason or 'extract-failed', records
+        except Exception as exc:  # noqa: BLE001 - memory, files: the first result is complete without the texts
+            return texts, _skip_reason(exc, cancel), records
         try:
             records[side] = dict(output.records)
             texts[side] = {rva: rec.code for rva, rec in output.records.items()
@@ -661,6 +664,19 @@ def _decompile(request: UnifiedRequest, pairs: tuple[tuple[int, int], ...], canc
         finally:
             output.cleanup()
     return texts, None, records
+
+
+def _skip_reason(exc: Exception, cancel: threading.Event) -> str:
+    """The slug of a failure in the optional second phase, never its message (01 s6). A cancel is raised: it ends the
+    run."""
+    code = exc.code if isinstance(exc, UnifiedError) else None
+    if code == 'PT-UNIFIED-CANCEL' or cancel.is_set():
+        raise fail('PT-UNIFIED-CANCEL', 'cancelled') from None
+    if isinstance(exc, UnifiedError) and exc.reason:
+        return exc.reason
+    if code == 'PT-UNIFIED-TIMEOUT':
+        return 'timeout'
+    return 'worker-oom' if isinstance(exc, MemoryError) else slug(type(exc).__name__) or 'failed'
 
 
 def _store_decomp(staged: Path, records: dict[str, dict[int, DecompRecord]], limits: UnifiedLimits) -> tuple[str, ...]:
@@ -710,7 +726,8 @@ def _decompile_stage(started: float, pairs, texts, reason: str | None) -> tuple[
 
 def _judge_again(request: UnifiedRequest, report: WorkerReport, texts, request_path: Path, staged: Path,
                  private: Path, cancel, emit, runner, limits, registry) -> tuple[WorkerReport, str, int | None]:
-    """Second worker call: the staged result is read back and the pairs with a text on both sides are judged again."""
+    """Second worker call: the result in `staged` is read back and the pairs with a text on both sides are judged
+    again."""
     refacts = write_refacts(private / 'refacts.json', pairs=report.refacts, texts=texts)
     again = WorkerRequest.model_validate_json(request_path.read_text(encoding='utf-8')).model_copy(
         update={'refacts': refacts, 'report_path': str(private / 'report-refacts.json')})
@@ -733,7 +750,7 @@ def execute(request: UnifiedRequest, cancel: threading.Event | None = None,
     if cancel.is_set():
         return WorkerOutput(None, fail('PT-UNIFIED-CANCEL', 'cancelled'), None)
     started = time.monotonic()
-    private = staged = None
+    private = staged = second = None
     report, error, tail, peak = None, None, '', None
     stage, notes, decompile_ms = None, (), 0
     try:
@@ -752,8 +769,16 @@ def execute(request: UnifiedRequest, cancel: threading.Event | None = None,
             stage, notes = _decompile_stage(began, report.refacts, texts, reason)
             decompile_ms = stage.duration_ms
             if reason is None and any(o in texts['older'] and n in texts['newer'] for o, n in report.refacts):
-                report, tail, peak = _judge_again(request, report, texts, request_path, staged, private, cancel, emit,
-                                                  runner, limits, registry)
+                try:    # on a copy: a call that fails or is killed halfway leaves the complete first result as it is
+                    second = store.new_staging_dir(request.root, request.plan.run_id)
+                    shutil.copytree(staged, second, dirs_exist_ok=True)
+                    report, tail, peak = _judge_again(request, report, texts, request_path, second, private, cancel,
+                                                      emit, runner, limits, registry)
+                    staged, second = second, staged
+                except Exception as exc:  # noqa: BLE001 - any failure but a cancel costs the second pass only (05 s5)
+                    reason, records = _skip_reason(exc, cancel), {}
+                    stage = StageRecord(stage='decompile', status='failed', duration_ms=decompile_ms, reason=reason)
+                    notes = (f'decompile-skipped:{reason}',)
             notes = (*notes, *_store_decomp(staged, records, limits))
             if notes:
                 store.add_limitations(staged, notes)
@@ -768,6 +793,7 @@ def execute(request: UnifiedRequest, cancel: threading.Event | None = None,
         raise
     finally:
         _discard(private)
+        _discard(second)
     if error is not None or report is None:
         _discard(staged)
         return WorkerOutput(None, error or fail('PT-UNIFIED-INTERNAL', 'worker-no-report'), None, tail, peak,
