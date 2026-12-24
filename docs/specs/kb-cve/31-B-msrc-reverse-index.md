@@ -271,8 +271,9 @@ for no row at all.
 
 **Pair candidates of a CVE lead.** `kb pairs`, `kb plan` and `kb acquire` take the KBs of a CVE lead from the undisputed
 current fix rows of the selected product. If there is none, they answer `unavailable` (exit 4) with the reason "no KB
-with a usable fix row" and say whether the rows are disputed or missing; a file name is not asked for, because it would
-not help. A KB lead keeps its own KB (B4).
+with a usable fix row" and say whether the rows that were found are disputed or none could be used. This answer comes
+before "file index not available offline" and before the request for a file name, because neither would help. Without a
+selected product that the lead lists, a missing file index is still the first answer. A KB lead keeps its own KB (B4).
 
 ### B6.2. Supersedence stated by the vendor (2026-12-24)
 

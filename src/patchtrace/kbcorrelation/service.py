@@ -105,7 +105,7 @@ TEXT_NO_FIX = ('In the documents checked, {value} has no current fix row{where} 
                'That does not mean it has no security updates.')
 TEXT_NO_ROW = ('No usable row for {value} was found in the documents checked. That does not mean it has no '
                'security updates.')
-TEXT_NO_KB = ('{value} gives no KB for {product}, so there is no pair candidate. In the documents checked, '
+TEXT_NO_KB = ('No KB is taken from {value} for {product}, so there is no pair candidate. In the documents checked, '
               '{why}. Search a KB itself to look for its files.')
 TEXT_KB13 = ('Advisory context is attached. It records what the vendor states and which checks could not be made; '
              'it does not show that any changed function addresses a vulnerability.')
@@ -637,11 +637,25 @@ class KbService:
                   'reason': reason}
         return Outcome(4, 'unavailable', result, text)
 
+    def _cve_without_kb(self, index: ReverseIndex, rev: InvestigationRevision, scope: ProductScope,
+                        searched: SearchScope | None) -> Outcome | None:
+        """The answer for a CVE lead without an undisputed current fix row for ``scope``; None for any other lead.
+        Neither a file index nor a file name would change it."""
+        if rev.lead.kind != 'cve':
+            return None
+        look = index.lookup_cve(rev.lead.value, scope=searched, scope_id=scope.scope_id, now=self._now())
+        if look.edges:
+            return None
+        why = 'every current fix row that was found for this CVE and product is disputed' if look.disputed else \
+            'this CVE has no current fix row for this product that could be used'
+        return self._unanswered(rev, 'no KB with a usable fix row', TEXT_NO_KB.format(
+            value=rev.lead.value, product=clean_text(scope.display_name, 200), why=why))
+
     def _resolve_pairs(self, investigation: str, product: str | None, files: Iterable[str], *,
                        _file_index=None, _captures: dict | None = None):
-        """``(revision, resolutions, skipped_rows, files_without_record)``, or ``(revision, Outcome)`` when the
-        offline file index cannot answer, or the lead gives no KB or file name. Read-only: the investigation
-        is not advanced."""
+        """``(revision, resolutions, skipped_rows, files_without_record)``, or ``(revision, Outcome)`` when the lead
+        gives no KB for the selected product, the offline file index cannot answer, or no file name is known (in
+        this order). Read-only: the investigation is not advanced."""
         try:
             names = [comp.normalise_name(f) for f in files]
         except ValueError as exc:
@@ -651,15 +665,20 @@ class KbService:
         with self._open() as ws:
             rev = self._get(ws, investigation)
             index = self._checked_index(ws, rev)
+            searched = self._stored_scope(ws, rev, index)
+            scope_id = product or rev.selected_scope_id
+            scope = next((s for s in index.scopes() if s.scope_id == scope_id), None)
+            if scope is not None and scope_id in rev.scope_ids:
+                without_kb = self._cve_without_kb(index, rev, scope, searched)
+                if without_kb is not None:
+                    return rev, without_kb
             if file_index is None or not file_index.available():
                 return rev, self._unanswered(rev, 'file index not available offline', TEXT_PAIRS_E0)
-            scope_id = product or rev.selected_scope_id
             if scope_id is None:
                 raise _fail('PT-KBC-INPUT', TEXT_CHOOSE)
             if scope_id not in rev.scope_ids:
                 raise _fail('PT-KBC-INPUT', 'that product is not one of the products listed for the lead')
             rev = rev.model_copy(update={'selected_scope_id': scope_id})
-            scope = next((s for s in index.scopes() if s.scope_id == scope_id), None)
             if scope is None:
                 raise _fail('PT-KBC-INPUT', 'the selected product mapping is no longer current; repeat the search '
                             'and select the product again before resolving pairs')
@@ -672,14 +691,7 @@ class KbService:
             hints, _ = comp.hints_for(cards, refs, entered, scope_id)
             hints, _ = comp.with_inventory(hints, inventory_hints)
             chosen = sorted({h.basename for h in hints if h.tier in comp.SELECTING_TIERS})
-            searched = self._stored_scope(ws, rev, index)
             kbs = self._lead_kbs(index, rev, searched)
-            if not kbs:  # a CVE lead without an undisputed fix row; a file name would not change that
-                look = self._lookup(index, rev.lead.kind, rev.lead.value, searched, scope_id, self._now())
-                why = 'every current fix row for this CVE and product is disputed' if look.disputed else \
-                    'this CVE has no current fix row for this product that could be used'
-                return rev, self._unanswered(rev, 'no KB with a usable fix row', TEXT_NO_KB.format(
-                    value=rev.lead.value, product=clean_text(scope.display_name, 200), why=why))
         if not chosen:
             return rev, self._unanswered(rev, 'no file name', TEXT_KB7)
         covered = scope.family != 'windows-server' and scope.winbindex_key is not None
