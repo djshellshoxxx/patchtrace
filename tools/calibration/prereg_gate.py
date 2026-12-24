@@ -1,7 +1,8 @@
 """Recorded protocol identity for training CLI selection (LBL-30; dev-only).
 
-Adapted narrowly from preserved PR #85. This module validates a recorded digest;
-it does not assert owner approval or consume the single-use final evaluation.
+Adapted narrowly from preserved PR #85. This module validates a recorded digest and,
+for a final run only, the owner sign-off cell in the same row. It never consumes the
+single-use final evaluation; `train.py` does that through `run_locked_test`.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from pathlib import Path
 
 from . import prereg
 
+SIGNOFF = 'owner approved'
 _SHA = re.compile(r'[0-9a-f]{64}')
 # Only the marker prefix is used; callers supply splitlines-derived text.
 _FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
@@ -135,7 +137,8 @@ def _table_cells(line: str) -> list[str]:
     return [''.join(cell).strip() for cell in cells]
 
 
-def _recorded_sha(text: str) -> str:
+def _recorded(text: str) -> tuple[str, bool]:
+    """The digest of the single lock row and whether that row carries the sign-off cell."""
     rows = []
     for line in _visible_lines(text):
         line = line.strip()
@@ -143,14 +146,18 @@ def _recorded_sha(text: str) -> str:
             continue
         cells = _table_cells(line)
         if prereg.QA_ROW in cells:
-            rows.append((cells.count(prereg.QA_ROW), [cell for cell in cells if _SHA.fullmatch(cell)]))
+            rows.append((cells.count(prereg.QA_ROW), [cell for cell in cells if _SHA.fullmatch(cell)],
+                         SIGNOFF in (cell.casefold() for cell in cells)))
     if len(rows) != 1 or rows[0][0] != 1 or len(rows[0][1]) != 1:
         raise PreregGateError(f'need one unambiguous {prereg.QA_ROW} QA table row with one SHA-256')
-    return rows[0][1][0]
+    return rows[0][1][0], rows[0][2]
 
 
-def select(path: Path | None, qa_path: Path, *, allow_unlocked: bool = False) -> Selection:
+def select(path: Path | None, qa_path: Path, *, allow_unlocked: bool = False,
+           require_signoff: bool = False) -> Selection:
     """Validate exact LF bytes before corpus access, or explicitly select rehearsal.
+
+    `require_signoff` (final run) also needs the exact `owner approved` cell in the matching row.
 
     A rehearsal digest appears only in the command summary. The report and train
     key receive None and therefore retain the existing unlocked placeholder.
@@ -171,6 +178,9 @@ def select(path: Path | None, qa_path: Path, *, allow_unlocked: bool = False) ->
         text = ''
     except (OSError, UnicodeError) as exc:
         raise PreregGateError(f'QA lock record unreadable: {exc}') from None
-    if actual != _recorded_sha(text):
+    recorded, signed = _recorded(text)
+    if actual != recorded:
         raise PreregGateError(f'{prereg.QA_ROW} SHA-256 mismatch: protocol bytes differ from recorded digest')
+    if require_signoff and not signed:
+        raise PreregGateError(f'the {prereg.QA_ROW} QA row needs a cell with exactly "{SIGNOFF}" for a final run')
     return Selection(actual)

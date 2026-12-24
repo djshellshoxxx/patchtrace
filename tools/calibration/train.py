@@ -7,7 +7,9 @@ of the engine outputs in `features/1` column order, and the engine-run digests. 
 against its `--aggregate` report). Nothing but aggregate-safe tables travels between CI shards and this run.
 
 The CLI validates recorded preregistration identity before opening corpus inputs; an explicit rehearsal retains the
-unlocked report/key. The library `run_training` accepts an already caller-validated protocol SHA.
+unlocked report/key. A recorded protocol or `--locked-form` runs only as `run --final-locked-test`: `run_locked_test`
+writes the single-use receipt in `--corpus-dir` before the inputs are opened, and a spent SHA is refused (`PT-KA-LOCK`).
+The library `run_training` accepts an already caller-validated protocol SHA.
 Order of work after input loading, each step failing closed: split audit (`guards.audit_manifest` must have no violation,
 else `PT-KA-LEAK`,
 exit 1) -> controls (A/A, noise, mutation pairs) are excluded from evidence and counted -> rows (indeterminate and
@@ -90,6 +92,7 @@ from .guards import (
 )
 from .lineage import CandidateIdentity, assign_roles, identity_groups
 from .report import TIER_R_CLAIM, make_tier_r_report, render_markdown, verify_tier_r_report
+from .run_locked_test import LockedTestError, run_locked_test
 from .tier_r import annotate as A
 from .tier_r import contracts as C
 from .tier_r import evaluate as E
@@ -97,6 +100,7 @@ from .tier_r import manifest as M
 from .tier_r import report_schemas as RS
 
 OK, FINDINGS, USAGE, BLOCKED = 0, 1, 2, 3
+REPO_ROOT = Path(__file__).resolve().parents[2]
 ROWS_CONTRACT = 'tier-r-feature-rows/1'
 MERGE_CONTRACT = 'tier-r-merge/1'
 FEATURE_ENGINES = ('ghidriff', 'rz-diff')           # BinDiff waits for BinExport pairs (plan 7.3)
@@ -768,13 +772,18 @@ def _prereg_sha(path: str | None) -> str | None:
         raise TrainError('PT-KA-EVAL', f'preregistration unreadable: {exc}') from None
 
 
-def _inputs(args) -> tuple[list[PairRows], str, dict]:
+def _check_input_mode(args) -> None:
+    """Argument check only; no input path is touched."""
     modes = [bool(args.labels), bool(args.rows), bool(args.merge)]
     if sum(modes) != 1:
         raise TrainError('PT-KA-EVAL', 'give exactly one of --labels (with --outputs), --rows or --merge')
+    if args.labels and not args.outputs:
+        raise TrainError('PT-KA-EVAL', '--labels needs --outputs (a folder of tier-r-engine-output/1 files)')
+
+
+def _inputs(args) -> tuple[list[PairRows], str, dict]:
+    _check_input_mode(args)
     if args.labels:
-        if not args.outputs:
-            raise TrainError('PT-KA-EVAL', '--labels needs --outputs (a folder of tier-r-engine-output/1 files)')
         return build_from_labels(Path(args.labels), Path(args.outputs)), 'labels+outputs', {}
     if args.rows:
         return read_rows_dir(Path(args.rows)), 'rows', {}
@@ -787,14 +796,66 @@ def _write(path: Path, data: bytes) -> None:
     path.write_bytes(data)
 
 
+def _final_corpus_dir(args, only_shift: bool) -> Path:
+    """Check a final request before its receipt exists, so that a usage error cannot spend the single look."""
+    if only_shift or not args.prereg or args.smoke or args.unlocked_prereg:
+        raise TrainError('PT-KA-LOCK', '--final-locked-test needs the run command with --prereg, and excludes '
+                                       '--smoke and --unlocked-prereg')
+    _check_input_mode(args)
+    if not args.corpus_dir:
+        raise TrainError('PT-KA-LOCK', '--final-locked-test needs --corpus-dir, the corpus root that keeps the receipt')
+    root = Path(args.corpus_dir).expanduser().resolve()
+    if root.is_relative_to(REPO_ROOT.resolve()):
+        raise TrainError('PT-KA-LOCK', '--corpus-dir must be outside the repository')
+    if not root.is_dir():
+        raise TrainError('PT-KA-LOCK', '--corpus-dir must be an existing folder; a new one would hide an earlier receipt')
+    return root
+
+
 def _run(args, only_shift: bool = False) -> tuple[int, dict]:
+    """A recorded protocol runs only as the declared final look, and only after its single-use receipt is written."""
+    if args.locked_form and not args.final_locked_test:
+        raise TrainError('PT-KA-LOCK', '--locked-form requires --final-locked-test (single-use receipt)')
+    root = _final_corpus_dir(args, only_shift) if args.final_locked_test else None
     try:
         selection = PG.select(Path(args.prereg) if args.prereg else None, Path(args.qa),
-                              allow_unlocked=args.unlocked_prereg)
+                              allow_unlocked=args.unlocked_prereg, require_signoff=root is not None)
     except PG.PreregGateError as exc:
         raise TrainError('PT-KA-PREREG', str(exc)) from None
     if selection.sha and args.smoke:
         raise TrainError('PT-KA-PREREG', '--smoke uses reduced configuration; select --unlocked-prereg for rehearsal')
+    if root is None:
+        if selection.sha:
+            raise TrainError('PT-KA-LOCK', 'a recorded --prereg runs once, with --final-locked-test; '
+                                           'use --unlocked-prereg for rehearsal')
+        return _execute(args, only_shift, selection)
+    return _run_final(args, root, selection)
+
+
+def _run_final(args, root: Path, selection: PG.Selection) -> tuple[int, dict]:
+    looking = False
+
+    def evaluate() -> dict:
+        nonlocal looking
+        looking = True
+        code, summary = _execute(args, False, selection)
+        return {'code': code, 'summary': summary}
+
+    try:
+        Path(args.out).mkdir(parents=True, exist_ok=True)      # an unusable output folder must not cost the look
+        locked = run_locked_test(root, selection.sha, evaluate)
+    except LockedTestError as exc:
+        raise TrainError('PT-KA-LOCK', str(exc)) from None
+    except OSError as exc:
+        if looking:
+            raise
+        raise TrainError('PT-KA-LOCK', f'cannot prepare the output folder or the receipt: {exc.strerror or exc}') from None
+    return locked['result']['code'], {**locked['result']['summary'], 'locked_test_receipt': locked['receipt'],
+                                      'locked_form': bool(args.locked_form)}
+
+
+def _execute(args, only_shift: bool, selection: PG.Selection) -> tuple[int, dict]:
+    """Open the inputs and train. `_run` has already admitted the protocol and, for a final look, spent the receipt."""
     docs, origin, extra = _inputs(args)
     cfg = TrainConfig.smoke_config() if args.smoke else TrainConfig()
     result = run_training(docs, cfg, prereg_sha=selection.sha, tool_git=args.tool_git, origin=origin,
@@ -859,13 +920,18 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument('--merge', help='tier-r-merge/1 provenance file written by shard.py merge')
         p.add_argument('--aggregate', help='merged tier-r-report/1 aggregate to cross-check with --merge')
         p.add_argument('--prereg', help='LF protocol file; must match one C9-PREREG-v1 QA digest row')
-        p.add_argument('--qa', default=str(Path(__file__).resolve().parents[2] / 'docs' / 'qa.md'),
+        p.add_argument('--qa', default=str(REPO_ROOT / 'docs' / 'qa.md'),
                        help='QA file containing the recorded protocol digest (default: docs/qa.md)')
         p.add_argument('--unlocked-prereg', action='store_true',
                        help='inspect a protocol for rehearsal; the report and train key remain unlocked')
         p.add_argument('--out', required=True, help='output folder')
         p.add_argument('--locked-form', action='store_true',
-                       help='a locked-test look is requested: halt (exit 1) with fewer than 12 locked-role lineages')
+                       help='a locked-test look is requested: halt (exit 1) with fewer than 12 locked-role lineages; '
+                            'needs --final-locked-test')
+        p.add_argument('--final-locked-test', action='store_true',
+                       help='the one final look for a recorded protocol: writes a permanent receipt, then opens the '
+                            'inputs; the protocol SHA is spent even if the run fails')
+        p.add_argument('--corpus-dir', help='existing corpus root outside the repository that keeps the final receipt')
         p.add_argument('--tool-git', default='unknown')
         p.add_argument('--smoke', action='store_true', help='reduced effort (recorded in the report)')
         p.add_argument('--artifact', action='store_true',
