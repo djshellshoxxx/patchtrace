@@ -326,6 +326,7 @@ class ProjectAdvisorySource:
         self._budget = budget or Budget.after(None, check_every=64)
         self._prepared = {}
         self.kb_link_digest = snapshot.digest
+        self.gate_version = advisory.ADVISORY_GATE_VERSION
         self._facts_ids = tuple(sorted(set(csaf.facts_ids()) | set(
             fallback_facts_ids(snapshot, csaf.cves(), self._cves, csaf_readable=readable))))
         if len(self._facts_ids) > MAX_SOURCES:

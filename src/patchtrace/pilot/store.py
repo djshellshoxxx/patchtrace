@@ -296,7 +296,8 @@ def _manifest_of(root: Path, pointer: PilotResultPointer) -> PilotManifest:
 def _changed(inputs: PilotInputs, known: Mapping[str, object] | None) -> tuple[str, ...]:
     """Names of the stored inputs that differ from what is known now (state L6 names them)."""
     stored = inputs.model_dump(mode='json')
-    return tuple(name for name in PilotInputs.model_fields if known and name in known and stored[name] != known[name])
+    return tuple(name for name in PilotInputs.model_fields
+                 if known and name in known and stored.get(name) != known[name])
 
 
 def load(enrichment: EnrichmentStore, known: Mapping[str, object] | None = None, *,

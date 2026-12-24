@@ -96,7 +96,8 @@ class LocalizeInputs(Protocol):
     summary, KEV state, window; their counts are zero, localization fills them) and `advisory_observations` the `adv:*`
     ledger entries of every source that repeats the CWE. `advisory` may also offer `status() -> ChannelStatus` (the
     stored-advisory adapter does); without it the advisory channel is `available` when contexts exist, else `not-run`.
-    Its optional `kb_link_digest` identifies retained project context; absent means no KB context was consulted."""
+    Its optional `kb_link_digest` identifies retained project context; absent means no KB context was read.
+    Its optional `gate_version` is the version of the logic behind the gates; absent means not stated."""
     project_id: str
     revision: int
     older_sha256: str
@@ -386,7 +387,9 @@ def _inputs_record(inputs: LocalizeInputs, config: PilotConfig, contexts: Sequen
             kev_snapshot_id=inputs.kev.snapshot_id(),
             asserted_gates=tuple(sorted(c.cve for c in contexts if c.gate == 'asserted')),
             lexicon_digest=lexicon_digest(), rules_digest=rules_digest(), pilot_rules_digest=pilot_rules_digest(),
-            origins_digest=registry.digest(), tiers_version=TIERS_VERSION, config_digest=config_digest(config))
+            origins_digest=registry.digest(), tiers_version=TIERS_VERSION,
+            config_digest=config_digest(config),
+            advisory_gate_version=getattr(inputs.advisory, 'gate_version', None))
     except ValidationError as exc:
         raise _invalid('The identity inputs of the sources are malformed', 'inputs-invalid') from exc
 

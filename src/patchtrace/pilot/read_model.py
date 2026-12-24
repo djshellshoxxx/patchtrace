@@ -72,7 +72,8 @@ _INPUT_WORDS = MappingProxyType({
     'advisory_facts_ids': 'the advisories', 'kev_snapshot_id': 'the CISA KEV snapshot',
     'kb_link_digest': 'the retained KB context', 'asserted_gates': 'the assumed applicability',
     'lexicon_digest': 'the CWE vocabulary', 'rules_digest': 'the rule table', 'pilot_rules_digest': 'the expected-change table',
-    'origins_digest': 'the evidence origins', 'tiers_version': 'the ranking rules', 'config_digest': 'the settings'})
+    'origins_digest': 'the evidence origins', 'tiers_version': 'the ranking rules',
+    'config_digest': 'the settings', 'advisory_gate_version': 'the advisory applicability rules'})
 
 # ---- words -------------------------------------------------------------------------------------------------------
 

@@ -76,7 +76,7 @@
     },
     "PilotInputs": {
       "additionalProperties": false,
-      "description": "The `result_id` payload (s7), stored verbatim so the UI can name a changed input. Reviews, timestamps and\npaths are never part of it.",
+      "description": "The `result_id` payload (s7), stored verbatim so the UI can name a changed input. Reviews, timestamps and\npaths are never part of it. `advisory_gate_version` is absent in results of builds that did not record it:\nthe key is then left out of every dump, because their ids and digests were made without it.",
       "properties": {
         "advisory_facts_ids": {
           "default": [],
@@ -87,6 +87,19 @@
           "maxItems": 64,
           "title": "Advisory Facts Ids",
           "type": "array"
+        },
+        "advisory_gate_version": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Advisory Gate Version"
         },
         "asserted_gates": {
           "default": [],

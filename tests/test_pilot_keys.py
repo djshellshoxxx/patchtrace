@@ -103,7 +103,19 @@ CHANGES = {
     'advisory_facts_ids': tuple(sorted((H['fx'], H['fy']))),
     'kev_snapshot_id': None, 'kb_link_digest': None, 'asserted_gates': (), 'lexicon_digest': H['x'],
     'rules_digest': H['x'], 'pilot_rules_digest': H['x'], 'origins_digest': H['x'], 'tiers_version': 2,
-    'config_digest': H['x']}
+    'config_digest': H['x'], 'advisory_gate_version': 1}
+
+
+def test_an_unrecorded_gate_version_leaves_the_payload_of_earlier_builds_unchanged():
+    """Appended later: results without it must keep their ids, so an absent version is not hashed as null."""
+    legacy = inputs()
+    assert 'advisory_gate_version' not in legacy.model_dump(mode='json')
+    assert 'gate_version' not in legacy.model_dump_json()
+    assert PilotInputs.model_validate_json(legacy.model_dump_json()) == legacy
+    stated = inputs(advisory_gate_version=3)
+    assert stated.model_dump(mode='json') == {**legacy.model_dump(mode='json'), 'advisory_gate_version': 3}
+    with pytest.raises(ValueError):
+        inputs(advisory_gate_version=0)
 
 
 def test_every_result_input_is_covered_and_nothing_else():

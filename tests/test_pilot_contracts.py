@@ -145,7 +145,7 @@ FROZEN_FIELDS = {
     'PilotInputs': ('older_sha256', 'newer_sha256', 'orientation', 'ghidriff_run_id', 'raw_sha256',
                     'unified_result_id', 'secondary_set_ids', 'tool_keys', 'advisory_facts_ids', 'kev_snapshot_id',
                     'kb_link_digest', 'asserted_gates', 'lexicon_digest', 'rules_digest', 'pilot_rules_digest',
-                    'origins_digest', 'tiers_version', 'config_digest'),
+                    'origins_digest', 'tiers_version', 'config_digest', 'advisory_gate_version'),
     'PilotAssessment': ('contract', 'result_id', 'project_id', 'revision', 'older_sha256', 'newer_sha256',
                         'orientation', 'inputs', 'channels', 'cves', 'leads', 'queue_count', 'observations',
                         'status', 'limitations', 'limits_hit', 'created_utc'),

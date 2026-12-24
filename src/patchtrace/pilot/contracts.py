@@ -17,7 +17,15 @@ from datetime import date, datetime
 from types import MappingProxyType
 from typing import Annotated, Literal, get_args
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from .limits import DEFAULT_LIMITS, ERROR_CODES, EXIT_CODES, PilotError  # noqa: F401 - re-exported
 
@@ -550,7 +558,8 @@ class PilotConfig(_Strict):
 
 class PilotInputs(_Strict):
     """The `result_id` payload (s7), stored verbatim so the UI can name a changed input. Reviews, timestamps and
-    paths are never part of it."""
+    paths are never part of it. `advisory_gate_version` is absent in results of builds that did not record it:
+    the key is then left out of every dump, because their ids and digests were made without it."""
     older_sha256: Sha256
     newer_sha256: Sha256
     orientation: Literal['older->newer'] = 'older->newer'
@@ -569,6 +578,14 @@ class PilotInputs(_Strict):
     origins_digest: Sha256
     tiers_version: int = Field(ge=1)
     config_digest: Sha256
+    advisory_gate_version: int | None = Field(default=None, ge=1)
+
+    @model_serializer(mode='wrap')
+    def _as_recorded(self, dump):
+        payload = dump(self)
+        if payload.get('advisory_gate_version') is None:
+            payload.pop('advisory_gate_version', None)
+        return payload
 
     @field_validator('secondary_set_ids', 'advisory_facts_ids', 'asserted_gates')
     @classmethod
