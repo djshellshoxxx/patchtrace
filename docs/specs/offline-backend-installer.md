@@ -9,7 +9,7 @@ A user with an air-gapped Windows 11 x64 computer, the portable PatchTrace deskt
 
 ## 2. Version/dependency contract and supply chain
 
-Tested comparison stack in existing CI: CPython 3.12.10, Ghidra 12.0.4, Temurin JDK 25, ghidriff git SHA `4f5d895fcbb1eacd65efd81145922c15bb7e741d`. Record all exact versions/build revisions and wheel/tree licenses in shipped provenance. The Ghidriff dependency's GPL-3.0 license and notices must accompany redistribution. Ghidra is Apache-2.0; Java distributors have their own licensing. Do not bundle source-built executables until legal and security notices are reviewed. A PyInstaller Qt Python interpreter is not pip-installable and must never be selected as the analysis runtime.
+Tested comparison stack in existing CI: CPython 3.12.10, Ghidra 12.0.4, Temurin JDK 25, ghidriff git SHA `4f5d895fcbb1eacd65efd81145922c15bb7e741d`. The bundled runtime pins a different JDK: Temurin 21.0.12.1+1, because Ghidra 12.0.4 documents JDK 21 (`tools/backend_pin.json`; `tools/check_backend_pin.py` refuses anything but 21.x). Record all exact versions/build revisions and wheel/tree licenses in shipped provenance. The Ghidriff dependency's GPL-3.0 license and notices must accompany redistribution. Ghidra is Apache-2.0; Java distributors have their own licensing. Do not bundle source-built executables until legal and security notices are reviewed. A PyInstaller Qt Python interpreter is not pip-installable and must never be selected as the analysis runtime.
 
 For producer: stage relocatable private CPython (the official Windows embeddable runtime may be used with app-vendored compatible site-packages and explicit `._pth` configuration, **never pip install at user runtime**), Ghidra and JDK into payload; include the exact package wheels/extensions/runtime DLLs, all relevant third-party notices, provenance, and tested hash inventory. Do not copy a Windows `venv` verbatim and assume it relocates. Producer must not download or execute binaries, and must not invent compatibility; native packaging acceptance is separate.
 
@@ -32,7 +32,7 @@ ZIP (stored or deflated) with **one** UTF-8 `manifest.json` at archive root and 
   "versions": {
     "python": "3.12.10",
     "ghidra": "12.0.4",
-    "jdk": "25",
+    "jdk": "21.0.12.1+1",
     "ghidriff_revision": "4f5d895fcbb1eacd65efd81145922c15bb7e741d"
   },
   "files": [
