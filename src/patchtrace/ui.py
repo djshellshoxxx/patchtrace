@@ -71,6 +71,7 @@ from .runtime_discovery import (
 from .service import ProjectService
 from .tooltips import apply_tooltip, apply_tooltips
 from .ui_bundle_setup import BundleSetup
+from .ui_drafts import DraftEditors
 from .ui_help import WORKFLOW_HELP_TEXT
 from .ui_inspection import make_inspection_thread, publish_metadata_cache, side_summary
 from .ui_job_events import JobEventRelay
@@ -1825,6 +1826,7 @@ class MainWindow(QMainWindow):
             'conclusion': 'findings.conclusion', 'review_button': 'findings.save_review',
             'note_target': 'findings.note_target', 'notes': 'findings.notes',
             'note_button': 'findings.save_note', 'raw_button': 'findings.inspect_responses'})
+        self.drafts = DraftEditors(self)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -1990,6 +1992,7 @@ class MainWindow(QMainWindow):
         self._updating = False
         self.render_match()
         self.update_controls()
+        self.drafts.report_replaced()
         self.panels.project_changed()
 
     def filter_matches(self, *_):
@@ -2280,7 +2283,7 @@ class MainWindow(QMainWindow):
                     self._finding = finding
                     self._context = run.context
         self.evidence_list.clear()
-        self.conclusion.clear()
+        self.drafts.show_review(self._finding)
         if not self._finding:
             self._noted_finding_id = None
             self.show_match_annotations()
@@ -2308,8 +2311,6 @@ class MainWindow(QMainWindow):
         if notes:
             detail += '\n\nAnalyst annotations:\n' + '\n'.join(f'{a.kind}{" [stale]" if a.stale else ""}: {a.text}' for a in notes)
         self.finding_detail.setPlainText(detail)
-        self.finding_review.setCurrentText(finding.review)
-        self.conclusion.setPlainText(finding.analyst_conclusion)
         self._evidence = {e.id: e for e in self._context.evidence}
         groups = [('Support', hypothesis.supporting), ('Counterevidence', hypothesis.contradicting)]
         for number, alternative in enumerate(finding.alternatives, 1):
@@ -2527,13 +2528,17 @@ class MainWindow(QMainWindow):
                 evidence_id, 'Evidence bookmarked by analyst', kind='bookmark'), 'Evidence bookmark saved.')
 
     def review_finding(self):
-        if self._finding:
+        if self._finding and self.drafts.may_save_review(self._finding):
             if commit_and_report(self, lambda: self.service.review_finding(
                     self._finding.id, self.finding_review.currentText(), self.conclusion.toPlainText())):
+                self.drafts.review_saved()
                 self.refresh_findings()
 
+    def _note_target(self):
+        return self._finding if self.note_target.currentIndex() == 1 else self.current_match()
+
     def save_note(self):
-        target = self._finding if self.note_target.currentIndex() == 1 else self.current_match()
+        target = self._note_target()
         text = self.notes.toPlainText().strip()
         if target and text:
             if commit_and_report(self, lambda: self.service.annotate(target.id, text, kind='note'),
@@ -2946,10 +2951,11 @@ class MainWindow(QMainWindow):
         self.finding_review.setEnabled(bool(self._finding) and idle)
         self.conclusion.setEnabled(bool(self._finding) and idle)
         self.review_button.setEnabled(bool(self._finding) and idle)
-        note_target = self._finding if self.note_target.currentIndex() == 1 else match
+        note_target = self._note_target()
+        self.drafts.show_note(note_target)
         self.note_button.setEnabled(bool(note_target) and idle)
         self.note_target.setEnabled(project and idle)
-        self.notes.setEnabled(project and idle)
+        self.notes.setEnabled(bool(note_target) and idle)  # text always belongs to a match or a finding
         self.bookmark_button.setEnabled(bool(self.evidence_list.currentItem()) and idle)
         self.raw_button.setEnabled(project and bool(self.project.interpretations))
 
