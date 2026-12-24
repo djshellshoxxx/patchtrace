@@ -86,6 +86,8 @@ TEXT_KB7 = ('The advisory does not name the changed file. Enter a file name such
 TEXT_KB8 = 'Microsoft lists this CVE for other products only. It is left out of the leads for {product}.'
 TEXT_DISPUTED = ('{value} appears only in rows that the documents checked dispute. The statements contradict each other, '
                  'so no row is presented as a fix.')
+TEXT_SUPERSEDED_ONLY = ('{value} has no fix row in the documents checked; they name it only as an update that a newer one '
+                        'supersedes. That does not mean it has no security updates.')
 TEXT_KB13 = ('Advisory context is attached. It records what the vendor states and which checks could not be made; '
              'it does not show that any changed function addresses a vulnerability.')
 TEXT_KB17 = ('This project has no advisory context. Search a KB or CVE to attach one; applicability to these two '
@@ -169,6 +171,7 @@ def _edge_dict(group, names: Mapping[str, str], kev: ExploitationLookup | None =
     return {'kb': group.kb, 'cve': group.cve, 'scope_id': group.scope_id, 'product': names.get(group.scope_id, ''),
             'relation': group.relation, 'label': RELATION_LABEL.get(group.relation, group.relation),
             'fixed_builds': list(group.fixed_builds), 'releases': list(group.release_ids), 'kev': 'not-loaded',
+            'supersedes': list(group.supersedes),
             'refs': [{'doc_id': r.doc_id, 'pointer': r.pointer} for r in group.refs], **context}
 
 
@@ -185,7 +188,8 @@ def _disputed_edge(edge, names: Mapping[str, str], conflicts: Mapping[str, Statu
     against = [{'doc_id': s.doc_id, 'status': s.value, 'pointer': s.pointer} for s in found.statuses] if found else \
         [{'doc_id': edge.ref.doc_id, 'status': edge.product_status.value, 'pointer': edge.product_status.pointer}] \
         if edge.product_status is not None and not edge.conflict_ids else []
-    return {**row, 'label': LABEL_STATUS_CONFLICT if against else row['label'], 'contradicted_by': against}
+    return {**row, 'label': LABEL_STATUS_CONFLICT if against else row['label'], 'contradicted_by': against,
+            'supersedes': list(edge.supersedes)}
 
 
 def _card_dict(card: CveCard) -> dict:
@@ -371,12 +375,18 @@ class KbService:
                   'scopes': scopes, 'edges': [_edge_dict(g, names, kev) for g in shown.groups], 'cards': cards,
                   'mention_only': [_plain_edge(e, names) for e in shown.mention_only],
                   'not_applicable': elsewhere, 'disputed': [_disputed_edge(e, names, conflicts) for e in shown.disputed],
+                  'superseded_by': [{'kb': s.kb, 'scope_id': s.scope_id, 'product': s.product,
+                                     'refs': [{'doc_id': r.doc_id, 'pointer': r.pointer} for r in s.refs]}
+                                    for s in shown.superseded_by],
                   'warnings': warnings, 'next': 'kb.next.choose_product' if len(scopes) > 1 and not product else None}
         lines = [full.text]
         if kev is not None:
             result['kev_source'] = kev_source_of(kev).model_dump(mode='json')
             result['cards'] = [{**card, 'kev': CARD_KEV[kev.status(card['cve']).state]} for card in cards]
         lines += [f'{e["kb"]}  {e["cve"]}  {e["product"]}  {e["label"]}' for e in result['edges']]
+        lines += dict.fromkeys(f'{e["kb"]} supersedes {", ".join(e["supersedes"])} (vendor-stated)  {e["product"]}'
+                               for e in result['edges'] if e['supersedes'])
+        lines += [f'SUPERSEDED_BY: {s["kb"]} (vendor-stated)  {s["product"]}' for s in result['superseded_by']]
         lines += [f'Disputed: {e["kb"]}  {e["cve"]}  {e["product"]}  {e["label"]}' for e in result['disputed']]
         lines += contradicted
         lines += [f'Mentioned only: {e["cve"]} (advisory text, not a remediation)' for e in result['mention_only']]
@@ -389,6 +399,8 @@ class KbService:
         lines += named
         if status == 'not_observed' and shown.disputed:
             lines.append(TEXT_DISPUTED.format(value=value))
+        elif status == 'not_observed' and shown.superseded_by and not named:
+            lines.append(TEXT_SUPERSEDED_ONLY.format(value=value))
         elif status == 'not_observed' and not named:
             lines.append(f'{value} was not found in the documents checked. That does not mean it has no security '
                          'updates; these documents do not list it.')

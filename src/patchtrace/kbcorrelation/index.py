@@ -62,6 +62,16 @@ class EdgeGroup:
     release_ids: tuple[str, ...]
     fixed_builds: tuple[str, ...]
     product_status: ProductStatus | None
+    supersedes: tuple[str, ...] = ()  # the union the vendor states in these rows
+
+
+@dataclass(frozen=True)
+class SupersededBy:
+    """An update whose vendor rows for one product say that it supersedes the queried KB."""
+    kb: str
+    scope_id: str
+    product: str
+    refs: tuple[SourceRef, ...]
 
 
 @dataclass(frozen=True)
@@ -113,6 +123,7 @@ class Lookup:
     card_doc_ids: tuple[str, ...]  # exact active documents contributing card consensus, including warnings
     warnings: tuple[str, ...]
     status_conflicts: tuple[StatusConflict, ...] = ()
+    superseded_by: tuple[SupersededBy, ...] = ()  # KB lookups only; a vendor statement, never a fix or an order
 
     @property
     def exit_code(self) -> int:
@@ -243,6 +254,42 @@ def _status_conflict_warnings(conflicts: Iterable[StatusConflict]) -> tuple[str,
     return tuple(out)
 
 
+def _supersedence(rows: Iterable[KbCveEdge], kb: str, names: dict[str, str]
+                  ) -> tuple[tuple[SupersededBy, ...], tuple[str, ...]]:
+    """Which updates the rows say supersede ``kb``, per product, and a warning per contradictory cycle through it.
+    Products are never joined: opposite statements for two products are not a cycle."""
+    refs: dict[tuple[str, str], set[SourceRef]] = {}
+    newer: dict[str, dict[str, set[str]]] = {}  # scope -> KB -> the KBs that supersede it
+    older: dict[str, dict[str, set[str]]] = {}
+    for edge in rows:
+        for other in edge.supersedes:
+            newer.setdefault(edge.scope_id, {}).setdefault(other, set()).add(edge.kb)
+            older.setdefault(edge.scope_id, {}).setdefault(edge.kb, set()).add(other)
+            if other == kb:
+                refs.setdefault((edge.kb, edge.scope_id), set()).add(edge.ref)
+
+    def reached(graph: dict[str, set[str]]) -> set[str]:
+        seen, todo = set(), [kb]
+        while todo:
+            for item in graph.get(todo.pop(), set()) - seen:
+                seen.add(item)
+                todo.append(item)
+        return seen
+
+    found = tuple(SupersededBy(by, scope, names.get(scope, ''), tuple(sorted(items, key=lambda r: (r.doc_id, r.pointer))))
+                  for (by, scope), items in sorted(refs.items(), key=lambda i: (kb_sort_key(i[0][0]), i[0][1])))
+    cycles: dict[tuple[str, ...], int] = {}
+    for scope in {item.scope_id for item in found}:
+        members = reached(newer[scope]) & reached(older.get(scope, {}))
+        if members:
+            key = tuple(sorted(members, key=kb_sort_key))
+            cycles[key] = cycles.get(key, 0) + 1
+    return found, tuple(
+        f'SUPERSEDENCE_CYCLE: the vendor rows say that {", ".join(kbs[:10])}'
+        f'{f" and {len(kbs) - 10} more" if len(kbs) > 10 else ""} supersede each other for {count} product scope(s); '
+        'no order is derived' for kbs, count in sorted(cycles.items()))
+
+
 def distinct_groups(edges: Iterable[KbCveEdge]) -> tuple[EdgeGroup, ...]:
     grouped: dict[tuple, list[KbCveEdge]] = {}
     for edge in edges:
@@ -257,7 +304,8 @@ def distinct_groups(edges: Iterable[KbCveEdge]) -> tuple[EdgeGroup, ...]:
             edge_ids=tuple(e.edge_id for e in items),
             release_ids=tuple(sorted({e.release_id for e in items if e.release_id})),
             fixed_builds=tuple(sorted({e.fixed_build for e in items if e.fixed_build})),
-            product_status=statuses[0] if statuses else None))
+            product_status=statuses[0] if statuses else None,
+            supersedes=tuple(sorted({kb for e in items for kb in e.supersedes}, key=kb_sort_key))))
     return tuple(sorted(out, key=lambda g: (cve_sort_key(g.cve), kb_sort_key(g.kb), g.scope_id, g.relation)))
 
 
@@ -465,6 +513,9 @@ class ReverseIndex:
         status = self._status(coverage, edges)
         used = {e.scope_id for e in (*edges, *mention, *disputed, *superseded)}
         scopes = tuple(s for s in self.scopes() if s.scope_id in used)
+        superseded_by, cycles = _supersedence(
+            (e for doc in picked if doc.doc_id in active for e in doc.edges if scope_id in (None, e.scope_id)), query,
+            {s.scope_id: s.display_name for s in self.scopes()}) if query_kind == 'kb' else ((), ())
         cards, card_warnings, card_doc_ids = _card_consensus(
             picked, active, {query} if query_kind == 'cve' else {e.cve for e in chosen})
         return Lookup(query_kind=query_kind, query=query, status=status, coverage=coverage, edges=edges,
@@ -476,8 +527,8 @@ class ReverseIndex:
                       + tuple(f'REVISION_EDGE_CONFLICT: {month} has competing snapshots for {cve} {kb}; '
                               'the applicability is disputed and is not presented as current'
                               for month, cve, kb, _scope in sorted(revision_conflicts))
-                      + _status_conflict_warnings(status_conflicts) + card_warnings,
-                      status_conflicts=tuple(status_conflicts))
+                      + _status_conflict_warnings(status_conflicts) + card_warnings + cycles,
+                      status_conflicts=tuple(status_conflicts), superseded_by=superseded_by)
 
     @staticmethod
     def _as_disputed(edge: KbCveEdge, conflict_ids: Iterable[str]) -> KbCveEdge:

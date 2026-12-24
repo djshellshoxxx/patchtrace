@@ -207,6 +207,20 @@ document does. Status, exit code, coverage, active rows and cards are unchanged,
 their wording. A disputed row is labelled "Fix and product status disagree" when a status contradicts it and
 "Revisions disagree" when only competing revisions do.
 
+### B6.2. Supersedence stated by the vendor (2026-12-24)
+
+The `supersedes` ids of a vendor row (MSRC `Supercedence`) are shown, not interpreted (SPEC-32 F02, A03).
+- Every result group and search row (`edges[].supersedes`, `disputed[].supersedes`) carries the union its rows state.
+- A KB lookup also returns `superseded_by`: for each update and product whose active, selected rows name the queried KB,
+  the update, the product and every document pointer. The text prints one `SUPERSEDED_BY: KBx (vendor-stated)` line
+  per entry. A `scope_id` filter and a finite document scope apply as they do to edges; superseded revisions are left out.
+- It is information only. It adds no edge, product, exit code, pair, order or rank, and a KB that is known only because
+  a newer update supersedes it stays `not_observed` with a sentence that says so. Only direct statements are listed;
+  a missing entry means that no selected document states one. CSAF rows have no supersedence field and get none.
+- If the statements for one product lead from the queried KB back to itself, one `SUPERSEDENCE_CYCLE` warning lists the
+  updates in KB order (ten, then the exact remaining count) and no order is derived (SPEC-31-C C7). Opposite statements
+  for different products are not a cycle.
+
 Bound parsing to 16 MiB per per-CVE body unless existing adapter cap is smaller (existing MSRC/NVD enrichment cap 4 MiB and remains unchanged); large monthly release bodies use a separate 64 MiB maximum pending verified fixture benchmarking. Maximum 600 vendor documents per initiated scan, max two concurrent metadata requests, response/body limit enforced while streaming, parser normalized object count cap 250k, recursion/depth cap 64, 30s individual request deadline and 15 minute single-scan budget; these are provisional budgets that require performance fixtures. Rate limiting/retry defaults must not weaken existing enrichment safeguards.
 
 ## B7. Acceptance examples and tests
