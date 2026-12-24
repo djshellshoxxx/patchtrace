@@ -1,6 +1,7 @@
 import hashlib
 import json
 import threading
+import time
 
 import pytest
 from pe_meta_builder import meta_pe
@@ -198,6 +199,15 @@ def test_whole_emoji_and_literal_escape_text_stay_valid(project, monkeypatch, wr
     run = interpret(context, ProviderConfig('ollama', 'http://127.0.0.1:11434', 'fixture'), threading.Event())
     assert run.status == 'completed' and run.raw_response == content
     assert [f.summary for f in run.findings] == ['Adds a check ' + read]
+
+
+def test_nested_strings_within_the_size_cap_are_rejected_quickly(project):
+    context = build_context(project, ['match'])
+    raw = '{"findings":' + '[' * 600 + ','.join(['""'] * 600_000) + ']' * 600 + '}'
+    began = time.process_time()
+    with pytest.raises(InterpretationError, match='malformed'):
+        validate_response(raw, context)
+    assert time.process_time() - began < 1.0  # about 0.05 s; a per-level walk of every string took 3 s
 
 
 def test_qualitative_confidence_and_model_review_rejected(project):
