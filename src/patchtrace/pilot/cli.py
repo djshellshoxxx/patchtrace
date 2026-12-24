@@ -45,7 +45,8 @@ _INPUT_WORDS = {'older_sha256': 'the older build', 'newer_sha256': 'the newer bu
                 'project_revision': 'the project revision', 'advisory_facts_ids': 'the advisories',
                 'kev_snapshot_id': 'the CISA KEV snapshot', 'kb_link_digest': 'the retained KB context',
                 'unified_result_id': 'the unified result', 'tiers_version': 'the ranking rules',
-                'advisory_gate_version': 'the advisory applicability rules'}
+                'advisory_gate_version': 'the advisory applicability rules',
+                'unified_manifest_sha256': 'the unified result'}
 
 
 def _cve(value: str) -> str:

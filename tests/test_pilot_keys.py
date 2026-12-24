@@ -103,7 +103,15 @@ CHANGES = {
     'advisory_facts_ids': tuple(sorted((H['fx'], H['fy']))),
     'kev_snapshot_id': None, 'kb_link_digest': None, 'asserted_gates': (), 'lexicon_digest': H['x'],
     'rules_digest': H['x'], 'pilot_rules_digest': H['x'], 'origins_digest': H['x'], 'tiers_version': 2,
-    'config_digest': H['x'], 'advisory_gate_version': 1}
+    'config_digest': H['x'], 'advisory_gate_version': 1, 'unified_manifest_sha256': H['x']}
+
+
+def test_an_unrecorded_unified_digest_leaves_the_payload_unchanged():
+    legacy = inputs()
+    assert 'unified_manifest_sha256' not in legacy.model_dump(mode='json')
+    stated = inputs(unified_manifest_sha256=H['y'])
+    assert stated.model_dump(mode='json') == {**legacy.model_dump(mode='json'), 'unified_manifest_sha256': H['y']}
+    assert PilotInputs.model_validate_json(stated.model_dump_json()) == stated
 
 
 def test_an_unrecorded_gate_version_leaves_the_payload_of_earlier_builds_unchanged():

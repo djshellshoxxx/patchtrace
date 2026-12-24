@@ -391,7 +391,8 @@ def _inputs_record(inputs: LocalizeInputs, config: PilotConfig, contexts: Sequen
             lexicon_digest=lexicon_digest(), rules_digest=rules_digest(), pilot_rules_digest=pilot_rules_digest(),
             origins_digest=registry.digest(), tiers_version=TIERS_VERSION,
             config_digest=config_digest(config),
-            advisory_gate_version=getattr(inputs.advisory, 'gate_version', None))
+            advisory_gate_version=getattr(inputs.advisory, 'gate_version', None),
+            unified_manifest_sha256=getattr(inputs.pairing, 'unified_manifest_sha256', None))
     except ValidationError as exc:
         raise _invalid('The identity inputs of the sources are malformed', 'inputs-invalid') from exc
 

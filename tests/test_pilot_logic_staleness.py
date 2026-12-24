@@ -12,7 +12,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from pilot_freshness_support import CVE, add_advisory, advisory_document, loaded, sidecar_bytes
+from test_unified_cor_pipeline import _spent_deadline_after_the_ladder
+from test_unified_wire_refacts import KEEP_SAME, SHOWN
 from unified_s0_fixtures import make_project
+from unified_wire_support import fake_backend, place_gzfs, place_pair
 
 from patchtrace import cli
 from patchtrace.enrichment.storage import EnrichmentStore
@@ -42,6 +45,8 @@ def prepare(service, *, legacy=False, unified=True, clock=None):
     collected = collect.collect(service, enrichment, unified=unified, cancel=threading.Event())
     if legacy:
         collected.advisory.gate_version = None
+        if collected.pairing.unified_result_id() is not None:
+            collected.pairing.unified_manifest_sha256 = None
     assessment = localize(collected, CONFIG, threading.Event(), clock=clock)
     store.publish(enrichment, assessment, CONFIG,
                   current=store.current_guard(service.project, assessment.result_id))
@@ -226,6 +231,81 @@ def test_a_unified_result_that_can_no_longer_be_used_makes_its_leads_stale(unifi
             db.execute('UPDATE enrichment_entries SET body_sha256=? WHERE id=?', ('0' * 64, entry.id))
     after = loaded(unified_service, route)
     assert (after.state, after.changed) == ('stale', ('unified_result_id',))
+
+
+@pytest.fixture(params=['a run cut short by its deadline', 'a decompile that adds a second channel'])
+def replaced(request, tmp_path, monkeypatch):
+    """(project, run): a unified result with instructions, and the run that replaces it under the same id."""
+    keep = 0x78  # an edit in a constant, of a pair whose C text Ghidriff did not write
+    with make_project(tmp_path / 'case') as opened:
+        add_advisory(opened)
+        place_pair(opened, scratch=tmp_path, keep_same=keep)
+        if 'deadline' in request.param:
+            restore = _spent_deadline_after_the_ladder(monkeypatch)
+            first, again = run_unified(opened, S0), S0
+            assert first.result_status == 'partial' and 'timeout' in first.limitations
+            restore()
+        else:
+            place_gzfs(opened)
+            first = run_unified(opened, S0)
+            texts = {side: {KEEP_SAME[side]: text} for side, text in SHOWN.items()}
+            again = replace(S0, refresh=True, backend=fake_backend(tmp_path, texts))
+
+        def run():
+            second = run_unified(opened, again)
+            assert second.status == 'ok' and second.result_id == first.result_id
+        yield opened, run
+
+
+@ROUTES
+def test_a_unified_result_replaced_under_its_own_id_makes_its_leads_stale(replaced, route):
+    """The id of a unified result binds its inputs, not its rows, so the id alone cannot say that it is current."""
+    service, run = replaced
+    old = prepare(service)
+    files = sidecar_bytes(service)
+    assert loaded(service, route).state == 'current'
+    run()
+    after = loaded(service, route)
+    assert (after.state, after.changed) == ('stale', ('unified_manifest_sha256',))
+    assert after.assessment == old and sidecar_bytes(service) == files
+    new = prepare(service)
+    now = loaded(service, route)
+    assert (now.state, now.changed, now.assessment.result_id) == ('current', (), new.result_id)
+    assert new.inputs.unified_result_id == old.inputs.unified_result_id
+    assert new.result_id != old.result_id  # one id never covers two results
+    assert files.items() <= sidecar_bytes(service).items()  # so the earlier leads are kept beside the new ones
+
+
+def test_the_command_line_and_the_report_name_a_replaced_unified_result(replaced, capsys):
+    service, run = replaced
+    old = prepare(service)
+    lead = next(x for x in old.leads if x.cve == CVE)
+    run()
+    sections = collect_from_service(service)
+    assert sections.leads is None and any('stored pilot result is stale' in u for u in sections.unknowns)
+    root = service.root
+    service.close()
+    assert cli.main(['pilot', 'why', str(root), '--json', '--candidate', lead.candidate_key, '--cve', CVE]) == 0
+    warning, = json.loads(capsys.readouterr().out)['warnings']
+    assert '(the unified result changed)' in warning
+    assert read_model.changed_words(('unified_manifest_sha256',)) == 'the unified result'
+
+
+@ROUTES
+def test_computing_the_same_unified_result_again_keeps_its_leads_current(unified_service, route):
+    prepare(unified_service, clock=lambda: datetime.now(UTC) - timedelta(seconds=2))
+    before = newest_unified(unified_service)
+    run_unified(unified_service, replace(S0, refresh=True))
+    after = newest_unified(unified_service)
+    assert after.created > before.created and after.body == before.body
+    assert loaded(unified_service, route).state == 'current'
+
+
+def test_a_result_of_an_earlier_build_does_not_claim_that_the_unified_result_changed(unified_service):
+    old = prepare(unified_service, legacy=True)
+    assert old.inputs.unified_result_id is not None and old.inputs.unified_manifest_sha256 is None
+    assert b'unified_manifest_sha256' not in keys.canonical_bytes(old)
+    assert loaded(unified_service, 'cli').changed == ('advisory_gate_version',)
 
 
 def test_an_unused_newer_result_seen_at_preparation_does_not_make_leads_stale_forever(unified_service):

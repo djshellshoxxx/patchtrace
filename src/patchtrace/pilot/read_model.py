@@ -74,7 +74,8 @@ _INPUT_WORDS = MappingProxyType({
     'kb_link_digest': 'the retained KB context', 'asserted_gates': 'the assumed applicability',
     'lexicon_digest': 'the CWE vocabulary', 'rules_digest': 'the rule table', 'pilot_rules_digest': 'the expected-change table',
     'origins_digest': 'the evidence origins', 'tiers_version': 'the ranking rules',
-    'config_digest': 'the settings', 'advisory_gate_version': 'the advisory applicability rules'})
+    'config_digest': 'the settings', 'advisory_gate_version': 'the advisory applicability rules',
+    'unified_manifest_sha256': 'the unified result'})
 
 # ---- words -------------------------------------------------------------------------------------------------------
 

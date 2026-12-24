@@ -46,6 +46,7 @@ class UnifiedIdentity:
     """A stored unified result that this build would still make for the current run and file pair."""
     result_id: str
     stored: datetime
+    manifest_sha256: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,22 +72,27 @@ class CurrentInputs:
             changed.append('advisory_facts_ids')
         if not self.kev_available:
             changed.append('kev_snapshot_id')
-        if not self._same_unified(assessment):
-            changed.append('unified_result_id')
+        if unified := self._unified_change(assessment):
+            changed.append(unified)
         return tuple(dict.fromkeys(changed))
 
-    def _same_unified(self, assessment: PilotAssessment) -> bool:
-        """False when the unified result behind the leads can no longer be used, or another was stored after
-        they were prepared. One stored earlier was there for the collector, which chose this one. Leads that
-        used no unified result (none was usable, or it was switched off) claim nothing about one."""
-        used = assessment.inputs.unified_result_id
-        if used is None:
-            return True
-        mine = next((u for u in self.unified or () if u.result_id == used), None)
+    def _unified_change(self, assessment: PilotAssessment) -> str | None:
+        """The input to name when the unified result behind the leads can no longer be used, another was stored
+        after they were prepared, or its content was replaced under the same id (a run cut short by its deadline
+        that was finished, a decompile that added text). A result stored earlier was there for the collector,
+        which chose this one. Leads that used no unified result claim nothing about one."""
+        inputs = assessment.inputs
+        if inputs.unified_result_id is None:
+            return None
+        mine = next((u for u in self.unified or () if u.result_id == inputs.unified_result_id), None)
         if mine is None:
-            return False
+            return 'unified_result_id'
         since = max(mine.stored, datetime.fromisoformat(assessment.created_utc))
-        return not any(u.stored > since for u in self.unified if u is not mine)
+        if any(u.stored > since for u in self.unified if u is not mine):
+            return 'unified_result_id'
+        # A build that recorded no gate version recorded no digest either: that alone makes its leads stale.
+        recorded = inputs.advisory_gate_version is not None
+        return 'unified_manifest_sha256' if recorded and inputs.unified_manifest_sha256 != mine.manifest_sha256 else None
 
     def _same_advisories(self, assessment: PilotAssessment) -> bool:
         if self.advisories is None:
@@ -159,7 +165,7 @@ def _unified(enrichment: EnrichmentStore, sides: dict[str, str], run) -> tuple[U
             if (not entry.stale and pointer.config_digest in settings
                     and (entry.guard.run_id, entry.guard.raw_sha256) == (run.id, run.raw_sha256)
                     and pair == (sides.get('older'), sides.get('newer'))):
-                found.append(UnifiedIdentity(pointer.result_id, stored))
+                found.append(UnifiedIdentity(pointer.result_id, stored, pointer.manifest_sha256))
         return tuple(found)
     except (EnrichmentError, sqlite3.Error, ValueError, TypeError):
         return None

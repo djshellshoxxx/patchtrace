@@ -925,7 +925,7 @@
     },
     "PilotInputs": {
       "additionalProperties": false,
-      "description": "The `result_id` payload (s7), stored verbatim so the UI can name a changed input. Reviews, timestamps and\npaths are never part of it. `advisory_gate_version` is absent in results of builds that did not record it:\nthe key is then left out of every dump, because their ids and digests were made without it.",
+      "description": "The `result_id` payload (s7), stored verbatim so the UI can name a changed input. Reviews, timestamps and\npaths are never part of it. `advisory_gate_version` and `unified_manifest_sha256` are left out of every dump\nwhen they are absent: results of builds that did not record them have ids and digests made without them.\nA unified result id binds the inputs of that result; the manifest digest binds the rows the leads used.",
       "properties": {
         "advisory_facts_ids": {
           "default": [],
@@ -1061,6 +1061,19 @@
           "maxItems": 6,
           "title": "Tool Keys",
           "type": "array"
+        },
+        "unified_manifest_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unified Manifest Sha256"
         },
         "unified_result_id": {
           "anyOf": [
