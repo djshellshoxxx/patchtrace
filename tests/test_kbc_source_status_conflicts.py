@@ -9,7 +9,9 @@ from kbc_conflict_support import bundle, csaf, cvrf, doc, index_of, scope_id, se
 from kbc_k1_support import NOW, no_sockets  # noqa: F401
 from kbc_k3_support import write_pair
 
+from patchtrace.kbcorrelation.cli_leads import _elsewhere
 from patchtrace.kbcorrelation.sources.scope import files_scope
+from patchtrace.kbcorrelation.store import WorkspaceStore
 
 pytestmark = pytest.mark.usefixtures('no_sockets')
 CLIENT, ARM = h.PRODUCT_CLIENT, h.PRODUCT_ARM
@@ -216,3 +218,36 @@ def test_explain_shows_the_conflict_when_the_context_has_no_card(tmp_path, lead)
         assert h.CVE_A in line
     other = service.explain(str(tmp_path / 'P'), h.CVE_B).text
     assert other == f"{h.CVE_B} is not part of this project's advisory context."
+
+
+@pytest.mark.parametrize('fix_only', [True, False], ids=['fix-only', 'both'])
+def test_leads_list_no_unrelated_cve_of_a_document_kept_as_counterevidence_only(tmp_path, fix_only):
+    """The contradicting month is loaded but was not selected: its bytes are kept, its other rows are not the scope."""
+    def fixes(cve, kb, product):
+        return h.vulnerability(cve, 'Other', remediations=[h.remediation(2, kb, [product])])
+    fix = cvrf([CLIENT], others=[fixes(h.CVE_B, h.KB_CLIENT, CLIENT), fixes('CVE-2099-20008', 'KB5099776', ARM)])
+    unrelated = fixes('CVE-2099-29999', 'KB5099777', h.PRODUCT_SERVER)
+    negative = cvrf([], not_affected=[CLIENT], month='2099-Mar', released='2099-03-13', others=[unrelated])
+    service, docs = service_of(tmp_path, fix, negative)
+    path = tmp_path / 'scope.json'
+    path.write_text(json.dumps({'doc_ids': [d.doc_id for d in docs[:1 if fix_only else 2]]}), encoding='utf-8')
+    found = service.search(h.KB_CLIENT, scope_file=path, product=scope_id(docs[0])).result['investigation_id']
+    old, new = write_pair(tmp_path)
+    assert service.import_pair(found, str(old), str(new), str(tmp_path / 'P')).exit == 0
+    kept = service._project_bundles(str(tmp_path / 'P'))[-1]
+    assert {s.doc_id for s in kept.sources} == {d.doc_id for d in docs}
+    elsewhere, _mentions, _replaced = _elsewhere(service, kept)
+    assert [row.cve for row in elsewhere] == ['CVE-2099-20008'] + ([] if fix_only else ['CVE-2099-29999'])
+
+
+def test_a_disputed_kb_lead_still_names_its_own_kb_but_no_fixed_build(tmp_path):
+    value = cvrf([CLIENT])
+    value['vulnerabilities'][0]['remediations'][0]['fixed_build'] = '10.0.26100.1000'
+    service, (fix, _negative) = service_of(tmp_path, value, csaf(not_affected=[CLIENT]))
+    named = {}
+    for lead in (h.KB_CLIENT, h.CVE_A):
+        found = service.search(lead, product=scope_id(fix)).result['investigation_id']
+        with WorkspaceStore(service.root) as store:
+            rev = store.current_revision(found)
+            named[lead] = service._lead_kbs(store.load_index(service.env.advisory), rev)
+    assert fix.edges[0].fixed_build and named == {h.KB_CLIENT: {h.KB_CLIENT: None}, h.CVE_A: {}}

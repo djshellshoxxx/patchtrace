@@ -445,6 +445,10 @@ class ReverseIndex:
         active = self.active_ids()
         return merge_scopes(s for d in self.documents if d.doc_id in active for s in d.scopes)
 
+    def selected_ids(self, scope: SearchScope) -> frozenset[str]:
+        """The loaded documents a finite scope selects, superseded revisions included."""
+        return frozenset(d.doc_id for d in self._select(scope)[2])
+
     # ------------------------------------------------------------------------------------------ coverage
 
     def _select(self, scope: SearchScope) -> tuple[set[str], set[str], list[ImportedDocument], bool]:

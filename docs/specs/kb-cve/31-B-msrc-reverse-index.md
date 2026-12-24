@@ -166,8 +166,10 @@ Cross-document status conflict (2026-12-24, SPEC-32B section 3 "Cross-revision c
 vendor-remediation and vendor-association row of an active document with the negative product statuses ("known not
 affected", "Not affected") of every other active document, for the exact same CVE and `scope_id`; no name or date
 matching is added.
-- A contradicted row becomes `disputed` with a `kbc.status-conflict` id. It gives no fix, no lead, no KB for pair
-  proposals and no context card. The row's own document, reference and bytes are unchanged.
+- A contradicted row becomes `disputed` with a `kbc.status-conflict` id. It gives no fix, no lead, no fixed build and
+  no context card. A CVE lead gets no KB for pair proposals from it. A KB lead still names the KB the analyst asked for,
+  without a fixed build: which files an update ships does not depend on the disputed statement. The row's own document,
+  reference and bytes are unchanged.
 - One `SOURCE_STATUS_CONFLICT` line per CVE, KB and fixing document names the fixing document and the contradicting
   documents by kind and full id (the first two in order, then the exact remaining count; at most 500 characters).
   `Lookup.status_conflicts` and the search result's `disputed[].contradicted_by` keep every document, status value and
@@ -177,7 +179,9 @@ matching is added.
   the row's own document stays the parser's in-document rule, shown with the same `contradicted_by` shape.
 - Like competing revisions, the comparison uses the whole loaded index, so a search or saved investigation limited to
   the fixing document still shows counterevidence that is loaded but not selected. The context keeps the raw bytes of
-  both documents, and the edge-set digest and context key change because the disputed row has another edge id.
+  both documents, and the edge-set digest and context key change because the disputed row has another edge id. A
+  contradicting document outside the saved scope is a source of the context as counterevidence only: `kb leads` does not
+  list its unrelated CVEs as not applicable, because that document was never searched.
 - A conflict says that two vendor statements disagree. It says nothing about whether the files are vulnerable or fixed.
 
 Cross-source card conflict (2026-12-24). CVRF and CSAF cards of a CVE stay separate in every lookup. When both state a
