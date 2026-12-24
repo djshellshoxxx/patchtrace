@@ -533,7 +533,9 @@ A final run needs all of these, checked before the receipt is written:
 exclusive create, and only after that are the evaluation inputs opened. A receipt
 that cannot be written stops the run before the inputs. A second attempt for the
 same SHA is refused with `PT-KA-LOCK`, also when the first one failed, was
-interrupted or crashed.
+interrupted or crashed. The receipt is flushed to disk before the inputs are opened,
+and so is its folder entry where the platform can sync a folder (not on Windows), so
+a power loss does not give the look back.
 
 The command summary names the receipt and says whether `--locked-form` was
 requested. That option stays separate: it adds the 12-lineage floor for a
