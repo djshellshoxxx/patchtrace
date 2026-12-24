@@ -54,7 +54,7 @@ Observed `status` values: `complete`, `partial`, `failed`, `cancelled`, `unavail
 | secondary reconcile | complete (`cli.py:797`) | none | assessment error (`cli.py:777-778`) | no stored sets (`cli.py:771-772`) | none |
 | secondary binexport-check | valid (`cli_binexport.py:80`) | other codes (`cli_binexport.py:61`) | PT-SECONDARY-RUN (`cli_binexport.py:61`) | none | `cli_binexport.py:60` |
 | intelligence import | complete (`intelligence/cli.py:197`) | malformed file, validation, CVE not listed, over 16 MiB (`:37, 77, 174, 190`) | other (`:79`) | none | `:95-97` |
-| intelligence fetch | stored, or offline read (`:289`) | consent missing; `--offline` without cache (`:239-244`) | none acceptable (`:278-282`) | no index entry (`:263-268`) | `:95-97` |
+| intelligence fetch | stored, or offline read (`:289`) | consent missing; `--offline` without cache (`:239-244`) | none acceptable (`:278-282`); partial: a listed file could not be read, `not_fetched` names it | no index entry (`:263-268`) | `:95-97` |
 | intelligence explain | complete (`:365`) | export path, product IDs (`:313-330`) | partial: warnings (`:347-349, 365`) | no stored advisory (`:350-352`) | `:95-97` |
 | unified run | complete (`unified/cli.py:159`) | ENVIRONMENT codes, bad `--sources` (`:83-86, 110`) | partial (`:157-158`) | `--fail-on-none`, no material row (`:159`) | `:140-142` |
 | unified show | rows match (`:245`) | no result yet (`:183-184`) | unusable result (`:185-187`) | zero matching rows (`:245`) | none |
