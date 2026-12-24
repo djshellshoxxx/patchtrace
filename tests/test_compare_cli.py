@@ -288,6 +288,23 @@ def test_an_interrupt_after_the_commit_never_moves_the_committed_output(runtime,
     assert list((root / 'runs').glob('quarantine-*')) == []
 
 
+def test_a_forced_compare_saves_and_names_the_corrections_it_replaces(runtime, capsys):
+    """docs/specs/manual-corrections-exchange.md section 9: the new result starts without the analyst's corrections,
+    so they are saved under its run directory and the command says how many and where."""
+    root, _, flags = runtime
+    assert run(['compare', root, *flags], capsys)[0] == 0
+    with ProjectService.open(root) as service:
+        [match] = service.project.matches
+        service.correct_match(match.id, [match.older[0].id], [match.newer[0].id], 'unchanged', 'checked by hand')
+    code, doc, _ = jrun(['compare', root, *flags, '--force'], capsys)
+    saved = doc['result']['superseded_corrections']
+    assert code == 0 and (saved['corrections'], saved['reviewed_matches']) == (1, 0)
+    assert saved['path'] == f'runs/{doc["result"]["run_id"]}/superseded-corrections.json'
+    assert json.loads((root / saved['path']).read_text(encoding='ascii'))['corrections'][0]['note'] == 'checked by hand'
+    assert len(doc['warnings']) == 1 and saved['path'] in doc['warnings'][0]
+    assert not any(m.manual for m in runs_of(root).matches)
+
+
 def test_a_failed_forced_compare_keeps_the_committed_result(runtime, capsys):
     """A forced run that fails is recorded beside the committed result: that run, its raw file, its matches and the
     project revision are untouched, and the committed run stays the current one."""

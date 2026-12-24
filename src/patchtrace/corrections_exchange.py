@@ -142,29 +142,43 @@ def finding_digest(run: InterpretationRun, finding: Finding) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('ascii')).hexdigest()
 
 
+def _reviewed_matches(project: ComparisonProject) -> list[ReviewedMatch]:
+    return [ReviewedMatch(older=[member_of(f) for f in match.older], newer=[member_of(f) for f in match.newer],
+                          status=match.review)
+            for match in project.matches if match.review != 'unreviewed']
+
 
 def _review_of(project: ComparisonProject) -> Review:
-    matches = [ReviewedMatch(older=[member_of(f) for f in match.older], newer=[member_of(f) for f in match.newer],
-                             status=match.review)
-               for match in project.matches if match.review != 'unreviewed']
     findings = [ReviewedFinding(id=finding.id, digest=finding_digest(run, finding), summary=finding.summary[:MAX_NAME],
                                 status=finding.review, conclusion=finding.analyst_conclusion)
                 for run in project.interpretations for finding in run.findings
                 if finding.review != 'unreviewed' or finding.analyst_conclusion]
-    return Review(matches=matches, findings=findings)
+    return Review(matches=_reviewed_matches(project), findings=findings)
 
 
-def build_document(project: ComparisonProject, *, include_review: bool = False) -> CorrectionsExchange:
-    _project_bytes(project)  # bound the source before constructing review/correction arrays
+def _assemble(project: ComparisonProject,
+              review: Callable[[ComparisonProject], Review] | None) -> CorrectionsExchange:
     try:
         corrections = [Correction(category=match.category, note=match.reason,
                                   older=[member_of(f) for f in match.older], newer=[member_of(f) for f in match.newer])
                        for match in project.matches if match.manual]
         return CorrectionsExchange(contract=CONTRACT, pair=pair_of(project), corrections=corrections,
-                                   review=_review_of(project) if include_review else None)
+                                   review=None if review is None else review(project))
     except ValidationError as exc:
         raise ExchangeError('PT-CORR-LIMIT', 'the project state does not fit the contract bounds '
                             f'({_first_error(exc)})') from None
+
+
+def build_document(project: ComparisonProject, *, include_review: bool = False) -> CorrectionsExchange:
+    _project_bytes(project)  # bound the source before constructing review/correction arrays
+    return _assemble(project, _review_of if include_review else None)
+
+
+def build_superseded(project: ComparisonProject) -> CorrectionsExchange:
+    """What a new result takes off the relations (section 9): corrections and relation reviews. Finding reviews are
+    left out because they stay in the project. The snapshot size is not bounded here: a large project must still keep
+    its corrections, and `render` bounds the document."""
+    return _assemble(project, lambda source: Review(matches=_reviewed_matches(source), findings=[]))
 
 
 def render(document: CorrectionsExchange) -> bytes:

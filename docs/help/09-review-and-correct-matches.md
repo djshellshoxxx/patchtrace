@@ -22,6 +22,23 @@ The correction preserves its reason and prior relationships rather than rewritin
 
 `Project → Undo latest match correction` restores the latest eligible correction. It is not a general undo for notes, reviews, or every project edit.
 
+## Running the comparison again
+
+A new comparison or a JSON import replaces every relationship in the project. Your corrections and your accepted, rejected or needs-review marks are not carried over to the new relationships, because the engine may pair the functions differently this time.
+
+They are not lost. Before the new result is saved, PatchTrace writes them to `superseded-corrections.json` in the directory of the new run: `runs/<run id>/superseded-corrections.json` inside the project. If that file cannot be written, the new result is not applied and the project stays as it was. Finding reviews and notes stay in the project and are marked stale.
+
+To put them on the new result, close the project in the desktop, check what would change, then import:
+
+```console
+patchtrace corrections import PROJECT PROJECT/runs/<run id>/superseded-corrections.json --dry-run
+patchtrace corrections import PROJECT PROJECT/runs/<run id>/superseded-corrections.json
+```
+
+The import is all or nothing. It is refused, with the reason, when a function or a reviewed relationship no longer exists in the new result. In that case correct a copy of the file, or repeat the corrections by hand. See [patchtrace corrections](79-cli-corrections.md).
+
+## What becomes stale
+
 A correction, correction undo, new comparison, import, or orientation change can make existing interpretations stale. Retained historical evidence must not silently navigate into unrelated current code.
 
-Sources: `README.md,` “Correct matches and record your review”; `docs/specs/ui.md;` `AGENTS.md.`
+Sources: `README.md,` “Correct matches and record your review”; `docs/specs/ui.md;` `docs/specs/manual-corrections-exchange.md;` `AGENTS.md.`

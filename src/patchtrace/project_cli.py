@@ -15,6 +15,7 @@ from argparse import ArgumentParser, Namespace, _SubParsersAction
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, get_args
 
@@ -335,6 +336,16 @@ def _runs(args: Namespace, cancel: threading.Event) -> int:
 
 # --- import-json --------------------------------------------------------------------------------------------
 
+def superseded_report(saved) -> tuple[dict[str, Any], list[str]]:
+    """The additive result field and the warning for analyst state a new result replaced; empty when there was none."""
+    if saved is None:
+        return {}, []
+    return {'superseded_corrections': asdict(saved)}, [
+        f'{saved.corrections} manual correction(s) and {saved.reviewed_matches} reviewed relation(s) were not carried '
+        f'over to the new result. They are saved in {saved.path}; to apply them to the new relations: '
+        f'patchtrace corrections import PROJECT PROJECT/{saved.path}']
+
+
 def _import_json(args: Namespace, cancel: threading.Event) -> int:
     with open_service(args.project) as service:
         runs_dir = service.root / 'runs'
@@ -344,7 +355,7 @@ def _import_json(args: Namespace, cancel: threading.Event) -> int:
         except (ValueError, OSError) as exc:
             raise commit_error(exc) from None
         try:
-            service.apply_import(prepared)
+            saved = service.apply_import(prepared)
         except BaseException as exc:  # Ctrl+C included: a staged raw copy must not outlive a refused import
             service.discard_import(prepared)
             if not had_runs_dir:
@@ -358,10 +369,11 @@ def _import_json(args: Namespace, cancel: threading.Event) -> int:
         project, run = service.project, prepared.run
         result = {'run_id': run.id, 'backend': run.backend, 'revision': project.revision,
                   'raw_path': run.raw_path, 'raw_sha256': run.raw_sha256, 'matches': match_counts(project)}
+    extra, warnings = superseded_report(saved)
     text = (f'imported run {run.id} ({run.backend}); project revision {result["revision"]}\n'
             f'matches: {counted(result["matches"]["total"], result["matches"]["by_category"])}\n'
             f'raw result preserved: {safe(run.raw_path)} sha256 {run.raw_sha256}')
-    _emit(args, 'project import-json', 'complete', result, [], text)
+    _emit(args, 'project import-json', 'complete', result | extra, warnings, text)
     return OK
 
 
