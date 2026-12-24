@@ -161,9 +161,12 @@ PASSES: tuple[PassSpec, ...] = (
 # `equal` or `absent` (an unreadable unwind state no longer corroborates a benign change).
 # arbiter 3 (2026-12-24, D-32/L-39): a row accepted on tier B evidence alone keeps and names its two corroborating
 # atoms; version 2 named the strongest atom of each component, which can share one class, and could cut the witness.
+# ghidriff-adapter 2 (2026-12-24, 06 s10 item 3): the function a correction leaves without a counterpart is a one-sided
+# observation; it was skipped, and an originally added or deleted function lost its row. Version 1 had no entry here.
 CHANNEL_VERSIONS: tuple[tuple[str, int], ...] = (
     ('C0', 1), ('C1', 2), ('C2', 2), ('C3', 1), ('C4', 1), ('C4n', 1), ('C5', 1), ('C5t', 1), ('C6', 1), ('C8', 1),
-    ('align', 2), ('arbiter', 3), ('canon', 2), ('datamap', 3), ('eh-eq', 1))
+    ('align', 2), ('arbiter', 3), ('canon', 2), ('datamap', 3), ('eh-eq', 1),
+    ('ghidriff-adapter', 2))
 PROOF_VERSIONS: tuple[tuple[str, int], ...] = (
     ('COS-ADDR/1', 1), ('COS-LAYOUT/1', 2), ('COS-PSEUDO/1', 3), ('UNCH/1', 1))
 RZDIFF_META: tuple[str, Tier, EvidenceClass] = ('levenshtein-bytes', 'W', 'E-BODY')
