@@ -1,6 +1,6 @@
 # Advisory revisions, snapshot identity, staleness and cache keys (KBF-03)
 
-Status: draft, developer-ready design; section 5 (KBB-03, the explain path) BUILT 2026-12-24. Date: 2026-10-15. Base commit: `54fd085`. Proposed alias: KBF-03. Owner packages: `enrichment/{cve,contracts,storage}.py`, `intelligence/{storage,explain}.py`, `intelligence/csaf/applicability.py`, `kbcorrelation/{index,context,leads}.py`, `kev/store.py`. Reads with KBF-01, KBF-02, SPEC-07 s8, SPEC-35 section I, KB plan s7.4.
+Status: draft, developer-ready design; section 5 (KBB-03, the explain path) and sections 5.2 and 5.3 (CSAF applicability in a KB context) BUILT 2026-12-24. Date: 2026-10-15. Base commit: `54fd085`. Proposed alias: KBF-03. Owner packages: `enrichment/{cve,contracts,storage}.py`, `intelligence/{storage,explain}.py`, `intelligence/csaf/applicability.py`, `kbcorrelation/{index,context,leads}.py`, `kev/store.py`. Reads with KBF-01, KBF-02, SPEC-07 s8, SPEC-35 section I, KB plan s7.4.
 
 ## 1. Purpose and non-goals
 
@@ -18,7 +18,7 @@ Non-goals: changing any persisted field (additive only; no migration); a version
 | CVRF/CSAF/KEV document | `doc_id = domain_id('kbc.source', 1, {kind, sha256 of decompressed bytes})` | URL, retrieval time (a fetched and an imported copy of the same bytes are ONE document) | `kbcorrelation/contracts.py:SourceDoc` |
 | CSAF facts | `facts_id` from source sha + `NORMALIZER_VERSION` | retrieval time | `intelligence/csaf/normalize.py` |
 | CSAF retrieval | `retrieval_id` per acquisition; many per source sha | - | `intelligence/storage.py:add` |
-| KB context row | `context_key = domain_id(..., {inv, base_revision, edge_set_digest, csaf_source_shas, rules_digest, lexicon_digest, kev_snapshot_sha (always None today), older, newer, scope_id})` | KEV: the field exists but is `None` until KBF-06 binds KEV | `kbcorrelation/context.py:86-93` |
+| KB context row | `context_key = domain_id(..., {inv, base_revision, edge_set_digest, csaf_source_shas, rules_digest, lexicon_digest, kev_snapshot_sha (always None today), older, newer, scope_id})`, plus `csaf_applicability` when a card restates a CSAF statement (section 5.3) | KEV: the field exists but is `None` until KBF-06 binds KEV | `kbcorrelation/context.py:context_key` |
 | Leads result (`pilot`) | `result_id` over every input digest + config + limits + rules + tiers | clock | `pilot/keys.py` |
 | Search index | `index_key = domain_id('search-index', 1, [(group, digest16)...])[:16]` | cache location | `search/build.py:BuildRequest.index_key` |
 
@@ -72,6 +72,34 @@ Not covered: two different documents that are both the newest revision of one tr
 
 CSAF validation does not run every CSAF 2.0 test, and a document that violates a test that is not run is accepted. The report therefore ends its `limitations` with one line naming those tests, taken from `facts.validation.tests_not_implemented` of the documents it reports (superseded ones included); the JSON and Markdown exports and the Leads context notes carry it, and `intelligence import` prints it in text mode. The stored list is untrusted: only well-formed test ids (`6.1.8`, `6.2.2-6.2.19`) are repeated, at most 32, with the number left out. No list, no line. Test: `tests/test_intel_limitations_list_untested_validation.py`.
 
+### 5.2 `AdvisoryPort.report_for` (BUILT 2026-12-24)
+
+`report_for(cve, facts, older_sha256, newer_sha256, *, superseded=())` restates what CSAF documents state about the products tied to two files. It is pure over its arguments and bound in `kbcorrelation/wiring.py`.
+
+- Input: `facts` are `parse_csaf` results. They include the current revision of each advisory that lists the CVE even when that revision does not list it, so the rule of section 5 holds: a newer revision that dropped the CVE supersedes the older statements. `superseded` holds the source SHA-256 of the documents that the caller's own index lists as replaced; a document is superseded when either says so. Order and repetition do not matter.
+- Output: `{applicability, withdrawn}`. `applicability` is the `intelligence/1` `ApplicabilityReport` of `resolve`, or null when no document lists the CVE or a SHA-256 is missing. `withdrawn` holds the sentences of rule E2 that name a current revision which no longer lists the CVE.
+- The SHA-256 values are recorded identities (`record-only`), so a file-hash match is a `candidate` mapping, never `verified`. An untied side is `unknown`, never `not_affected`.
+- Facts that are not a valid `AdvisoryFacts`, or digests that are not SHA-256 values, are `PT-KBC-SOURCE`.
+
+Test: `tests/test_kbc_report_for.py`.
+
+### 5.3 CSAF applicability on a KB context card (BUILT 2026-12-24)
+
+`KbService` binds the port to the pair of an attach or a repair, and `build_bundle` asks it once for each CVE that has a card. The answer is a vendor statement about a product. It is never evidence that a changed function is the fix, and the card text says so.
+
+- Which documents speak: the CSAF documents of the saved search scope (section 14). The current revision of the same advisories decides supersession, whether or not the search selected it; a superseded revision outside the scope is not read. When the current revision states the CVE only outside the saved scope, the side is `unknown` and an unknown asks for a repeated search: its text is not used, and the older text is superseded.
+- When a card changes: only when a document of the scope states a status, current or superseded, for a product tied to one of the two files. Otherwise (no CSAF document, an unlisted CVE, untied files, a missing SHA-256) the card keeps "unknown (no loaded document states applicability to these two files)", and the bundle and its key stay byte-identical.
+- Text: `{assessment}: older file {resolution}, newer file {resolution}; a vendor statement about products tied to the recorded SHA-256 of each file (a candidate mapping, not verified), not proof that any changed function is the fix; restated from CSAF {tracking id} revision {n}[ (superseded)], ...`. The qualifier comes before the source list, so the 500-character Leads chip keeps it. Advisory text is cleaned and bounded.
+- Withdrawn CVE: both sides read `unknown`, the superseded revision is labelled, and an unknown names the current revision that dropped the CVE. It never reads `affected`, `fixed` or `not_affected`.
+- Disputes (SPEC-31-B B4): when another current document states "not affected" for the same CVE and product, a side that CSAF calls affected or fixed reads `contradictory`, and so does a side that CSAF calls not affected while another document has a fix row, or an affected or fixed status, for that product. An unknown names the other documents. Like `SOURCE_STATUS_CONFLICT`, the comparison uses the whole loaded index, so a card never states as settled what the context calls disputed.
+- Revisions that disagree: `resolve` (SPEC-28) calls a side `contradictory` when a superseded revision of the search stated another status for the same product, and picks no winner. The card keeps that answer, the same as `explain`, and an unknown says that the other statement is superseded. It is not a `SOURCE_STATUS_CONFLICT`: no row becomes disputed.
+- Selected product: when the statement for a side is not about the product the analyst selected, an unknown says so. The statement stays visible, because it is about the file.
+- Sources: the current documents that an unknown names (a revision that dropped the CVE, an opposing document, a current revision outside the scope) join `ContextBundle.sources`, so the project keeps their bytes. A superseded revision does not join: the sources of a context are current documents, and `kb leads` calls a context stale when one of them is replaced. Its bytes stay in the workspace.
+- Key: `context_key` gains `csaf_applicability`, the changed card texts by CVE and the unknowns of the context, and only when there is a changed card. A superseded document decides that text and is not a source, so without this two contexts could share a key. The value is read from the stored `ContextReport`, so a reader that recomputes the key of a stored bundle (`pilot/sources/kb_context.py`) needs nothing else. `CONTEXT_KEY_VERSION` stays 3, and every stored key stays valid.
+- No persisted field, schema or chip state changes: `CveCard.applicability` exists, and the Leads applicability chip stays `unknown`. A stored context is not rewritten; a new attach or repair derives the new text.
+
+Test: `tests/test_kbc_context_applicability.py`.
+
 ## 6. Staleness for a later-loaded revision (KBB-03 part 2)
 
 Add (additive, no persisted field changes): `kb explain` and `kb leads` compute `current_edge_set_digest` from the CURRENT workspace index for the context's lead and compare with `bundle.edge_set_digest`; if different the report gets state `stale-advisory` (a new value of the existing free-text `stale_reasons`, not a new enum) and the sentence above. Algorithm:
@@ -102,7 +130,7 @@ Imported snapshots and documents are `unverified-local-file`; no consistency che
 
 ## 11. Test plan
 
-New (red first): `tests/test_intel_explain_supersession.py` (section 5, BUILT); `tests/test_kbc_advisory_drift.py` (import r2 after attach -> `kb explain --json` carries the stale reason; unchanged index -> no reason); `tests/test_enrichment_snapshot_identity.py` (same bytes at two times -> same id; one changed digest -> different id; merged id equals fresh id over identical responses - the docstring promise at `cve.py:403`); existing `test_kbc_*` index revision tests stay green.
+New (red first): `tests/test_intel_explain_supersession.py` (section 5, BUILT); `tests/test_kbc_report_for.py` and `tests/test_kbc_context_applicability.py` (sections 5.2 and 5.3, BUILT); `tests/test_kbc_advisory_drift.py` (import r2 after attach -> `kb explain --json` carries the stale reason; unchanged index -> no reason); `tests/test_enrichment_snapshot_identity.py` (same bytes at two times -> same id; one changed digest -> different id; merged id equals fresh id over identical responses - the docstring promise at `cve.py:403`); existing `test_kbc_*` index revision tests stay green.
 
 ## 12. Open questions
 
