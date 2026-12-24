@@ -120,6 +120,57 @@ def test_trailing_padding_after_the_root_is_ignored(tmp_path):
     assert block.status == 'ok' and codes == set()
 
 
+@pytest.mark.parametrize('parent', ['VS_VERSION_INFO', 'StringFileInfo', '040904B0', 'VarFileInfo'])
+def test_a_zero_tail_inside_a_parent_ends_its_children(tmp_path, parent):
+    def tail(key):
+        return bytes(12) if key == parent else b''
+
+    def closed(key, children, **kw):
+        built = node(key, children=children, **kw)
+        out = bytearray(built + tail(key))
+        struct.pack_into('<H', out, 0, len(out))
+        return bytes(out)
+
+    table = closed('040904B0', [string_node('FileVersion', '1.0.0.1')])
+    strings = closed('StringFileInfo', [table])
+    var = closed('VarFileInfo', [node('Translation', struct.pack('<HH', 0x409, 0x4B0), wtype=0)])
+    out = bytearray(node('VS_VERSION_INFO', fixed_file_info(), wtype=0, children=[strings, var])
+                    + tail('VS_VERSION_INFO'))
+    struct.pack_into('<H', out, 0, len(out))
+    block, codes = one(tmp_path, bytes(out))
+    assert (block.status, codes) == ('ok', set())
+    assert values(block) == {'FileVersion': '1.0.0.1'} and block.translations == ('040904B0',)
+
+
+@pytest.mark.parametrize('wtype', [0, 1])
+def test_a_string_value_length_in_bytes_is_read(tmp_path, wtype):
+    """Some linkers write a String's wValueLength in bytes instead of UTF-16 units."""
+    items = [node(key, utf16z(value), wtype=wtype, value_length=len(utf16z(value)))
+             for key, value in (('CompanyName', 'Example Corp'), ('FileVersion', '1.0.0.1'))]
+    blob = node('VS_VERSION_INFO', fixed_file_info(), wtype=0,
+                children=[node('StringFileInfo', children=[node('040904B0', children=items)])])
+    block, codes = one(tmp_path, blob)
+    assert (block.status, codes) == ('ok', set())
+    assert values(block) == {'CompanyName': 'Example Corp', 'FileVersion': '1.0.0.1'}
+
+
+def test_a_value_length_that_is_neither_words_nor_bytes_is_malformed(tmp_path):
+    item = node('FileVersion', utf16z('1.0.0.1'), value_length=len(utf16z('1.0.0.1')) + 1)
+    blob = node('VS_VERSION_INFO', fixed_file_info(), wtype=0,
+                children=[node('StringFileInfo', children=[node('040904B0', children=[item])])])
+    block, codes = one(tmp_path, blob)
+    assert block.status == 'partial' and codes == {'version_block_malformed'}
+
+
+def test_a_translation_length_that_splits_a_pair_is_malformed(tmp_path):
+    value = struct.pack('<HHH', 0x409, 0x4B0, 0x407)
+    blob = node('VS_VERSION_INFO', fixed_file_info(), wtype=0,
+                children=[node('VarFileInfo', children=[node('Translation', value, wtype=0)])])
+    block, codes = one(tmp_path, blob)
+    assert block.translations == ('040904B0',)
+    assert block.status == 'partial' and codes == {'version_block_malformed'}
+
+
 def test_version_leaf_with_unbacked_tail_preserves_facts_and_reports_partial(tmp_path):
     blob = version_blob(strings=standard_strings(), translations=[(0x409, 0x4B0)])
     declared_size = len(blob) + 0x1000
@@ -254,7 +305,7 @@ SHORT_VALUE_LENGTH = patched(GOOD, 'VS_VERSION_INFO', '<H', 20, delta=2)
 HOSTILE = {
     'root-key-wrong': (version_blob(root_key='VS_VERSION_INFX', strings=standard_strings()), 'malformed',
                        'version_key_mismatch'),
-    'zero-length-child': (child_blob(bytes(12)), 'partial', 'version_block_malformed'),
+    'zero-length-child': (child_blob(bytes(8) + b'\x01\x00\x00\x00'), 'partial', 'version_block_malformed'),
     'child-below-header': (child_blob(struct.pack('<HHH', 3, 0, 1) + bytes(6)), 'partial', 'version_block_malformed'),
     'child-longer-than-parent': (patched(GOOD, 'StringFileInfo', '<H', 0xFFF0), 'partial', 'version_block_malformed'),
     'root-longer-than-data': (GOOD[:-20], 'partial', 'version_block_malformed'),

@@ -6,7 +6,8 @@ node is `wLength, wValueLength, wType, szKey, padding, value, padding, children`
 the start of the resource, and `wLength` excludes the padding that follows the node.
 
 Every length in the file is untrusted. A node that claims more than its parent holds is clamped and flagged, a node
-shorter than its header ends the level, siblings are located only by `wLength` (so a bad key or value cannot
+shorter than its header ends the level (a tail that is all
+zeros is padding, not a node), siblings are located only by `wLength` (so a bad key or value cannot
 desynchronise them), and the walk always advances, so it terminates. Strings are decoded leniently and cleaned of
 control and bidirectional characters. All blocks are kept; the block with the lowest name then language is the
 primary one (the same pick as the CSAF identity reader), and facts that disagree are listed, never reconciled.
@@ -239,6 +240,10 @@ class _Parser:
         """The child nodes of `parent`, stopping at the first one that cannot be read."""
         pos = parent.value_start if start is None else start
         while pos + _HEADER <= parent.logical_end and pos + 2 <= parent.end:
+            # Nothing but zeros up to the parent's end is padding inside its wLength, not another child. Bytes a
+            # cap or a short read left out are reported where the parent was read.
+            if not self.data[pos] and not self.data[pos + 1] and not any(self.data[pos:parent.end]):
+                return
             child = self._node(pos, parent.logical_end)
             if child is None:
                 return
@@ -263,9 +268,12 @@ class _Parser:
             self.strings.append(VersionString(lang_codepage, item.key, value, cut or item.key_cut))
 
     def _string_value(self, item: _Node) -> tuple[str, bool]:
-        if item.value_start + 2 * item.value_length > item.logical_end:
-            self.flag('version_block_malformed')
         terminator = _find_nul(self.data, item.value_start, item.end)
+        # wValueLength counts UTF-16 units; some linkers write bytes, which is taken only when it is exactly the
+        # size of the terminated string.
+        in_bytes = terminator >= 0 and item.value_length == terminator + 2 - item.value_start
+        if item.value_start + 2 * item.value_length > item.logical_end and not in_bytes:
+            self.flag('version_block_malformed')
         end = item.end if terminator < 0 else terminator
         value, cut = decode_utf16(self.data[item.value_start:end], self.limits.max_value_chars)
         return value, cut or (terminator < 0 and item.end < item.logical_end)
@@ -277,7 +285,7 @@ class _Parser:
 
     def _translation(self, var: _Node) -> None:
         value_end = var.value_start + var.value_length
-        if value_end > var.logical_end:
+        if value_end > var.logical_end or var.value_length % 4:  # a list of 4 byte pairs
             self.flag('version_block_malformed')
         raw = self.data[var.value_start:min(value_end, var.end)]
         pairs = len(raw) // 4
