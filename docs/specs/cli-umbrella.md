@@ -39,6 +39,16 @@ Contract (`cli.py:1-6`, `23`): 0 success; 2 invalid arguments, configuration or 
 
 Observed `status` values: `complete`, `partial`, `failed`, `cancelled`, `unavailable` (`cli.py:467`), `stale` (`cli.py:726`), `no-results` (`backend_cli.py:90, 277`). Section 8, item 4.
 
+### 4.1 Termination signals (POSIX)
+
+Analysis children run in their own session, so a signal that ends the CLI alone does not reach them, and their time limit is enforced only while the CLI lives. SIGTERM and SIGHUP therefore take the Ctrl+C cancellation path. The rule is installed once in `cli.main` and so covers every verb, `cli_commands` verbs included.
+
+- The first SIGTERM or SIGHUP sets the invocation's cancel event and then does what a first Ctrl+C does at that moment: interrupt the verb, or run the verb's own SIGINT handler (`compare`, `project create`). Outcome, records and envelope are those of Ctrl+C; a cancelled invocation exits 5. This also holds when SIGINT itself is ignored (a shell background job).
+- Later SIGTERM and SIGHUP deliveries in the same invocation are ignored, so a supervisor that sends both cannot interrupt cleanup. Ctrl+C behaves as before.
+- Only a signal whose disposition is the default is taken over. An ignored SIGHUP (`nohup`) and a handler installed by an embedding caller are left alone. Previous dispositions are restored before `cli.main` returns.
+- No change off the main thread (Python cannot install handlers there), on Windows, or for the hidden `_` workers, which start no child and whose parent reads the signal.
+- Limits: SIGKILL cannot be handled, and SIGQUIT or a crash of the CLI are not handled. In those cases a running child is orphaned and its time limit is no longer enforced; there is no supervisor process. A signal arriving in the instant between a child's start and the start of its supervision can also leave it running, as with Ctrl+C. After a hangup, output to the closed terminal is lost.
+
 | Verb (action) | 0 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|
 | rank | ranking, incl. partial (`cli.py:327-330`) | bad weights, detector, profile (`cli.py:197-234`) | no ranking (`cli.py:311-313`) | complete, zero entries (`cli.py:328-329`) | `cli.py:308-310` |

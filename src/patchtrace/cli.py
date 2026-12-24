@@ -6,12 +6,16 @@ In --json mode stdout carries exactly one document; diagnostics go to stderr.
 """
 from __future__ import annotations
 
+import _thread
 import argparse
+import contextlib
 import json
 import os
 import re
+import signal
 import sys
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 from .backend_cli import cmd_backend
@@ -793,12 +797,52 @@ def _json_envelope(args, argv: list[str]) -> tuple[bool, str]:
     return '--json' in argv, argv[0] if argv and argv[0] in COMMANDS else 'patchtrace'
 
 
+@contextlib.contextmanager
+def _termination_cancels(cancel: threading.Event) -> Iterator[None]:
+    """SIGTERM and SIGHUP take the Ctrl+C path while the block runs (SPEC-44 4.1). Analysis children run in their own
+    session, so a parent that simply dies leaves them running with no time limit."""
+    if os.name != 'posix' or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    received = False
+
+    def handler(signum, frame):
+        nonlocal received
+        if received:
+            return  # a second delivery must not interrupt the cleanup the first one started
+        received = True
+        # Engine pool threads stop only on the event. It is set from a new thread because this one may have been
+        # interrupted while holding the event's non-reentrant lock.
+        _thread.start_new_thread(cancel.set, ())
+        interrupt = signal.getsignal(signal.SIGINT)  # read now: a verb may have installed its own
+        if not callable(interrupt):
+            raise KeyboardInterrupt
+        interrupt(signal.SIGINT, frame)
+
+    taken = [s for s in (signal.SIGTERM, signal.SIGHUP) if signal.getsignal(s) == signal.SIG_DFL]
+    try:
+        for signum in taken:
+            signal.signal(signum, handler)
+        yield
+    finally:
+        for signum in taken:
+            if signal.getsignal(signum) is handler:
+                signal.signal(signum, signal.SIG_DFL)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     for stream in (sys.stdout, sys.stderr):
         if stream is not None and hasattr(stream, 'reconfigure'):
             stream.reconfigure(encoding='utf-8', errors='replace')
     cancel = threading.Event()
+    # The hidden workers start no child, and their parent reads the signal that ended them.
+    worker = list(argv[:2]) in (['unified', '_worker'], ['secondary', '_binexport-worker'])
+    with contextlib.nullcontext() if worker else _termination_cancels(cancel):
+        return _dispatch(argv, cancel)
+
+
+def _dispatch(argv: list[str], cancel: threading.Event) -> int:
     args = None
     try:
         args = _parser(argv).parse_args(argv)
@@ -814,11 +858,12 @@ def main(argv: list[str] | None = None) -> int:
         return exc.code
     except KeyboardInterrupt:
         cancel.set()
-        print('cancelled', file=sys.stderr)
-        as_json, label = _json_envelope(args, argv)
-        if as_json:
-            sys.stdout.write(json.dumps({'contract': CLI_CONTRACT, 'command': label, 'status': 'cancelled',
-                                         'result': None, 'warnings': []}, sort_keys=True) + '\n')
+        with contextlib.suppress(OSError):  # after a hangup the terminal is gone; the exit code still says cancelled
+            print('cancelled', file=sys.stderr)
+            as_json, label = _json_envelope(args, argv)
+            if as_json:
+                sys.stdout.write(json.dumps({'contract': CLI_CONTRACT, 'command': label, 'status': 'cancelled',
+                                             'result': None, 'warnings': []}, sort_keys=True) + '\n')
         return CANCELLED
     except SystemExit as exc:  # --help
         return int(exc.code or 0)
