@@ -18,9 +18,10 @@ def test_local_mode_off_by_default_and_exclusive_with_online(window, tmp_path): 
     assert isinstance(dialog.symbols.off, QRadioButton)
     assert isinstance(dialog.symbols.local, QRadioButton)
     assert isinstance(dialog.symbols.online, QRadioButton)
-    assert dialog.symbols.off.accessibleName() == 'setup.symbols.off'
-    assert dialog.symbols.local.accessibleName() == 'setup.symbols.local'
-    assert dialog.symbols.online.accessibleName() == 'setup.symbols.online'
+    assert dialog.symbols.off.accessibleName() == 'Do not load symbols (default)'
+    assert dialog.symbols.local.accessibleName() == 'Use matching local PDB files (no network)'
+    assert dialog.symbols.online.accessibleName() == (
+        'Allow Ghidriff symbol-server lookups (may access the Internet)')
     assert not dialog.symbols.local.isChecked() and dialog.symbols.mode() == 'off'
     assert dialog.config().symbol_mode == '' and dialog.config().symbol_pdb_dirs == ()
     dialog.symbols.local.setChecked(True)

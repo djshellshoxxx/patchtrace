@@ -58,7 +58,7 @@ Other findings:
 ## 3. Accessible names and roles
 
 R-N1 MUST every focusable control has an explicit name, set with `setAccessibleName`: at most 80 characters, a noun phrase, unique among its siblings, and naming its target (GUI plan 8.7, R1). Exempt: QPushButton, QCheckBox, QRadioButton and QAction whose visible text is the name. Form-row buddies stand in for the name only in code that exists today (section 12, question 3); new code sets the name. UI Automation exposes it as the `Name` property `[M3]` (line 33).
-R-N2 MUST names be unique within a window. The eight "Browse…" buttons and the per-row "enabled" boxes fail this. The target goes into the name, for example "Browse for the older artifact".
+R-N2 MUST names be unique within a window. The eight "Browse…" buttons and the per-row "enabled" boxes failed this; both are named after their target since 2026-12-24. The target goes into the name, for example "Browse for the older artifact file".
 R-N3 MUST every name, description and tooltip be user-visible text that goes through the string module (section 10). Qt's docs say accessible names and descriptions have to be localized `[Q4]` `:11832`, `:11864`.
 R-N4 MUST status text that changes at run time keep an empty name, so that `setText` raises `NameChanged` (`ui_evidence.py:680` documents this). Its text is announced through one announcer (GUI plan 8.7). Qt 6.12 provides `QAccessibleAnnouncementEvent`, with a Polite default `[Q6]` `:654-660`. Nothing in `src/` sends one, so the status labels at `ui_series.py:221`, `:230` and `ui_engine_setup.py:260`, `:282`, and the evidence status label (comment at `ui_evidence.py:680`), stay silent on completion.
 R-N5 MUST an accessible description be one plain line of at most 160 characters: the What line (GUI plan 8.7). Today it is the full five-field text (section 2). Tips reach widgets only through `apply_tooltip`, never as a raw `setToolTip(plain_tip(...))` (`ui.py:591`, `:1995`).
@@ -77,7 +77,7 @@ names are preserved, and repeated application is idempotent. The pure helper
 must not import Qt or replace visible control text, roles, descriptions or IDs.
 Since 2026-12-24 the table also covers the inputs, lists, logs and previews of the
 New project, Acquisition, Setup, Context, Correct match and Export dialogs that no
-label names. A text dialog names its text after its title. The profile editor names each detector's weight and enabled
+label names, and their "Browse…" buttons. A text dialog names its text after its title. The profile editor names each detector's weight and enabled
 control after its detector, because those rows share one tooltip ID.
 Labels keep their existing accessible-name behavior; no fixed name is added to
 status text. Name and popup suffix lengths obey the existing 80-character limit.
