@@ -68,10 +68,13 @@ GATE_WORDS = MappingProxyType({
     'unverified': 'This advisory could not be tied to these builds; the file name is never used. Leads for it are '
                   'capped at Partial fit.',
     'conflict': 'The advisory conflicts with itself or with the build order. Leads for it are capped at Needs review.'})
-# The note `sources/kb_context.py` adds to a CVE that a retained KB context names and has no card for, and those
-# of its reasons that are a dispute about the vendor fix. Stored results carry the note word for word.
+# The notes `sources/kb_context.py` adds to a CVE for what the retained KB contexts record about it: why one of them
+# has no card for it, and that its documents contradict a fix. `RETAINED_DISPUTES` is how a reason that is itself a
+# dispute about the vendor fix begins; what was selected and what was not checked can follow. Stored results carry
+# the notes word for word.
 RETAINED_COPY = 'A retained KB context names this CVE without a usable advisory card: {reason}.'
-RETAINED_DISPUTES = ('every vendor fix row for the selected documents and product is disputed',
+RETAINED_CONFLICT = 'The documents of a retained KB context disagree about a vendor fix row of this CVE.'
+RETAINED_DISPUTES = ('every current fix row found',
                      'a vendor fix row for the selected KB is disputed',
                      'the retained documents disagree about a vendor fix row')
 CAP_WORDS = MappingProxyType({
@@ -113,11 +116,13 @@ _LIMIT = DEFAULT_LIMITS.p05_explanation_lines
 
 def disputed_copy(context: CveContext) -> str | None:
     """The dispute a ranked list must show itself: the gate `applies`, from the stored advisory, puts no caution
-    there, while a retained KB context holds the vendor fix as disputed. It explains the gate and never moves it."""
+    there, while a retained KB context records a dispute about the vendor fix. It explains the gate and never
+    moves it."""
     if context.gate != 'applies':
         return None
-    notes = {RETAINED_COPY.format(reason=reason) for reason in RETAINED_DISPUTES}
-    return next((note for note in context.limitations if note in notes), None)
+    head = RETAINED_COPY.partition('{reason}')[0]
+    disputes = (RETAINED_CONFLICT, *(head + reason for reason in RETAINED_DISPUTES))
+    return next((note for note in context.limitations if note.startswith(disputes)), None)
 
 
 def next_step(teach_id: str) -> str | None:

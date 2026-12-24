@@ -214,11 +214,13 @@ def _build_facts(service, unknowns: _Unknowns) -> _Rows | None:
     return _Rows(tuple(records))
 
 
-def _lead_record(lead, channels_of: dict[str, str]) -> LeadRecord | None:
+def _lead_record(lead, channels_of: dict[str, str], disputes: dict[str, str]) -> LeadRecord | None:
     channels = tuple(sorted({channels_of[i] for i in lead.support_ids if i in channels_of}))
     if not channels:
         return None
     gate = f'advisory {lead.cve}, gate {lead.gate}' if lead.cve else 'code evidence only, no advisory'
+    if note := disputes.get(lead.cve):  # the gate stays; the reader of this lead alone must see the dispute
+        gate += f' ({note.rstrip(".")})'
     statement = (f'Candidate function pair, class {lead.lead_class}, mechanism {lead.mechanism}, identity '
                  f'{lead.identity}; {gate}; {lead.components.count} independent origin component(s); position '
                  f'{lead.tie.first}-{lead.tie.last} of a ranked list. A rank, not a probability.')
@@ -237,6 +239,8 @@ def _has_enrichment(service) -> bool:
 def _leads(service, unknowns: _Unknowns) -> _Rows | None:
     from ..enrichment.storage import EnrichmentStore
     from ..pilot import current_inputs, store
+    from ..pilot.read_model import changed_words
+    from ..pilot.why import disputed_copy
     if not _has_enrichment(service):
         return None
     enrichment = EnrichmentStore(service.store)
@@ -244,12 +248,15 @@ def _leads(service, unknowns: _Unknowns) -> _Rows | None:
     if loaded.state == 'none':
         return None
     if loaded.state != 'current':
-        unknowns.append(f'leads: the stored pilot result is {loaded.state} ({loaded.reason or "unverified"}); '
-                        'leads omitted')
+        why = loaded.reason or 'unverified'
+        if loaded.changed:  # the same words as the command line and the dock
+            why += f': {changed_words(loaded.changed)} changed'
+        unknowns.append(f'leads: the stored pilot result is {loaded.state} ({why}); leads omitted')
         return None
     assessment = loaded.assessment
     channels_of = {o.obs_id: o.channel for o in assessment.observations}
-    records = [r for lead in assessment.leads if (r := _lead_record(lead, channels_of)) is not None]
+    disputes = {c.cve: note for c in assessment.cves if (note := disputed_copy(c))}
+    records = [r for lead in assessment.leads if (r := _lead_record(lead, channels_of, disputes)) is not None]
     return _Rows(tuple(records)) if records else None
 
 
