@@ -75,20 +75,30 @@ class Harness:
     def children(self) -> list[int]:
         return [int(mark.name) for mark in self.marks.iterdir()]
 
-    def interrupt(self, argv: list, signum: int) -> int:
-        """Start the CLI, wait for a sleeping child, signal only the parent and require that no child survives."""
+    def interrupt(self, argv: list, signum: int, *, hang_up: bool = False) -> int:
+        """Start the CLI, wait for a sleeping child, signal only the parent and require that no child survives.
+        With `hang_up` the output is a terminal that is closed before the signal, so every later write fails."""
         env = dict(os.environ, PYTHONPATH=str(SRC))
         with self.stdout.open('wb') as out, self.stderr.open('wb') as err:
-            parent = subprocess.Popen([sys.executable, *map(str, argv)], env=env, stdout=out, stderr=err,
-                                      stdin=subprocess.DEVNULL,
-                                      # pytest itself may run with these ignored (nohup, background job)
-                                      preexec_fn=lambda: [signal.signal(s, signal.SIG_DFL)
-                                                          for s in (signal.SIGTERM, signal.SIGHUP)])
+            master = None
+            if hang_up:
+                master, slave = os.openpty()  # not the parent's controlling terminal: the kernel sends no signal
+            try:
+                parent = subprocess.Popen(
+                    [sys.executable, *map(str, argv)], env=env, stdout=slave if hang_up else out,
+                    stderr=slave if hang_up else err, stdin=subprocess.DEVNULL,
+                    # pytest itself may run with these ignored (nohup, background job)
+                    preexec_fn=lambda: [signal.signal(s, signal.SIG_DFL) for s in (signal.SIGTERM, signal.SIGHUP)])
+            finally:
+                if hang_up:
+                    os.close(slave)
         self.parents.append(parent)
         deadline = time.monotonic() + 30
         while not self.children():
             assert parent.poll() is None and time.monotonic() < deadline, self.stderr.read_text()
             time.sleep(0.02)
+        if master is not None:
+            os.close(master)
         parent.send_signal(signum)
         code = parent.wait(timeout=30)
         deadline = time.monotonic() + 5
@@ -140,6 +150,26 @@ def test_compare_is_cancelled_and_recorded(harness, fake_runtime, signum, ignore
     assert harness.interrupt([*prefix, 'compare', root, *flags, '--json'], signum) == 5
     assert '"status": "cancelled"' in harness.stdout.read_text()
     assert [run.status for run in runs_of(root).runs] == ['cancelled']
+
+
+@pytest.mark.parametrize('output', [[], ['--json']], ids=['text', 'json'])
+@pytest.mark.parametrize('signum', [signal.SIGTERM, getattr(signal, 'SIGHUP', None)])
+def test_compare_on_a_closed_terminal_is_still_cancelled(harness, fake_runtime, signum, output):  # noqa: F811
+    root = new_project(harness.tmp)
+    prefix, flags = fake_backend_argv(harness, fake_runtime)
+    assert harness.interrupt([*prefix, 'compare', root, *flags, *output], signum, hang_up=True) == 5
+    assert [run.status for run in runs_of(root).runs] == ['cancelled']
+
+
+@pytest.mark.parametrize('output', [[], ['--json']], ids=['text', 'json'])
+def test_interrupted_verb_on_a_closed_terminal_is_still_cancelled(harness, output):
+    service = ProjectService.sample(harness.tmp / 'case')
+    root = service.root
+    service.close()
+    exe = fake_engine(harness.tmp / 'bin', 'capa', run_body=harness.sleeper())
+    argv = ['-m', 'patchtrace', 'intel-tools', 'run', root, '--engines', 'capa', '--capa', exe,
+            '--capa-accept-untested', '--timeout', CHILD_LIFETIME, *output]
+    assert harness.interrupt(argv, signal.SIGHUP, hang_up=True) == 5
 
 
 def test_series_run_is_cancelled(harness, fake_runtime, builds):  # noqa: F811
@@ -243,3 +273,25 @@ def test_hidden_workers_keep_the_default_disposition(default_signals, monkeypatc
     monkeypatch.setitem(cli.HANDLERS, 'secondary', lambda args, cancel: seen.extend(dispositions()) or 0)
     assert cli.main(['secondary', '_binexport-worker', '--request', str(tmp_path / 'req.json')]) == 0
     assert seen == [signal.SIG_DFL] * 2
+
+
+class Gone:
+    """A stream whose terminal has been closed."""
+    def write(self, _text):
+        raise OSError(5, 'Input/output error')
+
+    def flush(self):
+        raise OSError(5, 'Input/output error')
+
+
+@pytest.mark.parametrize('cancelled,code', [(True, 5), (False, 3)])
+def test_output_error_is_cancellation_only_after_a_cancel(monkeypatch, tmp_path, cancelled, code):
+    def verb(args, cancel):
+        if cancelled:
+            cancel.set()
+        monkeypatch.setattr(sys, 'stdout', Gone())
+        monkeypatch.setattr(sys, 'stderr', Gone())
+        print('result')
+        return 0
+
+    assert run_verb(monkeypatch, tmp_path, verb) == code

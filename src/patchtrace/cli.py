@@ -849,12 +849,13 @@ def _dispatch(argv: list[str], cancel: threading.Event) -> int:
         return (getattr(args, 'handler', None) or HANDLERS[args.command])(args, cancel)
     except CliError as exc:
         message = redact_log(str(exc))
-        print(f'error: {_terminal_text(message, 4000)}', file=sys.stderr)
-        as_json, label = _json_envelope(args, argv)
-        if as_json:
-            status = 'cancelled' if exc.code == CANCELLED else 'failed'
-            sys.stdout.write(json.dumps({'contract': CLI_CONTRACT, 'command': label, 'status': status,
-                                         'result': None, 'warnings': [], 'error': message}, sort_keys=True) + '\n')
+        with contextlib.suppress(OSError):  # a closed terminal or pipe must not replace the exit code
+            print(f'error: {_terminal_text(message, 4000)}', file=sys.stderr)
+            as_json, label = _json_envelope(args, argv)
+            if as_json:
+                status = 'cancelled' if exc.code == CANCELLED else 'failed'
+                sys.stdout.write(json.dumps({'contract': CLI_CONTRACT, 'command': label, 'status': status,
+                                             'result': None, 'warnings': [], 'error': message}, sort_keys=True) + '\n')
         return exc.code
     except KeyboardInterrupt:
         cancel.set()
@@ -868,9 +869,13 @@ def _dispatch(argv: list[str], cancel: threading.Event) -> int:
     except SystemExit as exc:  # --help
         return int(exc.code or 0)
     except Exception as exc:  # contract: unexpected failures are runtime errors (3), never a bare traceback
+        if isinstance(exc, OSError) and cancel.is_set():  # a cancelled verb could not report: its terminal is gone
+            return CANCELLED
         message = f'{type(exc).__name__}: {redact_log(str(exc))}'  # an exception may quote a header, URL or argv
-        print(f'error: {_terminal_text(message, 4000)}', file=sys.stderr)
-        if args is not None and getattr(args, 'json', False):
-            sys.stdout.write(json.dumps({'contract': CLI_CONTRACT, 'command': _command_name(args), 'status': 'failed',
-                                         'result': None, 'warnings': [], 'error': message}, sort_keys=True) + '\n')
+        with contextlib.suppress(OSError):
+            print(f'error: {_terminal_text(message, 4000)}', file=sys.stderr)
+            if args is not None and getattr(args, 'json', False):
+                sys.stdout.write(json.dumps({'contract': CLI_CONTRACT, 'command': _command_name(args),
+                                             'status': 'failed', 'result': None, 'warnings': [], 'error': message},
+                                            sort_keys=True) + '\n')
         return RUNTIME

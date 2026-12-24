@@ -47,7 +47,7 @@ Analysis children run in their own session, so a signal that ends the CLI alone 
 - Later SIGTERM and SIGHUP deliveries in the same invocation are ignored, so a supervisor that sends both cannot interrupt cleanup. Ctrl+C behaves as before.
 - Only a signal whose disposition is the default is taken over. An ignored SIGHUP (`nohup`) and a handler installed by an embedding caller are left alone. Previous dispositions are restored before `cli.main` returns.
 - No change off the main thread (Python cannot install handlers there), on Windows, or for the hidden `_` workers, which start no child and whose parent reads the signal.
-- Limits: SIGKILL cannot be handled, and SIGQUIT or a crash of the CLI are not handled. In those cases a running child is orphaned and its time limit is no longer enforced; there is no supervisor process. A signal arriving in the instant between a child's start and the start of its supervision can also leave it running, as with Ctrl+C. After a hangup, output to the closed terminal is lost.
+- Limits: SIGKILL cannot be handled, and SIGQUIT or a crash of the CLI are not handled. In those cases a running child is orphaned and its time limit is no longer enforced; there is no supervisor process. A signal arriving in the instant between a child's start and the start of its supervision can also leave it running, as with Ctrl+C. After a hangup, output to the closed terminal is lost, but the exit code is still 5: an output error after a cancel does not turn it into a failure.
 
 | Verb (action) | 0 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|
