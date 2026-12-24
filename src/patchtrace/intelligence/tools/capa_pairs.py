@@ -106,7 +106,7 @@ class Unattributed(_Strict):
     rule_id: str = Field(max_length=256)
     scope: str = Field(max_length=16)
     namespace: str | None = Field(default=None, max_length=256)
-    change: Literal['gained', 'lost', 'unchanged']
+    change: Literal['gained', 'lost', 'unchanged', 'not-compared']   # not-compared: the side without a match was cut
     older_matches: int = Field(ge=0)
     newer_matches: int = Field(ge=0)
     reason: UnattributedReason
@@ -274,9 +274,12 @@ def _group_index(groups: Sequence[PairGroup]) -> tuple[dict[int, list[PairGroup]
 
 def compute_pairs(older_run: ToolRun | None, older: ToolEvidenceSet | None, newer_run: ToolRun | None,
                   newer: ToolEvidenceSet | None, groups: Sequence[PairGroup] | None, *,
-                  flags: Iterable[QualityFlag] = (), include_unchanged: bool = False) -> PairCapabilityDelta:
-    """Capability changes per matched pair. `groups=None` means no completed analysis: pairing is unavailable and
-    only per-side totals are reported. Unchanged rows are materialised only on request; their counts are not."""
+                  flags: Iterable[QualityFlag] = (), include_unchanged: bool = False,
+                  notes: Iterable[str] = ()) -> PairCapabilityDelta:
+    """Capability changes per matched pair. `groups=None` means no function pairs (no completed analysis unless
+    `notes` gives another reason): only per-side totals are reported. Unchanged rows are materialised only on request;
+    their counts are not. `notes` are the pair reader's and follow the computation's own."""
+    notes = tuple(notes)
     base = dict(older_run_id=older_run.run_id if older_run else None,
                 newer_run_id=newer_run.run_id if newer_run else None, flags=tuple(flags))
     reasons = _reasons(older_run, older, newer_run, newer)
@@ -286,14 +289,15 @@ def compute_pairs(older_run: ToolRun | None, older: ToolEvidenceSet | None, newe
         totals = {f'{side}_capabilities': sum(c.kind == 'capability' for c in evidence.capabilities)
                   for side, evidence in (('older', older), ('newer', newer))}
         return PairCapabilityDelta(comparable=True, counts=totals, truncated=older.truncated or newer.truncated,
-                                   notes=('no completed analysis run: function pairs are unavailable',), **base)
+                                   notes=notes or ('no completed analysis run: function pairs are unavailable',),
+                                   **base)
     if len(groups) > MAX_GROUPS:
         raise ToolError('PT-TOOL-LIMIT', f'more than {MAX_GROUPS} function pairs')
-    return _compute(older, newer, groups, include_unchanged, base)
+    return _compute(older, newer, groups, include_unchanged, notes, base)
 
 
 def _compute(older: ToolEvidenceSet, newer: ToolEvidenceSet, groups: Sequence[PairGroup], include_unchanged: bool,
-             base: dict) -> PairCapabilityDelta:
+             reader_notes: tuple[str, ...], base: dict) -> PairCapabilityDelta:
     sides = {'older': older, 'newer': newer}
     index = dict(zip(('older', 'newer'), _group_index(groups), strict=True))
     states: dict[str, dict[str, _SideState]] = {}
@@ -345,10 +349,10 @@ def _compute(older: ToolEvidenceSet, newer: ToolEvidenceSet, groups: Sequence[Pa
     shown = [r for r in rows if include_unchanged or r.change != 'unchanged']
     shown.sort(key=lambda r: (r.namespace or '', r.rule_id, r.scope, r.group_id))
     truncated = len(shown) > MAX_ROWS
-    notes = _notes(groups, older, newer)
+    notes = (*_notes(groups, older, newer), *reader_notes)
     return PairCapabilityDelta(
         comparable=True, pairing='available', changes=tuple(shown[:MAX_ROWS]),
-        unattributed=_unattributed(loose), coverage=_coverage(groups, states, attributed, total), counts=counts,
+        unattributed=_unattributed(loose, {side: sides[side].truncated for side in sides}), coverage=_coverage(groups, states, attributed, total), counts=counts,
         notes=notes, truncated=truncated or older.truncated or newer.truncated, **base)
 
 
@@ -379,10 +383,15 @@ def _counts(rows: Sequence[PairChange]) -> dict[str, int]:
     return counts
 
 
-def _unattributed(loose: dict) -> tuple[Unattributed, ...]:
+def _unattributed(loose: dict, cut: Mapping[str, bool]) -> tuple[Unattributed, ...]:
     out = []
     for (rule_id, scope, reason), entry in loose.items():
-        change = 'unchanged' if entry['older'] and entry['newer'] else ('lost' if entry['older'] else 'gained')
+        if entry['older'] and entry['newer']:
+            change = 'unchanged'
+        elif cut['newer' if entry['older'] else 'older']:   # a cut side cannot prove absence, as in `_cell`
+            change = 'not-compared'
+        else:
+            change = 'lost' if entry['older'] else 'gained'
         out.append(Unattributed(rule_id=rule_id, scope=scope, namespace=entry['namespace'], change=change,
                                 older_matches=entry['older'], newer_matches=entry['newer'], reason=reason))
     return tuple(sorted(out, key=lambda u: (u.namespace or '', u.rule_id, u.scope, u.reason)))

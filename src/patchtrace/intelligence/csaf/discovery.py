@@ -156,18 +156,34 @@ def _hash_value(fetched: Fetched | None) -> str | None:
     return token
 
 
-def fetch_documents(transport: CsafTransport, discovery: Discovery, cve: str,
-                    cancel: threading.Event | None = None) -> tuple[list[FetchedDocument], list[str]]:
+def fetch_documents(transport: CsafTransport, discovery: Discovery, cve: str, cancel: threading.Event | None = None,
+                    *, unfetched: list[str] | None = None) -> tuple[list[FetchedDocument], list[str]]:
     """Download, integrity-check and validate every candidate. A candidate that fails is reported and skipped;
-    cancellation and integrity mismatches stop the whole fetch."""
+    cancellation and integrity mismatches stop the whole fetch. ``unfetched`` receives the URLs that could not be
+    read, so the accepted set may be incomplete; an online 404 is not one of them (a stale index line: the server has
+    no such file). When nothing is accepted and a request failed, the first failure is raised with every reason."""
     accepted: list[FetchedDocument] = []
     warnings: list[str] = []
+    failures: list[IntelError] = []
     for entry in discovery.candidates:
-        document = transport.get(entry.url, 'document')
-        expected = _hash_value(transport.get(f'{entry.url}.sha256', 'hash', allow_404=True))
+        part = 'the document'
+        try:
+            document = transport.get(entry.url, 'document')
+            part = 'its .sha256 file, so the document is not used'
+            hash_file = transport.get(f'{entry.url}.sha256', 'hash', allow_404=True)
+        except IntelError as exc:
+            if exc.code in ('PT-INTEL-CANCEL', 'PT-INTEL-INTEGRITY'):
+                raise
+            failures.append(exc)
+            warnings.append(f'{entry.path}: could not read {part} ({exc.code}: {exc.message})')
+            if unfetched is not None and (exc.code != 'PT-INTEL-NOTFOUND' or transport.offline):
+                unfetched.append(entry.url)
+            continue
+        expected = _hash_value(hash_file)
         if expected is None:
             state = 'tls-allowlisted-host'
-            warnings.append(f'{entry.path}: no .sha256 file; integrity rests on TLS to the allowlisted host only')
+            what = 'the offline cache holds no .sha256 file' if transport.offline else 'no .sha256 file'
+            warnings.append(f'{entry.path}: {what}; integrity rests on TLS to the allowlisted host only')
         elif expected != hashlib.sha256(document.body).hexdigest():
             raise IntelError('PT-INTEL-INTEGRITY', f'{entry.path}: SHA-256 differs from its .sha256 file')
         else:
@@ -191,4 +207,6 @@ def fetch_documents(transport: CsafTransport, discovery: Discovery, cve: str,
         accepted.append(FetchedDocument(url=entry.url, file_name=entry.path.rsplit('/', 1)[-1], raw=document.body,
                                         retrieved_at=document.retrieved_at, authenticity_state=state,
                                         document=parsed, report=report))
+    if failures and not accepted:
+        raise IntelError(failures[0].code, '; '.join(warnings), recoverable=failures[0].recoverable)
     return accepted, warnings

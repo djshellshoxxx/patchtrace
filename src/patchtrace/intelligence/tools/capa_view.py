@@ -317,6 +317,9 @@ class CapabilityView:
 
     @staticmethod
     def unattributed_change(item: Unattributed) -> str:
+        if item.change == 'not-compared':
+            found, cut = ('older', 'newer') if item.older_matches else ('newer', 'older')
+            return f'found in the {found} file (the {cut} capa output was cut)'
         return {'gained': 'only in the newer file', 'lost': 'only in the older file',
                 'unchanged': 'in both files'}[item.change]
 

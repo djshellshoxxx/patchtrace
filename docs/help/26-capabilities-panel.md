@@ -9,6 +9,8 @@ The panel has two tabs:
 
 Opening the panel does not run capa. Read the preview before you confirm.
 
+A line that starts with **Note:** above the table is about the output that the analysis kept, for example that the list of unchanged function pairs is missing. In that case, matches in those functions appear among the unattributed matches.
+
 A capability match is a static rule match. It is not a behavioural recording, and it does not show that the code runs under any input. A capability present in only one build can come from a code change or from different analysis conditions. A failed or unsupported run is unknown, not a negative result.
 
 Capa output is an observation from one tool run. Check that both sides used the same tool version and rules before you read a difference as a change.

@@ -216,12 +216,40 @@ def _run(args, cancel: threading.Event) -> int:
         service.close()
 
 
+def _pairings(service):
+    """`pairing_of(engine, older base, newer base)` for the current analysis. The preserved raw output (the unchanged
+    pairs) is read once, on the first engine that has both bases; without it the delta still works and says why."""
+    from functools import cache
+
+    from ...nway.contracts import NwayError
+    from ...nway.series import current_run_id, read_raw_matches
+    from .normalize import FunctionPairing
+    from .store import NO_IMAGE_BASE
+    project = service.project
+
+    @cache
+    def raw_matches():
+        try:
+            return read_raw_matches(service.root, project)
+        except NwayError as exc:
+            return None, (f'raw Ghidriff address_matches unavailable ({exc}): unchanged functions are unknown',)
+
+    def pairing_of(engine, older_base, newer_base):
+        if not project.matches and current_run_id(project) is None:
+            return FunctionPairing.empty()
+        if not (older_base and newer_base):
+            return FunctionPairing.empty(NO_IMAGE_BASE.format(engine=engine))
+        raw, notes = raw_matches()
+        return FunctionPairing.from_project(project.matches, raw, older_base=older_base, newer_base=newer_base,
+                                            notes=notes)
+    return pairing_of
+
+
 def _delta(args, cancel: threading.Event) -> int:
     from ...cli import NO_RESULTS, OK, RUNTIME, CliError, _emit, _open
     from ...enrichment.storage import EnrichmentStore
     from . import delta as delta_mod
     from .common import ToolError
-    from .normalize import FunctionPairing
     from .store import ToolStore
     service = _open(args.project)
     try:
@@ -241,21 +269,18 @@ def _delta(args, cancel: threading.Event) -> int:
                                         else (None, None),
                                         (evidence('capa', 'older'), evidence('capa', 'newer')) if 'capa' in engines
                                         else (None, None))
+        pairing_of = _pairings(service)
         deltas, missing, rejected = [], [], []
         for engine in engines:
             old, new = latest[(engine, 'older')], latest[(engine, 'newer')]
             if old is None or new is None:
                 missing.append(engine)
                 continue
-            base = {s: evidence(engine, s).image_base for s in ('older', 'newer')}
-            if project.matches and all(base.values()):
-                pairing = FunctionPairing.from_project(project.matches, None, older_base=base['older'],
-                                                       newer_base=base['newer'])
-            else:
-                pairing = FunctionPairing.empty()
             try:
-                result = delta_mod.compute(old[0], old[1], new[0], new[1], pairing=pairing, flags=flags,
-                                           show_secrets=args.show_secrets)
+                result = delta_mod.compute(
+                    old[0], old[1], new[0], new[1], flags=flags, show_secrets=args.show_secrets,
+                    pairing=pairing_of(engine, evidence(engine, 'older').image_base,
+                                       evidence(engine, 'newer').image_base))
             except ToolError as exc:
                 raise CliError(RUNTIME, str(exc)) from None
             if not result.comparable:
@@ -292,23 +317,6 @@ def _present_row(row: dict, *, features: bool, show_secrets: bool) -> dict:
     return row
 
 
-def _groups(service, latest):
-    """The pair groups of the current completed analysis, or None when there is none (pairing unavailable)."""
-    from ...nway.contracts import NwayError
-    from ...nway.series import current_run_id, read_raw_matches
-    from .capa_pairs import groups_from_project
-    from .common import ToolError
-    project = service.project
-    bases = tuple(latest[side][1].image_base for side in ('older', 'newer'))
-    if current_run_id(project) is None or not all(bases):
-        return None
-    try:
-        raw, _notes = read_raw_matches(service.root, project)
-    except NwayError as exc:
-        raise ToolError('PT-TOOL-STORE', str(exc)) from None
-    return groups_from_project(project.matches, raw, bases)
-
-
 def _pairs_text(result: dict) -> str:
     from .common import display_text
     counts = result['counts']
@@ -327,7 +335,7 @@ def _pairs(args, cancel: threading.Event) -> int:
     from . import capa_pairs
     from . import delta as delta_mod
     from .common import ToolError
-    from .store import ToolStore
+    from .store import ToolStore, stored_pair_groups
     service = _open(args.project)
     try:
         project = service.project
@@ -348,8 +356,9 @@ def _pairs(args, cancel: threading.Event) -> int:
         try:
             flags = delta_mod.quality_flags((stored('diec', 'older'), stored('diec', 'newer')),
                                             (latest['older'][1], latest['newer'][1]))
-            delta = capa_pairs.compute_pairs(*latest['older'], *latest['newer'], _groups(service, latest),
-                                             flags=flags, include_unchanged='unchanged' in wanted)
+            groups, notes = stored_pair_groups(service, latest)
+            delta = capa_pairs.compute_pairs(*latest['older'], *latest['newer'], groups, flags=flags,
+                                             include_unchanged='unchanged' in wanted, notes=notes)
         except ToolError as exc:
             raise CliError(_error_exit(exc.code), str(exc)) from None
         if cancel.is_set():
@@ -366,7 +375,7 @@ def _pairs(args, cancel: threading.Event) -> int:
             _emit(args, 'intel-tools pairs', 'failed', result, [], _pairs_text(result))
             return _error_exit('PT-TOOL-MISMATCH')
         if delta.pairing == 'unavailable':
-            print('no completed analysis run: function pairs are unavailable', file=sys.stderr)
+            print('; '.join(delta.notes), file=sys.stderr)
             result['error_code'] = 'PT-TOOL-PAIRING'
             _emit(args, 'intel-tools pairs', 'partial', result, [], _pairs_text(result))
             return _error_exit('PT-TOOL-PAIRING')

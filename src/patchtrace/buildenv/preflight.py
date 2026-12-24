@@ -7,12 +7,22 @@ from __future__ import annotations
 
 from ..intelligence.tools.common import display_text
 from ..intelligence.tools.diec import PACKED_TYPES, PROTECTED_TYPES
-from .contracts import BuildFact, BuildFingerprint, FactSource, PreflightWarning, Severity, ToolchainVerdict
+from .contracts import (
+    PACKING_KEYS,
+    BuildFact,
+    BuildFingerprint,
+    FactSource,
+    PreflightWarning,
+    Severity,
+    ToolchainVerdict,
+)
 from .copy import GLYPHS, NOTICES
 
 OVERLAY_LARGE = 1024 * 1024  # bytes; PatchTrace's own threshold, the source documents none
 _SIDES = ('older', 'newer')
 _NAME_LIMIT = 60
+# A packing hint may be among what is missing, or among what is no build fact.
+_UNREAD = frozenset({'die-truncated', 'facts-truncated', 'vocabulary-drift', 'die-possible-wrapper'})
 
 
 def human_size(size: int) -> str:
@@ -39,13 +49,18 @@ def _signature_facts(fp: BuildFingerprint, key: str, types: frozenset[str]) -> l
     return [f for f in fp.facts if f.key == key and f.certainty == 'signature' and f.raw_value('raw_type') in types]
 
 
+def _layout_hints(fp: BuildFingerprint) -> tuple[list[BuildFact], list[BuildFact]]:
+    """(every section-layout packer hint, the medium ones that raise a caution)."""
+    hints = [f for f in fp.facts if f.key == 'packer' and f.source == 'sections']
+    return hints, [f for f in hints if f.certainty == 'derived']
+
+
 def _packed(fp: BuildFingerprint) -> list[PreflightWarning]:
     side = fp.side
     found = _signature_facts(fp, 'packer', PACKED_TYPES)
     if found:
         return [_warning('packed', side, 'caution', 'packed', ('diec',), 'build.packed', name=_name(found[0]))]
-    hints = [f for f in fp.facts if f.key == 'packer' and f.source == 'sections']
-    strong = [f for f in hints if f.certainty == 'derived']
+    hints, strong = _layout_hints(fp)
     pick = (strong or hints)[:1]
     if not pick:
         return []
@@ -94,12 +109,24 @@ def _side_warnings(fp: BuildFingerprint) -> list[PreflightWarning]:
     return (_packed(fp) + _protected(fp) + _managed(fp) + _installer(fp) + _overlay(fp) + _heuristics(fp))
 
 
-def _one_sided_packing(found: dict[str, list[PreflightWarning]]) -> list[PreflightWarning]:
-    packed = [side for side in _SIDES if any(w.code == 'packed' and w.severity == 'caution' for w in found[side])]
-    if len(packed) != 1:
-        return []
-    return [_warning('packed-one-side', packed[0], 'caution', 'packed-one-side', ('diec', 'sections'),
-                     'build.packed')]
+def _one_sided_packing(older: BuildFingerprint, newer: BuildFingerprint,
+                       reasons: tuple[str, ...]) -> list[PreflightWarning]:
+    """That only one file looks packed also says that the other one does not. So the source that found the packer must
+    have read the other file too, with the same Detect It Easy setup, and nothing there may point to a packer: no
+    packing fact of any source or certainty, and no Detect It Easy result that was cut, was not fully recognised, or
+    holds a possible wrapper that is no fact."""
+    for fp, other in ((older, newer), (newer, older)):
+        if any(f.key in PACKING_KEYS for f in other.facts) or _UNREAD & set(other.anomalies):
+            continue
+        basis: list[FactSource] = []
+        if (_signature_facts(fp, 'packer', PACKED_TYPES) and other.die and other.die.produced()
+                and 'die-versions-differ' not in reasons):
+            basis.append('diec')
+        if _layout_hints(fp)[1] and other.pe is not None:
+            basis.append('sections')
+        if basis:
+            return [_warning('packed-one-side', fp.side, 'caution', 'packed-one-side', tuple(basis), 'build.packed')]
+    return []
 
 
 def _pair_warnings(older: BuildFingerprint, newer: BuildFingerprint, toolchain: ToolchainVerdict,
@@ -123,6 +150,6 @@ def build_preflight(older: BuildFingerprint, newer: BuildFingerprint, toolchain:
                     basis: tuple[FactSource, ...]) -> tuple[PreflightWarning, ...]:
     """Cautions first, then notices; each group keeps the order older, newer, pair."""
     per_side = {fp.side: _side_warnings(fp) for fp in (older, newer)}
-    ordered = [w for side in _SIDES for w in per_side[side]] + _one_sided_packing(per_side) \
+    ordered = [w for side in _SIDES for w in per_side[side]] + _one_sided_packing(older, newer, reasons) \
         + _pair_warnings(older, newer, toolchain, reasons, toolchain_text, basis)
     return tuple(sorted(ordered, key=lambda w: w.severity != 'caution'))[:16]

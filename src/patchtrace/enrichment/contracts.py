@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 CONTRACT = 'enrichment/1'
 Sha256 = Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
@@ -208,6 +208,20 @@ class CveSnapshot(Contract):
     feature_ids: tuple[int, ...] = ()
     published: tuple[AttributedValue, ...] = ()
     conflicts: tuple[str, ...] = ()
+    # NVD `vulnStatus`, from normalization version 2 on. Empty means unknown, never "not rejected"; it is left out of
+    # the serialised record then, so a snapshot without a status keeps the bytes of the released contract.
+    record_status: tuple[AttributedValue, ...] = ()
+    # Only on a merged snapshot, whose `retrieved_at` is that of its oldest part: when each provider answered, as far
+    # as that is known. Left out when empty, like the status.
+    provider_retrieved_at: dict[str, str] = {}
+
+    @model_serializer(mode='wrap')
+    def _omit_empty_additions(self, handler):
+        data = handler(self)
+        for name in ('record_status', 'provider_retrieved_at'):
+            if not data.get(name):
+                data.pop(name, None)
+        return data
 
 
 class ContextContribution(Contract):

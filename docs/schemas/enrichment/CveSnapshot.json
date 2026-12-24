@@ -215,6 +215,22 @@
       },
       "title": "Conflicts",
       "type": "array"
+    },
+    "record_status": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AttributedValue"
+      },
+      "title": "Record Status",
+      "type": "array"
+    },
+    "provider_retrieved_at": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "title": "Provider Retrieved At",
+      "type": "object"
     }
   },
   "required": [

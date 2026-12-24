@@ -238,7 +238,7 @@ class FunctionPairing:
                 older.partners.setdefault(old, set()).add(new)
                 newer.status.setdefault(new, set()).add(category)
                 newer.partners.setdefault(new, set()).add(old)
-        if raw_matches is None:
+        if raw_matches is None and not notes:   # a caller that knows why there is no table has said so
             notes.append('raw Ghidriff address_matches unavailable: unchanged functions are unknown')
         return cls(older, newer, True, tuple(notes))
 

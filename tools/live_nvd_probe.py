@@ -40,7 +40,9 @@ DEFAULT_CVES = ('CVE-2024-38063', 'CVE-2024-30088')  # two Microsoft CVEs: two k
 HOSTS = {'nvd': 'services.nvd.nist.gov', 'msrc': 'api.msrc.microsoft.com'}
 NVD_KEYLESS_INTERVAL = 6.0
 ENGINE = 'cve-providers'
-_CODE = re.compile(r'\((PT-ENRICH-[A-Z]+)\)')
+# The forms in which `correlate` names a provider and its error code; one text can hold several.
+_FAILURE = re.compile(r'(?:provider|no usable response from) ((?:nvd|msrc)(?:, (?:nvd|msrc))*) '
+                      r'(?:failed |response rejected )?\((PT-ENRICH-[A-Z]+)')
 
 
 @dataclass(frozen=True)
@@ -73,14 +75,13 @@ def run_cli(argv: Sequence[str], timeout: float) -> CliRun:
     return CliRun(done.returncode, done.stdout, done.stderr, time.monotonic() - start)
 
 
-def _provider_errors(warnings: Sequence[str], error: str) -> dict[str, str]:
-    """provider -> error code named in CLI warnings/errors ('' when the provider is not mentioned)."""
-    out: dict[str, str] = {}
+def _provider_errors(warnings: Sequence[str], error: str) -> dict[str, set[str]]:
+    """provider -> every error code that the CLI warnings/errors name for it; two CVEs can fail differently."""
+    out: dict[str, set[str]] = {}
     for text in [*warnings, error]:
-        for provider in HOSTS:
-            if f'provider {provider} failed' in text:
-                match = _CODE.search(text)
-                out[provider] = match.group(1) if match else 'PT-ENRICH-PROVIDER'
+        for match in _FAILURE.finditer(text):
+            for provider in match.group(1).split(', '):
+                out.setdefault(provider, set()).add(match.group(2))
     return out
 
 
@@ -114,10 +115,11 @@ def classify(run: CliRun, providers: Sequence[str], cves: Sequence[str], snapsho
         if p in unreachable:
             blocked.append(p)
             continue
-        code = codes.get(p, '')
+        found = codes.get(p, set())
+        code = ', '.join(sorted(found))
         if all(p in covered.get(c, set()) for c in cves):
             detail[p].update(result='ok', detail=f'{len(cves)} snapshot(s) normalized')
-        elif code == 'PT-ENRICH-NETWORK' or (not code and 'PT-ENRICH-NETWORK' in error):
+        elif found == {'PT-ENRICH-NETWORK'} or (not found and 'PT-ENRICH-NETWORK' in error):
             detail[p].update(result='blocked', detail=f'network or rate limit ({code or "PT-ENRICH-NETWORK"})')
             blocked.append(p)
         else:

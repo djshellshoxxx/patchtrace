@@ -12,6 +12,7 @@ patchtrace intel-tools pairs ...   # capa capability changes per matched functio
 - `probe` starts the configured executables, with their version or help flags only.
 - `run` starts the profile's engines on both artifacts. Check the profile before you start it.
 - `delta` and `pairs` read stored results and never start a tool.
+- `delta` and `pairs` read the unchanged function pairs from the raw output that the analysis kept. When that output is missing, or belongs to other files, the notes in the result say so, and differences in those functions stay unknown or unplaced.
 
 A tool that is installed has not thereby produced evidence for your project. Check that the run completed and that its settings match on both sides. A failed or missing run is unknown, not a negative result. See [evidence and engines](../guide/12-evidence-and-engines.md) and [Capabilities](26-capabilities-panel.md).
 

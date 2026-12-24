@@ -14,6 +14,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
@@ -31,8 +32,34 @@ from .common import (
 )
 from .normalize import validate_set
 
+if TYPE_CHECKING:
+    from .capa_pairs import PairGroup
+
 INLINE_LIMIT = 1024 * 1024
 DIRECTORY = 'intel-tools'
+
+
+NO_IMAGE_BASE = 'the stored {engine} evidence gives no usable image base for both files: function pairing unavailable'
+
+
+def stored_pair_groups(service, latest) -> tuple[tuple[PairGroup, ...] | None, tuple[str, ...]]:
+    """(the pair groups of the current completed analysis, what the raw reader noted) for the CLI and the panel.
+    The groups are None without a completed analysis or an image base; `latest` holds the capa (run, evidence) per side.
+    Raises `ToolError` when the preserved raw output cannot be trusted."""
+    from ...nway.contracts import NwayError
+    from ...nway.series import current_run_id, read_raw_matches
+    from .capa_pairs import groups_from_project
+    project = service.project
+    bases = tuple(latest[side][1].image_base for side in ('older', 'newer'))
+    if current_run_id(project) is None:
+        return None, ()
+    if not all(bases):
+        return None, (NO_IMAGE_BASE.format(engine='capa'),)
+    try:
+        raw, notes = read_raw_matches(service.root, project)
+    except NwayError as exc:
+        raise ToolError('PT-TOOL-STORE', str(exc)) from None
+    return groups_from_project(project.matches, raw, bases), notes
 
 
 def _atomic_write(path: Path, data: bytes) -> None:

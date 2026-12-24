@@ -261,14 +261,16 @@ def _run_fetch(args, cancel) -> int:
         warnings = list(found.warnings)
         result = {'cve': args.cve, 'provider': provider, 'offline': bool(args.offline),
                   'directories': list(found.directories), 'candidates': [e.url for e in found.candidates],
-                  'skipped_index_lines': found.skipped_lines, 'requests': [], 'stored': []}
+                  'skipped_index_lines': found.skipped_lines, 'requests': [], 'stored': [],
+                  'not_fetched': []}
         if not found.candidates:
             result['requests'] = list(transport.requests)
             _say(args, command, 'complete', result, warnings,
                  f'No index entry names {args.cve}. File names are only hints: import the advisory document with '
                  '`intelligence import` if you have it.')
             return cli.NO_RESULTS
-        documents, more = discovery.fetch_documents(transport, found, args.cve, cancel)
+        unfetched: list[str] = []
+        documents, more = discovery.fetch_documents(transport, found, args.cve, cancel, unfetched=unfetched)
         warnings += more
         rows = []
         for document in documents:
@@ -277,6 +279,7 @@ def _run_fetch(args, cancel) -> int:
                                   cancel=cancel))
     result['requests'] = list(transport.requests)
     result['stored'] = [_stored_row(stored) for stored in rows]
+    result['not_fetched'] = unfetched
     if not rows:
         _say(args, command, 'failed', result, warnings,
              f'{len(found.candidates)} candidate file(s) were checked, but none is an acceptable advisory that '
@@ -287,8 +290,11 @@ def _run_fetch(args, cancel) -> int:
              f'({len(transport.requests)} request(s))', *(f'  {_describe(stored)}' for stored in rows)]
     if not args.offline:
         lines.append('Nothing about the project or any binary was sent.')
-    _say(args, command, 'complete', result, warnings, '\n'.join(lines))
-    return cli.OK
+    if unfetched:
+        lines.append(f'{len(unfetched)} file(s) that the index names could not be read, so the stored advisories may '
+                     'be incomplete; see the warnings.')
+    _say(args, command, 'partial' if unfetched else 'complete', result, warnings, '\n'.join(lines))
+    return cli.RUNTIME if unfetched else cli.OK
 
 
 # ---------------------------------------------------------------------------------------------- explain

@@ -86,6 +86,21 @@ def test_stored_rows_of_older_algorithm_not_served(svc, monkeypatch):
     assert pipeline.load_profile(store, svc.project, digest)[0] is None
 
 
+def test_a_change_of_the_cve_constants_keeps_the_stored_ranking(svc, monkeypatch):
+    """The served rows are the ranking and its signals. The CVE stage decides neither, so a release that only changes
+    its constants must not hide the ranking a project already holds."""
+    store = EnrichmentStore(svc.store)
+    pipeline.publish(store, svc.project, pipeline.run(svc.project))
+    stored = pipeline.load_default(store, svc.project)
+    assert stored[0] is not None
+    monkeypatch.setattr(cve, 'STOPWORDS', frozenset({'the'}))
+    assert pipeline.load_default(store, svc.project) == stored
+    digest = ranking.config_digest(ranking.RankingConfig())
+    assert pipeline.load_profile(store, svc.project, digest) == stored
+    monkeypatch.setattr(ranking, 'MULTIPLIER', {'strong': 100, 'moderate': 60, 'weak': 35, 'unavailable': 0})
+    assert pipeline.load_default(store, svc.project)[0] is None
+
+
 def test_rows_without_algorithm_record_not_served(svc):
     store = EnrichmentStore(svc.store)
     pipeline.publish(store, svc.project, pipeline.run(svc.project))

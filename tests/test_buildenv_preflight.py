@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 import hashlib
+import json
 
 import pytest
 from pe_build_fixtures import BuildSpec, build_with_facts
 from pe_builder import CODE, PeSpec, SectionSpec, build_pe
-from test_buildenv_support import detects, fingerprint_of, pair_fingerprints
+from test_buildenv_support import WINDOWS_DB, detects, fingerprint_of, pair_fingerprints
 
 from patchtrace.buildenv import preflight
 from patchtrace.buildenv.copy import TEACH
 from patchtrace.buildenv.delta import compute_delta
+from patchtrace.buildenv.fingerprint import build_fingerprint
 from patchtrace.intelligence.tools import diec
 
 CLEAN = build_with_facts(BuildSpec(rich=None))
@@ -57,6 +59,90 @@ def test_one_sided_packing_warns_once(tmp_path):
     assert ('packed-one-side', 'newer') in one and ('packed', 'newer') in one
     both = warnings_for(tmp_path, older_die=packed, newer_die=packed)
     assert not any(code == 'packed-one-side' for code, _ in both)
+
+
+def test_a_packer_signature_says_nothing_about_a_file_detect_it_easy_did_not_read(tmp_path):
+    packed = detects(('packer', 'UPX', '3.96'))
+    found = warnings_for(tmp_path, newer_die=packed)   # the older file has no Detect It Easy result
+    assert found[('packed', 'newer')].severity == 'caution' and ('packed-one-side', 'newer') not in found
+    mirrored = warnings_for(tmp_path, older_die=packed)
+    assert ('packed', 'older') in mirrored and ('packed-one-side', 'older') not in mirrored
+    # A run that finished and found nothing did read the file.
+    assert warnings_for(tmp_path, older_die=detects(), newer_die=packed)[('packed-one-side', 'newer')].basis == ('diec',)
+
+
+def test_a_failed_or_cut_detect_it_easy_run_is_not_a_clean_file(tmp_path):
+    newer = fingerprint_of(tmp_path, CLEAN, 'newer', detects(('packer', 'UPX', '3.96')))
+    older = fingerprint_of(tmp_path, CLEAN, 'older', detects(('compiler', 'GCC', '10')))
+
+    def one_sided(side):
+        return any(w.code == 'packed-one-side' for w in compute_delta(side, newer).preflight)
+    failed = build_fingerprint(older.artifact_sha256, 'older', pe=older.pe,
+                               die=older.die.model_copy(update={'status': 'timeout', 'cache_key': None}))
+    assert one_sided(older) and not one_sided(failed)
+    assert not one_sided(older.model_copy(update={'anomalies': ('die-truncated',)}))
+
+
+def test_a_layout_hint_needs_readable_headers_on_the_other_side(tmp_path):
+    newer = fingerprint_of(tmp_path, UPX_LAYOUT, 'newer')
+    older = fingerprint_of(tmp_path, CLEAN, 'older')
+    [found] = [w for w in compute_delta(older, newer).preflight if w.code == 'packed-one-side']
+    assert found.basis == ('sections',)
+    unreadable = build_fingerprint(older.artifact_sha256, 'older', pe=None)
+    codes = {(w.code, w.side) for w in compute_delta(unreadable, newer).preflight}
+    assert ('packed', 'newer') in codes and ('packed-one-side', 'newer') not in codes
+
+
+def test_only_one_file_looks_packed_is_not_said_when_the_other_has_a_weak_hint(tmp_path):
+    found = warnings_for(tmp_path, older_pe=UPX_NAME_ONLY, newer_pe=UPX_LAYOUT)
+    assert found[('packed', 'older')].severity == 'notice' and found[('packed', 'newer')].severity == 'caution'
+    assert ('packed-one-side', 'newer') not in found
+
+
+def heuristic(kind: str, name: str) -> bytes:
+    doc = json.loads(detects((kind, name, '')))
+    doc['detects'][0]['values'][0].update(type=f'~{kind}', string=f'(Heur){kind}: {name}')
+    return json.dumps(doc).encode()
+
+
+@pytest.mark.parametrize('newer', [{'newer_die': detects(('packer', 'UPX', '3.96'))}, {'newer_pe': UPX_LAYOUT}],
+                         ids=['signature', 'layout'])
+@pytest.mark.parametrize('hint', [
+    heuristic('packer', 'Generic packer'), heuristic('cryptor', 'Generic'), heuristic('protector', 'Generic'),
+    detects(('protector', 'VMProtect', '3')), detects(('.net obfuscator', 'ConfuserEx', '1')),
+    detects(('joiner', 'Sample', '1')), detects(('installer', 'NSIS', '3')), detects(('sfx', 'WinRAR', '6')),
+    detects(('Installer', 'Unknown', '')), detects(('Packer', 'Unknown', '')), heuristic('protector', 'Unknown'),
+    detects(('Stub', 'Unknown', '')), detects(('Protector data', 'Thing', '')), detects(('JAR obfuscator', 'Thing', '')),
+    detects(('Brand new type', 'Unknown', '')), detects(('Unknown', 'Thing', ''))],
+    ids=['packer-heur', 'cryptor-heur', 'protector-heur', 'protector', 'obfuscator', 'neutral', 'installer', 'sfx',
+         'installer-unnamed', 'packer-unnamed', 'protector-unnamed', 'neutral-unnamed', 'protector-data',
+         'jar-obfuscator', 'new-type-unnamed', 'no-type'])
+def test_no_file_is_called_unpacked_when_detect_it_easy_saw_a_wrapper_there(tmp_path, newer, hint):
+    found = warnings_for(tmp_path, older_die=hint, **newer)
+    assert ('packed', 'newer') in found and not any(code == 'packed-one-side' for code, _ in found)
+
+
+@pytest.mark.parametrize('nothing', [
+    detects(('Unknown', 'Unknown', '')), detects(('Compiler', 'Unknown', '')), detects(('Overlay', 'Thing', ''))],
+    ids=['no-result', 'compiler-unnamed', 'other-type'])
+def test_a_result_that_names_no_wrapper_is_still_a_clean_file(tmp_path, nothing):
+    """`Unknown: Unknown` is what Detect It Easy prints when nothing matched."""
+    found = warnings_for(tmp_path, older_die=nothing, newer_die=detects(('packer', 'UPX', '3.96')))
+    assert found[('packed-one-side', 'newer')].basis == ('diec',)
+
+
+def test_only_one_file_looks_packed_is_not_said_across_detect_it_easy_setups(tmp_path):
+    """The report then says that the two results are not compared, so no caution may compare them."""
+    newer = fingerprint_of(tmp_path, CLEAN, 'newer', detects(('packer', 'UPX', '3.96')))
+    older = fingerprint_of(tmp_path, CLEAN, 'older', detects(), db=WINDOWS_DB)
+    codes = {w.code for w in compute_delta(older, newer).preflight}
+    assert {'stale-evidence', 'packed'} <= codes and 'packed-one-side' not in codes
+
+
+def test_an_unrecognised_detection_is_not_a_clean_file(tmp_path):
+    found = warnings_for(tmp_path, older_die=detects(('brand new type', 'X', '1')),
+                         newer_die=detects(('packer', 'UPX', '3.96')))
+    assert ('packed', 'newer') in found and ('packed-one-side', 'newer') not in found
 
 
 def test_medium_layout_hint_is_a_caution_and_a_name_hint_only_a_notice(tmp_path):

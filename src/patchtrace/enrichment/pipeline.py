@@ -414,14 +414,17 @@ def publish(store: EnrichmentStore, project: ComparisonProject, result: Pipeline
 
 
 def _versions_current(entry, digests: dict[str, str] | None = None) -> bool:
-    """A stored pipeline row is served only if every recorded stage ran at today's stage version and
-    with today's algorithm digests (rows without the additive `algorithms` record are older)."""
+    """A stored pipeline row is served only if every recorded stage ran at today's stage version and the stages
+    behind the served ranking and signals had today's algorithm digests (rows without the additive `algorithms`
+    record are older). The CVE context stage decides neither, so its constants do not hide a stored ranking."""
     try:
         stages = entry.body['items'][0]['stages']
         versions = bool(stages) and all(STAGE_VERSIONS.get(s['stage']) == s['stage_version'] for s in stages)
     except (KeyError, IndexError, TypeError):
         return False
-    return versions and entry.body.get('algorithms') == (algorithm_digests() if digests is None else digests)
+    stored, current = entry.body.get('algorithms'), algorithm_digests() if digests is None else digests
+    return versions and isinstance(stored, dict) and all(
+        stored.get(stage) == current[stage] for stage in ('signals', 'wil', 'ranking'))
 
 
 def load_default(store: EnrichmentStore, project: ComparisonProject):
