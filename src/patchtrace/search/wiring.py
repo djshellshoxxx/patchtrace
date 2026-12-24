@@ -195,7 +195,8 @@ class SourceSnapshot:
                    if evidence.truncated or evidence.truncated_types}
         return tuple(skipped(s.group, s.kinds, s.side, 'unavailable', reasons[s.group]) if s.group in reasons
                      else replace(s, inputs={'source': s.inputs, 'stored_content': digests.get(s.group)},
-                                  reason=TRUNCATED if s.group in partial else s.reason)
+                                  reason=TRUNCATED if s.group in partial else s.reason,
+                                  partial=s.partial or s.group in partial)
                      for s in specs)
 
     def comparable(self, engine):
