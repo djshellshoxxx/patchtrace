@@ -228,8 +228,8 @@ rule. When the line is present the text must not say that the documents do not l
 document does. Status, exit code, coverage, active rows and cards are unchanged, and ordinary absent results keep
 their wording. A disputed row is labelled "Fix and product status disagree" when a status contradicts it and
 "Revisions disagree" when only competing revisions do. With a selected product, "Microsoft lists this CVE for other
-products only" is said only if a listed CVE has neither a fix row nor a disputed row for that product; otherwise the
-text says that rows for other products are left out.
+products only" is said only if a listed CVE has neither a fix row nor a disputed row for that product, and a KB search
+names those CVEs (five, then the exact remaining count); otherwise the text says that rows for other products are left out.
 
 ### B6.2. Supersedence stated by the vendor (2026-12-24)
 

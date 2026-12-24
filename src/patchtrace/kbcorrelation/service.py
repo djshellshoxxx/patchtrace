@@ -51,7 +51,7 @@ from .contracts import (
     domain_id,
 )
 from .export import EXTENSIONS, to_json, to_markdown
-from .ids import KbSyntaxError, normalise_cve, normalise_kb_edge
+from .ids import KbSyntaxError, cve_sort_key, normalise_cve, normalise_kb_edge
 from .index import Lookup, ReverseIndex, StatusConflict
 from .index_replay import (
     MAX_CAPTURE_BYTES,
@@ -93,6 +93,7 @@ TEXT_KB6 = 'This update applies to several products. Choose the product and arch
 TEXT_KB7 = ('The advisory does not name the changed file. Enter a file name such as clfs.sys, or choose two files '
             'you already have.')
 TEXT_KB8 = 'Microsoft lists this CVE for other products only. It is left out of the leads for {product}.'
+TEXT_KB8_NAMED = 'Microsoft lists {cves} for other products only. Left out of the leads for {product}.'
 TEXT_OTHER_PRODUCTS = 'Rows for other products are left out of the leads for {product}.'
 TEXT_DISPUTED = ('Every fix row for {value} in the documents checked is disputed. The statements contradict each other, so '
                  'no row is presented as a fix.')
@@ -405,8 +406,11 @@ class KbService:
         if len(scopes) > 1 and not product:
             lines.append(TEXT_KB6)
         if elsewhere and product:
-            other_only = {e['cve'] for e in elsewhere} - {e.cve for e in (*shown.edges, *shown.disputed)}
-            lines.append((TEXT_KB8 if other_only else TEXT_OTHER_PRODUCTS).format(product=names.get(product, product)))
+            other_only = sorted({e['cve'] for e in elsewhere} - {e.cve for e in (*shown.edges, *shown.disputed)},
+                                key=cve_sort_key)
+            listed = ', '.join(other_only[:5]) + (f' and {len(other_only) - 5} more' if len(other_only) > 5 else '')
+            line = TEXT_OTHER_PRODUCTS if not other_only else TEXT_KB8 if kind == 'cve' else TEXT_KB8_NAMED
+            lines.append(line.format(product=names.get(product, product), cves=listed))
         exit_code = {'found': 0, 'not_observed': 4}.get(status, 3)
         public = {'found': 'complete', 'not_observed': 'unavailable'}.get(status, 'partial')
         lines += named

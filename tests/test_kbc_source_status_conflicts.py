@@ -152,7 +152,18 @@ def test_other_products_only_is_said_of_a_cve_without_a_row_for_the_selected_pro
     second = h.vulnerability(h.CVE_B, 'B', remediations=[h.remediation(2, h.KB_CLIENT, [CLIENT])])
     service, (fix, _negative) = service_of(tmp_path / 'two', cvrf([CLIENT, ARM], others=[second]), values[1])
     out = service.search(h.KB_CLIENT, product=scope_id(fix, ARM))
-    assert h.CVE_B in {row['cve'] for row in out.result['not_applicable']} and other_products in out.text
+    assert h.CVE_B in {row['cve'] for row in out.result['not_applicable']}
+    assert f'Microsoft lists {h.CVE_B} {other_products}' in out.text and 'this CVE' not in out.text
+    alone = service.search(h.CVE_B, product=scope_id(fix))
+    assert alone.result['edges'] and other_products not in alone.text
+
+
+def test_many_cves_for_other_products_only_are_named_in_order_and_counted(tmp_path):
+    cves = [f'CVE-2099-3000{n}' for n in range(7)]
+    rows = [h.vulnerability(cve, 'T', remediations=[h.remediation(2, h.KB_CLIENT, [CLIENT])]) for cve in reversed(cves)]
+    service, (fix,) = service_of(tmp_path, cvrf([CLIENT, ARM], others=rows))
+    out = service.search(h.KB_CLIENT, product=scope_id(fix, ARM))
+    assert f'Microsoft lists {", ".join(cves[:5])} and 2 more for other products only.' in out.text
 
 
 def test_the_disputed_sentence_stays_true_when_the_kb_is_also_mentioned(tmp_path):
