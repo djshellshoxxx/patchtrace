@@ -12,10 +12,11 @@ Pure: the decoder is a `MaskSource` and the relocations are plain numbers, so th
 from __future__ import annotations
 
 from bisect import bisect_left
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import islice
 
-from .contracts import CallPin, MaskKind
+from .contracts import CallPin, MaskKind, writable_import
 from .errors import RuleError
 from .limits import DEFAULT_LIMITS
 from .ports import DecodedInstruction, MaskSpan
@@ -113,20 +114,35 @@ def mask_function(code: bytes, rva: int, decoded: Sequence[DecodedInstruction],
     return MaskedFunction(rva, tuple(out))
 
 
-def call_pins(function: MaskedFunction, first: int, last: int, slots: Mapping[int, tuple[str, str]],
-              *, limit: int = DEFAULT_LIMITS.pins_per_feature) -> tuple[CallPin, ...]:
-    """One pin per masked `call [rip+disp]` of instructions [first, last) whose target is an import address table slot of
-    a NAMED import: the window then says not only "a call goes through some slot here" but "through THIS API". Offsets
-    are inside the window; at most `limit` pins."""
-    base = function.instructions[first].offset if first < last else 0
-    pins = []
+def _import_calls(function: MaskedFunction, first: int, last: int, slots: Mapping[int, tuple[str, str]]
+                  ) -> Iterator[tuple[MaskedInstruction, MaskSpan, tuple[str, str]]]:
+    """The masked `call [rip+disp]` of instructions [first, last) that go through the slot of an import with a
+    name."""
     for item in function.instructions[first:last]:
         disp = next((span for span in item.spans if span.kind == 'rip-disp' and span.length == 4), None)
         slot = slots.get(item.target_rva) if item.target_rva is not None else None
         if item.flow != 'indirect-call' or disp is None or slot is None or slot[1].startswith('#'):
             continue
-        start = item.offset - base
-        pins.append(CallPin(disp_offset=start + disp.start, end_offset=start + item.size, dll=slot[0], name=slot[1]))
-        if len(pins) == limit:
-            break
-    return tuple(pins)
+        yield item, disp, slot
+
+
+def call_pins(function: MaskedFunction, first: int, last: int, slots: Mapping[int, tuple[str, str]],
+              *, limit: int = DEFAULT_LIMITS.pins_per_feature) -> tuple[CallPin, ...]:
+    """One pin per masked `call [rip+disp]` of instructions [first, last) whose target is an import address
+    table slot of a NAMED import: the window then says not only "a call goes through some slot here" but
+    "through THIS API". Offsets are inside the window; at most `limit` pins. A name that a rule cannot hold
+    gives no pin (`unnamed_calls` counts them): the names come from the analysed file, and the window is as
+    good without the pin."""
+    base = function.instructions[first].offset if first < last else 0
+    pins = (CallPin(disp_offset=item.offset - base + disp.start, end_offset=item.offset - base + item.size,
+                    dll=dll, name=name)
+            for item, disp, (dll, name) in _import_calls(function, first, last, slots)
+            if writable_import(dll, name))
+    return tuple(islice(pins, limit))
+
+
+def unnamed_calls(function: MaskedFunction, first: int, last: int,
+                  slots: Mapping[int, tuple[str, str]]) -> int:
+    """How many calls of the window go through an import whose name a rule cannot hold."""
+    return sum(1 for _item, _disp, slot in _import_calls(function, first, last, slots)
+               if not writable_import(*slot))

@@ -63,6 +63,14 @@ introduced, and the existing `ui.py` line/host seam ceilings remain unchanged.
 - Results expose byte-equality, ambiguity, limits, EOF clipping and unresolved
   spans. Paired rows retain each original physical offset. Gaps have an explicit
   display-only label and never become bytes or semantic/function correspondence.
+- The end of a window is not the end of a file. When the last span is an `insert`
+  or `delete` and the side without bytes stopped at its window limit (window end
+  below the verified file size, not merely `clipped`), its label ends with
+  `<side> window ends here; not compared further` and the summary says the same
+  with the offset. The span, its kind and the copy text stay as `align_bytes` and
+  the window define them. Nothing is claimed about the bytes after the window. A
+  tail against a window that ends at EOF is a difference of the files and gets no
+  such text (December 24 UTC).
 - Span selection navigates both current displays without changing offsets or
   inferring a next window. Copy buttons, Ctrl+C and the paired-view context menu
   copy the exact original window text with artifact/window hashes and project

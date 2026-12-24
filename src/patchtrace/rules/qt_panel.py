@@ -371,7 +371,7 @@ class RulesController(ControllerBase):
         if notify is None:
             return
         for kind, field, text in (('partial', 'reasons', 'Detection rules: some stored rows could not be read.'),
-                                  ('stale', 'reason', 'Detection rules: stored rules describe an earlier analysis.')):
+                                  ('stale', 'reason', 'Detection rules: stored results may be out of date.')):
             fields = (found or {}).get(kind)
             key = f'rules.{kind}'
             detail = sanitize_text(str(fields[field]), 400, multiline=True) if fields is not None else ''

@@ -4,6 +4,8 @@
 engine is needed (the panel reads stored rows and never loads the engine)."""
 from __future__ import annotations
 
+import argparse
+import dataclasses
 import os
 import sqlite3
 import subprocess
@@ -23,6 +25,7 @@ from patchtrace.gui.anchors import AnchorRef
 from patchtrace.gui.qt.tasks import TaskRunner
 from patchtrace.gui.registry import PanelContext
 from patchtrace.panel_manifest import MANIFEST
+from patchtrace.rules import cli as rules_cli
 from patchtrace.rules import store as rule_store
 from patchtrace.rules import tables as tb
 from patchtrace.rules import view_model as vm
@@ -175,6 +178,26 @@ def test_empty_store_is_idle_with_a_hint_not_a_blank_panel(qtbot):
     assert not controller.panel.content.isVisible()
 
 
+def test_nothing_sends_the_analyst_to_a_step_that_always_refuses(qtbot):
+    """While no code gives the command the evidence of a match, `rules propose` refuses every pair: the panel
+    and the help pages say so. Whoever sets `BACKEND` rewrites these texts with it."""
+    assert rules_cli.BACKEND is None
+    says = 'This version cannot propose rules yet'
+    controller, *_ = start(qtbot, vm.Stored())
+    assert says in status(controller)[1] and 'nothing to decide, test or export' in status(controller)[1]
+    # stored rows that were not read yet may exist, so nothing is said about them
+    assert vm.conditions(None, KEY) == {'idle': {'hint': f'{says}.'}}
+    docs = Path(__file__).resolve().parents[1] / 'docs'
+    for page in ('help/28-detection-rules-panel.md', 'help/71-cli-rules.md', 'cli-reference.md',
+                 'guide/16-cli-reference.md'):
+        assert says in (docs / page).read_text(encoding='utf-8'), page
+    parser = rules_cli.add_parser(argparse.ArgumentParser(prog='patchtrace').add_subparsers())
+    (verbs,) = (action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
+    listed = ' '.join(parser.format_help().split())
+    assert 'accepted changed-function pair (refused in this version)' in listed
+    assert says in ' '.join(verbs.choices['propose'].format_help().split())
+
+
 def test_loading_then_ready_shows_all_three_tabs(qtbot, monkeypatch):
     release, seen = threading.Event(), []
     real = tb.build
@@ -244,6 +267,16 @@ def test_grid_keeps_raw_results_separate_from_expectations(qtbot):
     assert 'No match' not in rows['big.dll'][5]
 
 
+def test_the_builds_of_the_pair_are_scored_by_the_direction_and_the_row_says_so():
+    stored = full_store()
+    (run,) = stored.tests
+    unset = run.model_copy(update={'targets': tuple(t.model_copy(update={'expect': 'unknown'})
+                                                    for t in run.targets)})
+    grid = vm.build_grid(dataclasses.replace(stored, tests=(unset,)))
+    assert [(row.label, row.expectation) for row in grid.rows] == [
+        ('older.exe', 'By rule direction'), ('newer.exe', 'By rule direction'), ('big.dll', 'No expectation')]
+
+
 def test_grid_filters_narrow_the_rows_and_unknown_stays_visible_by_default(qtbot):
     controller, *_ = start(qtbot, full_store())
     panel = controller.panel
@@ -270,6 +303,34 @@ def test_saved_tab_lists_versions_with_their_test_state(qtbot):
     assert model.texts_at(0)[:3] == ('Terminate removed', 'v1', '2 match, 0 no match, 1 unknown of 3 files')
 
 
+def test_an_unexpected_result_of_an_earlier_test_stays_in_the_test_state(qtbot):
+    stored = full_store()
+    (first,) = stored.tests                                             # newer.exe: an unexpected match
+    pair = first.model_copy(update={'run_id': 'grid-2', 'finished_at': '2026-10-14T10:00:00+00:00',
+                                    'targets': first.targets[:1], 'cells': first.cells[:1]})
+    controller, *_ = start(qtbot, vm.Stored(stored.candidates, stored.decisions, stored.versions,
+                                            (pair, first)))
+    note = ('1 match, 0 no match, 0 unknown of 1 files; '
+            'other stored tests: 1 unexpected match, 0 unexpected no match')
+    assert controller.panel.saved.table_model.texts_at(0)[2] == note
+    model = controller.panel.candidates.table_model
+    assert note in [model.texts_at(i)[6] for i in range(model.rowCount())]
+
+
+def test_of_two_tests_of_one_second_the_panel_shows_the_one_the_export_describes():
+    """Projects written before tests were kept apart by a microsecond can hold such a pair."""
+    from patchtrace.rules import export
+    stored = full_store()
+    (run,) = stored.tests
+    version = next(v for v in stored.versions if v.version_id == run.rules[0].version_id)
+    twin = run.model_copy(update={'run_id': 'grid-0', 'targets': run.targets[:1], 'cells': run.cells[:1]})
+    # newest first, as `RuleStore.tests` gives them
+    tests = tuple(sorted((run, twin), key=lambda r: (r.finished_at, r.run_id), reverse=True))
+    both = dataclasses.replace(stored, tests=tests)
+    described = export.tested_run(version, list(tests))
+    assert vm.latest_test(both, version.version_id) == described == vm.shown_run(both) == tests[0]
+
+
 def test_partial_when_stored_rows_could_not_be_read_and_it_is_a_notice_too(qtbot):
     controller, _, shell, _ = start(qtbot, full_store(skipped=2))
     kind, text = status(controller)
@@ -293,6 +354,40 @@ def test_stale_when_the_rows_describe_another_analysis(qtbot, what):
     assert kind == 'stale' and 'shown for reference only' in text
     assert controller.panel.content.isVisible() and controller.panel.candidates.table_model.rowCount() == 2
     assert 'rules.stale' in shell.notices and 'rules.partial' not in {k for k, v in shell.notices.items() if v}
+
+
+def with_engine(run: MatrixRun, **moved) -> MatrixRun:
+    return run.model_copy(update={'engine': run.engine.model_copy(update=moved)})
+
+
+@pytest.mark.parametrize('moved,reason,word', [
+    ({'version': '1.20.0'}, 'the test grid was made with another version of the rule engine',
+     'YARA-X version'),
+    ({'grammar': 'yrx-gen/0'}, 'the test grid was made with another version of the rule format',
+     'rule format')], ids=['engine', 'grammar'])
+def test_a_grid_of_another_engine_version_is_stale_and_the_rules_are_not(qtbot, moved, reason, word):
+    stored = full_store()
+    (run,) = stored.tests
+    controller, _, shell, _ = start(qtbot, dataclasses.replace(stored, tests=(with_engine(run, **moved),)))
+    kind, text = status(controller)
+    assert kind == 'stale' and reason in text
+    assert 'comparison' not in text and 'builds differ' not in text
+    notice = shell.notices['rules.stale']
+    assert reason in notice.detail and 'earlier analysis' not in notice.text
+    panel = controller.panel
+    assert panel.saved.table_model.texts_at(0)[2] == (
+        f'Grid stale: {word} changed; 2 match, 0 no match, 1 unknown of 3 files')
+    assert panel.candidates.table_model.rowCount() == 2 and panel.content.isVisible()
+
+
+def test_only_the_grid_that_is_shown_decides_whether_the_panel_is_stale(qtbot):
+    stored = full_store()
+    (run,) = stored.tests
+    old = with_engine(run, version='1.20.0').model_copy(update={'run_id': 'grid-0',
+                                                               'finished_at': '2026-10-01T09:00:00+00:00'})
+    controller, *_ = start(qtbot, dataclasses.replace(stored, tests=(run, old)))
+    assert status(controller)[0] == 'ready'
+    assert controller.panel.saved.table_model.texts_at(0)[2].startswith('2 match')
 
 
 @pytest.mark.parametrize('failure', [RuleError('PT-RULE-STORAGE', 'C:\\secret\\path'), sqlite3.OperationalError('token=abc')],

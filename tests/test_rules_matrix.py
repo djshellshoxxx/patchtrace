@@ -143,6 +143,71 @@ def test_an_expectations_file_turns_a_series_build_into_a_scored_row(world, olde
     assert cells['2-V1t.dll'].verdict == 'as-expected'
 
 
+def select(world, **kw):
+    return matrix.select(world.pair, world.anchors, **kw)
+
+
+def expect_of(selection) -> dict[str, str]:
+    return {e.target.label: e.target.expect for e in selection.entries}
+
+
+def test_an_upper_case_hash_or_another_case_of_a_name_is_the_same_file(world):
+    # what Get-FileHash prints
+    upper = hashlib.sha256(world.builds['V1t']).hexdigest().upper()
+    given = {upper: 'no-hit', '1-v1R.DLL': 'hit'}
+    entries, _ = world.entries(series=world.series, expect=given)
+    assert {e.target.label: e.target.expect for e in entries}.items() >= {'2-V1t.dll': 'no-hit',
+                                                                          '1-V1r.dll': 'hit'}.items()
+    chosen = select(world, series=world.series, expect=given)
+    assert chosen.entries == entries
+    assert (chosen.unused, chosen.unused_count) == ((), 0)
+
+
+def test_an_expectation_that_decided_nothing_is_reported_and_refuses_nothing(world):
+    sha = hashlib.sha256(world.builds['V1t']).hexdigest()
+    given = {'1-V1r.dl': 'no-hit', 'F' * 64: 'hit', sha: 'hit', '2-V1t.dll': 'no-hit', '3-V2.dll': 'unknown'}
+    chosen = select(world, series=world.series, expect=given)
+    # a hash says it more exactly than a name
+    assert expect_of(chosen)['2-V1t.dll'] == 'hit'
+    assert chosen.unused == ('1-V1r.dl', '2-V1t.dll', 'F' * 64) and chosen.unused_count == 3
+    # they agree
+    assert select(world, series=world.series, expect={sha: 'hit', '2-V1t.dll': 'hit'}).unused == ()
+    many = select(world, expect={f'gone-{i:03d}\x1b.dll': 'hit' for i in range(100)})
+    assert many.unused_count == 100 and len(many.unused) == matrix.UNUSED_SHOWN
+    assert many.unused[0] == 'gone-000 .dll'
+
+
+def test_an_exact_name_comes_before_another_case_and_two_answers_are_no_answer(world):
+    if os.name == 'nt' or (world.series / '1-v1r.DLL').exists():
+        pytest.skip('needs a file system that keeps names apart by case')
+    (world.series / '1-v1r.dll').write_bytes(world.builds['V1r'] + b'overlay')
+    exact = select(world, series=world.series, expect={'1-V1r.dll': 'no-hit'})
+    assert (expect_of(exact)['1-V1r.dll'], expect_of(exact)['1-v1r.dll']) == ('no-hit', 'unknown')
+    assert exact.unused == ()
+    split = select(world, series=world.series, expect={'0-CLEAN-1.dll': 'hit', '0-Clean-1.dll': 'no-hit'},
+                   clean_dir=world.clean)
+    # the clean default, not a coin toss
+    assert expect_of(split)['0-clean-1.dll'] == 'no-hit' and split.unused_count == 2
+
+
+def test_one_name_may_stand_for_files_of_two_folders(world, tmp_path):
+    other = tmp_path / 'other'
+    other.mkdir()
+    (other / '0-clean-1.dll').write_bytes(b'MZ another file of this name')
+    chosen = select(world, extra=[other / '0-clean-1.dll'], clean_dir=world.clean,
+                    expect={'0-clean-1.dll': 'hit'})
+    assert [e.target.expect for e in chosen.entries if e.target.label == '0-clean-1.dll'] == ['hit', 'hit']
+    assert chosen.unused_count == 0
+
+
+def test_one_hash_written_twice_with_two_answers_is_refused(world):
+    with pytest.raises(RuleError) as caught:
+        select(world, expect={'a' * 64: 'hit', 'A' * 64: 'no-hit'})
+    assert (caught.value.code, caught.value.reason) == ('PT-RULE-INPUT', 'expect-conflict')
+    # one answer, for no file here
+    assert select(world, expect={'a' * 64: 'hit', 'A' * 64: 'hit'}).unused_count == 2
+
+
 @pytest.mark.parametrize('text', ['[]', '{"a": "maybe"}', '{"a": 1}', 'not json', '{"x.exe": "hit", "x.exe": "hit"}',
                                   '{"x.exe": "hit", "x.exe": "unknown"}', '{"x.exe": "hit"}' + ' ' * (1 << 20),
                                   '[' * 100_000],
@@ -279,6 +344,41 @@ def test_links_are_skipped_and_folders_are_not_followed(world):
     (world.series / 'sub').mkdir()
     entries, _ = world.entries(series=world.series)
     assert 'link.dll' not in [e.target.label for e in entries] and 'sub' not in [e.target.label for e in entries]
+
+
+def test_what_a_folder_holds_beside_files_is_counted_and_an_empty_one_is_said(world, tmp_path):
+    if os.name == 'nt':
+        pytest.skip('symbolic links need a privilege on Windows')
+    tree = tmp_path / 'tree'
+    (tree / 'sub').mkdir(parents=True)
+    (tree / 'sub' / 'deep.dll').write_bytes(b'MZ not read')
+    (tree / 'link.dll').symlink_to(world.series / '1-V1r.dll')
+    chosen = select(world, clean_dir=tree)
+    assert chosen.skipped == 2
+    assert chosen.notes == ('the clean folder holds no regular file, so nothing was read from it',)
+    assert [e.target.role for e in chosen.entries] == ['older-anchor', 'newer-anchor']
+    (world.series / 'sub').mkdir()
+    ordinary = select(world, series=world.series, clean_dir=world.clean)
+    # a stray folder is not a partial test
+    assert (ordinary.skipped, ordinary.notes) == (1, ())
+    assert matrix.gather(world.pair, world.anchors, clean_dir=tree) == (chosen.entries, chosen.notes)
+
+
+def test_a_file_that_ends_the_run_is_named_without_its_folder(world, tmp_path):
+    big = world.clean / 'bi\x1bg.dll'
+    big.write_bytes(b'x' * 5000)
+    for kw, reason, name in (({'clean_dir': world.clean, 'limits': RuleLimits(file_bytes=4096)}, 'too-large',
+                              None),
+                             ({'extra': [big], 'limits': RuleLimits(file_bytes=4999)}, 'too-large',
+                              'bi g.dll'),
+                             ({'extra': [tmp_path / 'gone.dll']}, 'unreadable-input', 'gone.dll'),
+                             ({'extra': [world.clean]}, 'not-a-file', 'clean')):
+        with pytest.raises(RuleError) as caught:
+            matrix.gather(world.pair, {}, **kw)
+        assert (caught.value.code, caught.value.reason) == ('PT-RULE-INPUT', reason)
+        assert str(tmp_path) not in str(caught.value) and '\x1b' not in str(caught.value)
+        assert '/' not in caught.value.message
+        assert name is None or caught.value.message.endswith(f': {name}')
 
 
 def test_the_caps_of_a_run_are_enforced_before_anything_is_scanned(world):

@@ -214,6 +214,23 @@ def test_propose_exits_4_when_no_rule_passes_and_says_why(live, capsys):
     assert 'leaf functions without exception data' in text and rows(live)['rule-candidate'] == 0
 
 
+def test_what_a_proposal_held_back_is_said_and_does_not_change_the_exit_code(live, capsys, monkeypatch):
+    real = cd.propose
+
+    def noted(*args, **kw):
+        found = real(*args, **kw)
+        return cd.Proposal(found.candidates, found.rejected, found.coverage, ('window-search-limit:2',))
+    monkeypatch.setattr(cd, 'propose', noted)
+    sentence = cd.note_sentence('window-search-limit:2')
+    code, text, _ = invoke(capsys, 'propose', str(live), '--match', 'match-term')
+    assert code == 0 and sentence in text.splitlines()
+    code, text, _ = invoke(capsys, 'propose', str(live), '--match', 'match-log', '--direction', 'older')
+    assert code == 4 and sentence in text.splitlines()
+    out = proposed(capsys, live)
+    assert out['notes'] == ['window-search-limit:2']
+    assert {'channel': 'bytes', 'older': 'complete', 'newer': 'unavailable'} in out['coverage']
+
+
 def test_propose_input_errors_exit_2(live, capsys):
     for argv in (['--match', 'match-none'], ['--match', 'match-term', '--direction', 'newer']):
         assert invoke(capsys, 'propose', str(live), *argv)[0] == 2
@@ -356,6 +373,164 @@ def test_expectations_given_again_re_score_the_stored_grid(live, capsys, bench):
     assert out['reused'] is True and out['totals']['unexpected_hit'] == 1
 
 
+def header(path: Path) -> list[str]:
+    return [line for line in path.read_text(encoding='ascii').splitlines() if line.startswith('//')]
+
+
+def test_a_stored_grid_scored_with_new_expectations_is_stored_so_the_export_says_the_same(live, capsys, bench,
+                                                                                          tmp_path):
+    """The key covers neither expectations nor roles, so the scan is reused; what the analyst was shown must
+    also be what the export and the panel read."""
+    version = accepted_version(capsys, live)
+    series, clean = a_series(live, bench)
+    expect = live / 'expect.json'
+    expect.write_text(json.dumps({'older.exe': 'no-hit'}), encoding='utf-8')
+    base = ('test', str(live), '--version', version, '--series', str(series), '--clean-dir', str(clean))
+    first = result(capsys, *base)
+    scored = result(capsys, *base, '--expect', str(expect))
+    assert (scored['reused'], scored['totals']['unexpected_hit']) == (True, 1)
+    assert scored['run_id'] != first['run_id'] and scored['run_id'].startswith('score-')
+    assert rows(live)['rule-test'] == 2
+    out = tmp_path / 'term.yar'
+    code, _, err = invoke(capsys, 'export', str(live), '--version', version, '--out', str(out),
+                          '--allow-git-tree')
+    assert code == 2 and 'unexpected-results' in err and not out.exists()
+    result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree',
+           '--with-warnings', expect=3)
+    (tested,) = [line for line in header(out) if 'Tested' in line]
+    runs = {e['id']: e['at'] for e in result(capsys, 'history', str(live))['events'] if e['kind'] == 'test'}
+    # the engine did not scan again when the grid was scored: both times are said
+    assert f'Tested {runs[first["run_id"]]} and scored again {runs[scored["run_id"]]}: ' in tested
+    assert '1 unexpected matches' in tested
+    assert runs[scored['run_id']] > runs[first['run_id']]
+
+
+def test_the_same_expectations_again_store_nothing_and_withdrawn_ones_are_not_lost(live, capsys, bench,
+                                                                                   tmp_path):
+    version = accepted_version(capsys, live)
+    series, clean = a_series(live, bench)
+    expect = live / 'expect.json'
+    expect.write_text(json.dumps({'older.exe': 'no-hit'}), encoding='utf-8')
+    base = ('test', str(live), '--version', version, '--series', str(series), '--clean-dir', str(clean))
+    first = result(capsys, *base, '--expect', str(expect))
+    again = result(capsys, *base, '--expect', str(expect))
+    assert again['reused'] is True and again['run_id'] == first['run_id'] and rows(live)['rule-test'] == 1
+    # the analyst corrects it
+    expect.write_text(json.dumps({'older.exe': 'hit'}), encoding='utf-8')
+    corrected = result(capsys, *base, '--expect', str(expect))
+    assert corrected['totals']['unexpected_hit'] == 0 and rows(live)['rule-test'] == 2
+    out = tmp_path / 'term.yar'
+    assert result(capsys, 'export', str(live), '--version', version, '--out', str(out),
+                  '--allow-git-tree')['warnings'] == []
+
+
+def exported(capsys, root: Path, version: str, out: Path) -> tuple[list[str], str]:
+    """The findings of an export and the line of its header that describes the test."""
+    done = invoke(capsys, 'export', str(root), '--version', version, '--out', str(out), '--allow-git-tree',
+                  '--with-warnings', '--json')[1]
+    (tested,) = [line for line in header(out) if 'Tested' in line]
+    return done['result']['warnings'], tested
+
+
+def test_a_test_repeated_after_another_one_is_what_the_export_describes(live, capsys, bench, tmp_path):
+    """The scan is reused and says what it said before, but another test was stored since: what the last
+    command showed is still what the export must say."""
+    version = accepted_version(capsys, live)
+    clean, extra, expect = tmp_path / 'clean', tmp_path / 'extra.dll', tmp_path / 'expect.json'
+    clean.mkdir()
+    (clean / 'third.dll').write_bytes(bench.build('capa-api', 'older').data + b'overlay')
+    extra.write_bytes(bench.build('floss-static', 'older').data)
+    expect.write_text(json.dumps({'third.dll': 'hit'}), encoding='utf-8')
+    on_clean = ('test', str(live), '--version', version, '--clean-dir', str(clean))
+    first = result(capsys, *on_clean)
+    wanted = result(capsys, 'test', str(live), '--version', version, '--extra', str(clean / 'third.dll'),
+                    '--extra', str(extra), '--expect', str(expect))
+    assert (first['totals']['unexpected_hit'], wanted['totals']['unexpected_hit']) == (1, 0)
+    again = result(capsys, *on_clean)
+    assert (again['reused'], again['totals']['unexpected_hit']) == (True, 1) and rows(live)['rule-test'] == 3
+    warnings, tested = exported(capsys, live, version, tmp_path / 'term.yar')
+    assert warnings == ['unexpected-results']
+    assert '2 builds, 1 clean files, 1 unexpected matches' in tested
+    # now it is the newest one: nothing is added
+    assert result(capsys, *on_clean)['run_id'] == again['run_id'] and rows(live)['rule-test'] == 3
+
+
+def test_repeating_the_clean_test_clears_the_finding_that_no_clean_file_was_read(live, capsys, bench,
+                                                                                 tmp_path):
+    version = accepted_version(capsys, live)
+    _, clean = a_series(live, bench)
+    on_clean = ('test', str(live), '--version', version, '--clean-dir', str(clean))
+    result(capsys, *on_clean)
+    result(capsys, 'test', str(live), '--version', version)
+    assert result(capsys, *on_clean)['reused'] is True
+    out = tmp_path / 'term.yar'
+    assert result(capsys, 'export', str(live), '--version', version, '--out', str(out),
+                  '--allow-git-tree')['warnings'] == []
+    assert any('2 builds, 2 clean files, 0 unexpected matches' in line for line in header(out))
+
+
+def test_the_panel_shows_the_test_that_was_repeated_last(live, capsys):
+    """The grid of the panel is the newest stored run of any rule version."""
+    from patchtrace.rules import view_model as vm
+    from patchtrace.service import ProjectService
+    first = accepted_version(capsys, live)
+    candidate = result(capsys, 'show', str(live))['candidates'][0]['candidate_id']
+    second = accept(capsys, live, candidate, label='Second look')['version']['version_id']
+    for version in (first, second, first):
+        ran = result(capsys, 'test', str(live), '--version', version)
+    service = ProjectService.open(live, maintenance=False)
+    try:
+        shown = vm.shown_run(vm.load_stored(service, service.project))
+    finally:
+        service.close()
+    assert ran['reused'] is True and shown.run_id == ran['run_id']
+    assert [rule.version_id for rule in shown.rules] == [first]
+
+
+def test_unused_expectations_and_skipped_folders_are_said_and_do_not_fail_the_test(live, capsys, bench):
+    version = accepted_version(capsys, live)
+    series, clean = a_series(live, bench)
+    (clean / 'more').mkdir()
+    expect = live / 'expect.json'
+    expect.write_text(json.dumps({'0.dll': 'no-hit', 'filed.dll': 'no-hit'}), encoding='utf-8')
+    argv = ('test', str(live), '--version', version, '--series', str(series), '--clean-dir', str(clean),
+            '--expect', str(expect))
+    out = result(capsys, *argv)
+    assert out['expectations_unused'] == {'count': 1, 'keys': ['filed.dll']} and out['skipped_entries'] == 1
+    code, text, _ = invoke(capsys, *argv)
+    assert code == 0 and '1 expectation was not used' in text and 'filed.dll' in text
+    assert '1 folder, link or other special entry in the given folders was not read' in text
+    plain = result(capsys, 'test', str(live), '--version', version, '--series', str(series))
+    assert plain['expectations_unused'] == {'count': 0, 'keys': []} and plain['skipped_entries'] == 0
+
+
+def test_a_clean_folder_without_a_file_makes_the_test_partial(live, capsys, tmp_path):
+    version = accepted_version(capsys, live)
+    (tmp_path / 'tree' / 'sub').mkdir(parents=True)
+    code, document, _ = invoke(capsys, 'test', str(live), '--version', version, '--clean-dir',
+                               str(tmp_path / 'tree'), '--json')
+    assert code == 3
+    assert document['warnings'] == ['the clean folder holds no regular file, so nothing was read from it']
+
+
+def test_a_file_moved_into_the_clean_folder_is_scored_as_clean_everywhere(live, capsys, bench, tmp_path):
+    version = accepted_version(capsys, live)
+    field = tmp_path / 'field.dll'
+    # holds the pattern, is no anchor
+    field.write_bytes(bench.build('capa-api', 'older').data + b'overlay')
+    result(capsys, 'test', str(live), '--version', version, '--extra', str(field))
+    clean = tmp_path / 'clean'
+    clean.mkdir()
+    (clean / 'field.dll').write_bytes(field.read_bytes())
+    scored = result(capsys, 'test', str(live), '--version', version, '--clean-dir', str(clean))
+    assert (scored['reused'], scored['totals']['unexpected_hit']) == (True, 1)
+    assert rows(live)['rule-test'] == 2
+    out = tmp_path / 'term.yar'
+    result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree',
+           '--with-warnings', expect=3)
+    assert any('1 clean files, 1 unexpected matches' in line for line in header(out))
+
+
 def test_a_file_that_was_not_scanned_makes_the_test_partial(live, capsys, bench, monkeypatch):
     version = accepted_version(capsys, live)
     series, clean = a_series(live, bench)
@@ -395,7 +570,8 @@ def test_export_writes_one_file_and_is_a_separate_action(live, capsys, bench, tm
     before = rows(live)
     code, text, _ = invoke(capsys, 'export', str(live), '--version', version, '--out', str(out))
     assert code == 2 and not out.exists() and rows(live) == before                       # never tested: needs the word
-    result(capsys, 'test', str(live), '--version', version, '--series', str(series), '--clean-dir', str(clean))
+    result(capsys, 'test', str(live), '--version', version, '--series', str(series), '--clean-dir',
+           str(clean))
     before = rows(live)
     exported = result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree')
     assert exported['basename'] == 'term.yar' and exported['warnings'] == []
@@ -405,6 +581,91 @@ def test_export_writes_one_file_and_is_a_separate_action(live, capsys, bench, tm
     assert str(tmp_path).encode() not in data
     assert invoke(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree')[0] == 2   # no replace
     assert rows(live)['rule-export'] == 1
+
+
+@pytest.mark.parametrize('flag,word', [('--reject', 'rejected'), ('--archive', 'archived')],
+                         ids=['reject', 'archive'])
+def test_a_rule_the_analyst_turned_down_later_exports_only_with_that_word(live, capsys, bench, tmp_path, flag,
+                                                                          word):
+    version = accepted_version(capsys, live)
+    series, clean = a_series(live, bench)
+    result(capsys, 'test', str(live), '--version', version, '--series', str(series), '--clean-dir',
+           str(clean))
+    candidate = result(capsys, 'show', str(live))['candidates'][0]['candidate_id']
+    result(capsys, 'decide', str(live), '--candidate', candidate, flag)
+    out = tmp_path / 'term.yar'
+    code, _, err = invoke(capsys, 'export', str(live), '--version', version, '--out', str(out),
+                          '--allow-git-tree')
+    assert code == 2 and f'{word}-later' in err and not out.exists()
+    written = result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree',
+                     '--with-warnings', expect=3)
+    assert written['warnings'] == [f'{word}-later'] and any(f'This rule was {word} on ' in line
+                                                            for line in header(out))
+
+
+def test_a_pair_only_test_after_a_clean_folder_test_keeps_the_known_match_in_the_export(live, capsys, bench,
+                                                                                        tmp_path):
+    version = accepted_version(capsys, live)
+    clean = tmp_path / 'clean'
+    clean.mkdir()
+    (clean / 'thirdparty.dll').write_bytes(bench.build('capa-api', 'older').data + b'overlay')
+    assert result(capsys, 'test', str(live), '--version', version, '--clean-dir',
+                  str(clean))['totals']['unexpected_hit'] == 1
+    assert result(capsys, 'test', str(live), '--version', version)['totals']['unexpected_hit'] == 0
+    out = tmp_path / 'term.yar'
+    code, _, err = invoke(capsys, 'export', str(live), '--version', version, '--out', str(out),
+                          '--allow-git-tree')
+    assert code == 2 and 'not-checked-on-clean-files, other-unexpected-results' in err and not out.exists()
+
+
+def corrupt(root: Path, kind: str, words: str) -> str:
+    """The id of the one row of this kind that holds `words`, after its body was damaged."""
+    db = sqlite3.connect(root / 'project.sqlite3')
+    try:
+        (entry,), = db.execute('SELECT id FROM enrichment_entries WHERE kind=? AND instr(body, ?) > 0',
+                               (kind, words)).fetchall()
+        db.execute("UPDATE enrichment_entries SET body=body || ' ' WHERE id=?", (entry,))
+        db.commit()
+        return entry
+    finally:
+        db.close()
+
+
+def test_a_decision_or_test_that_cannot_be_read_needs_the_word_before_the_file_exists(live, capsys, bench,
+                                                                                      tmp_path):
+    """The damaged rows held the known match and the later reject: the file must not deny what is not known."""
+    version = accepted_version(capsys, live)
+    clean, fine = tmp_path / 'clean', tmp_path / 'fine'
+    clean.mkdir()
+    fine.mkdir()
+    (clean / 'third.dll').write_bytes(bench.build('capa-api', 'older').data + b'overlay')
+    (fine / 'ok.dll').write_bytes(bench.build('floss-static', 'older').data)
+    leaked = result(capsys, 'test', str(live), '--version', version, '--clean-dir', str(clean))
+    result(capsys, 'test', str(live), '--version', version, '--clean-dir', str(fine))
+    candidate = result(capsys, 'show', str(live))['candidates'][0]['candidate_id']
+    result(capsys, 'decide', str(live), '--candidate', candidate, '--reject')
+    out = tmp_path / 'term.yar'
+    argv = ('export', str(live), '--version', version, '--out', str(out), '--allow-git-tree')
+    code, _, err = invoke(capsys, *argv)
+    assert code == 2 and 'other-unexpected-results, rejected-later' in err
+    damaged = {corrupt(live, 'rule-test', leaked['run_id']), corrupt(live, 'rule-decision', '"reject"')}
+    code, _, err = invoke(capsys, *argv)
+    assert code == 2 and '(stored-rows-unreadable)' in err and not out.exists()
+    code, document, _ = invoke(capsys, *argv, '--with-warnings', '--json')
+    assert code == 3 and document['result']['warnings'] == ['stored-rows-unreadable']
+    assert damaged == {row.split(' ')[0] for row in document['warnings'] if 'could not be read' in row}
+    assert any('2 stored test or decision rows of the project could not be read' in line
+               for line in header(out))
+
+
+def test_an_unreadable_row_that_says_nothing_about_a_test_or_a_decision_is_no_export_finding(live, capsys,
+                                                                                            tmp_path):
+    version = accepted_version(capsys, live)
+    proposed(capsys, live, 'match-log')
+    corrupt(live, 'rule-candidate', 'match-log')
+    code, document, _ = invoke(capsys, 'export', str(live), '--version', version, '--out',
+                               str(tmp_path / 'term.yar'), '--allow-git-tree', '--with-warnings', '--json')
+    assert code == 3 and document['result']['warnings'] == ['not-tested']
 
 
 def test_an_untested_rule_exports_only_with_its_warning_acknowledged(live, capsys, tmp_path):

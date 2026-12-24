@@ -556,7 +556,7 @@ def test_channel_data_is_plain_frozen_and_says_unavailable_not_none():
     assert channel.items == () and channel.coverage.newer == 'unavailable'
     with pytest.raises(dataclasses.FrozenInstanceError):
         channel.items = ()  # type: ignore[misc]
-    assert get_args(ports.ChannelState) == ('complete', 'unavailable')
+    assert get_args(ports.ChannelState) == ('complete', 'partial', 'unavailable')
 
 
 # --- purity: no Qt, I/O, network, process, sqlite, engine or other feature at import time --------------------------------

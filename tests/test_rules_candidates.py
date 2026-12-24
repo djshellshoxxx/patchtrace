@@ -237,6 +237,16 @@ def test_ordinal_and_invalid_imports():
     assert [(f.ordinal, f.name) for f in built.features] == [(12, None)] and built.notes == ('import-invalid:1',)
 
 
+def test_an_import_name_a_rule_cannot_hold_is_left_out_and_counted():
+    names = ['N' * 257, 'Func\xe9', 'Plain']
+    built = ft.import_features(table(), table(*(entry('MYLIB.dll', n) for n in names),
+                                              entry('\xc4.dll', 'Other')))
+    assert [f.name for f in built.features] == ['Plain'] and built.notes == ('import-name-unusable:3',)
+    # in both builds and not asked for: nothing was left out
+    shared = table(entry(KERNEL32, 'Func\xe9'))
+    assert ft.import_features(shared, shared).notes == ()
+
+
 # --- features: capabilities ------------------------------------------------------------------------------------------
 
 def capability(rule: str = 'terminate process', classification: str = 'removed-with-code', **kw):
@@ -254,6 +264,13 @@ def test_capability_features_are_sorted_deduplicated_and_bounded():
                                                                    ('b rule', 'newer-only')]
     assert len(built.features[1].attack) == ft.ATTACK_IDS and len(built.features[1].api_gates) == ft.API_GATES
     assert built.notes == ('capability-invalid:1',)
+
+
+def test_a_capability_keeps_the_gates_a_rule_can_hold():
+    gates = tuple(ApiRef(dll=KERNEL32, name=n) for n in ('Func\xe9', 'TerminateProcess'))
+    built = ft.capability_features([capability(api_gates=gates)])
+    assert [g.name for g in built.features[0].api_gates] == ['TerminateProcess']
+    assert built.notes == ('capability-api-unusable:1',)
 
 
 def test_a_rule_that_is_removed_and_introduced_stays_two_features():
@@ -632,6 +649,23 @@ def test_resolve_api_only_returns_imports_the_build_really_has(spelling, expecte
                     entry(KERNEL32, 'Dual'), entry(KERNEL32, 'DualA'))
     got = td.resolve_api(spelling, imports)
     assert (None if got is None else (got.dll, got.name)) == expected
+
+
+@pytest.mark.parametrize('dll,name', [('K' * 300, 'Lookup'), ('K.dll', 'N' * 256), ('K.dll', 'Get Name')],
+                         ids=['dll-too-long', 'name-too-long', 'space'])
+def test_an_import_a_rule_cannot_name_costs_the_gate_and_not_the_capabilities(bench, dll, name):
+    """capa's spelling is short; the import it stands for is as the file has it."""
+    world, pair = rf.capa_world(bench), rf.capa_pair(bench, 'env')
+
+    class Imports:
+        def imports(self, pair, side):
+            return table(entry(dll, name + 'A'), entry(KERNEL32, 'WriteFile'))
+    apis = {'newer': {('query environment variable', pair.newer.rva): (name, 'WriteFile')}}
+    source = td.CapaCapabilities(world.delta, evidence=world.evidence, apis=apis, imports=Imports())
+    built = ft.capability_features(source.capabilities(pair).items)
+    (feature,) = built.features
+    assert [(g.dll, g.name) for g in feature.api_gates] == [(KERNEL32, 'WriteFile')]
+    assert built.notes == ('capability-api-unusable:1',)
 
 
 def test_capa_api_names_from_the_recorded_document(bench):

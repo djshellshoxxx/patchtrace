@@ -32,7 +32,7 @@ from ..service import ProjectService
 from . import candidates as cd
 from . import export as exporting
 from . import gates as g
-from . import matrix, runner, store
+from . import matrix, runner, store, stored_runs
 from .contracts import (
     CONTRACT,
     ENGINE_PIN,
@@ -101,7 +101,11 @@ def add_parser(sub) -> argparse.ArgumentParser:
         return item
 
     leaf('probe', 'check that the rule engine starts here (no project needed)', project=False)
-    propose = leaf('propose', 'propose rules for one accepted changed-function pair; nothing is accepted')
+    refused = BACKEND is None
+    propose = leaf('propose', 'propose rules for one accepted changed-function pair'
+                   + (' (refused in this version)' if refused else '; nothing is accepted'))
+    if refused:
+        propose.description = 'This version cannot propose rules yet: the command always exits 2.'
     propose.add_argument('--match', required=True, metavar='ID', help='the match of the accepted pair')
     propose.add_argument('--direction', choices=('older', 'newer', 'both'), default='both')
     propose.add_argument('--confirm-material', action='store_true',
@@ -248,15 +252,19 @@ def _propose(args, command, cancel, service, rules: RuleStore) -> int:
     rows = [_candidate_row(c, []) for c in proposal.candidates]
     refused = [{'direction': r.direction, 'reason': r.reason, 'text': r.sentence()} for r in proposal.rejected]
     result = {'record': 'propose', 'match_id': pair.match_id, 'candidates': rows, 'rejected': refused,
+              'coverage': [{'channel': c.channel, 'older': c.coverage.older, 'newer': c.coverage.newer}
+                           for c in proposal.coverage],
               'notes': list(proposal.notes)}
+    notes = [cd.note_sentence(note) for note in proposal.notes]
     if not proposal.candidates:
-        return _conclude(args, command, result, rules, NO_RULE_TEXT.format(reason=proposal.first_failure() or 'nothing'),
+        return _conclude(args, command, result, rules,
+                         _lines([NO_RULE_TEXT.format(reason=proposal.first_failure() or 'nothing'), *notes]),
                          empty=True)
     text = [f'{len(rows)} rules proposed. Nothing is accepted until you decide.']
     for c in proposal.candidates:
         text.append(f'{c.candidate_id} {c.rule_name} ({c.direction}){" unvetted" if c.unvetted else ""}')
         text += [f'  {g.sentence(gate)}: {gate.state}' for gate in c.gates]
-    return _conclude(args, command, result, rules, _lines(text))
+    return _conclude(args, command, result, rules, _lines([*text, *notes]))
 
 
 # --- show, history ---------------------------------------------------------------------------------------------------
@@ -367,22 +375,48 @@ def _anchors(service: ProjectService, pair: PairSource) -> dict[str, matrix.Anch
 
 def _test(args, command, cancel, service, rules: RuleStore) -> int:
     version = _need(rules.version(args.version), 'version')
-    entries, notes = matrix.gather(version.source, _anchors(service, version.source), series=args.series, extra=args.extra,
-                                   clean_dir=args.clean_dir, expect=matrix.read_expectations(args.expect) if args.expect else None)
+    chosen = matrix.select(version.source, _anchors(service, version.source), series=args.series,
+                           extra=args.extra, clean_dir=args.clean_dir,
+                           expect=matrix.read_expectations(args.expect) if args.expect else None)
+    entries = chosen.entries
     timeout = args.timeout
     engine_version = runner.probe(cancel=cancel).engine.version
     key = matrix.cache_key([version], [e.target for e in entries], engine_version,
                            timeout or DEFAULT_LIMITS.target_timeout_s)
     cached = rules.find_test(key)
+    held = rules.tests()
     if cached is not None:
         grid, reused = matrix.rescored(cached, [e.target for e in entries], [version]), True
+        # what is shown now must be what the export and the panel read later, and they read the newest run
+        if not (stored_runs.same_scores(grid, cached) and stored_runs.is_newest(cached, held)):
+            grid = stored_runs.scored_again(grid, held, matrix.utc_now())
+            rules.add_test(grid, version.source)
     else:
-        grid, reused = matrix.run_matrix(entries, [version], scan=runner.scan, timeout_s=timeout, cancel=cancel), False
+        grid, reused = matrix.run_matrix(entries, [version], scan=runner.scan, timeout_s=timeout,
+                                         cancel=cancel,
+                                         now=lambda: stored_runs.stamp_after(held, matrix.utc_now())), False
         rules.add_test(grid, version.source)
-    return _report_grid(args, command, rules, grid, reused, notes)
+    return _report_grid(args, command, rules, grid, reused, chosen)
 
 
-def _report_grid(args, command, rules: RuleStore, grid: MatrixRun, reused: bool, notes: Sequence[str]) -> int:
+def _left_out(chosen: matrix.Selection) -> list[str]:
+    """What the test did not use, in words. It does not make the test partial: every file that was asked for
+    was read."""
+    lines = []
+    if chosen.unused_count:
+        what = '1 expectation was' if chosen.unused_count == 1 else f'{chosen.unused_count} expectations were'
+        more = chosen.unused_count - len(chosen.unused)
+        lines.append(f'{what} not used (no file of this test has that name or SHA-256, or another entry says '
+                     'otherwise): ' + ', '.join(chosen.unused) + (f' and {more} more' if more else ''))
+    if chosen.skipped:
+        what = ('1 folder, link or other special entry in the given folders was' if chosen.skipped == 1 else
+                f'{chosen.skipped} folders, links or other special entries in the given folders were')
+        lines.append(f'{what} not read; only files directly in a folder are')
+    return lines
+
+
+def _report_grid(args, command, rules: RuleStore, grid: MatrixRun, reused: bool,
+                 chosen: matrix.Selection) -> int:
     count = matrix.totals(grid, 0)
     rows = [{'target_id': t.target_id, 'label': t.label, 'role': t.role, 'sha256': t.sha256, 'expect': t.expect,
              'state': c.state, 'reason': c.reason, 'hits': c.hits, 'rvas': list(c.rvas), 'verdict': c.verdict}
@@ -390,11 +424,14 @@ def _report_grid(args, command, rules: RuleStore, grid: MatrixRun, reused: bool,
     result = {'record': 'test', 'run_id': grid.run_id, 'cache_key': grid.cache_key, 'status': grid.status, 'reused': reused,
               'totals': {'match': count.match, 'no_match': count.no_match, 'not_scanned': count.not_scanned,
                          'unexpected_hit': count.unexpected_hit, 'unexpected_miss': count.unexpected_miss},
-              'rows': rows, 'footer': FOOTER}
+              'rows': rows,
+              'expectations_unused': {'count': chosen.unused_count, 'keys': list(chosen.unused)},
+              'skipped_entries': chosen.skipped, 'footer': FOOTER}
     text = [f'{r["label"]} ({r["role"]}): {_cell_text(r)}' for r in rows]
+    text += _left_out(chosen)
     text.append(f'{count.match} match, {count.no_match} no match, {count.not_scanned} not scanned, '
                 f'{count.unexpected_hit + count.unexpected_miss} unexpected. {FOOTER}')
-    warnings = [*notes, *grid.anomalies]
+    warnings = [*chosen.notes, *grid.anomalies]
     if grid.status == 'cancelled':
         emit(args, command, 'cancelled', {'contract': CONTRACT, **result}, warnings, _lines(text))
         return CANCELLED
@@ -414,11 +451,14 @@ def _cell_text(row: dict) -> str:
 
 def _export(args, command, cancel, service, rules: RuleStore) -> int:
     version = _need(rules.version(args.version), 'version')
-    decision = next((d for d in rules.decisions(version.candidate_id) if d.decision_id == version.decision_id), None)
+    decisions = rules.decisions(version.candidate_id)
+    decision = next((d for d in decisions if d.decision_id == version.decision_id), None)
     basenames = {a.side: a.name for a in service.project.artifacts
                  if a.sha256 == (version.source.older_sha256 if a.side == 'older' else version.source.newer_sha256)}
-    plan = exporting.build(version, _need(decision, 'decision'), rules.candidate(version.candidate_id), rules.tests(),
-                           include_names=args.include_names, basenames=basenames, engine_version=ENGINE_PIN)
+    decision, candidate, runs = _need(decision, 'decision'), rules.candidate(version.candidate_id), rules.tests()
+    plan = exporting.build(version, decision, candidate, runs,
+                           include_names=args.include_names, basenames=basenames, engine_version=ENGINE_PIN,
+                           in_force=decisions[-1], unreadable=rules.unread(store.DECISION, store.TEST))
     if plan.warnings and not args.with_warnings:
         raise RuleError('PT-RULE-EXPORT', f'The export has warnings ({", ".join(plan.warnings)}); repeat with --with-warnings '
                         'to export anyway', reason='warnings')

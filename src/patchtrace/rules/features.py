@@ -26,6 +26,7 @@ from .contracts import (
     Feature,
     ImportFeature,
     StringFeature,
+    writable_import,
 )
 from .limits import DEFAULT_LIMITS, RuleLimits
 from .ports import CapabilityObservation, ImportEntry, ImportTable, StringObservation
@@ -51,7 +52,7 @@ class Built:
 
 
 def _notes(counter: Counter) -> tuple[str, ...]:
-    return tuple(f'{reason}:{count}' for reason, count in sorted(counter.items()))
+    return tuple(f'{reason}:{count}' for reason, count in sorted(counter.items()) if count)
 
 
 # --- escaping --------------------------------------------------------------------------------------------------------
@@ -142,7 +143,7 @@ def import_features(older: ImportTable | None, newer: ImportTable | None,
     """The import delta, plus the imports a capability points at even when both builds have them (shown, never
     included). A build whose table is unavailable (`None`) cannot say "absent": what the other build has is `unknown`,
     never `only` it. `referenced` holds `import_key`s and is always kept; the rest is capped at `OFFERED_IMPORTS` per
-    side."""
+    side. A name that a rule cannot hold is left out and counted before that cap."""
     old, new = _table(older), _table(newer)
     chosen: list[ImportFeature] = []
     notes: Counter = Counter()
@@ -156,6 +157,9 @@ def import_features(older: ImportTable | None, newer: ImportTable | None,
             entry, separation, side = old[key], 'older-only' if newer is not None else 'unknown', 'older'
         else:
             entry, separation, side = new[key], 'newer-only' if older is not None else 'unknown', 'newer'
+        if not writable_import(entry.dll, entry.name):
+            notes['import-name-unusable'] += 1
+            continue
         if key not in referenced:
             offered[side] += 1
             if offered[side] > OFFERED_IMPORTS:
@@ -180,12 +184,14 @@ def capability_features(observations: Iterable[CapabilityObservation]) -> Built:
         key = (item.rule_id, item.classification)
         if key in found:
             continue
-        gates = sorted({(g.dll, g.name) for g in item.api_gates})[:API_GATES]
+        gates = sorted({(g.dll, g.name) for g in item.api_gates})
+        named = [gate for gate in gates if writable_import(*gate)]
+        notes['capability-api-unusable'] += item.unusable_gates + len(gates) - len(named)
         try:
             found[key] = CapabilityFeature(
                 included=False, rule_id=item.rule_id, namespace=item.namespace,
                 attack=tuple(sorted(set(item.attack)))[:ATTACK_IDS], classification=item.classification,
-                api_gates=tuple(ApiRef(dll=dll, name=name) for dll, name in gates),
+                api_gates=tuple(ApiRef(dll=dll, name=name) for dll, name in named[:API_GATES]),
                 separation='newer-only' if item.classification == 'newly-introduced' else 'older-only')
         except ValidationError:
             notes['capability-invalid'] += 1

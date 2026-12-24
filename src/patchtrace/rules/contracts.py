@@ -79,6 +79,20 @@ def clean_line(value: object, limit: int) -> str:
     return ' '.join(text.split())[:limit].rstrip()
 
 
+# What the `pe` module of YARA-X reports: it leaves out an API name, or a DLL name, with any other character
+# (a test asks the engine about each one). 256 is the length that a feature holds.
+_API_NAME = re.compile(r'[!-~]{1,256}')
+_DLL_NAME = re.compile(r'(?:(?!["*<>?|])[!-~]){1,256}')
+
+
+def writable_import(dll: str, name: str | None) -> bool:
+    """Whether a rule can name this import (`name` is None for an ordinal): both names stand in the rule
+    exactly as the build spells them, and the engine reports them, so that a condition on them can hold at all.
+    An import that cannot be named is left out and counted, never cut or escaped: a changed name would be
+    another API."""
+    return _DLL_NAME.fullmatch(dll) is not None and (name is None or _API_NAME.fullmatch(name) is not None)
+
+
 def strict_json(text: str) -> object:
     """Parse a stored or exchanged document: duplicate keys, NaN and Infinity, any float (the contracts have none),
     integers beyond the interpreter's digit limit, lone surrogates and nesting beyond the parser's recursion limit are
@@ -576,6 +590,12 @@ class TargetRef(Record):
         if self.role == 'series' and self.ordinal is None:
             raise ValueError('a series build has an ordinal')
         return self
+
+    @property
+    def by_direction(self) -> bool:
+        """A build of the pair without an expectation of the analyst: what a rule should do on it follows from
+        the direction of that rule, so it differs between the columns of a grid."""
+        return self.expect == 'unknown' and self.role in ('older-anchor', 'newer-anchor')
 
 
 class CellResult(Record):

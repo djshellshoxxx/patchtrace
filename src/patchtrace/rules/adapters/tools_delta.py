@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Protocol
 
 from pydantic import ValidationError
@@ -31,13 +31,14 @@ from ...intelligence.tools import capa
 from ...intelligence.tools.common import DEFAULT_LIMITS as TOOL_LIMITS
 from ...intelligence.tools.common import EvidenceLink, ToolError, ToolEvidenceSet, load_json_strict
 from ...intelligence.tools.delta import CapabilityChange, StringChange, ToolDelta
-from ..contracts import ApiRef, PairSource, Side
+from ..contracts import ApiRef, PairSource, Side, writable_import
 from ..errors import RuleError
 from ..limits import DEFAULT_LIMITS
 from ..ports import (
     CapabilityChannel,
     CapabilityObservation,
     Coverage,
+    ImportEntry,
     ImportSource,
     ImportTable,
     StringChannel,
@@ -194,7 +195,7 @@ def _dll_stem(dll: str) -> str:
     return dll.lower().rpartition('.')[0] or dll.lower()
 
 
-def resolve_api(spelling: str, table: ImportTable) -> ApiRef | None:
+def _imported(spelling: str, table: ImportTable) -> ImportEntry | None:
     """capa's spelling of an API (`CreateFile`, `kernel32.CreateFile`) -> the import the build really has, or `None`.
     The exact name wins; otherwise exactly one of the `A` and `W` variants must be imported. Anything ambiguous is no
     gate: a wrong gate is worse than a missing one."""
@@ -204,10 +205,20 @@ def resolve_api(spelling: str, table: ImportTable) -> ApiRef | None:
                if entry.name in wanted and (not stem or _dll_stem(entry.dll) == stem.lower())]
     exact = [entry for entry in matches if entry.name == name]
     pool = {(entry.dll.lower(), entry.name): entry for entry in exact or matches}
-    if len(pool) != 1:
-        return None
-    entry = next(iter(pool.values()))
-    return ApiRef(dll=entry.dll, name=entry.name)
+    return next(iter(pool.values())) if len(pool) == 1 else None
+
+
+def _gates_of(spellings: Iterable[str], table: ImportTable) -> tuple[tuple[ApiRef, ...], int]:
+    """The gates of the APIs a build really imports, and how many of them a rule cannot name."""
+    found = {(entry.dll, entry.name) for spelling in spellings
+             if (entry := _imported(spelling, table)) is not None}
+    named = sorted(item for item in found if writable_import(*item))
+    return tuple(ApiRef(dll=dll, name=name) for dll, name in named), len(found) - len(named)
+
+
+def resolve_api(spelling: str, table: ImportTable) -> ApiRef | None:
+    """The one gate of `_gates_of` for one spelling."""
+    return next(iter(_gates_of([spelling], table)[0]), None)
 
 
 class CapaCapabilities:
@@ -247,9 +258,10 @@ class CapaCapabilities:
         function_id = f'rva:0x{function.rva:x}'
         if not any(link.function_id == function_id for link in links):
             return None
+        gates, unusable = self._gates(pair, side, change.rule_id, function.rva)
         return CapabilityObservation(
             rule_id=change.rule_id, namespace=change.namespace, attack=self._attack(side, change.rule_id, function_id),
-            classification=classification, api_gates=self._gates(pair, side, change.rule_id, function.rva))
+            classification=classification, api_gates=gates, unusable_gates=unusable)
 
     def _attack(self, side: Side, rule_id: str, function_id: str) -> tuple[str, ...]:
         evidence = self._evidence.get(side)
@@ -257,10 +269,8 @@ class CapaCapabilities:
                if item.rule_id == rule_id and item.location.function_id == function_id}
         return tuple(sorted(ids))
 
-    def _gates(self, pair: PairSource, side: Side, rule_id: str, function_rva: int) -> tuple[ApiRef, ...]:
+    def _gates(self, pair: PairSource, side: Side, rule_id: str, function_rva: int
+               ) -> tuple[tuple[ApiRef, ...], int]:
         names = self._apis.get(side, {}).get((rule_id, function_rva), ())
         table = self._imports.imports(pair, side) if self._imports is not None and names else None
-        if table is None:
-            return ()
-        gates = {(gate.dll, gate.name): gate for name in names if (gate := resolve_api(name, table)) is not None}
-        return tuple(gates[key] for key in sorted(gates))
+        return ((), 0) if table is None else _gates_of(names, table)

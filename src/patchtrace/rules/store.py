@@ -243,6 +243,10 @@ class RuleStore:
         found = [e for e in self._read(EXPORT, ExportRecord) if version_id in (None, e.version_id)]
         return sorted(found, key=lambda e: (e.exported_at, e.export_id))
 
+    def unread(self, *kinds: str) -> int:
+        """How many rows of these kinds the reads so far could not use."""
+        return sum(row.partition(':')[0] in kinds for row in set(self.skipped))
+
     def pending_accepts(self) -> list[RuleDecision]:
         """Accept decisions in force whose version was never written (a crash between the two rows)."""
         made = {v.decision_id for v in self.versions()}
