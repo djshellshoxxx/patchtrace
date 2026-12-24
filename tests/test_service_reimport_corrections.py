@@ -425,6 +425,7 @@ def test_the_warning_of_a_mid_size_project_says_the_file_has_to_be_imported_in_p
     assert 'cannot apply that file as it stands' in warning and f'PROJECT/{envelope["result"]["run_id"]}' not in warning
     assert 'at most 7 entries' in warning and 'the file has 8' in warning
     assert 'corrections before reviews' in warning and 'saved in runs/' in warning
+    assert 'repeat by hand an entry that is refused alone' in warning
     import_in_parts(root, path, tmp_path, capsys)
     assert state(stored(root)[1]) == before
 
@@ -467,6 +468,36 @@ def test_the_printed_command_names_the_way_out_when_the_import_is_refused_for_gr
     assert 'if that is refused with PT-CORR-LIMIT, import edited copies with fewer entries each' in warning
     import_in_parts(root, root / saved, tmp_path, capsys)
     assert state(stored(root)[1]) == before
+
+
+def test_the_warning_says_what_to_do_with_a_single_entry_that_is_refused(tmp_path, capsys):
+    """A correction keeps the relation it replaces, function bodies included. Just under 16 MiB even one entry
+    does not fit, and one entry cannot be split: the warning names the way out that is left."""
+    source, body = tmp_path / 'result.json', 'y' * 200_000
+    with ProjectService.sample(tmp_path / 'project') as service:
+        for size in (0, 15 * 1024 * 1024):
+            raw = large_result(service.project, size)
+            raw['functions']['modified'][0]['old']['code'], raw['functions']['modified'][0]['new']['code'] = (
+                body, body + 'z')
+            source.write_text(json.dumps(raw), encoding='utf-8')
+            if not size:
+                service.import_diff(source)
+                match = row(service, 'read_item')
+                service.correct_match(match.id, [match.older[0].id], [match.newer[0].id], 'unchanged', NOTE)
+        root = service.root
+    assert cli.main(['project', 'import-json', str(root), str(source), '--json']) == 0
+    envelope = json.loads(capsys.readouterr().out)
+    [warning], saved = envelope['warnings'], envelope['result']['superseded_corrections']
+    assert (saved['corrections'], saved['reviewed_matches']) == (1, 0)
+    assert exchange.import_capacity(stored(root)[1]) > 1  # the number of entries is not the cause
+    assert cli.main(['corrections', 'import', str(root), str(root / saved['path'])]) == 2
+    assert 'PT-CORR-LIMIT' in capsys.readouterr().err
+    assert 'repeat by hand an entry that is refused alone' in warning
+    assert warning.endswith(f'patchtrace corrections import PROJECT PROJECT/{saved["path"]}')
+    with ProjectService.open(root) as service:  # by hand it still works
+        match = row(service, 'read_item')
+        service.correct_match(match.id, [match.older[0].id], [match.newer[0].id], 'unchanged', NOTE)
+        assert row(service, 'read_item').manual
 
 
 @pytest.mark.parametrize('spare', [0, 1])

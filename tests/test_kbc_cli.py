@@ -186,5 +186,6 @@ def test_kb_strings_banned_words(kb, tmp_path):
     texts += [v for v in (*pr.REASON_TEXT.values(), *plan_mod.STEPS, *RELATION_LABEL.values(), ctx.LIMITATION,
                           ctx.APPLICABILITY, svc.TEXT_KB6, svc.TEXT_KB7, svc.TEXT_KB8, svc.TEXT_KB13, svc.TEXT_KB17,
                           svc.TEXT_PAIRS_E0, svc.TEXT_CHOOSE, svc.TEXT_KB8_NAMED, svc.TEXT_DISPUTED, svc.TEXT_NO_FIX,
-                          svc.TEXT_OTHER_DISPUTED, svc.TEXT_OTHER_PRODUCTS, svc.TEXT_NO_ROW, svc.TEXT_NO_KB)]
+                          svc.TEXT_OTHER_DISPUTED, svc.TEXT_OTHER_PRODUCTS, svc.TEXT_NO_ROW, svc.TEXT_NO_KB,
+                          svc.TEXT_CHOOSE_ONE, svc.TEXT_NO_PRODUCT)]
     assert [m.group(0) for t in texts for m in BANNED.finditer(t)] == []

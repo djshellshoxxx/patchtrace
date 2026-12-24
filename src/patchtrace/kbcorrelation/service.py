@@ -92,6 +92,8 @@ PRODUCTS_SHOWN = 200
 TEXT_KB6 = 'This update applies to several products. Choose the product and architecture of the files you are analyzing.'
 TEXT_CHOOSE = ('Several products are listed for this search. Choose the product and architecture of the '
                'files you are analyzing.')
+TEXT_CHOOSE_ONE = 'Choose the product and architecture of the files you are analyzing.'
+TEXT_NO_PRODUCT = 'No product is listed for this investigation, so there is none to choose.'
 TEXT_KB7 = ('The advisory does not name the changed file. Enter a file name such as clfs.sys, or choose two files '
             'you already have.')
 TEXT_KB8 = 'In the documents checked, {value} has a usable current fix row for other products only.'
@@ -523,7 +525,7 @@ class KbService:
             index = self._checked_index(ws, rev)
             scope_id = product or rev.selected_scope_id
             if scope_id is None:
-                raise _fail('PT-KBC-INPUT', TEXT_CHOOSE)
+                raise _fail('PT-KBC-INPUT', TEXT_CHOOSE_ONE if rev.scope_ids else TEXT_NO_PRODUCT)
             if scope_id not in rev.scope_ids:
                 raise _fail('PT-KBC-INPUT', 'that product is not one of the products listed for the lead')
             # Replay retained inventory evidence before publishing a product
@@ -675,7 +677,7 @@ class KbService:
             if file_index is None or not file_index.available():
                 return rev, self._unanswered(rev, 'file index not available offline', TEXT_PAIRS_E0)
             if scope_id is None:
-                raise _fail('PT-KBC-INPUT', TEXT_CHOOSE)
+                raise _fail('PT-KBC-INPUT', TEXT_CHOOSE_ONE if rev.scope_ids else TEXT_NO_PRODUCT)
             if scope_id not in rev.scope_ids:
                 raise _fail('PT-KBC-INPUT', 'that product is not one of the products listed for the lead')
             rev = rev.model_copy(update={'selected_scope_id': scope_id})

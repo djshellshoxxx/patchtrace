@@ -179,6 +179,7 @@ class NotApplicableCve(Record):
     products: tuple[Short, ...]
     stated_cwe: Short | None = None
     text: Short
+    disputed: tuple[Short, ...] = ()  # every product with a disputed fix row; ``text`` may name only some
 
 
 class KevSource(Record):
@@ -295,13 +296,30 @@ def _kev_chip(kev: KevFact) -> Chip:
     return _chip('exploitation', 'not-run' if kev.state == 'no-snapshot' else 'neutral', KEV_TEXTS[kev.state])
 
 
+def _names(names: Sequence[str], room: int) -> str:
+    """The names within ``room`` characters: as many as fit, then the exact number of the others."""
+    whole = ', '.join(names)
+    if len(whole) <= room:
+        return whole
+    shown: list[str] = []
+    left = room - len(f' and {len(names)} more')
+    for name in names:
+        if len(name) > left:
+            break
+        shown.append(name)
+        left -= len(name) + len(', ')
+    shown = shown or [f'{names[0][:left - 3]}...']
+    rest = len(names) - len(shown)
+    return ', '.join(shown) + (f' and {rest} more' if rest else '')
+
+
 def _loose_chips(row: EngineRow, elsewhere: Sequence[NotApplicable], alignment: Alignment,
                  pair_stale: bool, attached: bool) -> tuple[Chip, ...]:
     other = next((n for n in elsewhere if (n.products or not n.disputed) and alignment.hits(n.stated_cwe, row)), None)
     if not attached:
         text = TEXT_NO_CONTEXT_CHIP
     elif other is not None:
-        where = ', '.join(other.products) or 'other products'
+        where = _names(other.products, 300) or 'other products'
         text = f'no applicable CVE: its aligned {other.stated_cwe} {other.cve} lists {where} only'
     else:
         text = 'no applicable CVE in the context aligns with this change'
@@ -355,12 +373,16 @@ def _group(card: CveCard, rules: Sequence[str], leads: list[LeadRow], kev: KevFa
 
 
 def _not_applicable(items: Sequence[NotApplicable]) -> tuple[NotApplicableCve, ...]:
+    """``products`` and ``disputed`` of a row are complete; its text names what fits, with any dispute."""
     rows = []
     for item in sorted(items, key=lambda n: n.cve):
-        listed = [f'{", ".join(item.products) or "other products"} only'] if item.products or not item.disputed else []
-        disputed = [f'disputed for {", ".join(item.disputed)}'] if item.disputed else []
+        held = _names(item.disputed, 200)
+        stated = _names(item.products, 470 - len(item.cve) - len(held))
+        listed = [f'{stated or "other products"} only'] if stated or not held else []
+        disputed = [f'disputed for {held}'] if held else []
         rows.append(NotApplicableCve(cve=item.cve, products=tuple(item.products), stated_cwe=item.stated_cwe,
-                                     text=plain_text(f'{item.cve} ({"; ".join(listed + disputed)})', 500)))
+                                     text=plain_text(f'{item.cve} ({"; ".join(listed + disputed)})', 500),
+                                     disputed=tuple(item.disputed)))
     return tuple(rows)
 
 

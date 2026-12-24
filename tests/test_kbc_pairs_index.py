@@ -276,6 +276,27 @@ def test_input_errors_are_exit_2(ready, argv, needle):
     assert code == 2 and needle in doc['error'] and err.startswith('error:')
 
 
+CHOOSE = 'Choose the product and architecture of the files you are analyzing.'
+
+
+@pytest.mark.parametrize('products,said', [
+    ([h.PRODUCT_CLIENT, h.PRODUCT_ARM], CHOOSE), ([h.PRODUCT_CLIENT], CHOOSE),
+    ([], 'No product is listed for this investigation, so there is none to choose.')],
+    ids=['two', 'one', 'none'])
+@pytest.mark.parametrize('verb', ['components', 'pairs', 'plan'])
+def test_a_missing_product_is_asked_for_without_a_count_that_does_not_hold(kb, verb, products, said):
+    """One listed product is not "several", and with none there is nothing to choose."""
+    raw = h.render_json(h.cvrf_document([h.vulnerability('CVE-2099-20001', 'T', remediations=[
+        h.remediation(2, h.KB_CLIENT, products or [h.PRODUCT_CLIENT])])]))
+    with WorkspaceStore(kb.workspace) as ws:
+        ws.add_document(import_bytes(raw, now=NOW), raw)
+    save_record(kb)
+    _, found = kb.search(h.KB_CLIENT if products else 'KB5000042')
+    assert len(found['result']['scopes']) == len(products)
+    code, out, _ = kb(verb, found['result']['investigation_id'])
+    assert (code, out['error']) == (2, f'PT-KBC-INPUT: {said}')
+
+
 def test_without_a_file_name_the_answer_is_the_kb7_text(ready):
     kb, inv, scopes = ready
     save_record(kb)
@@ -333,6 +354,46 @@ def test_a_cve_without_an_undisputed_fix_row_says_why_there_is_no_pair(kb, state
         assert out['result']['reason'] == 'file index not available offline'
         return
     assert out['result']['pairs'] and out['result']['resolutions'][0]['kb'] == h.KB_CLIENT
+
+
+def test_a_fix_row_in_a_month_that_was_not_searched_names_no_kb(kb):
+    """The answer keeps the scope of the search: February only mentions the KB, and March was not searched."""
+    cve, client = 'CVE-2099-20001', h.PRODUCT_CLIENT
+    for month, row in (('2099-Feb', h.remediation(5, f'Known issue {h.KB_CLIENT}', [client])),
+                       ('2099-Mar', h.remediation(2, h.KB_CLIENT, [client]))):
+        value = h.cvrf_document([h.vulnerability(cve, 'T', remediations=[row])], release_id=month)
+        raw = h.render_json(value)
+        with WorkspaceStore(kb.workspace) as ws:
+            ws.add_document(import_bytes(raw, now=NOW), raw)
+    save_record(kb)
+    reasons = {}
+    for months in ('2099-Feb', '2099-Mar', '2099-Feb,2099-Mar'):
+        _, found = kb.search(cve, '--months', months)
+        product, = [s['scope_id'] for s in found['result']['scopes']]
+        _, out, _ = kb('pairs', found['result']['investigation_id'], '--product', product, '--file', DRV)
+        reasons[months] = out['result'].get('reason')
+    assert reasons == {'2099-Feb': 'no KB with a usable fix row', '2099-Mar': None, '2099-Feb,2099-Mar': None}
+
+
+@pytest.mark.parametrize('saved', [True, False], ids=['record', 'no-record'])
+def test_a_product_that_the_lead_does_not_list_gets_no_answer_about_its_rows(kb, saved):
+    """Another CVE of the document names the product, so the index knows it; this lead does not list it."""
+    cve, client, arm = 'CVE-2099-20001', h.PRODUCT_CLIENT, h.PRODUCT_ARM
+    raw = h.render_json(h.cvrf_document([
+        h.vulnerability(cve, 'T', remediations=[h.remediation(2, h.KB_CLIENT, [client])]),
+        h.vulnerability('CVE-2099-20002', 'T', remediations=[h.remediation(2, h.KB_CLIENT, [arm])])]))
+    with WorkspaceStore(kb.workspace) as ws:
+        ws.add_document(import_bytes(raw, now=NOW), raw)
+    if saved:
+        save_record(kb)
+    _, found = kb.search(cve)
+    listed = {s['scope_id'] for s in found['result']['scopes']}
+    unlisted, = {s['scope_id'] for s in kb.search('CVE-2099-20002')[1]['result']['scopes']} - listed
+    code, out, _ = kb('pairs', found['result']['investigation_id'], '--product', unlisted, '--file', DRV)
+    if saved:
+        assert code == 2 and 'not one of the products' in out['error']
+    else:
+        assert (code, out['result']['reason']) == (4, 'file index not available offline')
 
 
 def test_a_cve_with_a_fix_row_still_needs_the_file_index(kb):

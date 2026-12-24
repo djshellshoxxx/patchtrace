@@ -149,6 +149,22 @@ def test_a_query_cap_is_stated_after_any_other_headline(flag, key):
     assert alone == (cap,)  # as the headline it is not repeated
 
 
+@pytest.mark.parametrize('flag, key', [('not-read', 'E19'), ('all-hidden', 'E14'), ('too-large', 'E11')])
+def test_the_project_cap_is_named_once_and_gets_no_advice(flag, key):
+    """Neither the depth nor the focus changes which stored entries the graph read; E19 has said why."""
+    def lines(*flags, **state):
+        return vm.status_lines(vm.PanelState(frozenset({*flags, 'capped'}), nodes=2501, project_capped=True,
+                                             **state))
+    note = 'The view is capped; some nodes or edges may be omitted.'
+    cause = ' The call graph stops at 250,000 call-list entries, and this project has more.'
+    advice = ' Narrow the depth or choose another focus.'
+    headline = vm.STATE_TEXT[key].format(n='2,501')
+    assert lines() == (note + cause,) and lines(query_capped=True) == (note + advice + cause,)
+    cause = '' if flag == 'not-read' else cause
+    assert lines(flag) == (headline, note + cause)
+    assert lines(flag, query_capped=True) == (headline, note + advice + cause)
+
+
 @pytest.mark.parametrize('counts, text', [
     ({'changes_shown': 3, 'changes_total': 9}, 'Showing 3 of 9 changed functions; the Changes table is capped.'),
     ({'shown': 2, 'total': 2, 'changes_shown': 3, 'changes_total': 9},
