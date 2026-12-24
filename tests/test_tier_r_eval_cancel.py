@@ -21,6 +21,7 @@ from test_tier_r_shard_outcomes import one_case_plan
 from tools.calibration.tier_r import contracts as C
 from tools.calibration.tier_r import evaluate as E
 from tools.calibration.tier_r import shard as S
+from tools.calibration.tier_r import toolchain as T
 
 ROOT = Path(__file__).resolve().parents[1]
 BOUND = 15.0        # far above a loaded machine's cancel latency, far below the 20 s heartbeat and the 1800 s pair deadline
@@ -79,7 +80,10 @@ def _slow_rz(folder: Path) -> tuple[Path, Path]:
     return script, beats
 
 
-def _evaluate_command(folder: Path, jobs: int):
+TIER_R, KNOWN_ANSWER = ('tools.calibration.tier_r',), ('tools.calibration.corpus', 'known-answer')
+
+
+def _evaluate_command(folder: Path, jobs: int, entry=TIER_R):
     """(the real evaluate command and its environment), (beat folder, store, scratch folder) for four slow pairs."""
     store, (script, beats), scratch = _store(folder), _slow_rz(folder), folder / 'tmp'
     scratch.mkdir()
@@ -87,7 +91,7 @@ def _evaluate_command(folder: Path, jobs: int):
     for name in ('p0', 'p1', 'p2', 'p3'):
         doc = C.finalize_labels(LABELS.model_dump(mode='json') | {'pair_id': f'syn-{name}', 'digest_sha256': '0' * 64})
         (store / 'labels' / f'syn-{name}.json').write_bytes(C.dump_json(doc))
-    argv = [sys.executable, '-m', 'tools.calibration.tier_r', 'evaluate', '--store', str(store), '--engines', 'rz-diff',
+    argv = [sys.executable, '-m', *entry, 'evaluate', '--store', str(store), '--engines', 'rz-diff',
             '--rz-diff', str(script), '--jobs', str(jobs)]
     return (argv, {**os.environ, 'PYTHONPATH': str(ROOT / 'src'), 'TMPDIR': str(scratch)}), (beats, store, scratch)
 
@@ -105,9 +109,12 @@ def _grew(beats: Path, settle: float = 0.5) -> int:
 
 
 @posix_only
-@pytest.mark.parametrize(('sig', 'jobs'), [('SIGINT', 4), ('SIGTERM', 4), ('SIGTERM', 1)])
-def test_a_signal_stops_the_evaluate_command_and_its_engines(tmp_path, sig, jobs):
-    (argv, env), (beats, store, scratch) = _evaluate_command(tmp_path, jobs)
+@pytest.mark.parametrize(('sig', 'jobs', 'entry'), [
+    ('SIGINT', 4, TIER_R), ('SIGTERM', 4, TIER_R), ('SIGTERM', 1, TIER_R), ('SIGTERM', 4, KNOWN_ANSWER)],
+    ids=['ctrl-c', 'sigterm', 'one-job', 'known-answer'])
+def test_a_signal_stops_the_evaluate_command_and_its_engines(tmp_path, sig, jobs, entry):
+    """Both documented entries of the command (SPEC-32 s12) end in the same way."""
+    (argv, env), (beats, store, scratch) = _evaluate_command(tmp_path, jobs, entry)
     child = subprocess.Popen(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         assert wait_for(lambda: len(list(beats.iterdir())) == jobs, timeout=30)
@@ -119,6 +126,68 @@ def test_a_signal_stops_the_evaluate_command_and_its_engines(tmp_path, sig, jobs
     finally:
         child.kill()
         child.communicate()
+
+
+SHARD = '''
+import shutil, sys
+from pathlib import Path
+from tools.calibration.tier_r import shard as S
+real = S.default_runner
+def runner(argv, timeout, env):
+    if argv[3] == "evaluate":
+        return real(argv, timeout, env)
+    shutil.copytree(sys.argv[1], Path(env["PATCHTRACE_CALIB_ROOT"], "known-answer"))
+    return 0, '{"status":"ok"}', None
+S.default_runner = runner
+sys.exit(S.main(sys.argv[2:]))
+'''
+
+
+@posix_only
+@pytest.mark.parametrize('whole_group', [False, True], ids=['shard', 'group'])
+def test_a_terminated_shard_stops_its_evaluation_and_writes_no_file(tmp_path, whole_group):
+    """Only the build of the four pairs is constructed; the evaluation and its engines are processes of the shard. A signal
+    to the whole group (`timeout` sends one) reaches the evaluation twice: from outside, and from the shard."""
+    (_, env), (beats, store, scratch) = _evaluate_command(tmp_path, 1)
+    env = {k: v for k, v in env.items() if k not in ('TMPDIR', 'PATCHTRACE_TIER_R_NO_EVAL')}
+    env |= {'TMP': str(scratch), 'RZ_DIFF': str(tmp_path / 'rz-diff')}
+    plan, out = tmp_path / 'plan.json', tmp_path / 'out'
+    plan.write_text(json.dumps(one_case_plan()), encoding='utf-8')
+    child = subprocess.Popen([sys.executable, '-c', SHARD, str(store), 'run-shard', '--plan', str(plan), '--shard', '0',
+                              '--out', str(out)], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             start_new_session=True)
+    try:
+        assert wait_for(lambda: len(list(beats.iterdir())) == max(1, min(4, os.cpu_count() or 1)), timeout=60)
+        os.killpg(child.pid, signal.SIGTERM) if whole_group else child.terminate()
+        stdout, _ = child.communicate(timeout=S.STOP_GRACE + 2 * BOUND)
+        assert child.returncode == 128 + signal.SIGTERM and stdout == b''
+        assert _grew(beats) == 0
+        assert not list(scratch.iterdir()) and not out.exists()
+    finally:
+        child.kill()
+        child.communicate()
+
+
+def test_a_second_stop_request_does_not_interrupt_the_clean_up():
+    before = signal.getsignal(signal.SIGTERM)
+    cleaned = []
+
+    @T.exits_on_sigterm()
+    def command():
+        try:
+            signal.raise_signal(signal.SIGTERM)
+        finally:
+            signal.raise_signal(signal.SIGTERM)
+            cleaned.append(True)
+
+    with pytest.raises(SystemExit) as stopped:
+        command()
+    assert stopped.value.code == 128 + signal.SIGTERM and cleaned == [True]
+    assert signal.getsignal(signal.SIGTERM) is before
+    thread = threading.Thread(target=T.exits_on_sigterm()(lambda: cleaned.append(signal.getsignal(signal.SIGTERM))))
+    thread.start()
+    thread.join()
+    assert cleaned == [True, before], 'only the main thread may set a handler; elsewhere the command just runs'
 
 
 def _timed_out(argv, env, beats: Path):

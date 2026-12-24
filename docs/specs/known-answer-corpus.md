@@ -402,7 +402,10 @@ observation.
 An evaluation that is interrupted (Ctrl-C, SIGTERM) or whose consumer fails cancels its running pairs instead of waiting for
 their deadline. A provider may expose a `cancel` event; the rz-diff provider does and shares it with every pair it runs.
 After a cancel the provider is spent. An interrupted `evaluate` stops its engine processes, removes its scratch folders,
-exits with neither 0, 1 nor 3, and writes no report, so nothing of it is credited.
+exits with neither 0, 1 nor 3, and writes no report, so nothing of it is credited. This holds for both entries,
+`tools.calibration.tier_r` and `tools.calibration.corpus known-answer`, and for a signal to `run-shard`, which stops its
+running command first and writes no shard file. A second SIGTERM during this clean-up is ignored. Windows has no SIGTERM
+between processes: a termination there ends the process at once, without this clean-up.
 
 A command that exceeds its budget is stopped together with the engines it started, although each engine has its own session
 or job object. On Windows the shard runs every command in a job object through `run_process`, and the jobs of the engines

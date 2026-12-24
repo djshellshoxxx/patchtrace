@@ -29,7 +29,7 @@ from . import output_store as OS
 from . import report_schemas as RS
 from . import schemas as S
 from .build import BuildError
-from .toolchain import PROFILE_TOOLS, Blocked, ToolError, probe
+from .toolchain import PROFILE_TOOLS, Blocked, ToolError, exits_on_sigterm, probe
 
 OK, FINDINGS, USAGE, BLOCKED = 0, 1, 2, 3
 REPO = Path(__file__).resolve().parents[3]
@@ -421,6 +421,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+@exits_on_sigterm()
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     argv = list(sys.argv[1:] if argv is None else argv)

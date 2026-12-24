@@ -49,6 +49,7 @@ from .contracts import (
     load_report,
 )
 from .factory import load_card_files
+from .toolchain import exits_on_sigterm
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PLAN_CONTRACT = 'tier-r-plan/1'
@@ -908,6 +909,7 @@ def _plan_from_args(args) -> dict:
     return plan
 
 
+@exits_on_sigterm()
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
