@@ -59,6 +59,7 @@ from .tooltip_entries import TEMPLATES, TIPS
 from .view_model import (
     ACCESSIBLE_NAMES,
     CHANGES_COLUMNS,
+    EMPTY_FLAGS,
     FOOTER,
     NEIGHBOUR_COLUMNS,
     NO_EDGE_TEXT,
@@ -500,7 +501,7 @@ class CallsController(ControllerBase):
         if data is None or seed is None:
             return
         spec = self._spec(seed)
-        self.flags -= {'not-in-set', 'no-lists', 'all-hidden', 'too-large', 'cancelled'}
+        self.flags -= {'not-in-set', 'too-large', 'cancelled', *EMPTY_FLAGS}
         self.loading = True
         self._render()
         self.tasks.submit('graph-query', lambda token, _report: pd.query(data, spec, token),
@@ -516,17 +517,16 @@ class CallsController(ControllerBase):
         if isinstance(result, pd.Failure) and result.code == 'PT-GRAPH-CANCEL':
             self.flags.add('cancelled')
             return self._render()
-        self.found = None
+        self.found, self.error = None, ('', '')
         if isinstance(result, pd.Failure):
             self.error = (result.code, result.message)
-        elif result is None:
-            self.flags.add('not-in-set')
+        elif result is None or isinstance(result, str):
+            self.flags.add(result or 'not-in-set')
         else:
-            self.error = ('', '')
             self.found = result
             self._apply_found(result)
-            if not result.rows:
-                self.flags.add('all-hidden' if result.hidden else 'no-lists')
+            if result.empty:
+                self.flags.add(result.empty)
         if self.found is None:
             self._clear_views(keep_changes=True)
         self._update_capped()
@@ -866,11 +866,13 @@ class CallsController(ControllerBase):
             return StateModel('cancelled', STATE_TEXT['E8'])
         if self.loading:
             return StateModel('refreshing' if self.data else 'loading', STATE_TEXT['E2'])
-        found, total = self.found, self.found.total if self.found else 0
+        found, total, changes = self.found, self.found.total if self.found else 0, self.rows
         shown = len(found.rows) if found else 0
         lines = status_lines(PanelState(frozenset(self.flags), shown=shown, total=total,
                                         nodes=len(found.view.nodes) if found else 0,
-                                        query_capped=bool(found and found.view.truncated)))
+                                        query_capped=bool(found and found.view.truncated),
+                                        changes_shown=len(changes.rows) if changes else 0,
+                                        changes_total=changes.total if changes else 0))
         if lines:
             return StateModel('partial', ' '.join(lines))
         if self.data is None:

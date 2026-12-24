@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -261,6 +262,50 @@ def test_a_refusal_names_the_relation_and_what_unblocks_it(tmp_path, marked):
         assert service.import_diff(raw) is None
 
 
+@pytest.mark.parametrize('alone', [True, False], ids=['only-function', 'one-of-two'])
+def test_the_advice_unblocks_an_older_correction_of_a_function_the_document_cannot_hold(tmp_path, alone):
+    """An address over 64 characters stays with its function, so repeating the correction does not help, and undo
+    reaches only the latest correction. What the refusal says must still lead out of it."""
+    with ProjectService.sample(tmp_path / 'project') as service:
+        result = sample_diff(service.project)
+        long = '0' * 78 + '180001400'
+        function = result['functions']['deleted'][0] if alone else result['functions']['modified'][0]['old']
+        function['address'] = long
+        raw = tmp_path / 'result.json'
+        raw.write_text(json.dumps(result), encoding='utf-8')
+        service.import_diff(raw)
+        name = function['name']
+
+        def correct(name, category='unchanged'):
+            match = row(service, name)
+            service.correct_match(match.id, [f.id for f in match.older], [f.id for f in match.newer], category, NOTE)
+
+        def refused():
+            with pytest.raises(ValueError, match='PT-CORR-LIMIT') as error:
+                service.import_diff(raw)
+            assert row(service, name).id in str(error.value)
+            return str(error.value)
+        category = 'removed' if alone else 'modified'
+        correct(name, category)
+        correct('get_version')
+        advice = refused()
+        assert 'undo the correction if it is the latest and replaced no earlier one' in advice
+        assert 'correct the relation again with other functions than the one that does not fit' in advice
+        assert 'or correct the relation again)' not in advice
+        correct(name, category)  # the same functions again: the former advice, and the reason it is gone
+        assert refused() == advice
+        [record] = [a for a in service.project.annotations if a.kind == 'match-override' and not a.stale]
+        service.restore_match_override(record.id)  # the latest one, but it replaced an earlier correction
+        assert refused() == advice
+        match, other = row(service, name), row(service, 'get_version') if alone else row(service, name)
+        older = [f.id for f in other.older if f.address != long]
+        service.correct_match(match.id, older, [f.id for f in other.newer], 'unchanged' if older else 'unmatched', NOTE)
+        assert (row(service, name).category, row(service, name).manual) == ('unmatched', False)
+        saved = service.import_diff(raw)
+        document = exchange.read_document(service.root / saved.path)
+        assert [c.note for c in document.corrections] == [NOTE] * saved.corrections
+
+
 @pytest.mark.parametrize('kind', [ValueError, KeyboardInterrupt])
 def test_a_result_that_is_not_committed_leaves_no_document_behind(corrected, monkeypatch, kind):
     service, raw = corrected
@@ -324,6 +369,120 @@ def test_import_json_names_the_count_and_the_saved_document(corrected, capsys):
     printed = capsys.readouterr()
     assert printed.err.startswith('warning: 1 manual correction(s) and 1 reviewed relation(s)')
     assert 'superseded-corrections.json' in printed.err
+
+
+def large_result(project, code_bytes, extra=6):
+    """The sample result with `extra` more function pairs and one body of `code_bytes`."""
+    raw = sample_diff(project)
+    version = raw['functions']['modified'][1]
+    for number in range(extra):
+        pair = copy.deepcopy(version)
+        for side, base in (('old', 0x180010000), ('new', 0x180020000)):
+            pair[side] |= {'name': f'extra_{number}', 'fullname': f'extra_{number}', 'address': f'{base + 16 * number:x}'}
+        raw['functions']['modified'].append(pair)
+    raw['functions']['added'][0]['code'] = 'x' * code_bytes
+    return raw
+
+
+@pytest.fixture
+def analysed(tmp_path):
+    """A closed project of a given size: two corrected relations, six accepted ones, and a new result as a file."""
+    def make(code_bytes):
+        raw = tmp_path / 'result.json'
+        with ProjectService.sample(tmp_path / 'project') as service:
+            raw.write_text(json.dumps(large_result(service.project, 0)), encoding='utf-8')
+            service.import_diff(raw)
+            for name in ('read_item', 'get_version'):
+                match = row(service, name)
+                service.correct_match(match.id, [match.older[0].id], [match.newer[0].id], 'unchanged', NOTE)
+            for number in range(6):
+                service.review_match(row(service, f'extra_{number}').id, 'accepted')
+            raw.write_text(json.dumps(large_result(service.project, code_bytes)), encoding='utf-8')
+            return service.root, raw, state(service.project)
+    return make
+
+
+def import_in_parts(root, path, tmp_path, capsys):
+    """What the warning advises: edited copies with fewer entries, corrections before reviews."""
+    whole = json.loads(path.read_text(encoding='ascii'))
+    reviews = whole['review'].pop('matches')
+    parts = [{**whole, 'review': {'findings': [], 'matches': []}},
+             {**whole, 'corrections': [], 'review': {'findings': [], 'matches': reviews}}]
+    for number, part in enumerate(parts):
+        edited = tmp_path / f'part-{number}.json'
+        edited.write_text(json.dumps(part), encoding='ascii')
+        assert cli.main(['corrections', 'import', str(root), str(edited)]) == 0, capsys.readouterr()
+
+
+def test_the_warning_of_a_mid_size_project_says_the_file_has_to_be_imported_in_parts(analysed, tmp_path, capsys):
+    """9 MiB of project text leave 64 MiB of planning work for 7 entries; the file has 8 (section 4)."""
+    root, raw, before = analysed(9 * 1024 * 1024)
+    assert cli.main(['project', 'import-json', str(root), str(raw), '--json']) == 0
+    envelope = json.loads(capsys.readouterr().out)
+    [warning], path = envelope['warnings'], root / envelope['result']['superseded_corrections']['path']
+    assert cli.main(['corrections', 'import', str(root), str(path)]) == 2  # what the warning is about
+    assert 'PT-CORR-LIMIT' in capsys.readouterr().err
+    assert 'cannot apply that file as it stands' in warning and f'PROJECT/{envelope["result"]["run_id"]}' not in warning
+    assert 'at most 7 entries' in warning and 'the file has 8' in warning
+    assert 'corrections before reviews' in warning and 'saved in runs/' in warning
+    import_in_parts(root, path, tmp_path, capsys)
+    assert state(stored(root)[1]) == before
+
+
+def test_the_warning_of_a_project_over_the_snapshot_bound_says_that_no_import_is_accepted(analysed, tmp_path, capsys):
+    root, raw, _ = analysed(17 * 1024 * 1024)
+    assert cli.main(['project', 'import-json', str(root), str(raw), '--json']) == 0
+    envelope = json.loads(capsys.readouterr().out)
+    [warning], path = envelope['warnings'], root / envelope['result']['superseded_corrections']['path']
+    assert 'does not accept a project snapshot over 16 MiB' in warning and 'by hand' in warning
+    assert 'saved in runs/' in warning and 'at most' not in warning and 'PROJECT/' not in warning
+    one = json.loads(path.read_text(encoding='ascii')) | {'review': None}
+    one['corrections'] = one['corrections'][:1]
+    edited = tmp_path / 'one.json'
+    edited.write_text(json.dumps({k: v for k, v in one.items() if v is not None}), encoding='ascii')
+    for document in (path, edited):  # not even one entry
+        assert cli.main(['corrections', 'import', str(root), str(document)]) == 2
+        assert 'PT-CORR-LIMIT' in capsys.readouterr().err
+    match = next(m for m in stored(root)[1].matches if m.older and m.older[0].name == 'extra_0')
+    assert cli.main(['review', 'match', str(root), '--match', match.id, '--status', 'accepted']) == 0  # by hand
+
+
+def test_the_printed_command_names_the_way_out_when_the_import_is_refused_for_growth(analysed, tmp_path, monkeypatch,
+                                                                                    capsys):
+    """The capacity is an upper bound: applied corrections make the project larger. A file with exactly that many
+    entries gets the command, so the warning also has to say what a refusal of that command calls for."""
+    root, raw, before = analysed(1024)
+    probe = tmp_path / 'probe'
+    shutil.copytree(root, probe)
+    assert cli.main(['project', 'import-json', str(probe), str(raw)]) == 0
+    monkeypatch.setattr(exchange, 'MAX_IMPORT_WORK_BYTES', 8 * len(exchange._project_bytes(stored(probe)[1])) + 256)
+    capsys.readouterr()
+    assert cli.main(['project', 'import-json', str(root), str(raw), '--json']) == 0
+    envelope = json.loads(capsys.readouterr().out)
+    [warning], saved = envelope['warnings'], envelope['result']['superseded_corrections']['path']
+    assert exchange.import_capacity(stored(root)[1]) == 8
+    assert warning.endswith(f'patchtrace corrections import PROJECT PROJECT/{saved}')
+    assert cli.main(['corrections', 'import', str(root), str(root / saved)]) == 2
+    assert 'PT-CORR-LIMIT' in capsys.readouterr().err
+    assert 'if that is refused with PT-CORR-LIMIT, import edited copies with fewer entries each' in warning
+    import_in_parts(root, root / saved, tmp_path, capsys)
+    assert state(stored(root)[1]) == before
+
+
+@pytest.mark.parametrize('spare', [0, 1])
+def test_the_stated_capacity_is_the_one_an_import_applies(corrected, monkeypatch, spare):
+    """The warning and the refusal share one rule: at the exact bound the file is accepted, one byte over it is not."""
+    service, _ = corrected
+    document = exchange.build_superseded(service.project)
+    entries = len(document.corrections) + len(document.review.matches)
+    work = entries * len(exchange._project_bytes(service.project))
+    monkeypatch.setattr(exchange, 'MAX_IMPORT_WORK_BYTES', work - spare)
+    assert exchange.import_capacity(service.project) == entries - spare
+    if spare:
+        with pytest.raises(exchange.ExchangeError, match='bounded planning work'):
+            exchange.plan_import(service, document)
+    else:
+        assert not exchange.plan_import(service, document).writes
 
 
 def test_import_json_without_analyst_state_says_nothing_new(tmp_path, capsys):

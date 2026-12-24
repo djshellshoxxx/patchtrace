@@ -305,6 +305,18 @@ def test_a_forced_compare_saves_and_names_the_corrections_it_replaces(runtime, c
     assert not any(m.manual for m in runs_of(root).matches)
 
 
+def test_a_forced_compare_says_when_the_saved_corrections_cannot_be_imported(runtime, capsys, monkeypatch):
+    root, _, flags = runtime
+    assert run(['compare', root, *flags], capsys)[0] == 0
+    with ProjectService.open(root) as service:
+        [match] = service.project.matches
+        service.review_match(match.id, 'accepted')
+    monkeypatch.setattr('patchtrace.corrections_exchange.import_capacity', lambda project: 0)
+    code, doc, _ = jrun(['compare', root, *flags, '--force'], capsys)
+    assert code == 0 and doc['result']['superseded_corrections']['reviewed_matches'] == 1
+    assert 'does not accept a project snapshot over 16 MiB' in doc['warnings'][0]
+
+
 def test_a_failed_forced_compare_keeps_the_committed_result(runtime, capsys):
     """A forced run that fails is recorded beside the committed result: that run, its raw file, its matches and the
     project revision are untouched, and the committed run stays the current one."""

@@ -61,12 +61,39 @@ query warning only when the Changes result is also uncapped. Query truncation
 uses `The view is capped; some nodes or edges may be omitted.` followed by a
 narrowing suggestion. It must not present a displayed-table count such as
 `64 of 64` as the total of an incomplete graph. When another
-headline of the partial state (E5, E11 or E14) comes first, the warning follows
-it. The loading, cancelled, error and stale states keep their own text.
+headline of the partial state (E5, E11, E14 to E17 or E19) comes first, the
+warning follows it. The loading, cancelled, error and stale states keep their own text.
+When only the Changes table is capped, the text names that table and its own
+counts (E18), not the neighbours.
 
-`No caller or callee names are stored for this function.` (E5) requires a query
-that found no neighbour. When the query found neighbours and the Unresolved
-filter hid every direct one, the panel shows E14 instead.
+### Why the Neighbours table is empty (2026-12-24 amendment)
+
+A finished query without a row to show gives exactly one of these reasons. It is
+true for every combination of Side, Direction, Depth and Unresolved, for a view
+that reached a query cap, and for a graph that reached the project cap of
+250,000 call-list entries (GL-01, `snapshot.MAX_CLAIMS`):
+
+| Key | Shown when |
+|---|---|
+| E14 | the query found direct neighbours and Unresolved is off, which hid every one of them |
+| E5 | no stored list of the selected side names the function as caller or as callee |
+| E15, E16 | no list names a caller (callee) and Direction is set to Callers (Callees), but names are stored under this name in the other direction |
+| E19 | the lists name the function in the chosen Direction, but at least one of those entries lies past the project cap, so the graph does not hold it |
+| E17 | the lists name the function in the chosen Direction and all of those entries were read, but none became a neighbour: it calls only itself, or same-named functions cannot be told apart |
+
+A stored name is therefore never reported as absent because an option or a cap
+excludes it. An import has a node only where an entry that was read names it;
+without one it shows E5, E15, E16 or E19, not a read error. The project cap counts
+the entries of the older side first, then those of the newer side, in stored
+order. The lists identify functions by name, so E15 and E16 say that names are
+stored under this name: they may belong to another function of the same name. The
+reason is decided in `panel_data.query` from the stored lists
+(`Neighbourhood.empty`) and worded in `view_model.STATE_TEXT`.
+
+The Unresolved filter never removes the centre of the view: an import that is the
+selected function keeps its resolved callers in the table and its place in the
+diagram. A function reached only through a hidden name leaves the diagram and the
+DOT export as well as the table, so the three always show the same functions.
 
 Export DOT preserves the visible view's truncation and limitations and renders
 the fixed partial warning as a DOT comment and graph label. A subsequent uncapped

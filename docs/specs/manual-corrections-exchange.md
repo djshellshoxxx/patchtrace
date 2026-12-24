@@ -220,13 +220,25 @@ the project. Manual relations and relation review states therefore do not exist 
 - Order and failure. The document exists before the snapshot transaction starts. If it cannot be written
   (`PT-STORAGE`) or does not fit the contract bounds (`PT-CORR-LIMIT`), the new result is not applied: the project
   keeps its relations, corrections and reviews, and the raw result stays where the caller's rules keep it (the
-  source file of an import, `runs/quarantine-<id>` for `compare` and the desktop). When one relation is the cause, the refusal names
-  its id and its first function (escaped and bounded); it always says that undoing or repeating the correction, or
-  setting the review back to `unreviewed`, unblocks the new result. If the commit fails, the document of that attempt
+  source file of an import, `runs/quarantine-<id>` for `compare` and the desktop). When one relation is the cause, the refusal
+  names its id and its first function (escaped and bounded) and what unblocks the new result: setting the review back to
+  `unreviewed`; undoing the correction, but only when it is the latest one (section 2) and replaced no earlier one,
+  which undo would bring back; or correcting the relation again with other functions than the one that does not fit.
+  That function becomes an `unmatched` remainder, which is not saved. Repeating the correction with the same
+  functions does not help when a function itself is out of bounds, for example an address over 64 characters.
+  If the commit fails, the document of that attempt
   is removed; if the snapshot was committed, or its state cannot be determined, the document is kept.
 - Nothing is applied to the new result. A new engine run may relate functions differently, so the analyst decides:
   `patchtrace corrections import PROJECT PROJECT/runs/<id>/superseded-corrections.json` follows section 4 and refuses
   the whole document when one relation no longer fits.
+- A saved document can hold more than one import takes, because the planning work of section 4 grows with the project:
+  `corrections_exchange.import_capacity(project)` is the most entries (corrections plus relation reviews) one import
+  accepts at that size, 0 for a snapshot over 16 MiB. `plan_import` applies the same rule. The warning of
+  `project import-json` and `compare --force` gives the import command only when the document is within that capacity.
+  Otherwise it says that the file cannot be applied as it stands, with both numbers and the way out (edited copies
+  with fewer entries, corrections before reviews), or that no import accepts a project of this size. The capacity is
+  an upper bound: each applied correction makes the project larger, so a document close to it can still be refused.
+  The warning therefore names the same way out beside the command, for a refusal with `PT-CORR-LIMIT`.
 - `ProjectService.superseded_by_import()` returns what would be replaced if a result were applied now
   (`SupersededCorrections`: `corrections`, `reviewed_matches`; a relation that is both counts in both), or `None`. It
   reads memory only, so a caller can ask before it starts an analysis. `apply_import`, `import_diff` and
