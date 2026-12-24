@@ -305,3 +305,12 @@ FIFO cannot stall before the second check. This does not claim Windows named-pip
 or device race acceptance without native verification.
 
 Saved grid sidecars must use the strict JSON decoder: duplicate object keys, non-finite constants, invalid UTF-8, and excessively nested documents are integrity failures even when the recorded byte hash matches. Such rows are skipped and listed; existing evidence is retained.
+
+### Stored test runs and what an export says about them (December 24 UTC)
+
+**A grid that is scored again is stored.** The cache key covers rules, files, engine and limits, never expectations or
+roles, so a repeated `rules test` reuses the stored scan. When the new command gives any file another role, expectation or
+verdict, or tests another version with the same rule text, the scored grid is appended as a run of its own (`score-...`),
+newer than every stored run; the earlier row is untouched. When nothing differs, nothing is stored and the same run id is
+reported. Nothing was scanned for a `score-...` run: the export header says both times, `Tested <scan> and scored again
+<scoring>: ...`. The record is the same `MatrixRun`, so an older release reads it as one more run.

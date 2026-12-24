@@ -261,13 +261,13 @@ def _not_scanned(count: int, reason: str) -> list[CellResult]:
     return [CellResult(state='not-scanned', reason=reason) for _ in range(count)]
 
 
-def _now() -> str:
+def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec='seconds')
 
 
 def run_matrix(entries: Sequence[BuildEntry], versions: Sequence[RuleVersion], *, scan: Scan = scan_worker,
                timeout_s: int | None = None, cancel: threading.Event | None = None,
-               limits: RuleLimits = DEFAULT_LIMITS, now: Callable[[], str] = _now, batch: int = BATCH_FILES
+               limits: RuleLimits = DEFAULT_LIMITS, now: Callable[[], str] = utc_now, batch: int = BATCH_FILES
                ) -> MatrixRun:
     """Scan every build against every rule, `batch` files per worker. A cancel between batches keeps the finished cells and
     marks the rest `not-scanned` (`cancelled`); any other worker failure raises, because a partial grid with a hole in it

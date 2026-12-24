@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,7 +23,7 @@ from pydantic import TypeAdapter, ValidationError
 from .. import __version__
 from ..enrichment.identity import domain_id
 from ..intelligence.tools.common import secret_kind
-from . import synth
+from . import stored_runs, synth
 from .contracts import (
     DECODER_PIN,
     ENGINE_PIN,
@@ -75,12 +75,15 @@ def check_hard_gates(candidate: RuleCandidate | None, text: str) -> None:
             raise RuleError('PT-RULE-GATE', 'The rule holds a secret-looking string', reason='secret')
 
 
-def _tested_line(version: RuleVersion, run: MatrixRun | None) -> str:
+def _tested_line(version: RuleVersion, run: MatrixRun | None, stored: Sequence[MatrixRun]) -> str:
     if run is None:
         return 'Not tested'
     column = next(i for i, r in enumerate(run.rules) if r.version_id == version.version_id)
     count = totals(run, column)
-    return (f'Tested {run.finished_at}: {count.builds} builds, {count.clean} clean files, '
+    scan = stored_runs.scan_of(run, stored)
+    when = (f'Tested {run.finished_at}' if scan is run else f'Tested, and scored again {run.finished_at}' if scan is None
+            else f'Tested {scan.finished_at} and scored again {run.finished_at}')
+    return (f'{when}: {count.builds} builds, {count.clean} clean files, '
             f'{count.unexpected_hit} unexpected matches, {count.not_scanned} not scanned')
 
 
@@ -108,7 +111,7 @@ def _change_line(version: RuleVersion, candidate: RuleCandidate, include_names: 
 
 
 def header_lines(version: RuleVersion, decision: RuleDecision, candidate: RuleCandidate, run: MatrixRun | None, *,
-                 include_names: bool, basenames: Mapping[str, str]) -> list[str]:
+                 include_names: bool, basenames: Mapping[str, str], stored: Sequence[MatrixRun] = ()) -> list[str]:
     source, engine = version.source, version.engine
     decoder = '' if engine.decoder == 'none' else f' and {engine.decoder} {engine.decoder_version or DECODER_PIN}'
     named = {side: f'{basenames[side]} ' if side in basenames else '' for side in ('older', 'newer')}
@@ -119,7 +122,7 @@ def header_lines(version: RuleVersion, decision: RuleDecision, candidate: RuleCa
         f'Project {source.project_id}, analysis run {source.run_id}',
         f'Older build {named["older"]}sha256 {source.older_sha256}; newer build {named["newer"]}sha256 {source.newer_sha256}',
         _change_line(version, candidate, include_names),
-        f'Accepted {version.created_at}. {_tested_line(version, run)}']
+        f'Accepted {version.created_at}. {_tested_line(version, run, stored)}']
     advisories = [*decision.cve, *decision.kb, *decision.cwe]
     if advisories:
         lines.append('Advisory anchors given by the analyst and not checked by this rule: ' + ' '.join(advisories))
@@ -140,7 +143,8 @@ def build(version: RuleVersion, decision: RuleDecision, candidate: RuleCandidate
         text = accepted_text(candidate, decision, version.version, include_names=True)
     check_hard_gates(candidate, text)
     run = tested_run(version, runs)
-    lines = header_lines(version, decision, candidate, run, include_names=include_names, basenames=basenames or {})
+    lines = header_lines(version, decision, candidate, run, include_names=include_names, basenames=basenames or {},
+                         stored=runs)
     return ExportPlan(synth.with_header(text, lines), warnings_for(version, run, engine_version), candidate.rule_name)
 
 

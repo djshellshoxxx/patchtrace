@@ -356,6 +356,65 @@ def test_expectations_given_again_re_score_the_stored_grid(live, capsys, bench):
     assert out['reused'] is True and out['totals']['unexpected_hit'] == 1
 
 
+def header(path: Path) -> list[str]:
+    return [line for line in path.read_text(encoding='ascii').splitlines() if line.startswith('//')]
+
+
+def test_a_stored_grid_scored_with_new_expectations_is_stored_so_the_export_says_the_same(live, capsys, bench, tmp_path):
+    """The key covers neither expectations nor roles, so the scan is reused; what the analyst was shown must also be what
+    the export and the panel read."""
+    version = accepted_version(capsys, live)
+    series, clean = a_series(live, bench)
+    expect = live / 'expect.json'
+    expect.write_text(json.dumps({'older.exe': 'no-hit'}), encoding='utf-8')
+    base = ('test', str(live), '--version', version, '--series', str(series), '--clean-dir', str(clean))
+    first = result(capsys, *base)
+    scored = result(capsys, *base, '--expect', str(expect))
+    assert (scored['reused'], scored['totals']['unexpected_hit']) == (True, 1)
+    assert scored['run_id'] != first['run_id'] and scored['run_id'].startswith('score-') and rows(live)['rule-test'] == 2
+    out = tmp_path / 'term.yar'
+    code, _, err = invoke(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree')
+    assert code == 2 and 'unexpected-results' in err and not out.exists()
+    result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree', '--with-warnings', expect=3)
+    (tested,) = [line for line in header(out) if 'Tested' in line]
+    runs = {e['id']: e['at'] for e in result(capsys, 'history', str(live))['events'] if e['kind'] == 'test'}
+    # the engine did not scan again when the grid was scored: both times are said
+    assert f'Tested {runs[first["run_id"]]} and scored again {runs[scored["run_id"]]}: ' in tested
+    assert '1 unexpected matches' in tested
+    assert runs[scored['run_id']] > runs[first['run_id']]
+
+
+def test_the_same_expectations_again_store_nothing_and_withdrawn_ones_are_not_lost(live, capsys, bench, tmp_path):
+    version = accepted_version(capsys, live)
+    series, clean = a_series(live, bench)
+    expect = live / 'expect.json'
+    expect.write_text(json.dumps({'older.exe': 'no-hit'}), encoding='utf-8')
+    base = ('test', str(live), '--version', version, '--series', str(series), '--clean-dir', str(clean))
+    first = result(capsys, *base, '--expect', str(expect))
+    again = result(capsys, *base, '--expect', str(expect))
+    assert again['reused'] is True and again['run_id'] == first['run_id'] and rows(live)['rule-test'] == 1
+    expect.write_text(json.dumps({'older.exe': 'hit'}), encoding='utf-8')                  # the analyst corrects it
+    corrected = result(capsys, *base, '--expect', str(expect))
+    assert corrected['totals']['unexpected_hit'] == 0 and rows(live)['rule-test'] == 2
+    out = tmp_path / 'term.yar'
+    assert result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree')['warnings'] == []
+
+
+def test_a_file_moved_into_the_clean_folder_is_scored_as_clean_everywhere(live, capsys, bench, tmp_path):
+    version = accepted_version(capsys, live)
+    field = tmp_path / 'field.dll'
+    field.write_bytes(bench.build('capa-api', 'older').data + b'overlay')                  # holds the pattern, is no anchor
+    result(capsys, 'test', str(live), '--version', version, '--extra', str(field))
+    clean = tmp_path / 'clean'
+    clean.mkdir()
+    (clean / 'field.dll').write_bytes(field.read_bytes())
+    scored = result(capsys, 'test', str(live), '--version', version, '--clean-dir', str(clean))
+    assert (scored['reused'], scored['totals']['unexpected_hit']) == (True, 1) and rows(live)['rule-test'] == 2
+    out = tmp_path / 'term.yar'
+    result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree', '--with-warnings', expect=3)
+    assert any('1 clean files, 1 unexpected matches' in line for line in header(out))
+
+
 def test_a_file_that_was_not_scanned_makes_the_test_partial(live, capsys, bench, monkeypatch):
     version = accepted_version(capsys, live)
     series, clean = a_series(live, bench)

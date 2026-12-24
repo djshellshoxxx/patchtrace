@@ -32,7 +32,7 @@ from ..service import ProjectService
 from . import candidates as cd
 from . import export as exporting
 from . import gates as g
-from . import matrix, runner, store
+from . import matrix, runner, store, stored_runs
 from .contracts import (
     CONTRACT,
     ENGINE_PIN,
@@ -374,10 +374,15 @@ def _test(args, command, cancel, service, rules: RuleStore) -> int:
     key = matrix.cache_key([version], [e.target for e in entries], engine_version,
                            timeout or DEFAULT_LIMITS.target_timeout_s)
     cached = rules.find_test(key)
+    held = rules.tests()
     if cached is not None:
         grid, reused = matrix.rescored(cached, [e.target for e in entries], [version]), True
+        if not stored_runs.same_scores(grid, cached):   # what is shown now must be what the export and the panel read later
+            grid = stored_runs.scored_again(grid, held, matrix.utc_now())
+            rules.add_test(grid, version.source)
     else:
-        grid, reused = matrix.run_matrix(entries, [version], scan=runner.scan, timeout_s=timeout, cancel=cancel), False
+        grid, reused = matrix.run_matrix(entries, [version], scan=runner.scan, timeout_s=timeout, cancel=cancel,
+                                         now=lambda: stored_runs.stamp_after(held, matrix.utc_now())), False
         rules.add_test(grid, version.source)
     return _report_grid(args, command, rules, grid, reused, notes)
 
