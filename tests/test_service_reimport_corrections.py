@@ -471,8 +471,8 @@ def test_the_printed_command_names_the_way_out_when_the_import_is_refused_for_gr
 
 
 def test_the_warning_says_what_to_do_with_a_single_entry_that_is_refused(tmp_path, capsys):
-    """A correction keeps the relation it replaces, function bodies included. Just under 16 MiB even one entry does
-    not fit, and one entry cannot be split: the warning names the way out that is left."""
+    """A correction keeps the relation it replaces, function bodies included. Just under 16 MiB even one entry
+    does not fit, and one entry cannot be split: the warning names the way out that is left."""
     source, body = tmp_path / 'result.json', 'y' * 200_000
     with ProjectService.sample(tmp_path / 'project') as service:
         for size in (0, 15 * 1024 * 1024):
@@ -488,7 +488,8 @@ def test_the_warning_says_what_to_do_with_a_single_entry_that_is_refused(tmp_pat
     assert cli.main(['project', 'import-json', str(root), str(source), '--json']) == 0
     envelope = json.loads(capsys.readouterr().out)
     [warning], saved = envelope['warnings'], envelope['result']['superseded_corrections']
-    assert (saved['corrections'], saved['reviewed_matches']) == (1, 0) and exchange.import_capacity(stored(root)[1]) > 1
+    assert (saved['corrections'], saved['reviewed_matches']) == (1, 0)
+    assert exchange.import_capacity(stored(root)[1]) > 1  # the number of entries is not the cause
     assert cli.main(['corrections', 'import', str(root), str(root / saved['path'])]) == 2
     assert 'PT-CORR-LIMIT' in capsys.readouterr().err
     assert 'repeat by hand an entry that is refused alone' in warning

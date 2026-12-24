@@ -148,7 +148,8 @@ def test_the_reason_beside_a_function_ends_its_product_list_too():
     view = Engine().read('')
     report = build_leads(None, view, alignment=default_alignment())  # no context: nothing is compared
     assert 'only' not in chip(report)
-    chips = _loose_chips(view.rows[0], [NotApplicable(OTHER, MANY, 'CWE-125')], default_alignment(), False, True)
+    elsewhere = [NotApplicable(OTHER, MANY, 'CWE-125')]
+    chips = _loose_chips(view.rows[0], elsewhere, default_alignment(), False, True)
     text = next(c.text for c in chips if c.channel == 'applicability')
     assert text.startswith(f'no applicable CVE: its aligned CWE-125 {OTHER} lists {MANY[0]}, ')
     assert text.endswith(f' and {len(MANY) - text.count("Version")} more only')

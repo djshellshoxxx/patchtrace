@@ -179,7 +179,7 @@ class NotApplicableCve(Record):
     products: tuple[Short, ...]
     stated_cwe: Short | None = None
     text: Short
-    disputed: tuple[Short, ...] = ()  # every product of a disputed fix row; ``text`` may name only some of them
+    disputed: tuple[Short, ...] = ()  # every product with a disputed fix row; ``text`` may name only some
 
 
 class KevSource(Record):
@@ -373,7 +373,7 @@ def _group(card: CveCard, rules: Sequence[str], leads: list[LeadRow], kev: KevFa
 
 
 def _not_applicable(items: Sequence[NotApplicable]) -> tuple[NotApplicableCve, ...]:
-    """``products`` and ``disputed`` of a row are complete; its text names what fits, and always the dispute."""
+    """``products`` and ``disputed`` of a row are complete; its text names what fits, with any dispute."""
     rows = []
     for item in sorted(items, key=lambda n: n.cve):
         held = _names(item.disputed, 200)

@@ -276,10 +276,13 @@ def test_input_errors_are_exit_2(ready, argv, needle):
     assert code == 2 and needle in doc['error'] and err.startswith('error:')
 
 
+CHOOSE = 'Choose the product and architecture of the files you are analyzing.'
+
+
 @pytest.mark.parametrize('products,said', [
-    ([h.PRODUCT_CLIENT, h.PRODUCT_ARM], 'Choose the product and architecture of the files you are analyzing.'),
-    ([h.PRODUCT_CLIENT], 'Choose the product and architecture of the files you are analyzing.'),
-    ([], 'No product is listed for this investigation, so there is none to choose.')], ids=['two', 'one', 'none'])
+    ([h.PRODUCT_CLIENT, h.PRODUCT_ARM], CHOOSE), ([h.PRODUCT_CLIENT], CHOOSE),
+    ([], 'No product is listed for this investigation, so there is none to choose.')],
+    ids=['two', 'one', 'none'])
 @pytest.mark.parametrize('verb', ['components', 'pairs', 'plan'])
 def test_a_missing_product_is_asked_for_without_a_count_that_does_not_hold(kb, verb, products, said):
     """One listed product is not "several", and with none there is nothing to choose."""
@@ -354,11 +357,12 @@ def test_a_cve_without_an_undisputed_fix_row_says_why_there_is_no_pair(kb, state
 
 
 def test_a_fix_row_in_a_month_that_was_not_searched_names_no_kb(kb):
-    """The answer keeps the scope of the search: the February file only mentions the KB, and March was not searched."""
+    """The answer keeps the scope of the search: February only mentions the KB, and March was not searched."""
     cve, client = 'CVE-2099-20001', h.PRODUCT_CLIENT
     for month, row in (('2099-Feb', h.remediation(5, f'Known issue {h.KB_CLIENT}', [client])),
                        ('2099-Mar', h.remediation(2, h.KB_CLIENT, [client]))):
-        raw = h.render_json(h.cvrf_document([h.vulnerability(cve, 'T', remediations=[row])], release_id=month))
+        value = h.cvrf_document([h.vulnerability(cve, 'T', remediations=[row])], release_id=month)
+        raw = h.render_json(value)
         with WorkspaceStore(kb.workspace) as ws:
             ws.add_document(import_bytes(raw, now=NOW), raw)
     save_record(kb)

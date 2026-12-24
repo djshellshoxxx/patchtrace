@@ -868,10 +868,11 @@ class CallsController(ControllerBase):
             return StateModel('refreshing' if self.data else 'loading', STATE_TEXT['E2'])
         found, total, changes = self.found, self.found.total if self.found else 0, self.rows
         shown = len(found.rows) if found else 0
+        project_capped = bool(found and self.data and self.data.snapshot.truncated)
         lines = status_lines(PanelState(frozenset(self.flags), shown=shown, total=total,
                                         nodes=len(found.view.nodes) if found else 0,
                                         query_capped=bool(found and found.query_capped),
-                                        project_capped=bool(found and self.data and self.data.snapshot.truncated),
+                                        project_capped=project_capped,
                                         changes_shown=len(changes.rows) if changes else 0,
                                         changes_total=changes.total if changes else 0))
         if lines:

@@ -22,8 +22,9 @@ SAVED = (
     'the new result. They are saved in the project directory: {path}{advice}')
 CLOSE_FIRST = 'Close the project before you run "patchtrace corrections import".'
 UNKNOWN = (
-    'It is not known whether the new result was applied. Reopen the project to see its state. {corrections} manual '
-    'correction(s) and {reviewed} reviewed function match(es) from before are saved in the project directory: {path}')
+    'It is not known whether the new result was applied. Reopen the project to see its state. {corrections} '
+    'manual correction(s) and {reviewed} reviewed function match(es) from before are saved in the project '
+    'directory: {path}')
 KEPT = 'The refused result is kept in the project directory: {path}. Import JSON can apply it once the cause is fixed.'
 
 
@@ -35,9 +36,9 @@ def may_replace(window) -> bool:
 
 
 def _report(window, saved) -> None:
-    """Name the saved file, and say how to use it as `patchtrace project import-json` does. The size check behind that
-    costs less than the `apply_import` that has just run on this thread, and about as much as the project copy a worker
-    would need (ui.md has the measurement)."""
+    """Name the saved file, and say how to use it as `patchtrace project import-json` does. The size check
+    behind that costs less than the `apply_import` that has just run on this thread, and about as much as the
+    project copy a worker would need (ui.md has the measurement)."""
     if saved is None:
         return
     from .project_cli import import_advice  # only here: the module loads the command line
@@ -49,8 +50,8 @@ def _report(window, saved) -> None:
 
 
 def _report_failed_save(window, run_id: str, at_risk) -> None:
-    """After an exception from the service. When the result was committed all the same, show it and name the saved file;
-    when that is unknown, only name the file. A result that was refused before the commit needs neither."""
+    """After an exception from the service. When the result was committed all the same, show it and name the
+    saved file; when that is unknown, only name the file. A result refused before the commit needs neither."""
     service = window.service
     path = f'runs/{run_id}/{SUPERSEDED_CORRECTIONS}'
     saved = replace(at_risk, path=path) if at_risk is not None and (service.root / path).is_file() else None
@@ -58,8 +59,8 @@ def _report_failed_save(window, run_id: str, at_risk) -> None:
         _report(window, saved)
         window._guard(window.refresh)  # its own error must not hide the one the caller raises
     elif saved is not None and service._commit_uncertain:
-        window.logs.appendPlainText(UNKNOWN.format(corrections=saved.corrections, reviewed=saved.reviewed_matches,
-                                                   path=path))
+        window.logs.appendPlainText(UNKNOWN.format(
+            corrections=saved.corrections, reviewed=saved.reviewed_matches, path=path))
 
 
 def apply_imported(window, prepared) -> None:

@@ -89,8 +89,8 @@ class PanelState:
     message: str = ''
     reason: str = ''
     nodes: int = 0
-    query_capped: bool = False    # the query reached a limit of its own, which another depth or focus can avoid
-    project_capped: bool = False  # the call graph itself lacks entries past the project cap; no query changes that
+    query_capped: bool = False    # the query reached a limit of its own; another depth or focus can avoid it
+    project_capped: bool = False  # the graph itself lacks entries past the project cap; no query changes that
     changes_shown: int = 0
     changes_total: int = 0
 
@@ -117,8 +117,8 @@ def _word(key: str, state: PanelState) -> str:
 
 
 def status_lines(state: PanelState) -> tuple[str, ...]:
-    """Headline first, then notes; an empty tuple means nothing to say beyond the footer. A cap on the view is said
-    even when another headline wins: an incomplete view never reads as a complete one."""
+    """Headline first, then notes; an empty tuple means nothing to say beyond the footer. A cap on the view is
+    said even when another headline wins: an incomplete view never reads as a complete one."""
     headline = [key for flag, key in _HEADLINES if flag in state.flags][:1]
     if (state.query_capped or state.project_capped) and 'capped' in state.flags and headline != ['E7']:
         headline.append('E7')

@@ -96,14 +96,15 @@ def test_an_accepted_question_saves_the_state_and_the_log_names_the_counts_and_t
     [line] = [text for text in flow.window.logs.toPlainText().splitlines() if path in text]
     assert '1 manual correction(s)' in line and '1 reviewed function match(es)' in line and 'NOT applied' in line
     assert line.endswith(f'patchtrace corrections import PROJECT PROJECT/{path}')
-    assert 'repeat by hand an entry that is refused alone' in line and CLOSE_FIRST in flow.window.logs.toPlainText()
+    assert 'repeat by hand an entry that is refused alone' in line
+    assert CLOSE_FIRST in flow.window.logs.toPlainText()
 
 
 @pytest.mark.parametrize('capacity,said', [
     (1, 'one import takes at most 1 entries (corrections plus reviewed relations) and the file has 2'),
     (0, 'it does not accept a project snapshot over 16 MiB')])
-def test_the_log_names_no_command_that_would_be_refused_for_the_project_size(flow, monkeypatch, capacity, said):
-    """The rule and the words of `patchtrace project import-json` (manual-corrections-exchange.md section 9)."""
+def test_the_log_gives_no_command_that_is_refused_for_the_project_size(flow, monkeypatch, capacity, said):
+    """The rule and words of `patchtrace project import-json` (manual-corrections-exchange.md section 9)."""
     correct(flow.window)
     sized = []
     monkeypatch.setattr(exchange, 'import_capacity', lambda project: sized.append(project) or capacity)
@@ -193,7 +194,7 @@ def listed(window):
 
 
 def fail_after_commit(window, monkeypatch, *, reload=True):
-    """The snapshot commits, then the save reports a failure; without `reload` the snapshot cannot be read back."""
+    """The snapshot commits, then the save reports a failure; without `reload` it cannot be read back."""
     store = window.service.store
     save = store.save
 
@@ -208,7 +209,7 @@ def fail_after_commit(window, monkeypatch, *, reload=True):
     monkeypatch.setattr(store, 'save', save_then_fail)
 
 
-def test_a_result_that_committed_with_an_error_is_shown_and_its_saved_corrections_are_named(flow, monkeypatch):
+def test_a_result_that_committed_with_an_error_is_shown_and_its_saved_file_is_named(flow, monkeypatch):
     correct(flow.window)
     before = listed(flow.window)
     fail_after_commit(flow.window, monkeypatch)
@@ -217,7 +218,7 @@ def test_a_result_that_committed_with_an_error_is_shown_and_its_saved_correction
     path = f'runs/{project.runs[-1].id}/superseded-corrections.json'
     assert flow.errors == ['late history failure'] and (root / path).is_file()
     [line] = [text for text in flow.window.logs.toPlainText().splitlines() if path in text]
-    assert '1 manual correction(s)' in line and '1 reviewed function match(es)' in line and 'NOT applied' in line
+    assert '1 manual correction(s) and 1 reviewed function match(es)' in line and 'NOT applied' in line
     assert listed(flow.window) and listed(flow.window) <= {m.id for m in project.matches}
     assert not listed(flow.window) & before
 
@@ -245,5 +246,6 @@ def test_a_failure_before_the_commit_names_no_saved_file(flow, monkeypatch):
     monkeypatch.setattr(flow.window.service.store, 'save', refuse)
     before = listed(flow.window)
     flow.start()
-    assert 'superseded-corrections.json' not in flow.window.logs.toPlainText() and listed(flow.window) == before
+    assert 'superseded-corrections.json' not in flow.window.logs.toPlainText()
+    assert listed(flow.window) == before
     assert not list(flow.window.service.root.glob('runs/*/superseded-corrections.json'))
