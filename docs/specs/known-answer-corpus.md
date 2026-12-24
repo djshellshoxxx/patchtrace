@@ -394,6 +394,11 @@ fewer on a smaller machine. The scheduled noise subset uses 6 shards. Local timi
 6 to 50 CPU seconds for most pairs, 97 and 186 for two zstd pairs and up to 481 for one brotli pair; hosted timing is a separate
 observation.
 
+An evaluation that is interrupted (Ctrl-C, SIGTERM) or whose consumer fails cancels its running pairs instead of waiting for
+their deadline. A provider may expose a `cancel` event; the rz-diff provider does and shares it with every pair it runs.
+After a cancel the provider is spent. An interrupted `evaluate` stops its engine processes, removes its scratch folders,
+exits with neither 0, 1 nor 3, and writes no report, so nothing of it is credited.
+
 ### Noise variants without a pair (2026-12-24)
 
 `noise` writes every pair it can build and says for each other variant why it has none. One bad variant never removes the
