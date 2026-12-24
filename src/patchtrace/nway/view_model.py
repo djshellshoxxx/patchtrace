@@ -184,7 +184,7 @@ def load_view(series_path: Path, reader: PairReader, cancel: threading.Event) ->
     root = Path(series_path).resolve().parent
     hashes = [b.artifact_sha256 for b in series.builds]
     labels = {b.ordinal: b.label for b in series.builds}
-    staleness = series_store.staleness(series, series_path)
+    staleness = series_store.staleness(series, series_path, cancel)
     wanted: dict[int, set[str]] = {}
     for chain in series.chains:
         for edge in chain.edges:

@@ -13,6 +13,7 @@ import os
 import sqlite3
 import stat
 import tempfile
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -469,12 +470,16 @@ def _read_the_same_before(path: Path, project: ComparisonProject) -> bool:
     return matches is None or (orientation == 'forward' and not entry_rule_differs(matches, project))
 
 
-def staleness(series: Series, series_path: Path) -> Staleness:
+def staleness(series: Series, series_path: Path, cancel: threading.Event | None = None) -> Staleness:
+    """What changed since the series was made. A file without `raw_reader` has the raw output of every pair read again,
+    which takes seconds for a large one, so `cancel` is checked before each pair (`PT-NWAY-CANCEL`)."""
     root = Path(series_path).resolve().parent
     hashes = [b.artifact_sha256 for b in series.builds]
     stale, direct, reasons = set(), False, []
     refs = [*series.pair_projects, *([series.direct_project] if series.direct_project else [])]
     for ref in refs:
+        if cancel is not None and cancel.is_set():
+            raise NwayError('PT-NWAY-CANCEL', 'loading the series was cancelled')
         label = f'pair {ref.from_ordinal}→{ref.to_ordinal}'
         reason = None
         try:

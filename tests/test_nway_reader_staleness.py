@@ -269,3 +269,21 @@ def test_a_series_whose_every_pair_is_affected_is_stale_as_a_whole(builds, tmp_p
     loaded = view(path)
     assert stale(path).pairs == {0, 1} and len(loaded.rows) == 1
     assert loaded.state == 'stale' and loaded.message.count(OLD_READER) == 2
+
+
+def test_a_cancelled_load_reads_no_further_raw_document(builds, tmp_path, capsys, monkeypatch):  # noqa: F811
+    """Each preserved raw may be 100 MiB, so an old series must notice the cancellation between two pairs."""
+    root = tmp_path / 's'
+    pair_1_2(root, builds, FORWARD, swapped=False)
+    path = by_the_old_reader(root, builds, capsys, monkeypatch)
+    cancel, read = threading.Event(), []
+
+    def slow(target, _project):
+        read.append(target.name)
+        cancel.set()
+        return True
+
+    monkeypatch.setattr(store, '_read_the_same_before', slow)
+    with pytest.raises(NwayError, match='PT-NWAY-CANCEL'):
+        vm.load_view(path, DiskPairReader(), cancel)
+    assert len(read) == 1
