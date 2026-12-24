@@ -165,12 +165,20 @@ def _read_entry(ctx: Ctx, index: int, entry) -> list[_Parsed]:
     blob = ctx.read(entry.offset + 8, size)
     out = [top]
     try:
-        root = parse(blob, DerLimits(ctx.limits.max_der_bytes, ctx.limits.max_der_depth, ctx.limits.max_der_nodes))
+        root = parse(blob, _der_limits(ctx.limits))
         _signature(ctx, root, top, out)
     except DerError as exc:
         top.structure = 'malformed'
         top.warn(exc.code)
     return out
+
+
+def _der_limits(limits: Limits) -> DerLimits:
+    """Caps for a signature blob and for the TSTInfo inside its timestamp token. The TSTInfo is a slice of a blob
+    that already passed them, so a smaller number could only refuse a token the file really holds: `tsa` (a
+    GeneralName) and extension values nest as deeply as their own types do. Each cap bounds: bytes read and held,
+    levels of nesting (a timestamped signature needs about 18), and elements built."""
+    return DerLimits(limits.max_der_bytes, limits.max_der_depth, limits.max_der_nodes)
 
 
 def _signed_data(node: Node) -> Node:
@@ -220,6 +228,7 @@ class _Cert:
     issuer: bytes
     serial: int | None
     key: tuple[int, int] | None
+    damage: str | None  # warning code for a part that is there and cannot be read
 
 
 def _certificates(ctx: Ctx, node: Node, sig: _Parsed) -> tuple[list[CertificateSummary], list[_Cert]]:
@@ -229,8 +238,13 @@ def _certificates(ctx: Ctx, node: Node, sig: _Parsed) -> tuple[list[CertificateS
             sig.warn('signature_certs_over_cap')
             break
         cert = _certificate(child)
-        if cert is not None:
-            found.append(cert)
+        if cert is None:
+            if child.is_universal(SEQUENCE):  # other CertificateChoices are context tagged and simply not read
+                sig.warn('signature_der_invalid')
+            continue
+        if cert.damage is not None:
+            sig.warn(cert.damage)
+        found.append(cert)
     return [c.summary for c in found], found
 
 
@@ -263,10 +277,15 @@ def _certificate(node: Node) -> _Cert | None:
     issuer_dn, issuer_cn = _name(items[base + 2])
     subject_dn, subject_cn = _name(items[base + 4])
     valid = items[base + 3].children
+    damage = None
+    try:
+        code_signing = _code_signing(items[base + 6:])
+    except DerError as exc:
+        code_signing, damage = None, exc.code
     summary = CertificateSummary(
         subject_cn, subject_dn, issuer_cn, issuer_dn, _serial_hex(serial_node), decode_time(valid[0]),
-        decode_time(valid[1]), _code_signing(items[base + 6:]))
-    return _Cert(summary, items[base + 2].raw, serial, public_key_from_spki(items[base + 5]))
+        decode_time(valid[1]), code_signing)
+    return _Cert(summary, items[base + 2].raw, serial, public_key_from_spki(items[base + 5]), damage)
 
 
 def _serial_hex(node: Node) -> str:
@@ -275,16 +294,14 @@ def _serial_hex(node: Node) -> str:
 
 
 def _code_signing(extensions: list[Node]) -> bool | None:
-    """Whether the extended key usage lists code signing; None when the certificate has no such extension."""
+    """Whether the extended key usage lists code signing; None when the certificate has no such extension.
+    Raises `DerError` for a usage list that cannot be read."""
     for container in extensions:
         if not container.is_context(3) or not container.children:
             continue
         for ext in container.children[0].children:
             if len(ext.children) >= 2 and decode_oid(ext.children[0]) == EXTENDED_KEY_USAGE:
-                try:
-                    usages = parse(ext.children[-1].content, DerLimits(4096, 4, 64)).children
-                except DerError:
-                    return None
+                usages = parse(ext.children[-1].content, DerLimits(4096, 4, 64)).children
                 return any(decode_oid(u) == CODE_SIGNING for u in usages)
     return None
 
@@ -350,13 +367,14 @@ def _math_state(states: list[str]) -> str:
 def _unauthenticated(ctx: Ctx, attrs: Node, sig: _Parsed, out: list[_Parsed]) -> None:
     for attr in attrs.children:
         if len(attr.children) != 2:
+            sig.warn('signature_der_invalid')  # an attribute is a type and its values; what it held is unknown
             continue
         kind = decode_oid(attr.children[0])
         for value in attr.children[1].children:
             if kind == COUNTERSIGNATURE:
                 _add_timestamp(sig, TimestampClaim('ms_countersignature', *_countersignature_time(value)))
             elif kind == RFC3161_TIMESTAMP:
-                _add_timestamp(sig, TimestampClaim('rfc3161', *_tst_time(value)))
+                _add_timestamp(sig, TimestampClaim('rfc3161', *_tst_time(ctx.limits, value)))
             elif kind == NESTED_SIGNATURE:
                 _nested(ctx, value, sig, out)
 
@@ -377,14 +395,14 @@ def _countersignature_time(signer: Node) -> tuple[str | None, bool]:
     return None, False
 
 
-def _tst_time(token: Node) -> tuple[str | None, bool]:
+def _tst_time(limits: Limits, token: Node) -> tuple[str | None, bool]:
     """`genTime` of the TSTInfo inside an RFC 3161 token (ContentInfo of SignedData whose content is a TSTInfo)."""
     try:
         content = _signed_data(token).children[2]
         octets = content.children[1].children[0]
         if not octets.is_universal(OCTET_STRING):
             return None, False
-        info = parse(octets.content, DerLimits(4096, 4, 256))
+        info = parse(octets.content, _der_limits(limits))
         stamp = decode_time(info.children[4])
     except (DerError, IndexError):
         return None, False

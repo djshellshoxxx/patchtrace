@@ -14,18 +14,29 @@ from pe_meta_builder import (
     COUNTERSIG,
     NESTED_SIG,
     RFC3161_ATTR,
+    alg_id,
     attribute,
     authenticode_blob,
     base_spec,
+    bit_string,
     certificate,
     counter_signature,
     dual_signature,
+    explicit,
     flip,
+    integer,
+    name,
+    octets,
+    oid,
     reference_digest,
+    rfc3161_tst_info,
+    seq,
     set_entry_type,
     signed_pe,
     single_signature,
+    token_for,
     tst_token,
+    utc_time,
 )
 
 from patchtrace.artifact_bytes import VerifiedArtifactReader
@@ -265,6 +276,17 @@ def test_rfc3161_timestamp_is_a_claim(tmp_path):
     assert stamp.note == 'Claimed by the signature container; its signature and chain were not verified.'
 
 
+@pytest.mark.parametrize('gen', [b'20260308231135Z', b'20260308231135.268Z', b'20260308231135.5Z',
+                                 b'20260308231135.000000001Z'], ids=['whole', 'millis', 'tenths', 'nanos'])
+def test_rfc3161_token_with_every_optional_member_gives_its_time(tmp_path, gen):
+    token = token_for(rfc3161_tst_info(gen))
+    data, _info = signed_pe(lambda d: [authenticode_blob('sha256', d['sha256'], unauth=(
+        attribute(RFC3161_ATTR, token),))])
+    (sig,) = verify(tmp_path, data)
+    (stamp,) = sig.timestamps
+    assert (stamp.claimed_time_utc, stamp.token_structure_ok) == ('2026-03-08T23:11:35Z', True)
+
+
 def test_ms_countersignature_timestamp_is_a_claim(tmp_path):
     def make(digests):
         return [authenticode_blob('sha256', digests['sha256'], unauth=(
@@ -283,6 +305,28 @@ def test_broken_timestamp_token_is_flagged_not_fatal(tmp_path):
     (sig,) = verify(tmp_path, data)
     assert sig.structure == 'ok' and sig.digest_match is True
     assert [(t.kind, t.token_structure_ok, t.claimed_time_utc) for t in sig.timestamps] == [('rfc3161', False, None)]
+
+
+def _damaged_certificate():
+    eku = seq(oid('2.5.29.37'), octets(b'\x30\x7f'))  # the usage list claims more bytes than it has
+    tbs = seq(explicit(0, integer(2)), integer(4242), alg_id('1.2.840.113549.1.1.11'), name('PT Test Root'),
+              seq(utc_time('20200101000000'), utc_time('20300101000000')), name('PT Test Publisher'),
+              seq(alg_id('1.2.840.113549.1.1.1'), bit_string(b'\x00' * 8)), explicit(3, seq(eku)))
+    return seq(tbs, alg_id('1.2.840.113549.1.1.11'), bit_string(b'\xaa' * 16))
+
+
+@pytest.mark.parametrize('damage', ['certificate', 'key-usage', 'attribute-without-values', 'attribute-not-a-pair'])
+def test_a_part_that_cannot_be_read_is_stated(tmp_path, damage):
+    unauth = {'attribute-without-values': (seq(oid(NESTED_SIG)),),
+              'attribute-not-a-pair': (integer(1),)}.get(damage, ())
+    certs = {'certificate': (seq(seq(integer(1))),), 'key-usage': (_damaged_certificate(),)}.get(damage, ())
+    data, _info = signed_pe(lambda d: [authenticode_blob(
+        'sha256', d['sha256'], unauth=unauth, extra_certs=certs, signer_cert=damage != 'key-usage')])
+    (sig,) = verify(tmp_path, data)
+    assert (sig.structure, sig.digest_match, len(sig.signers)) == ('ok', True, 1)
+    assert sig.warnings == ('signature_der_invalid',)
+    if damage == 'key-usage':
+        assert sig.signers[0].eku_code_signing is None and sig.signers[0].signer_cert_found
 
 
 def test_claimed_digest_comes_from_the_signed_content(tmp_path):

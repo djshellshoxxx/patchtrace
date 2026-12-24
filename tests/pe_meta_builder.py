@@ -170,9 +170,25 @@ def tst_token(claimed: str, *, sha: str = 'sha256') -> bytes:
     """An RFC 3161 timestamp token (ContentInfo of SignedData whose content is a TSTInfo)."""
     info = seq(integer(1), oid('1.2.3.4'), seq(alg_id(ALG_OIDS[sha]), octets(b'\x00' * 32)), integer(7),
                gen_time(claimed))
-    tsa = certificate('PT Test TSA', 'PT Test Root', 900)
+    return token_for(info, sha)
+
+
+def rfc3161_tst_info(gen: bytes) -> bytes:
+    """A TSTInfo with every optional member of RFC 3161 section 2.4.2 present; `gen` is the genTime characters.
+    `tsa` is an EXPLICIT [0] around a CHOICE, so a directoryName puts its attribute strings seven levels down."""
+    accuracy = seq(integer(1), tlv(0x80, b'\x01\xf4'), tlv(0x81, b'\x64'))  # seconds, [0] millis, [1] micros
+    ordering = tlv(0x01, b'\xff')
+    tsa = explicit(0, explicit(4, name('PT Test TSA', 'PT Org')))
+    extensions = tlv(0xA1, seq(oid('1.3.6.1.5.5.7.1.3'), ordering, octets(seq(integer(1)))))
+    return seq(integer(1), oid('1.2.3.4'), seq(alg_id(ALG_OIDS['sha256']), octets(b'\x00' * 32)), integer(7),
+               tlv(0x18, gen), accuracy, ordering, integer(0x1122334455667788), tsa, extensions)
+
+
+def token_for(info: bytes, sha: str = 'sha256') -> bytes:
+    """An RFC 3161 timestamp token carrying `info` as its TSTInfo."""
     signer = signer_info('PT Test Root', 900, sha)
-    sd = signed_data(sha, octets(info), (tsa,), (signer,), content_type=TST_INFO)
+    sd = signed_data(sha, octets(info), (certificate('PT Test TSA', 'PT Test Root', 900),), (signer,),
+                     content_type=TST_INFO)
     return content_info_signed(sd)
 
 
