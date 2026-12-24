@@ -58,6 +58,7 @@ class Neighbourhood:
     rows: tuple[NeighbourRow, ...]
     total: int
     diagram: Layout | Failure
+    hidden: int = 0  # nodes the query found and the Unresolved filter removed
 
 
 def load_graph_data(project: ComparisonProject, root: Path | None, cancel: Cancel) -> GraphData | Failure:
@@ -96,6 +97,7 @@ def query(data: GraphData, spec: QuerySpec, cancel: Cancel) -> Neighbourhood | F
         focus = find_node(data.snapshot, spec.side, label)
         view = neighbourhood(data.snapshot, spec.side, [focus.id], spec.direction, spec.depth,
                              NEIGHBOUR_NODES, NEIGHBOUR_EDGES, cancel)
+        queried = len(view.nodes)
         view = _without_unresolved(view) if not spec.show_unresolved else view
         delta = next((d for d in data.deltas if d.match_id == spec.match_id), None)
         pairings = {n.id: _pairing(data.snapshot, spec.side, n.id) for n in view.nodes}
@@ -103,7 +105,7 @@ def query(data: GraphData, spec: QuerySpec, cancel: Cancel) -> Neighbourhood | F
         diagram = _diagram(view, focus.id, cancel)
     except GraphError as exc:
         return Failure(exc.code, exc.message)
-    return Neighbourhood(spec, view, focus.id, rows, total, diagram)
+    return Neighbourhood(spec, view, focus.id, rows, total, diagram, queried - len(view.nodes))
 
 
 def _diagram(view: GraphView, focus: str, cancel: Cancel) -> Layout | Failure:

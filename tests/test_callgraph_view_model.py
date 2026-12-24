@@ -120,8 +120,8 @@ def test_tree_children_are_lazy_bounded_and_cycle_safe():
 @pytest.mark.parametrize('flag, key', [
     ('no-project', 'E0'), ('no-comparison', 'E1'), ('loading', 'E2'), ('cancelled', 'E8'),
     ('failed', 'E9'), ('stale', 'E10'), ('not-in-set', 'E4'), ('no-lists', 'E5'),
-    ('too-large', 'E11'), ('capped', 'E7')],
-    ids=['E0', 'E1', 'E2', 'E8', 'E9', 'E10', 'E4', 'E5', 'E11', 'E7'])
+    ('all-hidden', 'E14'), ('too-large', 'E11'), ('capped', 'E7')],
+    ids=['E0', 'E1', 'E2', 'E8', 'E9', 'E10', 'E4', 'E5', 'E14', 'E11', 'E7'])
 def test_every_headline_state_has_its_text(flag, key):
     state = vm.PanelState(frozenset({flag}), shown=3, total=9, code='PT-GRAPH-X', message='boom',
                           reason='run changed', nodes=2501)
@@ -134,6 +134,16 @@ def test_notes_follow_the_headline_and_headline_precedence():
     state = vm.PanelState(frozenset({'raw-missing', 'no-instruction-data', 'loading', 'failed'}))
     assert vm.status_lines(state) == (vm.STATE_TEXT['E2'], vm.STATE_TEXT['E6'], vm.STATE_TEXT['E12'])
     assert vm.status_lines(vm.PanelState()) == ()
+
+
+@pytest.mark.parametrize('flag, key', [('no-lists', 'E5'), ('all-hidden', 'E14'), ('too-large', 'E11')])
+def test_a_query_cap_is_stated_after_any_other_headline(flag, key):
+    state = vm.PanelState(frozenset({flag, 'capped', 'no-instruction-data'}), nodes=2501, query_capped=True)
+    headline, cap, note = vm.status_lines(state)
+    assert headline == vm.STATE_TEXT[key].format(n='2,501') and note == vm.STATE_TEXT['E12']
+    assert cap.startswith('The view is capped; some nodes or edges may be omitted.')
+    alone = vm.status_lines(vm.PanelState(frozenset({'capped'}), query_capped=True))
+    assert alone == (cap,)  # as the headline it is not repeated
 
 
 def test_absent_pair_data_has_its_own_note_without_integrity_wording():
@@ -151,7 +161,7 @@ def test_status_keeps_hostile_error_text_plain_and_bounded():
 def test_footer_and_state_copy_exact():
     assert vm.STATE_TEXT['E0'] == 'Open a project to explore calls.'
     assert vm.FOOTER.endswith('Missing is unknown, not removed.')
-    assert set(vm.STATE_TEXT) == {f'E{i}' for i in range(14)} - {'E3'}  # the card defines no E3 text
+    assert set(vm.STATE_TEXT) == {f'E{i}' for i in range(15)} - {'E3'}  # the card defines no E3 text
 
 
 def test_entry_and_call_site_text():

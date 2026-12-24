@@ -60,7 +60,13 @@ both current results; narrowing to an uncapped neighbourhood removes the old
 query warning only when the Changes result is also uncapped. Query truncation
 uses `The view is capped; some nodes or edges may be omitted.` followed by a
 narrowing suggestion. It must not present a displayed-table count such as
-`64 of 64` as the total of an incomplete graph.
+`64 of 64` as the total of an incomplete graph. When another
+headline of the partial state (E5, E11 or E14) comes first, the warning follows
+it. The loading, cancelled, error and stale states keep their own text.
+
+`No caller or callee names are stored for this function.` (E5) requires a query
+that found no neighbour. When the query found neighbours and the Unresolved
+filter hid every direct one, the panel shows E14 instead.
 
 Export DOT preserves the visible view's truncation and limitations and renders
 the fixed partial warning as a DOT comment and graph label. A subsequent uncapped

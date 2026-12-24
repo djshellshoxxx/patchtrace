@@ -38,6 +38,8 @@ STATE_TEXT: dict[str, str] = {
             'does not have. Paths shown use stored call lists only.'),
     'E13': ('This run has no unchanged-function pair data, so names of unchanged functions cannot be paired. '
             'Call changes are shown only where both names appear in stored lists.'),
+    'E14': ('All direct neighbours in this view are unresolved or imported names, hidden while Unresolved is off. '
+            'Turn on Unresolved to see them.'),
 }
 FOOTER = ("Call lists are the distinct direct calls recorded by Ghidra's analysis. Jumps, calls through "
           'registers or tables, and the lists of unchanged functions are not included. Missing is unknown, '
@@ -58,7 +60,7 @@ DELTA_STATE_TEXT = {'compared': 'Compared', 'one-sided': 'Listed on one side onl
 ADDED, REMOVED = frozenset({'added-call', 'call-to-new-function'}), frozenset({'removed-call', 'callee-deleted'})
 
 PanelFlag = Literal['no-project', 'no-comparison', 'loading', 'cancelled', 'failed', 'stale', 'not-in-set',
-                    'no-lists', 'too-large', 'capped', 'raw-missing', 'raw-absent',
+                    'no-lists', 'all-hidden', 'too-large', 'capped', 'raw-missing', 'raw-absent',
                     'no-instruction-data']
 
 
@@ -78,7 +80,8 @@ class PanelState:
 # First flag present wins as the headline; the rest are appended as notes in this order.
 _HEADLINES: tuple[tuple[PanelFlag, str], ...] = (
     ('no-project', 'E0'), ('no-comparison', 'E1'), ('loading', 'E2'), ('cancelled', 'E8'), ('failed', 'E9'),
-    ('stale', 'E10'), ('not-in-set', 'E4'), ('no-lists', 'E5'), ('too-large', 'E11'), ('capped', 'E7'))
+    ('stale', 'E10'), ('not-in-set', 'E4'), ('no-lists', 'E5'), ('all-hidden', 'E14'), ('too-large', 'E11'),
+    ('capped', 'E7'))
 _NOTES: tuple[tuple[PanelFlag, str], ...] = (('raw-missing', 'E6'), ('raw-absent', 'E13'),
                                               ('no-instruction-data', 'E12'))
 
@@ -92,8 +95,12 @@ def _word(key: str, state: PanelState) -> str:
 
 
 def status_lines(state: PanelState) -> tuple[str, ...]:
-    """Headline first, then notes; an empty tuple means nothing to say beyond the footer."""
-    out = [_word(key, state) for flag, key in _HEADLINES if flag in state.flags][:1]
+    """Headline first, then notes; an empty tuple means nothing to say beyond the footer. A query cap is said
+    even when another headline wins: an incomplete view never reads as a complete one."""
+    headline = [key for flag, key in _HEADLINES if flag in state.flags][:1]
+    if state.query_capped and 'capped' in state.flags and headline != ['E7']:
+        headline.append('E7')
+    out = [_word(key, state) for key in headline]
     out += [_word(key, state) for flag, key in _NOTES if flag in state.flags]
     return tuple(out)
 

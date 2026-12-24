@@ -500,7 +500,7 @@ class CallsController(ControllerBase):
         if data is None or seed is None:
             return
         spec = self._spec(seed)
-        self.flags -= {'not-in-set', 'no-lists', 'too-large', 'cancelled'}
+        self.flags -= {'not-in-set', 'no-lists', 'all-hidden', 'too-large', 'cancelled'}
         self.loading = True
         self._render()
         self.tasks.submit('graph-query', lambda token, _report: pd.query(data, spec, token),
@@ -526,7 +526,7 @@ class CallsController(ControllerBase):
             self.found = result
             self._apply_found(result)
             if not result.rows:
-                self.flags.add('no-lists')
+                self.flags.add('all-hidden' if result.hidden else 'no-lists')
         if self.found is None:
             self._clear_views(keep_changes=True)
         self._update_capped()
