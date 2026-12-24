@@ -441,10 +441,9 @@ def is_rejected(snapshot: CveSnapshot) -> bool:
 
 
 def record_status_unknown(snapshot: CveSnapshot) -> bool:
-    """NVD data without a recorded status (every version 1 snapshot): a rejection would not be noticed. MSRC publishes
-    no status, so a snapshot without NVD data claims nothing here."""
-    return ('nvd' in snapshot.response_digests and not is_rejected(snapshot)
-            and not any(s.source == 'nvd' for s in snapshot.record_status))
+    """No recorded NVD status: every version 1 snapshot, an NVD answer without one, and a snapshot without NVD data
+    (MSRC publishes no status). A rejection would not be noticed."""
+    return not is_rejected(snapshot) and not any(s.source == 'nvd' for s in snapshot.record_status)
 
 
 def record_status_warnings(snapshots: Iterable[CveSnapshot]) -> list[str]:
@@ -453,8 +452,9 @@ def record_status_warnings(snapshots: Iterable[CveSnapshot]) -> list[str]:
         if is_rejected(s):
             lines.append(f'{s.cve_id}: the NVD record says that this CVE is rejected; it adds no context points')
         elif record_status_unknown(s):
-            lines.append(f'{s.cve_id}: the NVD record status is not recorded in this snapshot, so it is unknown '
-                         'whether the CVE was rejected')
+            why = ('the NVD record status is not recorded in this snapshot' if 'nvd' in s.response_digests
+                   else 'there is no usable NVD data')
+            lines.append(f'{s.cve_id}: {why}, so it is unknown whether the CVE was rejected')
     return lines
 
 

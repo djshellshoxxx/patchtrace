@@ -70,8 +70,17 @@ def test_an_answer_without_a_status_is_unknown_not_current():
         assert s.record_status == () and cve.record_status_unknown(s) and not cve.is_rejected(s)
     with pytest.raises(EnrichmentError):
         snap(nvd=rejected(status=['Rejected']), msrc=None)
-    # MSRC publishes no record status, so a snapshot without NVD data makes no claim about NVD.
-    assert not cve.record_status_unknown(snap(nvd=None))
+
+
+def test_a_snapshot_without_nvd_data_is_unknown_too():
+    """MSRC publishes no record status: with only its data, nobody has seen whether NVD rejected the CVE."""
+    for s in (snap(nvd=None), released(snap(nvd=None))):
+        assert cve.record_status_unknown(s) and not cve.is_rejected(s)
+        line, = cve.record_status_warnings([s])
+        assert CVE_ID in line and 'no usable NVD data' in line and 'unknown whether the CVE was rejected' in line
+    line, = cve.record_status_warnings([released(snap())])
+    assert 'status is not recorded' in line and 'no usable NVD data' not in line
+    assert cve.record_status_warnings([snap()]) == []
 
 
 @pytest.mark.parametrize('text', REJECT_TEXTS)
@@ -130,6 +139,9 @@ def test_a_stored_snapshot_without_a_status_is_used_but_not_reported_as_complete
     _, stored = contextual(released(snap()))
     assert current.status == 'complete' and stored.status == 'partial'
     assert [e.adjustment for e in stored.entries] == [e.adjustment for e in current.entries]
+    for only_msrc in (snap(nvd=None), released(snap(nvd=None))):
+        _, unseen = contextual(only_msrc)
+        assert unseen.status == 'partial' and any(e.adjustment for e in unseen.entries)
 
 
 # --- merging --------------------------------------------------------------------------------------------------------
@@ -245,6 +257,18 @@ def test_correlate_says_when_the_record_status_is_unknown(correlate, tmp_path):
     code, doc = correlate('--snapshot', saved(tmp_path / 'new.json', current))
     assert (code, doc['status']) == (0, 'complete')
     assert not any('rejected' in w or 'not recorded' in w for w in doc['warnings'])
+
+
+def test_correlate_does_not_call_msrc_data_alone_complete(correlate, monkeypatch, tmp_path):
+    """NVD may have rejected the CVE: whether it failed, was not asked or is not in the file, the result says so."""
+    fetch = fetching(monkeypatch, {(CVE_ID, 'nvd'): NOT_FOUND, (CVE_ID, 'msrc'): MSRC})
+    target = tmp_path / 'saved.json'
+    code, doc = correlate(*fetch('msrc,nvd'), '--save-snapshot', str(target))
+    assert (code, doc['status']) == (0, 'partial')
+    for argv in (('--snapshot', str(target)), fetch('msrc')):
+        code, doc = correlate(*argv)
+        assert (code, doc['status'], doc['result']['status']) == (0, 'partial', 'partial')
+        assert any(CVE_ID in w and 'no usable NVD data' in w for w in doc['warnings'])
 
 
 def test_correlate_is_partial_when_a_requested_cve_has_no_data(correlate, tmp_path):

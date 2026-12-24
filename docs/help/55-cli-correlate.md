@@ -18,7 +18,7 @@ The status is `complete` only when every CVE you named has data. It is `partial`
 - a CVE has no snapshot. The other CVEs are still used, and `missing_cves` in the JSON result lists the ones without data.
 - a provider did not answer, or answered without a usable record. What the other requests returned is kept and saved.
 - NVD marks the CVE as rejected. The CVE then adds no points, and no function moves because of it.
-- the snapshot does not record the NVD status. Snapshots saved by an older release do not. It is then unknown whether the CVE was rejected. Fetch it again to record the status.
+- the NVD status is not known: the snapshot was saved by an older release, or it holds no NVD data because NVD did not answer or you asked only MSRC. It is then unknown whether the CVE was rejected. Fetch it again from NVD to record the status.
 - the snapshot is older than the age limit.
 
 CVE context ranks candidates for reading. It does not establish that a function implements the CVE's fix. See [advisory context](51-glossary.md) and [KB and CVE](29-kb-and-cve-investigation-panel.md).
