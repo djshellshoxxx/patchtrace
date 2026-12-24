@@ -78,6 +78,7 @@ from .ui_persistence import commit_and_report
 from .ui_profiles import PROFILE_SETTING, profiles_dir, selected_profile
 from .ui_raw_alignment import RawAlignmentController, build_raw_navigation
 from .ui_raw_paging import RawPagingController
+from .ui_search_box import SearchBox
 from .ui_signal_navigation import reveal_signal_location
 from .ui_superseded import apply_completed, apply_imported, may_replace
 from .ui_symbols import SymbolChoice, config_kwargs, configured_symbol_mode, effective_profile_symbol_mode
@@ -1643,9 +1644,8 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(pane)
         layout.setContentsMargins(0, 0, 6, 0)
         layout.addWidget(PlainLabel('FUNCTION MATCHES'))
-        self.search = QLineEdit()
+        self.search = SearchBox()
         self.search.setPlaceholderText('Search names or addresses…')
-        self.search.setClearButtonEnabled(True)
         self.search.setAccessibleName('Search function names and addresses')
         layout.addWidget(self.search)
         self.category_filter = QComboBox()
@@ -1695,11 +1695,9 @@ class MainWindow(QMainWindow):
         self.correct_button = QPushButton('Correct match…')
         self.correct_button.clicked.connect(self.correct_match)
         layout.addWidget(self.correct_button)
-        for control in [self.search, self.category_filter, self.review_filter]:
-            if isinstance(control, QLineEdit):
-                control.textChanged.connect(self.filter_matches)
-            else:
-                control.currentTextChanged.connect(self.filter_matches)
+        self.search.apply_requested.connect(self.filter_matches)
+        for control in [self.category_filter, self.review_filter]:
+            control.currentTextChanged.connect(self.filter_matches)
         apply_tooltips(self, {
             'search': 'nav.search', 'category_filter': 'nav.category_filter',
             'review_filter': 'nav.review_filter', 'order': 'nav.order', 'manual_filter': 'nav.manual_filter',
@@ -2016,6 +2014,7 @@ class MainWindow(QMainWindow):
         self.panels.project_changed()
 
     def filter_matches(self, *_):
+        self.search.settle()
         previous = self.navigator.currentItem()
         selected_id = previous.data(Qt.ItemDataRole.UserRole) if previous else None
         selected_ids = {item.data(Qt.ItemDataRole.UserRole) for item in self.navigator.selectedItems()}
@@ -3060,6 +3059,7 @@ class MainWindow(QMainWindow):
             self.cancel_job()
             event.ignore()
             return
+        self.search.settle()
         self.settings.setValue('desktop/geometry', self.saveGeometry())
         for name, splitter in [('workspace', self.workspace), ('vertical', self.vertical), ('code', self.code_split)]:
             self.settings.setValue('desktop/' + name, splitter.saveState())
