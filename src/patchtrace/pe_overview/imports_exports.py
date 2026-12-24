@@ -144,7 +144,7 @@ def parse_imports(ctx: Ctx, smap: SectionMap, rva: int, plus: bool) -> ImportsIn
             count += 1
             total_funcs += 1
         dlls.append(ImportDll(dll_name, tuple(funcs), count, dll_trunc or name_cut or fn_cut, dll_hex,
-                              _parallel(altered, len(funcs)), name_cut))
+                              _parallel(altered, len(funcs))))
         if total_funcs >= lim.max_total_names and dll_trunc:
             break
     return ImportsInfo(tuple(dlls), total_dlls, total_funcs, truncated or any(d.truncated for d in dlls))

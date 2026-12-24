@@ -35,10 +35,11 @@ def parse_codeview(ctx: Ctx, smap: SectionMap, rva: int, size: int) -> CodeViewI
         age = struct.unpack_from('<I', data, 20)[0]
         path = data[24:]
         end = path.find(b'\0')
-        if end < 0:
+        cut = end < 0
+        if cut:
             ctx.warn('name_truncated', 'PDB path has no terminator within the allowed length; truncated')
             path = path[:cap]
         else:
             path = path[:end]
-        return CodeViewInfo(clean_text(path), guid, age, altered_hex(path))
+        return CodeViewInfo(clean_text(path), guid, age, altered_hex(path), cut)
     return None

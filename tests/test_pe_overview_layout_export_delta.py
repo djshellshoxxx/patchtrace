@@ -219,7 +219,7 @@ def test_cut_import_function_name_makes_the_api_delta_unavailable(tmp_path):
     assert old.imports.truncated and old.imports.dlls[0].truncated
     delta = compute_api_delta(older=old, newer=new)
     assert delta.status == 'unavailable' and 'cut short' in delta.reason and not delta.changes
-    assert rows(old, new)['Imported DLLs'].status == 'unchanged'  # the DLL names themselves were read whole
+    assert rows(old, new)['Imported DLLs'].status == 'unavailable'  # a truncated table compares nothing
 
 
 def test_cut_import_dll_name_is_never_reported_unchanged(tmp_path):
@@ -227,9 +227,7 @@ def test_cut_import_dll_name_is_never_reported_unchanged(tmp_path):
     assert old.imports.truncated
     assert compute_api_delta(older=old, newer=new).status == 'unavailable'
     row = rows(old, new)['Imported DLLs']
-    assert (row.status, row.older, row.newer) == ('unavailable', 'abcdefgh', 'abcdefgh')
-    assert row.reason == ('older and newer: an imported DLL name was cut short, so equal listed names do not show '
-                          'equal DLL names')
+    assert (row.status, row.older, row.newer) == ('unavailable', '', '')
 
 
 def test_import_name_of_exactly_the_limit_is_not_truncated(tmp_path):

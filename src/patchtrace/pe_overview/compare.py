@@ -6,9 +6,11 @@ from functools import partial
 from typing import Any
 
 from ._common import exact_text, shown_text
-from .labels import embedded_label
+from .api_delta import _api_set
+from .labels import MATCH, MATH_OK, NOT_COMPUTED, NOT_SIGNED, UNREADABLE, WINDOWS_TRUSTED, embedded_label
 from .metadata import PeMetadata
 from .models import FieldComparison, PeOverview, SectionInfo
+from .resources import RT_MANIFEST, leaves_of_type
 from .sections import SCN_MEM_EXECUTE, SECTION_FLAGS
 
 IDENTITY = 'recorded file identity'
@@ -134,6 +136,55 @@ _IDENTITIES: dict[str, Callable[[PeOverview], Any]] = {
 }
 
 
+def _codes(found: PeOverview | PeMetadata) -> set[str]:
+    return {w.code for w in found.warnings}
+
+
+def _pe_type(ov: PeOverview) -> str | None:
+    kind = ov.pe_kind  # without a subsystem only the DLL flag settles the kind
+    return None if kind is None or (ov.subsystem is None and kind.kind != 'DLL') else kind.kind
+
+
+def _section_list(value: Callable[[list[SectionInfo]], str | None]) -> Callable[[PeOverview], str | None]:
+    def get(ov: PeOverview) -> str | None:
+        found = _sections(ov)
+        return None if found is None else value(list(found.values()))
+    return get
+
+
+def _overlay_known(ov: PeOverview) -> bool:
+    if _sections(ov) is None:
+        return False
+    codes, security = _codes(ov), ov.directory('Security')
+    if ov.overlay is not None:  # its size excludes the certificate table, so that must be known
+        if security is None:
+            return ov.data_directories is not None and 'optional_header_truncated' not in codes
+        return not (security.present and 'internal_error_certificates' in codes)
+    unplaced = ov.size_of_headers is None and not any(s.raw_size for s in ov.sections)
+    return not (ov.status == 'cancelled' or 'internal_error_overlay' in codes or unplaced)
+
+
+def _packer_hints(ov: PeOverview) -> str | None:
+    if _sections(ov) is None or _codes(ov) & {'internal_error_packer', 'entropy_budget_exhausted'} \
+            or (ov.status == 'cancelled' and not ov.packer_hints):
+        return None
+    return _join(tuple(f'{h.name} ({h.confidence})' for h in ov.packer_hints))
+
+
+def _imports_known(ov: PeOverview) -> bool:
+    return _api_set(ov, '')[0] is not None  # the API delta's rule: cut short or unreadable is unknown
+
+
+def _imported_dlls(ov: PeOverview) -> str | None:
+    if not _imports_known(ov):
+        return None
+    return _join(tuple(map(shown_text, _dll_names(ov) or ())))
+
+
+def _pdb_path(ov: PeOverview) -> str | None:
+    return None if ov.codeview is None or ov.codeview.path_truncated else ov.codeview.pdb_path
+
+
 def _offset_delta(attr: str) -> Callable[[SectionInfo, SectionInfo], str | None]:
     def delta(a: SectionInfo, b: SectionInfo) -> str | None:
         x, y = getattr(a, attr), getattr(b, attr)
@@ -230,7 +281,7 @@ def _rows() -> list[tuple[str, str, Callable[[PeOverview], str | None]]]:
         ('File size (bytes)', IDENTITY, lambda o: str(o.size)),
         ('SHA-256', IDENTITY, lambda o: o.sha256),
         ('Header magic', 'file header', lambda o: o.header_magic),
-        ('PE type', 'COFF characteristics and subsystem (heuristic)', lambda o: o.pe_kind and o.pe_kind.kind),
+        ('PE type', 'COFF characteristics and subsystem (heuristic)', _pe_type),
         ('Machine', COFF, lambda o: _label(o.machine)),
         ('COFF timestamp (untrusted)', COFF, lambda o: o.coff_timestamp and (
             f'{o.coff_timestamp.raw} ({o.coff_timestamp.iso_utc or "n/a"})')),
@@ -247,21 +298,20 @@ def _rows() -> list[tuple[str, str, Callable[[PeOverview], str | None]]]:
         ('DLL characteristics', OPT, lambda o: _join(o.dll_characteristics)),
         ('Stored checksum', OPT, lambda o: o.checksum and _hex(o.checksum.stored)),
         ('Computed checksum', SCAN, lambda o: o.checksum and _hex(o.checksum.computed)),
-        ('Section count', SECT, lambda o: None if o.sections is None else str(len(o.sections))),
-        ('Section names', SECT, lambda o: None if o.sections is None else _join(tuple(s.name for s in o.sections))),
-        ('Section sizes (virtual/raw)', SECT, lambda o: None if o.sections is None else _join(tuple(
-            f'{s.name}:{s.virtual_size:#x}/{s.raw_size:#x}' for s in o.sections))),
+        ('Section count', SECT, _section_list(lambda found: str(len(found)))),
+        ('Section names', SECT, _section_list(lambda found: _join(tuple(s.name for s in found)))),
+        ('Section sizes (virtual/raw)', SECT, _section_list(lambda found: _join(tuple(
+            f'{s.name}:{s.virtual_size:#x}/{s.raw_size:#x}' for s in found)))),
         (RVA_FIELD, SECT, _per_section(lambda s: f'{s.virtual_address:#x}')),
         (RAW_FIELD, SECT, _per_section(lambda s: f'{s.raw_offset:#x}')),
         (CHARS_FIELD, SECT, _per_section(lambda s: f'{s.characteristics:#010x} ({_flag_list(s.characteristics)})')),
         (WX_FIELD, SECT, _wx_names),
-        ('Imported DLLs', IMPORT, lambda o: _join(tuple(map(shown_text, _dll_names(o)))) if _dll_names(o) is not None else (
-            '(none)' if _imports_absent(o) else None)),
-        ('Imported function count', IMPORT, lambda o: None if o.imports is None else str(o.imports.total_functions)),
+        ('Imported DLLs', IMPORT, _imported_dlls),
+        ('Imported function count', IMPORT, lambda o: None if o.imports is None or not _imports_known(o) else str(
+            o.imports.total_functions)),
         ('Export count', EXPORT, lambda o: None if o.exports is None else str(o.exports.count)),
-        ('Overlay present', SCAN, lambda o: None if o.sections is None else (
-            'yes' if o.overlay else 'no')),
-        ('Overlay size', SCAN, lambda o: None if o.sections is None else str(o.overlay.size if o.overlay else 0)),
+        ('Overlay present', SCAN, lambda o: ('yes' if o.overlay else 'no') if _overlay_known(o) else None),
+        ('Overlay size', SCAN, lambda o: str(o.overlay.size if o.overlay else 0) if _overlay_known(o) else None),
         ('Certificate table present (signature not verified)', DIRS, lambda o: (
             None if o.certificates is None else ('yes' if o.certificates.present else 'no'))),
         ('TLS directory', DIRS, lambda o: _dir_present(o, 'TLS')),
@@ -269,18 +319,10 @@ def _rows() -> list[tuple[str, str, Callable[[PeOverview], str | None]]]:
         ('Exception directory', DIRS, lambda o: _dir_present(o, 'Exception')),
         ('Resource directory', DIRS, lambda o: _dir_present(o, 'Resource')),
         ('Debug directory', DIRS, lambda o: _dir_present(o, 'Debug')),
-        ('PDB path', DEBUG, lambda o: o.codeview and o.codeview.pdb_path),
+        ('PDB path', DEBUG, _pdb_path),
         ('PDB GUID/age', DEBUG, lambda o: o.codeview and f'{o.codeview.guid}/{o.codeview.age}'),
-        ('Packer hints', SECT, lambda o: _join(tuple(f'{h.name} ({h.confidence})' for h in o.packer_hints))),
+        ('Packer hints', SECT, _packer_hints),
     ]
-
-
-def _cut_dll_names(older: PeOverview, newer: PeOverview) -> str:
-    """Why equal DLL lists prove nothing, or '' when every listed name was read whole."""
-    sides = [side for side, ov in (('older', older), ('newer', newer))
-             if ov.imports is not None and any(d.name_truncated for d in ov.imports.dlls)]
-    return f'{" and ".join(sides)}: an imported DLL name was cut short, so equal listed names do not show ' \
-           'equal DLL names' if sides else ''
 
 
 def compare_overviews(older: PeOverview, newer: PeOverview) -> tuple[FieldComparison, ...]:
@@ -297,10 +339,7 @@ def compare_overviews(older: PeOverview, newer: PeOverview) -> tuple[FieldCompar
         else:
             identity = _IDENTITIES.get(name)
             hidden = sa == sb and identity is not None and identity(older) != identity(newer)
-            cut = _cut_dll_names(older, newer) if name == 'Imported DLLs' and sa == sb and not hidden else ''
-            if cut:
-                out.append(FieldComparison(name, sa, sb, 'unavailable', cut, provenance))
-            elif sa == sb and not hidden:
+            if sa == sb and not hidden:
                 out.append(FieldComparison(name, sa, sb, 'unchanged', 'identical values', provenance))
             else:
                 explain = _REASONS.get(name)
@@ -420,9 +459,107 @@ _METADATA_ROWS: tuple[tuple[str, str, Getter], ...] = (
 )
 
 
+# --- whether a source was read ------------------------------------------------------------------------------------
+
+# Values that claim absence; a source that failed or did not parse cannot support them.
+_ABSENT = frozenset({NONE, NOT_APPLICABLE, NOT_SIGNED, '(not signed)', '(no signer)'})
+_PARTIAL_SIGNATURE = frozenset({'signature_der_over_cap', 'signature_certs_over_cap', 'signature_nested_over_cap',
+                                'signature_der_invalid'})
+
+
+def _resource_problem(meta: PeMetadata) -> str:
+    codes = _codes(meta)
+    if codes & {'internal_error_resources', 'resource_source_unavailable'} \
+            or ('resource_dir_unreadable' in codes and meta.resources is None):
+        return 'the resource directory could not be read'
+    if meta.resources is not None and meta.resources.truncated:
+        return 'the resource tree was not read completely'
+    return ''
+
+
+def _version_problem(meta: PeMetadata, name: str) -> str:
+    if 'internal_error_version' in _codes(meta):
+        return 'the version stage failed'
+    block = _primary_block(meta)
+    if block is None:
+        return ''
+    unread = 'the version resource did not parse'
+    if name.endswith('(fixed)'):
+        return unread if block.fixed is None and block.status != 'ok' else ''
+    if block.status in ('malformed', 'unreadable') \
+            or {'version_block_malformed', 'version_over_cap'} & set(block.warnings):
+        return unread
+    key = name.removesuffix(' string')
+    return 'the version string was cut short' if any(s.key == key and s.truncated for s in block.strings) else ''
+
+
+def _manifest_problem(meta: PeMetadata) -> str:
+    if 'internal_error_manifest' in _codes(meta):
+        return 'the manifest stage failed'
+    if meta.manifests:
+        codes = meta.manifests[0].warnings
+        return f'the manifest did not parse ({", ".join(codes)})' if codes else ''
+    unread = meta.resources is not None and leaves_of_type(meta.resources, RT_MANIFEST)
+    return 'the manifest was not read' if unread else ''
+
+
+def _signature_problem(meta: PeMetadata, name: str) -> str:
+    if _codes(meta) & {'internal_error_signature', 'signature_source_unavailable'}:
+        return 'the signature could not be read'
+    if name == 'Signature (embedded)':
+        return ''  # presence is known; what is inside is judged across both sides
+    if name == 'Signature digest vs file':
+        state = _digest_state(meta, None)
+        if state in ('does NOT match', 'not computed'):
+            return 'the digest was not computed' if state == 'not computed' else ''
+    if any(s.structure != 'ok' or _PARTIAL_SIGNATURE & set(s.warnings) for s in meta.signatures):
+        return 'a signature did not parse completely'
+    if name == 'Signer subject' and any(not x.signer_cert_found for s in meta.signatures for x in s.signers):
+        return 'a signer certificate was not found'
+    if name == 'Signature digest algorithm' and any(s.digest_algorithm == 'unknown' for s in meta.signatures):
+        return 'a digest algorithm was not recognised'
+    if name.startswith('Claimed signing time') \
+            and any(t.claimed_time_utc is None for s in meta.signatures for t in s.timestamps):
+        return 'a timestamp did not parse'
+    return ''
+
+
+def _problem(meta: PeMetadata, name: str, source: str) -> str:
+    """Why the row cannot rely on this side, or ''."""
+    if meta.status in ('cancelled', 'not_pe'):
+        return 'inspection was cancelled' if meta.status == 'cancelled' else 'not a PE file'
+    if source == SIGNATURE_SRC:
+        return _signature_problem(meta, name)
+    return _resource_problem(meta) or (
+        _version_problem(meta, name) if source == VERSION_SRC else _manifest_problem(meta))
+
+
+def _label_problems(sides: tuple[PeMetadata, PeMetadata], labels: list[str],
+                    trust: tuple[str | None, str | None]) -> list[str]:
+    """For two signed sides: a label that reports missing evaluation is not evidence of sameness or change."""
+    problems = ['', '']
+    if not all(meta.signatures for meta in sides):
+        return problems  # added or removed is known whatever the signature holds
+    for i, label in enumerate(labels):
+        if label == UNREADABLE:
+            problems[i] = 'the signature structure did not parse'
+        elif label == NOT_COMPUTED:
+            problems[i] = 'the digest was not computed'
+        elif label in (MATCH, MATH_OK) and labels[1 - i] == WINDOWS_TRUSTED \
+                and trust[i] in (None, 'unavailable', 'unknown'):
+            problems[i] = 'the Windows trust probe did not run'
+    return problems
+
+
 def describe_metadata(meta: PeMetadata, trust: str | None = None) -> tuple[tuple[str, str, str], ...]:
     """(field, value, provenance) of one side with the same wording as the comparison rows."""
-    return tuple((name, get(meta, trust), provenance) for name, provenance, get in _METADATA_ROWS)
+    out = []
+    for name, provenance, get in _METADATA_ROWS:
+        value = get(meta, trust)
+        if value in _ABSENT and _problem(meta, name, provenance):
+            value = 'unavailable'
+        out.append((name, value, provenance))
+    return tuple(out)
 
 
 def _weakest(meta: PeMetadata) -> int:
@@ -452,9 +589,18 @@ def compare_metadata(older: PeMetadata | None, newer: PeMetadata | None, *,
         return (FieldComparison('Version and signing', '', '', 'unavailable',
                                 f'not available in {missing} file', VERSION_SRC),)
     out = []
+    sides = (older, newer)
     for name, provenance, get in _METADATA_ROWS:
         a, b = get(older, trust[0]), get(newer, trust[1])
-        if a == b:
+        problems = [_problem(meta, name, provenance) for meta in sides]
+        if name == 'Signature (embedded)' and not any(problems):
+            problems = _label_problems(sides, [a, b], trust)
+        if any(problems):
+            shown = ('' if why and value in _ABSENT else value for value, why in zip((a, b), problems, strict=True))
+            reason = '; '.join(f'{side} file: {why}' for side, why in zip(('older', 'newer'), problems, strict=True)
+                               if why)
+            out.append(FieldComparison(name, *shown, 'unavailable', reason, provenance))
+        elif a == b:
             out.append(FieldComparison(name, a, b, 'unchanged', 'identical values', provenance))
         else:
             out.append(FieldComparison(name, a, b, 'changed', _metadata_reason(name, older, newer), provenance))
@@ -466,6 +612,9 @@ def compare_metadata(older: PeMetadata | None, newer: PeMetadata | None, *,
 
 def _lead(older: PeMetadata, newer: PeMetadata) -> FieldComparison | None:
     """Both deltas together: a neutral field diff each, a triage lead jointly (never a verdict)."""
+    if any(_problem(meta, name, source) for meta in (older, newer) for name, source in (
+            ('Requested execution level', MANIFEST_SRC), ('Signature (embedded)', SIGNATURE_SRC))):
+        return None
     level = _manifest_value(lambda o: o.execution_level)
     old_level, new_level = level(older, None), level(newer, None)
     if new_level != 'requireAdministrator' or old_level == new_level or newer.signatures or not older.signatures:

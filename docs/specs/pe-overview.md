@@ -145,9 +145,23 @@ says that names shown alike differ in characters that are not displayed. The rec
 its bytes (`name_hex`, `functions_hex`, `names_hex`, `pdb_path_hex`), set only when the displayed text is not exact,
 so no record holds hostile text. These optional fields appear in `PeOverview.to_dict()`, which nothing persists.
 
-An imported DLL or function name that was cut (`name_truncated`) marks its DLL and the import table truncated, so the
-import API delta is `unavailable`: names that differ past the cut would otherwise compare equal. `Imported DLLs` is
-`unavailable`, not `unchanged`, when the listed names are equal and a DLL name was cut (`ImportDll.name_truncated`).
+### Unavailable, never changed or unchanged
+
+A row is `unavailable` when the stage it comes from failed or did not parse on either side, in both
+`compare_overviews` and `compare_metadata`. A value that claims absence (`(none)`, `(not signed)`, `Not signed`) is
+blank for that side; `describe_metadata` shows `unavailable` instead.
+
+- Imports: the API delta's rule for both import rows. A cut DLL or function name marks the table truncated, so names
+  that differ past the cut never compare equal.
+- Sections: every section row and both overlay rows need a complete section list. Overlay rows also need the overlay
+  stage and, when there is an overlay, the certificate table. Packer hints also need the packer stage and every
+  entropy measurement. `PE type` needs a subsystem unless the DLL flag is set. A cut PDB path is not compared.
+- Metadata: a cancelled or non-PE side compares nothing. Version and manifest rows need the whole resource tree; a
+  version resource or manifest that did not parse makes its own rows unavailable. Signature rows need a readable
+  certificate table and, except for adding or removing a signature, completely parsed signatures. A digest that was not
+  computed and a Windows trust probe that did not run are not changes. The combined lead needs both sources.
+- `inspect_metadata` warns `resource_source_unavailable` or `signature_source_unavailable` when the headers could not
+  locate or fully read a source (`unread_sources`); such a file is `partial`, and a cached record is not reused.
 
 ## SectionMap rules
 
