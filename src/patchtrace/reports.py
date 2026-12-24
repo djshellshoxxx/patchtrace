@@ -9,6 +9,7 @@ import re
 import tempfile
 from pathlib import Path
 
+from .diagnostics import redact_credentials
 from .hostile_text import escape_text, is_hostile
 from .models import ComparisonProject, ExportManifest
 
@@ -29,17 +30,14 @@ class _Verbatim(str):
 
 
 def _redact(text: str, verbatim: bool = False) -> str:
-    text = re.sub(r'(?i)\b(?:authorization\s*:\s*bearer|bearer)\s+[^\s,;"\']+', '[REDACTED]', text)
-    text = re.sub(r'(?i)\b(?:api[_-]?key|password|secret|access[_-]?token)\s*[:=]\s*["\']?[^\s,;"\']+',
-                  '[REDACTED]', text)
-    text = re.sub(r'\bsk-[A-Za-z0-9_-]{8,}', '[REDACTED]', text)
+    text = redact_credentials(text, '[REDACTED]', style='code' if verbatim else 'prose')
     if verbatim:
         return text
+    text = re.sub(r'(?i)[a-z][a-z0-9+.-]{0,30}://\[REDACTED\]@[^\s<>"\']*', '[CREDENTIAL URL REDACTED]', text)
     # Windows paths may contain spaces; keep consuming words while a later separator stays in the token.
     text = re.sub(r'(?i)(?:[a-z]:[\\/]|\\\\)[^\s<>"\']*(?:[ \t]+[^\s<>"\'\\/]*[\\/][^\s<>"\']*)*',
                   '[PATH REDACTED]', text)
     text = re.sub(r'(?<![\w:/<])/(?:[^\s/<>"\']+/)*[^\s<>"\']+', '[PATH REDACTED]', text)
-    text = re.sub(r'https?://[^\s/@:]+:[^\s/@]+@[^\s]+', '[CREDENTIAL URL REDACTED]', text)
     return text
 
 

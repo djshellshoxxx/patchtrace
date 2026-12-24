@@ -190,3 +190,23 @@ the review state stay: a reader sees that the pairing is a correction, not why. 
 is an import's note (tool text) and stays. This is the one intended change of v1 bytes, and only for a project that has a
 correction and is exported without notes. The project name and the file names of the two binaries are not notes; they stay
 in every report.
+
+### A-7: one credential rule set (2026-12-24)
+
+The report and the log redactor share `diagnostics.redact_credentials(text, marker, style=...)`; there is no second list.
+The bare shapes are the same for every text: URL userinfo, `--password x`, SAS `sig=` values, GitHub, AWS, `sk-`, Slack and
+JWT values. Header and assignment rules depend on the kind of text, because the log rule hides the rest of the line and a
+report is prose about code:
+
+- `log`: unchanged, whole header values.
+- `prose` (names, notes, conclusions, reasons, findings, errors): `Authorization` with a scheme or a value of credential
+  length, `Cookie` with `name=value` pairs, `api_key`, `access_key`, `secret_key`, `access_token`, `password` and `secret`
+  with any value, `token=value` without a space, `token` with a quoted value or one of 16 or more characters. A comparison
+  (`==`), a function call (`token = OpenProcessToken(...)`), a printf placeholder (`password=%s`) and a sentence ("Missing
+  stack cookie: the ...") stay.
+- `code` (function code, assembly, evidence text): only a string literal, a value inside a literal, or `key=value`
+  without a space. Everything else stays byte for byte.
+
+A hidden value is written as `[REDACTED]`, which `redaction.rules_applied.credential` counts; an address with userinfo is
+written as `[CREDENTIAL URL REDACTED]` as a whole. Redaction works on patterns and is best effort: a secret that has none
+of these forms stays.
