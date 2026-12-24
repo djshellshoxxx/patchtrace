@@ -11,7 +11,8 @@ round-robin, so a plan is a pure function of (seed, subset, repository files). `
 with a per-case timeout and writes `shard-<i>.json`: label metadata, feature tables and aggregate metrics only, never an
 image, binary or function table. The engine evaluation scores every pair of the shard in one command, so it has its own
 budget. `merge` folds shard files into one `tier-r-report/1` document (+ provenance file and a Markdown rendering) and
-fails loudly on missing, duplicate, foreign or inconsistent shards.
+fails loudly on missing, duplicate, foreign or inconsistent shards. With `run-shard --collect-artifacts` the scored labels
+and normalized outputs travel beside the shard file, and `merge --artifacts` turns them into feature rows for training.
 
 Only our own synthetic suites and permissively licensed pinned sources are accepted. Anything Microsoft-derived (Tier W
 paths, Windows component names, Winbindex/msdl) is refused at plan time, before a command and before a write.
@@ -59,6 +60,7 @@ EVAL_JOBS = 4                         # engine processes at once, never more tha
 MAX_SHARD_BYTES = 8 * 1024 * 1024
 OK, FINDINGS, USAGE, BLOCKED = 0, 1, 2, 3
 SMOKE_SUITE = '_template/tiny'
+ARTIFACTS_ROW = 'evaluate:training-artifacts'
 # Result keys that could carry code or per-function tables never leave a shard.
 DROP_KEYS = frozenset({'functions', 'image', 'images', 'binary', 'binaries', 'bytes', 'content', 'base64', 'blob',
                        'pe', 'pdb'})
@@ -407,6 +409,27 @@ def _classify(rc: int | None, reason: str | None, summary: dict | None = None, *
     return status
 
 
+def _outside_tier_w(out: Path) -> Path:
+    out = Path(out)
+    if 'tier-w' in out.resolve().parts:
+        raise ShardError('refused: output inside a tier-w directory')
+    return out
+
+
+def _export_artifacts(evaluated: dict[str, list[dict]], store: Path, dest: Path, log) -> dict:
+    """The shard row of the label/output export. A failure is a failed row, so the aggregate results are not lost."""
+    from . import training_artifacts as TA
+    row = {'id': ARTIFACTS_ROW, 'status': 'ok', 'reason': None, 'digest': None}
+    if not evaluated:
+        return {**row, 'status': 'skipped', 'reason': 'no finalized evaluation report'}
+    try:
+        TA.export_shard(evaluated, store, dest, refuse_microsoft)
+    except (ValueError, OSError) as exc:
+        row.update(status='failed', reason=' '.join(str(exc).split())[:REASON_CHARS])
+        _report_problem(ARTIFACTS_ROW, 'failed', row['reason'], '', log)
+    return row
+
+
 def _report_problem(case_id: str, status: str, detail: str | None, stderr: str, log) -> None:
     """Print one reason line and a bounded stderr tail to the job log (never into the shard JSON)."""
     label = 'BLOCKED' if status == 'blocked' else status.upper()
@@ -419,9 +442,11 @@ def _report_problem(case_id: str, status: str, detail: str | None, stderr: str, 
 def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner: Runner | None = None,
               python: str | None = None, scratch: Path | None = None, engines: Sequence[str] | None = None,
               verify_plan: bool = True, log: Callable[[str], None] | None = None,
-              eval_timeout: int | None = None) -> dict:
+              eval_timeout: int | None = None, artifacts_dir: Path | None = None) -> dict:
     if eval_timeout is not None and eval_timeout <= 0:
         raise ShardError('--eval-timeout must be a positive number of seconds')
+    if artifacts_dir is not None:
+        artifacts_dir = _outside_tier_w(artifacts_dir)
     runner = runner or default_runner       # looked up at call time so tests and callers can substitute it
     log = log or (lambda text: print(text, file=sys.stderr, flush=True))
     entry = next((s for s in plan['shards'] if s['shard'] == shard), None)
@@ -438,6 +463,7 @@ def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner:
         labels: list = []
         features: list = []
         reports: list = []
+        evaluated: dict[str, list[dict]] = {}
         results = []
         for case_id, steps in steps_by_case:
             status, detail, summary = 'ok', None, None
@@ -470,9 +496,12 @@ def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner:
             budget = evaluation_budget(timeout, len(built), eval_timeout)
             jobs = str(max(1, min(EVAL_JOBS, os.cpu_count() or 1)))
             for engine in engines:
-                rc, out, reason, err = _call(runner, [py, '-m', 'tools.calibration.tier_r', 'evaluate', '--engine',
-                                                      engine, '--symbols', 'hidden', '--jobs', jobs],
-                                              budget, env)
+                argv = [py, '-m', 'tools.calibration.tier_r', 'evaluate', '--engine', engine, '--symbols', 'hidden',
+                        '--jobs', jobs]
+                if artifacts_dir is not None:
+                    argv += ['--outputs', str(scope / 'known-answer' / 'outputs' / engine)]
+                rc, out, reason, err = _call(runner, argv, budget, env)
+                known = len(reports)
                 if rc is None:
                     reason = f'{reason} ({len(built)} pairs)'
                 parsed = _summary(out)
@@ -489,6 +518,10 @@ def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner:
                     detail = failure_reason(rc, reason, parsed, err)
                     _report_problem(f'evaluate:{engine}', status, detail, err, log)
                 results.append({'id': f'evaluate:{engine}', 'status': status, 'reason': detail, 'digest': None})
+                if reports[known:] or status in ('ok', 'findings'):
+                    evaluated[engine] = reports[known:]
+        if artifacts_dir is not None:
+            results.append(_export_artifacts(evaluated, scope / 'known-answer', artifacts_dir, log))
     doc = {'contract': SHARD_CONTRACT, 'shard': shard, 'of': plan['of'], 'seed': plan['seed'],
            'plan_sha256': plan['plan_sha256'], 'subset': plan['subset'], 'engines': engines,
            'cases': results, 'labels': sorted(labels, key=canonical_json), 'features': sorted(features, key=canonical_json),
@@ -499,9 +532,7 @@ def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner:
 
 
 def write_shard(doc: dict, out: Path) -> Path:
-    out = Path(out)
-    if 'tier-w' in out.resolve().parts:
-        raise ShardError('refused: output inside a tier-w directory')
+    out = _outside_tier_w(out)
     out.mkdir(parents=True, exist_ok=True)
     data = (json.dumps(doc, sort_keys=True, indent=1, allow_nan=False) + '\n').encode()
     if len(data) > MAX_SHARD_BYTES:
@@ -597,8 +628,9 @@ def load_shards(directory: Path, *, plan: dict | None = None) -> list[dict]:
     return sorted(docs, key=lambda d: d['shard'])
 
 
-def merge(docs: list[dict]) -> tuple[dict, dict]:
-    """(tier-r-report/1 aggregate, tier-r-merge/1 provenance). Both carry deterministic digests."""
+def merge(docs: list[dict], feature_rows: Sequence[dict] = ()) -> tuple[dict, dict]:
+    """(tier-r-report/1 aggregate, tier-r-merge/1 provenance). Both carry deterministic digests. `feature_rows` are the
+    documents built from the shards' verified label and output sets; they join `features` of the provenance."""
     reports = [r for d in docs for r in d['reports']]
     inputs: dict[str, dict] = {}
     pairs: dict[tuple[str, str], dict] = {}
@@ -659,7 +691,7 @@ def merge(docs: list[dict]) -> tuple[dict, dict]:
             'cases': sorted(({'id': c['id'], 'status': c['status'], 'reason': c['reason']}
                              for d in docs for c in d['cases']), key=lambda c: c['id']),
             'failing_cases': failing, 'labels': sorted((x for d in docs for x in d['labels']), key=canonical_json),
-            'features': sorted((x for d in docs for x in d['features']), key=canonical_json),
+            'features': sorted((*(x for d in docs for x in d['features']), *feature_rows), key=canonical_json),
             'report_sha256': report['report_sha256']}
     prov['merge_sha256'] = digest(prov, 'merge_sha256')
     return report, prov
@@ -691,9 +723,7 @@ def render_markdown(report: dict, prov: dict) -> str:
 
 
 def write_merge(report: dict, prov: dict, out: Path) -> list[Path]:
-    out = Path(out)
-    if 'tier-w' in out.resolve().parts:
-        raise ShardError('refused: output inside a tier-w directory')
+    out = _outside_tier_w(out)
     out.mkdir(parents=True, exist_ok=True)
     paths = []
     for name, data in (('tier-r-aggregate.json', report), ('tier-r-merge.json', prov)):
@@ -739,9 +769,14 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument('--eval-timeout', type=int,
                    help=f'seconds per engine evaluation (default: {EVAL_PAIR_SECONDS} per built pair, at least --timeout)')
     r.add_argument('--out', type=Path, required=True)
+    r.add_argument('--collect-artifacts', action='store_true',
+                   help='also write the scored labels and normalized outputs to <out>/training/shard-<i>')
     m = sub.add_parser('merge', help='fold shard files into one tier-r-report/1')
     m.add_argument('--in', dest='src', type=Path, required=True)
     m.add_argument('--plan', type=Path)
+    m.add_argument('--artifacts', type=Path,
+                   help='folder of the shard-<i> sets from --collect-artifacts: verify them against the shard reports and '
+                        'add their feature rows to tier-r-merge.json')
     m.add_argument('--out', type=Path, required=True)
     return ap
 
@@ -774,8 +809,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return OK
         if args.cmd == 'run-shard':
             plan = _plan_from_args(args)
+            sets = args.out / 'training' / f'shard-{args.shard}' if args.collect_artifacts else None
             doc = run_shard(plan, args.shard, timeout=args.timeout, eval_timeout=args.eval_timeout,
-                            verify_plan=args.plan is not None)
+                            verify_plan=args.plan is not None, artifacts_dir=sets)
             path = write_shard(doc, args.out)
             bad = [c['id'] for c in doc['cases'] if c['status'] in ('failed', 'timeout')]
             blocked = [c['id'] for c in doc['cases'] if c['status'] == 'blocked']
@@ -783,10 +819,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                               'failed': bad, 'blocked': blocked, 'shard_sha256': doc['shard_sha256']}, sort_keys=True))
             return FINDINGS if bad else (BLOCKED if blocked else OK)
         plan = json.loads(args.plan.read_text(encoding='utf-8')) if args.plan else None
-        report, prov = merge(load_shards(args.src, plan=plan))
+        docs, rows = load_shards(args.src, plan=plan), []
+        if args.artifacts is not None:
+            from . import training_artifacts as TA
+            rows = TA.feature_rows(docs, args.artifacts, refuse_microsoft)
+        report, prov = merge(docs, rows)
         write_merge(report, prov, args.out)
         print(json.dumps({'report_sha256': report['report_sha256'], 'merge_sha256': prov['merge_sha256'],
-                          'shards': len(prov['shards']), 'failing_cases': len(prov['failing_cases'])}, sort_keys=True))
+                          'shards': len(prov['shards']), 'failing_cases': len(prov['failing_cases']),
+                          'feature_documents': len(prov['features'])}, sort_keys=True))
         return FINDINGS if prov['failing_cases'] else OK
     except (ShardError, ValueError, OSError) as exc:
         print(f'tier_r.shard: {exc}', file=sys.stderr)
