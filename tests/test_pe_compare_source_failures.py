@@ -26,7 +26,7 @@ from patchtrace.pe_overview import metadata as metadata_module
 from patchtrace.pe_overview import signing_view as sv
 from patchtrace.pe_overview.compare import LEAD_FIELD, compare_metadata, describe_metadata
 from patchtrace.pe_overview.metadata import PeMetadata, inspect_metadata
-from patchtrace.pe_overview.models import PeWarning
+from patchtrace.pe_overview.models import ImportsInfo, PeWarning
 from patchtrace.service import ProjectService
 
 VERSION = ('File version (fixed)', 'Product version (fixed)', 'FileVersion string', 'ProductVersion string',
@@ -293,3 +293,10 @@ def test_digest_from_an_incomplete_section_list_is_not_compared(tmp_path):
     assert found['Signer subject'].status == 'unchanged'
     unsigned = meta(tmp_path, meta_pe(signed=False)[0], 'u.bin')
     assert by_field(compare_metadata(cut, unsigned))['Signature (embedded)'].reason == 'signature removed'
+
+
+def test_missing_and_empty_import_directory_are_not_a_hidden_name_change(tmp_path):
+    older = parse(tmp_path, build_pe(PeSpec()))
+    assert older.imports is None
+    found = by_field(compare_overviews(older, replace(older, imports=ImportsInfo(dlls=(), total_dlls=0, total_functions=0, truncated=False))))
+    assert found['Imported DLLs'].status != 'changed'

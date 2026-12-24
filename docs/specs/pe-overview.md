@@ -102,7 +102,8 @@ code, the first.
 - Overlay: bytes after the last section raw end, excluding the certificate table (which is a file-offset
   directory, not an RVA, and not overlay).
 - Certificate table: presence, offset, size, `WIN_CERTIFICATE` headers. `signature_status` is always
-  `not_verified` in the overview; presence of a table is never validity.
+  `not_verified` in the overview; presence of a table is never validity. An all-zero tail of at most
+  4096 bytes after the last entry is padding, not an invalid entry.
 - Debug: CodeView `RSDS` (GUID, age, bounded PDB path) when safely parseable.
 - Packer hints: section-name and layout evidence with `confidence` `low` or `medium` and an evidence
   string. Entropy alone never produces a compression claim (only a low-confidence "high entropy

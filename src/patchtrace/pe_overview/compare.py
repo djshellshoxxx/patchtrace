@@ -142,7 +142,8 @@ _IDENTITIES: dict[str, Callable[[PeOverview], Any]] = {
     **dict.fromkeys(('Section names', 'Section sizes (virtual/raw)', RVA_FIELD, RAW_FIELD, CHARS_FIELD),
                     _exact_sections),
     WX_FIELD: lambda ov: [k for k, s in (_sections(ov) or {}).items() if _is_wx(s)],
-    'Imported DLLs': _dll_names,
+    # no directory and an empty directory both display as (none): neither hides a name
+    'Imported DLLs': lambda ov: _dll_names(ov) or [],
     'PDB path': _exact_pdb_path,
 }
 
