@@ -72,7 +72,7 @@ Projects, evidence, notes and reports are ordinary files and a SQLite database i
 ## Known gaps (do not rely on these yet)
 
 - **No product-wide offline switch.** Offline is the default only because every request needs consent.
-- **Ghidra's own network use** is outside PatchTrace's control, and it is not verified that `--no-symbols` stops every symbol-server access. With default settings (`restrict_env` off) Ghidriff inherits your full environment, including proxy variables and tokens; the restricted allow-list is used in bundle mode or when enabled, and is not yet validated by a native Windows run.
+- **Ghidra's own network use** is outside PatchTrace's control, and it is not verified that `--no-symbols` stops every symbol-server access. By default (`restrict_env` on) Ghidriff gets a restricted allow-list environment. It inherits your full environment, including proxy variables and tokens, only if you turn that off or set `PATCHTRACE_CHILD_ENV=inherit`; bundle mode always restricts. A native Windows qualification of the allow-list is not recorded here.
 - **Redaction is pattern based, best effort.** Five more credential shapes were added after the audit (REDACT-2), but read a log before sharing it.
 - The CLI names the Azure blob host only once a download starts, not in the consent step (SPEC-42 F4).
 - Consent tests are missing for the calibration download tool and the tier-R git fetch tool, and for "an accepted AI send transmits exactly the preview" (SPEC-42 F2, F3, F5).
