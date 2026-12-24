@@ -13,11 +13,14 @@ import os
 import sqlite3
 import stat
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from ..enrichment.identity import parse_address
 from ..models import ComparisonProject
+from ..normalization import raw_orientation
 from ..persistence import strict_json
 from .contracts import MAX_BUILDS, BuildRef, Chain, NwayError, PairRef, Series
 from .graph import external_limitations, extract_chains, series_id, validate_builds, validate_pair
@@ -59,7 +62,8 @@ def current_run_id(project: ComparisonProject) -> str | None:
 
 
 def read_raw_matches(path: Path, project: ComparisonProject) -> tuple[dict | None, tuple[str, ...]]:
-    """The upstream `matches` object of the current completed run's preserved raw JSON.
+    """The upstream `matches` object of the current completed run's preserved raw JSON, older to newer as the project
+    is oriented now (SPEC-09 s3): inverted when the project was swapped after the run, None when the raw is of other inputs.
 
     The preserved file is verified against the run's recorded SHA-256 before it is trusted;
     a missing `matches` key only means no unchanged-pair edges, which is noted, not fatal.
@@ -95,7 +99,47 @@ def read_raw_matches(path: Path, project: ComparisonProject) -> tuple[dict | Non
         return None, ('raw output has no matches section; unchanged functions have no edges',)
     if not isinstance(matches, dict):
         raise NwayError('PT-NWAY-PAIR', f'{Path(path).name}: raw matches section must be an object')
-    return matches, external_limitations(matches)
+    sides = {a.side: a.sha256 for a in project.artifacts}
+    orientation = raw_orientation(raw, sides['older'], sides['newer'])
+    if orientation == 'mismatch':
+        return None, ('raw output names other input files than this project; its matches are not used and unchanged '
+                      'functions have no edges',)
+    notes = external_limitations(matches)
+    if orientation == 'crosswise':
+        return _inverted(matches), (*notes, 'project was swapped after the run; the raw matches are read from the '
+                                    'side that is now older')
+    if orientation == 'unverified':
+        notes = (*notes, 'raw output does not name its two inputs; its matches are read in the recorded order')
+    return matches, notes
+
+
+def _inverted(matches: dict) -> dict:
+    """The two relation tables keyed by their targets, for a project swapped after the run. An address entry with an
+    EXTERNAL end is left out: every reader skips it whole, which its inverted halves would no longer show. Addresses
+    were validated by `external_limitations`; a malformed name table is returned as it is, for its reader to reject."""
+    out: dict = {}
+    if (names := matches.get('name_matches')) is not None:
+        out['name_matches'] = _invert(names, lambda text: text) if _is_relation_table(names) else names
+    usable = {old: targets for old, targets in matches['address_matches'].items()
+              if None not in (parse_address(old), *(parse_address(new) for new, _ in targets))}
+    out['address_matches'] = _invert(usable, parse_address)
+    return out
+
+
+def _is_relation_table(table: object) -> bool:
+    """Whether `table` is {source: [[target, [match types]]]}, the shape of both upstream relation tables."""
+    return isinstance(table, dict) and all(isinstance(targets, list) and all(
+        isinstance(t, list) and len(t) == 2 and isinstance(t[0], str) and isinstance(t[1], list)
+        and all(isinstance(kind, str) for kind in t[1]) for t in targets) for targets in table.values())
+
+
+def _invert(table: dict, identity: Callable[[str], object]) -> dict:
+    out: dict = {}
+    keys: dict = {}  # one key per function, even when the document spells its address in two ways
+    for old, targets in table.items():
+        for new, kinds in targets:
+            out.setdefault(keys.setdefault(identity(new), new), []).append([old, kinds])
+    return out
 
 
 def pair_ref(root: Path, path: Path, project: ComparisonProject, from_ordinal: int, to_ordinal: int,

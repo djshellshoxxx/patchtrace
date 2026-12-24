@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 from collections.abc import Hashable, Iterable
+from typing import Literal
 
 from .enrichment.identity import parse_address
 from .models import ComparisonProject, FunctionMatch, FunctionRecord
@@ -40,6 +41,29 @@ def verify_diff_identity(raw: dict, project: ComparisonProject) -> None:
         expected = next(a.sha256 for a in project.artifacts if a.side == side)
         if any(value.lower() != expected for value in hashes):
             raise ValueError(f'PT-SCHEMA: {side} diff input hash does not match this project')
+
+
+def _recorded_input(raw: object, key: str) -> str | None:
+    """The one input SHA-256 the document records under `key`, or None when it is absent or contradictory."""
+    meta = raw.get(key) if isinstance(raw, dict) else None
+    hashes = [meta[k] for k in HASH_KEYS if k in meta] if isinstance(meta, dict) else []
+    if not hashes or any(not isinstance(value, str) for value in hashes):
+        return None
+    found = {value.lower() for value in hashes}
+    return found.pop() if len(found) == 1 else None
+
+
+def raw_orientation(raw: object, older_sha256: str, newer_sha256: str) -> Literal['forward', 'crosswise',
+                                                                                  'unverified', 'mismatch']:
+    """How a preserved document lies against the project's current input SHA-256 (the A-28 rule; the unified Ghidriff
+    adapter has its own copy because nothing outside `unified` may import it). `crosswise`: the project was swapped
+    after the run, so everything the document calls old is now newer. `unverified`: it does not name both inputs."""
+    recorded = (_recorded_input(raw, 'old_meta'), _recorded_input(raw, 'new_meta'))
+    if None in recorded:
+        return 'unverified'
+    if recorded == (older_sha256, newer_sha256):
+        return 'forward'
+    return 'crosswise' if recorded == (newer_sha256, older_sha256) else 'mismatch'
 
 
 def relation_groups(pairs: Iterable[tuple[Hashable, Hashable]]) -> list[list[tuple]]:
