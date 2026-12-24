@@ -389,6 +389,8 @@ class KbService:
         lines += [f'SUPERSEDED_BY: {s["kb"]} (vendor-stated)  {s["product"]}' for s in result['superseded_by']]
         lines += [f'Disputed: {e["kb"]}  {e["cve"]}  {e["product"]}  {e["label"]}' for e in result['disputed']]
         lines += contradicted
+        if result['edges'] or result['disputed']:
+            lines += [w for w in warnings if w.startswith('REVISION_ORDER_UNKNOWN:')]
         lines += [f'Mentioned only: {e["cve"]} (advisory text, not a remediation)' for e in result['mention_only']]
         if len(scopes) > 1 and not product:
             lines.append(TEXT_KB6)

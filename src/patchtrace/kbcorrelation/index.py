@@ -10,15 +10,19 @@ Honest answers:
   stated as `cached_corpus` with its digest); "not observed" is the strongest negative, and an empty result under
   partial coverage is `partial`, never "this KB has no CVEs";
 * `edges` are vendor-remediation / vendor-association rows only. Mention-only rows (a KB named in a known-issue
-  text) and disputed rows (a negative product status contradicts the fix) are listed apart; neither counts as a fix.
+  text) and disputed rows (a negative product status or a competing revision contradicts the fix) are listed apart;
+  neither counts as a fix.
   The negative status may come from another active document: `status_conflicts` then names both;
 * a revised document replaces an older one for the same release month (or CSAF tracking id) as the *active*
-  revision; the older snapshot stays in the index and is reported as `superseded`, never silently dropped;
+  revision; the older snapshot stays in the index and is reported as `superseded`, never silently dropped. Revisions
+  whose order is unknown (no readable date, or equal dates, and no usable revision number) all stay active, and two
+  files of one CSAF revision (equal date and number) are named as such;
 * edges are product-scoped: a `scope_id` filter leaves other scopes out and reports how many, with no cross-join.
 """
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -34,7 +38,7 @@ from .contracts import (
     domain_id,
 )
 from .ids import canonical_kb, cve_sort_key, is_cve, kb_sort_key
-from .products import merge_scopes
+from .products import merge_scopes, safe_label
 from .sources.cvrf import DIALECT_MSRC, StatusRow
 from .sources.importer import ImportedDocument
 from .sources.scope import (
@@ -83,6 +87,7 @@ class TimelineEntry:
     kbs: tuple[str, ...]
     relations: tuple[str, ...]
     status_values: tuple[str, ...]
+    date_known: bool = True
 
 
 @dataclass(frozen=True)
@@ -146,12 +151,22 @@ def _group_key(doc: ImportedDocument) -> tuple:
     return (s.kind, doc.publisher, doc.tracking_id) if doc.tracking_id else (s.kind, None, s.doc_id)
 
 
-def _instant(value: str | None) -> datetime:
-    """The UTC instant of a stored release timestamp; the earliest instant when absent or unreadable."""
+def _group_label(doc: ImportedDocument) -> str:
+    """How a message names the group of revisions a document belongs to: its release month or its tracking id."""
+    return doc.source.release_id or safe_label(doc.tracking_id or doc.source.doc_id)
+
+
+def _known_instant(value: str | None) -> datetime | None:
+    """The UTC instant of a stored release timestamp; None when absent or unreadable, which is not "oldest"."""
     try:
-        return datetime.fromisoformat(value).astimezone(UTC) if value else datetime.min.replace(tzinfo=UTC)
+        return datetime.fromisoformat(value).astimezone(UTC) if value else None
     except (ValueError, OverflowError):
-        return datetime.min.replace(tzinfo=UTC)
+        return None
+
+
+def _instant(value: str | None) -> datetime:
+    """A sort key only: the earliest instant when absent or unreadable."""
+    return _known_instant(value) or datetime.min.replace(tzinfo=UTC)
 
 
 _VERSION_TEXT = re.compile(r'([0-9]+)(?:\.([0-9]+)\.([0-9]+))?(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?')
@@ -159,7 +174,7 @@ _VERSION_TEXT = re.compile(r'([0-9]+)(?:\.([0-9]+)\.([0-9]+))?(-[0-9A-Za-z.-]+)?
 
 def _revision_order(text: str | None) -> tuple[int, ...]:
     """CSAF ``version`` precedence (an integer, or SemVer where a pre-release sorts before its release); text that is
-    neither orders before everything."""
+    neither gives no order, ``()``."""
     match = _VERSION_TEXT.fullmatch(text) if text else None
     if match is None:
         return ()
@@ -168,10 +183,26 @@ def _revision_order(text: str | None) -> tuple[int, ...]:
 
 
 def _revision_key(doc: ImportedDocument) -> tuple:
-    """Newer release instant wins, then the higher document revision, ties by document id. Instants, not strings:
-    '...00.5Z' sorted before '...00Z' and '10:00+05:00' after '08:00Z' as text (issue #105 BUG-KBC-6). Two revisions
-    may share a release instant, and the document id then picked the older one (audit KBA-03)."""
+    """Release instant, then revision number, then document id. Instants, not strings: '...00.5Z' sorted before
+    '...00Z' and '10:00+05:00' after '08:00Z' as text (issue #105 BUG-KBC-6, audit KBA-03). A total order for counting
+    one logical document per group; it puts an unknown date first, so it admits no claim on its own."""
     return (_instant(doc.source.current_release_date), _revision_order(doc.revision), doc.source.doc_id)
+
+
+def _newest_revisions(docs: list[ImportedDocument]) -> list[ImportedDocument]:
+    """The revisions of one group that nothing shows to be replaced: one, or several when their order is unknown.
+
+    The newest release instant wins. Revisions that share it and revisions without a readable instant are then ordered
+    by the CSAF revision number, if each of them states one. Snapshots with the same readable instant and the same
+    number are one revision to their publisher: one of them stands for it, and lookups say this is not an order."""
+    instants = {d.doc_id: _known_instant(d.source.current_release_date) for d in docs}
+    newest = max((i for i in instants.values() if i is not None), default=None)
+    open_ = [d for d in docs if instants[d.doc_id] in (None, newest)]
+    orders = {d.doc_id: _revision_order(d.revision) if d.source.kind == 'csaf' else () for d in open_}
+    if not all(orders.values()):
+        return open_
+    top = [d for d in open_ if orders[d.doc_id] == max(orders.values())]
+    return top if any(instants[d.doc_id] is None for d in top) else [max(top, key=_revision_key)]
 
 
 def _native_revision_ambiguous(docs: list[ImportedDocument]) -> bool:
@@ -185,8 +216,11 @@ def _native_revision_ambiguous(docs: list[ImportedDocument]) -> bool:
     return sum(_instant(d.source.current_release_date) == newest for d in docs) > 1
 
 
-def _revision_heads(documents: Iterable[ImportedDocument]) -> frozenset[str]:
-    """Logical revision heads within a population; only full-index heads admit current claims."""
+def _revision_heads(documents: Iterable[ImportedDocument], *, counting: bool = False) -> frozenset[str]:
+    """Logical revision heads within a population; only full-index heads admit current claims.
+
+    ``counting`` names one document per group for a coverage receipt, exactly as receipts have always been written:
+    a stored receipt is compared with this count and would be refused if an unknown order changed it."""
     groups: dict[tuple, list[ImportedDocument]] = {}
     for doc in documents:
         groups.setdefault(_group_key(doc), []).append(doc)
@@ -195,7 +229,7 @@ def _revision_heads(documents: Iterable[ImportedDocument]) -> frozenset[str]:
         if _native_revision_ambiguous(docs):
             heads.update(d.doc_id for d in docs)
         else:
-            heads.add(max(docs, key=_revision_key).doc_id)
+            heads.update(d.doc_id for d in ([max(docs, key=_revision_key)] if counting else _newest_revisions(docs)))
     return frozenset(heads)
 
 
@@ -338,24 +372,24 @@ class ReverseIndex:
         return tuple(sorted(self._docs.values(), key=key))
 
     def active_ids(self) -> frozenset[str]:
-        """Newest comparable vendor instant; native unknown/tied revisions remain active, never hash-ordered."""
+        """The newest revision of each group; revisions whose order is unknown all remain active, never hash-ordered."""
         return _revision_heads(self._docs.values())
 
-    def _revision_conflicts(self, active: frozenset[str]) -> tuple[set[tuple], set[str]]:
-        """Disputed edge keys and ambiguous months across ALL current source inputs."""
-        groups: dict[str, list[ImportedDocument]] = {}
+    def _revision_conflicts(self, active: frozenset[str]) -> tuple[set[tuple], dict[tuple, str]]:
+        """Disputed edge keys, and the label of every group with several active revisions, across ALL source inputs."""
+        groups: dict[tuple, list[ImportedDocument]] = {}
         for doc in self._docs.values():
-            if doc.doc_id in active and doc.source.release_id:
-                groups.setdefault(doc.source.release_id, []).append(doc)
-        conflicted, ambiguous = set(), set()
-        for month, docs in groups.items():
-            if not _native_revision_ambiguous(docs):
+            if doc.doc_id in active:
+                groups.setdefault(_group_key(doc), []).append(doc)
+        conflicted, ambiguous = set(), {}
+        for group, docs in groups.items():
+            if len(docs) < 2:
                 continue
-            ambiguous.add(month)
+            ambiguous[group] = _group_label(docs[0])
             per_doc = [{(edge.kb, edge.cve, edge.scope_id, edge.relation) for edge in doc.edges
                         if edge.relation in REMEDIATION_RELATIONS} for doc in docs]
-            all_keys = set.union(*per_doc) if per_doc else set()
-            conflicted.update((month, *key) for key in all_keys if any(key not in rows for rows in per_doc))
+            all_keys = set.union(*per_doc)
+            conflicted.update((group, *key) for key in all_keys if any(key not in rows for rows in per_doc))
         return conflicted, ambiguous
 
     def _negative_statuses(self, active: frozenset[str]) -> dict[tuple[str, str], tuple[NegativeStatus, ...]]:
@@ -379,9 +413,10 @@ class ReverseIndex:
         if edge.relation not in REMEDIATION_RELATIONS:
             return edge, None
         ids = []
-        if (doc.source.release_id or '', edge.kb, edge.cve, edge.scope_id, edge.relation) in conflicted:
+        if (_group_key(doc), edge.kb, edge.cve, edge.scope_id, edge.relation) in conflicted:
+            advisory = {} if doc.source.release_id else {'publisher': doc.publisher, 'tracking_id': doc.tracking_id}
             ids.append(domain_id('kbc.revision-conflict', 1, {
-                'release_id': edge.release_id, 'kb': edge.kb, 'cve': edge.cve, 'scope_id': edge.scope_id}))
+                'release_id': edge.release_id, 'kb': edge.kb, 'cve': edge.cve, 'scope_id': edge.scope_id, **advisory}))
         against = tuple(s for s in negatives.get((edge.cve, edge.scope_id), ()) if s.doc_id != doc.doc_id)
         if against:
             ids.append(domain_id('kbc.status-conflict', 1, {
@@ -430,7 +465,7 @@ class ReverseIndex:
             picked = [d for d in docs if d.doc_id in named]
             # Reproduce the saved population's logical-document accounting, not
             # claim admission. active_ids() and revision conflicts remain global.
-            inspected_heads = _revision_heads(picked)
+            inspected_heads = _revision_heads(picked, counting=True)
             requested = {_label(d) for d in picked if d.doc_id in inspected_heads} | (named - self._docs.keys())
         inspected = set()
         for d in picked:
@@ -477,11 +512,16 @@ class ReverseIndex:
         active = self.active_ids()
         chosen: list[KbCveEdge] = []
         old: list[KbCveEdge] = []
-        selected_months = {doc.source.release_id for doc in picked if doc.source.release_id}
+        selected_groups = {_group_key(doc) for doc in picked}
         conflicted_keys, ambiguous = self._revision_conflicts(active)
-        revision_conflicts = {(month, cve, kb, product) for month, kb, cve, product, _relation in conflicted_keys
-                              if month in selected_months and (scope_id is None or product == scope_id)
+        revision_conflicts = {(ambiguous[group], cve, kb, product)
+                              for group, kb, cve, product, _relation in conflicted_keys
+                              if group in selected_groups and (scope_id is None or product == scope_id)
                               and ((query_kind == 'cve' and cve == query) or (query_kind == 'kb' and kb == query))}
+        stated = Counter((_group_key(d), *_revision_key(d)[:2]) for d in self._docs.values())
+        ordered = selected_groups - ambiguous.keys()
+        same = sorted(_group_label(d) for d in self._docs.values() if d.doc_id in active and d.source.kind == 'csaf'
+                      and _group_key(d) in ordered and stated[_group_key(d), *_revision_key(d)[:2]] > 1)
         negatives = self._negative_statuses(active)
         status_conflicts: list[StatusConflict] = []
         for doc in picked:
@@ -523,10 +563,10 @@ class ReverseIndex:
                       superseded=superseded, scopes=scopes, excluded=tuple(sorted(excluded.items())),
                       cards=cards if query_kind == 'cve' else (), card_doc_ids=card_doc_ids,
                       warnings=self._warnings(coverage, picked, edges, mention, disputed, superseded, status, named_old,
-                                              bool(ambiguous & selected_months))
-                      + tuple(f'REVISION_EDGE_CONFLICT: {month} has competing snapshots for {cve} {kb}; '
+                                              sorted(ambiguous[g] for g in ambiguous.keys() & selected_groups), same)
+                      + tuple(f'REVISION_EDGE_CONFLICT: {label} has competing snapshots for {cve} {kb}; '
                               'the applicability is disputed and is not presented as current'
-                              for month, cve, kb, _scope in sorted(revision_conflicts))
+                              for label, cve, kb, _scope in sorted(revision_conflicts))
                       + _status_conflict_warnings(status_conflicts) + card_warnings + cycles,
                       status_conflicts=tuple(status_conflicts), superseded_by=superseded_by)
 
@@ -547,7 +587,7 @@ class ReverseIndex:
 
     @staticmethod
     def _warnings(coverage, picked, edges, mention, disputed, superseded, status, named_old=(),
-                  revision_unknown=False) -> tuple[str, ...]:
+                  unordered=(), same=()) -> tuple[str, ...]:
         out = []
         if status == 'partial':
             out.append('PARTIAL: some requested documents are not loaded or unreadable; absence proves nothing')
@@ -563,7 +603,8 @@ class ReverseIndex:
         if status == 'not_observed' and mention:
             out.append('MENTION_ONLY: the KB appears only in known-issue text, which is not a remediation')
         if disputed:
-            out.append('DISPUTED: a negative product status contradicts the fix; the row is left out of leads')
+            out.append('DISPUTED: a negative product status or another active revision contradicts the fix; the row is '
+                       'left out of leads')
         if superseded:
             out.append('SUPERSEDED: older revisions of a loaded document are retained and listed apart')
         if named_old:
@@ -571,16 +612,24 @@ class ReverseIndex:
             names = ', '.join(named_old[:5]) + (f' and {len(named_old) - 5} more' if len(named_old) > 5 else '')
             out.append(f'NAMED_SUPERSEDED: {names}. Matching rows in these selected sources are superseded in '
                        'the loaded index and excluded from active results.')
-        if revision_unknown:
-            out.append('REVISION_ORDER_UNKNOWN: native revision instants are missing or tied; snapshots remain '
-                       'active without a newest-revision claim')
+        def named(labels):
+            return ', '.join(labels[:3]) + (f' and {len(labels) - 3} more' if len(labels) > 3 else '')
+
+        if same:
+            out.append(f'REVISION_ORDER_UNKNOWN: {named(same)}: different loaded files state the same date and revision '
+                       'number; one is used and the others are listed as superseded, which is not a known order')
+        if unordered:
+            out.append(f'REVISION_ORDER_UNKNOWN: {named(unordered)}: the release dates of the loaded revisions are missing, '
+                       'unreadable or equal, and no usable revision number orders them; all of them remain active '
+                       'without a newest-revision claim')
         out.append(REVISION_LAG_NOTE[0].upper() + REVISION_LAG_NOTE[1:])
         return tuple(out)
 
     # ------------------------------------------------------------------------------------------ timeline
 
     def timeline(self, cve: str, scope_id: str) -> tuple[TimelineEntry, ...]:
-        """Every loaded revision that says something about this CVE and product scope, oldest first (S15)."""
+        """Every loaded revision that says something about this CVE and product scope, oldest first (S15). Revisions
+        without a readable date come last with ``date_known`` False: their place in the order is unknown."""
         active = self.active_ids()
         out = []
         for doc in self.documents:
@@ -593,8 +642,10 @@ class ReverseIndex:
                 current_release_date=doc.source.current_release_date, active=doc.doc_id in active,
                 kbs=tuple(sorted({e.kb for e in edges}, key=kb_sort_key)),
                 relations=tuple(sorted({e.relation for e in edges})),
-                status_values=tuple(sorted({s.value for s in statuses}))))
-        return tuple(sorted(out, key=lambda t: (_instant(t.current_release_date), t.release_id or '', t.doc_id)))
+                status_values=tuple(sorted({s.value for s in statuses})),
+                date_known=_known_instant(doc.source.current_release_date) is not None))
+        return tuple(sorted(out, key=lambda t: (not t.date_known, _instant(t.current_release_date),
+                                                t.release_id or '', t.doc_id)))
 
     def status_rows(self, cve: str) -> tuple[StatusRow, ...]:
         active = self.active_ids()

@@ -116,7 +116,7 @@ All document and vulnerability revision histories remain in the raw snapshot; th
 parser also retains revision numbers, raw dates and pointers. A native current-release timestamp
 without a zone is diagnosed and is **not** coerced to UTC or retrieval time. A same-month group
 containing native snapshots with unknown revision instants, or tied distinct native snapshots,
-keeps all snapshots active with `REVISION_ORDER_UNKNOWN`; no digest tie-break declares one newest.
+keeps all snapshots active with `REVISION_ORDER_UNKNOWN` (B4 has the rule for other groups); no digest tie-break declares one newest.
 Comparable explicit-zone revisions retain normal latest-instant selection and all prior history.
 When an active native snapshot shares a release month with an active snapshot of another dialect,
 and their current-release instants cannot establish an order (missing or tied), compare applicability
@@ -141,6 +141,24 @@ limit remains unchanged; captures exceeding limits fail explicitly.
 ## B4. Source conflict and update semantics
 
 Advisory revision ordering is defined by provider tracking revision sequence and issued/updated fields when available; raw retrieval timestamp is NOT a substitute for advisory revision. Handle revocation: latest vendor revision may withdraw or narrow earlier product applicability; mark affected earlier links 'superseded' and retain source snapshot.
+
+Unknown revision order (2026-12-24, issue #105 BUG-KBC-6). A missing or unreadable release date is unknown, never
+"oldest". This rule covers every group of revisions: one release month in any CVRF dialect, or one CSAF publisher and
+tracking id. The stricter native MSRC rule of B3.1 stays.
+- The newest readable instant replaces every revision with an older readable instant.
+- Revisions that share the newest instant and revisions without a readable one are ordered by the CSAF revision number,
+  if each of them states a usable one; the highest number wins. Import order and retrieval time never decide.
+- Different files with the same readable date and the same CSAF revision number are one revision to their publisher.
+  One of them (the highest document id) stays active, as before; the others are listed as superseded, and a
+  `REVISION_ORDER_UNKNOWN` line says that this is not a known order.
+- If that leaves several revisions, all stay active. `REVISION_ORDER_UNKNOWN` names the groups (three, then the exact
+  remaining count) and the search text prints it beside the rows. As in B3.1, a KB/CVE/product relation that not all of
+  them state is disputed with a revision-conflict reference and a `REVISION_EDGE_CONFLICT` line; shared rows stay current.
+- The timeline lists revisions without a readable date last, with `date_known` false.
+
+This rule decides admission, not accounting: a coverage receipt still counts one document per CSAF group in the way
+stored receipts do, because a saved search is refused when its recomputed receipt differs. A workspace that was indexed
+before this rule can show such rows as disputed after the update. No stored document or saved context is rewritten.
 
 Conflicts requiring review: same product ID mapped to incompatible releases; latest revisions with differing fixed build; vendor-remediation in one source and current known-not-affected in another; unparseable product groups; mismatched KB/article link type. Do not simply majority-vote three MSRC representations. Preserve source-lineage-group and conflict description.
 
