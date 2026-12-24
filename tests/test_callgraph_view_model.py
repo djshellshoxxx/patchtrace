@@ -136,6 +136,12 @@ def test_notes_follow_the_headline_and_headline_precedence():
     assert vm.status_lines(vm.PanelState()) == ()
 
 
+def test_absent_pair_data_has_its_own_note_without_integrity_wording():
+    lines = vm.status_lines(vm.PanelState(frozenset({'raw-absent'})))
+    assert lines == (vm.STATE_TEXT['E13'],)
+    assert 'hash' not in lines[0] and 'missing' not in lines[0]
+
+
 def test_status_keeps_hostile_error_text_plain_and_bounded():
     state = vm.PanelState(frozenset({'failed'}), code='{0}', message='<b>x</b>%s' + 'y' * 5000)
     (line,) = vm.status_lines(state)
@@ -145,7 +151,7 @@ def test_status_keeps_hostile_error_text_plain_and_bounded():
 def test_footer_and_state_copy_exact():
     assert vm.STATE_TEXT['E0'] == 'Open a project to explore calls.'
     assert vm.FOOTER.endswith('Missing is unknown, not removed.')
-    assert set(vm.STATE_TEXT) == {f'E{i}' for i in range(13)} - {'E3'}  # the card defines no E3 text
+    assert set(vm.STATE_TEXT) == {f'E{i}' for i in range(14)} - {'E3'}  # the card defines no E3 text
 
 
 def test_entry_and_call_site_text():

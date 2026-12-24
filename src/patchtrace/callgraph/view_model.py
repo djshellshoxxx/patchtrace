@@ -36,6 +36,8 @@ STATE_TEXT: dict[str, str] = {
     'E11': 'Too large to draw ({n} nodes). Use the Neighbours table or narrow the depth.',
     'E12': ('Whole-program paths need extracted instruction data (unified analysis), which this project '
             'does not have. Paths shown use stored call lists only.'),
+    'E13': ('This run has no unchanged-function pair data, so names of unchanged functions cannot be paired. '
+            'Call changes are shown only where both names appear in stored lists.'),
 }
 FOOTER = ("Call lists are the distinct direct calls recorded by Ghidra's analysis. Jumps, calls through "
           'registers or tables, and the lists of unchanged functions are not included. Missing is unknown, '
@@ -56,7 +58,8 @@ DELTA_STATE_TEXT = {'compared': 'Compared', 'one-sided': 'Listed on one side onl
 ADDED, REMOVED = frozenset({'added-call', 'call-to-new-function'}), frozenset({'removed-call', 'callee-deleted'})
 
 PanelFlag = Literal['no-project', 'no-comparison', 'loading', 'cancelled', 'failed', 'stale', 'not-in-set',
-                    'no-lists', 'too-large', 'capped', 'raw-missing', 'no-instruction-data']
+                    'no-lists', 'too-large', 'capped', 'raw-missing', 'raw-absent',
+                    'no-instruction-data']
 
 
 @dataclass(frozen=True)
@@ -76,7 +79,8 @@ class PanelState:
 _HEADLINES: tuple[tuple[PanelFlag, str], ...] = (
     ('no-project', 'E0'), ('no-comparison', 'E1'), ('loading', 'E2'), ('cancelled', 'E8'), ('failed', 'E9'),
     ('stale', 'E10'), ('not-in-set', 'E4'), ('no-lists', 'E5'), ('too-large', 'E11'), ('capped', 'E7'))
-_NOTES: tuple[tuple[PanelFlag, str], ...] = (('raw-missing', 'E6'), ('no-instruction-data', 'E12'))
+_NOTES: tuple[tuple[PanelFlag, str], ...] = (('raw-missing', 'E6'), ('raw-absent', 'E13'),
+                                              ('no-instruction-data', 'E12'))
 
 
 def _word(key: str, state: PanelState) -> str:

@@ -31,7 +31,8 @@ class GraphData:
     snapshot: CallSnapshot
     deltas: tuple[CallDelta, ...]
     leads: tuple[GraphLead, ...]
-    raw_missing: bool
+    raw_missing: bool  # preserved raw output unusable: missing, unreadable, unparsable or hash mismatch
+    raw_absent: bool = False  # nothing wrong with the file, but no unchanged-pair data to read
 
 
 @dataclass(frozen=True)
@@ -76,7 +77,7 @@ def load_from_input(data: ProjectInput, project: ComparisonProject, cancel: Canc
         leads = build_leads(snapshot, deltas, None, cancel)
     except GraphError as exc:
         return Failure(exc.code, exc.message)
-    return GraphData(snapshot, deltas, leads, data.raw.status != 'ok')
+    return GraphData(snapshot, deltas, leads, data.raw.status == 'degraded', data.raw.status == 'absent')
 
 
 def seed_label(data: GraphData, spec: QuerySpec) -> str | None:

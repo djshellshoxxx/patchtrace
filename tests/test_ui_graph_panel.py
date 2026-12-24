@@ -78,6 +78,12 @@ def loader_for(project: FakeProject, with_raw: bool = True):
     return load
 
 
+def loader_with_reader(project: FakeProject, reader):
+    def load(model, _root, cancel):
+        return pd.load_from_input(read_project_input(model, None, reader), model, cancel)
+    return load
+
+
 def start(qtbot, fixture: str = 'svc_pair', *, loader=None, project: FakeProject | None = None, load: bool = True):
     project = project or FakeProject(fixture)
     shell, nav = FakeShell(), FakeNav()
@@ -155,8 +161,20 @@ def test_seed_fills_neighbours_tree_and_diagram(qtbot):
 
 def test_missing_raw_output_is_partial_with_the_e6_copy(qtbot):
     project = FakeProject()
-    controller, *_ = start(qtbot, project=project, loader=loader_for(project, with_raw=False))
+    def unreadable(_root, _project):
+        raise OSError('preserved raw output is missing')
+
+    controller, *_ = start(qtbot, project=project, loader=loader_with_reader(project, unreadable))
     assert controller.panel.state.kind == 'partial' and vm.STATE_TEXT['E6'] in status(controller)
+
+
+def test_verified_raw_output_without_matches_is_not_called_missing_or_tampered(qtbot):
+    project = FakeProject()
+    reader = lambda _root, _project: (None, ('raw output has no matches section',))  # noqa: E731
+    controller, *_ = start(qtbot, project=project, loader=loader_with_reader(project, reader))
+    line = status(controller)
+    assert controller.panel.state.kind == 'partial' and vm.STATE_TEXT['E13'] in line
+    assert vm.STATE_TEXT['E6'] not in line and 'hash' not in line
 
 
 def test_unchanged_function_seed_is_not_in_the_change_set(qtbot):

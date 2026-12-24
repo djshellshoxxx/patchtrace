@@ -438,6 +438,8 @@ class CallsController(ControllerBase):
             return self._render()
         self.data = result
         self.flags = {'raw-missing'} if result.raw_missing else set()
+        if result.raw_absent:
+            self.flags.add('raw-absent')
         if result.snapshot.completeness != 'whole-program':
             self.flags.add('no-instruction-data')
         self._refresh_rows()
