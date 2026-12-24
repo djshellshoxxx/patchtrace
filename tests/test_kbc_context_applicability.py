@@ -403,6 +403,23 @@ def test_a_card_never_settles_a_product_whose_row_the_index_disputes(documents):
     assert bool(disputed) == (len(documents) > 1 or documents[0] is not REV1)
 
 
+def test_files_in_the_wrong_order_are_reported():
+    """SPEC-28 reports an older file that is fixed while the newer one is affected; the card must not drop that."""
+    index, pair = index_of(REV1), {'older': NEW_SHA, 'newer': OLD_SHA}
+    claimed = build(index, **pair, report_for=asking(**pair))
+    assert card_text(claimed).startswith('advisory-claim: older file fixed, newer file affected;')
+    assert added(claimed, index, **pair) == [
+        f'{CVE} (CSAF): the older file is stated as fixed and the newer file as affected; check the build order and the '
+        'product mapping.']
+
+
+def test_a_wrong_order_is_not_claimed_from_a_disputed_statement():
+    index, pair = index_of(REV1, other_month(product_name('PT-901'))), {'older': NEW_SHA, 'newer': OLD_SHA}
+    claimed = build(index, **pair, report_for=asking(**pair))
+    assert 'older file contradictory, newer file affected;' in card_text(claimed)
+    assert not any('build order' in x for x in added(claimed, index, **pair))
+
+
 def test_the_number_of_index_scans_does_not_grow_with_the_products_of_an_advisory(monkeypatch):
     """One advisory can tie hundreds of products to a file, and an attach cannot be cancelled."""
     def more_products(value) -> None:

@@ -243,6 +243,10 @@ def _restate(cve: str, index: ReverseIndex, scope: SearchScope, scope_id: str | 
         resolutions.append(resolution)
         unknowns += [f'{cve} (CSAF): {side} file: {reason}' for reason in reasons]
         doc_ids |= more
+    if resolutions == [report[side]['resolution'] for side in ('older', 'newer')] and any(
+            c['kind'] == 'orientation' for c in report['contradictions']):
+        unknowns.append(f'{cve} (CSAF): the older file is stated as {resolutions[0].replace("_", " ")} and the newer '
+                        'file as affected; check the build order and the product mapping.')
     order = [d.source.sha256 for d in documents]
     names = [f'{clean_text(tracking, 100)} revision {clean_text(revision, 40)}{" (superseded)" if old else ""}'
              for _source, tracking, revision, old in sorted(stated, key=lambda s: (order.index(s[0]), s))]
