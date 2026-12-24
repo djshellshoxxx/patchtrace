@@ -393,7 +393,9 @@ E0 = K0, K0f, K1, K2, K3, K4a, K4b (K1 and K2 in parallel, K4a and K4b in parall
 ### Essential workflow selection and timestamp clarification (2026-10-29)
 `kb plan` and `kb acquire` may omit `--pair` only when exactly one distinct unblocked pair remains. More than one viable pair returns `PT-KBC-INPUT` before request planning or acquisition and asks for a unique pair id; display ordering never implies analyst selection. Duplicate occurrences of one pair id do not create ambiguity. An explicit id retains the minimum eight-character, unique-prefix rule.
 
-CVRF release timestamps must be representable UTC instants, including after applying their stated offset. Out-of-range UTC conversion is a `DATE_INVALID` row problem. The reverse index treats such legacy stored dates as unknown, never an uncaught exception.
+CVRF release timestamps must be representable UTC instants, including after applying their stated offset. Out-of-range UTC conversion is a `DATE_INVALID` row problem. The reverse index treats such legacy stored dates as unknown, never an uncaught exception. A stated offset is at most `23:59` with minutes at most `59`. A rejected import date is not stored, and its problem says that the revision order is unknown; the document still imports.
+
+`text_field_bytes` is a UTF-8 byte limit. The synthetic `cvrf-json/0` and `cvrf-xml/0` readers cut a longer remediation description on a character boundary; the native MSRC reader refuses it (`TEXT_LIMIT`).
 
 A GUI local-pair approval supplies `expected_pair_id` from its dry-run preview to `KbService.import_pair`. A new hash/product-scope identity is refused with `PT-KBC-STALE` before approval, journal or project creation. The creation path retains its own ingestion identity checks after this preview guard.
 

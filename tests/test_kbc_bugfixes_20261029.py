@@ -136,6 +136,17 @@ def test_kbc6_impossible_release_dates_are_reported(bad):
     assert parsed.current_release_date is None and 'DATE_INVALID' in [p.code for p in parsed.problems]
 
 
+@pytest.mark.parametrize('bad', ['2099-13-45', '2099-02-13T25:61:61Z', '2099-02-13T10:00:00+00:99',
+                                 '2099-02-13T10:00:00-24:00'], ids=['date', 'time', 'minutes', 'hours'])
+def test_an_unreadable_release_instant_says_the_revision_order_is_unknown(bad):
+    raw = json.dumps({'dialect': 'cvrf-json/0', 'document': {'release_id': '2099-Feb', 'current_release_date': bad},
+                      'product_tree': [], 'vulnerabilities': []}).encode()
+    parsed = cvrf.parse_cvrf(raw)
+    assert parsed.current_release_date is None
+    assert [p.detail for p in parsed.problems if p.code == 'DATE_INVALID'] == [
+        'not a valid release instant; revision order is unknown']
+
+
 def test_kbc7_non_ascii_digits_in_lineage_rows_are_rejected():
     def row(kb, sha, date, ubr):
         return {'sha256': sha * 64, 'kb': kb, 'version_key': '11-24H2', 'release_date': date, 'release_version': ubr,
