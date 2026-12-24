@@ -351,7 +351,8 @@ class ProjectService:
             data = render(build_superseded(self.project))
             _publish_new(safe_path(self.root, relative), data, created, prefix='.corrections-')
         except ExchangeError as exc:
-            raise ValueError(f'{exc}; {refused}. Undo or correct that relation again first') from exc
+            raise ValueError(f'{exc}; {refused}. To continue, undo the correction (or correct the relation again) '
+                             'or set the review back to unreviewed') from exc
         except OSError as exc:
             raise ValueError(f'PT-STORAGE: {refused} ({exc.strerror or type(exc).__name__})') from exc
         return replace(superseded, path=relative, sha256=hashlib.sha256(data).hexdigest())

@@ -235,6 +235,32 @@ def test_state_that_cannot_be_saved_refuses_the_new_result_and_loses_neither(cor
     assert (service.root / service.apply_import(prepared).path).is_file()  # the prepared result can still be applied
 
 
+@pytest.mark.parametrize('marked', ['reviewed', 'corrected'])
+def test_a_refusal_names_the_relation_and_what_unblocks_it(tmp_path, marked):
+    with ProjectService.sample(tmp_path / 'project') as service:
+        result = sample_diff(service.project)
+        result['functions']['deleted'][0] |= {'address': '0' * 78 + '180001400', 'fullname': 'dump\u202e\n' + 'x' * 500}
+        raw = tmp_path / 'result.json'
+        raw.write_text(json.dumps(result), encoding='utf-8')
+        service.import_diff(raw)
+        dump = next(m for m in service.project.matches if m.category == 'removed')
+        if marked == 'reviewed':
+            service.review_match(dump.id, 'accepted')
+        else:
+            service.correct_match(dump.id, [dump.older[0].id], [], 'unmatched', NOTE)
+        with pytest.raises(ValueError, match='PT-CORR-LIMIT') as refused:
+            service.import_diff(raw)
+        text = str(refused.value)
+        assert dump.id in text and 'dump\\u202e\\x0ax' in text and text.isprintable() and len(text) < 600
+        assert 'undo the correction' in text and 'set the review back to unreviewed' in text
+        if marked == 'reviewed':
+            service.review_match(dump.id, 'unreviewed')
+        else:
+            [record] = [a for a in service.project.annotations if a.kind == 'match-override' and not a.stale]
+            service.restore_match_override(record.id)
+        assert service.import_diff(raw) is None
+
+
 @pytest.mark.parametrize('kind', [ValueError, KeyboardInterrupt])
 def test_a_result_that_is_not_committed_leaves_no_document_behind(corrected, monkeypatch, kind):
     service, raw = corrected

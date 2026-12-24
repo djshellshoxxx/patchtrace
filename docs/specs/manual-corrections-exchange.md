@@ -220,8 +220,10 @@ the project. Manual relations and relation review states therefore do not exist 
 - Order and failure. The document exists before the snapshot transaction starts. If it cannot be written
   (`PT-STORAGE`) or does not fit the contract bounds (`PT-CORR-LIMIT`), the new result is not applied: the project
   keeps its relations, corrections and reviews, and the raw result stays where the caller's rules keep it (the
-  source file of an import, `runs/quarantine-<id>` for `compare`). If the commit fails, the document of that attempt is
-  removed; if the snapshot was committed, or its state cannot be determined, the document is kept.
+  source file of an import, `runs/quarantine-<id>` for `compare`). When one relation is the cause, the refusal names
+  its id and its first function (escaped and bounded); it always says that undoing or repeating the correction, or
+  setting the review back to `unreviewed`, unblocks the new result. If the commit fails, the document of that attempt
+  is removed; if the snapshot was committed, or its state cannot be determined, the document is kept.
 - Nothing is applied to the new result. A new engine run may relate functions differently, so the analyst decides:
   `patchtrace corrections import PROJECT PROJECT/runs/<id>/superseded-corrections.json` follows section 4 and refuses
   the whole document when one relation no longer fits.

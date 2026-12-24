@@ -19,6 +19,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from .hostile_text import escape_text
 from .models import ComparisonProject, Finding, FunctionMatch, FunctionRecord, InterpretationRun
 from .normalization import is_abstention
 from .persistence import strict_json, validate_project
@@ -149,9 +150,22 @@ def analyst_reviewed(match: FunctionMatch) -> bool:
     return match.review != 'unreviewed' and not (match.review == 'needs-review' and is_abstention(match))
 
 
+def _limit(exc: ValidationError, where: str = '') -> ExchangeError:
+    return ExchangeError('PT-CORR-LIMIT', 'the project state does not fit the contract bounds '
+                         f'({_first_error(exc)}){where}')
+
+
+def _relation[R: _Relation](kind: type[R], match: FunctionMatch, **fields) -> R:
+    """The document entry of one relation; a refusal names it, so the analyst knows which one to change."""
+    try:
+        return kind(older=[member_of(f) for f in match.older], newer=[member_of(f) for f in match.newer], **fields)
+    except ValidationError as exc:
+        name = escape_text((match.older + match.newer)[0].name)[:120]
+        raise _limit(exc, f' at relation {escape_text(match.id)} ({name})') from None
+
+
 def _reviewed_matches(matches: Iterable[FunctionMatch]) -> list[ReviewedMatch]:
-    return [ReviewedMatch(older=[member_of(f) for f in match.older], newer=[member_of(f) for f in match.newer],
-                          status=match.review) for match in matches]
+    return [_relation(ReviewedMatch, match, status=match.review) for match in matches]
 
 
 def _review_of(project: ComparisonProject) -> Review:
@@ -166,14 +180,12 @@ def _review_of(project: ComparisonProject) -> Review:
 def _assemble(project: ComparisonProject,
               review: Callable[[ComparisonProject], Review] | None) -> CorrectionsExchange:
     try:
-        corrections = [Correction(category=match.category, note=match.reason,
-                                  older=[member_of(f) for f in match.older], newer=[member_of(f) for f in match.newer])
+        corrections = [_relation(Correction, match, category=match.category, note=match.reason)
                        for match in project.matches if match.manual]
         return CorrectionsExchange(contract=CONTRACT, pair=pair_of(project), corrections=corrections,
                                    review=None if review is None else review(project))
     except ValidationError as exc:
-        raise ExchangeError('PT-CORR-LIMIT', 'the project state does not fit the contract bounds '
-                            f'({_first_error(exc)})') from None
+        raise _limit(exc) from None
 
 
 def build_document(project: ComparisonProject, *, include_review: bool = False) -> CorrectionsExchange:
