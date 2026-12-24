@@ -839,7 +839,25 @@ def main(argv: list[str] | None = None) -> int:
     # The hidden workers start no child, and their parent reads the signal that ended them.
     worker = list(argv[:2]) in (['unified', '_worker'], ['secondary', '_binexport-worker'])
     with contextlib.nullcontext() if worker else _termination_cancels(cancel):
-        return _dispatch(argv, cancel)
+        try:
+            return _dispatch(argv, cancel)
+        finally:
+            if cancel.is_set():
+                _discard_dead_streams()
+
+
+def _discard_dead_streams() -> None:
+    """After a hangup, unwritten text would fail the interpreter's last flush and exit 120, not 5."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
+        try:
+            stream.flush()
+        except (OSError, ValueError):
+            with contextlib.suppress(AttributeError, OSError, ValueError):  # not every stream has a descriptor
+                sink = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(sink, stream.fileno())
+                os.close(sink)
 
 
 def _dispatch(argv: list[str], cancel: threading.Event) -> int:

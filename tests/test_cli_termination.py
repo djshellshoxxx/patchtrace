@@ -295,3 +295,33 @@ def test_output_error_is_cancellation_only_after_a_cancel(monkeypatch, tmp_path,
         return 0
 
     assert run_verb(monkeypatch, tmp_path, verb) == code
+
+
+# A stream that still holds unwritten text makes the interpreter's last flush fail: exit 120 instead of 5.
+# Whether a failed write stays buffered differs between Python builds, so the dead pipe is made here.
+_DEAD_STREAMS = '''
+import os, sys
+from patchtrace import cli
+def verb(args, cancel):
+    read, write = os.pipe()  # swapped in here: main() has already configured the streams
+    os.close(read)
+    os.dup2(write, 1)
+    os.dup2(write, 2)
+    cancel.set()
+    sys.stdout.write('unwritten')
+    sys.stderr.write('unwritten')
+    return cli.CANCELLED
+cli.HANDLERS['cache'] = verb
+sys.exit(cli.main(['cache', 'status', '--cache-dir', '.']))
+'''
+
+
+def test_text_left_for_a_dead_stream_does_not_replace_the_cancel_code():
+    # buffered on purpose: an unbuffered child fails in write() and never reaches the shutdown flush
+    env = {k: v for k, v in _child_env().items() if k != 'PYTHONUNBUFFERED'}
+    done = subprocess.run([sys.executable, '-c', _DEAD_STREAMS], env=env, capture_output=True, timeout=60)
+    assert done.returncode == cli.CANCELLED
+
+
+def _child_env():
+    return os.environ | {'PYTHONPATH': str(Path(cli.__file__).parents[1])}
