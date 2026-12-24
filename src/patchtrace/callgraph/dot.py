@@ -6,6 +6,7 @@ import re
 
 from .contracts import GraphEdge, GraphNode, GraphView
 from .export_json import GraphExport, check_size
+from .query import CAPPED_VIEW_NOTE
 from .text import one_line
 
 GRAPH_ID = 'patchtrace_calls'
@@ -37,6 +38,8 @@ def _label(node: GraphNode) -> str:
 
 def _header(export: GraphExport) -> list[str]:
     lines = ['// patchtrace call graph export (workbench-graph-export/1)']
+    if export.truncated:
+        lines.append('// Partial graph: ' + CAPPED_VIEW_NOTE)
     if _SAFE_ID.match(export.match_id):
         lines.append(f'// match: {export.match_id}')
     for side in ('older', 'newer'):
@@ -56,6 +59,20 @@ def _edge_line(ids: dict[str, str], edge: GraphEdge, indent: str) -> str:
     return f'{indent}{ids[edge.src]} -> {ids[edge.dst]}{style};'
 
 
+def _more_lines(view: GraphView, ids: dict[str, str], first: int, indent: str) -> list[str]:
+    """One placeholder per `+N more` marker, numbered `n<first>...` after every function node, in origin order.
+    Only the count and fixed words reach the label. An origin filtered out of the view keeps the node alone."""
+    end = len(ids) + 1
+    markers = sorted(view.more, key=lambda m: (int(ids.get(m.node, f'n{end}')[1:]), m.node, m.count))
+    out = []
+    for k, marker in enumerate(markers, first):
+        label = f'+{marker.count} more\\nneighbours not shown'
+        out.append(f'{indent}n{k} [label="{label}", color="{_COLOURS["label-only"]}", style=dotted];')
+        if marker.node in ids:
+            out.append(f'{indent}{ids[marker.node]} -> n{k} [style=dotted, arrowhead=none];')
+    return out
+
+
 def _sides(export: GraphExport) -> list[tuple[str, GraphView]]:
     return [(side, view) for side in ('older', 'newer') if (view := getattr(export, side)) is not None]
 
@@ -67,6 +84,9 @@ def render_dot(export: GraphExport) -> str:
                      key=lambda item: (item[0] != 'older', item[1].label, item[1].id))
     ids = {node.id: f'n{k}' for k, (_, node) in enumerate(ordered, 1)}
     out = [*_header(export), f'digraph {GRAPH_ID} {{', '  rankdir=LR;', '  node [shape=box, fontname="Helvetica"];']
+    if export.truncated:
+        out.append(f'  label="{CAPPED_VIEW_NOTE}";')
+    placeholder = len(ids) + 1
     for side, view in sides:
         indent = '    ' if paired else '  '
         if paired:
@@ -74,6 +94,8 @@ def render_dot(export: GraphExport) -> str:
         shown = {n.id for n in view.nodes}
         out += [_node_line(ids[node.id], node, indent) for _, node in ordered if node.id in shown]
         out += [_edge_line(ids, edge, indent) for edge in view.edges]
+        out += _more_lines(view, ids, placeholder, indent)
+        placeholder += len(view.more)
         if paired:
             out.append('  }')
     order = {key: k for k, key in enumerate(ids.values())}
