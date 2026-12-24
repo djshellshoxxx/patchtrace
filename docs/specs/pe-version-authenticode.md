@@ -74,7 +74,7 @@ Expected: version channel `1.0.0.0 -> 1.0.1.0` changed; manifest channel `asInvo
 | Timestamp shown as signing or file date | Show "claimed signing time (not verified)" from timestamp or counter-signature attributes only; never a file date; expired-at-signing not evaluated |
 | CRL/OCSP/AIA URLs inside certificates are attacker data | Inert text only; revocation solely through OS APIs and consent (7.5) |
 | WinVerifyTrust reopens by path (time-of-check gap) | Run on the hash-verified project copy (existing) and re-hash afterwards; discard the result if the digest changed |
-| Hostile PKCS#7 (deep nesting, indefinite length, giant lengths) | DER reader: definite length only, depth 12, 20000 nodes, 256 KiB per signature, 64 certificates, 4 signers; failures become warning codes, never exceptions |
+| Hostile PKCS#7 (deep nesting, indefinite length, giant lengths) | DER reader: definite length only, depth 32, 20000 nodes, 256 KiB per signature, 64 certificates, 4 signers; failures become warning codes, never exceptions |
 | Catalog-signed file shown as unsigned | Wording "No embedded signature (catalog signature: present / absent / not checked)" |
 | False precision | No numbers or scores produced |
 
@@ -146,6 +146,28 @@ table. Otherwise:
 - the digest is not computed when the declared table ends after the file, because
   the hashed range depends on the size of the table.
 
+### Reading what real signers and linkers write (2026-12-24)
+
+- A `TSTInfo` is parsed under the same `max_der_bytes`, `max_der_depth` and `max_der_nodes` as the signature that
+  holds it. It is a slice of bytes that already passed them, and its `tsa` GeneralName and extension values nest as
+  deeply as their own types do (a `directoryName` is seven levels down).
+- A `GeneralizedTime` may carry a fraction of a second in the form of RFC 3161 section 2.4.2: `.`, any number of
+  digits, no trailing zero. The claimed time is reported in whole seconds; the fraction is dropped. A comma, an
+  empty fraction, a trailing zero, an offset or a fraction on a `UTCTime` gives no time.
+- In a version resource, bytes that are all zero from where a child would start to the end of the parent's
+  `wLength` are padding and end its children. A zero length followed by non-zero bytes stays
+  `version_block_malformed`.
+- A String's `wValueLength` counts UTF-16 units. A count in bytes is accepted only when it is exactly the size of
+  the terminated string.
+- A `Translation` value length that is not a multiple of 4 gives `version_block_malformed`; complete pairs are kept.
+- A signature stays `ok` but carries `signature_der_invalid` when a certificate SEQUENCE is not an X.509
+  certificate, a key usage list cannot be read (`eku_code_signing` is then `None`) or an unsigned attribute is not
+  a type with values (that attribute is not read). A key usage list over its cap carries `signature_der_over_cap`.
+
+These are part of metadata cache version 5, which no release has shipped, so the version does not change again.
+Only complete results are reused, so a cached `ok` result can hold an unread timestamp; releases up to
+cache version 3 are invalidated by version 5.
+
 All additive. New frozen slotted dataclasses in `pe_overview/models.py`; `PeOverview` gains optional fields defaulting to `None` or `()`. Persisted metadata-cache JSON carries `overview_version: 5` (constant `OVERVIEW_VERSION`); the public metadata shape is unchanged.
 
 ### 7.1 Models
@@ -165,7 +187,7 @@ All additive. New frozen slotted dataclasses in `pe_overview/models.py`; `PeOver
 
 ### 7.3 Limits (added to `Limits`)
 
-`max_resource_nodes=4096`, `max_resource_entries_per_dir=512`, `max_version_bytes=65536`, `max_manifest_bytes=262144`, `max_version_keys=64`, `max_value_chars=1024`, `max_der_bytes=262144`, `max_der_depth=12`, `max_der_nodes=20000`, `max_signers=4`, `max_signature_certs=64`, `max_nested_signatures=4`. Digest recomputation reads 1 MiB pieces via `ctx.read`, polls `cancel`, and is skipped with `digest_skipped_large` above 256 MiB (the existing checksum constant).
+`max_resource_nodes=4096`, `max_resource_entries_per_dir=512`, `max_version_bytes=65536`, `max_manifest_bytes=262144`, `max_version_keys=64`, `max_value_chars=1024`, `max_der_bytes=262144`, `max_der_depth=32`, `max_der_nodes=20000`, `max_signers=4`, `max_signature_certs=64`, `max_nested_signatures=4`. Digest recomputation reads 1 MiB pieces via `ctx.read`, polls `cancel`, and is skipped with `digest_skipped_large` above 256 MiB (the existing checksum constant).
 
 ### 7.4 Closed label set (UI and export)
 
