@@ -44,7 +44,7 @@ from .unified.read_model import (
     UnifiedRowView,
     UnifiedViewModel,
 )
-from .unified.read_text import CLASS_NAMES, DECISION_LABELS, DECISION_MEANING, FOOTER, MATERIALITY_LABELS
+from .unified.read_text import CLASS_NAMES, DECISION_LABELS, FOOTER, MATERIALITY_LABELS
 from .unified.registry import REGISTRY
 
 ROW_ROLE = Qt.ItemDataRole.UserRole
@@ -192,7 +192,7 @@ class UnifiedTableModel(QAbstractTableModel):
             return template('unified.row', function=row.function_label, decision=row.decision_text,
                             change=row.change_text, sources=sources, reason=row.address_label)
         if column == 1:
-            return template('unified.badge', decision=row.decision_text, meaning=DECISION_MEANING[row.decision])
+            return template('unified.badge', decision=row.decision_text, meaning=row.reason)
         if column == 2:
             return template('unified.delta', kind=row.change_text, provenance='Change facts of this result',
                             reason=', '.join(row.classes) or row.materiality_text)
