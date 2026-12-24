@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import (
     ROUND_HALF_EVEN,
@@ -184,6 +184,14 @@ def parse_snapshots(data: bytes) -> list[CveSnapshot]:
         except EnrichmentError:
             raise EnrichmentError('PT-ENRICH-INPUT', f'snapshot {index} retrieved_at is not ISO 8601 with a '
                                   'timezone') from None
+        try:
+            consistent = all(p in snapshot.response_digests and _when(snapshot, p) >= _when(snapshot)
+                             for p in snapshot.provider_retrieved_at)
+        except EnrichmentError:
+            consistent = False
+        if not consistent:
+            raise EnrichmentError('PT-ENRICH-INPUT', f'snapshot {index} provider_retrieved_at does not fit its '
+                                  'providers and retrieved_at')
         if snapshot.snapshot_id != _snapshot_id(snapshot.cve_id, snapshot.normalization_version,
                                                 snapshot.response_digests):
             raise EnrichmentError('PT-ENRICH-INPUT', f'snapshot {index} snapshot_id does not match its '
@@ -458,11 +466,24 @@ def record_status_warnings(snapshots: Iterable[CveSnapshot]) -> list[str]:
     return lines
 
 
+def _when(snapshot: CveSnapshot, provider: str = '') -> datetime:
+    """When that provider answered; at the earliest, if `_when_known` is false."""
+    return _timestamp(snapshot.provider_retrieved_at.get(provider, snapshot.retrieved_at)).astimezone(UTC)
+
+
+def _when_known(snapshot: CveSnapshot, provider: str) -> bool:
+    """False for a version 1 snapshot of several providers without their times: the released build may have merged it,
+    and then dated all of it like its oldest part."""
+    return (provider in snapshot.provider_retrieved_at or len(snapshot.response_digests) < 2
+            or snapshot.normalization_version > 1)
+
+
 def _merge_snapshots(cve_id: str, chosen: Mapping[str, CveSnapshot]) -> CveSnapshot:
-    """One snapshot built from each provider's newest data. Same recipe as `normalize`, so a merged
+    """One snapshot built from each provider's chosen data. Same recipe as `normalize`, so a merged
     snapshot and a fresh one over identical responses share an ID. `retrieved_at` is the OLDEST
-    contributing time (conservative for staleness; spec-decisions-20261014) and `normalization_version` the
-    lowest contributing one: data normalized by an older version is never labelled as today's."""
+    contributing time (conservative for staleness; spec-decisions-20261014), `provider_retrieved_at` keeps each known
+    one, and `normalization_version` is the lowest contributing one: data normalized by an older version is never
+    labelled as today's."""
     providers = sorted(chosen)
     digests = {p: chosen[p].response_digests[p] for p in providers}
 
@@ -476,47 +497,77 @@ def _merge_snapshots(cve_id: str, chosen: Mapping[str, CveSnapshot]) -> CveSnaps
 
     cvss = tuple(r for p in providers for r in chosen[p].cvss if _provider(r.source) == p)
     cwes = attributed('cwes')
-    contributors = tuple({id(s): s for s in chosen.values()}.values())
-    oldest = min(contributors, key=lambda s: (_timestamp(s.retrieved_at).astimezone(UTC), s.snapshot_id))
-    version = min(s.normalization_version for s in contributors)
+    times = {p: chosen[p].provider_retrieved_at.get(p, chosen[p].retrieved_at) for p in providers}
+    oldest = min(providers, key=lambda p: (_when(chosen[p], p), chosen[p].snapshot_id))
+    version = min(chosen[p].normalization_version for p in providers)
     cwes_by: dict[str, list[str]] = {p: [] for p in providers}
     for c in cwes:
         cwes_by.setdefault(c.source, []).append(c.value)
     return CveSnapshot(
         snapshot_id=_snapshot_id(cve_id, version, digests),
         cve_id=cve_id, normalization_version=version, response_digests=digests,
-        retrieved_at=oldest.retrieved_at,
+        retrieved_at=times[oldest],
         descriptions=tuple(d for p in providers for d in chosen[p].descriptions if _provider(d.source) == p),
         cwes=cwes, cvss=cvss, products=attributed('products'), advisories=attributed('advisories'),
         published=attributed('published'), record_status=attributed('record_status'), feature_ids=(),
+        provider_retrieved_at={p: times[p] for p in providers if _when_known(chosen[p], p)},
         conflicts=tuple(_conflicts(cwes_by, list(cvss))))
 
 
-def select_latest(snapshots: Iterable[CveSnapshot]) -> tuple[tuple[CveSnapshot, ...], tuple[CveSnapshot, ...]]:
-    """One snapshot per CVE. Per provider, the newest snapshot containing that provider wins (ties:
-    smallest snapshot_id), so a newer partial fetch never drops another provider's older data. When
-    one snapshot supplies every provider it is returned unchanged; otherwise a merged snapshot is
-    synthesized (see `_merge_snapshots`). Returns (kept sorted by CVE, snapshots that contributed
+def select_latest(snapshots: Iterable[CveSnapshot],
+                  fetched: Collection[CveSnapshot] = ()) -> tuple[tuple[CveSnapshot, ...], tuple[CveSnapshot, ...]]:
+    """One snapshot per CVE. Per provider, the newest answer wins (ties: smallest snapshot_id), so a newer partial
+    fetch never drops another provider's older data. Those of `snapshots` that are also in `fetched` came from this
+    run and are newer than any file. A rejection by NVD stands until an NVD answer that is certainly newer records
+    another status. When one snapshot supplies every provider it is returned unchanged; otherwise a merged snapshot
+    is synthesized (see `_merge_snapshots`). Returns (kept sorted by CVE, snapshots that contributed
     nothing sorted by CVE/snapshot_id)."""
+    now = {id(s) for s in fetched}
+
+    def newest(group: Iterable[CveSnapshot], provider: str) -> CveSnapshot:
+        ordered = sorted(group, key=lambda x: (id(x) not in now, -_when(x, provider).timestamp(), x.snapshot_id))
+        if provider != 'nvd':
+            return ordered[0]
+        other: dict[bool, datetime] = {}  # fetched now? -> the latest answer that records another status
+        for s in ordered:
+            if not is_rejected(s) and not record_status_unknown(s):
+                other[id(s) in now] = max(other.get(id(s) in now, _when(s, 'nvd')), _when(s, 'nvd'))
+
+        def ended(rejection: CveSnapshot) -> bool:
+            here, when = id(rejection) in now, _when(rejection, 'nvd')
+            return (not here and True in other) or (_when_known(rejection, 'nvd') and other.get(here, when) > when)
+        return next((r for r in ordered if is_rejected(r) and not ended(r)), ordered[0])
+
     by_cve: dict[str, list[CveSnapshot]] = {}
     for snap in sorted(snapshots, key=lambda x: (x.cve_id, x.snapshot_id)):
         by_cve.setdefault(snap.cve_id, []).append(snap)
     kept, ignored = [], []
     for cve_id in sorted(by_cve):
         group = by_cve[cve_id]
-        chosen: dict[str, CveSnapshot] = {}
-        for snap in sorted(group, key=lambda x: (-_timestamp(x.retrieved_at).timestamp(), x.snapshot_id)):
-            for provider in snap.response_digests:
-                chosen.setdefault(provider, snap)
-        contributors = {s.snapshot_id: s for s in chosen.values()}
-        if not contributors:  # no provider digests at all: fall back to the newest snapshot
-            newest = min(group, key=lambda x: (-_timestamp(x.retrieved_at).timestamp(), x.snapshot_id))
-            contributors = {newest.snapshot_id: newest}
-            chosen = {}
+        chosen = {p: newest([s for s in group if p in s.response_digests], p)
+                  for p in sorted({p for s in group for p in s.response_digests})}
+        # No provider digests at all: fall back to the newest snapshot.
+        contributors = {id(s): s for s in chosen.values() or [newest(group, 'nvd')]}
         kept.append(next(iter(contributors.values())) if len(contributors) == 1
                     else _merge_snapshots(cve_id, chosen))
-        ignored.extend(s for s in group if s.snapshot_id not in contributors)
+        used = {s.snapshot_id for s in contributors.values()}
+        ignored.extend(s for s in group if s.snapshot_id not in used)
     return tuple(kept), tuple(sorted(ignored, key=lambda x: (x.cve_id, x.snapshot_id)))
+
+
+def selection_warnings(snapshots: Iterable[CveSnapshot], kept: Iterable[CveSnapshot],
+                       ignored: Iterable[CveSnapshot]) -> list[str]:
+    """What `select_latest` left out, and what it did with a rejection that only some of the NVD answers show."""
+    answers: dict[str, set[bool]] = {}
+    for s in snapshots:
+        if 'nvd' in s.response_digests:
+            answers.setdefault(s.cve_id, set()).add(is_rejected(s))
+    lines = [f'{s.cve_id}: ignored a snapshot retrieved {s.retrieved_at}; other snapshots of this CVE supply the data'
+             for s in ignored]
+    return lines + [f'{k.cve_id}: only some of the snapshots show that NVD rejected this CVE; ' + (
+        'the rejection is used, because no answer that is certainly newer records another status' if is_rejected(k)
+        else 'a newer NVD answer records another status, so the rejection is not used')
+        for k in kept if len(answers.get(k.cve_id, ())) > 1]
 
 
 def _canon(token: str) -> str:

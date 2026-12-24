@@ -21,6 +21,8 @@ The status is `complete` only when every CVE you named has data. It is `partial`
 - the NVD status is not known: the snapshot was saved by an older release, or it holds no NVD data because NVD did not answer or you asked only MSRC. It is then unknown whether the CVE was rejected. Fetch it again from NVD to record the status.
 - the snapshot is older than the age limit.
 
+With several snapshots of one CVE, the newest answer of each provider is used. If only some of them show that NVD rejected the CVE, a warning says so. The rejection is used unless an NVD answer that is certainly newer records another status. Fetch the CVE again from NVD to settle it.
+
 CVE context ranks candidates for reading. It does not establish that a function implements the CVE's fix. See [advisory context](51-glossary.md) and [KB and CVE](29-kb-and-cve-investigation-panel.md).
 
 Sources: `src/patchtrace/cli.py` (`correlate` parser, `cmd_correlate`, `_normalize_available`), top-level `patchtrace --help`.

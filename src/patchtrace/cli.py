@@ -431,6 +431,7 @@ def cmd_correlate(args, cancel) -> int:
             raise CliError(ENVIRONMENT, f'cannot load snapshot {path.name}: {exc}') from None
     warnings: list[str] = []
     fetch_failed = False
+    loaded_count = len(snapshots)
     if args.fetch:
         from datetime import UTC, datetime
 
@@ -478,17 +479,17 @@ def cmd_correlate(args, cancel) -> int:
             if exc.code == 'PT-ENRICH-CANCEL':
                 raise CliError(CANCELLED, str(exc)) from None
             raise CliError(RUNTIME, str(exc)) from None
+    fetched = snapshots[loaded_count:]
     snapshots = [s for s in snapshots if s.cve_id in requested]
     try:
-        kept, ignored = cve.select_latest(snapshots)
+        kept, ignored = cve.select_latest(snapshots, fetched)
     except EnrichmentError as exc:
         raise CliError(ENVIRONMENT, f'invalid snapshot: {exc}') from None
     # A merged snapshot has a new id; it is unverified when any file-loaded snapshot of that CVE exists.
     unverified_cves = {s.cve_id for s in snapshots if s.snapshot_id in unverified}
+    warnings += cve.selection_warnings(snapshots, kept, ignored)
     snapshots = list(kept)
     unverified.update(s.snapshot_id for s in snapshots if s.cve_id in unverified_cves)
-    warnings += [f'{s.cve_id}: ignored older/duplicate snapshot retrieved {s.retrieved_at}; '
-                 'using the most recently retrieved one' for s in ignored]
     missing = requested - {s.cve_id for s in snapshots}
     warnings += [f'{c}: no snapshot available; base ranking retained' for c in sorted(missing)]
     if args.save_snapshot and snapshots:

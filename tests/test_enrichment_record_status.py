@@ -2,8 +2,10 @@
 requested CVE has current data. Variants of the captured NVD and MSRC responses are synthetic; nothing uses a socket."""
 from __future__ import annotations
 
+import itertools
 import json
-from datetime import UTC, datetime
+import random
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from test_enrichment_cve import CVE_ID, MSRC, NEW, NVD, OLD, WHEN, edited, names, pid, scenario, snap
@@ -151,7 +153,8 @@ def test_a_merge_keeps_the_nvd_status():
     new = cve.normalize(CVE_ID, {'nvd': rejected()}, NEW)
     (merged,), ignored = cve.select_latest([old, new])
     assert ignored == () and cve.is_rejected(merged)
-    assert merged == cve.normalize(CVE_ID, {'nvd': rejected(), 'msrc': MSRC}, OLD)
+    fresh = cve.normalize(CVE_ID, {'nvd': rejected(), 'msrc': MSRC}, OLD)
+    assert merged == fresh.model_copy(update={'provider_retrieved_at': {'msrc': OLD, 'nvd': NEW}})
 
 
 def test_a_merge_with_a_released_snapshot_does_not_claim_the_newer_normalization():
@@ -160,6 +163,142 @@ def test_a_merge_with_a_released_snapshot_does_not_claim_the_newer_normalization
     (merged,), _ = cve.select_latest([old, new])
     assert merged.normalization_version == 1 and cve.record_status_unknown(merged)
     assert cve.parse_snapshots(merged.model_dump_json().encode()) == [merged]  # a saved file loads again
+
+
+# --- a saved merge next to other snapshots --------------------------------------------------------------------------
+
+DAY1, DAY5, DAY9 = (f'2026-10-0{n}T00:00:00+00:00' for n in (1, 5, 9))
+
+
+def latest(*snapshots, **options) -> CveSnapshot:
+    """The kept snapshot; every order of the same snapshots must give it."""
+    results = [cve.select_latest(order, **options) for order in itertools.permutations(snapshots)]
+    assert all(r == results[0] for r in results)
+    (kept,), _ = results[0]
+    return kept
+
+
+def reloaded(snapshot: CveSnapshot) -> CveSnapshot:
+    again, = cve.parse_snapshots(json.dumps([snapshot.model_dump(mode='json')]).encode())
+    assert again == snapshot
+    return again
+
+
+def refreshed(nvd: bytes = rejected()) -> tuple[CveSnapshot, CveSnapshot, CveSnapshot]:
+    """Day 1: both providers. Day 5: NVD again, unchanged. Day 9: MSRC is down and NVD answers with `nvd`."""
+    first = cve.normalize(CVE_ID, {'nvd': NVD, 'msrc': MSRC}, DAY1)
+    second = cve.normalize(CVE_ID, {'nvd': NVD}, DAY5)
+    return first, second, reloaded(latest(first, cve.normalize(CVE_ID, {'nvd': nvd}, DAY9)))
+
+
+def test_a_saved_merge_keeps_when_each_provider_answered():
+    first, _, saved_merge = refreshed()
+    assert saved_merge.retrieved_at == DAY1  # the oldest part still decides whether the snapshot is stale
+    assert saved_merge.provider_retrieved_at == {'msrc': DAY1, 'nvd': DAY9}
+    assert 'provider_retrieved_at' not in first.model_dump(mode='json')
+
+
+@pytest.mark.parametrize('body', [rejected(), rejected(REJECT_TEXTS[1]), rejected(REJECT_TEXTS[0], None)],
+                         ids=['status', 'status+text', 'text'])
+def test_the_newest_nvd_answer_in_a_saved_merge_beats_an_older_one(body):
+    first, second, saved_merge = refreshed(body)
+    for files in ([saved_merge], [first, saved_merge], [second, saved_merge], [first, second, saved_merge]):
+        kept = latest(*files)
+        assert cve.is_rejected(kept), files
+        ranking, result = contextual(kept)
+        assert_base_order(ranking, result)
+        assert result.status == 'partial'
+
+
+def test_a_tie_never_hides_a_rejection():
+    """Two answers with one recorded time: which is newer is unknown, whatever the ids are."""
+    ids = set()
+    for text in ('a', 'b', 'c', 'd', 'e', 'f'):
+        gone, there = (cve.normalize(CVE_ID, {'nvd': body, 'msrc': MSRC}, DAY1) for body in (
+            rejected(f'Rejected reason: {text}'), nvd_cve(lambda r, t=text: r.update(published=t))))
+        ids.add(gone.snapshot_id < there.snapshot_id)
+        assert cve.is_rejected(latest(gone, there))
+    assert ids == {True, False}
+
+
+def test_a_merge_without_provider_times_from_the_released_build_keeps_its_rejection():
+    """The released build dated such a file like its oldest part, so its NVD answer may be newer than it looks."""
+    _, second, saved_merge = refreshed(rejected(REJECT_TEXTS[1]))
+    stored = reloaded(released(saved_merge.model_copy(update={'provider_retrieved_at': {}})))
+    assert cve.is_rejected(latest(stored, second))
+    assert cve.is_rejected(latest(stored, released(second)))
+    # Merged and saved again: the date of that answer is still not known.
+    again = reloaded(latest(stored, cve.normalize(CVE_ID, {'msrc': MSRC}, DAY9)))
+    assert again.provider_retrieved_at == {'msrc': DAY9} and cve.is_rejected(latest(again, second))
+    # An answer that this run fetched is the newest one, so the analyst can always settle it.
+    fetched = cve.normalize(CVE_ID, {'nvd': NVD}, DAY5)
+    assert not cve.is_rejected(latest(stored, fetched, fetched=[fetched]))
+
+
+def test_a_rejection_ends_only_with_a_newer_answer_that_records_another_status():
+    gone = cve.normalize(CVE_ID, {'nvd': rejected()}, DAY5)
+    assert cve.is_rejected(latest(gone, cve.normalize(CVE_ID, {'nvd': NVD}, DAY1)))
+    assert cve.is_rejected(latest(gone, released(cve.normalize(CVE_ID, {'nvd': NVD}, DAY9))))  # no status recorded
+    back = cve.normalize(CVE_ID, {'nvd': NVD, 'msrc': MSRC}, DAY9)
+    assert latest(gone, back) == back
+
+
+def test_a_fetched_rejection_beats_a_file_from_a_clock_that_runs_ahead():
+    ahead = cve.normalize(CVE_ID, {'nvd': NVD, 'msrc': MSRC}, '2099-01-01T00:00:00+00:00')
+    fetched = cve.normalize(CVE_ID, {'nvd': rejected()}, DAY9)
+    assert cve.is_rejected(latest(ahead, fetched, fetched=[fetched]))
+
+
+def test_the_newer_answer_is_used_when_nobody_rejected_anything():
+    """The same dating error hid a newer description and a newer MSRC answer."""
+    text = nvd_cve(lambda r: r['descriptions'][0].update(value='Updated text'))
+    first, second, saved_merge = refreshed(text)
+    for files in ([first, saved_merge], [second, saved_merge], [first, second, saved_merge]):
+        assert 'Updated text' in {d.text for d in latest(*files).descriptions}
+    title = edited(MSRC, lambda d: d.update(cveTitle='Updated title'))
+    old = cve.normalize(CVE_ID, {'nvd': NVD}, DAY1)
+    newest = reloaded(latest(old, cve.normalize(CVE_ID, {'msrc': title}, DAY9)))
+    other = cve.normalize(CVE_ID, {'msrc': MSRC}, DAY5)
+    assert 'Updated title' in {d.text for d in latest(newest, other).descriptions}
+
+
+def test_a_merge_is_as_old_as_the_oldest_part_that_it_uses():
+    _, second, saved_merge = refreshed()
+    msrc = cve.normalize(CVE_ID, {'msrc': MSRC}, DAY5)
+    kept = latest(saved_merge, msrc)  # its day 1 MSRC part is replaced
+    assert kept.retrieved_at == DAY5 and kept.provider_retrieved_at == {'msrc': DAY5, 'nvd': DAY9}
+
+
+def test_no_refresh_history_loses_a_rejection():
+    """Every file is what a run would really have saved: one fetch merged with some earlier files."""
+    rng, seen = random.Random(11), 0
+    for _ in range(400):
+        files, gone_from = [], rng.randint(2, 5)
+        for day in range(1, rng.randint(3, 6)):
+            when = f'2026-10-{day:02}T00:00:00+00:00'
+            bodies = {'nvd': rejected(REJECT_TEXTS[1]) if day >= gone_from else NVD, 'msrc': MSRC}
+            providers = rng.choice([('nvd', 'msrc'), ('nvd',), ('msrc',)])
+            fetched = cve.normalize(CVE_ID, {p: bodies[p] for p in providers}, when)
+            loaded = [f for f in files if rng.random() < .4]
+            days = [day] if 'nvd' in providers else [d for _, d in loaded]
+            (kept,), _ = cve.select_latest([fetched, *(f for f, _ in loaded)], fetched=[fetched])
+            files.append((reloaded(kept), max(days, default=0)))
+        used = [f for f in files if rng.random() < .6]
+        if max((d for _, d in used), default=0) >= gone_from:
+            seen += 1
+            (kept,), _ = cve.select_latest([f for f, _ in used])
+            assert cve.is_rejected(kept)
+    assert seen > 100
+
+
+@pytest.mark.parametrize('times', [{'osv': DAY9}, {'nvd': 'yesterday'}, {'nvd': '2026-10-09T00:00:00'},
+                                   {'nvd': '2026-09-01T00:00:00+00:00'}],
+                         ids=['unknown-provider', 'not-a-time', 'no-timezone', 'before-the-oldest'])
+def test_provider_times_that_contradict_the_snapshot_are_refused(times):
+    doc = cve.normalize(CVE_ID, {'nvd': NVD, 'msrc': MSRC}, DAY1).model_dump(mode='json')
+    with pytest.raises(EnrichmentError) as exc:
+        cve.parse_snapshots(json.dumps(doc | {'provider_retrieved_at': times}).encode())
+    assert exc.value.code == 'PT-ENRICH-INPUT'
 
 
 # --- products -------------------------------------------------------------------------------------------------------
@@ -247,6 +386,41 @@ def test_correlate_says_that_a_cve_is_rejected(correlate, tmp_path):
     code, doc = correlate('--snapshot', path)
     assert (code, doc['status'], doc['result']['status']) == (0, 'partial', 'partial')
     assert any(CVE_ID in w and 'rejected' in w and 'no context points' in w for w in doc['warnings'])
+
+
+def test_correlate_keeps_a_rejection_through_a_saved_refresh(correlate, monkeypatch, tmp_path):
+    """Fetch, refresh, refresh again with the first file while MSRC is down; then every offline use of the files."""
+    real, clock = cve.normalize, {'days': 0}
+
+    def ago() -> str:
+        return (datetime.now(UTC) - timedelta(days=clock['days'])).isoformat()
+    monkeypatch.setattr(cve, 'normalize', lambda c, bodies, _when: real(c, bodies, ago()))
+    down = EnrichmentError('PT-ENRICH-NETWORK', 'provider returned HTTP 503')
+    path = {n: str(tmp_path / f'{n}.json') for n in 'abc'}
+    for name, days, nvd, msrc, providers, extra in (
+            ('a', 9, NVD, MSRC, 'nvd,msrc', ()), ('b', 5, NVD, None, 'nvd', ()),
+            ('c', 0, rejected(REJECT_TEXTS[1]), down, 'nvd,msrc', ('--snapshot', path['a']))):
+        clock['days'] = days
+        fetch = fetching(monkeypatch, {(CVE_ID, 'nvd'): nvd, (CVE_ID, 'msrc'): msrc})
+        code, doc = correlate(*fetch(providers), *extra, '--save-snapshot', path[name])
+        assert (code, doc['status']) == (0, 'partial' if name == 'c' else 'complete')
+    for files in ('c', 'ac', 'ca', 'bc', 'cb', 'abc', 'cba'):
+        code, doc = correlate(*(a for n in files for a in ('--snapshot', path[n])))
+        assert (code, doc['status'], doc['result']['status']) == (0, 'partial', 'partial'), files
+        assert all(e['adjustment'] == 0 for e in doc['result']['entries'])
+        assert any(CVE_ID in w and 'rejected; it adds no context points' in w for w in doc['warnings'])
+        assert not any('most recently retrieved' in w or 'older' in w for w in doc['warnings'])
+        assert files == 'c' or any('only some' in w and 'rejection is used' in w for w in doc['warnings']), files
+
+
+def test_correlate_names_a_rejection_that_it_does_not_use(correlate, tmp_path):
+    old = (datetime.now(UTC) - timedelta(days=3)).isoformat()
+    gone = saved(tmp_path / 'gone.json', cve.normalize(CVE_ID, {'nvd': rejected()}, old))
+    back = saved(tmp_path / 'back.json', cve.normalize(CVE_ID, {'nvd': NVD}, now()))
+    code, doc = correlate('--snapshot', gone, '--snapshot', back)
+    assert (code, doc['status']) == (0, 'complete')
+    assert any('newer NVD answer records another status' in w for w in doc['warnings'])
+    assert not any('adds no context points' in w for w in doc['warnings'])
 
 
 def test_correlate_says_when_the_record_status_is_unknown(correlate, tmp_path):

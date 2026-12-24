@@ -223,6 +223,14 @@
       },
       "title": "Record Status",
       "type": "array"
+    },
+    "provider_retrieved_at": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "title": "Provider Retrieved At",
+      "type": "object"
     }
   },
   "required": [

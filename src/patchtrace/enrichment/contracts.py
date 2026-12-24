@@ -211,12 +211,16 @@ class CveSnapshot(Contract):
     # NVD `vulnStatus`, from normalization version 2 on. Empty means unknown, never "not rejected"; it is left out of
     # the serialised record then, so a snapshot without a status keeps the bytes of the released contract.
     record_status: tuple[AttributedValue, ...] = ()
+    # Only on a merged snapshot, whose `retrieved_at` is that of its oldest part: when each provider answered, as far
+    # as that is known. Left out when empty, like the status.
+    provider_retrieved_at: dict[str, str] = {}
 
     @model_serializer(mode='wrap')
-    def _omit_unknown_status(self, handler):
+    def _omit_empty_additions(self, handler):
         data = handler(self)
-        if not data.get('record_status'):
-            data.pop('record_status', None)
+        for name in ('record_status', 'provider_retrieved_at'):
+            if not data.get(name):
+                data.pop(name, None)
         return data
 
 
