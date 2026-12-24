@@ -191,5 +191,4 @@ def _completion_text(kind: str, body: bytes) -> str:
         raise ProviderError('PT-PROVIDER: malformed provider envelope') from None
     if not isinstance(text, str):
         raise ProviderError('PT-PROVIDER: malformed provider envelope')
-    # A lone surrogate (a token limit can cut an emoji in half) cannot be stored as UTF-8; keep it as an escape.
-    return text.encode('utf-8', 'backslashreplace').decode('utf-8')
+    return text

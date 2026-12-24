@@ -151,10 +151,16 @@ def broken_text_responses(context):
         # Half a surrogate pair inside otherwise valid JSON, sent by the envelope or written as an escape.
         'in-summary': response(context, summary='Adds a check QQ').replace('QQ', '\ud83d'),
         'escaped-in-list': response(context, hypothesis={**hypothesis, 'unknowns': ['Caller \ud83d']}),
+        # Spelling the lone half as an escape would repair these: an invalid escape becomes literal text, and
+        # a raw half next to an escaped one becomes a whole emoji.
+        'after-backslash': response(context, summary='Adds a check QQ').replace('QQ', '\\\ud83d'),
+        'raw-then-escaped': response(context, summary='Adds a check QQ').replace('QQ', '\ud83d\\ude00'),
+        'escaped-then-raw': response(context, summary='Adds a check QQ').replace('QQ', '\\ud83d\ude00'),
     }
 
 
-@pytest.mark.parametrize('case', ['cut-text', 'in-summary', 'escaped-in-list'])
+@pytest.mark.parametrize('case', ['cut-text', 'in-summary', 'escaped-in-list', 'after-backslash',
+                                  'raw-then-escaped', 'escaped-then-raw'])
 def test_unpaired_surrogate_is_a_saved_failed_attempt(project, monkeypatch, tmp_path, case):
     older, newer = tmp_path / 'old.dll', tmp_path / 'new.dll'
     older.write_bytes(meta_pe('1.0.0.1')[0])
@@ -181,6 +187,17 @@ def test_unpaired_surrogate_is_a_saved_failed_attempt(project, monkeypatch, tmp_
     with ProjectService.open(root) as service:
         (saved,) = service.project.interpretations
         assert (saved.status, saved.raw_response, saved.findings) == ('failed', run.raw_response, [])
+
+
+@pytest.mark.parametrize(('written', 'read'), [('\U0001f600', '\U0001f600'), ('\\ud83d\\ude00', '\U0001f600'),
+                                               ('\\\\ud83d', '\\ud83d')], ids=['raw', 'escaped-pair', 'literal-text'])
+def test_whole_emoji_and_literal_escape_text_stay_valid(project, monkeypatch, written, read):
+    context = build_context(project, ['match'])
+    content = response(context, summary='Adds a check QQ').replace('QQ', written)
+    install_opener(monkeypatch, FakeOpener(FakeResponse(json.dumps({'message': {'content': content}}).encode())))
+    run = interpret(context, ProviderConfig('ollama', 'http://127.0.0.1:11434', 'fixture'), threading.Event())
+    assert run.status == 'completed' and run.raw_response == content
+    assert [f.summary for f in run.findings] == ['Adds a check ' + read]
 
 
 def test_qualitative_confidence_and_model_review_rejected(project):
