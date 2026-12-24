@@ -159,10 +159,16 @@ def _row(chain, hops: tuple[HopView, ...], stale: bool) -> ChainRow:
 
 def _derive_state(series: Series, pairs: tuple[PairHealth, ...], reasons: tuple[str, ...],
                   rows: tuple[ChainRow, ...]) -> tuple[ViewState, str]:
-    if not series.chains:
-        return 'empty', EMPTY_MESSAGE
+    def prefix(pair: PairHealth) -> str:
+        return f'pair {pair.from_ordinal}→{pair.to_ordinal}:'  # of a staleness reason
     problems = [f'pair {p.from_ordinal}->{p.to_ordinal}: {p.reason or p.state}' for p in pairs if p.state != 'ok']
-    if reasons and pairs and not any(p.state == 'ok' for p in pairs):
+    # An intact pair project (or the direct one, which has no health row) can still have stale chains.
+    unnamed = [r for r in reasons if not r.startswith(tuple(prefix(p) for p in pairs if p.state != 'ok'))]
+    if not series.chains:
+        return 'empty', '; '.join([EMPTY_MESSAGE, *unnamed])
+    problems += unnamed
+    if reasons and pairs and not any(p.state == 'ok' and not any(r.startswith(prefix(p)) for r in reasons)
+                                     for p in pairs):
         return 'stale', 'Stored chains are out of date for: ' + '; '.join(problems or reasons)
     if problems or any(r.degraded for r in rows):
         return 'partial', '; '.join(problems) or 'some hops have no usable ranking'

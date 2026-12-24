@@ -278,6 +278,21 @@ def test_validate_real_mixed_address_basis(tmp_path, private_tmp):
     assert good.status == 'ok' and (good.older.address_basis, good.newer.address_basis) == ('va', 'va')
 
 
+def test_validate_says_why_the_basis_of_a_named_artifact_is_unknown(tmp_path, private_tmp, monkeypatch):
+    """A read error of the project file must not fail the check of the exports; the technical details name it."""
+    older, newer = tmp_path / 'older.sys', tmp_path / 'newer.sys'
+    older.write_bytes(synthetic_pe(0))
+
+    def fail(*_args):
+        raise OSError(5, 'Input/output error')
+    monkeypatch.setattr('patchtrace.artifact_bytes._read_exact', fail)
+    result = svc.validate_binexports(request(older_artifact=older, newer_artifact=newer), threading.Event())
+    assert result.status == 'ok' and result.technical.count('address basis unknown') == 2, result
+    assert result.older.warnings[-1] == 'artifact layout unknown: unreadable: Input/output error'
+    assert result.newer.warnings[-1].startswith('artifact layout unknown: unreadable: cannot open input')
+    assert 'Input/output error' in result.technical
+
+
 def test_validate_cancelled_before_start_runs_nothing(private_tmp):
     cancel = threading.Event()
     cancel.set()

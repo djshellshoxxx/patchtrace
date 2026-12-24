@@ -185,7 +185,9 @@ class BinDiffAdapter:
                                  kind='binexport-unsupported')
         return self.acceptor(Path(item), artifact_sha256=artifact_sha256, role=role,
                              accept_unbound=self.accept_unbound, cancel=cancel, other_sha256=other_sha256,
-                             pe_layout=artifact_pe_layout(artifact, artifact_sha256, cancel))
+                             pe_layout=artifact_pe_layout(
+                                 artifact, artifact_sha256, cancel,
+                                 lambda why: self._notes.update({f'{role}_layout_unknown': why[:256]})))
 
     def bound(self, job: EngineJob) -> BoundPair:
         if self._pair is None:

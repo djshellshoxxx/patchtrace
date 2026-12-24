@@ -174,6 +174,21 @@ def _raw_relations(raw: Mapping, run_id: str, taken_old: set, taken_new: set) ->
     return relations
 
 
+def _taken(project: ComparisonProject) -> tuple[set, set]:
+    return ({_key(f) for m in project.matches for f in m.older}, {_key(f) for m in project.matches for f in m.newer})
+
+
+def entry_rule_differs(raw: Mapping, project: ComparisonProject) -> bool:
+    """Whether the reader before `RAW_READER` 2, which judged single entries, made a relation that `_raw_relations`
+    leaves out: an entry that names no normalized function but shares its group with one. Both give every other entry
+    the same relation, so False proves that the change of the rule did not touch this pair."""
+    parsed = _read_address_matches(raw)[0]
+    taken_old, taken_new = _taken(project)
+    before = {old for old, entries in parsed.items()
+              if old not in taken_old and not any(new in taken_new for new, _ in entries)}
+    return before != {parse_address(r.older[0].address) for r in _raw_relations(raw, '', taken_old, taken_new)}
+
+
 def _ratio_text(match) -> str | None:
     value = match.older[0].metadata.get('upstream_similarity') if match.older else None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -190,10 +205,8 @@ class _Pair:
         newer: dict[Key, list[FunctionMatch]] = {}
         relations: list = list(project.matches)
         if raw is not None:
-            taken_old = {_key(f) for m in project.matches for f in m.older}
-            taken_new = {_key(f) for m in project.matches for f in m.newer}
             run_id = project.matches[0].run_id if project.matches else 'run'
-            relations += _raw_relations(raw, run_id, taken_old, taken_new)
+            relations += _raw_relations(raw, run_id, *_taken(project))
         for match in relations:
             for side, index in (('older', older), ('newer', newer)):
                 for func in getattr(match, side):

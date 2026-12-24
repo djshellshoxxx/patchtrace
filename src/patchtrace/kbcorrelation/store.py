@@ -52,6 +52,7 @@ from .contracts import (
 from .errors import KbcIssue, OperationResult
 from .limits import DEFAULT_LIMITS, KbcLimits
 from .ports import AdvisoryPort, ClockPort, ProjectPort
+from .sources.cvrf import DIALECT_JSON, DIALECT_XML
 from .sources.importer import ImportedDocument, gunzip_bounded, import_bytes
 from .workflow import Event, reduce
 
@@ -144,6 +145,14 @@ def _sha(data: bytes) -> str:
 
 def _json(model: Contract) -> str:
     return model.model_dump_json()
+
+
+def _rows_agree(doc: ImportedDocument, recorded: int) -> bool:
+    """Whether a stored document still parses to the ``recorded`` number of rows. Earlier releases also recorded the
+    shortened KB number at the cut of an over-long synthetic description; that row is wrong and no longer made, so
+    such a document, and no other, may now have fewer rows."""
+    cut = doc.source.dialect in (DIALECT_JSON, DIALECT_XML) and any(p.code == 'TEXT_LIMIT' for p in doc.problems)
+    return len(doc.edges) == recorded or cut and len(doc.edges) < recorded
 
 
 class WorkspaceStore:
@@ -373,9 +382,8 @@ class WorkspaceStore:
         for source in self.sources():
             raw = self.read_object(source.sha256)
             doc = import_bytes(raw, now=source.retrieved_at, advisory=advisory, limits=self.limits)
-            stored = self.segments(source.doc_id)
-            if doc.doc_id != source.doc_id or sum(1 for _ in doc.edges) != sum(
-                    n for k, n in stored.items() if k != 'vulnerabilities'):
+            recorded = sum(n for k, n in self.segments(source.doc_id).items() if k != 'vulnerabilities')
+            if doc.doc_id != source.doc_id or not _rows_agree(doc, recorded):
                 raise KbcStoreError('PT-KBC-VERIFY', 'a stored document no longer parses to its recorded rows')
             index.add(doc)
         return index

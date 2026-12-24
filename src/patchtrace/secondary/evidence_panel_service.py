@@ -590,10 +590,12 @@ def _same_file(older: Path, newer: Path, cancel: threading.Event) -> bool:
         return False  # unreadable files are reported by the acceptor with their own reason
 
 
-def _side_view(accepted, bound: BoundInput) -> BinExportSideView:
+def _side_view(accepted, bound: BoundInput, layout_unknown: str | None) -> BinExportSideView:
     summary = accepted.summary
     addresses = getattr(summary, 'function_addresses', None)
     warnings = tuple(sanitize_text(w, 80) for w in (getattr(summary, 'warnings', None) or ()))[:16]
+    if layout_unknown is not None:
+        warnings += (sanitize_text(f'artifact layout unknown: {layout_unknown}', 160),)
     return BinExportSideView(bound.role, len(addresses) if addresses is not None else None,
                              sanitize_text(getattr(summary, 'architecture_name', None) or 'unknown', 60),
                              bound.id_kind, bound.file_sha256,
@@ -642,8 +644,11 @@ def validate_binexports(request: ValidationRequest, cancel: threading.Event, *,
                                      'build.', kind='binexport-unsupported')
             common = dict(accept_unbound=request.accept_unbound, cancel=cancel)
 
+            unknown: dict[str, str] = {}
+
             def layout(artifact: Path | None, sha256: str):
-                return None if artifact is None else artifact_pe_layout(artifact, sha256, cancel)
+                return None if artifact is None else artifact_pe_layout(
+                    artifact, sha256, cancel, lambda why: unknown.update({sha256: why}))
             side = 'older'
             step('older')
             older = acceptor(older_path, artifact_sha256=request.older_sha256, role='older',
@@ -658,7 +663,8 @@ def validate_binexports(request: ValidationRequest, cancel: threading.Event, *,
             step('pair')
             pair = bind_pair(older, newer, request.older_sha256, request.newer_sha256,
                              accept_unbound=request.accept_unbound)
-            return BinExportValidation('ok', key, _side_view(older, pair.older), _side_view(newer, pair.newer),
+            return BinExportValidation('ok', key, _side_view(older, pair.older, unknown.get(request.older_sha256)),
+                                       _side_view(newer, pair.newer, unknown.get(request.newer_sha256)),
                                        pair.provenance()['binexport_binding'])
         finally:
             _remove_private(folder)

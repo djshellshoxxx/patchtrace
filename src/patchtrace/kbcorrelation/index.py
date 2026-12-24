@@ -658,13 +658,15 @@ class ReverseIndex:
 
     def edge_set_digest(self, scope: SearchScope | None = None) -> str:
         """Admitted edge identities within an optional finite selector (a context key input, plan 7.4)."""
+        picked = self._docs.values() if scope is None else self._select(scope)[2]
+        return domain_id('kbc.edgeset', 1, sorted(e.edge_id for e in self.admitted(picked)))
+
+    def admitted(self, docs: Iterable[ImportedDocument]) -> tuple[KbCveEdge, ...]:
+        """Every row of the active ones among ``docs`` as a lookup presents it, disputes included, in one pass."""
         active = self.active_ids()
         conflicted, _ = self._revision_conflicts(active)
-        picked = self._docs.values() if scope is None else self._select(scope)[2]
         negatives = self._negative_statuses(active)
-        ids = [self._admit(d, e, conflicted, negatives)[0].edge_id
-               for d in picked if d.doc_id in active for e in d.edges]
-        return domain_id('kbc.edgeset', 1, sorted(ids))
+        return tuple(self._admit(d, e, conflicted, negatives)[0] for d in docs if d.doc_id in active for e in d.edges)
 
 
 def _older_than(stamp: str | None, now: str) -> bool:

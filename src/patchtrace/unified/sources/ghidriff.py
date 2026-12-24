@@ -3,8 +3,8 @@
 Edges come from the non-manual `modified` matches and from the preserved raw `matches.address_matches` table; the
 connected components of that relation graph are 1:1 edges (one atom each) or `ghidriff-1n` groups, never
 cross-multiplied. `added`/`deleted` are one-sided tier-W observations, and so is a function that a later correction left
-without a counterpart when no relation names it; the normalizer's one-to-many abstentions (A-32) give names only and are
-counted. Ratios and diff types are display text and hints only; no rule reads them (R03 s2).
+without a counterpart when the raw table is usable and no relation names it; without the table such a function, like the
+normalizer's one-to-many abstentions (A-32), gives its name only and is counted. Ratios and diff types are display text and hints only; no rule reads them (R03 s2).
 """
 from __future__ import annotations
 
@@ -201,8 +201,11 @@ class GhidriffAdapter:
             nodes.setdefault(('newer', n), None)
         # Ghidriff paired a function that an edge names, so only the others are one-sided. No `ref`: the project gives
         # every remainder a new id, which the result identity does not cover (it would be `result-drift`).
-        paired = {end for o, n in edges for end in (('older', o), ('newer', n))}
-        one_sided.extend(self._one_sided('remainder', side, rva, None) for side, rva in left_over - paired)
+        unpaired = left_over - {end for o, n in edges for end in (('older', o), ('newer', n))}
+        if status == 'ok':
+            one_sided.extend(self._one_sided('remainder', side, rva, None) for side, rva in unpaired)
+        else:  # only the table could tell whether Ghidriff paired it, so an atom would invent a one-sided report
+            ledger.count('ghidriff-remainder-unverified', len(unpaired))
         atoms, groups = self._components(edges)
         node_records = tuple(NodeRecord(side, rva, name) for (side, rva), name in sorted(nodes.items()))
         return AdapterOutput(atoms=tuple(sorted([*atoms, *one_sided], key=atom_order)), groups=groups,

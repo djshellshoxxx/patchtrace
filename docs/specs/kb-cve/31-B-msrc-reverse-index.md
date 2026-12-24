@@ -182,6 +182,11 @@ matching is added.
   both documents, and the edge-set digest and context key change because the disputed row has another edge id. A
   contradicting document outside the saved scope is a source of the context as counterevidence only: `kb leads` does not
   list its unrelated CVEs as not applicable, because that document was never searched.
+- `kb leads` reads the rows that name other products through the same admission (`ReverseIndex.admitted`), against the
+  whole loaded index. A CVE whose row for another product is disputed stays on the not-applicable line as "disputed for
+  PRODUCT", never as "PRODUCT only"; `products` keeps the undisputed ones. A disputed row of the chosen product does not
+  make the CVE inapplicable. Rows of a source that a newer revision replaced are listed as the context read them, in a
+  report that is marked stale.
 - A conflict says that two vendor statements disagree. It says nothing about whether the files are vulnerable or fixed.
 
 Cross-source card conflict (2026-12-24). CVRF and CSAF cards of a CVE stay separate in every lookup. When both state a

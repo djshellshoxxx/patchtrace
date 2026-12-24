@@ -70,6 +70,7 @@ _BUILD2 = re.compile(r'^([0-9]{1,6})\.([0-9]{1,6})$')
 _BUILD4 = re.compile(r'^[0-9]{1,6}\.[0-9]{1,6}\.([0-9]{1,6})\.([0-9]{1,6})$')
 _CWE = re.compile(r'^CWE-[1-9][0-9]{0,5}$')
 _TYPE_NUMBER = re.compile(r'^[0-9]{1,3}$')
+_WORD_AT_END = re.compile(r'(?<![A-Za-z0-9])[A-Za-z0-9]+\Z')
 _MARKUP_DECL = re.compile(r'<!(?!--|\[CDATA\[)')
 _XML_DECL_ENCODING = re.compile(r'^<\?xml[^>]*\bencoding\s*=\s*["\']([^"\']+)["\']', re.IGNORECASE)
 _NEGATIVE = frozenset({'not affected', 'known not affected'})
@@ -125,6 +126,7 @@ class RawRemediation:
     sub_type: str | None
     field_pointers: tuple[tuple[str, str], ...] = ()
     product_pointers: tuple[str, ...] = ()
+    cut: bool = False     # the description goes on after what was read, so its last line is not a whole line
 
     def field_pointer(self, field: str) -> str:
         return dict(self.field_pointers).get(field, self.pointer + '/' + field)
@@ -228,16 +230,18 @@ def _status_name_fits(name: str, index: int, problems: list[Problem]) -> bool:
     return False
 
 
-def _bounded_description(text: str, at: str, problems: list[Problem], limits: KbcLimits) -> str:
-    """The first ``text_field_bytes`` characters of a synthetic remediation description; a cut is one row problem.
+def _bounded_description(text: str, at: str, problems: list[Problem], limits: KbcLimits) -> tuple[str, bool]:
+    """The first ``text_field_bytes`` characters of a synthetic remediation description and whether more followed; a
+    cut is one row problem. The word that touches the cut is dropped: ``KB5034765`` cut to ``KB50347`` is another KB.
 
     Characters, not bytes (audit D-02): a stored document is parsed again on every read, so a tighter cut would lose or
     shorten KB ids that its recorded rows already hold."""
     limit = limits.text_field_bytes
-    if len(text) > limit:
-        problems.append(Problem('TEXT_LIMIT', at + '/description', f'only the first {limit} characters of the '
-                                'description were read; a KB id at the cut may be incomplete'))
-    return text[:limit]
+    if len(text) <= limit:
+        return text, False
+    problems.append(Problem('TEXT_LIMIT', at + '/description', f'only the first {limit} characters of the '
+                            'description were read; a KB id at the cut may be incomplete and is not used'))
+    return _WORD_AT_END.sub('', text[:limit]), True
 
 
 def parse_fixed_build(text: object) -> str | None:
@@ -539,9 +543,9 @@ def _json_remediation(ri: int, at: str, rem, problems: list[Problem], limits: Kb
         problems.append(Problem('SUPERSEDES_UNPARSED', at, 'supersedes is not a list of KB ids'))
         sup = []
     sub = rem.get('sub_type')
-    description = _bounded_description(desc, at, problems, limits)
+    description, cut = _bounded_description(desc, at, problems, limits)
     return RawRemediation(ri, at, kind, description, tuple(pids), rem.get('fixed_build'),
-                          tuple(sup), clean_text(sub) or None if isinstance(sub, str) else None)
+                          tuple(sup), clean_text(sub) or None if isinstance(sub, str) else None, cut=cut)
 
 
 # ---------------------------------------------------------------------------------------------- XML dialect
@@ -683,11 +687,11 @@ def _xml_vulnerability(index: int, el, problems: list[Problem], limits: KbcLimit
             continue
         kind = int(text)
         desc = next((c.text or '' for c in rem if _local(c.tag) == 'Description'), '')
-        desc = _bounded_description(desc, rat, problems, limits)
+        desc, cut = _bounded_description(desc, rat, problems, limits)
         pids = tuple(c.text or '' for c in rem if _local(c.tag) == 'ProductID')
         rems.append(RawRemediation(ri, rat, kind, desc, pids, rem.get('FixedBuild'),
                                    tuple((rem.get('Supersedes') or '').split()),
-                                   clean_text(rem.get('SubType')) or None))
+                                   clean_text(rem.get('SubType')) or None, cut=cut))
     statuses = []
     for status in _children(kids.get('ProductStatuses')):
         name = status.get('Type', '')
@@ -770,7 +774,8 @@ def _edges_for_remediation(document, doc_id, vuln, rem, scope_by_pid, by_pid, ed
     if rem.type == REMEDIATION_VENDOR_FIX:
         # Lines end at '\n' only: splitlines() also splits on VT, FS, NEL and U+2028, which made two edges out of a
         # line a person sees as one (issue #105 BUG-KBC-10). Only ASCII blanks are trimmed.
-        for line in rem.description.split('\n'):
+        # The end of a cut line was not read, so the mark keeps it from passing for a KB id line.
+        for line in (rem.description + ' ...' if rem.cut else rem.description).split('\n'):
             line = line.strip(' \t\r')
             if not line:
                 continue
