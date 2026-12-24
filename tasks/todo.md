@@ -1,3 +1,38 @@
+## December 24 — accuracy, data-safety and calibration consolidation (PR #393)
+
+Open pull requests, compared by content with main `2ba412f4`. "Close" is a proposal for the owner; nothing was closed.
+
+| PR | Disposition | Still unique, or why it waits |
+|---|---|---|
+| #168, #392 | merged by ancestry into #393 | — |
+| #134, #222, #282 | content is on main; close | — |
+| #72, #82, #135, #139, #143, #174, #179, #284, #307, #319, #321 | superseded; close | #284 keeps old status notes, #321 two native check tools |
+| #144, #316, #318 | matching, call-graph and KB fixes recovered in #393 | #316 package intake is far larger than one slice and needs a scope decision |
+| #312 | `src/` fixes recovered in #393 | release admission and the dependency scanner need an owner decision |
+| #85 | single-use final look recovered in #393 | — |
+| #78 | label and output transfer recovered in #393 | optional rehearsal training job |
+| #289 | paused branch; defects and the CSAF applicability on context cards recovered by content only | `capa --hypothesis`, repair preview for `kb attach` |
+| #320 | keep-draft branch; offline Tier W stages recovered by content only | runner and review stages |
+| #379 | mostly on main | package-intake foundation (scope decision) |
+| #129, #150, #176 | mostly on main | research notes, receipt race test, keyboard column sort |
+| #224 | keep the branch | `secondary-engine.md` section 9 cites it |
+| #130, #133 | documentation only | dated claims |
+| #375 | waits | needs one hosted `train=true` run approved by the owner |
+| #68 | waits | 24 recipes without a pinned commit |
+| #385 | held | reporting contract |
+| #61, #382, #384 | owner decision | agent rules; Mergify rules (#384 names a placeholder team) |
+
+Open after #393:
+
+- [ ] Owner: decide the rows marked "owner" or "scope" above, and which closed-by-content pull requests to close.
+- [ ] Hosted: the Tier R nightly must finish inside its time budget on main; only a scheduled run can show it.
+- [ ] Next PR: 28 confirmed defects (9 in reports, privacy of shared exports first; 10 in enrichment; 7 in unified
+  proofs, signature and search; 2 in rules) and 11 in `rules/` that no caller can reach yet.
+- [ ] After that: window freezes at review commit, export dialog and backup; notes lost on re-import; an unreadable
+  manifest shown as a changed privilege; the live `PairBackend` for `rules propose`.
+- [ ] LBL-31: hosted upload and download of the label and output artifacts was not observed.
+- [ ] LBL-25: no real Winbindex data, Microsoft binary or PDB was used; run it on an owner machine.
+
 ## December 2 Pacific — existing #168 native workflow follow-up
 
 - [x] Preserve the original native research branch and its five scoped paths.

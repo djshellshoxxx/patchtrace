@@ -24,6 +24,15 @@
 - `tools/calibration/tier_r/training_artifacts.py` (new) exports exactly the labels and engine outputs that a shard's
   finalized reports reference; `shard.py merge --artifacts` verifies the set and adds the feature rows. No training
   job, preregistration or receipt. `tests/test_tier_r_training_artifacts.py`.
+- `pilot/sources/kb_context.py`: `missing_card_reason` and `coverage_state` are the pure truth table behind the reason
+  for a CVE without a card; `ContextSnapshot.conflicts` carries recorded vendor disputes. `kbcorrelation/context.py`
+  words its unknowns so that this table can read them; `tests/test_pilot_kb_missing_card_reasons.py`.
+- `corrections_exchange.import_capacity` (what one import can take) and `project_cli.import_advice` (the words) are
+  shared by the export, `project import-json` and the desktop log of `ui_superseded.py`.
+- `Staleness.chain_stale` in `nway/series.py` marks every chain that touches a build of a stale pair; `staleness`
+  accepts a cancel event.
+- `jobs.run_process` and `intelligence/tools/runner.py` stop every child when an interrupt arrives before or while its
+  output is read; `tests/test_jobs.py`, `tests/test_intel_tools_runner.py`.
 - `tests/test_docs_code_facts.py` compares the offline-bundle and child-environment documents with the code.
 
 ## Fixed-offset raw paging (2026-12-02)

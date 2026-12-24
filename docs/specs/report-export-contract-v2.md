@@ -179,3 +179,10 @@ says "not stated by the vendor", which was false when a source stated a value th
 `SOURCE_STATUS_CONFLICT` lines of the CVE follow as `Conflict:` lines, because `unknowns` restates only the first five
 context unknowns. Whole lines are listed while the 4096 cap leaves room, then the exact number left out, so the
 limitation still ends every record. No report schema or layout changes.
+
+### A-6: changed inputs and retained disputes in leads (2026-12-24)
+
+When the stored PIL result is stale, the `leads` line of `unknowns` (A-4) names the changed inputs in the words that
+`patchtrace pilot leads` and the dock use. A lead whose CVE has a retained vendor dispute states it beside the gate in
+its own statement, because a reader can meet one lead without the CVE record. The gate itself does not change. No
+report schema or layout changes.
