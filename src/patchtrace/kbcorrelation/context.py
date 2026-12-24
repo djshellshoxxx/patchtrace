@@ -268,26 +268,30 @@ def _side(cve: str, index: ReverseIndex, scope_id: str | None, selected: frozens
     if resolution == 'unknown':
         return resolution, ['applicability is unknown.' if side['mappings'] else
                             'no advisory product is tied to its SHA-256, so its applicability is unknown.'], set()
-    against, products = set(), set()
+    stated = set()
     for status in current:
         doc_id = by_sha[status['source_id']].doc_id
-        product = scope_for(doc_id, status['product_id'], status['product_name']).scope_id
-        products.add(product)
-        if status['status_class'] in ('affected', 'fixed', 'not_affected'):
-            against.update(index.opposing_docs(cve, product, doc_id,
-                                               negative=status['status_class'] == 'not_affected'))
-    reasons = []
+        stated.add((doc_id, scope_for(doc_id, status['product_id'], status['product_name']).scope_id,
+                    status['status_class']))
+    dispute = index.disputes(cve, stated)
+    against, reasons = {*dispute.opposing, *dispute.both, *dispute.competing}, []
+    for doc_ids, reason in (
+            (dispute.opposing, 'states the opposite for the same product, and neither statement is resolved.'),
+            (dispute.both, 'lists both a fix and "not affected" for the same product, and neither statement is '
+                           'resolved.'),
+            (dispute.competing, 'is another active revision of the same advisory and does not say the same about the '
+                                'product; their order is unknown.')):
+        if doc_ids:
+            names = named_docs((index.get(doc_id).source.kind, doc_id) for doc_id in doc_ids)
+            reasons.append(f'applicability is contradictory; {names} {reason}')
     if against:
         resolution = 'contradictory'
-        names = named_docs((index.get(doc_id).source.kind, doc_id) for doc_id in against)
-        reasons.append(f'applicability is contradictory; {names} states the opposite for the same product, and '
-                       'neither statement is resolved.')
     elif resolution in ('contradictory', 'ambiguous'):
         one_status = len({s['status_class'] for s in current if s['status_class']}) == 1
         reasons.append(f'applicability is {resolution}; ' + (
             'a superseded revision stated another status for the same product.' if one_status else
             'the CSAF statements for the products tied to it disagree.'))
-    if scope_id is not None and scope_id not in products:
+    if scope_id is not None and all(product != scope_id for _doc_id, product, _klass in stated):
         reasons.append('the statement is not about the product you selected.')
     return resolution, reasons, against
 

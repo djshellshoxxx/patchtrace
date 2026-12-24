@@ -107,6 +107,14 @@ def test_a_document_that_the_caller_lists_as_replaced_does_not_speak():
     assert report['applicability']['superseded_sources'] == [REV1['source_id']]
 
 
+def test_the_caller_s_list_of_replaced_documents_decides_alone():
+    """An index that cannot order two revisions lists neither as replaced; the report must not claim an order either."""
+    both = PORT.report_for(CVE, [REV1, REV2], OLD_SHA, NEW_SHA, superseded=[])
+    assert both['applicability']['superseded_sources'] == []
+    kept = PORT.report_for(CVE, [REV1, GONE], OLD_SHA, NEW_SHA, superseded=[])
+    assert [s['resolution'] for s in sides(kept)] == ['affected', 'fixed'] and kept['withdrawn'] == []
+
+
 def test_order_and_repetition_do_not_change_the_report():
     expected = PORT.report_for(CVE, [REV1, REV2, GONE, KB_ONLY], OLD_SHA, NEW_SHA)
     assert PORT.report_for(CVE, [KB_ONLY, GONE, REV2, copy.deepcopy(REV1), REV1], OLD_SHA, NEW_SHA) == expected

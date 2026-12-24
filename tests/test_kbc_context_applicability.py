@@ -20,6 +20,7 @@ from kbc_k3_support import FixedClock, write_pair
 from kbc_k4a_golden import banned_in
 
 from patchtrace.intelligence.contracts import CweProfile, HypothesisSet
+from patchtrace.kbcorrelation import index as index_module
 from patchtrace.kbcorrelation import wiring
 from patchtrace.kbcorrelation.context import APPLICABILITY, build_bundle
 from patchtrace.kbcorrelation.contracts import Lead
@@ -309,6 +310,123 @@ def test_a_negative_statement_against_an_affected_status_without_a_fix_row_is_co
     month = other_month(product_name('PT-901'), 'Known Affected')
     claimed = tied(index_of(MONTH, imported(raw), month))
     assert 'newer file contradictory;' in card_text(claimed) and month.doc_id in {s.doc_id for s in claimed.sources}
+
+
+def fix_the_not_affected_product(value) -> None:
+    """The document calls the product of the newer file not affected and lists the KB as its fix (NEG-08)."""
+    newer_not_affected(value)
+    fix = next(r for r in value['vulnerabilities'][0]['remediations'] if r['category'] == 'vendor_fix')
+    fix['product_ids'].append('PT-901')
+
+
+def without_the_fix_rows(value) -> None:
+    del value['vulnerabilities'][0]['remediations']
+
+
+def undated(value) -> None:
+    """A date that Python cannot represent, so the index cannot order this revision and keeps it active."""
+    value['document']['title'] = 'SYNTHETIC revision with an unreadable date'
+    tracking = value['document']['tracking']
+    for item in (tracking, *tracking['revision_history']):
+        for name in ('current_release_date', 'initial_release_date', 'date'):
+            if name in item:
+                item[name] = '2016-12-31T23:59:60Z'
+
+
+def month_that_disputes_its_own_fix():
+    """A CVRF month that lists the KB as the fix of the newer file's product and calls the product not affected."""
+    row = h.vulnerability(CVE, 'CVRF title', remediations=[h.remediation(2, KB, ['P-X'])],
+                          product_statuses={'Not affected': ['P-X']})
+    return doc(h.cvrf_document([row], release_id='2099-Mar',
+                               products=({'product_id': 'P-X', 'name': product_name('PT-901')},)))
+
+
+def loaded(*edits, **options):
+    """A synthetic revision after ``edits``; its bytes are kept for the port."""
+    def edit(value):
+        for change in edits:
+            change(value)
+    raw = csaf_bytes('rev1', edit=edit, **options)
+    RAWS.append(raw)
+    return imported(raw)
+
+
+def test_a_document_that_lists_a_fix_and_not_affected_for_one_product_settles_nothing():
+    """The index calls the row disputed (NEG-08); whether the vendor used one file or two must not matter."""
+    both = loaded(fix_the_not_affected_product)
+    index = index_of(MONTH, both)
+    assert scope_of(both, 'PT-901') in {e.scope_id for e in index.lookup_cve(CVE, now=NOW).disputed}
+    claimed = tied(index)
+    assert 'older file affected, newer file contradictory;' in card_text(claimed)
+    assert added(claimed, index) == [
+        f'{CVE} (CSAF): newer file: applicability is contradictory; csaf {both.doc_id} lists both a fix and "not '
+        'affected" for the same product, and neither statement is resolved.']
+
+
+@pytest.mark.parametrize('lists, competes', [
+    (REV1, loaded(undated, drop_cve=True)), (loaded(undated), loaded(drop_cve=True)),
+    (REV1, loaded(undated, newer_not_affected, without_the_fix_rows))],
+    ids=['undated-drops', 'undated-lists', 'undated-disagrees'])
+def test_competing_active_revisions_of_one_advisory_settle_nothing(lists, competes):
+    """No date orders them, so the index keeps both active and disputes the rows (REVISION_EDGE_CONFLICT)."""
+    index = index_of(MONTH, lists, competes)
+    assert {lists.doc_id, competes.doc_id} <= index.active_ids()
+    claimed = tied(index)
+    text, lines = card_text(claimed), added(claimed, index)
+    assert 'older file contradictory, newer file contradictory;' in text and '(superseded)' not in text
+    for side in ('older', 'newer'):
+        assert any(x.startswith(f'{CVE} (CSAF): {side} file: applicability is contradictory; ') and competes.doc_id in x
+                   and 'another active revision of the same advisory' in x for x in lines)
+    assert not any('superseded' in x or 'nothing replaces' in x for x in lines)  # that would claim an order
+    assert {lists.doc_id, competes.doc_id} <= {s.doc_id for s in claimed.sources}
+
+
+def test_active_revisions_that_say_the_same_do_not_dispute_each_other():
+    index = index_of(MONTH, REV1, loaded(undated))
+    claimed = tied(index)
+    assert card_text(claimed) == f'{AFFECTED_FIXED}{TRACKING} revision 1, {TRACKING} revision 1'
+    assert added(claimed, index) == []
+
+
+@pytest.mark.parametrize('documents', [
+    (REV1,), (loaded(fix_the_not_affected_product),), (loaded(newer_not_affected), month_that_disputes_its_own_fix()),
+    (REV1, month_that_disputes_its_own_fix()), (REV1, loaded(undated, without_the_fix_rows)),
+    (REV1, loaded(undated, fix_the_not_affected_product))],
+    ids=['undisputed', 'one-document', 'another-document', 'another-document-against-a-fix', 'revision-without-the-row',
+         'revision-that-disputes-it'])
+def test_a_card_never_settles_a_product_whose_row_the_index_disputes(documents):
+    index = index_of(MONTH, *documents)
+    disputed = {e.scope_id for e in index.lookup_cve(CVE, now=NOW).disputed}
+    sides = re.search('older file (.*?), newer file (.*?);', card_text(tied(index))).groups()
+    for product, side in zip(('PT-801', 'PT-901'), sides, strict=True):
+        assert (scope_of(REV1, product) in disputed) == (side == 'contradictory')
+    assert bool(disputed) == (len(documents) > 1 or documents[0] is not REV1)
+
+
+def test_the_number_of_index_scans_does_not_grow_with_the_products_of_an_advisory(monkeypatch):
+    """One advisory can tie hundreds of products to a file, and an attach cannot be cancelled."""
+    def more_products(value) -> None:
+        newer_not_affected(value)
+        extra = [{'category': 'product_version', 'name': f'10.0.{n}', 'product': {
+            'product_id': f'PT-X{n}', 'name': f'Example extra {n} for x64-based Systems',
+            'product_identification_helper': {'hashes': [{'filename': 'netstack.sys', 'file_hashes': [
+                {'algorithm': 'sha256', 'value': NEW_SHA}]}]}}} for n in range(30)]
+        value['product_tree']['branches'][0]['branches'].append(
+            {'category': 'product_name', 'name': 'Example extra', 'branches': extra})
+        vulnerability = value['vulnerabilities'][0]
+        ids = [branch['product']['product_id'] for branch in extra]
+        vulnerability['product_status']['known_not_affected'] += ids
+        vulnerability['flags'][-1]['product_ids'] += ids
+    scans = []
+    heads = index_module._revision_heads
+    monkeypatch.setattr(index_module, '_revision_heads', lambda *a, **k: scans.append(1) or heads(*a, **k))
+
+    def count(document) -> int:
+        index = index_of(MONTH, document)
+        scans.clear()
+        assert 'newer file not_affected;' in card_text(tied(index))
+        return len(scans)
+    assert count(loaded(more_products)) == count(loaded(newer_not_affected))
 
 
 def test_a_statement_about_another_product_than_the_selected_one_says_so():

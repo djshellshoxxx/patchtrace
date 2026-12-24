@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -51,6 +51,7 @@ from .sources.scope import (
 )
 
 REMEDIATION_RELATIONS = ('vendor-remediation', 'vendor-association')
+FIX_ROWS = (*REMEDIATION_RELATIONS, 'disputed')  # a disputed row is a fix that its own document contradicts
 EXIT_BY_STATUS = {'found': 0, 'not_observed': 4, 'partial': 3, 'not_searched': 3}
 
 
@@ -109,6 +110,14 @@ class StatusConflict:
     fix: SourceRef
     fix_kind: str
     statuses: tuple[NegativeStatus, ...]
+
+
+@dataclass(frozen=True)
+class Dispute:
+    """The active documents that keep a product statement from being settled, by reason."""
+    opposing: tuple[str, ...]  # state the opposite for the same product
+    both: tuple[str, ...]  # make the statement, and list both a fix and "not affected" for the product (NEG-08)
+    competing: tuple[str, ...]  # other revisions of the same advisory, order unknown, that do not say the same
 
 
 @dataclass(frozen=True)
@@ -406,19 +415,38 @@ class ReverseIndex:
                                        for key, rows in found.items()}
         return self._negatives[1]
 
-    def opposing_docs(self, cve: str, scope_id: str, doc_id: str, *, negative: bool) -> tuple[str, ...]:
-        """The other active documents that contradict what ``doc_id`` states about one CVE and product: those with a
-        "not affected" status, or, when its own statement is the ``negative`` one, those with a fix row or an affected
-        or fixed status."""
-        active = self.active_ids()
-        if negative:
-            found = {d.doc_id for d in self._docs.values() if d.doc_id in active and (
-                any(e.cve == cve and e.scope_id == scope_id and e.relation in REMEDIATION_RELATIONS for e in d.edges)
-                or any(s.cve == cve and s.scope_id == scope_id and s.klass in ('affected', 'fixed')
-                       for s in d.statuses))}
-        else:
-            found = {s.doc_id for s in self._negative_statuses(active).get((cve, scope_id), ())}
-        return tuple(sorted(found - {doc_id}))
+    def disputes(self, cve: str, stated: Collection[tuple[str, str, str | None]]) -> Dispute:
+        """What keeps the ``stated`` statements about one CVE, each (active document, product scope, status class), from
+        being settled. It holds whenever a lookup calls a fix row of the statement's product disputed, and also for a
+        status that contradicts another one without a fix row. One pass over the index, however many statements."""
+        wanted = {scope_id for _doc_id, scope_id, _klass in stated}
+        revisions: dict[tuple, set[str]] = {}
+        says: dict[str, dict[str, set[tuple[str, str]]]] = {scope_id: {} for scope_id in wanted}
+        for doc_id in self.active_ids():
+            doc = self._docs[doc_id]
+            revisions.setdefault(_group_key(doc), set()).add(doc_id)
+            for edge in doc.edges:
+                if edge.cve == cve and edge.scope_id in wanted and edge.relation in FIX_ROWS:
+                    says[edge.scope_id].setdefault(doc_id, set()).add((edge.relation, edge.kb))
+            for row in doc.statuses:
+                if row.cve == cve and row.scope_id in wanted:
+                    says[row.scope_id].setdefault(doc_id, set()).add(('status', row.klass))
+
+        def opposes(facts: set[tuple[str, str]], klass: str | None) -> bool:
+            classes = {value for kind, value in facts if kind == 'status'}
+            if klass == 'not_affected':
+                return bool(classes & {'affected', 'fixed'}) or any(kind != 'status' for kind, _value in facts)
+            return klass in ('affected', 'fixed') and 'not_affected' in classes
+
+        opposing, both, competing = set(), set(), set()
+        for doc_id, scope_id, klass in stated:
+            product = says[scope_id]
+            own = product.get(doc_id, set())
+            opposing |= {d for d, facts in product.items() if d != doc_id and opposes(facts, klass)}
+            competing |= {d for d in revisions[_group_key(self._docs[doc_id])] if product.get(d, set()) != own}
+            if any(kind == 'disputed' for kind, _kb in own):
+                both.add(doc_id)
+        return Dispute(tuple(sorted(opposing)), tuple(sorted(both)), tuple(sorted(competing)))
 
     def advisory_revisions(self, cve: str, scope: SearchScope) -> tuple[ImportedDocument, ...]:
         """The CSAF advisories in which a document of ``scope`` lists ``cve``: their revisions in the scope and their
