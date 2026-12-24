@@ -12,7 +12,7 @@ import hashlib
 import json
 import os
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -20,6 +20,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from .models import ComparisonProject, Finding, FunctionMatch, FunctionRecord, InterpretationRun
+from .normalization import is_abstention
 from .persistence import strict_json, validate_project
 
 CONTRACT = 'corrections-exchange/1'
@@ -142,10 +143,15 @@ def finding_digest(run: InterpretationRun, finding: Finding) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('ascii')).hexdigest()
 
 
-def _reviewed_matches(project: ComparisonProject) -> list[ReviewedMatch]:
+def analyst_reviewed(match: FunctionMatch) -> bool:
+    """A review state a new result would lose. Normalization itself marks its one-to-many abstentions `needs-review`
+    (A-32); until an analyst accepts or rejects such a relation, that mark is part of the engine's result."""
+    return match.review != 'unreviewed' and not (match.review == 'needs-review' and is_abstention(match))
+
+
+def _reviewed_matches(matches: Iterable[FunctionMatch]) -> list[ReviewedMatch]:
     return [ReviewedMatch(older=[member_of(f) for f in match.older], newer=[member_of(f) for f in match.newer],
-                          status=match.review)
-            for match in project.matches if match.review != 'unreviewed']
+                          status=match.review) for match in matches]
 
 
 def _review_of(project: ComparisonProject) -> Review:
@@ -153,7 +159,8 @@ def _review_of(project: ComparisonProject) -> Review:
                                 status=finding.review, conclusion=finding.analyst_conclusion)
                 for run in project.interpretations for finding in run.findings
                 if finding.review != 'unreviewed' or finding.analyst_conclusion]
-    return Review(matches=_reviewed_matches(project), findings=findings)
+    return Review(matches=_reviewed_matches(m for m in project.matches if m.review != 'unreviewed'),
+                  findings=findings)
 
 
 def _assemble(project: ComparisonProject,
@@ -175,10 +182,11 @@ def build_document(project: ComparisonProject, *, include_review: bool = False) 
 
 
 def build_superseded(project: ComparisonProject) -> CorrectionsExchange:
-    """What a new result takes off the relations (section 9): corrections and relation reviews. Finding reviews are
-    left out because they stay in the project. The snapshot size is not bounded here: a large project must still keep
-    its corrections, and `render` bounds the document."""
-    return _assemble(project, lambda source: Review(matches=_reviewed_matches(source), findings=[]))
+    """What a new result takes off the relations (section 9): corrections and the relation reviews an analyst set.
+    Finding reviews are left out because they stay in the project. The snapshot size is not bounded here: a large
+    project must still keep its corrections, and `render` bounds the document."""
+    return _assemble(project, lambda source: Review(
+        matches=_reviewed_matches(filter(analyst_reviewed, source.matches)), findings=[]))
 
 
 def render(document: CorrectionsExchange) -> bytes:

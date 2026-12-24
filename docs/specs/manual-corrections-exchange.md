@@ -202,9 +202,15 @@ Applying a completed analysis or an imported Ghidriff JSON (`ProjectService.appl
 the project. Manual relations and relation review states therefore do not exist on the new result, and the
 `match-override` records become stale, so `undo` cannot bring them back either. They must not be lost silently.
 
-- When at least one current relation is `manual` or has a review state other than `unreviewed`, the service writes a
+- When at least one current relation is `manual` or has a review state an analyst set, the service writes a
   `corrections-exchange/1` document of them to `runs/<new run id>/superseded-corrections.json` before it commits the
   new result. Nothing is written when there is no such relation.
+- A review state an analyst set is every state other than `unreviewed`, with one exception: `needs-review` on an
+  abstention row (`normalization.is_abstention`: the one-sided `ambiguous` relations of a Ghidriff one-to-many group,
+  architecture.md, SPEC-31 A-32). Normalization creates those rows with that state, so it is part of the replaced
+  result and a new result sets its own. Such a row is neither counted nor saved, and it cannot make the saved
+  document unimportable or refuse a new result. An abstention row the analyst accepted or rejected is counted and
+  saved. `corrections export --include-review` is not affected: it exports the state as it stands (section 3).
 - The document is the one of section 3 with `review` present. `review.findings` is always empty: finding reviews are
   not replaced, they stay in the project and are marked stale. The 16 MiB bound applies to the document, not to the
   project snapshot, so a large project can save its corrections although `corrections export` and `corrections import`

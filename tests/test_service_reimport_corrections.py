@@ -5,6 +5,7 @@ analysis engine runs.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -100,6 +101,86 @@ def test_nothing_is_written_when_no_relation_carries_analyst_state(tmp_path):
         assert service.superseded_by_import() is None
         assert service.import_diff(raw) is None
         assert not list(service.root.rglob('superseded-corrections.json'))
+
+
+def grouped(project, address='180001000'):
+    """The sample result with `read_item` matched to two newer functions: normalization abstains on that group and
+    creates its three relations as `needs-review` itself (SPEC-31 A-32)."""
+    raw = sample_diff(project)
+    first = raw['functions']['modified'][0]
+    first['old']['address'] = address
+    second = copy.deepcopy(first)
+    second['new'] |= {'name': 'read_item_fast', 'fullname': 'read_item_fast', 'address': '180001900'}
+    raw['functions']['modified'].append(second)
+    return raw
+
+
+@pytest.fixture
+def abstained(tmp_path):
+    """A project whose current result has a one-to-many group and that no analyst has touched."""
+    def write(raw):
+        path = tmp_path / 'grouped.json'
+        path.write_text(json.dumps(raw), encoding='utf-8')
+        return path
+    with ProjectService.sample(tmp_path / 'project') as service:
+        service.import_diff(write(grouped(service.project)))
+        assert sorted(m.review for m in service.project.matches if m.category == 'ambiguous') == ['needs-review'] * 3
+        yield service, write
+
+
+def row(service, name, side='older'):
+    return next(m for m in service.project.matches if any(f.name == name for f in getattr(m, side)))
+
+
+def test_the_marks_normalization_sets_on_a_one_to_many_group_are_not_analyst_reviews(abstained, capsys):
+    service, write = abstained
+    assert service.superseded_by_import() is None
+    raw = write(grouped(service.project))
+    assert service.import_diff(raw) is None
+    root = service.root
+    service.close()
+    assert cli.main(['project', 'import-json', str(root), str(raw), '--json']) == 0
+    document = json.loads(capsys.readouterr().out)
+    assert document['warnings'] == [] and 'superseded_corrections' not in document['result']
+    assert not list(root.rglob('superseded-corrections.json'))
+
+
+def test_a_correction_is_restored_although_the_new_result_no_longer_has_the_group(abstained, capsys):
+    service, write = abstained
+    version = row(service, 'get_version')
+    service.correct_match(version.id, [version.older[0].id], [version.newer[0].id], 'unchanged', NOTE)
+    before = state(service.project)[0]
+    saved = service.import_diff(write(sample_diff(service.project)))
+    assert (saved.corrections, saved.reviewed_matches) == (1, 0)
+    root = service.root
+    service.close()
+    assert cli.main(['corrections', 'import', str(root), str(root / saved.path), '--json']) == 0, capsys.readouterr()
+    assert state(stored(root)[1]) == (before, [])
+
+
+def test_a_group_the_contract_cannot_hold_does_not_refuse_a_new_result(abstained):
+    """Nothing of the analyst's is on the relations, so there is nothing to save and nothing to refuse."""
+    service, write = abstained
+    raw = write(grouped(service.project, address='0' * 78 + '180001000'))
+    assert service.import_diff(raw) is None
+    assert any(len(f.address) > 64 for m in service.project.matches for f in m.older)
+    assert service.import_diff(raw) is None
+
+
+def test_reviews_the_analyst_set_on_a_group_and_elsewhere_still_count(abstained):
+    service, write = abstained
+    service.review_match(row(service, 'read_item').id, 'accepted')
+    service.review_match(row(service, 'read_item_fast', 'newer').id, 'rejected')
+    service.review_match(row(service, 'get_version').id, 'needs-review')
+    mine = [m for m in service.project.matches if m.review != 'unreviewed'
+            and m.id != row(service, 'read_item', 'newer').id]
+    assert service.superseded_by_import().reviewed_matches == len(mine) == 3
+    saved = service.import_diff(write(grouped(service.project)))
+    document = exchange.read_document(service.root / saved.path)
+    assert sorted(m.status for m in document.review.matches) == ['accepted', 'needs-review', 'rejected']
+    assert exchange.commit(service, exchange.plan_import(service, document)) is True
+    assert row(service, 'read_item').review == 'accepted'
+    assert row(service, 'read_item_fast', 'newer').review == 'rejected'
 
 
 def test_a_finding_review_stays_in_the_project_and_is_not_counted_as_dropped(corrected):

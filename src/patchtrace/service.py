@@ -333,8 +333,9 @@ class ProjectService:
     def superseded_by_import(self) -> SupersededCorrections | None:
         """What applying a new result now would take off the current relations, or None; reads memory only.
         Finding reviews, notes and correction records are not in it: they stay in the project, marked stale."""
+        from .corrections_exchange import analyst_reviewed
         corrections = sum(match.manual for match in self.project.matches)
-        reviewed = sum(match.review != 'unreviewed' for match in self.project.matches)
+        reviewed = sum(map(analyst_reviewed, self.project.matches))
         return SupersededCorrections(corrections, reviewed) if corrections or reviewed else None
 
     def _save_superseded(self, run_id: str,
