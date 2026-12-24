@@ -381,6 +381,15 @@ An evaluation that exceeds its budget still ends as `timeout`, reaches the shard
 metrics, and its reason names the number of pairs. The job-level `timeout-minutes` stays the outer bound. No report field
 or contract version changes.
 
+`evaluate --jobs N` (1 to 32, default 1) runs N pairs of one engine at once. Answers are scored and retained by one
+consumer in `pair_id` order, so the report and the retained outputs are the same for every N. A shard uses 4 jobs, or
+fewer on a smaller machine. The scheduled noise subset uses 6 shards. Local timing of the pinned rizin on 2026-12-24 gave
+6 to 50 CPU seconds for most pairs, 97 and 186 for two zstd pairs and up to 481 for one brotli pair; hosted timing is a separate
+observation.
+
+A `noise` command that builds no pair (every variant failed to build or gave identical images) measured nothing. It
+reports `skipped` with the number of skipped variants and the first reason, never `ok`.
+
 ## 14. Tests (`tests/test_tier_r_*.py`; synthetic C compiled inside the tests; BLOCKED, never silently skipped, without a compiler)
 Contracts and schema drift; examples valid/invalid; locator on hostile C (comments, strings, K&R, macros, `#if`);
 every mutation operator (applies, compiles, deterministic, records); identity join and decision table; PDB and DWARF

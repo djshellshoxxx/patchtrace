@@ -55,6 +55,7 @@ MAX_SHARDS = 256
 DEFAULT_TIMEOUT = 900
 # One `evaluate` command scores every pair the shard built, so its budget grows with that count (SPEC-32 s13).
 EVAL_PAIR_SECONDS = 30
+EVAL_JOBS = 4                         # engine processes at once, never more than the machine's CPUs
 MAX_SHARD_BYTES = 8 * 1024 * 1024
 OK, FINDINGS, USAGE, BLOCKED = 0, 1, 2, 3
 SMOKE_SUITE = '_template/tiny'
@@ -467,9 +468,11 @@ def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner:
                 labels.append(meta)
         if not (os.environ.get('PATCHTRACE_TIER_R_NO_EVAL')):
             budget = evaluation_budget(timeout, len(built), eval_timeout)
+            jobs = str(max(1, min(EVAL_JOBS, os.cpu_count() or 1)))
             for engine in engines:
                 rc, out, reason, err = _call(runner, [py, '-m', 'tools.calibration.tier_r', 'evaluate', '--engine',
-                                                      engine, '--symbols', 'hidden'], budget, env)
+                                                      engine, '--symbols', 'hidden', '--jobs', jobs],
+                                              budget, env)
                 if rc is None:
                     reason = f'{reason} ({len(built)} pairs)'
                 parsed = _summary(out)
