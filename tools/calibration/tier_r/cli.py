@@ -192,7 +192,11 @@ def cmd_aa(args) -> tuple[int, dict]:
 def cmd_noise(args) -> tuple[int, dict]:
     session = _session(args)
     docs, skipped = F.run_noise(session, _base(args, session))
-    return OK, {'command': 'noise', 'status': 'ok', 'written': _write_pairs(session.store, docs), 'skipped': skipped}
+    doc = {'command': 'noise', 'status': 'ok', 'written': _write_pairs(session.store, docs), 'skipped': skipped}
+    if not docs:    # nothing was measured, so the control did not pass
+        doc['status'] = 'skipped'
+        doc['reason'] = f'no noise pair was built; {len(skipped)} skipped' + (f', first: {skipped[0]}' if skipped else '')
+    return OK, doc
 
 
 def cmd_mutate(args) -> tuple[int, dict]:

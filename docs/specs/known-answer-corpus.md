@@ -372,6 +372,15 @@ fetch and A/A rules above. This correction changes no report fields or persisted
 provider and runner tests establish the outcome propagation; they do not establish native engine compatibility,
 successful output transfer, training acceptance or calibration accuracy.
 
+### Evaluation budget (2026-12-24)
+
+`run-shard --timeout` bounds one command of one case. The engine evaluation is a single command that scores every pair
+the shard built, so the case budget does not bound it. Its budget is `--eval-timeout` when given, otherwise 30 seconds for
+each label document in the shard store and never less than `--timeout`. A non-positive value is a usage error (exit 2).
+An evaluation that exceeds its budget still ends as `timeout`, reaches the shard and merge exit status, credits no
+metrics, and its reason names the number of pairs. The job-level `timeout-minutes` stays the outer bound. No report field
+or contract version changes.
+
 ## 14. Tests (`tests/test_tier_r_*.py`; synthetic C compiled inside the tests; BLOCKED, never silently skipped, without a compiler)
 Contracts and schema drift; examples valid/invalid; locator on hostile C (comments, strings, K&R, macros, `#if`);
 every mutation operator (applies, compiles, deterministic, records); identity join and decision table; PDB and DWARF

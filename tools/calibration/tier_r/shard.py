@@ -9,8 +9,9 @@ authored suites, mutation seed x operator, A/A and noise configs), orders them b
 round-robin, so a plan is a pure function of (seed, subset, repository files). `run-shard` runs one shard's cases through
 `python -m tools.calibration.tier_r <cmd>` (SPEC-32 s12; each command is expected to print one JSON summary on stdout)
 with a per-case timeout and writes `shard-<i>.json`: label metadata, feature tables and aggregate metrics only, never an
-image, binary or function table. `merge` folds shard files into one `tier-r-report/1` document (+ provenance file and a
-Markdown rendering) and fails loudly on missing, duplicate, foreign or inconsistent shards.
+image, binary or function table. The engine evaluation scores every pair of the shard in one command, so it has its own
+budget. `merge` folds shard files into one `tier-r-report/1` document (+ provenance file and a Markdown rendering) and
+fails loudly on missing, duplicate, foreign or inconsistent shards.
 
 Only our own synthetic suites and permissively licensed pinned sources are accepted. Anything Microsoft-derived (Tier W
 paths, Windows component names, Winbindex/msdl) is refused at plan time, before a command and before a write.
@@ -52,6 +53,8 @@ SUBSETS = ('smoke', 'suites', 'cards', 'mutations', 'noise', 'full')
 ENGINES = ('rz-diff', 'bindiff', 'ghidriff')
 MAX_SHARDS = 256
 DEFAULT_TIMEOUT = 900
+# One `evaluate` command scores every pair the shard built, so its budget grows with that count (SPEC-32 s13).
+EVAL_PAIR_SECONDS = 30
 MAX_SHARD_BYTES = 8 * 1024 * 1024
 OK, FINDINGS, USAGE, BLOCKED = 0, 1, 2, 3
 SMOKE_SUITE = '_template/tiny'
@@ -259,6 +262,12 @@ def _call(runner: Runner, argv: list[str], timeout: int, env: dict[str, str]) ->
     return rc, out, reason, (result[3] if len(result) > 3 else '')
 
 
+def evaluation_budget(case_timeout: int, pairs: int, explicit: int | None = None) -> int:
+    """Seconds for one engine's `evaluate` command: the explicit value, else `EVAL_PAIR_SECONDS` for every built pair
+    and never less than one case's budget."""
+    return explicit if explicit is not None else max(case_timeout, EVAL_PAIR_SECONDS * pairs)
+
+
 def stderr_tail(text: str, lines: int = STDERR_LINES, chars: int = STDERR_CHARS) -> str:
     """The last `lines` non-empty stderr lines, at most `chars` characters (the tail is kept)."""
     kept = [ln.rstrip() for ln in (text or '').splitlines() if ln.strip()][-lines:]
@@ -408,7 +417,10 @@ def _report_problem(case_id: str, status: str, detail: str | None, stderr: str, 
 
 def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner: Runner | None = None,
               python: str | None = None, scratch: Path | None = None, engines: Sequence[str] | None = None,
-              verify_plan: bool = True, log: Callable[[str], None] | None = None) -> dict:
+              verify_plan: bool = True, log: Callable[[str], None] | None = None,
+              eval_timeout: int | None = None) -> dict:
+    if eval_timeout is not None and eval_timeout <= 0:
+        raise ShardError('--eval-timeout must be a positive number of seconds')
     runner = runner or default_runner       # looked up at call time so tests and callers can substitute it
     log = log or (lambda text: print(text, file=sys.stderr, flush=True))
     entry = next((s for s in plan['shards'] if s['shard'] == shard), None)
@@ -449,13 +461,17 @@ def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner:
                     break
             results.append({'id': case_id, 'status': status, 'reason': detail,
                             'digest': hashlib.sha256(canonical_json(summary)).hexdigest() if summary else None})
-        for meta in _scratch_labels(scope):
+        built = _scratch_labels(scope)
+        for meta in built:
             if meta not in labels:
                 labels.append(meta)
         if not (os.environ.get('PATCHTRACE_TIER_R_NO_EVAL')):
+            budget = evaluation_budget(timeout, len(built), eval_timeout)
             for engine in engines:
                 rc, out, reason, err = _call(runner, [py, '-m', 'tools.calibration.tier_r', 'evaluate', '--engine',
-                                                      engine, '--symbols', 'hidden'], timeout, env)
+                                                      engine, '--symbols', 'hidden'], budget, env)
+                if rc is None:
+                    reason = f'{reason} ({len(built)} pairs)'
                 parsed = _summary(out)
                 if parsed is not None:
                     report_doc = _scratch_json(scope, parsed.get('report')) if isinstance(parsed.get('report'), str) else None
@@ -717,6 +733,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument('--engines', default='rz-diff')
     r.add_argument('--subset', default='smoke')
     r.add_argument('--timeout', type=int, default=DEFAULT_TIMEOUT, help='seconds per case')
+    r.add_argument('--eval-timeout', type=int,
+                   help=f'seconds per engine evaluation (default: {EVAL_PAIR_SECONDS} per built pair, at least --timeout)')
     r.add_argument('--out', type=Path, required=True)
     m = sub.add_parser('merge', help='fold shard files into one tier-r-report/1')
     m.add_argument('--in', dest='src', type=Path, required=True)
@@ -753,7 +771,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return OK
         if args.cmd == 'run-shard':
             plan = _plan_from_args(args)
-            doc = run_shard(plan, args.shard, timeout=args.timeout, verify_plan=args.plan is not None)
+            doc = run_shard(plan, args.shard, timeout=args.timeout, eval_timeout=args.eval_timeout,
+                            verify_plan=args.plan is not None)
             path = write_shard(doc, args.out)
             bad = [c['id'] for c in doc['cases'] if c['status'] in ('failed', 'timeout')]
             blocked = [c['id'] for c in doc['cases'] if c['status'] == 'blocked']
