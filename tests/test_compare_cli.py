@@ -225,13 +225,17 @@ def test_the_first_ctrl_c_during_a_comparison_cancels_it_cleanly(runtime, capsys
     seen = {}
 
     def interrupted(config, project, project_root, cancel, on_event):
+        setters, real_set = [], cancel.set
+        monkeypatch.setattr(cancel, 'set', lambda: (setters.append(threading.current_thread()), real_set()))
         signal.raise_signal(signal.SIGINT)  # the analyst presses Ctrl+C while the backend runs
-        seen['cancel'] = cancel.is_set()
+        seen['cancel'] = cancel.wait(20)
+        # This thread can hold the event's lock when the signal arrives, so setting it here could block for ever.
+        seen['other thread'] = threading.main_thread() not in setters
         seen['restored'] = signal.getsignal(signal.SIGINT) is previous  # a second Ctrl+C interrupts as usual
         return real(config, project, project_root, cancel, on_event)
     monkeypatch.setattr(backend, 'run_comparison', interrupted)
     code, doc, _ = jrun(['compare', root, *flags], capsys)
-    assert seen == {'cancel': True, 'restored': True}
+    assert seen == {'cancel': True, 'restored': True, 'other thread': True}
     assert code == 5 and doc['status'] == 'cancelled'
     assert [r.status for r in runs_of(root).runs] == ['cancelled']
     assert signal.getsignal(signal.SIGINT) is previous

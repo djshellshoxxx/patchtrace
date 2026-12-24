@@ -268,3 +268,7 @@ def test_ser4_locked_direct_pair_is_degraded_not_stale(series_file, monkeypatch)
     [row] = vm.apply_query(loaded, vm.ViewQuery()).rows
     assert not row.stale and reason not in loaded.warnings
     assert loaded.state == 'partial' and loaded.message == reason  # nothing else says that it was not compared
+    changed = tuple(f'pair {i}→{i + 1}: the project changed after the series was made' for i in (0, 1))
+    monkeypatch.setattr(store, 'staleness', lambda *_: store.Staleness(frozenset({0, 1}), True, (*changed, reason)))
+    loaded = load(path, {0: ok({first: 70}), 1: ok({second: 40})})
+    assert loaded.state == 'stale' and all(r in loaded.message for r in (*changed, reason))

@@ -722,6 +722,50 @@ def test_a_signal_during_the_spawn_waits_until_the_child_can_be_stopped(tmp_path
     assert heartbeat_stopped(beat), 'the child never started, or kept running after run_process raised'
 
 
+@pytest.mark.skipif(threading.current_thread() is not threading.main_thread(), reason='signals need the main thread')
+def test_a_handler_that_stayed_replaced_still_runs_after_the_spawn(monkeypatch):
+    """Another handler can raise between two restores and keep the rest from being restored."""
+    import signal
+
+    from patchtrace import jobs
+    calls = []
+    previous = signal.signal(signal.SIGINT, lambda number, _frame: calls.append(number))
+    try:
+        with jobs._signals_held():
+            stand_in = signal.getsignal(signal.SIGINT)
+            signal.raise_signal(signal.SIGINT)
+            assert calls == []
+        assert calls == [signal.SIGINT]
+        stand_in(signal.SIGINT, None)
+        assert calls == [signal.SIGINT] * 2
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='closing the Job Object ends the child there')
+def test_a_second_interrupt_in_the_cleanup_does_not_leave_the_child(tmp_path, monkeypatch):
+    """It can arrive before the first kill has reached the operating system."""
+    beat = tmp_path / 'beat'
+    real, interrupts = os.killpg, []
+
+    def started(_progress):
+        assert wait_for(lambda: beat.exists() and beat.stat().st_size > 0), 'the child never started'
+        raise KeyboardInterrupt
+
+    def interrupted(*args):
+        if not interrupts:
+            interrupts.append(args)
+            raise KeyboardInterrupt
+        return real(*args)
+
+    monkeypatch.setattr(os, 'killpg', interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run_process([str(Path(sys.executable).resolve()), '-c', heartbeat_code(beat)], cwd=tmp_path,
+                    env=dict(os.environ), cancel=threading.Event(), timeout_seconds=30, on_progress=started)
+    monkeypatch.undo()
+    assert heartbeat_stopped(beat), 'the child never started, or kept running after run_process raised'
+
+
 @pytest.mark.parametrize('limit', [1 << 62, 1 << 64, 1 << 80])
 def test_memory_limit_outside_the_rlimit_range_is_rejected_before_spawn(tmp_path, limit):
     """prlimit() raises OverflowError (not OSError) for huge values, after the child is already running."""

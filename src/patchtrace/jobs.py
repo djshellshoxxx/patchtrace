@@ -325,6 +325,14 @@ def _signals_held() -> Iterator[None]:
         return
     old: dict[int, Callable] = {}
     seen: list[tuple] = []
+    held = True
+
+    def stand_in(number, frame):
+        # A handler that is already back can raise before the next one is: this one must then work like the original.
+        if held:
+            seen.append((number, frame))
+        else:
+            old[number](number, frame)
 
     def replay() -> None:
         with contextlib.ExitStack() as handlers:  # each one runs, also after one that raises
@@ -337,8 +345,11 @@ def _signals_held() -> Iterator[None]:
             if number is not None and callable(handler := signal.getsignal(number)):
                 old[number] = handler
                 after.callback(signal.signal, number, handler)
-                signal.signal(number, lambda *args: seen.append(args))
-        yield
+                signal.signal(number, stand_in)
+        try:
+            yield
+        finally:
+            held = False
 
 
 def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
@@ -536,17 +547,21 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
         return ProcessResult(returncode, log, reason, err, peak, log_raw, err_raw, out_total, err_total,
                              elapsed_seconds, activity_elapsed(elapsed_seconds, output_at))
     finally:
-        if child is not None:
-            try:
+        try:
+            if child is not None:
                 terminate()
-            finally:  # a failing kill must not leak the Job/process handles or the pipes
-                if os.name != 'nt':
-                    try:
-                        child.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        pass  # Already reported above; do not mask the primary error.
-                if os.name == 'nt':
-                    child.close()
-                for index, stream in enumerate((child.stdout, child.stderr)):
-                    if stream is not None and not (index < len(readers) and readers[index].is_alive()):
-                        stream.close()
+        finally:  # a failing kill must not leak the Job/process handles or the pipes
+            if child is not None:
+                try:
+                    terminate()  # again: a second signal can raise before the first call has reached the system
+                finally:
+                    if os.name != 'nt':
+                        try:
+                            child.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            pass  # Already reported above; do not mask the primary error.
+                    if os.name == 'nt':
+                        child.close()
+                    for index, stream in enumerate((child.stdout, child.stderr)):
+                        if stream is not None and not (index < len(readers) and readers[index].is_alive()):
+                            stream.close()

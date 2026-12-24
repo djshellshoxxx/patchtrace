@@ -169,7 +169,8 @@ def _derive_state(series: Series, pairs: tuple[PairHealth, ...], reasons: tuple[
     problems += unnamed
     if reasons and pairs and not any(p.state == 'ok' and not any(r.startswith(prefix(p)) for r in reasons)
                                      for p in pairs):
-        return 'stale', 'Stored chains are out of date for: ' + '; '.join(problems or reasons)
+        return 'stale', 'Stored chains are out of date for: ' + '; '.join(problems or reasons) + (
+            f'. Not compared: {"; ".join(unknown)}' if unknown else '')
     problems += unknown
     if problems or any(r.degraded for r in rows):
         return 'partial', '; '.join(problems) or 'some hops have no usable ranking'

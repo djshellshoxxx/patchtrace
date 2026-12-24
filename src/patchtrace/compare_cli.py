@@ -10,6 +10,7 @@ compared, 2 invalid runtime flags (checked before the project is opened), 3 fail
 """
 from __future__ import annotations
 
+import _thread
 import sys
 import threading
 from argparse import ArgumentParser, Namespace, _SubParsersAction
@@ -73,7 +74,8 @@ def _first_ctrl_c_cancels(cancel: threading.Event) -> Iterator[None]:
         return
 
     def handler(signum, frame):
-        cancel.set()
+        # From a new thread: the signal can interrupt this one while it holds the event's lock, which is not reentrant.
+        _thread.start_new_thread(cancel.set, ())
         signal.signal(signal.SIGINT, previous)
 
     signal.signal(signal.SIGINT, handler)
