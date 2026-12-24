@@ -220,3 +220,9 @@ These amendments describe candidate implementation, not acceptance on main. Cite
 | File | Alias | Owner | Scope |
 |---|---|---|---|
 | `docs/specs/kb-file-inventory-csv.md` | PW-01 | KB correlation inventory adapters | Bounded CSV and inert support links, immutable original-source replay, explicit filename selection, CLI and Qt. Synthetic acceptance does not establish live-source or release acceptance. |
+
+## Extracted-bundle licence verifier registration (2026-12-24)
+
+| File | Proposed canonical alias | Owner | Candidate scope and acceptance boundary |
+|---|---|---|---|
+| `docs/specs/bundle-licence-verifier.md` | SPEC-BUNDLE-LICENCE-VERIFY-01 (proposed; cite by path) | `tools/check_bundle_licences.py` | Offline presence and integrity check of licence files and the component inventory in an extracted backend bundle. Not a legal review. Real release artifacts and workflow wiring remain open. |

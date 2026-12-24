@@ -13,6 +13,7 @@ Listing of every file under `docs/specs/`, 2026-10-14. SPEC number and status co
 | [bindiff-adapter.md](bindiff-adapter.md) | SPEC-10 | partial | SPEC-10: BinExport / BinDiff adapter (Phase 3c) |
 | [bindiff-execution.md](bindiff-execution.md) | SPEC-29 | partial | SPEC-29: Real BinDiff execution (Phase C, step C4) |
 | [binexport2-support.md](binexport2-support.md) | SPEC-10b | partial | SPEC-10b: BinExport2 support (Phase C, step C3) |
+| [bundle-licence-verifier.md](bundle-licence-verifier.md) | SPEC-BUNDLE-LICENCE-VERIFY-01 (proposed) | partial | Extracted-bundle licence verifier |
 | [byte-representations.md](byte-representations.md) | SPEC-26-B | partial | Raw byte representations (SPEC-26 requirement B, Hex / Binary / Base64) |
 | [calibration-corpus-and-model.md](calibration-corpus-and-model.md) | SPEC-39 (proposed; collision) | draft | SPEC-28 (proposed number): Calibration corpus, model pipeline and numeric-confidence gate (plan step C9) |
 | [cli-umbrella.md](cli-umbrella.md) | SPEC-44 | draft | CLI umbrella contract (SPEC-44) |
