@@ -16,6 +16,7 @@ NEW + parse_valid -> IDENTIFIER_PARSED; invalid -> unchanged + PT-KBC-INPUT.
 IDENTIFIER_PARSED + cached_lookup -> METADATA_READY|METADATA_PARTIAL|NOT_OBSERVED; network request without consent -> unchanged + PT-KBC-CONSENT.
 METADATA_PARTIAL + provider_failure -> still metadata partial (never replace already valid results); resume/retry -> new revision.
 METADATA_READY + ambiguous products -> NEEDS_PRODUCT; exact verified user selection -> PRODUCT_SELECTED.
+NOT_OBSERVED + a product that the search lists -> PRODUCT_SELECTED (2026-12-24). NOT_OBSERVED means "no current fix row", not "no rows": disputed, mention-only and superseded rows still list their products and the search asks for a choice, so the choice must work and must show the contradiction. Without a listed product the event stays refused. The state, exit code 4 and status `unavailable` of the search itself do not change, and a refused product leaves the saved revision and its earlier product as they were.
 PRODUCT_SELECTED + no credible file -> NEEDS_FILENAME; with file candidate(s) -> COMPONENTS_READY.
 COMPONENTS_READY + no compatible pair -> NEEDS_OLDER|NEEDS_NEWER|LINEAGE_BLOCKED; else PAIRS_CANDIDATE.
 PAIRS_CANDIDATE + unambiguous selected pair -> DOWNLOAD_PLAN_READY; a tie -> NEEDS_PAIR_SELECTION.
