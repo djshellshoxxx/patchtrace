@@ -21,6 +21,7 @@ from .version_info import VersionInfoSet, parse_version_info
 DEFAULT_LIMITS = Limits()
 _CERTIFICATE_CODES = frozenset({'certificate_table_out_of_file', 'certificate_entry_invalid',
                                 'internal_error_certificates'})
+_SECTION_LIST_CODES = frozenset({'section_count_over_cap', 'section_table_truncated'})
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +49,10 @@ def unread_sources(overview: PeOverview) -> tuple[PeWarning, ...]:
         overview.certificates is None or not overview.certificates.entries)
     if (security is None and directories_cut) or unread or codes & _CERTIFICATE_CODES:
         found.append(PeWarning('signature_source_unavailable', 'the certificate table was not read completely'))
+    table = overview.certificates
+    if table is not None and table.entries and codes & _SECTION_LIST_CODES:
+        found.append(PeWarning('signature_digest_source_unavailable',
+                               'the section list is incomplete, so the file digest is unreliable'))
     return tuple(found)
 
 

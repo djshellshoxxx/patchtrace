@@ -187,4 +187,24 @@ def test_signature_stage_failure_is_partial_and_preserves_available_facts(pair, 
     assert older['status'] == 'read' and newer['status'] == 'partial'
     assert 'internal_error_signature' in newer['warnings']
     assert newer['facts']  # Earlier successful metadata stages remain useful.
-    assert document['result']['comparison'] == []  # Incomplete data cannot assert a full delta.
+    # Incomplete data cannot assert a delta: the rows from the failed source are unavailable, the others compare.
+    rows = {r['field']: r for r in document['result']['comparison']}
+    assert {rows[n]['status'] for n in ('Signature (embedded)', 'Signer subject', 'Signer issuer',
+                                        'Signature digest algorithm', 'Signature digest vs file')} == {'unavailable'}
+    assert rows['Requested execution level']['status'] == 'changed'
+    assert rows['File version (fixed)']['status'] == 'changed'
+    assert 'Combined lead (not a verdict)' not in rows
+    assert newer['labels']['embedded'] == 'unavailable' and older['labels']['embedded'].startswith('Signature present')
+
+
+def test_partial_side_text_names_what_was_not_compared(pair, capsys, monkeypatch):
+    from patchtrace.pe_overview import metadata as metadata_module
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError('injected')
+    monkeypatch.setattr(metadata_module, 'verify_embedded', boom)
+    code, out, _err, _msg = invoke(capsys, str(pair))
+    assert code == 3 and '(partial; see warnings)' in out and 'Not signed' not in out
+    assert 'signature unavailable' in out
+    assert 'Changed between older and newer:' in out and 'Requested execution level' in out
+    assert 'Not compared (unavailable):' in out and 'Signer subject: older file: the signature could not be read' in out

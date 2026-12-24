@@ -7,7 +7,18 @@ from typing import Any
 
 from ._common import exact_text, shown_text
 from .api_delta import _api_set
-from .labels import MATCH, MATH_OK, NOT_COMPUTED, NOT_SIGNED, UNREADABLE, WINDOWS_TRUSTED, embedded_label
+from .labels import (
+    MATCH,
+    MATH_FAILED,
+    MATH_OK,
+    MISMATCH,
+    NOT_COMPUTED,
+    NOT_SIGNED,
+    SIGNATURE_UNREAD_CODES,
+    UNREADABLE,
+    WINDOWS_TRUSTED,
+    embedded_label,
+)
 from .metadata import PeMetadata
 from .models import FieldComparison, PeOverview, SectionInfo
 from .resources import RT_MANIFEST, leaves_of_type
@@ -503,16 +514,25 @@ def _manifest_problem(meta: PeMetadata) -> str:
     return 'the manifest was not read' if unread else ''
 
 
+def _incomplete(meta: PeMetadata) -> bool:
+    return any(s.structure != 'ok' or _PARTIAL_SIGNATURE & set(s.warnings) for s in meta.signatures)
+
+
+_UNRELIABLE_DIGEST = 'the section list was incomplete, so the file digest is unreliable'
+
+
 def _signature_problem(meta: PeMetadata, name: str) -> str:
-    if _codes(meta) & {'internal_error_signature', 'signature_source_unavailable'}:
+    if _codes(meta) & SIGNATURE_UNREAD_CODES:
         return 'the signature could not be read'
     if name == 'Signature (embedded)':
         return ''  # presence is known; what is inside is judged across both sides
     if name == 'Signature digest vs file':
+        if 'signature_digest_source_unavailable' in _codes(meta):
+            return _UNRELIABLE_DIGEST
         state = _digest_state(meta, None)
         if state in ('does NOT match', 'not computed'):
             return 'the digest was not computed' if state == 'not computed' else ''
-    if any(s.structure != 'ok' or _PARTIAL_SIGNATURE & set(s.warnings) for s in meta.signatures):
+    if _incomplete(meta):
         return 'a signature did not parse completely'
     if name == 'Signer subject' and any(not x.signer_cert_found for s in meta.signatures for x in s.signers):
         return 'a signer certificate was not found'
@@ -541,10 +561,14 @@ def _label_problems(sides: tuple[PeMetadata, PeMetadata], labels: list[str],
     if not all(meta.signatures for meta in sides):
         return problems  # added or removed is known whatever the signature holds
     for i, label in enumerate(labels):
-        if label == UNREADABLE:
+        if 'signature_digest_source_unavailable' in _codes(sides[i]):
+            problems[i] = _UNRELIABLE_DIGEST
+        elif label == UNREADABLE:
             problems[i] = 'the signature structure did not parse'
         elif label == NOT_COMPUTED:
             problems[i] = 'the digest was not computed'
+        elif label not in (MISMATCH, MATH_FAILED) and _incomplete(sides[i]):
+            problems[i] = 'a signature did not parse completely'
         elif label in (MATCH, MATH_OK) and labels[1 - i] == WINDOWS_TRUSTED \
                 and trust[i] in (None, 'unavailable', 'unknown'):
             problems[i] = 'the Windows trust probe did not run'

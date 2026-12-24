@@ -163,6 +163,14 @@ blank for that side; `describe_metadata` shows `unavailable` instead.
 - `inspect_metadata` warns `resource_source_unavailable` or `signature_source_unavailable` when the headers could not
   locate or fully read a source (`unread_sources`); such a file is `partial`, and a cached record is not reused.
 
+- A signature that was not read is never shown as `Not signed`: the CLI label and the signature tree say `unavailable`
+  (`labels.metadata_label`; not a member of the closed signature label set).
+- A partly parsed signature does not decide `Signature (embedded)` unless it reports a failed digest or signature math.
+  A digest computed over an incomplete section list is not compared (`signature_digest_source_unavailable`).
+- `patchtrace inspect` compares whenever both sides have metadata, including `partial` sides, which stay labelled
+  `partial` with exit code 3. Its text output lists the rows that were not compared. A non-PE, unreadable or cancelled
+  side still gives no comparison.
+
 ## SectionMap rules
 
 Header region (`rva < size_of_headers`) maps 1:1 to file offset 0. In a section, an RVA in

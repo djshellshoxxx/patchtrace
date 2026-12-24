@@ -23,6 +23,7 @@ from patchtrace.artifact_inspection import inspect_project_artifacts
 from patchtrace.pe_overview import Limits, compare_overviews, inspect_pe
 from patchtrace.pe_overview import inspect as inspect_module
 from patchtrace.pe_overview import metadata as metadata_module
+from patchtrace.pe_overview import signing_view as sv
 from patchtrace.pe_overview.compare import LEAD_FIELD, compare_metadata, describe_metadata
 from patchtrace.pe_overview.metadata import PeMetadata, inspect_metadata
 from patchtrace.pe_overview.models import PeWarning
@@ -240,3 +241,55 @@ def test_cut_pdb_path(tmp_path):
                       Limits(max_name_length=8)) for c in '12']
     found = by_field(compare_overviews(old, new))
     assert found['PDB path'].status == 'unavailable' and found['PDB GUID/age'].status == 'unchanged'
+
+
+# -- an unread signature is never "Not signed" ---------------------------------------------------------------------
+
+def tree_labels(one):
+    return [node.value for node in sv.signature_tree({'older': one, 'newer': one})]
+
+
+@pytest.mark.parametrize('broken', [
+    PeMetadata('partial', warnings=(PeWarning('internal_error_signature', 'x'),)),
+    PeMetadata('partial', warnings=(PeWarning('signature_source_unavailable', 'x'),)),
+    PeMetadata('cancelled'),
+])
+def test_signing_view_does_not_call_an_unread_signature_unsigned(broken):
+    assert tree_labels(broken) == ['unavailable', 'unavailable']
+
+
+def test_signing_view_keeps_labels_that_were_read(tmp_path):
+    assert tree_labels(meta(tmp_path, meta_pe(signed=False)[0])) == ['Not signed', 'Not signed']
+    signed = meta(tmp_path, meta_pe()[0], 'b.bin')
+    partly = replace(signed, warnings=(PeWarning('signature_source_unavailable', 'x'),))
+    assert tree_labels(partly)[0].startswith('Signature present')
+
+
+# -- rows that a partial side must not decide ----------------------------------------------------------------------
+
+@pytest.mark.parametrize('code', ['signature_certs_over_cap', 'signature_nested_over_cap', 'signature_der_invalid'])
+def test_partly_parsed_signature_does_not_decide_the_label(tmp_path, code):
+    whole = meta(tmp_path, meta_pe()[0])
+    cut = replace(whole, signatures=(replace(whole.signatures[0], signature_math='not_evaluated', warnings=(code,)),))
+    for older, newer in ((whole, cut), (cut, cut)):
+        assert by_field(compare_metadata(older, newer))['Signature (embedded)'].status == 'unavailable'
+
+
+def test_digest_mismatch_is_reported_even_when_partly_parsed(tmp_path):
+    whole = meta(tmp_path, meta_pe()[0])
+    bad = replace(whole, signatures=(replace(whole.signatures[0], digest_match=False,
+                                             warnings=('signature_certs_over_cap',)),))
+    assert by_field(compare_metadata(whole, bad))['Signature (embedded)'].status == 'changed'
+
+
+def test_digest_from_an_incomplete_section_list_is_not_compared(tmp_path):
+    data = meta_pe()[0]
+    path = tmp_path / 'cut.bin'
+    path.write_bytes(data)
+    with VerifiedArtifactReader.open_path(path) as reader:
+        cut = inspect_metadata(reader, inspect_pe(reader, limits=Limits(max_sections=1)))
+    found = by_field(compare_metadata(meta(tmp_path, data), cut))
+    assert statuses(found, ('Signature (embedded)', 'Signature digest vs file')) == {'unavailable'}
+    assert found['Signer subject'].status == 'unchanged'
+    unsigned = meta(tmp_path, meta_pe(signed=False)[0], 'u.bin')
+    assert by_field(compare_metadata(cut, unsigned))['Signature (embedded)'].reason == 'signature removed'
