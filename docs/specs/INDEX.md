@@ -67,7 +67,7 @@ Listing of every file under `docs/specs/`, 2026-10-14. SPEC number and status co
 | [program-e/PIL-integration-plan.md](program-e/PIL-integration-plan.md) | unregistered | - | PIL integration plan: patch-intent localization (SPEC-30 a-d), CSAF remainders and the Leads panel |
 | [program-e/pilot-retained-cvrf-context.md](program-e/pilot-retained-cvrf-context.md) | SPEC-30 amendment | approved; local checks passed, final gates pending | Retained CVRF context, bounded admission, CSAF precedence and shared current-input identity |
 | [program-e/README.md](program-e/README.md) | unregistered | - | Program E integration plans |
-| [program-e/RPT2-report-export-contract-v2.md](program-e/RPT2-report-export-contract-v2.md) | unregistered | draft for build | RPT2: Report and export contract v2 |
+| [report-export-contract-v2.md](report-export-contract-v2.md) | SPEC-50 | built (v2 opt-in) | Report and export contract v2 |
 | [program-e/WB1-integration-plan.md](program-e/WB1-integration-plan.md) | unregistered | - | WB1 integration plan: unified indexed search ("find anything": SQLite FTS5 + RapidFuzz + QCompleter) |
 | [program-e/WB2-integration-plan.md](program-e/WB2-integration-plan.md) | unregistered | - | WB2 integration plan: call graph / XREF explorer (research output, 2026-10-14; plan only, no code) |
 | [program-e/WB3-integration-plan.md](program-e/WB3-integration-plan.md) | unregistered | E-1 research plan | WB3 integration plan: pair-aware strings on the built FLOSS adapter |
