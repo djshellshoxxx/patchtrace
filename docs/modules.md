@@ -1,5 +1,19 @@
 # Module index
 
+## Analysis accuracy and data-safety consolidation (2026-12-24)
+
+- `ui_drafts.py` (new) owns unsaved finding reviews, conclusions and match notes, in memory only and keyed by project
+  directory, project id and target. Contract: `docs/specs/ui.md`, "Unsaved drafts"; `tests/test_ui_drafts*.py`.
+- `service.py` gains `superseded_by_import()` (what a new result would take off the current relations) and saves it as
+  `runs/<run id>/superseded-corrections.json` (`corrections-exchange/1`) before the commit; `corrections_exchange.py`
+  gains `analyst_reviewed` and `build_superseded`. Nothing is applied to the new result.
+- `kbcorrelation/index.py`: `Lookup.status_conflicts` and `superseded_by`; a fix that another current vendor document
+  contradicts is disputed, supersedence is shown as a vendor statement, an unknown revision order is stated.
+- `normalization.raw_orientation` is the one reader rule for a raw Ghidriff table after `swap_orientation`; used by the
+  N-way series, raw search, strings and capa pairing.
+- `unified/fusion/arbiter.py` version 3 (named witness) and the Ghidriff adapter channel version 2 (correction
+  remainders); amendments A-33 to A-35.
+
 ## Fixed-offset raw paging (2026-12-02)
 
 `ui_raw_paging.py` owns SPEC-26-B's coalescing background page lane, exact-context
@@ -539,7 +553,7 @@ K3 notes: `workflow.py` now also allows `pair_proposed` from the searched states
 `strings/view_model.py` (rows in review order, `StringsFilter`/`apply_filter`, states, escaped copy, reselect), `strings/copy.py` (labels, exact state text, `TEACH` ids `strings.{cue,reason,link,state}.*`), `strings/tooltip_entries.py` (plain 5-tuples for the `strings.*` tooltip ids; merged by the integrator via `tooltips.register_entries()`). No Qt. The button label is "Copy escaped" (the banned-word sweep rejects "safe").
 
 ### [G5:view-model]
-- `callgraph/view_model.py`: Qt-free Changes/Neighbours/Tree rows, E0-E12 status copy, detail and clipboard text, local `graph.*` tooltip table (`GRAPH_TIPS`). Widgets (`ui_calls.py`, `ui_calls_tips.py`) wait for the panel registry (F5).
+- `callgraph/view_model.py`: Qt-free Changes/Neighbours/Tree rows, E0-E14 status copy, detail and clipboard text, local `graph.*` tooltip table (`GRAPH_TIPS`). Widgets (`ui_calls.py`, `ui_calls_tips.py`) wait for the panel registry (F5).
 
 ### [WB3-S6:anchors-export-cli]
 `strings/anchors.py` (AnchorSet to cue terms and `StringAnchorHit` join; strength `anchor`, never moves a review tier, secrets never match), `strings/search_rows.py` (`SearchRow` for changed and linked strings, secrets by kind and hash, coverage line), `strings/export.py` (`strings-export/1` JSON; `strings-export-csv/2` metadata preamble followed by the existing CSV table, including empty exports; redacted by default, CSV formula guard, held-source publication with the Linux forced-replacement limitation documented above), `strings/cli.py` (Qt-free `strings list|delta|explain|scan|export` dispatcher plus `table_from_source`; `register(sub, common, handlers)`). The `cli.py` hook is an integrator ask. CSV metadata and compatibility controls: `tests/test_strings_export_metadata.py`.
@@ -1390,7 +1404,7 @@ existing source-admission/publication lanes.
 
 ### [AF-0:ported-154-157] Tracker rows carried from PRs #154 and #157 (2026-11-04)
 
-`tools/calibration/prereg_gate.py` selects exact LF protocol bytes against one unambiguous `C9-PREREG-v1` QA table row before the training CLI opens corpus inputs. Explicit unlocked rehearsal retains the placeholder report/key; reduced-effort smoke cannot claim a verified protocol. `tests/test_train_prereg_selection.py` checks rejection before input access and real small constructed reports. This is protocol identity validation, not pre-lock approval or final-look acceptance; the single-use final-run CLI wrapper remains separate.
+`tools/calibration/prereg_gate.py` selects exact LF protocol bytes against one unambiguous `C9-PREREG-v1` QA table row before the training CLI opens corpus inputs. Explicit unlocked rehearsal retains the placeholder report/key; reduced-effort smoke cannot claim a verified protocol. `tests/test_train_prereg_selection.py` checks rejection before input access and real small constructed reports. This is protocol identity validation, not pre-lock approval or final-look acceptance; the single-use final look is `train run --final-locked-test --corpus-dir DIR` (`tools/calibration/train.py`), which writes a one-time receipt before it opens evaluation data; `tests/test_train_prereg_gate.py`. No real locked run has been made.
 | normalized output retention | tools/calibration/tier_r/output_store.py; evaluator/CLI wiring | Fresh exclusive run directory, capped canonical `tier-r-engine-output/1` bytes, provider/pair ownership and atomic no-overwrite publication. CLI retains outputs by default and publishes reports exclusively; library retention is opt-in. Unsupported publication fails the pair without metrics and retains prior evidence; no Tier W transfer or final-look acceptance. | tier_r.report_schemas, calibration.common | tests/test_tier_r_output_persistence.py; constructed outputs/imports, production attention mapping and ranking |
 | normalized output retention | tools/calibration/tier_r/output_store.py; evaluator/CLI and train reader wiring | Fresh exclusive run directory, strict pre-serialization producer validation, capped canonical bytes and atomic no-overwrite publication. Managed marker plus finalized report/credit manifest bind successful references to exact replay bytes; failed evidence is retained but not adopted. Legacy loose folders remain unverified compatibility; no Tier W transfer or final-look acceptance. | tier_r.report_schemas, calibration.common | tests/test_tier_r_output_persistence.py; tests/test_tier_r_credited_replay.py; constructed outputs/imports and production attention ranking/replay |
 
