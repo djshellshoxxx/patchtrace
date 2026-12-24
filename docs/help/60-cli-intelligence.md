@@ -10,6 +10,7 @@ patchtrace intelligence explain ...  # explain a CVE for the older and newer art
 
 - `import` reads a file you already have. It makes no request.
 - `fetch` contacts `msrc.microsoft.com` only with `--consent-hosts msrc.microsoft.com`. `--offline` uses only `--cache-dir` and needs no consent.
+- `fetch` keeps every document it received. A file that the index lists but the server no longer has (HTTP 404) is a warning. When a listed file could not be read for another reason, the status is `partial`, the exit code is 3, and `not_fetched` in the JSON result lists it: the stored advisories may then be incomplete. Run `fetch` again later, or use `import`.
 - `explain` reads stored advisories and sends nothing.
 
 Read the source of every advisory statement before you use it. See [KB and CVE](29-kb-and-cve-investigation-panel.md) and [privacy and consent](17-network-use-and-consent.md).

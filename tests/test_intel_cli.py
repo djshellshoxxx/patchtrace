@@ -556,6 +556,28 @@ def test_one_acceptable_candidate_is_kept_and_the_other_is_a_warning(project, fa
     assert any('rejected' in w for w in doc['warnings'])
 
 
+def test_a_stale_index_line_is_a_warning_and_the_rest_is_stored(project, fake_net, capsys):
+    fake_net(routes(**{VEX_URL: (404, b'')}))
+    code, out, _ = fetch(project, capsys, *CONSENT)
+    doc = one_doc(out)
+    assert (code, doc['status']) == (0, 'complete') and doc['result']['not_fetched'] == []
+    assert [r['source']['uri'] for r in doc['result']['stored']] == [ADV]
+    assert any('pt-synth-vex' in w and 'HTTP 404' in w for w in doc['warnings'])
+
+
+@pytest.mark.parametrize('failure', [(503, b''), (403, b''), (ConnectionError('refused'), b'')],
+                         ids=['http-503', 'http-403', 'refused'])
+def test_an_advisory_that_could_not_be_fetched_makes_the_result_partial(failure, project, fake_net, capsys):
+    fake_net(routes(**{VEX_URL: failure}))
+    code, out, _ = fetch(project, capsys, *CONSENT)
+    doc = one_doc(out)
+    assert (code, doc['status']) == (3, 'partial') and doc['result']['not_fetched'] == [VEX_URL]
+    assert [r['source']['uri'] for r in doc['result']['stored']] == [ADV]
+    assert len(stored(project)[0]) == 1  # what was received is kept
+    code, out, _ = run(['intelligence', 'explain', project, '--cve', CVE, '--json'], capsys)
+    assert code == 0 and one_doc(out)['result']['report']['sources']
+
+
 @pytest.mark.parametrize('failure', [(500, b''), (ConnectionError('refused'), b'')], ids=['http-500', 'refused'])
 def test_provider_and_network_failures_are_runtime_errors(failure, project, fake_net, capsys):
     fake_net(routes(**{f'{BASE}/provider-metadata.json': failure}))
