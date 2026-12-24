@@ -19,6 +19,7 @@ from patchtrace.sample import sample_diff
 
 YES, NO = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
 FLOWS = ['import', 'analysis']
+CLOSE_FIRST = 'Close the project before you run "patchtrace corrections import".'
 
 
 class Flow:
@@ -94,6 +95,25 @@ def test_an_accepted_question_saves_the_state_and_the_log_names_the_counts_and_t
     assert len(exchange.read_document(root / path).corrections) == 1
     [line] = [text for text in flow.window.logs.toPlainText().splitlines() if path in text]
     assert '1 manual correction(s)' in line and '1 reviewed function match(es)' in line and 'NOT applied' in line
+    assert line.endswith(f'patchtrace corrections import PROJECT PROJECT/{path}')
+    assert 'repeat by hand an entry that is refused alone' in line and CLOSE_FIRST in flow.window.logs.toPlainText()
+
+
+@pytest.mark.parametrize('capacity,said', [
+    (1, 'one import takes at most 1 entries (corrections plus reviewed relations) and the file has 2'),
+    (0, 'it does not accept a project snapshot over 16 MiB')])
+def test_the_log_names_no_command_that_would_be_refused_for_the_project_size(flow, monkeypatch, capacity, said):
+    """The rule and the words of `patchtrace project import-json` (manual-corrections-exchange.md section 9)."""
+    correct(flow.window)
+    sized = []
+    monkeypatch.setattr(exchange, 'import_capacity', lambda project: sized.append(project) or capacity)
+    flow.start()
+    project, log = flow.window.project, flow.window.logs.toPlainText()
+    path = f'runs/{project.runs[-1].id}/superseded-corrections.json'
+    [line] = [text for text in log.splitlines() if path in text]
+    assert not flow.errors and len(sized) == 1 and sized[0].runs[-1].id == project.runs[-1].id
+    assert said in line and 'by hand' in line and 'PROJECT/' not in line
+    assert (CLOSE_FIRST in log) is bool(capacity)
 
 
 def test_nothing_is_asked_or_logged_when_there_is_nothing_to_lose(flow):
@@ -164,4 +184,66 @@ def test_a_result_that_did_commit_is_never_moved_to_quarantine(main_window, qtbo
     flow.start()
     run = main_window.project.runs[-1]
     assert flow.errors == ['late history failure'] and run.status == 'completed'
+    assert listed(main_window) and listed(main_window) <= {m.id for m in main_window.project.matches}
     assert (main_window.service.root / run.raw_path).is_file()
+
+
+def listed(window):
+    return {window.navigator.item(n).data(Qt.ItemDataRole.UserRole) for n in range(window.navigator.count())}
+
+
+def fail_after_commit(window, monkeypatch, *, reload=True):
+    """The snapshot commits, then the save reports a failure; without `reload` the snapshot cannot be read back."""
+    store = window.service.store
+    save = store.save
+
+    def unreadable(**_options):
+        raise ValueError('PT-STORAGE: project snapshot cannot be read')
+
+    def save_then_fail(candidate):
+        save(candidate)
+        if not reload:
+            monkeypatch.setattr(store, 'load', unreadable)
+        raise OSError('late history failure')
+    monkeypatch.setattr(store, 'save', save_then_fail)
+
+
+def test_a_result_that_committed_with_an_error_is_shown_and_its_saved_corrections_are_named(flow, monkeypatch):
+    correct(flow.window)
+    before = listed(flow.window)
+    fail_after_commit(flow.window, monkeypatch)
+    flow.start()
+    project, root = flow.window.project, flow.window.service.root
+    path = f'runs/{project.runs[-1].id}/superseded-corrections.json'
+    assert flow.errors == ['late history failure'] and (root / path).is_file()
+    [line] = [text for text in flow.window.logs.toPlainText().splitlines() if path in text]
+    assert '1 manual correction(s)' in line and '1 reviewed function match(es)' in line and 'NOT applied' in line
+    assert listed(flow.window) and listed(flow.window) <= {m.id for m in project.matches}
+    assert not listed(flow.window) & before
+
+
+def test_an_unknown_commit_is_not_called_applied_but_the_saved_corrections_are_named(flow, monkeypatch):
+    correct(flow.window)
+    before = listed(flow.window)
+    fail_after_commit(flow.window, monkeypatch, reload=False)
+    flow.start()
+    root = flow.window.service.root
+    [saved] = root.glob('runs/*/superseded-corrections.json')
+    log = flow.window.logs.toPlainText()
+    [line] = [text for text in log.splitlines() if saved.relative_to(root).as_posix() in text]
+    assert flow.errors == ['late history failure'] and listed(flow.window) == before
+    assert 'It is not known whether the new result was applied' in line and 'Reopen the project' in line
+    assert '1 manual correction(s) and 1 reviewed function match(es)' in line
+    assert 'were replaced' not in log and 'corrections import' not in log
+
+
+def test_a_failure_before_the_commit_names_no_saved_file(flow, monkeypatch):
+    correct(flow.window)
+
+    def refuse(_candidate):
+        raise OSError('disk full')
+    monkeypatch.setattr(flow.window.service.store, 'save', refuse)
+    before = listed(flow.window)
+    flow.start()
+    assert 'superseded-corrections.json' not in flow.window.logs.toPlainText() and listed(flow.window) == before
+    assert not list(flow.window.service.root.glob('runs/*/superseded-corrections.json'))
