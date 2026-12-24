@@ -106,7 +106,7 @@ class Unattributed(_Strict):
     rule_id: str = Field(max_length=256)
     scope: str = Field(max_length=16)
     namespace: str | None = Field(default=None, max_length=256)
-    change: Literal['gained', 'lost', 'unchanged']
+    change: Literal['gained', 'lost', 'unchanged', 'not-compared']   # not-compared: the side without a match was cut
     older_matches: int = Field(ge=0)
     newer_matches: int = Field(ge=0)
     reason: UnattributedReason
@@ -352,7 +352,7 @@ def _compute(older: ToolEvidenceSet, newer: ToolEvidenceSet, groups: Sequence[Pa
     notes = (*_notes(groups, older, newer), *reader_notes)
     return PairCapabilityDelta(
         comparable=True, pairing='available', changes=tuple(shown[:MAX_ROWS]),
-        unattributed=_unattributed(loose), coverage=_coverage(groups, states, attributed, total), counts=counts,
+        unattributed=_unattributed(loose, {side: sides[side].truncated for side in sides}), coverage=_coverage(groups, states, attributed, total), counts=counts,
         notes=notes, truncated=truncated or older.truncated or newer.truncated, **base)
 
 
@@ -383,10 +383,15 @@ def _counts(rows: Sequence[PairChange]) -> dict[str, int]:
     return counts
 
 
-def _unattributed(loose: dict) -> tuple[Unattributed, ...]:
+def _unattributed(loose: dict, cut: Mapping[str, bool]) -> tuple[Unattributed, ...]:
     out = []
     for (rule_id, scope, reason), entry in loose.items():
-        change = 'unchanged' if entry['older'] and entry['newer'] else ('lost' if entry['older'] else 'gained')
+        if entry['older'] and entry['newer']:
+            change = 'unchanged'
+        elif cut['newer' if entry['older'] else 'older']:   # a cut side cannot prove absence, as in `_cell`
+            change = 'not-compared'
+        else:
+            change = 'lost' if entry['older'] else 'gained'
         out.append(Unattributed(rule_id=rule_id, scope=scope, namespace=entry['namespace'], change=change,
                                 older_matches=entry['older'], newer_matches=entry['newer'], reason=reason))
     return tuple(sorted(out, key=lambda u: (u.namespace or '', u.rule_id, u.scope, u.reason)))

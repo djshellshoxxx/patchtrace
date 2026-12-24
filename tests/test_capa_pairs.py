@@ -12,7 +12,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from intel_tools_support import golden, image_getter
 
-from patchtrace.intelligence.tools import capa, capa_pairs
+from patchtrace.intelligence.tools import capa, capa_pairs, capa_view
 from patchtrace.intelligence.tools.capa_pairs import PairGroup, compute_pairs, groups_from_project
 from patchtrace.intelligence.tools.common import (
     DEFAULT_LIMITS,
@@ -243,6 +243,26 @@ def test_matches_without_a_function_are_listed_apart_with_a_reason():
                    ('bb', 'basic-block-without-layout'): 'gained', ('lonely', 'function-not-paired'): 'gained'}
     assert [c.rule_id for c in delta.changes] == ['lib']
     assert delta.coverage.total_matches == 5 and delta.coverage.attributed_matches == 0
+
+
+@pytest.mark.parametrize('cut', ['older', 'newer'])
+def test_a_cut_side_cannot_prove_that_an_unplaced_match_is_missing(cut):
+    caps = {side: [('both', None, {'scope': 'file'}), (side, None, {'scope': 'instruction'}), (f'{side}-lonely', 9, {})]
+            for side in ('older', 'newer')}
+    older, newer = (evidence(side, caps[side], [1], truncated=side == cut) for side in ('older', 'newer'))
+    delta = pairs(older, newer, [group('m:a', 'modified', [1], [1])])
+    # Only the complete side can show that a match is absent there.
+    one_sided = {'older': 'not-compared' if cut == 'newer' else 'lost',
+                 'newer': 'not-compared' if cut == 'older' else 'gained'}
+    assert {u.rule_id: u.change for u in delta.unattributed} == {
+        'both': 'unchanged', **{side: change for side, change in one_sided.items()},
+        **{f'{side}-lonely': change for side, change in one_sided.items()}}
+    lines = capa_view.CapabilityView(delta).unattributed_lines()
+    found, other = ('older', 'newer') if cut == 'newer' else ('newer', 'older')
+    assert (f'{found} (instruction): found in the {found} file (the {other} capa output was cut), matches one '
+            'instruction, no function named') in lines
+    assert not any(line.startswith(f'{found}') and 'only in' in line for line in lines)
+    assert sum('only in' in line for line in lines) == 2
 
 
 def test_library_rules_are_rows_of_kind_library_and_do_not_count():
