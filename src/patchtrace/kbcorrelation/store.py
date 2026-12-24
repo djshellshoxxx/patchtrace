@@ -719,7 +719,9 @@ class ProjectAttachment:
              final: bool = False) -> dict:
         base = _revision_of(body)
         current = self.ws.current_revision(base.investigation_id)
-        assert current is not None  # created by the caller before attach
+        if current is None:
+            raise KbcStoreError('PT-KBC-STALE', 'the current investigation revision is missing; '
+                                'restore the workspace before resuming attachment')
         result = reduce(current, Event(kind, current.revision, both_sides=both_sides))
         if isinstance(result, KbcIssue):
             raise KbcStoreError(result.code, result.message)
