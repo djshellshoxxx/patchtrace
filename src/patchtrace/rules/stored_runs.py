@@ -7,10 +7,11 @@ has since corrected. What the described run leaves out is counted here, so that 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from ..enrichment.identity import domain_id
-from .contracts import MatrixRun
+from .contracts import MatrixRun, RuleVersion
 
 SCORED = 'score-'    # the id of a run that holds the cells of an earlier scan, scored with other expectations or roles
 
@@ -60,3 +61,48 @@ def scan_of(run: MatrixRun, stored: Iterable[MatrixRun]) -> MatrixRun | None:
     scans = [r for r in stored if r.cache_key == run.cache_key and r.status == 'complete'
              and not r.run_id.startswith(SCORED) and _order(r) < _order(run)]
     return max(scans, key=_order, default=None)
+
+
+@dataclass(frozen=True)
+class Unexpected:
+    """Files whose newest scored result is unexpected and is not in the run that describes the version."""
+    hits: int = 0
+    misses: int = 0
+
+    def __bool__(self) -> bool:
+        return bool(self.hits or self.misses)
+
+
+def column_of(run: MatrixRun, version: RuleVersion) -> int | None:
+    """The column of exactly this version, with this text."""
+    return next((i for i, rule in enumerate(run.rules)
+                 if (rule.version_id, rule.rule_sha256) == (version.version_id, version.rule_sha256)), None)
+
+
+def _scored(run: MatrixRun, column: int) -> dict[str, str]:
+    """The verdict of each file (by content) that the run scored; a file it did not scan or had no expectation for is left
+    out. Should one file ever stand in two rows, an unexpected verdict is the one kept."""
+    found: dict[str, str] = {}
+    for target, cell in zip(run.targets, run.cells[column::len(run.rules)], strict=True):
+        if cell.verdict != 'unscored' and not found.get(target.sha256, '').startswith('unexpected'):
+            found[target.sha256] = cell.verdict
+    return found
+
+
+def other_unexpected(version: RuleVersion, stored: Iterable[MatrixRun], described: MatrixRun | None) -> Unexpected:
+    """The unexpected results that `described` (the run an export or the panel shows) leaves out. The newest run that scored
+    a file stands for it, a partial or cancelled one too: an expectation that the analyst corrected later is not brought back,
+    and a later test without that file, or without an expectation for it, does not make its result go away."""
+    newest: dict[str, str] = {}
+    shown: dict[str, str] = {}
+    for run in sorted(stored, key=_order, reverse=True):
+        column = None if run.status == 'failed' else column_of(run, version)
+        if column is None:
+            continue
+        found = _scored(run, column)
+        if described is not None and run.run_id == described.run_id:
+            shown = found
+        for sha, verdict in found.items():
+            newest.setdefault(sha, verdict)
+    left = [verdict for sha, verdict in newest.items() if shown.get(sha) != verdict]
+    return Unexpected(left.count('unexpected-hit'), left.count('unexpected-miss'))

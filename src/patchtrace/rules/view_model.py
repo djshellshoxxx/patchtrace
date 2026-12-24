@@ -30,6 +30,7 @@ from .contracts import (
 )
 from .errors import RuleError
 from .store import RuleStore
+from .stored_runs import other_unexpected
 
 CLAIMS = CLAIMS_NEUTRAL
 TITLE = 'Detection rules'
@@ -132,6 +133,16 @@ def test_summary(run: MatrixRun | None, version_id: str) -> str:
     return f'{hits} match, {misses} no match, {unknown} unknown of {len(cells)} files{tail}'
 
 
+def tested_text(stored: Stored, version: RuleVersion) -> str:
+    """The newest grid of the version, and the unexpected results of its other stored tests: a later and narrower test does
+    not make them go away (the same count the export header gives)."""
+    run = latest_test(stored, version.version_id)
+    other = other_unexpected(version, stored.tests, run)
+    note = (f'; other stored tests: {other.hits} {VERDICT_WORDS["unexpected-hit"]}, '
+            f'{other.misses} {VERDICT_WORDS["unexpected-miss"]}') if other else ''
+    return test_summary(run, version.version_id) + note
+
+
 # ---- candidates ----------------------------------------------------------------------------------------------------
 
 @dataclass(frozen=True, slots=True)
@@ -164,7 +175,7 @@ def candidate_rows(stored: Stored) -> tuple[CandidateRow, ...]:
     for candidate in sorted(stored.candidates, key=lambda c: (c.direction, c.candidate_id)):
         decision = latest_decision(stored, candidate.candidate_id)
         version = latest_version(stored, candidate.candidate_id)
-        tested = test_summary(latest_test(stored, version.version_id), version.version_id) if version else 'No saved version'
+        tested = tested_text(stored, version) if version else 'No saved version'
         included = sum(f.included for f in candidate.features)
         status = ACTION_WORDS[decision.action] if decision else 'Proposed'
         if candidate.unvetted:
@@ -290,8 +301,7 @@ def saved_rows(stored: Stored) -> tuple[SavedRow, ...]:
     rows = []
     for version in sorted(stored.versions, key=lambda v: (v.lineage_id, v.version)):
         label = version_label(stored, version)
-        tested = test_summary(latest_test(stored, version.version_id), version.version_id)
-        rows.append(SavedRow(version.version_id, label, f'v{version.version}', tested, version.created_at,
+        rows.append(SavedRow(version.version_id, label, f'v{version.version}', tested_text(stored, version), version.created_at,
                              version.candidate_id, f'{label} v{version.version}'))
     return tuple(rows)
 

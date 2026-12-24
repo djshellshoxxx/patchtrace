@@ -314,3 +314,16 @@ verdict, or tests another version with the same rule text, the scored grid is ap
 newer than every stored run; the earlier row is untouched. When nothing differs, nothing is stored and the same run id is
 reported. Nothing was scanned for a `score-...` run: the export header says both times, `Tested <scan> and scored again
 <scoring>: ...`. The record is the same `MatrixRun`, so an older release reads it as one more run.
+
+**What the export says.** The header describes one run: the newest finished grid (complete or partial) of exactly this
+version. Two more informational findings of the checklist need the word `--with-warnings`, like the existing ones:
+`not-checked-on-clean-files` (the described run read no clean file) and `other-unexpected-results`. For the second, the newest
+run that scored a file stands for that file, a partial or cancelled run too; when its result is unexpected and the described
+run does not hold the same one, the header adds `Other stored tests of this version, not counted above: N unexpected matches,
+M unexpected no matches`. Cells of different runs are never merged into the header or a grid, and an expectation that the
+analyst corrected later is not brought back. A version with stored cells but no finished run reads `No finished test`.
+
+**The decision in force.** Versions are immutable and stay exportable. When the last decision on the version's candidate is
+a reject, archive or defer, the export carries `rejected-later`, `archived-later` or `deferred-later` (acknowledged the same
+way) and one header line with that decision and its date. A later accept adds nothing. An export without such findings keeps
+the bytes it had before this section. `ExportRecord.warnings` was already an open list of slugs, so no record changes.

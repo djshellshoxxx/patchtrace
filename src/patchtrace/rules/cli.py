@@ -419,11 +419,13 @@ def _cell_text(row: dict) -> str:
 
 def _export(args, command, cancel, service, rules: RuleStore) -> int:
     version = _need(rules.version(args.version), 'version')
-    decision = next((d for d in rules.decisions(version.candidate_id) if d.decision_id == version.decision_id), None)
+    decisions = rules.decisions(version.candidate_id)
+    decision = next((d for d in decisions if d.decision_id == version.decision_id), None)
     basenames = {a.side: a.name for a in service.project.artifacts
                  if a.sha256 == (version.source.older_sha256 if a.side == 'older' else version.source.newer_sha256)}
     plan = exporting.build(version, _need(decision, 'decision'), rules.candidate(version.candidate_id), rules.tests(),
-                           include_names=args.include_names, basenames=basenames, engine_version=ENGINE_PIN)
+                           include_names=args.include_names, basenames=basenames, engine_version=ENGINE_PIN,
+                           in_force=decisions[-1])
     if plan.warnings and not args.with_warnings:
         raise RuleError('PT-RULE-EXPORT', f'The export has warnings ({", ".join(plan.warnings)}); repeat with --with-warnings '
                         'to export anyway', reason='warnings')

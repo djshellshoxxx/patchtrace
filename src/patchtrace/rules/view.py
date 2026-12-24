@@ -23,6 +23,7 @@ from .contracts import (
     StringFeature,
     TargetRef,
 )
+from .stored_runs import scan_of
 
 TEXT_LIMIT = 200
 FOOTER = ('A match means the file contains this pattern. It does not show whether the file is affected by a flaw. '
@@ -262,7 +263,9 @@ def tested_text(version: RuleVersion, runs: Sequence[MatrixRun], engine_version:
     if last.engine.version != engine_version:
         return 'Grid stale: YARA-X version changed'
     clean_files = sum(t.role == 'clean' for t in last.targets)
-    return f'Tested on {last.finished_at[:10]}: {len(last.targets) - clean_files} builds, {clean_files} clean files'
+    scan = scan_of(last, runs)    # a grid that was scored again: the engine read the files on the day of the scan
+    return (f'{f"Tested on {scan.finished_at[:10]}" if scan else "Tested"}: {len(last.targets) - clean_files} builds, '
+            f'{clean_files} clean files')
 
 
 def saved_rows(versions: Sequence[RuleVersion], decisions: Sequence[RuleDecision], runs: Sequence[MatrixRun],

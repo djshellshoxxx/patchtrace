@@ -140,6 +140,14 @@ def test_tested_text_states():
     assert view.tested_text(version(1), [partial], '1.21.0') == 'Not tested'
 
 
+def test_a_grid_that_was_scored_again_keeps_the_date_of_its_scan():
+    targets = [target(1, 'older-anchor'), target(2, 'newer-anchor')]
+    scan = run(targets, [HIT] * 2)
+    scored = scan.model_copy(update={'run_id': 'score-1', 'finished_at': '2026-10-20T10:00:00+00:00'})
+    assert view.tested_text(version(1), [scored, scan], '1.21.0') == 'Tested on 2026-10-14: 2 builds, 0 clean files'
+    assert view.tested_text(version(1), [scored], '1.21.0') == 'Tested: 2 builds, 0 clean files'      # the scan is not readable
+
+
 def test_status_order_and_missing_project():
     service = panel_service.PanelService(None, engine_version='1.21.0')
     assert service.status(panel_service.Session(project_open=False)).state_id == 'R0'

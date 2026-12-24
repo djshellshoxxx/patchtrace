@@ -5,8 +5,10 @@ reads a stored version and writes one file the analyst names. Nothing is uploade
 
 Hard checks refuse the export (`PT-RULE-GATE`): the stored rule must separate its pair, compile and hold no secret-looking
 string (the strings are checked again here, from the text that would be written). Informational findings (never tested, the
-grid is incomplete, it has unexpected results, the engine moved since) do not refuse, but they are returned as warnings and
-the caller must say it accepts them. The header carries no path and no user name; function names only when asked for.
+grid is incomplete, no clean file was read, it or another stored test has unexpected results, the engine moved since, the
+analyst rejected, archived or deferred the rule after accepting this version) do not refuse, but they are returned as
+warnings and the caller must say it accepts them. The header carries no path and no user name; function names only when asked
+for. The newest finished grid describes the version; what other stored grids found beside it is counted, never merged into it.
 """
 from __future__ import annotations
 
@@ -39,6 +41,9 @@ from .store import accepted_text
 
 MARKER = 'patchtrace-rule-export/1'
 HARD_GATES = ('sep', 'compile', 'secret')
+LATER = {'reject': 'rejected', 'archive': 'archived', 'defer': 'deferred'}   # decisions that take an accept back
+WARNINGS = ('not-tested', 'not-scanned', 'not-checked-on-clean-files', 'unexpected-results', 'other-unexpected-results',
+            'grid-stale', *(f'{word}-later' for word in LATER.values()))
 ORIGIN = ('Origin: byte patterns copied from the analysed files on the analyst\'s computer. If those files are third-party '
           'software, check its licence before sharing this rule or committing it to a repository.')
 _STRING_LINE = re.compile(r'(?m)^\s*\$s[0-9]+ = "(.*)"')
@@ -55,11 +60,8 @@ class ExportPlan:
 
 def tested_run(version: RuleVersion, runs: list[MatrixRun]) -> MatrixRun | None:
     """The newest finished grid (complete or partial) that holds exactly this version of the rule."""
-    for run in runs:   # newest first
-        if run.status in ('complete', 'partial') and any(
-                (r.version_id, r.rule_sha256) == (version.version_id, version.rule_sha256) for r in run.rules):
-            return run
-    return None
+    return next((run for run in runs if run.status in ('complete', 'partial')   # newest first
+                 and stored_runs.column_of(run, version) is not None), None)
 
 
 def check_hard_gates(candidate: RuleCandidate | None, text: str) -> None:
@@ -77,9 +79,9 @@ def check_hard_gates(candidate: RuleCandidate | None, text: str) -> None:
 
 def _tested_line(version: RuleVersion, run: MatrixRun | None, stored: Sequence[MatrixRun]) -> str:
     if run is None:
-        return 'Not tested'
-    column = next(i for i, r in enumerate(run.rules) if r.version_id == version.version_id)
-    count = totals(run, column)
+        started = any(r.cells and stored_runs.column_of(r, version) is not None for r in stored)
+        return 'No finished test' if started else 'Not tested'
+    count = totals(run, stored_runs.column_of(run, version))
     scan = stored_runs.scan_of(run, stored)
     when = (f'Tested {run.finished_at}' if scan is run else f'Tested, and scored again {run.finished_at}' if scan is None
             else f'Tested {scan.finished_at} and scored again {run.finished_at}')
@@ -87,19 +89,30 @@ def _tested_line(version: RuleVersion, run: MatrixRun | None, stored: Sequence[M
             f'{count.unexpected_hit} unexpected matches, {count.not_scanned} not scanned')
 
 
-def warnings_for(version: RuleVersion, run: MatrixRun | None, engine_version: str | None) -> tuple[str, ...]:
-    if run is None:
-        return ('not-tested',)
-    column = next(i for i, r in enumerate(run.rules) if r.version_id == version.version_id)
-    count = totals(run, column)
-    found = []
-    if count.not_scanned:
-        found.append('not-scanned')
-    if count.unexpected_hit or count.unexpected_miss:
-        found.append('unexpected-results')
-    if engine_version is not None and run.engine.version != engine_version:
-        found.append('grid-stale')
-    return tuple(found)
+def later_decision(decision: RuleDecision, in_force: RuleDecision | None) -> RuleDecision | None:
+    """The decision in force for the candidate when it takes this accept back. A later accept does not: versions are kept,
+    and the analyst may export an earlier one."""
+    if in_force is None or in_force.decision_id == decision.decision_id or in_force.action not in LATER:
+        return None
+    return in_force
+
+
+def warnings_for(version: RuleVersion, run: MatrixRun | None, engine_version: str | None,
+                 stored: Sequence[MatrixRun] = (), later: RuleDecision | None = None) -> tuple[str, ...]:
+    """The informational findings, in the order of `WARNINGS`. `run` describes the version; `stored` are all its runs."""
+    found = {'other-unexpected-results': bool(stored_runs.other_unexpected(version, stored, run)),
+             'not-tested': run is None}
+    if later is not None:
+        found[f'{LATER[later.action]}-later'] = True
+    if run is not None:
+        column = stored_runs.column_of(run, version)
+        count = totals(run, column)
+        read = any(target.role == 'clean' and cell.state in ('hit', 'no-hit')
+                   for target, cell in zip(run.targets, run.cells[column::len(run.rules)], strict=True))
+        found |= {'not-scanned': count.not_scanned > 0, 'not-checked-on-clean-files': not read,
+                  'unexpected-results': count.unexpected_hit + count.unexpected_miss > 0,
+                  'grid-stale': engine_version is not None and run.engine.version != engine_version}
+    return tuple(slug for slug in WARNINGS if found.get(slug))
 
 
 def _change_line(version: RuleVersion, candidate: RuleCandidate, include_names: bool) -> str:
@@ -111,7 +124,8 @@ def _change_line(version: RuleVersion, candidate: RuleCandidate, include_names: 
 
 
 def header_lines(version: RuleVersion, decision: RuleDecision, candidate: RuleCandidate, run: MatrixRun | None, *,
-                 include_names: bool, basenames: Mapping[str, str], stored: Sequence[MatrixRun] = ()) -> list[str]:
+                 include_names: bool, basenames: Mapping[str, str], stored: Sequence[MatrixRun] = (),
+                 later: RuleDecision | None = None) -> list[str]:
     source, engine = version.source, version.engine
     decoder = '' if engine.decoder == 'none' else f' and {engine.decoder} {engine.decoder_version or DECODER_PIN}'
     named = {side: f'{basenames[side]} ' if side in basenames else '' for side in ('older', 'newer')}
@@ -123,6 +137,13 @@ def header_lines(version: RuleVersion, decision: RuleDecision, candidate: RuleCa
         f'Older build {named["older"]}sha256 {source.older_sha256}; newer build {named["newer"]}sha256 {source.newer_sha256}',
         _change_line(version, candidate, include_names),
         f'Accepted {version.created_at}. {_tested_line(version, run, stored)}']
+    other = stored_runs.other_unexpected(version, stored, run)
+    if other:
+        lines.append(f'Other stored tests of this version, not counted above: {other.hits} unexpected matches, '
+                     f'{other.misses} unexpected no matches')
+    if later is not None:
+        lines.append(f'This rule was {LATER[later.action]} on {later.decided_at}, after this version was accepted; '
+                     'that decision is in force')
     advisories = [*decision.cve, *decision.kb, *decision.cwe]
     if advisories:
         lines.append('Advisory anchors given by the analyst and not checked by this rule: ' + ' '.join(advisories))
@@ -131,21 +152,23 @@ def header_lines(version: RuleVersion, decision: RuleDecision, candidate: RuleCa
 
 
 def build(version: RuleVersion, decision: RuleDecision, candidate: RuleCandidate | None, runs: list[MatrixRun], *,
-          include_names: bool = False, basenames: Mapping[str, str] | None = None, engine_version: str | None = None
-          ) -> ExportPlan:
+          include_names: bool = False, basenames: Mapping[str, str] | None = None, engine_version: str | None = None,
+          in_force: RuleDecision | None = None) -> ExportPlan:
     """The text of the file and the informational warnings; raises `PT-RULE-GATE` or `PT-RULE-INTEGRITY` when a hard check
     fails. With `include_names` the rule is written again with the function names the pair carries (they may come from
-    symbol files), so its text differs from the stored version in exactly those meta lines."""
+    symbol files), so its text differs from the stored version in exactly those meta lines. `decision` is the accept that made
+    the version, `in_force` the last decision on its candidate, `runs` every stored run, newest first."""
     if decision.decision_id != version.decision_id or decision.action != 'accept':
         raise RuleError('PT-RULE-INTEGRITY', 'The decision does not belong to this version', reason='decision-mismatch')
     text = version.rule_text
     if include_names and candidate is not None:
         text = accepted_text(candidate, decision, version.version, include_names=True)
     check_hard_gates(candidate, text)
-    run = tested_run(version, runs)
+    run, later = tested_run(version, runs), later_decision(decision, in_force)
     lines = header_lines(version, decision, candidate, run, include_names=include_names, basenames=basenames or {},
-                         stored=runs)
-    return ExportPlan(synth.with_header(text, lines), warnings_for(version, run, engine_version), candidate.rule_name)
+                         stored=runs, later=later)
+    return ExportPlan(synth.with_header(text, lines), warnings_for(version, run, engine_version, runs, later),
+                      candidate.rule_name)
 
 
 # --- the file --------------------------------------------------------------------------------------------------------

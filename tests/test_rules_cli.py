@@ -466,6 +466,32 @@ def test_export_writes_one_file_and_is_a_separate_action(live, capsys, bench, tm
     assert rows(live)['rule-export'] == 1
 
 
+@pytest.mark.parametrize('flag,word', [('--reject', 'rejected'), ('--archive', 'archived')], ids=['reject', 'archive'])
+def test_a_rule_the_analyst_turned_down_later_exports_only_with_that_word(live, capsys, bench, tmp_path, flag, word):
+    version = accepted_version(capsys, live)
+    series, clean = a_series(live, bench)
+    result(capsys, 'test', str(live), '--version', version, '--series', str(series), '--clean-dir', str(clean))
+    candidate = result(capsys, 'show', str(live))['candidates'][0]['candidate_id']
+    result(capsys, 'decide', str(live), '--candidate', candidate, flag)
+    out = tmp_path / 'term.yar'
+    code, _, err = invoke(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree')
+    assert code == 2 and f'{word}-later' in err and not out.exists()
+    written = result(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree', '--with-warnings', expect=3)
+    assert written['warnings'] == [f'{word}-later'] and any(f'This rule was {word} on ' in line for line in header(out))
+
+
+def test_a_pair_only_test_after_a_clean_folder_test_keeps_the_known_match_in_the_export(live, capsys, bench, tmp_path):
+    version = accepted_version(capsys, live)
+    clean = tmp_path / 'clean'
+    clean.mkdir()
+    (clean / 'thirdparty.dll').write_bytes(bench.build('capa-api', 'older').data + b'overlay')
+    assert result(capsys, 'test', str(live), '--version', version, '--clean-dir', str(clean))['totals']['unexpected_hit'] == 1
+    assert result(capsys, 'test', str(live), '--version', version)['totals']['unexpected_hit'] == 0
+    out = tmp_path / 'term.yar'
+    code, _, err = invoke(capsys, 'export', str(live), '--version', version, '--out', str(out), '--allow-git-tree')
+    assert code == 2 and 'not-checked-on-clean-files, other-unexpected-results' in err and not out.exists()
+
+
 def test_an_untested_rule_exports_only_with_its_warning_acknowledged(live, capsys, tmp_path):
     version = accepted_version(capsys, live)
     out = tmp_path / 'untested.yar'

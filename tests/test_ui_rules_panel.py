@@ -270,6 +270,18 @@ def test_saved_tab_lists_versions_with_their_test_state(qtbot):
     assert model.texts_at(0)[:3] == ('Terminate removed', 'v1', '2 match, 0 no match, 1 unknown of 3 files')
 
 
+def test_an_unexpected_result_of_an_earlier_test_stays_in_the_test_state(qtbot):
+    stored = full_store()
+    (first,) = stored.tests                                             # newer.exe: an unexpected match
+    pair = first.model_copy(update={'run_id': 'grid-2', 'finished_at': '2026-10-14T10:00:00+00:00',
+                                    'targets': first.targets[:1], 'cells': first.cells[:1]})
+    controller, *_ = start(qtbot, vm.Stored(stored.candidates, stored.decisions, stored.versions, (pair, first)))
+    note = '1 match, 0 no match, 0 unknown of 1 files; other stored tests: 1 unexpected match, 0 unexpected no match'
+    assert controller.panel.saved.table_model.texts_at(0)[2] == note
+    model = controller.panel.candidates.table_model
+    assert note in [model.texts_at(i)[6] for i in range(model.rowCount())]
+
+
 def test_partial_when_stored_rows_could_not_be_read_and_it_is_a_notice_too(qtbot):
     controller, _, shell, _ = start(qtbot, full_store(skipped=2))
     kind, text = status(controller)

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from patchtrace.rules import stored_runs
-from patchtrace.rules.contracts import CellResult, EngineStamp, MatrixRun, RunRule, TargetRef
+from patchtrace.rules.contracts import CellResult, EngineStamp, MatrixRun, RuleVersion, RunRule, TargetRef
 
 ENGINE = EngineStamp(version='1.21.0', version_source='pin')
 RULE = RunRule(version_id='a' * 64, rule_sha256='b' * 64)
@@ -54,3 +54,46 @@ def test_only_role_expectation_and_verdict_make_another_result():
     assert not stored_runs.same_scores(one, run_of('test-1', row('x', 'unexpected-hit', expect='no-hit'), row('y', 'unscored')))
     other_version = RULE.model_copy(update={'version_id': 'c' * 64})
     assert not stored_runs.same_scores(one, run_of('test-1', row('x', 'unscored'), row('y', 'unscored'), rule=other_version))
+
+
+VERSION = RuleVersion.model_construct(version_id=RULE.version_id, rule_sha256=RULE.rule_sha256)   # its identity is all that is read
+
+
+def left(described, *stored) -> tuple[int, int]:
+    found = stored_runs.other_unexpected(VERSION, stored, described)
+    return found.hits, found.misses
+
+
+def test_unexpected_results_outside_the_described_run_are_counted_once_per_file():
+    clean = run_of('test-1', row('x', 'unexpected-hit', role='clean'), row('y', 'unexpected-miss', state='no-hit'))
+    twice = run_of('test-2', row('x', 'unexpected-hit', role='clean'), at='2026-10-14T10:01:00+00:00')
+    pair = run_of('test-3', row('p', 'as-expected'), at='2026-10-14T10:02:00+00:00')
+    assert left(pair, pair, twice, clean) == (1, 1) and left(None, twice, clean) == (1, 1)
+    assert left(clean, clean, twice) == (0, 0)                                # the same finding again is already counted above
+    assert left(clean, clean) == (0, 0) and left(None) == (0, 0)
+    assert not stored_runs.Unexpected() and stored_runs.Unexpected(misses=1)
+
+
+def test_the_last_scored_result_of_a_file_is_the_one_that_counts():
+    old = run_of('test-1', row('x', 'unexpected-hit'))
+    corrected = run_of('test-2', row('x', 'as-expected'), at='2026-10-14T10:01:00+00:00')
+    unset = run_of('test-3', row('x', 'unscored'), at='2026-10-14T10:02:00+00:00')
+    unread = run_of('test-4', row('x', 'unscored', state='gone'), at='2026-10-14T10:03:00+00:00', status='partial')
+    assert left(corrected, old, corrected) == (0, 0) and left(unset, unset, corrected, old) == (0, 0)
+    assert left(unset, unset, old) == (1, 0) and left(unread, unread, unset, old) == (1, 0)
+    stopped = run_of('test-5', row('x', 'unexpected-hit'), at='2026-10-14T10:04:00+00:00', status='cancelled')
+    assert left(corrected, stopped, corrected) == (1, 0)                      # the described run is older and says otherwise
+
+
+def test_a_failed_run_or_another_rule_text_says_nothing():
+    failed = MatrixRun(run_id='test-0', cache_key='9' * 64, engine=ENGINE, status='failed', rules=(RULE,),
+                       targets=(row('x', 'unscored')[0],), cells=(), limits={}, finished_at=AT)
+    other_text = run_of('test-1', row('x', 'unexpected-hit'), rule=RULE.model_copy(update={'rule_sha256': 'd' * 64}))
+    assert left(None, failed, other_text) == (0, 0)
+
+
+def test_one_file_in_two_rows_keeps_its_unexpected_result():
+    target, cell = row('x', 'as-expected')
+    twin = target.model_copy(update={'target_id': 't-again'}), cell.model_copy(update={'verdict': 'unexpected-hit'})
+    for rows in (((target, cell), twin), (twin, (target, cell))):
+        assert left(None, run_of('test-1', *rows)) == (1, 0)
