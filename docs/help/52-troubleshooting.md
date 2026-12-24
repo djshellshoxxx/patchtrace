@@ -46,7 +46,7 @@ These errors come from **Setup > Install offline backend ZIP…**. They use the 
 | `unsafe archive path`, `symlink or special file in ZIP is forbidden` | The archive is refused as unsafe. Do not extract it by hand. |
 | `insufficient disk space for this offline backend and extraction reserve` | Free space on the install drive, then retry. |
 | `runtime already installed; existing files were not overwritten` | The runtime ID is already present. Keep it, or use a different install root. |
-| `installation lock exists; a concurrent or interrupted install must be reviewed` | Check that no other install is running. Review the lock before you remove anything. |
+| `installation lock exists; a concurrent or interrupted install must be reviewed` | The message names the lock file. Check that no other install is running, then delete that one file and retry. |
 | `Windows destination path too long; use a shorter runtime ID or install root` | Use a shorter install root. |
 | `installation failed; no runtime published` | Nothing was published. Retry, and keep the retained log if it repeats. |
 | `PT-CANCEL: installation cancelled; existing runtimes were preserved` | You cancelled. Existing runtimes are unchanged. |
