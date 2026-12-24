@@ -1,0 +1,67 @@
+"""Before a new result replaces manual corrections and match reviews: ask. After it did: say where they were saved
+(docs/specs/ui.md, "Replacing corrected results"). `ProjectService` counts, saves and refuses; the only state here is
+what the main window shows. GUI thread only.
+"""
+from __future__ import annotations
+
+from .backend import quarantine_failed_run
+from .models import AnalysisRun
+from .ui_persistence import confirm_replacing
+
+QUESTION = (
+    'A new result replaces every function match of this project, including your work on them:\n\n'
+    'Manual corrections: {corrections}\nReviewed function matches: {reviewed}\n'
+    '(A match that is both corrected and reviewed counts twice.)\n\n'
+    'They are saved to a file in the project first, and the analysis log names it. They are NOT applied to the new '
+    'result.\n\nYes continues; No changes nothing.')
+SAVED = (
+    '{corrections} manual correction(s) and {reviewed} reviewed function match(es) were replaced and NOT applied to '
+    'the new result. They are saved in the project directory: {path}. To apply them, close the project and use '
+    '"patchtrace corrections import".')
+KEPT = 'The refused result is kept in the project directory: {path}. Import JSON can apply it once the cause is fixed.'
+
+
+def may_replace(window) -> bool:
+    """Ask only when the current matches carry analyst state that a new result would take off them."""
+    at_risk = window.service.superseded_by_import()
+    return at_risk is None or confirm_replacing(window, 'Replace corrected and reviewed matches', QUESTION.format(
+        corrections=at_risk.corrections, reviewed=at_risk.reviewed_matches))
+
+
+def _report(window, saved) -> None:
+    if saved is not None:
+        window.logs.appendPlainText(SAVED.format(corrections=saved.corrections, reviewed=saved.reviewed_matches,
+                                                 path=saved.path))
+
+
+def apply_imported(window, prepared) -> None:
+    """Apply a prepared JSON import. A refused one leaves no staged copy behind; the analyst still has the file."""
+    try:
+        saved = window.service.apply_import(prepared)
+    except Exception:
+        window.service.discard_import(prepared)
+        raise
+    _report(window, saved)
+
+
+def apply_completed(window, raw_path, run: AnalysisRun, prepared) -> AnalysisRun:
+    """Apply a completed comparison and return its run. A result refused before the commit comes back as a failed run
+    with its output in quarantine, as `patchtrace compare` records it."""
+    service = window.service
+    try:
+        saved = service.apply_import(prepared) if prepared is not None else service.apply_analysis(raw_path, run)
+    except Exception as refusal:
+        from .compare_cli import _must_preserve_output  # only here: the module loads the whole command line
+        if _must_preserve_output(service, run):
+            raise
+        try:
+            failed = quarantine_failed_run(service.root, run, str(refusal))
+        except (ValueError, OSError):
+            raise refusal from None  # why the result was refused matters more than where its output stayed
+        finally:
+            if prepared is not None:
+                service.discard_import(prepared)
+        window.logs.appendPlainText(KEPT.format(path=failed.raw_path))
+        return failed
+    _report(window, saved)
+    return run

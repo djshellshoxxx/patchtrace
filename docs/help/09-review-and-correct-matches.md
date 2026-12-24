@@ -26,7 +26,9 @@ The correction preserves its reason and prior relationships rather than rewritin
 
 A new comparison or a JSON import replaces every relationship in the project. Your corrections and your accepted, rejected or needs-review marks are not carried over to the new relationships, because the engine may pair the functions differently this time.
 
-They are not lost. Before the new result is saved, PatchTrace writes them to `superseded-corrections.json` in the directory of the new run: `runs/<run id>/superseded-corrections.json` inside the project. If that file cannot be written, the new result is not applied and the project stays as it was. When one relationship is the cause, the message names it: undo its correction, or set its review back to unreviewed, and run again. Finding reviews and notes stay in the project and are marked stale.
+The desktop asks before it starts such a run or import and shows how many corrections and reviewed relationships are affected. `No` changes nothing.
+
+They are not lost. Before the new result is saved, PatchTrace writes them to `superseded-corrections.json` in the directory of the new run: `runs/<run id>/superseded-corrections.json` inside the project. The analysis log names the file. If that file cannot be written, the new result is not applied and the project stays as it was. When one relationship is the cause, the message names it: undo its correction, or set its review back to unreviewed, and run again. Finding reviews and notes stay in the project and are marked stale.
 
 When the engine matches one function to several, PatchTrace does not choose. It lists each function as its own ambiguous relationship and marks it needs-review itself. That mark is not your review, so it is not counted or saved, and the new result sets it again where it applies. If you accept or reject such a relationship, that is your review and it is saved.
 

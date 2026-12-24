@@ -79,6 +79,7 @@ from .ui_profiles import PROFILE_SETTING, profiles_dir, selected_profile
 from .ui_raw_alignment import RawAlignmentController, build_raw_navigation
 from .ui_raw_paging import RawPagingController
 from .ui_signal_navigation import reveal_signal_location
+from .ui_superseded import apply_completed, apply_imported, may_replace
 from .ui_symbols import SymbolChoice, config_kwargs, configured_symbol_mode, effective_profile_symbol_mode
 from .ui_timeout import TimeoutChoice
 
@@ -2767,6 +2768,8 @@ class MainWindow(QMainWindow):
         if not str(config.python_executable) or not str(config.ghidra_dir):
             self.show_error('Configure the external Python executable and Ghidra directory in Setup.')
             return
+        if not may_replace(self):
+            return
         self.show_file_overview()
         snapshot, root, service = self.project.model_copy(deep=True), self.service.root, self.service
         def compare(cancel, event):
@@ -2798,10 +2801,8 @@ class MainWindow(QMainWindow):
             run = quarantine_failed_run(self.service.root, run, 'PT-CANCEL: cancelled before result commit')
             run = run.model_copy(update={'status': 'cancelled'})
         if run.status == 'completed':
-            if prepared is not None:
-                self.service.apply_import(prepared)
-            else:
-                self.service.apply_analysis(raw_path, run)
+            run = apply_completed(self, raw_path, run, prepared)
+        if run.status == 'completed':
             self.refresh()
         elif run.status == 'identical':
             self.service.record_terminal_run(run)
@@ -2820,7 +2821,7 @@ class MainWindow(QMainWindow):
         if not self.project:
             return
         path, _ = QFileDialog.getOpenFileName(self, 'Import Ghidriff JSON for current artifact pair', '', 'JSON (*.json)')
-        if not path:
+        if not path or not may_replace(self):
             return
         # Service prepare_import performs bounded parsing/normalization without touching its aggregate.
         service = self.service
@@ -2829,7 +2830,7 @@ class MainWindow(QMainWindow):
                 service.discard_import(prepared)
                 self.job_label.setText('Cancelled · import not applied')
                 return
-            service.apply_import(prepared)
+            apply_imported(self, prepared)
             self.refresh()
         self.start_job('Importing Ghidriff JSON', lambda cancel, event: service.prepare_import(Path(path)), commit)
 
