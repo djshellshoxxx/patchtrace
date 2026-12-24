@@ -26,6 +26,25 @@ NAMES: dict[str, str] = {
     'viewer.raw_scope': 'Raw byte scope',
     'viewer.raw_page': 'Raw byte page',
     'viewer.raw_goto': 'File offset to go to',
+    # Dialog inputs that share a form row with a button, or have no form row, so no label is their buddy.
+    'new_project.older': 'Older artifact file',
+    'new_project.newer': 'Newer artifact file',
+    'new_project.root': 'New project directory',
+    'acquire.name': 'Windows file name to search for',
+    'acquire.table': 'Candidate builds',
+    'acquire.root': 'Project directory for the downloaded pair',
+    'acquire.log': 'Search and download log',
+    'setup.python': 'External Python executable',
+    'setup.ghidra_dir': 'Ghidra installation directory',
+    'setup.java_home': 'Private Java installation directory',
+    'setup.diagnostics': 'Dependency diagnostics',
+    'context.exact_context': 'Exact context',
+    'context.system_prompt': 'Exact system prompt',
+    'context.omitted': 'Omitted and unavailable records',
+    'correct.older_list': 'Older functions of the corrected match',
+    'correct.newer_list': 'Newer functions of the corrected match',
+    'export.destination': 'Report destination file',
+    'export.preview': 'Exact report preview',
 }
 
 _POPUP_SUFFIX = ' options'

@@ -221,6 +221,7 @@ def text_dialog(parent, title, text):
     dialog.resize(800, 560)
     layout = QVBoxLayout(dialog)
     view = plain_view(text)
+    view.setAccessibleName(title)
     apply_tooltip(view, 'dialog.text_view')
     layout.addWidget(view)
     close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -768,6 +769,8 @@ class ProfilesPanel(QWidget):
             horizontal.addWidget(spin)
             horizontal.addWidget(check)
             self.weights[detector], self.enabled[detector] = spin, check
+            spin.setAccessibleName(f'{detector} weight')  # one tooltip ID serves every row
+            check.setAccessibleName(f'{detector} enabled')
             apply_tooltip(spin, 'profile.detector_weight', name=f'profile.detector_weight.{detector}',
                           detector=detector)
             apply_tooltip(check, 'profile.detector_enabled', name=f'profile.detector_enabled.{detector}',

@@ -75,6 +75,10 @@ Existing explicit names take precedence. Named combo boxes also give their
 currently unnamed popup and editable child appropriate names. Existing child
 names are preserved, and repeated application is idempotent. The pure helper
 must not import Qt or replace visible control text, roles, descriptions or IDs.
+Since 2026-12-24 the table also covers the inputs, lists, logs and previews of the
+New project, Acquisition, Setup, Context, Correct match and Export dialogs that no
+label names. A text dialog names its text after its title. The profile editor names each detector's weight and enabled
+control after its detector, because those rows share one tooltip ID.
 Labels keep their existing accessible-name behavior; no fixed name is added to
 status text. Name and popup suffix lengths obey the existing 80-character limit.
 
