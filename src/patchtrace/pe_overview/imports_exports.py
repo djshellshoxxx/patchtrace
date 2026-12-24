@@ -169,6 +169,7 @@ def parse_exports(ctx: Ctx, smap: SectionMap, rva: int) -> ExportsInfo | None:
                 truncated = True
             else:
                 names.append(fname[0])
+                truncated = truncated or fname[1]  # a cut name may stand for several (PE-8)
         i += got
         if got < batch:
             truncated = True

@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from .labels import embedded_label
 from .metadata import PeMetadata
-from .models import FieldComparison, PeOverview
+from .models import FieldComparison, PeOverview, SectionInfo
+from .sections import SCN_MEM_EXECUTE, SECTION_FLAGS
 
 IDENTITY = 'recorded file identity'
 COFF = 'COFF file header'
@@ -17,6 +19,16 @@ IMPORT = 'import directory'
 EXPORT = 'export directory'
 SCAN = 'file scan'
 DEBUG = 'debug directory'
+
+SCN_MEM_WRITE = 0x80000000
+RVA_FIELD = 'Section virtual addresses (RVA)'
+RAW_FIELD = 'Section raw file offsets'
+CHARS_FIELD = 'Section characteristics'
+WX_FIELD = 'Writable and executable sections'
+EXPORT_NAMES_FIELD = 'Export names in one file only'
+EXPORT_NAMES_SRC = 'export name table only; ordinal-only exports have no name and are not compared'
+MAX_EXPORT_DELTA_NAMES = 50  # per side
+_INCOMPLETE_SECTIONS = frozenset({'section_count_over_cap', 'section_table_truncated'})
 
 
 def _hex(v: int | None) -> str | None:
@@ -45,6 +57,146 @@ def _imports_absent(ov: PeOverview) -> bool:
     return d is not None and not d.present
 
 
+def _import_reason(old: PeOverview, new: PeOverview) -> str:
+    a, b = set(_dll_names(old) or ()), set(_dll_names(new) or ())
+    parts = []
+    if b - a:
+        parts.append('added: ' + ', '.join(sorted(b - a)))
+    if a - b:
+        parts.append('removed: ' + ', '.join(sorted(a - b)))
+    return '; '.join(parts) or 'same DLL set'
+
+
+# --- section layout ---------------------------------------------------------------------------------------------
+
+_SectionKey = tuple[str, int]  # (name, occurrence of that name)
+
+
+def _sections(ov: PeOverview) -> dict[_SectionKey, SectionInfo] | None:
+    """Sections in table order; None when they were not read or the list is incomplete."""
+    if ov.sections is None or any(w.code in _INCOMPLETE_SECTIONS for w in ov.warnings):
+        return None
+    seen: dict[str, int] = {}
+    out = {}
+    for s in ov.sections:
+        seen[s.name] = seen.get(s.name, 0) + 1
+        out[s.name, seen[s.name]] = s
+    return out
+
+
+def _section_label(key: _SectionKey) -> str:
+    name = key[0] or '(unnamed)'
+    return name if key[1] == 1 else f'{name}#{key[1]}'
+
+
+def _per_section(value: Callable[[SectionInfo], str]) -> Callable[[PeOverview], str | None]:
+    def get(ov: PeOverview) -> str | None:
+        found = _sections(ov)
+        return None if found is None else _join(tuple(f'{_section_label(k)}:{value(s)}' for k, s in found.items()))
+    return get
+
+
+def _flag_list(value: int) -> str:
+    return '|'.join(name for bit, name in SECTION_FLAGS.items() if value & bit)
+
+
+def _is_wx(s: SectionInfo) -> bool:
+    return bool(s.characteristics & SCN_MEM_WRITE and s.characteristics & SCN_MEM_EXECUTE)
+
+
+def _wx_names(ov: PeOverview) -> str | None:
+    found = _sections(ov)
+    return None if found is None else _join(tuple(_section_label(k) for k, s in found.items() if _is_wx(s)))
+
+
+def _offset_delta(attr: str) -> Callable[[SectionInfo, SectionInfo], str | None]:
+    def delta(a: SectionInfo, b: SectionInfo) -> str | None:
+        x, y = getattr(a, attr), getattr(b, attr)
+        return None if x == y else f'{"+" if y > x else "-"}{abs(y - x):#x} ({x:#x} to {y:#x})'
+    return delta
+
+
+def _flag_delta(a: SectionInfo, b: SectionInfo) -> str | None:
+    x, y = a.characteristics, b.characteristics
+    if x == y:
+        return None
+    parts = [f'{verb} {", ".join(names)}' for verb, names in (
+        ('gained', [n for bit, n in SECTION_FLAGS.items() if y & ~x & bit]),
+        ('lost', [n for bit, n in SECTION_FLAGS.items() if x & ~y & bit])) if names]
+    return f'{x:#010x} to {y:#010x}' + (': ' + '; '.join(parts) if parts else '')
+
+
+def _section_reason(delta: Callable[[SectionInfo, SectionInfo], str | None],
+                    older: PeOverview, newer: PeOverview) -> str:
+    a, b = _sections(older) or {}, _sections(newer) or {}
+    parts = [f'{_section_label(k)} {text}' for k in a if k in b and (text := delta(a[k], b[k]))]
+    for side, here, there in (('older', a, b), ('newer', b, a)):
+        only = [_section_label(k) for k in here if k not in there]
+        if only:
+            parts.append(f'only in {side}: {", ".join(only)}')
+    return '; '.join(parts) or 'section order differs; matched values are identical'
+
+
+def _wx_reason(older: PeOverview, newer: PeOverview) -> str:
+    a, b = _sections(older) or {}, _sections(newer) or {}
+    groups = (
+        ('became writable and executable', [k for k in b if k in a and _is_wx(b[k]) and not _is_wx(a[k])]),
+        ('no longer writable and executable', [k for k in a if k in b and _is_wx(a[k]) and not _is_wx(b[k])]),
+        ('writable and executable in a section only in newer', [k for k in b if k not in a and _is_wx(b[k])]),
+        ('writable and executable in a section only in older', [k for k in a if k not in b and _is_wx(a[k])]),
+    )
+    return '; '.join(f'{text}: {", ".join(map(_section_label, keys))}' for text, keys in groups if keys) \
+        or 'section order differs'
+
+
+_REASONS: dict[str, Callable[[PeOverview, PeOverview], str]] = {
+    RVA_FIELD: partial(_section_reason, _offset_delta('virtual_address')),
+    RAW_FIELD: partial(_section_reason, _offset_delta('raw_offset')),
+    CHARS_FIELD: partial(_section_reason, _flag_delta),
+    WX_FIELD: _wx_reason,
+    'Imported DLLs': _import_reason,
+}
+
+
+# --- export names -----------------------------------------------------------------------------------------------
+
+def _export_set(ov: PeOverview, side: str) -> tuple[frozenset[str] | None, str]:
+    """(names, '') for a fully read name table; (None, why) when the side's export names are unknown."""
+    info = ov.exports
+    if info is None:
+        declared = ov.directory('Export')
+        if declared is not None and not declared.present:
+            return frozenset(), ''  # the headers say the file has no export table: a known, empty one
+        return None, f'{side} file: exports could not be read (status {ov.status})'
+    if info.truncated:
+        return None, f'{side} file: export table was cut short (safety limit or unreadable data)'
+    return frozenset(info.names), ''
+
+
+def _name_list(names: frozenset[str]) -> str:
+    ordered = sorted(names, key=lambda n: (n.casefold(), n))
+    text = _join(tuple(ordered[:MAX_EXPORT_DELTA_NAMES]))
+    hidden = len(ordered) - MAX_EXPORT_DELTA_NAMES
+    return f'{text} (+{hidden} more not shown)' if hidden > 0 else text
+
+
+def _export_names(older: PeOverview, newer: PeOverview) -> FieldComparison:
+    before, why_before = _export_set(older, 'older')
+    after, why_after = _export_set(newer, 'newer')
+    if before is None or after is None:
+        reason = '; '.join(why for why in (why_before, why_after) if why)
+        return FieldComparison(EXPORT_NAMES_FIELD, '', '', 'unavailable', reason, EXPORT_NAMES_SRC)
+    removed, added = before - after, after - before
+    if not removed and not added:
+        return FieldComparison(EXPORT_NAMES_FIELD, _join(()), _join(()), 'unchanged', 'same export name set',
+                               EXPORT_NAMES_SRC)
+    reason = f'{len(added)} added, {len(removed)} removed (older to newer)'
+    if max(len(added), len(removed)) > MAX_EXPORT_DELTA_NAMES:
+        reason += f'; lists show the first {MAX_EXPORT_DELTA_NAMES} names per side'
+    return FieldComparison(EXPORT_NAMES_FIELD, _name_list(removed), _name_list(added), 'changed', reason,
+                           EXPORT_NAMES_SRC)
+
+
 def _rows() -> list[tuple[str, str, Callable[[PeOverview], str | None]]]:
     return [
         ('File size (bytes)', IDENTITY, lambda o: str(o.size)),
@@ -71,6 +223,10 @@ def _rows() -> list[tuple[str, str, Callable[[PeOverview], str | None]]]:
         ('Section names', SECT, lambda o: None if o.sections is None else _join(tuple(s.name for s in o.sections))),
         ('Section sizes (virtual/raw)', SECT, lambda o: None if o.sections is None else _join(tuple(
             f'{s.name}:{s.virtual_size:#x}/{s.raw_size:#x}' for s in o.sections))),
+        (RVA_FIELD, SECT, _per_section(lambda s: f'{s.virtual_address:#x}')),
+        (RAW_FIELD, SECT, _per_section(lambda s: f'{s.raw_offset:#x}')),
+        (CHARS_FIELD, SECT, _per_section(lambda s: f'{s.characteristics:#010x} ({_flag_list(s.characteristics)})')),
+        (WX_FIELD, SECT, _wx_names),
         ('Imported DLLs', IMPORT, lambda o: _join(tuple(_dll_names(o))) if _dll_names(o) is not None else (
             '(none)' if _imports_absent(o) else None)),
         ('Imported function count', IMPORT, lambda o: None if o.imports is None else str(o.imports.total_functions)),
@@ -91,16 +247,6 @@ def _rows() -> list[tuple[str, str, Callable[[PeOverview], str | None]]]:
     ]
 
 
-def _import_reason(old: PeOverview, new: PeOverview) -> str:
-    a, b = set(_dll_names(old) or ()), set(_dll_names(new) or ())
-    parts = []
-    if b - a:
-        parts.append('added: ' + ', '.join(sorted(b - a)))
-    if a - b:
-        parts.append('removed: ' + ', '.join(sorted(a - b)))
-    return '; '.join(parts) or 'same DLL set'
-
-
 def compare_overviews(older: PeOverview, newer: PeOverview) -> tuple[FieldComparison, ...]:
     out = []
     for name, provenance, get in _rows():
@@ -115,8 +261,11 @@ def compare_overviews(older: PeOverview, newer: PeOverview) -> tuple[FieldCompar
         elif sa == sb:
             out.append(FieldComparison(name, sa, sb, 'unchanged', 'identical values', provenance))
         else:
-            reason = _import_reason(older, newer) if name == 'Imported DLLs' else 'values differ'
+            explain = _REASONS.get(name)
+            reason = explain(older, newer) if explain else 'values differ'
             out.append(FieldComparison(name, sa, sb, 'changed', reason, provenance))
+        if name == 'Export count':
+            out.append(_export_names(older, newer))
     return tuple(out)
 
 

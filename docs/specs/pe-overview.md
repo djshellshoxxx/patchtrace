@@ -108,6 +108,35 @@ code, the first.
   string. Entropy alone never produces a compression claim (only a low-confidence "high entropy
   executable section; may be packed or encrypted" note).
 
+## Comparison: section layout and export names (RD-F02)
+
+`compare_overviews` adds the rows below to the section names, sizes and export count rows. They are ordinary
+`FieldComparison` records (same six fields, nothing persisted), and they state facts only: no row calls a change
+a vulnerability or ranks it.
+
+Sections are matched by name, the n-th section of a name with the n-th of the same name (shown as `name#n` from the
+second; an empty name is shown as `(unnamed)`). Each row lists every section of each side in table order, and the
+reason states the older-to-newer difference of each matched section; unmatched ones are named as only in one file.
+
+| Row | Value per section | Reason |
+| --- | --- | --- |
+| `Section virtual addresses (RVA)` | `name:0x1000` | signed hex delta and both values |
+| `Section raw file offsets` | `name:0x400` (PointerToRawData) | signed hex delta and both values |
+| `Section characteristics` | `name:0x60000020 (CODE\|EXECUTE\|READ)` | both values, flags gained and lost |
+| `Writable and executable sections` | names with both `IMAGE_SCN_MEM_WRITE` and `IMAGE_SCN_MEM_EXECUTE`, or `(none)` | became, no longer, new section, or removed section |
+
+These four rows are `unavailable` when a side's sections were not read or the section list is incomplete
+(`section_count_over_cap`, `section_table_truncated`), so a missing section is never reported as removed.
+
+`Export names in one file only` follows the import API delta (`api_delta.py`): `older` lists the removed names,
+`newer` the added names, `(none)` when there are none. It compares the set of names in the export name table: names are
+case-sensitive, a repeated name counts once, and ordinal-only exports have no name and are not compared (the
+`Export count` row covers the address table size). A file whose headers say it has no export table has a known,
+empty set. The row is `unavailable`, listing nothing, when a side's table could not be read or was cut short
+(`ExportsInfo.truncated`, which now includes a truncated name); unknown is never reported as all added or all
+removed. Each side lists at most 50 names, sorted; a longer list ends with `(+N more not shown)` and the reason says
+the list was shortened while keeping the full counts.
+
 ## SectionMap rules
 
 Header region (`rva < size_of_headers`) maps 1:1 to file offset 0. In a section, an RVA in
