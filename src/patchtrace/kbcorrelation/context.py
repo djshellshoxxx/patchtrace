@@ -168,6 +168,30 @@ def choose_cards(lookup: Lookup, index: ReverseIndex, scope_id: str | None) -> C
     return CardChoice(tuple(cards), stating, withheld)
 
 
+def conflict_lines(bundle: ContextBundle, cve: str) -> tuple[str, ...]:
+    """The contradictions a stored context records about one CVE, those about its card first."""
+    own = [u for u in bundle.context.unknowns if u.startswith(tuple(f'{code} {cve} ' for code in STATED_CONFLICTS))]
+    return tuple(sorted(own, key=lambda u: not u.startswith('CARD_')))
+
+
+def withheld_reason(bundle: ContextBundle, card: CveCard, field: str) -> str | None:
+    """Why an empty card field is not the same as an unstated one; None when nothing was withheld."""
+    if getattr(card, field) is not None:
+        return None
+    for line in conflict_lines(bundle, card.cve):
+        if (line.startswith('CARD_SOURCE_CONFLICT:') and field == 'stated_cwe') or (
+                line.startswith(f'CARD_FACT_CONFLICT: {card.cve} {card.source_kind} ') and field in line):
+            return 'withheld, because the sources disagree'
+    if any(u.startswith(f'CARD_FACT_SOURCE_MISSING: {card.cve} ') and field in u for u in bundle.context.unknowns):
+        return 'withheld, because its place in the source could not be located'
+    return None
+
+
+def unstated_text(card: CveCard) -> str:
+    """What an empty field means when nothing was withheld: a statement about this card's source, not the vendor."""
+    return f'not stated in the {card.source_kind.upper()} source of this card'
+
+
 def _conflict_doc_ids(lookup: Lookup) -> set[str]:
     """Both sides of every status conflict: the raw bytes behind a displayed contradiction are kept."""
     return {doc_id for c in lookup.status_conflicts for doc_id in (c.fix.doc_id, *(s.doc_id for s in c.statuses))}

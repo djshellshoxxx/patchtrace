@@ -28,7 +28,15 @@ from .acquire import AcquirePlan, AcquirePort, build_plan, row_for, target_row_m
 from .acquire import acquire_pair as run_acquire
 from .acquisition_evidence import EvidenceLimitError, make_evidence
 from .cli_index import IndexPorts, load_index
-from .context import ContextBundle, RulesPort, build_bundle, card_kind, choose_cards, vulnerability_pointer
+from .context import (
+    ContextBundle,
+    RulesPort,
+    build_bundle,
+    card_kind,
+    choose_cards,
+    vulnerability_pointer,
+    withheld_reason,
+)
 from .contracts import (
     HARD_BLOCKS,
     AnalystDecision,
@@ -1162,7 +1170,7 @@ class KbService:
                 fact = lookup.status(card.cve)
                 rows.append({'cve': card.cve, 'card': _card_dict(card.model_copy(update={'kev': CARD_KEV[fact.state]})),
                              'kev_text': kev_text(fact),
-                             'cwe_status': profile.status,
+                             'cwe_status': profile.status, 'cwe_withheld': withheld_reason(bundle, card, 'stated_cwe'),
                              'hypotheses': [h.model_dump(mode='json') for h in hypothesis.hypotheses],
                              'hypothesis_unknowns': list(hypothesis.unknowns)})
         result = {'contract': 'kbcorrelation/1', 'context_key': bundle.context_key, 'cves': rows,
@@ -1177,6 +1185,8 @@ class KbService:
             lines.append(f'{row["cve"]}: {card["title"] or "no title"}')
             if card['stated_cwe']:
                 lines.append(f'  {card["stated_cwe"]} {card["stated_by"]}')
+            elif row['cwe_withheld']:
+                lines.append(f'  CWE: {row["cwe_withheld"]} (see the unknowns below)')
             lines += [f'  Hypothesis {h["rule_id"]}: {"; ".join(h["expected_operations"])}' for h in row['hypotheses']]
             lines.append(f'  Applicability: {card["applicability"]}; {row["kev_text"]}')
         lines += [f'Unknown: {u}' for u in bundle.context.unknowns] + [f'Limit: {x}' for x in bundle.context.limitations]

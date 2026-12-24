@@ -97,6 +97,11 @@ A context shows one card per CVE and must not pick it silently:
 - If only a card from a source without a fix for the selected product can be bound to JSON fields, it is shown and the
   unknowns say that this source states no fix for the product.
 - Component hints use the same choice and cite a fix row of the chosen source kind.
+- An empty title or CWE is never rendered as "not stated by the vendor". `kb explain`, the Markdown export and the
+  report record (SPEC-50 A-5) read the stored unknowns of the CVE: "withheld, because the sources disagree" for a
+  `CARD_SOURCE_CONFLICT` or a `CARD_FACT_CONFLICT` that names the field, "withheld, because its place in the source
+  could not be located" for `CARD_FACT_SOURCE_MISSING`, otherwise "not stated in the CVRF|CSAF source of this card".
+  No stored bundle changes, and a bundle saved before this rule is rendered by the same rule.
 
 The key policy stays at version 3. The inputs the key names (admitted edges, source documents, rules) already bind
 both sides of the conflict, and a reader recomputes the key of a stored bundle with the current version, so a new
