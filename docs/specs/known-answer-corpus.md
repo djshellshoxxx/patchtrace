@@ -375,7 +375,8 @@ The shard runner interprets the emitted command status as well as the process ex
 the evaluation phase, an explicit `status: failed` or `status: error` must remain a nonpassing outcome. With exit 0 or
 1 it is recorded as `failed`; exit 3 remains `blocked`, and a timed-out process remains `timeout`. Other nonzero error
 exits remain failures. This includes evaluator engine failures and `EvaluationRetentionError`, whose CLI exit 1 denotes
-failed output completion rather than ordinary findings. The failure must reach the shard CLI exit status and the
+failed output completion rather than ordinary findings. Exit 1 without a JSON document is `failed` as well, for every
+command: an uncaught exception ends with the same exit code as findings (added 2026-12-24). The failure must reach the shard CLI exit status and the
 merged `failing_cases` list and exit status, with the existing bounded diagnostic reason retained.
 
 Ordinary successful results, skipped cases and exit-1 findings keep their existing meanings, subject to the stricter
@@ -389,8 +390,13 @@ successful output transfer, training acceptance or calibration accuracy.
 the shard built, so the case budget does not bound it. Its budget is `--eval-timeout` when given, otherwise 30 seconds for
 each label document in the shard store and never less than `--timeout`. A non-positive value is a usage error (exit 2).
 An evaluation that exceeds its budget still ends as `timeout`, reaches the shard and merge exit status, credits no
-metrics, and its reason names the number of pairs. The job-level `timeout-minutes` stays the outer bound. No report field
-or contract version changes.
+metrics, and its reason names the number of pairs. No report field or contract version changes.
+
+`run-shard --time-limit` bounds all commands of the shard together; without it there is no such bound. A command gets the
+smaller of its own budget and the time that is left, and its reason says when the shard limit cut it. With no time left a
+command is not started and is recorded as `timeout` with that reason. The shard file is written after the last command, so
+the workflow passes the job's `timeout-minutes` less the time already used and a reserve of 10 minutes: a slow shard then
+ends with a file that says what timed out, not with a cancelled job and no file.
 
 `evaluate --jobs N` (1 to 32, default 1) runs N pairs of one engine at once. Answers are scored and retained by one
 consumer in `pair_id` order, so the report and the retained outputs are the same for every N. A shard uses 4 jobs, or
@@ -398,8 +404,51 @@ fewer on a smaller machine. The scheduled noise subset uses 6 shards. Local timi
 6 to 50 CPU seconds for most pairs, 97 and 186 for two zstd pairs and up to 481 for one brotli pair; hosted timing is a separate
 observation.
 
-A `noise` command that builds no pair (every variant failed to build or gave identical images) measured nothing. It
-reports `skipped` with the number of skipped variants and the first reason, never `ok`.
+An evaluation that is interrupted (Ctrl-C, SIGTERM) or whose consumer fails cancels its running pairs instead of waiting for
+their deadline. A provider may expose a `cancel` event; the rz-diff provider does and shares it with every pair it runs.
+After a cancel the provider is spent. An interrupted `evaluate` stops its engine processes, removes its scratch folders,
+exits with neither 0, 1 nor 3, and writes no report, so nothing of it is credited. This holds for both entries,
+`tools.calibration.tier_r` and `tools.calibration.corpus known-answer`, and for a signal to `run-shard`, which stops its
+running command first and writes no shard file. A second SIGTERM during this clean-up is ignored. Windows has no SIGTERM
+between processes: a termination there ends the process at once, without this clean-up.
+
+A command that exceeds its budget is stopped together with the engines it started, although each engine has its own session
+or job object. On Windows the shard runs every command in a job object through `run_process`, and the jobs of the engines
+nest in it. On POSIX the command first gets SIGTERM and 15 seconds to end as described above; what still runs is frozen and
+killed together with its child processes, which are listed through `/proc` (Linux). A command that is killed from outside
+the shard, for example by the kernel, cannot stop its engines. Nor does the shard find a process that a command left behind
+on POSIX when it ended: it is no longer a child of the command. When such a process keeps the output of the command open,
+the command is a `timeout` like any other. The shard credits a report only from an `evaluate` that ended by itself with exit
+0, 1 or 3, also when a stopped one had printed its document already.
+
+### Noise variants without a pair (2026-12-24)
+
+The variants of a source follow from its build profile, not from the tools that are present: the four optimisation-level
+pairs, and one pair against another compiler (`msvc-free` against `mingw-gcc`, `mingw-gcc` against `mingw-clang`, `msvc`
+against `msvc-free`). A missing compiler therefore blocks its variant; it does not remove it from the list. The one exception
+is the pair of an `msvc-free` or `mingw-gcc` source against `msvc`: real `cl` is optional and builds only on Windows, so that
+variant exists only on a host where the `msvc` profile can build, and elsewhere the output does not mention it.
+
+`noise` writes every pair it can build and says for each other variant why it has none. One bad variant never removes the
+pairs of the others. The kinds are not interchangeable:
+
+| kind | meaning | listed in | command status and exit code |
+|---|---|---|---|
+| failed | a build, an inspection of a built image or the labelling stopped | `failed_variants` | `failed`, 1 |
+| blocked | a tool or an input of the variant is missing | `blocked_variants` | `blocked`, 3 |
+| identical | both builds gave the same engine image, so there is no noise to measure | `skipped` | `ok`, 0; `skipped`, 0 when no pair was built |
+
+A failed variant decides before a blocked one, and both before identical images. `reason` counts and names the failed and
+blocked variants and quotes the first reason; stderr gets one line for each of them. `failed_variants` and
+`blocked_variants` are present only when they are not empty, so a run without them emits the document it emitted before.
+A command that measured nothing never says `ok`. Any other command whose build or inspection tool fails ends as `failed`
+with that reason and exit 1, not as a traceback.
+
+The shard file keeps the case status and the reason. `tier-r-report.md` lists every failing case with its status and
+reason, the notes of the aggregate report name the first five, and `ci_summary` adds `failing_cases` (id, status, reason)
+when there are any and shows them in the job summary. A blocked case makes the CI summary at least a warning; a failed or
+timed-out case makes it `failed`. A shard file with a good digest but a damaged row gives the status `error` with its
+reason; the summary files are written then as well. The output for a run without failing cases is unchanged.
 
 ### Label and output transfer (LBL-31, 2026-12-24)
 
@@ -414,9 +463,10 @@ as a second artifact set, written by `tier_r/training_artifacts.py`.
   writes it through `OutputStore`, so it carries the run marker and a credit manifest of exactly the shard's reports, and
   `train.load_outputs(..., allow_legacy=False)` accepts it.
 - **Failure.** A missing, altered, linked or oversized source file, a digest mismatch, an output for other images than the
-  label names (visible-symbol runs answer for the debug images) or an evaluation that ended well but left no readable
-  report fails the export. The exporter checks every file before it writes the first one and removes its own directory
-  when a later step fails, so an incomplete set is never left to upload. The shard file is still written, records
+  label names, an output made with visible symbols (also when the debug image is the engine image) or an evaluation that
+  ended well but left no readable report fails the export. The exporter checks every file before it writes the first one
+  and removes its own directory when a later step fails, so an incomplete set is never left to upload. The shard file is
+  still written, records
   `evaluate:training-artifacts` as `failed`, and the shard exits 1. Without a finalized report there is nothing to
   export: the row says `skipped`, and the evaluation's own failed, blocked or timed-out row stays the reason.
 - **Merge.** `merge --artifacts DIR` requires, for every shard with a report, a `shard-<i>` directory that holds exactly the

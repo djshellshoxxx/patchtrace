@@ -23,13 +23,15 @@ def image_path(store: Path, side: C.ImageSide, symbols: str) -> tuple[Path, str]
 
 
 class RzDiffProvider:
-    """rz-diff through `build_registry` + `run_engines` (the production adapter, pinned-rizin argv, bounded output)."""
+    """rz-diff through `build_registry` + `run_engines` (the production adapter, pinned-rizin argv, bounded output).
+    Setting `cancel` stops every pair this provider runs, in any thread, and refuses the later ones."""
     engine = 'rz-diff'
 
     def __init__(self, store: Path, *, executable: str | None = None, environ: Mapping[str, str] | None = None,
                  runner: Callable = run_process, deadline: float = 1800.0, run: Callable = run_engines):
         self.store, self.executable, self.runner, self.deadline, self.run = Path(store), executable, runner, deadline, run
         self.environ = os.environ if environ is None else environ
+        self.cancel = threading.Event()
 
     def __call__(self, labels, symbols):
         exe = self.executable or shutil.which('rz-diff', path=self.environ.get('PATH'))
@@ -39,7 +41,7 @@ class RzDiffProvider:
         missing = [p.name for p in (older, newer) if not p.is_file()]
         if missing:
             return blocked(self.engine, f'engine image(s) not in the store: {", ".join(missing)}')
-        outcomes = self.run(ProjectRef(older, newer, osha, nsha), ['rz-diff'], cancel=threading.Event(),
+        outcomes = self.run(ProjectRef(older, newer, osha, nsha), ['rz-diff'], cancel=self.cancel,
                             env=engine_env(self.environ, 'rz-diff'), registry=build_registry(rz_diff=exe),
                             runner=self.runner, per_engine_timeout={'rz-diff': self.deadline})
         outcome = outcomes[0]

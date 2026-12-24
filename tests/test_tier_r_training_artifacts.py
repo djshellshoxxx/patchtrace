@@ -242,6 +242,22 @@ def test_a_credited_output_for_other_images_is_not_exported(tmp_path, monkeypatc
     assert 'other images' in shard_rows(tmp_path)[ROW]['reason']
 
 
+def unstripped_label(name):
+    """A build whose engine image is its debug image, so the hashes cannot tell a visible-symbol answer apart."""
+    doc = make_pair_labels(name).model_dump(mode='json')
+    for side in (doc['older'], doc['newer']):
+        side['debug_sha256'] = side['sha256']
+    return C.load_labels(C.dump_json(C.finalize_labels(doc)))
+
+
+@pytest.mark.parametrize(('symbols', 'code'), [('hidden', S.OK), ('visible', S.FINDINGS)])
+def test_a_visible_symbol_output_is_refused_also_for_equal_images(tmp_path, monkeypatch, symbols, code):
+    World(monkeypatch, build=unstripped_label, symbols=symbols)
+    assert run_shards(tmp_path, plan_file(tmp_path, cases=(('suite:g/proj00',),))) == [code]
+    row = shard_rows(tmp_path)[ROW]
+    assert row['reason'] == (None if code == S.OK else 'proj00-release: the rz-diff output was made with visible symbols')
+
+
 def test_labels_that_changed_between_two_engines_are_not_exported(tmp_path, monkeypatch):
     World(monkeypatch, after=lambda store: other_label(store / LABEL))
     plan = plan_file(tmp_path, ('ghidriff', 'rz-diff'), cases=(('suite:g/proj00',),))
@@ -334,6 +350,23 @@ def test_a_destination_inside_tier_w_is_refused(tmp_path, monkeypatch):
 SET = 'shard-0'
 
 
+def same_images_label(name):
+    """Two cards over the same commits: another pair id, the same two images."""
+    doc = make_pair_labels('proj00').model_dump(mode='json') | {'pair_id': f'{name}-release', 'digest_sha256': '0' * 64}
+    return C.load_labels(C.dump_json(C.finalize_labels(doc)))
+
+
+def test_pairs_that_share_both_images_keep_their_own_document_only_in_the_merge(tmp_path, monkeypatch):
+    World(monkeypatch, build=same_images_label)
+    plan = plan_file(tmp_path, cases=(('suite:g/proj00', 'suite:g/proj01'),))
+    assert run_shards(tmp_path, plan) == [S.OK] and run_merge(tmp_path, plan) == S.OK
+    features = json.loads((tmp_path / 'merged' / 'tier-r-merge.json').read_text(encoding='utf-8'))['features']
+    assert sorted((d['pair_id'], bool(d['rows'])) for d in features) == [('proj00-release', True), ('proj01-release', True)]
+    folder = tmp_path / 'out' / 'training' / SET
+    with pytest.raises(T.TrainError, match='second engine output for the same pair'):
+        T.build_from_labels(folder / 'labels', folder / 'outputs')
+
+
 def edit_credits(root: Path) -> None:
     """Consistent digests over a different report: the credit manifest no longer states this shard's report."""
     path = root / SET / 'outputs' / OS.CREDIT_FILE
@@ -353,7 +386,18 @@ def swap_outputs(root: Path) -> None:
     rewrite(b, one)
 
 
+def damage_report(root: Path, change) -> None:
+    """Change the report inside the shard file, with a consistent shard digest."""
+    path = root.parent / 'shard-0.json'
+    doc = json.loads(path.read_text(encoding='utf-8'))
+    change(doc['reports'][0])
+    doc['shard_sha256'] = S.digest(doc, 'shard_sha256')
+    path.write_text(json.dumps(doc), encoding='utf-8')
+
+
 @pytest.mark.parametrize('damage', [
+    pytest.param(lambda r: damage_report(r, lambda report: report.pop('pairs')), id='report-without-pairs'),
+    pytest.param(lambda r: damage_report(r, lambda report: report['pairs'][0].pop('status')), id='pair-without-status'),
     pytest.param(lambda r: (r / SET / LABEL).unlink(), id='label-missing'),
     pytest.param(lambda r: (r / SET / 'outputs/proj00-release.rz-diff.json').unlink(), id='output-missing'),
     pytest.param(lambda r: (r / SET / 'outputs' / OS.MANAGED_MARKER).unlink(), id='marker-missing'),

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -461,6 +464,24 @@ def test_workflow_structure_and_pins():
     step = next(st for st in doc['jobs']['shard']['steps'] if st.get('name', '').startswith('Install compilers'))
     for pkg in ('gcc-mingw-w64-x86-64', 'llvm', 'lld', 'clang'):
         assert pkg in step['run'].split()
+
+
+def test_workflow_bounds_the_shard_by_the_job_time_that_is_left():
+    """The shard file is written last, so the shard must end before `timeout-minutes` ends the job and loses it."""
+    yaml = pytest.importorskip('yaml')
+    job = yaml.safe_load(WORKFLOW.read_text(encoding='utf-8'))['jobs']['shard']
+    runs = [step.get('run', '') for step in job['steps']]
+    command = next(run for run in runs if 'run-shard' in run)
+    start = next(i for i, run in enumerate(runs) if 'echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"' in run)
+    assert start == next(i for i, run in enumerate(runs) if run), 'the clock starts with the first command of the job'
+    cap, reserve = map(int, re.search(r'--time-limit "\$\(\(\((\d+) - (\d+)\) \* 60 '
+                                      r'- \$\(date \+%s\) \+ JOB_START\)\)"', command).groups())
+    assert cap == job['timeout-minutes'] and reserve * 60 >= 300 + S.STOP_GRACE
+    if os.name != 'nt':
+        words = command[command.index('--time-limit'):].split('"')[1]
+        elapsed = subprocess.run(['bash', '-c', f'JOB_START=$(( $(date +%s) - 600 )); echo {words}'], capture_output=True,
+                                 text=True, check=True).stdout
+        assert 0 <= (cap - reserve) * 60 - 600 - int(elapsed) <= 5
 
 
 def test_cli_merge_missing_shard_exit_code(tree, tmp_path):

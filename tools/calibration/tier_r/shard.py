@@ -25,13 +25,17 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
 from patchtrace.calibration.scope import TIER_R_CLAIM
+from patchtrace.jobs import run_process
 
 from ...corpus_check import catalog_paths
 from ..common import canonical_json, digest, r12
@@ -45,6 +49,7 @@ from .contracts import (
     load_report,
 )
 from .factory import load_card_files
+from .toolchain import exits_on_sigterm
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PLAN_CONTRACT = 'tier-r-plan/1'
@@ -57,6 +62,8 @@ DEFAULT_TIMEOUT = 900
 # One `evaluate` command scores every pair the shard built, so its budget grows with that count (SPEC-32 s13).
 EVAL_PAIR_SECONDS = 30
 EVAL_JOBS = 4                         # engine processes at once, never more than the machine's CPUs
+STOP_GRACE = 15.0                     # seconds a timed-out command gets to stop its engines before it is killed
+STDOUT_BYTES = 4_000_000              # the kept end of a command's stdout; it holds the JSON summary
 MAX_SHARD_BYTES = 8 * 1024 * 1024
 OK, FINDINGS, USAGE, BLOCKED = 0, 1, 2, 3
 SMOKE_SUITE = '_template/tiny'
@@ -68,6 +75,8 @@ MS_PATTERN = re.compile(r'microsoft|tier[-_]w|(^|[^a-z0-9])tw\.|ntoskrnl|ntkrnl|
                         r'|\.msu\b|\.cab\b', re.IGNORECASE)
 ENV_KEEP = ('PATH', 'HOME', 'LC_ALL', 'TZ', 'SYSTEMROOT', 'TEMP', 'TMP', 'RZ_DIFF', 'GHIDRA_INSTALL_DIR', 'JAVA_HOME',
             'SOURCE_DATE_EPOCH')
+PASSING = ('ok', 'findings', 'skipped')      # every other case status is a failing case
+NAMED_CASES = 5                              # failing cases named in the notes of the merged report
 STATUS_ORDER = {'ok': 0, 'skipped': 0, 'findings': 1, 'blocked': 2, 'timeout': 3, 'failed': 4}
 
 
@@ -248,15 +257,85 @@ REASON_CHARS = 240
 
 
 def default_runner(argv: list[str], timeout: int, env: dict[str, str]) -> tuple[int | None, str, str | None, str]:
-    """(returncode, stdout, reason, stderr). `shell=False`, bounded timeout; returncode None on timeout."""
+    """(returncode, stdout, reason, stderr). `shell=False`, bounded timeout; returncode None on timeout. A command that is
+    stopped takes its engine processes with it, although `run_process` gives each of them a session (or job) of its own."""
+    if os.name == 'nt':
+        return _run_in_job(argv, timeout, env)
     try:
-        done = subprocess.run(argv, cwd=REPO_ROOT, env=env, capture_output=True, timeout=timeout, check=False)
-    except subprocess.TimeoutExpired as exc:
-        return None, '', f'timeout after {timeout}s', (exc.stderr or b'')[-STDERR_CHARS * 4:].decode('utf-8', 'replace')
+        child = subprocess.Popen(argv, cwd=REPO_ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except OSError as exc:
         return 127, '', f'cannot start: {exc.strerror or exc}', ''
-    return (done.returncode, done.stdout[-4_000_000:].decode('utf-8', 'replace'), None,
-            done.stderr[-STDERR_CHARS * 4:].decode('utf-8', 'replace'))
+    with child:
+        try:
+            out, err = child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return None, '', f'timeout after {timeout}s', _stderr_text(_stop(child))
+        except BaseException:
+            _stop(child)
+            raise
+    return child.returncode, out[-STDOUT_BYTES:].decode('utf-8', 'replace'), None, _stderr_text(err)
+
+
+def _stderr_text(data: bytes) -> str:
+    return data[-STDERR_CHARS * 4:].decode('utf-8', 'replace')
+
+
+def _run_in_job(argv: list[str], timeout: int, env: dict[str, str]) -> tuple[int | None, str, str | None, str]:
+    """Windows: `run_process` puts the command in a job object. The jobs of its engines nest in that one and end with it."""
+    try:
+        done = run_process(argv, cwd=REPO_ROOT, env=env, cancel=threading.Event(), timeout_seconds=timeout,
+                           separate_streams=True, log_limit=STDOUT_BYTES, stderr_limit=STDERR_CHARS * 4)
+    except (OSError, ValueError) as exc:
+        return 127, '', f'cannot start: {getattr(exc, "strerror", None) or exc}', ''
+    if done.reason:
+        return None, '', f'timeout after {timeout}s', done.stderr_tail
+    return done.returncode, done.log_tail, None, done.stderr_tail
+
+
+def _stop(child: subprocess.Popen) -> bytes:
+    """End a POSIX command and return its stderr. SIGTERM lets it cancel its engines and remove its scratch folders. What
+    does not end in time is frozen, so it starts nothing new, and then killed together with the engines it still has."""
+    child.terminate()
+    try:
+        return child.communicate(timeout=STOP_GRACE)[1] or b''
+    except subprocess.TimeoutExpired:
+        pass
+    child.send_signal(signal.SIGSTOP)
+    if child.returncode is None:                # else the command is gone and only a descendant still holds its pipes
+        limit = time.monotonic() + 5
+        while (os.waitid(os.P_PID, child.pid, os.WSTOPPED | os.WEXITED | os.WNOWAIT | os.WNOHANG) is None
+               and time.monotonic() < limit):
+            time.sleep(0.01)
+        for pid in _children(child.pid):
+            try:
+                os.killpg(pid, signal.SIGKILL)  # an engine leads its own group
+            except ProcessLookupError:
+                _kill(pid)                      # not a group leader (or gone already)
+    child.kill()
+    try:
+        return child.communicate(timeout=5)[1] or b''
+    except subprocess.TimeoutExpired as exc:    # a survivor holds the pipe: the command itself is gone
+        return exc.stderr or b''
+
+
+def _kill(pid: int) -> None:
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def _children(pid: int) -> list[int]:
+    """Direct children of a process, from Linux `/proc`; none where `/proc` does not exist."""
+    found = []
+    for stat in Path('/proc').glob('[0-9]*/stat'):
+        try:
+            fields = stat.read_bytes().rpartition(b')')[2].split()      # the name may hold spaces and parentheses
+        except OSError:
+            continue        # ended while listing
+        if len(fields) > 1 and int(fields[1]) == pid:
+            found.append(int(stat.parent.name))
+    return found
 
 
 def _call(runner: Runner, argv: list[str], timeout: int, env: dict[str, str]) -> tuple[int | None, str, str | None, str]:
@@ -392,6 +471,8 @@ def _classify(rc: int | None, reason: str | None, summary: dict | None = None, *
     if rc is None:
         return 'timeout'
     status = {0: 'ok', 1: 'findings', 3: 'blocked'}.get(rc, 'failed')
+    if rc == FINDINGS and summary is None:      # findings come with a document; a Python traceback also exits 1
+        return 'failed'
     if status in ('ok', 'findings'):
         reported = (summary or {}).get('status')
         if reported in ('failed', 'error'):
@@ -442,9 +523,13 @@ def _report_problem(case_id: str, status: str, detail: str | None, stderr: str, 
 def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner: Runner | None = None,
               python: str | None = None, scratch: Path | None = None, engines: Sequence[str] | None = None,
               verify_plan: bool = True, log: Callable[[str], None] | None = None,
-              eval_timeout: int | None = None, artifacts_dir: Path | None = None) -> dict:
-    if eval_timeout is not None and eval_timeout <= 0:
-        raise ShardError('--eval-timeout must be a positive number of seconds')
+              eval_timeout: int | None = None, artifacts_dir: Path | None = None, time_limit: int | None = None) -> dict:
+    """Run every case of the shard, then the engines over what they built. `time_limit` bounds all commands together, so a
+    caller with a hard cap of its own still gets the shard document: it is made after the last command."""
+    ends = None if time_limit is None else time.monotonic() + time_limit
+    for option, value in (('--eval-timeout', eval_timeout), ('--time-limit', time_limit)):
+        if value is not None and value <= 0:
+            raise ShardError(f'{option} must be a positive number of seconds')
     if artifacts_dir is not None:
         artifacts_dir = _outside_tier_w(artifacts_dir)
     runner = runner or default_runner       # looked up at call time so tests and callers can substitute it
@@ -457,6 +542,16 @@ def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner:
     steps_by_case = [(case_id, case_steps(case_id)) for case_id in entry['cases']]
     py = python or sys.executable
     engines = list(engines or plan['engines'])
+
+    def call(argv: list[str], budget: int) -> tuple[int | None, str, str | None, str]:
+        left = budget if ends is None else int(ends - time.monotonic())
+        if left <= 0:
+            return None, '', f'not started: the shard time limit of {time_limit}s is used up', ''
+        rc, out, reason, err = _call(runner, argv, min(budget, left), env)
+        if rc is None and left < budget:
+            reason = f'{reason}, all that was left of the shard time limit of {time_limit}s'
+        return rc, out, reason, err
+
     with tempfile.TemporaryDirectory(prefix=f'tier-r-shard{shard}-') as tmp:
         scope = Path(scratch or tmp)
         env = _env(scope)
@@ -468,7 +563,7 @@ def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner:
         for case_id, steps in steps_by_case:
             status, detail, summary = 'ok', None, None
             for step in steps:
-                rc, out, reason, err = _call(runner, [py, '-m', 'tools.calibration.tier_r', *step], timeout, env)
+                rc, out, reason, err = call([py, '-m', 'tools.calibration.tier_r', *step], timeout)
                 parsed = _summary(out)
                 status = _classify(rc, reason, parsed, command=step[0])
                 detail = None
@@ -500,11 +595,14 @@ def run_shard(plan: dict, shard: int, *, timeout: int = DEFAULT_TIMEOUT, runner:
                         '--jobs', jobs]
                 if artifacts_dir is not None:
                     argv += ['--outputs', str(scope / 'known-answer' / 'outputs' / engine)]
-                rc, out, reason, err = _call(runner, argv, budget, env)
+                rc, out, reason, err = call(argv, budget)
                 known = len(reports)
                 if rc is None:
                     reason = f'{reason} ({len(built)} pairs)'
                 parsed = _summary(out)
+                if parsed is not None and rc not in (OK, FINDINGS, BLOCKED):
+                    # Timed out, killed or refused: keep the diagnosis, never the result of a run that did not finish.
+                    parsed = {k: v for k, v in parsed.items() if k in ('command', 'status', 'error', 'reason')}
                 if parsed is not None:
                     report_doc = _scratch_json(scope, parsed.get('report')) if isinstance(parsed.get('report'), str) else None
                     parsed = sanitize(parsed)
@@ -628,6 +726,12 @@ def load_shards(directory: Path, *, plan: dict | None = None) -> list[dict]:
     return sorted(docs, key=lambda d: d['shard'])
 
 
+def failing_rows(docs: Iterable[dict]) -> list[dict]:
+    """Every case that failed, timed out or was blocked, with its reason, ordered by case id."""
+    return sorted(({'id': c['id'], 'status': c['status'], 'reason': c.get('reason')} for d in docs for c in d['cases']
+                   if c['status'] not in PASSING), key=lambda c: c['id'])
+
+
 def merge(docs: list[dict], feature_rows: Sequence[dict] = ()) -> tuple[dict, dict]:
     """(tier-r-report/1 aggregate, tier-r-merge/1 provenance). Both carry deterministic digests. `feature_rows` are the
     documents built from the shards' verified label and output sets; they join `features` of the provenance."""
@@ -669,11 +773,13 @@ def merge(docs: list[dict], feature_rows: Sequence[dict] = ()) -> tuple[dict, di
     wrong.sort(key=lambda w: (w['pair_id'], w['engine'], w['old_rva'] is None, w['old_rva'] or 0,
                               w['new_rva'] or 0, w['kind']))
     kept = wrong[:5000]
-    failing = sorted(c['id'] for d in docs for c in d['cases'] if c['status'] not in ('ok', 'findings', 'skipped'))
+    failing = [c['id'] for c in failing_rows(docs)]
     notes = [f'merged {len(docs)} shard(s), seed {docs[0]["seed"]}, subset {docs[0]["subset"]}, '
              f'plan {docs[0]["plan_sha256"][:12]}']
     if failing:
-        notes.append(f'{len(failing)} case(s) failed, timed out or were blocked; see the merge provenance file')
+        named = ', '.join(failing[:NAMED_CASES]) + (f' and {len(failing) - NAMED_CASES} more' * (len(failing) > NAMED_CASES))
+        notes.append(f'{len(failing)} case(s) failed, timed out or were blocked (reasons in the merge provenance file): '
+                     f'{named}'[:500])
     report = {'contract': 'tier-r-report/1', 'symbols': next(iter(symbols), 'hidden'),
               'inputs': sorted(inputs.values(), key=lambda r: r['pair_id']),
               'engines': [_engine_status(engine_rows[e]) for e in sorted(engine_rows)],
@@ -701,6 +807,11 @@ def _fmt(value) -> str:
     return '-' if value is None else (f'{value:.4f}' if isinstance(value, float) else str(value))
 
 
+def failing_line(row: dict) -> str:
+    reason = re.sub(r'[`|<>\s]+', ' ', row['reason'] or 'no reason recorded')
+    return f'- `{row["id"]}` {row["status"]}: {reason}'
+
+
 def render_markdown(report: dict, prov: dict) -> str:
     lines = ['# Tier R aggregate report', '', f'> {TIER_R_CLAIM}', '',
              f'- report_sha256: `{report["report_sha256"]}`', f'- symbols: {report["symbols"]}',
@@ -717,7 +828,7 @@ def render_markdown(report: dict, prov: dict) -> str:
                          f'{_fmt(m["identity_recall"])} | {_fmt(m["changed_precision"])} | '
                          f'{_fmt(m["changed_recall"])} | {_fmt(m["fp_rate"])} |')
     if prov['failing_cases']:
-        lines += ['', '## Failing cases', ''] + [f'- `{c}`' for c in prov['failing_cases']]
+        lines += ['', '## Failing cases', ''] + [failing_line(c) for c in failing_rows([prov])]
     lines += ['', 'Aggregate metrics only. No images, binaries or function tables are included.', '']
     return '\n'.join(lines)
 
@@ -768,6 +879,9 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument('--timeout', type=int, default=DEFAULT_TIMEOUT, help='seconds per case')
     r.add_argument('--eval-timeout', type=int,
                    help=f'seconds per engine evaluation (default: {EVAL_PAIR_SECONDS} per built pair, at least --timeout)')
+    r.add_argument('--time-limit', type=int,
+                   help='seconds for all commands of the shard together (default: no limit); a command that has no time left '
+                        'is reported as a timeout, and the shard file is still written')
     r.add_argument('--out', type=Path, required=True)
     r.add_argument('--collect-artifacts', action='store_true',
                    help='also write the scored labels and normalized outputs to <out>/training/shard-<i>')
@@ -795,6 +909,7 @@ def _plan_from_args(args) -> dict:
     return plan
 
 
+@exits_on_sigterm()
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -811,7 +926,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             plan = _plan_from_args(args)
             sets = args.out / 'training' / f'shard-{args.shard}' if args.collect_artifacts else None
             doc = run_shard(plan, args.shard, timeout=args.timeout, eval_timeout=args.eval_timeout,
-                            verify_plan=args.plan is not None, artifacts_dir=sets)
+                            verify_plan=args.plan is not None, artifacts_dir=sets, time_limit=args.time_limit)
             path = write_shard(doc, args.out)
             bad = [c['id'] for c in doc['cases'] if c['status'] in ('failed', 'timeout')]
             blocked = [c['id'] for c in doc['cases'] if c['status'] == 'blocked']
