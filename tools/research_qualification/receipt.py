@@ -162,7 +162,7 @@ def _walk_scalars(node: Any, path: str = ""):
         for k, v in node.items():
             yield from _walk_scalars(k, f"{path}.<key>")
             yield from _walk_scalars(v, f"{path}.{k}")
-    elif isinstance(node, list):
+    elif isinstance(node, (list, tuple)):
         for i, v in enumerate(node):
             yield from _walk_scalars(v, f"{path}[{i}]")
     else:

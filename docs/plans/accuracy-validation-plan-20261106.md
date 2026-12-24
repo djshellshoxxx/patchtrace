@@ -166,6 +166,8 @@ The validator, loader and writer refuse a receipt whose values only look right:
 - Slugs and SHA-256 fields match their whole value; a trailing newline is an error.
 - Every number is finite, at any depth. The loader also refuses a token such as
   `1e999` that overflows a float, even when a repeated key would hide it.
+- A tuple from a Python producer is written as a JSON list, so its values pass the
+  same number, path and secret checks.
 - `observed.started_utc` and `observed.ended_utc` are real UTC calendar times.
   They are compared with every fractional digit; trailing zeros do not matter.
 
