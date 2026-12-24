@@ -25,6 +25,7 @@ from ..enrichment.storage import EnrichmentStore, Entry, Guard
 from ..models import FunctionMatch
 from . import bindiff_probe, cli_bindiff, load_secondary, scheduler
 from .bindiff_inputs import MAX_BINEXPORT_BYTES, BoundInput, bind_pair
+from .binexport_identity import artifact_pe_layout
 from .contracts import Capability, SecondaryError, SecondaryMatchSet
 from .engine_env import engine_env
 from .evidence_view import (
@@ -403,6 +404,10 @@ class ValidationRequest:
     older_sha256: str
     newer_sha256: str
     accept_unbound: bool = False
+    # Additive: the project's artifact files, read only for the PE layout behind the address-basis check. Without
+    # them the basis stays `unknown` here; the run reads them itself and still refuses a proven mix.
+    older_artifact: Path | None = None
+    newer_artifact: Path | None = None
 
     @property
     def key(self) -> tuple[str, str, bool, str, str]:
@@ -503,7 +508,7 @@ def _plain_problem(code: str, kind: str | None, reason: str, side: str | None) -
         return (f'{who} {detail}, so PatchTrace cannot check that it belongs to this project. Re-export it with an '
                 'exporter that records SHA-256 (Ghidra does), or tick the confirmation below if you exported it '
                 'from exactly this file yourself.')
-    if reason == 'address_basis_mixed':
+    if kind == 'binexport-basis-mixed' or reason == 'address_basis_mixed':
         return ('One file uses virtual addresses and the other subtracted the image base. Export both with the '
                 'same "Subtract Imagebase" choice.')
     if kind == 'binexport-too-large' or reason == 'too_large':
@@ -636,14 +641,19 @@ def validate_binexports(request: ValidationRequest, cancel: threading.Event, *,
                 raise SecondaryError('PT-SECONDARY-UNSUPPORTED', 'BinExport validation is unavailable in this '
                                      'build.', kind='binexport-unsupported')
             common = dict(accept_unbound=request.accept_unbound, cancel=cancel)
+
+            def layout(artifact: Path | None, sha256: str):
+                return None if artifact is None else artifact_pe_layout(artifact, sha256, cancel)
             side = 'older'
             step('older')
             older = acceptor(older_path, artifact_sha256=request.older_sha256, role='older',
-                             other_sha256=request.newer_sha256, **common)
+                             other_sha256=request.newer_sha256,
+                             pe_layout=layout(request.older_artifact, request.older_sha256), **common)
             side = 'newer'
             step('newer')
             newer = acceptor(newer_path, artifact_sha256=request.newer_sha256, role='newer',
-                             other_sha256=request.older_sha256, **common)
+                             other_sha256=request.older_sha256,
+                             pe_layout=layout(request.newer_artifact, request.newer_sha256), **common)
             side = None
             step('pair')
             pair = bind_pair(older, newer, request.older_sha256, request.newer_sha256,

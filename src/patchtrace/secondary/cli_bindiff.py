@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .bindiff_inputs import AcceptedBinExportLike
+from .binexport_identity import PeLayout
 from .contracts import SecondaryError
 from .registry import BinDiffAdapter
 
@@ -40,14 +41,15 @@ def c3_acceptor(private_dir: Path) -> Callable[..., AcceptedBinExportLike] | Non
         return None
 
     def acceptor(path: Path, *, artifact_sha256: str, role: str, accept_unbound: bool, cancel: threading.Event,
-                 other_sha256: str | None = None):
+                 other_sha256: str | None = None, pe_layout: PeLayout | None = None):
         inputs = private_dir / 'inputs'  # C3 creates its snapshot folder inside an existing private_dir
         try:
             inputs.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise SecondaryError('PT-SECONDARY-RUN', f'Could not prepare a private working folder '
                                  f'({type(exc).__name__}).', kind='workdir-error') from None
-        kwargs = dict(role=role, private_dir=inputs, cancel=cancel, accept_unbound=accept_unbound)
+        kwargs = dict(role=role, private_dir=inputs, cancel=cancel, accept_unbound=accept_unbound,
+                      pe_layout=pe_layout)
         try:
             return accept(path, artifact_sha256=artifact_sha256, **kwargs)
         except SecondaryError as exc:

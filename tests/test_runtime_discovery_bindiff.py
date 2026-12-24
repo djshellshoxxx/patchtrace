@@ -31,6 +31,24 @@ def test_bindiff_candidates_prefilled_without_execution_or_path_lookup(tmp_path,
     assert on_path.resolve() not in found.bindiff_executables
 
 
+def test_bindiff_order_follows_the_documented_precedence(tmp_path):
+    """Explicit hint, then per-user runtime, then other installs; path order only inside one tier."""
+    explicit = stub(tmp_path / "z_explicit" / "bindiff")
+    home = tmp_path / "m_home"
+    runtimes = home / ".local" / "share" / "patchtrace" / "runtimes"
+    per_user = [stub(runtimes / name / "bin" / "bindiff") for name in ("bindiff-9", "bindiff-8")]
+    system = [stub(tmp_path / name / "bindiff") for name in ("b_system", "a_system")]
+    env = {"PATCHTRACE_BINDIFF": str(explicit), "HOME": str(home)}
+    found = discover_local_runtimes(env, bindiff_system_paths=system)
+    expected = (explicit, per_user[1], per_user[0], system[1], system[0])
+    assert found.bindiff_executables == tuple(p.resolve() for p in expected)
+    # A path found by several rules is listed once, in its highest tier.
+    env["PATCHTRACE_BINDIFF"] = str(system[0])
+    found = discover_local_runtimes(env, bindiff_system_paths=system)
+    expected = (system[0], per_user[1], per_user[0], system[1])
+    assert found.bindiff_executables == tuple(p.resolve() for p in expected)
+
+
 def test_default_system_paths_use_program_files(tmp_path):
     program = stub(tmp_path / "PF" / "BinDiff" / "bin" / "bindiff.exe")
     found = discover_local_runtimes({"PROGRAMFILES": str(tmp_path / "PF")})

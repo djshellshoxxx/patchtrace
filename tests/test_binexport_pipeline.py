@@ -212,6 +212,20 @@ def test_address_basis_and_architecture():
     assert architecture_warning('ARM-32', PeLayout(0, 1, None)) is None
 
 
+def test_summary_basis_is_unknown_where_both_readings_fit(tmp_path):
+    """An image base below SizeOfImage (old x86 drivers, base-0 images) lets one address set be VA or RVA."""
+    def basis(first, last, layout):
+        m = valid()
+        m.call_graph.vertex[0].address, m.call_graph.vertex[1].address = first, last
+        return inspect(tmp_path, raw(m), pe_layout=layout).address_basis
+    driver = PeLayout(0x10000, 0x40000)
+    assert basis(0x11000, 0x20000, driver) == 'unknown'  # inside the image as VAs and also as RVAs
+    assert basis(0x1000, 0x20000, driver) == 'rva'       # starts below the image base: only RVAs
+    assert basis(0x11000, 0x48000, driver) == 'va'       # ends beyond SizeOfImage: only VAs
+    assert basis(0x1000, 0x2000, PeLayout(0, 0x40000)) == 'unknown'
+    assert basis(0x140001000, 0x140002000, PeLayout(0x140000000, 0x40000)) == 'va'
+
+
 def _accepted(sha, role, file_sha, basis='va', binding='sha256'):
     s = BinExportSummary(file_sha256=file_sha, file_size=10, executable_id=sha, executable_name='n',
                          architecture_name='x86-64', timestamp=None, id_binding=binding, role=role,
