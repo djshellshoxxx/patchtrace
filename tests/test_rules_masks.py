@@ -80,6 +80,49 @@ def test_runtime_functions_chained_indirect_and_function_extents(tmp_path):
         assert tables.function_extent(0x1004) is None and tables.function_extent(0x5000) is None   # not a start
 
 
+def chained_to(parent: bytes, codes: int = 0) -> bytes:
+    """UNWIND_INFO with UNW_FLAG_CHAININFO: `codes` unwind codes (padded to an even number), then the parent's
+    entry."""
+    return bytes([0x21, 0, codes, 0]) + b'\0\0' * ((codes + 1) & ~1) + parent
+
+
+def test_the_chained_parts_of_a_function_are_found_through_the_chain(tmp_path):
+    primary, other = runtime_function(0x1000, 0x1010), runtime_function(0x1080, 0x1090)
+    # at 0x2004, 28 bytes: 3 codes, padded to 4
+    first = chained_to(primary, codes=3)
+    # a part of the part, far away
+    second = chained_to(runtime_function(0x1010, 0x1020, 0x2004))
+    xdata = b'\x01\0\0\0' + first + second
+    # the entry at 0x10a0 points at the .pdata entry of 0x1080 (0x3000 + 2 * 12) instead of having unwind data
+    # of its own
+    pdata = (primary + runtime_function(0x1010, 0x1020, 0x2004) + other
+             + runtime_function(0x10a0, 0x10b0, 0x3018 | 1)
+             + runtime_function(0x10c0, 0x10d0, 0x2004 + len(first)))
+    tables, reader, _ = pe_image(tmp_path, pdata=pdata, xdata=xdata)
+    with reader:
+        # as before
+        assert tables.function_extent(0x1000) == 0x10 and tables.function_extent(0x10c0) is None
+        assert tables.function_parts(0x1000) == ((0x1010, 0x1020), (0x10c0, 0x10d0))
+        assert tables.function_parts(0x1080) == ((0x10a0, 0x10b0),)
+        # a leaf function: no entry, no parts
+        assert tables.function_parts(0x1040) == ()
+
+
+@pytest.mark.parametrize('case', ['parent-gone', 'loop', 'past-the-image', 'indirect-elsewhere'])
+def test_a_chain_that_cannot_be_followed_leaves_the_parts_unknown(tmp_path, case):
+    primary = runtime_function(0x1000, 0x1010)
+    parent, unwind = {'parent-gone': (runtime_function(0x1060, 0x1070), 0x2004),
+                      'loop': (runtime_function(0x1010, 0x1020, 0x2004), 0x2004),
+                      'past-the-image': (primary, 0x7ffffff0),
+                      'indirect-elsewhere': (primary, 0x2000 | 1)}[case]
+    tables, reader, _ = pe_image(tmp_path, pdata=primary + runtime_function(0x1010, 0x1020, unwind),
+                                 xdata=b'\x01\0\0\0' + chained_to(parent))
+    with reader:
+        assert tables.function_extent(0x1000) == 0x10
+        # it may belong to any function
+        assert tables.function_parts(0x1000) is None
+
+
 def test_a_pdata_entry_may_end_exactly_at_the_end_of_the_image(tmp_path):
     _, reader, info = pe_image(tmp_path)
     reader.close()
@@ -517,6 +560,22 @@ def test_only_calls_through_named_import_slots_are_pinned():
     assert len(masks.call_pins(chain, 0, 6, {0x2000: ('A.dll', 'N')})) == DEFAULT_LIMITS.pins_per_feature
 
 
+def test_an_import_name_a_rule_cannot_hold_gives_no_pin_and_is_counted():
+    base = 0x1000
+    long, latin, fine = 'N' * 257, 'Func\xe9', 'N' * 256
+    slots = {0x2000: ('A.dll', long), 0x2008: ('A.dll', latin), 0x2010: ('\xc4.dll', 'Named'),
+             0x2018: ('A.dll', ''),
+             0x2020: ('A.dll', fine), 0x2028: ('A.dll', 'Second'), 0x2030: ('A.dll', '#7')}
+    code = b''.join(call_slot(base + 6 * i, slot) for i, slot in enumerate(slots))
+    function = masks.mask_function(code, base, DECODER.decode(code, base))
+    # a name that cannot be written is skipped before the limit is counted; it is never cut or escaped into
+    # another name
+    assert [p.name for p in masks.call_pins(function, 0, 7, slots, limit=2)] == [fine, 'Second']
+    # not the ordinal: that is no odd name
+    assert masks.unnamed_calls(function, 0, 7, slots) == 4
+    assert masks.unnamed_calls(function, 4, 7, slots) == 0 == masks.unnamed_calls(function, 0, 0, slots)
+
+
 # --- byte windows ----------------------------------------------------------------------------------------------------
 
 def mov(k: int) -> bytes:
@@ -536,8 +595,9 @@ def lea_to(at: int, target: int) -> bytes:
 class FakeImage:
     """A `BuildImage` over a flat code blob at RVA 0x1000 (file offset 0x400); import slots live at RVA 0x2000+."""
 
-    def __init__(self, text: bytes, sha: str, *, extents=None, slots=None, relocs=None, broken=False):
-        self.text, self.sha256, self._extents = text, sha, extents or {}
+    def __init__(self, text: bytes, sha: str, *, extents=None, slots=None, relocs=None, broken=False,
+                 parts=()):
+        self.text, self.sha256, self._extents, self._parts = text, sha, extents or {}, parts
         self._slots, self._relocs, self._broken = slots or {}, relocs or ([], []), broken
         self.reads = 0
 
@@ -549,6 +609,9 @@ class FakeImage:
         if self._broken:
             raise ValueError('bad .pdata')
         return self._extents.get(rva)
+
+    def function_parts(self, rva):
+        return self._parts
 
     def relocations(self):
         if self._broken:
@@ -845,6 +908,72 @@ def test_the_budget_also_bounds_growth_in_one_byte_steps(monkeypatch):
     result = tool.windows(pair, 'older')
     assert result.windows == () and len(calls) == 2 * window.MAX_EVALUATIONS
     assert [(g.gate_id, g.state) for g in result.failures] == [('uniq', 'unknown')]    # the budget ran out: unknown, not fail
+
+
+def test_one_change_does_not_spend_the_attempts_of_the_others(monkeypatch):
+    """A first change in code that the build holds twice used all 32 attempts; the unique change behind it was
+    never tried."""
+    # one-byte steps, every window exists twice
+    twin = b'\x90' * 90 + b'\xcc' + b'\x90' * 90
+    unique, tail = body(1, 2, 3), body(*range(10, 14))
+    old, new = twin + body(4) + unique + tail, b'\x90' * 181 + body(4) + body(0x91, 0x92, 0x93) + tail
+    pair = fake_pair(ref(0x1000, len(old)), ref(0x1000, len(new)))
+    calls = spy_on_count(monkeypatch)
+    result = tool_for(old + gap() + twin, new).windows(pair, 'older')
+    assert [w.pattern for w in result.windows] == [pattern(4, 1, 2, 3, 10)] and result.unsearched == 1
+    assert len(calls) <= 2 * window.MAX_EVALUATIONS
+
+
+def test_a_change_that_was_not_searched_to_the_end_is_counted_even_beside_a_window(monkeypatch):
+    twin = b'\x90' * 90 + b'\xcc' + b'\x90' * 90
+    old, new = body(1, 2, 3) + twin, body(1, 0x92, 3) + b'\x90' * 181
+    pair = fake_pair(ref(0x1000, len(old)), ref(0x1000, len(new)))
+    result = tool_for(old + gap() + twin, new).windows(pair, 'older')
+    assert len(result.windows) == 1 and result.unsearched == 1 and result.failures == ()
+    monkeypatch.setattr(window, 'MAX_EVALUATIONS', 1000)
+    # it ends at the cap, not at the budget
+    assert tool_for(old + gap() + twin, new).windows(pair, 'older').unsearched == 0
+
+
+def test_what_the_first_round_leaves_goes_to_the_changes_that_need_more(monkeypatch):
+    ks = list(range(1, 31))
+    # the first change needs 14 attempts, the second one
+    decoy = body(*ks[:15], 0x51)
+    old, new = body(*ks), body(*[0x99 if k in (8, 28) else k for k in ks])
+    pair = fake_pair(ref(0x1000, 210), ref(0x1000, 210))
+    monkeypatch.setattr(window, 'MAX_EVALUATIONS', 16)            # an even share is 8
+    result = tool_for(old + gap() + decoy, new).windows(pair, 'older')
+    assert len(result.windows) == 2 and result.unsearched == 0
+
+
+def test_a_long_removed_function_that_runs_out_of_attempts_says_so():
+    removed = fake_pair(ref(0x1000, 700), None, 'removed')
+    assert tool_for(body(*[7] * 100), body(1, 2, 3, 4)).windows(removed, 'older').unsearched == 1
+    assert tool_for(body(*range(1, 41)), body(9)).windows(fake_pair(ref(0x1000, 280), None, 'removed'),
+                                                          'older').unsearched == 0
+
+
+@pytest.mark.parametrize('parts,partial', [((), False), (((0x1200, 0x1210),), True), (None, True),
+                                           (((0x1008, 0x1020),), False)],
+                         ids=['whole', 'a-part-elsewhere', 'chain-not-followed', 'inside-the-extent'])
+def test_the_result_says_when_the_bytes_may_not_be_the_whole_function(parts, partial):
+    pair = fake_pair(ref(0x1000, 49), ref(0x1000, 49))
+    older, newer = body(1, 2, 3, 4, 5, 6, 7), body(1, 2, 0x99, 4, 5, 6, 7)
+    images = {'older': FakeImage(older, OLDER, parts=parts), 'newer': FakeImage(newer, NEWER)}
+    tool = window.BytesWindows(DECODER, images)
+    assert (tool.windows(pair, 'older').partial, tool.windows(pair, 'newer').partial) == (partial, False)
+
+
+def test_unreadable_exception_data_is_not_taken_for_a_whole_function():
+    class Odd(FakeImage):
+        def function_parts(self, rva):
+            raise ValueError('bad .pdata')
+    # the size does not come from .pdata
+    pair = fake_pair(ref(0x1000, 49, 'unified-ir'), ref(0x1000, 49, 'unified-ir'))
+    images = {'older': Odd(body(1, 2, 3, 4, 5, 6, 7), OLDER),
+              'newer': FakeImage(body(1, 2, 0x99, 4, 5, 6, 7), NEWER)}
+    result = window.BytesWindows(DECODER, images).windows(pair, 'older')
+    assert result.windows and result.partial
 
 
 def test_the_function_size_limit_is_inclusive():

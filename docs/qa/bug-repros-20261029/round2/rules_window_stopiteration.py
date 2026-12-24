@@ -17,6 +17,7 @@ class Image:
     sha256 = property(lambda s: s._sha)
     def read_backed(self, rva, length): return self._code[rva - 0x1000: rva - 0x1000 + length]
     def function_extent(self, rva): return len(self._code)
+    def function_parts(self, rva): return ()
     def relocations(self): return ([], [])
     def import_slots(self): return {}
     def rva_to_offset(self, rva): return rva

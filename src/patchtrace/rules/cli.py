@@ -248,15 +248,19 @@ def _propose(args, command, cancel, service, rules: RuleStore) -> int:
     rows = [_candidate_row(c, []) for c in proposal.candidates]
     refused = [{'direction': r.direction, 'reason': r.reason, 'text': r.sentence()} for r in proposal.rejected]
     result = {'record': 'propose', 'match_id': pair.match_id, 'candidates': rows, 'rejected': refused,
+              'coverage': [{'channel': c.channel, 'older': c.coverage.older, 'newer': c.coverage.newer}
+                           for c in proposal.coverage],
               'notes': list(proposal.notes)}
+    notes = [cd.note_sentence(note) for note in proposal.notes]
     if not proposal.candidates:
-        return _conclude(args, command, result, rules, NO_RULE_TEXT.format(reason=proposal.first_failure() or 'nothing'),
+        return _conclude(args, command, result, rules,
+                         _lines([NO_RULE_TEXT.format(reason=proposal.first_failure() or 'nothing'), *notes]),
                          empty=True)
     text = [f'{len(rows)} rules proposed. Nothing is accepted until you decide.']
     for c in proposal.candidates:
         text.append(f'{c.candidate_id} {c.rule_name} ({c.direction}){" unvetted" if c.unvetted else ""}')
         text += [f'  {g.sentence(gate)}: {gate.state}' for gate in c.gates]
-    return _conclude(args, command, result, rules, _lines(text))
+    return _conclude(args, command, result, rules, _lines([*text, *notes]))
 
 
 # --- show, history ---------------------------------------------------------------------------------------------------

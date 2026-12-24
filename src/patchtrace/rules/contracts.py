@@ -79,6 +79,13 @@ def clean_line(value: object, limit: int) -> str:
     return ' '.join(text.split())[:limit].rstrip()
 
 
+def writable_name(value: str) -> bool:
+    """Whether a DLL or API name can stand in a rule exactly as the build spells it: 1 to 256 characters of
+    printable ASCII. A name that cannot is left out and counted, never cut or escaped: a changed name would be
+    another API."""
+    return 0 < len(value) <= 256 and value.isascii() and value.isprintable()
+
+
 def strict_json(text: str) -> object:
     """Parse a stored or exchanged document: duplicate keys, NaN and Infinity, any float (the contracts have none),
     integers beyond the interpreter's digit limit, lone surrogates and nesting beyond the parser's recursion limit are

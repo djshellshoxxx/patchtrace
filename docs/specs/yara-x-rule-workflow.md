@@ -79,7 +79,7 @@ Each requirement is `[proposal]` unless it cites existing code in section 2.
 - R-09 (MUST) Rule text comes only from the closed serializer. Generated rules contain no `include`, no regex, and only `import "pe"`. Compilation uses `error_on_slow_pattern=True` and `includes_enabled=False`, with `allowed_metadata`, `allowed_rule_name` and `allowed_tags`. A candidate passes compile only with zero warnings, except the style warning `text_as_hex`. Rules are never loaded through `deserialize_from`.
 - R-10 (MUST) Untrusted text is data. Rule text, advisory text and string values are escaped or whitelisted. Strings for which `secret_kind` (`common.py:434`) is set are never used. Only `static` strings are used. Exact bytes are re-read at the recorded offset, never taken from the escaped display form.
 - R-11 (MUST) Results are cells, not scores: `Match`, `No match`, `Not scanned: <reason>`, `Timed out`, `Error`. `No match` is never a negative vote. A rule hit never enters the attention or evidence-panel corroboration, and never raises the match's channel count. The series flip (the build where a rule starts or stops matching) is the only new observation and counts once, as channel `series bytes`.
-- R-12 (MUST) Byte features come from decoded instructions, not raw text. Masks cover RIP-relative displacements and out-of-function branch displacements, and operand fields covered by a base relocation. Immediates are kept. Function extents come from `.pdata` or the unified IR; when neither gives an extent, the candidate fails with `PT-RULE-MASK`. Decoder: `MaskSource` port, default `iced-x86`, unified-IR adapter later.
+- R-12 (MUST) Byte features come from decoded instructions, not raw text. Masks cover RIP-relative displacements and out-of-function branch displacements, and operand fields covered by a base relocation. Immediates are kept. Function extents come from `.pdata` or the unified IR; when neither gives an extent, the candidate fails with `PT-RULE-MASK`. An extent that is one part of a function split by chained `.pdata` entries is stated as such (see "What a proposal could not read or try"). Decoder: `MaskSource` port, default `iced-x86`, unified-IR adapter later.
 - R-13 (MUST) Byte-window eligibility requires the gates in section 5. Thresholds are provisional until calibrated on Tier R (R8 of the plan).
 
 **Provenance and state**
@@ -336,3 +336,26 @@ first 20 keys) and so does the text. Folders and links inside `--series` and `--
 is reported (`skipped_entries`). Neither changes the exit code. A given folder that holds no regular file does: the warning makes
 the test partial (exit 3), because the files the analyst meant were not read. A message about a file that is too large, not a
 regular file or not readable ends with that file's base name, printable and bounded, never its path.
+
+### What a proposal could not read or try (December 24 UTC)
+
+A proposal says what it held back. Nothing here changes an exit code or blocks a candidate; `rules propose` prints each note
+as a sentence and gives the notes and the `coverage` of every channel in its JSON result.
+
+**A function in more than one part.** `.pdata` can hold a function as one entry plus entries chained to it
+(`UNW_FLAG_CHAININFO`, or an indirect entry), anywhere in the image. The byte search reads the function's own entry only:
+parts are not joined by adjacency or otherwise. `PeTables.function_parts` follows the chains. When it finds a part outside the
+bytes that were read, or any chain of the build that it cannot follow (no such entry, a loop, more than 32 steps, no unwind
+data), the `bytes` channel of that build is `partial`, the note is `function-bytes-partial`, and a direction without a feature
+reads `No feature was found for the older build, but the bytes that were read may not be the whole function` instead of `No
+feature separates the older build`. A window from the part that was read is as good as any other: it is checked against both
+builds.
+
+**The attempts of the byte search.** One direction counts the hits of at most 32 windows. The changed ranges share them, the
+one with the most literal bytes first: each gets an even share of what is left, at least 4, and what remains after that round
+goes to the ranges that ran out. Ranges that still did are counted in `window-search-limit`, also beside a window that passed.
+
+**Names a rule cannot hold.** A DLL or API name stands in a rule exactly as the build spells it, so it must be 1 to 256
+characters of printable ASCII. An import with another name gives no call pin and no gate and is counted (`pin-name-unusable`,
+`import-name-unusable`, `capability-api-unusable`); it does not use up one of the four pins, and it never ends the proposal.
+The name is not shortened or escaped, because that would name another API.

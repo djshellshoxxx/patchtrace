@@ -214,6 +214,23 @@ def test_propose_exits_4_when_no_rule_passes_and_says_why(live, capsys):
     assert 'leaf functions without exception data' in text and rows(live)['rule-candidate'] == 0
 
 
+def test_what_a_proposal_held_back_is_said_and_does_not_change_the_exit_code(live, capsys, monkeypatch):
+    real = cd.propose
+
+    def noted(*args, **kw):
+        found = real(*args, **kw)
+        return cd.Proposal(found.candidates, found.rejected, found.coverage, ('window-search-limit:2',))
+    monkeypatch.setattr(cd, 'propose', noted)
+    sentence = cd.note_sentence('window-search-limit:2')
+    code, text, _ = invoke(capsys, 'propose', str(live), '--match', 'match-term')
+    assert code == 0 and sentence in text.splitlines()
+    code, text, _ = invoke(capsys, 'propose', str(live), '--match', 'match-log', '--direction', 'older')
+    assert code == 4 and sentence in text.splitlines()
+    out = proposed(capsys, live)
+    assert out['notes'] == ['window-search-limit:2']
+    assert {'channel': 'bytes', 'older': 'complete', 'newer': 'unavailable'} in out['coverage']
+
+
 def test_propose_input_errors_exit_2(live, capsys):
     for argv in (['--match', 'match-none'], ['--match', 'match-term', '--direction', 'newer']):
         assert invoke(capsys, 'propose', str(live), *argv)[0] == 2

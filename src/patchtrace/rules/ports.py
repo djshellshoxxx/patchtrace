@@ -33,14 +33,16 @@ from .contracts import (
     TargetRef,
 )
 
-ChannelState = Literal['complete', 'unavailable']
+ChannelState = Literal['complete', 'partial', 'unavailable']
 Flow = Literal['next', 'call', 'indirect-call', 'branch', 'indirect-branch', 'conditional', 'return', 'other']
 
 
 @dataclass(frozen=True)
 class Coverage:
-    """Whether the producing tool finished for each build of the pair. An item missing from an `unavailable` build is
-    `unknown`; only a `complete` build may say `absent`."""
+    """Whether the producing tool finished for each build of the pair. An item missing from an `unavailable`
+    or a `partial` build is `unknown`; only a `complete` build may say `absent`. `partial`: some of it was
+    read, and it is known that this may not be all (the bytes of a function whose exception data names more
+    parts)."""
     older: ChannelState
     newer: ChannelState
 

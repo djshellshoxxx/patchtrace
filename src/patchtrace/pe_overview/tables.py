@@ -8,7 +8,9 @@ RVA of the import address table slot of every imported name, which a `call [rip+
 rule workflow needs (`read_backed`, `executable_sections`, `function_extent`).
 
 A function's extent comes from `.pdata` only for a function that has an entry: a leaf function (no stack frame) has none,
-and an entry that is only a chained fragment of another function is not the start of a function.
+and an entry that is only a chained fragment of another function is not the start of a function. A function
+with such fragments is longer than its own entry says: `function_parts` names them, so a caller can tell a
+part from the whole.
 """
 from __future__ import annotations
 
@@ -27,6 +29,8 @@ MAX_RELOCS = 16_000_000
 MAX_PDATA = 4_000_000
 RELOC_WIDTH = {0: 0, 1: 2, 2: 2, 3: 4, 10: 8}
 UNW_FLAG_CHAININFO = 0x4
+MAX_CHAIN_HOPS = 32
+NO_PARENT = -1             # a chained entry whose parent entry cannot be read
 MACHINE_AMD64 = 0x8664
 
 
@@ -82,7 +86,9 @@ class PeTables:
         self.smap = overview.section_map()
         self._regions = sorted(self.smap.regions, key=lambda r: r.start)
         self.warnings: list[str] = [w.code for w in overview.warnings]
+        self._pdata_rows: list[tuple[RuntimeFunction, int | None]] | None = None
         self._extents: dict[int, int] | None = None
+        self._parts: tuple[dict[int, list[tuple[int, int]]], bool] | None = None
         self._relocs: tuple[list[int], list[int]] | None = None
 
     @classmethod
@@ -171,11 +177,15 @@ class PeTables:
             raise PeTableError(f'{name} directory larger than {MAX_TABLE} bytes')
         return item.rva, item.size
 
-    def runtime_functions(self) -> list[RuntimeFunction]:
-        """x64 `.pdata` entries; chained entries (UNW_FLAG_CHAININFO) are secondary fragments of a function."""
+    def _pdata(self) -> list[tuple[RuntimeFunction, int | None]]:
+        """x64 `.pdata` entries, each with the begin RVA of the entry it is chained to (`None`: no chain, or
+        one that cannot be read: `NO_PARENT`)."""
+        if self._pdata_rows is not None:
+            return self._pdata_rows
         found = self._directory('Exception')
         if found is None or not self.is_x64:
-            return []
+            self._pdata_rows = []
+            return self._pdata_rows
         rva, size = found
         count = size // 12
         if count > MAX_PDATA:
@@ -189,17 +199,67 @@ class PeTables:
                 continue
             if not begin < end <= limit:
                 raise PeTableError('a .pdata entry is out of range')
-            # Low bit set = indirect entry pointing at another RUNTIME_FUNCTION: a secondary fragment as well.
-            flags = (self.read_rva(unwind, 1)[0] >> 3) if not unwind & 1 and unwind < limit else 0
-            out.append(RuntimeFunction(begin, end, bool(unwind & 1) or bool(flags & UNW_FLAG_CHAININFO)))
+            chained, parent = self._chain(unwind, limit)
+            out.append((RuntimeFunction(begin, end, chained), parent))
+        self._pdata_rows = out
         return out
+
+    def _chain(self, unwind: int, limit: int) -> tuple[bool, int | None]:
+        """Whether an entry with this unwind data is a secondary fragment, and the begin RVA of the entry it
+        names."""
+        if unwind & 1:            # indirect: the rest of the value is the RVA of another RUNTIME_FUNCTION
+            chained, at = True, unwind & ~1
+        elif 0 < unwind <= limit - 4:
+            head = self.read_rva(unwind, 4)
+            chained, at = bool(head[0] >> 3 & UNW_FLAG_CHAININFO), unwind + 4 + ((head[2] + 1) & ~1) * 2
+        else:
+            return False, NO_PARENT    # no unwind data in the image: nothing says whose code this is
+        if not chained:
+            return False, None
+        return True, struct.unpack('<I', self.read_rva(at, 4))[0] if at + 12 <= limit else NO_PARENT
+
+    def runtime_functions(self) -> list[RuntimeFunction]:
+        """x64 `.pdata` entries; chained entries (UNW_FLAG_CHAININFO) are secondary fragments of a
+        function."""
+        return [item for item, _parent in self._pdata()]
 
     def function_extent(self, rva: int) -> int | None:
         """Size in bytes of the function that BEGINS at `rva` according to `.pdata`, else `None` (no entry: a leaf
-        function, or an address that is not a function start or only a chained fragment)."""
+        function, or an address that is not a function start or only a chained fragment). It is the size of
+        that entry alone: `function_parts` says whether the function goes on elsewhere."""
         if self._extents is None:
             self._extents = {f.begin: f.end - f.begin for f in self.runtime_functions() if not f.chained}
         return self._extents.get(rva)
+
+    def function_parts(self, rva: int) -> tuple[tuple[int, int], ...] | None:
+        """The other parts of the function that begins at `rva`: [begin, end) of every `.pdata` entry whose
+        chain leads to it, in address order (they can lie anywhere in the image). `None` when the chain of any
+        entry cannot be followed to a function of the table: that entry may belong to this function, so the
+        answer is not known."""
+        if self._parts is None:
+            self._parts = self._follow_chains()
+        parts, known = self._parts
+        return tuple(sorted(parts.get(rva, ()))) if known else None
+
+    def _follow_chains(self) -> tuple[dict[int, list[tuple[int, int]]], bool]:
+        rows = self._pdata()
+        parent_of = {item.begin: parent for item, parent in rows}
+        # part -> its function, as found
+        owner = {begin: begin for begin, parent in parent_of.items() if parent is None}
+        parts: dict[int, list[tuple[int, int]]] = {}
+        for item, parent in rows:
+            if parent is None:
+                continue
+            path, node = [], item.begin
+            while node not in owner:
+                # no such entry, a loop or an absurd chain
+                if node not in parent_of or len(path) == MAX_CHAIN_HOPS:
+                    return {}, False
+                path.append(node)
+                node = parent_of[node]
+            owner |= dict.fromkeys(path, owner[node])
+            parts.setdefault(owner[node], []).append((item.begin, item.end))
+        return parts, True
 
     def relocations(self) -> tuple[list[int], list[int]]:
         """Sorted base-relocation RVAs and their widths (bytes to mask). Unknown types mask 8 bytes."""
