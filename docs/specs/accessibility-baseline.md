@@ -75,6 +75,10 @@ Existing explicit names take precedence. Named combo boxes also give their
 currently unnamed popup and editable child appropriate names. Existing child
 names are preserved, and repeated application is idempotent. The pure helper
 must not import Qt or replace visible control text, roles, descriptions or IDs.
+Since 2026-12-24 the table also covers the inputs, lists, logs and previews of the
+New project, Acquisition, Setup, Context, Correct match and Export dialogs that no
+label names. A text dialog names its text after its title. The profile editor names each detector's weight and enabled
+control after its detector, because those rows share one tooltip ID.
 Labels keep their existing accessible-name behavior; no fixed name is added to
 status text. Name and popup suffix lengths obey the existing 80-character limit.
 
@@ -143,6 +147,7 @@ T4 MUST colour never be the only carrier of state (GUI plan 8.6; evidence panel 
 T5 MUST the window honour Windows High Contrast. `ui.py:1522` applies `DARK_STYLE` to the whole window unconditionally, so the hard-coded colours stay in high contrast. The GUI plan lists the palette override as a Qt pitfall (8.11). The contrast-preference API is named in GUI plan 8.6 and is `[unverified]` here.
 T6 MUST no fixed pixel font size for user text. `font-size: 12px` (`ui.py:96`) and `font-size: 20px` (`ui.py:107`) do not follow the Windows text setting. The code font size (`ui.py:1030`, `:3101-3103`) is the only user-set size. GUI plan 8.6 states that stylesheet pixels are logical pixels `[unverified]` here.
 T7 SHOULD colour literals move to one token module (GUI plan 8.6, `ThemeTokens`), and new widget modules contain no hex literal. `ui.py:98` also hard-codes a toolbar colour.
+T8 MUST changed rows in the code panes (text hunks, differing raw lines and the selected paired raw span) use the hunk tokens of the active theme, and are repainted without moving the cursor or the current hunk when the theme changes. High contrast underlines them instead of tinting. Measured on 2026-12-24 with a simulated light System palette (pane text `#000000`): the dark tints gave 1.77:1 (`#263a43`) and 1.76:1 (`#33392b`); the theme's own tints give 15.71:1 (`#d4e0ef`) and 15.81:1 (`#d1e4d9`).
 
 ## 7. What automated tests can and cannot prove
 

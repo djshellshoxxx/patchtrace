@@ -171,13 +171,13 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Keyboard route (Alt+Down) for stepping through a patch.',
         'Moves the selection and scrolls both panes; analysis data is unchanged.',
         'Line alignment of the currently displayed function records.',
-        'Needs a selected match containing changed regions.'),
+        'Needs a selected match; raw byte views have no text changes to step through.'),
     'action.previous_difference': _e(
         'Move to the preceding changed region, continuing into the previous visible function at the start.',
         'Keyboard route (Alt+Up) for stepping back through a patch.',
         'Moves the selection and scrolls both panes; analysis data is unchanged.',
         'Line alignment of the currently displayed function records.',
-        'Needs a selected match containing changed regions.'),
+        'Needs a selected match; raw byte views have no text changes to step through.'),
     'action.recent_projects': _e(
         'Submenu listing recently opened projects.',
         'Reopen earlier work in one step.',
@@ -283,14 +283,14 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Steps through a patch without scrolling by hand. Shortcut: Alt+Up.',
         'Moves the selection and scroll position; data is unchanged.',
         'Line alignment of the displayed Ghidriff function records.',
-        'Needs a selected match containing changed regions.'),
+        'Needs a selected match; raw byte views have no text changes to step through.'),
     'nav.next_hunk': _e(
         'Move to the next changed region; at the end of a function, go to the next visible function in '
         'the filtered list.',
         'Steps through a patch without scrolling by hand. Shortcut: Alt+Down.',
         'Moves the selection and scroll position; data is unchanged.',
         'Line alignment of the displayed Ghidriff function records.',
-        'Needs a selected match containing changed regions.'),
+        'Needs a selected match; raw byte views have no text changes to step through.'),
     'viewer.copy_older': _e(
         'Copy the full text of the older code pane to the clipboard.',
         'Lets you paste the older representation into notes or other tools.',
@@ -367,7 +367,7 @@ REGISTRY: dict[str, TooltipEntry] = {
     'findings.notes': _e(
         'Type an analyst note, free text.', 'Records observations without involving AI.',
         'Saved to the chosen target when you choose Save note.',
-        availability='Needs an open project and no running job.'),
+        availability='Needs a selected match or finding as the note target, and no running job.'),
     'findings.save_note': _e(
         'Save the typed note to the selected match or finding.', 'Keeps your reasoning with the data.',
         'Adds a note annotation to the project.',

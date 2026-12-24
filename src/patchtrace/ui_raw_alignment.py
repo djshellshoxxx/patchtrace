@@ -16,9 +16,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .gui.qt.codediff import clear_selections, compose_selections, row_selection
+from .gui.qt.codediff import clear_selections, compose_selections, hunk_selection
 from .gui.qt.labels import PlainLabel, labelled
-from .gui.qt.theme import DARK
 from .gui.tips import register_tips
 from .raw_alignment_view import AlignmentView, WindowRequest, build_alignment_view
 from .tooltips import TooltipEntry, apply_tooltip
@@ -342,7 +341,7 @@ class RawAlignmentController(QObject):
             return
         span = self.result.spans[index]
         for view in self.window.views.values():
-            selection = row_selection(view, span.line, span.end_line, DARK.hunk_replace)
+            selection = hunk_selection(view, span.line, span.end_line, 'replace')
             compose_selections(view, 'diff', [selection] if selection else [])
             cursor = QTextCursor(view.document().findBlockByNumber(span.line))
             view.setTextCursor(cursor)

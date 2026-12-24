@@ -39,6 +39,7 @@ from ..text import sanitize_text
 from ..tips import TipError, apply_tip, register_gui_tips, register_tips
 from . import layout
 from .announce import StatusAnnouncer
+from .codediff import set_hunk_tokens
 from .commands import action_entries, focus_region, host_entries, install_view_menu, next_region
 from .docks import AREAS, PanelDock, name_tab_bars, place_default
 from .palette import CommandPalette, PaletteEntry
@@ -364,6 +365,8 @@ class PanelHost(QObject):
 
     def _theme_changed(self, tokens: ThemeTokens) -> None:
         self.tokens = tokens
+        for view in getattr(self.window, 'views', {}).values():
+            set_hunk_tokens(view, tokens)
         for panel in self.panels.values():
             if panel.controller is not None:
                 self._call(panel, 'theme_changed', tokens)
