@@ -22,6 +22,22 @@ def _names(match: dict) -> str:
     return ' / '.join(dict.fromkeys(f['name'] for f in match['older'] + match['newer']))
 
 
+def _except(d: dict) -> str:
+    """The texts that keep their paths and addresses, because a changed quotation would be wrong (7.3)."""
+    kept = (['code', 'evidence text'] if d['redaction']['code'] else []) + (['advisory text'] if d.get('advisories') else [])
+    return f', except in {" and ".join([", ".join(kept[:-1])] * (len(kept) > 1) + kept[-1:])}' if kept else ''
+
+
+def _local_paths(d: dict) -> str:
+    share = '; words after an unquoted path can be removed with it' if d['redaction']['profile'] == 'share' else ''
+    return f'removed{_except(d)}{share}'
+
+
+def _web_addresses(d: dict) -> str:
+    mode = d['redaction']['urls']
+    return mode if mode == 'text' else mode + _except(d)
+
+
 def _header(d: dict) -> list[Block]:
     cal, red, tool, ori, prov = d['calibration'], d['redaction'], d['tool'], d['orientation'], d['provenance']
     blocks: list[Block] = [
@@ -37,7 +53,8 @@ def _header(d: dict) -> list[Block]:
         ['Signed build', tool['signed']], ['Derived from', prov['derived_from']],
         ['Network used', str(prov['network_used']).lower()], ['Display level', cal['display_level']],
         ['Redaction profile', red['profile']], ['Code included', str(red['code']).lower()],
-        ['Notes included', str(red['notes']).lower()], ['Web addresses', red['urls']],
+        ['Notes included', str(red['notes']).lower()], ['Local paths', _local_paths(d)],
+        ['Web addresses', _web_addresses(d)],
         ['Redaction markers', ', '.join(f'{k}: {v}' for k, v in sorted(red['rules_applied'].items())) or 'none'],
         ['Text handling', d['normalization']]])]
     blocks.append(('h2', 'Not run or unknown'))

@@ -210,3 +210,35 @@ report is prose about code:
 A hidden value is written as `[REDACTED]`, which `redaction.rules_applied.credential` counts; an address with userinfo is
 written as `[CREDENTIAL URL REDACTED]` as a whole. Redaction works on patterns and is best effort: a secret that has none
 of these forms stays.
+
+### A-8: a local path leaves no part of a name (2026-12-24)
+
+`path_redaction.redact_paths` (pure, no Qt) replaces the two path patterns of `reports.py`. It writes one
+`[PATH REDACTED]` for a whole path: drive (`C:\`, `C:/`, `C:x\y`), UNC (`\\server\share`, `//server/share/x`), `\\?\`
+and `\??\`, `\Users\...` and `\Device\HarddiskVolumeN\...`, POSIX, `~/`, `./`, environment forms (`%X%\`, `$X/`,
+`${X}/`, `$env:X\`), `user@host:/path`, `file:`, `smb:`, `nfs:`, `afp:`, `ssh:` and `sftp:` addresses. Where a path ends is
+decided in this order: a closing quote; a known file extension with no separator after it; the next separator on the line
+(a folder name has spaces, apostrophes, `&`, `-`, commas and brackets); the words after a last folder without extension
+that still look like a name. The sentence after the path stays.
+
+Not a path, so it stays: a web address (`http`, `https`, `hxxp`, `ftp`, `ws`, `git`, or a host name with a public suffix), a
+registry key, an NT object name, `n /= 2`, `and/or`, `/GS`. A drive path inside a web address is removed, the address stays.
+
+Limits, stated instead of hidden: in the `local` profile an unquoted folder without extension can keep lower-case words that
+follow `and`, `of`, `for`, `in` or a comma (`C:\x\Reports for contoso`), because the same words can be the sentence. In the
+`share` profile an unquoted path without extension therefore takes the rest of its line, and relative paths with
+separators (`Contoso\case\x.dll`, `src/net/x.c`, also `DOMAIN\user`) are removed as well; the row "Local paths" of the
+readable report says so. `interpretations[].endpoint` is `[URL REMOVED]` in `share`, because it can name a private host.
+Code, assembly and evidence text keep their paths (7.3), and so does advisory text, which quotes a vendor.
+
+A correction record inside `annotations[].text` is redacted field by field, so it stays valid JSON.
+
+v1 reports use the same rules (`local`). Their bytes change only where the old patterns left a part of a path or removed a
+web address.
+
+### A-9: the `urls` choice covers the whole report (2026-12-24)
+
+Before A-8 every web address of the snapshot was removed by accident, so `urls` was visible only in `advisories[].url_text`.
+`defanged` and `removed` now apply to every string that an analyst or a tool wrote: findings, notes, reasons, errors,
+optional sections and `unknowns`. Code, evidence text and advisory text keep theirs, and the row "Web addresses" says so. The
+optional sections and `unknowns` also pass the rules of A-7 and A-8, and `rules_applied` counts the markers of all of them.

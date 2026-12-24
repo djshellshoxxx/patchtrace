@@ -4,11 +4,15 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from .. import __version__
+from ..diagnostics import redact_credentials
+from ..path_redaction import rewrite_addresses
+from ..reports import _clean
 from . import text
 from .calibration_block import build_calibration_block
 from .contracts import (
     ATTENTION_LABEL,
     SECTION_KEYS,
+    Advisory,
     Calibration,
     Orientation,
     Provenance,
@@ -61,8 +65,35 @@ def _ranking(ranking: dict | None) -> dict | None:
     return {**ranking, 'entries': entries, 'display_label': ATTENTION_LABEL}
 
 
-def _redaction_counts(snapshot: dict) -> dict[str, int]:
-    blob = text.json_dumps(snapshot)
+def _addresses(value, mode: str, key: str | None = None, section: str | None = None):
+    """The `urls` choice, for every string an analyst or a tool wrote. Code and evidence text stay as they are (7.3)."""
+    if mode == 'text':
+        return value
+    if isinstance(value, str):
+        if key in _VERBATIM_CAPS and section != 'annotations':
+            return value
+        return rewrite_addresses(value, lambda address: text.display_url(address, mode))
+    if isinstance(value, list):
+        return [_addresses(v, mode, key, section) for v in value]
+    if isinstance(value, dict):
+        return {k: _addresses(v, mode, k, section) for k, v in value.items()}
+    return value
+
+
+def _redacted(model, profile: RedactionProfile):
+    """An optional section after the rules of the snapshot. The text of an advisory is a vendor's: only credentials go."""
+    data = model.model_dump()
+    cleaned = _clean(data, profile.name == 'share')
+    if isinstance(model, Advisory):
+        cleaned |= {'text': redact_credentials(model.text, '[REDACTED]', style='prose'),
+                    'url_text': text.display_url(cleaned['url_text'], profile.urls) if model.url_text else ''}
+    else:
+        cleaned = _addresses(cleaned, profile.urls)
+    return model if cleaned == data else type(model).model_validate(cleaned)
+
+
+def _redaction_counts(data) -> dict[str, int]:
+    blob = text.json_dumps(data)
     counts = {rule: blob.count(marker) for rule, marker in _MARKERS.items()}
     return {rule: n for rule, n in counts.items() if n}
 
@@ -74,12 +105,9 @@ def _with_policy(sections: SectionInputs, profile: RedactionProfile) -> dict:
     if evidence is not None and not profile.include_ordinal_index:
         rows = [row.model_copy(update={'ordinal_index': None}) for row in evidence.rows]
         found['engine_evidence'] = evidence.model_copy(update={'rows': rows})
-    if found['advisories'] is not None:
-        found['advisories'] = [a.model_copy(update={'url_text': text.display_url(a.url_text, profile.urls)})
-                               if a.url_text else a for a in found['advisories']]
-    for key in ('build_facts', 'leads'):
-        if found[key] is not None:
-            found[key] = list(found[key])
+    for key, value in found.items():
+        if value is not None:
+            found[key] = [_redacted(v, profile) for v in value] if isinstance(value, tuple) else _redacted(value, profile)
     return found
 
 
@@ -93,6 +121,10 @@ def _stale(found: dict, ranking: dict | None) -> list[str]:
     return sorted(stale + (['change_ranking'] if ranking and ranking.get('stale') else []))
 
 
+def _dumped(section):
+    return [v.model_dump() for v in section] if isinstance(section, list) else section and section.model_dump()
+
+
 def _absent_notes(found: dict) -> list[str]:
     return [_ABSENT[key] for key in SECTION_KEYS if found[key] is None]
 
@@ -101,10 +133,11 @@ def build_report(snapshot: dict, *, include_code: bool, include_notes: bool, sec
                  profile: RedactionProfile | None = None, calibration: Calibration | None = None,
                  generated_at: str | None = None) -> Report2:
     sections, profile = sections or SectionInputs(), profile or RedactionProfile()
-    data = {key: normalize_tree(value, key, key) for key, value in snapshot.items()}
+    data = {key: _addresses(normalize_tree(value, key, key), profile.urls, key, key) for key, value in snapshot.items()}
     data['change_ranking'] = _ranking(data['change_ranking'])
     found = _with_policy(sections, profile)
-    unknowns = [*_absent_notes(found), *(text.normalize_text(u, max_chars=text.CAP_NAME) for u in sections.unknowns)]
+    notes = [_addresses(_clean(u, profile.name == 'share'), profile.urls) for u in sections.unknowns]
+    unknowns = [*_absent_notes(found), *(text.normalize_text(u, max_chars=text.CAP_NAME) for u in notes)]
     present = sorted([k for k in SECTION_KEYS if found[k] is not None]
                      + (['change_ranking'] if data['change_ranking'] is not None else []))
     return Report2(
@@ -113,6 +146,6 @@ def build_report(snapshot: dict, *, include_code: bool, include_notes: bool, sec
         stale_sections=_stale(found, data['change_ranking']), tool=Tool(version=__version__),
         orientation=_orientation(data['artifacts']), calibration=calibration or build_calibration_block(),
         redaction=Redaction(profile=profile.name, paths=True, code=include_code, notes=include_notes,
-                            urls=profile.urls, rules_applied=_redaction_counts(snapshot)),
+                            urls=profile.urls, rules_applied=_redaction_counts([snapshot, notes, [_dumped(v) for v in found.values()]])),
         provenance=Provenance(revision=snapshot['revision']), unknowns=unknowns,
         truncated=list(sections.truncated))

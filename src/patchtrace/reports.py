@@ -12,6 +12,7 @@ from pathlib import Path
 from .diagnostics import redact_credentials
 from .hostile_text import escape_text, is_hostile
 from .models import ComparisonProject, ExportManifest
+from .path_redaction import redact_paths
 
 MAX_REPORT_BYTES = 20 * 1024 * 1024
 SAFE_SETTING_KEYS = {'timeout_seconds', 'allow_symbol_downloads', 'older_sha256', 'newer_sha256', 'python_version',
@@ -29,27 +30,30 @@ class _Verbatim(str):
     not, because rewriting `a /b; // c:/x` would make exported evidence disagree with the source."""
 
 
-def _redact(text: str, verbatim: bool = False) -> str:
+class _Cleaned(str):
+    """A record that was redacted field by field; cleaning its JSON text again could break the syntax."""
+
+
+def _redact(text: str, verbatim: bool = False, strict: bool = False) -> str:
     text = redact_credentials(text, '[REDACTED]', style='code' if verbatim else 'prose')
     if verbatim:
         return text
-    text = re.sub(r'(?i)[a-z][a-z0-9+.-]{0,30}://\[REDACTED\]@[^\s<>"\']*', '[CREDENTIAL URL REDACTED]', text)
-    # Windows paths may contain spaces; keep consuming words while a later separator stays in the token.
-    text = re.sub(r'(?i)(?:[a-z]:[\\/]|\\\\)[^\s<>"\']*(?:[ \t]+[^\s<>"\'\\/]*[\\/][^\s<>"\']*)*',
-                  '[PATH REDACTED]', text)
-    text = re.sub(r'(?<![\w:/<])/(?:[^\s/<>"\']+/)*[^\s<>"\']+', '[PATH REDACTED]', text)
-    return text
+    text = re.sub(r'(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,30}://\[REDACTED\]@[^\s<>"\']*', '[CREDENTIAL URL REDACTED]', text)
+    return redact_paths(text, strict=strict)
 
 
-def _clean(value):
+def _clean(value, strict: bool = False):
+    """Credentials and local paths out of every string. `strict` (the share profile) prefers a lost word to a name."""
+    if isinstance(value, _Cleaned):
+        return str(value)
     if isinstance(value, _Verbatim):
         return _redact(str(value), verbatim=True)
     if isinstance(value, str):
-        return _redact(value)
+        return _redact(value, strict=strict)
     if isinstance(value, list):
-        return [_clean(v) for v in value]
+        return [_clean(v, strict) for v in value]
     if isinstance(value, dict):
-        return {k: _clean(v) for k, v in value.items()}
+        return {k: _clean(v, strict) for k, v in value.items()}
     return value
 
 
@@ -135,21 +139,34 @@ def _ranking_section(project: ComparisonProject, enrichment: dict | None, select
             'entries': entries}
 
 
-def _annotation(annotation, include_code: bool) -> dict:
+def _code_verbatim(value, key: str | None = None):
+    if isinstance(value, dict):
+        return {k: _code_verbatim(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_code_verbatim(v, key) for v in value]
+    return _Verbatim(value) if isinstance(value, str) and key in ('code', 'assembly') else value
+
+
+def _annotation(annotation, include_code: bool, strict: bool = False) -> dict:
     """A match override embeds full previous matches (code, assembly); without code export keep only ids."""
     data = annotation.model_dump()
-    if annotation.kind == 'match-override' and not include_code:
-        try:
-            record = json.loads(annotation.text)
-            data['text'] = json.dumps({k: record.get(k) for k in ('category', 'reason', 'older_ids', 'newer_ids')},
-                                      ensure_ascii=False, sort_keys=True)
-        except (ValueError, AttributeError, RecursionError):
-            data['text'] = ''
+    if annotation.kind != 'match-override':
+        return data
+    try:
+        record = json.loads(annotation.text)
+        if not include_code:
+            record = {k: record.get(k) for k in ('category', 'reason', 'older_ids', 'newer_ids')}
+        cleaned = _clean(_code_verbatim(record), strict)
+        if not include_code or cleaned != record:
+            data['text'] = json.dumps(cleaned, ensure_ascii=False, sort_keys=True)
+        data['text'] = _Cleaned(data['text'])
+    except (ValueError, AttributeError, RecursionError):
+        data['text'] = data['text'] if include_code else ''
     return data
 
 
 def _snapshot(project: ComparisonProject, include_code: bool, include_notes: bool,
-              finding_ids: list[str] | None, enrichment: dict | None = None) -> dict:
+              finding_ids: list[str] | None, enrichment: dict | None = None, strict: bool = False) -> dict:
     project = ComparisonProject.model_validate(project.model_dump())
     findings = {f.id: (run, f) for run in project.interpretations for f in run.findings}
     selected = sorted(findings if finding_ids is None else set(finding_ids))
@@ -196,6 +213,8 @@ def _snapshot(project: ComparisonProject, include_code: bool, include_notes: boo
         context['omitted'] = [f'{len(run.context.omitted)} omitted or unavailable context entries']
         context['stale'] = run.context.stale or run.context.revision != project.revision
         data = run.model_dump(exclude={'context', 'findings', 'raw_response'})
+        if strict and data['endpoint']:
+            data['endpoint'] = '[URL REMOVED]'  # can be a host inside the analyst's or a client's network
         data['context'] = context
         data['findings'] = []
         for f in sorted(run_findings, key=lambda f: f.id):
@@ -223,10 +242,10 @@ def _snapshot(project: ComparisonProject, include_code: bool, include_notes: boo
                           for r in sorted(project.runs, key=lambda r: r.id)],
         'matches': matches, 'interpretations': interpretations,
         'change_ranking': _ranking_section(project, enrichment, selected_matches),
-        'annotations': [_annotation(a, include_code) for a in sorted(project.annotations, key=lambda a: a.id)
+        'annotations': [_annotation(a, include_code, strict) for a in sorted(project.annotations, key=lambda a: a.id)
                         if include_notes and (finding_ids is None or a.target_id in relevant)],
     }
-    return _clean(result)
+    return _clean(result, strict)
 
 
 def _markdown_escape(value: str) -> str:
@@ -400,7 +419,7 @@ def export_project(project: ComparisonProject, format: str, destination: Path, i
         from .report2.inputs import RedactionProfile
         profile = redaction or RedactionProfile()
         include_code, include_notes = profile.effective(include_code, include_notes)
-        data = _snapshot(project, include_code, include_notes, finding_ids, enrichment)
+        data = _snapshot(project, include_code, include_notes, finding_ids, enrichment, profile.name == 'share')
         rendered, v2 = render_v2(project, format, data, include_code=include_code, include_notes=include_notes,
                                  sections=sections, profile=profile, calibration_profile=calibration_profile)
         content = report2_text.encode_report(rendered)

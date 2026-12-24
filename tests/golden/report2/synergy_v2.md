@@ -24,6 +24,7 @@ Scores are ordinal triage indices, not probabilities of a vulnerability.
 | Redaction profile | local |
 | Code included | false |
 | Notes included | true |
+| Local paths | removed, except in advisory text |
 | Web addresses | text |
 | Redaction markers | none |
 | Text handling | report\/2 text normalization applied |
