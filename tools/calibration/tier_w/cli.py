@@ -90,6 +90,14 @@ def _generation(layout: Layout, corpus_id: str) -> tuple[CorpusManifest, PairsDo
     return manifest, sidecar
 
 
+def _owner(manifest: bytes) -> str | None:
+    """The corpus a stored manifest belongs to; None when damaged, which `pairs` repairs by replacing it."""
+    try:
+        return load_manifest(manifest).corpus_id
+    except ContractError:
+        return None
+
+
 # ---- catalogue --from-file and pairs (s3) ----------------------------------------------------------------
 
 def _network(args, layout: Layout) -> Result:
@@ -148,6 +156,9 @@ def _pairs(args, layout: Layout) -> Result:
         allow_incomplete=args.allow_incomplete)
     target = layout.manifest(args.corpus_id)
     previous = read_bytes(target, DOC_LIMIT) if target.is_file() else None
+    if previous is not None and (owner := _owner(previous)) not in (None, args.corpus_id):
+        raise TierWError('PT-TIERW-INPUT', f'{target.name} belongs to corpus {owner}; choose another id '
+                                           '(on Windows, ids that differ only in case share their files)')
     atomic_write(target, dumps(manifest))
     try:
         write_json(layout.pairs(args.corpus_id), sidecar.model_dump(mode='json'))

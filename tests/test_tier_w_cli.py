@@ -268,7 +268,8 @@ def test_a_document_without_a_usable_build_is_not_a_catalogue(tmp_path, root, in
     code, doc = invoke('catalogue', '--from-file', str(good), '--from-file', str(bad),
                        '--data-date', '2026-10-02', '--family', f'{NAME}=usermode-dll')
     assert code == 2 and doc['code'] == 'PT-TIERW-INPUT' and NAME in doc['message'], doc
-    skipped, non_x64 = {'empty': (0, 0), 'error-body': (1, 0), 'uppercase-hashes': (2, 0), 'no-x64': (0, 2)}[damage]
+    skipped, non_x64 = {'empty': (0, 0), 'error-body': (1, 0), 'uppercase-hashes': (2, 0),
+                        'no-x64': (0, 2)}[damage]
     assert f'{skipped} skipped' in doc['message'] and f'{non_x64} not x64' in doc['message']
     assert tree(root) == before
 
@@ -320,6 +321,27 @@ def test_a_failed_sidecar_write_keeps_the_previous_pair(tmp_path, root, invoke, 
     monkeypatch.setattr(cli(), 'write_json', full)
     code, doc = invoke('pairs', '--allow-incomplete', '--since', '2025-01-01')
     assert code == 2 and 'No space left' in doc['message'] and tree(root) == before
+
+
+def test_pairs_never_replaces_the_documents_of_another_corpus(tiny, invoke):
+    """`<id>.pairs` names the sidecar of `<id>`; ids that differ only in case are one file on Windows."""
+    before = tree(tiny.root)
+    for corpus_id in (f'{CID}.pairs', f'{CID}.PAIRS'):
+        code, doc = invoke('pairs', '--allow-incomplete', corpus_id=corpus_id)
+        assert code == 2 and doc['code'] == 'PT-TIERW-INPUT' and '.pairs' in doc['message']
+    assert tree(tiny.root) == before
+    # What a case-insensitive file system shows for the id tier-w-T (there this writes the same file again).
+    tiny.manifest('tier-w-T').write_bytes(tiny.manifest(CID).read_bytes())
+    before = tree(tiny.root)
+    code, doc = invoke('pairs', '--allow-incomplete', corpus_id='tier-w-T')
+    assert code == 2 and doc['code'] == 'PT-TIERW-INPUT' and CID in doc['message']
+    assert tree(tiny.root) == before
+
+
+def test_pairs_repairs_a_damaged_manifest(tiny, invoke):
+    tiny.manifest(CID).write_bytes(b'{"broken": ')
+    assert invoke('status')[0] == 2
+    assert invoke('pairs', '--allow-incomplete')[0] == 0 and invoke('status')[0] == 0
 
 
 @pytest.mark.parametrize('command', ['fetch-plan', 'symbols', 'status'])

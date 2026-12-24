@@ -56,6 +56,8 @@ def check_root(root: Path, worktree: Path = REPO_ROOT) -> Path:
 def check_corpus_id(value: str) -> str:
     if not isinstance(value, str) or not CORPUS_ID.fullmatch(value):
         raise TierWError('PT-TIERW-INPUT', 'corpus id must look like tier-w-<letters, digits, . _ -> (<= 64)')
+    if value.lower().endswith('.pairs'):  # its manifest would be the sidecar of the id without the suffix
+        raise TierWError('PT-TIERW-INPUT', 'a corpus id cannot end in .pairs')
     return value
 
 

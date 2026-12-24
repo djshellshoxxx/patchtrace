@@ -49,7 +49,7 @@ Lineage roles come from `lineage.assign_roles`. Recomputing lineages with body-h
 - `pdb{guid_age: null, name: null, used_for: labels-only}`, which `fetch` fills in;
 - `toolchain` `msvc-unknown` and `redistribution` `none`.
 
-`corpus_id` must start with `tier-w-`. If coverage misses a class or has fewer than 6 files with pairs, the command fails (exit 2) unless `--allow-incomplete` is given; the shortfall is recorded either way. The summary names every catalogue that yields no pair (`without_pairs`), because a family can be absent while coverage is complete.
+`corpus_id` must start with `tier-w-` and must not end in `.pairs` in any case, because its manifest would be the sidecar of another corpus. `pairs` also refuses to replace a manifest that names a different corpus id, which is how ids that differ only in case meet on Windows. If coverage misses a class or has fewer than 6 files with pairs, the command fails (exit 2) unless `--allow-incomplete` is given; the shortfall is recorded either way. The summary names every catalogue that yields no pair (`without_pairs`), because a family can be absent while coverage is complete.
 
 The manifest and its pairs sidecar are one generation. If writing the second fails, the first is put back. Every command that reads them refuses (exit 2, run `pairs` again) when their corpus id, `created`, binaries or pairs differ, which is what an interrupted `pairs` leaves behind.
 
