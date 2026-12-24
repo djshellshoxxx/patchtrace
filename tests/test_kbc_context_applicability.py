@@ -527,6 +527,23 @@ def test_attach_and_repair_store_the_same_statement_and_every_reader_shows_it(tm
     assert stored['context']['cards'][0]['applicability'] == text
 
 
+def test_a_repair_keeps_the_bytes_of_every_source_that_the_rebuilt_context_cites(tmp_path):
+    """The context is rebuilt from the current index, so it can cite a document that the first attempt did not know."""
+    service, found, old, new = workspace(tmp_path, ('rev1', False), fault=stop_before_row)
+    project = tmp_path / 'P'
+    assert service.import_pair(found, old, new, str(project)).exit == 3
+    shas = tuple(hashlib.sha256(synthetic_pe(variant)).hexdigest() for variant in (0, 1))
+    gone = csaf_bytes('rev2', shas=shas, drop_cve=True)
+    add(service, gone)
+    service = wiring.build_service(service.root, clock=FixedClock())
+    assert service.attach(str(project), found, repair_it=True).exit == 0
+    bundle, = service._project_bundles(str(project))
+    assert card_text(bundle).startswith(UNKNOWN_BOTH)
+    cited = {s.sha256 for s in bundle.sources}
+    assert hashlib.sha256(gone).hexdigest() in cited
+    assert cited <= {path.name.split('.')[0] for path in (project / 'kb' / 'sources').glob('*.json.gz')}
+
+
 def test_a_withdrawn_cve_is_unknown_in_the_project_and_the_project_is_not_stale(tmp_path):
     from patchtrace.kbcorrelation.cli_leads import _elsewhere
     service, found, old, new = workspace(tmp_path, ('rev1', False), ('rev2', True))
