@@ -1,4 +1,21 @@
 {
+  "native_workflow_portability_20261202": {
+    "integration_pr": "https://github.com/djshellshoxxx/patchtrace/pull/168",
+    "branch": "repair/rzdiff-native-red-control-20261103",
+    "retained_donor": "ab542a4dc33e5f1cab9f35c38d8bb1d7d0983d24",
+    "application_dependency": "fd05029900ff76fa8e33c94944ad65698fa82587",
+    "reviewed_local_composition": "5f1ea533e472d695b571fcd9c4b58a01e7d6226f",
+    "record": "docs/engineering/evidence/native168-portability-20261202/qualification.json",
+    "status": "reviewed-local-composition-awaiting-record-bearing-publication-and-hosted-gates",
+    "affected_tests": "153 passed, zero skips; independent nine-case replay and earlier results overlap.",
+    "remaining": [
+      "Complete #391 qualification/integration before integrating this dependent source.",
+      "Fresh composed-source Linux/Windows QA, Qt, native backend/package and stock/corrected research gates plus artifact checks.",
+      "Resolve draft readiness using a permitted capability under AGENTS.md REST-only rule; do not call the exposed GraphQL transition.",
+      "Only then guarded merge with both [no release] [no deploy] in actual merge title and body."
+    ],
+    "release_ready": false
+  },
   "desktop_creation_followup_20261202": {
     "reviewed_local_head": "d6618a23636a08fe797db16514bd3d9f1c74b336",
     "reviewed_local_tree": "bed10ceecc77f63643598ca7316dcf70200dcd91",
