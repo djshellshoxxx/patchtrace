@@ -16,6 +16,7 @@ MAX_REPORT_BYTES = 20 * 1024 * 1024
 SAFE_SETTING_KEYS = {'timeout_seconds', 'allow_symbol_downloads', 'older_sha256', 'newer_sha256', 'python_version',
                      'pyghidra_version', 'ghidra_version', 'java_runtime_version', 'symbol_mode',
                      'symbol_input_digest', 'launcher_version', 'staged_symbols'}
+WITHHELD_REASON = 'analyst correction (reason withheld)'
 
 
 class ExportError(ValueError):
@@ -165,6 +166,8 @@ def _snapshot(project: ComparisonProject, include_code: bool, include_notes: boo
         if match.id not in selected_matches:
             continue
         data = match.model_dump(exclude={'older', 'newer'})
+        if match.manual and match.reason and not include_notes:
+            data['reason'] = WITHHELD_REASON  # free text the analyst typed; an import's note (not manual) stays
         for side in ['older', 'newer']:
             data[side] = []
             for f in sorted(getattr(match, side), key=lambda f: f.id):

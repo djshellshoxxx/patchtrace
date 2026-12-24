@@ -15,6 +15,8 @@ Choose **Export** or press `Ctrl+E` to produce a report from saved project data.
 | **Profile** | **Local analysis** is the default: code is initially excluded and notes included. **Share with others** selects Report v2, excludes code and notes, removes file paths, and makes web addresses inert. The code and notes controls are disabled while sharing. |
 | **Sections** | Available only for Report v2. Examples include Engine evidence, Unified result, Build facts, Symbols, Advisories, and Leads when their stored inputs exist. A missing section does not cause analysis to run. The Unified result section is a reference to the stored result, not its complete row set. |
 
+A report without analyst notes holds no text that you typed about the analysis: no notes, bookmarks, conclusions or correction reasons. A corrected match stays marked as a correction, with **analyst correction (reason withheld)** in place of your reason. The project name and the file names of the two binaries remain.
+
 Selecting **Report v1 (current)** while sharing returns the profile to **Local analysis** and displays an explanation. Review the options again after changing either choice.
 
 For keyboard use, `Alt+C` focuses **Contract**, `Alt+P` focuses **Profile**, and `Alt+S` focuses **Sections**. Use `Tab`/`Shift+Tab` to follow the dialog's displayed order; disabled options are skipped. Use arrow keys to select a section and `Space` to toggle it. Enter in an option field does not write the report: focus **Write report**, then press `Enter` or `Space`. `Escape` closes the dialog without writing the chosen destination.

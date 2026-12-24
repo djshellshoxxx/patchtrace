@@ -179,3 +179,14 @@ says "not stated by the vendor", which was false when a source stated a value th
 `SOURCE_STATUS_CONFLICT` lines of the CVE follow as `Conflict:` lines, because `unknowns` restates only the first five
 context unknowns. Whole lines are listed while the 4096 cap leaves room, then the exact number left out, so the
 limitation still ends every record. No report schema or layout changes.
+
+### A-6: notes off means no analyst free text (2026-12-24)
+
+`include_notes = false` (the choice of the analyst in v1 and v2, forced by the `share` profile) covers every place where
+the analyst typed free text: annotations (notes, bookmarks, correction records), `analyst_conclusion`, and the reason of
+a manual correction. The reason is also stored as `FunctionMatch.reason`, so `matches[].reason` of a match with
+`manual: true` is exported as the fixed text `analyst correction (reason withheld)`. `manual`, `quality`, `category` and
+the review state stay: a reader sees that the pairing is a correction, not why. The reason of a match that is not manual
+is an import's note (tool text) and stays. This is the one intended change of v1 bytes, and only for a project that has a
+correction and is exported without notes. The project name and the file names of the two binaries are not notes; they stay
+in every report.
