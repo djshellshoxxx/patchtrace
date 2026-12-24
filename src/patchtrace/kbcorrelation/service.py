@@ -90,15 +90,23 @@ UNSELECTED_SCOPE = domain_id('kbc.scope', 1, {'unselected': True})
 SCOPE_FILE_BYTES = 64 * 1024
 PRODUCTS_SHOWN = 200
 TEXT_KB6 = 'This update applies to several products. Choose the product and architecture of the files you are analyzing.'
+TEXT_CHOOSE = ('Several products are listed for this search. Choose the product and architecture of the '
+               'files you are analyzing.')
 TEXT_KB7 = ('The advisory does not name the changed file. Enter a file name such as clfs.sys, or choose two files '
             'you already have.')
-TEXT_KB8 = 'Microsoft lists this CVE for other products only. It is left out of the leads for {product}.'
-TEXT_KB8_NAMED = 'Microsoft lists {cves} for other products only. Left out of the leads for {product}.'
+TEXT_KB8 = 'In the documents checked, {value} has a usable current fix row for other products only.'
+TEXT_KB8_NAMED = ('In the documents checked, {value} has a usable current fix row for {cves} for other '
+                  'products only. This search did not look for other KBs.')
 TEXT_OTHER_PRODUCTS = 'Rows for other products are left out of the leads for {product}.'
-TEXT_DISPUTED = ('Every fix row for {value} in the documents checked is disputed. The statements contradict each other, so '
-                 'no row is presented as a fix.')
-TEXT_SUPERSEDED = ('{value} has no current fix row in the documents checked; they name it as an update that a newer one '
-                   'supersedes. That does not mean it has no security updates.')
+TEXT_DISPUTED = ('Every current fix row that this search found for {value} is disputed. The statements contradict '
+                 'each other, so no row is presented as a fix.')
+TEXT_OTHER_DISPUTED = 'Every current fix row that this search found for other products is disputed.'
+TEXT_NO_FIX = ('In the documents checked, {value} has no current fix row{where} that could be used{why}. '
+               'That does not mean it has no security updates.')
+TEXT_NO_ROW = ('No usable row for {value} was found in the documents checked. That does not mean it has no '
+               'security updates.')
+TEXT_NO_KB = ('No KB is taken from {value} for {product}, so there is no pair candidate. In the documents checked, '
+              '{why}. Search a KB itself to look for its files.')
 TEXT_KB13 = ('Advisory context is attached. It records what the vendor states and which checks could not be made; '
              'it does not show that any changed function addresses a vulnerability.')
 TEXT_KB17 = ('This project has no advisory context. Search a KB or CVE to attach one; applicability to these two '
@@ -207,6 +215,43 @@ def _card_dict(card: CveCard) -> dict:
     return {**card.model_dump(mode='json', exclude={'contract'}),
             'title': clean_text(card.title, 300) if card.title else None,
             'stated_by': f'stated by vendor ({card.source_kind.upper()})' if card.stated_cwe else None}
+
+
+def closing_text(kind: str, value: str, status: str, full: Lookup, shown: Lookup,
+                 product: str | None = None) -> list[str]:
+    """The sentences under the rows of a search; SPEC-31-B B6.1 has the table. Pure.
+
+    ``full`` is the lookup for every product and ``shown`` the one for the selected ``product`` (its name), or
+    ``full`` again when none is selected. A current fix row is a vendor row that import accepted from an
+    active revision: an edge, or a disputed row when a statement contradicts it. A sentence claims only what
+    these rows show, not what a document lists: a row that import withheld, or a CVE without a KB in a replaced
+    revision, is in no lookup. A KB lookup holds no fix row of another KB, so its text never says for which
+    products a CVE is fixed."""
+    lines = []
+    if product is None and len(full.scopes) > 1:
+        applies = kind == 'kb' and len({e.scope_id for e in full.edges}) > 1
+        lines.append(TEXT_KB6 if applies else TEXT_CHOOSE)
+    on_screen = {e.edge_id for e in shown.edges}
+    elsewhere = {e.cve for e in full.edges if e.edge_id not in on_screen}
+    if elsewhere:
+        only = sorted(elsewhere - {e.cve for e in (*shown.edges, *shown.disputed)}, key=cve_sort_key)
+        if only:
+            cves = ', '.join(only[:5]) + (f' and {len(only) - 5} more' if len(only) > 5 else '')
+            lines.append((TEXT_KB8 if kind == 'cve' else TEXT_KB8_NAMED).format(value=value, cves=cves))
+        lines.append(TEXT_OTHER_PRODUCTS.format(product=product))
+    if full.edges:
+        return lines
+    # From here on every current fix row that the search found for any product, if there is one, is disputed.
+    if shown.disputed:
+        lines.append(TEXT_DISPUTED.format(value=value))
+    elif full.disputed or full.mention_only or full.superseded or full.superseded_by or full.cards:
+        why = '; they name it as an update that a newer one supersedes' if shown.superseded_by else ''
+        lines.append(TEXT_NO_FIX.format(value=value, where=f' for {product}' if product else '', why=why))
+        if full.disputed:
+            lines.append(TEXT_OTHER_DISPUTED)
+    elif status == 'not_observed':  # only when every requested document was checked
+        lines.append(TEXT_NO_ROW.format(value=value))
+    return lines
 
 
 class KbService:
@@ -403,24 +448,10 @@ class KbService:
         if result['edges'] or result['disputed']:
             lines += [w for w in warnings if w.startswith('REVISION_ORDER_UNKNOWN:')]
         lines += [f'Mentioned only: {e["cve"]} (advisory text, not a remediation)' for e in result['mention_only']]
-        if len(scopes) > 1 and not product:
-            lines.append(TEXT_KB6)
-        if elsewhere and product:
-            other_only = sorted({e['cve'] for e in elsewhere} - {e.cve for e in (*shown.edges, *shown.disputed)},
-                                key=cve_sort_key)
-            listed = ', '.join(other_only[:5]) + (f' and {len(other_only) - 5} more' if len(other_only) > 5 else '')
-            line = TEXT_OTHER_PRODUCTS if not other_only else TEXT_KB8 if kind == 'cve' else TEXT_KB8_NAMED
-            lines.append(line.format(product=names.get(product, product), cves=listed))
         exit_code = {'found': 0, 'not_observed': 4}.get(status, 3)
         public = {'found': 'complete', 'not_observed': 'unavailable'}.get(status, 'partial')
         lines += named
-        if status == 'not_observed' and shown.disputed:
-            lines.append(TEXT_DISPUTED.format(value=value))
-        elif status == 'not_observed' and shown.superseded_by and not named:
-            lines.append(TEXT_SUPERSEDED.format(value=value))
-        elif status == 'not_observed' and not named:
-            lines.append(f'{value} was not found in the documents checked. That does not mean it has no security '
-                         'updates; these documents do not list it.')
+        lines += closing_text(kind, value, status, full, shown, names[product] if product else None)
         return Outcome(exit_code, public, result, '\n'.join(lines), warnings)
 
     # ------------------------------------------------------------------------------------------ products, components
@@ -479,7 +510,7 @@ class KbService:
         lines += [f'{s["scope_id"]}  {s["display_name"]}  {s["architecture"]}  ({s["mapping"]} mapping)'
                  for s in scopes]
         if len(scopes) > 1 and rev.selected_scope_id is None:
-            lines.append(TEXT_KB6)
+            lines.append(TEXT_CHOOSE)
         return Outcome(0, 'complete', result, '\n'.join(lines))
 
     def components(self, investigation: str, *, product: str | None, files: Iterable[str]) -> Outcome:
@@ -492,7 +523,7 @@ class KbService:
             index = self._checked_index(ws, rev)
             scope_id = product or rev.selected_scope_id
             if scope_id is None:
-                raise _fail('PT-KBC-INPUT', TEXT_KB6)
+                raise _fail('PT-KBC-INPUT', TEXT_CHOOSE)
             if scope_id not in rev.scope_ids:
                 raise _fail('PT-KBC-INPUT', 'that product is not one of the products listed for the lead')
             # Replay retained inventory evidence before publishing a product
@@ -606,10 +637,25 @@ class KbService:
                   'reason': reason}
         return Outcome(4, 'unavailable', result, text)
 
+    def _cve_without_kb(self, index: ReverseIndex, rev: InvestigationRevision, scope: ProductScope,
+                        searched: SearchScope | None) -> Outcome | None:
+        """The answer for a CVE lead without an undisputed current fix row for ``scope``; None for any other lead.
+        Neither a file index nor a file name would change it."""
+        if rev.lead.kind != 'cve':
+            return None
+        look = index.lookup_cve(rev.lead.value, scope=searched, scope_id=scope.scope_id, now=self._now())
+        if look.edges:
+            return None
+        why = 'every current fix row that was found for this CVE and product is disputed' if look.disputed else \
+            'this CVE has no current fix row for this product that could be used'
+        return self._unanswered(rev, 'no KB with a usable fix row', TEXT_NO_KB.format(
+            value=rev.lead.value, product=clean_text(scope.display_name, 200), why=why))
+
     def _resolve_pairs(self, investigation: str, product: str | None, files: Iterable[str], *,
                        _file_index=None, _captures: dict | None = None):
-        """``(revision, resolutions, skipped_rows, files_without_record)``, or ``(revision, Outcome)`` when the
-        offline file index cannot answer. Read-only: the investigation is not advanced."""
+        """``(revision, resolutions, skipped_rows, files_without_record)``, or ``(revision, Outcome)`` when the lead
+        gives no KB for the selected product, the offline file index cannot answer, or no file name is known (in
+        this order). Read-only: the investigation is not advanced."""
         try:
             names = [comp.normalise_name(f) for f in files]
         except ValueError as exc:
@@ -619,15 +665,20 @@ class KbService:
         with self._open() as ws:
             rev = self._get(ws, investigation)
             index = self._checked_index(ws, rev)
+            searched = self._stored_scope(ws, rev, index)
+            scope_id = product or rev.selected_scope_id
+            scope = next((s for s in index.scopes() if s.scope_id == scope_id), None)
+            if scope is not None and scope_id in rev.scope_ids:
+                without_kb = self._cve_without_kb(index, rev, scope, searched)
+                if without_kb is not None:
+                    return rev, without_kb
             if file_index is None or not file_index.available():
                 return rev, self._unanswered(rev, 'file index not available offline', TEXT_PAIRS_E0)
-            scope_id = product or rev.selected_scope_id
             if scope_id is None:
-                raise _fail('PT-KBC-INPUT', TEXT_KB6)
+                raise _fail('PT-KBC-INPUT', TEXT_CHOOSE)
             if scope_id not in rev.scope_ids:
                 raise _fail('PT-KBC-INPUT', 'that product is not one of the products listed for the lead')
             rev = rev.model_copy(update={'selected_scope_id': scope_id})
-            scope = next((s for s in index.scopes() if s.scope_id == scope_id), None)
             if scope is None:
                 raise _fail('PT-KBC-INPUT', 'the selected product mapping is no longer current; repeat the search '
                             'and select the product again before resolving pairs')
@@ -640,7 +691,7 @@ class KbService:
             hints, _ = comp.hints_for(cards, refs, entered, scope_id)
             hints, _ = comp.with_inventory(hints, inventory_hints)
             chosen = sorted({h.basename for h in hints if h.tier in comp.SELECTING_TIERS})
-            kbs = self._lead_kbs(index, rev, self._stored_scope(ws, rev, index))
+            kbs = self._lead_kbs(index, rev, searched)
         if not chosen:
             return rev, self._unanswered(rev, 'no file name', TEXT_KB7)
         covered = scope.family != 'windows-server' and scope.winbindex_key is not None

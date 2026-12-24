@@ -36,7 +36,7 @@ def test_existing_dialog_text_presenter_keeps_the_scoped_outcome_explanation(qtb
         assert dialog.details.toPlainText().startswith(outcomes[0].text)
         if selected_old:
             assert PREFIX in dialog.details.toPlainText() and older.doc_id in dialog.details.toPlainText()
-            assert 'these documents do not list it' not in dialog.details.toPlainText()
+            assert 'No usable row for' not in dialog.details.toPlainText()
             assert outcomes[0].result['edges'] == outcomes[0].result['cards'] == []
         else:
             assert PREFIX not in dialog.details.toPlainText() and len(outcomes[0].result['edges']) == 1

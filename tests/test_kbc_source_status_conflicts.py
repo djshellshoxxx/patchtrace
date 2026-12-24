@@ -16,7 +16,7 @@ from patchtrace.kbcorrelation.store import WorkspaceStore
 pytestmark = pytest.mark.usefixtures('no_sockets')
 CLIENT, ARM = h.PRODUCT_CLIENT, h.PRODUCT_ARM
 PREFIX = 'SOURCE_STATUS_CONFLICT:'
-ABSENT = 'these documents do not list it'
+ABSENT = 'No usable row for'
 
 
 def conflicts(warnings):
@@ -153,7 +153,8 @@ def test_other_products_only_is_said_of_a_cve_without_a_row_for_the_selected_pro
     service, (fix, _negative) = service_of(tmp_path / 'two', cvrf([CLIENT, ARM], others=[second]), values[1])
     out = service.search(h.KB_CLIENT, product=scope_id(fix, ARM))
     assert h.CVE_B in {row['cve'] for row in out.result['not_applicable']}
-    assert f'Microsoft lists {h.CVE_B} {other_products}' in out.text and 'this CVE' not in out.text
+    assert f'{h.KB_CLIENT} has a usable current fix row for {h.CVE_B} {other_products}' in out.text
+    assert 'this CVE' not in out.text
     alone = service.search(h.CVE_B, product=scope_id(fix))
     assert alone.result['edges'] and other_products not in alone.text
 
@@ -163,14 +164,15 @@ def test_many_cves_for_other_products_only_are_named_in_order_and_counted(tmp_pa
     rows = [h.vulnerability(cve, 'T', remediations=[h.remediation(2, h.KB_CLIENT, [CLIENT])]) for cve in reversed(cves)]
     service, (fix,) = service_of(tmp_path, cvrf([CLIENT, ARM], others=rows))
     out = service.search(h.KB_CLIENT, product=scope_id(fix, ARM))
-    assert f'Microsoft lists {", ".join(cves[:5])} and 2 more for other products only.' in out.text
+    named = f'{", ".join(cves[:5])} and 2 more'
+    assert f'{h.KB_CLIENT} has a usable current fix row for {named} for other products only.' in out.text
 
 
 def test_the_disputed_sentence_stays_true_when_the_kb_is_also_mentioned(tmp_path):
     note = h.vulnerability(h.CVE_B, 'note', remediations=[h.remediation(5, f'Known issue {h.KB_CLIENT}', [CLIENT])])
     service, _docs = service_of(tmp_path, cvrf([CLIENT], others=[note]), csaf(not_affected=[CLIENT]))
     out = service.search(h.KB_CLIENT)
-    assert 'Mentioned only:' in out.text and f'Every fix row for {h.KB_CLIENT}' in out.text
+    assert 'Mentioned only:' in out.text and f'found for {h.KB_CLIENT} is disputed.' in out.text
     assert 'appears only' not in out.text + '\n'.join(out.warnings)
 
 

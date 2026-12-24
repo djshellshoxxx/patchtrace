@@ -230,11 +230,55 @@ one `NAMED_SUPERSEDED` line: the first five source ids in lexical order, then th
 characters. The search JSON (`warnings`) and the plain text shared by the CLI and the desktop carry the line of the
 product on screen; an old hit for another product does not add it, and `SOURCE_STATUS_CONFLICT` (B4) follows the same
 rule. When the line is present the text must not say that the documents do not list the KB or CVE, because the named
-document does. Status, exit code, coverage, active rows and cards are unchanged, and ordinary absent results keep
-their wording. A disputed row is labelled "Fix and product status disagree" when a status contradicts it and
-"Revisions disagree" when only competing revisions do. With a selected product, "Microsoft lists this CVE for other
-products only" is said only if a listed CVE has neither a fix row nor a disputed row for that product, and a KB search
-names those CVEs (five, then the exact remaining count); otherwise the text says that rows for other products are left out.
+document does. Status, exit code, coverage, active rows and cards are unchanged. A disputed row is labelled "Fix and
+product status disagree" when a status contradicts it and "Revisions disagree" when only competing revisions do.
+
+**Closing sentences.** The sentences under the rows come from one pure function, `service.closing_text`, over the lookup
+of all products and the lookup on screen (the selected product, or all products again). A *current fix row* is a vendor
+row that import accepted from an active revision: an undisputed edge or a disputed row. Mention-only rows, superseded
+rows and vendor supersedence are not fix rows.
+
+A sentence states what the lookup shows, never what a document lists. Three things that a checked document can contain
+are in no lookup: a row that import rejected or withheld (B3.1, or a CVE that occurs twice), and, when only a replaced
+revision is searched, its CVE entries without a KB and its supersedence statements. An empty lookup therefore means "no
+usable row was found", not "the documents do not list it". The sentences about a missing row say "usable" or "that could
+be used", and the sentences about disputed rows speak of the rows "that this search found". Each sentence is printed
+only if its condition holds:
+
+| Condition | Sentence |
+|---|---|
+| no product selected, several listed; KB lead with undisputed fix rows for at least two | "This update applies to several products. Choose ..." |
+| no product selected, several listed; every other lead or state | "Several products are listed for this search. Choose ..." |
+| undisputed fix rows for other products; CVE lead without a current fix row for the selected one | "In the documents checked, {CVE} has a usable current fix row for other products only." |
+| undisputed fix rows of a KB lead for other products, for CVEs that have no current fix row of this KB for the selected one | the same with "for {CVEs}" (five, then the exact remaining count), then "This search did not look for other KBs." |
+| undisputed fix rows for other products | "Rows for other products are left out of the leads for {product}." |
+| no undisputed fix row for any product; one on screen is disputed | "Every current fix row that this search found for {lead} is disputed. ..." |
+| no undisputed fix row for any product and no fix row on screen, but the lead has a row of any kind, a stated supersedence, or (CVE) a card | "In the documents checked, {lead} has no current fix row [for {product}] that could be used. That does not mean it has no security updates." A supersedence stated for the products on screen is named in the first sentence. |
+| the same, and rows for other products are disputed | also "Every current fix row that this search found for other products is disputed." |
+| no row of any kind, no supersedence, no card, and every requested document was checked | "No usable row for {lead} was found in the documents checked. That does not mean it has no security updates." |
+
+For a selected product this gives the following result. "None" stands for a superseded, mentioned or withheld row and
+for no row at all.
+
+| Selected product | another product has an undisputed fix row | other products have only disputed rows | other products: none |
+|---|---|---|---|
+| undisputed fix row | rows for other products are left out | no sentence | no sentence |
+| disputed row | rows for other products are left out | every row found is disputed | every row found is disputed |
+| none | usable row for other products only (KB lead: "for {CVEs}"), and rows are left out | no current fix row, and every row found for other products is disputed | no current fix row; if the lookup is empty, no usable row was found |
+
+- A KB lookup holds no fix row of another KB. Its text therefore never says for which products a CVE is fixed: a
+  different KB can fix the same CVE for the selected product, and a search for the CVE shows it.
+- An incomplete search prints the same sentences about the rows it has, and never the last one.
+- `tests/test_kbc_search_closing_text.py` checks every sentence against the authored facts for each combination of
+  states of two products (current fix, disputed, superseded, mention only, withheld by import, not listed), with a CVE
+  that another KB fixes, with a CVE that occurs twice and with a supersedence stated for either product, for KB and CVE
+  leads, over all documents and over a replaced revision alone. A new sentence needs its condition there.
+
+**Pair candidates of a CVE lead.** `kb pairs`, `kb plan` and `kb acquire` take the KBs of a CVE lead from the undisputed
+current fix rows of the selected product. If there is none, they answer `unavailable` (exit 4) with the reason "no KB
+with a usable fix row" and say whether the rows that were found are disputed or none could be used. This answer comes
+before "file index not available offline" and before the request for a file name, because neither would help. Without a
+selected product that the lead lists, a missing file index is still the first answer. A KB lead keeps its own KB (B4).
 
 ### B6.2. Supersedence stated by the vendor (2026-12-24)
 
