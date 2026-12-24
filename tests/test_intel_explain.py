@@ -170,14 +170,16 @@ def test_revisions_and_vex_are_listed_and_contradictions_are_kept(project):
 
 
 def test_a_superseded_flag_the_applicability_cannot_see_is_an_unknown(project):
-    # The store marks a revision superseded by a newer stored revision that no longer lists the CVE; applicability
-    # only sees documents that list it. The report says so instead of showing two answers.
+    # The store marks a revision superseded by a newer stored revision that no longer lists the CVE, but the caller
+    # passes only the listing document. The stored flag decides, so the report never shows two answers.
     service, store = project
     add(store, REV1)
     (stored,), _ = store.for_cve(CVE)
     report = build_report(CVE, [dataclasses.replace(stored, superseded=True)], *identities(service))
     assert report.sources[0].superseded is True and report.applicability.sources == (stored.source.sha256,)
     assert any('a newer stored revision no longer lists CVE-2099-10001' in u for u in report.unknowns)
+    assert report.applicability.superseded_sources == (stored.source.sha256,)
+    assert report.applicability.older.resolution == 'unknown' == report.applicability.newer.resolution
 
 
 def test_cwe_profile_is_derived_from_a_named_current_document(project):

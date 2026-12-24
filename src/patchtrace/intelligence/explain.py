@@ -5,7 +5,9 @@ advisories that list the CVE (vendor claims with JSON pointers), the OLD/NEW app
 the rule hypotheses and the search anchors. It adds no claim of its own. Three rules keep it honest:
 
 * Every stored document that lists the CVE is reported, superseded revisions included, so contradictions
-  across revisions and VEX files stay visible. Applicability sees all of them.
+  across revisions and VEX files stay visible. Supersession is decided over every document the caller passes, so a
+  newer revision that no longer lists the CVE supersedes the older claims: they stay visible as superseded evidence
+  and applicability is unknown (KBF-03 section 5).
 * The CWE profile is classified from current documents only. When several are current the one with the
   strongest evidence is used (explicit CWE, then derived, weak, vague, none), then advisories before VEX files,
   then the newest release. The choice is named in the profile's limitations, and a vendor-stated CWE that
@@ -111,7 +113,7 @@ def _cwe_profile(cve: str, current: list[tuple[AdvisoryLike, CVEFact]], others: 
 
 
 def _unknowns(applicability: ApplicabilityReport, profile: CweProfile, hypotheses: HypothesisSet,
-              relevant: Sequence[AdvisoryLike], cve: str) -> tuple[str, ...]:
+              relevant: Sequence[AdvisoryLike], superseded: dict[str, bool], cve: str) -> tuple[str, ...]:
     found = set(hypotheses.unknowns)
     for side in (applicability.older, applicability.newer):
         who = f'{side.side} artifact'
@@ -127,30 +129,38 @@ def _unknowns(applicability: ApplicabilityReport, profile: CweProfile, hypothese
         found.add(f'weakness class: the CWE profile is {profile.status}, so no patch motif is expected')
     if any(a.source.authenticity_state == 'unverified-local-file' for a in relevant):
         found.add('advisory authenticity is unverified: a local file was imported and signatures are not checked')
-    # Store-level supersession counts every stored document; applicability counts only those listing the CVE.
+    # Superseded, yet the newest revision that lists the CVE: what replaced it dropped the CVE.
     local = supersession([a.facts for a in relevant])
     for advisory in relevant:
-        if advisory.superseded and not local[advisory.facts.facts_id]:
+        if superseded[advisory.facts.facts_id] and not local[advisory.facts.facts_id]:
             found.add(f'{_label(advisory)}: a newer stored revision no longer lists {cve}; this older revision is '
-                      'shown, but its statuses are not marked superseded')
+                      'shown as superseded evidence only')
     return tuple(sorted(found))
 
 
 def build_report(cve: str, advisories: Sequence[AdvisoryLike], older: ArtifactIdentity, newer: ArtifactIdentity,
                  *, cancel: threading.Event | None = None) -> IntelligenceReport:
-    """The explain report for ``cve``. ``advisories`` are stored advisories (any listing order); only those that
-    list the CVE are used. Raises ``PT-INTEL-INPUT`` (bad CVE or swapped sides), ``PT-INTEL-NOTFOUND`` (no stored
+    """The explain report for ``cve``. ``advisories`` are stored advisories (any listing order). Pass every one, as
+    ``AdvisoryStore.advisories`` returns them: only those that list the CVE are reported, but the others decide what
+    is superseded. A caller that holds only the listing documents still gets the store's answer through their
+    ``superseded`` flag. Raises ``PT-INTEL-INPUT`` (bad CVE or swapped sides), ``PT-INTEL-NOTFOUND`` (no stored
     advisory lists it) or ``PT-INTEL-CANCEL``."""
     if not isinstance(cve, str) or len(cve) > MAX_CVE_CHARS or CVE_ID.fullmatch(cve) is None:
         raise IntelError('PT-INTEL-INPUT', 'the CVE must look like CVE-YYYY-NNNN')
-    unique = {a.source.sha256: a for a in advisories if a.facts.vulnerability(cve) is not None}
-    relevant = sorted(unique.values(), key=_order)
+    unique = {a.source.sha256: a for a in advisories}
+    relevant = sorted((a for a in unique.values() if a.facts.vulnerability(cve) is not None), key=_order)
     if not relevant:
         raise IntelError('PT-INTEL-NOTFOUND', f'no stored advisory lists {cve}')
     _check(cancel)
-    applicability = resolve(cve, [a.facts for a in relevant], older, newer)
+    documents = [a.facts for a in unique.values()]
+    superseded = supersession(documents)
+    for advisory in unique.values():
+        superseded[advisory.facts.facts_id] |= advisory.superseded
+    applicability = resolve(cve, documents, older, newer, superseded=superseded)
     _check(cancel)
-    current = [a for a in relevant if not a.superseded] or relevant
+    current = [a for a in relevant if not superseded[a.facts.facts_id]]
+    withdrawn = not current
+    current = current or relevant  # the last known vendor text still guides a search; the limitation below says so
     pairs = [(a, a.facts.vulnerability(cve)) for a in current]
     profile = _cwe_profile(cve, pairs, len(relevant) - 1)
     _check(cancel)
@@ -158,13 +168,18 @@ def build_report(cve: str, advisories: Sequence[AdvisoryLike], older: ArtifactId
     anchors = anchors_for(cve, [a.facts for a in current], (older, newer), hypotheses)
     _check(cancel)
     limitations = list(REPORT_LIMITATIONS)
+    if withdrawn:
+        limitations.append(f'no current stored document lists {cve}; its CWE profile, hypotheses and anchors come '
+                           'from superseded revisions only')
     for group in (applicability.limitations, profile.limitations, hypotheses.limitations, anchors.limitations):
         limitations += [item for item in group if item not in limitations]
     return IntelligenceReport(
         cve=cve,
-        sources=tuple(SourceSummary(source=a.source, facts_id=a.facts.facts_id, superseded=a.superseded,
-                                    cves=a.facts.cves(), validation_warnings=len(a.facts.validation.warnings))
+        sources=tuple(SourceSummary(source=a.source, facts_id=a.facts.facts_id,
+                                    superseded=superseded[a.facts.facts_id], cves=a.facts.cves(),
+                                    validation_warnings=len(a.facts.validation.warnings))
                       for a in relevant),
         facts=tuple(a.facts.vulnerability(cve) for a in relevant),
         applicability=applicability, cwe_profile=profile, hypotheses=hypotheses, anchors=anchors,
-        unknowns=_unknowns(applicability, profile, hypotheses, relevant, cve), limitations=tuple(limitations))
+        unknowns=_unknowns(applicability, profile, hypotheses, relevant, superseded, cve),
+        limitations=tuple(limitations))

@@ -340,8 +340,8 @@ def _run_explain(args, cancel) -> int:
     target = _export_target(args.export)
     asserted = {'older': _asserted(args.older_product), 'newer': _asserted(args.newer_product)}
     with _project(args.project) as (service, store):
-        advisories, warnings = store.for_cve(args.cve)
-        if not advisories:
+        advisories, warnings = store.advisories()  # all of them: a revision without the CVE supersedes older claims
+        if not any(a.facts.vulnerability(args.cve) is not None for a in advisories):
             none = {'cve': args.cve, 'report': None, 'export': None}
             if warnings:  # a damaged source may be the one that lists the CVE: not a clean "none"
                 _say(args, command, 'partial', none, warnings, f'No usable stored advisory lists {args.cve}; some '
