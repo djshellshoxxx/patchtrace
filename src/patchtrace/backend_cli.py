@@ -42,7 +42,8 @@ def register(sub, common) -> None:
                           help='function name that must appear in the result (repeatable)')
     selftest.add_argument('--project-dir', type=Path, metavar='DIR',
                           help='new empty project directory (default: under the work directory)')
-    selftest.add_argument('--timeout', type=int, default=3600, help='analysis timeout seconds (10..86400)')
+    selftest.add_argument('--timeout', type=int,
+                          help='analysis timeout seconds (10..86400; default: bundle policy, else 3600)')
     leaf('diagnose', 'run the backend dependency diagnosis with the bundled runtime')
 
 
@@ -196,7 +197,7 @@ def _selftest(args, cancel) -> int:
     from .backend_bundle import BundleError, check_work_dir
     from .cli import CliError
     from .runtime_discovery import check_bundle
-    if not TIMEOUT_RANGE[0] <= args.timeout <= TIMEOUT_RANGE[1]:
+    if args.timeout is not None and not TIMEOUT_RANGE[0] <= args.timeout <= TIMEOUT_RANGE[1]:
         raise CliError(USAGE, '--timeout must be between 10 and 86400 seconds')
     for label, path in (('--older', args.older), ('--newer', args.newer)):
         if not Path(path).is_file():

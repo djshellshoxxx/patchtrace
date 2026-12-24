@@ -270,6 +270,27 @@ def test_selftest_timeout_range(app, pair, capsys, timeout):
     assert code == 2 and '--timeout' in doc['error']
 
 
+@pytest.mark.parametrize('extra, expected', [((), 7200), (('--timeout', '3600'), 3600)],
+                         ids=['bundle-policy', 'explicit-wins'])
+def test_selftest_timeout_follows_bundle_policy_unless_given(app, pair, capsys, fake_engine, extra, expected):
+    policy = app[0] / 'backend' / 'payload' / 'config' / 'runtime-policy.json'
+    policy.parent.mkdir(parents=True)
+    policy.write_text(json.dumps({'schema': 'patchtrace-runtime-policy/1', 'ghidriff_args': ['--no-symbols'],
+                                  'symbol_servers': 'disabled', 'analysis_timeout_s': 7200,
+                                  'timeout_enforced_by': 'process'}), encoding='utf-8')
+    manifest = app[0] / 'backend' / 'manifest.json'
+    data = json.loads(manifest.read_text(encoding='utf-8'))
+    body = policy.read_bytes()
+    data['files'].append({'path': 'config/runtime-policy.json', 'size': len(body),
+                          'sha256': hashlib.sha256(body).hexdigest()})
+    data['files'].sort(key=lambda item: item['path'])
+    manifest.write_text(json.dumps(data), encoding='utf-8')
+    seen = fake_engine()
+    code, doc, err = selftest(capsys, app, pair, *extra)
+    assert code == 0, (doc, err)
+    assert backend.effective_timeout(seen['config']) == expected
+
+
 def test_selftest_without_bundle_exits_2(pair, capsys, tmp_path):
     older, newer = pair
     code, _out, err = run(capsys, 'selftest', '--bundle-dir', str(tmp_path), '--older', str(older),
