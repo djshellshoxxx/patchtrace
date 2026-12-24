@@ -19,8 +19,7 @@ from patchtrace.callgraph.pairing import PairMap
 from patchtrace.callgraph.project_input import read_project_input
 from patchtrace.callgraph.resolver import Resolver
 from patchtrace.enrichment.identity import parse_address
-from patchtrace.intelligence.tools import capa_data
-from patchtrace.intelligence.tools import cli as tools_cli
+from patchtrace.intelligence.tools.store import stored_pair_groups
 from patchtrace.nway import graph
 from patchtrace.nway.series import load, read_raw_matches
 from patchtrace.service import ProjectService
@@ -276,20 +275,20 @@ def test_strings_pairing_mirrors(service):
     assert any('swapped' in n for n in notes)
 
 
-def pair_groups(reader, service, project=None) -> set:
+def pair_groups(service, project=None) -> set:
+    """The groups that `intel-tools pairs` and the Capabilities panel both read."""
     latest = {side: (None, SimpleNamespace(image_base=BASE)) for side in OTHER}
     source = SimpleNamespace(root=service.root, project=project or service.project)
-    return {(g.older_rvas, g.newer_rvas, g.category) for g in reader(source, latest)}
+    return {(g.older_rvas, g.newer_rvas, g.category) for g in stored_pair_groups(source, latest)[0]}
 
 
-@pytest.mark.parametrize('reader', [tools_cli._groups, capa_data._groups], ids=['cli', 'panel'])
-def test_capa_pair_groups_mirror(service, reader):
-    before = pair_groups(reader, service)
+def test_capa_pair_groups_mirror(service):
+    before = pair_groups(service)
     raw_only = {(o, n, c) for o, n, c in before if c in ('unchanged', 'ambiguous')}
     assert raw_only == {((o,), (n,), 'unchanged') for o, n in UNCHANGED} | {(o, n, 'ambiguous') for o, n in GROUPS}
     service.swap_orientation()
     flipped = {'added': 'removed', 'removed': 'added'}
-    assert pair_groups(reader, service) == {(n, o, flipped.get(c, c)) for o, n, c in before}
+    assert pair_groups(service) == {(n, o, flipped.get(c, c)) for o, n, c in before}
 
 
 def callgraph_pairs(service, project=None) -> dict:
@@ -331,8 +330,7 @@ def test_consumers_read_an_identity_less_raw_as_recorded(service):
     assert strings_statuses(service, project)[0] == strings_statuses(service)[0]
     assert any('does not name its two inputs' in n for n in strings_statuses(service, project)[1])
     assert callgraph_pairs(service, project) == callgraph_pairs(service)
-    for reader in (tools_cli._groups, capa_data._groups):
-        assert pair_groups(reader, service, project) == pair_groups(reader, service)
+    assert pair_groups(service, project) == pair_groups(service)
 
 
 @pytest.mark.parametrize('swapped', [False, True], ids=['as-created', 'swapped'])
@@ -345,7 +343,6 @@ def test_consumers_use_nothing_from_a_raw_of_other_inputs(service, swapped):
     statuses, notes = strings_statuses(service, project)
     found = {status for rows in statuses.values() for status, _ in rows.values()}
     assert found == {'added', 'removed', 'modified', 'unknown'} and any('other input files' in n for n in notes)
-    for reader in (tools_cli._groups, capa_data._groups):
-        assert {c for _, _, c in pair_groups(reader, service, project)} == {'added', 'removed', 'modified'}
+    assert {c for _, _, c in pair_groups(service, project)} == {'added', 'removed', 'modified'}
     raw = read_project_input(project, service.root, read_raw_matches).raw
     assert raw.matches is None and raw.status == 'absent' and any('other input files' in n for n in raw.notes)

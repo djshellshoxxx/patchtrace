@@ -717,6 +717,8 @@ class CapabilitiesController(ControllerBase):
                 banner = [TRUNCATED]
         if delta is not None and flags_banner(delta):
             banner.append(flags_banner(delta))
+        if delta is not None:
+            banner += [f'Note: {note}' for note in self.built.assembled.notes]
         state.set_state(model, has_content=content and self.built is not None)
         page = self.panel.changes
         page.banner.setText('\n'.join(banner))

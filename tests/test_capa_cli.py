@@ -2,15 +2,17 @@
 executables that print committed real capa output captured on SYNTHETIC PE pairs. Not live evidence."""
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from test_intel_tools_cli import clean_env, fake_capa, invoke, make_project  # noqa: F401  (clean_env is a fixture)
 
 from patchtrace import cli
-from patchtrace.intelligence.tools import capa_pairs
+from patchtrace.intelligence.tools import capa_data, capa_pairs
 from patchtrace.intelligence.tools import cli as tools_cli
 from patchtrace.models import AnalysisRun, FunctionMatch, FunctionRecord
 from patchtrace.service import ProjectService
@@ -45,6 +47,41 @@ def stored_project(tmp_path, pair='capa-api', matches=CHANGED, analysed=True):
     if analysed:
         add_matches(root, matches)
     return root
+
+
+def keep_raw(root, document) -> Path:
+    """Preserve `document` as the raw output of the project's current run, with its correct recorded hash."""
+    service = ProjectService.open(root)
+    try:
+        path = Path(root) / 'runs' / 'run-1.json'
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(json.dumps(document).encode())
+        run = service.project.runs[-1]
+        run.raw_path, run.raw_sha256 = 'runs/run-1.json', hashlib.sha256(path.read_bytes()).hexdigest()
+        service.save()
+    finally:
+        service.close()
+    return path
+
+
+def raw_table(*pairs) -> dict:
+    return {'matches': {'address_matches': {f'{BASE + old:x}': [[f'{BASE + new:x}', ['BSIM']]] for old, new in pairs}}}
+
+
+def delta(capsys, root, *argv):
+    capsys.readouterr()
+    code, out, err = invoke(capsys, 'delta', str(root), '--json', *argv)
+    return code, json.loads(out), err
+
+
+# Only the changed functions are normalized matches; the unchanged pairs are in the preserved raw file.
+ONE_SIDED = (('env', 'added', [], [0x1030]), ('term', 'removed', [0x104d], []))
+UNCHANGED = ((0x1000, 0x1000), (0x108b, 0x1096))
+
+
+def classes(document) -> dict[str, str]:
+    return {c['rule_id']: c['classification'] for c in document['result']['deltas'][0]['capabilities']
+            if c['change'] != 'unchanged'}
 
 
 def pairs(capsys, root, *argv):
@@ -120,6 +157,94 @@ def test_a_mismatched_pair_is_exit_3(tmp_path, capsys, monkeypatch):
     code, document, _err = pairs(capsys, root)
     assert code == 3 and document['status'] == 'failed' and not document['result']['comparable']
     assert document['result']['reasons']
+
+
+def test_delta_reads_the_unchanged_pairs_of_the_preserved_raw_output(tmp_path, capsys):
+    root = stored_project(tmp_path, matches=ONE_SIDED)
+    keep_raw(root, raw_table(*UNCHANGED))
+    code, document, _err = delta(capsys, root)
+    # The same function on both sides: capa sees the rule only in the newer copy, so the code is not new.
+    assert code == 0 and classes(document)['write file on Windows'] == 'newly-detectable'
+    notes = document['result']['deltas'][0]['notes']
+    assert not any('unavailable' in note for note in notes)
+    assert any('does not name its two inputs' in note for note in notes)   # the reader's own note is kept
+
+
+def test_delta_uses_a_completed_run_without_any_changed_function(tmp_path, capsys):
+    root = stored_project(tmp_path, matches=())
+    keep_raw(root, raw_table(*UNCHANGED))
+    _code, document, _err = delta(capsys, root)
+    assert document['result']['deltas'][0]['pairing'] == 'available'
+    assert classes(document)['write file on Windows'] == 'newly-detectable'
+
+
+@pytest.mark.parametrize('reason', ['does not match its recorded SHA-256', 'matches section must be an object'],
+                         ids=['changed-after-open', 'not-an-object'])
+def test_delta_still_works_when_the_preserved_raw_output_cannot_be_used(reason, tmp_path, capsys, monkeypatch):
+    from patchtrace.nway import series
+    root = stored_project(tmp_path, matches=ONE_SIDED)
+    if 'object' in reason:
+        keep_raw(root, {'matches': []})
+    else:   # opening the project checks the file as well, so it can only differ here when it changed afterwards
+        path, real = keep_raw(root, raw_table(*UNCHANGED)), series.read_raw_matches
+
+        def changed(*args):
+            path.write_bytes(path.read_bytes() + b' ')
+            return real(*args)
+        monkeypatch.setattr(series, 'read_raw_matches', changed)
+    code, document, _err = delta(capsys, root)
+    result = document['result']['deltas'][0]
+    assert code == 0 and result['pairing'] == 'available' and str(tmp_path) not in json.dumps(document)
+    assert classes(document)['write file on Windows'] == 'unknown'
+    [note] = result['notes']
+    assert reason in note and 'unchanged functions are unknown' in note
+
+
+def test_delta_gives_the_reason_when_the_run_kept_no_raw_output(tmp_path, capsys):
+    root = stored_project(tmp_path, matches=ONE_SIDED)
+    _code, document, _err = delta(capsys, root)
+    assert document['result']['deltas'][0]['notes'] == [
+        'current run has no preserved raw output; unchanged functions have no edges']
+
+
+def test_a_delta_without_image_bases_does_not_claim_that_no_analysis_ran(tmp_path, capsys, monkeypatch):
+    from patchtrace.intelligence.tools.store import ToolStore
+    root = stored_project(tmp_path, matches=ONE_SIDED)
+    latest = ToolStore.latest
+
+    def without_base(self, engine, side):
+        found = latest(self, engine, side)
+        return found and (found[0], found[1].model_copy(update={'image_base': None}))
+    monkeypatch.setattr(ToolStore, 'latest', without_base)
+    _code, document, _err = delta(capsys, root)
+    result = document['result']['deltas'][0]
+    assert result['pairing'] == 'unavailable' and not any('completed analysis' in note for note in result['notes'])
+    assert any('image base' in note for note in result['notes'])
+    code, document, err = pairs(capsys, root)
+    assert code == 2 and document['result']['error_code'] == 'PT-TOOL-PAIRING'
+    assert 'image base' in err and 'completed analysis' not in err + json.dumps(document)
+
+
+@pytest.mark.parametrize('document,note', [
+    (None, 'current run has no preserved raw output; unchanged functions have no edges'),
+    ({'functions': {}}, 'raw output has no matches section; unchanged functions have no edges'),
+    ({'old_meta': {'Executable SHA256': 'd' * 64}, 'new_meta': {'Executable SHA256': 'e' * 64}, **raw_table()},
+     'raw output names other input files than this project; its matches are not used and unchanged functions have no '
+     'edges')], ids=['no-raw', 'no-matches', 'other-inputs'])
+def test_the_pair_reader_says_why_unchanged_pairs_are_missing(document, note, tmp_path, capsys):
+    root = stored_project(tmp_path)
+    if document is not None:
+        keep_raw(root, document)
+    code, found, _err = pairs(capsys, root)
+    assert code == 0 and found['status'] == 'complete' and note in found['result']['notes']
+    _code, out, _err = invoke(capsys, 'pairs', str(root))
+    assert f'note: {note}'[:180] in out
+    service = ProjectService.open(root)
+    try:
+        assembled = capa_data.assemble(capa_data.read_stored(service, service.project), False)
+    finally:
+        service.close()
+    assert assembled.notes == (note,) and note in assembled.delta.notes
 
 
 def test_text_output_lists_counts_and_rows(tmp_path, capsys):
