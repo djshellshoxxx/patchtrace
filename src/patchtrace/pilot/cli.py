@@ -33,7 +33,7 @@ from .collect import CONFIG, NO_RUN, collect
 from .contracts import LEAD_CLASSES, CveContext, Lead, PilotAssessment, ReviewAction
 from .limits import PilotError
 from .review import LeadReview
-from .why import CHANNEL_LABELS, FOOTER, Explainer
+from .why import CHANNEL_LABELS, FOOTER, Explainer, disputed_copy
 
 DEFAULT_SHOWN = 20  # leads per list unless --limit says otherwise (0 = all)
 MAX_CVE_CHARS = 24
@@ -240,6 +240,8 @@ def _context_lines(context: CveContext | None, leads: Sequence[Lead], reviews: M
              f'changed, no fit {n.queue}']
     if context.gate in report.GATE_BANNERS:
         lines.append(f'  {report.GATE_BANNERS[context.gate]}')
+    if note := disputed_copy(context):
+        lines.append(f'  {note}')
     if context.confounding.state == 'yes':
         lines.append(f'  {report.window_text(len(context.confounding.cves))}')
     return [*lines, *_listing(leads, reviews)] if leads else lines

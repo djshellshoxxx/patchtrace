@@ -24,6 +24,7 @@ from ...kbcorrelation.wiring import IntelligenceRules
 from ...persistence import strict_json
 from ..contracts import MAX_SOURCES, ApplicabilitySummary, ChannelStatus
 from ..limits import Budget, PilotError
+from ..why import RETAINED_COPY, RETAINED_DISPUTES
 from . import advisory
 
 MAX_ROWS = 1000
@@ -43,14 +44,11 @@ NO_LOCALITY = ('Retained advisory fields do not establish binary applicability, 
 CSAF_FIRST = ('Retained KB context also lists this CVE; stored CSAF takes precedence, including negative, '
               'conflicting and withdrawn statements. Repeated vendor text adds no independent support.')
 OTHER_CWE = 'A retained CSAF card states another CWE for this CVE; the CVRF card is used.'
-OTHER_COPY = 'A retained KB context names this CVE without a usable advisory card: {reason}.'
 # Why a context names a CVE and has no card for it, the most telling first. The left column is what
 # `kbcorrelation.context.build_bundle` writes among its unknowns; only the CVE id is taken from such a line.
 # A context covers the documents, product and KB selected for it, so no reason may say more than that: the
 # CVE can have an undisputed fix for another product or KB in the same documents.
-DISPUTED = 'every vendor fix row for the selected documents and product is disputed'
-KB_DISPUTED = 'a vendor fix row for the selected KB is disputed'
-ROW_CONFLICT = 'the retained documents disagree about a vendor fix row'
+DISPUTED, KB_DISPUTED, ROW_CONFLICT = RETAINED_DISPUTES
 NO_ROW = 'there is no current vendor fix row for the selected documents and product'
 _NO_CARD = (('every vendor fix row', DISPUTED),
             ('row is disputed', KB_DISPUTED),
@@ -421,7 +419,7 @@ class ProjectAdvisorySource:
             notes = advisory._assumption_notes(result.applicability, assume_applies)
             result = replace(result, gate=advisory.cve_gate(result.applicability, assumed=assume_applies))
         if reason := self.snapshot.no_card(cve):
-            notes = (*notes, OTHER_COPY.format(reason=reason))
+            notes = (*notes, RETAINED_COPY.format(reason=reason))
         return replace(result, limitations=advisory._bounded_notes((*notes, *result.limitations,
                                                                    *self.snapshot.warnings)))
 

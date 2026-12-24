@@ -25,7 +25,15 @@ from .contracts import (
     PilotAssessment,
 )
 from .review import LeadReview, ReviewKey, pinned_first
-from .why import CHANNEL_LABELS, FOOTER, ORIGIN_WORDS, VERIFICATION_WORDS, Explainer, kind_label
+from .why import (
+    CHANNEL_LABELS,
+    FOOTER,
+    ORIGIN_WORDS,
+    VERIFICATION_WORDS,
+    Explainer,
+    disputed_copy,
+    kind_label,
+)
 
 # ---- the sweep ---------------------------------------------------------------------------------------------------
 
@@ -137,6 +145,8 @@ def _context(context: CveContext) -> Context:
     banners = []
     if context.gate in GATE_TEXT:
         banners.append(GATE_TEXT[context.gate].format(cve=clip(context.cve, 24)))
+    if note := disputed_copy(context):
+        banners.append(note)
     if context.confounding.state == 'yes':
         banners.append(WINDOW.format(n=len(context.confounding.cves)))
     kev = KEV_SHORT[context.kev.state]

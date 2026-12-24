@@ -21,7 +21,7 @@ from patchtrace import cli
 from patchtrace.enrichment.storage import EnrichmentStore
 from patchtrace.intelligence.storage import AdvisoryStore
 from patchtrace.kev import store as kev_store
-from patchtrace.pilot import keys, read_model
+from patchtrace.pilot import keys, read_model, report
 from patchtrace.pilot.limits import PilotError
 from patchtrace.pilot.service import localize
 from patchtrace.service import ProjectService
@@ -306,6 +306,32 @@ def test_a_stored_csaf_gate_keeps_precedence_over_a_dispute_in_the_retained_cont
     import_csaf(service)
     context = next(c for c in gathered(service, named=(A,)).contexts if c.cve == A)
     assert context.gate == 'applies' and any(DISPUTED in line for line in context.limitations)
+
+
+@pytest.mark.parametrize('retained', ['disputed', 'undisputed', 'no row'])
+def test_the_ranked_lists_show_a_dispute_beside_a_gate_that_applies(service, retained, capsys):
+    """Leads that fit an advisory carry no other caution, so the reader of the list alone must see the dispute."""
+    if retained == 'disputed':
+        disputed(service)
+    elif retained == 'undisputed':
+        retain(service, cvrf([CLIENT]))
+    else:
+        retain(service, cvrf([SERVER]), csaf(fixed=[CLIENT], cve=B), scope_id=scope_id(doc(csaf(fixed=[CLIENT]))))
+        assert captured(service).left_out == ((A, NO_ROW),)
+    import_csaf(service)
+    assessment = ranked(service)
+    assert next(c.gate for c in assessment.cves if c.cve == A) == 'applies'
+    banners = next(c.banners for c in read_model.contexts_of(assessment) if c.cve == A)
+    exported = report.to_markdown(assessment).split(f'## `{A}`')[1].split('\n### ')[0]
+    root = service.root
+    service.close()
+    assert cli.main(['pilot', 'leads', str(root)]) == 0
+    listed = capsys.readouterr().out.split(f'\n{A} ')[1].split('\n\n')[0]
+    note = f'A retained KB context names this CVE without a usable advisory card: {DISPUTED}.'
+    if retained == 'disputed':
+        assert banners == (note,) and f'\n> {note}\n' in exported and f'\n  {note}\n' in listed
+    else:
+        assert banners == () and 'retained KB context' not in exported + listed
 
 
 def test_many_missing_cves_are_counted_in_bounded_lines(service):

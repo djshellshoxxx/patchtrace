@@ -249,4 +249,8 @@ advisory covers:
 
 When another context or the CSAF store does cover the CVE, its context records the
 disagreement among its limitations. A gate from stored CSAF is not changed by it: that
-advisory was matched to these two files, and the retained context was not.
+advisory was matched to these two files, and the retained context was not. The gate
+`applies` is the only one that puts no caution above its leads. When the retained context
+holds the vendor fix as disputed (reasons 1, 2 and 5), the same sentence therefore also
+stands above the ranked list of that CVE in `pilot leads`, in the Markdown export and
+among the desktop's context banners. It moves no lead, class or rank.
