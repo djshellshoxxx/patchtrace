@@ -1,5 +1,5 @@
-"""SPEC-51 7.1/7.4: a certificate table that is there but cannot be read completely is never 'Not signed', and the
-result that says so is partial (so it is not cached). Synthetic PEs only."""
+"""SPEC-51 7.1/7.4: a certificate table that is there but cannot be read completely is never 'Not signed', and
+the result that says so is partial (so it is not cached). Synthetic PEs only."""
 from __future__ import annotations
 
 import struct
@@ -70,7 +70,7 @@ def grown(data: bytes, extra: int) -> bytes:
 def test_parsing_that_stops_after_a_good_entry_says_so(tmp_path):
     data, info = two_entries()
     data = grown(data, len(data) - info['second'])
-    assert [s.structure for s in metadata(tmp_path, data).signatures] == ['ok', 'malformed']   # both entries read
+    assert [s.structure for s in metadata(tmp_path, data).signatures] == ['ok', 'malformed']  # both read
     cut = metadata(tmp_path, damaged(info['second'], 3, data))
     assert [(s.index, s.structure, s.warnings) for s in cut.signatures] == [
         (0, 'ok', ()), (1, 'malformed', ('signature_table_unreadable',))]
@@ -126,7 +126,7 @@ def test_a_failing_signature_stage_of_an_unsigned_file_stays_not_signed(tmp_path
 
 
 @pytest.mark.parametrize('cut', ['optional-header', 'directories'])
-def test_a_header_that_ends_before_the_directory_entry_does_not_say_whether_there_is_a_signature(tmp_path, cut):
+def test_a_header_that_ends_before_the_directory_entry_does_not_say_if_there_is_a_signature(tmp_path, cut):
     optional = struct.unpack_from('<I', SIGNED, 0x3C)[0] + 24
     data = SIGNED[:optional + (40 if cut == 'optional-header' else 120)]
     meta = metadata(tmp_path, data)

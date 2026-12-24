@@ -263,8 +263,8 @@ def decide(atoms: Sequence[Atom], groups: Sequence[SourceGroup], nodes: Mapping 
 
 
 def _observation_hints(atoms: Iterable[Atom]) -> list[str]:
-    """What the one-sided observations of a row say: a source has no partner for the function, or the ladder keeps it in
-    a group because several partners are possible or because another function may contain it."""
+    """What the one-sided observations of a row say: a source has no partner for the function, or the ladder
+    keeps it in a group because several partners are possible or because another function may contain it."""
     return sorted({f'ladder-group:{a.step}' if a.source == 'pt-ladder' and a.step in GROUP_KINDS else
                    f'one-sided-by:{a.source}' for a in atoms})
 

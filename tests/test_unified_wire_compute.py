@@ -247,7 +247,8 @@ def test_the_ladders_limits_are_counted_in_the_limitations_and_its_groups_are_at
     grouped = dataclasses.replace(done, groups=duplicates, limits_hit=(('neighbour-cap', 3), ('block-cap', 1)))
     output = ladder_output(grouped, ir.older, ir.newer)
     assert output.limitations == ('ladder-limit-block-cap:1', 'ladder-limit-neighbour-cap:3')
-    assert sorted(a.step for a in output.atoms if a.step in ('duplicate', 'icf')) == ['duplicate'] * 2 + ['icf'] * 2
+    grouped = sorted(a.step for a in output.atoms if a.step in ('duplicate', 'icf'))
+    assert grouped == ['duplicate'] * 2 + ['icf'] * 2
 
 
 # --- the row flags -----------------------------------------------------------------------------------------------------------------

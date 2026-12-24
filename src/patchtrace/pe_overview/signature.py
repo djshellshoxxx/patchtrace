@@ -95,9 +95,10 @@ class _Parsed:
 
 def verify_embedded(reader: VerifiedArtifactReader, overview: PeOverview,
                     cancel: Callable[[], bool] | None = None, limits: Limits = DEFAULT_LIMITS) -> tuple[SignatureInfo, ...]:
-    """Every embedded signature of `reader`, nested ones flattened after their parent. An empty result means that the
-    file has no certificate table; a part of the table that cannot be read is one more `malformed` item. Never raises
-    for file content; on cancellation the signatures read so far are returned without a digest verdict."""
+    """Every embedded signature of `reader`, nested ones flattened after their parent. An empty result means
+    that the file has no certificate table; a part of the table that cannot be read is one more `malformed`
+    item. Never raises for file content; on cancellation the signatures read so far are returned without a
+    digest verdict."""
     table = overview.certificates
     if table is None or not table.present or not table.entries:
         return unread_signatures(overview)
@@ -116,8 +117,9 @@ def verify_embedded(reader: VerifiedArtifactReader, overview: PeOverview,
 
 
 def unread_signatures(overview: PeOverview) -> tuple[SignatureInfo, ...]:
-    """What the headers alone say: nothing without a certificate table, one `malformed` item for a table that is there
-    and gave no entry, one `unread` item when the headers end before the directory entry of the table."""
+    """What the headers alone say: nothing without a certificate table, one `malformed` item for a table that
+    is there and gave no entry, one `unread` item when the headers end before the directory entry of the
+    table."""
     if overview.status == 'not_pe':
         return ()
     entry = overview.directory('Security')
@@ -409,7 +411,7 @@ def _ranges(ctx: Ctx, overview: PeOverview) -> list[tuple[int, int]] | None:
     table = overview.certificates
     if table is None or overview.size_of_headers is None or overview.sections is None \
             or overview.optional_magic not in ('PE32', 'PE32+') \
-            or table.file_offset + table.size > overview.size:  # a cut table: its size says no longer where it starts
+            or table.file_offset + table.size > overview.size:  # a cut table: its size is no use
         return None
     pointer = ctx.read(0x3C, 4)
     if len(pointer) < 4:

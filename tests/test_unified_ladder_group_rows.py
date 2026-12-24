@@ -1,5 +1,5 @@
-"""A-29 follow-up (SPEC-31 04 s7, 05 s1.3): the functions that the ladder keeps in a group (`duplicate`, `icf`,
-`inlined-into`, `outlined-from`) get a row that says why they are not paired. Synthetic only."""
+"""A-29 follow-up (SPEC-31 04 s7, 05 s1.3): the functions that the ladder keeps in a group (`duplicate`,
+`icf`, `inlined-into`, `outlined-from`) get a row that says why they are not paired. Synthetic only."""
 from __future__ import annotations
 
 import sys
@@ -40,8 +40,10 @@ def handlers(third: str, shift: int = 0) -> list[dict]:
 
 
 VALIDATE = [('test_rr', 'ECX', 'ECX'), ('mov_ri', 'EAX', 0x1234), ('add_ri', 'EAX', 5), ('jcc', 'Z', 'x'),
-            ('mov_ri', 'EDX', 0x4321), ('sub_ri', 'EDX', 9), ('xor_rr', 'ECX', 'ECX'), ('mov_rr', 'EAX', 'EDX'),
-            ('label', 'x'), ('mov_ri', 'EBX', 0x5555), ('add_ri', 'EBX', 7), ('mov_rr', 'EAX', 'EBX'), ('ret',)]
+            ('mov_ri', 'EDX', 0x4321), ('sub_ri', 'EDX', 9), ('xor_rr', 'ECX', 'ECX'),
+            ('mov_rr', 'EAX', 'EDX'),
+            ('label', 'x'), ('mov_ri', 'EBX', 0x5555), ('add_ri', 'EBX', 7), ('mov_rr', 'EAX', 'EBX'),
+            ('ret',)]
 HOST = [('cmp_ri', 'ECX', 6), ('jcc', 'A', 'x2'), ('mov_ri', 'EAX', 0x99),
         *[('add_ri', 'EAX', i) for i in range(1, 12)], ('label', 'x2')]
 APART = [*BASE_FUNCTIONS, function(0x1200, VALIDATE, name='validate_len', sym=SYM),
@@ -111,7 +113,7 @@ def test_a_group_member_never_contests_and_is_not_called_one_sided():
     assert reason_text(to_match(row, {}, 'a' * 64, 'b' * 64)).startswith('A unique tier A key')
 
 
-# --- the adapter alone -------------------------------------------------------------------------------------------------
+# --- the adapter alone --------------------------------------------------------------------------------------
 
 class _Table:
     def __init__(self, rows):
@@ -132,9 +134,11 @@ def test_only_the_exclusive_members_become_rows_and_externals_are_counted():
     older = reader((0x10, NORMAL, 0, 'host'), (0x20, NORMAL, 0, 'f'), (0x30, EXTERNAL, 0, 'ext'))
     newer = reader((0x40, NORMAL, 0, 'host'), (0x50, NORMAL, 0, 'g'), (0x60, NORMAL, 0, 'h'))
     pair = CorrPair(0, 0, 'P03', 'P03-name-exact', 'A', 'F-PT-NAMES', 'E-NAME', 1)
-    groups = (CorrGroup('icf', (1, 2), (1,), 'alias-fold-changed'), CorrGroup('outlined-from', (0,), (2,), 'blocks:3'))
+    groups = (CorrGroup('icf', (1, 2), (1,), 'alias-fold-changed'),
+              CorrGroup('outlined-from', (0,), (2,), 'blocks:3'))
     corr = Correspondence(pairs=(pair,), groups=groups, older_only=(), newer_only=(), status='complete',
-                          stop_reason=None, passes_completed=(), limits_hit=(), stats=(), older_rva=(0x10, 0x20, 0x30),
+                          stop_reason=None, passes_completed=(), limits_hit=(), stats=(),
+                          older_rva=(0x10, 0x20, 0x30),
                           newer_rva=(0x40, 0x50, 0x60))
     out = ladder_output(corr, older, newer)
     assert [(a.older_rva, a.newer_rva, a.step) for a in out.atoms if a.step != 'P03-name-exact'] == [
@@ -142,4 +146,5 @@ def test_only_the_exclusive_members_become_rows_and_externals_are_counted():
     assert sorted((n.side, n.rva) for n in out.nodes) == [
         ('newer', 0x40), ('newer', 0x50), ('newer', 0x60), ('older', 0x10), ('older', 0x20)]
     assert out.limitations == ('ladder-leftovers-not-shown:external:1',)
-    assert [r.decision for r in decide(out.atoms, ())] == ['matched', 'older-only', 'newer-only', 'newer-only']
+    decisions = [r.decision for r in decide(out.atoms, ())]
+    assert decisions == ['matched', 'older-only', 'newer-only', 'newer-only']

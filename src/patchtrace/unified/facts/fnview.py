@@ -84,8 +84,9 @@ class FnView:
 
     @cached_property
     def entry(self) -> tuple[int, int] | None:
-        """Where the function is entered: (block ordinal, non-NOP instructions of that block in front of the entry), or
-        None when no instruction starts at the entry. The entry need not be the first block nor a block start."""
+        """Where the function is entered: (block ordinal, non-NOP instructions of that block in front of the
+        entry), or None when no instruction starts at the entry. The entry need not be the first block nor a
+        block start."""
         index = self.index_of.get(self.rva)
         if index is None:
             return None

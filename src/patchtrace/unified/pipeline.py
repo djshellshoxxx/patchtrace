@@ -655,7 +655,7 @@ def _decompile(request: UnifiedRequest, pairs: tuple[tuple[int, int], ...], canc
             return texts, 'timeout', records
         except UnifiedError as exc:
             return texts, exc.reason or 'extract-failed', records
-        except Exception as exc:  # noqa: BLE001 - memory, files: the first result is complete without the texts
+        except Exception as exc:  # noqa: BLE001 - memory, files: the first result needs no texts
             return texts, _skip_reason(exc, cancel), records
         try:
             records[side] = dict(output.records)
@@ -667,8 +667,8 @@ def _decompile(request: UnifiedRequest, pairs: tuple[tuple[int, int], ...], canc
 
 
 def _skip_reason(exc: Exception, cancel: threading.Event) -> str:
-    """The slug of a failure in the optional second phase, never its message (01 s6). A cancel is raised: it ends the
-    run."""
+    """The slug of a failure in the optional second phase, never its message (01 s6). A cancel is raised: it
+    ends the run."""
     code = exc.code if isinstance(exc, UnifiedError) else None
     if code == 'PT-UNIFIED-CANCEL' or cancel.is_set():
         raise fail('PT-UNIFIED-CANCEL', 'cancelled') from None
@@ -726,8 +726,8 @@ def _decompile_stage(started: float, pairs, texts, reason: str | None) -> tuple[
 
 def _judge_again(request: UnifiedRequest, report: WorkerReport, texts, request_path: Path, staged: Path,
                  private: Path, cancel, emit, runner, limits, registry) -> tuple[WorkerReport, str, int | None]:
-    """Second worker call: the result in `staged` is read back and the pairs with a text on both sides are judged
-    again."""
+    """Second worker call: the result in `staged` is read back and the pairs with a text on both sides are
+    judged again."""
     refacts = write_refacts(private / 'refacts.json', pairs=report.refacts, texts=texts)
     again = WorkerRequest.model_validate_json(request_path.read_text(encoding='utf-8')).model_copy(
         update={'refacts': refacts, 'report_path': str(private / 'report-refacts.json')})
@@ -769,15 +769,16 @@ def execute(request: UnifiedRequest, cancel: threading.Event | None = None,
             stage, notes = _decompile_stage(began, report.refacts, texts, reason)
             decompile_ms = stage.duration_ms
             if reason is None and any(o in texts['older'] and n in texts['newer'] for o, n in report.refacts):
-                try:    # on a copy: a call that fails or is killed halfway leaves the complete first result as it is
+                try:  # on a copy: a call that fails or is killed halfway leaves the first result as it is
                     second = store.new_staging_dir(request.root, request.plan.run_id)
                     shutil.copytree(staged, second, dirs_exist_ok=True)
-                    report, tail, peak = _judge_again(request, report, texts, request_path, second, private, cancel,
-                                                      emit, runner, limits, registry)
+                    report, tail, peak = _judge_again(request, report, texts, request_path, second, private,
+                                                      cancel, emit, runner, limits, registry)
                     staged, second = second, staged
-                except Exception as exc:  # noqa: BLE001 - any failure but a cancel costs the second pass only (05 s5)
+                except Exception as exc:  # noqa: BLE001 - costs the second pass only (05 s5)
                     reason, records = _skip_reason(exc, cancel), {}
-                    stage = StageRecord(stage='decompile', status='failed', duration_ms=decompile_ms, reason=reason)
+                    stage = StageRecord(stage='decompile', status='failed', duration_ms=decompile_ms,
+                                        reason=reason)
                     notes = (f'decompile-skipped:{reason}',)
             notes = (*notes, *_store_decomp(staged, records, limits))
             if notes:

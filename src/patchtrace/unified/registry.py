@@ -159,9 +159,10 @@ PASSES: tuple[PassSpec, ...] = (
 # token (`2147483648U`, `16L`, `0.1f` and octal `010` are no longer equal to `2147483648`, `16`, `0.1`, `8`), long
 # unparsable literals hash instead of truncating at 40 characters, and with IR present COS-PSEUDO/1 also needs EH-EQ
 # `equal` or `absent` (an unreadable unwind state no longer corroborates a benign change).
-# C2 3 / UNCH/1 2 / COS-ADDR/1 2 / COS-LAYOUT/1 3 (2026-12-24, entry points): no structural proof without corresponding entry
-# points. The same blocks and edges entered at another block (do-while -> while) were proved cosmetic, and equal bytes
-# entered elsewhere unchanged; the entry is now a `cfg` delta, or `unmapped` when it cannot be compared.
+# C2 3 / UNCH/1 2 / COS-ADDR/1 2 / COS-LAYOUT/1 3 (2026-12-24, entry points): no structural proof without
+# corresponding entry points. The same blocks and edges entered at another block (do-while -> while) were
+# proved cosmetic, and equal bytes entered elsewhere unchanged; the entry is now a `cfg` delta, or `unmapped`
+# when it cannot be compared.
 # arbiter 3 (2026-12-24, D-32/L-39): a row accepted on tier B evidence alone keeps and names its two corroborating
 # atoms; version 2 named the strongest atom of each component, which can share one class, and could cut the witness.
 # ghidriff-adapter 2 (2026-12-24, 06 s10 item 3): the function a correction leaves without a counterpart is a one-sided
@@ -171,8 +172,8 @@ PASSES: tuple[PassSpec, ...] = (
 # datamap 4 / C4 2 (2026-12-24, 05 s2.7 rule 5(i)): a callee pair that the call graph derived from one caller
 # alone is no evidence about that caller. `getB` -> `getA` was paired from the retargeted call and then proved
 # the call unchanged.
-# arbiter 4 (2026-12-24, A-29): a function that the ladder keeps in a group has the hint `ladder-group:<kind>`, not
-# `one-sided-by:pt-ladder`: the ladder saw possible partners or a possible host.
+# arbiter 4 (2026-12-24, A-29): a function that the ladder keeps in a group has the hint
+# `ladder-group:<kind>`, not `one-sided-by:pt-ladder`: the ladder saw possible partners or a possible host.
 CHANNEL_VERSIONS: tuple[tuple[str, int], ...] = (
     ('C0', 1), ('C1', 2), ('C2', 3), ('C3', 1), ('C4', 2), ('C4n', 1), ('C5', 1), ('C5t', 1), ('C6', 1),
     ('C8', 1),

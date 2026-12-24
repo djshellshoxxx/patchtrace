@@ -1,6 +1,6 @@
-"""SPEC-31 05 s5: the on-demand decompile and the second judging pass (S3b) are optional. When either fails, the
-complete first result is kept, unchanged, and the result says that this step did not run. A cancel still ends the
-run. The extractor is the fake one of tests/unified_wire_support.py; everything is synthetic."""
+"""SPEC-31 05 s5: the on-demand decompile and the second judging pass (S3b) are optional. When either fails,
+the complete first result is kept, unchanged, and the result says that this step did not run. A cancel still
+ends the run. The extractor is the fake one of tests/unified_wire_support.py; everything is synthetic."""
 from __future__ import annotations
 
 import threading
@@ -36,7 +36,8 @@ FAILURES = {
 
 
 @pytest.mark.parametrize('failure', FAILURES)
-def test_a_failing_second_pass_keeps_the_complete_first_result_and_says_so(project, tmp_path, monkeypatch, failure):  # noqa: F811
+def test_a_failing_second_pass_keeps_the_first_result_and_says_so(
+        project, tmp_path, monkeypatch, failure):  # noqa: F811
     place_gzfs(project)
     plain = pipeline.execute(pipeline.prepare(project, options(tmp_path, decompile=False)))
     raised, reason = FAILURES[failure]
@@ -60,20 +61,22 @@ def test_a_failing_second_pass_keeps_the_complete_first_result_and_says_so(proje
     assert staged_dirs(project) == []
 
 
-def test_a_worker_child_that_dies_in_the_second_pass_costs_the_second_pass_only(project, tmp_path):  # noqa: F811
+def test_a_worker_child_that_dies_in_the_second_pass_costs_only_that_pass(project, tmp_path):  # noqa: F811
     place_gzfs(project)
 
     def runner(argv, **kwargs):
         if any(str(a).endswith('request-refacts.json') for a in argv):
-            kwargs['timeout_seconds'] = 0.05                               # the child is killed at its deadline
+            kwargs['timeout_seconds'] = 0.05  # the child is killed at its deadline
         return run_process(argv, **kwargs)
 
-    report = pipeline.run_unified(project, options(tmp_path, texts=SHOWN, isolate=True, timeout_s=300, runner=runner))
+    report = pipeline.run_unified(project, options(tmp_path, texts=SHOWN, isolate=True, timeout_s=300,
+                                                   runner=runner))
     assert report.status == 'ok' and keep_same(project)[2].verdict == 'review'
     assert 'decompile-skipped:worker-deadline' in report.limitations and staged_dirs(project) == []
 
 
-@pytest.mark.parametrize('raised', [BudgetExhausted('PT-UNIFIED-CANCEL', 'Cancelled'), OSError('interrupted read')])
+@pytest.mark.parametrize('raised', [BudgetExhausted('PT-UNIFIED-CANCEL', 'Cancelled'),
+                                    OSError('interrupted read')])
 def test_a_cancel_in_the_second_pass_still_ends_the_run(project, tmp_path, monkeypatch, raised):  # noqa: F811
     place_gzfs(project)
     cancel, first = threading.Event(), pipeline.run_request
@@ -106,7 +109,7 @@ def test_an_interrupt_in_the_second_pass_leaves_no_directory(project, tmp_path, 
     assert staged_dirs(project) == []
 
 
-def test_a_decompile_that_runs_out_of_memory_keeps_the_first_result(project, tmp_path, monkeypatch):  # noqa: F811
+def test_a_decompile_out_of_memory_keeps_the_first_result(project, tmp_path, monkeypatch):  # noqa: F811
     place_gzfs(project)
 
     def oom(*args, **kwargs):
@@ -119,7 +122,7 @@ def test_a_decompile_that_runs_out_of_memory_keeps_the_first_result(project, tmp
     assert stage(report, 'decompile').status == 'failed'
 
 
-def test_a_failed_second_pass_never_replaces_a_committed_decompile(project, tmp_path, monkeypatch):  # noqa: F811
+def test_a_failed_second_pass_replaces_no_committed_decompile(project, tmp_path, monkeypatch):  # noqa: F811
     place_gzfs(project)
     done = pipeline.run_unified(project, options(tmp_path, texts=SHOWN))
     committed = {p.name: p.read_bytes() for p in done.directory.iterdir()}

@@ -130,18 +130,20 @@ class Correspondence:
                     native=(('reason', item.reason[:120]),), ref=hints)
 
     def group_members(self, side: Literal['older', 'newer']) -> Iterator[tuple[int, CorrGroup]]:
-        """The functions of one side that a group keeps out of every pair, with their group, in no order. The host of
-        an `inlined-into` or `outlined-from` group is no member: it has its own pair."""
+        """The functions of one side that a group keeps out of every pair, with their group, in no order. The
+        host of an `inlined-into` or `outlined-from` group is no member: it has its own pair."""
         host_kind = 'outlined-from' if side == 'older' else 'inlined-into'
         for group in self.groups:
             if group.kind != host_kind:
-                yield from ((fid, group) for fid in (group.older_fids if side == 'older' else group.newer_fids))
+                fids = group.older_fids if side == 'older' else group.newer_fids
+                yield from ((fid, group) for fid in fids)
 
     def member_atom(self, side: Literal['older', 'newer'], fid: int, group: CorrGroup) -> Atom:
-        """The one-sided observation of one group member: a leftover atom whose step is the group kind. `native` says
-        what the group is: its size, or the address of the host."""
+        """The one-sided observation of one group member: a leftover atom whose step is the group kind.
+        `native` says what the group is: its size, or the address of the host."""
         if group.kind in ('inlined-into', 'outlined-from'):
-            host = (self.newer_rva[group.newer_fids[0]] if side == 'older' else self.older_rva[group.older_fids[0]])
+            host = (self.newer_rva[group.newer_fids[0]] if side == 'older'
+                    else self.older_rva[group.older_fids[0]])
             what = ('host', f'{host:#x}')
         else:
             what = ('members', f'{len(group.older_fids)} older, {len(group.newer_fids)} newer')

@@ -2,10 +2,10 @@
 in, and a `Correspondence` over two real sidecars coming out as the `AdapterOutput` the arbiter takes.
 
 Fusion never sees function ids, only RVAs: the atoms of sources `pt-ladder` and `pt-bytes` (one per pair, with the pass,
-tier and evidence class of the pair) and the display names of the paired functions. A function that the ladder does not
-pair is a one-sided observation with a reason: a leftover, or a member of a group (`duplicate`, `icf`, `inlined-into`,
-`outlined-from`). A group is never a `SourceGroup`: that would take its functions away from the pairs of other sources.
-Imports and externals have no rows; `limitations` counts them.
+tier and evidence class of the pair) and the display names of the paired functions. A function that the ladder
+does not pair is a one-sided observation with a reason: a leftover, or a member of a group (`duplicate`,
+`icf`, `inlined-into`, `outlined-from`). A group is never a `SourceGroup`: that would take its functions away
+from the pairs of other sources. Imports and externals have no rows; `limitations` counts them.
 """
 from __future__ import annotations
 
@@ -47,9 +47,9 @@ def _node(side: str, reader: IrReader, fid: int) -> NodeRecord:
 def ladder_output(corr: Correspondence, older: IrReader, newer: IrReader, *, anchors_skipped: int = 0,
                   budget: Budget | None = None) -> AdapterOutput:
     """Atoms, names and limitations of one ladder run. A `partial` run (deadline or cancel) names its stop reason: it is
-    a degrading limitation, so the result is `partial` too. Leftovers and group members of kind `function` or `thunk`
-    become one-sided tier-W atoms with a node each (A-29: an IR-only result shows them as `older-only`/`newer-only`
-    rows); imports and externals are only counted."""
+    a degrading limitation, so the result is `partial` too. Leftovers and group members of kind `function` or
+    `thunk` become one-sided tier-W atoms with a node each (A-29: an IR-only result shows them as
+    `older-only`/`newer-only` rows); imports and externals are only counted."""
     ledger = Ledger()
     if corr.status == 'partial':
         ledger.flag(f'ladder-partial:{corr.stop_reason}')

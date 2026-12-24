@@ -7,8 +7,8 @@ every edge of an old block must map, through that pairing, to an edge of the pai
 A conditional branch may be inverted only by the closed table JZ/JNZ, JB/JAE, JBE/JA, JL/JGE, JLE/JG, JS/JNS, JO/JNO,
 JP/JNP with the successors swapped; a terminating unconditional JMP to the fall-through block may be added or removed.
 Branch operands whose edges are verified count as `mapped` targets; anything else is a `cfg` delta (never cosmetic).
-The entry points must correspond too: the same blocks and edges entered at another block are another function (a bound
-check that moved in front of the first write turns do-while into while and changes nothing else).
+The entry points must correspond too: the same blocks and edges entered at another block are another function
+(a bound check that moved in front of the first write turns do-while into while and changes nothing else).
 """
 from __future__ import annotations
 
@@ -170,9 +170,10 @@ def _check_block(old: FnView, new: FnView, bo: int, bn: int, to: int | None, tn:
 
 
 def _check_entry(old: FnView, new: FnView, mapping: dict[int, int], out: CfgResult) -> None:
-    """No proof without corresponding entry points (05 s2.5). Entry blocks that are not paired with each other are a
-    `cfg` delta, which blocks every proof. An entry that no instruction starts at, or that lies at another place inside
-    the paired block, is `unmapped`: no evidence either way, so no claim, but no proof either."""
+    """No proof without corresponding entry points (05 s2.5). Entry blocks that are not paired with each other
+    are a `cfg` delta, which blocks every proof. An entry that no instruction starts at, or that lies at
+    another place inside the paired block, is `unmapped`: no evidence either way, so no claim, but no proof
+    either."""
     at_old, at_new = old.entry, new.entry
     if at_old is not None and at_new is not None:
         if mapping.get(at_old[0]) != at_new[0]:
