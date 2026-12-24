@@ -16,12 +16,14 @@ The README records defaults of 3,600 seconds, 11 points, and 24,000 characters. 
 
 `Allow Ghidriff symbol-server lookups` is disabled by default. Enabling it permits the backend’s symbol retrieval feature to contact servers. This setting governs that feature; it does not isolate external processes from the network.
 
-Experimental: the tooltip registry describes an environment allowlist setting and additional environment-variable names to retain. The allowlist is documented as off by default pending local validation. Rejected passthrough names include PYTHONPATH, PYTHONHOME, LD_PRELOAD, and names ending in _OPTIONS.
+`Restrict backend environment to an allowlist` is on by default. Ghidriff, Ghidra and Java then receive only a fixed list of environment variables, so tokens and other variables are left out. Proxy and certificate variables are passed only when symbol-server lookups are allowed. If you saved the setting as off, it stays off. For an external installation, starting PatchTrace with `PATCHTRACE_CHILD_ENV=inherit` turns the allowlist off even when the setting is on. A bundled backend always uses the allowlist.
 
-> UNVERIFIED: availability of those experimental environment controls in your packaged release.
+`Environment passthrough` holds extra variable names to keep while the allowlist is on, separated by commas. Use it when a corporate proxy or JDK setup needs another variable. Names that start with PYTHON, LD_ or DYLD_, names that end in _OPTIONS, BASH_ENV and ENV are rejected.
+
+> UNVERIFIED: the allowlist limits variables, not network access. A native Windows qualification of the allowlist is not recorded here.
 
 Provider kind, endpoint, model, and request credential are entered in the interpretation preview. Credentials are not saved.
 
-Planned: user-configurable worker count and theme selection are described as future work in the core UI specification. Later framework plans require separate release verification.
+The theme is chosen under `View → Theme`, not in Setup. There is no worker-count setting.
 
-Sources: `README.md;` `docs/specs/ui.md;` `src/patchtrace/tooltips.py.`
+Sources: `README.md;` `docs/specs/ui.md;` `src/patchtrace/tooltips.py;` `src/patchtrace/backend.py.`
