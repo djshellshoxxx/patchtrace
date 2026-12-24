@@ -112,7 +112,7 @@ def test_search_text_states_the_unknown_order(tmp_path):
     assert (out.exit, out.result['edges']) == (4, []) and [d['kb'] for d in out.result['disputed']] == [NEW]
     assert having(UNKNOWN, out.warnings) and having(UNKNOWN, out.text.splitlines())
     assert out.result['disputed'][0]['label'] == 'Revisions disagree'
-    assert 'do not list it' not in out.text
+    assert 'No usable row for' not in out.text
 
 
 def test_equal_csaf_revisions_keep_one_head_and_say_that_it_is_not_an_order():

@@ -103,7 +103,7 @@ def test_a_superseded_only_kb_names_the_newer_update_beside_the_negative_answer(
     assert (out.exit, out.status, out.result['edges']) == (4, 'unavailable', [])
     assert [s['product'] for s in out.result['superseded_by']] == ['Example OS 24H2 x64']
     assert f'SUPERSEDED_BY: {FEB} (vendor-stated)' in out.text and 'no current fix row' in out.text
-    assert 'do not list it' not in out.text
+    assert 'No usable row for' not in out.text
 
 
 def test_the_superseded_sentence_stays_true_beside_a_mention_or_an_older_fix_row(tmp_path):
@@ -116,7 +116,7 @@ def test_the_superseded_sentence_stays_true_beside_a_mention_or_an_older_fix_row
     assert any(w.startswith('SUPERSEDED:') for w in second.warnings)
     for out in (first, second):
         assert out.exit == 4 and f'{JAN} has no current fix row' in out.text
-        assert 'only as an update' not in out.text and 'do not list it' not in out.text
+        assert 'only as an update' not in out.text and 'No usable row for' not in out.text
 
 
 def test_csaf_rows_carry_no_invented_supersedence():

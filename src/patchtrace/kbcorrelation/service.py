@@ -98,13 +98,13 @@ TEXT_KB8 = 'In the documents checked, {value} has a usable current fix row for o
 TEXT_KB8_NAMED = ('In the documents checked, {value} has a usable current fix row for {cves} for other '
                   'products only. This search did not look for other KBs.')
 TEXT_OTHER_PRODUCTS = 'Rows for other products are left out of the leads for {product}.'
-TEXT_DISPUTED = ('Every current fix row for {value} in the documents checked is disputed. The statements '
-                 'contradict each other, so no row is presented as a fix.')
-TEXT_OTHER_DISPUTED = 'Every current fix row for other products is disputed.'
+TEXT_DISPUTED = ('Every current fix row that this search found for {value} is disputed. The statements contradict '
+                 'each other, so no row is presented as a fix.')
+TEXT_OTHER_DISPUTED = 'Every current fix row that this search found for other products is disputed.'
 TEXT_NO_FIX = ('In the documents checked, {value} has no current fix row{where} that could be used{why}. '
                'That does not mean it has no security updates.')
-TEXT_NOT_FOUND = ('{value} was not found in the documents checked. That does not mean it has no security '
-                  'updates; these documents do not list it in a row that could be used.')
+TEXT_NO_ROW = ('No usable row for {value} was found in the documents checked. That does not mean it has no '
+               'security updates.')
 TEXT_NO_KB = ('{value} gives no KB for {product}, so there is no pair candidate. In the documents checked, '
               '{why}. Search a KB itself to look for its files.')
 TEXT_KB13 = ('Advisory context is attached. It records what the vendor states and which checks could not be made; '
@@ -224,8 +224,9 @@ def closing_text(kind: str, value: str, status: str, full: Lookup, shown: Lookup
     ``full`` is the lookup for every product and ``shown`` the one for the selected ``product`` (its name), or
     ``full`` again when none is selected. A current fix row is a vendor row that import accepted from an
     active revision: an edge, or a disputed row when a statement contradicts it. A sentence claims only what
-    these rows show. A KB lookup holds no fix row of another KB, so its text never says for which products a
-    CVE is fixed."""
+    these rows show, not what a document lists: a row that import withheld, or a CVE without a KB in a replaced
+    revision, is in no lookup. A KB lookup holds no fix row of another KB, so its text never says for which
+    products a CVE is fixed."""
     lines = []
     if product is None and len(full.scopes) > 1:
         applies = kind == 'kb' and len({e.scope_id for e in full.edges}) > 1
@@ -240,7 +241,7 @@ def closing_text(kind: str, value: str, status: str, full: Lookup, shown: Lookup
         lines.append(TEXT_OTHER_PRODUCTS.format(product=product))
     if full.edges:
         return lines
-    # From here on every current fix row of any product, if there is one, is disputed.
+    # From here on every current fix row that the search found for any product, if there is one, is disputed.
     if shown.disputed:
         lines.append(TEXT_DISPUTED.format(value=value))
     elif full.disputed or full.mention_only or full.superseded or full.superseded_by or full.cards:
@@ -249,7 +250,7 @@ def closing_text(kind: str, value: str, status: str, full: Lookup, shown: Lookup
         if full.disputed:
             lines.append(TEXT_OTHER_DISPUTED)
     elif status == 'not_observed':  # only when every requested document was checked
-        lines.append(TEXT_NOT_FOUND.format(value=value))
+        lines.append(TEXT_NO_ROW.format(value=value))
     return lines
 
 

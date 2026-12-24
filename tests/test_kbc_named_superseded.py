@@ -187,7 +187,7 @@ def test_service_explains_selected_old_hit_without_a_false_document_negative(tmp
     assert out.result['edges'] == out.result['cards'] == []
     assert len(named(out)) == 1 and named(out)[0] in out.text
     assert out.result['warnings'] == out.warnings and older.doc_id in out.text
-    assert 'these documents do not list it' not in out.text
+    assert 'No usable row for' not in out.text
     with WorkspaceStore(service.root, clock=Clock()) as store:
         saved = store.current_revision(out.result['investigation_id'])
         assert any(w == named(out)[0] for w in saved.warnings)
@@ -221,7 +221,9 @@ def test_ordinary_active_and_absent_service_results_keep_their_presentation(tmp_
     assert (active.exit, active.status, len(active.result['edges'])) == (0, 'complete', 1)
     assert (absent.exit, absent.status, absent.result['edges']) == (4, 'unavailable', [])
     assert named(active) == named(absent) == []
-    assert 'these documents do not list it' in absent.text and PREFIX not in active.text + absent.text
+    assert absent.text.splitlines()[1:] == ['No usable row for KB9999 was found in the documents checked. '
+                                            'That does not mean it has no security updates.']
+    assert PREFIX not in active.text + absent.text
 
 
 @pytest.mark.parametrize('lead', [OLD_KB, CVE])
@@ -245,4 +247,4 @@ def test_actual_headless_cli_keeps_exit_and_evidence_while_explaining_named_sour
         assert value['warnings'] == value['result']['warnings']
     else:
         assert PREFIX in proc.stdout and older.doc_id in proc.stdout
-        assert 'these documents do not list it' not in proc.stdout
+        assert 'No usable row for' not in proc.stdout

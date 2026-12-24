@@ -16,7 +16,7 @@ from patchtrace.kbcorrelation.store import WorkspaceStore
 pytestmark = pytest.mark.usefixtures('no_sockets')
 CLIENT, ARM = h.PRODUCT_CLIENT, h.PRODUCT_ARM
 PREFIX = 'SOURCE_STATUS_CONFLICT:'
-ABSENT = 'these documents do not list it'
+ABSENT = 'No usable row for'
 
 
 def conflicts(warnings):
@@ -172,7 +172,7 @@ def test_the_disputed_sentence_stays_true_when_the_kb_is_also_mentioned(tmp_path
     note = h.vulnerability(h.CVE_B, 'note', remediations=[h.remediation(5, f'Known issue {h.KB_CLIENT}', [CLIENT])])
     service, _docs = service_of(tmp_path, cvrf([CLIENT], others=[note]), csaf(not_affected=[CLIENT]))
     out = service.search(h.KB_CLIENT)
-    assert 'Mentioned only:' in out.text and f'Every current fix row for {h.KB_CLIENT}' in out.text
+    assert 'Mentioned only:' in out.text and f'found for {h.KB_CLIENT} is disputed.' in out.text
     assert 'appears only' not in out.text + '\n'.join(out.warnings)
 
 
