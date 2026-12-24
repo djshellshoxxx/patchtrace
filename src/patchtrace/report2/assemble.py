@@ -34,6 +34,7 @@ _ABSENT = {
     'advisories': 'Advisories not included: none were fetched or supplied.',
     'leads': 'Leads not included: no lead input was supplied.',
 }
+NO_RANKING = 'Change ranking not included: no current ranking was supplied to this export.'
 _NAMES = {'engine_evidence': 'Cross-engine evidence', 'series': 'Series context', 'unified_result': 'Unified result reference',
           'build_facts': 'Build facts', 'symbols': 'Symbol mode', 'advisories': 'Advisories', 'leads': 'Leads'}
 
@@ -141,7 +142,8 @@ def build_report(snapshot: dict, *, include_code: bool, include_notes: bool, sec
     data['change_ranking'] = _ranking(data['change_ranking'])
     found = _with_policy(sections, profile)
     notes = [_addresses(_clean(u, profile.name == 'share'), profile.urls) for u in sections.unknowns]
-    unknowns = [*_absent_notes(found, dict(sections.excluded)), *(text.normalize_text(u, max_chars=text.CAP_NAME) for u in notes)]
+    unknowns = [*_absent_notes(found, dict(sections.excluded)), *([] if data['change_ranking'] else [NO_RANKING]),
+                *(text.normalize_text(u, max_chars=text.CAP_NAME) for u in notes)]
     present = sorted([k for k in SECTION_KEYS if found[k] is not None]
                      + (['change_ranking'] if data['change_ranking'] is not None else []))
     return Report2(

@@ -281,3 +281,12 @@ Section 7.3 item 6 caps `matches` at 10000 rows, and 7.6 caps a report at 20 MiB
 v1 is unchanged except for the text of its refusal, which now names Report v2. Measured on synthetic projects (4 shared
 cores): 10,000 pairs, all three v2 formats written in 3 to 4 s (13.3, 15.3 and 3.3 MiB); 16,000 pairs, all three written in
 5 s with 6000 matches left out, v1 refused. The 2 s of 7.6 are not reached.
+
+### A-13: the command line exports the stored ranking (2026-12-24)
+
+`patchtrace export` passes the current ranking of the default profile (`pipeline.load_default`, with the profile name and
+digest) to v1 and v2, as the desktop does; before, `change_ranking` was always null there. A ranking that is stale, computed by
+an older algorithm, incomplete, unreadable or made with other settings is not exported. The reason goes to the `warnings`
+of the command output (v1 has no field for it) and in v2 also to `unknowns`. A v2 report without `change_ranking`, from any
+caller, says `Change ranking not included: no current ranking was supplied to this export.` The command only reads: it does
+not create the enrichment tables.
