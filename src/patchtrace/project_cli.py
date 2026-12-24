@@ -336,27 +336,32 @@ def _runs(args: Namespace, cancel: threading.Event) -> int:
 
 # --- import-json --------------------------------------------------------------------------------------------
 
-def superseded_report(saved, project) -> tuple[dict[str, Any], list[str]]:
-    """The additive result field and the warning for analyst state a new result replaced; empty when there was none.
-    `project` holds the new result: its size decides whether one import can apply the saved file."""
-    if saved is None:
-        return {}, []
+def import_advice(saved, project) -> tuple[str, bool]:
+    """What to say after the path of a saved document, for the CLI and the desktop alike, and whether one import takes
+    any entry. `project` holds the new result: its size decides whether one import can apply the document."""
     from .corrections_exchange import import_capacity
     entries, capacity = saved.corrections + saved.reviewed_matches, import_capacity(project)
+    if not capacity:
+        return ('. "patchtrace corrections import" cannot apply that file, because it does not accept a project '
+                'snapshot over 16 MiB; repeat by hand the corrections and reviews you still need'), False
+    parts = ('edited copies with fewer entries each, corrections before reviews, and repeat by hand an entry that is '
+             'refused alone')
     if entries <= capacity:  # an upper bound: what the import applies makes the project larger
-        apply = ('; to apply them to the new relations (if that is refused with PT-CORR-LIMIT, import edited copies with '
-                 'fewer entries each, corrections before reviews): '
-                 f'patchtrace corrections import PROJECT PROJECT/{saved.path}')
-    elif capacity:
-        apply = ('. "patchtrace corrections import" cannot apply that file as it stands: at this project size one import '
-                 f'takes at most {capacity} entries (corrections plus reviewed relations) and the file has {entries}. '
-                 'Import edited copies with fewer entries each, corrections before reviews')
-    else:
-        apply = ('. "patchtrace corrections import" cannot apply that file, because it does not accept a project '
-                 'snapshot over 16 MiB; repeat by hand the corrections and reviews you still need')
+        return (f'; to apply them to the new relations (if that is refused with PT-CORR-LIMIT, import {parts}): '
+                f'patchtrace corrections import PROJECT PROJECT/{saved.path}'), True
+    return ('. "patchtrace corrections import" cannot apply that file as it stands: at this project size one import '
+            f'takes at most {capacity} entries (corrections plus reviewed relations) and the file has {entries}. '
+            f'Import {parts}'), True
+
+
+def superseded_report(saved, project) -> tuple[dict[str, Any], list[str]]:
+    """The additive result field and the warning for analyst state a new result replaced; empty when there was none.
+    `project` holds the new result."""
+    if saved is None:
+        return {}, []
     return {'superseded_corrections': asdict(saved)}, [
         f'{saved.corrections} manual correction(s) and {saved.reviewed_matches} reviewed relation(s) were not carried '
-        f'over to the new result. They are saved in {saved.path}{apply}']
+        f'over to the new result. They are saved in {saved.path}{import_advice(saved, project)[0]}']
 
 
 def _import_json(args: Namespace, cancel: threading.Event) -> int:

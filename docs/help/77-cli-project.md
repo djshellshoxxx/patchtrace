@@ -102,7 +102,7 @@ A refused file exits 2 and leaves the project unchanged. Examples: `PT-SCHEMA: n
 An import replaces every relationship of the project. If you corrected or reviewed some of them, those corrections and reviews are saved first and a warning on stderr says how many there were and where they are:
 
 ```
-warning: 1 manual correction(s) and 1 reviewed relation(s) were not carried over to the new result. They are saved in runs/e9fb6030-344c-42b4-81b1-38fe8cc30f69/superseded-corrections.json; to apply them to the new relations (if that is refused with PT-CORR-LIMIT, import edited copies with fewer entries each, corrections before reviews): patchtrace corrections import PROJECT PROJECT/runs/e9fb6030-344c-42b4-81b1-38fe8cc30f69/superseded-corrections.json
+warning: 1 manual correction(s) and 1 reviewed relation(s) were not carried over to the new result. They are saved in runs/e9fb6030-344c-42b4-81b1-38fe8cc30f69/superseded-corrections.json; to apply them to the new relations (if that is refused with PT-CORR-LIMIT, import edited copies with fewer entries each, corrections before reviews, and repeat by hand an entry that is refused alone): patchtrace corrections import PROJECT PROJECT/runs/e9fb6030-344c-42b4-81b1-38fe8cc30f69/superseded-corrections.json
 ```
 
 With `--json` the same text is in `warnings`, and the result has `superseded_corrections` with `corrections`, `reviewed_matches`, `path` and `sha256`. See [patchtrace corrections](79-cli-corrections.md).
