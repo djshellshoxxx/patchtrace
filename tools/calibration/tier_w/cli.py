@@ -179,6 +179,7 @@ def _pairs(args, layout: Layout) -> Result:
     coverage = sidecar.coverage
     without_pairs = sorted({c.file_name for c in catalogues} - set(coverage.files_with_pairs))
     return OK, {'catalogues': len(stored), 'without_pairs': without_pairs,
+                'without_pairs_count': len(without_pairs),     # run_local lets numbers through, never the names
                 'pairs': len(sidecar.pairs), 'binaries': len(sidecar.binaries),
                 'classes': len(coverage.classes), 'complete': coverage.complete,
                 'missing': list(coverage.missing), 'excluded_builds': sum(sidecar.exclusions.values())}

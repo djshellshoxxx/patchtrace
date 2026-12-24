@@ -24,6 +24,6 @@ The README records defaults of 3,600 seconds, 11 points, and 24,000 characters. 
 
 Provider kind, endpoint, model, and request credential are entered in the interpretation preview. Credentials are not saved.
 
-The theme is chosen under `View → Theme`, not in Setup. There is no worker-count setting.
+The theme is chosen under `View → Theme`, not in Setup. Setup has no worker-count setting. How many secondary engines run at the same time (1 or 2) is set with `Parallel engines` in the `Engines` tab of the [Engine evidence panel](21-engine-evidence-panel.md).
 
 Sources: `README.md;` `docs/specs/ui.md;` `src/patchtrace/tooltips.py;` `src/patchtrace/backend.py.`

@@ -216,6 +216,22 @@ def test_unwritable_receipt_stops_the_run_before_the_inputs(tmp_path, lock, no_i
     assert 'receipt' in refused(final(tmp_path, lock), capsys)
 
 
+@pytest.mark.skipif(os.name == 'nt', reason='Windows cannot open a folder to sync it')
+@pytest.mark.parametrize('spent', [False, True], ids=['before-the-receipt', 'after-the-receipt'])
+def test_a_corpus_folder_that_cannot_be_flushed(tmp_path, lock, no_inputs, monkeypatch, capsys, spent):
+    """Found before the receipt it costs nothing; found after it, the error says that the SHA is gone."""
+    real = os.fsync
+
+    def fsync(fd):
+        if os.path.samestat(os.fstat(fd), os.stat(tmp_path / 'corpus')) and bool(receipts(tmp_path)) == spent:
+            raise OSError(5, 'Input/output error')
+        real(fd)
+
+    monkeypatch.setattr(os, 'fsync', fsync)
+    error = refused(final(tmp_path, lock), capsys)
+    assert 'Input/output error' in error and ('spent' in error) is spent and len(receipts(tmp_path)) == spent
+
+
 @pytest.mark.parametrize('form', [(), ('--locked-form',)])
 def test_completed_final_run_names_its_receipt_and_cannot_repeat(tmp_path, lock, monkeypatch, capsys, form):
     seen = []

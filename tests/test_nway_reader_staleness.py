@@ -43,15 +43,19 @@ def series_of(root, builds, capsys, *extra):  # noqa: F811
     return root / 'series.json'
 
 
+def without_reader_version(path):
+    document = json.loads(path.read_text(encoding='utf-8'))
+    document.pop('raw_reader', None)
+    path.write_text(json.dumps(document), encoding='utf-8')
+    return path
+
+
 def by_the_old_reader(root, builds, capsys, monkeypatch, *extra):  # noqa: F811
     """What the version before the orientation fix wrote: every table as recorded, no reader version, no note."""
     with monkeypatch.context() as patch:
         patch.setattr(store, 'raw_orientation', lambda *_: 'forward')
         path = series_of(root, builds, capsys, *extra)
-    document = json.loads(path.read_text(encoding='utf-8'))
-    document.pop('raw_reader', None)
-    path.write_text(json.dumps(document), encoding='utf-8')
-    return path
+    return without_reader_version(path)
 
 
 def chains(path):
@@ -79,6 +83,41 @@ def test_a_series_the_old_reader_made_over_a_swapped_pair_is_stale_until_it_is_m
 
     assert create(capsys, builds[:3], root)[0] == 0
     assert chains(path) == [[(0x1100, 'g'), (0x2100, 'g'), (0x3000, None)]] and stale(path).reasons == ()
+
+
+@pytest.mark.parametrize('swapped', [2, 0], ids=['the-pair-after-its-end', 'the-pair-before-its-start'])
+def test_a_chain_that_stops_at_an_affected_pair_is_stale(builds, tmp_path, capsys, monkeypatch, swapped):  # noqa: F811
+    """The old reader also missed real hops: no saved hop lies in the affected pair, and the chain is too short."""
+    root = tmp_path / 's'
+    root.mkdir()
+    addresses = ['1000', '2000', '3000', '4000']
+    for i in range(3):
+        older, newer = (i + 1, i) if i == swapped else (i, i + 1)
+        ProjectService.create(builds[older], builds[newer], 'pair', root / f'pair-{i}').close()
+        import_pair(root / f'pair-{i}', [], matches={'address_matches': {addresses[older]: [[addresses[newer], TYPES]]}})
+        if i == swapped:
+            with ProjectService.open(root / f'pair-{i}') as opened:
+                opened.swap_orientation()
+    with monkeypatch.context() as patch:
+        patch.setattr(store, 'raw_orientation', lambda *_: 'forward')
+        assert create(capsys, builds, root)[0] == 0
+    path = without_reader_version(root / 'series.json')
+    whole = [(int(a, 16), None) for a in addresses]
+    assert chains(path) == [whole[:3] if swapped else whole[1:]] and stale(path).pairs == {swapped}
+    assert jrun(['series', 'chains', path], capsys)[1]['result']['chains'][0]['stale'] is True
+    assert [r.stale for r in view(path).rows] == [True]
+    assert create(capsys, builds, root)[0] == 0
+    assert chains(path) == [whole] and [r.stale for r in view(path).rows] == [False]
+
+
+def test_a_chain_is_stale_exactly_when_a_stale_pair_touches_one_of_its_builds():
+    pairs = [PairBuilder(HASHES[i], HASHES[i + 1]) for i in range(5)]
+    for i in (1, 2):
+        pairs[i].one(fn('f', 0x1000 + i, 'a'), fn('f', 0x1001 + i, 'b'))
+    [chain], _ = graph.extract_chains(HASHES[:6], [p.build() for p in pairs])
+    assert [n.ordinal for n in chain.nodes] == [1, 2, 3]
+    marked = [i for i in range(5) if store.Staleness(frozenset({i}), False, ('x',)).chain_stale(chain, 5)]
+    assert marked == [0, 1, 2, 3]
 
 
 def test_an_old_series_over_pairs_that_were_never_swapped_stays_current(builds, tmp_path, capsys, monkeypatch):  # noqa: F811
@@ -230,3 +269,21 @@ def test_a_series_whose_every_pair_is_affected_is_stale_as_a_whole(builds, tmp_p
     loaded = view(path)
     assert stale(path).pairs == {0, 1} and len(loaded.rows) == 1
     assert loaded.state == 'stale' and loaded.message.count(OLD_READER) == 2
+
+
+def test_a_cancelled_load_reads_no_further_raw_document(builds, tmp_path, capsys, monkeypatch):  # noqa: F811
+    """Each preserved raw may be 100 MiB, so an old series must notice the cancellation between two pairs."""
+    root = tmp_path / 's'
+    pair_1_2(root, builds, FORWARD, swapped=False)
+    path = by_the_old_reader(root, builds, capsys, monkeypatch)
+    cancel, read = threading.Event(), []
+
+    def slow(target, _project):
+        read.append(target.name)
+        cancel.set()
+        return True
+
+    monkeypatch.setattr(store, '_read_the_same_before', slow)
+    with pytest.raises(NwayError, match='PT-NWAY-CANCEL'):
+        vm.load_view(path, DiskPairReader(), cancel)
+    assert len(read) == 1
