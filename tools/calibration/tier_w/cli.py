@@ -26,7 +26,15 @@ from ..contracts import Binary, ContractError, CorpusManifest, load_manifest
 from . import catalogue as CAT
 from . import fetch as FE
 from . import pairs as PA
-from .contracts import CATALOGUE_LIMIT, DOC_LIMIT, PairsDoc, load_catalogue, load_pairs
+from .contracts import (
+    CATALOGUE_LIMIT,
+    DOC_LIMIT,
+    SYMBOL_MAP_LIMIT,
+    PairsDoc,
+    load_catalogue,
+    load_pairs,
+    load_symbol_map,
+)
 from .paths import (
     BLOCKED,
     CANCELLED,
@@ -184,11 +192,20 @@ def _pdb(layout: Layout, pe: Path) -> tuple[Path, str, str, int]:
     return layout.pdb(name, FE.guid_age(guid, age)), name, guid, age
 
 
+def _pdb_problem(pdb: Path, guid: str, age: int) -> tuple[str, str] | None:
+    """(outcome, detail) unless `pdb` is the one its image names: fetch-plan lists what symbols cannot use."""
+    if not pdb.is_file():
+        return 'missing_pdbs', 'not stored'
+    reason = FE._identity_mismatch(pdb, guid, age)
+    return ('rejected_pdbs', reason) if reason else None
+
+
 def _fetch_plan(args, layout: Layout) -> Result:
     manifest, sidecar = _generation(layout, args.corpus_id)
     planned = FE.plan_binaries(sidecar, manifest.model_dump(mode='json'))
     held = set(corpus.verify(manifest, layout.root)['ok'])
-    missing, pdbs, downloads, problems = [], 0, [], []
+    pdbs: Counter = Counter()
+    missing, downloads, problems = [], [], []
     for binary, item in zip(manifest.binaries, planned, strict=True):
         pe = corpus.binary_path(layout.root, binary)
         if binary.id not in held:
@@ -196,16 +213,16 @@ def _fetch_plan(args, layout: Layout) -> Result:
             downloads.append((item.url, pe))
             continue
         try:
-            target, *identity = _pdb(layout, pe)
+            target, name, guid, age = _pdb(layout, pe)
         except (TierWError, ArtifactBytesError) as exc:
             problems.append(f'{binary.id}: {exc}'[:MESSAGE_MAX])
             continue
-        if not target.is_file():
-            pdbs += 1
-            downloads.append((FE.pdb_url(*identity), target))
+        if problem := _pdb_problem(target, guid, age):
+            pdbs[problem[0]] += 1
+            downloads.append((FE.pdb_url(name, guid, age), target))
     return OK, {'planned': len(planned), 'missing': len(missing), 'missing_bytes': sum(missing),
-                'missing_pdbs': pdbs, 'disk_needed': FE.disk_needed(missing, pdb_cap_bytes()),
-                'problems': problems[:MAX_PROBLEMS],
+                'missing_pdbs': pdbs['missing_pdbs'], 'rejected_pdbs': pdbs['rejected_pdbs'],
+                'disk_needed': FE.disk_needed(missing, pdb_cap_bytes()), 'problems': problems[:MAX_PROBLEMS],
                 'downloads': [{'url': url, 'path': path.relative_to(layout.root).as_posix()}
                               for url, path in downloads]}
 
@@ -219,10 +236,8 @@ def _export(layout: Layout, binary: Binary) -> tuple[str, str]:
         return 'mismatched', 'the stored file does not hash to the manifest'
     try:
         pdb, _name, guid, age = _pdb(layout, pe)
-        if not pdb.is_file():
-            return 'missing_pdbs', 'not stored'
-        if reason := FE._identity_mismatch(pdb, guid, age):
-            return 'rejected_pdbs', reason
+        if problem := _pdb_problem(pdb, guid, age):
+            return problem
         export_msf(pe, pdb, layout)
     except (TierWError, ArtifactBytesError, ValueError) as exc:  # MSF, PE and pydantic errors are ValueErrors
         return 'failed', str(exc)
@@ -250,6 +265,17 @@ def _symbols(args, layout: Layout) -> Result:
 
 # ---- status and guard (s12) ------------------------------------------------------------------------------
 
+def _mapped(layout: Layout, sha256: str) -> bool:
+    """Whether a stored map loads and describes this image; a damaged map is no map."""
+    for path in (layout.symbols(sha256, producer) for producer in PRODUCERS):
+        try:
+            if path.is_file() and load_symbol_map(read_bytes(path, SYMBOL_MAP_LIMIT)).image.sha256 == sha256:
+                return True
+        except TierWError:
+            continue
+    return False
+
+
 def _status(args, layout: Layout) -> Result:
     out = {'catalogues': len(list((layout.base / 'catalogue').glob('*.json'))),
            'cancel': FE.cancelled(layout), 'pairs': 0, 'maps': 0,
@@ -257,8 +283,7 @@ def _status(args, layout: Layout) -> Result:
     if layout.manifest(args.corpus_id).exists() or layout.pairs(args.corpus_id).exists():
         manifest, _sidecar = _generation(layout, args.corpus_id)
         held = corpus.verify(manifest, layout.root)
-        maps = sum(any(layout.symbols(b.sha256, p).is_file() for p in PRODUCERS) for b in manifest.binaries)
-        out.update(pairs=len(manifest.pairs), maps=maps,
+        out.update(pairs=len(manifest.pairs), maps=sum(_mapped(layout, b.sha256) for b in manifest.binaries),
                    binaries={'planned': len(manifest.binaries), 'verified': len(held['ok']),
                              'missing': len(held['missing']), 'mismatched': len(held['mismatch'])})
     return OK, out
@@ -266,9 +291,12 @@ def _status(args, layout: Layout) -> Result:
 
 def _guard(args, layout: Layout) -> Result:
     manifest = _manifest(layout, args.corpus_id) if layout.manifest(args.corpus_id).exists() else None
-    problems = corpus.guard(REPO_ROOT, manifest)
-    return (PARTIAL if problems else OK), {'findings': len(problems),
-                                           'problems': [p[:MESSAGE_MAX] for p in problems[:MAX_PROBLEMS]]}
+    findings = corpus.guard(REPO_ROOT, manifest)
+    notes = [] if manifest else ['this corpus id has no manifest: the repository was not compared with the '
+                                 'hashes of its binaries']
+    problems = [text[:MESSAGE_MAX] for text in (*notes, *findings)]
+    return (PARTIAL if problems else OK), {'manifest_checked': manifest is not None,
+                                           'findings': len(findings), 'problems': problems[:MAX_PROBLEMS]}
 
 
 HANDLERS: dict[str, Callable[[argparse.Namespace, Layout], Result]] = {

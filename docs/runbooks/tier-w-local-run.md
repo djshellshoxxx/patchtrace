@@ -21,7 +21,7 @@ python -m tools.calibration.tier_w pairs --corpus-id tier-w-2026q4
 python -m tools.calibration.tier_w fetch-plan --corpus-id tier-w-2026q4
 ```
 3. Store each file from `downloads` at its `path` under the root, then run `fetch-plan` again: a PDB is listed only once
-   its binary is stored.
+   its binary is stored. A stored PDB that is damaged or belongs to another build is listed again: replace the file.
 4. `python -m tools.calibration.tier_w.run_local --corpus-id tier-w-2026q4` without `--consent-hosts` (the network
    stages are then skipped) runs `pairs` and `symbols` and stops at `labels` with exit 3. That is the expected result.
    A stopped run does not reach its guard stage, so finish with

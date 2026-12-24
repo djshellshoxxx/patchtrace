@@ -164,6 +164,27 @@ def test_fetch_plan_lists_the_pdb_once_its_binary_is_stored(tiny, invoke):
     assert invoke('fetch-plan')[1]['downloads'] == []
 
 
+@pytest.mark.parametrize('content', [b'', b'garbage', 'other'], ids=['empty', 'garbage', 'other-pdb'])
+def test_fetch_plan_lists_a_stored_pdb_that_symbols_rejects(tiny, invoke, content):
+    store(tiny)
+    first, second = sorted(p for p in (tiny.base / 'pdbs').rglob('*.pdb') if p.is_file())
+    first.write_bytes(second.read_bytes() if content == 'other' else content)
+    assert invoke('symbols')[1]['rejected_pdbs'] == 1
+    code, plan = invoke('fetch-plan')
+    assert code == 0 and (plan['missing_pdbs'], plan['rejected_pdbs']) == (0, 1)
+    assert [d['path'] for d in plan['downloads']] == [first.relative_to(tiny.root).as_posix()]
+
+
+@pytest.mark.parametrize('damage', ['truncated', 'other-image'])
+def test_status_counts_only_maps_that_load_and_belong_to_their_binary(tiny, invoke, damage):
+    store(tiny)
+    assert invoke('symbols')[0] == 0
+    first, second = sorted((tiny.base / 'symbols').glob('*.json'))
+    first.write_bytes(b'' if damage == 'truncated' else second.read_bytes())
+    code, doc = invoke('status')
+    assert code == 0 and doc['maps'] == 1
+
+
 def test_a_damaged_binary_is_planned_again_and_never_exported(tiny, invoke):
     store(tiny)
     target = next((tiny.root / 'binaries').rglob(NAME))
@@ -445,7 +466,15 @@ def test_guard_reports_findings(tiny, invoke, monkeypatch, problems, code):
     monkeypatch.setattr(corpus, 'guard', fake)
     got, doc = invoke('guard')
     assert got == code and doc['findings'] == len(problems) and doc['problems'] == problems
-    assert seen['worktree'] == ROOT and seen['manifest'].corpus_id == CID
+    assert seen['worktree'] == ROOT and seen['manifest'].corpus_id == CID and doc['manifest_checked'] is True
+
+
+def test_guard_without_a_manifest_is_not_a_clean_result(tiny, invoke, monkeypatch):
+    """A mistyped corpus id must not read as `no stored binary is in the repository`."""
+    monkeypatch.setattr(corpus, 'guard', lambda worktree, manifest=None: [])
+    code, doc = invoke('guard', corpus_id='tier-w-typo')
+    assert code == 1 and doc['status'] == 'partial' and doc['manifest_checked'] is False
+    assert doc['findings'] == 0 and 'not compared' in doc['problems'][0]
 
 
 # ---- run_local over the real CLI -------------------------------------------------------------------------
