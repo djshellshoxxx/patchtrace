@@ -311,6 +311,20 @@ def test_an_unexpected_result_of_an_earlier_test_stays_in_the_test_state(qtbot):
     assert note in [model.texts_at(i)[6] for i in range(model.rowCount())]
 
 
+def test_of_two_tests_of_one_second_the_panel_shows_the_one_the_export_describes():
+    """Projects written before tests were kept apart by a microsecond can hold such a pair."""
+    from patchtrace.rules import export
+    stored = full_store()
+    (run,) = stored.tests
+    version = next(v for v in stored.versions if v.version_id == run.rules[0].version_id)
+    twin = run.model_copy(update={'run_id': 'grid-0', 'targets': run.targets[:1], 'cells': run.cells[:1]})
+    # newest first, as `RuleStore.tests` gives them
+    tests = tuple(sorted((run, twin), key=lambda r: (r.finished_at, r.run_id), reverse=True))
+    both = dataclasses.replace(stored, tests=tests)
+    described = export.tested_run(version, list(tests))
+    assert vm.latest_test(both, version.version_id) == described == vm.shown_run(both) == tests[0]
+
+
 def test_partial_when_stored_rows_could_not_be_read_and_it_is_a_notice_too(qtbot):
     controller, _, shell, _ = start(qtbot, full_store(skipped=2))
     kind, text = status(controller)

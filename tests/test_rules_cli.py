@@ -424,6 +424,69 @@ def test_the_same_expectations_again_store_nothing_and_withdrawn_ones_are_not_lo
                   '--allow-git-tree')['warnings'] == []
 
 
+def exported(capsys, root: Path, version: str, out: Path) -> tuple[list[str], str]:
+    """The findings of an export and the line of its header that describes the test."""
+    done = invoke(capsys, 'export', str(root), '--version', version, '--out', str(out), '--allow-git-tree',
+                  '--with-warnings', '--json')[1]
+    (tested,) = [line for line in header(out) if 'Tested' in line]
+    return done['result']['warnings'], tested
+
+
+def test_a_test_repeated_after_another_one_is_what_the_export_describes(live, capsys, bench, tmp_path):
+    """The scan is reused and says what it said before, but another test was stored since: what the last
+    command showed is still what the export must say."""
+    version = accepted_version(capsys, live)
+    clean, extra, expect = tmp_path / 'clean', tmp_path / 'extra.dll', tmp_path / 'expect.json'
+    clean.mkdir()
+    (clean / 'third.dll').write_bytes(bench.build('capa-api', 'older').data + b'overlay')
+    extra.write_bytes(bench.build('floss-static', 'older').data)
+    expect.write_text(json.dumps({'third.dll': 'hit'}), encoding='utf-8')
+    on_clean = ('test', str(live), '--version', version, '--clean-dir', str(clean))
+    first = result(capsys, *on_clean)
+    wanted = result(capsys, 'test', str(live), '--version', version, '--extra', str(clean / 'third.dll'),
+                    '--extra', str(extra), '--expect', str(expect))
+    assert (first['totals']['unexpected_hit'], wanted['totals']['unexpected_hit']) == (1, 0)
+    again = result(capsys, *on_clean)
+    assert (again['reused'], again['totals']['unexpected_hit']) == (True, 1) and rows(live)['rule-test'] == 3
+    warnings, tested = exported(capsys, live, version, tmp_path / 'term.yar')
+    assert warnings == ['unexpected-results']
+    assert '2 builds, 1 clean files, 1 unexpected matches' in tested
+    # now it is the newest one: nothing is added
+    assert result(capsys, *on_clean)['run_id'] == again['run_id'] and rows(live)['rule-test'] == 3
+
+
+def test_repeating_the_clean_test_clears_the_finding_that_no_clean_file_was_read(live, capsys, bench,
+                                                                                 tmp_path):
+    version = accepted_version(capsys, live)
+    _, clean = a_series(live, bench)
+    on_clean = ('test', str(live), '--version', version, '--clean-dir', str(clean))
+    result(capsys, *on_clean)
+    result(capsys, 'test', str(live), '--version', version)
+    assert result(capsys, *on_clean)['reused'] is True
+    out = tmp_path / 'term.yar'
+    assert result(capsys, 'export', str(live), '--version', version, '--out', str(out),
+                  '--allow-git-tree')['warnings'] == []
+    assert any('2 builds, 2 clean files, 0 unexpected matches' in line for line in header(out))
+
+
+def test_the_panel_shows_the_test_that_was_repeated_last(live, capsys):
+    """The grid of the panel is the newest stored run of any rule version."""
+    from patchtrace.rules import view_model as vm
+    from patchtrace.service import ProjectService
+    first = accepted_version(capsys, live)
+    candidate = result(capsys, 'show', str(live))['candidates'][0]['candidate_id']
+    second = accept(capsys, live, candidate, label='Second look')['version']['version_id']
+    for version in (first, second, first):
+        ran = result(capsys, 'test', str(live), '--version', version)
+    service = ProjectService.open(live, maintenance=False)
+    try:
+        shown = vm.shown_run(vm.load_stored(service, service.project))
+    finally:
+        service.close()
+    assert ran['reused'] is True and shown.run_id == ran['run_id']
+    assert [rule.version_id for rule in shown.rules] == [first]
+
+
 def test_unused_expectations_and_skipped_folders_are_said_and_do_not_fail_the_test(live, capsys, bench):
     version = accepted_version(capsys, live)
     series, clean = a_series(live, bench)

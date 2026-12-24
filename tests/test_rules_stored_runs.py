@@ -53,6 +53,20 @@ def test_a_scored_run_names_the_scan_its_cells_come_from():
     assert stored_runs.scan_of(scored, [later, scored]) is None
 
 
+def test_a_run_is_the_newest_when_no_run_with_cells_came_after_it():
+    first = run_of('test-1', row('x', 'unscored'))
+    # the same second: the order of `RuleStore.tests`
+    twin = run_of('test-2', row('x', 'unscored'))
+    stopped = run_of('test-3', row('x', 'unscored'), status='cancelled', at='2026-10-14T10:01:00+00:00')
+    failed = MatrixRun(run_id='test-4', cache_key='9' * 64, engine=ENGINE, status='failed', rules=(RULE,),
+                       targets=(row('x', 'unscored')[0],), cells=(), limits={},
+                       finished_at='2026-10-14T10:02:00+00:00')
+    assert stored_runs.is_newest(first, [first]) and stored_runs.is_newest(first, [failed, first])
+    assert not stored_runs.is_newest(first, [twin, first]) and stored_runs.is_newest(twin, [twin, first])
+    # the panel shows a cancelled run
+    assert not stored_runs.is_newest(twin, [stopped, twin])
+
+
 def test_only_role_expectation_and_verdict_make_another_result():
     one = run_of('test-1', row('x', 'unscored'), row('y', 'unscored'))
     swapped = run_of('test-1', row('y', 'unscored'), row('x', 'unscored'))

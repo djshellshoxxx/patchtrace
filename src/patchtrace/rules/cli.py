@@ -383,8 +383,8 @@ def _test(args, command, cancel, service, rules: RuleStore) -> int:
     held = rules.tests()
     if cached is not None:
         grid, reused = matrix.rescored(cached, [e.target for e in entries], [version]), True
-        # what is shown now must be what the export and the panel read later
-        if not stored_runs.same_scores(grid, cached):
+        # what is shown now must be what the export and the panel read later, and they read the newest run
+        if not (stored_runs.same_scores(grid, cached) and stored_runs.is_newest(cached, held)):
             grid = stored_runs.scored_again(grid, held, matrix.utc_now())
             rules.add_test(grid, version.source)
     else:

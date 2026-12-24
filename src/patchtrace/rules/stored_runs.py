@@ -22,7 +22,8 @@ def _instant(stamp: str) -> datetime:
     return datetime.fromisoformat(stamp.replace('Z', '+00:00'))
 
 
-def _order(run: MatrixRun) -> tuple[datetime, str]:
+def order(run: MatrixRun) -> tuple[datetime, str]:
+    """The one meaning of "newest": the time, then the id (an older project can hold two runs of one second)."""
     return _instant(run.finished_at), run.run_id
 
 
@@ -45,6 +46,13 @@ def same_scores(one: MatrixRun, other: MatrixRun) -> bool:
     """Whether both runs give every file and rule version the same role, expectation and verdict. Names and
     order do not count: they do not change what an export or the panel says about the rule."""
     return _scores(one) == _scores(other)
+
+
+def is_newest(run: MatrixRun, stored: Iterable[MatrixRun]) -> bool:
+    """Whether no stored run with cells came after `run`. The export describes the newest finished run of a
+    version, the panel the newest one of it and, as its grid, the newest one of any rule: only a run that is
+    all of these is what all of them say."""
+    return not any(other.status != 'failed' and order(other) > order(run) for other in stored)
 
 
 def scored_again(run: MatrixRun, stored: Sequence[MatrixRun], now: str) -> MatrixRun:
@@ -70,8 +78,8 @@ def scan_of(run: MatrixRun, stored: Iterable[MatrixRun]) -> MatrixRun | None:
     if not run.run_id.startswith(SCORED):
         return run
     scans = [r for r in stored if r.cache_key == run.cache_key and r.status == 'complete'
-             and not r.run_id.startswith(SCORED) and _order(r) < _order(run)]
-    return max(scans, key=_order, default=None)
+             and not r.run_id.startswith(SCORED) and order(r) < order(run)]
+    return max(scans, key=order, default=None)
 
 
 @dataclass(frozen=True)
@@ -108,7 +116,7 @@ def other_unexpected(version: RuleVersion, stored: Iterable[MatrixRun],
     does not make its result go away."""
     newest: dict[str, str] = {}
     shown: dict[str, str] = {}
-    for run in sorted(stored, key=_order, reverse=True):
+    for run in sorted(stored, key=order, reverse=True):
         column = None if run.status == 'failed' else column_of(run, version)
         if column is None:
             continue

@@ -30,7 +30,7 @@ from .contracts import (
 )
 from .errors import RuleError
 from .store import RuleStore
-from .stored_runs import moved, other_unexpected
+from .stored_runs import moved, order, other_unexpected
 
 CLAIMS = CLAIMS_NEUTRAL
 TITLE = 'Detection rules'
@@ -110,9 +110,8 @@ def latest_version(stored: Stored, candidate_id: str) -> RuleVersion | None:
 
 def latest_test(stored: Stored, version_id: str) -> MatrixRun | None:
     """The newest stored grid that scanned this version (a failed run keeps no cells and is passed over)."""
-    runs = [(run.finished_at, index, run) for index, run in enumerate(stored.tests)
-            if run.status != 'failed' and any(rule.version_id == version_id for rule in run.rules)]
-    return max(runs, key=lambda item: item[:2])[2] if runs else None
+    return max((run for run in stored.tests if run.status != 'failed'
+                and any(rule.version_id == version_id for rule in run.rules)), key=order, default=None)
 
 
 def cell_text(cell: CellResult) -> str:
@@ -353,8 +352,7 @@ def _target_row(run: MatrixRun, index: int, target: TargetRef) -> GridRow:
 
 def shown_run(stored: Stored) -> MatrixRun | None:
     """The run the grid shows: the newest stored one with cells."""
-    runs = [(run.finished_at, index, run) for index, run in enumerate(stored.tests) if run.status != 'failed']
-    return max(runs, key=lambda item: item[:2])[2] if runs else None
+    return max((run for run in stored.tests if run.status != 'failed'), key=order, default=None)
 
 
 def build_grid(stored: Stored) -> Grid | None:

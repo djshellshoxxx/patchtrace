@@ -311,9 +311,12 @@ Saved grid sidecars must use the strict JSON decoder: duplicate object keys, non
 **A grid that is scored again is stored.** The cache key covers rules, files, engine and limits, never expectations or
 roles, so a repeated `rules test` reuses the stored scan. When the new command gives any file another role, expectation or
 verdict, or tests another version with the same rule text, the scored grid is appended as a run of its own (`score-...`),
-newer than every stored run; the earlier row is untouched. When nothing differs, nothing is stored and the same run id is
-reported. Nothing was scanned for a `score-...` run: the export header says both times, `Tested <scan> and scored again
-<scoring>: ...`. The record is the same `MatrixRun`, so an older release reads it as one more run.
+newer than every stored run; the earlier row is untouched. The same holds when nothing differs but another test was stored
+since, of this version or of another one: the export and the panel read the newest run, so the test that was shown last must
+be that run. Only when the stored run says the same and is the newest one is nothing stored and the same run id reported.
+Newest means the finish time, then the run id, for the export and the panel alike. Nothing was scanned for a `score-...` run:
+the export header says both times, `Tested <scan> and scored again <scoring>: ...`. The record is the same `MatrixRun`, so an
+older release reads it as one more run.
 
 **What the export says.** The header describes one run: the newest finished grid (complete or partial) of exactly this
 version. Two more informational findings of the checklist need the word `--with-warnings`, like the existing ones:
