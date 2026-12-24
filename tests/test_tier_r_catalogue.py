@@ -123,6 +123,37 @@ def test_tag_pinned_found_cases_with_a_recipe_resolve_to_pins():
                 assert pin is not None and pin.ref == card[side]['ref'], (card['id'], side)
 
 
+# Written by scripts the factory never runs, and present only in the mbedTLS release commits: file -> options needing it.
+MBEDTLS_GENERATED = {'psa_crypto_driver_wrappers.h': ('MBEDTLS_PSA_CRYPTO_C',),
+                     'psa_crypto_driver_wrappers_no_static.c': ('MBEDTLS_PSA_CRYPTO_C',),
+                     'ssl_debug_helpers_generated.c': ('MBEDTLS_DEBUG_C',), 'error.c': ('MBEDTLS_ERROR_C',),
+                     'version_features.c': ('MBEDTLS_VERSION_FEATURES',)}
+# Options of the default configuration that mbedTLS check_config.h refuses without the PSA core.
+MBEDTLS_NEEDS_PSA = ('MBEDTLS_PSA_CRYPTO_STORAGE_C', 'MBEDTLS_SSL_PROTO_TLS1_3', 'MBEDTLS_LMS_C')
+
+
+def test_mbedtls_commits_between_releases_build_without_the_generated_files():
+    """The CVE-2025-52497 pair lies between two releases, so it needs a configuration without the generated sources."""
+    recipe = BOOK.get('mbedtls')
+    cards = json.loads((FOUND / 'crypto-net-db-script.json').read_text(encoding='utf-8'))
+    card, = [c for c in cards if c['id'] == 'mbedtls-pem-padding-underflow-cve-2025-52497']
+    off = {option for options in MBEDTLS_GENERATED.values() for option in options} | set(MBEDTLS_NEEDS_PSA)
+    for side in (card['old'], card['new']):
+        pin = recipe.pin_for(side['commit'])
+        assert pin is not None and pin.ref == side['ref']
+        effective = recipe.resolved(pin.ref, pin.commit)
+        assert set(effective['defines']) == {*recipe.defines, 'MBEDTLS_USER_CONFIG_FILE="ka_user_config.h"'}
+        rule, = effective['write']
+        folder, _, name = rule.path.rpartition('/')
+        assert name == 'ka_user_config.h' and folder in effective['include_dirs']
+        assert set(re.findall(r'^#undef (\w+)$', rule.text, re.M)) == off and '#define' not in rule.text
+        assert effective['sources'] == recipe.sources and effective['exclude'] == recipe.exclude
+    for pin in recipe.pins:
+        if pin.ref.startswith('v'):
+            effective = recipe.resolved(pin.ref, pin.commit)     # release commits keep the default configuration
+            assert effective['defines'] == recipe.defines and effective['write'] == ()
+
+
 def test_catalogue_holds_no_executable_images():
     files = [p.relative_to(ROOT).as_posix() for p in CATALOGUE.rglob('*') if p.is_file()]
     assert all(Path(f).suffix == '.json' for f in files)

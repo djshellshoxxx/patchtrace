@@ -63,6 +63,12 @@ snapshot is an in-memory view of those reads, not a claim of atomic filesystem r
 `variants` (version-range overrides keyed by commit or tag), `libc` (`mingw` or `freestanding`), `output` (DLL name).
 Every release/CVE pin carries tag AND 40-hex commit, and the licence file's SHA-256 at that commit after a person-or-agent
 read of the text (unknown or non-permissive = not used; the reason is recorded under `excluded`).
+A commit between releases can lack sources that a project script generates and that only the release commits carry.
+The factory still runs no such script. The recipe gives those commits a `variants` entry, matched by commit, whose
+`write` header uses the project's documented configuration hook to turn off every option that needs a missing file; its
+`notes` say so. Both sides of a card use the same variant, and release pins keep the default configuration. Example:
+the mbedTLS CVE-2025-52497 pair lacks `psa_crypto_driver_wrappers.h` and four more files, so it is built with
+`MBEDTLS_USER_CONFIG_FILE` and without PSA, TLS 1.3, LMS, debug, `strerror` and the feature list.
 
 ## 4. Build profiles and reproducibility
 | Profile | Toolchain | Debug truth | Use |
