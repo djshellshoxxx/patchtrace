@@ -8,12 +8,19 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import time
 
 import pytest
 from test_redaction_coverage import HOSTILE, MEGABYTE, ORDINARY, SHAPES
 
-from patchtrace.diagnostics import redact_credentials, redact_log
+from patchtrace.diagnostics import (
+    _AUTH_HEADER,
+    _COOKIE_HEADER,
+    _replacements,
+    redact_credentials,
+    redact_log,
+)
 from patchtrace.reports import _clean, _redact, _Verbatim, export_project
 from patchtrace.sample import create_sample
 
@@ -57,7 +64,18 @@ CODE = ['token = OpenProcessToken(hProc,8,&local_18);', 'if (secret == 0) {', 'i
         'swprintf(buf,L"password=%s&token=%s",a,b);', 'wcscat(url,L"token=",L"abc");', "if (password[0] == 'a')",
         'L"--token " + value', 'hToken=param_1;', 'fmt = "Authorization: Bearer %s";', '__security_cookie: DAT_18',
         's_Cookie:_%s_180012340', 'puts("http://%s:%s@%s/");', 'x = a /b; // c:/foo http://h/p',
-        'bearer = GetBearer(ctx);', '"Invalid password: access denied"']
+        'bearer = GetBearer(ctx);', '"Invalid password: access denied"',
+        'if (password==local_18) {', 'while (token==0) {', 'password = hunter2;', 'secret = key1 ^ key2;',
+        'secret = 0;',
+        'password = pwBuffer +', 'token = std::move(other);', 'uint token : 4;', 'x = c ? password : other2;',
+        'CMP dword ptr [RCX + token],0x2', 'LEA RAX,[secret=>DAT_180012340]', 's = "password=";',
+        'printf("token: %d\\n",x);',
+        'printf("password=%s\\n",local_18);', 'strcat(s,"Cookie: sid=");',
+        'strcat(s,"Authorization: Bearer ");',
+        "secret = 'a';", 'authorization = param_1;', 'authorization: iVar1 = 0;',
+        'if (token == uVar3) return 2;', 'if (--token == 0) goto LAB_1800;', 'while (--token==0) {',
+        'password: puts("again");', 'password = (char *)malloc(0x20);',
+        'h = "Authorization: Token token=\\"%s\\"";']
 CODE_SECRETS = {'password="cvhunter2";': 'cvhunter2', 'password = L"cvhunter2";': 'cvhunter2',
                 "{'password': 'cvhunter2'}": 'cvhunter2', 'if (password == "cvhunter2")': 'cvhunter2',
                 'x = "password=cvhunter2";': 'cvhunter2', 'x = "password: cvswordfish";': 'cvswordfish',
@@ -72,7 +90,17 @@ PROSE = ['Missing stack cookie: the patched function adds a check before it retu
          'token = OpenProcessToken(hProc, 8, &h); the handle leaks.', 'if (secret == 0) the branch is skipped',
          'The newer build validates bearer tokens and cookies.', 'token = 0x3e7 is the system logon session',
          'Authorization: see CVE-2024-12345 and KB5034441 for the vendor text.',
-         'The secret is compared with ==; the password is not logged.', 'security cookie: __security_check_cookie']
+         'The secret is compared with ==; the password is not logged.',
+         'security cookie: __security_check_cookie',
+         'Missing authorization: FUN_140001234 copies the buffer first.',
+         'token = 0 and token: NULL are both accepted',
+         'secret = BCryptGenRandom(hAlg, buf, 16, 0); is new',
+         'secret == NULL is checked, token == 0x20 is not',
+         'The bearer token is validated twice.', 'bearer authentication, then bearer tokens.',
+         'the format is "password=%s"',
+         'prints password=%s&token=%s', 'the string "password=" is checked by "strstr"',
+         "the string 'password=' is checked, 'x' is not",
+         'cookie: the value is random']
 
 
 @pytest.fixture(autouse=True)
@@ -108,6 +136,137 @@ def test_a_credential_literal_in_code_is_hidden(line, secret):
 @pytest.mark.parametrize('line', PROSE)
 def test_a_sentence_about_tokens_and_cookies_stays(line):
     assert _redact(line) == line
+
+
+# Each of these reached a report, although the rules before A-7 or the log rules hide it.
+LEAKED = ['password: hunter2 (prod VPN)', 'password=Winter(2024)', 'api_key=9f8e7d6c5b4a (test)',
+          'secret: s3cr3t (rotated)',
+          'access_token=ya29a0AfH6S (expires soon)', 'password: %Summer2024!', 'password==hunter2',
+          'Authorization: Bearer token-abcdef123456', 'sent bearer key-0123456789abcdef',
+          'Cookie: session="abc123def456"',
+          'Cookie: a=b, c=9f8e7d6c5b4a', 'token: hunter2', 'Authorization: hunter2',
+          'Authorization: Bearer "abc 123"',
+          "Set-Cookie: sid='abc123'; Path=/", r'{\"password\": \"hunter2\"}',
+          'Authorization: Token token="abc123"',
+          'secret=s3cr3t(old)', 'token = hunter2 is the default', '--password %Summer2024!',
+          'password := hunter2',
+          "'password' => 'hunter2'", 'x-api-key=>9f8e7d6c5b4a', 'Authorization: Bearer %YWJjMTIz',
+          'Authorization: Custom xhunter2x', 'password:**hunter2**', r'secret="a\"hunter2"',
+          "password=' hunter2'", 'access_token = Bearer abc123',
+          'password=x;Bearer abc123', 'Cookie: abcdef01234',
+          # A flag with a separator: the rule for `--password x` took the sign for the value.
+          '--password = hunter2', '--api-key : 9f8e7d6c5b4a', '--token => hunter2', '--db-password = "a hunter2"',
+          '--passwd = hunter2', '--passwd=hunter2', '--token : hunter2 is the default', '--token = 01234',
+          'password = (hunter2', 'password ==hunter2', 'Authorization: Basic abc123;--api-key hunter2',
+          "'password='hunter2"]
+SECRET_PART = re.compile(r'hunter2|2024|9f8e|s3cr3t|ya29|abcdef|01234|abc ?123|YWJj')
+
+
+@pytest.mark.parametrize('text', LEAKED)
+@pytest.mark.parametrize(('before', 'after', 'code'),
+                         [('', '', False), ('the note says ', ' and more', False), ('// ', '', True),
+                                                       ('x = foo(1); /* ', ' */', True), ('', '', True)])
+def test_a_credential_with_a_remark_or_in_quotes_is_hidden(text, before, after, code):
+    written = _clean((_Verbatim if code else str)(before + text + after))
+    assert not SECRET_PART.search(written) and written.startswith(before) and '[REDACTED]' in written, written
+
+
+# --- generated credentials ------------------------------------------------------------------------------
+LABELS = ['password', 'Password', 'api_key', 'x-api-key', 'APIKEY', 'secret', 'client_secret', 'secret_key',
+          'access_token', 'token',
+          'authToken', 'aws_secret_access_key', 'accessKey', 'authorization', 'Authorization',
+          '--password', '--token', '--api-key', '--db-password', '--access-token', '--client-secret', '--passwd']
+SEPARATORS = ['=', ': ', ':', ' = ', ' : ', '="', "='", ': "', '": "', "': '", '=>', ' => "', ':=', ' := ',
+              '==', '=  ', ' =', '\t=\t', ' => ', ' :"', "  =  '"]
+SECRETS = ['hunter2', 'Winter(2024)', '%Summer2024!', 'token-abcdef123456', 'key-0123456789abcdef', 's3cr3t',
+           'p4ss(w)ord', '9f8e7d6c5b4a',
+           '%YWJj9', 'a1b2==', '(2hard)', '@dm1n', '-9x-', 'Ab.c-1_d', '!Q2w', '$1abc', '&1abc', '1', '*2x',
+           '#3']
+REMARKS = ['', ' (prod VPN)', ' (2024)', ' there', '.', '; then', ', then', ' - prod', ' # old',
+           '\nnext line', ' [old]', ' | x', '!', ')']
+HEADERS = [('Authorization: Bearer ', ''), ('authorization: basic ', ''), ('Authorization: Bearer "', '"'),
+           ('sent bearer ', ''),
+           ('"Authorization": "Token ', '"'), ('Authorization: ApiKey ', ''), ('Cookie: sid=', ''),
+           ('Cookie: sid="', '"'),
+           ("Set-Cookie: sid='", "'"), ('Cookie: a=b; sid=', ''), ('Cookie: a=b, sid=', ''),
+           ('Cookie: a="b"; sid="', '"')]
+WRAPPERS = [('', '', False), ('the note says ', '', False), ('(', '', False),
+            ('first line\n', '\nlast', False), ('', '', True),
+            ('x = "', '";', True), ('// ', '', True), ('/* ', ' */', True), ('foo(a,"', '",b);', True)]
+
+
+def generated(rng: random.Random) -> tuple[str, str, str, bool, str]:
+    """Text before, label with secret, text after, code or prose, the secret."""
+    before, after, code = rng.choice(WRAPPERS)
+    secret, remark = rng.choice(SECRETS), rng.choice(REMARKS)
+    if rng.random() < .3:
+        head, tail = rng.choice(HEADERS)
+        if head.endswith(('bearer ', 'Bearer ', 'basic ')) and secret[0] in '(&!$#*@':
+            secret = 'x' + secret  # no scheme has these
+        return before, head + secret + tail, remark + after, code, secret
+    label, separator = rng.choice(LABELS), rng.choice(SEPARATORS)
+    closing = separator[-1] if separator[-1] in '"\'' else ''
+    return before, label + separator + secret + closing, remark + after, code, secret
+
+
+def test_no_generated_credential_stays_and_the_text_around_it_does():
+    """Every secret has a digit. The rule: nothing of it stays, whatever follows it, in prose and in code,
+    unless code outside a literal and a comment reads as a C statement."""
+    rng = random.Random(20261224)
+    for number in range(30_000):
+        before, middle, after, code, secret = generated(rng)
+        if before[-1:] == '"' and '"' in middle:
+            middle = middle.replace('"', '\\"')  # as a literal writes it
+        text = before + middle + after
+        if code and before == '' and (';' in after or secret in ('1', '&1abc', '*2x')):
+            continue  # `password = hunter2;`, `secret = 1`
+        if secret == '1' and 'password' not in middle.lower():
+            continue  # `token = 0` is a number
+        written = redact_credentials(text, '[REDACTED]', style='code' if code else 'prose')
+        inner = secret if len(secret) > 2 else None
+        core = max(re.findall(r'[\w-]+', secret), key=len)
+        left = written[len(before):] if written.startswith(before) else written
+        assert written.startswith(before) and '[REDACTED]' in left, (number, text, written)
+        assert (inner or '\0') not in left and (len(core) < 3 or core not in left), (number, text, written)
+        tail = after.lstrip('.!)')
+        assert written.endswith(tail) or after[:1] in '.!)', (number, text, written)
+        assert redact_credentials(written, '[REDACTED]',
+                                  style='code' if code else 'prose') == written, (number, text, written)
+
+
+# The rules of commit 101c85b2, and the ones of the log.
+def base_rule(text: str) -> str:
+    text = re.sub(r'(?i)\b(?:authorization\s*:\s*bearer|bearer)\s+[^\s,;"\']+', '[X]', text)
+    text = re.sub(r'(?i)\b(?:api[_-]?key|password|secret|access[_-]?token)\s*[:=]\s*["\']?[^\s,;"\']+', '[X]',
+                  text)
+    return re.sub(r'\bsk-[A-Za-z0-9_-]{8,}', '[X]', text)
+
+
+def test_a_report_hides_every_value_that_the_old_report_or_the_log_hides():
+    """Free mixtures, not whole templates. A value is `v1x2`: a digit, so no sentence. No calls or `==`.
+    The label of a flag stands at every place too: `--password = x`, `--api-key : x`, `--token "x"`."""
+    rng = random.Random(1015)
+    parts = [*LABELS, 'Cookie', 'Set-Cookie', 'bearer', 'Authorization: Bearer', 'Basic', 'a=', '=', ':', '"',
+             "'", ' ', ' ', ' ', ',', ';', '&',
+             '(', ')', '\n', '.', '-', 'word', '%', '\\"', '[', ']', '{', '}', '//', '@', '--token', '+',
+             '--password', '--api-key', '--db-password', '--access-token', ' = ', ' : ', ' => ']
+    for _ in range(50_000):
+        text = ''.join(rng.choice(parts) if rng.random() < .7 else f'v{n}x{n}' for n in range(rng.randint(2,
+                                                                                                          9)))
+        if re.search(r'==|\w\(|cookie', text, re.I):
+            continue
+        values = set(re.findall(r'v[0-9]x[0-9]', text))
+        written = redact_credentials(text, '[REDACTED]', style='prose')
+        hidden = {v for v in values if v not in base_rule(text) or v not in _log_values(text)}
+        assert not [v for v in hidden if v in written], (text, written, base_rule(text), redact_log(text))
+
+
+def _log_values(text: str) -> str:
+    """The log without its two rules for a whole header line: a report hides the value, not the sentence."""
+    for pattern, replacement in _replacements('[X]', 'log'):
+        if pattern not in (_AUTH_HEADER, _COOKIE_HEADER):
+            text = pattern.sub(replacement, text)
+    return text
 
 
 @pytest.mark.parametrize('text', [t for t in ORDINARY.values()], ids=list(ORDINARY))
@@ -149,6 +308,37 @@ def test_included_code_keeps_calls_and_loses_literals_in_every_format(tmp_path):
                 assert 'OpenProcessToken' in written and 'RBP' in written
 
 
+@pytest.mark.parametrize('kind', ['v1', 'v2', 'share'])
+@pytest.mark.parametrize('fmt', ['json', 'md', 'html'])
+def test_a_whole_report_holds_no_generated_credential(tmp_path, fmt, kind):
+    from patchtrace.report2.inputs import RedactionProfile
+    rng, texts = random.Random(f'{fmt}{kind}'), {False: [], True: []}
+    while min(map(len, texts.values())) < 60:
+        before, middle, after, code, secret = generated(rng)
+        if len(secret) > 2 and (before or not code):
+            if before[-1:] == '"':
+                middle = middle.replace('"', '\\"')
+            texts[code].append(before + middle.replace(secret, f'k{len(texts[code])}v7{"cp"[code]}') + after)
+    with create_sample(tmp_path / 'p') as service:
+        match = next(m for m in service.project.matches if m.older and m.newer)
+        for text in texts[False][:30]:
+            service.annotate(match.id, text)
+        project = service.project.model_copy(deep=True)
+    match = next(m for m in project.matches if m.id == match.id)
+    match.older[0].code = '\n'.join(texts[True])
+    finding = project.interpretations[0].findings[0]
+    finding.hypothesis = finding.hypothesis.model_copy(update={'unknowns': texts[False][30:]})
+    options = {} if kind == 'v1' else {'report_version': 2}
+    if kind == 'share':
+        options['redaction'] = RedactionProfile.share()
+    else:
+        options['include_code'] = True
+    out = tmp_path / f'r.{fmt}'
+    export_project(project, fmt, out, **options)
+    written = out.read_text(encoding='utf-8')
+    assert re.findall(r'k[0-9]+v7[cp]', written) == [] and 'REDACTED' in written
+
+
 @pytest.mark.parametrize('style', ['log', 'prose', 'code'])
 def test_hostile_text_is_redacted_in_linear_time(style):
     """A quarter MiB per input: a quadratic rule needs minutes here, a linear one milliseconds."""
@@ -156,7 +346,16 @@ def test_hostile_text_is_redacted_in_linear_time(style):
     units = [part for case in HOSTILE.values() for part in case if part]
     mixed = ''.join(rng.choice(units) for _ in range(MEGABYTE // 16))[:MEGABYTE // 4]
     for head, unit in [*HOSTILE.values(), ('', 'authorization: basic '), ('authorization: x', ' '), ('', 'bearer a'),
-                       ('Cookie: ', 'a=b; '), ('Cookie: ', 'a='), ('token=', 'a,'), ('password: ', 'a('), ('', mixed)]:
+                       ('Cookie: ', 'a=b; '), ('Cookie: ', 'a='), ('token=', 'a,'), ('password: ', 'a('),
+                       ('', mixed),
+                       ('', 'password='), ('', 'password: a;'), ('', 'token:"'), ('', "secret='a\\\\'b "),
+                       ('', 'password: bearer '),
+                       ('', 'authorization: a b="c" '), ('Cookie: ', 'a="b", '), ('', 'cookie: a="b '),
+                       ('', '%s&password='),
+                       ('password=', '%s&a='), ('', 'token=a_('), ('', 'secret = a' + ' + b' * 40),
+                       ('"', 'password=x '),
+                       ('password=', 'a(b)'), ('', 'bearer bearer '), ('', 'token => L"a" '),
+                       ('// ', 'password: x (y) ')]:
         text = (head + unit * (MEGABYTE // 4 // len(unit) + 1))[:MEGABYTE // 4]
         began = time.perf_counter()
         redact_credentials(text, '[REDACTED]', style=style)

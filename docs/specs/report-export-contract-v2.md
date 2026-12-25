@@ -198,43 +198,115 @@ The bare shapes are the same for every text: URL userinfo, `--password x`, SAS `
 JWT values. Header and assignment rules depend on the kind of text, because the log rule hides the rest of the line and a
 report is prose about code:
 
-- `log`: unchanged, whole header values.
-- `prose` (names, notes, conclusions, reasons, findings, errors): `Authorization` with a scheme or a value of credential
-  length, `Cookie` with `name=value` pairs, `api_key`, `access_key`, `secret_key`, `access_token`, `password` and `secret`
-  with any value, `token=value` without a space, `token` with a quoted value or one of 16 or more characters. A comparison
-  (`==`), a function call (`token = OpenProcessToken(...)`), a printf placeholder (`password=%s`) and a sentence ("Missing
-  stack cookie: the ...") stay.
-- `code` (function code, assembly, evidence text): only a string literal, a value inside a literal, or `key=value`
-  without a space. Everything else stays byte for byte.
+- `log`: whole header values. New for all three kinds: `=>` is a separator, `passwd` a label behind `-`, `_` or a marker
+  (`/etc/passwd: x` is a file), and neither a separator nor the next such flag is the value of a flag (`--password = x`,
+  `--token : x`, `--password --token x`).
+- `prose` (names, notes, conclusions, reasons, findings, errors) and `code` (function code, assembly, evidence text): the value
+  alone, whatever follows it, so `password: x9 (prod VPN)` loses `x9` and keeps the remark. Values are recognised after
+  `authorization`, `api_key`, `access_key`, `secret_key`, `access_token`, `password`, `passwd`, `secret` and `token` with `=`, `:`,
+  `:=`, `=>` or a `==` without a space on both sides; after an `Authorization` scheme or `bearer`; and in `Cookie` pairs. A value can be quoted, in every place.
+
+Prose and code hide every value that the log rules or the patterns before A-7 hide, except in this closed list of forms that
+only name a credential. Behind the name of a flag (`--token : x`) only the first two forms count.
+
+| Form | Example that stays | Where |
+| --- | --- | --- |
+| printf conversions and nothing else | `password=%s&token=%s`, not `%Summer2024!` | all |
+| a comparison with a space on both sides; in code also one inside a condition | `password == NULL`, `if (token==param_1)` | all |
+| a call whose name reads like an API (a camel hump, `_`, `::` or only lower-case letters), with `(` directly behind it | `token = OpenProcessToken(...)`, not `Winter(2024)` | `secret`, `token`, `authorization`; in code all labels |
+| a number of up to 5 digits, a hexadecimal one, `NULL`, `none`, `true`, `false`; a CVE, CWE or KB id; a `FUN_`, `DAT_` ... name | `token = 0x3e7` | `token`, `authorization` |
+| a sentence: a word of letters, then a space and more text; behind `authorization:` the next word must not hold a digit and 8 characters | `The access token: the process token ...` | `token:`, `authorization:`; in a string literal of code all labels |
+| an ordinary word behind `bearer` or a scheme | `bearer tokens are checked` | all |
+| behind `Cookie:` a value without `=`: a word without a digit, or what follows a comma | `cookie: the value is random` | all |
+| a C statement, outside string literals and comments: the names of a decompiler, a cast, a dereference, a call, a keyword, or an assignment that ends in `;` or, at the end of its line, in an operator | `password = param_2;`, `token: iVar1 = 0;` | `code` |
+
+Everything else in code stays byte for byte. `tests/test_report_credentials.py` generates labels, separators, secrets, remarks
+and wrappers and compares with this rule, and compares free mixtures with the log rules and the old patterns.
 
 A hidden value is written as `[REDACTED]`, which `redaction.rules_applied.credential` counts; an address with userinfo is
 written as `[CREDENTIAL URL REDACTED]` as a whole. Redaction works on patterns and is best effort: a secret that has none
-of these forms stays.
+of these forms stays, and so does the second word of a value with spaces that has no quotes.
 
-### A-8: a local path leaves no part of a name (2026-12-24)
+### A-8: the start of a path is a pattern, its end is a rule (2026-12-24)
 
-`path_redaction.redact_paths` (pure, no Qt) replaces the two path patterns of `reports.py`. It writes one
-`[PATH REDACTED]` for a whole path: drive (`C:\`, `C:/`, `C:x\y`), UNC (`\\server\share`, `//server/share/x`), `\\?\`
-and `\??\`, `\Users\...` and `\Device\HarddiskVolumeN\...`, POSIX, `~/`, `./`, environment forms (`%X%\`, `$X/`,
-`${X}/`, `$env:X\`), `user@host:/path`, `file:`, `smb:`, `nfs:`, `afp:`, `ssh:` and `sftp:` addresses. Where a path ends is
-decided in this order: a closing quote; a known file extension with no separator after it; the next separator on the line
-(a folder name has spaces, apostrophes, `&`, `-`, commas and brackets); the words after a last folder without extension
-that still look like a name. The sentence after the path stays.
+`path_redaction.redact_paths` (pure, no Qt) replaces the two path patterns of `reports.py`. A path in prose has no end
+marker, and no list of words or file extensions can supply one: `U.S. Bank`, `Theresa May` and `Node.js Foundation` are
+names. So only the start is recognised, and each path is replaced by one `[PATH REDACTED]`:
 
-Not a path, so it stays: a web address (`http`, `https`, `hxxp`, `ftp`, `ws`, `git`, or a host name with a public suffix), a
-registry key, an NT object name, `n /= 2`, `and/or`, `/GS`. A drive path inside a web address is removed, the address stays.
+| | path in quotes (`"`, `'`, `` ` ``, `<>`, typographic) | any other path |
+| --- | --- | --- |
+| `share` | up to the closing quote | up to the end of the line; the rest of a sentence is lost |
+| `local` | up to the closing quote | up to the first space after its last separator |
 
-Limits, stated instead of hidden: in the `local` profile an unquoted folder without extension can keep lower-case words that
-follow `and`, `of`, `for`, `in` or a comma (`C:\x\Reports for contoso`), because the same words can be the sentence. In the
-`share` profile an unquoted path without extension therefore takes the rest of its line, and relative paths with
-separators (`Contoso\case\x.dll`, `src/net/x.c`, also `DOMAIN\user`) are removed as well; the row "Local paths" of the
-readable report says so. `interpretations[].endpoint` is `[URL REMOVED]` in `share`, because it can name a private host.
-Code, assembly and evidence text keep their paths (7.3), and so does advisory text, which quotes a vendor.
+The **last separator** is the last `\` or `/`, of either kind (`D:\work\Contoso Legal Ltd/src/x.c`), before the first of
+these: the end of the line, a `"`, `“`, `”`, `«` or `»`, a backtick, `<`, `>`, `|`, and the start of the next path, web address,
+registry key or escape run. One that stands alone between spaces does not count (`1 / 2`, the `\` of a continued shell line).
+The next path starts at one of the starts below behind a space, a quote or one of `( [ { < > = : , ; |`.
+
+Quotes that a shell needs around one name directly behind a separator belong to the path (2026-12-25):
+`C:\"Contoso Ltd"\x.dll` and `~/'Contoso Ltd'/x` go whole, in both profiles.
+
+**What can stay of a path in a `local` report**: of an unquoted path the words after that first space, and nothing before it.
+
+- Of a last name with spaces its later words: `C:\Clients\Contoso Legal Ltd` leaves `Legal Ltd`, `/home/Ann Lee` leaves `Lee`.
+- When a folder name holds one of the ends above, the words on both sides of it: `/home/Ann "Buzz" Smith/x.dll` leaves
+  `"Buzz" Smith/x.dll`, and `/home/Ann Lee $Smith/x.dll`, where `$Smith/` reads as the start of a path, leaves `Lee`.
+
+One word that is joined to the next path or web address goes as well: `C:\Users\Ann Lee;D:\x` leaves only the `;`, and
+`old=C:\a.dll new=C:\b.dll` loses `new`. The patterns before A-8 removed that word too.
+`tests/test_report_paths.py` generates paths with natural names, with one kind of separator or both, in many sentences and
+behind many switches, and compares the whole text with this rule, for both profiles. It also mixes roots, separators and
+punctuation freely, registry keys with a path joined to them included, and compares with the patterns before A-8: no word
+that they removed comes back.
+
+**A path behind a credential label** (2026-12-25). The credential rules run first and take one word as the value, which is
+only the start of `token: C:\Users\Ann Lee\key.txt`. A hidden value that holds the start of a path therefore ends where the
+path ends, or where the value of a label inside that path ends.
+
+**Starts.** Drive (`C:\`, `C:/`, `C:x\y`), UNC (`\\server`, `//server/share`), `\\?\`, `\??\`, `\Users\...`,
+`\Device\HarddiskVolumeN\...` and any other `\Name\name`, any `/name`, `~/`, `~user/`, `./`, `../`, environment forms
+(`%X%\`, `!X!\`, `$X/`, `${X}/`, `$(X)/`, `$env:X\`), `user@host:` before a path with a `/`, a percent-encoded drive, server,
+home directory or `file:`; the addresses `file:`, `smb:`, `cifs:`, `nfs:`, `afp:`, `ssh:`, `sftp:`, `scp:`, `dav:`, `rsync:`,
+`svn:`, `vscode:` and every scheme with a `+` (`git+file:`, `svn+ssh:`, also `git+https:`). The `//` of any other scheme
+starts a path as well; then the name of the scheme stays. A name can start with a dot (`../.ssh/x`). Each of these starts
+also counts directly behind a compiler or command switch (`-I/home/x`, `-I//server/x`, `-LC:\x`, `-I..\x`, `/I"C:\x"`,
+`--out=/x`); `/IC:\x` goes as a whole. The `+` or `-` of a diff line before an address changes nothing (`+git+ssh://host/x`
+is a path, `-https://host/x` a web address).
+
+**Not a path, so it stays:** a web address (`http`, `https`, `hxxp`, `ftp`, `ws`, `git`, or a host name with a public
+suffix), a registry key, an NT object or account name, a run of byte or character escapes (`\x41\x42`, `\u0041`, `\0\0`,
+`\r\n`), a one-letter switch or one of a closed list of Microsoft tool switches (`/GS`, `/O2`, `/guard:cf`), `</b>`,
+`n /= 2`, `and/or`, a `/` between two quoted words (`` `a`/`b` ``), any other root with its closing quote directly
+behind it (`` `C:\` ``). Inside a web address a drive path is removed, a home directory behind `=`, `,`, `;`, `(` or `)`, and
+`~/` or `file:` behind `=`, also percent-encoded; in `local` the address before it stays, and of an encoded one also the next
+parameters. A path that is joined to a registry key or an object name is removed and the key stays
+(`HKCU\...\Run\Updater=C:\Users\...`, `...\Layers\C:\Users\...`): behind a backslash of the key a drive, `\\server`, `\??\`, `~/`
+or an environment form, behind other punctuation each of the starts above.
+
+**Limits, stated instead of hidden:**
+
+- `local`, unquoted: a `\` or `/` later in the sentence reads as a part of the path, so the words up to it are lost
+  (`C:\a\b.dll drops the read/write check` leaves `check`), and so is a web address without a scheme or `www.`. Nothing tells
+  this sentence from the folder `Contoso Legal Ltd/src`. Quotes around the path keep the sentence.
+- An apostrophe before a space reads as the closing quote inside single quotes (`'C:\x\Smiths' Bakery'` leaves `Bakery'`).
+  `share` takes the last single quote of the line instead, which can remove words between two quoted items.
+- `local` keeps relative paths without a dot (`Contoso\case\x.dll`, `src/net/x.c`, also `DOMAIN\user`). `share` removes them:
+  with `\` from the capitalised words before the first separator or from the opening quote; with `/` only when a file with
+  an extension follows on the line. Lower-case words directly before an unquoted relative path can stay (`see contoso
+  legal\case x` leaves `contoso`), and so does a relative `/` path without an extension.
+- In `share` a relative path that is joined to a registry key (`HKCU\...\Run\x=Contoso\y.dll`) reads as a part of the key.
+- After a drive letter an escape is a path (`C:\x41\x42`). A line number after a path stays (`:12:5`), a symbol after `!` goes.
+- A file name or a project name without a separator is not a path and stays.
+
+The row "Local paths" of the readable report states the rule of its profile. `interpretations[].endpoint` is `[URL REMOVED]`
+in `share`, because it can name a private host. Code, assembly and evidence text keep their paths (7.3), and so does
+advisory text, which quotes a vendor. An address that held a credential is written as `[CREDENTIAL URL REDACTED]`; what follows
+it is treated like the path it is, so no later word of its folder stays.
 
 A correction record inside `annotations[].text` is redacted field by field, so it stays valid JSON.
 
-v1 reports use the same rules (`local`). Their bytes change only where the old patterns left a part of a path or removed a
-web address.
+v1 reports use the `local` rules. Their bytes change where the old patterns left a part of a path, or removed a web address,
+an escape run or a function name after a path.
 
 ### A-9: the `urls` choice covers the whole report (2026-12-24)
 
@@ -273,14 +345,18 @@ Section 7.3 item 6 caps `matches` at 10000 rows, and 7.6 caps a report at 20 MiB
 - Kept first: corrected matches, then reviewed or annotated ones, matches a finding cites, contested ones, other changed
   ones (by the rank of the exported ranking when there is one) and unchanged ones; ties by id. The kept matches are written
   in id order. Ranking entries and evidence rows of a match that left go with it. Each cut has its `truncated` record.
+- The list is shortened by the known size of each row, not by an average, because changed matches come first and can be
+  much larger than unchanged ones. A report is normally built twice, and at most five times: the reserve grows with each
+  attempt, and the fourth shortening keeps no match.
 - Markdown and HTML leave out the JSON appendix when the report would exceed 20 MiB with it, say so, and point to the JSON
   format.
 - A report with function code is not shortened below 10000 matches: `PT-EXPORT-SIZE` refuses it and names the export
   without function code.
 
 v1 is unchanged except for the text of its refusal, which now names Report v2. Measured on synthetic projects (4 shared
-cores): 10,000 pairs, all three v2 formats written in 3 to 4 s (13.3, 15.3 and 3.3 MiB); 16,000 pairs, all three written in
-5 s with 6000 matches left out, v1 refused. The 2 s of 7.6 are not reached.
+cores, other work running): 10,000 pairs, each v2 format in 3 to 5 s (13.3, 15.3 and 3.3 MiB); 16,000 pairs, each in 6 to 8 s
+with 6000 matches left out, v1 refused; 16,000 pairs of which the first 2000 have 300 callers each, JSON in 14 s with two
+builds and 1113 matches (19.9 MiB). The 2 s of 7.6 are not reached.
 
 ### A-13: the command line exports the stored ranking (2026-12-24)
 

@@ -74,7 +74,12 @@ def test_the_choice_covers_findings_and_notes_but_not_code_and_evidence(project,
 def test_a_share_report_shows_no_live_address_and_no_provider_host(project, tmp_path):
     for fmt in ('json', 'md', 'html'):
         written = report(project, tmp_path, fmt, redaction=RedactionProfile.share())
-        assert ('words after an unquoted path can be removed with it' in written) is (fmt != 'json')
+        assert ('words after a path without quotes are removed with it, up to the end of the line; words of a '
+                'relative path can remain' in written) is (fmt != 'json')
+        local = report(project, tmp_path, fmt)
+        assert ('without quotes the end of a path is estimated, so words of a sentence can be lost and words of '
+                'a name can remain; relative paths without a leading dot stay' in local) is (fmt != 'json')
+        assert 'up to the end of the line' not in local
         assert 'https:' not in written and 'zorblatt' not in written.casefold() and ', except in' not in written
     data = json.loads(report(project, tmp_path, redaction=RedactionProfile.share()))
     assert data['interpretations'][0]['findings'][0]['summary'] == f'The guard matches {DEFANGED}.'
@@ -86,7 +91,8 @@ def test_the_optional_sections_are_redacted_like_the_rest(project, tmp_path, pro
     data = json.loads(report(project, tmp_path, sections=sections(project.matches[0].id), redaction=profile))
     for key in ('engine_evidence', 'leads', 'unknowns'):
         assert 'Zorblatt' not in json.dumps(data[key]) and MARKER in json.dumps(data[key]), key
-    assert data['engine_evidence']['rows'][0]['explanation'] == f'read from {MARKER}; {SHOWN[profile.urls]}'
+    after = '' if profile.name == 'share' else f'; {SHOWN[profile.urls]}'  # share: the rest of the line goes too
+    assert data['engine_evidence']['rows'][0]['explanation'] == f'read from {MARKER}{after}'
     (advisory,) = data['advisories']
     assert advisory['url_text'] == '[CREDENTIAL URL REDACTED]'
     assert advisory['text'] == 'Copy the file to C:\\Windows\\Temp. [REDACTED] is the default'  # vendor text keeps its paths

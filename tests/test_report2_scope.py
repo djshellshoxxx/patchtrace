@@ -11,7 +11,7 @@ import pytest
 from test_report2_support import _report
 
 from patchtrace import reports
-from patchtrace.report2 import text
+from patchtrace.report2 import scope, text
 from patchtrace.report2.contracts import Truncated
 from patchtrace.report2.export_vm import ExportViewModel
 from patchtrace.report2.inputs import SectionInputs
@@ -205,6 +205,49 @@ def test_a_project_above_the_size_limit_still_gets_a_report(large, tmp_path, mon
     assert len(data['matches']) > 30  # the list is shortened to fit, not thrown away
     if fmt != 'json':
         assert 'left out' in written.split('Orientation and provenance')[0]
+
+
+# Number of callers of the function at place `i` of `n`, in the order in which matches are kept.
+SIZES = {
+    'heavy-first': lambda i, n: 60 if i < n // 3 else 0, 'heavy-last': lambda i, n: 60 if i > n // 2 else 0,
+    'one-giant': lambda i, n: 4000 if i == 3 else 1, 'giant-last': lambda i, n: 4000 if i == n - 1 else 1,
+    'falling': lambda i, n: 6000 // (i + 1) ** 2, 'even': lambda i, n: 5}
+
+
+@pytest.mark.parametrize('share', [.9, .5, .2, .06])
+@pytest.mark.parametrize('sizes', SIZES)
+@pytest.mark.parametrize('ranked', [False, True], ids=['plain', 'evidence'])
+def test_a_few_rounds_find_the_number_of_matches_that_fit(large, tmp_path, monkeypatch, sizes, share, ranked):
+    """The average size of a match says little when the first ones are large: it took many rounds."""
+    project = large.model_copy(deep=True)
+    ids = [m.id for m in project.matches]
+    verdicts = [(i, 'disagreement' if n % 7 == 0 else 'agreement') for n, i in enumerate(ids)]
+    sections = evidence(verdicts) if ranked else SectionInputs()
+    monkeypatch.setattr(text, 'MAX_EVIDENCE_ROWS', 50)
+    order = scope.match_order(project, reports._snapshot(project, False, True, None), sections)
+    for match in project.matches:
+        for function in match.older + match.newer:
+            number = SIZES[sizes](order.index(match.id), len(order))
+            function.callers = [f'FUN_{0x180000000 + n * 64:x}' for n in range(number)]
+    whole = report(project, tmp_path, sections=sections)
+    limit = int(len(whole.encode()) * share)
+    rounds, cut = [], scope.cut
+    monkeypatch.setattr(scope, 'cut', lambda *args: rounds.append(len(args[2])) or cut(*args))
+    monkeypatch.setattr(reports, 'MAX_REPORT_BYTES', limit)
+    try:
+        written = report(project, tmp_path, sections=sections)
+    except ExportError:
+        written = None  # not even a report without matches fits
+    assert len(rounds) <= 3 and rounds == sorted(rounds, reverse=True), rounds
+    if written is None:
+        assert rounds[-1] == 0
+        return
+    kept = {m['id'] for m in json.loads(written)['matches']}
+    assert len(written.encode()) <= limit and kept == set(order[:len(kept)])
+    # Nothing is thrown away without need: the next match would not fit, up to a small reserve.
+    following = next(m for m in json.loads(whole)['matches'] if m['id'] == order[len(kept)])
+    reserve = 1024 + limit // 200 + (50 * 700 if ranked else 0)
+    assert len(written.encode()) + len(json.dumps(following, indent=2)) * 1.5 + reserve > limit
 
 
 def test_the_appendix_goes_before_a_match_does(large, tmp_path, monkeypatch):

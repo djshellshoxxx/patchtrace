@@ -14,7 +14,7 @@ Before sharing a report:
 4. Read the exact preview.
 5. Inspect names, notes, and technical details that remain.
 
-The documented report exporter redacts absolute source paths and excludes raw provider responses, API keys, and complete context payloads. These exclusions do not establish that every remaining field is appropriate for your recipient.
+The documented report exporter redacts absolute source paths and excludes raw provider responses, API keys, and complete context payloads. Of a path without quotes, a local report can keep words of the last name; [Preview and export reports](47-preview-and-export-reports.md) says which. These exclusions do not establish that every remaining field is appropriate for your recipient.
 
 Only selected findings limits the findings, their matches, and the notes about them. It does not anonymize all project or comparison metadata.
 

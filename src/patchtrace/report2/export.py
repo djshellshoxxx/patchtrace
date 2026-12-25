@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import count
 
 from pydantic import ValidationError
 
@@ -59,7 +60,7 @@ def render(project: ComparisonProject, format: str, snapshot: dict, *, include_c
     order = scope.match_order(project, snapshot, sections)
     room = min(len(order), text.MAX_MATCHES)
     calibration = build_calibration_block(profile=calibration_profile)
-    while True:
+    for attempt in count():
         rows, cut = scope.cut(snapshot, sections, order[:room])
         try:
             report = build_report(rows, include_code=include_code, include_notes=include_notes, sections=cut,
@@ -71,5 +72,5 @@ def render(project: ComparisonProject, format: str, snapshot: dict, *, include_c
         size = 0 if max_bytes is None else len(text.encode_report(appendix))
         if max_bytes is None or size <= max_bytes or include_code or not room:
             break
-        room = scope.fewer(data, size, max_bytes)
+        room = scope.fewer(data, size, max_bytes, order, sections, attempt)
     return appendix if format == 'json' else RENDERERS[format](data, appendix=appendix, max_bytes=max_bytes), data

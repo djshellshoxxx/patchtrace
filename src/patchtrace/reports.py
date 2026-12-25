@@ -9,6 +9,7 @@ import re
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from .diagnostics import redact_credentials
@@ -26,7 +27,7 @@ from .note_functions import (
     report_limitations,
     report_rows,
 )
-from .path_redaction import redact_paths
+from .path_redaction import path_spans, redact_paths
 
 MAX_REPORT_BYTES = 20 * 1024 * 1024
 SAFE_SETTING_KEYS = {'timeout_seconds', 'allow_symbol_downloads', 'older_sha256', 'newer_sha256', 'python_version',
@@ -60,10 +61,9 @@ class _Cleaned(str):
 
 
 def _redact(text: str, verbatim: bool = False, strict: bool = False) -> str:
-    text = redact_credentials(text, '[REDACTED]', style='code' if verbatim else 'prose')
     if verbatim:
-        return text
-    text = re.sub(r'(?i)(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,30}://\[REDACTED\]@[^\s<>"\']*', '[CREDENTIAL URL REDACTED]', text)
+        return redact_credentials(text, '[REDACTED]', style='code')
+    text = redact_credentials(text, '[REDACTED]', style='prose', paths=partial(path_spans, strict=strict))
     return redact_paths(text, strict=strict)
 
 
