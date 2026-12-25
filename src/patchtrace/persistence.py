@@ -5,6 +5,7 @@ HISTORY_KEEP rows and at most HISTORY_MAX_BYTES of payload are kept; the current
 newest snapshot of every revision (revision-bump snapshots) are never pruned. No history row is
 deleted before a re-opened, integrity-checked `backups/project-pre-history-prune-*` backup exists
 (`verified_backup.py`); when it cannot be made, the save still commits and every row is kept.
+After `prune_in_background` a save leaves all of that to a thread of its own (`history_prune.py`).
 """
 from __future__ import annotations
 
@@ -27,6 +28,9 @@ from pydantic import ValidationError
 
 from . import verified_backup
 from .directory_publication import publish_directory_no_replace as _publish_no_replace
+from .history_prune import LABEL as HISTORY_BACKUP_LABEL
+from .history_prune import STATS as _HISTORY_STATS
+from .history_prune import HistoryPruner, excess
 from .ingestion import file_fingerprint, safe_path, sha256_file, verify_artifact
 from .input_readers import ReadCheckpoint, add_cleanup_note, preserve_primary
 from .models import ComparisonProject, now
@@ -42,11 +46,9 @@ _HISTORY_SQL = ('CREATE TABLE history (sequence INTEGER PRIMARY KEY AUTOINCREMEN
 MAX_SNAPSHOT_BYTES = 256 * 1024 * 1024
 HISTORY_KEEP = 100
 HISTORY_MAX_BYTES = 512 * 1024 * 1024
-HISTORY_BACKUP_LABEL = 'history-prune'
 _BOUNDED_SNAPSHOT = ("SELECT kind, size, CASE WHEN kind='text' AND size<=? THEN payload END, sha256 FROM "
                      '(SELECT typeof(payload) AS kind, length(CAST(payload AS BLOB)) AS size, payload, sha256 '
                      'FROM current_snapshot WHERE singleton=1)')
-_HISTORY_STATS = 'SELECT COUNT(*), MAX(sequence) FROM history'
 
 
 # Deepest accepted JSON nesting. Real inputs (Ghidriff results, series, reports) stay far below it; deeper documents
@@ -499,6 +501,7 @@ class ProjectStore:
         self.project_id: str | None = None  # known after the first load/save; never changes for a database
         self._prune_deferred = False
         self._prune_blocked = False  # a pre-prune backup failed in this session: keep every row
+        self._pruner: HistoryPruner | None = None
         if create:
             try:
                 self.root.mkdir(parents=True, exist_ok=True)
@@ -598,6 +601,13 @@ class ProjectStore:
                 raise failure from exc
             raise
 
+    def prune_in_background(self) -> None:
+        """For an owner whose thread must not wait, such as the desktop window: from now on a save does not bound the
+        history itself. `close` ends the thread that does."""
+        self._check_open()
+        if self._pruner is None:
+            self._pruner = HistoryPruner(self.root)
+
     def _check_open(self):
         if self.closed:
             raise ValueError('PT-STORAGE: project is closed')
@@ -683,13 +693,16 @@ class ProjectStore:
                 self.connection.execute('INSERT INTO current_snapshot(singleton,payload,sha256) VALUES(1,?,?) '
                                         'ON CONFLICT(singleton) DO UPDATE SET payload=excluded.payload, '
                                         'sha256=excluded.sha256', (payload, sha))
-                self._prune_history(sha, validated.id)
+                if self._pruner is None:
+                    self._prune_history(sha, validated.id)
                 if checkpoint is not None:
                     checkpoint(0)
         except sqlite3.Error as exc:
             raise ValueError('PT-STORAGE: project save failed; prior snapshot retained') from exc
         self.project_id = validated.id
-        if self._prune_deferred:
+        if self._pruner is not None:
+            self._pruner.request(validated.id, HISTORY_KEEP, HISTORY_MAX_BYTES)
+        elif self._prune_deferred:
             self._deferred_prune(sha, validated.id)
         return validated
 
@@ -734,32 +747,7 @@ class ProjectStore:
         rows = self.connection.execute(
             'SELECT sequence,revision,sha256,length(CAST(payload AS BLOB)) FROM history '
             'ORDER BY sequence DESC').fetchall()
-        total = sum(row[3] for row in rows)
-        if len(rows) <= HISTORY_KEEP and total <= HISTORY_MAX_BYTES:
-            return
-        hard: set[int] = set()
-        seen_revisions: set[int] = set()
-        current_seen = False
-        for sequence, revision, sha, _size in rows:  # newest first
-            if revision not in seen_revisions:
-                seen_revisions.add(revision)
-                hard.add(sequence)
-            if sha == current_sha and not current_seen:
-                current_seen = True
-                hard.add(sequence)
-        delete: list[int] = []
-        for index, (sequence, _revision, _sha, size) in enumerate(rows):
-            if index >= HISTORY_KEEP and sequence not in hard:
-                delete.append(sequence)
-                total -= size
-        if total > HISTORY_MAX_BYTES:
-            gone = set(delete)
-            for sequence, _revision, _sha, size in reversed(rows):  # oldest first
-                if total <= HISTORY_MAX_BYTES:
-                    break
-                if sequence not in hard and sequence not in gone:
-                    delete.append(sequence)
-                    total -= size
+        delete = excess(rows, current_sha, HISTORY_KEEP, HISTORY_MAX_BYTES)
         if not delete or self._prune_blocked:
             return
         if verified_backup.trusted_backup(self.root, HISTORY_BACKUP_LABEL, project_id=project_id,
@@ -849,6 +837,8 @@ class ProjectStore:
         return project, self.snapshot_sha256(), backup_destination(self.root, destination)
 
     def close(self):
+        if self._pruner is not None:
+            self._pruner.stop()  # before the lock goes: nothing of this project may write after that
         if self.connection is not None:
             self.connection.close()
             self.connection = None

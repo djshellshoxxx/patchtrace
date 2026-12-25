@@ -14,11 +14,15 @@ path, file identity, size, mtime_ns and SHA-256. Every reuse freshly hashes the 
 metadata after an edit cannot retain trust. SQLite checks run once per verified byte version.
 The cache is shared between threads (a worker may verify; the owner re-hashes before deletion).
 
+A thread that works beside the owner of the project (`history_prune.py`) does so inside `beside_the_owner`: it can be
+stopped, and the owner can commit while it copies. What makes a backup trusted is the same.
+
 Pure stdlib plus `ingestion.safe_path`; no Qt. Errors are `BackupError` (a `ValueError` whose message
 starts with `PT-STORAGE:`); callers keep every row when they see one.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import sqlite3
@@ -26,7 +30,8 @@ import stat
 import tempfile
 import threading
 from bisect import bisect_left
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -49,6 +54,23 @@ class _Facts:
     project_id: str | None
     snapshot_sha: str | None
     tables: frozenset[str]
+
+
+_STEP: ContextVar[Callable[[], None] | None] = ContextVar('patchtrace_backup_step', default=None)
+_COPY_PAGES = 1024  # 4 MiB with SQLite's default page: a few milliseconds for which a commit of the owner waits
+_CHECK_EVERY = 100_000  # SQLite virtual machine steps
+
+
+@contextlib.contextmanager
+def beside_the_owner(step: Callable[[], None] | None) -> Iterator[None]:
+    """For the calling thread: `step` runs between the parts of every hash, copy and check, and an exception from it
+    ends the work. A copy then lets go of the source between its parts. SQLite starts it again when the owner has
+    committed meanwhile, so the copy is always one state of the database."""
+    token = _STEP.set(step)
+    try:
+        yield
+    finally:
+        _STEP.reset(token)
 
 
 _LOCK = threading.Lock()
@@ -100,8 +122,11 @@ def _fingerprint_once(path: Path) -> _Version | None:
                 return None
             digest = hashlib.sha256()
             remaining = before.st_size
+            step = _STEP.get()
             with os.fdopen(fd, 'rb', closefd=False) as stream:
                 while remaining:
+                    if step is not None:
+                        step()
                     block = stream.read(min(1024 * 1024, remaining))
                     if not block:
                         return None
@@ -147,10 +172,16 @@ def _after_copy(path: Path) -> None:
 def _verify(path: Path, check: str, queries: Sequence[str] = (),
             expected: list[list[tuple]] | None = None) -> tuple[str | None, _Facts | None]:
     """Re-open `path` read-only and check it. Returns (problem or None, facts)."""
+    step = _STEP.get()
     try:
         db = _open_read_only(path)
         try:
-            if db.execute(f'PRAGMA {check}').fetchall() != [('ok',)]:
+            if step is not None:
+                db.set_progress_handler(step, _CHECK_EVERY)
+            answer = db.execute(f'PRAGMA {check}').fetchall()
+            if step is not None:
+                step()  # a check that was stopped is no verdict on the file, however SQLite reports it
+            if answer != [('ok',)]:
                 return f'{check} failed', None
             if queries and _answers(db, queries) != expected:
                 return 'content differs from the live database', None
@@ -158,6 +189,8 @@ def _verify(path: Path, check: str, queries: Sequence[str] = (),
         finally:
             db.close()
     except (sqlite3.Error, OSError, ValueError) as exc:
+        if step is not None:
+            step()
         return f'{type(exc).__name__} while reading the copy', None
 
 
@@ -257,6 +290,18 @@ def find_verified_backup(root: Path, label: str, *, project_id: str | None = Non
     return None
 
 
+def _copy(source: sqlite3.Connection, part: Path) -> None:
+    step = _STEP.get()
+    copy = sqlite3.connect(part)
+    try:
+        if step is None:
+            source.backup(copy)
+        else:
+            source.backup(copy, pages=_COPY_PAGES, progress=lambda *_: step(), sleep=0.05)
+    finally:
+        copy.close()
+
+
 def write_verified_backup(root: Path, connection: sqlite3.Connection, label: str, *,
                           compare: Sequence[str] = ()) -> Path:
     """Copy `connection` into a new backup and verify it on a re-opened read-only connection."""
@@ -282,11 +327,12 @@ def write_verified_backup(root: Path, connection: sqlite3.Connection, label: str
             owned = info.st_dev, info.st_ino
         finally:
             os.close(descriptor)
-        copy = sqlite3.connect(part)
-        try:
-            connection.backup(copy)
-        finally:
-            copy.close()
+        _copy(connection, part)
+        # Only beside the owner can a commit fall between the answers and the end of the copy. The copy is good
+        # then, but it must be compared with the state it was made of.
+        while _STEP.get() is not None and (now := _answers(connection, queries)) != expected:
+            expected = now
+            _copy(connection, part)
         _after_copy(part)
         checked = _fingerprint(part)
         if checked is None:
@@ -300,7 +346,9 @@ def write_verified_backup(root: Path, connection: sqlite3.Connection, label: str
         # Retain the pending name on any post-link failure: a later process must not
         # adopt changed-but-valid SQLite bytes as a newly verified existing backup.
         retain_stage = True
-        if not _remember(target, facts, checked):
+        with beside_the_owner(None):  # stopped here, a good copy would stay behind under both names, never trusted
+            unchanged = _remember(target, facts, checked)
+        if not unchanged:
             raise BackupError(f'PT-STORAGE: pre-{label} database backup changed during publication')
         # Completion authorizes the caller's first prune, so cleanup is not best effort.
         # Leave the final and any replacement staging inode untouched on failure.
@@ -362,5 +410,5 @@ def ensure_verified_backup(root: Path, connection: sqlite3.Connection, label: st
     return write_verified_backup(root, connection, label, compare=compare)
 
 
-__all__ = ['BACKUP_DIR', 'BackupError', 'SNAPSHOT_SHA', 'ensure_verified_backup', 'find_verified_backup',
-           'forget_all', 'live_project_id', 'trusted_backup', 'write_verified_backup']
+__all__ = ['BACKUP_DIR', 'BackupError', 'SNAPSHOT_SHA', 'beside_the_owner', 'ensure_verified_backup',
+           'find_verified_backup', 'forget_all', 'live_project_id', 'trusted_backup', 'write_verified_backup']

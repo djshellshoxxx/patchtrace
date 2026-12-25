@@ -1,0 +1,492 @@
+"""SPEC-07h H2 beside the window: the save does not wait, and no history row goes before its verified copy exists.
+
+Synthetic projects only; real SQLite files, threads and one real process that ends without any cleanup.
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+import subprocess
+import sys
+import textwrap
+import threading
+import time
+from contextlib import closing
+
+import pytest
+from PySide6.QtCore import QSettings
+
+from patchtrace import history_prune, persistence, verified_backup
+from patchtrace.persistence import ProjectStore
+from patchtrace.sample import synthetic_pe
+from patchtrace.service import ProjectService
+from patchtrace.ui import MainWindow
+
+WAIT = 30
+
+
+@pytest.fixture(autouse=True)
+def _fresh_cache():
+    verified_backup.forget_all()
+    yield
+    verified_backup.forget_all()
+
+
+@pytest.fixture
+def service(tmp_path, monkeypatch):
+    monkeypatch.setattr(persistence, 'HISTORY_KEEP', 3)
+    older, newer = tmp_path / 'o.dll', tmp_path / 'n.dll'
+    older.write_bytes(synthetic_pe(0))
+    newer.write_bytes(synthetic_pe(1))
+    svc = ProjectService.create(older, newer, 'Comparison', tmp_path / 'project')
+    svc.store.prune_in_background()
+    yield svc
+    svc.close()
+
+
+def _save(service, name):
+    candidate = service.project.model_copy(deep=True)
+    candidate.name = name
+    service.project = service.store.save(candidate)
+
+
+def _settled(service):
+    thread = service.store._pruner._thread
+    if thread is not None:
+        thread.join(WAIT)
+        assert not thread.is_alive()
+
+
+def _rows(source):
+    """Every history row in full, by sequence."""
+    if isinstance(source, sqlite3.Connection):
+        return {row[0]: row for row in source.execute('SELECT sequence,revision,created,payload,sha256 FROM history')}
+    with closing(sqlite3.connect(f'{source.as_uri()}?mode=ro', uri=True)) as db:
+        assert db.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
+        return _rows(db)
+
+
+def _live(service):
+    return _rows(service.store.connection)
+
+
+def _backups(root):
+    return sorted((root / 'backups').glob('project-pre-history-prune-*.sqlite3'))
+
+
+def _parts(root):
+    return sorted((root / 'backups').glob('*.part'))
+
+
+class Seen:
+    """Every row a project ever stored, to compare with what is left of it in the end."""
+
+    def __init__(self, service):
+        self.service = service
+        self.rows = _live(service)
+
+    def save(self, name):
+        _save(self.service, name)
+        self.rows |= _live(self.service)
+
+    def assert_nothing_lost(self, root=None, live=None):
+        root = root or self.service.root
+        live = _live(self.service) if live is None else live
+        gone = self.rows.keys() - live.keys()
+        copied = {}
+        for backup in _backups(root):
+            copied |= _rows(backup)
+        assert {sequence: self.rows[sequence] for sequence in gone} == {
+            sequence: copied.get(sequence) for sequence in gone}
+        return gone
+
+
+def _hold(monkeypatch, name='_after_copy'):
+    """Hold the thread where it enters `verified_backup.<name>`; returns (entered, release, names of the threads)."""
+    entered, release, threads = threading.Event(), threading.Event(), []
+    original = getattr(verified_backup, name)
+
+    def held(*args, **kwargs):
+        threads.append(threading.current_thread())
+        entered.set()
+        assert release.wait(WAIT)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(verified_backup, name, held)
+    return entered, release, threads
+
+
+def test_saves_go_on_while_the_copy_is_made_and_nothing_is_deleted_before_it_is_verified(service, monkeypatch):
+    seen = Seen(service)
+    entered, release, threads = _hold(monkeypatch, '_verify')
+    for number in range(3):
+        seen.save(f'first {number}')
+    assert entered.wait(WAIT)
+    assert threads == [service.store._pruner._thread] and threads[0] is not threading.current_thread()
+    for number in range(3):  # the copy exists, but nobody has checked it
+        seen.save(f'meanwhile {number}')
+    assert _live(service) == seen.rows and len(seen.rows) == 7
+    assert _backups(service.root) == [] and service.store.load().name == 'meanwhile 2'
+    release.set()
+    _settled(service)
+    assert len(_live(service)) == 3 and max(_live(service)) == max(seen.rows)
+    assert len(seen.assert_nothing_lost()) == 4
+    assert len(_backups(service.root)) == 1 and _parts(service.root) == []
+
+
+def test_a_new_copy_authorizes_only_rows_that_it_holds(service, monkeypatch):
+    """Rows saved after the copy was made can put older ones over the byte bound: they wait for the next prune."""
+    monkeypatch.setattr(history_prune.HistoryPruner, 'request', lambda *_: None)
+    seen = Seen(service)
+    for number in range(4):
+        seen.save(f'n{number}')
+    before = set(seen.rows)
+    size = max(len(row[3].encode()) for row in seen.rows.values())
+    monkeypatch.setattr(verified_backup, '_after_copy',
+                        lambda _path: [seen.save(f'{number}' + 'x' * 4 * size) for number in range(3)])
+    pruner = history_prune.HistoryPruner(service.root)
+    pruner._prune(service.project.id, 100, 3 * size)
+    copied, live = set(_rows(_backups(service.root)[0])), set(_live(service))
+    assert copied == before and len(seen.rows) == len(before) + 3
+    assert history_prune.excess([(s, r[1], r[4], len(r[3].encode())) for s, r in _live(service).items()],
+                                service.store.snapshot_sha256(), 100, 3 * size)  # there is more to drop by now
+    gone = set(seen.rows) - live
+    assert gone and gone < before
+
+
+@pytest.mark.parametrize('stage', ['_copy', '_fingerprint', '_verify'])
+def test_closing_stops_the_thread_and_leaves_every_row(service, monkeypatch, stage):
+    seen, root, store = Seen(service), service.root, service.store
+    original = getattr(verified_backup, stage)
+
+    def closing_now(*args, **kwargs):
+        store._pruner._stopping.set()  # what close() does first, while this stage is still to be done
+        return original(*args, **kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(verified_backup, stage, closing_now)
+        for number in range(4):
+            seen.save(f'n{number}')
+        thread = store._pruner._thread
+        if thread is not None:
+            thread.join(WAIT)
+        assert _live(service) == seen.rows
+        service.close()
+    assert thread is None or not thread.is_alive()
+    assert _backups(root) == [] and _parts(root) == []
+    assert not store._pruner.blocked  # a stop is no failed backup
+    with ProjectService.open(root) as reopened:  # the lock is free, too
+        assert _live(reopened) == seen.rows and reopened.project.name == 'n3'
+        reopened.store.prune_in_background()
+        reopened_seen = Seen(reopened)
+        reopened_seen.save('after reopening')
+        _settled(reopened)
+        assert len(_live(reopened)) == 3
+        reopened_seen.assert_nothing_lost()
+
+
+def test_close_waits_for_the_thread_and_for_nothing_more(service, monkeypatch):
+    seen, root = Seen(service), service.root
+    entered = threading.Event()
+    step = history_prune.HistoryPruner._step
+
+    def slow(self):
+        entered.set()
+        self._stopping.wait(WAIT)  # only close() ends this
+        step(self)
+    monkeypatch.setattr(history_prune.HistoryPruner, '_step', slow)
+    seen.save('one')
+    assert entered.wait(WAIT)
+    thread = service.store._pruner._thread
+    started = time.monotonic()
+    service.close()
+    assert time.monotonic() - started < WAIT and not thread.is_alive()
+    with closing(sqlite3.connect(root / 'project.sqlite3')) as db:
+        assert _rows(db) == seen.rows
+    service.store._pruner.request(service.project.id, 1, 1)
+    assert service.store._pruner._thread is None  # a closed project starts nothing
+
+
+def test_a_stop_after_publication_completes_the_copy_and_deletes_nothing(service, monkeypatch):
+    seen, root, store = Seen(service), service.root, service.store
+    original, linked = os.link, threading.Event()
+
+    def link_then_close(*args, **kwargs):
+        result = original(*args, **kwargs)
+        store._pruner._stopping.set()
+        linked.set()
+        return result
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'link', link_then_close)
+        for number in range(4):
+            seen.save(f'n{number}')
+        assert linked.wait(WAIT)
+        service.close()
+    assert len(_backups(root)) == 1 and _parts(root) == []
+    with ProjectService.open(root) as reopened:
+        assert _live(reopened) == seen.rows
+
+
+@pytest.mark.parametrize('failure', ['corrupt copy', 'error', 'no backups folder', 'no space'])
+def test_without_a_verified_copy_the_save_stands_and_every_row_stays(service, monkeypatch, caplog, failure):
+    seen = Seen(service)
+    attempts = []
+
+    def after(path):
+        attempts.append(path)
+        if failure == 'corrupt copy':
+            data = bytearray(path.read_bytes())
+            data[100:4096] = b'\xa5' * (4096 - 100)
+            path.write_bytes(bytes(data))
+        elif failure == 'error':
+            raise RuntimeError('authored failure')
+        elif failure == 'no space':
+            raise sqlite3.OperationalError('database or disk is full')
+    monkeypatch.setattr(verified_backup, '_after_copy', after)
+    if failure == 'no backups folder':
+        (service.root / 'backups').write_text('not a directory', encoding='utf-8')
+    with caplog.at_level('WARNING'):
+        for number in range(6):
+            seen.save(f'n{number}')
+            _settled(service)
+    assert _live(service) == seen.rows and service.store.load().name == 'n5'
+    assert _backups(service.root) == [] and _parts(service.root) == []
+    assert service.store._pruner.blocked and len(attempts) <= 1  # one copy per session is enough to know
+    assert sum('istory' in record.getMessage() and 'kept' in record.getMessage() for record in caplog.records) == 1
+
+
+def test_a_backup_that_changed_authorizes_no_deletion(service, monkeypatch):
+    seen = Seen(service)
+    for number in range(4):
+        seen.save(f'n{number}')
+        _settled(service)
+    first, = _backups(service.root)
+    info = first.stat()
+    data = bytearray(first.read_bytes())
+    data[-1] ^= 0xFF
+    first.write_bytes(bytes(data))
+    os.utime(first, ns=(info.st_atime_ns, info.st_mtime_ns))
+    entered, release, _ = _hold(monkeypatch, '_verify')
+    before = _live(service)
+    seen.save('after the change')
+    assert entered.wait(WAIT)
+    assert before.keys() < _live(service).keys()
+    release.set()
+    _settled(service)
+    assert len(_live(service)) == 3
+
+
+def test_the_copy_starts_again_when_the_owner_commits_in_the_middle(service, monkeypatch):
+    seen = Seen(service)
+    monkeypatch.setattr(verified_backup, '_COPY_PAGES', 1)
+    copying, committed = threading.Event(), threading.Event()
+    original, parts = verified_backup._copy, []
+
+    def copy(source, part):
+        parts.append(part)
+        step = verified_backup._STEP.get()
+        count = 0
+
+        def in_the_middle():
+            nonlocal count
+            count += 1
+            if count == 3 and len(parts) == 1:
+                copying.set()
+                assert committed.wait(WAIT)
+            step()
+        with verified_backup.beside_the_owner(in_the_middle):
+            original(source, part)
+    monkeypatch.setattr(verified_backup, '_copy', copy)
+    for number in range(3):
+        seen.save(f'n{number}')
+    assert copying.wait(WAIT)
+    seen.save('in the middle')  # the copy holds no lock between its parts
+    committed.set()
+    _settled(service)
+    backup, = _backups(service.root)
+    assert len(parts) == 2 and set(_rows(backup)) == set(seen.rows)
+    assert len(_live(service)) == 3 and len(seen.assert_nothing_lost()) == 2
+
+
+def test_a_long_reader_only_postpones_the_deletion_and_blocks_no_read_of_the_owner(service, monkeypatch):
+    seen = Seen(service)
+    monkeypatch.setattr(history_prune, 'RETRY_AFTER', 0.01)
+    entered, release, _ = _hold(monkeypatch)
+    for number in range(4):
+        seen.save(f'n{number}')
+    assert entered.wait(WAIT)
+    attempts = []
+    trusted = history_prune.HistoryPruner._trusted
+    monkeypatch.setattr(history_prune.HistoryPruner, '_trusted',
+                        lambda self, project_id: attempts.append(1) or trusted(self, project_id))
+    with closing(sqlite3.connect(service.root / 'project.sqlite3')) as reader:
+        reader.execute('BEGIN')
+        reader.execute('SELECT COUNT(*) FROM history').fetchone()
+        release.set()
+        _settled(service)
+        assert _live(service) == seen.rows  # and the owner reads all the time
+        assert len(attempts) >= history_prune.RETRIES  # every attempt hashes the copy again
+        assert not service.store._pruner.blocked
+    seen.save('after the reader')
+    _settled(service)
+    assert len(_live(service)) == 3
+    seen.assert_nothing_lost()
+
+
+CRASH = '''
+    import os, sys, threading
+    from pathlib import Path
+    from patchtrace import history_prune, persistence, verified_backup
+    from patchtrace.service import ProjectService
+    persistence.HISTORY_KEEP = 3
+    where = sys.argv[2]
+    if where == 'copied':
+        verified_backup._after_copy = lambda _path: os._exit(9)
+    elif where == 'linked':
+        link = os.link
+        os.link = lambda *a, **k: (link(*a, **k), os._exit(9))
+    elif where == 'deleting':
+        step, calls = history_prune.HistoryPruner._step, []
+        trusted = history_prune.HistoryPruner._trusted
+        def _trusted(self, project_id):
+            result = trusted(self, project_id)
+            calls.append(result)
+            return result
+        def _step(self):
+            if calls and calls[-1]:
+                calls.append(True)
+                if len(calls) > 4:
+                    os._exit(9)  # after some rows, before the others
+            step(self)
+        history_prune.HistoryPruner._trusted, history_prune.HistoryPruner._step = _trusted, _step
+    service = ProjectService.open(Path(sys.argv[1]))
+    service.store.prune_in_background()
+    service.annotate(service.project.artifacts[0].id, 'last note before the crash')
+    service.store._pruner._thread.join(30)
+    os._exit(3)
+'''
+
+
+@pytest.mark.parametrize('where', ['copied', 'linked', 'deleting'])
+def test_a_crash_leaves_every_row_in_the_project_or_in_a_verified_copy(tmp_path, monkeypatch, where):
+    older, newer = tmp_path / 'o.dll', tmp_path / 'n.dll'
+    older.write_bytes(synthetic_pe(0))
+    newer.write_bytes(synthetic_pe(1))
+    with ProjectService.create(older, newer, 'Comparison', tmp_path / 'project') as service:
+        seen = Seen(service)
+        for number in range(8):
+            seen.save(f'n{number}')
+        root = service.root
+    ended = subprocess.run([sys.executable, '-c', textwrap.dedent(CRASH), str(root), where], timeout=120,
+                           capture_output=True, text=True)
+    assert ended.returncode == 9, ended.stderr
+    monkeypatch.setattr(persistence, 'HISTORY_KEEP', 3)
+    with ProjectService.open(root) as reopened:
+        assert [note.text for note in reopened.project.annotations] == ['last note before the crash']
+        live = _live(reopened)
+        seen.rows |= {max(live): live[max(live)]}
+        if where == 'deleting':
+            assert 3 < len(live) < len(seen.rows)
+            seen.assert_nothing_lost(root, live)
+        else:
+            assert live == seen.rows
+            assert verified_backup.find_verified_backup(root, history_prune.LABEL) is None  # an unfinished copy
+        reopened.store.prune_in_background()
+        reopened.annotate(reopened.project.artifacts[0].id, 'after the crash')
+        _settled(reopened)
+        seen.rows |= _live(reopened)
+        assert len(_live(reopened)) == 3
+        trusted = verified_backup.find_verified_backup(root, history_prune.LABEL)
+        assert trusted is not None
+        assert set(seen.rows) - set(_live(reopened)) <= set(_rows(trusted))
+
+
+def test_every_long_part_of_a_backup_can_be_stopped_and_a_stop_is_no_verdict_on_the_file(tmp_path):
+    class Stop(Exception):
+        pass
+
+    def stop():
+        raise Stop
+    with ProjectService.sample(tmp_path / 'case') as service:
+        path = verified_backup.write_verified_backup(service.root, service.store.connection, history_prune.LABEL)
+        problem, facts = verified_backup._verify(path, 'integrity_check')
+        assert problem is None
+        with verified_backup.beside_the_owner(stop):
+            with pytest.raises(Stop):
+                verified_backup._fingerprint(path)
+            with pytest.raises(Stop):
+                verified_backup._copy(service.store.connection, tmp_path / 'part')
+            with pytest.raises(Stop):
+                verified_backup._verify(path, 'integrity_check')
+        steps = []
+
+        def stop_the_check():  # the first call comes from SQLite, the second one asks again after it gave up
+            steps.append(1)
+            raise Stop
+        with pytest.MonkeyPatch.context() as patch, verified_backup.beside_the_owner(stop_the_check):
+            patch.setattr(verified_backup, '_CHECK_EVERY', 1)
+            with pytest.raises(Stop):
+                verified_backup._verify(path, 'integrity_check')
+        assert len(steps) >= 2
+        assert verified_backup._verify(path, 'integrity_check') == (None, facts)
+
+
+def test_without_the_opt_in_a_save_bounds_the_history_itself(service, monkeypatch):
+    """The command line ends with its save: there is no later moment to do it."""
+    root = service.root
+    service.close()
+    with ProjectService.open(root) as other:
+        for number in range(6):
+            _save(other, f'n{number}')
+            assert other.store._pruner is None and len(_live(other)) <= 3
+
+
+def test_a_thread_that_cannot_start_does_not_fail_the_save(service, monkeypatch, caplog):
+    seen = Seen(service)
+
+    def refused(_self):
+        raise RuntimeError("can't start new thread")
+    with monkeypatch.context() as patch, caplog.at_level('WARNING'):
+        patch.setattr(threading.Thread, 'start', refused)
+        for number in range(4):
+            seen.save(f'n{number}')
+        assert _live(service) == seen.rows
+    seen.save('threads are back')
+    _settled(service)
+    assert len(_live(service)) == 3
+    seen.assert_nothing_lost()
+
+
+def test_a_closed_store_cannot_be_asked_to_prune(tmp_path):
+    with ProjectService.sample(tmp_path / 'case') as service:
+        store: ProjectStore = service.store
+    with pytest.raises(ValueError, match='closed'):
+        store.prune_in_background()
+
+
+def test_a_click_in_the_window_does_not_make_the_copy(qtbot, tmp_path, monkeypatch):
+    monkeypatch.setattr(persistence, 'HISTORY_KEEP', 2)
+    opened = ProjectService.sample(tmp_path / 'sample')
+    root = opened.root
+    for backup in _backups(root):  # one was made for the sample itself, before there was a window
+        backup.unlink()
+    verified_backup.forget_all()
+    threads = []
+    for name in ('_after_copy', '_fingerprint'):  # the copy, and the hash of it that every deletion needs
+        original = getattr(verified_backup, name)
+        monkeypatch.setattr(verified_backup, name, lambda path, original=original: (
+            threads.append(threading.current_thread()), original(path))[1])
+    window = MainWindow(None, QSettings(str(tmp_path / 'ui.ini'), QSettings.Format.IniFormat), tmp_path / 'profiles')
+    qtbot.addWidget(window)
+    window.set_service(opened)
+    try:
+        for status in ('accepted', 'rejected', 'needs-review', 'accepted'):
+            window.review_match(status)
+            assert threading.current_thread() not in threads
+            _settled(opened)
+        assert threads and _backups(root)
+        window.review_match('rejected')
+    finally:
+        window.close()  # with or without a copy under way
+    assert threading.current_thread() not in threads
+    assert not any(thread.name == 'patchtrace-history-prune' for thread in threading.enumerate())
+    with ProjectService.open(root) as reopened:
+        assert 'rejected' in {match.review for match in reopened.project.matches}
