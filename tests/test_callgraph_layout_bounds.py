@@ -13,13 +13,6 @@ from patchtrace.callgraph import layout as lay
 from patchtrace.callgraph.limits import GraphError
 
 
-@pytest.fixture(autouse=True)
-def clock_stands_still(monkeypatch):
-    """The layout may take 400 ms of wall-clock time; a pause of the test machine is not what these tests are about.
-    The tests of the limit set a clock of their own."""
-    monkeypatch.setattr(lay, 'monotonic', lambda: 0.0)
-
-
 class Repeating:
     def __init__(self, value):
         self.value, self.reads = value, 0

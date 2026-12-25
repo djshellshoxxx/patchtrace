@@ -12,13 +12,6 @@ from patchtrace.callgraph.limits import GraphError
 HOSTILE = ['a"b', 'c\\d', '\\N', 'x\ny', '‮evil', 'z\x00z', '<b>x</b>', '{0}', '%s']
 
 
-@pytest.fixture(autouse=True)
-def clock_stands_still(monkeypatch):
-    """The layout may take 400 ms of wall-clock time; a pause of the test machine is not what these tests are about.
-    tests/test_callgraph_layout_bounds.py checks the limit with a clock of its own."""
-    monkeypatch.setattr(lay, 'monotonic', lambda: 0.0)
-
-
 def _star():
     # callers p1 p2 -> seed -> c1 c2 c3, c1 -> leaf, p1 -> c3 (a long edge)
     edges = [('p1', 'seed'), ('p2', 'seed'), ('seed', 'c1'), ('seed', 'c2'), ('seed', 'c3'), ('c1', 'leaf'),
