@@ -30,6 +30,7 @@ from .directory_publication import publish_directory_no_replace as _publish_no_r
 from .ingestion import file_fingerprint, safe_path, sha256_file, verify_artifact
 from .input_readers import ReadCheckpoint, add_cleanup_note, preserve_primary
 from .models import ComparisonProject, now
+from .reload_check import reloads
 from .sqlite_paths import project_database_uri
 
 SCHEMA_VERSION = 1
@@ -658,7 +659,7 @@ class ProjectStore:
         payload = validated.model_dump_json()
         if len(payload.encode()) > MAX_SNAPSHOT_BYTES:
             raise ValueError('PT-STORAGE: project snapshot exceeds 256 MiB')
-        self._assert_reloadable(payload)
+        self._assert_reloadable(payload, validated)
         sha = hashlib.sha256(payload.encode()).hexdigest()
         if checkpoint is not None:
             checkpoint(0)
@@ -693,9 +694,13 @@ class ProjectStore:
         return validated
 
     @staticmethod
-    def _assert_reloadable(payload: str) -> None:
+    def _assert_reloadable(payload: str, validated: ComparisonProject) -> None:
         """Commit only what load() accepts. Non-finite floats serialise as null and oversized integers exceed
-        the parse limit; without this check such a save succeeds and the project can no longer be opened."""
+        the parse limit; without this check such a save succeeds and the project can no longer be opened.
+        `validated` is the project that `payload` was written from. The parse is skipped only where its outcome is
+        known from the values (`reload_check`)."""
+        if reloads(validated, MAX_JSON_DEPTH):
+            return
         try:
             ComparisonProject.model_validate(strict_json(payload))
         except ValidationError as exc:
