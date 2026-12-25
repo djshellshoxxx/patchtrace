@@ -83,6 +83,7 @@ class SectionInfo:
     entropy: float | None
     entropy_bytes: int
     sampled: bool
+    name_hex: str | None = None  # exact name bytes, only when `name` could not show them (`_common.altered_hex`)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +92,8 @@ class ImportDll:
     functions: tuple[str, ...]
     function_count: int
     truncated: bool
+    name_hex: str | None = None
+    functions_hex: tuple[str | None, ...] = ()  # parallel to `functions`; empty when every name is exact
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +111,7 @@ class ExportsInfo:
     named_count: int
     names: tuple[str, ...]
     truncated: bool
+    names_hex: tuple[str | None, ...] = ()  # parallel to `names`; empty when every name is exact
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +144,8 @@ class CodeViewInfo:
     pdb_path: str
     guid: str
     age: int
+    pdb_path_hex: str | None = None
+    path_truncated: bool = False
 
 
 @dataclass(frozen=True, slots=True)

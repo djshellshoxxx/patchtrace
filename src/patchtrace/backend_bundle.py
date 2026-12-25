@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import sys
 import tempfile
 import threading
@@ -34,6 +35,9 @@ CHUNK = 1024 * 1024
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_PROBLEMS = 50
 CACHE_FORMAT = 'patchtrace-bundle-verified/1'
+POLICY_SCHEMA = 'patchtrace-runtime-policy/1'
+MAX_POLICY_BYTES = 4096
+POLICY_TIMEOUT_RANGE = (10, 86400)
 
 CODES = ('PT-BUNDLE-MISSING', 'PT-BUNDLE-MANIFEST', 'PT-BUNDLE-PLATFORM', 'PT-BUNDLE-SIZE',
          'PT-BUNDLE-EXTRA', 'PT-BUNDLE-HASH', 'PT-BUNDLE-LINK', 'PT-BUNDLE-WORKDIR',
@@ -332,9 +336,64 @@ def is_full_verified(ref: BundleRef, work_dir: Path) -> bool:
             and data.get('manifest_sha256') == ref.manifest_sha256)
 
 
+def load_policy_timeout(ref: BundleRef) -> int | None:
+    """``analysis_timeout_s`` from ``payload/config/runtime-policy.json``; None without a policy file.
+
+    Trust boundary (docs/specs/runtime-discovery.md): no links, a small regular file, strict JSON and the
+    exact keys, types and ranges. Nothing else in the file is applied.
+    """
+    def bad(reason: str) -> BundleError:
+        return BundleError('PT-BUNDLE-MANIFEST', f'runtime-policy.json {reason}')
+
+    path = ref.root / 'payload' / 'config' / 'runtime-policy.json'
+    try:
+        if any(_is_link(item) for item in (path.parent.parent, path.parent, path)):
+            raise bad('or one of its folders is a link')
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(info.st_mode):
+            raise bad('is not a regular file')
+        with _open_nofollow(path) as stream:
+            raw = stream.read(MAX_POLICY_BYTES + 1)
+    except OSError as exc:
+        raise bad(f'cannot be read ({type(exc).__name__})') from None
+    if len(raw) > MAX_POLICY_BYTES:
+        raise bad('exceeds the size limit')
+    try:
+        data = _json_no_duplicates(raw)
+    except OfflineBundleError:
+        raise bad('is not a strict UTF-8 JSON object') from None
+    expected = {'schema': POLICY_SCHEMA, 'ghidriff_args': ['--no-symbols'], 'symbol_servers': 'disabled',
+                'timeout_enforced_by': 'process'}
+    if set(data) != {*expected, 'analysis_timeout_s'}:
+        raise bad('has missing or unknown fields')
+    for name, value in expected.items():
+        if data[name] != value:
+            raise bad(f'has an unsupported {name}')
+    seconds = data['analysis_timeout_s']
+    low, high = POLICY_TIMEOUT_RANGE
+    if type(seconds) is not int or not low <= seconds <= high:
+        raise bad(f'analysis_timeout_s must be an integer from {low} to {high}')
+    return seconds
+
+
 def bundle_backend_kwargs(ref: BundleRef, work_dir: Path) -> dict[str, object]:
-    """Keyword arguments for ``BackendConfig`` that use the bundled runtime."""
+    """Keyword arguments for ``BackendConfig`` that use the bundled runtime.
+
+    A bad runtime policy is carried in the config (validation reports it) rather than raised, so no caller
+    falls back to a non-isolated configuration.
+    """
     work = check_work_dir(ref, work_dir)
-    return {'python_executable': str(ref.python), 'ghidra_dir': str(ref.ghidra),
-            'java_home': str(ref.java_home), 'restrict_env': True, 'bundle': True,
-            'cache_dir': str(work / 'cache')}
+    kwargs: dict[str, object] = {'python_executable': str(ref.python), 'ghidra_dir': str(ref.ghidra),
+                                 'java_home': str(ref.java_home), 'restrict_env': True, 'bundle': True,
+                                 'cache_dir': str(work / 'cache')}
+    try:
+        seconds = load_policy_timeout(ref)
+    except BundleError as exc:
+        kwargs['bundle_policy_error'] = str(exc)
+    else:
+        if seconds is not None:
+            kwargs['bundle_timeout_seconds'] = seconds
+    return kwargs

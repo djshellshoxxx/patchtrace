@@ -5,7 +5,12 @@ container claims, and chain trust exists only where the OS evaluated it.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from .models import SignatureInfo
+
+if TYPE_CHECKING:
+    from .metadata import PeMetadata
 
 NOT_SIGNED = 'Not signed'
 UNREADABLE = 'Signature present, structure unreadable'
@@ -43,6 +48,18 @@ def embedded_label(signatures: tuple[SignatureInfo, ...], trust_status: str | No
     if trust_status == 'trusted_no_revocation_check':
         return WINDOWS_TRUSTED
     return MATH_OK if all(s.signature_math == 'ok_chain_not_evaluated' for s in signatures) else MATCH
+
+
+UNREAD = 'unavailable'  # not a signature label: nothing was read to label
+SIGNATURE_UNREAD_CODES = frozenset({'internal_error_signature', 'signature_source_unavailable'})
+
+
+def metadata_label(meta: PeMetadata, trust_status: str | None = None) -> str:
+    """`embedded_label` of one side, except that a signature that was not read is never reported as absent."""
+    codes = {w.code for w in meta.warnings}
+    if not meta.signatures and (meta.status == 'cancelled' or codes & SIGNATURE_UNREAD_CODES):
+        return UNREAD
+    return embedded_label(meta.signatures, trust_status)
 
 
 def catalog_label(state: str) -> str:
