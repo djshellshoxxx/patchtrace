@@ -31,6 +31,8 @@ from pydantic import ValidationError
 
 from . import identity
 from .contracts import (
+    CUT_NAMES,
+    MAX_LIST,
     AttributedText,
     AttributedValue,
     ContextContribution,
@@ -47,13 +49,13 @@ from .contracts import (
 
 # 2: the NVD record status is kept, products marked not vulnerable are left out, and each provider list is bounded
 # after its duplicates are removed. A version 1 snapshot stays readable; its record status is unknown.
-NORMALIZATION_VERSION = 2
+# 3: a list that was cut to that bound is named in `cut_lists`.
+NORMALIZATION_VERSION = 3
 DICTIONARY_VERSION = 1
 CVE_PATTERN = re.compile(r'CVE-\d{4}-\d{4,19}', re.ASCII)  # ASCII digits only: \d alone also matches Unicode digits
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
 MAX_TERMS = 256
-MAX_LIST = 64
 PROVIDERS = ('msrc', 'nvd')
 # "CWE-787" or "CWE-787: Out-of-bounds Write"; the number must end at a token boundary, or "CWE-1234567" and
 # "CWE-787-foo" would turn into identifiers the provider never wrote (audit C-10).
@@ -411,6 +413,8 @@ def _snapshot(cve_id: str, responses: Mapping[str, bytes], retrieved_at: str) ->
         return tuple(seen[k] for k in sorted(seen))
 
     cvss = [r for data in parsed.values() for r in data['cvss']]
+    cut = tuple(AttributedValue(source=p, value=field) for p, data in parsed.items() for field in sorted(CUT_NAMES)
+                if len(set(data[field])) > MAX_LIST)
     return CveSnapshot(
         snapshot_id=_snapshot_id(cve_id, NORMALIZATION_VERSION, digests),
         cve_id=cve_id, normalization_version=NORMALIZATION_VERSION, response_digests=digests,
@@ -420,7 +424,7 @@ def _snapshot(cve_id: str, responses: Mapping[str, bytes], retrieved_at: str) ->
         advisories=attributed('advisories'), published=attributed('published'),
         record_status=attributed('record_status'),
         # Neither provider documents a WIL feature-ID field, so normalization never asserts one.
-        feature_ids=(),
+        feature_ids=(), cut_lists=cut,
         conflicts=tuple(_conflicts({p: d['cwes'] for p, d in parsed.items()}, cvss)))
 
 
@@ -464,6 +468,36 @@ def record_status_warnings(snapshots: Iterable[CveSnapshot]) -> list[str]:
                    else 'there is no usable NVD data')
             lines.append(f'{s.cve_id}: {why}, so it is unknown whether the CVE was rejected')
     return lines
+
+
+def list_cut_text(snapshot: CveSnapshot) -> str:
+    """One sentence on the cut lists of a snapshot, '' when none is known or suspected."""
+    cuts = [c for c in snapshot.list_cuts() if c[0] in PROVIDERS]  # no other text of a file is shown
+    if not cuts:
+        return ''
+    parts = [f'{verb} {", ".join(f"{p} {CUT_NAMES[f]}" for p, f, k in cuts if k is known)}'
+             for known, verb in ((True, f'cut to {MAX_LIST} values per provider:'), (False, f'full at {MAX_LIST} values, so possibly cut:'))
+             if any(k is known for _, _, k in cuts)]
+    return ('; '.join(parts) + '; a value that is not in the record, such as a matching product, may still be in the '
+            'provider data')
+
+
+def list_cut_warnings(snapshots: Iterable[CveSnapshot]) -> list[str]:
+    return [f'{s.cve_id}: {line}' for s in sorted(snapshots, key=lambda x: x.cve_id) if (line := list_cut_text(s))]
+
+
+def superseded(snapshots: Sequence[CveSnapshot]) -> list[bool]:
+    """For each snapshot, whether it is an older one: every provider it holds has, in another snapshot of the CVE, an
+    answer that is certainly later (see `_when_known`). A snapshot without provider data compares `retrieved_at`."""
+    by_cve: dict[str, list[CveSnapshot]] = {}
+    for snap in snapshots:
+        by_cve.setdefault(snap.cve_id, []).append(snap)
+
+    def later(snap: CveSnapshot, provider: str) -> bool:
+        return (not provider or _when_known(snap, provider)) and any(
+            (not provider or provider in other.response_digests) and _when(other, provider) > _when(snap, provider)
+            for other in by_cve[snap.cve_id])
+    return [all(later(snap, p) for p in (snap.response_digests or ('',))) for snap in snapshots]
 
 
 def _when(snapshot: CveSnapshot, provider: str = '') -> datetime:
@@ -510,6 +544,7 @@ def _merge_snapshots(cve_id: str, chosen: Mapping[str, CveSnapshot]) -> CveSnaps
         descriptions=tuple(d for p in providers for d in chosen[p].descriptions if _provider(d.source) == p),
         cwes=cwes, cvss=cvss, products=attributed('products'), advisories=attributed('advisories'),
         published=attributed('published'), record_status=attributed('record_status'), feature_ids=(),
+        cut_lists=attributed('cut_lists'),
         provider_retrieved_at={p: times[p] for p in providers if _when_known(chosen[p], p)},
         conflicts=tuple(_conflicts(cwes_by, list(cvss))))
 
@@ -739,7 +774,7 @@ def contextual_rank(ranking: RankingResult, signal_sets: Iterable[SignalSet],
         stale = tuple(s.cve_id for s in every if is_stale(s, now, max_age_days))
     status: Status = 'unavailable' if not every else (
         'partial' if stale or rejected or len(all_terms) > MAX_TERMS or any(map(record_status_unknown, every))
-        else 'complete')
+        or any(s.list_cuts() for s in every) else 'complete')
     return ContextualRanking(
         ranking_input=identity.domain_id('context-input', 1, {
             'ranking_input': ranking.input_digest, 'config_digest': ranking.config_digest}),
