@@ -32,7 +32,7 @@ All records derive from `Record`: pydantic **strict**, `extra='forbid'`, `valida
 | `FunctionRecord` | `artifact_id`, `run_id`, name, address and `address_space` (virtual, relative, file-offset, unknown), code, assembly, callers, callees, metadata |
 | `FunctionMatch` | `run_id`, older/newer lists, `category`, `match_types`, `quality` text, `manual`, `reason`, `review`. Validators: at least one function; `added` has only newer, `removed` only older |
 | `DiffHunk`, `EvidenceReference`, `AnalysisContext`, `Hypothesis`, `Finding`, `InterpretationRun` | AI interpretation chain: a context holds evidence with artifact/run ownership; a finding may cite only evidence of its context |
-| `AnalystAnnotation` | `target_id`, `kind` (`note`, `bookmark`, `match-override`, `validation`), text, `stale` |
+| `AnalystAnnotation` | `target_id`, `kind` (`note`, `bookmark`, `match-override`, `validation`), text, `stale`. The service also stores the function pair of a note or context here when its match changes (`note_functions.py`): a stale `validation` with `action: record-functions` |
 | `JobEvent`, `ExportManifest` | log rows (`run_id`, stage, message, progress 0 to 1); report manifests (format md/html/json, SHA-256, finding ids, include flags) |
 | `ComparisonProject` | name, `revision`, exactly two artifacts (one older, one newer), runs, matches, interpretations, annotations, `sample` flag |
 

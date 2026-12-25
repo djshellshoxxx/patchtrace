@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import backup_job, ui_export_v2, ui_profiles
+from . import backup_job, ui_export_v2, ui_notes, ui_profiles
 from .acquisition import quarantine, winbindex
 from .acquisition.contracts import AUTHENTICITY_NOTE, AcquisitionError, validate_file_name
 from .acquisition.transport import BLOB_SUFFIX, METADATA_HOST, SYMBOL_HOST, AcquisitionConsent, Transport
@@ -1822,6 +1822,7 @@ class MainWindow(QMainWindow):
         self.note_button = QPushButton('Save note')
         self.note_button.clicked.connect(self.save_note)
         layout.addWidget(self.note_button)
+        ui_notes.build_button(self, layout)
         self.raw_button = QPushButton('Inspect interpretation responses…')
         self.raw_button.clicked.connect(self.inspect_responses)
         layout.addWidget(self.raw_button)
@@ -1914,7 +1915,7 @@ class MainWindow(QMainWindow):
         annotation = next((a for a in reversed(self.project.annotations)
                            if a.kind == 'match-override' and not a.stale), None)
         if annotation:
-            self._guard(lambda: self.service.restore_match_override(annotation.id))
+            ui_notes.change_matches(self, lambda: self.service.restore_match_override(annotation.id))
             self.refresh()
 
     def new_project(self):
@@ -2254,8 +2255,9 @@ class MainWindow(QMainWindow):
             return
         dialog = CorrectMatchDialog(self.project, match, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self._guard(lambda: self.service.correct_match(match.id, dialog.selected('older'), dialog.selected('newer'),
-                                                           dialog.category.currentText(), dialog.reason.text().strip()))
+            ui_notes.change_matches(self, lambda: self.service.correct_match(
+                match.id, dialog.selected('older'), dialog.selected('newer'), dialog.category.currentText(),
+                dialog.reason.text().strip()))
             self.refresh()
 
     def swap_orientation(self):
@@ -2315,7 +2317,7 @@ class MainWindow(QMainWindow):
             self.note_target.setCurrentIndex(1)  # only when the selection changes, never on refresh
             self._noted_finding_id = finding.id
         hypothesis = finding.hypothesis
-        detail = ('STALE: retained context no longer describes the current project.\n\n' if finding.stale else '')
+        detail = ui_notes.stale_finding(self.service, finding) if finding.stale else ''
         detail += f'{finding.summary}\n\nFix purpose: {finding.fix_purpose}\nCategory: {finding.category}\n'
         detail += f'Confidence: {hypothesis.confidence} (model assessment, not validation)\n\n{hypothesis.explanation}'
         for title, values in [('Preconditions', hypothesis.preconditions), ('Unknowns', hypothesis.unknowns),
@@ -2352,12 +2354,10 @@ class MainWindow(QMainWindow):
         if not match:
             self.finding_detail.setPlainText('Select a finding or function match to review analyst annotations.')
             return
-        notes = [a for a in self.project.annotations if a.target_id == match.id]
         text = f'Match {match.id}\nCategory: {match.category}\nReview: {match.review}\n'
         if match.reason:  # an import's abstention note (A-32) is not an analyst's correction reason
             text += f"\n{'Analyst correction reason' if match.manual else 'Import note'}: {match.reason}\n"
-        text += '\nAnalyst annotations:\n' + ('\n\n'.join(
-            f'{a.kind}{" [stale]" if a.stale else ""}: {a.text}' for a in notes) or 'No annotations yet.')
+        text += '\nAnalyst annotations:\n' + ui_notes.match_annotations(self.service, match)
         self.finding_detail.setPlainText(text)
 
     def _render_signals(self, match):
@@ -2544,9 +2544,10 @@ class MainWindow(QMainWindow):
     def bookmark_evidence(self):
         item = self.evidence_list.currentItem()
         if item:
-            evidence_id = item.data(Qt.ItemDataRole.UserRole)
+            evidence_id, context_id = item.data(Qt.ItemDataRole.UserRole), self._context.id
             commit_and_report(self, lambda: self.service.annotate(
-                evidence_id, 'Evidence bookmarked by analyst', kind='bookmark'), 'Evidence bookmark saved.')
+                evidence_id, 'Evidence bookmarked by analyst', kind='bookmark', context_id=context_id),
+                'Evidence bookmark saved.')
 
     def review_finding(self):
         if self._finding and self.drafts.may_save_review(self._finding):
@@ -2980,6 +2981,7 @@ class MainWindow(QMainWindow):
         self.notes.setEnabled(bool(note_target) and idle)  # text always belongs to a match or a finding
         self.bookmark_button.setEnabled(bool(self.evidence_list.currentItem()) and idle)
         self.raw_button.setEnabled(project and bool(self.project.interpretations))
+        ui_notes.update_button(self)
 
     def setup(self):
         dialog = SetupDialog(self.settings, self, self.profile_directory)

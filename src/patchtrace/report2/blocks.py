@@ -6,6 +6,7 @@ has static headers over untrusted cells. Renderers escape by kind and never deci
 """
 from __future__ import annotations
 
+from ..note_functions import REPORT_COLUMNS, REPORT_TITLE, report_finding_text, report_rows
 from .contracts import ATTENTION_LABEL
 
 Block = tuple
@@ -146,7 +147,14 @@ def _findings(d: dict) -> list[Block]:
                        ('facts', [('Review', f['review']), ('Stale', str(f['stale']).lower())])]
             if f.get('analyst_conclusion'):
                 blocks.append(('para', 'Analyst conclusion: ' + f['analyst_conclusion']))
+            if 'recorded_functions' in f:
+                blocks.append(('para', report_finding_text(f['recorded_functions'])))
     return blocks if len(blocks) > 1 else []
+
+
+def _replaced_notes(d: dict) -> list[Block]:
+    rows = report_rows(d['annotations'])
+    return [('h2', REPORT_TITLE), ('table', list(REPORT_COLUMNS), rows)] if rows else []
 
 
 def _facts(d: dict) -> list[Block]:
@@ -198,7 +206,8 @@ def _context(d: dict) -> list[Block]:
 
 def build_blocks(d: dict) -> list[Block]:
     """The readable report. `d` is the finalized report dict."""
-    return [*_header(d), *_artifacts(d), *_ranking(d), *_evidence(d), *_matches(d), *_findings(d), *_facts(d), *_context(d)]
+    return [*_header(d), *_artifacts(d), *_ranking(d), *_evidence(d), *_matches(d), *_findings(d),
+            *_replaced_notes(d), *_facts(d), *_context(d)]
 
 
 def appendix_blocks(appendix: str) -> list[Block]:

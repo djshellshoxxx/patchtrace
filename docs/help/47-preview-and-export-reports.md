@@ -27,6 +27,10 @@ Reports contain the project/artifact provenance, function relationships, finding
 
 A report has a size limit of 20 MiB. Report v2 without function code shortens its match list to fit: it keeps at most 10,000 matches, fewer when needed, and says how many rows were left out. Corrected, reviewed, annotated, cited, contested, and changed matches stay first. Markdown and HTML leave out their JSON appendix when it does not fit. If the dialog reports that a report exceeds 20 MiB, choose **Report v2** and clear **Include function code**.
 
+When notes are included and a note was written on a match that was replaced or changed later, the report lists it under **Analyst notes on replaced or unrecorded function pairs**, with the functions it was written about and the match that holds the same pair now, if there is one. The limitations give the number of such notes. A bookmark on evidence that an earlier finding has too is in this list when it is not recorded which finding was meant; the limitations count these bookmarks separately. A stale finding names the functions it was written about.
+
+A report of selected findings has the notes and bookmarks on the matches of these findings. A bookmark on evidence of such a match is included too, also when you made it in another finding about the same match.
+
 HTML reports are self-contained escaped content without scripts. That export format is separate from raw Ghidriff JSON.
 
 A report is not a full project backup and cannot substitute for the project’s database, inputs, and run files. A PatchTrace JSON report is also not automatically importable as a Ghidriff comparison.

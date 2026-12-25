@@ -13,6 +13,7 @@ patchtrace search --probe                # runtime capabilities; needs no projec
 
 - `--kind` takes one of: `function`, `code`, `asm`, `string`, `import`, `export`, `capability`, `rule`, `build`, `advisory`, `cve` and the other kinds the command lists in its help.
 - `--scope changed` limits results to changed items (the Search panel calls this "Changed only").
+- A note whose function match was replaced is also found by the names and addresses it was written about, when these are recorded, and the result says whether it has a current function. See [your notes after a new result](09-review-and-correct-matches.md#your-notes-after-a-new-result-or-a-correction).
 - A search with no matches is meaningful only within the coverage that `--status` reports.
 
 Desktop equivalent: the [Search panel](23-search-panel.md).

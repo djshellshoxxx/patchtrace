@@ -16,4 +16,6 @@ Dry runs validate the whole document without saving or repairing interrupted job
 
 A new comparison or a JSON import replaces the relations of a project. The corrections and relation reviews it replaces are saved as the same kind of document in `runs/<new run id>/superseded-corrections.json`; import that file to apply them to the new relations.
 
+A correction can take a function out of a match that has notes. `corrections import` and `corrections undo` then add a warning with the number of notes and bookmarks that have no current function after the change; a dry run says how many would. The notes stay in the project with the functions they were written about. See [your notes after a new result or a correction](09-review-and-correct-matches.md#your-notes-after-a-new-result-or-a-correction).
+
 Exit codes: 0 success; 2 rejected input; 3 storage or lock failure; 4 no corrections to list/undo; 5 cancelled. `--json` emits one `enrichment-cli/1` envelope.

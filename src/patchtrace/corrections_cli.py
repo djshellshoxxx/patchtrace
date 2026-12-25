@@ -198,9 +198,16 @@ def _import_text(plan: exchange.ImportPlan, dry_run: bool, written: bool, after:
     return '\n'.join([head, *rows])
 
 
+def _lost_notes(before, project, planned: bool = False) -> list[str]:
+    from .note_functions import lost_text, note_places, outcome
+    lost = outcome(before, note_places(project)).detached
+    return [lost_text(lost, planned)] if lost else []
+
+
 def _import(args, cancel) -> int:
     service = open_project(args.project)
     try:
+        noted = service.note_places()
         document = exchange.read_document(args.file)
         plan = exchange.plan_import(service, document, cancel.is_set)
         written = False if args.dry_run else exchange.commit(service, plan, cancel.is_set)
@@ -219,7 +226,8 @@ def _import(args, cancel) -> int:
               'review': None if plan.matches is None else {'matches': plan.matches.as_dict(),
                                                            'findings': plan.findings.as_dict()},
               'changes': plan.changes, 'revision': {'before': plan.revision_before, 'after': after}}
-    emit(args, 'corrections import', 'complete', result, plan.warnings,
+    emit(args, 'corrections import', 'complete', result,
+         [*plan.warnings, *_lost_notes(noted, plan.candidate, planned=bool(args.dry_run))],
          _import_text(plan, bool(args.dry_run), written, after))
     return OK
 
@@ -240,17 +248,19 @@ def _undo(args, cancel) -> int:
                      if overrides else '.'))
             return NO_RESULTS
         try:
+            noted = service.note_places()
             service.restore_match_override(chosen)
         except ValueError as exc:
             raise service_error(exc) from None
         record = next(a for a in overrides if a.id == chosen)  # the service accepted it, so it exists and is well formed
         restored = len(strict_json(record.text)['previous_matches'])
         after = service.project.revision
+        warnings = _lost_notes(noted, service.project)
     finally:
         service.close()
     result = {'annotation_id': chosen, 'match_id': record.target_id, 'restored_relations': restored,
               'revision': {'before': before, 'after': after}}
-    emit(args, 'corrections undo', 'complete', result, [],
+    emit(args, 'corrections undo', 'complete', result, warnings,
          f'Undid correction {chosen}: {restored} relation(s) restored; project revision {before} -> {after}.')
     return OK
 

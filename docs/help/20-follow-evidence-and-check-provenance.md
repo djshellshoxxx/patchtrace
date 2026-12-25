@@ -15,7 +15,7 @@ A valid citation establishes a traceable reference within the supplied context. 
 
 Decompiled line numbers refer to the retained decompiler text. Display alignment can insert gaps, so equal visible row numbers do not establish corresponding original lines.
 
-Use `Bookmark selected evidence` to retain an analyst annotation. Copying a code representation also includes documented project, artifact-hash, run, match, and function provenance.
+Use `Bookmark selected evidence` to retain an analyst annotation. The match that holds the function of the evidence shows the bookmark with the side and the function name. A bookmark on the evidence of a stale finding keeps the function pair of that finding. Copying a code representation also includes documented project, artifact-hash, run, match, and function provenance.
 
 Stale evidence belongs to an earlier context. The documented interface shows a stale notice and retained historical context rather than redirecting its citation into current code.
 
