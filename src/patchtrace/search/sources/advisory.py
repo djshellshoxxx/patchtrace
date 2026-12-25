@@ -19,14 +19,29 @@ ADV_KINDS = ('advisory', 'cwe', 'kb')
 CVE_KINDS = ('cve', 'cwe')
 TABLE_SETS = ('text',)
 # 2: a cut document and an advisory that was not read are marked, KB ids come from the whole text, and only markup
-# is removed, not every text between angle brackets
-ADVISORY_VERSION = 2
+# is removed, not every text between angle brackets; 3: only tags that HTML knows are markup
+ADVISORY_VERSION = 3
 MAX_TEXT_BYTES = 64 * 1024
 EXTRA_CHARS = 200
 NO_ADVISORIES = 'Advisories are not available for this project.'
 NO_SNAPSHOTS = 'CVE records are not available for this project.'
-# A tag, comment or declaration. `< 1.5 and >`, `<https://...>` and `<KB5012345>` are text.
-_TAG = re.compile(r'</?[A-Za-z]{1,16}[1-6]?(?::[A-Za-z]{1,16})?(?:[\s/][^<>]{0,2000})?>|<[!?][^<>]{0,2000}>')
+# Markup is a comment, a declaration, or the tag of a known element, bare or with attributes (`o:p` is Office
+# markup). All else is text: `< 1.5 and >`, `<https://...>`, `<KB5012345>`, `<username>`, `if (a<b && c>0)`,
+# `vector<Token>`.
+_ELEMENTS = frozenset(
+    'a abbr acronym b basefont bdi bdo big blockquote br center cite code col colgroup dd del dfn dir div '
+    'dl dt em embed fieldset figcaption figure font frameset h1 h2 h3 h4 h5 h6 head hr html i iframe img '
+    'ins kbd legend li mark meta nav nobr noframes noscript ol optgroup p param pre q rp rt ruby s samp '
+    'script small span strike strong style sub sup svg table tbody td textarea tfoot th thead tr tt u ul '
+    'var wbr'.split())
+# These are usual words too (`<address>`, `List<Object>`): markup only with attributes or where an end tag
+# exists.
+_WORDS = frozenset(
+    'address applet area article aside audio base body button canvas caption data datalist details dialog '
+    'footer form frame header hgroup input label link main map math menu meter object option output picture '
+    'portal progress search section select slot source summary template time title track video'.split())
+_TAG = re.compile(r'<[!?][^<>]{0,2000}>|<(?P<end>/?)(?P<name>[a-z]{1,16}[1-6]?|[ovw]:[a-z]{1,16})'
+                  r'(?P<attributes>[\s/]+[a-z][\w:-]*\s*=[^<>]{0,2000})?\s*/?>', re.IGNORECASE)
 _KB = re.compile(r'\bKB[0-9]{6,8}\b', re.IGNORECASE)
 
 
@@ -43,7 +58,14 @@ class CveSnapshotPort(Protocol):
 def _capped(text: str) -> tuple[str, bool]:
     """Markup removed (never rendered or executed) and the text cut to 64 KiB on a character boundary; whether it
     was cut."""
-    stripped = _TAG.sub(' ', text).encode('utf-8')
+    ended = {tag['name'].lower() for tag in _TAG.finditer(text) if tag['end']}
+
+    def shown(tag: re.Match[str]) -> str:
+        name = (tag['name'] or '').lower()
+        word = name in _WORDS and not tag['attributes'] and name not in ended
+        return ' ' if not name or ':' in name or name in _ELEMENTS | _WORDS and not word else tag[0]
+
+    stripped = _TAG.sub(shown, text).encode('utf-8')
     return stripped[:MAX_TEXT_BYTES].decode('utf-8', 'ignore'), len(stripped) > MAX_TEXT_BYTES
 
 

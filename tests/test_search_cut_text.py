@@ -341,7 +341,14 @@ def test_an_advisory_that_was_not_read_proves_no_absence(tmp_path):
 @pytest.mark.parametrize(('text', 'words'), [
     ('Versions < 1.5.7 and > 0.9 are affected', '"1.5.7 and"'),
     ('See <https://support.example.invalid/help/5012345> for details', '"help/5012345"'),
-    ('Install <KB5012345> now', 'KB5012345'), ('Contact <security@example.invalid>', 'security')])
+    ('Install <KB5012345> now', 'KB5012345'), ('Contact <security@example.invalid>', 'security'),
+    ('The path C:\\Users\\<username>\\AppData is written', 'username'),
+    ('Update <vendor product> to the fixed build', '"vendor product"'),
+    ('Reached when if (len<size && buf>0) holds', '"size buf"'),
+    ('A std::vector<AccessToken> is used after free', 'AccessToken'),
+    ('Reached when if (a<b && limit>0) holds', 'limit'),
+    ('A List<Object> is read through http://<address>/path and <data>', '"address path and data"'),
+    ('A List<Object> is read', 'object')])
 def test_text_between_angle_brackets_that_is_no_markup_stays_searchable(tmp_path, text, words):
     search = stored_text(tmp_path, [advisory(1, detail=text)], records=[snapshot(text=text)])
     assert search(f'{words} kind:advisory')[0].total == 1
@@ -352,6 +359,8 @@ def test_markup_is_still_removed():
     text = ('a<p class="x">b</p>c<br/>d<!-- e -->f<?xml version="1.0"?>g<h1>h</h1>i<IMG SRC=x onerror=alert(1)>j'
             '<svg/onload=alert(1)>k<o:p>l</o:p>m<!DOCTYPE html>n')
     assert ''.join(plain(text).split()) == 'abcdfghijklmn'
+    known = 'a<title>b</title >c<A HREF="x">d</A><label for=e>e<Table>f</table>'
+    assert plain(known).split() == list('abcdef')
 
 
 # --- the segment and the panel ------------------------------------------------------------------------------
