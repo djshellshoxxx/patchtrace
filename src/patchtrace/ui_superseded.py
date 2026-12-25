@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from . import ui_notes
 from .backend import quarantine_failed_run
 from .models import AnalysisRun
 from .service import SUPERSEDED_CORRECTIONS
@@ -16,7 +17,10 @@ QUESTION = (
     'Manual corrections: {corrections}\nReviewed function matches: {reviewed}\n'
     '(A match that is both corrected and reviewed counts twice.)\n\n'
     'They are saved to a file in the project first, and the analysis log names it. They are NOT applied to the new '
-    'result.\n\nYes continues; No changes nothing.')
+    'result.\n\n{notes}Yes continues; No changes nothing.')
+NOTES = (
+    'Saved notes and bookmarks on function matches: {notes}\nThey stay in the project. Each is shown again only when the '
+    'new result holds exactly the same function pair; the others are listed without a current function.\n\n')
 SAVED = (
     '{corrections} manual correction(s) and {reviewed} reviewed function match(es) were replaced and NOT applied to '
     'the new result. They are saved in the project directory: {path}{advice}')
@@ -29,10 +33,12 @@ KEPT = 'The refused result is kept in the project directory: {path}. Import JSON
 
 
 def may_replace(window) -> bool:
-    """Ask only when the current matches carry analyst state that a new result would take off them."""
-    at_risk = window.service.superseded_by_import()
+    """Ask only when the current matches carry analyst state that a new result would take off them. Notes alone are no
+    reason to ask, because they are kept; the question and the log state their number."""
+    at_risk, notes = window.service.superseded_by_import(), len(window.service.note_places().attached)
     return at_risk is None or confirm_replacing(window, 'Replace corrected and reviewed matches', QUESTION.format(
-        corrections=at_risk.corrections, reviewed=at_risk.reviewed_matches))
+        corrections=at_risk.corrections, reviewed=at_risk.reviewed_matches,
+        notes=NOTES.format(notes=notes) if notes else ''))
 
 
 def _report(window, saved) -> None:
@@ -49,7 +55,7 @@ def _report(window, saved) -> None:
         window.logs.appendPlainText(CLOSE_FIRST)
 
 
-def _report_failed_save(window, run_id: str, at_risk, uncertain_before: bool) -> None:
+def _report_failed_save(window, run_id: str, at_risk, uncertain_before: bool, noted) -> None:
     """After an exception from the service. When the result was committed all the same, show it and name the
     saved file; when that is unknown, say so and name the file, if any. A result refused before the commit needs neither."""
     service = window.service
@@ -57,35 +63,39 @@ def _report_failed_save(window, run_id: str, at_risk, uncertain_before: bool) ->
     saved = replace(at_risk, path=path) if at_risk is not None and (service.root / path).is_file() else None
     if any(run.id == run_id for run in service.project.runs):
         _report(window, saved)
+        ui_notes.report_replaced(window, noted)
         window._guard(window.refresh)  # its own error must not hide the one the caller raises
     elif service._commit_uncertain and not uncertain_before:  # else this result was refused before any write
         window.logs.appendPlainText(UNKNOWN + (UNKNOWN_SAVED.format(
-            corrections=saved.corrections, reviewed=saved.reviewed_matches, path=path) if saved is not None else ''))
+            corrections=saved.corrections, reviewed=saved.reviewed_matches, path=path) if saved is not None else '')
+            + (ui_notes.UNKNOWN.format(total=len(noted.attached)) if noted.attached else ''))
 
 
 def apply_imported(window, prepared) -> None:
     """Apply a prepared JSON import. A refused one leaves no staged copy behind; the analyst still has the file."""
     at_risk, uncertain = window.service.superseded_by_import(), window.service._commit_uncertain
+    noted = window.service.note_places()
     try:
         saved = window.service.apply_import(prepared)
     except Exception:
         window.service.discard_import(prepared)
-        _report_failed_save(window, prepared.run.id, at_risk, uncertain)
+        _report_failed_save(window, prepared.run.id, at_risk, uncertain, noted)
         raise
     _report(window, saved)
+    ui_notes.report_replaced(window, noted)
 
 
 def apply_completed(window, raw_path, run: AnalysisRun, prepared) -> AnalysisRun:
     """Apply a completed comparison and return its run. A result refused before the commit comes back as a failed run
     with its output in quarantine, as `patchtrace compare` records it."""
     service = window.service
-    at_risk, uncertain = service.superseded_by_import(), service._commit_uncertain
+    at_risk, uncertain, noted = service.superseded_by_import(), service._commit_uncertain, service.note_places()
     try:
         saved = service.apply_import(prepared) if prepared is not None else service.apply_analysis(raw_path, run)
     except Exception as refusal:
         from .compare_cli import _must_preserve_output  # only here: the module loads the whole command line
         if _must_preserve_output(service, run):
-            _report_failed_save(window, run.id, at_risk, uncertain)
+            _report_failed_save(window, run.id, at_risk, uncertain, noted)
             raise
         try:
             failed = quarantine_failed_run(service.root, run, str(refusal))
@@ -97,4 +107,6 @@ def apply_completed(window, raw_path, run: AnalysisRun, prepared) -> AnalysisRun
         window.logs.appendPlainText(KEPT.format(path=failed.raw_path))
         return failed
     _report(window, saved)
+    if run.status != 'identical':  # two identical inputs replace no match
+        ui_notes.report_replaced(window, noted)
     return run

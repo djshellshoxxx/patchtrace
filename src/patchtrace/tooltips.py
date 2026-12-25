@@ -372,6 +372,12 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Save the typed note to the selected match or finding.', 'Keeps your reasoning with the data.',
         'Adds a note annotation to the project.',
         availability='Needs a selected target matching the note target, and no running job.'),
+    'findings.unattached_notes': _e(
+        'List the notes and bookmarks whose function pair is not in the current result.',
+        'Keeps what you wrote about functions that a new result or a correction replaced.',
+        'Opens a read-only window; nothing is changed.',
+        'The function names, addresses and file hashes recorded with each note.',
+        'Needs a note without a current function.'),
     'findings.inspect_responses': _e(
         'Inspect the raw responses returned by the interpretation provider.',
         'Lets you audit exactly what the model said.',
