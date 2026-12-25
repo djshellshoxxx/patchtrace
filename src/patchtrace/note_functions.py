@@ -323,6 +323,22 @@ def record_evidence(candidate: ComparisonProject, note: AnalystAnnotation, conte
     candidate.annotations.append(_record(note.id, 'project', [pair] if pair is not None else []))
 
 
+def record_before_late(candidate: ComparisonProject, late: AnalysisContext) -> None:
+    """Call before an interpretation of an earlier revision is added. A bookmark on evidence it holds as well was
+    selected in one the project already has, so what these say of the pair is recorded while they are the only ones."""
+    known, cites, held = _records(candidate), _cites(candidate), {evidence.id for evidence in late.evidence}
+    sha256, holders = _hashes(candidate), _holders(candidate.matches)
+    added = []
+    for note in _notes(candidate):
+        cited = cites.get(note.target_id, []) if note.target_id in held else []
+        if cited and not note.stale and note.id not in known:
+            match = holders.get(cited[0].function_id)
+            pair = _agreed(_possible(note, cited), known, pair_of(match, sha256) if match is not None else None)
+            if pair is not None:
+                added.append(_record(note.id, 'project', [pair]))
+    candidate.annotations.extend(added)
+
+
 # ---- placement ---------------------------------------------------------------------------------------------------
 
 _Key = tuple[tuple[str, tuple[tuple[str, int], ...]], ...]
@@ -513,7 +529,7 @@ def finding_pairs(project: ComparisonProject) -> dict[str, list[tuple[RecordedPa
 
 # ---- the report --------------------------------------------------------------------------------------------------
 
-REPORT_TITLE = 'Analyst notes on replaced function matches'
+REPORT_TITLE = 'Analyst notes on replaced or unrecorded function pairs'
 REPORT_COLUMNS = ('Kind', 'Written', 'Written about', 'Now', 'Text')
 
 
@@ -540,17 +556,27 @@ def _affected(annotations: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return [item for item in annotations if item.get('placement', 'current') != 'current']
 
 
-def report_limitation(annotations: Iterable[dict[str, Any]]) -> str | None:
+def _undecided(item: dict[str, Any]) -> bool:
+    """A bookmark saved in the present state on evidence that an earlier interpretation holds too, without a record
+    of which was meant. It can be about the pair its match holds now."""
+    return item['placement'] == 'changed' and item['recorded_functions'] is None and not item['stale']
+
+
+def report_limitations(annotations: Iterable[dict[str, Any]]) -> list[str]:
     affected = _affected(annotations)
+    unknown = sum(map(_undecided, affected))
+    said = [f'For {unknown} bookmark(s) in this report it is not recorded which function pair they are about: an '
+            'earlier interpretation has the same evidence.'] if unknown else []
+    affected = [item for item in affected if not _undecided(item)]
     if not affected:
-        return None
+        return said
     count = {status: sum(item['placement'] == status for item in affected) for status in ('carried', 'changed', 'detached')}
-    return (
+    return [(
         f'{len(affected)} analyst note(s) or bookmark(s) in this report are about an earlier state of the '
         f'function matches: {count["carried"]} on the same function pair of the current result, '
         f'{count["changed"]} on a match that holds another pair now or whose earlier pair is not recorded, '
         f'{count["detached"]} without a current function. A note with no current function is listed with the '
-        'functions it was written about, when they are recorded.')
+        'functions it was written about, when they are recorded.'), *said]
 
 
 def _written_about(recorded: dict[str, Any] | None, exchanged: bool | None) -> str:

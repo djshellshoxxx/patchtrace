@@ -69,7 +69,7 @@ def test_the_report_counts_the_notes_without_a_current_function(service, tmp_pat
     assert '1 without a current function' in said
     for form in ('md', 'html'):
         text = report(service, tmp_path, form, report_version=version)
-        assert 'Analyst notes on replaced function matches' in text
+        assert 'Analyst notes on replaced or unrecorded function pairs' in text
     assert not any('no current function' in text for text in
                    report(service, tmp_path, report_version=version, include_notes=False)['limitations'])
 
@@ -107,7 +107,7 @@ def test_the_report_names_the_side_of_one_function_as_it_was_recorded(service, t
 def test_a_report_of_a_project_nothing_was_replaced_in_says_nothing_about_it(service, tmp_path):
     document = report(service, tmp_path)
     assert set(the_note(document)) == {'schema_version', 'id', 'target_id', 'kind', 'text', 'created', 'stale'}
-    assert 'replaced function matches' not in report(service, tmp_path, 'md')
+    assert 'Analyst notes on replaced' not in report(service, tmp_path, 'md')
 
 
 def test_the_report_names_the_functions_of_a_finding_of_an_earlier_result(service, tmp_path):
@@ -231,6 +231,32 @@ def test_the_report_names_the_function_of_a_bookmark_whose_pair_is_not_known(ser
     assert note['recorded_function'] == {'side': 'older', 'name': 'read_item', 'address': '180001000'}
     assert 'function read_item @ 180001000; its pair is not recorded | no current function' in report(
         service, tmp_path, 'md').replace('\\', '')
+
+
+@pytest.mark.parametrize('version', [1, 2])
+def test_the_report_does_not_say_that_a_bookmark_on_shared_evidence_is_about_an_earlier_state(
+        service, tmp_path, version):
+    """An earlier and the current finding hold the evidence, and which of the two was meant is not stored."""
+    read, get = match_of(service.project, 'read_item'), match_of(service.project, 'get_version')
+    service.correct_match(read.id, [read.older[0].id], [get.newer[0].id], 'modified', 'checked')
+    evidence = next(e for e in interpret_again(service, 'read_item').evidence if e.side == 'older')
+
+    def said():
+        document = report(service, tmp_path, report_version=version)
+        return ([text for text in document['limitations'] if 'analyst note(s) or bookmark(s) in this report' in text],
+                [text for text in document['limitations'] if 'is not recorded which function pair' in text])
+    [earlier], unknown = said()
+    assert earlier.startswith('2 analyst note(s) or bookmark(s)') and not unknown  # NOTE and the sample's own note
+    service.annotate(evidence.id, 'either finding', 'bookmark')
+    assert said() == ([earlier], ['For 1 bookmark(s) in this report it is not recorded which function pair they are '
+                                  'about: an earlier interpretation has the same evidence.'])
+    for form in ('md', 'html'):
+        text = report(service, tmp_path, form, report_version=version).replace('\\', '')
+        assert 'Analyst notes on replaced or unrecorded function pairs' in text
+        assert 'it is not recorded whether that was changed' in text
+    service.import_diff(result_file(service, tmp_path))
+    [earlier], unknown = said()
+    assert earlier.startswith('3 analyst note(s) or bookmark(s)') and not unknown
 
 
 def test_a_report_of_one_finding_has_the_bookmarks_on_the_evidence_of_its_match(service, tmp_path):

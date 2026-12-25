@@ -21,6 +21,7 @@ from .note_functions import (
     finding_pairs,
     note_places,
     outcome,
+    record_before_late,
     record_evidence,
     record_functions,
     recover_functions,
@@ -477,6 +478,7 @@ class ProjectService:
             owned.context.stale = True
             for finding in owned.findings:
                 finding.stale = True
+            record_before_late(candidate, owned.context)
         candidate.interpretations.append(owned)
         if owned.context.stale:  # it came late: its functions are those of an earlier revision
             recover_functions(candidate, self.store)

@@ -321,7 +321,8 @@ desktop, the exact report preview, the written report and the search agree.
 - The search indexes the recorded names and addresses with every note that is not `current`, also when the match that shows
   it reads the same.
 - A bookmark on evidence is about the function of that evidence, in the match of the interpretation it was made on (10.1).
-  A later interpretation that holds the same evidence changes nothing.
+  A later interpretation that holds the same evidence changes nothing, and neither does one that was started before a
+  correction and is added after the bookmark: the pair is recorded before it is added (2026-12-25).
 - When a match is corrected, the notes written on it stay (`changed`). A note that was carried to it has no target in the
   project, so it goes by its pair: it becomes `detached`, is counted (10.4), and returns when the correction is undone.
 - A stale finding shows the pairs of its matches and whether each pair is in the current result. The finding stays stale:
@@ -340,7 +341,8 @@ same functions, the interpretation that was current then included (amended 2026-
 time than the bookmark is not asked, because the bookmark cannot be about it. When they differ, or when the pair of one is
 not known, the record is empty and the bookmark says `function pair not recorded` with the function of its evidence, which
 is the same in all of them. The same rule holds for a bookmark of an earlier release that is still current when this
-release opens the project, and, for the earlier interpretations alone, when no snapshot has the bookmark.
+release opens the project, and, for the earlier interpretations alone, as long as the read limit below keeps the
+bookmark's own snapshot unread.
 
 When reading fails part of the way, what was found is kept and the next open looks for the rest. The recovered records
 (`origin: "history"`) are added in memory, so opening writes nothing and the next commit stores them. A report and a

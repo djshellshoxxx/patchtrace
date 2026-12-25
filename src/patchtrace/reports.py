@@ -20,7 +20,7 @@ from .note_functions import (
     report_fields,
     report_finding,
     report_finding_text,
-    report_limitation,
+    report_limitations,
     report_rows,
 )
 
@@ -227,7 +227,6 @@ def _snapshot(project: ComparisonProject, include_code: bool, include_notes: boo
                    if include_notes and not is_record(a) and (
                        finding_ids is None or a.target_id in relevant
                        or (a.id in places and not relevant.isdisjoint(places[a.id].match_ids)))]
-    replaced = report_limitation(annotations)
     result = {
         'schema_version': 1, 'project_id': project.id, 'name': project.name, 'revision': project.revision,
         'created': project.created, 'sample': project.sample,
@@ -235,7 +234,7 @@ def _snapshot(project: ComparisonProject, include_code: bool, include_notes: boo
                         'Qualitative confidence is not a vulnerability probability.',
                         'Unavailable context and stale findings remain explicitly identified.',
                         'Raw provider responses and original source paths are excluded.',
-                        *([replaced] if replaced else [])],
+                        *report_limitations(annotations)],
         'selection': {'finding_ids': selected, 'include_code': include_code, 'include_notes': include_notes},
         'artifacts': [{'id': a.id, 'side': a.side, 'name': a.name.replace('\\', '/').split('/')[-1],
                        'sha256': a.sha256, 'size': a.size, 'architecture': a.architecture, 'format': a.format}

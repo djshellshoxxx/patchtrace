@@ -331,6 +331,26 @@ def test_a_bookmark_that_the_current_and_an_earlier_pair_could_be_meant_by_names
         assert (found.function.name, found.function.address) == ('read_item', '180001000')  # this much is certain
 
 
+def test_an_interpretation_that_comes_late_does_not_change_what_a_bookmark_is_about(service, tmp_path):
+    """It was started before the correction and holds the same evidence, but the bookmark was made without it."""
+    version = match_of(service.project, 'get_version')
+    late = InterpretationRun(context=build_context(service.project, [version.id]), provider='test', model='test',
+                             status='completed')
+    read = match_of(service.project, 'read_item')
+    service.correct_match(version.id, [version.older[0].id], [read.newer[0].id], 'modified', 'checked')
+    evidence = evidence_of(interpret_again(service, 'get_version'))
+    assert evidence == evidence_of(late.context)
+    service.annotate(evidence, BOOKMARK, 'bookmark')
+    was = place(service, BOOKMARK)
+    assert was.status == 'current' and was.pair is None
+    service.add_interpretation(late)
+    now = place(service, BOOKMARK)
+    assert (now.status, now.match_id) == ('current', was.match_id)
+    assert pair_named(now) == ([OLDER], [(f.name, f.address) for f in match_of(service.project, 'get_version').newer])
+    service.import_diff(result_file(service, tmp_path))
+    assert pair_named(place(service, BOOKMARK)) == pair_named(now)
+
+
 def test_the_same_pair_on_two_rows_is_one_pair(service, tmp_path):
     """Both earlier interpretations are about get_version and get_version, on matches with different IDs."""
     read, version = match_of(service.project, 'read_item'), match_of(service.project, 'get_version')
@@ -555,6 +575,36 @@ def test_an_old_bookmark_that_both_interpretations_agree_on_keeps_its_pair(old_r
         assert place(service, BOOKMARK).status == 'current'
         service.import_diff(result_file(service, tmp_path))
         assert place(service, BOOKMARK).status == 'carried' and pair_named(place(service, BOOKMARK)) == READ_ITEM
+
+
+def test_an_old_bookmark_gets_no_pair_when_that_of_one_interpretation_is_lost(old_release, tmp_path):
+    """The recorded pair of the other interpretation would be a guess."""
+    with ProjectService.sample(tmp_path / 'old') as service:
+        first = service.project.revision
+        correct_read_item(service)
+        interpret_again(service, 'read_item')
+        service.annotate(evidence_of(finding_of(service)[0]), BOOKMARK, 'bookmark')
+        service.import_diff(result_file(service, tmp_path))
+        service.store.connection.execute("UPDATE history SET sha256='0' WHERE revision=?", (first,))
+        service.store.connection.commit()
+    old_release.undo()
+    with ProjectService.open(tmp_path / 'old') as service:
+        lost, held = [note_functions._records(service.project).get(run.context.id)
+                      for run in service.project.interpretations]
+        assert not lost and held
+        found = place(service, BOOKMARK)
+        assert (found.status, found.pair, found.function.name) == ('detached', None, 'read_item')
+
+
+def test_a_bookmark_older_than_every_interpretation_of_its_evidence_is_about_one_of_them(service, tmp_path):
+    """The clock was set back in between: the times prove nothing, so all interpretations are asked."""
+    evidence = evidence_of(interpret_again(service, 'get_version'))
+    service.annotate(evidence, BOOKMARK, 'bookmark')
+    for run in service.project.interpretations:
+        run.created = '2999-01-01T00:00:00+00:00'
+    service.import_diff(result_file(service, tmp_path))
+    found = place(service, BOOKMARK)
+    assert found.status == 'carried' and pair_named(found) == ([OLDER], [NEWER])
 
 
 def test_an_old_bookmark_waits_for_the_snapshot_of_its_interpretation(old_release, tmp_path):
