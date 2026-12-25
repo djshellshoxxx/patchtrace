@@ -129,9 +129,29 @@ def test_automatic_can_be_chosen_again(dialog):
     presets.setCurrentIndex(presets.findText('Automatic'))
     presets.activated.emit(presets.currentIndex())
     assert view.timeout_choice.seconds() is None and view.timeout_choice.error.text() == ''
-    assert presets.currentText() == 'Automatic'
+    assert presets.currentText() == 'Automatic' and view.timeout.text() == ''  # no old number beside Automatic
     view.accept()
     assert view.result() == QDialog.DialogCode.Accepted
+
+
+@pytest.mark.parametrize(('stored', 'notch'), [(None, 120), (None, -120), (14400, 120), (14400, -120)])
+def test_scrolling_over_the_presets_changes_nothing(qtbot, tmp_path, monkeypatch, stored, notch):
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+    view, _ = automatic_dialog(qtbot, tmp_path, monkeypatch, stored)
+    presets, spot = view.timeout_choice.presets, QPointF(5, 5)
+    QApplication.sendEvent(presets, QWheelEvent(
+        spot, presets.mapToGlobal(spot), QPoint(0, notch), QPoint(0, notch), Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False))
+    assert view.timeout_choice.seconds() == stored
+
+
+def test_a_screen_reader_hears_that_the_empty_field_is_automatic(qtbot, tmp_path, monkeypatch):
+    view, _ = automatic_dialog(qtbot, tmp_path, monkeypatch)
+    assert view.timeout.accessibleName() == 'Comparison timeout in seconds, automatic'
+    view.timeout.setText('600')
+    assert view.timeout.accessibleName() == 'Comparison timeout in seconds'
 
 
 def test_custom_after_automatic_asks_for_a_limit_and_otherwise_stays_selected(qtbot, tmp_path, monkeypatch):

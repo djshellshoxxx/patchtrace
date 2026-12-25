@@ -10,6 +10,7 @@ from .tooltips import apply_tooltip
 
 ERROR = 'Enter a whole number from 10 to 86400 seconds.'
 AUTOMATIC = 'Automatic'
+NAME = 'Comparison timeout in seconds'
 
 
 class TimeoutEdit(QLineEdit):
@@ -25,6 +26,11 @@ class TimeoutEdit(QLineEdit):
         self.setText(str(value))
 
 
+class Presets(QComboBox):
+    def wheelEvent(self, event) -> None:
+        event.ignore()  # scrolling the dialog must not change what Save setup stores
+
+
 class TimeoutChoice:
     """``seconds=None`` is the automatic choice: no limit saved, so the bundle policy or the default applies."""
 
@@ -36,13 +42,12 @@ class TimeoutChoice:
         self.automatic = seconds is None
         if seconds is not None:
             self.edit.setValue(seconds)
-        self.presets = QComboBox()
+        self.presets = Presets()
         for label, value in [('Custom', None), ('1 hour (3600 seconds)', 3600),
                              ('2 hours (7200 seconds)', 7200), ('4 hours (14400 seconds)', 14400),
                              (AUTOMATIC, AUTOMATIC)]:
             self.presets.addItem(label, value)
         self.presets.setAccessibleName('Comparison timeout preset')
-        self.edit.setAccessibleName('Comparison timeout in seconds')
         apply_tooltip(self.presets, 'setup.timeout_preset')
         apply_tooltip(self.edit, 'setup.timeout')
         layout.addWidget(self.edit)
@@ -90,6 +95,7 @@ class TimeoutChoice:
         except ValueError:
             choice = None
         self.edit.setPlaceholderText(AUTOMATIC if self.automatic else '')
+        self.edit.setAccessibleName(f'{NAME}, automatic' if self.automatic else NAME)  # placeholders are not announced
         self.presets.setCurrentIndex(max(0, self.presets.findData(choice)))
         self.error.setText('' if choice is not None else ERROR)
 
