@@ -101,7 +101,7 @@ KEPT = [
     r'AAAA\x41\x42\x43 and \U0001F600', r'splits at \r\n\r\n.', r'error:\n', 'sled ' + r'\x90' * 300 + ' end',
     '/O1, /Zi /MD /nologo and /Qspectre', 'cmd /c dir', 'cl /fp:fast /guard:cf,ehcont /W4, /c; (/O2) "/c" `/c`',
     r'see (https://example.com/a/b) and HKLM\Software\Q x',
-    'split at `/` and `C:\\`', '`/`-separated or \u201c/\u201d-separated', '\u201cC:\\\u201d, \u2018\\\\\u2019 and \u201c~/\u201d',
+    'show --limit/--offset pages', 'reads `a`/`b`, \u201cx\u201d/\u201cy\u201d and `c` / `d`', 'split at `/` and `C:\\`', '`/`-separated or \u201c/\u201d-separated', '\u201cC:\\\u201d, \u2018\\\\\u2019 and \u201c~/\u201d',
 ]
 
 
@@ -338,7 +338,8 @@ def test_a_path_glued_to_a_switch_goes_from_its_root(strict):
     (' drops the read/write check', ' check'), (' and/or N/A', ''), (' n /= 2', ' 2'),
     (' reads a\\b, then more', ' then more'), (' is bad | see a/b', ' is bad | see a/b'),
     (' is bad "a/b"', ' is bad "a/b"'), (' and https://example.com/a/b is why', ' and https://example.com/a/b is why'),
-    (' in ntdll/x and more text', ' and more text')])
+    (' in ntdll/x and more text', ' and more text'),
+    (' is 1 / 2 of it', ' is 1 / 2 of it'), (' -m pytest -q \\', ' -m pytest -q \\')])
 def test_a_local_path_ends_at_the_first_space_after_the_last_separator_on_its_line(after, stays):
     rng, made = random.Random(after), itertools.count()
     for root in BACKSLASH + SLASH:
@@ -359,7 +360,7 @@ def test_a_local_report_removes_every_word_that_the_old_patterns_removed():
     rng = random.Random(1015)
     glued = ['\\', '/', '\\\\', '//', '-I/', '-LC:\\', '/IC:\\', 'x\\', 'x/', 'C:\\ ', 'x../', ')/', '\\/',
              '/-', '/_', './.', '../.', '.\\.', '..\\.', './..', 'x./.', '-I//', '-L//', '/.', '\\\\.', 'C:\\.',
-             '/`', '/\u201c', '\\\\\u2018', 'C:\\\u201c', '~/\u201d', '/(', '/)', '/]', '/}', '/=', '/:', '/;', '/,', '/?', '/*', '/|', '/&', 'C:\\|', '\\\\|', '/~', '/#']
+             '\\\\\u2018', 'C:\\\u201c', '/(', '/)', '/]', '/}', '/=', '/:', '/;', '/,', '/?', '/*', '/|', '/&', 'C:\\|', '\\\\|', '/~', '/#']
     apart = [' '] * 4 + ['  ', '\t', '\n', ', ', ': ', '; ', ' (', ' "', '" ', ' <', '> ', '=', ';', ' new=',
              '|', '(', ',', ':', '-', '+']
     between = [' '] * 6 + ['\t', '  ', '.', ', ', ': ', '; ', ' (', ') ', "'", '"', ' "', '" ', ' <', '> ',

@@ -30,7 +30,7 @@ What happens to the text around a path depends on the profile, because nothing m
 - **Share with others**: a path in quotes is removed up to its closing quote. A path without quotes is removed with everything after it on the same line, so the rest of a sentence can be missing. Put a path in quotes, or at the end of a line, to keep the words after it.
 - **Local analysis**: a path in quotes is removed up to its closing quote. A path without quotes is removed up to the first space after the last `\` or `/` that follows on its line.
   - When the last name has spaces, the words after its first space remain: `C:\Clients\Contoso Legal Ltd` leaves `Legal Ltd`.
-  - A later `\` or `/` in the sentence counts as a part of the path: `C:\a\b.dll drops the read/write check` leaves only `check`.
+  - A later `\` or `/` in the sentence counts as a part of the path: `C:\a\b.dll drops the read/write check` leaves only `check`. One that stands alone between spaces, as in `1 / 2`, does not count.
   - The search for the last `\` or `/` ends at a double quote (straight or typographic), a backtick, `<`, `>`, `|`, and at the next path, web address, registry key or escape sequence. When a folder name holds one of these, words of it can remain: `/home/Ann "Buzz" Smith/x.dll` leaves `"Buzz" Smith/x.dll`.
   - A single word that is joined to the next path is removed too: `C:\Users\Ann Lee;D:\x` keeps only the `;`.
   - Put a path in double quotes to remove all of its names and to keep the words after it.

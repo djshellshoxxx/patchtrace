@@ -239,7 +239,7 @@ names. So only the start is recognised, and each path is replaced by one `[PATH 
 
 The **last separator** is the last `\` or `/`, of either kind (`D:\work\Contoso Legal Ltd/src/x.c`), before the first of
 these: the end of the line, a `"`, `“`, `”`, `«` or `»`, a backtick, `<`, `>`, `|`, and the start of the next path, web address,
-registry key or escape run.
+registry key or escape run. One that stands alone between spaces does not count (`1 / 2`, the `\` of a continued shell line).
 
 **What can stay of a path in a `local` report**: of an unquoted path the words after that first space, and nothing before it.
 
@@ -266,8 +266,9 @@ is a path, `-https://host/x` a web address).
 **Not a path, so it stays:** a web address (`http`, `https`, `hxxp`, `ftp`, `ws`, `git`, or a host name with a public
 suffix), a registry key, an NT object or account name, a run of byte or character escapes (`\x41\x42`, `\u0041`, `\0\0`,
 `\r\n`), a one-letter switch or one of a closed list of Microsoft tool switches (`/GS`, `/O2`, `/guard:cf`), `</b>`,
-`n /= 2`, `and/or`, a separator with its closing quote directly behind it (`` `/`-separated ``). A drive path or a home
-directory inside a web address is removed; in `local` the address before it stays, and of an encoded one also the next parameters.
+`n /= 2`, `and/or`, a `/` with a quote directly behind it (`` `a`/`b` ``), any other root with its closing quote directly
+behind it (`` `C:\` ``). A drive path or a home directory inside a web address is removed; in `local` the address before it
+stays, and of an encoded one also the next parameters.
 
 **Limits, stated instead of hidden:**
 

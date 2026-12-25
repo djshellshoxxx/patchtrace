@@ -6,7 +6,8 @@ end is a rule:
 
 - share: a quoted path ends at its closing quote, any other path at the end of its line.
 - local: a quoted path ends at its closing quote. Any other path ends at the first space after the last `\\` or
-  `/` on the line that comes before a quote, `<`, `>`, `|` and the start of the next path or address.
+  `/` on the line that comes before a quote, `<`, `>`, `|` and the start of the next path or address. One that
+  stands alone between spaces does not count.
 
 Web addresses, registry keys, object manager names and runs of byte or character escapes are not paths.
 
@@ -22,8 +23,9 @@ _LINE = '\\n\\r\\x0b\\x0c\\x1c-\\x1e\\x85\\u2028\\u2029'
 _OPEN = r'(?![`\u2018\u2019\u201c\u201d\u00ab\u00bb](?!\w))'  # `C:\` in quotes has no name behind it
 _NEXT = _OPEN + r'(?=[^\s<>"\'\\/])'  # a root counts only when a name follows it: `C:\ is the drive` stays
 _NEAR = _OPEN + r'(?=[^\s<>"\'\\/]|[ \t]{1,4}[^\s<>"\'\\/]{1,255}[\\/])'  # `C:\ Contoso\x`
-# After a slash, which prose uses too: a letter or a digit before the next space or quote, not `n /= 2`, `../..`.
-_NAME = _OPEN + r'(?=[^\s\w<>"\']{0,8}\w)'
+# After a slash, which prose uses too: a letter or a digit before the next space, not `n /= 2`, `../..`, and no
+# quote directly behind it (`a`/`b`).
+_NAME = r'(?![`\u2018\u2019\u201c\u201d\u00ab\u00bb])(?=[^\s\w<>"\']{0,8}\w)'
 _WEB = r'''(?:h(?:tt|xx)ps?|(?<![a-z])(?:ftps?|wss?|git))(?:\[:\]|:)//[^\s<>"'`|\\\u201c\u201d]{0,8192}'''
 _HOST = (r'(?<![\w.@\\/%-])(?:[a-z0-9-]{1,63}\.){1,8}(?:com|org|net|io|gov|mil|edu|int|dev|app|info|eu|uk|de|fr|nl|ch|at|us|ca|au|jp|cn|ru'
          r'''|in|br|it|es|pl|se|no|example|invalid|test)(?::[0-9]{1,5})?/(?!/)[^\s<>"'`|\\\u201c\u201d]{0,8192}''')
@@ -83,9 +85,9 @@ _FORMS = {
 }
 _ROOTS = {name: before + form for name, (before, form) in _FORMS.items()}
 # `-I/home/x`, `--sysroot~/x`: the switch stays, the path starts behind it. `/IC:\x` is a word that starts
-# with a slash. The `s:/` of `-https://x`, a removed line of a diff, is no drive.
+# with a slash. `--limit/--offset` are two switches. The `s:/` of `-https://x`, a removed line of a diff, is no drive.
 _FLAG = (r'(?<![\w-])-{1,2}(?=[a-z])(?:(?!(?:h(?:tt|xx)ps?|ftps?|wss?|git)://)[\w-]){1,41}?'
-         rf'(?=/{{1,8}}{_NAME}|(?:file|smb):[\\/]|'
+         rf'(?=/{{1,8}}(?!-){_NAME}|(?:file|smb):[\\/]|'
          + '|'.join(form for name, (_, form) in _FORMS.items()
                     if name not in ('url', 'glued', 'tag', 'user', 'posix')) + ')')
 _BEHIND_FLAG = re.compile(r'(?i)[a-z]{1,8}:[\\/]+|(?s:.)')
@@ -126,10 +128,10 @@ _STOP = re.compile(rf'[{_LINE}<>"`|\u201c\u201d\u00ab\u00bb]')  # no name goes o
 _WORD = {False: re.compile(rf'[^ \t<>"{_LINE}]*+'),
          True: re.compile(rf'(?:\\[ ](?=\S)|[^ \t<>"{_LINE}])*+')}  # a slash path: `a\ b/c`
 _LEAD = re.compile(r'[ \t]{0,4}')  # of `C:\ Contoso\x`, see `_NEAR`
-_SPACES = re.compile(r'[ \t]+(?=[^\s<>"\\/]*+[\\/])')
+_SPACES = re.compile(r'[ \t]+(?![\\/](?:[ \t]|\Z))(?=[^\s<>"\\/]*+[\\/])')
 # The word right before the next path or address: ` Lee` of `C:\Users\Ann Lee;D:\x`.
 _GLUED = re.compile(r'''[ \t]+[^\s<>"'\\/]*\w(?=[^\s\w<>"'\\/]*\Z)''')
-_LAST = re.compile(r'(?s).*[\\/]')
+_LAST = re.compile(r'(?s).*(?:(?<![ \t])[\\/]|[\\/](?![ \t]|\Z))')  # not one that stands alone, as in `1 / 2`
 _POSITION = re.compile(r'(?::[0-9]{1,7}){1,3}\Z')
 _CLOSERS = {'"': '"', '`': '`', '<': '>', '\u201c': '\u201d', '\u00ab': '\u00bb',
             "'": "['\u2019](?!\\w)", '\u2018': "['\u2019](?!\\w)"}
