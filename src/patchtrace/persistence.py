@@ -28,6 +28,7 @@ from pydantic import ValidationError
 
 from . import verified_backup
 from .directory_publication import publish_directory_no_replace as _publish_no_replace
+from .gc_pause import gc_paused
 from .history_prune import LABEL as HISTORY_BACKUP_LABEL
 from .history_prune import STATS as _HISTORY_STATS
 from .history_prune import HistoryPruner, excess
@@ -661,7 +662,8 @@ class ProjectStore:
     def save(self, project: ComparisonProject, *, checkpoint: ReadCheckpoint | None = None) -> ComparisonProject:
         import hashlib
         self._check_open()
-        validated = validate_project(project)
+        with gc_paused():  # it builds every record anew; half of the time went into full collections
+            validated = validate_project(project)
         options = {} if checkpoint is None else {'checkpoint': checkpoint}
         if checkpoint is not None:
             checkpoint(0)
