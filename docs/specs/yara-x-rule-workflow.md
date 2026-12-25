@@ -107,7 +107,7 @@ Gates (`gate_id`, state `pass fail unknown waived`):
 
 | Gate | Rule | Measured value shown |
 |---|---|---|
-| `elig` | accepted review, material verdict or confirmed | verdict and review |
+| `elig` | accepted review, and a change that the stored unified result classes as material or that the analyst confirmed as material | who calls it material: `material` or `confirmed` |
 | `len` | literal (unmasked) bytes >= 16 and longest literal run >= 6 | literal bytes, longest run |
 | `wild` | wildcards <= 40 % of window bytes | ratio |
 | `uniq` | exactly one hit in the source build; grow to <= 128 B otherwise reject | hit count |
@@ -176,7 +176,7 @@ Export header (exact lines; no paths or user names; names only with `--include-n
 // Built by PatchTrace <ver> with YARA-X 1.21.0 (BSD-3-Clause) and iced-x86 1.21.0 (MIT)
 // Project <project id>, analysis run <run id>
 // Older build <basename> sha256 <64 hex>; newer build <basename> sha256 <64 hex>
-// Source change: removed function at older RVA 0x104d, reviewed as material; function names omitted
+// Source change: removed function at older RVA 0x104d, classed as material by the unified comparison; function names omitted
 // Accepted <UTC>. Tested <UTC>: 4 builds, 12 clean files, 0 unexpected matches, 0 not scanned (or "Not tested")
 // Advisory anchors given by the analyst and not checked by this rule: CVE-YYYY-NNNN KBNNNNNNN CWE-NNN
 // Origin: byte patterns copied from the analysed files on the analyst's computer. If those files are third-party software, check its licence before sharing this rule or committing it to a repository.

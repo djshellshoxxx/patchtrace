@@ -177,7 +177,7 @@ Export header (exact lines; no paths, no user names; names only with `--include-
 // Built by PatchTrace <ver> with YARA-X 1.21.0 (BSD-3-Clause) and iced-x86 1.21.0
 // Project <project id>, analysis run <run id>
 // Older build <basename> sha256 <64 hex>; newer build <basename> sha256 <64 hex>
-// Source change: removed function at older RVA 0x104d, reviewed as material; function names omitted
+// Source change: removed function at older RVA 0x104d, classed as material by the unified comparison; function names omitted
 // Accepted <UTC>. Tested <UTC>: 4 builds, 12 clean files, 0 unexpected matches, 0 not scanned (or "Not tested")
 // Advisory anchors given by the analyst and not checked by this rule: CVE-YYYY-NNNN KBNNNNNNN CWE-NNN
 // Origin: byte patterns copied from the analysed files on the analyst's computer. If those files are third-party software, check its licence before sharing this rule or committing it to a repository.
@@ -255,7 +255,7 @@ States (exact text; each also drives a `Status` line):
 
 Key copy:
 - Grid cells: "Match", "No match", "Not scanned: {reason}", "Timed out", "Error"; verdicts "as expected", "unexpected match", "unexpected no match", "no expectation". Footer (always visible): "A match means the file contains this pattern. It does not show whether the file is affected by a flaw. No match does not show that it is unaffected. Counts are raw numbers, not scores."
-- "Not scanned" reasons (closed list): "file is larger than the limit", "file could not be read", "not a PE image", "file changed while reading", "run was cancelled". Check labels (gate ids `elig len wild uniq sep compile secret dist`): "Change reviewed as material", "Long enough", "Not mostly wildcards", "Appears in one place in its own build", "Does not appear in the other build", "Compiles with YARA-X", "No secret-looking strings", "Builds share one toolchain"; each shows its measured number, e.g. "Long enough: 20 literal bytes, longest run 15".
+- "Not scanned" reasons (closed list): "file is larger than the limit", "file could not be read", "not a PE image", "file changed while reading", "run was cancelled". Check labels (gate ids `elig len wild uniq sep compile secret dist`): "Material change", "Long enough", "Not mostly wildcards", "Appears in one place in its own build", "Does not appear in the other build", "Compiles with YARA-X", "No secret-looking strings", "Builds share one toolchain"; each shows its measured number, e.g. "Long enough: 20 literal bytes, longest run 15".
 - Accept dialog: "Accepting saves this rule version in the project. It does not publish or export anything." Required "Label"; optional CVE, KB, CWE, Note; button "Accept rule".
 - Export dialog: "This saves a .yar text file on this computer. PatchTrace does not upload it." Checklist (hard: separates the pair, compiles, no secret strings; informational: tested on builds, checked on clean files, unexpected matches (in the described test and in other stored tests of the version), stale grid, rejected, archived or deferred after the accept; informational failures need the box "Export with these warnings"). Option "Include function names (they may come from symbol files)", off. Warning: "The rule contains byte patterns copied from the analysed files. If those files are third-party software, check its licence before sharing the rule or committing it to a repository." For a Git path: "I understand and want to save it inside a Git working tree".
 - Teach hooks (`rules.*`, each `meaning` + `next`, consumed by E-5): `candidate.separating`, `candidate.too_short`, `grid.unexpected_hit`, `grid.flip`, `grid.not_scanned`, `export.checklist`.
@@ -344,7 +344,7 @@ Test and QA plan:
 | `size`, `extent` | `.pdata`: `PeTables.function_extent` (first range) and `function_parts` (chained ranges) | no entry: `unknown`, no size, and so no byte feature. `unified-ir` stays unused in the first slice: a ProgramIR size is a sum of ranges and does not prove one contiguous body |
 | `name` | the `FunctionRecord`, bounded and sanitized | `None`; it stays out of exports by default |
 
-The verdict of the unified engine is not a review. When `materiality` can be `material` without an analyst, the wording of the `elig` gate, of the refusal and of the export header ("reviewed as material") changes with it to say that the stored result classes the change as material; candidates that are already stored keep the text they have.
+The verdict of the unified engine is not a review. The `elig` gate and the export header therefore say who calls the change material: `classed as material by the unified comparison`, or `confirmed as material by the analyst`, with the class of the stored result beside it in the check when it is another one. The refusal says the class, or that no current unified result settles it. None of them says "reviewed as material". A stored candidate keeps the text of its check.
 
 **Channels.** A channel says what it read for each build: `complete`, `partial` or `unavailable`. Only `complete` may say that something is absent.
 

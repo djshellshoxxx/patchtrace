@@ -372,6 +372,17 @@ def test_gate_elig():
     assert g.eligibility('review', False).state == 'fail' and g.eligibility('unknown', False).measured == 'unknown'
 
 
+@pytest.mark.parametrize('materiality,confirmed,text', [
+    ('material', False, 'Material change: classed as material by the unified comparison'),
+    ('material', True, 'Material change: classed as material by the unified comparison'),
+    ('unknown', True, 'Material change: confirmed as material by the analyst'),
+    ('cosmetic', True, 'Material change: confirmed as material by the analyst; the unified comparison classed it as cosmetic'),
+    ('review', False, 'Material change: the unified comparison classed it as review'),
+    ('unknown', False, 'Material change: no current unified result settles it')])
+def test_gate_elig_says_who_calls_the_change_material(materiality, confirmed, text):
+    assert g.sentence(g.eligibility(materiality, confirmed)) == text
+
+
 def gate(gate_id: str, state: str) -> g.Gate:
     return g.Gate(gate_id=gate_id, state=state)
 
@@ -825,6 +836,9 @@ def test_a_change_that_is_not_material_proposes_nothing_unless_the_analyst_confi
             cd.propose(rf.strings_pair(bench, materiality=materiality), cd.Sources(strings=source),
                        check=check_for(bench, 'floss-static'))
         assert (caught.value.code, caught.value.reason) == ('PT-RULE-INPUT', 'not-material')
+        assert 'reviewed as' not in caught.value.message and caught.value.message.endswith(
+            '; confirm that it is material to propose rules')
+        assert (materiality in caught.value.message) == (materiality != 'unknown')
     confirmed = cd.propose(rf.strings_pair(bench, materiality='review', confirmed=True), cd.Sources(strings=source),
                            check=check_for(bench, 'floss-static'))
     assert confirmed.candidates and all(c.unvetted for c in confirmed.candidates)

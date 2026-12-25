@@ -489,7 +489,7 @@ class RuleCandidate(Contract):
         if (src.older if self.direction == 'older' else src.newer) is None:
             raise ValueError(f'a {self.direction}-build rule needs a {self.direction} function in the pair')
         if src.materiality != 'material' and not src.analyst_confirmed_material:
-            raise ValueError('only a pair reviewed as material, or confirmed by the analyst, has candidates')
+            raise ValueError('only a change classed as material, or confirmed by the analyst, has candidates')
         if self.unvetted != (src.materiality != 'material'):
             raise ValueError('unvetted is exactly "material by analyst confirmation only"')
         if self.rule_name != rule_name_for(self.lineage_id, self.direction):

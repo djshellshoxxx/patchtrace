@@ -3,7 +3,7 @@
 // Built by PatchTrace 0.1.0 with YARA-X 1.21.0 (BSD-3-Clause) and iced-x86 standin
 // Project proj-r5, analysis run run-1
 // Older build older.dll sha256 239639d1c9f4c181e535763c515d768193d79e42d52fa9552f495f85f9e88805; newer build newer.dll sha256 e7ed617adeac5f301b0dcca7b0d47d10e01e9493281d9203755ba07e1bf11054
-// Source change: removed function at older RVA 0x104d, reviewed as material; function names omitted
+// Source change: removed function at older RVA 0x104d, classed as material by the unified comparison; function names omitted
 // Accepted 2026-10-14T09:00:00+00:00. Tested 2026-10-14T10:00:00+00:00: 4 builds, 4 clean files, 0 unexpected matches, 0 not scanned
 // Advisory anchors given by the analyst and not checked by this rule: CVE-2026-0001 KB5034123
 // Origin: byte patterns copied from the analysed files on the analyst's computer. If those files are third-party software, check its licence before sharing this rule or committing it to a repository.

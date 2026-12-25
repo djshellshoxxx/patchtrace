@@ -443,11 +443,12 @@ def propose(pair: PairSource, sources: Sources, *, check: PairChecker, render: R
             limits: RuleLimits = DEFAULT_LIMITS) -> Proposal:
     """Candidates for one accepted pair. `flags` are the DiE quality-flag codes of the pair (`None`: DiE did not run).
 
-    Raises `PT-RULE-INPUT` for a change that is not reviewed as material and not confirmed by the analyst
+    Raises `PT-RULE-INPUT` for a change that no stored result classes as material and the analyst did not confirm
     (`not-material`) and for a direction the pair has no function for (`direction`). Every other outcome is a proposal,
     possibly with no candidate, whose `rejected` list says why."""
-    if g.eligibility(pair.materiality, pair.analyst_confirmed_material).state == 'fail':
-        raise RuleError('PT-RULE-INPUT', 'The change is not reviewed as material; confirm it to propose rules',
+    eligible = g.eligibility(pair.materiality, pair.analyst_confirmed_material)
+    if eligible.state == 'fail':
+        raise RuleError('PT-RULE-INPUT', f'{g.sentence(eligible)}; confirm that it is material to propose rules',
                         reason='not-material')
     wanted = _applicable(pair, directions)
     strings, imports, caps, coverage = _gather(pair, sources, limits)

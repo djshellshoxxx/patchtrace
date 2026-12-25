@@ -23,7 +23,7 @@ WINDOW_GROWTH_CAP = 128   # bytes: a window grown by context stops here (plan s7
 ALLOWED_WARNINGS = frozenset({'text_as_hex'})   # style note: the compile gate tolerates exactly this one
 BLOCKING = ('len', 'wild', 'uniq', 'sep', 'compile', 'secret')
 LABELS = {
-    'elig': 'Change reviewed as material', 'len': 'Long enough', 'wild': 'Not mostly wildcards',
+    'elig': 'Material change', 'len': 'Long enough', 'wild': 'Not mostly wildcards',
     'uniq': 'Appears in one place in its own build', 'sep': 'Does not appear in the other build',
     'compile': 'Compiles with YARA-X', 'secret': 'No secret-looking strings', 'dist': 'Builds share one toolchain'}
 TOOLCHAIN_FLAGS = ('toolchain-changed', 'packed', 'protected')
@@ -39,14 +39,17 @@ def passed(gate: Gate) -> bool:
 
 
 def eligibility(materiality: str, analyst_confirmed: bool) -> Gate:
-    """`pass` for a change reviewed as material; `waived` when only the analyst says so (the candidate is then
-    `unvetted`); `fail` otherwise, and then nothing is proposed."""
+    """`pass` for a change that the stored unified result classes as material, which is not a review by a person; `waived`
+    when only the analyst says so (the candidate is then `unvetted`); `fail` otherwise, and then nothing is proposed."""
+    classed = None if materiality == 'unknown' else f'classed it as {materiality}'
     if materiality == 'material':
-        return Gate(gate_id='elig', state='pass', measured='material', detail='Change reviewed as material')
+        return Gate(gate_id='elig', state='pass', measured='material',
+                    detail='classed as material by the unified comparison')
     if analyst_confirmed:
         return Gate(gate_id='elig', state='waived', measured='confirmed',
-                    detail='Not reviewed as material; confirmed by the analyst')
-    return Gate(gate_id='elig', state='fail', measured=materiality, detail=f'Change reviewed as {materiality}')
+                    detail='confirmed as material by the analyst' + (f'; the unified comparison {classed}' if classed else ''))
+    return Gate(gate_id='elig', state='fail', measured=materiality,
+                detail=f'the unified comparison {classed}' if classed else 'no current unified result settles it')
 
 
 def long_enough(literal: int, longest_run: int) -> Gate:

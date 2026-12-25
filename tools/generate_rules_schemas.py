@@ -86,7 +86,8 @@ def valid_records() -> dict:
     capability = c.CapabilityFeature(included=False, rule_id='terminate process',
                                      namespace='host-interaction/process/terminate',
                                      classification='removed-with-code', api_gates=(api,), separation='older-only')
-    gates = (c.Gate(gate_id='elig', state='pass', measured='material', detail='Change reviewed as material'),
+    gates = (c.Gate(gate_id='elig', state='pass', measured='material',
+                    detail='classed as material by the unified comparison'),
              c.Gate(gate_id='len', state='pass', measured=20, detail='20 literal bytes, longest run 15'),
              c.Gate(gate_id='wild', state='pass', measured=16, detail='4 of 24 bytes are wildcards'),
              c.Gate(gate_id='uniq', state='pass', measured=1),

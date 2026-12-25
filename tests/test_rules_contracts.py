@@ -382,7 +382,7 @@ def test_candidate_needs_an_eligible_pair_a_function_on_its_side_and_an_included
     candidate = RECORDS['RuleCandidate'][0]
     base = json.loads(candidate.model_dump_json())
     ineligible = base | {'source': base['source'] | {'materiality': 'review'}}
-    assert 'only a pair reviewed as material' in rejection('RuleCandidate', ineligible)
+    assert 'only a change classed as material' in rejection('RuleCandidate', ineligible)
     confirmed = base | {'source': base['source'] | {'materiality': 'review', 'analyst_confirmed_material': True},
                         'unvetted': True}
     assert rejection('RuleCandidate', confirmed) is None
