@@ -1,0 +1,127 @@
+"""A saved note, bookmark or finding keeps its function when its match is replaced (manual-corrections-exchange.md s.10):
+what the report and the search say. Evidence class: hermetic, on the synthetic sample project; no analysis engine runs."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from note_support import NOTE, drop_get_version, match_of, move_newer_get_version, result_file
+
+from patchtrace import cli
+from patchtrace.service import ProjectService
+
+GONE = {'moved': move_newer_get_version, 'dropped': drop_get_version}
+
+
+@pytest.fixture
+def service(tmp_path):
+    with ProjectService.sample(tmp_path / 'project') as opened:
+        opened.annotate(match_of(opened.project, 'get_version').id, NOTE)
+        yield opened
+
+
+def report(service, tmp_path, form='json', **options):
+    path = tmp_path / f'report.{form}'
+    service.export_report(form, path, **options)
+    text = path.read_text(encoding='utf-8')
+    return json.loads(text) if form == 'json' else text
+
+
+def the_note(document):
+    [note] = [a for a in document['annotations'] if a['text'] == NOTE]
+    return note
+
+
+@pytest.mark.parametrize('version', [1, 2])
+def test_the_report_names_the_function_and_the_match_that_holds_the_same_pair(service, tmp_path, version):
+    before = match_of(service.project, 'get_version')
+    service.import_diff(result_file(service, tmp_path))
+    document = report(service, tmp_path, report_version=version)
+    note = the_note(document)
+    assert note['target_id'] == before.id  # what was stored stays as it was
+    recorded = note['recorded_functions']
+    assert [(f['name'], f['address']) for f in recorded['older']['functions']] == [('get_version', '180001600')]
+    assert [(f['name'], f['address']) for f in recorded['newer']['functions']] == [('get_version', '180001700')]
+    assert recorded['run_id'] == before.run_id and recorded['match_id'] == before.id
+    assert {recorded['older']['sha256'], recorded['newer']['sha256']} == {a.sha256 for a in service.project.artifacts}
+    assert note['current_match_id'] == match_of(service.project, 'get_version').id != before.id
+    assert note['current_match_id'] in {m['id'] for m in document['matches']}
+
+
+@pytest.mark.parametrize('gone', GONE)
+@pytest.mark.parametrize('version', [1, 2])
+def test_the_report_counts_the_notes_without_a_current_function(service, tmp_path, gone, version):
+    service.import_diff(result_file(service, tmp_path, GONE[gone]))
+    document = report(service, tmp_path, report_version=version)
+    note = the_note(document)
+    assert note['current_match_id'] is None
+    assert note['recorded_functions']['newer']['functions'][0]['address'] == '180001700'
+    [said] = [text for text in document['limitations'] if 'no current function' in text]
+    assert said.startswith('2 analyst note(s) or bookmark(s)') and '1 on the same function pair' in said
+    assert '1 without a current function' in said
+    for form in ('md', 'html'):
+        text = report(service, tmp_path, form, report_version=version)
+        assert 'Analyst notes on replaced function matches' in text
+    assert not any('no current function' in text for text in
+                   report(service, tmp_path, report_version=version, include_notes=False)['limitations'])
+
+
+def test_a_report_of_a_project_nothing_was_replaced_in_says_nothing_about_it(service, tmp_path):
+    document = report(service, tmp_path)
+    assert set(the_note(document)) == {'schema_version', 'id', 'target_id', 'kind', 'text', 'created', 'stale'}
+    assert 'replaced function matches' not in report(service, tmp_path, 'md')
+
+
+def test_the_report_names_the_functions_of_a_finding_of_an_earlier_result(service, tmp_path):
+    service.import_diff(result_file(service, tmp_path))
+    [finding] = report(service, tmp_path)['interpretations'][0]['findings']
+    [recorded] = finding['recorded_functions']
+    assert recorded['match_id'] == finding['match_ids'][0]
+    assert [(f['name'], f['address']) for f in recorded['older']['functions']] == [('read_item', '180001000')]
+    assert recorded['current_match_id'] == match_of(service.project, 'read_item').id
+    assert 'Written about: older: read_item @ 180001000; newer: read_item @ 180001080' in report(
+        service, tmp_path, 'md').replace('\\', '')
+
+
+@pytest.mark.parametrize('query', ['OBSERVATION', 'get_version'])
+def test_the_search_finds_the_note_with_its_function(service, tmp_path, capsys, query):
+    service.import_diff(result_file(service, tmp_path, drop_get_version))
+    root = service.root
+    service.close()
+    assert cli.main(['search', str(root), '--query', query, '--cache-dir', str(tmp_path / 'cache'), '--json']) == 0
+    out = capsys.readouterr().out
+    assert 'KEY OBSERVATION' in out and '180001700' in out
+
+
+def test_the_search_ties_a_carried_note_to_the_match_of_the_same_pair(service, tmp_path, capsys):
+    service.import_diff(result_file(service, tmp_path))
+    root = service.root
+    service.close()
+    assert cli.main(['search', str(root), '--query', 'OBSERVATION', '--cache-dir', str(tmp_path / 'cache'),
+                     '--json']) == 0
+    [hit] = json.loads(capsys.readouterr().out)['result']['hits']
+    assert {c['name'] for c in hit['expansion']['counterparts']} == {'get_version'}
+
+
+def test_the_exact_preview_is_what_is_written(service, tmp_path):
+    from patchtrace.reports import export_project
+    service.import_diff(result_file(service, tmp_path, drop_get_version))
+    export_project(service.project, 'md', tmp_path / 'preview.md')
+    service.export_report('md', tmp_path / 'written.md')
+    assert Path(tmp_path / 'preview.md').read_bytes() == Path(tmp_path / 'written.md').read_bytes()
+
+
+def test_a_report_of_one_finding_has_the_notes_on_its_functions_only(service, tmp_path):
+    """A stale finding names matches of the earlier result; the notes on them belong to it, wherever they are now."""
+    run = service.project.interpretations[0]
+    finding = run.findings[0]
+    service.annotate(finding.match_ids[0], 'on its match')
+    service.annotate(run.context.evidence[0].id, 'on its evidence', 'bookmark')
+    for replaced in (False, True):
+        if replaced:
+            service.import_diff(result_file(service, tmp_path, drop_get_version))
+        document = report(service, tmp_path, finding_ids=[finding.id])
+        texts = {a['text'] for a in document['annotations']}
+        assert {'on its match', 'on its evidence'} <= texts and NOTE not in texts
+    assert {a.get('placement') for a in document['annotations']} == {'carried'}

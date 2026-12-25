@@ -11,6 +11,18 @@ from pathlib import Path
 
 from .hostile_text import escape_text, is_hostile
 from .models import ComparisonProject, ExportManifest
+from .note_functions import (
+    REPORT_COLUMNS,
+    REPORT_TITLE,
+    finding_pairs,
+    is_record,
+    note_places,
+    report_fields,
+    report_finding,
+    report_finding_text,
+    report_limitation,
+    report_rows,
+)
 
 MAX_REPORT_BYTES = 20 * 1024 * 1024
 SAFE_SETTING_KEYS = {'timeout_seconds', 'allow_symbol_downloads', 'older_sha256', 'newer_sha256', 'python_version',
@@ -136,9 +148,10 @@ def _ranking_section(project: ComparisonProject, enrichment: dict | None, select
             'entries': entries}
 
 
-def _annotation(annotation, include_code: bool) -> dict:
-    """A match override embeds full previous matches (code, assembly); without code export keep only ids."""
-    data = annotation.model_dump()
+def _annotation(annotation, include_code: bool, place) -> dict:
+    """A match override embeds full previous matches (code, assembly); without code export keep only ids. A note whose
+    match was replaced names the functions it was written about (manual-corrections-exchange.md s.10)."""
+    data = annotation.model_dump() | report_fields(place)
     if annotation.kind == 'match-override' and not include_code:
         try:
             record = json.loads(annotation.text)
@@ -175,6 +188,7 @@ def _snapshot(project: ComparisonProject, include_code: bool, include_notes: boo
                     function['assembly'] = _Verbatim(f.assembly)
                 data[side].append(function)
         matches.append(data)
+    recorded = finding_pairs(project)
     interpretations = []
     for run in sorted(project.interpretations, key=lambda r: r.id):
         run_findings = [f for f in run.findings if f.id in selected]
@@ -200,18 +214,27 @@ def _snapshot(project: ComparisonProject, include_code: bool, include_notes: boo
         for f in sorted(run_findings, key=lambda f: f.id):
             result = f.model_dump()
             result['stale'] = f.stale or context['stale']
+            if f.id in recorded:
+                result['recorded_functions'] = report_finding(recorded[f.id])
             if not include_notes:
                 result.pop('analyst_conclusion', None)
             data['findings'].append(result)
         interpretations.append(data)
     relevant = {project.id} | selected_matches | function_ids | set(selected)
+    places = {p.note.id: p for p in note_places(project).places} if include_notes else {}
+    annotations = [_annotation(a, include_code, places.get(a.id)) for a in sorted(project.annotations, key=lambda a: a.id)
+                   if include_notes and not is_record(a) and (
+                       finding_ids is None or a.target_id in relevant
+                       or (a.id in places and not relevant.isdisjoint(places[a.id].match_ids)))]
+    replaced = report_limitation(annotations)
     result = {
         'schema_version': 1, 'project_id': project.id, 'name': project.name, 'revision': project.revision,
         'created': project.created, 'sample': project.sample,
         'limitations': ['Static evidence and hypotheses require analyst verification.',
                         'Qualitative confidence is not a vulnerability probability.',
                         'Unavailable context and stale findings remain explicitly identified.',
-                        'Raw provider responses and original source paths are excluded.'],
+                        'Raw provider responses and original source paths are excluded.',
+                        *([replaced] if replaced else [])],
         'selection': {'finding_ids': selected, 'include_code': include_code, 'include_notes': include_notes},
         'artifacts': [{'id': a.id, 'side': a.side, 'name': a.name.replace('\\', '/').split('/')[-1],
                        'sha256': a.sha256, 'size': a.size, 'architecture': a.architecture, 'format': a.format}
@@ -222,8 +245,7 @@ def _snapshot(project: ComparisonProject, include_code: bool, include_notes: boo
                           for r in sorted(project.runs, key=lambda r: r.id)],
         'matches': matches, 'interpretations': interpretations,
         'change_ranking': _ranking_section(project, enrichment, selected_matches),
-        'annotations': [_annotation(a, include_code) for a in sorted(project.annotations, key=lambda a: a.id)
-                        if include_notes and (finding_ids is None or a.target_id in relevant)],
+        'annotations': annotations,
     }
     return _clean(result)
 
@@ -244,6 +266,7 @@ def _render(data: dict, format: str) -> str:
                          for c in json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False))
     if format == 'json':
         return serialized + '\n'
+    notes = report_rows(data['annotations'])
     if format == 'html':
         title = html.escape(data['name'])
         parts = ['<!doctype html><html lang="en"><head><meta charset="utf-8">',
@@ -270,7 +293,13 @@ def _render(data: dict, format: str) -> str:
                 parts.append('<article><h2>' + html.escape(finding['summary']) + '</h2><p>'
                              + html.escape(finding['fix_purpose']) + '</p><p>Review: '
                              + html.escape(finding['review']) + '; stale: '
-                             + str(finding['stale']).lower() + '</p></article>')
+                             + str(finding['stale']).lower() + '</p>'
+                             + (f'<p>{html.escape(report_finding_text(finding["recorded_functions"]))}</p>'
+                                if 'recorded_functions' in finding else '') + '</article>')
+        if notes:
+            parts.append(f'<h2>{REPORT_TITLE}</h2><table><tr>' + ''.join(f'<th>{c}</th>' for c in REPORT_COLUMNS) + '</tr>'
+                         + ''.join('<tr>' + ''.join(f'<td>{html.escape(cell)}</td>' for cell in row) + '</tr>'
+                                   for row in notes) + '</table>')
         parts += ['<h2>Evidence and provenance</h2><pre>', html.escape(serialized), '</pre></body></html>\n']
         return escape_text(''.join(parts), keep='\n')
     parts = ['# PatchTrace report', '', _markdown_escape(data['name']), '',
@@ -290,7 +319,12 @@ def _render(data: dict, format: str) -> str:
             parts += ['## ' + _markdown_escape(finding['summary']), '',
                       _markdown_escape(finding['fix_purpose']), '',
                       'Review: ' + _markdown_escape(finding['review']) + '; stale: '
-                      + str(finding['stale']).lower(), '']
+                      + str(finding['stale']).lower(), '',
+                      *([_markdown_escape(report_finding_text(finding['recorded_functions'])), '']
+                        if 'recorded_functions' in finding else [])]
+    if notes:
+        parts += [f'## {REPORT_TITLE}', '', '| ' + ' | '.join(REPORT_COLUMNS) + ' |', '|---' * len(REPORT_COLUMNS) + '|',
+                  *('| ' + ' | '.join(map(_cell, row)) + ' |' for row in notes), '']
     parts += ['## Evidence and provenance', '', _markdown_escape(serialized), '']
     return escape_text('\n'.join(parts), keep='\n')
 

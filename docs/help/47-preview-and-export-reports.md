@@ -23,6 +23,8 @@ The preview reflects the selected format and options. Report v2's generation tim
 
 Reports contain the project/artifact provenance, function relationships, findings and reviews selected by the export options, plus available ranking and optional v2 sections. Raw provider responses, API keys, and complete interpretation context payloads are excluded. Local reports redact absolute source paths in ordinary report text, but included code and evidence excerpts can retain original paths. The share profile is not a guarantee of anonymity: inspect remaining names, evidence and project metadata before sharing.
 
+When notes are included and a note was written on a match that was replaced or changed later, the report lists it under **Analyst notes on replaced function matches**, with the functions it was written about and the match that holds the same pair now, if there is one. The limitations give the number of such notes. A stale finding names the functions it was written about.
+
 HTML reports are self-contained escaped content without scripts. That export format is separate from raw Ghidriff JSON.
 
 A report is not a full project backup and cannot substitute for the project’s database, inputs, and run files. A PatchTrace JSON report is also not automatically importable as a Ghidriff comparison.
