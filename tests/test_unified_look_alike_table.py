@@ -143,3 +143,42 @@ def test_calls_that_switch_beside_an_added_look_alike_stay_changed_calls(judged,
         _name, _row, facts = found = rows[f'victim{i}']
         assert not hidden(found)
         assert [d.cls for d in facts.deltas] == (['callee'] if target == 'A' else [])  # `set_Z` has no partner
+
+
+def test_a_function_and_the_look_alikes_that_it_alone_calls_are_no_judges_of_each_other(judged):
+    """`fun_job` works on object B instead of A: its own load, `set` and `both`. The ladder pairs all
+    accessors crosswise after these calls; `both_A` -> `both_B` then reads like a second function that says
+    the same as `fun_job`."""
+    accessors = {**{f'get_{obj}': [read(obj)] for obj in 'AB'},
+                 **{f'both_{obj}': [call(obj, 'get'), call(obj)] for obj in 'AB'}}
+    order = ['get_A', 'get_B', 'set_A', 'set_B', 'both_A', 'both_B', 'fun_job']
+    moved = ['both_A', 'get_B', 'set_A', 'set_B', 'get_A', 'both_B', 'fun_job']
+    old, new = ({**accessors, 'fun_job': [read(obj), call(obj), call(obj, 'both')]} for obj in 'AB')
+    rows = judged(image(old, table='AB', step=0x30, order=order),
+                  image(new, table='AB', step=0x30, order=moved, code=0x10))
+    assert not hidden(rows['fun_job'])
+
+
+def test_one_judge_does_not_prove_a_pair_that_its_callers_contradict(judged):
+    """`main` and `store` both work on object A instead of B. The ladder pairs `set_B` with `set_A` after the
+    call of `main`; two other callers say otherwise, and `store` alone says that A is B."""
+    users = {f'fun_{obj}{i}': [call(obj)] for obj in 'AB' for i in range(2)}
+    old, new = ({'main': [call(obj)], 'store': [write(obj)], **users} for obj in 'BA')
+    rows = judged(image(old, table='AB', step=0x30), image(new, table='AB', step=0x30, data=0x24))
+    assert rows['set_B'][0] == 'set_A'
+    assert not hidden(rows['main']) and not hidden(rows['store'])
+
+
+@pytest.mark.parametrize('layout', [{'code': 0x10}, {'data': 0x24}, {'code': 0x10, 'step': 0x40}])
+@pytest.mark.parametrize('names', [('', ''), ('', 'fun_'), ('fun_', 'fun_')])
+@pytest.mark.parametrize('count', [1, 2, 3])
+def test_as_many_callers_that_stay_as_callers_that_switch_leave_the_switch_shown(judged, count, names, layout):
+    """The ladder pairs `set_B` with `set_A` after the callers that it saw first. The others contradict them
+    one for one, so the pair must not turn the changed calls into equal ones."""
+    step = layout.get('step', 0x30)
+    switch, stay = ([f'{prefix}{name}{i}' for i in range(count)]
+                    for prefix, name in zip(names, ('victim', 'keeper'), strict=True))
+    kept = {name: [call('B')] for name in stay}
+    old, new = ({**{name: [call(obj)] for name in switch}, **kept} for obj in 'BA')
+    rows = judged(image(old, table='ABC', step=step), image(new, table='ABC', **{'step': step, **layout}))
+    assert not [name for name in switch if hidden(rows[name])]
