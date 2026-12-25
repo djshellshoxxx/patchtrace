@@ -300,6 +300,37 @@ def test_included_code_keeps_calls_and_loses_literals_in_every_format(tmp_path):
                 assert 'OpenProcessToken' in written and 'RBP' in written
 
 
+@pytest.mark.parametrize('kind', ['v1', 'v2', 'share'])
+@pytest.mark.parametrize('fmt', ['json', 'md', 'html'])
+def test_a_whole_report_holds_no_generated_credential(tmp_path, fmt, kind):
+    from patchtrace.report2.inputs import RedactionProfile
+    rng, texts = random.Random(f'{fmt}{kind}'), {False: [], True: []}
+    while min(map(len, texts.values())) < 60:
+        before, middle, after, code, secret = generated(rng)
+        if len(secret) > 2 and (before or not code):
+            if before[-1:] == '"':
+                middle = middle.replace('"', '\\"')
+            texts[code].append(before + middle.replace(secret, f'k{len(texts[code])}v7{"cp"[code]}') + after)
+    with create_sample(tmp_path / 'p') as service:
+        match = next(m for m in service.project.matches if m.older and m.newer)
+        for text in texts[False][:30]:
+            service.annotate(match.id, text)
+        project = service.project.model_copy(deep=True)
+    match = next(m for m in project.matches if m.id == match.id)
+    match.older[0].code = '\n'.join(texts[True])
+    finding = project.interpretations[0].findings[0]
+    finding.hypothesis = finding.hypothesis.model_copy(update={'unknowns': texts[False][30:]})
+    options = {} if kind == 'v1' else {'report_version': 2}
+    if kind == 'share':
+        options['redaction'] = RedactionProfile.share()
+    else:
+        options['include_code'] = True
+    out = tmp_path / f'r.{fmt}'
+    export_project(project, fmt, out, **options)
+    written = out.read_text(encoding='utf-8')
+    assert re.findall(r'k[0-9]+v7[cp]', written) == [] and 'REDACTED' in written
+
+
 @pytest.mark.parametrize('style', ['log', 'prose', 'code'])
 def test_hostile_text_is_redacted_in_linear_time(style):
     """A quarter MiB per input: a quadratic rule needs minutes here, a linear one milliseconds."""
