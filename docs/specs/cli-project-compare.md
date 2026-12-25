@@ -54,7 +54,7 @@ Read-only summary. Result:
 - `runs`: `total`, `by_status` (every status of the contract, zero included), `latest_completed` (id of the newest `completed` run, the default of `--run` elsewhere, or null).
 - `matches`: `total`, `by_category`, `by_review` (every value of the contract, zero included), `manual`.
 - `findings`: `total`, `interpretations`, `by_review`, `stale`.
-- `annotations`: per kind (`note`, `bookmark`, `match-override`, `validation`) `total` and `stale`. An active manual correction is a `match-override` that is not stale.
+- `annotations`: per kind (`note`, `bookmark`, `match-override`, `validation`) `total` and `stale`. An active manual correction is a `match-override` that is not stale. The identity records of notes and contexts (manual-corrections-exchange.md section 10) are stored as `validation` annotations and are not counted.
 - `derived`: enrichment entries stored in the project database, per kind `entries` and `stale` (the stored flag); `{}` when none exist. The table is read, never created.
 
 Exit 0. Text: a fixed block of lines in this order (project, contract, older, newer, runs, matches, findings, annotations, derived results).
@@ -76,7 +76,7 @@ Wraps `ProjectService.prepare_import` and `apply_import`: imports an existing Gh
 - Exit 3 (storage failure): `PT-STORAGE: ...` refusals and operating-system errors while the raw copy is staged or the snapshot is committed. A prepared import that is not applied is discarded (also on Ctrl+C), so no staged raw copy and no empty `runs` directory stays behind.
 - Result: `run_id`, `backend`, `revision`, `raw_path`, `raw_sha256`, `matches` (`total`, `by_category`).
 
-Importing invalidates like any new analysis: the revision rises and stored interpretations, findings and annotations are marked stale. The new result replaces every relation. Manual corrections and relation reviews on the replaced ones are saved first (manual-corrections-exchange.md section 9): only then the result carries `superseded_corrections` (`corrections`, `reviewed_matches`, `path`, `sha256`) and `warnings` holds one line with the counts and the path (stderr in text mode). Exit code and prompts do not change.
+Importing invalidates like any new analysis: the revision rises and stored interpretations, findings and annotations are marked stale. The new result replaces every relation. Manual corrections and relation reviews on the replaced ones are saved first (manual-corrections-exchange.md section 9): only then the result carries `superseded_corrections` (`corrections`, `reviewed_matches`, `path`, `sha256`) and `warnings` holds one line with the counts and the path (stderr in text mode). When notes or bookmarks were on the replaced relations, or one of an earlier result has its function pair again, the result also carries `notes` (`on_replaced_matches`, `on_the_same_pair`, `without_a_current_function`, `with_a_function_again`), the text output has a line with the same numbers, and `warnings` holds one line when at least one note has no current function (manual-corrections-exchange.md section 10). `compare` reports the same. Exit code and prompts do not change.
 
 ### 3.6 `project backup PROJECT --out DIR [--json]`
 

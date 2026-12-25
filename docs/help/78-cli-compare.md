@@ -53,7 +53,7 @@ Use --force to run the comparison again; the earlier run is kept.
 
 The same holds for a project made from two identical files: it has an `identical` run and there is nothing to compare.
 
-A forced run replaces every relationship of the project. If you corrected or reviewed some of them, they are saved in `runs/<new run id>/superseded-corrections.json` first, and a warning on stderr names the counts and the file. [`patchtrace corrections import`](79-cli-corrections.md) can apply them to the new result.
+A forced run replaces every relationship of the project. If you corrected or reviewed some of them, they are saved in `runs/<new run id>/superseded-corrections.json` first, and a warning on stderr names the counts and the file. [`patchtrace corrections import`](79-cli-corrections.md) can apply them to the new result. Notes on the replaced relationships stay in the project; the output says how many are on the same function pair of the new result and how many have no current function ([your notes after a new result](09-review-and-correct-matches.md#your-notes-after-a-new-result-or-a-correction)).
 
 ## A failed run
 

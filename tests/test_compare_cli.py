@@ -309,6 +309,19 @@ def test_a_forced_compare_saves_and_names_the_corrections_it_replaces(runtime, c
     assert not any(m.manual for m in runs_of(root).matches)
 
 
+def test_a_forced_compare_says_where_the_notes_are(runtime, capsys):
+    """Section 10 of the same specification: the same function pair of the new result has the note."""
+    root, _, flags = runtime
+    assert run(['compare', root, *flags], capsys)[0] == 0
+    with ProjectService.open(root) as service:
+        service.annotate(service.project.matches[0].id, 'checked by hand')
+    code, doc, _ = jrun(['compare', root, *flags, '--force'], capsys)
+    assert code == 0 and doc['warnings'] == [] and doc['result']['notes'] == {
+        'on_replaced_matches': 1, 'on_the_same_pair': 1, 'without_a_current_function': 0, 'with_a_function_again': 0}
+    code, out, _ = run(['compare', root, *flags, '--force'], capsys)
+    assert 'notes on the replaced matches: 1; on the same function pair of the new result: 1' in out
+
+
 def test_a_forced_compare_says_when_the_saved_corrections_cannot_be_imported(runtime, capsys, monkeypatch):
     root, _, flags = runtime
     assert run(['compare', root, *flags], capsys)[0] == 0

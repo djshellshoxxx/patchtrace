@@ -107,6 +107,14 @@ warning: 1 manual correction(s) and 1 reviewed relation(s) were not carried over
 
 With `--json` the same text is in `warnings`, and the result has `superseded_corrections` with `corrections`, `reviewed_matches`, `path` and `sha256`. See [patchtrace corrections](79-cli-corrections.md).
 
+Notes and bookmarks on the replaced relationships stay in the project. When there were any, the output says where they are now:
+
+```
+notes on the replaced matches: 2; on the same function pair of the new result: 1; without a current function: 1
+```
+
+A warning on stderr follows when at least one has no current function. With `--json` the numbers are in `notes` (`on_replaced_matches`, `on_the_same_pair`, `without_a_current_function` and `with_a_function_again`). `patchtrace compare` reports the same. See [your notes after a new result](09-review-and-correct-matches.md#your-notes-after-a-new-result-or-a-correction).
+
 ## backup
 
 Writes a complete copy of the project to a new directory, then opens the copy and checks it: database integrity, snapshot hash, the hashes of both files and of every preserved raw result, and that the copy holds the same snapshot as the source.

@@ -227,6 +227,8 @@ def _derived(connection) -> dict[str, dict[str, int]]:
 
 def _summary(store, project) -> dict[str, Any]:
     from .models import AnalysisRun, AnalystAnnotation, Finding, FunctionMatch
+    from .note_functions import is_record
+    annotations = [a for a in project.annotations if not is_record(a)]  # a note's recorded functions are part of it
     findings = [finding for run in project.interpretations for finding in run.findings]
     rows = artifacts(project)
     by_side = {a.side: a for a in project.artifacts}
@@ -248,8 +250,8 @@ def _summary(store, project) -> dict[str, Any]:
         'findings': {'total': len(findings), 'interpretations': len(project.interpretations),
                      'by_review': _tally((f.review for f in findings), Finding, 'review'),
                      'stale': sum(f.stale for f in findings)},
-        'annotations': {kind: {'total': sum(a.kind == kind for a in project.annotations),
-                               'stale': sum(a.kind == kind and a.stale for a in project.annotations)}
+        'annotations': {kind: {'total': sum(a.kind == kind for a in annotations),
+                               'stale': sum(a.kind == kind and a.stale for a in annotations)}
                         for kind in kinds},
         'derived': _derived(store.connection)}
 
@@ -366,6 +368,22 @@ def superseded_report(saved, project) -> tuple[dict[str, Any], list[str]]:
         f'over to the new result. They are saved in {saved.path}{import_advice(saved, project)[0]}']
 
 
+def notes_report(moved) -> tuple[dict[str, Any], list[str], list[str]]:
+    """The additive result field, the warning and the text line for the notes and bookmarks that the replaced matches
+    showed (`ProjectService.note_outcome`); empty when there were none."""
+    if not moved.total and not moved.returned:
+        return {}, [], []
+    warnings = [f'{moved.detached} of {moved.total} analyst note(s) or bookmark(s) on the replaced matches have no '
+                'current function, because the new result does not hold exactly the same function pair. They stay in '
+                'the project with the functions they were written about; the desktop, the report and the search list '
+                'them'] if moved.detached else []
+    return ({'notes': {'on_replaced_matches': moved.total, 'on_the_same_pair': moved.attached,
+                       'without_a_current_function': moved.detached, 'with_a_function_again': moved.returned}}, warnings,
+            [f'notes on the replaced matches: {moved.total}; on the same function pair of the new result: '
+             f'{moved.attached}; without a current function: {moved.detached}'
+             + (f'; earlier notes that have their function again: {moved.returned}' if moved.returned else '')])
+
+
 def _import_json(args: Namespace, cancel: threading.Event) -> int:
     with open_service(args.project) as service:
         runs_dir = service.root / 'runs'
@@ -374,6 +392,7 @@ def _import_json(args: Namespace, cancel: threading.Event) -> int:
             prepared = service.prepare_import(args.file)
         except (ValueError, OSError) as exc:
             raise commit_error(exc) from None
+        noted = service.note_places()
         try:
             saved = service.apply_import(prepared)
         except BaseException as exc:  # Ctrl+C included: a staged raw copy must not outlive a refused import
@@ -389,11 +408,13 @@ def _import_json(args: Namespace, cancel: threading.Event) -> int:
         project, run = service.project, prepared.run
         result = {'run_id': run.id, 'backend': run.backend, 'revision': project.revision,
                   'raw_path': run.raw_path, 'raw_sha256': run.raw_sha256, 'matches': match_counts(project)}
+        notes, about_notes, lines = notes_report(service.note_outcome(noted))
     extra, warnings = superseded_report(saved, project)
-    text = (f'imported run {run.id} ({run.backend}); project revision {result["revision"]}\n'
-            f'matches: {counted(result["matches"]["total"], result["matches"]["by_category"])}\n'
-            f'raw result preserved: {safe(run.raw_path)} sha256 {run.raw_sha256}')
-    _emit(args, 'project import-json', 'complete', result | extra, warnings, text)
+    text = '\n'.join([
+        f'imported run {run.id} ({run.backend}); project revision {result["revision"]}',
+        f'matches: {counted(result["matches"]["total"], result["matches"]["by_category"])}',
+        f'raw result preserved: {safe(run.raw_path)} sha256 {run.raw_sha256}', *lines])
+    _emit(args, 'project import-json', 'complete', result | extra | notes, warnings + about_notes, text)
     return OK
 
 
