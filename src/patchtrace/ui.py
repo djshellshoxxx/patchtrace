@@ -2545,9 +2545,10 @@ class MainWindow(QMainWindow):
     def bookmark_evidence(self):
         item = self.evidence_list.currentItem()
         if item:
-            evidence_id = item.data(Qt.ItemDataRole.UserRole)
+            evidence_id, context_id = item.data(Qt.ItemDataRole.UserRole), self._context.id
             commit_and_report(self, lambda: self.service.annotate(
-                evidence_id, 'Evidence bookmarked by analyst', kind='bookmark'), 'Evidence bookmark saved.')
+                evidence_id, 'Evidence bookmarked by analyst', kind='bookmark', context_id=context_id),
+                'Evidence bookmark saved.')
 
     def review_finding(self):
         if self._finding and self.drafts.may_save_review(self._finding):

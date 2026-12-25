@@ -2,11 +2,13 @@
 result (docs/specs/manual-corrections-exchange.md s.10). Pure: no Qt, no writes; `recover_functions` reads the
 project's own history table.
 
-A current note needs no record: its match is unchanged in the same snapshot since the note was written. The change that
-marks it stale appends one identity record before anything else happens to the match (`record_functions`). The record is
-an ordinary stale `validation` annotation whose target is the note, or the context of a finding, so a release that does
-not know it opens the project all the same. Placement depends on the project alone: the desktop, the report and the
-search always agree.
+A current note needs no record: its match is unchanged in the same snapshot since the note was written. The
+change that marks it stale appends one identity record before anything else happens to the match
+(`record_functions`). Only a bookmark on evidence that an earlier interpretation holds gets its record when
+it is saved (`record_evidence`): a later interpretation can hold the same evidence for another pair. The
+record is an ordinary stale `validation` annotation whose target is the note, or the context of a finding, so
+a release that does not know it opens the project all the same. Placement depends on the project alone: the
+desktop, the report and the search always agree.
 """
 from __future__ import annotations
 
@@ -197,9 +199,12 @@ def _parse(annotation: AnalystAnnotation) -> tuple[RecordedPair, ...] | None:
         return None
 
 
-def _records(project: ComparisonProject) -> dict[str, tuple[RecordedPair, ...]]:
+_Records = dict[str, tuple[RecordedPair, ...]]
+
+
+def _records(project: ComparisonProject) -> _Records:
     """Target id (a note or a context) to its recorded pairs; the first readable record of a target counts."""
-    found: dict[str, tuple[RecordedPair, ...]] = {}
+    found: _Records = {}
     for annotation in project.annotations:
         if is_record(annotation) and annotation.target_id not in found:
             pairs = _parse(annotation)
@@ -237,23 +242,90 @@ def _contexts(project: ComparisonProject, stale: bool) -> list[AnalysisContext]:
 def record_functions(candidate: ComparisonProject) -> None:
     """Call before the matches change and before anything is marked stale: every note, bookmark and finding that is
     still current gets its function pair recorded, in the same commit as the change."""
-    notes = [note for note in _notes(candidate) if not note.stale]
-    contexts = _contexts(candidate, stale=False)
+    known = _records(candidate)
+    notes = [note for note in _notes(candidate) if not note.stale and note.id not in known]
+    contexts = [context for context in _contexts(candidate, stale=False) if context.id not in known]
     if not notes and not contexts:
         return
-    known, sha256 = _records(candidate), _hashes(candidate)
+    sha256, cites = _hashes(candidate), _cites(candidate)
     matches = {match.id: match for match in candidate.matches}
     holders = _holders(candidate.matches)
     added = []
     for note in notes:
         match = matches.get(note.target_id) or holders.get(note.target_id)
-        if match is not None and note.id not in known:
+        cited = cites.get(note.target_id, [])
+        if match is None and cited and _cited_now(note, cited):
+            match = holders.get(cited[0].function_id)
+        if match is not None:
             added.append(_record(note.id, 'project', [pair_of(match, sha256)]))
+        elif cited:
+            pair = _cited_before(cited, known)
+            added.append(_record(note.id, 'project', [pair] if pair is not None else []))
     for context in contexts:
         found = _context_matches(context, matches, holders)
-        if found and context.id not in known:
+        if found:
             added.append(_record(context.id, 'project', [pair_of(match, sha256) for match in found]))
     candidate.annotations.extend(added)
+
+
+# ---- bookmarks on evidence ---------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class _Cite:
+    """One interpretation that holds a piece of evidence."""
+    context_id: str
+    created: str
+    stale: bool
+    function_id: str
+
+
+def _by_evidence(held: Iterable[tuple[str, _Cite]]) -> dict[str, list[_Cite]]:
+    """Evidence id to every interpretation that holds it. The id depends on the function, its side and its
+    text, not on the match: an interpretation made after a correction can hold the same evidence for another
+    pair."""
+    found: dict[str, list[_Cite]] = {}
+    for evidence_id, cite in held:
+        found.setdefault(evidence_id, []).append(cite)
+    return found
+
+
+def _cites(project: ComparisonProject) -> dict[str, list[_Cite]]:
+    return _by_evidence((item.id, _Cite(run.context.id, run.created, run.context.stale, item.function_id))
+                        for run in project.interpretations for item in run.context.evidence)
+
+
+def _cited_now(note: AnalystAnnotation, cites: list[_Cite]) -> bool:
+    """Whether a bookmark that is not stale and has no record is about a current interpretation, so about the
+    match that holds the function now. An older release recorded nothing for one on earlier evidence: there
+    the time decides."""
+    current = [cite for cite in cites if not cite.stale]
+    return bool(current) and (len(current) == len(cites)
+                              or min(cite.created for cite in current) <= note.created)
+
+
+def _cited_before(cites: list[_Cite], records: _Records) -> RecordedPair | None:
+    """The one pair that the earlier interpretations have for the function of the evidence; None when they
+    differ or when one has no record."""
+    pairs = {next((pair for pair in records.get(cite.context_id, ()) if cite.function_id in pair.ids()), None)
+             for cite in cites if cite.stale}
+    return pairs.pop() if len(pairs) == 1 else None
+
+
+def record_evidence(candidate: ComparisonProject, note: AnalystAnnotation, context_id: str | None) -> None:
+    """Call before a new bookmark is added: when an earlier interpretation holds the evidence, the pair is
+    recorded at once. `context_id` is the interpretation the evidence was selected in, when that is known;
+    without it the current interpretation counts, then the pair that all earlier ones have."""
+    cites = _cites(candidate).get(note.target_id, [])
+    if not any(cite.stale for cite in cites):
+        return
+    chosen = ([cite for cite in cites if cite.context_id == context_id]
+              or [cite for cite in cites if not cite.stale] or cites)
+    if chosen[0].stale:
+        pair = _cited_before(chosen, _records(candidate))
+    else:
+        match = _holders(candidate.matches).get(chosen[0].function_id)
+        pair = pair_of(match, _hashes(candidate)) if match is not None else None
+    candidate.annotations.append(_record(note.id, 'project', [pair] if pair is not None else []))
 
 
 # ---- placement ---------------------------------------------------------------------------------------------------
@@ -337,17 +409,18 @@ def note_places(project: ComparisonProject) -> NotePlaces:
     records, finder, sha256 = _records(project), _Finder(project), _hashes(project)
     matches = {match.id: match for match in project.matches}
     holders = _holders(project.matches) if any(note.target_id not in matches for note in notes) else {}
-    evidence = {item.id: (run.context, item) for run in project.interpretations for item in run.context.evidence}
-    others = _other_ids(project)
+    cites, others = _cites(project), _other_ids(project)
     places = []
     for note in notes:
         function_id, stale, pair = None, note.stale, next(iter(records.get(note.id, ())), None)
         match = matches.get(note.target_id)
-        if match is None and note.target_id in evidence:
-            context, item = evidence[note.target_id]
-            function_id, stale = item.function_id, context.stale
-            pair = next((p for p in records.get(context.id, ()) if function_id in p.ids()), None)
+        if match is None and note.target_id in cites:
+            cited = cites[note.target_id]
+            function_id = cited[0].function_id
             match = holders.get(function_id)
+            stale = note.stale or note.id in records or not _cited_now(note, cited)
+            if stale and note.id not in records:
+                pair = _cited_before(cited, records)
         elif match is None and note.target_id in others:
             places.append(NotePlace(note, 'other'))
             continue
@@ -509,10 +582,10 @@ def lost_text(count: int, planned: bool = False) -> str:
 # ---- projects of releases that recorded nothing --------------------------------------------------------------------
 
 def _unrecorded(project: ComparisonProject) -> tuple[list[AnalystAnnotation], list[AnalysisContext]]:
-    known, others = {a.target_id for a in project.annotations if is_record(a)}, None
+    known = {a.target_id for a in project.annotations if is_record(a)}
     notes = [note for note in _notes(project) if note.stale and note.id not in known]
     if notes:
-        others = _other_ids(project) | {e.id for run in project.interpretations for e in run.context.evidence}
+        others = _other_ids(project)
         notes = [note for note in notes if note.target_id not in others]
     return notes, [context for context in _contexts(project, stale=True) if context.id not in known]
 
@@ -555,6 +628,18 @@ class _Snapshot:
         self._matches = {item['id']: item for item in payload['matches']}
         self._holders = {function['id']: item for item in payload['matches']
                          for function in item['older'] + item['newer']}
+        held = [(run['created'], run['context']) for run in payload['interpretations']]
+        self._cites = _by_evidence(
+            (item['id'], _Cite(context['id'], created, context['stale'], item['function_id']))
+            for created, context in held for item in context['evidence'])
+
+    def of_note(self, note: AnalystAnnotation, records: _Records) -> RecordedPair | None:
+        """The pair of a note that is current in this snapshot. Its match has not changed since it was
+        written; what a bookmark on earlier evidence is about is in the records of the earlier contexts."""
+        cited = self._cites.get(note.target_id)
+        if cited is None:
+            return self.pair(note.target_id)
+        return self.pair(cited[0].function_id) if _cited_now(note, cited) else _cited_before(cited, records)
 
     def pair(self, target_id: str) -> RecordedPair | None:
         found = self._matches.get(target_id) or self._holders.get(target_id)
@@ -566,16 +651,21 @@ class _Snapshot:
 
 def _recovered(project: ComparisonProject, history: _History) -> Iterator[AnalystAnnotation]:
     notes, contexts = _unrecorded(project)
-    pending = {note.id: note for note in notes}
+    records = _records(project)
+    pending, wanted = {note.id: note for note in notes}, {context.id: context for context in contexts}
+
+    def record(target_id: str, pairs: Iterable[RecordedPair]) -> AnalystAnnotation:
+        records[target_id] = tuple(pairs)
+        return _record(target_id, 'history', records[target_id])
 
     def from_snapshot(snapshot: _Snapshot | None) -> Iterator[AnalystAnnotation]:
         for note in [note for note in pending.values() if snapshot is not None and note.id in snapshot.current]:
-            # The match of a current note has not changed since the note was written.
-            pair = snapshot.pair(note.target_id)
+            pair = snapshot.of_note(note, records)
+            if pair is None and history.exhausted:
+                continue  # it may depend on a context whose snapshot was not read: the next open looks again
             del pending[note.id]
-            yield _record(note.id, 'history', [pair] if pair is not None else [])
-    wanted = {context.id: context.revision for context in contexts}
-    likely = {history.revision_at(note.created) for note in notes} | set(wanted.values())
+            yield record(note.id, [pair] if pair is not None else [])
+    likely = {history.revision_at(note.created) for note in notes} | {item.revision for item in contexts}
     for revision in sorted(r for r in likely if r is not None):
         snapshot = history.snapshot(revision)
         yield from from_snapshot(snapshot)
@@ -584,7 +674,7 @@ def _recovered(project: ComparisonProject, history: _History) -> Iterator[Analys
                 targets = [*context.match_ids, *(evidence.function_id for evidence in context.evidence)]
                 pairs = {pair.match_id: pair for pair in map(snapshot.pair, targets) if pair is not None}
                 del wanted[context.id]
-                yield _record(context.id, 'history', pairs.values())
+                yield record(context.id, pairs.values())
     if history.exhausted:
         return
     history.budget = MAX_SEARCH_BYTES

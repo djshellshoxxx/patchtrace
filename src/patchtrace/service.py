@@ -21,6 +21,7 @@ from .note_functions import (
     finding_pairs,
     note_places,
     outcome,
+    record_evidence,
     record_functions,
     recover_functions,
 )
@@ -498,11 +499,15 @@ class ProjectService:
         finding.review, finding.analyst_conclusion = status, conclusion
         self._commit(candidate)
 
-    def annotate(self, target_id: str, text: str, kind: str = 'note') -> None:
+    def annotate(self, target_id: str, text: str, kind: str = 'note', context_id: str | None = None) -> None:
+        """`context_id`: for a bookmark on evidence, the interpretation it was selected in; others may
+        hold the same evidence for another function pair."""
         if kind == 'match-override':
             raise ValueError('PT-SCHEMA: match-override records are created only by manual correction')
         candidate = self.project.model_copy(deep=True)
-        candidate.annotations.append(AnalystAnnotation(target_id=target_id, kind=kind, text=text))
+        note = AnalystAnnotation(target_id=target_id, kind=kind, text=text)
+        record_evidence(candidate, note, context_id)
+        candidate.annotations.append(note)
         self._commit(candidate)
 
     def correct_match(self, match_id: str, older_ids: list[str], newer_ids: list[str],

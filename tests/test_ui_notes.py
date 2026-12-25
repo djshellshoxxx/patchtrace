@@ -10,6 +10,7 @@ import pytest
 from note_support import (
     NOTE,
     drop_get_version,
+    interpret_again,
     match_of,
     move_newer_get_version,
     old_release_invalidate,
@@ -182,6 +183,28 @@ def test_an_exchange_of_the_sides_keeps_a_carried_note_on_its_match(window, qtbo
     window.findings_list.setCurrentRow(0)
     assert ('older: read_item @ 180001000; newer: read_item @ 180001080, before older and newer were '
             'exchanged (this pair is in the current result)') in window.finding_detail.toPlainText()
+
+
+def test_a_bookmark_on_a_stale_finding_is_about_the_pair_of_that_finding(window, monkeypatch):
+    """The corrected match was interpreted again; the older function has the same evidence in both
+    findings."""
+    monkeypatch.setattr('patchtrace.ui.text_dialog', lambda *_: None)  # stale evidence opens in a window
+    read, version = match_of(window.project, 'read_item'), match_of(window.project, 'get_version')
+    window.service.correct_match(read.id, [read.older[0].id], [version.newer[0].id], 'modified', 'checked')
+    interpret_again(window.service, 'read_item', findings=True)
+    window.refresh()
+    for row, expected in ((0, True), (1, False)):
+        window.findings_list.setCurrentRow(row)
+        assert window._finding.stale == expected
+        older = next(n for n in range(window.evidence_list.count()) if window._evidence[
+            window.evidence_list.item(n).data(Qt.ItemDataRole.UserRole)].side == 'older')
+        window.evidence_list.setCurrentRow(older)
+        window.bookmark_evidence()
+    text = select(window, 'read_item')
+    lines = [line for line in text.splitlines() if 'Evidence bookmarked by analyst' in line]
+    assert len(lines) == 2
+    assert 'recorded for older: read_item @ 180001000; newer: read_item @ 180001080' in lines[0]
+    assert 'about older function read_item' in lines[1] and 'recorded for' not in lines[1]
 
 
 def test_a_stale_finding_names_the_functions_it_was_written_about(window, qtbot, monkeypatch, tmp_path):

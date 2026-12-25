@@ -266,10 +266,15 @@ was all that a saved note had, so its text survived without the function it was 
 - While a note is current (not stale), its target is unchanged in the same snapshot since the note was written: every
   operation that changes the functions of a match also marks all annotations stale (`ProjectService._invalidate`). The
   snapshot itself therefore says which functions of which run a current note is about, and no record is needed.
-- `_invalidate` runs before the matches change. For every note and bookmark on a match, a function or evidence, and
-  for every interpretation context, that is still current, it first appends one identity record. The record, the stale marks and the
-  change are one snapshot and one commit. A target has one record, also when two interpretations share one context; a
-  later change or interpretation never rewrites it.
+- The exception is a bookmark on evidence. An evidence ID depends on the function, its side and its text, not on the match,
+  so an interpretation made after a correction can hold the same evidence for another pair. When an interpretation of an
+  earlier state holds the evidence, the record is written together with the bookmark (`record_evidence`). It has the pair of
+  the interpretation the evidence was selected in, which the desktop passes on. `review note` cannot know it: there the
+  current interpretation counts, then the one pair that all earlier ones have, and when they differ the record is empty.
+- `_invalidate` runs before the matches change. For every note and bookmark on a match, a function or evidence, and for
+  every interpretation context, that is still current, it first appends one identity record. The record, the stale marks
+  and the change are one snapshot and one commit. A target has one record, also when two interpretations share one context;
+  a later change or interpretation never rewrites it.
 - The record is an ordinary `AnalystAnnotation` with `kind: "validation"` and `stale: true`. `target_id` is the ID of the
   note, or of the context for its findings and evidence. `text` is JSON: `action` = `record-functions`, `origin` =
   `project` or `history` (10.3), and `pairs` (empty when the pair is not known): per match `match_id`, `run_id`, and for
@@ -307,7 +312,8 @@ desktop, the exact report preview, the written report and the search agree.
   function is on now.
 - In a project of two identical files the sides cannot be told apart, so two matches that pair the same two addresses
   crosswise count as two holders of one pair.
-- A bookmark on evidence is about the function of that evidence, and its pair is in the record of the context.
+- A bookmark on evidence is about the function of that evidence, in the match of the interpretation it was made on (10.1).
+  A later interpretation that holds the same evidence changes nothing.
 - When a match is corrected, the notes written on it stay (`changed`). A note that was carried to it has no target in the
   project, so it goes by its pair: it becomes `detached`, is counted (10.4), and returns when the correction is undone.
 - A stale finding shows the pairs of its matches and whether each pair is in the current result. The finding stays stale:
@@ -318,7 +324,9 @@ desktop, the exact report preview, the written report and the search agree.
 A stale note or context without a record comes from an earlier release. The history table keeps the last snapshot of every
 revision, so `ProjectService.open` looks there: for a context in its own revision, for a note in the first revision whose
 last snapshot is not older than the note, and it accepts a snapshot only when the note is current in it and the stored
-hash is right. When reading fails part of the way, what was found is kept and the next open looks for the rest. The recovered records
+hash is right. A bookmark on evidence is looked up like a note, and the interpretations of that snapshot decide its pair;
+without a snapshot it has the one pair of all earlier interpretations that hold the evidence, or none when they differ.
+When reading fails part of the way, what was found is kept and the next open looks for the rest. The recovered records
 (`origin: "history"`) are added in memory, so opening writes nothing and the next commit stores them. A report and a
 backup made before that commit use the same records.
 
