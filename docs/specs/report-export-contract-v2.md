@@ -314,14 +314,18 @@ Section 7.3 item 6 caps `matches` at 10000 rows, and 7.6 caps a report at 20 MiB
 - Kept first: corrected matches, then reviewed or annotated ones, matches a finding cites, contested ones, other changed
   ones (by the rank of the exported ranking when there is one) and unchanged ones; ties by id. The kept matches are written
   in id order. Ranking entries and evidence rows of a match that left go with it. Each cut has its `truncated` record.
+- The list is shortened by the known size of each row, not by an average, because changed matches come first and can be
+  much larger than unchanged ones. A report is normally built twice, and at most five times: the reserve grows with each
+  attempt, and the fourth shortening keeps no match.
 - Markdown and HTML leave out the JSON appendix when the report would exceed 20 MiB with it, say so, and point to the JSON
   format.
 - A report with function code is not shortened below 10000 matches: `PT-EXPORT-SIZE` refuses it and names the export
   without function code.
 
 v1 is unchanged except for the text of its refusal, which now names Report v2. Measured on synthetic projects (4 shared
-cores): 10,000 pairs, all three v2 formats written in 3 to 4 s (13.3, 15.3 and 3.3 MiB); 16,000 pairs, all three written in
-5 s with 6000 matches left out, v1 refused. The 2 s of 7.6 are not reached.
+cores, other work running): 10,000 pairs, each v2 format in 3 to 5 s (13.3, 15.3 and 3.3 MiB); 16,000 pairs, each in 6 to 8 s
+with 6000 matches left out, v1 refused; 16,000 pairs of which the first 2000 have 300 callers each, JSON in 14 s with two
+builds and 1113 matches (19.9 MiB). The 2 s of 7.6 are not reached.
 
 ### A-13: the command line exports the stored ranking (2026-12-24)
 

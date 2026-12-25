@@ -4,14 +4,14 @@ Three things shorten a report: the findings the analyst selected, the row caps o
 Every rule here answers two questions: which rows stay, and how the readable part names the number that went."""
 from __future__ import annotations
 
-import json
 from collections import Counter
 from collections.abc import Collection, Sequence
 from dataclasses import replace
+from heapq import heappop, heappush
 
 from ..models import ComparisonProject
 from . import text
-from .contracts import EngineEvidence, Truncated
+from .contracts import EngineEvidence, EvidenceRow, Truncated
 from .inputs import SectionInputs
 from .sections.engine_evidence import evidence_row, pick_rows
 
@@ -98,10 +98,43 @@ def _evidence(sections: SectionInputs, scope: set[str], keep: set[str]) -> tuple
     return section.model_copy(update={'rows': built, 'limitations': limitations}), gone
 
 
-def fewer(data: dict, size: int, limit: int) -> int:
-    """How many matches fit when the JSON of `data` has `size` bytes: always fewer than now, and 0 when none do."""
-    rows = {'matches': data['matches'], 'ranking': (data['change_ranking'] or {}).get('entries'),
-            'evidence': (data.get('engine_evidence') or {}).get('rows')}
+def _written(value: dict, depth: int) -> int:
+    """Bytes of one item of a list in the indented JSON: `depth` spaces a line, a comma and a line end."""
+    lines = text.json_dumps(value, indent=2)
+    return len(lines.encode('utf-8', 'replace')) + depth * (lines.count('\n') + 1) + 2
+
+
+def fewer(data: dict, size: int, limit: int, order: Sequence[str], sections: SectionInputs,
+          attempt: int) -> int:
+    """How many matches of `order` fit, when the JSON of `data` holds the first ones and has `size` bytes.
+    Always fewer than now, and 0 when none do.
+
+    The size of every row is known, so the first attempt normally fits, however different the rows are. The
+    reserve is for what the count itself changes (records of cut rows, numbers) and grows eightfold with each
+    attempt, so that the fourth one keeps no match at the latest."""
     now = len(data['matches'])
-    each = len(json.dumps(rows, ensure_ascii=False, indent=2).encode('utf-8', 'replace')) / max(now, 1)
-    return max(0, min(now - 1, now - int((size - limit) / each * 1.03) - 1))
+    known = set(order[:now])
+    rows = Counter({m['id']: _written(m, 4) for m in data['matches']})
+    for entry in (data['change_ranking'] or {'entries': ()})['entries']:
+        rows[entry['match_id']] += _written(entry, 6)
+    shown = (data.get('engine_evidence') or {'rows': ()})['rows']
+    fixed = size - rows.total() - sum(_written(row, 6) for row in shown)
+    if any(t['section'] == 'engine_evidence' for t in data['truncated']):  # a row above the cap can move up
+        shown = [(r if isinstance(r, EvidenceRow) else evidence_row(r)).model_dump(mode='json')
+                 for r in _evidence_rows(sections) if r.match_id in known]
+    evidence: dict[str, list[int]] = {}
+    for row in shown:
+        evidence.setdefault(row['match_id'], []).append(_written(row, 6))
+    budget = limit - fixed - (1024 + limit // 200) * 8 ** attempt
+    largest: list[int] = []  # the evidence rows that can be shown at most: the largest ones up to the cap
+    used = 0
+    for count, match_id in enumerate(order[:now]):
+        used += rows[match_id]
+        for weight in evidence.get(match_id, ()):
+            used += weight
+            heappush(largest, weight)
+            if len(largest) > text.MAX_EVIDENCE_ROWS:
+                used -= heappop(largest)
+        if used > budget:
+            return min(count, now - 1)
+    return now - 1
