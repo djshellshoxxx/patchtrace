@@ -169,6 +169,31 @@ def test_one_judge_does_not_prove_a_pair_that_its_callers_contradict(judged):
     assert not hidden(rows['main']) and not hidden(rows['store'])
 
 
+@pytest.mark.parametrize('kind', ['log', 'imp'])
+@pytest.mark.parametrize('data', [0, 0x24])
+@pytest.mark.parametrize('count', [1, 2, 3])
+def test_look_alikes_that_print_or_call_something_else_are_two_functions(judged, count, data, kind):
+    """All callers of `log_B` switch to `log_A`: they agree, but the texts say that these are two
+    functions."""
+    use = {'log': lambda obj: ('lea_g', 'RCX', f's_{obj}', f'message {obj}'),
+           'imp': lambda obj: ('call_iat', f'i_{obj}', f'kernel32.dll!Fn{obj}')}[kind]
+    wrappers = {f'{kind}_{obj}': [use(obj)] for obj in 'AB'}
+    old, new = ({**wrappers, **{f'user{i}': [call(obj, kind)] for i in range(count)}} for obj in 'BA')
+    rows = judged(image(old, table='AB', step=0x30), image(new, table='AB', step=0x30, data=data))
+    assert not [name for name, found in rows.items() if name.startswith('user') and hidden(found)]
+
+
+def test_a_look_alike_whose_text_was_edited_stays_the_function_that_its_callers_call(judged):
+    """No look-alike of the newer image prints the old text of `log_B`: the text changed, not the callee."""
+    def world(text):
+        logs = {f'log_{obj}': [('lea_g', 'RCX', f's_{obj}', words)] for obj, words in (('A', 'one'), ('B', text))}
+        return {**logs, **{f'user_{obj}{i}': [call(obj, 'log')] for obj in 'AB' for i in range(2)}}
+    rows = judged(image(world('two'), table='AB', step=0x30),
+                  image(world('three'), table='AB', step=0x30, data=0x24))
+    assert rows['log_B'][0] == 'log_B' and not hidden(rows['log_B'])
+    assert all(found[2].verdict != 'material' for name, found in rows.items() if name.startswith('user'))
+
+
 @pytest.mark.parametrize('layout', [{'code': 0x10}, {'data': 0x24}, {'code': 0x10, 'step': 0x40}])
 @pytest.mark.parametrize('names', [('', ''), ('', 'fun_'), ('fun_', 'fun_')])
 @pytest.mark.parametrize('count', [1, 2, 3])

@@ -213,6 +213,9 @@ class StubReader:
     def refs(self, fid):
         return self.functions.rows[fid]['refs']
 
+    def strings(self, fid):
+        return []
+
 
 OLD_DATA = (0x3000, 0x3040, 0x3080, 0x30c0)
 NEW_DATA = (0x3000, 0x3040, 0x3080, 0x3100, 0x3140)

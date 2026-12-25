@@ -161,6 +161,9 @@ class TargetMap:
         self._different: set[Voter] = set()                     # they refer to different things
         self._outvoted: set[Voter] = set()                      # more callers contradict than agree
         self._followers: dict[Voter, set[Voter]] = {}           # look-alike pair -> its matched callers
+        self._names_cache: dict[tuple[str, int], dict[tuple[int, int], str]] = {}
+        self._bodies: dict[str, dict[int, list[int]]] = {}
+        self._named_by: dict[tuple[str, int | None], set[frozenset]] = {}
         self._derived = {} if identical else self._look_alikes(call_pairs or {})
         self._resting = {pair: anchor for pair, anchor in self._derived.items() if anchor is not None}
         self._use(_Votes(limits.l40_data_pairs, limits.l40_votes_kept))
@@ -234,15 +237,15 @@ class TargetMap:
 
     def _check_look_alikes(self) -> None:
         """Compare what the two functions of every look-alike pair refer to. A conflict: the other matched
-        functions say that these are two different functions, so the pair is refuted, and with it a look-alike
-        that calls it. All mapped: the same code with the same references, so calling either of them is no
-        change, whatever the pair rests on. That needs judges who have no part in it: neither the look-alike
-        pairs that are not proven yet nor any matched function that calls them has a vote, or a changed
-        function that calls a look-alike would prove the pair, and the pair the function. References to other
-        look-alike pairs count once those are proven (in rounds, so the result depends on no order). A pair
-        that more callers contradict than support stays refuted unless two of these judges prove it
-        (`_others_agree`). A refuted pair has no vote about anything afterwards, and nothing that rests on it
-        alone is left standing."""
+        functions, or the imports and strings that the two name, say that these are two different functions,
+        so the pair is refuted, and with it a look-alike that calls it. All mapped: the same code with the
+        same references, so calling either of them is no change, whatever the pair rests on. That needs judges
+        who have no part in it: neither the look-alike pairs that are not proven yet nor any matched function
+        that calls them has a vote, or a changed function that calls a look-alike would prove the pair, and
+        the pair the function. References to other look-alike pairs count once those are proven (in rounds, so
+        the result depends on no order). A pair that more callers contradict than support stays refuted unless
+        two of these judges prove it (`_others_agree`). A refuted pair has no vote about anything afterwards,
+        and nothing that rests on it alone is left standing."""
         everything, judges = self._votes, None
         proven: set[Voter] = set()
 
@@ -317,6 +320,8 @@ class TargetMap:
                 or old.get('h1', fo) is None or old.get('h1', fo) != new.get('h1', fn)
                 or [(a.ord, a.opi, a.kind) for a in refs_old] != [(b.ord, b.opi, b.kind) for b in refs_new]):
             return {UNMAPPED}
+        if self._names_say_others(fo, fn):
+            return {CONFLICT}
         size = old.get('size', fo) or 0
         pairs = zip(refs_old, refs_new, strict=True)
         return {self._reference_state(t, u, size, a, b, proven) for a, b in pairs}
@@ -329,12 +334,61 @@ class TargetMap:
         if a.target is None or b.target is None:
             return UNMAPPED
         if a.kind == 'data':
-            return self.data_state(a.target, b.target, (t, u))
+            shas = self._string_at('older', t, a), self._string_at('newer', u, b)
+            state = self.data_state(a.target, b.target, (t, u), shas)
+            return UNMAPPED if state == STRING else state        # two texts, or one that was edited
         if 0 <= a.target - t < size and a.target - t == b.target - u:
             return MAPPED                                        # the same place inside both functions
         if (a.target, b.target) in self._different:
             return CONFLICT                                      # they call two different functions
         return self.function_state(a.target, b.target, (t, u), proven=proven)
+
+    # What a look-alike calls or prints by name says which one it is, without any address or vote.
+
+    def _names(self, side: str, fid: int) -> dict[tuple[int, int], str]:
+        """The import keys and string hashes that a function refers to, by operand (a string by
+        instruction)."""
+        found = self._names_cache.get((side, fid))
+        if found is None:
+            reader = self.older if side == 'older' else self.newer
+            refs, texts = reader.refs(fid), reader.strings(fid)
+            self.budget.tick(1 + len(refs) + len(texts))
+            found = {(ref.ord, ref.opi): ref.import_key for ref in refs
+                     if ref.kind == 'import' and ref.import_key}
+            if texts:
+                ordinals = {insn.rva: i for i, insn in enumerate(reader.instructions(fid))}
+                sites = Counter(row.site for row in texts)
+                found |= {(ordinals[row.site], -1): row.sha for row in texts
+                          if sites[row.site] == 1 and row.site in ordinals}
+            self._names_cache[(side, fid)] = found
+        return found
+
+    def _string_at(self, side: str, rva: int, ref: RefRow) -> str | None:
+        return self._names(side, self._function(side, rva)).get((ref.ord, -1))
+
+    def _names_say_others(self, fo: int, fn: int) -> bool:
+        """The two look-alikes name different imports or strings, and another look-alike in the other image
+        names exactly what one of them does: that one is its counterpart. Without it the text or the import
+        may as well have been edited."""
+        old, new = self._names('older', fo), self._names('newer', fn)
+        if old == new or not old or not new:
+            return False
+        h1 = self.older.functions.get('h1', fo)
+        return (frozenset(old.items()) in self._names_of_look_alikes('newer', h1)
+                or frozenset(new.items()) in self._names_of_look_alikes('older', h1))
+
+    def _names_of_look_alikes(self, side: str, h1: int | None) -> set[frozenset]:
+        """What the functions of one image with this masked body name, without repeats."""
+        if (side, h1) not in self._named_by:
+            if side not in self._bodies:
+                table = (self.older if side == 'older' else self.newer).functions
+                self.budget.tick(table.n)
+                bodies = self._bodies[side] = defaultdict(list)
+                for fid in range(table.n):
+                    bodies[table.get('h1', fid)].append(fid)
+            self._named_by[(side, h1)] = {frozenset(self._names(side, fid).items())
+                                          for fid in self._bodies[side].get(h1, ())}
+        return self._named_by[(side, h1)]
 
     def undecided(self, t: int, u: int, voter: Voter | None) -> bool:
         """Whether t became u is unknown to `voter`, neither equal nor changed: their matched pair is no evidence
