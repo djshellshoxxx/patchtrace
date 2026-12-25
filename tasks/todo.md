@@ -499,6 +499,9 @@ history/retention, Pydantic and test-fixture repairs; they are not yet an accept
 - [ ] Qualify and merge `codex/consolidation-reviewed-20261118` on current-head/base hosted gates; then close only exactly accounted-for PRs with replacement references.
 - [ ] Implement and independently verify PW-01 bounded CSV parsing, support links/retrieval, provenance/store, CLI and KB panel; keep its registered spec and schemas current.
 - [ ] Follow PW-01 with the separate bounded local MSU/CAB PW-02 slice; native Windows extraction remains a distinct acceptance gate.
+  - [x] 2026-12-25: read-only `package-source` inspection, pure records, decoder declarations and their checks.
+  - [ ] Try `package-source` on a real FAT32 or exFAT stick and a mounted ISO; the refusal text is only tested with a fake kernel.
+  - [ ] Extraction, staging, project import and `windows_borrowed_handles` (`local-package-intake.md` section 5.3).
 - [ ] Keep manual desktop/accessibility, RB-01 targeted live, original timeout-pair, clean-machine release and L1/L2/L3 acceptance open until evidenced.
 - [ ] Separate strings-export follow-ups: race-safe no-clobber publication and compatible document-level extraction/truncation/redaction metadata, including empty exports.
 

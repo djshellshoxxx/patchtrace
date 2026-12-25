@@ -58,6 +58,23 @@ def test_decoder_check_only_credits_the_complete_supervised_known_answer(monkeyp
             probe.check()
 
 
+def test_the_worker_keeps_the_architecture_and_drops_other_variables(monkeypatch):
+    # platform.machine() asks WMI first and reads these variables when that query fails or takes too long.
+    seen = {}
+
+    def run(_command, *, env, **_):
+        seen.update(env)
+        raise ValueError('stop before a process starts')
+
+    monkeypatch.setattr(probe, 'require_supported_platform', lambda: 'windows-amd64')
+    monkeypatch.setattr(probe, 'run_process', run)
+    monkeypatch.setattr(probe.os, 'environ', {'SystemRoot': 'r', 'PROCESSOR_ARCHITECTURE': 'AMD64',
+                                              'PROCESSOR_ARCHITEW6432': 'AMD64', 'GH_TOKEN': 'private', 'PATH': 'p'})
+    with pytest.raises(ValueError, match='stop before'):
+        probe.check()
+    assert set(seen) == {'SystemRoot', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432', 'PYTHONPATH'}
+
+
 @pytest.mark.skipif(sys.platform != 'win32', reason='installed Windows system cabinet library')
 def test_installed_system_fdi_decodes_authored_text_and_rejects_false_signature():
     receipt = probe.check()

@@ -95,6 +95,7 @@ K4 MUST no keyboard trap: Escape closes popups and dialogs without losing typed 
 K5 SHOULD menu titles and dialog labels carry access keys (`&`). None do today (`ui.py:1567-1582`).
 K6 MUST dialogs built by `dialog_buttons()` (`ui.py:167-173`) keep the standard OK and Cancel keys `[inf]`.
 K7 MUST each dock and panel have keyboard commands for show, hide, float and move (GUI plan 8.7, "Dock = Pane"). Close and Float are not focusable today, per that finding.
+K8 MUST a table that sorts by a header click also sort from the keyboard. `VirtualTable` does since 2026-12-24: Alt+Shift+Down ascending, Alt+Shift+Up descending, Alt+Shift+Backspace default order (`gui-framework.md` 6.11). The tables of the Evidence (`ui_evidence.py`) and Unified (`ui_unified.py`) panels are not `VirtualTable` and still sort by header click only.
 
 ### Export dialog implementation, 2026-11-09
 

@@ -194,7 +194,9 @@ def _expected(data: bytes) -> dict:
 def check() -> dict:
     require_supported_platform()
     script = Path(__file__).resolve()
-    env = {k: v for k, v in os.environ.items() if k.upper() in {'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP'}}
+    # platform.machine() in the worker reads the architecture variables when its WMI query fails or is slow.
+    keep = {'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432'}
+    env = {k: v for k, v in os.environ.items() if k.upper() in keep}
     env['PYTHONPATH'] = str(script.parents[1] / 'src')
     with tempfile.TemporaryDirectory(prefix='pt-cabinet-check-') as temp:
         result = run_process([sys.executable, '-P', str(script), '--worker'], cwd=Path(temp), env=env,
