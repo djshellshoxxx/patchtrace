@@ -297,3 +297,17 @@ When the stored PIL result is stale, the `leads` line of `unknowns` (A-4) names 
 `patchtrace pilot leads` and the dock use. A lead whose CVE has a retained vendor dispute states it beside the gate in
 its own statement, because a reader can meet one lead without the CVE record. The gate itself does not change. No
 report schema or layout changes.
+
+### A-15: the Export dialog builds off the GUI thread and writes what it showed (2026-12-24)
+
+- The dialog renders one report in memory per state of its choices, on a worker thread, after a short debounce. The
+  result of a superseded state is discarded. A closed dialog ignores a build that is still running.
+- The preview shows the first 200 KiB of that build followed by the section 8 note. Write stays disabled until the
+  shown build matches the current choices; a refusal (for example `PT-EXPORT-SIZE`) is shown in its place.
+- Write publishes the bytes of that build, so the file equals the preview up to the cap and `generated_at` is the time
+  of the build. The attention ranking is given to the dialog when it opens, so both contain it.
+- Before writing, the owning thread reloads and verifies the committed snapshot and applies the destination checks. If
+  the snapshot is not the one the dialog opened on, nothing is written and the dialog's caller says so.
+- Writing is a cancellable job. Cancel before the replace step removes the staging file and leaves the destination as
+  it was. `render_report` and `write_report` in `reports.py` are the two halves of `export_project`; report content,
+  redaction and the CLI are unchanged.

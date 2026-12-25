@@ -41,6 +41,13 @@ UNAVAILABLE = {
     'leads': 'Not available: no leads were generated.'}
 
 
+def cap_preview(raw: bytes) -> str:
+    """The preview of a file's UTF-8 bytes: all of them, or the first 200 KiB and the note."""
+    if len(raw) <= PREVIEW_LIMIT:
+        return raw.decode('utf-8')
+    return raw[:PREVIEW_LIMIT].decode('utf-8', 'ignore') + f'\n\n{PREVIEW_NOTE}\n'
+
+
 @dataclass(frozen=True)
 class SectionRow:
     key: str
@@ -172,10 +179,7 @@ class ExportViewModel:
             full = render_v2(self.project, format, snapshot, include_code=chosen.include_code,
                              include_notes=chosen.include_notes, sections=self.sections_for_export(),
                              profile=chosen.profile, generated_at=generated_at, max_bytes=MAX_REPORT_BYTES)[0]
-        raw = full.encode('utf-8', 'replace')
-        if len(raw) <= PREVIEW_LIMIT:
-            return full
-        return raw[:PREVIEW_LIMIT].decode('utf-8', 'ignore') + f'\n\n{PREVIEW_NOTE}\n'
+        return cap_preview(full.encode('utf-8', 'replace'))
 
     @staticmethod
     def error_text(code: str) -> str:

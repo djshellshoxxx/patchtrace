@@ -7,6 +7,8 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .diagnostics import redact_credentials
@@ -23,6 +25,17 @@ WITHHELD_REASON = 'analyst correction (reason withheld)'
 
 class ExportError(ValueError):
     pass
+
+
+class ExportCancelled(Exception):
+    """The caller cancelled before publication; the destination was not changed."""
+
+
+@dataclass(frozen=True)
+class RenderedReport:
+    """The exact bytes of one report and what its manifest says about them; nothing is written yet."""
+    content: bytes = field(repr=False)
+    manifest: ExportManifest
 
 
 class _Verbatim(str):
@@ -371,7 +384,7 @@ def _keep_previous(destination: Path, content: bytes) -> Path | None:
     return backup
 
 
-def _check_destination(project: ComparisonProject, destination: Path, root: Path | None) -> None:
+def check_destination(project: ComparisonProject, destination: Path, root: Path | None) -> None:
     """Protect owned project state before any export filesystem mutation; not a TOCTOU sandbox."""
     if destination.is_symlink():
         raise ExportError('PT-EXPORT: report destination must not be a symlink')
@@ -415,7 +428,18 @@ def export_project(project: ComparisonProject, format: str, destination: Path, i
                    enrichment: dict | None = None, *, project_root: Path | None = None, report_version: int = 1,
                    sections=None, redaction=None, calibration_profile: str | None = None) -> ExportManifest:
     destination = Path(destination)
-    _check_destination(project, destination, project_root)
+    check_destination(project, destination, project_root)
+    rendered = render_report(project, format, include_code, include_notes, finding_ids, enrichment,
+                             report_version=report_version, sections=sections, redaction=redaction,
+                             calibration_profile=calibration_profile)
+    write_report(project, destination, rendered, project_root=project_root)
+    return rendered.manifest
+
+
+def render_report(project: ComparisonProject, format: str, include_code: bool = False, include_notes: bool = True,
+                  finding_ids: list[str] | None = None, enrichment: dict | None = None, *, report_version: int = 1,
+                  sections=None, redaction=None, calibration_profile: str | None = None) -> RenderedReport:
+    """Build the report in memory. It touches no file and may run off the GUI thread on an unchanging project."""
     if format not in {'json', 'html', 'md'}:
         raise ExportError('PT-EXPORT: supported formats are json, html, and md')
     if report_version not in (1, 2):
@@ -440,7 +464,20 @@ def export_project(project: ComparisonProject, format: str, destination: Path, i
     if len(content) > MAX_REPORT_BYTES:
         raise ExportError(('PT-EXPORT-SIZE' if v2 else 'PT-EXPORT') + ': report exceeds 20 MiB; '
                           + _smaller_report(report_version, format, include_code))
+    v2_fields = {} if v2 is None else {'report_version': 2, 'content_digest': v2['content_digest'],
+                                       'sections': v2['sections_present'], 'redaction_profile': profile.name}
+    return RenderedReport(content, ExportManifest(project_id=project.id, revision=project.revision, format=format,
+                          sha256=hashlib.sha256(content).hexdigest(),
+                          finding_ids=data['selection']['finding_ids'],
+                          include_code=include_code, include_notes=include_notes, **v2_fields))
+
+
+def write_report(project: ComparisonProject, destination: Path, rendered: RenderedReport, *,
+                 project_root: Path | None = None, cancelled: Callable[[], bool] | None = None) -> None:
+    """Publish rendered bytes by staging and replace. A failure or cancel leaves the destination as it was."""
     destination = Path(destination)
+    check_destination(project, destination, project_root)
+    content, version2 = rendered.content, rendered.manifest.report_version == 2
     staged = None
     try:
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -449,10 +486,12 @@ def export_project(project: ComparisonProject, format: str, destination: Path, i
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
+        if cancelled and cancelled():
+            raise ExportCancelled
         _keep_previous(destination, content)  # before the replace: a failed backup leaves the old file in place
         os.replace(staged, destination)
     except BaseException as exc:
-        failure = (ExportError(('PT-EXPORT-IO' if v2 else 'PT-EXPORT')
+        failure = (ExportError(('PT-EXPORT-IO' if version2 else 'PT-EXPORT')
                                + ': cannot write report; check destination permissions and free space')
                    if isinstance(exc, OSError) else exc)
         if staged is not None:
@@ -464,9 +503,3 @@ def export_project(project: ComparisonProject, format: str, destination: Path, i
         if failure is exc:
             raise
         raise failure from None
-    v2_fields = {} if v2 is None else {'report_version': 2, 'content_digest': v2['content_digest'],
-                                       'sections': v2['sections_present'], 'redaction_profile': profile.name}
-    return ExportManifest(project_id=project.id, revision=project.revision, format=format,
-                          sha256=hashlib.sha256(content).hexdigest(),
-                          finding_ids=data['selection']['finding_ids'],
-                          include_code=include_code, include_notes=include_notes, **v2_fields)

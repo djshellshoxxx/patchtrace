@@ -14,6 +14,7 @@ def dialog(qtbot, tmp_path):
     service = ProjectService.sample(tmp_path / 'sample')
     view = ExportDialog(service.project, service.root, ['finding-1'])
     qtbot.addWidget(view)
+    qtbot.waitUntil(lambda: view.preview_state.settled)  # Write is off until then
     view.show()
     view.activateWindow()
     qtbot.waitUntil(view.isActiveWindow)
