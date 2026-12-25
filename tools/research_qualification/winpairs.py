@@ -281,6 +281,7 @@ _write_stage = _owned.write_stage
 
 class _WindowsPublication(_owned.WindowsPublication):
     blocked_error = PublicationBlocked
+    identity_error = PublicationBlocked
 
 
 def _publish_linux(target: Path, data: bytes) -> None:

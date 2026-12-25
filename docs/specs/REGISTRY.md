@@ -231,4 +231,4 @@ These amendments describe candidate implementation, not acceptance on main. Cite
 
 | File | Contract basis | Owner | Candidate scope and acceptance boundary |
 |---|---|---|---|
-| `docs/specs/local-package-intake.md` | PW-02 under SPEC-31-D | `acquisition/package_*` | Built: pure records, names, budget, worker accounting and read-only `package-source` inspection. Not built: extraction, staging, project import (sections 5 and 5.3) and their native acceptance. |
+| `docs/specs/local-package-intake.md` | PW-02 under `docs/specs/kb-cve/31-D-acquisition-packages.md` (KBC-D, SPEC-34) | `acquisition/package_*` | Built: pure records, names, budget, worker accounting and read-only `package-source` inspection. Not built: extraction, staging, project import (sections 5 and 5.3) and their native acceptance. |

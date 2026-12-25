@@ -64,9 +64,9 @@ class PackageFileIdentity(Record):
 
     @field_validator('file_id')
     @classmethod
-    def _nonzero(cls, value):
-        if value == '0' * 32:
-            raise ValueError('a package source needs a known nonzero native file identity')
+    def _known(cls, value):
+        if value in ('0' * 32, 'f' * 32):  # MS-FSCC 2.1.10: no identifiers here, or none that is unique
+            raise ValueError('a package source needs a known unique native file identity')
         return value
 
 

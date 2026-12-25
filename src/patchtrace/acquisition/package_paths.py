@@ -13,6 +13,11 @@ _DEVICES = frozenset({'con', 'prn', 'aux', 'nul', 'conin$', 'conout$', 'clock$',
 _FORBIDDEN = frozenset('<>:"|?*')
 
 
+def is_device_name(component: str) -> bool:
+    """Whether Windows would treat this path component as a device, with or without an extension."""
+    return component.split('.', 1)[0].rstrip(' .').casefold() in _DEVICES
+
+
 def _refuse(message='unsafe logical package member name'):
     raise AcquisitionError('PT-ACQ-INPUT', message)
 
@@ -53,8 +58,7 @@ def decode_member_name(raw: bytes, *, utf8: bool, max_bytes: int = MAX_NAME_BYTE
             _refuse()
         if len(component.encode('utf-16-le')) // 2 > 255:
             raise AcquisitionError('PT-ACQ-LIMIT', 'package member component exceeds its Windows limit')
-        stem = component.split('.', 1)[0].rstrip(' .').casefold()
-        if stem in _DEVICES:
+        if is_device_name(component):
             _refuse('reserved Windows member name')
     key = unicodedata.normalize('NFC', unicodedata.normalize('NFC', path).casefold())
     return MemberName(raw.hex(), path, key, components[-1])

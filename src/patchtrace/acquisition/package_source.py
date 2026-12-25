@@ -9,19 +9,31 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path, PureWindowsPath
 from threading import Event
 
-from patchtrace.owned_publication import OwnedPublicationError, WindowsPublication
+from patchtrace.owned_publication import (
+    FileIdentityUnavailableError,
+    OwnedPublicationError,
+    WindowsPublication,
+)
 
 from .contracts import AcquisitionError
 from .package_budget import PackageBudget
 from .package_contracts import PackageFileIdentity, PackageLimits, PackageSource
-from .package_paths import decode_member_name
+from .package_paths import decode_member_name, is_device_name
 from .package_platform import require_supported_platform
 
 _CHUNK = 256 * 1024
+_NO_IDENTITY = 'this drive has no stable file identities; copy the package to an NTFS or ReFS drive'
 
 
 class _FileIdInfo(ctypes.Structure):
     _fields_ = [('volume', ctypes.c_uint64), ('identifier', ctypes.c_ubyte * 16)]
+
+
+def _ordinary_folder(name: str) -> bool:
+    """Folders are only opened, never shown or stored, so any name that plain Windows programs can use is fine."""
+    return not (name.endswith(('.', ' ')) or is_device_name(name)
+                or any(char < ' ' or char in '<>:"/|?*' or '\ud800' <= char <= '\udfff' for char in name)
+                or len(name.encode('utf-16-le')) // 2 > 255)
 
 
 def _local_path(path: PureWindowsPath) -> None:
@@ -29,8 +41,15 @@ def _local_path(path: PureWindowsPath) -> None:
         path.drive and re.fullmatch(r'[A-Za-z]:', path.drive) is None
     ):
         raise AcquisitionError('PT-ACQ-INPUT', 'select a file on a local drive')
-    for component in path.parts[1 if path.anchor else 0:]:
-        decode_member_name(component.encode('utf-8'), utf8=True)
+    if not all(map(_ordinary_folder, path.parts[1 if path.anchor else 0:-1])):
+        raise AcquisitionError('PT-ACQ-INPUT', 'the folder path has "..", a device name or a character that'
+                                               ' Windows does not allow in a folder name')
+    try:  # The file name is stored and shown, so it follows the stricter rule for names inside a package.
+        decode_member_name(path.name.encode('utf-8'), utf8=True)
+    except (AcquisitionError, UnicodeError):
+        raise AcquisitionError('PT-ACQ-INPUT', 'the file name is too long, names a device, starts with a space,'
+                                               ' ends with a space or dot, or has a hidden or reserved'
+                                               ' character') from None
 
 
 def _identity(win, handle: int, maximum: int) -> PackageFileIdentity:
@@ -55,8 +74,13 @@ def _identity(win, handle: int, maximum: int) -> PackageFileIdentity:
     query.restype = wt.BOOL
     native = _FileIdInfo()
     if not query(handle, 18, ctypes.byref(native), ctypes.sizeof(native)):  # FileIdInfo
+        if win.ct.get_last_error() in (1, 50, 87):  # invalid function, not supported, invalid parameter
+            raise AcquisitionError('PT-ACQ-INPUT', _NO_IDENTITY)
         win.error()
-    return PackageFileIdentity(volume_serial=native.volume, file_id=bytes(native.identifier).hex(),
+    identifier = bytes(native.identifier)
+    if identifier in (bytes(16), b'\xff' * 16):
+        raise AcquisitionError('PT-ACQ-INPUT', _NO_IDENTITY)
+    return PackageFileIdentity(volume_serial=native.volume, file_id=identifier.hex(),
                                size=size, last_write_ticks=(info.Write.dwHighDateTime << 32) | info.Write.dwLowDateTime)
 
 
@@ -91,6 +115,8 @@ def _open_refusals():
         yield
     except FileNotFoundError:
         raise AcquisitionError('PT-ACQ-INPUT', 'package source was not found') from None
+    except FileIdentityUnavailableError:  # FAT32 reports none for its root folder
+        raise AcquisitionError('PT-ACQ-INPUT', _NO_IDENTITY) from None
     except OwnedPublicationError:  # a link, junction or folder at any level of the path
         raise AcquisitionError('PT-ACQ-INPUT', 'select an ordinary file, not a link or a folder') from None
     except PermissionError:

@@ -5,7 +5,7 @@ Status (2026-12-25): built are the pure records, names, budget and worker accoun
 declarations with their SDK check (5.1) and the known-answer check (5.2). Not built are
 extraction, staging, project import and the handle transfer in section 5.3; `jobs.run_process`
 has no `windows_borrowed_handles` argument. Their native qualification remains pending.
-Parent contract: [SPEC-31-D](kb-cve/31-D-acquisition-packages.md). This capability
+Parent contract: [KBC-D (SPEC-34)](kb-cve/31-D-acquisition-packages.md). This capability
 does not change the symbol-server DownloadPlan or authorize remote retrieval.
 
 ## 1. Boundary and ownership
@@ -44,7 +44,12 @@ within the original operation budget, verify EOF and return the file offset to
 zero. Recheck the held parent, the leaf name and the native identity before
 returning. A file that is missing, or a link, junction or folder anywhere in the
 path, is refused input (PT-ACQ-INPUT); one that cannot be read or is in use is
-PT-ACQ-VERIFY. Cancellation and elapsed time are checked between file reads. A refused
+PT-ACQ-VERIFY. FILE_ID_INFO exists on NTFS and ReFS only (MS-FSCC). A drive that
+does not support it, or that reports an all-zero or all-one identifier or no root
+index, is refused input with a message to copy the package to such a drive; there
+is no weaker fallback identity. The file name follows section 3 because it enters
+the result. Folder names are only opened, so they need only be ordinary Windows
+names. Cancellation and elapsed time are checked between file reads. A refused
 source ends its operation while retaining work already charged. Only the basename enters the result. This operation creates no files.
 
 ## 2. Strict versioned records and identities
@@ -91,8 +96,8 @@ an unflagged name is accepted only when ASCII, without guessing a code page.
 The raw bytes remain part of identity. Slash and backslash are logical separators;
 validated display preserves Unicode spelling and the collision key uses NFC plus
 casefold. Refuse absolute, drive, UNC/device and ADS names; empty/dot/traversal
-components; Windows devices including COM/LPT superscript forms; trailing dot or
-space; controls/format/surrogate/private/unassigned characters; and illegal
+components; Windows devices including COM/LPT superscript forms; a leading
+space; a trailing dot or space; controls/format/surrogate/private/unassigned characters; and illegal
 Windows punctuation. Components are at most 255 UTF-16 code units, at most 64
 components, and total raw length at most 1,024 bytes. Refuse both duplicate names
 and file/directory-prefix collisions in either arrival order. Invalid names are
@@ -367,8 +372,8 @@ one authored full-PE pair through existing project admission. Unsupported Linux
 behavior is explicit and cannot count as native success. PW-02 remains incomplete
 until those receipts and independent source review exist.
 
-Primary references and pinned header proof are retained in the approved design
-packet `qa/pw02-local-package-design`; Microsoft documentation:
+The win32metadata revision and header paths are pinned in section 5.1, and Windows
+QA compares the declarations with the installed SDK. Microsoft documentation:
 https://learn.microsoft.com/en-us/windows/win32/api/fdi/nf-fdi-fdicreate ,
 https://learn.microsoft.com/en-us/windows/win32/api/fdi/nf-fdi-fdicopy ,
 https://learn.microsoft.com/en-us/windows/win32/api/fdi/nf-fdi-fnfdinotify ,

@@ -501,9 +501,10 @@ Detection rules: probe, propose, show, decide, test, export, history.
 
 ## `patchtrace package-source` (registry verb, `cli_commands/package_source.py`)
 
-`patchtrace package-source FILE [--json]` reads a local CAB or CAB-form MSU on Windows AMD64 and reports its size,
-SHA-256, basename and native file identity. The signature state is always `signature-unknown`. It does not list,
-extract or import package members. Exit codes: [help page](help/85-cli-package-source.md).
+`patchtrace package-source FILE [--json]` reads a local CAB or CAB-form MSU from an NTFS or ReFS drive on Windows
+AMD64 and reports its size, SHA-256 and basename, and with `--json` also the native file identity. The signature state
+is always `signature-unknown`. It does not list, extract or import package members. Exit codes:
+[help page](help/85-cli-package-source.md).
 
 ## Built verbs without a section here
 

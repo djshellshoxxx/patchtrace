@@ -280,6 +280,7 @@ read-only behavior and cancellation; synthetic tests do not qualify native runti
 | import | no generic top-level verb; typed imports include `project import-json`, `intelligence import` and `secondary import-bindiff` | owner specification of each input format |
 | show | no generic top-level verb; use `project info`, `project runs`, `profile show`, `unified show` or `unified explain` | owner specification of each result type |
 | runtime | inspect a local archive and explicitly install a verified archive | `cli-profile-doctor-runtime.md` section 4 |
+| package-source | read-only size and SHA-256 of one local CAB or CAB-form MSU, Windows AMD64; exit 2 for refused input or platform, 3 for a failed or busy read, 5 for cancelled | `local-package-intake.md` section 1 |
 
 `diff`, `config` and `interpret` remain unbriefed top-level proposals. They are not
 implemented by this headless workflow slice.

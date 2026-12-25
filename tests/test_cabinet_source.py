@@ -21,13 +21,19 @@ from patchtrace.acquisition.package_contracts import PackageLimits
 @pytest.mark.parametrize('path', [r'\\server\share\update.msu', r'\\?\C:\update.cab',
                                   r'\\.\pipe\test', r'C:drive-relative.cab', r'\rooted.cab',
                                   r'C:\updates\..\update.cab', r'C:\updates\update.cab:stream',
-                                  r'C:\updates\NUL.cab', r'C:\updates\bad.\file.msu'])
+                                  r'C:\updates\NUL.cab', r'C:\updates\bad.\file.msu', r'..\update.cab',
+                                  r'C:\con\update.cab', r'C:\bad*\update.cab', 'C:\\up\x01\\update.cab',
+                                  'C:\\up\udfff\\update.cab', '\ud800.cab', r'C:\updates\ update.cab',
+                                  'C:\\updates\\up\u200bdate.cab', 'a' * 256 + '.cab', 'b' * 256 + r'\update.cab'])
 def test_source_path_requires_ordinary_local_spelling(path):
-    with pytest.raises(AcquisitionError):
+    with pytest.raises(AcquisitionError, match='PT-ACQ-INPUT') as refusal:
         capture._local_path(PureWindowsPath(path))
+    assert 'member' not in str(refusal.value)  # the user selected a path, not a package member
 
 
-@pytest.mark.parametrize('path', [r'C:\Updates\Monthly Update.msu', r'inputs\épreuve.cab'])
+@pytest.mark.parametrize('path', [r'C:\Updates\Monthly Update.msu', r'inputs\épreuve.cab',
+                                  'C:\\ leading space\\update.cab', 'C:\\\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645\\update.cab',
+                                  'C:\\\U0001f469\u200d\U0001f4bb\\update.cab'])
 def test_local_source_accepts_absolute_or_working_directory_path(path):
     capture._local_path(PureWindowsPath(path))
 
@@ -112,7 +118,7 @@ def test_native_source_is_held_until_completion_and_released(tmp_path, capsys):
     assert cli.main(['package-source', str(package), '--json']) == 0
     body = json.loads(capsys.readouterr().out)
     assert body['result'] == source.model_dump(mode='json')
-    assert str(tmp_path) not in json.dumps(body)
+    assert tmp_path.name not in json.dumps(body)  # the folder name has no backslash for JSON to escape
     renamed = package.rename(tmp_path / 'after.cab')
     with capture.open_package_source(renamed, PackageBudget(PackageLimits())) as (later, _):
         assert later.file_identity == source.file_identity and later.source_id == source.source_id
@@ -180,7 +186,7 @@ def test_capture_transfers_or_closes_each_held_file_once(tmp_path, monkeypatch, 
         nonlocal calls
         calls += 1
         changed = (fault, calls) in {('identity-after-hash', 2), ('identity-at-close', 4)}
-        return capture.PackageFileIdentity(volume_serial=1, file_id=('f' if changed else 'a') * 32,
+        return capture.PackageFileIdentity(volume_serial=1, file_id=('b' if changed else 'a') * 32,
                                            size=len(data), last_write_ticks=1)
 
     monkeypatch.setattr(capture, 'require_supported_platform', lambda: 'windows-amd64')
@@ -211,6 +217,7 @@ def test_capture_transfers_or_closes_each_held_file_once(tmp_path, monkeypatch, 
     ('directory', FileNotFoundError(2, 'private path'), 'PT-ACQ-INPUT', 2, 'was not found'),
     ('open_child', FileNotFoundError(2, 'private path'), 'PT-ACQ-INPUT', 2, 'was not found'),
     ('directory', capture.OwnedPublicationError('private path'), 'PT-ACQ-INPUT', 2, 'not a link or a folder'),
+    ('directory', capture.FileIdentityUnavailableError('private path'), 'PT-ACQ-INPUT', 2, 'NTFS or ReFS drive'),
     ('open_child', capture.OwnedPublicationError('private path'), 'PT-ACQ-INPUT', 2, 'not a link or a folder'),
     ('open_child', PermissionError(13, 'private path'), 'PT-ACQ-VERIFY', 3, 'in use by another program'),
     ('open_child', OSError(5, 'private path'), 'PT-ACQ-VERIFY', 3, 'could not capture'),
@@ -236,6 +243,66 @@ def test_a_source_that_cannot_be_opened_says_why(monkeypatch, capsys, stage, rai
     body = json.loads(capsys.readouterr().out)
     assert body['result'] is None and code in body['error'] and text in body['error']
     assert 'private path' not in body['error'] and 'fixture' not in body['error']
+
+
+@pytest.mark.parametrize(('native_id', 'last_error', 'error'), [
+    (b'\x05' * 16, 0, None),
+    (bytes(16), 0, 'NTFS or ReFS drive'),  # MS-FSCC: no 128-bit identifiers on this file system
+    (b'\xff' * 16, 0, 'NTFS or ReFS drive'),  # MS-FSCC: no unique identifier for this file
+    (None, 87, 'NTFS or ReFS drive'), (None, 50, 'NTFS or ReFS drive'), (None, 1, 'NTFS or ReFS drive'),
+    (None, 1117, OSError),  # a device error says nothing about the file system
+])
+def test_a_drive_without_native_file_identities_is_named(native_id, last_error, error):
+    import ctypes
+    from types import SimpleNamespace
+
+    class Info(ctypes.Structure):
+        _fields_ = [('Attributes', ctypes.c_uint32), ('High', ctypes.c_uint32), ('Low', ctypes.c_uint32),
+                    ('SizeHigh', ctypes.c_uint32), ('SizeLow', ctypes.c_uint32)]
+
+        class Write:
+            dwHighDateTime, dwLowDateTime = 0, 9
+
+    class Call:
+        def __init__(self, function):
+            self.function = function
+
+        def __call__(self, *arguments):
+            return self.function(*arguments)
+
+    def basic(_handle, reference):
+        reference._obj.SizeLow = 72
+        return 1
+
+    def extended(_handle, information_class, reference, size):
+        assert (information_class, size) == (18, 24)
+        if native_id is None:
+            return 0
+        reference._obj.identifier[:] = native_id
+        return 1
+
+    def fail(code=None):
+        raise OSError(5, 'native error')
+
+    win = SimpleNamespace(
+        ct=SimpleNamespace(get_last_error=lambda: last_error), error=fail, FileInfo=Info,
+        wt=SimpleNamespace(HANDLE=ctypes.c_void_p, DWORD=ctypes.c_uint32, BOOL=ctypes.c_int),
+        kernel=SimpleNamespace(GetFileType=Call(lambda _: 1), GetFileInformationByHandle=Call(basic),
+                               GetFileInformationByHandleEx=Call(extended)))
+    if error is None:
+        assert capture._identity(win, 7, 1000).file_id == native_id.hex()
+    elif error is OSError:
+        with pytest.raises(OSError, match='native error'):
+            capture._identity(win, 7, 1000)
+    else:
+        with pytest.raises(AcquisitionError, match='PT-ACQ-INPUT.*' + error):
+            capture._identity(win, 7, 1000)
+
+
+@pytest.mark.parametrize('sentinel', ['0' * 32, 'f' * 32])
+def test_a_file_identity_record_refuses_the_no_identity_sentinels(sentinel):
+    with pytest.raises(ValueError, match='native file identity'):
+        capture.PackageFileIdentity(volume_serial=1, file_id=sentinel, size=64, last_write_ticks=1)
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='native Windows open refusals')
