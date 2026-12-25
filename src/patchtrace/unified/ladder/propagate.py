@@ -12,17 +12,22 @@ Design points (all deliberate, all tested):
 * Candidates compete by strength (A exact key > B two agreeing keys / two votes / thunk of a B pair > C). A
   candidate survives only if it is strictly stronger than every rival sharing exactly one endpoint; equals drop
   each other. Tier A/B survivors are accepted, tier C survivors become soft candidates (never consume pools).
-* Seeds are accepted pairs only. A newly accepted pair re-queues the matched pairs adjacent to it ("dirty"
-  anchors) because their neighbour sets just shrank; BinDiff gets the same effect by re-visiting every fixed point.
-* Hubs (fan-in > L-17) are neither neighbours nor voters; neighbour lists are cut at L-18 by ascending fid and the
-  cut is recorded in `limits_hit`.
-* Implied matches align call-site sequences between the anchors of a pair. The alignment is the order-independent
-  subset of an LCS: unique matched/imported tokens split the sequences, and each gap is paired positionally only if
-  both gaps have the same length and every position is compatible (otherwise it yields no vote). Bound: 512 sites.
-"""
+* A relation never overrides exact bytes: a candidate is dropped while one of its functions has a globally
+unique exact-bytes partner elsewhere. The neighbour set of one changed call holds exactly the wrong function,
+and the waves after the name passes run before the exact pass. * Seeds are accepted pairs only. A newly
+accepted pair re-queues the matched pairs adjacent to it ("dirty" anchors) because their neighbour sets just
+shrank; BinDiff gets the same effect by re-visiting every fixed point. * Hubs (fan-in > L-17) are neither
+neighbours nor voters; neighbour lists are cut at L-18 by ascending fid and the cut is recorded in
+`limits_hit`. L-18 bounds the candidates, not the uniqueness test: a key must also be unique among ALL
+unmatched non-hub neighbours of the anchor, or a twin behind the cut would make its double look unique. *
+Implied matches align call-site sequences between the anchors of a pair. The alignment is the
+order-independent subset of an LCS: unique matched/imported tokens split the sequences, and each gap is paired
+positionally only if both gaps have the same length and every position is compatible (otherwise it yields no
+vote). Bound: 512 sites. """
 from __future__ import annotations
 
 from bisect import bisect_left
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from ..limits import BudgetExhausted
@@ -111,22 +116,43 @@ def _process_wave(st: State, wave: list[tuple[int, int]], rnd: int) -> list[tupl
         if st.mate_a[a] == b:
             _thunk_candidate(st, a, b, cands)
     _vote_candidates(st, cands)
+    for x, y in sorted(cands):
+        if st.exact_partner_elsewhere(x, y):
+            st.bump('exact-partner-elsewhere')
+            if cands.pop((x, y)).votes:
+                st.votes.touched.add((x, y))       # looked at again when a later wave is decided
     return _resolve_and_accept(st, cands, rnd)
 
 
 # ---- neighbour-set matching --------------------------------------------------------------------------------------------------
 
-def _neighbour_set(st: State, side_letter: str, fid: int, rel: str) -> list[int]:
+def _open_neighbours(st: State, side_letter: str, fid: int, rel: str) -> list[int]:
     side = st.a if side_letter == 'a' else st.b
     mate = st.mate_a if side_letter == 'a' else st.mate_b
     members = (side.callees if rel == 'callees' else side.callers)[fid]
     hub = side.hub
-    out = [x for x in members if mate[x] < 0 and not hub[x]]
+    return [x for x in members if mate[x] < 0 and not hub[x]]
+
+
+def _neighbour_set(st: State, side_letter: str, fid: int, rel: str) -> list[int]:
+    out = _open_neighbours(st, side_letter, fid, rel)
     cap = st.limits.l18_neighbour_cap
     if len(out) > cap:
         st.limit_hit('neighbour-cap')
         del out[cap:]
     return out
+
+
+def _repeated_keys(st: State, neighbours: list[int], keys: list, wanted: Collection) -> set:
+    """The `wanted` keys that more than one function of the uncut neighbour list carries."""
+    st.budget.tick(len(neighbours))
+    seen: set = set()
+    repeated: set = set()
+    for x in neighbours:
+        key = keys[x]
+        if key in wanted:
+            (repeated if key in seen else seen).add(key)
+    return repeated
 
 
 def _add_candidate(st: State, cands: dict[tuple[int, int], Cand], spec, x: int, y: int, key: object,
@@ -149,7 +175,10 @@ def _local_candidates(st: State, a: int, b: int, cands: dict[tuple[int, int], Ca
         if not nb:
             continue
         st.budget.tick(len(na) + len(nb))
-        if len(na) == 1 and len(nb) == 1:                  # the common case: uniqueness is trivial, compare keys
+        cap = st.limits.l18_neighbour_cap            # a list below the cap is whole; at the cap it may be cut
+        all_a = _open_neighbours(st, 'a', a, rel) if len(na) >= cap else None
+        all_b = _open_neighbours(st, 'b', b, rel) if len(nb) >= cap else None
+        if len(na) == len(nb) == 1 and all_a is all_b is None:   # the common case: uniqueness is trivial
             x, y = na[0], nb[0]
             for spec, data in datas:
                 key = data.keys_a[x]
@@ -169,10 +198,13 @@ def _local_candidates(st: State, a: int, b: int, cands: dict[tuple[int, int], Ca
                 key = data.keys_b[y]
                 if key is not None and key in by_a:
                     by_b.setdefault(key, []).append(y)
-            for key, ys in by_b.items():
-                xs = by_a[key]
-                if len(xs) == 1 and len(ys) == 1:
-                    _add_candidate(st, cands, spec, xs[0], ys[0], key, (a, b))
+            unique = {k: (by_a[k][0], ys[0]) for k, ys in by_b.items() if len(by_a[k]) == 1 == len(ys)}
+            for whole, keys in ((all_a, data.keys_a), (all_b, data.keys_b)):
+                if whole is not None and unique:
+                    for key in _repeated_keys(st, whole, keys, unique.keys()):
+                        del unique[key]
+            for key, (x, y) in unique.items():
+                _add_candidate(st, cands, spec, x, y, key, (a, b))
 
 
 # ---- thunks ----------------------------------------------------------------------------------------------------------------

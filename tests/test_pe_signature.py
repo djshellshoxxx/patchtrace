@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import random
 import socket
+import struct
 from contextlib import contextmanager
 from dataclasses import asdict, replace
+from types import SimpleNamespace
 
 import pytest
 from pe_builder import build_pe_ex
@@ -14,23 +16,41 @@ from pe_meta_builder import (
     COUNTERSIG,
     NESTED_SIG,
     RFC3161_ATTR,
+    alg_id,
     attribute,
     authenticode_blob,
     base_spec,
+    bit_string,
     certificate,
+    content_info_signed,
     counter_signature,
     dual_signature,
+    explicit,
     flip,
+    implicit_set,
+    integer,
+    name,
+    octets,
+    oid,
     reference_digest,
+    rfc3161_tst_info,
+    seq,
+    set_,
     set_entry_type,
+    signed_data,
     signed_pe,
+    signer_info,
+    signing_certificate_v2,
     single_signature,
+    spc_indirect,
+    token_for,
     tst_token,
+    utc_time,
 )
 
 from patchtrace.artifact_bytes import VerifiedArtifactReader
 from patchtrace.pe_overview import Limits, inspect_pe
-from patchtrace.pe_overview.signature import verify_embedded
+from patchtrace.pe_overview.signature import _read_entry, verify_embedded
 
 DEFAULT = Limits()
 
@@ -265,6 +285,37 @@ def test_rfc3161_timestamp_is_a_claim(tmp_path):
     assert stamp.note == 'Claimed by the signature container; its signature and chain were not verified.'
 
 
+@pytest.mark.parametrize('gen', [b'20260308231135Z', b'20260308231135.268Z', b'20260308231135.5Z',
+                                 b'20260308231135.000000001Z'], ids=['whole', 'millis', 'tenths', 'nanos'])
+def test_rfc3161_token_with_every_optional_member_gives_its_time(tmp_path, gen):
+    token = token_for(rfc3161_tst_info(gen))
+    data, _info = signed_pe(lambda d: [authenticode_blob('sha256', d['sha256'], unauth=(
+        attribute(RFC3161_ATTR, token),))])
+    (sig,) = verify(tmp_path, data)
+    (stamp,) = sig.timestamps
+    assert (stamp.claimed_time_utc, stamp.token_structure_ok) == ('2026-03-08T23:11:35Z', True)
+
+
+@pytest.mark.parametrize('nested', [1, 4], ids=['dual-signed', 'chain-at-the-nested-cap'])
+def test_nested_signatures_whose_token_signer_names_its_certificate_are_read(tmp_path, nested):
+    token = token_for(rfc3161_tst_info(b'20260308231135.268Z'), auth_attrs=(signing_certificate_v2(),))
+
+    def make(digests):
+        def blob(*unauth):
+            return authenticode_blob('sha256', digests['sha256'], unauth=(attribute(RFC3161_ATTR, token), *unauth))
+
+        chain = blob()
+        for _ in range(nested):
+            chain = blob(attribute(NESTED_SIG, chain))
+        return [chain]
+
+    data, _info = signed_pe(make)
+    found = verify(tmp_path, data)
+    assert [(s.nested_depth, s.structure, s.warnings, s.digest_match) for s in found] == [
+        (depth, 'ok', (), True) for depth in range(nested + 1)]
+    assert [[t.claimed_time_utc for t in s.timestamps] for s in found] == [['2026-03-08T23:11:35Z']] * (nested + 1)
+
+
 def test_ms_countersignature_timestamp_is_a_claim(tmp_path):
     def make(digests):
         return [authenticode_blob('sha256', digests['sha256'], unauth=(
@@ -283,6 +334,39 @@ def test_broken_timestamp_token_is_flagged_not_fatal(tmp_path):
     (sig,) = verify(tmp_path, data)
     assert sig.structure == 'ok' and sig.digest_match is True
     assert [(t.kind, t.token_structure_ok, t.claimed_time_utc) for t in sig.timestamps] == [('rfc3161', False, None)]
+
+
+def _damaged_certificate():
+    eku = seq(oid('2.5.29.37'), octets(b'\x30\x7f'))  # the usage list claims more bytes than it has
+    tbs = seq(explicit(0, integer(2)), integer(4242), alg_id('1.2.840.113549.1.1.11'), name('PT Test Root'),
+              seq(utc_time('20200101000000'), utc_time('20300101000000')), name('PT Test Publisher'),
+              seq(alg_id('1.2.840.113549.1.1.1'), bit_string(b'\x00' * 8)), explicit(3, seq(eku)))
+    return seq(tbs, alg_id('1.2.840.113549.1.1.11'), bit_string(b'\xaa' * 16))
+
+
+_UNREADABLE_ATTRIBUTES = {
+    'attribute-without-values': seq(oid(NESTED_SIG)),
+    'attribute-not-a-pair': integer(1),
+    'attribute-values-primitive': seq(oid(RFC3161_ATTR), integer(1)),
+    'attribute-values-not-a-set': seq(oid(COUNTERSIG), seq(counter_signature('20230615080910'))),
+    'attribute-type-not-an-oid': seq(integer(1), set_(integer(1))),
+    'timestamp-without-a-value': attribute(RFC3161_ATTR),
+    'countersignature-without-a-value': attribute(COUNTERSIG),
+    'nested-signature-without-a-value': attribute(NESTED_SIG),
+}
+
+
+@pytest.mark.parametrize('damage', ['certificate', 'key-usage', *_UNREADABLE_ATTRIBUTES])
+def test_a_part_that_cannot_be_read_is_stated(tmp_path, damage):
+    unauth = (_UNREADABLE_ATTRIBUTES[damage],) if damage in _UNREADABLE_ATTRIBUTES else ()
+    certs = {'certificate': (seq(seq(integer(1))),), 'key-usage': (_damaged_certificate(),)}.get(damage, ())
+    data, _info = signed_pe(lambda d: [authenticode_blob(
+        'sha256', d['sha256'], unauth=unauth, extra_certs=certs, signer_cert=damage != 'key-usage')])
+    (sig,) = verify(tmp_path, data)
+    assert (sig.structure, sig.digest_match, len(sig.signers)) == ('ok', True, 1)
+    assert sig.warnings == ('signature_der_invalid',) and sig.timestamps == ()
+    if damage == 'key-usage':
+        assert sig.signers[0].eku_code_signing is None and sig.signers[0].signer_cert_found
 
 
 def test_claimed_digest_comes_from_the_signed_content(tmp_path):
@@ -324,3 +408,58 @@ def test_digest_survives_pe32(tmp_path):
     data, info = signed_pe(lambda d: [authenticode_blob('sha256', d['sha256'])], spec)
     (sig,) = verify(tmp_path, data)
     assert sig.digest_computed_hex == reference_digest(data, info, 'sha256').hex() and sig.digest_match is True
+
+
+def read_blob(blob):
+    data = struct.pack('<IHH', len(blob) + 8, 0x200, 2) + blob
+    context = SimpleNamespace(limits=DEFAULT, read=lambda offset, size: data[offset:offset + size])
+    entry = SimpleNamespace(offset=0, length=len(data), cert_type=2, revision=0x200)
+    return _read_entry(context, 0, entry)
+
+
+def _signer_parts():
+    """(certificate, signer, unsigned attributes, signature blob) of one signature with a nested one."""
+    content = spc_indirect('sha256', b'\x01' * 32)
+    nested = content_info_signed(signed_data('sha256', content, (certificate('N', 'R', 6),),
+                                             (signer_info('R', 6, 'sha256'),)))
+    attrs = (attribute(NESTED_SIG, nested),)
+    cert = certificate('P', 'R', 5)
+    signer = signer_info('R', 5, 'sha256', unauth_attrs=attrs)
+    return cert, signer, implicit_set(1, *attrs), content_info_signed(signed_data('sha256', content, (cert,),
+                                                                                  (signer,)))
+
+
+def _retag(blob, element, tag, offset=0):
+    at = blob.index(element) + offset
+    assert blob[at] != tag
+    return blob[:at] + bytes([tag]) + blob[at + 1:]
+
+
+@pytest.mark.parametrize('part,tag', [
+    ('unsigned', 0x81), ('unsigned', 0xA0), ('unsigned', 0xA2), ('unsigned', 0x31),
+    ('signers', 0x11), ('signers', 0x04),
+    ('signer', 0x10), ('signer', 0x31 ^ 0x20),
+    ('certificates', 0x80), ('certificates', 0xA1), ('certificates', 0xA2), ('certificates', 0x31),
+    ('certificate', 0x04), ('certificate', 0xA0), ('certificate', 0x10),
+])
+def test_a_retagged_container_around_a_signer_is_stated(part, tag):
+    cert, signer, unsigned, blob = _signer_parts()
+    element = {'unsigned': unsigned, 'signers': set_(signer), 'signer': signer,
+               'certificates': implicit_set(0, cert), 'certificate': cert}[part]
+    damaged = _retag(blob, element, tag)
+    top = read_blob(damaged)[0]
+    assert top.structure != 'ok' or 'signature_der_invalid' in top.warnings
+
+
+def test_a_signature_with_no_signer_is_stated():
+    content = spc_indirect('sha256', b'\x01' * 32)
+    (sig,) = read_blob(content_info_signed(signed_data('sha256', content, (certificate('P', 'R', 5),), ())))
+    assert sig.signers == [] and sig.warnings == ['signature_der_invalid']
+
+
+def test_timestamp_claims_over_the_cap_are_stated():
+    content = spc_indirect('sha256', b'\x01' * 32)
+    stamps = tuple(attribute(COUNTERSIG, counter_signature('20230615080910')) for _ in range(9))
+    signer = signer_info('R', 5, 'sha256', unauth_attrs=stamps)
+    (sig,) = read_blob(content_info_signed(signed_data('sha256', content, (certificate('P', 'R', 5),), (signer,))))
+    assert len(sig.timestamps) == 8 and sig.warnings == ['signature_der_over_cap']

@@ -167,7 +167,7 @@ def test_the_orientation_free_l39_cut_moves_config_digest():
     by the earlier order get a new config_digest (the current `ude/2` engine contract is preserved)."""
     from patchtrace.unified.compute import compute_config_digest
     from patchtrace.unified.keys import ENGINE_VERSION
-    assert dict(REGISTRY.channel_versions)['arbiter'] == 3 and ENGINE_VERSION == 'ude/2'
+    assert dict(REGISTRY.channel_versions)['arbiter'] == 4 and ENGINE_VERSION == 'ude/2'
     before = dataclasses.replace(REGISTRY, channel_versions=tuple(
         row for row in REGISTRY.channel_versions if row[0] != 'arbiter'))
     assert compute_config_digest(before) != compute_config_digest(REGISTRY)

@@ -1,6 +1,6 @@
 # PE version resource, manifest and Authenticode verification without execution (SPEC-51; SPEC-26 D2)
 
-Status: partly built (SPEC-51), written 2026-10-14, updated 2026-11-19; promoted from program-e/. Built: D2-1, D2-2 (`resources.py`, `version_info.py`, `manifest.py`), D2-3 (`der.py`, `signature.py`, `metadata.py`), D2-4 behind fakes only (`catalog_win.py`; the real WinVerifyTrust catalog call has NOT run on Windows: BLOCKED, needs Windows CI), D2-5 (`compare.compare_metadata`, `labels.py`, `cache.py` key and port with a fake store, `cli.py` + `cli_commands/inspect.py`, `signing_view.py` + the Files tab in `ui_inspection.py`), D2-6 (`rsa_verify.py`). D2-5 integration (2026-11-19): the bounded `pe-metadata` store, owner-thread publication and existing inspection-worker metadata read are implemented; see section 7.6 for the exact cache and trust boundary. The `--trust cache|online` modes exit 3 `PT-PE-TRUST-UNAVAILABLE` until D2-4 is accepted on Windows. Source check 2026-11-04: learn.microsoft.com and download.microsoft.com still return 403 (proxy), so the Microsoft facts stay [unverified: MS host blocked] at the primary source but are CORROBORATED against signify 0.7.1 (MIT, raw GitHub `signify/authenticode/signed_file/pe.py`, sdist `signify/asn1/spc.py`, `authenticode/structures.py`): CheckSum at optional header +64, Security directory entry at +128 (PE32) / +144 (PE32+), WIN_CERTIFICATE revision 0x200 type 2, omitted ranges = CheckSum, Security directory entry, certificate table, OIDs 1.3.6.1.4.1.311.2.1.4 (SpcIndirectDataContent) and .2.1.15 (SpcPeImageData), SpcIndirectDataContent {data, messageDigest DigestInfo}, nested signature 1.3.6.1.4.1.311.2.4.1, RFC 3161 attribute 1.3.6.1.4.1.311.3.3.1. Section order by PointerToRawData and the SUM_OF_BYTES_HASHED tail rule are the author's recollection of Authenticode_PE.docx and agree with signify only for contiguous sections; digest tests cross-check hashlib slicing against the three-range formulation. Deviations: `max_der_depth` is 32 (12 cannot read a timestamped signature, depth 18); labels added to the closed set (`Signature present, digest not computed`, `...signature math ok, chain not evaluated`, `...signature math does NOT verify`); accessible names are readable text with the spec ids as object names; the signature tree is an item model over materialised nodes; `pe.sig.chain` and `pe.sig.timestamp` are node tips until `tooltips.py` registers them. Extends `docs/specs/pe-overview.md` (SPEC-26 D) additively. Owner package: `src/patchtrace/pe_overview/`. Canonical alias: SPEC-51 (part D2 of SPEC-26).
+Status: partly built (SPEC-51), written 2026-10-14, updated 2026-11-19; promoted from program-e/. Built: D2-1, D2-2 (`resources.py`, `version_info.py`, `manifest.py`), D2-3 (`der.py`, `signature.py`, `metadata.py`), D2-4 behind fakes only (`catalog_win.py`; the real WinVerifyTrust catalog call has NOT run on Windows: BLOCKED, needs Windows CI), D2-5 (`compare.compare_metadata`, `labels.py`, `cache.py` key and port with a fake store, `cli.py` + `cli_commands/inspect.py`, `signing_view.py` + the Files tab in `ui_inspection.py`), D2-6 (`rsa_verify.py`). D2-5 integration (2026-11-19): the bounded `pe-metadata` store, owner-thread publication and existing inspection-worker metadata read are implemented; see section 7.6 for the exact cache and trust boundary. The `--trust cache|online` modes exit 3 `PT-PE-TRUST-UNAVAILABLE` until D2-4 is accepted on Windows. Source check 2026-11-04: learn.microsoft.com and download.microsoft.com still return 403 (proxy), so the Microsoft facts stay [unverified: MS host blocked] at the primary source but are CORROBORATED against signify 0.7.1 (MIT, raw GitHub `signify/authenticode/signed_file/pe.py`, sdist `signify/asn1/spc.py`, `authenticode/structures.py`): CheckSum at optional header +64, Security directory entry at +128 (PE32) / +144 (PE32+), WIN_CERTIFICATE revision 0x200 type 2, omitted ranges = CheckSum, Security directory entry, certificate table, OIDs 1.3.6.1.4.1.311.2.1.4 (SpcIndirectDataContent) and .2.1.15 (SpcPeImageData), SpcIndirectDataContent {data, messageDigest DigestInfo}, nested signature 1.3.6.1.4.1.311.2.4.1, RFC 3161 attribute 1.3.6.1.4.1.311.3.3.1. Section order by PointerToRawData and the SUM_OF_BYTES_HASHED tail rule are the author's recollection of Authenticode_PE.docx and agree with signify only for contiguous sections; digest tests cross-check hashlib slicing against the three-range formulation. Deviations: `max_der_depth` is 64 (12 cannot read a timestamped signature, see 7.3); labels added to the closed set (`Signature present, digest not computed`, `...signature math ok, chain not evaluated`, `...signature math does NOT verify`); accessible names are readable text with the spec ids as object names; the signature tree is an item model over materialised nodes; `pe.sig.chain` and `pe.sig.timestamp` are node tips until `tooltips.py` registers them. Extends `docs/specs/pe-overview.md` (SPEC-26 D) additively. Owner package: `src/patchtrace/pe_overview/`. Canonical alias: SPEC-51 (part D2 of SPEC-26).
 
 Source-access note (whole file): `learn.microsoft.com` and `download.microsoft.com` are blocked from this sandbox (egress proxy returned 403 on 2026-10-14). Every Microsoft-format fact below is therefore marked `[unverified: MS host blocked]`: it is written from the documented format as the author knows it and the build slice must re-check it against the cited page before coding. Upstream facts that could be fetched carry a retrieval date.
 
@@ -74,7 +74,7 @@ Expected: version channel `1.0.0.0 -> 1.0.1.0` changed; manifest channel `asInvo
 | Timestamp shown as signing or file date | Show "claimed signing time (not verified)" from timestamp or counter-signature attributes only; never a file date; expired-at-signing not evaluated |
 | CRL/OCSP/AIA URLs inside certificates are attacker data | Inert text only; revocation solely through OS APIs and consent (7.5) |
 | WinVerifyTrust reopens by path (time-of-check gap) | Run on the hash-verified project copy (existing) and re-hash afterwards; discard the result if the digest changed |
-| Hostile PKCS#7 (deep nesting, indefinite length, giant lengths) | DER reader: definite length only, depth 12, 20000 nodes, 256 KiB per signature, 64 certificates, 4 signers; failures become warning codes, never exceptions |
+| Hostile PKCS#7 (deep nesting, indefinite length, giant lengths) | DER reader: definite length only, depth 64, 20000 nodes, 256 KiB per signature, 64 certificates, 4 signers; failures become warning codes, never exceptions |
 | Catalog-signed file shown as unsigned | Wording "No embedded signature (catalog signature: present / absent / not checked)" |
 | False precision | No numbers or scores produced |
 
@@ -129,14 +129,67 @@ Metadata cache version 4 preserves older rows as history. Current inspection
 reparses verified bytes because an older result could report an unqualified
 version block. Only complete results qualify for reuse under §7.6.
 
-All additive. New frozen slotted dataclasses in `pe_overview/models.py`; `PeOverview` gains optional fields defaulting to `None` or `()`. Persisted metadata-cache JSON carries `overview_version: 4` (constant `OVERVIEW_VERSION`); the public metadata shape is unchanged.
+Metadata cache version 5 (2026-12-24) does the same for version 4 results, which
+could say "Not signed" for a file whose certificate table is there but cannot be
+read. The empty `signatures` tuple now means only that the file has no certificate
+table. Otherwise:
+
+- a table without a readable entry, or with bytes that are no entry after its last
+  readable one, gives one more item with `structure: malformed`. This covers a file
+  cut inside the table, a damaged `WIN_CERTIFICATE` length, more entries than the
+  cap, and a failed certificate or signature stage. Zero bytes after the last entry
+  are padding;
+- when the optional header ends before the directory entry of the table, nobody can
+  say whether there is a signature: one item with `structure: unread`;
+- both items carry the warning `signature_table_unreadable`, and the metadata has
+  the same warning, so its status is `partial` and it is never cached;
+- the digest is not computed when the declared table ends after the file, because
+  the hashed range depends on the size of the table.
+
+### Reading what real signers and linkers write (2026-12-24)
+
+- A `TSTInfo` is parsed under the same `max_der_bytes`, `max_der_depth` and `max_der_nodes` as the signature that
+  holds it. It is a slice of bytes that already passed them, and its `tsa` GeneralName and extension values nest as
+  deeply as their own types do (a `directoryName` is seven levels down).
+- A `GeneralizedTime` may carry a fraction of a second in the form of RFC 3161 section 2.4.2: `.`, any number of
+  digits, no trailing zero. The claimed time is reported in whole seconds; the fraction is dropped. A comma, an
+  empty fraction, a trailing zero, an offset or a fraction on a `UTCTime` gives no time.
+- In a version resource, bytes that are all zero from where a child would start to the end of the parent's
+  `wLength` are padding and end its children. A zero length followed by non-zero bytes stays
+  `version_block_malformed`, and so does any non-zero byte in a tail too short to hold a node header.
+- A String's `wValueLength` counts UTF-16 units. A count in bytes is accepted only when it is exactly the size of
+  the terminated string.
+- A `Translation` value length that is not a multiple of 4 gives `version_block_malformed`; complete pairs are kept.
+- A part that is not read is stated, because the block would otherwise say that the file has no such strings or
+  languages. A child of the root other than `StringFileInfo` and `VarFileInfo`, and a child of `VarFileInfo` other than
+  `Translation`, gives `version_key_mismatch`. Non-zero bytes after the terminator of a String value or after the
+  counted `Translation` pairs give `version_block_malformed`. So does a root value length above 52; the children are
+  then read from the end of the 52 byte fixed part.
+- A signature stays `ok` but carries `signature_der_invalid` when a certificate SEQUENCE is not an X.509
+  certificate, a key usage list cannot be read (`eku_code_signing` is then `None`) or an unsigned attribute is not
+  an OID with a SET of values, or is a timestamp or nested-signature attribute with no value (that attribute is not
+  read). A key usage list over its cap carries `signature_der_over_cap`.
+- The containers around a signer are checked, and `signature_der_invalid` is stated when: `SignedData` holds
+  anything but a constructed `[0]` then `[1]` between its content and `signerInfos`; `signerInfos` is empty; a
+  certificate is under another tag (including under `[1]`), or a certificate choice is not constructed; a
+  `SignerInfo` lacks a signature algorithm OID or a primitive signature OCTET STRING, or holds after it anything
+  but one constructed `[1]`; a certificate's extensions are not a tagged SEQUENCE of extensions. A primitive
+  SEQUENCE or SET makes the element that holds it `malformed`. A signer whose certificate was not read is shown
+  as "(no matching certificate was read)", never as absent from the file.
+- At most 8 timestamp claims are kept per signature; more adds `signature_der_over_cap`.
+
+These are part of metadata cache version 5, which no release has shipped, so the version does not change again.
+Only complete results are reused, so a cached `ok` result can hold an unread timestamp; releases up to
+cache version 3 are invalidated by version 5.
+
+All additive. New frozen slotted dataclasses in `pe_overview/models.py`; `PeOverview` gains optional fields defaulting to `None` or `()`. Persisted metadata-cache JSON carries `overview_version: 5` (constant `OVERVIEW_VERSION`); the public metadata shape is unchanged.
 
 ### 7.1 Models
 
 - `ResourceSummary`: `present`, `types: tuple[ResourceTypeCount]` (`type_id`, `type_name`, `entries`), `total_nodes`, `truncated`.
 - `VersionInfo`: `fixed: FixedFileInfo | None` (`file_version`, `product_version` as 4-tuples, `file_flags`, `file_os`, `file_type`), `translations: tuple[str, ...]` (e.g. `'040904B0'`), `strings: tuple[VersionTable, ...]` (`lang_codepage`, `values: tuple[tuple[str, str], ...]`, `truncated`), `rva`, `size`, `fixed_vs_string_mismatch`.
 - `ManifestInfo`: `encoding`, `size`, `assembly_identity` (`name`, `version`, `processor_architecture`, `type`), `requested_execution_level`, `ui_access`, `supported_os` (GUIDs plus name from a fixed table), `dependent_assemblies`, `long_path_aware`, `dpi_awareness`, `active_code_page`, `status` in `ok | rejected_doctype | too_large | not_xml | absent`.
-- `SignatureInfo` (one per `WIN_CERTIFICATE`; nested signatures flattened with `nested_depth`): `index`, `nested_depth`, `structure` (`ok | malformed | unsupported_type`), `digest_algorithm` (`sha1 | sha256 | sha384 | sha512 | md5 | unknown`), `digest_claimed_hex`, `digest_computed_hex`, `digest_match: bool | None`, `weak_digest`, `signers`, `certificates`, `timestamps`, `signature_math: 'not_evaluated'`, `chain` (`not_evaluated` or a WinVerifyTrust status), `revocation` (`not_checked | checked_cache | checked_online`).
+- `SignatureInfo` (one per `WIN_CERTIFICATE`; nested signatures flattened with `nested_depth`): `index`, `nested_depth`, `structure` (`ok | malformed | unsupported_type | unread`), `digest_algorithm` (`sha1 | sha256 | sha384 | sha512 | md5 | unknown`), `digest_claimed_hex`, `digest_computed_hex`, `digest_match: bool | None`, `weak_digest`, `signers`, `certificates`, `timestamps`, `signature_math: 'not_evaluated'`, `chain` (`not_evaluated` or a WinVerifyTrust status), `revocation` (`not_checked | checked_cache | checked_online`).
 - `SignerInfo`: `issuer_cn`, `issuer_dn`, `serial_hex`, `subject_cn`, `subject_dn`, `not_before`, `not_after` (ISO UTC from the certificate), `eku_code_signing`, `digest_alg`, `signature_alg_oid`, `signer_cert_found`.
 - `TimestampClaim`: `kind` (`rfc3161 | ms_countersignature`), `claimed_time_utc`, `token_structure_ok`, fixed `note` "Claimed by the signature container; its signature and chain were not verified."
 - `CatalogResult` (Windows): `state` (`present_trusted_no_revocation_check | present_untrusted | absent | not_checked | unavailable`), `catalog_name` (basename, cleaned), `hresult`.
@@ -144,15 +197,17 @@ All additive. New frozen slotted dataclasses in `pe_overview/models.py`; `PeOver
 
 ### 7.2 Warning codes (added to the pe-overview list)
 
-`resource_dir_out_of_file`, `resource_depth_exceeded`, `resource_cycle`, `resource_nodes_over_cap`, `resource_data_out_of_file`, `version_unparseable`, `version_over_cap`, `version_strings_over_cap`, `manifest_over_cap`, `manifest_doctype_rejected`, `manifest_not_xml`, `signature_der_invalid`, `signature_der_over_cap`, `signature_unsupported_type`, `signature_digest_unsupported`, `signature_certs_over_cap`, `signature_nested_over_cap`, `signature_digest_mismatch`, `digest_skipped_large`.
+`resource_dir_out_of_file`, `resource_depth_exceeded`, `resource_cycle`, `resource_nodes_over_cap`, `resource_data_out_of_file`, `version_unparseable`, `version_over_cap`, `version_strings_over_cap`, `manifest_over_cap`, `manifest_doctype_rejected`, `manifest_not_xml`, `signature_der_invalid`, `signature_der_over_cap`, `signature_unsupported_type`, `signature_digest_unsupported`, `signature_certs_over_cap`, `signature_nested_over_cap`, `signature_digest_mismatch`, `signature_table_unreadable`, `digest_skipped_large`.
 
 ### 7.3 Limits (added to `Limits`)
 
-`max_resource_nodes=4096`, `max_resource_entries_per_dir=512`, `max_version_bytes=65536`, `max_manifest_bytes=262144`, `max_version_keys=64`, `max_value_chars=1024`, `max_der_bytes=262144`, `max_der_depth=12`, `max_der_nodes=20000`, `max_signers=4`, `max_signature_certs=64`, `max_nested_signatures=4`. Digest recomputation reads 1 MiB pieces via `ctx.read`, polls `cancel`, and is skipped with `digest_skipped_large` above 256 MiB (the existing checksum constant).
+`max_resource_nodes=4096`, `max_resource_entries_per_dir=512`, `max_version_bytes=65536`, `max_manifest_bytes=262144`, `max_version_keys=64`, `max_value_chars=1024`, `max_der_bytes=262144`, `max_der_depth=64`, `max_der_nodes=20000`, `max_signers=4`, `max_signature_certs=64`, `max_nested_signatures=4`. Digest recomputation reads 1 MiB pieces via `ctx.read`, polls `cancel`, and is skipped with `digest_skipped_large` above 256 MiB (the existing checksum constant).
+
+`max_der_depth`: a timestamp signer that names its certificate by issuer and serial (`signingCertificateV2` with `issuerSerial`, RFC 5035) is 26 levels deep, and every nested signature around it adds 8: 34 for a dual-signed file and 58 at `max_nested_signatures`. The whole `WIN_CERTIFICATE` is one parse, so a smaller number loses the primary signature too. The parse is iterative and the byte and node caps bound its work.
 
 ### 7.4 Closed label set (UI and export)
 
-Row "Signature (embedded)": `Not signed`; `Signature present, structure unreadable`; `Signature present, digest does NOT match file`; `Signature present, digest matches file; trust not evaluated on this platform`; on Windows the existing `trusted_no_revocation_check` text. Row "Catalog": `Not checked`, `Catalog signature present (no revocation check)`, `No catalog signature found`. Test `test_label_set_is_closed` enumerates them.
+Row "Signature (embedded)": `Not signed`; `Signature present, structure unreadable`; `Signature unknown, file headers unreadable` (`structure: unread`, 2026-12-24); `Signature present, digest does NOT match file`; `Signature present, digest matches file; trust not evaluated on this platform`; on Windows the existing `trusted_no_revocation_check` text. Row "Catalog": `Not checked`, `Catalog signature present (no revocation check)`, `No catalog signature found`. Test `test_label_set_is_closed` enumerates them.
 
 ### 7.5 Trust and network policy
 

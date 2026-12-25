@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from patchtrace.models import AnalysisRun, ComparisonProject
 from patchtrace.search.normalize import fold, is_auto_name
-from patchtrace.search.segment import Flag, SegmentDoc, segment_digest
+from patchtrace.search.segment import Flag, SegmentDoc, SegmentGap, segment_digest
 from patchtrace.search.tokenize import name_words
 
 
@@ -26,9 +26,10 @@ class SourceSpec:
     table_sets: tuple[str, ...]
     side: str | None
     inputs: object  # the digest-pinned input description of section 7 'Digest'
-    documents: Callable[[], Iterable[SegmentDoc]] = no_docs
+    documents: Callable[[], Iterable[SegmentDoc | SegmentGap]] = no_docs
     status: str = 'indexed'  # a coverage status; anything but 'indexed' is never built
     reason: str = ''  # fixed text shown in the coverage entry
+    partial: bool = False  # the source itself is known to be incomplete: never complete coverage
 
     @property
     def buildable(self) -> bool:

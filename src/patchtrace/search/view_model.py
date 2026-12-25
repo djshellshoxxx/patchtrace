@@ -24,6 +24,7 @@ ACCESSIBLE_NAMES = {'search.query': 'Search query', 'search.side': 'Search side'
 KIND_LABELS = {'function': 'Function', 'code': 'Code', 'asm': 'Assembly', 'string': 'String', 'import': 'Import',
                'export': 'Export', 'capability': 'Capability', 'rule': 'Rule', 'build': 'Build fact',
                'advisory': 'Advisory', 'cve': 'CVE', 'cwe': 'CWE', 'kb': 'KB', 'note': 'Note', 'finding': 'Finding'}
+NOTHING_MISSING = 'some groups are not indexed'
 SCOPE_LABELS = {'indexed': 'everything indexed', 'changed': 'changed functions'}
 CAP_NOTE = f'Showing the first {ROW_CAP:,}. Refine the search.'
 NO_ATTENTION = 'attention/1 rank unavailable: run Rank changes'
@@ -72,7 +73,14 @@ def coverage_text(result: SearchResult, limit: int = 8) -> str:
 
 def missing_text(result: SearchResult) -> str:
     parts = [f'{e.group} is {e.status}' for e in result.coverage if e.status in ('missing', 'building', 'failed')]
-    return '; '.join(parts[:8]) or 'some groups are not indexed'
+    return '; '.join(parts[:8]) or NOTHING_MISSING
+
+
+def cut_text(result: SearchResult) -> str:
+    """The groups that are indexed as far as their text goes, with what is missing."""
+    parts = [f'{e.group} ({sanitize_text(e.reason, 120)})' if e.reason else e.group
+             for e in result.coverage if e.status == 'truncated']
+    return '; '.join(parts[:4])
 
 
 def coverage_notes(result: SearchResult) -> tuple[str, ...]:
@@ -124,6 +132,9 @@ def _result_state(result: SearchResult, query: str, shown: int, stale_what: str,
                           ('Update index',))
     if result.hits:
         return PanelState('Q4', f"{_count(result)} leads for '{query}' in {scope}. Showing {shown or len(result.hits)}.")
+    if status == 'partial' and missing_text(result) == NOTHING_MISSING and cut_text(result):
+        return PanelState('Q6', f"No results for '{query}', but the index is incomplete: {cut_text(result)}. "
+                          'This does not show the text is absent from the binary.')
     if status == 'partial':
         return PanelState('Q6', f'No results yet, but the index is partial: {missing_text(result)}.')
     return PanelState('Q5', f"No results for '{query}' in what is indexed ({coverage_text(result)}). "

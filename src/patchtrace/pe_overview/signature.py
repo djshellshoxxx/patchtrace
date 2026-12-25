@@ -37,6 +37,7 @@ from .der import (
 )
 from .models import (
     CertificateSummary,
+    CertificateTable,
     Limits,
     PeOverview,
     SignatureInfo,
@@ -54,6 +55,7 @@ NESTED_SIGNATURE = '1.3.6.1.4.1.311.2.4.1'
 RFC3161_TIMESTAMP = '1.3.6.1.4.1.311.3.3.1'
 COUNTERSIGNATURE = '1.2.840.113549.1.9.6'
 SIGNING_TIME = '1.2.840.113549.1.9.5'
+_READ_ATTRIBUTES = frozenset({NESTED_SIGNATURE, RFC3161_TIMESTAMP, COUNTERSIGNATURE})
 EXTENDED_KEY_USAGE = '2.5.29.37'
 CODE_SIGNING = '1.3.6.1.5.5.7.3.3'
 WIN_CERT_REVISION = 0x0200
@@ -68,6 +70,7 @@ _NAME_KEYS = {'2.5.4.3': 'CN', '2.5.4.10': 'O', '2.5.4.11': 'OU', '2.5.4.6': 'C'
 _COMMON_NAME = '2.5.4.3'
 _MAX_DN = 512
 _MAX_TIMESTAMPS = 8
+TABLE_UNREADABLE = 'signature_table_unreadable'
 
 
 @dataclass(slots=True)
@@ -93,21 +96,60 @@ class _Parsed:
 
 def verify_embedded(reader: VerifiedArtifactReader, overview: PeOverview,
                     cancel: Callable[[], bool] | None = None, limits: Limits = DEFAULT_LIMITS) -> tuple[SignatureInfo, ...]:
-    """Every embedded signature of `reader`, nested ones flattened after their parent. Never raises for file
-    content; on cancellation the signatures read so far are returned without a digest verdict."""
+    """Every embedded signature of `reader`, nested ones flattened after their parent. An empty result means
+    that the file has no certificate table; a part of the table that cannot be read is one more `malformed`
+    item. Never raises for file content; on cancellation the signatures read so far are returned without a
+    digest verdict."""
     table = overview.certificates
     if table is None or not table.present or not table.entries:
-        return ()
+        return unread_signatures(overview)
     ctx = Ctx(reader, cancel, limits)
     parsed: list[_Parsed] = []
     try:
         for index, entry in enumerate(table.entries):
             ctx.check()
             parsed.extend(_read_entry(ctx, index, entry))
+        if not _read_completely(ctx, table):
+            parsed.append(_unread(len(table.entries), 'malformed'))
         digests = _digests(ctx, overview, {p.algorithm for p in parsed if p.structure == 'ok'}, parsed)
     except Cancelled:
         return tuple(_freeze(p, {}) for p in parsed)
     return tuple(_freeze(p, digests) for p in parsed)
+
+
+def unread_signatures(overview: PeOverview) -> tuple[SignatureInfo, ...]:
+    """What the headers alone say: nothing without a certificate table, one `malformed` item for a table that
+    is there and gave no entry, one `unread` item when the headers end before the directory entry of the
+    table."""
+    if overview.status == 'not_pe':
+        return ()
+    entry = overview.directory('Security')
+    if entry is not None:
+        state = 'unread' if overview.status == 'cancelled' else 'malformed'
+        return (_freeze(_unread(0, state), {}),) if entry.present else ()
+    known = overview.data_directories is not None and not any(
+        w.code == 'optional_header_truncated' for w in overview.warnings)
+    return () if known else (_freeze(_unread(0, 'unread'), {}),)
+
+
+def _unread(index: int, structure: str) -> _Parsed:
+    return _Parsed(index, 0, structure, warnings=[TABLE_UNREADABLE])
+
+
+def _read_completely(ctx: Ctx, table: CertificateTable) -> bool:
+    """Whether the entries fill the declared table. Zero bytes after the last entry are padding."""
+    last = table.entries[-1]
+    position = last.offset + ((last.length + 7) & ~7)
+    end = table.file_offset + table.size
+    if position + 8 > end:
+        return True
+    while position < end:
+        ctx.check()
+        block = ctx.read(position, min(ctx.limits.chunk, end - position))
+        if not block or block.count(0) != len(block):
+            return False
+        position += len(block)
+    return True
 
 
 def _read_entry(ctx: Ctx, index: int, entry) -> list[_Parsed]:
@@ -124,12 +166,22 @@ def _read_entry(ctx: Ctx, index: int, entry) -> list[_Parsed]:
     blob = ctx.read(entry.offset + 8, size)
     out = [top]
     try:
-        root = parse(blob, DerLimits(ctx.limits.max_der_bytes, ctx.limits.max_der_depth, ctx.limits.max_der_nodes))
+        root = parse(blob, _der_limits(ctx.limits))
         _signature(ctx, root, top, out)
     except DerError as exc:
         top.structure = 'malformed'
         top.warn(exc.code)
     return out
+
+
+def _der_limits(limits: Limits) -> DerLimits:
+    """Caps for a signature blob and for the TSTInfo inside its timestamp token. The TSTInfo is a slice of a blob
+    that already passed them, so a smaller number could only refuse a token the file really holds: `tsa` (a
+    GeneralName) and extension values nest as deeply as their own types do. Each cap bounds: bytes read and held,
+    levels of nesting, and elements built. A timestamp signer that names its certificate by issuer and serial (RFC
+    5035) is 26 levels deep, and every nested signature around it adds 8: 34 for a dual-signed file, 58 at
+    `max_nested_signatures`."""
+    return DerLimits(limits.max_der_bytes, limits.max_der_depth, limits.max_der_nodes)
 
 
 def _signed_data(node: Node) -> Node:
@@ -149,10 +201,18 @@ def _signature(ctx: Ctx, content_info: Node, sig: _Parsed, out: list[_Parsed]) -
     if sig.algorithm == 'unknown':
         sig.warn('signature_digest_unsupported')
     found: list[_Cert] = []
-    for node in kids[3:-1]:
+    between = kids[3:-1]  # [0] certificates, then [1] CRLs, each at most once
+    if [n.tag for n in between] != sorted({n.tag for n in between}) \
+            or not all(n.cls == 2 and n.tag <= 1 and n.constructed for n in between):
+        sig.warn('signature_der_invalid')
+    for node in between:
         if node.is_context(0):
             sig.certificates, found = _certificates(ctx, node, sig)
+        elif any(_certificate(child) is not None for child in node.children):
+            sig.warn('signature_der_invalid')  # certificates under the CRL tag
     signers = kids[-1].children
+    if not signers:
+        sig.warn('signature_der_invalid')
     if len(signers) > ctx.limits.max_signers:
         sig.warn('signature_der_over_cap')
     for signer in signers[:ctx.limits.max_signers]:
@@ -179,6 +239,7 @@ class _Cert:
     issuer: bytes
     serial: int | None
     key: tuple[int, int] | None
+    damage: str | None  # warning code for a part that is there and cannot be read
 
 
 def _certificates(ctx: Ctx, node: Node, sig: _Parsed) -> tuple[list[CertificateSummary], list[_Cert]]:
@@ -188,8 +249,15 @@ def _certificates(ctx: Ctx, node: Node, sig: _Parsed) -> tuple[list[CertificateS
             sig.warn('signature_certs_over_cap')
             break
         cert = _certificate(child)
-        if cert is not None:
-            found.append(cert)
+        if cert is None or not child.is_universal(SEQUENCE):
+            # Other CertificateChoices are constructed context tags and are not read; one that holds a certificate
+            # is a certificate under the wrong tag.
+            if cert is not None or child.cls != 2 or not child.constructed:
+                sig.warn('signature_der_invalid')
+            continue
+        if cert.damage is not None:
+            sig.warn(cert.damage)
+        found.append(cert)
     return [c.summary for c in found], found
 
 
@@ -210,8 +278,9 @@ def _name(node: Node) -> tuple[str, str | None]:
 
 
 def _certificate(node: Node) -> _Cert | None:
-    """Identity fields of an X.509 certificate, or None when its shape is unexpected."""
-    if not node.is_universal(SEQUENCE) or not node.children or not node.children[0].is_universal(SEQUENCE):
+    """Identity fields of an X.509 certificate, or None when its shape is unexpected. The outer tag is the
+    caller's to check."""
+    if not node.children or not node.children[0].is_universal(SEQUENCE):
         return None
     items = node.children[0].children
     base = 1 if items and items[0].is_context(0) else 0
@@ -222,10 +291,15 @@ def _certificate(node: Node) -> _Cert | None:
     issuer_dn, issuer_cn = _name(items[base + 2])
     subject_dn, subject_cn = _name(items[base + 4])
     valid = items[base + 3].children
+    damage = None
+    try:
+        code_signing = _code_signing(items[base + 6:])
+    except DerError as exc:
+        code_signing, damage = None, exc.code
     summary = CertificateSummary(
         subject_cn, subject_dn, issuer_cn, issuer_dn, _serial_hex(serial_node), decode_time(valid[0]),
-        decode_time(valid[1]), _code_signing(items[base + 6:]))
-    return _Cert(summary, items[base + 2].raw, serial, public_key_from_spki(items[base + 5]))
+        decode_time(valid[1]), code_signing)
+    return _Cert(summary, items[base + 2].raw, serial, public_key_from_spki(items[base + 5]), damage)
 
 
 def _serial_hex(node: Node) -> str:
@@ -234,16 +308,21 @@ def _serial_hex(node: Node) -> str:
 
 
 def _code_signing(extensions: list[Node]) -> bool | None:
-    """Whether the extended key usage lists code signing; None when the certificate has no such extension."""
-    for container in extensions:
-        if not container.is_context(3) or not container.children:
+    """Whether the extended key usage lists code signing; None when the certificate has no such extension.
+    Raises `DerError` for a usage list that cannot be read."""
+    for container in extensions:  # [1] and [2] unique identifiers, [3] extensions
+        if container.cls != 2 or container.tag not in (1, 2, 3):
+            raise DerError(INVALID, 'unexpected element after the public key')
+        if container.tag != 3:
             continue
+        if not container.constructed or len(container.children) != 1 \
+                or not container.children[0].is_universal(SEQUENCE):
+            raise DerError(INVALID, 'the extensions are not a SEQUENCE')
         for ext in container.children[0].children:
-            if len(ext.children) >= 2 and decode_oid(ext.children[0]) == EXTENDED_KEY_USAGE:
-                try:
-                    usages = parse(ext.children[-1].content, DerLimits(4096, 4, 64)).children
-                except DerError:
-                    return None
+            if len(ext.children) < 2 or decode_oid(ext.children[0]) is None:
+                raise DerError(INVALID, 'an extension has an unexpected shape')
+            if decode_oid(ext.children[0]) == EXTENDED_KEY_USAGE:
+                usages = parse(ext.children[-1].content, DerLimits(4096, 4, 64)).children
                 return any(decode_oid(u) == CODE_SIGNING for u in usages)
     return None
 
@@ -263,7 +342,13 @@ def _signer(ctx: Ctx, node: Node, sig: _Parsed, certs: list[_Cert], out: list[_P
         sig.warn('signature_der_invalid')
         return
     sig_oid = decode_oid(kids[position].children[0])
-    unauth = next((k for k in kids[position + 1:] if k.is_context(1)), None)
+    # [0] authenticated attributes, the signature algorithm, the signature, then [1] unsigned attributes or nothing
+    signature, tail = kids[position + 1:position + 2], kids[position + 2:]
+    if (position == 4 and not kids[3].constructed) or sig_oid is None \
+            or not (signature and signature[0].is_universal(OCTET_STRING) and not signature[0].constructed) \
+            or len(tail) > 1 or any(not (k.is_context(1) and k.constructed) for k in tail):
+        sig.warn('signature_der_invalid')
+    unauth = next((k for k in tail if k.is_context(1)), None)
     digest_alg = ALGORITHMS.get(decode_oid(kids[2].children[0]) or '', 'unknown')
     match = next((c for c in certs if c.issuer == issuer.raw and c.serial == serial), None)
     issuer_dn, issuer_cn = _name(issuer)
@@ -308,14 +393,16 @@ def _math_state(states: list[str]) -> str:
 
 def _unauthenticated(ctx: Ctx, attrs: Node, sig: _Parsed, out: list[_Parsed]) -> None:
     for attr in attrs.children:
-        if len(attr.children) != 2:
+        kind = decode_oid(attr.children[0]) if len(attr.children) == 2 else None
+        if kind is None or not attr.children[1].is_universal(SET) \
+                or (kind in _READ_ATTRIBUTES and not attr.children[1].children):
+            sig.warn('signature_der_invalid')  # an attribute is a type and a SET of values; what it held is unknown
             continue
-        kind = decode_oid(attr.children[0])
         for value in attr.children[1].children:
             if kind == COUNTERSIGNATURE:
                 _add_timestamp(sig, TimestampClaim('ms_countersignature', *_countersignature_time(value)))
             elif kind == RFC3161_TIMESTAMP:
-                _add_timestamp(sig, TimestampClaim('rfc3161', *_tst_time(value)))
+                _add_timestamp(sig, TimestampClaim('rfc3161', *_tst_time(ctx.limits, value)))
             elif kind == NESTED_SIGNATURE:
                 _nested(ctx, value, sig, out)
 
@@ -323,6 +410,8 @@ def _unauthenticated(ctx: Ctx, attrs: Node, sig: _Parsed, out: list[_Parsed]) ->
 def _add_timestamp(sig: _Parsed, claim: TimestampClaim) -> None:
     if len(sig.timestamps) < _MAX_TIMESTAMPS:
         sig.timestamps.append(claim)
+    else:
+        sig.warn('signature_der_over_cap')
 
 
 def _countersignature_time(signer: Node) -> tuple[str | None, bool]:
@@ -336,14 +425,14 @@ def _countersignature_time(signer: Node) -> tuple[str | None, bool]:
     return None, False
 
 
-def _tst_time(token: Node) -> tuple[str | None, bool]:
+def _tst_time(limits: Limits, token: Node) -> tuple[str | None, bool]:
     """`genTime` of the TSTInfo inside an RFC 3161 token (ContentInfo of SignedData whose content is a TSTInfo)."""
     try:
         content = _signed_data(token).children[2]
         octets = content.children[1].children[0]
         if not octets.is_universal(OCTET_STRING):
             return None, False
-        info = parse(octets.content, DerLimits(4096, 4, 256))
+        info = parse(octets.content, _der_limits(limits))
         stamp = decode_time(info.children[4])
     except (DerError, IndexError):
         return None, False
@@ -369,7 +458,8 @@ def _ranges(ctx: Ctx, overview: PeOverview) -> list[tuple[int, int]] | None:
     """File ranges that make up the Authenticode digest, or None when the headers cannot say."""
     table = overview.certificates
     if table is None or overview.size_of_headers is None or overview.sections is None \
-            or overview.optional_magic not in ('PE32', 'PE32+'):
+            or overview.optional_magic not in ('PE32', 'PE32+') \
+            or table.file_offset + table.size > overview.size:  # a cut table: its size is no use
         return None
     pointer = ctx.read(0x3C, 4)
     if len(pointer) < 4:
@@ -435,4 +525,4 @@ def _freeze(item: _Parsed, digests: dict[str, str]) -> SignatureInfo:
         signature_math=_math_state(item.math), warnings=tuple(warnings))
 
 
-__all__ = ['verify_embedded']
+__all__ = ['TABLE_UNREADABLE', 'unread_signatures', 'verify_embedded']

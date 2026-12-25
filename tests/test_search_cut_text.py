@@ -1,0 +1,218 @@
+"""WB1 section 6, section 8 and question 9: 'no-results' needs a complete index. Text that was cut before it
+was indexed, and a part of a file that could not be read, make the coverage 'truncated' and the status
+'partial'."""
+from __future__ import annotations
+
+import hashlib
+import io
+import struct
+from dataclasses import replace
+
+import pytest
+from pe_builder import build_pe
+from search_builders import RAW_STRINGS, RAW_SYMBOLS, make_service
+from test_search_sources_tools import Port, pair, spec, string
+
+from patchtrace.search import build as builds
+from patchtrace.search import cli
+from patchtrace.search.contracts import CoverageEntry, SearchRequest, SearchResult
+from patchtrace.search.limits import KIB, SearchLimits
+from patchtrace.search.query import parse_query
+from patchtrace.search.segment import SegmentDoc, SegmentGap, build_segment, open_segment
+from patchtrace.search.service import SearchService
+from patchtrace.search.view_model import panel_state
+
+LONG = ('Request rejected by the parser: ' + 'field %s has an unexpected length; ' * 8
+        + 'maxHeaderQuota exceeded')
+TOKEN = 'ghp_' + 'a1B2' * 10
+
+
+def raw_service(tmp_path, *strings):
+    return make_service(tmp_path / 'project', raw={
+        'strings': {'added': [*RAW_STRINGS['added'], *strings], 'deleted': RAW_STRINGS['deleted']},
+        'symbols': RAW_SYMBOLS})
+
+
+def ask(service, tmp_path, text, **kw):
+    result = SearchService(service, tmp_path / 'cache', **kw).search(SearchRequest(plan=parse_query(text)))
+    return result, {entry.group: entry for entry in result.coverage}
+
+
+def exit_code(service, tmp_path, text) -> int:
+    return cli.main(['P', '--query', text, '--json', '--cache-dir', str(tmp_path / 'cli')],
+                    opener=lambda _path: (service, None), extra_specs=lambda _request: (),
+                    stdout=io.StringIO(), stderr=io.StringIO())
+
+
+# --- strings of the raw output ------------------------------------------------------------------------------
+
+def test_a_long_string_is_searchable_to_its_end_and_shown_by_its_start(tmp_path):
+    service = raw_service(tmp_path, LONG)
+    assert len(LONG) > 256
+    for text in ('rejected parser', 'maxHeaderQuota', '"unexpected length; maxHeaderQuota"',
+                 'Request maxHeaderQuota'):
+        result, groups = ask(service, tmp_path, text)
+        assert (result.status, result.total) == ('ok', 1), text
+        assert result.hits[0].evidence[0].title.startswith('Request rejected')
+    assert groups['raw'].status == 'indexed'  # nothing was cut, so absence is proven
+    assert ask(service, tmp_path, 'absentword')[0].status == 'no-results'
+    assert exit_code(service, tmp_path, 'absentword') == 4
+
+
+def test_a_string_beyond_the_field_limit_is_counted_and_proves_no_absence(tmp_path):
+    service = raw_service(tmp_path, 'startword ' + 'x ' * (40 * KIB) + 'endword', LONG)
+    result, groups = ask(service, tmp_path, 'endword')
+    assert (result.status, result.total) == ('partial', 0)
+    assert groups['raw'].status == 'truncated' and groups['raw'].reason.startswith('text cut in 1 of ')
+    assert 'unchanged functions: not indexed' in groups['raw'].reason     # the older reason stays
+    assert ask(service, tmp_path, 'startword')[0].total == 1
+    assert exit_code(service, tmp_path, 'endword') == 3
+    again = SearchService(service, tmp_path / 'cache').coverage()          # read back from the stored segment
+    assert {e.group: (e.status, e.reason) for e in again}['raw'] == ('truncated', groups['raw'].reason)
+
+
+@pytest.mark.parametrize('before', [10, 300, 4090, 9000, 60_000])
+def test_a_secret_anywhere_in_the_indexed_text_hides_the_whole_string(tmp_path, before):
+    service = raw_service(tmp_path, 'w ' * (before // 2) + TOKEN + ' tailword')
+    for text in (TOKEN, 'tailword'):
+        assert ask(service, tmp_path, text)[0].total == 0
+    result, _groups = ask(service, tmp_path, 'redacted')
+    assert any('github-token' in e.title for hit in result.hits for e in hit.evidence)
+
+
+# --- decompiled code ----------------------------------------------------------------------------------------
+
+def code_service(tmp_path, lines: int):
+    service = make_service(tmp_path / f'project-{lines}')
+    function = next(m for m in service.project.matches if m.id == 'm-mod').newer[0]
+    function.code = 'void f(void) {\n' + '  a = a + 1;\n' * lines + '  ZwQuarantineSink(a);\n}\n'
+    return service
+
+
+def test_code_that_the_view_cut_proves_no_absence(tmp_path):
+    result, groups = ask(code_service(tmp_path, 20_000), tmp_path, 'ZwQuarantineSink')
+    assert (result.status, result.total) == ('partial', 0)
+    assert groups['fn'].status == 'truncated' and groups['fn'].reason.startswith('text cut in 1 of ')
+    result, groups = ask(code_service(tmp_path, 200), tmp_path, 'ZwQuarantineSink')
+    assert (result.status, result.total) == ('ok', 1) and groups['fn'].status == 'indexed'
+
+
+def test_the_cut_is_part_of_the_segment_identity(tmp_path):
+    """The indexed text of 20,000 lines and of 20,001 lines is the same; only the second one was cut."""
+    digests = set()
+    for extra in ('', '\nq'):
+        service = make_service(tmp_path / f'p{len(extra)}')
+        function = next(m for m in service.project.matches if m.id == 'm-mod').newer[0]
+        function.code = '\n'.join(['a'] * 20_000) + extra
+        digests.add({s.group: s.digest16 for s in builds.build_request(service).specs}['fn'])
+    assert len(digests) == 2
+
+
+def test_cut_assembly_is_no_cut_of_the_indexed_code(tmp_path):
+    service = make_service(tmp_path / 'project')
+    function = next(m for m in service.project.matches if m.id == 'm-mod').newer[0]
+    function.assembly = 'nop\n' * 20_001
+    assert ask(service, tmp_path, 'absentword')[1]['fn'].status == 'indexed'
+
+
+def test_a_long_signature_is_searchable_to_its_end(tmp_path):
+    service = make_service(tmp_path / 'project')
+    function = next(m for m in service.project.matches if m.id == 'm-mod').newer[0]
+    function.metadata['sig'] = 'int f(' + 'struct very_long_type_name * p, ' * 20 + 'zLastParameter q)'
+    result, groups = ask(service, tmp_path, 'in:signature zLastParameter')
+    assert result.total == 1 and groups['fn'].status == 'indexed'
+
+
+# --- the PE file --------------------------------------------------------------------------------------------
+
+def patched_newer(tmp_path, change):
+    service = make_service(tmp_path / 'project')
+    artifact = next(a for a in service.project.artifacts if a.side == 'newer')
+    path = service.root / artifact.relative_path
+    data = bytearray(path.read_bytes())
+    optional = struct.unpack_from('<I', data, 0x3C)[0] + 24
+    data = change(data, optional + (112 if struct.unpack_from('<H', data, optional)[0] == 0x20B else 96))
+    path.write_bytes(bytes(data))
+    artifact.sha256, artifact.size = hashlib.sha256(bytes(data)).hexdigest(), len(data)
+    return service
+
+
+def moved(index: int):
+    def change(data, directories):
+        struct.pack_into('<I', data, directories + 8 * index, 0x00F00000)
+        return data
+    return change
+
+
+@pytest.mark.parametrize(('change', 'query', 'reason'), [
+    (moved(1), 'kind:import side:newer WriteFile', 'import table not read'),
+    (moved(0), 'kind:export side:newer NewExport', 'export table not read'),
+    (lambda data, directories: data[:directories + 4], 'kind:import side:newer WriteFile',
+     'file headers not read')],
+    ids=['imports', 'exports', 'headers'])
+def test_an_unreadable_table_proves_no_absence(tmp_path, change, query, reason):
+    service = patched_newer(tmp_path, change)
+    result, groups = ask(service, tmp_path, query)
+    assert (result.status, result.total) == ('partial', 0)
+    assert groups['pe:newer'].status == 'truncated' and reason in groups['pe:newer'].reason
+    assert ask(service, tmp_path, 'absentword')[1]['pe:older'].status == 'indexed'
+    assert exit_code(service, tmp_path, query) == 3
+
+
+def test_a_file_without_imports_is_complete(tmp_path):
+    service = patched_newer(tmp_path, lambda data, _directories: bytearray(build_pe()))
+    result, groups = ask(service, tmp_path, 'kind:import side:newer WriteFile')
+    assert groups['pe:newer'].status == 'indexed' and result.status == 'no-results'
+
+
+def test_a_cut_import_list_proves_no_absence(tmp_path, monkeypatch):
+    from patchtrace.search.sources import pe
+    real = pe.inspect_pe
+
+    def cut(reader):
+        overview = real(reader)
+        return replace(overview, imports=replace(overview.imports, truncated=True))
+
+    monkeypatch.setattr(pe, 'inspect_pe', cut)
+    _result, groups = ask(make_service(tmp_path / 'project'), tmp_path, 'absentword')
+    assert groups['pe:newer'].status == 'truncated' and 'import table incomplete' in groups['pe:newer'].reason
+
+
+# --- tool output --------------------------------------------------------------------------------------------
+
+def test_a_tool_that_kept_only_part_of_its_output_proves_no_absence(tmp_path):
+    items = [string('newer', 's1', 'f-new-1', 1)]
+    whole = Port(dict([pair('floss', 'newer', strings=items)]))
+    part = Port(dict([pair('floss', 'newer', strings=items, truncated=True)]))
+    assert (spec(whole, 'tool:floss:newer').partial, spec(part, 'tool:floss:newer').partial) == (False, True)
+
+
+def test_a_stored_prefix_of_a_tool_string_is_counted_as_cut():
+    base = string('newer', 's1', 'f-new-1', 1)
+    whole = base.model_copy(update={'display_value': 'a' * 253, 'length': 253})
+    cut = base.model_copy(update={'display_value': 'a' * 253 + '...', 'length': 300})
+    dots = base.model_copy(update={'display_value': 'a' * 247 + '...', 'length': 250})
+    port = Port(dict([pair('floss', 'newer', strings=[whole, cut, dots])]))
+    found = {doc.text_title: doc.cut for doc in spec(port, 'tool:floss:newer').documents()}
+    assert found == {whole.display_value: False, cut.display_value: True, dots.display_value: False}
+
+
+# --- the segment and the panel ------------------------------------------------------------------------------
+
+def test_a_gap_is_kept_with_the_segment(tmp_path):
+    docs = [SegmentDoc('string', None, '', 'a', 0, text_title='a'), SegmentGap('import table not read'),
+            SegmentDoc('string', None, '', 'b', 1, text_title='b' * 200)]
+    info = build_segment(tmp_path, 'raw', '0' * 16, docs, ('text',), limits=SearchLimits(field_bytes=100))
+    assert (info.docs, info.truncated) == (2, True)
+    assert info.gaps == 'import table not read; text cut in 1 of 2 documents'
+    with open_segment(info.path) as segment:
+        assert segment.info == info
+
+
+def test_the_panel_names_the_incomplete_group(tmp_path):
+    entry = CoverageEntry(group='raw', kinds=('string',), status='truncated', docs=3,
+                          reason='text cut in 1 of 3 documents')
+    result = SearchResult(status='partial', coverage=(entry,))
+    state = panel_state(has_project=True, query='zz', result=result)
+    assert state.text == ("No results for 'zz', but the index is incomplete: raw (text cut in 1 of 3 "
+                          'documents). This does not show the text is absent from the binary.')

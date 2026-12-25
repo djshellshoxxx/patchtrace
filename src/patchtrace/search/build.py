@@ -87,7 +87,9 @@ def _existing(directory: Path, spec: SourceSpec) -> SegmentInfo | None:
 
 
 def _indexed(spec: SourceSpec, info: SegmentInfo) -> CoverageEntry:
-    return _entry(spec, 'truncated' if info.truncated else 'indexed', info=info)
+    """A group that lacks text (cut, or never read) is `truncated`: its reason says what is missing."""
+    reason = '; '.join(part for part in (info.gaps, spec.reason) if part)
+    return _entry(spec, 'truncated' if info.truncated or spec.partial else 'indexed', reason, info)
 
 
 def _on_disk(directory: Path, spec: SourceSpec) -> CoverageEntry:

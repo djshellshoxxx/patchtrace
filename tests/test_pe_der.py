@@ -52,6 +52,21 @@ def test_time_decodes_to_iso(encoded, expected):
     assert decode_time(parse(encoded)) == expected
 
 
+@pytest.mark.parametrize('text', [b'20260308231135.268Z', b'20260308231135.1Z', b'20260308231135.000000000001Z'],
+                         ids=['millis', 'tenths', 'long'])
+def test_generalized_time_fraction_is_read_to_the_second(text):
+    assert decode_time(parse(tlv(0x18, text))) == '2026-03-08T23:11:35Z'
+
+
+@pytest.mark.parametrize('encoded', [
+    tlv(0x18, b'20260308231135.Z'), tlv(0x18, b'20260308231135.270Z'), tlv(0x18, b'20260308231135.0Z'),
+    tlv(0x18, b'20260308231135,5Z'), tlv(0x18, b'20260308231135.2x8Z'), tlv(0x18, b'20260308231135.5'),
+    tlv(0x18, b'202603082311.5Z'), tlv(0x17, b'260308231135.5Z')],
+    ids=['no-digits', 'trailing-zero', 'only-zero', 'comma', 'letters', 'no-z', 'no-seconds', 'utc-time'])
+def test_time_refuses_fractions_rfc3161_does_not_allow(encoded):
+    assert decode_time(parse(encoded)) is None
+
+
 @pytest.mark.parametrize('encoded', [tlv(0x17, b'2402301230Z'), tlv(0x17, b'240230123045Z'), tlv(0x18, b'abcdefghijklmnopZ'),
                                      tlv(0x17, b'240229123045+0100'), octets(b'x')],
                          ids=['short', 'feb30', 'letters', 'offset', 'not-time'])

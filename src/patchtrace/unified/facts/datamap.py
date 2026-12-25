@@ -6,14 +6,15 @@ newer one) seen by one function pair r: `mapped`, `unmapped` (no evidence either
 proof) or `conflict` (a target maps elsewhere: a semantic delta); data targets add `string` (both defined strings with
 different content).
 
-Function targets are mapped by (i) a `matched` row of tier A or M (`pairs`), (ii) two imports with the same key,
-(iii) two thunks whose targets are mapped, (iv) two bodies with equal `h0` that sit at the same RVA or are the consensus
-of the call operands of other matched pairs. Data targets are mapped by (a) two defined strings with equal SHA-256,
-unique per side, (b) the bidirectional consensus of the data operands of OTHER matched pairs with equal `h1`, (c) a
-region shift: a single-use datum between neighbours that moved by the same displacement within one section, (d) the PE
-header region, which does not shift. A consensus that points elsewhere is a `conflict`: the patched function of a
-swapped global is a dissenter, the innocent ones keep their mapping. Identical artifacts (X vs X) map every address to
-itself.
+Function targets are mapped by (i) a `matched` row of tier A or M (`pairs`; not a look-alike pair that the
+call graph derived from the very row under judgment, see `rests_on`), (ii) two imports with the same key,
+(iii) two thunks whose targets are mapped, (iv) two bodies with equal `h0` that sit at the same RVA or are the
+consensus of the call operands of other matched pairs. Data targets are mapped by (a) two defined strings with
+equal SHA-256, unique per side, (b) the bidirectional consensus of the data operands of OTHER matched pairs
+with equal `h1`, (c) a region shift: a single-use datum between neighbours that moved by the same displacement
+within one section, (d) the PE header region, which does not shift. A consensus that points elsewhere is a
+`conflict`: the patched function of a swapped global is a dissenter, the innocent ones keep their mapping.
+Identical artifacts (X vs X) map every address to itself.
 
 Consensus (A-30, p15, and the review amendments of 05 s2.7 rules 3 and 4(b)). The raw consensus of a datum is the
 partner voted by a strict majority of its voters, with at least two voters (none when the datum is incomplete, L-40).
@@ -45,16 +46,18 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence, Set
 
+from ..ir import schema
 from ..ir.operands import VK_ADDRESS
-from ..ir.reader import IrReader
+from ..ir.reader import IrReader, RefRow
 from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
 from .fnview import FnView
 
 MAPPED, UNMAPPED, CONFLICT, STRING = 'mapped', 'unmapped', 'conflict', 'string'
 KIND_THUNK = 1
 MAX_THUNK_DEPTH = 4
+MAX_SAME_CODE_ROUNDS = 8     # look-alike pairs proven through look-alike callees, one call level per round
 
 Voter = tuple[int, int]
 Section = tuple[int, int]
@@ -124,7 +127,8 @@ class _Votes:
 class TargetMap:
     def __init__(self, older: IrReader, newer: IrReader, pairs: Iterable[tuple[int, int]], *,
                  older_sections: Sequence[Section] = (), newer_sections: Sequence[Section] = (),
-                 identical: bool = False, limits: UnifiedLimits = DEFAULT_LIMITS, budget: Budget | None = None):
+                 identical: bool = False, call_pairs: Mapping[Voter, Voter | None] | None = None,
+                 limits: UnifiedLimits = DEFAULT_LIMITS, budget: Budget | None = None):
         self.older, self.newer, self.identical, self.limits = older, newer, identical, limits
         self.budget = budget or Budget()
         self.sections = {'older': tuple(sorted(older_sections)), 'newer': tuple(sorted(newer_sections))}
@@ -134,6 +138,9 @@ class TargetMap:
             if o not in self.pair_old and n not in self.pair_new:     # a contradictory row never maps anything
                 self.pair_old[o], self.pair_new[n] = n, o
         self.limits_hit: set[str] = set()
+        self._contradicted: set[Voter] = set()
+        self._derived = {} if identical else self._look_alikes(call_pairs or {})
+        self._resting = {pair: anchor for pair, anchor in self._derived.items() if anchor is not None}
         self._votes = _Votes(limits.l40_data_pairs, limits.l40_votes_kept)
         self._consensus_cache: dict[tuple, int | None] = {}
         self._blocked_cache: dict[tuple, bool] = {}
@@ -146,6 +153,99 @@ class TargetMap:
             self._collect_votes(self.budget)
         if self._votes.capped:
             self.limits_hit.add('datamap-cap')
+        if self._derived:
+            self._check_look_alikes()
+
+    # --- pairs derived from calls (rule 5(i), 2026-12-24) ---------------------------------------------------
+
+    def _look_alikes(self, call_pairs: Mapping[Voter, Voter | None]) -> dict[Voter, Voter | None]:
+        """The pairs of `call_pairs` (tier A from the call graph alone -> their only anchor, if there is just
+        one) whose masked body `h1` is not unique in both images: which look-alike is meant was read off the
+        calls."""
+        if not call_pairs:
+            return {}
+        tables = self.older.functions, self.newer.functions
+        self.budget.tick(sum(table.n for table in tables))
+        counts = [Counter(table.get('h1', fid) for fid in range(table.n)) for table in tables]
+        out = {}
+        for (o, n), anchor in call_pairs.items():
+            fids = self._function('older', o), self._function('newer', n)
+            if self.pair_old.get(o) != n or None in fids:
+                continue
+            if any(c[table.get('h1', fid)] != 1 for table, c, fid in zip(tables, counts, fids, strict=True)):
+                out[(o, n)] = anchor
+        return out
+
+    def _drop_vouched(self, calls: Mapping[Voter, set[Voter]]) -> None:
+        """A pair with one anchor no longer rests on it alone when more of the other callers agree with the
+        pair than contradict it. `calls`: the aligned call targets of matched pairs with equal `h1`; a pair
+        that was itself derived from calls has no say."""
+        by_old = {pair[0]: pair for pair in self._resting}
+        by_new = {pair[1]: pair for pair in self._resting}
+        balance: Counter[Voter] = Counter()
+        for voter, targets in calls.items():
+            for target in targets:
+                for pair in {by_old.get(target[0]), by_new.get(target[1])} - {None}:
+                    if self._resting[pair] != voter:
+                        balance[pair] += 1 if pair == target else -1
+        self._resting = {pair: anchor for pair, anchor in self._resting.items() if balance[pair] <= 0}
+
+    def _check_look_alikes(self) -> None:
+        """Compare what the two functions of every look-alike pair refer to, each reference without the pair
+        itself. All mapped: the same code with the same references, so calling either of them is no change,
+        whatever the pair rests on. A conflict: the other functions say that these are two different
+        functions, so the pair is no evidence for anybody. References to other look-alike pairs count once
+        those are proven (in rounds, so the result depends on no order)."""
+        proven: set[Voter] = set()
+        for _ in range(MAX_SAME_CODE_ROUNDS):
+            left = sorted(self._derived.keys() - proven)
+            states = {pair: self._reference_states(*pair, proven) for pair in left}
+            self._contradicted = {pair for pair, found in states.items() if CONFLICT in found}
+            same = {pair for pair, found in states.items() if found <= {MAPPED}}
+            if not same:
+                break
+            proven |= same
+        self._resting = {pair: anchor for pair, anchor in self._resting.items() if pair not in proven}
+
+    def _reference_states(self, t: int, u: int, proven: Set[Voter]) -> set[str]:
+        old, new = self.older.functions, self.newer.functions
+        fo, fn = self._function('older', t), self._function('newer', u)
+        refs_old, refs_new = self.older.refs(fo), self.newer.refs(fn)
+        self.budget.tick(len(refs_old) + len(refs_new))
+        flags = (old.get('flags', fo) or 0) | (new.get('flags', fn) or 0)
+        if (flags & schema.FN_FLAGS['mask-unlocated']
+                or old.get('h1', fo) is None or old.get('h1', fo) != new.get('h1', fn)
+                or [(a.ord, a.opi, a.kind) for a in refs_old] != [(b.ord, b.opi, b.kind) for b in refs_new]):
+            return {UNMAPPED}
+        size = old.get('size', fo) or 0
+        pairs = zip(refs_old, refs_new, strict=True)
+        return {self._reference_state(t, u, size, a, b, proven) for a, b in pairs}
+
+    def _reference_state(self, t: int, u: int, size: int, a: RefRow, b: RefRow, proven: Set[Voter]) -> str:
+        if a.kind == 'stack':
+            return MAPPED                                        # no address: the masked body compares it
+        if a.kind == 'import':
+            return MAPPED if a.import_key is not None and a.import_key == b.import_key else UNMAPPED
+        if a.target is None or b.target is None:
+            return UNMAPPED
+        if a.kind == 'data':
+            return self.data_state(a.target, b.target, (t, u))
+        if 0 <= a.target - t < size and a.target - t == b.target - u:
+            return MAPPED                                        # the same place inside both functions
+        return self.function_state(a.target, b.target, (t, u), proven=proven)
+
+    def rests_on(self, t: int, u: int, voter: Voter | None) -> bool:
+        """The matched pair (t, u) says nothing about `voter` (the call graph derived it from that row alone,
+        or what its functions refer to contradicts it), and no other rule maps t to u: unknown, neither equal
+        nor changed."""
+        return self._no_evidence((t, u), voter) and self.function_state(t, u, voter) != MAPPED
+
+    def _no_evidence(self, pair: Voter, voter: Voter | None, proven: Set[Voter] | None = None) -> bool:
+        """With `proven` (while look-alike pairs are being checked) every look-alike pair outside it is no
+        evidence."""
+        if proven is not None:
+            return pair in self._derived and pair not in proven
+        return voter is not None and (pair in self._contradicted or self._resting.get(pair) == voter)
 
     # --- votes -----------------------------------------------------------------------------------------------------------
 
@@ -153,6 +253,7 @@ class TargetMap:
         """Rule 2: matched pairs with equal `h1` are aligned by their reference lists; each aligned data or call
         reference votes for the pair of its targets."""
         old_rvas, new_rvas = self.older.functions.rva_to_fid, self.newer.functions.rva_to_fid
+        calls: dict[Voter, set[Voter]] = {}
         for o, n in sorted(self.pair_old.items()):
             budget.tick()
             fo, fn = old_rvas.get(o), new_rvas.get(n)
@@ -174,8 +275,11 @@ class TargetMap:
                 elif a.kind == 'code' and a.target in old_rvas and b.target in new_rvas and \
                         a.target not in self.pair_old and b.target not in self.pair_new:
                     seen.add(('fn', a.target, b.target))         # rule 2: neither target is in a pair (A-30, p11)
+                elif a.kind == 'code' and self._resting and (o, n) not in self._derived:
+                    calls.setdefault((o, n), set()).add((a.target, b.target))
             for cls, t, u in sorted(seen):
                 self._votes.add(cls, t, u, (o, n))
+        self._drop_vouched(calls)
 
     # --- consensus (rule 3, A-30) --------------------------------------------------------------------------------------------
     # `side` is 'o' (an older datum x and its newer partners) or 'n' (the converse). Everything here is cached per datum
@@ -307,12 +411,14 @@ class TargetMap:
         fid = self._function(side, rva)
         return None if fid is None else (self.older if side == 'older' else self.newer).functions.get('h0', fid)
 
-    def function_state(self, t: int | None, u: int | None, voter: Voter | None = None, _depth: int = 0) -> str:
+    def function_state(self, t: int | None, u: int | None, voter: Voter | None = None, _depth: int = 0,
+                       proven: Set[Voter] | None = None) -> str:
         if t is None or u is None:
             return UNMAPPED                                      # an unresolved target is no evidence either way
         if self.identical:
             return MAPPED if t == u else CONFLICT
-        if self.pair_old.get(t) == u:
+        own = self._no_evidence((t, u), voter, proven)
+        if self.pair_old.get(t) == u and not own:
             return MAPPED
         key_old, key_new = self.import_key('older', t), self.import_key('newer', u)
         if key_old is not None and key_new is not None:
@@ -322,10 +428,11 @@ class TargetMap:
         target_new = self.thunk_target('newer', u) if key_new is None else None
         if (target_old is not None or target_new is not None) and _depth < MAX_THUNK_DEPTH:
             state = self.function_state(t if target_old is None else target_old, u if target_new is None else target_new,
-                                        voter, _depth + 1)
+                                        voter, _depth + 1, proven)
             if state != UNMAPPED:
                 return state
-        if t in self.pair_old or u in self.pair_new:
+        rivals = {(t, self.pair_old.get(t, u)), (self.pair_new.get(u, t), u)} - {(t, u)}
+        if rivals - self._contradicted:
             return CONFLICT                                      # a matched row pairs one of them with another function
         if key_old is not None or key_new is not None:
             return UNMAPPED                                      # an import against a function: no evidence

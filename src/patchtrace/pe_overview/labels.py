@@ -9,13 +9,15 @@ from .models import SignatureInfo
 
 NOT_SIGNED = 'Not signed'
 UNREADABLE = 'Signature present, structure unreadable'
+NOT_READ = 'Signature unknown, file headers unreadable'
 MISMATCH = 'Signature present, digest does NOT match file'
 MATCH = 'Signature present, digest matches file; trust not evaluated on this platform'
 NOT_COMPUTED = 'Signature present, digest not computed'
 MATH_OK = 'Signature present, digest matches file; signature math ok, chain not evaluated'
 MATH_FAILED = 'Signature present, signature math does NOT verify'
 WINDOWS_TRUSTED = 'embedded signature chains to a trusted root (revocation NOT checked)'
-EMBEDDED_LABELS = (NOT_SIGNED, UNREADABLE, MISMATCH, MATCH, NOT_COMPUTED, MATH_OK, MATH_FAILED, WINDOWS_TRUSTED)
+EMBEDDED_LABELS = (NOT_SIGNED, UNREADABLE, NOT_READ, MISMATCH, MATCH, NOT_COMPUTED, MATH_OK, MATH_FAILED,
+                   WINDOWS_TRUSTED)
 
 CATALOG_LABELS_BY_STATE = {
     'present_trusted_no_revocation_check': 'Catalog signature present (no revocation check)',
@@ -34,6 +36,8 @@ def embedded_label(signatures: tuple[SignatureInfo, ...], trust_status: str | No
         return NOT_SIGNED
     if any(s.digest_match is False for s in signatures):
         return MISMATCH
+    if any(s.structure == 'unread' for s in signatures):
+        return NOT_READ
     if any(s.structure != 'ok' for s in signatures):
         return UNREADABLE
     if any(s.signature_math == 'failed' for s in signatures):

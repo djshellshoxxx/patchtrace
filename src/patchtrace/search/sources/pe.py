@@ -1,7 +1,8 @@
 """Group `pe:<side>`: imports, exports and build facts of one verified artifact copy (WB1 section 7).
 
 Everything read from the file is untrusted text: it is escaped by the segment builder, and the COFF timestamp is
-labelled untrusted because the build can forge or randomise it.
+labelled untrusted because the build can forge or randomise it. A table that is there but was not read, or not
+read to its end, is a gap of the group: its names are unknown, not absent.
 """
 from __future__ import annotations
 
@@ -14,12 +15,12 @@ from patchtrace.models import Artifact
 from patchtrace.pe_overview.inspect import inspect_pe
 from patchtrace.pe_overview.models import PeOverview
 from patchtrace.search.errors import SearchError
-from patchtrace.search.segment import SegmentDoc
+from patchtrace.search.segment import SegmentDoc, SegmentGap
 from patchtrace.search.sources.base import SourceSpec, name_fields
 
 KINDS = ('import', 'export', 'build')
 TABLE_SETS = ('name', 'text')
-PE_INPUTS_VERSION = 1
+PE_INPUTS_VERSION = 2  # 2: unread tables are gaps of the segment
 
 
 class PeLoader:
@@ -77,10 +78,31 @@ def _entries(overview: PeOverview) -> list[tuple[str, str, str]]:
     return sorted(set(rows))
 
 
-def _documents(loader: PeLoader, side: str) -> Iterable[SegmentDoc]:
+def _gaps(overview: PeOverview) -> Iterable[SegmentGap]:
+    """The parts of the file whose text this group should hold and does not."""
+    codes = {w.code for w in overview.warnings}
+    if overview.data_directories is None or 'optional_header_truncated' in codes:
+        yield SegmentGap('file headers not read')
+    elif overview.sections is None:
+        yield SegmentGap('section table not read')
+    for title, name, found in (('import', 'Import', overview.imports),
+                               ('export', 'Export', overview.exports)):
+        directory = overview.directory(name)
+        if found is None and directory is not None and directory.present:
+            yield SegmentGap(f'{title} table not read')
+        elif found is not None and found.truncated:
+            yield SegmentGap(f'{title} table incomplete')
+    if codes & {'debug_unparseable', 'internal_error_debug'}:
+        yield SegmentGap('debug directory not read')
+    if 'name_truncated' in codes:
+        yield SegmentGap('a name is cut')
+
+
+def _documents(loader: PeLoader, side: str) -> Iterable[SegmentDoc | SegmentGap]:
     overview = loader.overview(side)
     if overview is None:
         raise SearchError('PT-SEARCH-SOURCE', 'the PE file could not be read for the search index', recoverable=True)
+    yield from _gaps(overview)
     for ref, (kind, label, owner) in enumerate(_entries(overview)):
         if kind == 'build':
             yield SegmentDoc(kind, side, owner[:64], label, ref, text_title=owner, text_body=label.split(': ', 1)[1])
