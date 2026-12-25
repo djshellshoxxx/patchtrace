@@ -4,6 +4,7 @@ the preview can be built on a worker thread. The `ui.py` dialog only binds widge
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 
 from ..models import ComparisonProject
@@ -40,6 +41,13 @@ UNAVAILABLE = {
     'leads': 'Not available: no leads were generated.'}
 
 
+def cap_preview(raw: bytes) -> str:
+    """The preview of a file's UTF-8 bytes: all of them, or the first 200 KiB and the note."""
+    if len(raw) <= PREVIEW_LIMIT:
+        return raw.decode('utf-8')
+    return raw[:PREVIEW_LIMIT].decode('utf-8', 'ignore') + f'\n\n{PREVIEW_NOTE}\n'
+
+
 @dataclass(frozen=True)
 class SectionRow:
     key: str
@@ -55,6 +63,12 @@ def _count(value) -> int:
         return 0
     rows = getattr(value, 'rows', None) or getattr(value, 'builds', None)
     return len(rows) if rows is not None else (len(value) if isinstance(value, tuple) else 1)
+
+
+def _note_key(note: str) -> str:
+    """The section a producer's note is about: `adapters` writes `<section key>: ...` or `<section key> (origin): ...`."""
+    match = re.match(r'([a-z_]+)(?: \([^()]*\))?: ', note)
+    return match[1] if match and match[1] in SECTION_LABELS else ''
 
 
 class ExportViewModel:
@@ -135,8 +149,15 @@ class ExportViewModel:
                        include_ordinal_index=include_ordinal_index)
 
     def sections_for_export(self) -> SectionInputs:
-        keep = {row.key for row in self.section_rows() if row.checked}
-        return replace(self._sections, **{key: None for key in SECTION_LABELS if key not in keep})
+        """The ticked sections. An unticked one leaves with its notes and its cut, and is named with its record count."""
+        rows = self.section_rows()
+        cut = {t.section: t.omitted_count for t in self._sections.truncated}
+        left_out = {row.key: row.count + cut.get(row.key, 0) for row in rows if row.enabled and not row.checked}
+        return replace(self._sections, **{row.key: None for row in rows if not row.checked},
+                       truncated=tuple(t for t in self._sections.truncated if t.section not in left_out),
+                       unknowns=tuple(u for u in self._sections.unknowns if _note_key(u) not in left_out),
+                       excluded=tuple(left_out.items()),
+                       evidence_rows=() if 'engine_evidence' in left_out else self._sections.evidence_rows)
 
     def export_kwargs(self, **choices) -> dict:
         """Keyword arguments for `ProjectService.export_report` (the dialog adds format and destination)."""
@@ -148,19 +169,17 @@ class ExportViewModel:
 
     def preview(self, format: str = 'md', *, generated_at: str | None = None, **choices) -> str:
         """Plain text of the file as it would be written, capped at 200 KiB with a note (never rich text)."""
-        from ..reports import _render, _snapshot
+        from ..reports import MAX_REPORT_BYTES, _render, _snapshot
         chosen = self.options(**choices)
-        snapshot = _snapshot(self.project, chosen.include_code, chosen.include_notes, None, None)
+        snapshot = _snapshot(self.project, chosen.include_code, chosen.include_notes, None, None,
+                             chosen.profile.name == 'share')
         if chosen.report_version == 1:
             full = _render(snapshot, format)
         else:
             full = render_v2(self.project, format, snapshot, include_code=chosen.include_code,
                              include_notes=chosen.include_notes, sections=self.sections_for_export(),
-                             profile=chosen.profile, generated_at=generated_at)[0]
-        raw = full.encode('utf-8', 'replace')
-        if len(raw) <= PREVIEW_LIMIT:
-            return full
-        return raw[:PREVIEW_LIMIT].decode('utf-8', 'ignore') + f'\n\n{PREVIEW_NOTE}\n'
+                             profile=chosen.profile, generated_at=generated_at, max_bytes=MAX_REPORT_BYTES)[0]
+        return cap_preview(full.encode('utf-8', 'replace'))
 
     @staticmethod
     def error_text(code: str) -> str:

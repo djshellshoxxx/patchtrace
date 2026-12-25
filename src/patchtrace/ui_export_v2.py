@@ -9,8 +9,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from itertools import pairwise
+from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -22,11 +23,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import export_job, reports
 from .gui.qt.labels import PlainLabel
 from .report2 import export_vm
 from .tooltips import apply_tooltips
 
 FIRST_ROW = 2   # directly after the Format and Destination rows
+DEBOUNCE_MS = 150
+POLL_MS = 30
 
 
 def attach(dialog: QDialog, form: QFormLayout, project, sections, refresh: Callable[[], None]) -> None:
@@ -61,6 +65,7 @@ def attach(dialog: QDialog, form: QFormLayout, project, sections, refresh: Calla
     dialog.contract.currentIndexChanged.connect(lambda index: choose(dialog.vm.set_contract, index))
     dialog.profile.currentIndexChanged.connect(lambda index: choose(dialog.vm.set_profile, index))
     dialog.sections_list.itemChanged.connect(toggle)
+    dialog.preview_state = Preview(dialog)
     show(dialog)
 
 
@@ -136,3 +141,111 @@ def report_sections(service, log: Callable[[str], None]):
     except Exception as exc:  # noqa: BLE001 - the dialog still opens and report v1 is unaffected
         log(f'Export sections unavailable: {type(exc).__name__}')
         return None
+
+
+class Preview(QObject):
+    """One build per dialog state, off the GUI thread: debounced, superseded results dropped, capped on screen.
+
+    Write stays disabled until the shown text is the current state's build; `accept` writes those bytes."""
+
+    def __init__(self, dialog: QDialog):
+        super().__init__(dialog)
+        self.dialog = dialog
+        self.builds = export_job.LatestBuild()
+        self.wanted = self.built = None  # state key of the dialog; (state key, RenderedReport | None)
+        self.debounce, self.poll = QTimer(self), QTimer(self)
+        self.debounce.setSingleShot(True)
+        self.debounce.setInterval(DEBOUNCE_MS)
+        self.debounce.timeout.connect(self._submit)
+        self.poll.setInterval(POLL_MS)
+        self.poll.timeout.connect(self._collect)
+        dialog.finished.connect(self.stop)
+
+    @property
+    def settled(self) -> bool:
+        return self.built is not None and self.built[0] == self.wanted
+
+    def key(self) -> tuple:
+        dialog = self.dialog
+        return (dialog.format.currentText(), dialog.code.isChecked(), dialog.notes.isChecked(),
+                dialog.selection.isChecked(), dialog.vm.contract_index, dialog.vm.profile_index,
+                tuple(row.key for row in dialog.vm.section_rows() if row.checked))
+
+    def build(self) -> Callable[[], reports.RenderedReport]:
+        """The render of the current state, bound to plain values so that no widget leaves this thread."""
+        dialog = self.dialog
+        if self.settled and self.built[1] is not None:
+            rendered = self.built[1]
+            return lambda: rendered
+        project, format, options = dialog.project, dialog.format.currentText(), dialog.options()
+        return lambda: reports.render_report(project, format, **options)
+
+    def request(self) -> None:
+        key = self.key()
+        if key == self.wanted:
+            return
+        self.wanted, self.built = key, None
+        self.dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+        self.dialog.preview.clear()
+        self.dialog.preview.setPlaceholderText('Building preview…')
+        self.dialog.error.clear()
+        self.builds.cancel()
+        self.debounce.start()
+
+    def stop(self, *_) -> None:
+        self.debounce.stop()
+        self.poll.stop()
+        self.builds.cancel()
+
+    def _submit(self) -> None:
+        try:
+            self.builds.submit(self.wanted, self.build())
+        except Exception as exc:  # noqa: BLE001 - shown like any other refusal
+            self._show(None, str(exc))
+            return
+        self.poll.start()
+
+    def _collect(self) -> None:
+        done = self.builds.poll()
+        if done is None:   # `request` cancels, so a finished build is always the wanted state's
+            return
+        self.poll.stop()
+        self._show(done[1], done[2])
+
+    def _show(self, rendered: reports.RenderedReport | None, error: str) -> None:
+        self.built = (self.wanted, rendered)
+        self.dialog.preview.setPlaceholderText('')
+        if rendered is None:
+            self.dialog.error.setText(error)
+            return
+        self.dialog.preview.setPlainText(export_vm.cap_preview(rendered.content))
+        self.dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
+
+
+def export_report(window, dialog_class: type[QDialog]) -> None:
+    """The Export action: review in the dialog, then write the reviewed build as a cancellable window job."""
+    selected = [item.data(Qt.ItemDataRole.UserRole) for item in window.findings_list.selectedItems()]
+    opened = window._guard(lambda: export_job.opened_snapshot(window.service))
+    if opened is None:
+        return
+    project, snapshot = opened
+    dialog = dialog_class(project, window.service.root, selected, window,
+                          report_sections(window.service, window.logs.appendPlainText), window._enrichment_export())
+    accepted = dialog.exec() == QDialog.DialogCode.Accepted
+    dialog.deleteLater()
+    if not accepted:
+        return
+    output = Path(dialog.destination.text())
+    write = window._guard(lambda: export_job.prepare_write(
+        window.service, project, snapshot, output, dialog.preview_state.build()))
+    if write is None:
+        return
+
+    def done(manifest):
+        if manifest is None:
+            window.job_label.setText('Cancelled · report not written')
+            window.logs.appendPlainText('Export cancelled; the destination was not changed.')
+        else:
+            window.statusBar().showMessage(f'Report written: {output}')
+            window.logs.appendPlainText(f'Export: {output}')
+    window.start_job('Writing report', write, done)

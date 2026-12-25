@@ -180,9 +180,135 @@ says "not stated by the vendor", which was false when a source stated a value th
 context unknowns. Whole lines are listed while the 4096 cap leaves room, then the exact number left out, so the
 limitation still ends every record. No report schema or layout changes.
 
-### A-6: changed inputs and retained disputes in leads (2026-12-24)
+### A-6: notes off means no analyst free text (2026-12-24)
+
+`include_notes = false` (the choice of the analyst in v1 and v2, forced by the `share` profile) covers every place where
+the analyst typed free text: annotations (notes, bookmarks, correction records), `analyst_conclusion`, and the reason of
+a manual correction. The reason is also stored as `FunctionMatch.reason`, so `matches[].reason` of a match with
+`manual: true` is exported as the fixed text `analyst correction (reason withheld)`. `manual`, `quality`, `category` and
+the review state stay: a reader sees that the pairing is a correction, not why. The reason of a match that is not manual
+is an import's note (tool text) and stays. This is the one intended change of v1 bytes, and only for a project that has a
+correction and is exported without notes. The project name and the file names of the two binaries are not notes; they stay
+in every report.
+
+### A-7: one credential rule set (2026-12-24)
+
+The report and the log redactor share `diagnostics.redact_credentials(text, marker, style=...)`; there is no second list.
+The bare shapes are the same for every text: URL userinfo, `--password x`, SAS `sig=` values, GitHub, AWS, `sk-`, Slack and
+JWT values. Header and assignment rules depend on the kind of text, because the log rule hides the rest of the line and a
+report is prose about code:
+
+- `log`: unchanged, whole header values.
+- `prose` (names, notes, conclusions, reasons, findings, errors): `Authorization` with a scheme or a value of credential
+  length, `Cookie` with `name=value` pairs, `api_key`, `access_key`, `secret_key`, `access_token`, `password` and `secret`
+  with any value, `token=value` without a space, `token` with a quoted value or one of 16 or more characters. A comparison
+  (`==`), a function call (`token = OpenProcessToken(...)`), a printf placeholder (`password=%s`) and a sentence ("Missing
+  stack cookie: the ...") stay.
+- `code` (function code, assembly, evidence text): only a string literal, a value inside a literal, or `key=value`
+  without a space. Everything else stays byte for byte.
+
+A hidden value is written as `[REDACTED]`, which `redaction.rules_applied.credential` counts; an address with userinfo is
+written as `[CREDENTIAL URL REDACTED]` as a whole. Redaction works on patterns and is best effort: a secret that has none
+of these forms stays.
+
+### A-8: a local path leaves no part of a name (2026-12-24)
+
+`path_redaction.redact_paths` (pure, no Qt) replaces the two path patterns of `reports.py`. It writes one
+`[PATH REDACTED]` for a whole path: drive (`C:\`, `C:/`, `C:x\y`), UNC (`\\server\share`, `//server/share/x`), `\\?\`
+and `\??\`, `\Users\...` and `\Device\HarddiskVolumeN\...`, POSIX, `~/`, `./`, environment forms (`%X%\`, `$X/`,
+`${X}/`, `$env:X\`), `user@host:/path`, `file:`, `smb:`, `nfs:`, `afp:`, `ssh:` and `sftp:` addresses. Where a path ends is
+decided in this order: a closing quote; a known file extension with no separator after it; the next separator on the line
+(a folder name has spaces, apostrophes, `&`, `-`, commas and brackets); the words after a last folder without extension
+that still look like a name. The sentence after the path stays.
+
+Not a path, so it stays: a web address (`http`, `https`, `hxxp`, `ftp`, `ws`, `git`, or a host name with a public suffix), a
+registry key, an NT object name, `n /= 2`, `and/or`, `/GS`. A drive path inside a web address is removed, the address stays.
+
+Limits, stated instead of hidden: in the `local` profile an unquoted folder without extension can keep lower-case words that
+follow `and`, `of`, `for`, `in` or a comma (`C:\x\Reports for contoso`), because the same words can be the sentence. In the
+`share` profile an unquoted path without extension therefore takes the rest of its line, and relative paths with
+separators (`Contoso\case\x.dll`, `src/net/x.c`, also `DOMAIN\user`) are removed as well; the row "Local paths" of the
+readable report says so. `interpretations[].endpoint` is `[URL REMOVED]` in `share`, because it can name a private host.
+Code, assembly and evidence text keep their paths (7.3), and so does advisory text, which quotes a vendor.
+
+A correction record inside `annotations[].text` is redacted field by field, so it stays valid JSON.
+
+v1 reports use the same rules (`local`). Their bytes change only where the old patterns left a part of a path or removed a
+web address.
+
+### A-9: the `urls` choice covers the whole report (2026-12-24)
+
+Before A-8 every web address of the snapshot was removed by accident, so `urls` was visible only in `advisories[].url_text`.
+`defanged` and `removed` now apply to every string that an analyst or a tool wrote: findings, notes, reasons, errors,
+optional sections and `unknowns`. Code, evidence text and advisory text keep theirs, and the row "Web addresses" says so. The
+optional sections and `unknowns` also pass the rules of A-7 and A-8, and `rules_applied` counts the markers of all of them.
+
+### A-10: "left out by choice" is not "none" (2026-12-24)
+
+A section that holds data but was unticked in the Export dialog reaches `build_report` as `SectionInputs.excluded` (key and
+number of stored records, including those a cap cut). `unknowns` then says `<section> left out by choice; the project holds
+N record(s).` in place of the sentence for a section without data, and the section's own notes and `truncated` record
+leave with it. Unticking Symbols now has an effect: the section is not rebuilt from the run, and the symbol keys of
+`analysis_runs[].settings` (mode, staged PDB names, input digest, launcher version, download consent) are left out too.
+The command line has no option to leave out a section. The contract fields do not change.
+
+### A-11: the selection and the row caps are visible (2026-12-24)
+
+- "Only selected findings" (`finding_ids`) keeps an annotation on an evidence record that is itself in the report, in v1
+  and v2. A bookmark on evidence that no selected finding cites leaves with that evidence.
+- `engine_evidence` holds the rows of the exported matches only, filtered before the 2000-row cap. `unknowns` states the
+  selection: findings and matches in the report, engine evidence rows left out, and the sections that ignore it.
+- A section above its cap is named with "N of M rows are left out" in the front matter of Markdown and HTML and beside the
+  section itself; `truncated` was visible only in the JSON appendix.
+- Match ids are random, so the first 2000 evidence rows were a random part. Above the cap contested rows are kept first,
+  then by match id; the kept rows stay in their order, and the section's `limitations` gives the shown and the total number
+  of rows per verdict. Reports below the cap do not change.
+
+### A-12: a large project gets a report (2026-12-24)
+
+Section 7.3 item 6 caps `matches` at 10000 rows, and 7.6 caps a report at 20 MiB; the first cap was never applied. In v2:
+
+- At most 10000 matches are exported. When the JSON form without function code is still larger than 20 MiB, the match list is
+  shortened until it fits. The JSON size decides for all three formats, so they hold the same rows.
+- Kept first: corrected matches, then reviewed or annotated ones, matches a finding cites, contested ones, other changed
+  ones (by the rank of the exported ranking when there is one) and unchanged ones; ties by id. The kept matches are written
+  in id order. Ranking entries and evidence rows of a match that left go with it. Each cut has its `truncated` record.
+- Markdown and HTML leave out the JSON appendix when the report would exceed 20 MiB with it, say so, and point to the JSON
+  format.
+- A report with function code is not shortened below 10000 matches: `PT-EXPORT-SIZE` refuses it and names the export
+  without function code.
+
+v1 is unchanged except for the text of its refusal, which now names Report v2. Measured on synthetic projects (4 shared
+cores): 10,000 pairs, all three v2 formats written in 3 to 4 s (13.3, 15.3 and 3.3 MiB); 16,000 pairs, all three written in
+5 s with 6000 matches left out, v1 refused. The 2 s of 7.6 are not reached.
+
+### A-13: the command line exports the stored ranking (2026-12-24)
+
+`patchtrace export` passes the current ranking of the default profile (`pipeline.load_default`, with the profile name and
+digest) to v1 and v2, as the desktop does; before, `change_ranking` was always null there. A ranking that is stale, computed by
+an older algorithm, incomplete, unreadable or made with other settings is not exported. The reason goes to the `warnings`
+of the command output (v1 has no field for it) and in v2 also to `unknowns`. A v2 report without `change_ranking`, from any
+caller, says `Change ranking not included: no current ranking was supplied to this export.` The command only reads: it does
+not create the enrichment tables.
+
+### A-14: changed inputs and retained disputes in leads (2026-12-24)
 
 When the stored PIL result is stale, the `leads` line of `unknowns` (A-4) names the changed inputs in the words that
 `patchtrace pilot leads` and the dock use. A lead whose CVE has a retained vendor dispute states it beside the gate in
 its own statement, because a reader can meet one lead without the CVE record. The gate itself does not change. No
 report schema or layout changes.
+
+### A-15: the Export dialog builds off the GUI thread and writes what it showed (2026-12-24)
+
+- The dialog renders one report in memory per state of its choices, on a worker thread, after a short debounce. The
+  build of a superseded state, and of a closed dialog, is stopped and its result discarded. The build thread is not a
+  daemon: the process does not finalize the interpreter while it still runs.
+- The preview shows the first 200 KiB of that build followed by the section 8 note. Write stays disabled until the
+  shown build matches the current choices; a refusal (for example `PT-EXPORT-SIZE`) is shown in its place.
+- Write publishes the bytes of that build, so the file equals the preview up to the cap and `generated_at` is the time
+  of the build. The attention ranking is given to the dialog when it opens, so both contain it.
+- Before writing, the owning thread reloads and verifies the committed snapshot and applies the destination checks. If
+  the snapshot is not the one the dialog opened on, nothing is written and the dialog's caller says so.
+- Writing is a cancellable job. Cancel before the replace step removes the staging file and leaves the destination as
+  it was. `render_report` and `write_report` in `reports.py` are the two halves of `export_project`; report content,
+  redaction and the CLI are unchanged.

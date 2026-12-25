@@ -4,7 +4,6 @@ from __future__ import annotations
 import html
 import json
 import os
-import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -42,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import ui_export_v2, ui_profiles
+from . import backup_job, ui_export_v2, ui_profiles
 from .acquisition import quarantine, winbindex
 from .acquisition.contracts import AUTHENTICITY_NOTE, AcquisitionError, validate_file_name
 from .acquisition.transport import BLOB_SUFFIX, METADATA_HOST, SYMBOL_HOST, AcquisitionConsent, Transport
@@ -58,7 +57,6 @@ from .offline_bundle import inspect_offline_bundle, install_offline_bundle
 from .persistence import creation_directory_available
 from .providers import ProviderConfig
 from .raw_view import SCOPES
-from .reports import export_project
 from .representations import DEFAULT_PAGE_SIZE, Representation
 from .runtime_discovery import (
     bundle_config,
@@ -1405,12 +1403,12 @@ class CorrectMatchDialog(QDialog):
 
 
 class ExportDialog(QDialog):
-    def __init__(self, project, root, selected_ids, parent=None, sections=None):
+    def __init__(self, project, root, selected_ids, parent=None, sections=None, enrichment=None):
         super().__init__(parent)
         self.project = project
         self.root = root
         self.selected_ids = selected_ids
-        self.enrichment = None
+        self.enrichment = enrichment
         self.setWindowTitle('Export report · review exact preview')
         self.resize(880, 700)
         layout = QVBoxLayout(self)
@@ -1477,16 +1475,7 @@ class ExportDialog(QDialog):
                     enrichment=self.enrichment)
 
     def refresh_preview(self, *_):
-        try:
-            with tempfile.TemporaryDirectory(prefix='patchtrace-preview-') as directory:
-                output = Path(directory) / ('preview.' + self.format.currentText())
-                export_project(self.project, self.format.currentText(), output, **self.options())
-                self.preview.setPlainText(output.read_text(encoding='utf-8'))
-            self.error.clear()
-            self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
-        except Exception as exc:
-            self.error.setText(str(exc))
-            self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+        self.preview_state.request()
 
     def accept(self):
         if not self.destination.text().strip():
@@ -1899,15 +1888,25 @@ class MainWindow(QMainWindow):
             self._guard(lambda: self.set_service(ProjectService.open(Path(path))))
 
     def backup_project(self):
-        if not self.service:
+        if not self.service or self.worker:
             return
         parent = QFileDialog.getExistingDirectory(self, 'Choose parent directory for a new project backup')
-        if parent:
-            destination = Path(parent) / f'patchtrace-backup-{time.strftime("%Y%m%d-%H%M%S")}'
-            result = self._guard(lambda: self.service.backup(destination))
-            if result is not None:
+        if not parent:
+            return
+        destination = Path(parent) / f'patchtrace-backup-{time.strftime("%Y%m%d-%H%M%S")}'
+        # The SQLite connection stays on this thread; the job reads through its own, with editing off.
+        write = self._guard(lambda: self.service.prepare_backup(destination))
+        if write is None:
+            return
+
+        def done(result):
+            if result is None:
+                self.job_label.setText('Cancelled · backup stopped')
+                self.logs.appendPlainText('Backup cancelled; no backup was published.')
+            else:
                 self.logs.appendPlainText(f'Backup: {result}')
                 self.statusBar().showMessage(f'Backup created: {result}')
+        self.start_job('Backing up project', lambda cancel, event: backup_job.run(write, cancel, event), done)
 
     def undo_match_correction(self):
         if not self.service:
@@ -3004,20 +3003,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage('Setup saved. Run comparison to analyze the selected pair.')
 
     def export_report(self):
-        if not self.project:
-            return
-        selected = [item.data(Qt.ItemDataRole.UserRole) for item in self.findings_list.selectedItems()]
-        dialog = ExportDialog(self.project, self.service.root, selected, self,
-                              ui_export_v2.report_sections(self.service, self.logs.appendPlainText))
-        dialog.enrichment = self._enrichment_export()
-        dialog.refresh_preview()
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            output = Path(dialog.destination.text())
-            result = self._guard(lambda: self.service.export_report(dialog.format.currentText(), output,
-                                                       **dialog.options()))
-            if result is not None:
-                self.statusBar().showMessage(f'Report written: {output}')
-                self.logs.appendPlainText(f'Export: {output}')
+        if self.project and not self.worker:
+            ui_export_v2.export_report(self, ExportDialog)
 
     def show_help(self):
         text_dialog(self, 'PatchTrace workflow and dependency setup', WORKFLOW_HELP_TEXT)

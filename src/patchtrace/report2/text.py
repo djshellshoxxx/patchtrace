@@ -22,13 +22,14 @@ URL_MODES = ('text', 'defanged', 'removed')
 
 _SURROGATE = re.compile('[\ud800-\udfff]')
 _BIDI = re.compile('[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\u061c]')
+_NOT_PLAIN, _NOT_PLAIN_VERBATIM = re.compile(r'[^\x20-\x7e]'), re.compile(r'[^\x20-\x7e\n\t]')  # only these can be unsafe
 _UNSAFE = frozenset({'Cc', 'Cf', 'Zl', 'Zp'})
 _ID = re.compile('[a-z0-9-]{1,64}')
 _MD_SPECIAL = re.compile(r'([\\`*_{}\[\]()#+.!|>~:@/=-])')
 
 
-def _is_unsafe(char: str, verbatim: bool) -> bool:
-    return unicodedata.category(char) in _UNSAFE and not (verbatim and char in '\n\t')
+def _shown(match: re.Match) -> str:
+    return '?' if unicodedata.category(match.group()) in _UNSAFE else match.group()
 
 
 def neutralize(value: str, *, verbatim: bool = False) -> str:
@@ -37,9 +38,7 @@ def neutralize(value: str, *, verbatim: bool = False) -> str:
     if verbatim:
         value = value.replace('\r\n', '\n')
     value = _BIDI.sub(lambda m: f'<U+{ord(m.group()):04X}>', value)
-    if value.isascii() and value.isprintable():
-        return value
-    return ''.join('?' if _is_unsafe(c, verbatim) else c for c in value)
+    return (_NOT_PLAIN_VERBATIM if verbatim else _NOT_PLAIN).sub(_shown, value)
 
 
 def normalize_text(value: str, *, verbatim: bool = False, max_chars: int) -> str:

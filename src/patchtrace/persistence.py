@@ -18,6 +18,7 @@ import sqlite3
 import stat
 import tempfile
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -419,6 +420,69 @@ class ProjectLock:
             self.stream = None
 
 
+def _copy_with(checkpoint: Callable[[str], None] | None, stage: str) -> dict:
+    """`copytree` arguments that run the checkpoint before each file."""
+    if checkpoint is None:
+        return {}
+
+    def copy(source, destination):
+        checkpoint(stage)
+        return shutil.copy2(source, destination)
+
+    return {'copy_function': copy}
+
+
+def _write_backup(root: Path, source_connection: sqlite3.Connection, source_sha256: str, destination: Path,
+                  checkpoint: Callable[[str], None] | None = None) -> Path:
+    step = checkpoint or (lambda _stage: None)
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        stage = Path(tempfile.mkdtemp(prefix='.patchtrace-backup-', dir=destination.parent))
+    except OSError as exc:
+        raise ValueError(f'PT-STORAGE: backup destination is not writable: {exc.strerror or exc}') from exc
+    try:
+        step('Copying the project database')
+        backup_connection = sqlite3.connect(stage / 'project.sqlite3')
+        try:
+            source_connection.backup(backup_connection)
+        except BaseException as failure:
+            try:
+                backup_connection.close()
+            except BaseException:
+                add_cleanup_note(failure, 'PT-STORAGE: temporary backup database close failed')
+            raise
+        else:
+            backup_connection.close()
+        # Unified, secondary and raw sidecars live under runs/ and enrichment rows in the database;
+        # `kb/` and `intelligence/` (CSAF advisories) are top-level sidecars (KB plan A-6).
+        for name in ('artifacts', 'runs', 'exports', 'kb', 'intelligence'):
+            source = safe_path(root, name)
+            if source.exists():
+                # Refuse arbitrary worker-created symlinks; backup cannot escape the case.
+                for candidate in source.rglob('*'):
+                    if candidate.is_symlink():
+                        raise ValueError('PT-STORAGE: backup contains a symlink')
+                step(f'Copying {name}')
+                shutil.copytree(source, stage / name, **_copy_with(checkpoint, f'Copying {name}'))
+        step('Verifying the copy')
+        verify_backup_copy(stage, source_sha256, private_stage=True)
+        step('Publishing the backup')
+        # An edit committed after the database copy must not end up beside newer files.
+        if source_connection.execute(verified_backup.SNAPSHOT_SHA).fetchone() != (source_sha256,):
+            raise ValueError('PT-STORAGE: the project changed during the backup; nothing was published')
+        step('Publishing the backup')  # last chance to cancel
+        _publish_no_replace(stage, destination)
+    except BaseException as failure:
+        try:
+            if stage.exists():
+                shutil.rmtree(stage, onexc=_clear_readonly_and_retry)
+        except BaseException:
+            add_cleanup_note(failure, 'PT-STORAGE: temporary backup cleanup failed; '
+                             'an incomplete staging directory may remain beside the destination')
+        raise
+    return destination
+
+
 class ProjectStore:
     def __init__(self, root: Path, create: bool = False, *,
                  _backup_verification: Literal['staged', 'published'] | None = None):
@@ -751,48 +815,33 @@ class ProjectStore:
 
     def backup(self, destination: Path) -> Path:
         """Publish a complete new project copy only after SQLite backup and immutable files succeed."""
+        _, source_sha256, destination = self._admit_backup(destination)
+        return _write_backup(self.root, self.connection, source_sha256, destination)
+
+    def prepare_backup(self, destination: Path) -> tuple[ComparisonProject, Callable[..., Path]]:
+        """Split `backup` for a worker: admit on the owner thread, then return the loaded project and
+        `write(checkpoint)`, which reads through its own read-only connection and may run on another thread.
+        `checkpoint(stage text)` runs between files; raising from it cancels and removes the staging folder."""
+        project, source_sha256, destination = self._admit_backup(destination)
+        root = self.root
+
+        def write(checkpoint: Callable[[str], None] | None = None) -> Path:
+            path = safe_path(root, 'project.sqlite3')
+            try:
+                source = sqlite3.connect(f'{project_database_uri(path)}?mode=ro', uri=True, timeout=5)
+            except sqlite3.Error as exc:
+                raise ValueError('PT-STORAGE: project database cannot be opened') from exc
+            try:
+                return _write_backup(root, source, source_sha256, destination, checkpoint)
+            finally:
+                source.close()
+
+        return project, write
+
+    def _admit_backup(self, destination: Path) -> tuple[ComparisonProject, str, Path]:
         self._check_open()
-        self.load()
-        source_sha256 = self.snapshot_sha256()
-        destination = backup_destination(self.root, destination)
-        try:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            stage = Path(tempfile.mkdtemp(prefix='.patchtrace-backup-', dir=destination.parent))
-        except OSError as exc:
-            raise ValueError(f'PT-STORAGE: backup destination is not writable: {exc.strerror or exc}') from exc
-        try:
-            backup_connection = sqlite3.connect(stage / 'project.sqlite3')
-            try:
-                self.connection.backup(backup_connection)
-            except BaseException as failure:
-                try:
-                    backup_connection.close()
-                except BaseException:
-                    add_cleanup_note(failure, 'PT-STORAGE: temporary backup database close failed')
-                raise
-            else:
-                backup_connection.close()
-            # Unified, secondary and raw sidecars live under runs/ and enrichment rows in the database;
-            # `kb/` and `intelligence/` (CSAF advisories) are top-level sidecars (KB plan A-6).
-            for name in ('artifacts', 'runs', 'exports', 'kb', 'intelligence'):
-                source = safe_path(self.root, name)
-                if source.exists():
-                    # Refuse arbitrary worker-created symlinks; backup cannot escape the case.
-                    for candidate in source.rglob('*'):
-                        if candidate.is_symlink():
-                            raise ValueError('PT-STORAGE: backup contains a symlink')
-                    shutil.copytree(source, stage / name)
-            verify_backup_copy(stage, source_sha256, private_stage=True)
-            _publish_no_replace(stage, destination)
-        except BaseException as failure:
-            try:
-                if stage.exists():
-                    shutil.rmtree(stage, onexc=_clear_readonly_and_retry)
-            except BaseException:
-                add_cleanup_note(failure, 'PT-STORAGE: temporary backup cleanup failed; '
-                                 'an incomplete staging directory may remain beside the destination')
-            raise
-        return destination
+        project = self.load()
+        return project, self.snapshot_sha256(), backup_destination(self.root, destination)
 
     def close(self):
         if self.connection is not None:

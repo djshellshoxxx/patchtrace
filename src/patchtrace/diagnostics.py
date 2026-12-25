@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache, partial
 
 _ASSIGNMENT = re.compile(
     r'''(?ix)(authorization["']?\s*[:=]\s*["']?\s*(?:(?:bearer|basic)\s+)?|
@@ -42,23 +43,94 @@ _JWT = re.compile(
 )
 
 
-def redact_log(text: str, limit: int = 2 * 1024 * 1024) -> str:
-    """Hide credentials, then keep the last `limit` characters (last, so a secret is never cut before it is matched).
+# --- the narrower forms for report text -----------------------------------------------------------------------------
+# A log line can lose its tail without harm, so its header rules hide the rest of the line. A report is prose about code:
+# "Missing stack cookie: the patched function ..." and `token = OpenProcessToken(hProc)` must survive, so there a header or
+# an assignment counts only with a value that has the shape of one. Group 1 is the label, the rest of a match the value.
+_AUTH_VALUE = re.compile(
+    r'''(?ix)(\bauthorization["']?\s{0,16}[:=]\s{0,16}["']?)(?:
+    (?:digest|oauth|hawk|aws4-hmac-sha256)\s{1,16}(?=\S{0,256}=)[^\r\n]+
+    |(?:basic|bearer|token|api-?key|negotiate|ntlm)\s{1,16}(?!tokens?\b|%)[^\s,;"']+
+    |(?!cve-|cwe-)(?=[^\s,;"']{0,256}[0-9])[^\s,;"'%]{16,}
+    |[a-z][\w-]{0,30}\s{1,16}(?=[^\s,;"']{0,256}[0-9])[^\s,;"'%]{20,})'''
+)
+_COOKIE_PAIRS = re.compile(
+    r'''(?ix)(cookie["']?[ \t]{0,8}:[ \t]{0,64}["']?)
+    (?=[^\s=;,"']{1,256}=)[^\s;,"']++(?:;[ \t]{0,8}[^\s=;,"']{1,256}(?:=[^\s;"']*+)?)*+'''
+)
+_BEARER_VALUE = re.compile(
+    r'''(?ix)(\bbearer\s{1,16})(?!(?:tokens?|auth\w*|credentials?|schemes?|headers?|certificates?|capabilit\w+|values?|keys?
+    |and|or|is|was|are|were|in|on|for|with|without|of|to|the|a|an|must|can|may|not|has|have)\b)[a-z0-9._~+/-][^\s,;"']*'''
+)
+_KEYS = r'(?:api[_-]?key|access[_-]?key|secret[_-]?key|access[_-]?token|password|secret)'
+_NOT_A_CALL = r'(?![a-z_][\w:]{0,128}[ ]?\()'  # `token = OpenProcessToken(...)` names a function, not a secret
+_PROSE_ASSIGNMENT = re.compile(
+    rf'''(?ix)({_KEYS}["']?\s{{0,16}}[:=](?!=)\s{{0,16}}){_NOT_A_CALL}
+    (?:"[^"\r\n]*"|'[^'\r\n]*'|["']?[^\s,;"']++(?:[,;][^\s,;"']++)*+)'''
+)
+# In a report about Windows code "token" is an access token far more often than a credential: a bare value needs
+# `token=value` without a space, quotes, or the length of a real one.
+_PROSE_TOKEN = re.compile(
+    rf'''(?ix)(token["']?(?:=(?!=)(?=[^\s"']){_NOT_A_CALL}(?!(?:0x[0-9a-f]+|[0-9]+)\b)
+    |\s{{0,16}}[:=](?!=)\s{{0,16}}(?=["']|[^\s,;"'()]{{16}}){_NOT_A_CALL}(?=["']|[^\s,;"']{{0,256}}[0-9])))
+    (?:"[^"\r\n]+"|'[^'\r\n]+'|[^\s,;"']+)'''
+)
+# Code: a string literal, a value inside a literal (its closing quote follows), or `key=value` without a space, which a
+# decompiler never prints for an assignment. The first character keeps `L"token=",L"..."` from pairing the wrong quotes.
+_CODE_ASSIGNMENT = re.compile(
+    rf'''(?ix)((?:{_KEYS}|token)["']?\s{{0,16}}(?:==?|:)\s{{0,16}})
+    (?:(?:L|u8|u)?"(?![\s,;)+])[^"\r\n]+"|'(?![\s,;)+])[^'\r\n]{{2,}}'|[^\s,;"'()]++(?=["']))
+    |((?:{_KEYS}|token)=)(?![=>*&]|param_|local_)[^\s,;"'()]++(?!\()'''
+)
+# `password=%s` in a format string is evidence, not a secret (`%2F` is percent-encoding, so it does not count).
+_PLACEHOLDER = re.compile(r'''(?:[^=\s"']{1,64}=)?["']?%(?![0-9A-Fa-f]{2})[-+ #0-9.*]{0,8}[hlwI]{0,2}[A-Za-z]''')
+_CLOSING_QUOTE = re.compile(r'''["'](?:[\s,;)+]|\Z)''')  # code only: the quote ends the literal `"--token "`
 
-    Linear on any input: each pattern has a literal or lookbehind anchor and no nested quantifier;
-    tests/test_redaction_coverage.py runs hostile one-MiB inputs."""
+# One list per kind of text, in the order the rules run; `\1` keeps the label.
+_SHAPES = ((_ARGV_SECRET, r'\1{}'), (_SAS_SIGNATURE, r'\1{}'), (_BARE_TOKENS, '{}'), (_JWT, '{}'))
+_RULES = {
+    'log': ((_URL_AUTH, r'\1{}@'), (_AUTH_HEADER, r'\1{}'), (_COOKIE_HEADER, r'\1{}'), (_ASSIGNMENT, r'\1{}'),
+            (_ARGV_SECRET, r'\1{}'), (_SAS_SIGNATURE, r'\1{}'), (_BEARER, r'\1{}'), (_BARE_TOKENS, '{}'), (_JWT, '{}')),
+    'prose': ((_URL_AUTH, r'\1{}@'), (_AUTH_VALUE, '{}'), (_COOKIE_PAIRS, r'\1{}'), (_PROSE_ASSIGNMENT, '{}'),
+              (_PROSE_TOKEN, r'\1{}'), (_BEARER_VALUE, '{}'), *_SHAPES),
+    'code': ((_URL_AUTH, r'\1{}@'), (_AUTH_VALUE, '{}'), (_COOKIE_PAIRS, r'\1{}'), (_CODE_ASSIGNMENT, '{}'),
+             (_BEARER_VALUE, '{}'), *_SHAPES),
+}
+
+
+@lru_cache(maxsize=8)
+def _replacements(marker: str, style: str) -> tuple:
+    templates = [(pattern, template.format(marker)) for pattern, template in _RULES[style]]
+    if style == 'log':
+        return tuple(templates)
+    return tuple((pattern, partial(_hide, replacement, style)) for pattern, replacement in templates)
+
+
+def _hide(replacement: str, style: str, match: re.Match) -> str:
+    label = next((g for g in match.groups() if g is not None), '')
+    value = match.group()[len(label):]
+    keep = _PLACEHOLDER.match(value) or (style == 'code' and _CLOSING_QUOTE.match(value))
+    return match.group() if keep else match.expand(replacement)
+
+
+def redact_credentials(text: str, marker: str = '[redacted]', *, style: str = 'log') -> str:
+    """The one credential rule set, for `analysis.log`, terminal errors and exported reports.
+
+    `style` names the kind of text. 'log' hides whole header values. 'prose' (report text) and 'code' (decompiled code
+    and evidence, which otherwise stays byte for byte) need a value with the shape of a credential and leave a printf
+    placeholder alone. The bare shapes (URL userinfo, `--password x`, SAS signatures, GitHub, AWS, `sk-`, Slack, JWT)
+    are the same patterns for all three. Linear on any input: each pattern has a literal or lookbehind anchor and no
+    nested quantifier; tests/test_redaction_coverage.py and tests/test_report_credentials.py run hostile inputs."""
+    for pattern, replacement in _replacements(marker, style):
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def redact_log(text: str, limit: int = 2 * 1024 * 1024) -> str:
+    """Hide credentials, then keep the last `limit` characters (last, so a secret is never cut before it is matched)."""
     if limit < 1:
         raise ValueError('log tail limit must be positive')
-    text = _URL_AUTH.sub(r'\1[redacted]@', text)
-    text = _AUTH_HEADER.sub(r'\1[redacted]', text)
-    text = _COOKIE_HEADER.sub(r'\1[redacted]', text)
-    text = _ASSIGNMENT.sub(r'\1[redacted]', text)
-    text = _ARGV_SECRET.sub(r'\1[redacted]', text)
-    text = _SAS_SIGNATURE.sub(r'\1[redacted]', text)
-    text = _BEARER.sub(r'\1[redacted]', text)
-    text = _BARE_TOKENS.sub('[redacted]', text)
-    text = _JWT.sub('[redacted]', text)
-    return text[-limit:]
+    return redact_credentials(text)[-limit:]
 
 
 def diagnose(config):

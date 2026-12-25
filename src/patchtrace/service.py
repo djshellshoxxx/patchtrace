@@ -218,6 +218,16 @@ class ProjectService:
             self._reconcile_save_failure(failure)
             raise
 
+    def prepare_backup(self, destination: Path):
+        """`backup` for a worker: the owner-thread half. Returns `write(checkpoint)`; see `ProjectStore`."""
+        self._check_reconciled()
+        try:
+            self.project, write = self.store.prepare_backup(destination)
+        except BaseException as failure:
+            self._reconcile_save_failure(failure)
+            raise
+        return write
+
     @staticmethod
     def _invalidate(candidate: ComparisonProject) -> None:
         candidate.revision += 1

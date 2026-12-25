@@ -717,7 +717,7 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Adds saved notes to the report.', 'Notes stored in this project.'),
     'export.selected_only': _e(
         'Restrict the report to the findings currently selected.', 'Produces a focused report.',
-        'Excludes other findings.', availability='Needs findings selected in the main window.'),
+        'Excludes other findings, and matches that no selected finding cites.', availability='Needs findings selected in the main window.'),
     'export.preview': _e(
         'Read-only preview of the exact report.', 'You review what will be written.',
         'Nothing changes. Absolute source paths are redacted and raw provider responses excluded.',
@@ -734,7 +734,7 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Applied when the report is written; the preview shows the result.'),
     'export.sections': _e(
         'Optional Report v2 sections, each with the number of stored items.', 'Leave out what the reader does '
-        'not need.', 'Unchecked sections are not written. A section with no stored data is disabled with the reason.',
+        'not need.', 'Unchecked sections are left out and named as left out. A section with no stored data is disabled.',
         'Counts come from the secondary engines, advisories, pilot leads and PE files stored in this project.',
         availability='Needs Report v2.'),
     'export.accept': _e(

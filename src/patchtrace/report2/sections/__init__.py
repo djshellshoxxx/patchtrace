@@ -20,6 +20,7 @@ from ..inputs import SectionInputs
 class Built:
     value: object
     truncated: Truncated | None = None
+    rows: tuple = ()  # every row before the cap, for a producer whose rows a selection can filter
 
 
 def bounded(value: str, cap: int, *, verbatim: bool = False) -> tuple[str, bool]:
@@ -56,4 +57,5 @@ def collect(*, evidence=None, series=None, unified=None, run_settings=None, buil
         'leads': build_leads(leads)}
     return SectionInputs(
         **{key: None if b is None else b.value for key, b in built.items()},
-        truncated=tuple(b.truncated for b in built.values() if b is not None and b.truncated is not None))
+        truncated=tuple(b.truncated for b in built.values() if b is not None and b.truncated is not None),
+        evidence_rows=built['engine_evidence'].rows if built['engine_evidence'] else ())

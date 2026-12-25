@@ -209,8 +209,9 @@ def test_failed_analysis_preserves_matches_and_records_attempt(window, monkeypat
     assert errors == ['PT-BACKEND: missing dependency']
 
 
-def test_export_preview_matches_written_output(window, tmp_path):
+def test_export_preview_matches_written_output(window, tmp_path, qtbot):
     dialog = ExportDialog(window.project, window.service.root, [], window)
+    qtbot.waitUntil(lambda: dialog.preview_state.settled)
     assert not dialog.code.isChecked() and dialog.notes.isChecked()
     preview = dialog.preview.toPlainText()
     assert 'SHA-256' in preview or 'sha256' in preview
@@ -218,6 +219,7 @@ def test_export_preview_matches_written_output(window, tmp_path):
     assert 'Synthetic' in preview
     dialog.format.setCurrentText('json')
     dialog.code.setChecked(True)
+    qtbot.waitUntil(lambda: dialog.preview_state.settled)
     assert 'buffer[index]' in dialog.preview.toPlainText()
     output = tmp_path / 'report.json'
     export_project(window.project, dialog.format.currentText(), output, **dialog.options())
