@@ -22,6 +22,24 @@ No automatic network, auto-install, or executable launch should occur as a side 
 - UI prefill preserves manually selected paths and does not silently pick one of multiple candidates.
 - Existing Windows, Linux, Qt, Ruff, PyInstaller and native Ghidriff jobs remain passing.
 
+## Bundle runtime policy (consumer side)
+
+`tools/build_backend_bundle.py` writes `payload/config/runtime-policy.json` into a bundle. In bundle mode the app reads it and applies exactly one value from it, the analysis timeout. Nothing in the file is ever added to an argument list or environment.
+
+- Location: `<bundle root>/payload/config/runtime-policy.json`. No file means no policy: the timeout default stays 3600 s.
+- Trust boundary: the file and the `payload` and `config` folders must not be links or junctions; the file must be a regular file of at most 4096 bytes; UTF-8 JSON object; duplicate keys and nonfinite numbers are rejected.
+- Exact key set: `schema` = `patchtrace-runtime-policy/1`; `ghidriff_args` = `["--no-symbols"]`; `symbol_servers` = `"disabled"`; `analysis_timeout_s` = integer (not a boolean) from 10 to 86400; `timeout_enforced_by` = `"process"`. A different value means a policy this app cannot honour.
+- Precedence: a `BackendConfig.timeout_seconds` that the caller set (any integer, including 3600) wins. `None` (the default, "not chosen") takes the bundle policy, or 3600 without one. `patchtrace backend selftest` passes `None` when `--timeout` is omitted. A desktop caller must pass `None` while the user has not saved a timeout.
+- Failure: a present but unacceptable file is never silently ignored. `bundle_backend_kwargs` still returns bundle mode (it must not fall back to a non-isolated configuration) and records `PT-BUNDLE-MANIFEST: runtime-policy.json ...`, which configuration validation reports, so diagnose shows it and a comparison refuses to start.
+
+## Dependency diagnosis: Java version and probe timeouts
+
+- The required Java is JDK 21 or newer: `tools/backend_pin.json` `jdk_decision.selected` is `21` (25 is the recorded fallback and is what the live backend workflow runs). `tools/` is not shipped, so the app holds the same number as a constant and a test keeps them equal.
+- Diagnose runs `java -version` as an argument array with the same restricted child environment as a comparison, bounded output, 15 s and one retry of 30 s for a timeout. Legacy `1.x` version strings count as major `x`.
+- Outcomes are distinct: version accepted; too old (`PT-BACKEND`); timed out (`PT-BACKEND`, says timed out); the command failed or printed no recognizable version (`PT-BACKEND`); Java not found (unchanged).
+- The Python dependency probe reports a timeout as a timeout, not as a bad interpreter.
+- Tests use fake scripts and synthetic bundles only; no real Java, Ghidra or target binary is run.
+
 ## Future provisioning
 
 A checksum-verified portable offline runtime pack and user-initiated guided installer are separately specified in the runtime reliability audit. Discovery does not perform those operations.

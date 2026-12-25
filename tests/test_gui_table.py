@@ -462,3 +462,34 @@ def test_header_help_can_register_later_without_changing_cell_or_accessible_text
     assert model.index(0, 0).data(accessible) == 'Cell accessible text'
     monkeypatch.delitem(tooltips.REGISTRY, tip_id)
     assert model.headerData(0, horizontal, tooltip) == 'Name (text)'
+
+
+def test_the_header_sorts_from_the_keyboard_on_the_current_column(table, prepared_10k):
+    table.set_prepared(prepared_10k)
+    header = table.horizontalHeader()
+    table.setCurrentIndex(table.table_model.index(3, 1))
+    key = table.current_key()
+    chord = Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.ShiftModifier
+    QTest.keyClick(table, Qt.Key.Key_Down, chord)
+    assert (header.sortIndicatorSection(), header.sortIndicatorOrder()) == (1, Qt.SortOrder.AscendingOrder)
+    assert table.table_model.sort_state == (1, Qt.SortOrder.AscendingOrder)
+    assert table.current_key() == key
+    QTest.keyClick(table, Qt.Key.Key_Up, chord)
+    assert table.table_model.sort_state == (1, Qt.SortOrder.DescendingOrder)
+    assert table.current_key() == key
+    QTest.keyClick(table, Qt.Key.Key_Backspace, chord)
+    assert header.sortIndicatorSection() == -1
+    assert table.table_model.sort_state[0] == -1
+    assert table.current_key() == key
+
+
+def test_keyboard_sort_needs_a_current_cell_and_leaves_alt_arrows_alone(table, prepared_10k):
+    table.set_prepared(prepared_10k)
+    chord = Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.ShiftModifier
+    table.setCurrentIndex(table.table_model.index(-1, -1))
+    QTest.keyClick(table, Qt.Key.Key_Down, chord)
+    assert table.table_model.sort_state[0] == -1
+    table.setCurrentIndex(table.table_model.index(0, 1))
+    for key in (Qt.Key.Key_Up, Qt.Key.Key_Down):  # reserved for Previous/Next difference
+        QTest.keyClick(table, key, Qt.KeyboardModifier.AltModifier)
+    assert table.table_model.sort_state[0] == -1

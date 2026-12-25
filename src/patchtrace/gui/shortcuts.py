@@ -24,7 +24,8 @@ RESERVED: Mapping[str, str] = {
     'Alt+Up': 'Previous difference', 'Alt+Down': 'Next difference'}
 FRAMEWORK: Mapping[str, str] = {
     'Ctrl+Shift+P': 'Command palette', 'F6': 'Next panel', 'Shift+F6': 'Previous panel',
-    'Alt+Left': 'Navigate back', 'Alt+Right': 'Navigate forward'}
+    'Alt+Left': 'Navigate back', 'Alt+Right': 'Navigate forward', 'Alt+Shift+Down': 'Sort table ascending',
+    'Alt+Shift+Up': 'Sort table descending', 'Alt+Shift+Backspace': 'Restore table order'}
 
 
 def _key(text: str) -> str | None:

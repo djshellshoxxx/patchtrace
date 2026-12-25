@@ -8,7 +8,7 @@ import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
-from .labels import embedded_label
+from .labels import metadata_label
 from .metadata import PeMetadata
 from .models import CertificateSummary, SignatureInfo, SignerInfo, TimestampClaim
 
@@ -99,7 +99,7 @@ def signature_tree(metas: Mapping[str, PeMetadata | None],
         if meta is None:
             nodes.append(TreeNode(side.upper(), 'unavailable'))
             continue
-        nodes.append(TreeNode(side.upper(), embedded_label(meta.signatures, trust.get(side)),
+        nodes.append(TreeNode(side.upper(), metadata_label(meta, trust.get(side)),
                               _signature_nodes(meta.signatures)))
     return tuple(nodes)
 

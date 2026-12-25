@@ -64,7 +64,7 @@ A built panel that emits an anchor kind no built panel handles is a warning, not
 
 3.6 `AnchorRouter.navigate`: stale check, then the one handler declared for the anchor's kind (built from the specs' `anchors_in`), then the host's `show`. Only a `shown` result enters history. `NavHistory` keeps the newest 50; a new destination drops the forward trail; Alt+Left and Alt+Right move through it.
 
-3.7 Shortcuts (`gui/shortcuts.py`): sequences compare in one canonical spelling (`Ctrl+Alt+Shift+Meta+<key>`), so `ctrl+shift+e` and `Shift+Ctrl+E` collide. `RESERVED` holds the main window's keys and `FRAMEWORK` holds Ctrl+Shift+P (palette), F6/Shift+F6 and Alt+Left/Right. `ShortcutTable.claim` reports the current owner and changes nothing on a collision.
+3.7 Shortcuts (`gui/shortcuts.py`): sequences compare in one canonical spelling (`Ctrl+Alt+Shift+Meta+<key>`), so `ctrl+shift+e` and `Shift+Ctrl+E` collide. `RESERVED` holds the main window's keys and `FRAMEWORK` holds Ctrl+Shift+P (palette), F6/Shift+F6, Alt+Left/Right and the table sort keys Alt+Shift+Up, Alt+Shift+Down and Alt+Shift+Backspace (6.11). `ShortcutTable.claim` reports the current owner and changes nothing on a collision.
 
 ## 4. Text safety and claims
 
@@ -145,9 +145,27 @@ Host/model checks must observe all six registered tips without exemptions;
 native screen-reader and DPI acceptance remain separate.
 
 The older workspace slice also proposed Alt+Up/Down/Backspace table sorting and
-a 400-entry empty-query palette. Those behaviors are not part of this recovery:
-Alt+Up/Down remain reserved for Previous/Next difference (section 3.7 and GUI plan
-8.3), and the existing palette-result bound stays 50 (GUI plan section 6).
+a 400-entry empty-query palette. Neither was part of the 2026-11-19 recovery;
+both are recovered by 6.11 and 6.12 below, with sort keys that leave Alt+Up/Down
+to Previous/Next difference (section 3.7 and GUI plan 8.3).
+
+### Keyboard sort, palette list and self-test recovery, 2026-12-24
+
+6.11 A focused `VirtualTable` sorts from the keyboard by its current column
+(Left and Right move it): Alt+Shift+Down ascending, Alt+Shift+Up descending,
+Alt+Shift+Backspace restores the default order. Without a current cell the two
+sort keys do nothing. The keys are handled by the table only, move the same sort
+indicator a header click moves, and keep the current row and selection on their
+rows. The `gui.table` tooltip names them.
+
+6.12 The command palette lists up to `PALETTE_RESULTS` (50) matches for a typed
+query and up to `PALETTE_LIST_MAX` (400) entries for an empty query, so every
+command can be reached by browsing. Recently run commands still come first.
+
+6.13 `--self-test` also builds the offline investigation dialog over the sample
+project, fails when Create is enabled without a preview, closes it, and prints
+`offline-investigation: initialized without import, download or project creation`.
+The step imports no advisory, sends no request and creates no project.
 
 ## 7. CLI-extension registry
 

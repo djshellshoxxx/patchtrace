@@ -78,8 +78,9 @@ def test_reserved_set_is_the_plans_collision_input():
     assert 'Ctrl+Shift+E' not in RESERVED  # it stays the evidence dock toggle and is claimed by the evidence spec
 
 
-def test_framework_keys_are_palette_panel_cycling_and_history():
-    assert set(FRAMEWORK) == {'Ctrl+Shift+P', 'F6', 'Shift+F6', 'Alt+Left', 'Alt+Right'}
+def test_framework_keys_are_palette_panel_cycling_history_and_table_sort():
+    assert set(FRAMEWORK) == {'Ctrl+Shift+P', 'F6', 'Shift+F6', 'Alt+Left', 'Alt+Right',
+                              'Alt+Shift+Up', 'Alt+Shift+Down', 'Alt+Shift+Backspace'}
     assert not set(FRAMEWORK) & set(RESERVED)
 
 

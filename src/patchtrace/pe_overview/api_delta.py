@@ -9,7 +9,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .models import PeOverview
+from ._common import exact_text, shown_text
+from .models import ImportDll, PeOverview
 
 PROVENANCE = 'static import table only (delay-load, bound and runtime-resolved imports are not parsed)'
 
@@ -52,6 +53,13 @@ def _is_placeholder(text: str) -> bool:
     return text.startswith('<') and text.endswith('>')
 
 
+def _pairs(dll: ImportDll) -> list[tuple[str, str]]:
+    """(dll, api) as they are in the file, so names that are displayed alike stay distinct."""
+    name = exact_text(dll.name, dll.name_hex).lower()
+    hexes = dll.functions_hex or (None,) * len(dll.functions)
+    return [(name, exact_text(fn, h)) for fn, h in zip(dll.functions, hexes, strict=True)]
+
+
 def _api_set(ov: PeOverview, side: str) -> tuple[frozenset[tuple[str, str]] | None, str]:
     """((dll, api) pairs, '') for a readable table; (None, why) when the side's imports are unknown."""
     info = ov.imports
@@ -66,7 +74,7 @@ def _api_set(ov: PeOverview, side: str) -> tuple[frozenset[tuple[str, str]] | No
     for dll in info.dlls:
         if _is_placeholder(dll.name) or any(_is_placeholder(fn) for fn in dll.functions):
             return None, f'{side} file: import table has unreadable entries'
-        pairs.update((dll.name.lower(), fn) for fn in dll.functions)
+        pairs.update(_pairs(dll))
     return frozenset(pairs), ''
 
 
@@ -79,7 +87,7 @@ def _order(change: ApiChange) -> tuple[str, int, str, int, str]:
 
 def _change(pair: tuple[str, str], change: str) -> ApiChange:
     dll, name = pair
-    return ApiChange(dll, name, 'ordinal' if _is_ordinal(name) else 'name', change)
+    return ApiChange(shown_text(dll), shown_text(name), 'ordinal' if _is_ordinal(name) else 'name', change)
 
 
 def compute_api_delta(*, older: PeOverview, newer: PeOverview) -> ApiDelta:
@@ -91,7 +99,8 @@ def compute_api_delta(*, older: PeOverview, newer: PeOverview) -> ApiDelta:
         reason = '; '.join(why for why in (why_before, why_after) if why)
         return ApiDelta('unavailable', reason, older.sha256, newer.sha256, *counts, ())
     removed, added = before - after, after - before
-    changes = tuple(sorted([*(_change(p, 'removed') for p in removed), *(_change(p, 'added') for p in added)],
+    changes = tuple(sorted([*(_change(p, 'removed') for p in sorted(removed)),
+                            *(_change(p, 'added') for p in sorted(added))],
                            key=_order))
     if not changes:
         return ApiDelta('unchanged', 'same static import table', older.sha256, newer.sha256, *counts, ())

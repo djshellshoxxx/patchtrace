@@ -106,6 +106,25 @@ def test_self_test_failure_releases_project(monkeypatch):
     assert created and created[0].store.closed
 
 
+def test_self_test_checks_the_offline_investigation_dialog(monkeypatch, capsys):
+    from patchtrace import __main__ as entry
+    from patchtrace.kbcorrelation.investigation_qt import InvestigationDialog
+    monkeypatch.setattr(sys, 'argv', ['patchtrace', '--self-test'])
+    assert entry.main() == 0
+    assert ('offline-investigation: initialized without import, download or project creation'
+            in capsys.readouterr().out.splitlines())
+
+    real = InvestigationDialog._enable
+
+    def enable_create(self):
+        real(self)
+        self.buttons['create'].setEnabled(True)
+
+    monkeypatch.setattr(InvestigationDialog, '_enable', enable_create)
+    with pytest.raises(RuntimeError, match='unpreviewed'):
+        entry.main()
+
+
 def test_corrupt_numeric_settings_fall_back_to_defaults(qtbot, tmp_path):
     settings = QSettings(str(tmp_path / 'bad.ini'), QSettings.Format.IniFormat)
     settings.setValue('desktop/font_size', 'huge')

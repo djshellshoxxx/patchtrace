@@ -112,7 +112,8 @@ def gui_tips() -> dict:
         'gui.table': TooltipEntry(
             'A table of rows; click a column title to sort by it.',
             'Large result lists stay readable and reachable with the keyboard.',
-            'Enter opens the selected row, Space shows its detail, Ctrl+C copies the selected rows as text.'),
+            'Enter opens the selected row, Space shows its detail, Ctrl+C copies the selected rows as text, '
+            'Alt+Shift+Down or Up sorts by the current column and Alt+Shift+Backspace restores the order.'),
         'gui.code_copy': TooltipEntry(
             'Copy the code of this side to the clipboard.',
             'Lets you paste the shown lines into a note or report.',

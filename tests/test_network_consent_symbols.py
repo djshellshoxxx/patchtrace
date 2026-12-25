@@ -80,6 +80,7 @@ class Runtime:
 def runtime(tmp_path, monkeypatch):
     monkeypatch.setattr(backend, '_probe_backend', lambda *_: {
         'python': '3.12.0', 'ghidriff': 'fake-test-only', 'pyghidra': 'fake-test-only', 'available': True})
+    monkeypatch.setattr(backend, '_java_version', lambda *_: '21.0.2')  # no JVM; run_fake handles `-m` only
     view = Runtime(tmp_path)
     real_run = backend.run_process
 

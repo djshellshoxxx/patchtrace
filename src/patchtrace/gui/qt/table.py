@@ -26,6 +26,8 @@ KEEP_SELECTION_LIMIT = 5_000               # a larger selection is dropped on re
 _DISPLAY = Qt.ItemDataRole.DisplayRole
 _ACCESSIBLE = Qt.ItemDataRole.AccessibleTextRole
 _TOOLTIP = Qt.ItemDataRole.ToolTipRole
+_SORT_MODIFIERS = Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.ShiftModifier  # Alt+Up/Down are taken
+_SORT_KEYS = (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Backspace)
 _EMPTY = PreparedTable((), (), (), (), (), (), (), 0)
 
 
@@ -238,7 +240,7 @@ def _header_tip(tip_id: str) -> str:
 
 class VirtualTable(QTableView):
     """The view: fixed row height from font metrics, hidden vertical header, sortable header, extended row
-    selection kept by `row_key`, and the keyboard contract (Enter, Space, Ctrl+C).
+    selection kept by `row_key`, and the keyboard contract (Enter, Space, Ctrl+C, Alt+Shift sort keys).
 
     Signals: `activated_key(key)` for Enter or double-click, `detail_requested(key)` for Space,
     `copied(rows, truncated)` after Ctrl+C, `counts_changed(shown, total)` for the panel's status summary."""
@@ -372,8 +374,22 @@ class VirtualTable(QTableView):
             key = self.current_key()
             if key is not None:
                 self.detail_requested.emit(key)
+        elif event.modifiers() == _SORT_MODIFIERS and event.key() in _SORT_KEYS:
+            self.sort_current_column(event.key())
         else:
             super().keyPressEvent(event)
+
+    def sort_current_column(self, key: int) -> None:
+        """Keyboard path for the header sort of the current column: Down ascending, Up descending, Backspace the
+        default order."""
+        header = self.horizontalHeader()
+        if key == Qt.Key.Key_Backspace:
+            header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+            return
+        column = self.currentIndex().column()
+        if 0 <= column < self.table_model.columnCount():
+            order = Qt.SortOrder.AscendingOrder if key == Qt.Key.Key_Down else Qt.SortOrder.DescendingOrder
+            header.setSortIndicator(column, order)
 
     def _activate_index(self, index: QModelIndex) -> None:
         key = self.table_model.key_at(index.row()) if index.isValid() else None

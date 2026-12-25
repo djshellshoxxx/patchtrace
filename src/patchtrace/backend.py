@@ -24,6 +24,11 @@ from .jobs import run_process
 from .models import AnalysisRun, ComparisonProject, JobEvent, now, uid
 
 JSON_LIMIT = 100 * 1024 * 1024
+DEFAULT_TIMEOUT_SECONDS = 3600
+# The pinned JDK (tools/backend_pin.json jdk_decision.selected; a test keeps them equal). Minimum, not exact.
+REQUIRED_JAVA_MAJOR = 21
+JAVA_PROBE_TIMEOUTS = (15, 30)
+PYTHON_PROBE_TIMEOUT = 15
 
 
 def _validated_ghidra_output_path(path: Path) -> Path:
@@ -54,7 +59,8 @@ def _validated_ghidra_output_path(path: Path) -> Path:
 class BackendConfig:
     python_executable: str
     ghidra_dir: str
-    timeout_seconds: int = 3600
+    # None: not chosen by the caller, so the bundle policy applies, else DEFAULT_TIMEOUT_SECONDS.
+    timeout_seconds: int | None = None
     allow_symbol_downloads: bool = False
     java_home: str = ''
     # Empty cache_dir disables the raw-output cache, preserving pre-cache behaviour.
@@ -76,6 +82,16 @@ class BackendConfig:
     symbol_pdb_dirs: tuple[str, ...] = ()
     # Opt-in native A/A gate; normal product comparisons still skip identical bytes.
     force_identical_diff: bool = False
+    # From the bundle's runtime-policy.json (bundle mode only): its timeout, or why it was refused.
+    bundle_timeout_seconds: int = 0
+    bundle_policy_error: str = ''
+
+
+def effective_timeout(config: BackendConfig) -> int:
+    """The process time limit: the caller's explicit value, else the bundle policy, else the default."""
+    if config.timeout_seconds is not None:
+        return config.timeout_seconds
+    return (config.bundle and config.bundle_timeout_seconds) or DEFAULT_TIMEOUT_SECONDS
 
 
 _PASSTHROUGH_NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_()]*$')
@@ -148,7 +164,8 @@ def _config_errors(config: BackendConfig) -> list[str]:
         errors.append('PT-BACKEND: select an absolute path to the extracted Ghidra installation')
     elif not (ghidra / 'Ghidra' / 'application.properties').is_file():
         errors.append('PT-BACKEND: Ghidra/application.properties is missing; select the installation root')
-    if isinstance(config.timeout_seconds, bool) or not isinstance(config.timeout_seconds, int) or config.timeout_seconds <= 0:
+    timeout = effective_timeout(config)
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
         errors.append('PT-BACKEND: timeout_seconds must be a positive integer')
     if not isinstance(config.allow_symbol_downloads, bool):
         errors.append('PT-BACKEND: allow_symbol_downloads must be a boolean')
@@ -185,6 +202,8 @@ def _config_errors(config: BackendConfig) -> list[str]:
 def _bundle_errors(config: BackendConfig) -> list[str]:
     """Bundle mode needs a private JDK and no writable work path inside the install tree (backend/)."""
     errors = [] if config.java_home else ['PT-BACKEND: bundle mode requires the bundled Java home']
+    if config.bundle_policy_error:
+        errors.append(config.bundle_policy_error)
     root = Path(config.ghidra_dir).resolve().parent.parent
     for work in (config.cache_dir, tempfile.gettempdir()):
         if work and Path(work).resolve().is_relative_to(root):
@@ -284,18 +303,20 @@ def _java_executable(config: BackendConfig) -> str | None:
     return shutil.which('java')
 
 
-def _java_version(config: BackendConfig, cancel: threading.Event | None = None) -> str:
+def _java_version(config: BackendConfig, cancel: threading.Event | None = None,
+                  problem: list[str] | None = None) -> str:
     """Probed JVM version, or 'unknown' (which makes raw output uncacheable).
 
     A cold JVM may exceed the initial probe timeout. Retry that timeout once
     with a longer bound; cancellation and other failures return immediately.
+    ``problem`` receives 'timeout' when the last attempt ran out of time.
     """
     java = _java_executable(config)
     if java is None:
         return 'unknown'
 
     cancel_event = cancel or threading.Event()
-    for attempt, timeout_seconds in enumerate((15, 30)):
+    for attempt, timeout_seconds in enumerate(JAVA_PROBE_TIMEOUTS):
         try:
             result = run_process(
                 [java, '-version'],
@@ -310,6 +331,8 @@ def _java_version(config: BackendConfig, cancel: threading.Event | None = None) 
 
         if result.reason == 'timeout' and attempt == 0 and not cancel_event.is_set():
             continue
+        if result.reason == 'timeout' and problem is not None:
+            problem.append('timeout')
         if result.reason or result.returncode:
             return 'unknown'
 
@@ -317,6 +340,27 @@ def _java_version(config: BackendConfig, cancel: threading.Event | None = None) 
         return match.group(1) if match else 'unknown'
 
     return 'unknown'
+
+
+def _java_line(config: BackendConfig) -> str:
+    """Diagnose line for the JVM the backend would use: version against the pin, or why it is unknown."""
+    if _java_executable(config) is None:
+        return 'PT-BACKEND: Java not found; install Ghidra-compatible JDK and configure JAVA_HOME'
+    problem: list[str] = []
+    version = _java_version(config, None, problem)
+    if problem:
+        return (f'PT-BACKEND: Java version check timed out (limits {JAVA_PROBE_TIMEOUTS[0]} and '
+                f'{JAVA_PROBE_TIMEOUTS[1]} seconds); the JDK did not answer in time - run Diagnose again')
+    match = re.match(r'(\d{1,4})(?:\.(\d{1,4}))?', version)
+    if match is None:
+        return ('PT-BACKEND: Java version check failed; `java -version` did not run successfully or reported '
+                'no version - reinstall the JDK or correct the Java home')
+    major = int(match.group(2) or 0) if match.group(1) == '1' else int(match.group(1))  # 1.8 is Java 8
+    if major < REQUIRED_JAVA_MAJOR:
+        return (f'PT-BACKEND: Java {version} is too old; JDK {REQUIRED_JAVA_MAJOR} or newer is required - '
+                'install it and set the private Java home or JAVA_HOME')
+    return (f'Java {version} detected; meets the JDK {REQUIRED_JAVA_MAJOR} minimum; '
+            'Ghidra/JDK compatibility requires a real analysis check')
 
 
 def _probe_backend(config: BackendConfig, cancel: threading.Event | None = None) -> dict:
@@ -332,9 +376,12 @@ def _probe_backend(config: BackendConfig, cancel: threading.Event | None = None)
     with tempfile.TemporaryDirectory(prefix='patchtrace-probe-') as scratch:
         result = run_process([os.path.abspath(config.python_executable), '-I', '-X', 'utf8', '-c', code],
                              cwd=Path(scratch), env=_environment(config),
-                             cancel=cancel or threading.Event(), timeout_seconds=15, log_limit=16384)
+                             cancel=cancel or threading.Event(), timeout_seconds=PYTHON_PROBE_TIMEOUT, log_limit=16384)
     if result.reason == 'cancelled':
         raise RuntimeError('PT-CANCEL: analysis cancelled during dependency check')
+    if result.reason == 'timeout':
+        raise RuntimeError(f'PT-BACKEND: Python dependency check timed out after {PYTHON_PROBE_TIMEOUT} seconds; '
+                           'the interpreter did not answer in time - run Diagnose again')
     if result.reason or result.returncode:
         raise RuntimeError('PT-BACKEND: Python dependency check failed; verify the selected interpreter')
     try:
@@ -406,13 +453,7 @@ def diagnose(config: BackendConfig) -> list[str]:
             statuses.append('PT-BACKEND: pyghidra version unavailable; install ghidriff with its dependencies')
     except (OSError, RuntimeError, ValueError) as error:
         statuses.append(redact_log(str(error), 2048))
-    java_home = config.java_home or os.environ.get('JAVA_HOME')
-    java_name = 'java.exe' if os.name == 'nt' else 'java'
-    java = Path(java_home) / 'bin' / java_name if java_home else None
-    if not ((java and java.is_file()) or shutil.which('java')):
-        statuses.append('PT-BACKEND: Java not found; install Ghidra-compatible JDK and configure JAVA_HOME')
-    else:
-        statuses.append('Java executable detected; Ghidra/JDK compatibility requires a real analysis check')
+    statuses.append(_java_line(config))
     statuses.append('Real Ghidriff analysis is not verified by this dependency check')
     return statuses
 
@@ -669,7 +710,7 @@ def run_comparison(config: BackendConfig, project: ComparisonProject, root: Path
     quarantine.mkdir(parents=True, exist_ok=False)
     raw = quarantine / 'raw'
     raw.mkdir()
-    settings = {'timeout_seconds': config.timeout_seconds,
+    settings = {'timeout_seconds': effective_timeout(config),
                 'allow_symbol_downloads': config.allow_symbol_downloads,
                 'symbol_policy': 'online' if _is_online(config) else 'disabled',
                 'ghidra_settings': 'isolated-per-run',
@@ -800,7 +841,7 @@ def run_comparison(config: BackendConfig, project: ComparisonProject, root: Path
                 for side, path in paths.items()}
             argv = _ghidriff_argv(config, paths['older'], paths['newer'], raw, engine_project, engine_gzfs, local)
             environment = _environment(config, ghidra_settings)
-            progress = BackendProgress(config.timeout_seconds)
+            progress = BackendProgress(effective_timeout(config))
             from . import __version__ as patchtrace_version
             versions = {'patchtrace': patchtrace_version, 'ghidriff': backend_version,
                         'python': settings.get('python_version'), 'pyghidra': settings.get('pyghidra_version'),
@@ -824,7 +865,7 @@ def run_comparison(config: BackendConfig, project: ComparisonProject, root: Path
             record_execution()
             try:
                 result = run_process(argv, cwd=scratch_root, env=environment, cancel=cancel,
-                                     timeout_seconds=config.timeout_seconds,
+                                     timeout_seconds=effective_timeout(config),
                                      check_output=lambda: _output_error(raw), on_progress=observe)
             except BaseException:
                 event('analysis-stopped', 'Ghidriff process supervision ended.')

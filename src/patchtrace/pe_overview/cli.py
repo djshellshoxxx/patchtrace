@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .cache import TRUST_MODES
-from .labels import catalog_label, embedded_label
+from .labels import UNREAD, catalog_label, metadata_label
 
 SIDES = ('older', 'newer')
 CONTRACT = 'pe-inspect/1'
@@ -77,7 +77,7 @@ def _side_json(record: dict[str, Any], meta) -> dict[str, Any]:
     if meta is None:
         return record
     return record | {
-        'labels': {'embedded': embedded_label(meta.signatures), 'catalog': catalog_label('not_checked')},
+        'labels': {'embedded': metadata_label(meta), 'catalog': catalog_label('not_checked')},
         'facts': [{'field': f, 'value': v, 'source': s} for f, v, s in describe_metadata(meta)],
         'signatures': [asdict(s) for s in meta.signatures],
         'warnings': [w.code for w in meta.warnings]}
@@ -91,12 +91,18 @@ def _text(rows: list[dict[str, Any]], comparison) -> str:
             lines.append(f'{head}: {row["status"]}' + (f' ({row["error"]})' if row['error'] else ''))
             continue
         suffix = ' (partial; see warnings)' if row['status'] == 'partial' else ''
-        lines.append(f'{head}: {row["labels"]["embedded"]}; catalog: {row["labels"]["catalog"]}{suffix}')
+        signature = row['labels']['embedded']
+        signature = f'signature {UNREAD}' if signature == UNREAD else signature
+        lines.append(f'{head}: {signature}; catalog: {row["labels"]["catalog"]}{suffix}')
         lines += [f'  {f["field"]}: {f["value"]}' for f in row['facts']]
     changed = [r for r in comparison if r.status == 'changed']
     if changed:
         lines.append('Changed between older and newer:')
         lines += [f'  {r.field}: {r.older} -> {r.newer} ({r.reason})' for r in changed]
+    skipped = [r for r in comparison if r.status == 'unavailable']
+    if skipped:  # silence about these rows would read as 'no change'
+        lines.append('Not compared (unavailable):')
+        lines += [f'  {r.field}: {r.reason}' for r in skipped]
     return '\n'.join(lines)
 
 
@@ -123,8 +129,9 @@ def dispatch(args: Namespace, cancel: threading.Event) -> int:
         _emit(args, 'inspect', 'cancelled', None, [], '')
         return CANCELLED
     metas = {record['side']: meta for record, meta in read}
+    # A partial side is compared too: each row whose source was not read says so itself.
     comparison = compare_metadata(metas['older'], metas['newer']) if len(read) == 2 and all(
-        record['status'] == 'read' for record, _meta in read) else ()
+        meta is not None for _record, meta in read) else ()
     rows = [_side_json(record, meta) for record, meta in read]
     result = {'contract': CONTRACT, 'sides': rows,
               'trust': {'mode': args.trust, 'consent_online': bool(args.consent_online), 'network_used': False},
