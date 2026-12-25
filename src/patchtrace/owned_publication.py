@@ -24,6 +24,10 @@ class OwnedPublicationError(RuntimeError):
     """The requested operation cannot preserve file identity and ownership."""
 
 
+class FileIdentityUnavailableError(OwnedPublicationError):
+    """The file system reports no file index, as FAT32 does for its root folder."""
+
+
 class _MissingEvidence(FileNotFoundError):
     """Only the initial rooted leaf open was absent, not a later validation step."""
 
@@ -142,6 +146,7 @@ class WindowsPublication:
     """
 
     blocked_error = OwnedPublicationError
+    identity_error = FileIdentityUnavailableError
 
     def __init__(self) -> None:
         import ctypes
@@ -206,7 +211,7 @@ class WindowsPublication:
         if info.Attributes & 0x400 or (directory and not info.Attributes & 0x10):
             raise self.blocked_error('safe publication requires ordinary, non-reparse directories/files')
         if not (info.IndexHigh or info.IndexLow):
-            raise self.blocked_error('safe publication file identity is unavailable')
+            raise self.identity_error('safe publication file identity is unavailable')
         return info.Volume, info.IndexHigh, info.IndexLow
 
     def open_child(self, parent: int, name: str, *, directory: bool, create: bool) -> int:

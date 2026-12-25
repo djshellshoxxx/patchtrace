@@ -118,7 +118,7 @@ $env:GHIDRA_INSTALL_DIR = 'C:\Tools\ghidra_12.0.4_PUBLIC'
 |---|---|
 | External Python executable | The full path to `PatchTrace-backend\Scripts\python.exe`; never `PatchTrace.exe`. |
 | Ghidra installation directory | The unpacked Ghidra root, for example `C:\Tools\ghidra_12.0.4_PUBLIC`. |
-| Comparison timeout (seconds) | Default 3,600; increase for a large comparison if necessary. Allowed range: 10–86,400. |
+| Comparison timeout (seconds) | Default Automatic: the limit of a bundled runtime, or 3,600 without one. Increase for a large comparison if necessary. Allowed range: 10–86,400. |
 | Code font size (points) | Default 11; allowed range: 8–28. |
 | Interpretation context budget (characters) | Default 24,000; controls evidence selection for AI context, not a provider's token limit. |
 | Synchronize code scrolling | Initial preference for the paired code panes. |

@@ -72,6 +72,29 @@ qualification are source-specific. Their combined tree requires its own
 applicable gates before PR #387 can merge. The dated entries below retain the
 status each author actually observed at that checkpoint.
 
+## 2026-12-25: PW-02 cabinet source inspection recovered
+
+`patchtrace package-source` comes from PR #379 (donor commits `6e19866c` and
+`4a67bc8d`), without the training code of that branch. Recorded on Linux with
+Python 3.12:
+
+- Four review angles, each with a second reviewer who tried to refute the
+  findings. Confirmed and fixed: wrong refusal text for drives without file
+  identities (FAT32, exFAT, UDF, CDFS), ordinary folder names refused by the rule
+  for package members, a Windows path assertion that could never fail, a worker
+  environment without the architecture variables, and a stale workflow census.
+- A fake kernel stands in for the Windows calls in the portable refusal tests.
+
+Not run at this record: the four Windows-only tests (held handles, size limit,
+open refusals and the `Cabinet.dll` known answer), the SDK declaration step, the
+frozen P1 check, and any real FAT32, exFAT, UDF or CDFS volume. The Windows QA job
+covers all of these except the real volumes. See the pull request for its result.
+
+`test_hard_node_cap_cannot_be_raised` failed on hosted Linux because an automatic
+full garbage collection of the whole test session (230 to 370 ms here) fell inside
+the layout's 400 ms budget. The layout itself takes about 25 ms. It now runs with
+the collector paused, which also stops the same false time limit in a large project.
+
 ## December 1 — completed consolidation qualification and integration
 
 PR #380 merged at `ccf5c370f35f44c1951b5c1b74912434a208c8ed`, complete tree

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from time import monotonic
 from typing import Literal
 
+from ..gc_pause import gc_paused
 from .contracts import GraphView
 from .limits import (
     LAYOUT_BUDGET_MS,
@@ -109,6 +110,7 @@ def _bounded(values: Iterable, ceiling: int, kind: str, guard: _Guard) -> list:
     return result
 
 
+@gc_paused()  # a full collection of a large open project can take longer than the whole time budget
 def layout_graph(
     node_ids: Iterable[str], edges: Iterable[tuple[str, str]], seed: str, *, max_nodes: int = LAYOUT_NODES_DEFAULT,
     max_dummies: int = LAYOUT_DUMMIES, sweeps: int = LAYOUT_SWEEPS, half_depth: int = LAYOUT_HALF_DEPTH,
