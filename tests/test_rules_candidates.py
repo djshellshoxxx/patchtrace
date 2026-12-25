@@ -47,6 +47,7 @@ from patchtrace.rules.ports import (
     ImportTable,
     StringObservation,
 )
+from patchtrace.rules.window import WindowSet
 
 ROOT = Path(__file__).resolve().parents[1]
 KERNEL32 = 'KERNEL32.dll'
@@ -850,7 +851,42 @@ def test_missing_channels_are_reported_as_unavailable_never_as_empty(bench, engi
                         check=check_for(bench, 'capa-api'))
     assert result.candidates == () and [r.reason for r in result.rejected] == ['no-feature']
     assert all(c.coverage == rf.UNAVAILABLE for c in result.coverage)
-    assert result.first_failure() == 'No feature separates the older build'
+    assert result.first_failure() == ('No feature that can make a rule was found for the older build in the evidence '
+                                      'that could be read')
+
+
+EMPTY = ImportTable(())
+
+
+@pytest.mark.parametrize('source', [
+    {'strings': rf.FakeStrings(coverage=Coverage('partial', 'complete'))},
+    {'strings': rf.FakeStrings(coverage=Coverage('complete', 'partial'))},
+    {'capabilities': rf.FakeCapabilities(coverage=rf.UNAVAILABLE)},
+    {'imports': rf.FakeImports(EMPTY, None)}, {'bytes': None}, {}], ids=[
+        'strings-of-the-build-cut', 'strings-of-the-other-build-cut', 'no-capabilities', 'no-import-table', 'no-bytes',
+        'all-read'])
+def test_no_feature_is_only_said_of_what_was_read(bench, source):
+    class NoWindows:
+        def windows(self, pair, direction):
+            return WindowSet((), (), frozenset(), ('iced-x86', 'standin'))
+    whole = {'strings': rf.FakeStrings(), 'capabilities': rf.FakeCapabilities(), 'imports': rf.FakeImports(EMPTY, EMPTY),
+             'bytes': NoWindows()}
+    result = cd.propose(rf.capa_pair(bench, 'term'), cd.Sources(**{**whole, **source}), check=lambda *a: None)
+    text = 'No feature that can make a rule was found for the older build'
+    assert result.first_failure() == text + (' in the evidence that could be read' if source else '')
+
+
+@pytest.mark.parametrize('channel,coverage,text', [
+    ('strings', ('complete', 'complete'), None),
+    ('strings', ('unavailable', 'unavailable'), 'Strings were not compared; differences in them are unknown'),
+    ('capabilities', ('unavailable', 'unavailable'), 'Capabilities were not compared; differences in them are unknown'),
+    ('imports', ('unavailable', 'complete'), 'Imports of the older build could not be read; differences in them are unknown'),
+    ('strings', ('complete', 'partial'), 'Strings of the newer build were read in part; there may be more'),
+    ('strings', ('partial', 'partial'), 'Strings of both builds were read in part; there may be more'),
+    ('bytes', ('complete', 'unavailable'), None)],   # a build without the function has no bytes of it to read
+    ids=['complete', 'no-strings', 'no-capabilities', 'one-table', 'cut', 'both-cut', 'bytes'])
+def test_a_channel_that_was_not_read_in_full_says_so(channel, coverage, text):
+    assert cd.coverage_sentence(cd.ChannelCoverage(channel, Coverage(*coverage))) == text
 
 
 def candidate_for(bench, observations, **kw):

@@ -378,9 +378,15 @@ as a sentence and gives the notes and the `coverage` of every channel in its JSO
 parts are not joined by adjacency or otherwise. `PeTables.function_parts` follows the chains. When it finds a part outside the
 bytes that were read, or any chain of the build that it cannot follow (no such entry, a loop, more than 32 steps, no unwind
 data), the `bytes` channel of that build is `partial`, the note is `function-bytes-partial`, and a direction without a feature
-reads `No feature was found for the older build, but the bytes that were read may not be the whole function` instead of `No
-feature separates the older build`. A window from the part that was read is as good as any other: it is checked against both
-builds.
+reads `No feature was found for the older build, but the bytes that were read may not be the whole function`. A window from the
+part that was read is as good as any other: it is checked against both builds.
+
+**What "no feature" means.** Differences that cannot make a rule on their own (an import that nothing in the change points at,
+a string that is too short) are offers, so the sentence is `No feature that can make a rule was found for the older build`. It
+ends in `in the evidence that could be read` unless strings, capabilities and imports are `complete` for both builds and the
+byte search of that direction had its bytes and came to its end. The text of the command names each of those three channels
+that is not complete (`Strings were not compared; differences in them are unknown`, `Strings of the newer build were read in
+part; there may be more`) and each direction that has a refusal.
 
 **The attempts of the byte search.** One direction counts the hits of at most 32 windows. The changed ranges share them, the
 one with the most literal bytes first: each gets an even share of what is left, at least 4, and what remains after that round

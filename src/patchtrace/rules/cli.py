@@ -236,6 +236,11 @@ def _probe(args, command: str, cancel: threading.Event) -> int:
 
 # --- propose ---------------------------------------------------------------------------------------------------------
 
+def _refusal_line(refusal: cd.Rejection) -> str:
+    what = ', a rule that failed a check' if refusal.reason == 'gate' else ''
+    return f'{refusal.direction.capitalize()} build{what}: {refusal.sentence()}'
+
+
 def _propose(args, command, cancel, service, rules: RuleStore) -> int:
     if BACKEND is None:
         raise RuleError('PT-RULE-INPUT', 'This installation cannot read the evidence of a match yet; nothing was proposed',
@@ -255,16 +260,19 @@ def _propose(args, command, cancel, service, rules: RuleStore) -> int:
               'coverage': [{'channel': c.channel, 'older': c.coverage.older, 'newer': c.coverage.newer}
                            for c in proposal.coverage],
               'notes': list(proposal.notes)}
-    notes = [cd.note_sentence(note) for note in proposal.notes]
+    unread = [sentence for item in proposal.coverage if (sentence := cd.coverage_sentence(item))]
+    notes = [*unread, *(cd.note_sentence(note) for note in proposal.notes)]
+    others = list(dict.fromkeys(_refusal_line(r) for r in proposal.rejected))
     if not proposal.candidates:
         return _conclude(args, command, result, rules,
-                         _lines([NO_RULE_TEXT.format(reason=proposal.first_failure() or 'nothing'), *notes]),
+                         _lines([NO_RULE_TEXT.format(reason=proposal.first_failure() or 'nothing'),
+                                 *(others if len(others) > 1 else ()), *notes]),
                          empty=True)
     text = [f'{len(rows)} rules proposed. Nothing is accepted until you decide.']
     for c in proposal.candidates:
         text.append(f'{c.candidate_id} {c.rule_name} ({c.direction}){" unvetted" if c.unvetted else ""}')
         text += [f'  {g.sentence(gate)}: {gate.state}' for gate in c.gates]
-    return _conclude(args, command, result, rules, _lines([*text, *notes]))
+    return _conclude(args, command, result, rules, _lines([*text, *others, *notes]))
 
 
 # --- show, history ---------------------------------------------------------------------------------------------------

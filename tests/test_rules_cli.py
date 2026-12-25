@@ -231,6 +231,23 @@ def test_what_a_proposal_held_back_is_said_and_does_not_change_the_exit_code(liv
     assert {'channel': 'bytes', 'older': 'complete', 'newer': 'unavailable'} in out['coverage']
 
 
+def test_the_text_of_a_proposal_says_what_was_not_read_and_what_was_not_proposed(live, capsys):
+    """The backend of this fixture has no FLOSS result: the text may not read as if no string differs."""
+    unread = 'Strings were not compared; differences in them are unknown'
+    code, text, _ = invoke(capsys, 'propose', str(live), '--match', 'match-term')
+    assert code == 0 and unread in text.splitlines()
+    assert not [line for line in text.splitlines() if line.startswith(('Older', 'Newer'))]
+    code, text, _ = invoke(capsys, 'propose', str(live), '--match', 'match-log')
+    assert code == 0 and unread in text.splitlines()
+    failed, nothing = proposed(capsys, live, 'match-log')['rejected']
+    assert (failed['reason'], nothing['reason']) == ('gate', 'no-feature')
+    assert [line for line in text.splitlines() if line.startswith('Older build')] == [
+        'Older build, a rule that failed a check: Long enough: 3 literal bytes, longest run 3',
+        f'Older build: {nothing["text"]}']
+    code, text, _ = invoke(capsys, 'propose', str(live), '--match', 'match-log', '--direction', 'older')
+    assert code == 4 and unread in text.splitlines()
+
+
 def test_propose_input_errors_exit_2(live, capsys):
     for argv in (['--match', 'match-none'], ['--match', 'match-term', '--direction', 'newer']):
         assert invoke(capsys, 'propose', str(live), *argv)[0] == 2
