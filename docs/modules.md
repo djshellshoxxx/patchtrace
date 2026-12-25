@@ -134,6 +134,7 @@ Stable IDs are independent of filenames. Public interfaces in SPEC-01 and schema
 | enrichment.cve | enrichment/cve.py | B3 pure CVE normalization, snapshots and contextual reranking | contracts/identity | Pure; redacted provider fixtures |
 | enrichment.intelligence | enrichment/intelligence.py | B3 consented, bounded HTTPS MSRC/NVD transport | stdlib urllib | Injected opener; no live calls in tests |
 | enrichment.cache | enrichment/cache.py | B4 content-addressed derived/raw cache, locks, leases, eviction | contracts/identity | Temp roots; crash-point tests |
+| gc_pause | gc_pause.py | `gc_paused()`: no cyclic collection during a bounded piece of work, re-entrant and thread-safe; used by the enrichment run and the Calls layout, whose 400 ms budget a full collection of a large project could use up | stdlib | tests/test_callgraph_layout_bounds.py |
 | enrichment.pipeline | enrichment/pipeline.py | Stage orchestration, cancellation, partial status | above (not transport) | Injected adapters |
 | enrichment.storage | enrichment/storage.py | Additive enrichment tables through ProjectStore/Service | persistence | v1 compatibility tests |
 | cli | cli.py | Headless commands rank/flags/correlate/cache; never imports Qt | enrichment/service | Subprocess import test; exit-code contract |
