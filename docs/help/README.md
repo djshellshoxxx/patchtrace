@@ -113,6 +113,7 @@ Every verb is also listed by `patchtrace --help`. Each page gives the verb's sub
 - [`profile`](81-cli-profile.md) - list, check, store and delete analysis profiles
 - [`doctor`](82-cli-doctor.md) - health report of the installation (starts no program)
 - [`version`](84-cli-version.md) - package version and available source or build identity
+- [`package-source`](85-cli-package-source.md) - inspect a local Windows cabinet source and its SHA-256
 
 - [Offline runtime CLI](83-cli-runtime.md)
 

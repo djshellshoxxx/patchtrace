@@ -499,6 +499,12 @@ Detection rules: probe, propose, show, decide, test, export, history.
 | `rules export` | `project` (required), `--json`, `--version` (required), `--out` (required), `--include-names`, `--allow-git-tree`, `--with-warnings` |
 | `rules history` | `project` (required), `--json`, `--lineage` |
 
+## `patchtrace package-source` (registry verb, `cli_commands/package_source.py`)
+
+`patchtrace package-source FILE [--json]` reads a local CAB or CAB-form MSU on Windows AMD64 and reports its size,
+SHA-256, basename and native file identity. The signature state is always `signature-unknown`. It does not list,
+extract or import package members. Exit codes: [help page](help/85-cli-package-source.md).
+
 ## Built verbs without a section here
 
 These verbs are in `python -m patchtrace --help`. Their flags are in the parser, and each has a user page in [docs/help](help/README.md). The command-line forms are listed there.
