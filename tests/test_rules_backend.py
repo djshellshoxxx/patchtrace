@@ -23,7 +23,10 @@ from test_rules_masks import chained_to, pe_image, runtime_function
 
 from patchtrace import cli
 from patchtrace.enrichment.storage import EnrichmentStore
-from patchtrace.intelligence.tools.common import EVIDENCE_KIND
+from patchtrace.intelligence.tools.capa_pairs import compute_pairs
+from patchtrace.intelligence.tools.common import EVIDENCE_KIND, FunctionCoverage
+from patchtrace.intelligence.tools.snapshot import capture_tool_sources
+from patchtrace.intelligence.tools.store import stored_pair_groups
 from patchtrace.models import AnalysisRun
 from patchtrace.rules import candidates as cd
 from patchtrace.rules import cli as rules_cli
@@ -523,6 +526,172 @@ def test_without_the_raw_diff_the_capabilities_are_partial_and_that_is_said(worl
     proposal = propose(world, 'log')
     assert channels(proposal)['capabilities'] == Coverage('partial', 'partial')
     assert channels(proposal)['strings'] == WHOLE and proposal.notes == ('raw-pairs-unknown',)
+
+
+# --- 4: the changed function, where capa did not look or the delta does not show ----------------------------
+
+AT = {'log': (0x108b, 0x1096), 'env': (None, 0x1030), 'term': (0x104d, None)}
+UNREAD = {
+    'library-function': 'capa took the changed function in the {side} build for library code and did not '
+                        'evaluate it; a capability missing there is unknown, not absent',
+    'function-not-recovered': 'The stored capa result for the {side} build does not list the changed '
+                              'function as evaluated; a capability missing there is unknown, not absent',
+    'no-coverage': 'The stored capa result for the {side} build does not say which functions were evaluated; '
+                   'capabilities were not compared'}
+
+
+def skipped(rva, reason, *, matches=True):
+    """The evidence set of a capa run that did not evaluate the function at `rva`."""
+    def change(evidence):
+        seen = evidence.coverage
+        assert rva in seen.evaluated
+        coverage = None if reason == 'no-coverage' else FunctionCoverage(
+            evaluated=tuple(x for x in seen.evaluated if x != rva), truncated=reason == 'cut-list',
+            library=(rva,) if reason == 'library-function' else ())
+        kept = [c for c in evidence.capabilities if matches or c.location.function_id != f'rva:0x{rva:x}']
+        return holding(evidence, kept).model_copy(update={'coverage': coverage})
+    return change
+
+
+def holding(evidence, capabilities):
+    return evidence.model_copy(update={'capabilities': tuple(capabilities),
+                                       'counts': {**evidence.counts, 'capabilities': len(capabilities)}})
+
+
+def writing(world):
+    """The older `log` writes a file as the newer one does."""
+    def change(evidence):
+        newer = world.evidence('capa', 'newer', evidence.run_id, evidence.cache_key, evidence.config_digest)
+        mine = next(c for c in newer.capabilities if c.rule_id == WRITES[0])
+        rva = AT['log'][0]
+        link = mine.location.model_copy(update={'artifact_sha256': evidence.artifact_sha256,
+                                                'function_id': f'rva:0x{rva:x}', 'rva': rva})
+        return holding(evidence, [*evidence.capabilities, mine.model_copy(update={'location': link})])
+    return change
+
+
+def pair_rows(world, name):
+    """What `intel-tools pairs` says of the same stored rows for one match: (rule, change)."""
+    tools = capture_tool_sources(world.service)
+    latest = {side: tools.latest('capa', side) for side in rf.SIDES}
+    groups, _ = stored_pair_groups(world.service, latest)
+    found = compute_pairs(*latest['older'], *latest['newer'], groups)
+    return found.comparable and [(row.rule_id, row.change) for row in found.changes
+                                 if row.match_id == world.ids[name]]
+
+
+def capability_view(world, name):
+    with live.open_pair(live.capture(world.service, world.ids[name])) as loaded:
+        channel = loaded.sources.capabilities.capabilities(loaded.pair)
+    return channel.coverage, [(item.rule_id, item.classification) for item in channel.items], loaded.notes
+
+
+WRITES = ('write file on Windows', 'newly-introduced')
+
+
+@pytest.mark.parametrize('reason', ['library-function', 'function-not-recovered', 'cut-list'])
+def test_what_capa_did_not_evaluate_in_the_other_build_is_not_called_newer_only(world, engine, reason):
+    """The older `log` was skipped: that the older build has no `write file` there is not known."""
+    world.accept('log')
+    world.store_tools(capa_older=skipped(AT['log'][0], reason))
+    assert pair_rows(world, 'log') == [(WRITES[0], 'not-compared')]
+    note = f'capa-{"function-not-recovered" if reason == "cut-list" else reason}:older'
+    assert capability_view(world, 'log') == (Coverage('partial', 'complete'), [], (note,))
+    proposal = propose(world, 'log')
+    assert channels(proposal)['capabilities'] == Coverage('partial', 'complete') and note in proposal.notes
+    assert live.note_sentence(note) == UNREAD[note.split(':')[0].removeprefix('capa-')].format(side='older')
+    assert proposal.candidates and not any(f.kind == 'capability' or 'write file' in c.rule_text
+                                           for c in proposal.candidates for f in c.features)
+
+
+def test_a_capability_that_left_with_a_function_nobody_read_is_not_called_older_only(world):
+    """The mirror: `write file` is in the older `log`, and the newer one was not evaluated."""
+    world.accept('log')
+    world.store_tools(capa_older=writing(world),
+                      capa_newer=skipped(AT['log'][1], 'library-function', matches=False))
+    assert pair_rows(world, 'log') == [(WRITES[0], 'not-compared')]
+    note = 'capa-library-function:newer'
+    assert capability_view(world, 'log') == (Coverage('complete', 'partial'), [], (note,))
+
+
+def test_a_function_that_neither_build_evaluated_is_not_a_complete_channel(world, engine):
+    world.accept('log')
+    none = {'floss_older': no_strings, 'floss_newer': no_strings}
+    world.store_tools(capa_older=skipped(AT['log'][0], 'library-function'),
+                      capa_newer=skipped(AT['log'][1], 'function-not-recovered', matches=False), **none)
+    proposal = propose(world, 'log')
+    assert channels(proposal)['capabilities'] == Coverage('partial', 'partial') and not proposal.candidates
+    assert proposal.notes == ('capa-library-function:older', 'capa-function-not-recovered:newer')
+    assert all('in the evidence that could be read' in refusal.sentence() for refusal in proposal.rejected
+               if refusal.reason == 'no-feature')
+
+
+def no_strings(evidence):
+    return evidence.model_copy(update={'strings': (), 'counts': {}})
+
+
+@pytest.mark.parametrize('name,side,offered', [
+    ('env', 'newer', ('query environment variable', 'newly-introduced')),
+    ('term', 'older', ('terminate process', 'removed-with-code'))])
+def test_only_a_build_that_has_the_function_is_asked_about_it(world, name, side, offered):
+    """An added function has no older one that capa could have skipped."""
+    world.accept(name)
+    other = OTHER[side]
+    world.store_tools(**{f'capa_{other}': skipped(AT['log'][rf.SIDES.index(other)], 'library-function')})
+    assert capability_view(world, name) == (WHOLE, [offered], ())
+
+
+@pytest.mark.parametrize('sides', [('older',), ('newer',), rf.SIDES], ids='-'.join)
+def test_a_row_stored_before_capa_said_what_it_evaluated_compares_nothing(world, engine, sides):
+    """Such a row opens as before; `intel-tools pairs` refuses the comparison for the same reason."""
+    world.accept('log')
+    world.store_tools(**{f'capa_{side}': skipped(rva, 'no-coverage')
+                         for side, rva in zip(rf.SIDES, AT['log'], strict=True) if side in sides})
+    assert pair_rows(world, 'log') is False
+    notes = tuple(f'capa-no-coverage:{side}' for side in sides)
+    assert capability_view(world, 'log') == (NOTHING, [], notes)
+    proposal = propose(world, 'log')
+    assert channels(proposal)['capabilities'] == NOTHING and channels(proposal)['strings'] == WHOLE
+    assert live.note_sentence(notes[0]) == UNREAD['no-coverage'].format(side=sides[0])
+
+
+def crowded(rule, rva, count, *, also=()):
+    """`count` more matches of `rule`, at lower addresses than its match at `rva`, and one at each of `also`:
+    the delta shows the first 16 places of a change."""
+    def change(evidence):
+        mine = next(c for c in evidence.capabilities
+                    if (c.rule_id, c.location.function_id) == (rule, f'rva:0x{rva:x}'))
+
+        def at(place):
+            link = mine.location.model_copy(update={'function_id': f'rva:0x{place:x}', 'rva': place})
+            return mine.model_copy(update={'address': rf.BASE + place, 'location': link})
+        return holding(evidence, [*(at(0x100 + 4 * i) for i in range(count)), *map(at, also),
+                                  *evidence.capabilities])
+    return change
+
+
+@pytest.mark.parametrize('count', [15, 16, 40])
+@pytest.mark.parametrize('name,side,offered', [
+    ('log', 'newer', WRITES), ('env', 'newer', ('query environment variable', 'newly-introduced')),
+    ('term', 'older', ('terminate process', 'removed-with-code'))])
+def test_a_capability_with_many_places_is_found_in_the_changed_function(world, engine, name, side, offered,
+                                                                        count):
+    """`delta.compute` keeps the first 16 places of a change; the function of the pair may be the 17th."""
+    world.accept(name)
+    rva = AT[name][rf.SIDES.index(side)]
+    world.store_tools(**{f'capa_{side}': crowded(offered[0], rva, count)})
+    assert capability_view(world, name) == (WHOLE, [offered], ())
+    proposal = propose(world, name)
+    assert [f.rule_id for c in proposal.candidates if c.direction == side for f in c.features
+            if f.kind == 'capability'] == [offered[0]]
+
+
+def test_a_capability_that_both_functions_have_is_not_offered_for_its_places_elsewhere(world):
+    """More than 16 new places, one of them in an added function: the change is real, but not in `log`."""
+    world.accept('log')
+    world.store_tools(capa_older=writing(world),
+                      capa_newer=crowded(WRITES[0], AT['log'][1], 20, also=[AT['env'][1]]))
+    assert capability_view(world, 'log') == (WHOLE, [], ())
 
 
 def gates_of(world, name):

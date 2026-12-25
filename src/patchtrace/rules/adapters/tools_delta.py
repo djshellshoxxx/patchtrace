@@ -7,16 +7,19 @@ tool's own string hash; bytes that cannot be re-read or do not match are left em
 like a secret never has its bytes read at all. Decoded, stack and language strings are not file bytes and are not offered.
 Every link is file-level: a decoded RIP-relative target equal to the string's RVA (`xref`) needs the decoder (R4).
 
-Capabilities (capa delta). Only `newly-introduced` and `removed-with-code` capabilities with a match in the *pair's own
-function* are offered; `newly-detectable`, unlocalized and unchanged ones are ignored. The normalised evidence keeps call
-site addresses but not the API names capa matched, so the names are read from the stored raw capa document (`capa_api_names`)
-and resolved against the build's own import table: a name capa spells without the A/W suffix (`GetEnvironmentVariable`)
-resolves only when exactly one of the exact name, `A` or `W` is imported, and only to an import the build really has.
-These gates are therefore capa's spelling checked against the table, not a decoded call; call pins (R4) are exact.
+Capabilities (capa delta). Only `newly-introduced` and `removed-with-code` capabilities with a match in the
+*pair's own function* are offered; `newly-detectable`, unlocalized and unchanged ones are ignored. One is
+offered only when capa evaluated the function of the other build: what it skipped as library code or does not
+list says nothing. The normalised evidence keeps call site addresses but not the API names capa matched, so
+the names are read from the stored raw capa document (`capa_api_names`) and resolved against the build's own
+import table: a name capa spells without the A/W suffix (`GetEnvironmentVariable`) resolves only when exactly
+one of the exact name, `A` or `W` is imported, and only to an import the build really has. These gates are
+therefore capa's spelling checked against the table, not a decoded call; call pins (R4) are exact.
 
 Unknown is not a negative vote: a delta that cannot be compared, or has no function pairing, makes the channel
-`unavailable`, which is different from a complete channel that found nothing. Evidence that was cut at a limit makes the
-channel `partial` for that build: more may have been there.
+`unavailable`, which is different from a complete channel that found nothing. Evidence that was cut at a
+limit, and a function of the pair that capa did not evaluate, make the channel `partial` for that build: more
+may have been there.
 """
 from __future__ import annotations
 
@@ -29,10 +32,11 @@ from pydantic import ValidationError
 
 from ...artifact_bytes import ArtifactBytesError
 from ...intelligence.tools import capa
+from ...intelligence.tools.capa_pairs import not_evaluated
 from ...intelligence.tools.common import DEFAULT_LIMITS as TOOL_LIMITS
-from ...intelligence.tools.common import EvidenceLink, ToolError, ToolEvidenceSet, load_json_strict
+from ...intelligence.tools.common import LOCALIZED, EvidenceLink, ToolError, ToolEvidenceSet, load_json_strict
 from ...intelligence.tools.delta import MAX_STRING_CHANGES, CapabilityChange, StringChange, ToolDelta
-from ..contracts import ApiRef, PairSource, Side, writable_import
+from ..contracts import ApiRef, FunctionRef, PairSource, Side, writable_import
 from ..errors import RuleError
 from ..limits import DEFAULT_LIMITS
 from ..ports import (
@@ -47,6 +51,7 @@ from ..ports import (
 )
 
 SIDES: tuple[Side, ...] = ('older', 'newer')
+_OPPOSITE: dict[Side, Side] = {'older': 'newer', 'newer': 'older'}
 # FLOSS encoding -> (encoding in a rule, bytes per character). UTF-8 strings are language strings: not offered.
 _ENCODINGS = {'ASCII': ('ascii', 1), 'UTF-16LE': ('wide', 2)}
 # A string longer than a text pattern may be is read only this far: enough for the feature builder to see it is too long.
@@ -161,6 +166,11 @@ class FlossStrings:
 
 # --- capabilities ----------------------------------------------------------------------------------------------------
 
+# change -> (the build that has the capability, the one classification that is offered)
+_SOUGHT: dict[str, tuple[Side, str]] = {
+    'added': ('newer', 'newly-introduced'), 'removed': ('older', 'removed-with-code')}
+
+
 def capa_api_names(raw: bytes) -> dict[tuple[str, int], tuple[str, ...]]:
     """(rule id, function RVA) -> the API names capa matched there, from a stored raw capa document. Only matches whose
     function capa itself names (function scope, or a basic block of a function in its layout) are listed."""
@@ -203,6 +213,14 @@ def _api_features(match: capa.Match) -> set[str]:
     return names
 
 
+def _function(pair: PairSource, side: Side) -> FunctionRef | None:
+    return pair.older if side == 'older' else pair.newer
+
+
+def _function_id(function: FunctionRef) -> str:
+    return f'rva:0x{function.rva:x}'
+
+
 def _dll_stem(dll: str) -> str:
     return dll.lower().rpartition('.')[0] or dll.lower()
 
@@ -236,12 +254,15 @@ def resolve_api(spelling: str, table: ImportTable) -> ApiRef | None:
 class CapaCapabilities:
     """`CapabilitySource` over a capa `ToolDelta`.
 
-    `evidence` (the normalised sets per side) supplies the ATT&CK ids, which the delta does not keep, and tells which build
-    a cut delta was cut in; `apis` maps a side to
-    `capa_api_names` of that side's raw capa document; `imports` resolves those names against the real import tables. Each
-    is optional: without it the capability is still offered, with fewer attributes. `unchanged_known` is
-    `FunctionPairing.unchanged_known`: without the pairs of the unchanged functions a capability that also matches in one of
-    them is not classified, so it is not offered and the channel is `partial`."""
+    `evidence` (the normalised sets per side) says which functions capa evaluated, which build a cut delta was
+    cut in, and where a rule matched beyond the places that the delta shows; it also has the ATT&CK ids, which
+    the delta does not keep. `apis` maps a side to `capa_api_names` of that side's raw capa document;
+    `imports` resolves those names against the real import tables. Each is optional. Without the sets nobody
+    can say what capa evaluated: a build that has the function is `partial`, and a capability is offered only
+    when the other build has no such function. Without the other two it is offered with fewer attributes.
+    `unchanged_known` is `FunctionPairing.unchanged_known`: without the pairs of the unchanged functions a
+    capability that also matches in one of them is not classified, so it is not offered and the channel is
+    `partial`."""
 
     def __init__(self, delta: ToolDelta | None, *, evidence: Mapping[Side, ToolEvidenceSet] | None = None,
                  apis: Mapping[Side, Mapping[tuple[str, int], tuple[str, ...]]] | None = None,
@@ -251,6 +272,21 @@ class CapaCapabilities:
         self._apis = apis or {}
         self._imports = imports
         self._unchanged_known = unchanged_known
+        self._places = {
+            side: frozenset((item.kind, item.rule_id, item.scope, item.location.function_id)
+                            for item in found.capabilities if item.location.attribution in LOCALIZED)
+            for side, found in self._evidence.items()}
+
+    def unread(self, pair: PairSource) -> dict[Side, str]:
+        """The builds whose function of the pair capa is not known to have evaluated, and why
+        (`capa_pairs.not_evaluated`, or `no-evidence` without the set): what is not listed there is unknown. A
+        build without the function is not among them."""
+        found = {}
+        for side in SIDES:
+            function, evidence = _function(pair, side), self._evidence.get(side)
+            if function is not None:
+                found[side] = 'no-evidence' if evidence is None else not_evaluated(evidence, function.rva)
+        return {side: reason for side, reason in found.items() if reason is not None}
 
     def capabilities(self, pair: PairSource) -> CapabilityChannel:
         delta = self._delta
@@ -258,27 +294,55 @@ class CapaCapabilities:
             return CapabilityChannel(_UNAVAILABLE)
         if delta.engine != 'capa':
             raise RuleError('PT-RULE-INPUT', 'The capability delta is not a capa delta', reason='wrong-engine')
-        if not delta.comparable or delta.pairing != 'available':
+        for side, found in self._evidence.items():
+            if found.artifact_sha256 != _hash(pair, side):
+                raise _stale(f'{side} tool evidence')
+        unread = self.unread(pair)
+        # A row without coverage compares nothing, as in `capa_pairs`.
+        if not delta.comparable or delta.pairing != 'available' or 'no-coverage' in unread.values():
             return CapabilityChannel(_UNAVAILABLE)
-        found = (self._observe(pair, change) for change in delta.capabilities)
-        coverage = _coverage(delta, self._evidence) if self._unchanged_known else Coverage('partial', 'partial')
-        return CapabilityChannel(coverage, tuple(item for item in found if item is not None))
+        partial = set(unread) if self._unchanged_known else set(SIDES)
+        items = []
+        for change in delta.capabilities:
+            side, classification = _SOUGHT.get(change.change, (None, None))
+            if (change.kind != 'capability' or change.classification != classification
+                    or _function(pair, side) is None):
+                continue
+            _check_links(pair, side, getattr(change, side))
+            mine = self._in_function(pair, side, change)
+            if mine is None:
+                partial.add(side)
+            elif mine and _OPPOSITE[side] not in unread:
+                items.append(self._observation(pair, side, change))
+        cut = _coverage(delta, self._evidence)
+        coverage = Coverage(*('partial' if side in partial else getattr(cut, side) for side in SIDES))
+        return CapabilityChannel(coverage, tuple(items))
 
-    def _observe(self, pair: PairSource, change: CapabilityChange) -> CapabilityObservation | None:
-        wanted = {'added': ('newer', 'newly-introduced'), 'removed': ('older', 'removed-with-code')}
-        side, classification = wanted.get(change.change, (None, None))
-        function = pair.newer if side == 'newer' else pair.older
-        if change.kind != 'capability' or change.classification != classification or function is None:
-            return None
-        links = change.newer if side == 'newer' else change.older
-        _check_links(pair, side, links)
-        function_id = f'rva:0x{function.rva:x}'
-        if not any(link.function_id == function_id for link in links):
-            return None
+    def _in_function(self, pair: PairSource, side: Side, change: CapabilityChange) -> bool | None:
+        """Whether the change is one of the pair's own function. The delta shows the first places of a change;
+        past those the evidence sets answer, for both functions of the pair (`None`: they are not there)."""
+        links = getattr(change, side)
+        own, other = _function(pair, side), _function(pair, _OPPOSITE[side])
+        if any(link.function_id == _function_id(own) for link in links):
+            return True
+        if getattr(change, f'{side}_matches') <= len(links):
+            return False
+        rule = change.kind, change.rule_id, change.scope
+
+        def holds(where: Side, function: FunctionRef | None) -> bool | None:
+            if function is None:
+                return False
+            return (*rule, _function_id(function)) in self._places[where] if where in self._places else None
+        found = holds(side, own), holds(_OPPOSITE[side], other)
+        return None if None in found else found == (True, False)
+
+    def _observation(self, pair: PairSource, side: Side, change: CapabilityChange) -> CapabilityObservation:
+        function = _function(pair, side)
         gates, unusable = self._gates(pair, side, change.rule_id, function.rva)
         return CapabilityObservation(
-            rule_id=change.rule_id, namespace=change.namespace, attack=self._attack(side, change.rule_id, function_id),
-            classification=classification, api_gates=gates, unusable_gates=unusable)
+            rule_id=change.rule_id, namespace=change.namespace,
+            attack=self._attack(side, change.rule_id, _function_id(function)),
+            classification=change.classification, api_gates=gates, unusable_gates=unusable)
 
     def _attack(self, side: Side, rule_id: str, function_id: str) -> tuple[str, ...]:
         evidence = self._evidence.get(side)

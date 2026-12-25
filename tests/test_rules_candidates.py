@@ -695,6 +695,37 @@ def test_capa_matches_of_a_build_that_were_cut_are_partial(bench, cut):
     assert td.CapaCapabilities(world.delta).capabilities(pair).coverage == Coverage('partial', 'partial')
 
 
+def test_without_the_evidence_sets_no_capability_is_called_new_in_a_function_that_both_builds_have(bench):
+    """Only the sets say which functions capa evaluated, and where else a rule matched than it shows."""
+    world = rf.capa_world(bench)
+    source = td.CapaCapabilities(world.delta)
+    log, env = (source.capabilities(rf.capa_pair(bench, name)) for name in ('log', 'env'))
+    assert log.items == () and log.coverage == Coverage('partial', 'partial')
+    rule = 'query environment variable'
+    assert [c.rule_id for c in env.items] == [rule] and env.coverage == PARTLY['newer']
+    assert td.CapaCapabilities(world.delta, evidence=world.evidence).unread(rf.capa_pair(bench, 'log')) == {}
+
+    def elsewhere(change):   # 17 places, and the 16 that are shown are not in the function of the pair
+        if change.rule_id != rule:
+            return change
+        link = change.newer[0].model_copy(update={'function_id': 'rva:0x100'})
+        return change.model_copy(update={'newer_matches': 17, 'newer': (link,) * 16})
+    cut = world.delta.model_copy(update={'capabilities': tuple(map(elsewhere, world.delta.capabilities))})
+    env = rf.capa_pair(bench, 'env')
+    unknown = td.CapaCapabilities(cut).capabilities(env)
+    assert unknown.items == () and unknown.coverage == PARTLY['newer']
+    known = td.CapaCapabilities(cut, evidence=world.evidence).capabilities(env)
+    assert len(known.items) == 1 and known.coverage == rf.COMPLETE
+
+
+def test_the_evidence_sets_of_other_builds_are_refused(bench):
+    world = rf.capa_world(bench)
+    swapped = {'older': world.evidence['newer'], 'newer': world.evidence['older']}
+    with pytest.raises(RuleError) as stale:
+        td.CapaCapabilities(world.delta, evidence=swapped).capabilities(rf.capa_pair(bench, 'log'))
+    assert (stale.value.code, stale.value.reason) == ('PT-RULE-STALE', 'artifact-moved')
+
+
 @pytest.mark.parametrize('spelling,expected', [
     ('TerminateProcess', ('KERNEL32.dll', 'TerminateProcess')), ('GetEnvironmentVariable', (KERNEL32, 'GetEnvironmentVariableA')),
     ('MessageBox', ('USER32.dll', 'MessageBoxW')), ('kernel32.WriteFile', (KERNEL32, 'WriteFile')),

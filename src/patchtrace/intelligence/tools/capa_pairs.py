@@ -231,6 +231,16 @@ class _SideState:
         self.truncated = truncated
 
 
+def not_evaluated(evidence: ToolEvidenceSet, rva: int) -> NotEvaluated | Literal['no-coverage'] | None:
+    """Why the stored evidence says nothing about the function that starts at `rva`, or `None` when capa
+    evaluated it: the reason of its cell here, or `no-coverage` for a row that has none."""
+    if evidence.coverage is None:
+        return 'no-coverage'
+    listed = (frozenset(rvas) for rvas in (evidence.coverage.evaluated, evidence.coverage.library))
+    state = _SideState((rva,), *listed, False)
+    return None if state.evaluated else state.reason
+
+
 def _cell(state: _SideState, items: Sequence[CapabilityEvidence]) -> PairCell:
     if items:
         links = sorted((i.location for i in items), key=lambda link: (-1 if link.rva is None else link.rva,

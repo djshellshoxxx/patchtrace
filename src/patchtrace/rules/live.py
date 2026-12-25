@@ -50,6 +50,12 @@ EVIDENCE_TEXT = {
     'tool-not-comparable': 'The two stored {0} results were made with different versions, rules or options and were not '
                            'compared',
     'capa-document': 'The stored capa document of {0} could not be read; no import was tied to its capabilities',
+    'capa-library-function': 'capa took the changed function in {0} for library code and did not evaluate '
+                             'it; a capability missing there is unknown, not absent',
+    'capa-function-not-recovered': 'The stored capa result for {0} does not list the changed function as '
+                                   'evaluated; a capability missing there is unknown, not absent',
+    'capa-no-coverage': 'The stored capa result for {0} does not say which functions were evaluated; '
+                        'capabilities were not compared',
     'raw-pairs-unknown': 'The stored raw diff gave no unchanged function pairs; a capability that also matches in such a '
                          'function may be missing here',
     'unified-stale': 'The stored unified comparison is out of date and did not decide whether the change is material',
@@ -257,7 +263,7 @@ def open_pair(request: ProposeRequest, cancel: threading.Event | None = None, *,
         pair = _pair(request, tables)
         imports = PeImports(exact)
         mask = mask_source if mask_source is not None else (_iced() if mask_available() else None)
-        strings, capabilities, flags, notes = _tool_sources(request, readers, tables, imports)
+        strings, capabilities, flags, notes = _tool_sources(request, pair, readers, tables, imports)
         if mask is None:
             notes = (*notes, 'no-decoder')
         sources = cd.Sources(strings=strings, capabilities=capabilities, imports=imports,
@@ -312,7 +318,8 @@ def _iced():
 
 # --- the stored evidence of the three tools --------------------------------------------------------------------------
 
-def _tool_sources(request: ProposeRequest, readers: Mapping, tables: Mapping, imports) -> tuple:
+def _tool_sources(request: ProposeRequest, pair: PairSource, readers: Mapping, tables: Mapping,
+                  imports) -> tuple:
     """(strings, capabilities, DiE flags, notes); a channel whose evidence cannot be used is `None`."""
     from ..intelligence.tools import delta as delta_mod
     from ..intelligence.tools.store import stored_pairings
@@ -333,6 +340,7 @@ def _tool_sources(request: ProposeRequest, readers: Mapping, tables: Mapping, im
                 notes.append('raw-pairs-unknown')
             capabilities = CapaCapabilities(delta, evidence=_sets(found), apis=_apis(request.root, found, notes),
                                             imports=imports, unchanged_known=pairing.unchanged_known)
+            notes += [f'capa-{reason}:{side}' for side, reason in capabilities.unread(pair).items()]
     found = _admitted(request.tools, 'diec', tables, notes)
     if found is not None:
         sets = _sets(found)

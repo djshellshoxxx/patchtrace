@@ -400,6 +400,8 @@ with `Not tied to the changed function`.
 | `tool-cut:<engine>:<side>` | the evidence was cut at a limit: `partial`, and for Detect It Easy only what the list has counts |
 | `tool-not-comparable:<engine>` | the two runs had different versions, rules or options |
 | `capa-document:<side>` | the raw capa document is gone, changed or not readable: its capabilities have no API gate |
+| `capa-library-function:<side>`, `capa-function-not-recovered:<side>` | capa skipped the function of the pair as library code, or does not list it as evaluated: `partial`, and no capability of the other build is called new or gone for this pair |
+| `capa-no-coverage:<side>` | the row was stored before capa's coverage was, so nobody knows which functions were evaluated: capabilities are `unavailable`, as `intel-tools pairs` refuses them |
 | `raw-pairs-unknown` | the preserved raw diff gave no unchanged pairs: the capabilities of both builds are `partial` |
 | `unified-stale`, `unified-unusable:<reason>` | a stored unified result exists and did not decide the materiality |
 | `no-decoder` | iced-x86 is not there or does not load: no byte pattern was tried |
