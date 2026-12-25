@@ -5,9 +5,13 @@ that ends with its save, but once a history is full it means a verified copy of 
 hash of that copy, on every save. The desktop saves on its window thread, so it hands the bound to a `HistoryPruner`.
 
 The rule is the same in both places: no backup, no deletion. The thread reads and copies through its own read-only
-connection. It deletes only rows it had listed before it made the copy, and only right after the complete bytes of the
-trusted copy were hashed again. Each row goes in a transaction of its own, oldest first. So a crash, an exception or a
-close leaves every row in the database or in a verified copy, and the project always open to the next save.
+connection. It hashes the complete bytes of the trusted copy again, then deletes rows it had listed before, oldest
+first. What the first prune with a new copy deletes is in that copy, also after a crash, an exception or a close in
+between. Later prunes keep using the copy ("taken once", H2): the rows they delete can be newer than it, and those are
+then gone.
+
+The owner comes first. A deletion is a transaction of its own with a pause after it, long enough for a connection that
+waits for the lock to look again.
 """
 from __future__ import annotations
 
@@ -19,13 +23,15 @@ from contextlib import closing
 from pathlib import Path
 
 from . import verified_backup
-from .ingestion import safe_path
+from .ingestion import file_fingerprint, safe_path
 from .sqlite_paths import project_database_uri
 
 LABEL = 'history-prune'
 STATS = 'SELECT COUNT(*), MAX(sequence) FROM history'
 READ_WAIT = 30    # seconds; a waiting reader is in nobody's way
-LOCK_WAIT = 0.1   # seconds the thread waits for a lock; while it waits to commit, the window cannot read either
+WRITE_WAIT = 5    # seconds the thread waits until the owner has committed
+COMMIT_WAIT = 0.1  # seconds it waits for readers to end; meanwhile the owner can neither write nor read
+OWNER_TURN = 0.15  # seconds without a lock after a deletion; SQLite looks every 0.1 s at most whether one is free
 RETRY_AFTER = 0.5
 RETRIES = 5       # then the next save asks again
 
@@ -64,6 +70,14 @@ def excess(rows: Iterable[Row], current_sha: str | None, keep: int, max_bytes: i
                 delete.append(sequence)
                 total -= size
     return sorted(delete)
+
+
+def _observed(backup: Path) -> tuple | None:
+    """Identity, size and times of the file; the pauses between the deletions leave time to change or remove it."""
+    try:
+        return file_fingerprint(backup)
+    except OSError:
+        return None
 
 
 class _Stopped(Exception):
@@ -155,21 +169,30 @@ class HistoryPruner:
             delete = excess(rows, current_sha, keep, max_bytes)
             if not delete:
                 return
-            if not self._trusted(project_id):
+            backup = self._trusted(project_id)
+            if backup is None:
                 verified_backup.ensure_verified_backup(self._root, reader, LABEL, project_id=project_id,
                                                        compare=(STATS,), require_tables=('history',))
-                if not self._trusted(project_id):
+                backup = self._trusted(project_id)
+                if backup is None:
                     return
-        with closing(sqlite3.connect(f'{database}?mode=rw', uri=True, timeout=LOCK_WAIT)) as writer:
+        hashed = _observed(backup)
+        with closing(sqlite3.connect(f'{database}?mode=rw', uri=True)) as writer:
             for sequence in delete:
                 self._step()
+                if hashed is None or _observed(backup) != hashed:
+                    _log.info('History prune postponed to the next save: the backup changed')
+                    return
+                writer.execute(f'PRAGMA busy_timeout={WRITE_WAIT * 1000}')
+                writer.execute('BEGIN IMMEDIATE')
                 with writer:
                     writer.execute('DELETE FROM history WHERE sequence=?', (sequence,))
+                    writer.execute(f'PRAGMA busy_timeout={COMMIT_WAIT * 1000:.0f}')
                 self._known.pop(sequence, None)
+                self._stopping.wait(OWNER_TURN)
 
-    def _trusted(self, project_id: str) -> bool:
-        return verified_backup.trusted_backup(self._root, LABEL, project_id=project_id,
-                                              require_tables=('history',)) is not None
+    def _trusted(self, project_id: str) -> Path | None:
+        return verified_backup.trusted_backup(self._root, LABEL, project_id=project_id, require_tables=('history',))
 
     def _rows(self, reader: sqlite3.Connection) -> tuple[list[Row], str | None]:
         """Every row, and the hash of the current snapshot, of one state of the database."""

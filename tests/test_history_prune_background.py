@@ -4,6 +4,7 @@ Synthetic projects only; real SQLite files, threads and one real process that en
 """
 from __future__ import annotations
 
+import functools
 import os
 import sqlite3
 import subprocess
@@ -11,12 +12,14 @@ import sys
 import textwrap
 import threading
 import time
+import types
 from contextlib import closing
 
 import pytest
 from PySide6.QtCore import QSettings
 
 from patchtrace import history_prune, persistence, verified_backup
+from patchtrace.enrichment.storage import EnrichmentStore
 from patchtrace.persistence import ProjectStore
 from patchtrace.sample import synthetic_pe
 from patchtrace.service import ProjectService
@@ -329,6 +332,92 @@ def test_a_long_reader_only_postpones_the_deletion_and_blocks_no_read_of_the_own
     _settled(service)
     assert len(_live(service)) == 3
     seen.assert_nothing_lost()
+
+
+def _backlog(service, rows):
+    """`rows` more history rows, as a project from a PatchTrace without the bound can have them."""
+    with service.store.connection as db:
+        db.execute('WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?) '
+                   'INSERT INTO history(revision,created,payload,sha256) SELECT revision,created,payload,sha256 '
+                   'FROM n, (SELECT * FROM history ORDER BY sequence LIMIT 1)', (rows,))
+
+
+def _slow_deletes(monkeypatch, seconds):
+    """Every deletion of the thread holds the lock this long, as one of a large snapshot does. Returns an event that
+    is set in the middle of the first one."""
+    deleting = threading.Event()
+
+    class Slow(sqlite3.Connection):
+        def execute(self, sql, *args):
+            cursor = super().execute(sql, *args)
+            if sql.startswith('DELETE'):
+                deleting.set()
+                time.sleep(seconds)
+            return cursor
+    module = types.SimpleNamespace(**vars(sqlite3))
+    module.connect = functools.partial(sqlite3.connect, factory=Slow)
+    monkeypatch.setattr(history_prune, 'sqlite3', module)
+    return deleting
+
+
+@pytest.mark.parametrize('write', ['a note', 'an enrichment row'])
+def test_the_owner_gets_in_between_two_deletions(service, monkeypatch, write):
+    """The thread let go of the lock for microseconds only, and a waiting connection looks again every 100 ms: the
+    window froze until the last row was gone, or the edit was refused when that took longer than its timeout."""
+    EnrichmentStore(service.store).ensure()
+    _backlog(service, 80)
+    owner = service.store.connection
+    owner.execute('PRAGMA busy_timeout=1200')
+    deleting = _slow_deletes(monkeypatch, 0.03)  # 2.4 s for all of them
+    _save(service, 'starts the thread')
+    assert deleting.wait(WAIT)
+    if write == 'a note':
+        service.annotate(service.project.artifacts[0].id, 'while the thread deletes')
+        assert [note.text for note in service.store.load().annotations] == ['while the thread deletes']
+    else:  # everything else that belongs to the project is written through the same connection
+        with owner:
+            owner.execute("INSERT INTO enrichment_meta(key,value) VALUES('test','while the thread deletes')")
+    assert owner.execute('SELECT COUNT(*) FROM history').fetchone()[0] > persistence.HISTORY_KEEP + 20
+    service.close()  # nor does closing wait for the rest
+
+
+def test_a_backup_that_goes_away_during_the_deletions_ends_them(service, monkeypatch):
+    """Its bytes are hashed right before the first deletion, and there are pauses after that one."""
+    _backlog(service, 12)
+    seen = Seen(service)
+    deleting = _slow_deletes(monkeypatch, 0.1)
+    seen.save('starts the thread')
+    assert deleting.wait(WAIT)
+    backup, = _backups(service.root)
+    elsewhere = service.root / 'moved away.sqlite3'
+    backup.rename(elsewhere)
+    _settled(service)
+    gone = seen.rows.keys() - _live(service).keys()
+    assert len(gone) == 1 and gone < _rows(elsewhere).keys()
+    assert not service.store._pruner.blocked
+    seen.save('makes another copy')
+    _settled(service)
+    assert len(_live(service)) == 3 and len(_backups(service.root)) == 1
+
+
+def test_a_transaction_of_the_owner_does_not_send_the_thread_back_to_the_hash(service, monkeypatch):
+    """The hash of a large copy takes seconds. If every save cost another one, saves could keep the thread from
+    deleting anything."""
+    _backlog(service, 12)
+    hashes, trusted = [], history_prune.HistoryPruner._trusted
+    monkeypatch.setattr(history_prune.HistoryPruner, '_trusted',
+                        lambda self, project_id: hashes.append(1) or trusted(self, project_id))
+    deleting = _slow_deletes(monkeypatch, 0.01)
+    _save(service, 'starts the thread')
+    assert deleting.wait(WAIT)
+    owner = service.store.connection
+    for _ in range(2):
+        owner.execute('BEGIN IMMEDIATE')
+        time.sleep(0.4)  # a commit on a slow disk
+        owner.rollback()
+        time.sleep(0.2)
+    _settled(service)
+    assert len(_live(service)) == 3 and len(hashes) == 2  # none was there, then the new one
 
 
 CRASH = '''

@@ -261,35 +261,6 @@ file's modification time must not preserve trust after its bytes change. Keep
 SQLite integrity/identity results cached for unchanged verified bytes, including
 worker-to-owner reuse; do not repeat SQLite checks merely because trust is queried.
 
-### H2 beside the window (2026-12-25; normative)
-
-A full history makes the owner of a project pay on every save: the first time for a verified copy of the whole database,
-later for a fresh hash of that copy. A command that ends with its save keeps doing both itself, as specified above. The
-desktop saves on its window thread. After it has adopted a project it calls `ProjectStore.prune_in_background()`, and
-from then on a save neither looks at the bound nor waits for it: after the commit it asks `history_prune.HistoryPruner`,
-which owns one thread that lives only while there is something to check.
-
-- **Same bound, same rule.** Both ways use one function, `history_prune.excess`: 100 rows, 512 MiB, never the current
-  snapshot or the newest row of a revision. No deletion without a trusted backup, whose complete bytes are hashed again
-  right before (issue #121). No schema change, no other storage format.
-- **Own connections.** The thread lists and copies through a read-only connection. It copies 1,024 pages at a time and
-  holds no lock in between, so a save commits in the middle of a copy. SQLite then starts the copy again, and the copy is
-  always one state of the database. If the state is no longer the one whose answers were noted for the comparison, the
-  copy is made once more. A second connection deletes, one row per transaction, oldest first. It gives up after a tenth
-  of a second when it cannot get the lock, tries again for a few seconds, then leaves the rows to the next save.
-- **What is deleted.** Only rows listed before the copy was made. So the first prune deletes nothing that its new copy
-  does not hold, however many saves come in between.
-- **Stop.** `ProjectStore.close` ends the thread before it closes the database and releases the project lock. A copy
-  under way is dropped and its staging file removed; a copy already published is completed. Neither deletes a row, and
-  closing does not make up for it: the next save after the project is opened again does. A crash can leave a staging file,
-  which is never trusted.
-- **Failure.** As above: the save stands, every row stays, one warning is logged and the session makes no second copy. A
-  stop, or a database that is busy, is no failure.
-- **Consequence.** Until the thread is done the history may hold a few rows more than the bound.
-
-Tests: `tests/test_history_prune_background.py`, with real files, threads and a process that ends in the middle of the
-copy, of its publication and of the deletions.
-
 Read in bounded chunks through one regular-file descriptor. Reject an unreadable,
 replaced, resized, or observably changing file during that read. Bind the SQLite
 verification to matching fingerprints taken before and after the check, and
@@ -299,6 +270,44 @@ linear I/O cost in backup size; it is a deliberate durability boundary, not a
 metadata-only performance shortcut or a lock against arbitrary later writers.
 
 The cached trust-only path may reject a known failed verdict or already-ineligible project/snapshot/table facts without reading the bytes. This is refusal only: every eligible verdict must still pass the complete fresh byte hash before it authorizes deletion. Preparatory verification remains able to inspect a changed candidate and establish a new verdict.
+
+### H2 beside the window (2026-12-25; normative)
+
+A full history makes the owner of a project pay on every save: the first time for a verified copy of the whole database,
+later for a fresh hash of that copy. A command that ends with its save keeps doing both itself, as specified above. The
+desktop saves on its window thread. After it has adopted a project it calls `ProjectStore.prune_in_background()`, and
+from then on a save does not apply the bound itself: after the commit it asks `history_prune.HistoryPruner`, which owns
+one thread that lives only while there is something to check.
+
+- **Same bound, same rule.** Both ways use one function, `history_prune.excess`: 100 rows, 512 MiB, never the current
+  snapshot or the newest row of a revision. No deletion without a trusted backup, whose complete bytes are hashed again
+  right before (issue #121). No schema change, no other storage format.
+- **Own connections.** The thread lists and copies through a read-only connection. It copies 1,024 pages at a time and
+  holds no lock in between, so a save commits in the middle of a copy. SQLite then starts the copy again, and the copy is
+  always one state of the database. If the state is no longer the one whose answers were noted for the comparison, the
+  copy is made once more. A second connection deletes, one row per transaction, oldest first. It waits up to 5 seconds for a transaction of the owner to end. For a long reader it waits a
+  tenth of a second, tries again for a few seconds, then leaves the rows to the next save.
+- **The owner comes first.** Everything PatchTrace writes to a project while it is open goes through the owner's
+  connection, and that connection looks for a free lock only every tenth of a second. So the thread holds no lock for
+  0.15 seconds after each deletion, and a write or read of the owner waits for one deletion, not for all of them.
+- **What is deleted.** Only rows listed before the copy was made. So the first prune deletes nothing that its new copy
+  does not hold, however many saves come in between. Later prunes reuse the copy, as specified above ("taken once"), and
+  can delete rows newer than it; those are then in neither place.
+- **Between the hash and the last deletion.** With the pauses many deletions take a while. Before each one the backup must
+  still have the identity, size and times it had when its bytes were hashed. If not, the remaining rows wait for the next
+  save, which starts with the full check again.
+- **Stop.** `ProjectStore.close` ends the thread before it closes the database and releases the project lock. A copy
+  under way is dropped and its staging file removed; a copy already published is completed. Neither deletes a row, and
+  closing does not make up for it: the next save after the project is opened again does. A crash can leave a staging file,
+  which is never trusted.
+- **Failure.** As above: the save stands, every row stays, one warning is logged and the session makes no second copy. A
+  stop, or a database that is busy, is no failure.
+- **Consequence.** Until the thread is done the history holds more than the bound: the rows that were too many when the
+  thread began, and those saved since. If the copy fails, nothing is deleted in this session and the history grows with
+  every save, as without this thread.
+
+Tests: `tests/test_history_prune_background.py`, with real files, threads and a process that ends in the middle of the
+copy, of its publication and of the deletions.
 
 ## H7 default-isolation recovery amendment — 2026-11-29
 
