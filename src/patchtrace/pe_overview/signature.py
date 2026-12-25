@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import struct
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from patchtrace.artifact_bytes import VerifiedArtifactReader
 
@@ -70,6 +70,7 @@ _NAME_KEYS = {'2.5.4.3': 'CN', '2.5.4.10': 'O', '2.5.4.11': 'OU', '2.5.4.6': 'C'
 _COMMON_NAME = '2.5.4.3'
 _MAX_DN = 512
 _MAX_TIMESTAMPS = 8
+_MAX_TST_NODES = 1000  # each token is parsed on its own; a TSTInfo with every optional member has about 40
 TABLE_UNREADABLE = 'signature_table_unreadable'
 
 
@@ -399,19 +400,16 @@ def _unauthenticated(ctx: Ctx, attrs: Node, sig: _Parsed, out: list[_Parsed]) ->
             sig.warn('signature_der_invalid')  # an attribute is a type and a SET of values; what it held is unknown
             continue
         for value in attr.children[1].children:
-            if kind == COUNTERSIGNATURE:
-                _add_timestamp(sig, TimestampClaim('ms_countersignature', *_countersignature_time(value)))
-            elif kind == RFC3161_TIMESTAMP:
-                _add_timestamp(sig, TimestampClaim('rfc3161', *_tst_time(ctx.limits, value)))
-            elif kind == NESTED_SIGNATURE:
+            ctx.check()
+            if kind == NESTED_SIGNATURE:
                 _nested(ctx, value, sig, out)
-
-
-def _add_timestamp(sig: _Parsed, claim: TimestampClaim) -> None:
-    if len(sig.timestamps) < _MAX_TIMESTAMPS:
-        sig.timestamps.append(claim)
-    else:
-        sig.warn('signature_der_over_cap')
+            elif kind in (COUNTERSIGNATURE, RFC3161_TIMESTAMP):
+                if len(sig.timestamps) >= _MAX_TIMESTAMPS:
+                    sig.warn('signature_der_over_cap')
+                elif kind == COUNTERSIGNATURE:
+                    sig.timestamps.append(TimestampClaim('ms_countersignature', *_countersignature_time(value)))
+                else:
+                    sig.timestamps.append(TimestampClaim('rfc3161', *_tst_time(ctx.limits, value)))
 
 
 def _countersignature_time(signer: Node) -> tuple[str | None, bool]:
@@ -432,7 +430,7 @@ def _tst_time(limits: Limits, token: Node) -> tuple[str | None, bool]:
         octets = content.children[1].children[0]
         if not octets.is_universal(OCTET_STRING):
             return None, False
-        info = parse(octets.content, _der_limits(limits))
+        info = parse(octets.content, replace(_der_limits(limits), max_nodes=min(limits.max_der_nodes, _MAX_TST_NODES)))
         stamp = decode_time(info.children[4])
     except (DerError, IndexError):
         return None, False

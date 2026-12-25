@@ -148,8 +148,8 @@ table. Otherwise:
 
 ### Reading what real signers and linkers write (2026-12-24)
 
-- A `TSTInfo` is parsed under the same `max_der_bytes`, `max_der_depth` and `max_der_nodes` as the signature that
-  holds it. It is a slice of bytes that already passed them, and its `tsa` GeneralName and extension values nest as
+- A `TSTInfo` is parsed under the same `max_der_bytes` and `max_der_depth` as the signature that holds it, and at most
+  1000 nodes: every token is parsed on its own, so the node limit of the signature would apply many times over. It is a slice of bytes that already passed them, and its `tsa` GeneralName and extension values nest as
   deeply as their own types do (a `directoryName` is seven levels down).
 - A `GeneralizedTime` may carry a fraction of a second in the form of RFC 3161 section 2.4.2: `.`, any number of
   digits, no trailing zero. The claimed time is reported in whole seconds; the fraction is dropped. A comma, an
@@ -163,8 +163,10 @@ table. Otherwise:
 - A part that is not read is stated, because the block would otherwise say that the file has no such strings or
   languages. A child of the root other than `StringFileInfo` and `VarFileInfo`, and a child of `VarFileInfo` other than
   `Translation`, gives `version_key_mismatch`. Non-zero bytes after the terminator of a String value or after the
-  counted `Translation` pairs give `version_block_malformed`. So does a root value length above 52; the children are
-  then read from the end of the 52 byte fixed part.
+  counted `Translation` pairs give `version_block_malformed`. So do non-zero
+  bytes behind the root, whose length then ends before its children, and a root value length above 52. When that length
+  still ends inside the root, the children are read from its end if a `StringFileInfo` or `VarFileInfo` starts there,
+  else from the end of the 52 byte fixed part; a length that ends behind the root makes the block `malformed`.
 - A signature stays `ok` but carries `signature_der_invalid` when a certificate SEQUENCE is not an X.509
   certificate, a key usage list cannot be read (`eku_code_signing` is then `None`) or an unsigned attribute is not
   an OID with a SET of values, or is a timestamp or nested-signature attribute with no value (that attribute is not
