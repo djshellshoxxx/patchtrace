@@ -87,11 +87,18 @@ class NotePlace:
     # match that shows the note; when none does, the one it was on.
     side: str | None = None
     function: RecordedFunction | None = None
+    # For a changed match and a note on evidence whose pair is not known: 'excluded' when every interpretation it can
+    # come from is about a recorded pair that the match does not hold now, 'possible' when one is not.
+    present_pair: Literal['possible', 'excluded'] | None = None
+    # The matches of these interpretations, as far as they are recorded.
+    candidate_match_ids: tuple[str, ...] = ()
 
     @property
     def match_ids(self) -> tuple[str, ...]:
-        """The match the note was written on, when that is recorded, and the one that shows it now."""
-        return tuple(match_id for match_id in (self.pair and self.pair.match_id, self.match_id) if match_id)
+        """The match the note was written on, or without a record every match it can have been written on, and the one
+        that shows it now."""
+        return tuple(match_id for match_id in (self.pair and self.pair.match_id, self.match_id,
+                                               *self.candidate_match_ids) if match_id)
 
 
 @dataclass(frozen=True)
@@ -299,13 +306,18 @@ def _possible(note: AnalystAnnotation, cites: list[_Cite]) -> list[_Cite]:
     return [cite for cite in cites if cite.created <= note.created] or cites
 
 
+def _cited_pairs(cites: list[_Cite], records: _Records, now: RecordedPair | None) -> list[RecordedPair | None]:
+    """The pair of the function of the evidence in each of these interpretations; None where it is not recorded. `now`
+    is the pair that holds the function in the present state, which is that of a current interpretation."""
+    return [next((pair for pair in records.get(cite.context_id, ()) if cite.function_id in pair.ids()), None)
+            if cite.stale else now for cite in cites]
+
+
 def _agreed(cites: list[_Cite], records: _Records, now: RecordedPair | None) -> RecordedPair | None:
     """The pair of the function of the evidence when all these interpretations have the same functions; None when
-    they differ or when the pair of one is not recorded. `now` is the pair that holds the function in the present
-    state, which is that of a current interpretation. The matches may differ: a correction can put a pair on
+    they differ or when the pair of one is not recorded. The matches may differ: a correction can put a pair on
     another row."""
-    pairs = [next((pair for pair in records.get(cite.context_id, ()) if cite.function_id in pair.ids()), None)
-             if cite.stale else now for cite in cites]
+    pairs = _cited_pairs(cites, records, now)
     known = [pair for pair in pairs if pair is not None]
     return known[0] if len(known) == len(pairs) and len({frozenset(pair.ids()) for pair in known}) == 1 else None
 
@@ -427,15 +439,19 @@ def note_places(project: ComparisonProject) -> NotePlaces:
         pair = next(iter(records.get(note.id, ())), None)
         match = matches.get(note.target_id)
         cited = cites.get(note.target_id, []) if match is None else []
+        choices: list[RecordedPair | None] = []
         if cited:
             function_id = cited[0].function_id
             match = holders.get(function_id)
+            now = pair_of(match, sha256) if match is not None else None
+            # A stale note was written before the present state, so before every current interpretation.
+            possible = _possible(note, [cite for cite in cited if cite.stale or not note.stale])
             if note.id not in records:
-                # A stale note was written before the present state, so before every current interpretation.
-                possible = _possible(note, [cite for cite in cited if cite.stale or not note.stale])
                 stale = stale or any(cite.stale for cite in possible)
                 if stale:
-                    pair = _agreed(possible, records, pair_of(match, sha256) if match is not None else None)
+                    pair = _agreed(possible, records, now)
+            if pair is None:
+                choices = _cited_pairs(possible, records, now)
         elif match is None and note.target_id in others:
             places.append(NotePlace(note, 'other'))
             continue
@@ -459,7 +475,12 @@ def note_places(project: ComparisonProject) -> NotePlaces:
                 side, function = held
                 if status == 'carried':
                     side = _side_in(shown, side, pair, function, sha256)
-        places.append(NotePlace(note, status, shown.id if shown is not None else None, pair, side, function))
+        present: Literal['possible', 'excluded'] | None = None
+        if choices and status == 'changed':
+            held_now = {f.id for f in match.older + match.newer}
+            present = 'possible' if any(choice is None or choice.ids() == held_now for choice in choices) else 'excluded'
+        places.append(NotePlace(note, status, shown.id if shown is not None else None, pair, side, function, present,
+                                tuple(dict.fromkeys(choice.match_id for choice in choices if choice is not None))))
     return NotePlaces(tuple(places))
 
 
@@ -503,8 +524,8 @@ def carried_text(place: NotePlace, project: ComparisonProject) -> str:
 
 def changed_text(place: NotePlace) -> str:
     """Why a note whose target is still in the project does not simply belong to the match that shows it;
-    empty for a bookmark on earlier evidence whose pair is not known, which was saved in the present state."""
-    if place.pair is not None:
+    empty for a note on earlier evidence that was saved in the present state and can be about the present pair."""
+    if place.pair is not None or place.present_pair == 'excluded':
         return 'written about another function pair than this match holds now'
     return 'written on an earlier state of this project' if place.note.stale else ''
 
@@ -545,6 +566,8 @@ def report_fields(place: NotePlace | None, project: ComparisonProject) -> dict[s
                               'recorded_functions': None if place.pair is None else place.pair.as_dict()}
     if place.pair is not None:
         fields |= _pair_fields(place.pair, project)
+    if place.present_pair is not None:
+        fields['present_pair'] = place.present_pair
     if place.function is not None:
         held = _held_on(place.pair, place.function.id) if place.pair is not None else None
         fields['recorded_function'] = {'side': held[0] if held else place.side, 'name': place.function.name,
@@ -556,18 +579,13 @@ def _affected(annotations: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return [item for item in annotations if item.get('placement', 'current') != 'current']
 
 
-def _undecided(item: dict[str, Any]) -> bool:
-    """A bookmark saved in the present state on evidence that an earlier interpretation holds too, without a record
-    of which was meant. It can be about the pair its match holds now."""
-    return item['placement'] == 'changed' and item['recorded_functions'] is None and not item['stale']
-
-
 def report_limitations(annotations: Iterable[dict[str, Any]]) -> list[str]:
     affected = _affected(annotations)
-    unknown = sum(map(_undecided, affected))
-    said = [f'For {unknown} bookmark(s) in this report it is not recorded which function pair they are about: an '
-            'earlier interpretation has the same evidence.'] if unknown else []
-    affected = [item for item in affected if not _undecided(item)]
+    earlier = [item for item in affected if item.get('present_pair') != 'possible']
+    said = [f'For {len(affected) - len(earlier)} analyst note(s) or bookmark(s) in this report it is not recorded which '
+            'function pair they are about: an earlier interpretation has the same evidence.'
+            ] if len(affected) > len(earlier) else []
+    affected = earlier
     if not affected:
         return said
     count = {status: sum(item['placement'] == status for item in affected) for status in ('carried', 'changed', 'detached')}
@@ -601,7 +619,9 @@ def report_rows(annotations: Iterable[dict[str, Any]]) -> list[list[str]]:
                 name += f' @ {escape_text(one["address"] or "address unknown")}'
             about = (f'{one["side"]} function {name} of {about}' if recorded else
                      f'function {name}; its pair is not recorded')
-        placement = 'unknown' if item['placement'] == 'changed' and item['recorded_functions'] is None else item['placement']
+        placement = item['placement']
+        if placement == 'changed' and recorded is None and item.get('present_pair') != 'excluded':
+            placement = 'unknown'
         rows.append([item['kind'], item['created'], about, now[placement].format(item['current_match_id']), item['text']])
     return rows
 

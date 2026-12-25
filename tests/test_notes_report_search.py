@@ -16,6 +16,7 @@ from note_support import (
 )
 
 from patchtrace import cli
+from patchtrace.note_functions import changed_text
 from patchtrace.service import ProjectService
 
 GONE = {'moved': move_newer_get_version, 'dropped': drop_get_version}
@@ -234,8 +235,9 @@ def test_the_report_names_the_function_of_a_bookmark_whose_pair_is_not_known(ser
 
 
 @pytest.mark.parametrize('version', [1, 2])
-def test_the_report_does_not_say_that_a_bookmark_on_shared_evidence_is_about_an_earlier_state(
-        service, tmp_path, version):
+@pytest.mark.parametrize('kind', ['note', 'bookmark'])  # `review note` saves a note
+def test_the_report_does_not_say_that_a_note_on_shared_evidence_is_about_an_earlier_state(
+        service, tmp_path, version, kind):
     """An earlier and the current finding hold the evidence, and which of the two was meant is not stored."""
     read, get = match_of(service.project, 'read_item'), match_of(service.project, 'get_version')
     service.correct_match(read.id, [read.older[0].id], [get.newer[0].id], 'modified', 'checked')
@@ -243,20 +245,66 @@ def test_the_report_does_not_say_that_a_bookmark_on_shared_evidence_is_about_an_
 
     def said():
         document = report(service, tmp_path, report_version=version)
-        return ([text for text in document['limitations'] if 'analyst note(s) or bookmark(s) in this report' in text],
+        return ([text for text in document['limitations'] if 'are about an earlier state' in text],
                 [text for text in document['limitations'] if 'is not recorded which function pair' in text])
     [earlier], unknown = said()
     assert earlier.startswith('2 analyst note(s) or bookmark(s)') and not unknown  # NOTE and the sample's own note
-    service.annotate(evidence.id, 'either finding', 'bookmark')
-    assert said() == ([earlier], ['For 1 bookmark(s) in this report it is not recorded which function pair they are '
-                                  'about: an earlier interpretation has the same evidence.'])
-    for form in ('md', 'html'):
-        text = report(service, tmp_path, form, report_version=version).replace('\\', '')
-        assert 'Analyst notes on replaced or unrecorded function pairs' in text
-        assert 'it is not recorded whether that was changed' in text
+    service.annotate(evidence.id, 'either finding', kind)
+    for exchanged in (False, True):  # an exchange of the sides leaves every match and its functions as they are
+        if exchanged:
+            service.swap_orientation()
+        assert said() == ([earlier], ['For 1 analyst note(s) or bookmark(s) in this report it is not recorded which '
+                                      'function pair they are about: an earlier interpretation has the same evidence.'])
+        for form in ('md', 'html'):
+            text = report(service, tmp_path, form, report_version=version).replace('\\', '')
+            assert 'Analyst notes on replaced or unrecorded function pairs' in text
+            assert 'it is not recorded whether that was changed' in text
     service.import_diff(result_file(service, tmp_path))
     [earlier], unknown = said()
     assert earlier.startswith('3 analyst note(s) or bookmark(s)') and not unknown
+
+
+def test_a_note_that_can_only_come_from_earlier_interpretations_is_about_an_earlier_state(service, tmp_path):
+    """Two interpretations hold the evidence, each for a recorded pair, and the match holds a third one now."""
+    read, get = match_of(service.project, 'read_item'), match_of(service.project, 'get_version')
+    service.correct_match(read.id, [read.older[0].id], [get.newer[0].id], 'modified', 'first')
+    evidence = next(e for e in interpret_again(service, 'read_item').evidence if e.side == 'older')
+    third = match_of(service.project, 'report_invalid_index', 'newer')
+    service.correct_match(read.id, [read.older[0].id], [third.newer[0].id], 'modified', 'second')
+
+    def said():
+        limitations = report(service, tmp_path)['limitations']
+        assert not any('is not recorded which function pair' in text for text in limitations)
+        return next(text for text in limitations if 'are about an earlier state' in text).split()[0]
+    before = int(said())
+    service.annotate(evidence.id, 'one of two earlier pairs', 'bookmark')
+    assert int(said()) == before + 1
+    [place] = [p for p in service.note_places().places if p.note.text == 'one of two earlier pairs']
+    assert place.pair is None and changed_text(place) == 'written about another function pair than this match holds now'
+    [row] = [line for line in report(service, tmp_path, 'md').splitlines() if 'one of two earlier pairs' in line
+             and 'its pair is not recorded' in line]
+    assert 'which holds another pair now' in row
+
+
+@pytest.mark.parametrize('version', [1, 2])
+def test_a_report_of_one_finding_has_the_note_that_can_be_about_its_pair(service, tmp_path, version):
+    first = service.project.interpretations[0].findings[0]
+    read, get = match_of(service.project, 'read_item'), match_of(service.project, 'get_version')
+    service.correct_match(get.id, [read.older[0].id], [get.newer[0].id], 'modified', 'checked')
+    context = interpret_again(service, 'read_item', findings=True)
+    second = service.project.interpretations[-1].findings[0]
+    evidence = next(e for e in context.evidence if e.side == 'older')
+    service.annotate(evidence.id, 'either finding', 'bookmark')
+    for replaced in (False, True):
+        if replaced:
+            service.import_diff(result_file(service, tmp_path))
+        for finding in (first, second):
+            document = report(service, tmp_path, finding_ids=[finding.id], report_version=version)
+            assert 'either finding' in {a['text'] for a in document['annotations']}, (replaced, finding.id)
+    other = interpret_again(service, 'get_version', findings=True)
+    [finding] = [f for run in service.project.interpretations if run.context.id == other.id for f in run.findings]
+    document = report(service, tmp_path, finding_ids=[finding.id], report_version=version)
+    assert 'either finding' not in {a['text'] for a in document['annotations']}
 
 
 def test_a_report_of_one_finding_has_the_bookmarks_on_the_evidence_of_its_match(service, tmp_path):
