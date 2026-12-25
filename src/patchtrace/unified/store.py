@@ -64,6 +64,7 @@ BACKUP_LABEL = 'unified-retention'
 MANIFEST = 'manifest.json'
 ROWS, FACTS = 'rows.jsonl.gz', 'facts.jsonl.gz'
 DECOMP = 'decomp.jsonl.gz'   # optional part of the on-demand decompile (S3b)
+DECOMPILE_NOTES = ('decompile-skipped:', 'decompile-part-skipped:')  # limitations: why an attempt has no text
 MANIFEST_MAX_BYTES = 1024 * 1024
 LINE_MAX_BYTES = 4 * 1024 * 1024
 ORPHAN_RESULT_S = 300  # 02 s4: a result directory without a row is an orphan after 5 minutes
@@ -532,15 +533,37 @@ def _previous_path(final: Path, manifest_sha: str) -> Path:
     return final.with_name(f'prev-{final.name}-{manifest_sha[:16]}')
 
 
+def _without_decompile(manifest: UnifiedResultManifest) -> bool:
+    """The optional decompile did not complete this result: it says so, or it holds no text."""
+    return (any(x.startswith(DECOMPILE_NOTES) for x in manifest.limitations)
+            or all(p.name != DECOMP for p in manifest.parts))
+
+
+def _same_result(stored: UnifiedResultManifest, new: UnifiedResultManifest) -> bool:
+    """Whether two results of one id agree on everything the inputs decide. Why the decompile did not run belongs to
+    the attempt, and so does the text of one side that an attempt got before it failed. A result that the decompile
+    completed is compared with its text."""
+    drop_text = _without_decompile(stored) and _without_decompile(new)
+
+    def content(manifest: UnifiedResultManifest) -> UnifiedResultManifest:
+        return manifest.model_copy(update={
+            'created_utc': '',
+            'limitations': tuple(x for x in manifest.limitations if not x.startswith(DECOMPILE_NOTES)),
+            'parts': tuple(p for p in manifest.parts if not (drop_text and p.name == DECOMP))})
+    return content(stored) == content(new)
+
+
 def publish_result(enrichment: EnrichmentStore, staged: Path, *, guard: Guard, current: Guard, revision: int,
                    limits: UnifiedLimits = DEFAULT_LIMITS, upgrade: bool = False) -> PublishedResult:
     """Verify a staged result (deeply: it comes from a worker), check that it belongs to this project, rename it
     into place, then publish its pointer row. Any failure before the row leaves the previous pointer row current;
     a crash after the rename leaves a directory without a row that the next publish sweeps. The same `result_id`
     with other content is refused (`result-drift`): ids bind the inputs, not the parts, so a changed payload under
-    an old id means the engine is not deterministic, which must be seen, never silently discarded. `upgrade` is the
-    one exception: the on-demand decompile (S3b) adds a second channel to rows of a result whose id it does not
-    change, so a refresh that decompiled replaces the verified directory of the same id."""
+    an old id means the engine is not deterministic, which must be seen, never silently discarded. An attempt that
+    differs from the stored result only in how its decompile failed is the same result (`_same_result`): the stored
+    one stays. `upgrade` is the one exception: the on-demand decompile (S3b) adds a second channel to rows of a
+    result whose id it does not change, so a refresh that decompiled replaces the verified directory of the same
+    id."""
     _require_owner(enrichment)
     if enrichment.read_only:
         raise _err('Project enrichment data was written by a newer PatchTrace', 'read-only-store',
@@ -578,7 +601,7 @@ def publish_result(enrichment: EnrichmentStore, staged: Path, *, guard: Guard, c
                 _rmtree(final)  # an interrupted earlier attempt already preserved this exact generation
             else:
                 _replace(final, previous)
-        elif existing.model_copy(update={'created_utc': manifest.created_utc}) != manifest:
+        elif not _same_result(existing, manifest):
             raise _err('The same result id was produced with different content', 'result-drift',
                        'PT-UNIFIED-INTERNAL')
         else:  # idempotent re-publish: the verified directory is already in place and is the one that counts
