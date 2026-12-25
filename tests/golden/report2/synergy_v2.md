@@ -24,7 +24,7 @@ Scores are ordinal triage indices, not probabilities of a vulnerability.
 | Redaction profile | local |
 | Code included | false |
 | Notes included | true |
-| Local paths | removed, except in advisory text; of an unquoted path, words after the first space of its last name can remain |
+| Local paths | removed, except in advisory text; without quotes the end of a path is estimated, so words of a sentence can be lost and words of a name can remain; relative paths without a leading dot stay |
 | Web addresses | text |
 | Redaction markers | none |
 | Text handling | report\/2 text normalization applied |

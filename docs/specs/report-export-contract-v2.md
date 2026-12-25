@@ -235,34 +235,45 @@ names. So only the start is recognised, and each path is replaced by one `[PATH 
 | | path in quotes (`"`, `'`, `` ` ``, `<>`, typographic) | any other path |
 | --- | --- | --- |
 | `share` | up to the closing quote | up to the end of the line; the rest of a sentence is lost |
-| `local` | up to the closing quote | up to the end of the word after its last separator on the line |
+| `local` | up to the closing quote | up to the first space after its last separator |
 
-**What can stay of a path in a `local` report**: of an unquoted path the words after the first space of its last name
-(`C:\Clients\Contoso Legal Ltd` leaves `Legal Ltd`, `/home/Ann Lee` leaves `Lee`). Nothing else of it stays. When one
-such word is joined to the next path or web address, it goes as well: `C:\Users\Ann Lee;D:\x` leaves only the `;`, and
+The **last separator** is the last `\` or `/`, of either kind (`D:\work\Contoso Legal Ltd/src/x.c`), before the first of
+these: the end of the line, a `"`, `“`, `”`, `«` or `»`, a backtick, `<`, `>`, `|`, and the start of the next path, web address,
+registry key or escape run.
+
+**What can stay of a path in a `local` report**: of an unquoted path the words after that first space, and nothing before it.
+
+- Of a last name with spaces its later words: `C:\Clients\Contoso Legal Ltd` leaves `Legal Ltd`, `/home/Ann Lee` leaves `Lee`.
+- When a folder name holds one of the ends above, the words on both sides of it: `/home/Ann "Buzz" Smith/x.dll` leaves
+  `"Buzz" Smith/x.dll`, and `/home/Ann Lee $Smith/x.dll`, where `$Smith/` reads as the start of a path, leaves `Lee`.
+
+One word that is joined to the next path or web address goes as well: `C:\Users\Ann Lee;D:\x` leaves only the `;`, and
 `old=C:\a.dll new=C:\b.dll` loses `new`. The patterns before A-8 removed that word too.
-`tests/test_report_paths.py` generates paths with natural names in many sentences and compares the whole text with this
-table, for both profiles. It also proves that no word that the patterns before A-8 removed comes back.
+`tests/test_report_paths.py` generates paths with natural names, with one kind of separator or both, in many sentences and
+behind many switches, and compares the whole text with this rule, for both profiles. It also mixes roots, separators and
+punctuation freely and proves that no word that the patterns before A-8 removed comes back.
 
 **Starts.** Drive (`C:\`, `C:/`, `C:x\y`), UNC (`\\server`, `//server/share`), `\\?\`, `\??\`, `\Users\...`,
-`\Device\HarddiskVolumeN\...` and any other `\Name\name`, any `/name`, `~/`, `~user/`, `./`, `../`, environment forms (`%X%\`,
-`!X!\`, `$X/`, `${X}/`, `$(X)/`, `$env:X\`), `user@host:path`; the addresses `file:`, `smb:`, `cifs:`, `nfs:`, `afp:`, `ssh:`, `sftp:`,
-`scp:`, `dav:`, `rsync:`, `svn:`, `vscode:` and every scheme with a `+` (`git+file:`, `svn+ssh:`, also `git+https:`). The `//` of
-any other scheme starts a path as well; then the name of the scheme stays. A path glued to a compiler or command switch
-starts behind it (`-I/home/x`, `-LC:\x`, `/I"C:\x"`, `--out=/x`); `/IC:\x` goes as a whole. The `+` or `-` of a diff line
-before an address changes nothing (`+git+ssh://host/x` is a path, `-https://host/x` a web address).
+`\Device\HarddiskVolumeN\...` and any other `\Name\name`, any `/name`, `~/`, `~user/`, `./`, `../`, environment forms
+(`%X%\`, `!X!\`, `$X/`, `${X}/`, `$(X)/`, `$env:X\`), `user@host:` before a path with a `/`, a percent-encoded drive, server,
+home directory or `file:`; the addresses `file:`, `smb:`, `cifs:`, `nfs:`, `afp:`, `ssh:`, `sftp:`, `scp:`, `dav:`, `rsync:`,
+`svn:`, `vscode:` and every scheme with a `+` (`git+file:`, `svn+ssh:`, also `git+https:`). The `//` of any other scheme
+starts a path as well; then the name of the scheme stays. A name can start with a dot (`../.ssh/x`). Each of these starts
+also counts directly behind a compiler or command switch (`-I/home/x`, `-I//server/x`, `-LC:\x`, `-I..\x`, `/I"C:\x"`,
+`--out=/x`); `/IC:\x` goes as a whole. The `+` or `-` of a diff line before an address changes nothing (`+git+ssh://host/x`
+is a path, `-https://host/x` a web address).
 
-**Not a path, so it stays:** a web address (`http`, `https`, `hxxp`, `ftp`, `ws`, `git`, or a host name with a public suffix), a
-registry key, an NT object or account name, a run of byte or character escapes (`\x41\x42`, `\u0041`, `\0\0`, `\r\n`), a
-one-letter switch or one of a closed list of Microsoft tool switches (`/GS`, `/O2`, `/guard:cf`), `</b>`, `n /= 2`, `and/or`. A
-drive path or a home directory inside a web address is removed; in `local` the address before it stays, and of an encoded
-one also the next parameters.
+**Not a path, so it stays:** a web address (`http`, `https`, `hxxp`, `ftp`, `ws`, `git`, or a host name with a public
+suffix), a registry key, an NT object or account name, a run of byte or character escapes (`\x41\x42`, `\u0041`, `\0\0`,
+`\r\n`), a one-letter switch or one of a closed list of Microsoft tool switches (`/GS`, `/O2`, `/guard:cf`), `</b>`,
+`n /= 2`, `and/or`, a separator with its closing quote directly behind it (`` `/`-separated ``). A drive path or a home
+directory inside a web address is removed; in `local` the address before it stays, and of an encoded one also the next parameters.
 
 **Limits, stated instead of hidden:**
 
-- `local`, unquoted: a path with `/` runs to the last `/` on its line, so words between two such places are lost
-  (`/a/b.so drops the read/write check` leaves `check`). A path with `\` runs to its last `\`. Both stop before the next
-  web address, registry key, escape run or path start.
+- `local`, unquoted: a `\` or `/` later in the sentence reads as a part of the path, so the words up to it are lost
+  (`C:\a\b.dll drops the read/write check` leaves `check`), and so is a web address without a scheme or `www.`. Nothing tells
+  this sentence from the folder `Contoso Legal Ltd/src`. Quotes around the path keep the sentence.
 - An apostrophe before a space reads as the closing quote inside single quotes (`'C:\x\Smiths' Bakery'` leaves `Bakery'`).
   `share` takes the last single quote of the line instead, which can remove words between two quoted items.
 - `local` keeps relative paths without a dot (`Contoso\case\x.dll`, `src/net/x.c`, also `DOMAIN\user`). `share` removes them:

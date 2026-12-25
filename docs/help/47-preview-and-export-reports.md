@@ -28,7 +28,12 @@ Reports contain the project/artifact provenance, function relationships, finding
 What happens to the text around a path depends on the profile, because nothing marks where a path without quotes ends:
 
 - **Share with others**: a path in quotes is removed up to its closing quote. A path without quotes is removed with everything after it on the same line, so the rest of a sentence can be missing. Put a path in quotes, or at the end of a line, to keep the words after it.
-- **Local analysis**: a path in quotes is removed up to its closing quote. A path without quotes is removed up to the end of the word after its last `\` or `/`. When that last name has spaces, the words after its first space remain: `C:\Clients\Contoso Legal Ltd` leaves `Legal Ltd`. A single word that is joined to the next path is removed too: `C:\Users\Ann Lee;D:\x` keeps only the `;`.
+- **Local analysis**: a path in quotes is removed up to its closing quote. A path without quotes is removed up to the first space after the last `\` or `/` that follows on its line.
+  - When the last name has spaces, the words after its first space remain: `C:\Clients\Contoso Legal Ltd` leaves `Legal Ltd`.
+  - A later `\` or `/` in the sentence counts as a part of the path: `C:\a\b.dll drops the read/write check` leaves only `check`.
+  - The search for the last `\` or `/` ends at a double quote (straight or typographic), a backtick, `<`, `>`, `|`, and at the next path, web address, registry key or escape sequence. When a folder name holds one of these, words of it can remain: `/home/Ann "Buzz" Smith/x.dll` leaves `"Buzz" Smith/x.dll`.
+  - A single word that is joined to the next path is removed too: `C:\Users\Ann Lee;D:\x` keeps only the `;`.
+  - Put a path in double quotes to remove all of its names and to keep the words after it.
 - Names that are not part of a path, such as the project name or a file name alone, remain in both.
 
 Pattern matching is best effort: a local report also keeps relative paths such as `Contoso\case\x.dll`, and a share report can keep lower-case words directly before one. The share profile is not a guarantee of anonymity: inspect remaining names, evidence and project metadata before sharing.

@@ -2,7 +2,8 @@
 
 The generators do not list examples, they state the rule and compare the whole text with it:
 - share: a quoted path becomes the marker, any other path takes the rest of its line with it;
-- local: of an unquoted path only the words after the first space of its last name may stay.
+- local: an unquoted path ends at the first space after its last separator, so of its last name the words after
+  that space may stay.
 The names are synthetic markers, or words that a list of break words or file extensions once took for the end
 of a name. Hermetic."""
 from __future__ import annotations
@@ -98,8 +99,9 @@ KEPT = [
     r'UTF-16 \u0041\u0042 is accepted', r'ends in \0\0', r'the string "\xff\xfe\x00\x00"',
     r'payload:\x41\x42, then \\x43\\x44',
     r'AAAA\x41\x42\x43 and \U0001F600', r'splits at \r\n\r\n.', r'error:\n', 'sled ' + r'\x90' * 300 + ' end',
-    '/O1, /Zi /MD /nologo and /Qspectre', 'cmd /c dir',
+    '/O1, /Zi /MD /nologo and /Qspectre', 'cmd /c dir', 'cl /fp:fast /guard:cf,ehcont /W4, /c; (/O2) "/c" `/c`',
     r'see (https://example.com/a/b) and HKLM\Software\Q x',
+    'split at `/` and `C:\\`', '`/`-separated or \u201c/\u201d-separated', '\u201cC:\\\u201d, \u2018\\\\\u2019 and \u201c~/\u201d',
 ]
 
 
@@ -199,14 +201,25 @@ def test_addresses_and_prose_stay(text):
     ('-uhttps://example.com/a', '-uhttps://example.com/a'),
     ('-https://[REDACTED]@srv/Qacme', '-[CREDENTIAL URL REDACTED]'), ('-Is:/Qacme', f'-I{MARKER}'),
     ('cannot open /Qacme twice', f'cannot open {MARKER} twice'),
-    ('<b>x</b> and </Qacme case/x>', f'<b>x</b> and <{MARKER}>'),
+    ('<b>x</b> and </Qacme case/x>', f'<b>x</b> and <{MARKER}>'), ('</Qacme//Qcase>', f'<{MARKER}>'),
+    (r'</Qacme\Qcase.dll>', f'<{MARKER}>'),
     ('ld --out=/Qcase/Qacme.so ok', f'ld --out={MARKER} ok'),
     ('gcc -isystem/Qcase/inc a.c', f'gcc -isystem{MARKER} a.c'),
     ('gcc -I../Qcase/inc a.c', f'gcc -I{MARKER} a.c'), ('gcc -I$HOME/Qcase a.c', f'gcc -I{MARKER} a.c'),
-    ('gcc -I~/Qcase a.c', f'gcc -I{MARKER} a.c'),
-    (r'C:\Qcase\a.dll drops the read/write check, see and/or N/A',
-     f'{MARKER} drops the read/write check, see and/or N/A'),
-    ('/Qcase/a.so drops the read/write check', f'{MARKER} check'),  # stated: it runs to the last slash
+    ('gcc -I~/Qcase a.c', f'gcc -I{MARKER} a.c'), ('gcc -Ic%3A%5CQcase a.c', f'gcc -I{MARKER} a.c'),
+    # Stated: both separators count, so a sentence with one behind a path is lost up to it.
+    (r'C:\Qcase\a.dll drops the read/write check', f'{MARKER} check'),
+    ('/Qcase/a.so drops the read/write check', f'{MARKER} check'),
+    ('D:/Qcase/Qacme Legal Ltd\\src\\x.c is bad', f'{MARKER} is bad'),
+    (r'\\Qsrv\Qshare\First Qacme Bank//case/x.dll faults', f'{MARKER} faults'),
+    ('in C:\\\u201cQcase\u201d Qacme\\x.dll now', f'in {MARKER} now'), ('/c,Qcase/x', MARKER),
+    ('f=%2Fhome%2FQmary%2Fx&y=1', f'f={MARKER}'), ('see %5C%5CQsrv%5CQshare ok', f'see {MARKER} ok'),
+    ('/c;Qacme', MARKER), ('cl /fo:Qcase a.c', f'cl {MARKER} a.c'),
+    (r'built in C:\Qcase\ and moved', f'built in {MARKER} and moved'),
+    # Stated: a quote, `<`, `>`, `|` or the next address ends the search for the last separator.
+    ('/home/Qann "Qacme" Qsmith/x.dll now', f'{MARKER} "Qacme" Qsmith/x.dll now'),
+    ('/home/Qann Qacme | Qsmith/x.dll now', f'{MARKER} Qacme | Qsmith/x.dll now'),
+    (r'C:\Qcase\a.dll as in https://example.com/a/b says', f'{MARKER} as in https://example.com/a/b says'),
     (r'C:\Qcase\a.dll sends \x41\x42 and HKLM\Software\X to www.example.com/a',
      MARKER + r' sends \x41\x42 and HKLM\Software\X to www.example.com/a'),
     (r"'C:\Qcase\Smiths' Bakery' twice", f"'{MARKER}' Bakery' twice"),  # a stated limit
@@ -269,11 +282,19 @@ CONTEXT = [('', ''), ('see ', ''), ('cannot read ', ' because it is locked'), ('
            ('{"p": "', '", "n": 1}'), ('cl /I"', '" /GS'), ('--out="', '" -v')]
 
 
-def generated(rng: random.Random, word) -> str:
+# A path glued to a compiler or command switch.
+FLAGS = ['-I', '-L', '-isystem', '--out=', '--sysroot', '-Wl,-rpath,', '-fdebug-prefix-map=', '-o']
+
+
+def generated(rng: random.Random, word, root: str | None = None) -> str:
+    """A root and one to four names. Each can hold spaces and start with a dot (`.ssh`), and in four of ten
+    paths each separator is drawn on its own, as in `__FILE__` and PDB strings: `D:\\work\\A B C/src/x.c`."""
     def name() -> str:
-        return word() + ''.join(rng.choice(JOINS) + word() for _ in range(rng.choice([0, 0, 1, 1, 2, 3, 5])))
-    root = rng.choice(BACKSLASH + SLASH)
-    path = root + ('/' if '/' in root else '\\').join(name() for _ in range(rng.randint(1, 4)))
+        return rng.choice([''] * 6 + ['.', '.', '..']) + word() + ''.join(
+            rng.choice(JOINS) + word() for _ in range(rng.choice([0, 0, 1, 1, 2, 3, 5])))
+    root = root or rng.choice(BACKSLASH + SLASH)
+    kinds = ['\\', '/', '\\\\', '//'] if rng.random() < .4 else ['/' if '/' in root else '\\']
+    path = root + name() + ''.join(rng.choice(kinds) + name() for _ in range(rng.randint(0, 3)))
     return path + rng.choice(['', '', '.dll', '.exe', '.docx', '.c', '.tar.gz'])
 
 
@@ -294,6 +315,39 @@ def test_what_stays_of_a_generated_path_is_exactly_what_the_rule_says(strict):
             assert is_local(written, before, path, after), (number, before + path + after, written)
 
 
+@pytest.mark.parametrize('strict', [False, True], ids=['local', 'share'])
+def test_a_path_glued_to_a_switch_goes_from_its_root(strict):
+    """Every root behind every switch. The switch stays; a scheme behind it can take letters of it along."""
+    rng, made = random.Random(20261225), itertools.count()
+    for root in BACKSLASH + SLASH:
+        for flag in FLAGS:
+            for _ in range(6):
+                path = generated(rng, lambda: f'Qw{next(made)}z', root)
+                after = rng.choice(['', ' parse.c', ' -DX=1'])
+                written = redact_paths(f'cl {flag}{path}{after}', strict=strict)
+                stays = '' if strict else may_stay(path) + after
+                assert re.findall('Qw[0-9]+z', written) == re.findall('Qw[0-9]+z', stays), (flag + path, written)
+                assert written.startswith('cl -') and written.endswith(stays) and MARKER in written
+                assert not re.search('srv|share|bob|Users|home|clients', written, re.I), (flag + path, written)
+                if re.match('file|smb|(?![a-z])', root):
+                    assert (written == f'cl {flag}{MARKER}' if strict
+                            else is_local(written, f'cl {flag}', path, after)), (flag + path, written)
+
+
+@pytest.mark.parametrize('after, stays', [
+    (' drops the read/write check', ' check'), (' and/or N/A', ''), (' n /= 2', ' 2'),
+    (' reads a\\b, then more', ' then more'), (' is bad | see a/b', ' is bad | see a/b'),
+    (' is bad "a/b"', ' is bad "a/b"'), (' and https://example.com/a/b is why', ' and https://example.com/a/b is why'),
+    (' in ntdll/x and more text', ' and more text')])
+def test_a_local_path_ends_at_the_first_space_after_the_last_separator_on_its_line(after, stays):
+    rng, made = random.Random(after), itertools.count()
+    for root in BACKSLASH + SLASH:
+        path = generated(rng, lambda: f'Qw{next(made)}z', root)
+        rest = after if stays == after else ''  # nothing in `after` moves the end of the path
+        written = redact_paths(f'see {path}{after}\nnext/line')
+        assert is_local(written, 'see ', path if rest else 'x', (rest or stays) + '\nnext/line'), (path, written)
+
+
 def base_rule(text: str) -> str:
     """The two path patterns of commit 101c85b2. They ate web addresses too. No removed path may come back."""
     text = re.sub(r'(?i)(?:[a-z]:[\\/]|\\\\)[^\s<>"\']*(?:[ \t]+[^\s<>"\'\\/]*[\\/][^\s<>"\']*)*', MARKER,
@@ -304,7 +358,8 @@ def base_rule(text: str) -> str:
 def test_a_local_report_removes_every_word_that_the_old_patterns_removed():
     rng = random.Random(1015)
     glued = ['\\', '/', '\\\\', '//', '-I/', '-LC:\\', '/IC:\\', 'x\\', 'x/', 'C:\\ ', 'x../', ')/', '\\/',
-             '/-', '/_']
+             '/-', '/_', './.', '../.', '.\\.', '..\\.', './..', 'x./.', '-I//', '-L//', '/.', '\\\\.', 'C:\\.',
+             '/`', '/\u201c', '\\\\\u2018', 'C:\\\u201c', '~/\u201d', '/(', '/)', '/]', '/}', '/=', '/:', '/;', '/,', '/?', '/*', '/|', '/&', 'C:\\|', '\\\\|', '/~', '/#']
     apart = [' '] * 4 + ['  ', '\t', '\n', ', ', ': ', '; ', ' (', ' "', '" ', ' <', '> ', '=', ';', ' new=',
              '|', '(', ',', ':', '-', '+']
     between = [' '] * 6 + ['\t', '  ', '.', ', ', ': ', '; ', ' (', ') ', "'", '"', ' "', '" ', ' <', '> ',
@@ -372,7 +427,8 @@ def test_a_whole_report_keeps_no_word_of_a_path_that_the_rule_removes(tmp_path, 
     def text() -> str:
         words = []
         path = generated(rng, lambda: words.append(f'{rng.choice("Qq")}w{next(made)}z') or words[-1])
-        before, after = rng.choice([c for c in CONTEXT if c[0][-1:] != "'"])
+        glued = [(f'built with cl {flag}', ' parse.c') for flag in FLAGS]
+        before, after = rng.choice([c for c in CONTEXT if c[0][-1:] != "'"] + glued)
         stays = set() if kind == 'share' or quoted(before,
                                                    after) else set(re.findall(r'(?i)qw[0-9]+z',
                                                                               may_stay(path)))

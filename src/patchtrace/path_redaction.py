@@ -5,8 +5,8 @@ A path in prose has no end marker, and no list of words or file extensions can t
 end is a rule:
 
 - share: a quoted path ends at its closing quote, any other path at the end of its line.
-- local: a quoted path ends at its closing quote. Any other path ends with the word after its last separator
-  on the line, so of a name with spaces only the words after the first space of the last name can stay.
+- local: a quoted path ends at its closing quote. Any other path ends at the first space after the last `\\` or
+  `/` on the line that comes before a quote, `<`, `>`, `|` and the start of the next path or address.
 
 Web addresses, registry keys, object manager names and runs of byte or character escapes are not paths.
 
@@ -19,10 +19,11 @@ MARKER = '[PATH REDACTED]'
 LOGIN_MARKER = '[CREDENTIAL URL REDACTED]'
 
 _LINE = '\\n\\r\\x0b\\x0c\\x1c-\\x1e\\x85\\u2028\\u2029'
-_NEXT = r'(?=[^\s<>"\'`|\\/])'  # a root counts only when a name follows it: `C:\ is the drive` stays
-_NEAR = r'(?=[^\s<>"\'`|\\/]|[ \t]{1,4}[^\s<>"\'\\/]{1,255}[\\/])'  # `C:\ Contoso\x`
-# After a slash, which code uses too: `/*`, `/=`, `+/- 3`.
-_NAME = r'(?=[!.\\-]{0,3}[^\s/<>"\'`|=*,;:)\]}?!.-])'
+_OPEN = r'(?![`\u2018\u2019\u201c\u201d\u00ab\u00bb](?!\w))'  # `C:\` in quotes has no name behind it
+_NEXT = _OPEN + r'(?=[^\s<>"\'\\/])'  # a root counts only when a name follows it: `C:\ is the drive` stays
+_NEAR = _OPEN + r'(?=[^\s<>"\'\\/]|[ \t]{1,4}[^\s<>"\'\\/]{1,255}[\\/])'  # `C:\ Contoso\x`
+# After a slash, which prose uses too: a letter or a digit before the next space or quote, not `n /= 2`, `../..`.
+_NAME = _OPEN + r'(?=[^\s\w<>"\']{0,8}\w)'
 _WEB = r'''(?:h(?:tt|xx)ps?|(?<![a-z])(?:ftps?|wss?|git))(?:\[:\]|:)//[^\s<>"'`|\\\u201c\u201d]{0,8192}'''
 _HOST = (r'(?<![\w.@\\/%-])(?:[a-z0-9-]{1,63}\.){1,8}(?:com|org|net|io|gov|mil|edu|int|dev|app|info|eu|uk|de|fr|nl|ch|at|us|ca|au|jp|cn|ru'
          r'''|in|br|it|es|pl|se|no|example|invalid|test)(?::[0-9]{1,5})?/(?!/)[^\s<>"'`|\\\u201c\u201d]{0,8192}''')
@@ -44,48 +45,49 @@ _ESCAPE = rf'\\{{1,2}}(?:{_CODED}|{_SHORT})[^\s\\/]{{0,64}}+'
 _ESCAPES = (rf'(?:(?:{_ESCAPE}){{2,32}}+(?!\\)|(?:{_ESCAPE}){{32}}'
             rf'|\\{{1,2}}(?:{_CODED}(?![\w$-]|\.\w)|{_SHORT})(?!\\))')
 # Command switches of the Microsoft tools. Closed, because every other `/word` can be a folder.
-_SWITCH = (r'(?:[a-z?](?=[\s,;)\]}"`|]|\'(?!\w)|\Z)'
-           r'|(?:o[12dxtisy]|w(?:[0-4x]|all)|[fg][a-z]|mdd?|mtd?|ldd?|z[i7]|eh[a-z]{1,3}|nologo|sdl|guard'
-           r'|dynamicbase|nxcompat|integritycheck|safeseh|highentropyva|cetcompat|ltcg|opt|debug|release'
-           r'|optimize|analyze|permissive|brepro|qspectre|kernel)'
-           r'(?::[\w,]{1,32}|-)?(?="|[,;:.)\]}\'`|]{0,4}(?:\s|\Z)))')
+_SWITCH = (r'(?:[a-z?](?![.:])|(?:o[12dxtisy]|w(?:[0-4x]|all)|[fg][a-z]|mdd?|mtd?|ldd?|z[i7]|eh[a-z]{1,3}|nologo'
+           r'|sdl)-?'
+           r'|(?:fp|guard|dynamicbase|nxcompat|integritycheck|safeseh|highentropyva|cetcompat|ltcg|opt|debug|release'
+           r'|optimize|analyze|permissive|brepro|qspectre|kernel)(?::[\w,]{1,32}|-)?)'
+           r'(?="|[,;:.)\]}\'`|]{0,4}(?:\s|\Z))')
 _DRIVE = r'[a-z]:'
 # What `redact_credentials` leaves of `https://bob:pw@host/x`.
 _LOGIN = r'(?<![a-z0-9])[a-z][a-z0-9+.-]{0,30}://\[REDACTED\]@'
 # Addresses of files and hosts. The `//` of any other scheme counts too (`shared`), only its name stays.
 _SCHEME = (r'(?:(?:[a-z][a-z0-9.-]{0,30}(?:\+[a-z0-9.-]{1,30}){1,4}|file|smb|cifs|nfs|afp|ssh|sftp|scp|davs?'
            r'|rsync|svn|tftp|ldaps?|s3|vscode):[\\/]{1,5})')
-_ROOTS = {
-    'url': rf'(?<![a-z0-9]){_SCHEME}(?:{_DRIVE}[\\/]{{1,4}})?{_NEXT}',
-    'scp': r'(?<![\w.@-])[\w.-]{1,64}@[\w.-]{1,255}:(?=[~/]|[\w.-]{1,128}/)',
-    'encoded': r'(?<![a-z])(?:[a-z](?::|%3A)(?:%5C|%2F)|file(?::|%3A)%2F)',
+# name: (what may not stand before it, the root). Behind a switch the first part does not count, see `_FLAG`.
+_FORMS = {
+    'url': (r'(?<![a-z0-9])', rf'{_SCHEME}(?:{_DRIVE}[\\/]{{1,4}})?{_NEXT}'),
+    'scp': (r'(?<![\w.@-])', r'[\w.-]{1,64}@[\w.-]{1,255}:(?=[~/]|[\w.-]{1,128}/)'),
+    'encoded': (r'(?<![a-z])', r'(?:[a-z](?::|%3A)(?:%5C|%2F)|file(?::|%3A)%2F|(?:%5C){2}|%2F(?:home|Users)%2F)'),
     # `\\server`, `\\?\C:\`, `\??\C:\`
-    'unc': rf'(?:\\{{2,8}}(?:[?.]\\{{1,4}})?|\\\?\?\\)(?:{_DRIVE}\\{{1,4}})?{_NEAR}',
-    'drive': rf'(?:(?<![a-z])|(?<=(?-i:[a-z0-9_]))(?=(?-i:[A-Z]))){_DRIVE}\\{{1,8}}{_NEAR}',
-    'slashed': rf'(?<![a-z]){_DRIVE}/{{1,4}}{_NEAR}',
-    'relative': rf'(?<![\w.\\/]){_DRIVE}(?=[\w.$~-][\w.$~ -]{{0,64}}\\[\w.$~-])',
-    'glued': rf'(?<=[a-z]{{2}}:)\\{_NEXT}',  # `error:\Users\x`
-    'shared': rf'(?<![/\w])/{{2,8}}{_NAME}',  # also what follows the colon of any other scheme
-    'rooted': (r'(?<![\w\\/.%)\]}])\\(?=(?:Users|home)\\'
+    'unc': ('', rf'(?:\\{{2,8}}(?:[?.]\\{{1,4}})?|\\\?\?\\)(?:{_DRIVE}\\{{1,4}})?{_NEAR}'),
+    'drive': (r'(?:(?<![a-z])|(?<=(?-i:[a-z0-9_]))(?=(?-i:[A-Z])))', rf'{_DRIVE}\\{{1,8}}{_NEAR}'),
+    'slashed': (r'(?<![a-z])', rf'{_DRIVE}/{{1,4}}{_NEAR}'),
+    'relative': (r'(?<![\w.\\/])', rf'{_DRIVE}(?=[\w.$~-][\w.$~ -]{{0,64}}\\[\w.$~-])'),
+    'glued': (r'(?<=[a-z]{2}:)', rf'\\{_NEAR}'),  # `error:\Users\x`
+    'shared': (r'(?<![/\w])', rf'/{{2,8}}{_NAME}'),  # also what follows the colon of any other scheme
+    'rooted': (r'(?<![\w\\/.%)\]}])', r'\\(?=(?:Users|home)\\'
                r'|(?:[a-z$][\w$.~-]{1,64}|(?-i:[A-Z])[\w$.~-][\w $.~()&\'+,-]{0,64})'
                r'\\{1,2}[\w.$~-]{2})'),
-    'env': rf'(?<![\\/])(?:(?:%[a-z_][\w()]{{0,64}}%){{1,4}}|![a-z_]\w{{0,64}}!)[\\/]{{1,4}}{_NEXT}',
-    'variable': (r'(?<![\w\\/])\$(?:env:[a-z_]\w{0,64}|\{(?:env:)?[a-z_][\w()]{0,64}\}|\([a-z_]\w{0,64}\)'
-                 r'|[a-z_]\w{0,64})'
-                 rf'[\\/]{{1,4}}{_NEXT}'),
-    'home': rf'(?<![\w\\/~)\]])~(?:[a-z_][\w.-]{{0,64}})?[\\/]{{1,4}}{_NEXT}',
-    'dots': r'(?<![\w\\/.)\]])\.{1,2}[\\/](?:\.{1,2}[\\/]){0,32}(?=[\w$~@+%({\[-])',
+    'env': (r'(?<![\\/])', rf'(?:(?:%[a-z_][\w()]{{0,64}}%){{1,4}}|![a-z_]\w{{0,64}}!)[\\/]{{1,4}}{_NEXT}'),
+    'variable': (r'(?<![\w\\/])', r'\$(?:env:[a-z_]\w{0,64}|\{(?:env:)?[a-z_][\w()]{0,64}\}|\([a-z_]\w{0,64}\)'
+                 rf'|[a-z_]\w{{0,64}})[\\/]{{1,4}}{_NEXT}'),
+    'home': (r'(?<![\w\\/~)\]])', rf'~(?:[a-z_][\w.-]{{0,64}})?[\\/]{{1,4}}{_NEXT}'),
+    'dots': (r'(?<![\w\\/.)\]])', rf'\.{{1,2}}[\\/](?:\.{{1,2}}[\\/]){{0,32}}{_NAME}'),
     # `</home/x>`, but not `</b>`
-    'tag': rf'(?<=<)/(?=[^/<>{_LINE}]{{1,255}}/[^/<>]|[^/<> {_LINE}]{{1,255}}[ ][^<>])',
-    'user': rf'(?-i:(?<![/<])/(?:home|Users)/){_NEXT}',
-    'posix': (rf'(?<![\w/<])(?<![0-9]%)(?:(?<!\.)|(?=/(?!\.)))/(?!{_SWITCH}){_NAME}'),
+    'tag': (r'(?<=<)', rf'/(?=[^/<>{_LINE}]{{1,255}}/{{1,8}}[^/<>]|[^/<> {_LINE}]{{1,255}}[ \\][^<>])'),
+    'user': (r'(?<![/<])', rf'(?-i:/(?:home|Users)/){_NEXT}'),
+    'posix': (r'(?<![\w/<])(?<![0-9]%)', rf'/(?!{_SWITCH}){_NAME}'),
 }
+_ROOTS = {name: before + form for name, (before, form) in _FORMS.items()}
 # `-I/home/x`, `--sysroot~/x`: the switch stays, the path starts behind it. `/IC:\x` is a word that starts
 # with a slash. The `s:/` of `-https://x`, a removed line of a diff, is no drive.
 _FLAG = (r'(?<![\w-])-{1,2}(?=[a-z])(?:(?!(?:h(?:tt|xx)ps?|ftps?|wss?|git)://)[\w-]){1,41}?'
-         rf'(?=/[\w.$@~]|{_DRIVE}[\\/]|\\\\|\\\w{{2,64}}\\'
-         r'|[~%$][\w{}():%]{0,64}[\\/]|\.{1,2}[\\/]'
-         r'|(?:file|smb):)')
+         rf'(?=/{{1,8}}{_NAME}|(?:file|smb):[\\/]|'
+         + '|'.join(form for name, (_, form) in _FORMS.items()
+                    if name not in ('url', 'glued', 'tag', 'user', 'posix')) + ')')
 _BEHIND_FLAG = re.compile(r'(?i)[a-z]{1,8}:[\\/]+|(?s:.)')
 # A relative path has no root. In a share report it starts with the capitalised words before its first
 # separator (`Bank of New York\case\x`), in quotes at the opening quote.
@@ -127,8 +129,7 @@ _LEAD = re.compile(r'[ \t]{0,4}')  # of `C:\ Contoso\x`, see `_NEAR`
 _SPACES = re.compile(r'[ \t]+(?=[^\s<>"\\/]*+[\\/])')
 # The word right before the next path or address: ` Lee` of `C:\Users\Ann Lee;D:\x`.
 _GLUED = re.compile(r'''[ \t]+[^\s<>"'\\/]*\w(?=[^\s\w<>"'\\/]*\Z)''')
-_LAST = {'\\': re.compile(r'(?s).*\S\\'), '/': re.compile(r'(?s).*[^\s/*<]/(?![=*/])'),
-         '\\/': re.compile(r'(?s).*(?:\S\\|[^\s/*<]/(?![=*/]))')}
+_LAST = re.compile(r'(?s).*[\\/]')
 _POSITION = re.compile(r'(?::[0-9]{1,7}){1,3}\Z')
 _CLOSERS = {'"': '"', '`': '`', '<': '>', '\u201c': '\u201d', '\u00ab': '\u00bb',
             "'": "['\u2019](?!\\w)", '\u2018': "['\u2019](?!\\w)"}
@@ -189,14 +190,12 @@ def _trimmed(text: str, start: int, end: int) -> int:
 
 
 def _local_end(text: str, begin: int, body: int, line: _Line) -> int:
-    """End of the word after the last separator of the path's kind, and of each next word that holds one."""
+    """The first space after the last separator, and after each next word that holds one."""
     cut = max(line.cut(body + 1), body + 1)
     word = _WORD['/' in text[begin:body]]
     end = word.match(text, _LEAD.match(text, body).end(), cut).end()
     stop = min(line.stop(end), cut)
-    own = ('\\' if re.search(r'\\(?! )', text[begin:end]) else '') + ('/' if '/' in text[begin:end] else '')
-    last = _LAST[own].match(text, end, stop) if own else None
-    if last:
+    if last := _LAST.match(text, end, stop):
         end = word.match(text, last.end(), cut).end()
     while spaces := _SPACES.match(text, end, cut):
         end = word.match(text, spaces.end(), cut).end()
