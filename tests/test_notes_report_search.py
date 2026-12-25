@@ -6,7 +6,14 @@ import json
 from pathlib import Path
 
 import pytest
-from note_support import NOTE, drop_get_version, match_of, move_newer_get_version, result_file
+from note_support import (
+    NOTE,
+    drop_get_version,
+    interpret_again,
+    match_of,
+    move_newer_get_version,
+    result_file,
+)
 
 from patchtrace import cli
 from patchtrace.service import ProjectService
@@ -124,6 +131,29 @@ def test_the_search_finds_the_note_with_its_function(service, tmp_path, capsys, 
     assert 'KEY OBSERVATION' in out and '180001700' in out
 
 
+def hits(service, tmp_path, capsys, query):
+    """What `patchtrace search` finds; the project is closed for it and opened again."""
+    root = service.root
+    service.close()
+    code = cli.main(['search', str(root), '--query', query, '--kind', 'note', '--cache-dir', str(tmp_path / 'cache'),
+                     '--json'])
+    result = json.loads(capsys.readouterr().out)['result']
+    assert code == (0 if result and result['hits'] else 4)
+    return json.dumps(result['hits'] if result else [])
+
+
+@pytest.mark.parametrize('replaced', [False, True])
+def test_the_search_finds_a_bookmark_whose_pair_is_not_known_by_its_function(service, tmp_path, capsys, replaced):
+    read, version = match_of(service.project, 'read_item'), match_of(service.project, 'get_version')
+    service.correct_match(read.id, [read.older[0].id], [version.newer[0].id], 'modified', 'checked')
+    evidence = next(e for e in interpret_again(service, 'read_item').evidence if e.side == 'older')
+    service.annotate(evidence.id, 'either finding', 'bookmark')
+    if replaced:
+        service.import_diff(result_file(service, tmp_path))
+    found = hits(service, tmp_path, capsys, '180001000')
+    assert 'either finding' in found and 'function pair not recorded' in found
+
+
 def test_the_search_ties_a_carried_note_to_the_match_of_the_same_pair(service, tmp_path, capsys):
     service.import_diff(result_file(service, tmp_path))
     root = service.root
@@ -168,3 +198,16 @@ def test_a_report_of_one_finding_has_the_notes_on_its_functions_only(service, tm
         texts = {a['text'] for a in document['annotations']}
         assert {'on its match', 'on its evidence'} <= texts and NOTE not in texts
     assert {a.get('placement') for a in document['annotations']} == {'carried'}
+
+
+def test_the_report_names_the_function_of_a_bookmark_whose_pair_is_not_known(service, tmp_path):
+    read, version = match_of(service.project, 'read_item'), match_of(service.project, 'get_version')
+    service.correct_match(read.id, [read.older[0].id], [version.newer[0].id], 'modified', 'checked')
+    evidence = next(e for e in interpret_again(service, 'read_item').evidence if e.side == 'older')
+    service.annotate(evidence.id, 'either finding', 'bookmark')  # as `review note` does: which finding is not said
+    service.import_diff(result_file(service, tmp_path))
+    [note] = [a for a in report(service, tmp_path)['annotations'] if a['text'] == 'either finding']
+    assert (note['placement'], note['current_match_id'], note['recorded_functions']) == ('detached', None, None)
+    assert note['recorded_function'] == {'side': 'older', 'name': 'read_item', 'address': '180001000'}
+    assert 'function read_item @ 180001000; its pair is not recorded | no current function' in report(
+        service, tmp_path, 'md').replace('\\', '')

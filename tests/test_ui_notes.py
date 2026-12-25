@@ -152,6 +152,22 @@ def test_a_note_on_the_corrected_match_itself_names_the_pair_it_was_written_abou
     assert 'recorded for older: get_version @ 180001600; newer: get_version @ 180001700' in line
 
 
+def test_a_bookmark_whose_pair_is_not_known_names_its_function(window, qtbot, monkeypatch, tmp_path):
+    service = window.service
+    read, version = match_of(window.project, 'read_item'), match_of(window.project, 'get_version')
+    service.correct_match(read.id, [read.older[0].id], [version.newer[0].id], 'modified', 'checked')
+    evidence = next(e for e in interpret_again(service, 'read_item').evidence if e.side == 'older')
+    service.annotate(evidence.id, 'either finding', 'bookmark')  # as `review note` does: which finding is not said
+    window.refresh()
+    [line] = [line for line in select(window, 'read_item').splitlines() if 'either finding' in line]
+    assert '(about older function read_item @ 180001000; function pair not recorded)' in line
+    Flow('import', window, qtbot, monkeypatch, tmp_path).start()
+    window.detached_notes_button.click()
+    [(_title, text)] = window.dialogs[-1:]
+    entry = text[text.index('bookmark · written'):]
+    assert 'Function pair not recorded.\nabout function read_item @ 180001000' in entry
+
+
 def test_a_bookmark_on_evidence_is_shown_on_the_match_of_its_function(window, qtbot, monkeypatch, tmp_path):
     window.findings_list.setCurrentRow(0)
     window.evidence_list.setCurrentRow(1)

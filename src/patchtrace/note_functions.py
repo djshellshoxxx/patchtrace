@@ -31,6 +31,7 @@ from .models import (
 
 NOTE_KINDS = frozenset({'note', 'bookmark'})
 NOT_RECORDED = 'function not recorded'
+PAIR_NOT_RECORDED = 'function pair not recorded'  # of a note about one function that is known
 _PREFIX = '{"action": "record-functions"'  # `_record_text` sorts its keys, so the action comes first
 # Bytes of stored snapshots read to recover the functions of an older project: those that must hold them, then any other.
 # What the first limit leaves out is looked for again on the next open.
@@ -252,14 +253,12 @@ def record_functions(candidate: ComparisonProject) -> None:
     holders = _holders(candidate.matches)
     added = []
     for note in notes:
-        match = matches.get(note.target_id) or holders.get(note.target_id)
         cited = cites.get(note.target_id, [])
-        if match is None and cited and _cited_now(note, cited):
-            match = holders.get(cited[0].function_id)
-        if match is not None:
-            added.append(_record(note.id, 'project', [pair_of(match, sha256)]))
-        elif cited:
-            pair = _cited_before(cited, known)
+        match = matches.get(note.target_id) or holders.get(cited[0].function_id if cited else note.target_id)
+        pair = pair_of(match, sha256) if match is not None else None
+        if cited:
+            pair = _agreed(_possible(note, cited), known, pair)
+        if cited or pair is not None:
             added.append(_record(note.id, 'project', [pair] if pair is not None else []))
     for context in contexts:
         found = _context_matches(context, matches, holders)
@@ -294,37 +293,33 @@ def _cites(project: ComparisonProject) -> dict[str, list[_Cite]]:
                         for run in project.interpretations for item in run.context.evidence)
 
 
-def _cited_now(note: AnalystAnnotation, cites: list[_Cite]) -> bool:
-    """Whether a bookmark that is not stale and has no record is about a current interpretation, so about the
-    match that holds the function now. An older release recorded nothing for one on earlier evidence: there
-    the time decides."""
-    current = [cite for cite in cites if not cite.stale]
-    return bool(current) and (len(current) == len(cites)
-                              or min(cite.created for cite in current) <= note.created)
+def _possible(note: AnalystAnnotation, cites: list[_Cite]) -> list[_Cite]:
+    """The interpretations a bookmark can have been selected in, when that is not recorded: one that was made after
+    the bookmark cannot be it. Nothing tells the others apart, so the current one has no precedence."""
+    return [cite for cite in cites if cite.created <= note.created] or cites
 
 
-def _cited_before(cites: list[_Cite], records: _Records) -> RecordedPair | None:
-    """The one pair that the earlier interpretations have for the function of the evidence; None when they
-    differ or when one has no record."""
-    pairs = {next((pair for pair in records.get(cite.context_id, ()) if cite.function_id in pair.ids()), None)
-             for cite in cites if cite.stale}
-    return pairs.pop() if len(pairs) == 1 else None
+def _agreed(cites: list[_Cite], records: _Records, now: RecordedPair | None) -> RecordedPair | None:
+    """The pair of the function of the evidence when all these interpretations have the same functions; None when
+    they differ or when the pair of one is not recorded. `now` is the pair that holds the function in the present
+    state, which is that of a current interpretation. The matches may differ: a correction can put a pair on
+    another row."""
+    pairs = [next((pair for pair in records.get(cite.context_id, ()) if cite.function_id in pair.ids()), None)
+             if cite.stale else now for cite in cites]
+    known = [pair for pair in pairs if pair is not None]
+    return known[0] if len(known) == len(pairs) and len({frozenset(pair.ids()) for pair in known}) == 1 else None
 
 
 def record_evidence(candidate: ComparisonProject, note: AnalystAnnotation, context_id: str | None) -> None:
     """Call before a new bookmark is added: when an earlier interpretation holds the evidence, the pair is
-    recorded at once. `context_id` is the interpretation the evidence was selected in, when that is known;
-    without it the current interpretation counts, then the pair that all earlier ones have."""
+    recorded at once. `context_id` is the interpretation the evidence was selected in. Without it the pair is recorded
+    only when all interpretations that hold the evidence have the same one."""
     cites = _cites(candidate).get(note.target_id, [])
     if not any(cite.stale for cite in cites):
         return
-    chosen = ([cite for cite in cites if cite.context_id == context_id]
-              or [cite for cite in cites if not cite.stale] or cites)
-    if chosen[0].stale:
-        pair = _cited_before(chosen, _records(candidate))
-    else:
-        match = _holders(candidate.matches).get(chosen[0].function_id)
-        pair = pair_of(match, _hashes(candidate)) if match is not None else None
+    match = _holders(candidate.matches).get(cites[0].function_id)
+    pair = _agreed([cite for cite in cites if cite.context_id == context_id] or cites, _records(candidate),
+                   pair_of(match, _hashes(candidate)) if match is not None else None)
     candidate.annotations.append(_record(note.id, 'project', [pair] if pair is not None else []))
 
 
@@ -412,15 +407,19 @@ def note_places(project: ComparisonProject) -> NotePlaces:
     cites, others = _cites(project), _other_ids(project)
     places = []
     for note in notes:
-        function_id, stale, pair = None, note.stale, next(iter(records.get(note.id, ())), None)
+        function_id, stale = None, note.stale or note.id in records
+        pair = next(iter(records.get(note.id, ())), None)
         match = matches.get(note.target_id)
-        if match is None and note.target_id in cites:
-            cited = cites[note.target_id]
+        cited = cites.get(note.target_id, []) if match is None else []
+        if cited:
             function_id = cited[0].function_id
             match = holders.get(function_id)
-            stale = note.stale or note.id in records or not _cited_now(note, cited)
-            if stale and note.id not in records:
-                pair = _cited_before(cited, records)
+            if note.id not in records:
+                # A stale note was written before the present state, so before every current interpretation.
+                possible = _possible(note, [cite for cite in cited if cite.stale or not note.stale])
+                stale = stale or any(cite.stale for cite in possible)
+                if stale:
+                    pair = _agreed(possible, records, pair_of(match, sha256) if match is not None else None)
         elif match is None and note.target_id in others:
             places.append(NotePlace(note, 'other'))
             continue
@@ -437,7 +436,9 @@ def note_places(project: ComparisonProject) -> NotePlaces:
             status = 'carried' if shown is not None else 'detached'
         side, function = None, None
         if function_id is not None:
-            held = (match and _held_on(match, function_id)) or (pair and _held_on(pair, function_id))
+            # Evidence names its function even when the pair is not known: the records of its interpretations have it.
+            sources = [match, pair, *(found for cite in cited for found in records.get(cite.context_id, ()))]
+            held = next(filter(None, (_held_on(source, function_id) for source in sources if source)), None)
             if held:
                 side, function = held
                 if status == 'carried':
@@ -446,17 +447,32 @@ def note_places(project: ComparisonProject) -> NotePlaces:
     return NotePlaces(tuple(places))
 
 
+def not_recorded(place: NotePlace) -> str:
+    return NOT_RECORDED if place.function is None else PAIR_NOT_RECORDED
+
+
 def recorded_text(place: NotePlace, project: ComparisonProject) -> str:
     """What a note shown on a current match must say about the pair it was written about; empty when the match reads
     exactly as it did then."""
     if place.pair is None:
-        return '' if place.status == 'current' else NOT_RECORDED
+        return '' if place.status == 'current' else not_recorded(place)
     match = next((m for m in project.matches if m.id == place.match_id), None)
     sha256 = _hashes(project)
     if match is not None and not _exchanged(place.pair, sha256) and describe(place.pair) == describe(
             pair_of(match, sha256)):
         return ''
     return f'recorded for {describe_in(place.pair, project, 3)}'
+
+
+def function_text(place: NotePlace) -> str:
+    """The one function a note is about; empty for a note about a whole match. The address is added when no recorded
+    pair has it; without a match nothing says which side that function is on now."""
+    if place.function is None:
+        return ''
+    side = f'{place.side} ' if place.match_id is not None or place.pair is not None else ''
+    unpaired = place.pair is None and place.status != 'current'
+    address = f' @ {escape_text(place.function.address or "address unknown")}' if unpaired else ''
+    return f'about {side}function {escape_text(place.function.name)}{address}'
 
 
 def changed_text(place: NotePlace) -> str:
@@ -545,6 +561,8 @@ def report_rows(annotations: Iterable[dict[str, Any]]) -> list[list[str]]:
         about = _written_about(recorded, item.get('sides_exchanged'))
         if one is not None:
             name = escape_text(one['name'])
+            if item['placement'] == 'detached' and not recorded:  # neither a pair nor a match in the row has it
+                name += f' @ {escape_text(one["address"] or "address unknown")}'
             about = (f'{one["side"]} function {name} of {about}' if recorded else
                      f'function {name}; its pair is not recorded')
         placement = 'unknown' if item['placement'] == 'changed' and item['recorded_functions'] is None else item['placement']
@@ -635,11 +653,11 @@ class _Snapshot:
 
     def of_note(self, note: AnalystAnnotation, records: _Records) -> RecordedPair | None:
         """The pair of a note that is current in this snapshot. Its match has not changed since it was
-        written; what a bookmark on earlier evidence is about is in the records of the earlier contexts."""
+        written; the pair of an earlier interpretation that holds its evidence is in the record of that one."""
         cited = self._cites.get(note.target_id)
         if cited is None:
             return self.pair(note.target_id)
-        return self.pair(cited[0].function_id) if _cited_now(note, cited) else _cited_before(cited, records)
+        return _agreed(_possible(note, cited), records, self.pair(cited[0].function_id))
 
     def pair(self, target_id: str) -> RecordedPair | None:
         found = self._matches.get(target_id) or self._holders.get(target_id)

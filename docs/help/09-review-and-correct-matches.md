@@ -60,6 +60,8 @@ The question before a new result gives the number of notes on function matches. 
 
 In a project from an earlier PatchTrace version the functions of old notes were not recorded. PatchTrace looks them up in the project's stored history. If they are not there, the note says **function not recorded**.
 
+A bookmark on evidence is about one function, and two findings can cite the same evidence for different pairs. The desktop records which finding you selected. An earlier version did not, and [`patchtrace review note`](80-cli-review.md) cannot know it. When the findings differ, the bookmark names its function and says **function pair not recorded**, because PatchTrace does not guess.
+
 ## What becomes stale
 
 A correction, correction undo, new comparison, import, or orientation change can make existing interpretations stale. Retained historical evidence must not silently navigate into unrelated current code.

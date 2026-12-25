@@ -270,7 +270,9 @@ was all that a saved note had, so its text survived without the function it was 
   so an interpretation made after a correction can hold the same evidence for another pair. When an interpretation of an
   earlier state holds the evidence, the record is written together with the bookmark (`record_evidence`). It has the pair of
   the interpretation the evidence was selected in, which the desktop passes on. `review note` cannot know it: there the
-  current interpretation counts, then the one pair that all earlier ones have, and when they differ the record is empty.
+  record has a pair only when every interpretation that holds the evidence, the current one included, is about the same
+  functions, on whatever match; otherwise it is empty (amended 2026-12-25: the current interpretation has no precedence,
+  because that would be a guess).
 - `_invalidate` runs before the matches change. For every note and bookmark on a match, a function or evidence, and for
   every interpretation context, that is still current, it first appends one identity record. The record, the stale marks
   and the change are one snapshot and one commit. A target has one record, also when two interpretations share one context;
@@ -296,9 +298,9 @@ desktop, the exact report preview, the written report and the search agree.
 | State | When | Shown |
 |---|---|---|
 | `current` | the target is a match or function of the project and the match holds the functions of the record (or the note is not stale) | on the match |
-| `changed` | the target is still in the project, but its match now holds other functions, because it was corrected itself, or what it held is not recorded | on the match, with the recorded pair or `function not recorded` |
+| `changed` | the target is still in the project, but its match now holds other functions, because it was corrected itself, or what it held is not recorded | on the match, with the recorded pair or `function not recorded` (`function pair not recorded` when the note is about one known function) |
 | `carried` | the target is gone and exactly one current match holds exactly the recorded pair | on that match, marked as carried from an earlier result |
-| `detached` | the target is gone and no match, or more than one, holds the pair, or nothing is recorded | in one list of notes without a current function, with the recorded names, addresses, file hashes and run |
+| `detached` | the target is gone and no match, or more than one, holds the pair, or nothing is recorded | in one list of notes without a current function, with the recorded names, addresses, file hashes and run; a bookmark whose pair is not recorded still names the function of its evidence, when an interpretation has it recorded |
 | `other` | the target is not a function: a finding, an artifact, a run | where it was |
 
 - The same pair means: the same two files by SHA-256, and in each file the same set of addresses in the same address
@@ -324,8 +326,16 @@ desktop, the exact report preview, the written report and the search agree.
 A stale note or context without a record comes from an earlier release. The history table keeps the last snapshot of every
 revision, so `ProjectService.open` looks there: for a context in its own revision, for a note in the first revision whose
 last snapshot is not older than the note, and it accepts a snapshot only when the note is current in it and the stored
-hash is right. A bookmark on evidence is looked up like a note, and the interpretations of that snapshot decide its pair;
-without a snapshot it has the one pair of all earlier interpretations that hold the evidence, or none when they differ.
+hash is right.
+
+A bookmark on evidence is looked up like a note. An earlier release did not store in which finding the evidence was
+selected, so its pair is recovered only when all interpretations of that snapshot that hold the evidence are about the
+same functions, the interpretation that was current then included (amended 2026-12-25). An interpretation with a later
+time than the bookmark is not asked, because the bookmark cannot be about it. When they differ, or when the pair of one is
+not known, the record is empty and the bookmark says `function pair not recorded` with the function of its evidence, which
+is the same in all of them. The same rule holds for a bookmark of an earlier release that is still current when this
+release opens the project, and, for the earlier interpretations alone, when no snapshot has the bookmark.
+
 When reading fails part of the way, what was found is kept and the next open looks for the rest. The recovered records
 (`origin: "history"`) are added in memory, so opening writes nothing and the next commit stores them. A report and a
 backup made before that commit use the same records.
@@ -333,7 +343,7 @@ backup made before that commit use the same records.
 At most 256 MiB of snapshots are read (`MAX_RECOVERY_BYTES`), and 64 MiB more to look for a note whose time does not fit
 the history (`MAX_SEARCH_BYTES`). When a note is not found, an empty record is kept so that later opens do not read the
 history again; when the first limit was reached, nothing is recorded and the next open continues. Either way the note says
-`function not recorded`.
+`function not recorded`, a bookmark on evidence `function pair not recorded` when the function is known.
 
 Measured on 2026-12-24 on a shared 4-core Linux machine with 5,004 matches: opening an older project with five snapshots
 of 8.4 MiB to read took 1.64 s instead of 1.18 s; placing its notes took 0.04 s.

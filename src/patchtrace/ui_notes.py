@@ -13,7 +13,9 @@ from .note_functions import (
     NotePlace,
     changed_text,
     describe_in,
+    function_text,
     lost_text,
+    not_recorded,
     recorded_text,
 )
 from .tooltips import apply_tooltip
@@ -51,10 +53,6 @@ def update_button(window) -> None:
     window.detached_notes_button.setEnabled(bool(count))
 
 
-def _function(place: NotePlace) -> str:
-    return f'about {place.side} function {escape_text(place.function.name)}' if place.function is not None else ''
-
-
 def _remark(place: NotePlace, project) -> str:
     """What a reader of the note has to know when its match is not simply the one it was written on."""
     origin = ''
@@ -62,7 +60,7 @@ def _remark(place: NotePlace, project) -> str:
         origin = f'carried from an earlier result, run {escape_text(place.pair.run_id[:8])}'
     elif place.status == 'changed':
         origin = changed_text(place)
-    parts = [part for part in (_function(place), origin, recorded_text(place, project)) if part]
+    parts = [part for part in (function_text(place), origin, recorded_text(place, project)) if part]
     return f' ({"; ".join(parts)})' if parts else ''
 
 
@@ -92,10 +90,10 @@ def stale_finding(service, finding) -> str:
 def _entry(place: NotePlace, project) -> str:
     lines = [f'{place.note.kind} · written {escape_text(place.note.created)}']
     if place.pair is None:
-        lines.append(f'{NOT_RECORDED[0].upper()}{NOT_RECORDED[1:]}.')
+        said = not_recorded(place)
+        lines += [f'{said[0].upper()}{said[1:]}.', *filter(None, [function_text(place)])]
     else:
-        lines += [describe_in(place.pair, project),
-                  *([_function(place)] if place.function is not None else []),
+        lines += [describe_in(place.pair, project), *filter(None, [function_text(place)]),
                   f'result: run {escape_text(place.pair.run_id)}',
                   f'older file SHA-256 {escape_text(place.pair.older.sha256)}',
                   f'newer file SHA-256 {escape_text(place.pair.newer.sha256)}']

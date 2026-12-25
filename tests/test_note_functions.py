@@ -288,8 +288,8 @@ def test_a_later_interpretation_does_not_change_what_a_bookmark_is_about(service
 
 def test_a_bookmark_on_the_evidence_of_the_corrected_match_is_about_that_one(service, tmp_path):
     correct_read_item(service)
-    evidence = evidence_of(interpret_again(service, 'read_item'))
-    service.annotate(evidence, BOOKMARK, 'bookmark')
+    context = interpret_again(service, 'read_item')
+    service.annotate(evidence_of(context), BOOKMARK, 'bookmark', context_id=context.id)
     assert place(service, BOOKMARK).status == 'current'
     service.import_diff(result_file(service, tmp_path, swap_the_newer_functions, 'swapped.json'))
     assert place(service, BOOKMARK).status == 'carried' and pair_named(place(service, BOOKMARK)) == CORRECTED
@@ -315,6 +315,33 @@ def test_a_bookmark_that_two_earlier_pairs_could_be_meant_by_names_neither(servi
     service.annotate(evidence, BOOKMARK, 'bookmark')  # as `review note` does: which finding is not said
     found = place(service, BOOKMARK)
     assert found.status == 'detached' and found.pair is None
+
+
+def test_a_bookmark_that_the_current_and_an_earlier_pair_could_be_meant_by_names_neither(service, tmp_path):
+    """`review note` does not say which finding: the current interpretation is no better guess than the stale one."""
+    correct_read_item(service)
+    service.annotate(evidence_of(interpret_again(service, 'read_item')), BOOKMARK, 'bookmark')
+    found = place(service, BOOKMARK)
+    assert found.pair is None and found.status == 'changed'
+    assert found.match_id == match_of(service.project, 'read_item').id  # the match of the function of the evidence
+    for change, name in ((lambda raw: None, 'same.json'), (swap_the_newer_functions, 'swapped.json')):
+        service.import_diff(result_file(service, tmp_path, change, name))
+        found = place(service, BOOKMARK)
+        assert (found.status, found.pair) == ('detached', None)
+        assert (found.function.name, found.function.address) == ('read_item', '180001000')  # this much is certain
+
+
+def test_the_same_pair_on_two_rows_is_one_pair(service, tmp_path):
+    """Both earlier interpretations are about get_version and get_version, on matches with different IDs."""
+    read, version = match_of(service.project, 'read_item'), match_of(service.project, 'get_version')
+    evidence = evidence_of(interpret_again(service, 'get_version'))
+    service.correct_match(read.id, [version.older[0].id], [version.newer[0].id], 'modified', 'on the other row')
+    assert evidence == evidence_of(interpret_again(service, 'get_version'))
+    service.annotate(evidence, 'while the second is current', 'bookmark')
+    service.correct_match(read.id, [read.older[0].id], [read.newer[0].id], 'modified', 'back')
+    service.annotate(evidence, 'while both are stale', 'bookmark')
+    for text in ('while the second is current', 'while both are stale'):
+        assert pair_named(place(service, text)) == ([OLDER], [NEWER])
 
 
 # ---- other releases ----------------------------------------------------------------------------------------------
@@ -484,9 +511,50 @@ def test_the_pair_of_an_old_bookmark_on_evidence_is_the_one_of_its_own_time(old_
     with ProjectService.open(tmp_path / 'old') as service:
         assert pair_named(place(service, BOOKMARK)) == READ_ITEM
         assert pair_named(place(service, 'late, on the stale evidence')) == READ_ITEM
-        assert pair_named(place(service, 'on the corrected match')) == CORRECTED
-        assert [p.note.text for p in service.note_places().on(match_of(service.project, 'read_item').id)] == [
-            'on the corrected match']
+        # Made while both interpretations were there: which one was selected is not stored.
+        assert place(service, 'on the corrected match').pair is None
+        assert not service.note_places().on(match_of(service.project, 'read_item').id)
+
+
+@pytest.mark.parametrize('replaced_by', ['old', 'new'])
+def test_an_old_bookmark_on_a_stale_finding_does_not_get_the_pair_of_a_later_one(old_release, tmp_path, replaced_by):
+    """The older release did not store in which of the two findings the evidence was selected."""
+    with ProjectService.sample(tmp_path / 'old') as service:
+        context = finding_of(service)[0]
+        correct_read_item(service)
+        interpret_again(service, 'read_item')
+        service.annotate(evidence_of(context), BOOKMARK, 'bookmark')
+        same = result_file(service, tmp_path)
+        swapped = result_file(service, tmp_path, swap_the_newer_functions, 'swapped.json')
+        if replaced_by == 'old':
+            service.import_diff(swapped)
+    old_release.undo()
+    with ProjectService.open(tmp_path / 'old') as service:
+        if replaced_by == 'new':
+            found = place(service, BOOKMARK)
+            assert (found.status, found.pair, found.function.name) == ('changed', None, 'read_item')
+            service.import_diff(swapped)
+        for result in (None, same):  # neither the pair of the later interpretation nor the one of the first
+            if result is not None:
+                service.import_diff(result)
+            found = place(service, BOOKMARK)
+            assert (found.status, found.pair, found.match_id) == ('detached', None, None)
+            assert (found.function.name, found.function.address) == ('read_item', '180001000')
+
+
+def test_an_old_bookmark_that_both_interpretations_agree_on_keeps_its_pair(old_release, tmp_path):
+    with ProjectService.sample(tmp_path / 'old') as service:
+        context = finding_of(service)[0]
+        correct_read_item(service)
+        override = next(a for a in service.project.annotations if a.kind == 'match-override')
+        service.restore_match_override(override.id)
+        interpret_again(service, 'read_item')
+        service.annotate(evidence_of(context), BOOKMARK, 'bookmark')
+    old_release.undo()
+    with ProjectService.open(tmp_path / 'old') as service:
+        assert place(service, BOOKMARK).status == 'current'
+        service.import_diff(result_file(service, tmp_path))
+        assert place(service, BOOKMARK).status == 'carried' and pair_named(place(service, BOOKMARK)) == READ_ITEM
 
 
 def test_an_old_bookmark_waits_for_the_snapshot_of_its_interpretation(old_release, tmp_path):
