@@ -11,17 +11,19 @@ import re
 from collections.abc import Iterable, Sequence
 from typing import Any, Protocol
 
+from patchtrace.enrichment.cve import superseded
 from patchtrace.search.segment import SegmentDoc
 from patchtrace.search.sources.base import SourceSpec, skipped
 
 ADV_KINDS = ('advisory', 'cwe', 'kb')
 CVE_KINDS = ('cve', 'cwe')
 TABLE_SETS = ('text',)
-ADVISORY_VERSION = 1
+ADVISORY_VERSION = 2  # 2: cut lists and cut text are marked; 'older snapshot' goes by provider times
 MAX_TEXT_BYTES = 64 * 1024
 EXTRA_CHARS = 200
 NO_ADVISORIES = 'Advisories are not available for this project.'
 NO_SNAPSHOTS = 'CVE records are not available for this project.'
+CUT_LISTS = 'At least one CVE record does not hold, or may not hold, every product, CWE or reference of its provider.'
 _TAG = re.compile(r'<[^<>]{0,2000}>')
 _KB = re.compile(r'\bKB[0-9]{6,8}\b', re.IGNORECASE)
 
@@ -36,14 +38,19 @@ class CveSnapshotPort(Protocol):
         """Every stored `CveSnapshot` row."""
 
 
+def _plain_cut(text: str) -> tuple[str, bool]:
+    data = _TAG.sub(' ', text).encode('utf-8')
+    return data[:MAX_TEXT_BYTES].decode('utf-8', 'ignore'), len(data) > MAX_TEXT_BYTES
+
+
 def plain(text: str) -> str:
     """Markup removed (never rendered or executed) and the text cut to 64 KiB on a character boundary."""
-    stripped = _TAG.sub(' ', text)
-    return stripped.encode('utf-8')[:MAX_TEXT_BYTES].decode('utf-8', 'ignore')
+    return _plain_cut(text)[0]
 
 
-def _join(parts: Iterable[str | None]) -> str:
-    return plain('\n'.join(part for part in parts if part))
+def _join(parts: Iterable[str | None]) -> tuple[str, bool]:
+    """The parts as one document text, and whether the cap cut it."""
+    return _plain_cut('\n'.join(part for part in parts if part))
 
 
 def _extra(*parts: str) -> str:
@@ -65,7 +72,7 @@ def _vulnerability_text(vuln: Any) -> Iterable[str | None]:
         yield f'{vuln.cwe.id} {vuln.cwe.name}'
 
 
-def _advisory_text(facts: Any) -> str:
+def _advisory_text(facts: Any) -> tuple[str, bool]:
     parts: list[str | None] = [facts.title]
     for note in facts.document_notes:
         parts += [note.title, note.text]
@@ -84,8 +91,9 @@ def _advisory_rows(advisories: Sequence[Any]) -> list[tuple]:
     for item in advisories:
         facts = item.facts
         cves = ' '.join(facts.cves())
+        text, cut = _advisory_text(facts)
         rows.append((facts.facts_id, facts.tracking_id, facts.revision, bool(item.superseded), cves,
-                     item.source.retrieved_at, plain(facts.title), _advisory_text(facts),
+                     item.source.retrieved_at, plain(facts.title), text, cut,
                      tuple(sorted((v.cwe.id, v.cwe.name) for v in facts.vulnerabilities if v.cwe))))
     return sorted(rows)
 
@@ -94,9 +102,10 @@ def _advisory_docs(rows: list[tuple]) -> Iterable[SegmentDoc]:
     ref = 0
     cwes: dict[str, str] = {}
     kbs: dict[str, str] = {}
-    for _, tracking, revision, superseded, cves, retrieved, title, text, refs in rows:
-        extra = _extra('superseded' if superseded else '', f'{tracking} r{revision}', cves, f'retrieved {retrieved}')
-        yield SegmentDoc('advisory', None, tracking[:64], title, ref, extra=extra, text_title=title, text_body=text)
+    for _, tracking, revision, replaced, cves, retrieved, title, text, cut, refs in rows:
+        extra = _extra('superseded' if replaced else '', f'{tracking} r{revision}', cves, f'retrieved {retrieved}')
+        yield SegmentDoc('advisory', None, tracking[:64], title, ref, extra=extra, text_title=title, text_body=text,
+                         cut=cut)
         ref += 1
         cwes.update({ident: name for ident, name in refs})
         for kb in _kb_ids(text):
@@ -121,29 +130,26 @@ def _advisory_spec(port: AdvisoryPort) -> SourceSpec:
 # ------------------------------------------------------------------------------------------------ snapshots
 
 def _snapshot_rows(snapshots: Sequence[Any]) -> list[tuple]:
-    newest: dict[str, tuple[str, str]] = {}
-    for snap in snapshots:
-        newest[snap.cve_id] = max(newest.get(snap.cve_id, ('', '')), (snap.retrieved_at, snap.snapshot_id))
     rows = []
-    for snap in snapshots:
+    for snap, old in zip(snapshots, superseded(snapshots), strict=True):
         descriptions = tuple(f'{d.source}: {d.text}' for d in snap.descriptions)
         listed = tuple(f'{v.source}: {v.value}' for v in (*snap.products, *snap.advisories))
-        old = newest[snap.cve_id] != (snap.retrieved_at, snap.snapshot_id)
         rows.append((snap.snapshot_id, snap.cve_id, snap.retrieved_at, old, bool(snap.conflicts),
                      tuple(sorted(snap.response_digests)), descriptions, listed,
-                     tuple(sorted({(c.value, c.source) for c in snap.cwes}))))
+                     tuple(sorted({(c.value, c.source) for c in snap.cwes})), bool(snap.list_cuts())))
     return sorted(rows)
 
 
 def _snapshot_docs(rows: list[tuple]) -> Iterable[SegmentDoc]:
     ref = 0
     cwes: dict[str, str] = {}
-    for _, cve, retrieved, old, conflict, providers, descriptions, listed, refs in rows:
+    for _, cve, retrieved, old, conflict, providers, descriptions, listed, refs, cut in rows:
         extra = _extra('older snapshot' if old else '', 'sources conflict' if conflict else '', f'retrieved {retrieved}',
                        ' '.join(providers))
         shown = f'{cve} {descriptions[0].partition(": ")[2]}' if descriptions else cve
-        yield SegmentDoc('cve', None, cve, shown[:200], ref, extra=extra, text_title=cve,
-                         text_body=_join((*descriptions, *listed)))
+        body, shortened = _join((*descriptions, *listed))
+        yield SegmentDoc('cve', None, cve, shown[:200], ref, extra=extra, text_title=cve, text_body=body,
+                         cut=cut or shortened)
         ref += 1
         for ident, source in refs:
             cwes.setdefault(ident, source)
@@ -154,8 +160,10 @@ def _snapshot_docs(rows: list[tuple]) -> Iterable[SegmentDoc]:
 
 def _snapshot_spec(port: CveSnapshotPort) -> SourceSpec:
     rows = _snapshot_rows(port.snapshots())
-    inputs = {'snapshots': [(row[0], row[2]) for row in rows], 'version': ADVISORY_VERSION}
-    return SourceSpec('cve', CVE_KINDS, TABLE_SETS, None, inputs, lambda: _snapshot_docs(rows))
+    cut = any(row[-1] for row in rows)
+    inputs = {'snapshots': [(row[0], row[2], row[3], row[-1]) for row in rows], 'version': ADVISORY_VERSION}
+    return SourceSpec('cve', CVE_KINDS, TABLE_SETS, None, inputs, lambda: _snapshot_docs(rows),
+                      reason=CUT_LISTS if cut else '', partial=cut)
 
 
 def advisory_specs(advisories: AdvisoryPort | None, snapshots: CveSnapshotPort | None) -> tuple[SourceSpec, ...]:
