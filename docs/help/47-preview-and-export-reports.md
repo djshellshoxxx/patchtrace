@@ -25,6 +25,8 @@ Reports contain the project/artifact provenance, function relationships, finding
 
 When notes are included and a note was written on a match that was replaced or changed later, the report lists it under **Analyst notes on replaced function matches**, with the functions it was written about and the match that holds the same pair now, if there is one. The limitations give the number of such notes. A stale finding names the functions it was written about.
 
+A report of selected findings has the notes and bookmarks on the matches of these findings. A bookmark on evidence of such a match is included too, also when you made it in another finding about the same match.
+
 HTML reports are self-contained escaped content without scripts. That export format is separate from raw Ghidriff JSON.
 
 A report is not a full project backup and cannot substitute for the project’s database, inputs, and run files. A PatchTrace JSON report is also not automatically importable as a Ghidriff comparison.

@@ -231,3 +231,18 @@ def test_the_report_names_the_function_of_a_bookmark_whose_pair_is_not_known(ser
     assert note['recorded_function'] == {'side': 'older', 'name': 'read_item', 'address': '180001000'}
     assert 'function read_item @ 180001000; its pair is not recorded | no current function' in report(
         service, tmp_path, 'md').replace('\\', '')
+
+
+def test_a_report_of_one_finding_has_the_bookmarks_on_the_evidence_of_its_match(service, tmp_path):
+    """Like the notes on that match, whichever finding a bookmark was made in; not those on another match."""
+    finding = service.project.interpretations[0].findings[0]
+    again, other = interpret_again(service, 'read_item', findings=True), interpret_again(service, 'get_version')
+    mine = {e.function_id for e in again.evidence}
+    service.annotate(again.evidence[0].id, 'in another finding about the match', 'bookmark')
+    service.annotate(next(e.id for e in other.evidence if e.function_id not in mine), 'on another match', 'bookmark')
+    document = report(service, tmp_path, finding_ids=[finding.id])
+    [note] = [a for a in document['annotations'] if a['text'].startswith(('in another', 'on another'))]
+    assert note['text'] == 'in another finding about the match'
+    assert not {'placement', 'recorded_functions'} & set(note)
+    assert not any(a['text'].startswith(('in another', 'on another')) for a in
+                   report(service, tmp_path, finding_ids=[finding.id], include_notes=False)['annotations'])

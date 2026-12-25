@@ -603,8 +603,8 @@ def outcome(before: NotePlaces, after: NotePlaces) -> NoteOutcome:
 def lost_text(count: int, planned: bool = False) -> str:
     """For a correction or its undo, which can take a function out of a match that has notes."""
     return (f'{count} analyst note(s) or bookmark(s) {"would have" if planned else "have"} no current function after this '
-            'change. They stay in the project with the functions they were written about; the desktop, the report and '
-            'the search list them')
+            'change. They stay in the project, with the functions they were written about when these are recorded; the '
+            'desktop, the report and the search list them')
 
 
 # ---- projects of releases that recorded nothing --------------------------------------------------------------------

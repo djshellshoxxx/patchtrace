@@ -376,8 +376,8 @@ def notes_report(moved) -> tuple[dict[str, Any], list[str], list[str]]:
     warnings = [
         f'{moved.detached} of {moved.total} analyst note(s) or bookmark(s) on the replaced matches have no '
         'current function, because no single match of the new result was found to hold exactly the same '
-        'function pair. They stay in the project with the functions they were written about; the desktop, '
-        'the report and the search list them'] if moved.detached else []
+        'function pair. They stay in the project, with the functions they were written about when these are '
+        'recorded; the desktop, the report and the search list them'] if moved.detached else []
     return ({'notes': {'on_replaced_matches': moved.total, 'on_the_same_pair': moved.attached,
                        'without_a_current_function': moved.detached, 'with_a_function_again': moved.returned}}, warnings,
             [f'notes on the replaced matches: {moved.total}; on the same function pair of the new result: '
