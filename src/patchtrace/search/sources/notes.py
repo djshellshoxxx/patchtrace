@@ -15,9 +15,10 @@ from patchtrace.note_functions import (
     NotePlace,
     carried_text,
     changed_text,
+    describe_in,
     function_text,
+    not_recorded,
     note_places,
-    recorded_text,
 )
 from patchtrace.search.segment import SegmentDoc
 from patchtrace.search.sources.base import SourceSpec
@@ -35,10 +36,11 @@ def _digest(rows: Iterable[tuple]) -> str:
 
 
 def _placed(place: NotePlace, project: ComparisonProject) -> tuple[str, str]:
-    """The subject and the line that a note on a replaced or changed match gets."""
+    """The subject and the line that a note on a replaced or changed match gets. The line always has the recorded names and
+    addresses, also when the match that shows the note reads the same: the text is what a query finds."""
     where = (carried_text(place, project) if place.status == 'carried' else
              changed_text(place) if place.status == 'changed' else 'no current function')
-    pair = recorded_text(place, project)
+    pair = not_recorded(place) if place.pair is None else f'recorded for {describe_in(place.pair, project)}'
     return place.match_id or place.note.target_id, f'[{"; ".join(filter(None, [function_text(place), where, pair]))}]'
 
 

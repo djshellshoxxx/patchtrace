@@ -142,6 +142,15 @@ def hits(service, tmp_path, capsys, query):
     return json.dumps(result['hits'] if result else [])
 
 
+@pytest.mark.parametrize('query', ['get_version', '180001600', '180001700'])
+def test_the_search_finds_a_carried_note_by_its_function_too(service, tmp_path, capsys, query):
+    """The names and addresses are those of the new result, so the desktop does not repeat them."""
+    service.annotate(match_of(service.project, 'get_version').id, 'this is the fix')
+    service.import_diff(result_file(service, tmp_path))
+    found = hits(service, tmp_path, capsys, query)
+    assert 'this is the fix' in found and 'carried from an earlier result' in found
+
+
 def test_the_search_does_not_say_earlier_result_after_two_corrections_of_one(service, tmp_path, capsys):
     added = match_of(service.project, 'report_invalid_index', 'newer')
     version = match_of(service.project, 'get_version')

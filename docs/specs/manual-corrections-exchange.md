@@ -318,6 +318,8 @@ desktop, the exact report preview, the written report and the search agree.
   of a note and create another one with the same pair. When the recorded run is the run of the match that shows the note, the
   desktop and the search say `written on the same function pair of this result, before a match was corrected or a
   correction undone`; otherwise `carried from an earlier result, run <first 8 characters>`.
+- The search indexes the recorded names and addresses with every note that is not `current`, also when the match that shows
+  it reads the same.
 - A bookmark on evidence is about the function of that evidence, in the match of the interpretation it was made on (10.1).
   A later interpretation that holds the same evidence changes nothing.
 - When a match is corrected, the notes written on it stay (`changed`). A note that was carried to it has no target in the
