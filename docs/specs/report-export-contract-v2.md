@@ -240,6 +240,7 @@ names. So only the start is recognised, and each path is replaced by one `[PATH 
 The **last separator** is the last `\` or `/`, of either kind (`D:\work\Contoso Legal Ltd/src/x.c`), before the first of
 these: the end of the line, a `"`, `“`, `”`, `«` or `»`, a backtick, `<`, `>`, `|`, and the start of the next path, web address,
 registry key or escape run. One that stands alone between spaces does not count (`1 / 2`, the `\` of a continued shell line).
+The next path starts at one of the starts below behind a space, a quote or one of `( [ { < > = : , ; |`.
 
 **What can stay of a path in a `local` report**: of an unquoted path the words after that first space, and nothing before it.
 
