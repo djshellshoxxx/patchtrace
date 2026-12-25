@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from patchtrace.diagnostics import hide_credentials, redact_credentials
 from patchtrace.path_redaction import MARKER, redact_paths
 from patchtrace.reports import _clean, _redact, _Verbatim, export_project
 from patchtrace.sample import create_sample
@@ -103,6 +104,22 @@ KEPT = [
     '/O1, /Zi /MD /nologo and /Qspectre', 'cmd /c dir', 'cl /fp:fast /guard:cf,ehcont /W4, /c; (/O2) "/c" `/c`',
     r'see (https://example.com/a/b) and HKLM\Software\Q x',
     'show --limit/--offset pages', 'reads `a`/`b`, \u201cx\u201d/\u201cy\u201d and `c` / `d`', 'split at `/` and `C:\\`', '`/`-separated or \u201c/\u201d-separated', '\u201cC:\\\u201d, \u2018\\\\\u2019 and \u201c~/\u201d',
+    # A slash and a quoted word behind the end of another word.
+    *(f'returns {word}/{quote}other thing{quote} when the and/or check fails' for quote in '"\''
+      for word in ('`null`', '"null"', "'null'", '\u201cnull\u201d', '\u2018null\u2019', '\u00abnull\u00bb',
+                   '(null)', '[null]', '{null}', '**null**', 'null', 'null.', '100%', '--limit', '-O2',
+                   '<b>null</b>', 'x();/')),
+    # Quotes that JSON or a string literal escaped.
+    r'{"m":"returns \"a\"/\"b\" or `c`/\"d\" and/or e"}',
+    r'{"m":"error:\"x\" failed"} and more', r'{\\"a\\": \\"b\\"} and more',
+    r'the \\"word\\" here', r'{\\\"a b\\\": \\\"c\\\"} here',
+    # Keys with an escape run as their value, and keys that were escaped twice.
+    r'reads HKLM\Software\Qx=\x41\x42 and more',
+    r"reads HKLM\Software\Qx,\x41\x42(\0\0) and '\Registry\Machine\Qx=\u0041\u0042'",
+    r'reads HKLM\\\\Software\\\\Microsoft\\\\Windows and returns',
+    r'{"m":"HKLM:\\Run=\\x41\\x42\"x"} and more', r'reads HKLM:\Run=\x41\" and more',
+    r'{\"key\": \"HKCU\\\\Software\\\\Windows NT\\\\x=1\"} and more',
+    'the pattern ' + 'HKLM' + '\\' * 8 + 'Software' + '\\' * 8 + 'Qx and more',
 ]
 
 
@@ -390,6 +407,92 @@ def test_no_part_of_a_path_behind_a_credential_label_stays(label, strict):
                 assert written.endswith(after)
 
 
+def shown(text: str) -> set[str]:
+    """The generated words in `text`."""
+    return set(re.findall(r'(?i)qw[0-9]+z', text))
+
+
+@pytest.mark.parametrize('label', ['password=', 'token: ', '--password ', 'api_key = ', 'Cookie: a=',
+                                   'Authorization: Bearer '])
+def test_a_quoted_credential_ends_at_its_quote_and_the_path_behind_it_is_removed(label):
+    rng, made = random.Random(label), itertools.count()
+
+    def word() -> str:
+        return f'Qw{next(made)}z'
+    for quote in '"\'':
+        for value in ('Summer2024', 'ab+/cd', 'my /pass word1'):
+            for words in (' as ', ' & ', ' for ', ', then ', ': ', ' or in '):
+                for root in ('', *BACKSLASH, *SLASH):
+                    path = generated(rng, word, root) if root else rng.choice(
+                        [f'{word()}\\{word()}.{word()}', f'{word()} {word()}\\x.dll', f'{word()}/{word()}.c'])
+                    text = f'login with {label}{quote}{value}{quote}{words}{path}'
+                    written = _redact(text, strict=True)
+                    end = re.escape(f'[REDACTED]{words}[') + r'(?:PATH|CREDENTIAL URL) REDACTED\]\Z'
+                    assert written.startswith('login with ') and re.search(end, written), (text, written)
+                    written = _redact(text)
+                    assert not root or shown(written) <= shown(may_stay(path)), (text, written)
+                    assert f'[REDACTED]{words}' in written, (text, written)
+
+
+@pytest.mark.parametrize('join', ['=', '(', '[', '{', ':', ',', ';', "'", '"', '="', "=('"])
+def test_a_path_directly_behind_the_path_in_a_credential_value_is_removed(join):
+    rng, made = random.Random(join), itertools.count()
+    for label in ('token: ', 'token=', 'password=', '--token ', 'Cookie: a=', 'bearer '):
+        for first in ('C:\\', '/run/', '~/', '..\\', '\\\\srv\\'):
+            for root in BACKSLASH + SLASH:
+                path = generated(rng, lambda: f'Qw{next(made)}z', root)
+                text = f'{label}{first}Qmary Qann{first[-1]}x{join}{path}'
+                written = _redact(text)
+                assert shown(written) <= shown(may_stay(path)) and leaks(written) == [], (text, written)
+                written = _redact(text, strict=True)
+                assert leaks(written) == [] and not shown(written), (text, written)
+
+
+@pytest.mark.parametrize('text, local, share', [
+    (r"{'token':'ab+/cd','path':'C:\Users\Qmary Qann'}",
+     "{'token':[REDACTED],'path':'[PATH REDACTED]'}", None),
+    (r'{"password":"ab+/cd","path":"/home/Qmary Qann"}', '{"[REDACTED],"path":"[PATH REDACTED]"}', None),
+    (r'token: C:\Qann Qmary\x(\Users\Qann Qmary\x) ok',
+     'token: [REDACTED][PATH REDACTED]) ok', 'token: [REDACTED]'),
+    (r'token="C:\Users\"Qann Qmary"\x" ok', 'token=[REDACTED]" ok', None),
+    ("--token '/a/b'~bob/Qcase Qacme/x ok",
+     '--token [REDACTED][PATH REDACTED] ok', '--token [REDACTED][PATH REDACTED]'),
+    (r'token="abc"\Users\Qann Qmary\x ok',
+     'token=[REDACTED][PATH REDACTED] ok', 'token=[REDACTED][PATH REDACTED]'),
+    (r'\Qcase\password=hunter2 Qann Qmary\x.dll ok', '[PATH REDACTED] ok', '[PATH REDACTED]'),
+    ("password='Summer2024' as Qcase\\Qann.Qmary fails",
+     '[REDACTED] as Qcase\\Qann.Qmary fails', '[REDACTED] as [PATH REDACTED]'),
+])
+def test_boundaries_of_a_path_that_touches_a_credential(text, local, share):
+    assert _redact(text) == local and _redact(text, strict=True) == (share or local)
+
+
+def test_a_path_in_a_value_shows_nothing_that_the_two_rule_sets_hide_one_after_the_other():
+    """The rest of such a path is taken out of what the credential rules leave. Nothing comes back."""
+    rng = random.Random(20261227)
+    labels = ['token: ', 'token=', "password='", 'api_key="', '--token ', 'bearer ', 'Authorization: Bearer ',
+              'Cookie: a=', 'https://bob:', '&sig=', 'x']
+    apart = [' '] * 6 + ['\n', ', ', ': ', '; ', ' (', ') ', '"', "'", ' "', '" ', " '", "' ", '<',
+                         '>', '|', '`', '=', '=(', '[', '{', '-', '@', '%', '\\"', '/"', "\\'"]
+
+    def part(number: int) -> str:
+        before = rng.choice([labels, BACKSLASH + SLASH, apart, apart])
+        return f'{rng.choice(before)}{rng.choice("Qq")}w{number}z' + rng.choice(['', '', '', ' ', '\\', '/'])
+    for _ in range(30_000):
+        text = ''.join(map(part, range(rng.randint(2, 7))))
+        clean, left = hide_credentials(text, '[REDACTED]', style='prose')
+        assert clean == redact_credentials(text, '[REDACTED]', style='prose')
+        markers, done, seen = [], 0, 0
+        for place, origin, size in left:
+            assert clean[place:place + size] == text[origin:origin + size] and origin >= seen
+            markers.append(clean[done:place])
+            done, seen = place + size, origin + size
+        assert set(''.join(markers).split('[REDACTED]')) <= {''} and done == len(clean) and seen == len(text)
+        for strict in (False, True):
+            written = _redact(text, strict=strict)
+            assert shown(written) <= shown(redact_paths(clean, strict=strict)), (text, clean, written)
+
+
 @pytest.mark.parametrize('text, hidden', [
     (r'C:\my docs\token: hunter2secret', 'hunter2secret'), (r'token: C:\my docs\token: hunter2secret', 'hunter2secret'),
     (r'token: C:\my docs\x --password hunter2secret', 'hunter2secret'),
@@ -423,6 +526,46 @@ def test_a_quoted_folder_name_inside_a_path_is_a_part_of_it(strict):
             last = root + name()
             written = redact_paths(f'copy to {last} now', strict=strict)
             assert written == f'copy to {MARKER}' + ('' if strict else ' now'), (last, written)
+            for after in ('&&dir', '>out.txt', '|more', '] now', '} now', '<in.txt', ')'):
+                written = redact_paths(f'copy to {last}{after}', strict=strict)
+                assert written.startswith(f'copy to {MARKER}') and 'z' not in written, (last, after, written)
+
+
+@pytest.mark.parametrize('text, expected', [
+    ('copy /"Qcase Qacme" now', f'copy {MARKER} now'),
+    ('see \u2018/"Qann Qmary"/x now', f'see \u2018{MARKER} now'),
+    (r'{"m":"cd C:\\Qx\\\"Qann Qmary\""}', f'{{"m":"cd {MARKER}"}}'),
+    (r'cd C:\\Qx\\\"Qann Qmary\" now', f'cd {MARKER} now'),
+    (r'{"m":"cd /home/\"Qann Qmary\""}', f'{{"m":"cd {MARKER}"}}'),
+    ('cl -I/"Qcase Qacme"/x a.c', f'cl -I{MARKER} a.c'),
+    (r'see C:\\a\\x.dll (\"word\") now', f'see {MARKER}"word\\") now'),
+    ("copy 'Qcase Qacme'\\Qann Qmary\\x.dll now", f"copy 'Qcase Qacme'{MARKER} now")])
+def test_boundaries_of_a_quoted_name(text, expected):
+    assert redact_paths(text) == expected
+    assert leaks(redact_paths(text, strict=True)) == []
+
+
+@pytest.mark.parametrize('stop', ['|', '`', '|"Qx y"\\|'])
+def test_the_words_behind_the_first_stop_after_a_path_stay(stop):
+    """The last separator before the `|` counts, not one in the sentence behind it."""
+    first = 'C:\\Qann Qmary\\' + ('"Qx|y"\\' if '"' in stop else '') + 'x.txt' + stop[0]
+    assert redact_paths(f'type {first}find the and/or part') == f'type {MARKER} the and/or part'
+
+
+@pytest.mark.parametrize('text, local, share', [
+    # The quote behind a separator opens a name, or it closes the quotes around the path.
+    (r'copy C:\"Qcase Qacme"\Qx\x.dll or "D:\y" now', f'copy {MARKER}"{MARKER}" now', f'copy {MARKER}'),
+    (r'{"m": "in C:\\\"Qcase Qacme\"\\x.dll now"}', f'{{"m": "in {MARKER}"}}', f'{{"m": "in {MARKER}'),
+    ("see '.\\'Qann Qmary'\\Qcase Qacme\\, now", f"see '{MARKER}'\\Qcase Qacme\\, now", f"see '{MARKER}"),
+    ('see "C:/Qann Qmary sftp://srv/\'x\'/"Qcase Qacme"/\' now', f'see "{MARKER}\' now', f'see "{MARKER}'),
+    ("see /Users/Qann Qmary  ${HOME}/'Qcase Qacme'/x now", f'see {MARKER} now', f'see {MARKER}'),
+    # A path is joined to the registry key, or it is a part of the key.
+    (r"HKU\Qx, x ; ../../Qann'/Qmary\\?\C:\Qcase\'/Qacme now",
+     rf'HKU\Qx, x ; {MARKER} now', rf'HKU\Qx, x ; {MARKER}'),
+])
+def test_what_either_reading_of_an_ambiguous_text_finds_goes(text, local, share):
+    """Before the names in quotes only the second reading existed. Nothing that it hid comes back."""
+    assert redact_paths(text) == local and redact_paths(text, strict=True) == share
 
 
 @pytest.mark.parametrize('text', [
@@ -479,6 +622,12 @@ HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a
            'names': ('', 'Aa of '), 'name-path': ('', 'Aa b\\cc '),
            'commas': ('C:\\a', ',b'), 'positions': ('C:\\a', ':1'), 'plus': ('', 'a+'),
            'switch': ('', '/GS '), 'spaces': ('C:\\a', ' '),
+           'chain': ('"', '/a/"b "'), 'chain-drive': ('"', 'C:\\"b*"'),
+           'chain-unc': ('"', '\\\\a\\"b*"'), 'chain-dots': ('"', './a/"b "'),
+           'chain-single': ("'", "/a/'b '"), 'chain-word': ('', "C:\\'b' "),
+           'chain-both': ('\u2018', "/a/'b*'\"c\""), 'quoted-name': ('C:\\', '"a b"\\'),
+           'key-join': ('HKLM\\a', '=b'), 'key-escapes': ('HKLM\\a', '=\\x41\\x42'),
+           'key-twice': ('', 'HKLM\\\\\\\\a'),
            'space-path': ('', 'C:\\a  '), 'parenthesis': ('', "('a"), 'lines': ('', 'C:\\a b\n')}
 
 
@@ -493,6 +642,21 @@ def test_hostile_text_is_scanned_in_linear_time(strict):
         began = time.perf_counter()
         redact_paths(text, strict=strict)
         assert time.perf_counter() - began < 3.0, name
+
+
+@pytest.mark.parametrize('strict', [False, True])
+def test_hostile_text_with_credentials_is_redacted_in_linear_time(strict):
+    """One hit for each credential rule, then paths; and a hit before each path."""
+    hits = ('https://bob:x1y2@h/ Authorization: Basic x1y2 Cookie: a=x1y2 --token x1y2 ?sig=x1y2 sk-x1y2x1y2 '
+            'eyJa.eyJb.c password=x1y2 bearer x1y2z3w4 ')
+    size = 1 << 17
+    for name, (head, unit) in HOSTILE.items():
+        labelled = 'token: ' + unit
+        for text in (hits + head + unit * (size // len(unit) + 1),
+                     head + labelled * (size // len(labelled) + 1)):
+            began = time.perf_counter()
+            _redact(text[:size], strict=strict)
+            assert time.perf_counter() - began < 3.0, (name, text[len(hits):][:40])
 
 
 def plain(written: str, fmt: str) -> str:

@@ -209,6 +209,15 @@ def generated(rng: random.Random) -> tuple[str, str, str, bool, str]:
     return before, label + separator + secret + closing, remark + after, code, secret
 
 
+@pytest.mark.parametrize('text, expected', [
+    ('Seen in lsass: secret=bearer the, token=q1w2e3 now', 'Seen in lsass: secret=bearer the, token=[X] now'),
+    ('Seen in lsass: secret= bearer, password=hunter2 now', 'Seen in lsass: secret= bearer, [X] now'),
+])
+def test_text_before_a_label_that_only_names_a_bearer_stays(text, expected):
+    """It went without a marker, so a reader could not see that the report left something out."""
+    assert redact_credentials(text, '[X]', style='prose') == expected
+
+
 def test_no_generated_credential_stays_and_the_text_around_it_does():
     """Every secret has a digit. The rule: nothing of it stays, whatever follows it, in prose and in code,
     unless code outside a literal and a comment reads as a C statement."""

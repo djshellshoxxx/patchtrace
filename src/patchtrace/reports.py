@@ -7,13 +7,12 @@ import json
 import os
 import re
 import tempfile
-from functools import partial
 from pathlib import Path
 
-from .diagnostics import redact_credentials
+from .diagnostics import hide_credentials, redact_credentials
 from .hostile_text import escape_text, is_hostile
 from .models import ComparisonProject, ExportManifest
-from .path_redaction import path_spans, redact_paths
+from .path_redaction import redact_paths
 
 MAX_REPORT_BYTES = 20 * 1024 * 1024
 SAFE_SETTING_KEYS = {'timeout_seconds', 'allow_symbol_downloads', 'older_sha256', 'newer_sha256', 'python_version',
@@ -38,8 +37,8 @@ class _Cleaned(str):
 def _redact(text: str, verbatim: bool = False, strict: bool = False) -> str:
     if verbatim:
         return redact_credentials(text, '[REDACTED]', style='code')
-    text = redact_credentials(text, '[REDACTED]', style='prose', paths=partial(path_spans, strict=strict))
-    return redact_paths(text, strict=strict)
+    clean, left = hide_credentials(text, '[REDACTED]')
+    return redact_paths(clean, strict=strict, credentials=(text, left) if clean != text else None)
 
 
 def _clean(value, strict: bool = False):
