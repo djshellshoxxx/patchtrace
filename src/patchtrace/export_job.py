@@ -104,7 +104,7 @@ def opened_snapshot(service) -> tuple[object, str]:
     service.store._check_open()
     project = service.project
     if service._commit_uncertain:  # memory may be behind the database: show what would be written
-        project = service.store.load(recover_interrupted=False)
+        project = service._reloaded(recover_interrupted=False)
     return project, service.store.snapshot_sha256()
 
 

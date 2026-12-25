@@ -652,3 +652,13 @@ def test_an_export_and_a_backup_of_an_old_project_keep_what_the_window_shows(old
         assert place(service).status == 'carried'
     with ProjectService.open(tmp_path / 'copy') as service:
         assert place(service).status == 'carried'
+
+
+def test_the_desktop_backup_and_export_dialog_of_an_old_project_keep_what_the_window_shows(old_project, tmp_path):
+    from patchtrace import export_job
+    with ProjectService.open(old_project) as service:
+        service.prepare_backup(tmp_path / 'copy')()
+        assert place(service).status == 'carried'
+        service._commit_uncertain = True  # the dialog then shows the stored project
+        shown, _ = export_job.opened_snapshot(service)
+        assert [p.status for p in note_places(shown).places if p.note.text == NOTE] == ['carried']

@@ -190,7 +190,10 @@ class ProjectService:
             raise ValueError('PT-STORAGE: project save outcome is uncertain; reopen the project before editing')
 
     def _reloaded(self, **options) -> ComparisonProject:
-        committed = self.store.load(**options)
+        return self._with_records(self.store.load(**options))
+
+    def _with_records(self, committed: ComparisonProject) -> ComparisonProject:
+        """A freshly loaded snapshot, with the note records that were recovered when the project was opened."""
         adopt_records(committed, self.project)
         return committed
 
@@ -265,7 +268,8 @@ class ProjectService:
         """`backup` for a worker: the owner-thread half. Returns `write(checkpoint)`; see `ProjectStore`."""
         self._check_reconciled()
         try:
-            self.project, write = self.store.prepare_backup(destination)
+            committed, write = self.store.prepare_backup(destination)
+            self.project = self._with_records(committed)
         except BaseException as failure:
             self._reconcile_save_failure(failure)
             raise
