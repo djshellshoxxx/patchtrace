@@ -348,7 +348,11 @@ def test_an_advisory_that_was_not_read_proves_no_absence(tmp_path):
     ('A std::vector<AccessToken> is used after free', 'AccessToken'),
     ('Reached when if (a<b && limit>0) holds', 'limit'),
     ('A List<Object> is read through http://<address>/path and <data>', '"address path and data"'),
-    ('A List<Object> is read', 'object')])
+    ('A List<Object> is read', 'object'),
+    ('The browser mishandles a crafted <iframe> element', 'iframe'),
+    ('Injection through the <script> tag', 'script'), ('Injection through <IMG> or <svg/>', '"img or svg"'),
+    ('A stray </title> tag ends the parser state', '"stray title tag"'),
+    ('Run copy <dir> first', '"copy dir first"')])
 def test_text_between_angle_brackets_that_is_no_markup_stays_searchable(tmp_path, text, words):
     search = stored_text(tmp_path, [advisory(1, detail=text)], records=[snapshot(text=text)])
     assert search(f'{words} kind:advisory')[0].total == 1
@@ -361,6 +365,8 @@ def test_markup_is_still_removed():
     assert ''.join(plain(text).split()) == 'abcdfghijklmn'
     known = 'a<title>b</title >c<A HREF="x">d</A><label for=e>e<Table>f</table>'
     assert plain(known).split() == list('abcdef')
+    quoted = 'A <script> tag in <b>bold <b> </b>text</b> and <script>code</script>'
+    assert plain(quoted).split() == 'A <script> tag in bold text and code'.split()
 
 
 # --- the segment and the panel ------------------------------------------------------------------------------

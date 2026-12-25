@@ -19,27 +19,26 @@ ADV_KINDS = ('advisory', 'cwe', 'kb')
 CVE_KINDS = ('cve', 'cwe')
 TABLE_SETS = ('text',)
 # 2: a cut document and an advisory that was not read are marked, KB ids come from the whole text, and only markup
-# is removed, not every text between angle brackets; 3: only tags that HTML knows are markup
+# is removed, not every text between angle brackets; 3: only tags that HTML knows and that work as markup
 ADVISORY_VERSION = 3
 MAX_TEXT_BYTES = 64 * 1024
 EXTRA_CHARS = 200
 NO_ADVISORIES = 'Advisories are not available for this project.'
 NO_SNAPSHOTS = 'CVE records are not available for this project.'
-# Markup is a comment, a declaration, or the tag of a known element, bare or with attributes (`o:p` is Office
-# markup). All else is text: `< 1.5 and >`, `<https://...>`, `<KB5012345>`, `<username>`, `if (a<b && c>0)`,
-# `vector<Token>`.
+# Markup is a comment, a declaration, or a tag of a known element that works as markup: it has attributes, or the
+# text has its other half (`<b>` and `</b>`), or the element never has one (`<br>`). `o:p` is Office markup. All
+# else is text. That includes the bare tag that a text is about: `a crafted <iframe> element`, `copy <dir>`; and
+# `< 1.5 and >`, `<https://...>`, `<KB5012345>`, `if (a<b && c>0)`, `vector<Token>`.
 _ELEMENTS = frozenset(
-    'a abbr acronym b basefont bdi bdo big blockquote br center cite code col colgroup dd del dfn dir div '
-    'dl dt em embed fieldset figcaption figure font frameset h1 h2 h3 h4 h5 h6 head hr html i iframe img '
-    'ins kbd legend li mark meta nav nobr noframes noscript ol optgroup p param pre q rp rt ruby s samp '
-    'script small span strike strong style sub sup svg table tbody td textarea tfoot th thead tr tt u ul '
-    'var wbr'.split())
-# These are usual words too (`<address>`, `List<Object>`): markup only with attributes or where an end tag
-# exists.
-_WORDS = frozenset(
-    'address applet area article aside audio base body button canvas caption data datalist details dialog '
-    'footer form frame header hgroup input label link main map math menu meter object option output picture '
-    'portal progress search section select slot source summary template time title track video'.split())
+    'a abbr acronym address applet area article aside audio b base basefont bdi bdo big blockquote body '
+    'br button canvas caption center cite code col colgroup data datalist dd del details dfn dialog dir '
+    'div dl dt em embed fieldset figcaption figure font footer form frame frameset h1 h2 h3 h4 h5 h6 '
+    'head header hgroup hr html i iframe img input ins kbd label legend li link main map mark math menu '
+    'meta meter nav nobr noframes noscript object ol optgroup option output p param picture portal pre '
+    'progress q rp rt ruby s samp script search section select slot small source span strike strong '
+    'style sub summary sup svg table tbody td template textarea tfoot th thead time title tr track tt u '
+    'ul var video wbr'.split())
+_VOID = frozenset(('br', 'hr', 'wbr'))
 _TAG = re.compile(r'<[!?][^<>]{0,2000}>|<(?P<end>/?)(?P<name>[a-z]{1,16}[1-6]?|[ovw]:[a-z]{1,16})'
                   r'(?P<attributes>[\s/]+[a-z][\w:-]*\s*=[^<>]{0,2000})?\s*/?>', re.IGNORECASE)
 _KB = re.compile(r'\bKB[0-9]{6,8}\b', re.IGNORECASE)
@@ -55,15 +54,28 @@ class CveSnapshotPort(Protocol):
         """Every stored `CveSnapshot` row."""
 
 
+def _paired_tags(text: str) -> set[int]:
+    """Where the start and end tags that belong together stand: an end tag closes the last open one of its name."""
+    paired: set[int] = set()
+    opened: dict[str, list[int]] = {}
+    for tag in _TAG.finditer(text):
+        if tag['name'] and not tag['end']:
+            opened.setdefault(tag['name'].lower(), []).append(tag.start())
+        elif tag['name'] and opened.get(tag['name'].lower()):
+            paired |= {opened[tag['name'].lower()].pop(), tag.start()}
+    return paired
+
+
 def _capped(text: str) -> tuple[str, bool]:
     """Markup removed (never rendered or executed) and the text cut to 64 KiB on a character boundary; whether it
     was cut."""
-    ended = {tag['name'].lower() for tag in _TAG.finditer(text) if tag['end']}
+    paired = _paired_tags(text)
 
     def shown(tag: re.Match[str]) -> str:
         name = (tag['name'] or '').lower()
-        word = name in _WORDS and not tag['attributes'] and name not in ended
-        return ' ' if not name or ':' in name or name in _ELEMENTS | _WORDS and not word else tag[0]
+        markup = (not name or ':' in name or name in _VOID
+                  or name in _ELEMENTS and (tag['attributes'] or tag.start() in paired))
+        return ' ' if markup else tag[0]
 
     stripped = _TAG.sub(shown, text).encode('utf-8')
     return stripped[:MAX_TEXT_BYTES].decode('utf-8', 'ignore'), len(stripped) > MAX_TEXT_BYTES

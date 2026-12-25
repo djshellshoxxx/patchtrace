@@ -99,16 +99,19 @@ hits). The coverage reason says what is missing and how much:
 - **Tool output.** A tool run that kept only part of its output is `truncated` (`SourceSpec.partial`), also when the
   stored rows are all indexed. A string of which the evidence stores only a prefix is a cut document (question 9).
 - **Advisories and CVE records.** Their documents keep 64 KiB of text each, and one that was longer is a cut
-  document. The KB numbers of an advisory are read from its whole text before the cut, so a `kb` document
-  exists for each of them. Only markup is removed: a comment, a declaration, or the tag of an HTML element
-  from a closed list, bare or with attributes (`name=`). `< 1.5 and >`, `<https://...>`, `<KB5012345>`,
-  `<username>`, `<vendor product>`, `if (len<size && buf>0)` and `vector<Token>` stay text
-  (`ADVISORY_VERSION` 3). An element that is also a usual word (`<address>`, `List<Object>`) is markup only
-  with attributes or when the text has its end tag. An attribute of a tag (a link target) is markup and is
-  not indexed; a tag that this rule does not know stays, which adds a word and hides none. When a stored
-  advisory file or record could not be used, the group is `truncated` (`SourceSpec.partial`) and the number
-  is part of the inputs. Residual: a stored CVE record keeps the first 64 products and references per
-  provider and does not say when there were more, so the search cannot say it either.
+  document. The KB numbers of an advisory are read from its whole text before the cut, so a `kb` document exists
+  for each of them. Only markup is removed (`ADVISORY_VERSION` 3): a comment, a declaration, or a tag of an HTML
+  element from a closed list that works as markup. A tag works as markup when it has attributes (`name=`), when
+  the text has its other half (an end tag closes the last open tag of its name), or when the element never has
+  an end tag (`<br>`, `<hr>`, `<wbr>`). A bare tag is what the text is about, so it stays: `a crafted <iframe>
+  element`, `the <script> tag`, `copy <dir>`, `List<Object>`. So do `< 1.5 and >`, `<https://...>`,
+  `<KB5012345>`, `<username>`, `<vendor product>`, `if (len<size && buf>0)` and `vector<Token>`. A tag that
+  stays adds a word and hides none. The name and the attributes (a link target) of a removed tag are not
+  indexed. Residual: in a text that quotes a whole element, `<script>...</script>`, the name `script` is not
+  found. When a stored advisory file or record could not be used, the group is `truncated`
+  (`SourceSpec.partial`) and the number is part of the inputs. Residual: a stored CVE record keeps the first 64
+  products and references per provider and does not say when there were more, so the search cannot say it
+  either.
 - **Raw entries** of a form without a text field that the reader knows are a gap; an empty string is not.
 - **Raw strings** are indexed whole, up to the field limit of 64 KiB; before, everything after 256 characters was
   dropped without a word. The title stays the first 256 characters. The secret check covers all text that is
