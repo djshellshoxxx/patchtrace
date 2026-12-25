@@ -73,7 +73,7 @@ CODE = ['token = OpenProcessToken(hProc,8,&local_18);', 'if (secret == 0) {', 'i
         'printf("password=%s\\n",local_18);', 'strcat(s,"Cookie: sid=");',
         'strcat(s,"Authorization: Bearer ");',
         "secret = 'a';", 'authorization = param_1;', 'authorization: iVar1 = 0;',
-        'if (token == uVar3) return 2;',
+        'if (token == uVar3) return 2;', 'if (--token == 0) goto LAB_1800;', 'while (--token==0) {',
         'password: puts("again");', 'password = (char *)malloc(0x20);',
         'h = "Authorization: Token token=\\"%s\\"";']
 CODE_SECRETS = {'password="cvhunter2";': 'cvhunter2', 'password = L"cvhunter2";': 'cvhunter2',
@@ -153,7 +153,12 @@ LEAKED = ['password: hunter2 (prod VPN)', 'password=Winter(2024)', 'api_key=9f8e
           "'password' => 'hunter2'", 'x-api-key=>9f8e7d6c5b4a', 'Authorization: Bearer %YWJjMTIz',
           'Authorization: Custom xhunter2x', 'password:**hunter2**', r'secret="a\"hunter2"',
           "password=' hunter2'", 'access_token = Bearer abc123',
-          'password=x;Bearer abc123', 'Cookie: abcdef01234']
+          'password=x;Bearer abc123', 'Cookie: abcdef01234',
+          # A flag with a separator: the rule for `--password x` took the sign for the value.
+          '--password = hunter2', '--api-key : 9f8e7d6c5b4a', '--token => hunter2', '--db-password = "a hunter2"',
+          '--passwd = hunter2', '--passwd=hunter2', '--token : hunter2 is the default', '--token = 01234',
+          'password = (hunter2', 'password ==hunter2', 'Authorization: Basic abc123;--api-key hunter2',
+          "'password='hunter2"]
 SECRET_PART = re.compile(r'hunter2|2024|9f8e|s3cr3t|ya29|abcdef|01234|abc ?123|YWJj')
 
 
@@ -169,9 +174,10 @@ def test_a_credential_with_a_remark_or_in_quotes_is_hidden(text, before, after, 
 # --- generated credentials ------------------------------------------------------------------------------
 LABELS = ['password', 'Password', 'api_key', 'x-api-key', 'APIKEY', 'secret', 'client_secret', 'secret_key',
           'access_token', 'token',
-          'authToken', 'aws_secret_access_key', 'accessKey', 'authorization', 'Authorization']
+          'authToken', 'aws_secret_access_key', 'accessKey', 'authorization', 'Authorization',
+          '--password', '--token', '--api-key', '--db-password', '--access-token', '--client-secret', '--passwd']
 SEPARATORS = ['=', ': ', ':', ' = ', ' : ', '="', "='", ': "', '": "', "': '", '=>', ' => "', ':=', ' := ',
-              '==', '=  ']
+              '==', '=  ', ' =', '\t=\t', ' => ', ' :"', "  =  '"]
 SECRETS = ['hunter2', 'Winter(2024)', '%Summer2024!', 'token-abcdef123456', 'key-0123456789abcdef', 's3cr3t',
            'p4ss(w)ord', '9f8e7d6c5b4a',
            '%YWJj9', 'a1b2==', '(2hard)', '@dm1n', '-9x-', 'Ab.c-1_d', '!Q2w', '$1abc', '&1abc', '1', '*2x',
@@ -237,15 +243,17 @@ def base_rule(text: str) -> str:
 
 
 def test_a_report_hides_every_value_that_the_old_report_or_the_log_hides():
-    """Free mixtures, not whole templates. A value is `v1x2`: a digit, so no sentence. No calls or `==`."""
+    """Free mixtures, not whole templates. A value is `v1x2`: a digit, so no sentence. No calls or `==`.
+    The label of a flag stands at every place too: `--password = x`, `--api-key : x`, `--token "x"`."""
     rng = random.Random(1015)
     parts = [*LABELS, 'Cookie', 'Set-Cookie', 'bearer', 'Authorization: Bearer', 'Basic', 'a=', '=', ':', '"',
              "'", ' ', ' ', ' ', ',', ';', '&',
-             '(', ')', '\n', '.', '-', 'word', '%', '\\"', '[', ']', '{', '}', '//', '@', '--token', '+']
+             '(', ')', '\n', '.', '-', 'word', '%', '\\"', '[', ']', '{', '}', '//', '@', '--token', '+',
+             '--password', '--api-key', '--db-password', '--access-token', ' = ', ' : ', ' => ']
     for _ in range(50_000):
         text = ''.join(rng.choice(parts) if rng.random() < .7 else f'v{n}x{n}' for n in range(rng.randint(2,
                                                                                                           9)))
-        if re.search(r'==|\w\(|cookie', text, re.I) or '=' in text and ' = ' in text:
+        if re.search(r'==|\w\(|cookie', text, re.I):
             continue
         values = set(re.findall(r'v[0-9]x[0-9]', text))
         written = redact_credentials(text, '[REDACTED]', style='prose')

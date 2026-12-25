@@ -198,24 +198,26 @@ The bare shapes are the same for every text: URL userinfo, `--password x`, SAS `
 JWT values. Header and assignment rules depend on the kind of text, because the log rule hides the rest of the line and a
 report is prose about code:
 
-- `log`: unchanged, whole header values.
+- `log`: whole header values. New for all three kinds: `=>` is a separator, `passwd` a label behind `-`, `_` or a marker
+  (`/etc/passwd: x` is a file), and neither a separator nor the next such flag is the value of a flag (`--password = x`,
+  `--token : x`, `--password --token x`).
 - `prose` (names, notes, conclusions, reasons, findings, errors) and `code` (function code, assembly, evidence text): the value
   alone, whatever follows it, so `password: x9 (prod VPN)` loses `x9` and keeps the remark. Values are recognised after
-  `authorization`, `api_key`, `access_key`, `secret_key`, `access_token`, `password`, `secret` and `token` with `=`, `:`, `:=`, `=>`
-  or a glued `==`; after an `Authorization` scheme or `bearer`; and in `Cookie` pairs. A value can be quoted, in every place.
+  `authorization`, `api_key`, `access_key`, `secret_key`, `access_token`, `password`, `passwd`, `secret` and `token` with `=`, `:`,
+  `:=`, `=>` or a `==` without a space on both sides; after an `Authorization` scheme or `bearer`; and in `Cookie` pairs. A value can be quoted, in every place.
 
 Prose and code hide every value that the log rules or the patterns before A-7 hide, except in this closed list of forms that
-only name a credential:
+only name a credential. Behind the name of a flag (`--token : x`) only the first two forms count.
 
 | Form | Example that stays | Where |
 | --- | --- | --- |
 | printf conversions and nothing else | `password=%s&token=%s`, not `%Summer2024!` | all |
-| a comparison with spaces; in code also one inside a condition | `password == NULL`, `if (token==param_1)` | all |
+| a comparison with a space on both sides; in code also one inside a condition | `password == NULL`, `if (token==param_1)` | all |
 | a call whose name reads like an API (a camel hump, `_`, `::` or only lower-case letters), with `(` directly behind it | `token = OpenProcessToken(...)`, not `Winter(2024)` | `secret`, `token`, `authorization`; in code all labels |
 | a number of up to 5 digits, a hexadecimal one, `NULL`, `none`, `true`, `false`; a CVE, CWE or KB id; a `FUN_`, `DAT_` ... name | `token = 0x3e7` | `token`, `authorization` |
 | a sentence: a word of letters, then a space and more text; behind `authorization:` the next word must not hold a digit and 8 characters | `The access token: the process token ...` | `token:`, `authorization:`; in a string literal of code all labels |
 | an ordinary word behind `bearer` or a scheme | `bearer tokens are checked` | all |
-| a C statement, outside string literals and comments: the names of a decompiler, a cast, a dereference, a call, a keyword, or an assignment that ends in `;` | `password = param_2;`, `token: iVar1 = 0;` | `code` |
+| a C statement, outside string literals and comments: the names of a decompiler, a cast, a dereference, a call, a keyword, or an assignment that ends in `;` or, at the end of its line, in an operator | `password = param_2;`, `token: iVar1 = 0;` | `code` |
 
 Everything else in code stays byte for byte. `tests/test_report_credentials.py` generates labels, separators, secrets, remarks
 and wrappers and compares with this rule, and compares free mixtures with the log rules and the old patterns.

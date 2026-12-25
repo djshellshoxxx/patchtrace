@@ -4,9 +4,10 @@ from __future__ import annotations
 import re
 from functools import lru_cache, partial
 
+# `passwd` counts behind `-`, `_` or a marker only, because `/etc/passwd: x` is a file.
 _ASSIGNMENT = re.compile(
     r'''(?ix)(authorization["']?\s*[:=]\s*["']?\s*(?:(?:bearer|basic)\s+)?|
-    (?:api[_-]?key|access[_-]?key|secret[_-]?key|token|password|secret)["']?\s*[:=]\s*)
+    (?:api[_-]?key|access[_-]?key|secret[_-]?key|token|password|(?<=[]_-])passwd|secret)["']?\s*(?:=>|[:=])\s*)
     (?:"[^"\n]*"|'[^'\n]*'|[^\s,;"']+)'''
 )
 # Conservative bare credential shapes: GitHub (classic and fine-grained), AWS access key IDs, bearer, sk- keys, Slack.
@@ -27,13 +28,14 @@ _URL_AUTH = re.compile(r'(://)[^/\s]*@')
 # version, permissions and expiry, are not secret. A '?', '&' or ';' lead keeps 'sig=15' in prose alone.
 _SAS_SIGNATURE = re.compile(r'(?i)([?&;]sig=)[^&;#\s"\'<>)]++')
 # `--password x`, `--github-token x` and the list form `'--token', 'x'` that str(CalledProcessError) prints. The keyword
-# ends the flag, so `--token-file x` and `--max-tokens 5` stay (`--token=x` is an assignment). The lookbehind gives a
-# run of dashes one attempt, not one per dash. An unquoted value runs to whitespace, commas included, so a finished
-# `[redacted]` from an earlier pass is skipped (not one with text glued to it); a quote that never closes hides the rest.
+# ends the flag, so `--token-file x` and `--max-tokens 5` stay. Neither a sign (`--token : x` is an assignment) nor the
+# next such flag is a value. The lookbehind gives a run of dashes one attempt, not one per dash. An unquoted value runs
+# to whitespace, commas included, so a finished `[redacted]` from an earlier pass is skipped (not one with text glued to
+# it); a quote that never closes hides the rest.
+_SECRET_FLAG = r'--[a-z0-9_-]{0,24}?(?:api[_-]?key|access[_-]?key|secret[_-]?key|token|password|passwd|secret)["\']?'
 _ARGV_SECRET = re.compile(
-    r'''(?ix)(?<![\w-])(--[a-z0-9_-]{0,24}?(?:api[_-]?key|access[_-]?key|secret[_-]?key|token|password|passwd|secret)
-    ["']?(?:[ \t]{1,16}|[ \t]{0,16},[ \t]{0,16}))
-    (?:"[^"\r\n]*+"|'[^'\r\n]*+'|(?!\[redacted\](?:[\s,"']|\Z))[^\s"']++|["'][^\r\n]*+)'''
+    rf'''(?ix)(?<![\w-])({_SECRET_FLAG}(?:[ \t]{{1,16}}(?![:=])|[ \t]{{0,16}},[ \t]{{0,16}}))
+    (?!["']?{_SECRET_FLAG}[ \t,:=])(?:"[^"\r\n]*+"|'[^'\r\n]*+'|(?!\[redacted\](?:[\s,"']|\Z))[^\s"']++|["'][^\r\n]*+)'''
 )
 # header.payload.signature, each base64url, header and payload starting '{"'. The lookbehind gives a run of 'eyJ' one
 # attempt, not one per offset, yet admits an escaped delimiter ('%3DeyJ'); the caps sit far above any real segment.
@@ -87,18 +89,21 @@ _BEARER_VALUE = re.compile(
     (?:tokens?[ ]{{1,4}}(?=[^\s,;"']{{0,256}}[0-9])(?=[^\s,;"']{{8}})(?!CVE-|CWE-))?){_NO_VALUE}
     (?:{_QUOTED}|(?=[a-z0-9._~+/%-]|(?!=\w{{1,64}}\()[^\s,;"']{{1,256}}[0-9]){_RUN})'''
 )
-_KEY = r'(?:api[_-]?key|access[_-]?key|secret[_-]?key|access[_-]?token|password|secret|token|authorization)'
+_KEY = (r'(?:api[_-]?key|access[_-]?key|secret[_-]?key|access[_-]?token|password|(?<=[]_-])passwd|secret|token'
+        r'|authorization)')
 _LABEL = re.compile(
     rf'''(?ix)(?P<key>{_KEY})(?P<close>\\{{0,3}}["'])?(?P<before>\s{{0,16}})
     (?P<sign>=>|={{2,8}}|:=|[:=])(?P<after>\s{{0,16}})'''
 )
-_ENDS_IN_LABEL = re.compile(rf'(?i)(?:{_KEY}["\']?(?P<sign>[:=]{{1,2}})?|(?P<bearer>\bbearer))\Z')
+_ENDS_IN_LABEL = re.compile(rf'(?i)(?:(?P<flag>(?<=[,;])--)?{_KEY}["\']?(?P<sign>[:=]{{1,2}})?'
+                            r'|(?P<bearer>\bbearer))\Z')
+_FLAG_BEFORE = re.compile(r'(?i)(?<![\w-])--[a-z0-9_-]{0,24}\Z')  # `--db-` of `--db-password`
 _SIGN = re.compile(r'''["']?\s{0,16}[:=]''')
 _ASSIGNED = re.compile(rf'''
     (?P<quoted>(?:L|u8|u)?(?:"(?:[^"\\\r\n]|\\[^\r\n])*+"|"[^"\r\n]*"|'[^'\r\n]*'|{_QUOTED}))
     |(?:["']{{1,3}}[ ]{{0,2}})?(?P<bare>{_RUN})''', re.X)
 # `access_token: Bearer x`; the parameters of `Token token="x"` have a label of their own.
-_SCHEME = re.compile(rf'''(?ix)(?:basic|bearer|token|api-?key|negotiate|ntlm)\s{{1,16}}
+_SCHEME = re.compile(rf'''(?ix)(?:basic|bearer|token|api-?key|negotiate|ntlm)\s{{1,16}}(?![\s:=])
     (?![\w-]{{1,64}}=\\{{0,3}}["']){_NO_VALUE}''')
 _CODE_RUN = re.compile(r'''[^\s,;"'()]*+(?:\([^\s,;"'()]*+\)[^\s,;"'()]*+)*+''')  # not the `)` of `(token=x)`
 # A call whose name reads like an API: `OpenProcessToken(`, `std::move(`, `strtok(`, not `Winter(2024)`.
@@ -109,7 +114,7 @@ _TOOL_NAME = re.compile(_TOOL_NAMES, re.I)
 _SENTENCE = re.compile(r'''[A-Za-z]{1,32},?[ ]{1,2}["'`\\%A-Za-z]''')
 _LITERAL_SENTENCE = re.compile(r'[a-z]{1,32} [a-z]')  # `"Invalid password: access denied"` in code
 _OPEN_SINGLE = re.compile(r"'[\w.&?=-]{0,64}\Z")  # before the label of `'password=' + x`
-_CLOSES_LITERAL = re.compile(r'"(?![^\W_])')  # the last quote of `"password="`
+_QUOTE_ENDS = re.compile(r'''["'](?![^\W_])''')  # the last quote of `"password="`
 _WORD_CHARACTER = re.compile(r'\w')
 _PAIRS = {')': '(', ']': '[', '}': '{'}
 # What a decompiler or disassembler writes behind a name: its own names, a cast, a dereference, a keyword.
@@ -139,8 +144,6 @@ def _reads_as_c(text: str, sign: str, spaced: bool, at: int, line: str) -> bool:
     """Code outside a literal and a comment, where `password = param_2;` is an assignment and not a secret."""
     if _C_VALUE.match(text, at) or _API_CALL.match(text, at) or (spaced and _C_CALL.match(text, at)):
         return True
-    if sign[:2] == '==':
-        return bool(_C_CONDITION.search(line))
     if sign == ':':  # a jump label, or the end of `a ? token : b;`
         return bool(_C_ASSIGNED.match(text, at) or ('?' in line and _C_STATEMENT.match(text, at)))
     return bool(spaced and sign == '=' and _C_STATEMENT.match(text, at))
@@ -149,7 +152,11 @@ def _reads_as_c(text: str, sign: str, spaced: bool, at: int, line: str) -> bool:
 def _stays(text: str, label: re.Match, at: int, end: int, code: bool, literal: bool, line: str) -> bool:
     """The forms that only name a credential (SPEC-50 A-7). The value without quotes is `text[at:end]`."""
     key, sign, spaced = label['key'].lower(), label['sign'], bool(label['before'] or label['after'])
-    if (sign[:2] == '==' and spaced or code and _reads_as_c(text, sign, spaced, at, line)
+    if sign[:2] == '==' and (label['before'] and label['after'] or code and _C_CONDITION.search(line)):
+        return True
+    if _FLAG_BEFORE.search(line):  # `--token : x` names no variable and starts no sentence
+        return False
+    if (code and _reads_as_c(text, sign, spaced, at, line)
             or literal and sign == ':' and _LITERAL_SENTENCE.match(text, at)):
         return True
     if key not in ('secret', 'token', 'authorization'):
@@ -173,7 +180,7 @@ def _without_closers(text: str, first: int, end: int) -> int:
 def _next_label(text: str, first: int, end: int) -> re.Match | None:
     """Of `password=a;token: b` the first value is `a;token:`. Its label must stay in force, or `b` stays."""
     label = _ENDS_IN_LABEL.search(text, max(end - 32, first), end)
-    return label if label and (label['sign'] or label['bearer'] or _SIGN.match(text, end)) else None
+    return label if label and (label['flag'] or label['sign'] or label['bearer'] or _SIGN.match(text, end)) else None
 
 
 def _hide_assigned(text: str, marker: str, style: str) -> str:
@@ -194,8 +201,9 @@ def _hide_assigned(text: str, marker: str, style: str) -> str:
         line, literal, comment = _context(text, label.start())
         literal = literal and label['close'] != '"'  # `{"token": "x"}`
         code = style == 'code' and not literal and not comment
-        if found and (literal and _CLOSES_LITERAL.match(text, found.start()) or text[found.start()] == "'"
-                      and not label['close'] and _OPEN_SINGLE.search(line)):
+        if found and _QUOTE_ENDS.match(text, found.start()) and (
+                literal and text[found.start()] == '"' or text[found.start()] == "'"
+                and not label['close'] and _OPEN_SINGLE.search(line)):
             continue  # the quote ends the text around the label
         if _PLACEHOLDER.match(text, first, end):
             continue
@@ -207,7 +215,8 @@ def _hide_assigned(text: str, marker: str, style: str) -> str:
         elif _stays(text, label, first, end, code, style == 'code' and literal, line):
             continue
         else:
-            end = max(_CODE_RUN.match(text, first).end(), first + 1) if code else end
+            run_end = _CODE_RUN.match(text, first).end() if code else first
+            end = run_end if run_end > first else end  # `(x` without its closing bracket goes whole
             end = _without_closers(text, first, end)
         start = at if label['key'].lower() == 'token' else label.start()
         next_label = _next_label(text, first, end)
