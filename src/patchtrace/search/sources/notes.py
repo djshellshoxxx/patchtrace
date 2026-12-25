@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from patchtrace.models import AnalystAnnotation, ComparisonProject, Finding
 from patchtrace.note_functions import (
     NotePlace,
+    carried_text,
     changed_text,
     function_text,
     note_places,
@@ -35,7 +36,7 @@ def _digest(rows: Iterable[tuple]) -> str:
 
 def _placed(place: NotePlace, project: ComparisonProject) -> tuple[str, str]:
     """The subject and the line that a note on a replaced or changed match gets."""
-    where = ('carried from an earlier result to the same function pair' if place.status == 'carried' else
+    where = (carried_text(place, project) if place.status == 'carried' else
              changed_text(place) if place.status == 'changed' else 'no current function')
     pair = recorded_text(place, project)
     return place.match_id or place.note.target_id, f'[{"; ".join(filter(None, [function_text(place), where, pair]))}]'

@@ -142,6 +142,17 @@ def hits(service, tmp_path, capsys, query):
     return json.dumps(result['hits'] if result else [])
 
 
+def test_the_search_does_not_say_earlier_result_after_two_corrections_of_one(service, tmp_path, capsys):
+    added = match_of(service.project, 'report_invalid_index', 'newer')
+    version = match_of(service.project, 'get_version')
+    service.annotate(added.id, 'this new check is the fix')
+    service.correct_match(version.id, [version.older[0].id], [added.newer[0].id], 'modified', 'first idea')
+    service.correct_match(version.id, [version.older[0].id], [version.newer[0].id], 'modified', 'no, back')
+    found = hits(service, tmp_path, capsys, 'check')
+    assert 'this new check is the fix' in found and 'earlier result' not in found
+    assert 'on the same function pair of this result' in found
+
+
 @pytest.mark.parametrize('replaced', [False, True])
 def test_the_search_finds_a_bookmark_whose_pair_is_not_known_by_its_function(service, tmp_path, capsys, replaced):
     read, version = match_of(service.project, 'read_item'), match_of(service.project, 'get_version')

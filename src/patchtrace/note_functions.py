@@ -475,6 +475,16 @@ def function_text(place: NotePlace) -> str:
     return f'about {side}function {escape_text(place.function.name)}{address}'
 
 
+def carried_text(place: NotePlace, project: ComparisonProject) -> str:
+    """Why a note is on a match it was not written on. A correction or its undo replaces matches inside one result: a note
+    of the same run does not come from an earlier one."""
+    match = next(m for m in project.matches if m.id == place.match_id)
+    if place.pair.run_id == match.run_id:
+        return ('written on the same function pair of this result, before a match was corrected or a correction '
+                'undone')
+    return f'carried from an earlier result, run {escape_text(place.pair.run_id[:8])}'
+
+
 def changed_text(place: NotePlace) -> str:
     """Why a note whose target is still in the project does not simply belong to the match that shows it;
     empty for a bookmark on earlier evidence whose pair is not known, which was saved in the present state."""

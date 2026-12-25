@@ -152,6 +152,22 @@ def test_a_note_on_the_corrected_match_itself_names_the_pair_it_was_written_abou
     assert 'recorded for older: get_version @ 180001600; newer: get_version @ 180001700' in line
 
 
+def test_a_note_of_this_result_is_not_said_to_come_from_an_earlier_one(window):
+    """Two corrections in one result: the remainder is a new match that holds the same function alone again."""
+    service = window.service
+    added, version = match_of(window.project, 'report_invalid_index', 'newer'), match_of(window.project, 'get_version')
+    service.annotate(added.id, 'KEY: this new check is the fix')
+    service.correct_match(version.id, [version.older[0].id], [added.newer[0].id], 'modified', 'first idea')
+    service.correct_match(version.id, [version.older[0].id], [version.newer[0].id], 'modified', 'no, back')
+    window.refresh()
+    assert match_of(window.project, 'report_invalid_index', 'newer').id != added.id
+    [line] = [line for line in select(window, 'report_invalid_index', 'newer').splitlines()
+              if 'KEY' in line]
+    assert 'earlier result' not in line and 'run ' not in line
+    assert ('written on the same function pair of this result, before a match was corrected or a correction '
+            'undone') in line
+
+
 def test_a_bookmark_whose_pair_is_not_known_names_its_function(window, qtbot, monkeypatch, tmp_path):
     service = window.service
     read, version = match_of(window.project, 'read_item'), match_of(window.project, 'get_version')

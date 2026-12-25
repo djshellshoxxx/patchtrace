@@ -299,7 +299,7 @@ desktop, the exact report preview, the written report and the search agree.
 |---|---|---|
 | `current` | the target is a match or function of the project and the match holds the functions of the record (or the note is not stale) | on the match |
 | `changed` | the target is still in the project, but its match now holds other functions, because it was corrected itself, or what it held is not recorded | on the match, with the recorded pair or `function not recorded` (`function pair not recorded` when the note is about one known function) |
-| `carried` | the target is gone and exactly one current match holds exactly the recorded pair | on that match, marked as carried from an earlier result |
+| `carried` | the target is gone and exactly one current match holds exactly the recorded pair | on that match, marked as carried from an earlier result, or as written on the same pair of this result (see below) |
 | `detached` | the target is gone and no match, or more than one, holds the pair, or nothing is recorded | in one list of notes without a current function, with the recorded names, addresses, file hashes and run; a bookmark whose pair is not recorded still names the function of its evidence, when an interpretation has it recorded |
 | `other` | the target is not a function: a finding, an artifact, a run | where it was |
 
@@ -314,6 +314,10 @@ desktop, the exact report preview, the written report and the search agree.
   function is on now.
 - In a project of two identical files the sides cannot be told apart, so two matches that pair the same two addresses
   crosswise count as two holders of one pair.
+- `carried` does not always mean an earlier result (amended 2026-12-25). Two corrections in one result can remove the match
+  of a note and create another one with the same pair. When the recorded run is the run of the match that shows the note, the
+  desktop and the search say `written on the same function pair of this result, before a match was corrected or a
+  correction undone`; otherwise `carried from an earlier result, run <first 8 characters>`.
 - A bookmark on evidence is about the function of that evidence, in the match of the interpretation it was made on (10.1).
   A later interpretation that holds the same evidence changes nothing.
 - When a match is corrected, the notes written on it stay (`changed`). A note that was carried to it has no target in the

@@ -52,7 +52,8 @@ See [patchtrace corrections](79-cli-corrections.md).
 A new result replaces every relationship, and a correction can take a function out of a neighbouring one. PatchTrace records with each saved note and bookmark which two functions it was about: the names and addresses on both sides, the files and the run. It also does this for the matches of a finding.
 
 - When the new result has exactly the same pair, the note is shown there and marked **carried from an earlier result**. The same pair means the same two files and the same address in each of them. The name does not count: a function with the same name at another address does not get the note.
-- When you correct the match itself, the notes you wrote on it stay there and say which pair they were recorded for. A note that was carried to it from an earlier result does not stay: it belongs to its pair, so it goes to the list below until you undo the correction.
+- Corrections can also replace a relationship and bring the same pair back within one result. The note is then shown there as **written on the same function pair of this result**, because it does not come from an earlier one.
+- When you correct the match itself, the notes you wrote on it stay there and say which pair they were recorded for. A note that is there only because the relationship has its pair does not stay: it belongs to that pair, so it goes to the list below until you undo the correction.
 - When you swap older and newer, every note stays on its match. If the note names the recorded pair, it also says that this was before the exchange.
 - Every other note is listed under **Unattached notes…** in the findings panel, with the functions it was written about. The button shows how many there are and is disabled when there are none.
 

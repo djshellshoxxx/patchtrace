@@ -11,6 +11,7 @@ from .note_functions import (
     NOT_RECORDED,
     NOTE_KINDS,
     NotePlace,
+    carried_text,
     changed_text,
     describe_in,
     function_text,
@@ -57,7 +58,7 @@ def _remark(place: NotePlace, project) -> str:
     """What a reader of the note has to know when its match is not simply the one it was written on."""
     origin = ''
     if place.status == 'carried':
-        origin = f'carried from an earlier result, run {escape_text(place.pair.run_id[:8])}'
+        origin = carried_text(place, project)
     elif place.status == 'changed':
         origin = changed_text(place)
     parts = [part for part in (function_text(place), origin, recorded_text(place, project)) if part]
@@ -65,7 +66,7 @@ def _remark(place: NotePlace, project) -> str:
 
 
 def match_annotations(service, match) -> str:
-    """The annotations a match shows, notes of an earlier result on exactly the same function pair included."""
+    """The annotations a match shows, notes written on another match with exactly the same function pair included."""
     places = {place.note.id: place for place in service.note_places().on(match.id)}
     lines = []
     for item in service.project.annotations:
