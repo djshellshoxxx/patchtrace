@@ -7,12 +7,14 @@ import hashlib
 import io
 import struct
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
-from pe_builder import build_pe
+from pe_builder import PeSpec, SectionSpec, build_pe, build_pe_ex
 from search_builders import RAW_STRINGS, RAW_SYMBOLS, make_service
 from test_search_sources_tools import Port, pair, spec, string
 
+from patchtrace.pe_overview.inspect import inspect_pe
 from patchtrace.search import build as builds
 from patchtrace.search import cli
 from patchtrace.search.contracts import CoverageEntry, SearchRequest, SearchResult
@@ -20,6 +22,7 @@ from patchtrace.search.limits import KIB, SearchLimits
 from patchtrace.search.query import parse_query
 from patchtrace.search.segment import SegmentDoc, SegmentGap, build_segment, open_segment
 from patchtrace.search.service import SearchService
+from patchtrace.search.sources import pe
 from patchtrace.search.view_model import panel_state
 
 LONG = ('Request rejected by the parser: ' + 'field %s has an unexpected length; ' * 8
@@ -166,7 +169,6 @@ def test_a_file_without_imports_is_complete(tmp_path):
 
 
 def test_a_cut_import_list_proves_no_absence(tmp_path, monkeypatch):
-    from patchtrace.search.sources import pe
     real = pe.inspect_pe
 
     def cut(reader):
@@ -176,6 +178,81 @@ def test_a_cut_import_list_proves_no_absence(tmp_path, monkeypatch):
     monkeypatch.setattr(pe, 'inspect_pe', cut)
     _result, groups = ask(make_service(tmp_path / 'project'), tmp_path, 'absentword')
     assert groups['pe:newer'].status == 'truncated' and 'import table incomplete' in groups['pe:newer'].reason
+
+
+MANY = [f'ApiFunctionNumber{i:03d}' for i in range(120)]
+OUTSIDE = 0x00F00000
+
+
+def built(**kw):
+    """A PE with two import DLLs, and the file offsets the tests below damage."""
+    kw.setdefault('imports', {'EVILNET.dll': ['Beacon', 'WriteFile', 'Sleep'], 'KERNEL32.dll': MANY})
+    data, info = build_pe_ex(PeSpec(**kw))
+    return bytearray(data), info
+
+
+def outside(field: str, delta: int, code: str = '<I'):
+    data, info = built()
+    struct.pack_into(code, data, info[field] + delta, OUTSIDE)
+    return data
+
+
+@pytest.mark.parametrize(('data', 'query'), [
+    (outside('first_thunk_off', 8, '<Q'), 'WriteFile'), (outside('import_desc_off', 12), 'EVILNET'),
+    (outside('import_desc_off', 20), 'ApiFunctionNumber119'), *((built()[0][:-cut], 'ApiFunctionNumber119')
+                                                                for cut in (0x400, 0x800, 0xC00))],
+    ids=['function-name', 'dll-name', 'thunks', 'cut-400', 'cut-800', 'cut-c00'])
+def test_an_import_table_with_unreadable_parts_proves_no_absence(tmp_path, data, query):
+    """The table was parsed, but a name in it was not: the entry says `<unreadable ...>`."""
+    service = patched_newer(tmp_path, lambda _data, _directories: data)
+    query = f'kind:import side:newer {query}'
+    result, groups = ask(service, tmp_path, query)
+    assert (result.status, result.total) == ('partial', 0)
+    assert groups['pe:newer'].status == 'truncated'
+    assert 'import table incomplete' in groups['pe:newer'].reason
+    assert exit_code(service, tmp_path, query) == 3
+
+
+def pe_stream(data: bytes):
+    """The labels and the gaps of the `pe:newer` group for one file."""
+    reader = SimpleNamespace(size=len(data), sha256='0' * 64, read=lambda start, count: data[start:start + count])
+    overview = inspect_pe(reader)
+    loader = SimpleNamespace(overview=lambda _side: overview if overview.status != 'not_pe' else None)
+    items = list(pe._documents(loader, 'newer'))
+    return ({doc.display for doc in items if isinstance(doc, SegmentDoc)},
+            [item.reason for item in items if isinstance(item, SegmentGap)])
+
+
+IMPORTS = {'KERNEL32.dll': ['CreateFileW', 'WriteFile'], 'ntdll.dll': ['NtClose']}
+EXPORTS, SYMBOLS = ('t.dll', ['Alpha', 'Beta']), (bytes(16), 1, 'C:\\b\\symbols.pdb')
+
+
+@pytest.mark.parametrize(('parts', 'names'), [
+    ({'imports': IMPORTS}, {'KERNEL32.dll!WriteFile', 'ntdll.dll!NtClose'}),
+    ({'imports': {}, 'exports': EXPORTS}, {'Alpha', 'Beta'}),
+    ({'imports': {}, 'rsds': SYMBOLS}, {'PDB: symbols.pdb'}),
+    ({'imports': {}, 'sections': [SectionSpec('.text'), SectionSpec('.payload')]}, {'Section: .payload'}),
+    ({'imports': IMPORTS, 'exports': EXPORTS, 'rsds': SYMBOLS}, {'ntdll.dll!NtClose', 'Beta', 'PDB: symbols.pdb'})],
+    ids=['imports', 'exports', 'symbols', 'sections', 'all'])
+def test_every_cut_of_a_file_that_loses_a_name_is_a_gap(parts, names):
+    """Wherever the file ends: a name the whole file has and the index lacks is never proven absent."""
+    data, _info = built(**parts)
+    whole, gaps = pe_stream(bytes(data))
+    assert not gaps and names <= whole
+    lost, silent = 0, []
+    for size in range(0x100, len(data)):
+        found, gaps = pe_stream(bytes(data[:size]))
+        lost += not whole <= found
+        if not (gaps or whole <= found):
+            silent.append(hex(size))
+    assert lost > 10 and not silent
+
+
+def test_a_partly_read_section_table_is_a_gap():
+    data, info = built(sections=[SectionSpec('.text'), SectionSpec('.payload')])
+    struct.pack_into('<H', data, info['e_lfanew'] + 6, 200)           # more sections than are read
+    _found, gaps = pe_stream(bytes(data))
+    assert 'section table incomplete' in gaps
 
 
 # --- tool output --------------------------------------------------------------------------------------------

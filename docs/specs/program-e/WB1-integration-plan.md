@@ -89,9 +89,13 @@ hits). The coverage reason says what is missing and how much:
   searchable text and does not count. The `code` document of a function is cut when the 20,000-line or
   2,000,000-character view limit cut its code; cut assembly does not count, because it is not indexed.
 - **Unread text.** A document stream can hold a `SegmentGap(reason)` in place of a document. The `pe:<side>` group
-  yields one when the headers or the section table could not be read, when the import or export directory is present
-  and its table was not read or not read to its end, when the debug directory (PDB name) could not be read, and when
-  a name was cut. A file without such a directory has no gap: it is complete and empty.
+  yields one when the headers or the section table could not be read, or the section table only in part; when the
+  import or export directory is present and its table was not read, not read to its end, or read with a function or
+  DLL name that is outside the file (the entry then says `<unreadable ...>`); when the debug directory (PDB name)
+  could not be read; when a name was cut; and when the file ends inside its section data while such a directory is
+  present, because the parser returns a name at the end of a file as it stands. A file without such a directory has
+  no gap: it is complete and empty. `tests/test_search_cut_text.py` cuts files at every byte and demands a gap
+  wherever a name is lost. A name pointer that was changed to other readable bytes cannot be noticed.
 - **Tool output.** A tool run that kept only part of its output is `truncated` (`SourceSpec.partial`), also when the
   stored rows are all indexed. A string of which the evidence stores only a prefix is a cut document (question 9).
 - **Raw strings** are indexed whole, up to the field limit of 64 KiB; before, everything after 256 characters was
