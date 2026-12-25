@@ -19,10 +19,15 @@ class _Stopped(SystemExit):
     """Raised inside a build nobody waits for. A SystemExit, so a thread it ends early prints nothing."""
 
 
-def _stop(thread: threading.Thread) -> None:
-    """Raise `_Stopped` in `thread` until it ends: Python only reports one raised in a finalizer or callback."""
+def _stop(thread: threading.Thread, outcome: dict, ending: threading.Lock) -> None:
+    """Raise `_Stopped` in `thread` until it ends: Python only reports one raised in a finalizer or callback.
+
+    The lock keeps the thread alive meanwhile. The system gives the identity of an ended thread to a new one, which
+    would be stopped in its place."""
     while thread.is_alive():
-        ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.ident), ctypes.py_object(_Stopped))
+        with ending:
+            if 'begun' in outcome and 'ended' not in outcome:  # else it is in the code of `threading`
+                ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.ident), ctypes.py_object(_Stopped))
         thread.join(STOP_AGAIN)
 
 
@@ -33,7 +38,7 @@ class LatestBuild:
     The thread is not a daemon: killing one that runs Python at interpreter shutdown can abort the process."""
 
     def __init__(self):
-        self._running = None  # (key, thread, outcome)
+        self._running = None  # (key, thread, outcome, lock that the thread takes to end)
         self._next = None  # (key, build)
 
     def submit(self, key: Hashable, build: Callable[[], object]) -> None:
@@ -51,15 +56,16 @@ class LatestBuild:
         self._next = None
         if not self._running or 'stopped' in self._running[2]:
             return
-        _, thread, outcome = self._running
+        _, thread, outcome, ending = self._running
         outcome['stopped'] = True
-        threading.Thread(target=_stop, args=(thread,), name='patchtrace-export-stop', daemon=False).start()
+        threading.Thread(target=_stop, args=(thread, outcome, ending), name='patchtrace-export-stop',
+                         daemon=False).start()
 
     def poll(self) -> tuple[Hashable, object, str] | None:
         """`(key, value, error text)` of the newest build once it has finished, else None."""
         if not self._running or self._running[1].is_alive():
             return None
-        key, _, outcome = self._running
+        key, _, outcome, _ = self._running
         self._running = None
         if self._next:
             following, self._next = self._next, None
@@ -70,18 +76,26 @@ class LatestBuild:
         return key, outcome.get('value'), outcome.get('error', '')
 
     def _start(self, key, build) -> None:
-        outcome = {}
+        outcome, ending = {}, threading.Lock()
 
         def run():
             try:
-                outcome['value'] = build()
+                outcome['begun'] = True
+                if 'stopped' not in outcome:
+                    outcome['value'] = build()
             except _Stopped:
                 pass
             except Exception as exc:  # noqa: BLE001 - the owner shows the refusal
                 outcome['error'] = str(exc) or type(exc).__name__
+            while 'ended' not in outcome:
+                try:
+                    with ending:
+                        outcome['ended'] = True
+                except _Stopped:
+                    pass
 
         thread = threading.Thread(target=run, name='patchtrace-export-preview', daemon=False)
-        self._running = (key, thread, outcome)
+        self._running = (key, thread, outcome, ending)
         thread.start()
 
 

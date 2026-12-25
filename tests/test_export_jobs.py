@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -296,6 +297,38 @@ def test_a_build_that_finished_before_a_change_is_not_shown(qtbot, service):
     dialog.notes.setChecked(False)
     state._collect()
     assert not ok(dialog).isEnabled() and dialog.preview.toPlainText() == ''
+
+
+def test_a_stop_never_reaches_a_build_that_has_ended(monkeypatch):
+    """The identity of an ended thread can already belong to the next build."""
+    sent, about_to_send, ended, real = [], threading.Event(), threading.Event(), threading.Lock
+
+    class Lock:
+        """The stop thread gets here first, but the build takes the lock before it."""
+        def __init__(self):
+            self.lock = real()
+
+        def __enter__(self):
+            if threading.current_thread().name == 'patchtrace-export-stop':
+                about_to_send.set()
+                assert ended.wait(10)
+            self.lock.acquire()
+
+        def __exit__(self, *_):
+            self.lock.release()
+            if threading.current_thread().name == 'patchtrace-export-preview':
+                ended.set()
+
+    monkeypatch.setattr(export_job, 'threading', SimpleNamespace(Thread=threading.Thread, Lock=Lock))
+    monkeypatch.setattr(export_job.ctypes.pythonapi, 'PyThreadState_SetAsyncExc', lambda *args: sent.append(args))
+    builds = export_job.LatestBuild()
+    builds.submit('k', lambda: about_to_send.wait(10))
+    thread = preview_threads()[-1]
+    builds.cancel()
+    thread.join(10)
+    for stopper in [t for t in threading.enumerate() if t.name == 'patchtrace-export-stop']:
+        stopper.join(10)
+    assert ended.is_set() and not sent
 
 
 def test_a_stop_that_python_swallows_is_sent_again():
