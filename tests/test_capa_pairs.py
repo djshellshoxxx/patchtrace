@@ -265,6 +265,20 @@ def test_a_cut_side_cannot_prove_that_an_unplaced_match_is_missing(cut):
     assert sum('only in' in line for line in lines) == 2
 
 
+def test_a_rule_that_matched_in_a_pair_of_the_other_file_is_not_called_only_in_one():
+    owned = {'scope': 'basic block', 'owned': True}
+    older = [('bb', None, {'scope': 'basic block'}), ('gone', 1, {})]
+    newer = [('bb', 1, owned), ('gone', 9, {})]
+    delta = both(older, newer, [group('m:a', 'modified', [1], [1])])
+    assert {u.rule_id: u.change for u in delta.unattributed} == {'bb': 'unchanged', 'gone': 'unchanged'}
+    assert not any('only in' in line for line in capa_view.CapabilityView(delta).unattributed_lines())
+
+
+def test_a_rule_unplaced_for_two_different_reasons_is_in_both_files():
+    delta = both([('tls', None, {'scope': 'file'})], [('tls', 9, {})], [group('m:a', 'modified', [1], [1])])
+    assert [u.change for u in delta.unattributed] == ['unchanged', 'unchanged']
+
+
 def test_library_rules_are_rows_of_kind_library_and_do_not_count():
     delta = both([], [('loop', 1, {'kind': 'library'})], [group('m:a', 'modified', [1], [1])])
     assert [c.kind for c in delta.changes] == ['library'] and delta.counts['gained'] == 0
