@@ -386,8 +386,8 @@ a string that is too short) are offers, so the sentence is `No feature that can 
 ends in `in the evidence that could be read` unless strings, capabilities and imports are `complete` for both builds and the
 byte search of that direction had its bytes and came to its end. The text of the command names each of those three channels
 that is not complete (`Strings were not compared; differences in them are unknown`, `Strings of the newer build were read in
-part; there may be more`) and each direction that has a refusal. A rule that holds nothing but file-level strings is printed
-with `Not tied to the changed function`.
+part; there may be more`) and each direction that has a refusal. A rule whose condition holds nothing but file-level strings
+is printed with `Not tied to the changed function`, also when a capability of the function is in its metadata.
 
 **Why a channel was not read (December 25 UTC).** The notes of the stored evidence follow those of the proposal, as
 `slug:argument:...`; `live.note_sentence` prints both kinds.

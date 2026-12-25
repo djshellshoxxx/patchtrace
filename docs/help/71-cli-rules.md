@@ -24,7 +24,7 @@ The command reads the two builds of the project and the stored results of capa, 
 - The change must be material. A current [unified comparison](61-cli-unified.md) can class it so. When it does not, the command stops with exit code 2 and names `--confirm-material`. Use that flag only when you have checked the change yourself. The candidates are then marked `unvetted`.
 - The command says which evidence it had. `Strings were not compared; differences in them are unknown` means that a stored FLOSS result is missing or could not be used, not that no string differs. Run [`patchtrace intel-tools`](62-cli-intel-tools.md) and propose again to add it.
 - `Bytes are unavailable` means that no byte pattern could be made: for example, the size of the function is not known, or the build is packed. A rule can still come from strings and imports.
-- `Not tied to the changed function` means that the rule holds only strings that one of the two files has. Any part of the file can be the reason.
+- `Not tied to the changed function` means that the rule looks only for strings that one of the two files has. Any part of the file can be the reason. A capability in the metadata of the rule does not change that.
 - `PT-RULE-STALE` means that the match belongs to an older analysis or that a build of the project cannot be read. Nothing is stored.
 
 ## The other steps

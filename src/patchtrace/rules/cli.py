@@ -270,7 +270,9 @@ def _propose(args, command, cancel, service, rules: RuleStore) -> int:
     for c in proposal.candidates:
         text.append(f'{c.candidate_id} {c.rule_name} ({c.direction}){" unvetted" if c.unvetted else ""}')
         text += [f'  {g.sentence(gate)}: {gate.state}' for gate in c.gates]
-        if all(isinstance(f, StringFeature) and f.linked_by == 'file-level' for f in c.features if f.included):
+        # a capability is metadata: it ties nothing in the condition to the function
+        used = [f for f in c.features if f.included and not isinstance(f, CapabilityFeature)]
+        if all(isinstance(f, StringFeature) and f.linked_by == 'file-level' for f in used):
             text.append(FILE_LEVEL_TEXT)
     return _conclude(args, command, result, rules, _lines([*text, *others, *notes]))
 

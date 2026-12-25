@@ -893,7 +893,32 @@ def test_a_rule_of_file_level_strings_only_says_that_nothing_ties_it_to_the_func
     _, older, _ = command(capsys, 'propose', root, '--match', match, '--confirm-material', '--direction', 'older')
     _, newer, _ = command(capsys, 'propose', root, '--match', match, '--confirm-material', '--direction', 'newer')
     assert '1 rules proposed' in older and says in older.splitlines()
-    assert '1 rules proposed' in newer and says not in newer.splitlines()   # it has the capability of the function
+    assert '1 rules proposed' in newer and says not in newer.splitlines()   # it has an import of the function
+    assert 'pe.imports("KERNEL32.dll", "WriteFile")' in newer_rule(root)
+
+
+def newer_rule(root) -> str:
+    """The text of the one newer rule that is stored, without its metadata."""
+    with ProjectService.open(root) as service:
+        rules = RuleStore(EnrichmentStore(service.store), service.root, service.project.id,
+                          service.project.revision)
+        (rule,) = (c.rule_text for c in rules.candidates() if c.direction == 'newer')
+    assert ' = "write file on Windows"' in rule
+    return rule[rule.index('strings:'):]
+
+
+def test_a_capability_in_the_metadata_does_not_tie_the_condition_to_the_function(world, engine, capsys):
+    """Without the raw capa document no import goes with the capability: the condition is file-level strings."""
+    world.accept('log')
+    world.store_tools()
+    for raw in (world.root / 'intel-tools' / 'raw').glob('capa-*.json'):
+        raw.unlink()
+    root, match = world.root, world.ids['log']
+    world.service.close()
+    options = ['--match', match, '--confirm-material', '--direction', 'newer']
+    _, text, _ = command(capsys, 'propose', root, *options)
+    assert '1 rules proposed' in text and 'pe.imports' not in newer_rule(root)
+    assert rules_cli.FILE_LEVEL_TEXT in text.splitlines()
 
 
 # --- 8: threads and open files ---------------------------------------------------------------------------------------
