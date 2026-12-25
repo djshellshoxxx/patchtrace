@@ -1,7 +1,7 @@
 """R5: ``patchtrace rules ...`` (YRX-integration-plan section 8) over a real project made from the SYNTHETIC `capa-api` images.
 The engine runs in this process (the stand-ins of `rules_store_support`) except in the two tests that start the real hidden
-worker child; the evidence of a match comes through the `BACKEND` seam, as the live stores will provide it. Pinned: the
-envelope and exit codes, one object per action (no bulk flag), accepting writes no file, exporting never replaces one, a crash
+worker child; the evidence of a match comes from a stand-in at the `BACKEND` seam (the live one: `test_rules_backend.py`).
+Pinned: the envelope and exit codes, one object per action (no bulk flag), accepting writes no file, exporting never replaces one, a crash
 between the two rows of an accept is finished by repeating it, and the adapter stays an adapter.
 """
 from __future__ import annotations

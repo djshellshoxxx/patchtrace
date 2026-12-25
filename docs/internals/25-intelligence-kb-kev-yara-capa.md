@@ -58,7 +58,7 @@ For one accepted changed-function pair, propose candidate rules, vet them agains
 - **Engine** (`engine.py`, `worker.py`, `runner.py`): YARA-X runs only in a hidden memory- and time-capped child through `jobs.run_process`; the parent, GUI and CLI never load the extension (a scan holds the GIL). Extra `rules` (`yara-x>=1.0,<2`; CI pins 1.21.0).
 - **Store** (`store.py`): append-only rows `rule-candidate`, `rule-decision`, `rule-version`, `rule-test`, `rule-export`. Accepting stores a version and writes no file; `export.py` writes a new `.yar` and never replaces one; refuses a path inside a Git working tree unless allowed.
 - **Test matrix** (`matrix.py`): versions as columns, builds as rows, each cell scored against what you expected.
-- **Seam**: `ports.py` Protocols; the CLI's `BACKEND` (`PairBackend`) that reads live pair evidence is set by wiring code that is not on `main`, so `rules propose` reports it and changes nothing.
+- **Live evidence** (`live.py`, behind the `ports.py` Protocols): `capture` runs on the thread that owns the project store and returns values (match, finding, unified verdict, admitted tool runs); `open_pair` opens both builds and composes the sources without a database; `propose` runs the checks; `Loaded.close` ends the file handles; `require_current` refuses to store after the pair moved. The CLI's `BACKEND` is `live.LiveBackend`. A channel whose evidence cannot be used is `unavailable` with a note, and ends no proposal.
 
 ## Anchor fabric (`fabric/`, SPEC-48)
 

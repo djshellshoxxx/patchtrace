@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -26,6 +27,7 @@ from patchtrace.gui.qt.tasks import TaskRunner
 from patchtrace.gui.registry import PanelContext
 from patchtrace.panel_manifest import MANIFEST
 from patchtrace.rules import cli as rules_cli
+from patchtrace.rules import live
 from patchtrace.rules import store as rule_store
 from patchtrace.rules import tables as tb
 from patchtrace.rules import view_model as vm
@@ -178,24 +180,31 @@ def test_empty_store_is_idle_with_a_hint_not_a_blank_panel(qtbot):
     assert not controller.panel.content.isVisible()
 
 
-def test_nothing_sends_the_analyst_to_a_step_that_always_refuses(qtbot):
-    """While no code gives the command the evidence of a match, `rules propose` refuses every pair: the panel
-    and the help pages say so. Whoever sets `BACKEND` rewrites these texts with it."""
-    assert rules_cli.BACKEND is None
-    says = 'This version cannot propose rules yet'
+def test_the_panel_and_the_pages_name_the_command_that_proposes(qtbot):
+    """`rules propose` reads the evidence of a match (`rules.live`): no text may still say that it always refuses, and an
+    empty panel says where rules come from. Rows that were not read yet may exist, so nothing is said about them."""
+    assert isinstance(rules_cli.BACKEND, live.LiveBackend)
     controller, *_ = start(qtbot, vm.Stored())
-    assert says in status(controller)[1] and 'nothing to decide, test or export' in status(controller)[1]
-    # stored rows that were not read yet may exist, so nothing is said about them
-    assert vm.conditions(None, KEY) == {'idle': {'hint': f'{says}.'}}
+    assert 'Accept a changed-function pair' in status(controller)[1]
+    assert 'patchtrace rules propose' in status(controller)[1]
+    assert vm.conditions(None, KEY) == {'idle': {'hint': 'The stored rules of this project were not read yet.'}}
     docs = Path(__file__).resolve().parents[1] / 'docs'
-    for page in ('help/28-detection-rules-panel.md', 'help/71-cli-rules.md', 'cli-reference.md',
-                 'guide/16-cli-reference.md'):
-        assert says in (docs / page).read_text(encoding='utf-8'), page
+    pages = [docs / name for name in ('help/28-detection-rules-panel.md', 'help/71-cli-rules.md', 'cli-reference.md',
+                                      'guide/12-evidence-and-engines.md', 'guide/16-cli-reference.md',
+                                      'guide/99-open-doc-questions.md', 'internals/25-intelligence-kb-kev-yara-capa.md',
+                                      'specs/yara-x-rule-workflow.md', 'specs/program-e/YRX-integration-plan.md')]
+    for page in pages:
+        text = page.read_text(encoding='utf-8')
+        assert not re.search(r'cannot propose rules yet|refuses every pair|always (exits 2|refuses)|refused in this version'
+                             r'|no rule can be made|nothing sets', text, re.IGNORECASE), page.name
+    for page in pages[:2]:   # what a person must do for it to work
+        text = page.read_text(encoding='utf-8')
+        for said in ('--confirm-material', 'Accept', 'draft', 'does not show', 'not compared'):
+            assert said in text, (page.name, said)
     parser = rules_cli.add_parser(argparse.ArgumentParser(prog='patchtrace').add_subparsers())
     (verbs,) = (action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
-    listed = ' '.join(parser.format_help().split())
-    assert 'accepted changed-function pair (refused in this version)' in listed
-    assert says in ' '.join(verbs.choices['propose'].format_help().split())
+    assert 'accepted changed-function pair; nothing is accepted' in ' '.join(parser.format_help().split())
+    assert 'a current unified result' in ' '.join(verbs.choices['propose'].format_help().split())
 
 
 def test_loading_then_ready_shows_all_three_tabs(qtbot, monkeypatch):

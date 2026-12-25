@@ -2,7 +2,7 @@
 
 The **Detection rules** panel shows the proposed rules, the test grid and the saved rule versions for a project. It is a right dock, shown with `Ctrl+Shift+R`. It needs an open project.
 
-This version cannot propose rules yet: it cannot read the evidence of a match, so `patchtrace rules propose` refuses every pair and changes nothing. A project therefore has no rules to decide, test or export, and the panel stays empty. The rest of this page describes what the panel shows once rules are stored.
+The panel is empty until rules are proposed. Accept a changed-function pair in your review, close the project, and run `patchtrace rules propose` for that pair. A proposed rule is a draft. A person must read it and test it before it is used. A rule describes a pattern of one build. It does not show that the change fixes a flaw, or that a file is affected by one.
 
 The panel has three tabs:
 
@@ -14,7 +14,7 @@ Buttons: **Copy rule text** copies the exact text of the selected rule. **Open p
 
 The panel shows stored results. It does not propose, accept or test rules. Those steps belong to the command line:
 
-- `patchtrace rules propose` will create candidates from one accepted changed-function pair. It refuses in this version. Nothing is accepted.
+- `patchtrace rules propose` creates candidates from one accepted changed-function pair. Nothing is accepted. When no current unified result classes the change as material, it stops until you confirm that yourself with `--confirm-material`; those candidates are marked unvetted. It says which evidence was not compared.
 - `patchtrace rules decide` accepts, rejects, defers or archives one candidate. Accepting needs `--label` and stores a version. It writes no file.
 - `patchtrace rules test` scans builds with one rule version.
 - `patchtrace rules export` saves one version as a `.yar` file on your computer. Nothing is uploaded.

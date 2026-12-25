@@ -257,7 +257,7 @@ class ChannelCoverage:
 
 def coverage_sentence(item: ChannelCoverage) -> str | None:
     """What a channel could not read, or `None`. The bytes channel is `None`: a build without the function has none to
-    read, and a build whose bytes were not read has a rejection or a note that says so."""
+    read, and a build whose bytes were not read has a rejection or a note that says so (`no-decoder` of `live`)."""
     if item.channel == 'bytes':
         return None
     states, what = {side: getattr(item.coverage, side) for side in DIRECTIONS}, item.channel.capitalize()

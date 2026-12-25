@@ -39,10 +39,9 @@ CLIPBOARD_LIMIT = 16 * 1024       # exact rule text is copied only if it fits; i
 OVERSIZE = 'Rule text exceeds the clipboard limit. Use Export.'
 FOOTER = ('A match means the file contains this pattern. It does not show whether the file is affected by a flaw. '
           'No match does not show that it is unaffected. Counts are raw numbers, not scores.')
-# True while `rules.cli.BACKEND` is None. Whoever sets it rewrites these and the help pages (a test says so).
-NO_PROPOSALS = 'This version cannot propose rules yet.'
-IDLE_HINT = (f'{NO_PROPOSALS} Until it can, the patchtrace rules command has nothing to decide, test or '
-             'export here.')
+NOT_READ_HINT = 'The stored rules of this project were not read yet.'
+# The command needs the project for itself: the window that has it open holds its lock.
+IDLE_HINT = 'Accept a changed-function pair, close the project, then run patchtrace rules propose for that pair.'
 READ_ERRORS = (RuleError, EnrichmentError, sqlite3.Error, OSError)
 
 ACTION_WORDS = {'accept': 'Accepted', 'reject': 'Rejected', 'defer': 'Deferred', 'archive': 'Archived'}
@@ -395,8 +394,8 @@ def conditions(stored: Stored | None, key, *, error: tuple[str, str] | None = No
     if error is not None:
         return {'error': {'code': error[0], 'message': error[1]}}
     if stored is None:
-        # not read yet: the project may hold rules, so only what is true of the release is said
-        return {'loading': {'noun': 'stored rules'}} if loading else {'idle': {'hint': NO_PROPOSALS}}
+        # not read yet: the project may hold rules, so nothing is said about them
+        return {'loading': {'noun': 'stored rules'}} if loading else {'idle': {'hint': NOT_READ_HINT}}
     found: dict[str, Mapping[str, object]] = {}
     if stored.empty and not stored.skipped:
         return {'idle': {'hint': IDLE_HINT}}

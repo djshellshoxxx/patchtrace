@@ -189,7 +189,7 @@ patchtrace rules export PROJECT --version ID --out rule.yar [--include-names] [-
 patchtrace rules history PROJECT [--lineage ID]
 ```
 
-One candidate, one version, one project at a time. `decide --accept` stores a version and writes no file; `export` writes a *new* `.yar` and never replaces one. The YARA-X engine runs only in a hidden capped worker. This version cannot propose rules yet: `propose` needs the live pair-evidence seam (`BACKEND`), which nothing sets, so it says so, exits 2 and changes nothing, and `decide`, `test` and `export` have nothing to work on. Nothing touches the network.
+One candidate, one version, one project at a time. `decide --accept` stores a version and writes no file; `export` writes a *new* `.yar` and never replaces one. The YARA-X engine runs only in a hidden capped worker. `propose` needs an accepted one-to-one match of the current run. The change must be `material` in a current unified result, or you say so with `--confirm-material` (the candidates are then `unvetted`; without either it exits 2). It reads both builds and the stored capa, FLOSS and Detect It Easy results, starts no tool, names every channel that it could not read, and stores drafts for a person to review. Nothing touches the network.
 
 ## Panels
 

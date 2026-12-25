@@ -355,10 +355,10 @@ regular file or not readable ends with that file's base name, printable and boun
 
 ### What the panel says about the feature and about a stored grid (December 24 UTC)
 
-**No proposals yet.** While `rules.cli.BACKEND` is `None`, `rules propose` refuses every pair. The panel (idle state), help pages
-28 and 71 and the CLI reference say `This version cannot propose rules yet`, and do not name the command as a way to start.
-A project whose rows were not read yet gets that sentence only: it may hold rules. The code that sets `BACKEND` changes these
-texts in the same slice.
+**An empty project.** Since December 25 `rules propose` reads the evidence of a pair (`rules/live.py`, section 12 of the
+integration plan), so the idle panel names the command and what it needs: an accepted changed-function pair and a project that no
+window has open. Until then the panel, help pages 28 and 71 and the CLI reference said that the release could not do it. A
+project whose rows were not read yet gets only `The stored rules of this project were not read yet`: it may hold rules.
 
 **A grid of another engine version (R-16).** When the run that the grid shows was made with another engine version, grammar or
 worker contract than this release has, the panel is `stale` with that reason, and so is the test state of every version whose
@@ -386,7 +386,23 @@ a string that is too short) are offers, so the sentence is `No feature that can 
 ends in `in the evidence that could be read` unless strings, capabilities and imports are `complete` for both builds and the
 byte search of that direction had its bytes and came to its end. The text of the command names each of those three channels
 that is not complete (`Strings were not compared; differences in them are unknown`, `Strings of the newer build were read in
-part; there may be more`) and each direction that has a refusal.
+part; there may be more`) and each direction that has a refusal. A rule that holds nothing but file-level strings is printed
+with `Not tied to the changed function`.
+
+**Why a channel was not read (December 25 UTC).** The notes of the stored evidence follow those of the proposal, as
+`slug:argument:...`; `live.note_sentence` prints both kinds.
+
+| Note | Meaning |
+|---|---|
+| `tool-missing:<engine>:<older, newer or both>` | the project has no produced run of that engine for the build |
+| `tool-refused:<engine>:<side>:<reason>` | a stored run or its evidence exists and was not admitted |
+| `tool-other-base:<engine>:<side>` | the evidence names another image base than the file |
+| `tool-cut:<engine>:<side>` | the evidence was cut at a limit: `partial`, and for Detect It Easy only what the list has counts |
+| `tool-not-comparable:<engine>` | the two runs had different versions, rules or options |
+| `capa-document:<side>` | the raw capa document is gone, changed or not readable: its capabilities have no API gate |
+| `raw-pairs-unknown` | the preserved raw diff gave no unchanged pairs: the capabilities of both builds are `partial` |
+| `unified-stale`, `unified-unusable:<reason>` | a stored unified result exists and did not decide the materiality |
+| `no-decoder` | iced-x86 is not there or does not load: no byte pattern was tried |
 
 **The attempts of the byte search.** One direction counts the hits of at most 32 windows. The changed ranges share them, the
 one with the most literal bytes first: each gets an even share of what is left, at least 4, and what remains after that round

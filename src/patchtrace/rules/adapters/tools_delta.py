@@ -239,15 +239,18 @@ class CapaCapabilities:
     `evidence` (the normalised sets per side) supplies the ATT&CK ids, which the delta does not keep, and tells which build
     a cut delta was cut in; `apis` maps a side to
     `capa_api_names` of that side's raw capa document; `imports` resolves those names against the real import tables. Each
-    is optional: without it the capability is still offered, with fewer attributes."""
+    is optional: without it the capability is still offered, with fewer attributes. `unchanged_known` is
+    `FunctionPairing.unchanged_known`: without the pairs of the unchanged functions a capability that also matches in one of
+    them is not classified, so it is not offered and the channel is `partial`."""
 
     def __init__(self, delta: ToolDelta | None, *, evidence: Mapping[Side, ToolEvidenceSet] | None = None,
                  apis: Mapping[Side, Mapping[tuple[str, int], tuple[str, ...]]] | None = None,
-                 imports: ImportSource | None = None):
+                 imports: ImportSource | None = None, unchanged_known: bool = True):
         self._delta = delta
         self._evidence = evidence or {}
         self._apis = apis or {}
         self._imports = imports
+        self._unchanged_known = unchanged_known
 
     def capabilities(self, pair: PairSource) -> CapabilityChannel:
         delta = self._delta
@@ -258,7 +261,8 @@ class CapaCapabilities:
         if not delta.comparable or delta.pairing != 'available':
             return CapabilityChannel(_UNAVAILABLE)
         found = (self._observe(pair, change) for change in delta.capabilities)
-        return CapabilityChannel(_coverage(delta, self._evidence), tuple(item for item in found if item is not None))
+        coverage = _coverage(delta, self._evidence) if self._unchanged_known else Coverage('partial', 'partial')
+        return CapabilityChannel(coverage, tuple(item for item in found if item is not None))
 
     def _observe(self, pair: PairSource, change: CapabilityChange) -> CapabilityObservation | None:
         wanted = {'added': ('newer', 'newly-introduced'), 'removed': ('older', 'removed-with-code')}

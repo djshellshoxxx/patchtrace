@@ -200,10 +200,12 @@ class FunctionPairing:
     """Function identity and pairing per side, from the project's normalized matches plus (optionally) the
     hash-verified raw Ghidriff `matches.address_matches` for unchanged pairs (T6.2). Pure."""
 
-    def __init__(self, older: _SideIndex, newer: _SideIndex, available: bool, notes: tuple[str, ...] = ()):
+    def __init__(self, older: _SideIndex, newer: _SideIndex, available: bool, notes: tuple[str, ...] = (),
+                 unchanged_known: bool = False):
         self._sides = {'older': older, 'newer': newer}
         self.available = available
         self.notes = notes
+        self.unchanged_known = unchanged_known   # the raw output gave the pairs of the unchanged functions
 
     @classmethod
     def empty(cls, note: str = 'no completed analysis run: function pairing unavailable') -> FunctionPairing:
@@ -240,7 +242,7 @@ class FunctionPairing:
                 newer.partners.setdefault(new, set()).add(old)
         if raw_matches is None and not notes:   # a caller that knows why there is no table has said so
             notes.append('raw Ghidriff address_matches unavailable: unchanged functions are unknown')
-        return cls(older, newer, True, tuple(notes))
+        return cls(older, newer, True, tuple(notes), raw_matches is not None)
 
     def project_function(self, side: str, rva: int) -> tuple[str | None, bool]:
         """(project FunctionRecord id, ambiguous): an id only when exactly one record starts at `rva`."""
