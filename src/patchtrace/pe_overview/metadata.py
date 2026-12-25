@@ -19,6 +19,9 @@ from .signature import verify_embedded
 from .version_info import VersionInfoSet, parse_version_info
 
 DEFAULT_LIMITS = Limits()
+_CERTIFICATE_CODES = frozenset({'certificate_table_out_of_file', 'certificate_entry_invalid',
+                                'internal_error_certificates'})
+_SECTION_LIST_CODES = frozenset({'section_count_over_cap', 'section_table_truncated'})
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,12 +37,33 @@ class PeMetadata:
         return asdict(self)
 
 
+def unread_sources(overview: PeOverview) -> tuple[PeWarning, ...]:
+    """Sources the headers could not locate or read. Without these warnings an empty result means 'absent'."""
+    codes = {w.code for w in overview.warnings}
+    directories_cut = overview.data_directories is None or 'optional_header_truncated' in codes
+    found = []
+    if overview.directory('Resource') is None and directories_cut:
+        found.append(PeWarning('resource_source_unavailable', 'the headers do not say where the resources are'))
+    security = overview.directory('Security')
+    unread = security is not None and security.present and (
+        overview.certificates is None or not overview.certificates.entries)
+    if (security is None and directories_cut) or unread or codes & _CERTIFICATE_CODES:
+        found.append(PeWarning('signature_source_unavailable', 'the certificate table was not read completely'))
+    table = overview.certificates
+    if table is not None and table.entries and codes & _SECTION_LIST_CODES:
+        found.append(PeWarning('signature_digest_source_unavailable',
+                               'the section list is incomplete, so the file digest is unreliable'))
+    return tuple(found)
+
+
 def inspect_metadata(reader: VerifiedArtifactReader, overview: PeOverview,
                      cancel: Callable[[], bool] | None = None, limits: Limits = DEFAULT_LIMITS) -> PeMetadata:
     if overview.status == 'not_pe':
         return PeMetadata('not_pe')
     ctx = Ctx(reader, cancel, limits)
     found: dict[str, Any] = {}
+    for warning in unread_sources(overview):
+        ctx.warn(warning.code, warning.message)
     try:
         _run(ctx, overview, found, limits)
     except Cancelled:

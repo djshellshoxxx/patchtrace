@@ -519,3 +519,23 @@ def test_pe32plus_thunk_with_reserved_high_bits_is_not_masked_to_another_rva(tmp
     assert 'import_thunk_reserved_bits' in codes(ov)
     assert not any(name == 'f' for name in ov.imports.dlls[0].functions)
 
+
+
+def _with_security_tail(tail: bytes) -> bytes:
+    data, info = build_pe_ex(PeSpec(cert_payloads=[b'x' * 24]))
+    size = len(data) - info['cert_off']
+    entry = struct.pack('<II', info['cert_off'], size)
+    assert data.count(entry) == 1
+    return data.replace(entry, struct.pack('<II', info['cert_off'], size + len(tail))) + tail
+
+
+@pytest.mark.parametrize('length', [8, 16, 4096])
+def test_zero_padding_after_the_last_certificate_is_not_a_bad_entry(tmp_path, length):
+    ov = run(tmp_path, _with_security_tail(bytes(length)))
+    assert len(ov.certificates.entries) == 1
+    assert 'certificate_entry_invalid' not in codes(ov) and ov.status == 'ok'
+
+
+@pytest.mark.parametrize('tail', [bytes(8) + b'\x01' * 8, bytes(8192)])
+def test_non_zero_or_oversized_tail_is_still_reported(tmp_path, tail):
+    assert 'certificate_entry_invalid' in codes(run(tmp_path, _with_security_tail(tail)))

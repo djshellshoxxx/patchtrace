@@ -132,3 +132,28 @@ def test_run_comparison_argv_is_isolated(layout, monkeypatch):
     assert env['XDG_CONFIG_HOME'].startswith(str(scratch))
     assert not scratch.exists()  # scratch removed after the run
     assert sorted(p.name for p in payload.iterdir()) == ['ghidra', 'jdk']
+
+
+def test_run_comparison_applies_the_bundle_timeout(layout, monkeypatch):
+    base, _payload, config = layout
+    config = dataclasses.replace(config, bundle_timeout_seconds=7200)
+    root = base / 'case'
+    root.mkdir()
+    artifacts = []
+    for side in ('older', 'newer'):
+        data = side.encode()
+        (root / f'{side}.bin').write_bytes(data)
+        artifacts.append(Artifact(side=side, name=f'{side}.bin', size=len(data),
+                                  sha256=hashlib.sha256(data).hexdigest(), relative_path=f'{side}.bin'))
+    monkeypatch.setattr(backend, '_probe_backend', lambda *_: PROBE)
+    monkeypatch.setattr(backend, '_java_version', lambda *_: '21.0.2')
+    seen = {}
+
+    def fake(argv, **kw):
+        seen['timeout'] = kw['timeout_seconds']
+        raise OSError('stop before any child starts')
+
+    monkeypatch.setattr(backend, 'run_process', fake)
+    _path, run = run_comparison(config, ComparisonProject(name='t', artifacts=artifacts), root,
+                                threading.Event(), lambda _e: None)
+    assert seen['timeout'] == 7200 and run.settings['timeout_seconds'] == 7200

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import struct
 
-from ._common import Ctx, clean_text
+from ._common import Ctx, altered_hex, clean_text
 from .entropy import entropy_of_range
 from .models import PackerHint, SectionInfo
 
@@ -32,8 +32,9 @@ def parse_sections(ctx: Ctx, table_offset: int, count: int) -> tuple[SectionInfo
         name_raw, vsize, va, rsize, roff, _p, _l, _n, _m, chars = struct.unpack_from('<8sIIIIIIHHI', raw, i * 40)
         ent, measured, sampled = entropy_of_range(ctx, roff, rsize)
         flags = tuple(n for bit, n in SECTION_FLAGS.items() if chars & bit)
-        out.append(SectionInfo(clean_text(name_raw.rstrip(b'\0')), va, vsize, roff, rsize, chars, flags,
-                               ent, measured, sampled))
+        name = name_raw.rstrip(b'\0')
+        out.append(SectionInfo(clean_text(name), va, vsize, roff, rsize, chars, flags, ent, measured, sampled,
+                               altered_hex(name)))
     return tuple(out)
 
 

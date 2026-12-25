@@ -25,7 +25,7 @@ from .ingestion import safe_path
 from .models import Artifact
 from .pe_overview import FieldComparison, PeOverview, compare_overviews, inspect_pe
 from .pe_overview.authenticode import TrustResult, verify_authenticode
-from .pe_overview.metadata import PeMetadata, inspect_metadata
+from .pe_overview.metadata import PeMetadata, inspect_metadata, unread_sources
 
 SIDES = ('older', 'newer')
 
@@ -115,7 +115,8 @@ def _inspect_sides(project_id, by_side, root, cancel, verify_trust, sides, reade
             try:
                 # The reader was freshly hash-verified even when its metadata is cached.
                 metadata = metadata_cache.get(artifact.sha256)
-                if metadata is None:
+                # A cached record cannot carry what this parse could not read.
+                if metadata is None or unread_sources(overview):
                     metadata = inspect_metadata(reader, overview, cancel)
                 cancelled = cancelled or metadata.status == 'cancelled'
             except Exception:  # a metadata defect must not hide the basic overview or the other side

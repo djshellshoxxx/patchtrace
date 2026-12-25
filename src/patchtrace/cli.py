@@ -6,12 +6,16 @@ In --json mode stdout carries exactly one document; diagnostics go to stderr.
 """
 from __future__ import annotations
 
+import _thread
 import argparse
+import contextlib
 import json
 import os
 import re
+import signal
 import sys
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 from .backend_cli import cmd_backend
@@ -793,39 +797,103 @@ def _json_envelope(args, argv: list[str]) -> tuple[bool, str]:
     return '--json' in argv, argv[0] if argv and argv[0] in COMMANDS else 'patchtrace'
 
 
+@contextlib.contextmanager
+def _termination_cancels(cancel: threading.Event) -> Iterator[None]:
+    """SIGTERM and SIGHUP take the Ctrl+C path while the block runs (SPEC-44 4.1). Analysis children run in their own
+    session, so a parent that simply dies leaves them running with no time limit."""
+    if os.name != 'posix' or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    received = False
+
+    def handler(signum, frame):
+        nonlocal received
+        if received:
+            return  # a second delivery must not interrupt the cleanup the first one started
+        received = True
+        # Engine pool threads stop only on the event. It is set from a new thread because this one may have been
+        # interrupted while holding the event's non-reentrant lock.
+        _thread.start_new_thread(cancel.set, ())
+        interrupt = signal.getsignal(signal.SIGINT)  # read now: a verb may have installed its own
+        if not callable(interrupt):
+            raise KeyboardInterrupt
+        interrupt(signal.SIGINT, frame)
+
+    taken = [s for s in (signal.SIGTERM, signal.SIGHUP) if signal.getsignal(s) == signal.SIG_DFL]
+    try:
+        for signum in taken:
+            signal.signal(signum, handler)
+        yield
+    finally:
+        for signum in taken:
+            if signal.getsignal(signum) is handler:
+                signal.signal(signum, signal.SIG_DFL)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     for stream in (sys.stdout, sys.stderr):
         if stream is not None and hasattr(stream, 'reconfigure'):
             stream.reconfigure(encoding='utf-8', errors='replace')
     cancel = threading.Event()
+    # The hidden workers start no child, and their parent reads the signal that ended them.
+    worker = list(argv[:2]) in (['unified', '_worker'], ['secondary', '_binexport-worker'])
+    with contextlib.nullcontext() if worker else _termination_cancels(cancel):
+        try:
+            return _dispatch(argv, cancel)
+        finally:
+            if cancel.is_set():
+                _discard_dead_streams()
+
+
+def _discard_dead_streams() -> None:
+    """After a hangup, unwritten text would fail the interpreter's last flush and exit 120, not 5."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
+        try:
+            stream.flush()
+        except (OSError, ValueError):
+            with contextlib.suppress(AttributeError, OSError, ValueError):  # not every stream has a descriptor
+                sink = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(sink, stream.fileno())
+                os.close(sink)
+
+
+def _dispatch(argv: list[str], cancel: threading.Event) -> int:
     args = None
     try:
         args = _parser(argv).parse_args(argv)
         return (getattr(args, 'handler', None) or HANDLERS[args.command])(args, cancel)
     except CliError as exc:
         message = redact_log(str(exc))
-        print(f'error: {_terminal_text(message, 4000)}', file=sys.stderr)
-        as_json, label = _json_envelope(args, argv)
-        if as_json:
-            status = 'cancelled' if exc.code == CANCELLED else 'failed'
-            sys.stdout.write(json.dumps({'contract': CLI_CONTRACT, 'command': label, 'status': status,
-                                         'result': None, 'warnings': [], 'error': message}, sort_keys=True) + '\n')
+        with contextlib.suppress(OSError):  # a closed terminal or pipe must not replace the exit code
+            print(f'error: {_terminal_text(message, 4000)}', file=sys.stderr)
+            as_json, label = _json_envelope(args, argv)
+            if as_json:
+                status = 'cancelled' if exc.code == CANCELLED else 'failed'
+                sys.stdout.write(json.dumps({'contract': CLI_CONTRACT, 'command': label, 'status': status,
+                                             'result': None, 'warnings': [], 'error': message}, sort_keys=True) + '\n')
         return exc.code
     except KeyboardInterrupt:
         cancel.set()
-        print('cancelled', file=sys.stderr)
-        as_json, label = _json_envelope(args, argv)
-        if as_json:
-            sys.stdout.write(json.dumps({'contract': CLI_CONTRACT, 'command': label, 'status': 'cancelled',
-                                         'result': None, 'warnings': []}, sort_keys=True) + '\n')
+        with contextlib.suppress(OSError):  # after a hangup the terminal is gone; the exit code still says cancelled
+            print('cancelled', file=sys.stderr)
+            as_json, label = _json_envelope(args, argv)
+            if as_json:
+                sys.stdout.write(json.dumps({'contract': CLI_CONTRACT, 'command': label, 'status': 'cancelled',
+                                             'result': None, 'warnings': []}, sort_keys=True) + '\n')
         return CANCELLED
     except SystemExit as exc:  # --help
         return int(exc.code or 0)
     except Exception as exc:  # contract: unexpected failures are runtime errors (3), never a bare traceback
+        if isinstance(exc, OSError) and cancel.is_set():  # a cancelled verb could not report: its terminal is gone
+            return CANCELLED
         message = f'{type(exc).__name__}: {redact_log(str(exc))}'  # an exception may quote a header, URL or argv
-        print(f'error: {_terminal_text(message, 4000)}', file=sys.stderr)
-        if args is not None and getattr(args, 'json', False):
-            sys.stdout.write(json.dumps({'contract': CLI_CONTRACT, 'command': _command_name(args), 'status': 'failed',
-                                         'result': None, 'warnings': [], 'error': message}, sort_keys=True) + '\n')
+        with contextlib.suppress(OSError):
+            print(f'error: {_terminal_text(message, 4000)}', file=sys.stderr)
+            if args is not None and getattr(args, 'json', False):
+                sys.stdout.write(json.dumps({'contract': CLI_CONTRACT, 'command': _command_name(args),
+                                             'status': 'failed', 'result': None, 'warnings': [], 'error': message},
+                                            sort_keys=True) + '\n')
         return RUNTIME
