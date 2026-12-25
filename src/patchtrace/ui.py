@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import ui_export_v2, ui_profiles
+from . import backup_job, ui_export_v2, ui_profiles
 from .acquisition import quarantine, winbindex
 from .acquisition.contracts import AUTHENTICITY_NOTE, AcquisitionError, validate_file_name
 from .acquisition.transport import BLOB_SUFFIX, METADATA_HOST, SYMBOL_HOST, AcquisitionConsent, Transport
@@ -1888,15 +1888,25 @@ class MainWindow(QMainWindow):
             self._guard(lambda: self.set_service(ProjectService.open(Path(path))))
 
     def backup_project(self):
-        if not self.service:
+        if not self.service or self.worker:
             return
         parent = QFileDialog.getExistingDirectory(self, 'Choose parent directory for a new project backup')
-        if parent:
-            destination = Path(parent) / f'patchtrace-backup-{time.strftime("%Y%m%d-%H%M%S")}'
-            result = self._guard(lambda: self.service.backup(destination))
-            if result is not None:
+        if not parent:
+            return
+        destination = Path(parent) / f'patchtrace-backup-{time.strftime("%Y%m%d-%H%M%S")}'
+        # The SQLite connection stays on this thread; the job reads through its own, with editing off.
+        write = self._guard(lambda: self.service.prepare_backup(destination))
+        if write is None:
+            return
+
+        def done(result):
+            if result is None:
+                self.job_label.setText('Cancelled · backup stopped')
+                self.logs.appendPlainText('Backup cancelled; no backup was published.')
+            else:
                 self.logs.appendPlainText(f'Backup: {result}')
                 self.statusBar().showMessage(f'Backup created: {result}')
+        self.start_job('Backing up project', lambda cancel, event: backup_job.run(write, cancel, event), done)
 
     def undo_match_correction(self):
         if not self.service:
