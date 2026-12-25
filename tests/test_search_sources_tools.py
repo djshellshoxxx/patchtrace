@@ -350,6 +350,49 @@ def test_older_snapshots_stay_indexed_but_flagged_and_conflicts_are_kept():
     assert spec_cve.digest16 == cve_docs([old, new])[0].digest16
 
 
+def merged_snapshot():
+    """msrc answered on day 1, nvd on day 9: `retrieved_at` is that of the oldest part."""
+    base = snapshot(retrieved='2099-01-01T00:00:00Z', text='merged reading')
+    return base.model_copy(update={'response_digests': {'msrc': 'b' * 64, 'nvd': 'c' * 64}, 'normalization_version': 3,
+                                   'provider_retrieved_at': {'msrc': '2099-01-01T00:00:00Z',
+                                                             'nvd': '2099-01-09T00:00:00Z'}})
+
+
+def flags_of(found):
+    return {d.text_body.split('\n')[0].partition(': ')[2]: d.extra for d in found if d.kind == 'cve'}
+
+
+def test_older_is_judged_by_the_time_of_each_provider():
+    between = snapshot(retrieved='2099-01-05T00:00:00Z', text='between reading')
+    flags = flags_of(cve_docs([merged_snapshot(), between])[1])
+    assert 'older snapshot' not in flags['merged reading']
+    assert flags['between reading'].startswith('older snapshot')
+
+
+def test_an_answer_of_unknown_time_is_not_called_older():
+    unknown = snapshot(retrieved='2099-01-01T00:00:00Z', text='unknown time').model_copy(
+        update={'response_digests': {'msrc': 'b' * 64, 'nvd': 'c' * 64}})
+    later = snapshot(retrieved='2099-01-05T00:00:00Z', text='later reading').model_copy(
+        update={'response_digests': {'msrc': 'd' * 64, 'nvd': 'e' * 64}, 'normalization_version': 3})
+    assert 'older snapshot' not in flags_of(cve_docs([unknown, later])[1])['unknown time']
+
+
+def test_a_snapshot_with_a_cut_list_is_partial_coverage():
+    whole = snapshot(products=(AttributedValue(source='nvd', value='synthetic netstack'),))
+    spec_cve, found = cve_docs([whole])
+    assert not spec_cve.partial and not any(d.cut for d in found)
+    cut = whole.model_copy(update={'cut_lists': (AttributedValue(source='nvd', value='products'),)})
+    spec_cut, found = cve_docs([cut])
+    assert spec_cut.partial and spec_cut.reason and next(d for d in found if d.kind == 'cve').cut
+    assert spec_cut.digest16 != spec_cve.digest16
+
+
+def test_text_beyond_the_cap_marks_the_document_as_cut():
+    long = snapshot(products=tuple(AttributedValue(source='nvd', value=f'{n:04}' + 'x' * 1900) for n in range(40)))
+    assert next(d for d in cve_docs([long])[1] if d.kind == 'cve').cut
+    assert not next(d for d in cve_docs([snapshot()])[1] if d.kind == 'cve').cut
+
+
 # ----------------------------------------------------------------------------- end to end through the engine
 
 def test_advisory_and_cve_leads_find_by_identity_and_text(tmp_path):

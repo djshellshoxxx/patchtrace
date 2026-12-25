@@ -231,6 +231,14 @@
       "default": {},
       "title": "Provider Retrieved At",
       "type": "object"
+    },
+    "cut_lists": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AttributedValue"
+      },
+      "title": "Cut Lists",
+      "type": "array"
     }
   },
   "required": [

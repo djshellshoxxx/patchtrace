@@ -23,6 +23,9 @@ ErrorCode = Literal['PT-ENRICH-INPUT', 'PT-ENRICH-OWNERSHIP', 'PT-ENRICH-CONFIG'
                     'PT-ENRICH-CANCEL', 'PT-ENRICH-STALE', 'PT-ENRICH-CACHE', 'PT-ENRICH-NETWORK',
                     'PT-ENRICH-PROVIDER']
 UINT32_MAX = 4_294_967_295
+MAX_LIST = 64  # different values that a snapshot keeps per provider and list
+# The bounded snapshot lists that are shown or matched, with the words for them.
+CUT_NAMES = {'advisories': 'references', 'cwes': 'cwes', 'products': 'products'}
 
 
 class EnrichmentError(Exception):
@@ -214,14 +217,30 @@ class CveSnapshot(Contract):
     # Only on a merged snapshot, whose `retrieved_at` is that of its oldest part: when each provider answered, as far
     # as that is known. Left out when empty, like the status.
     provider_retrieved_at: dict[str, str] = {}
+    # From normalization version 3 on: (provider, list) for each list cut to its cap, 'advisories' being the
+    # references. Left out when empty, like the status.
+    cut_lists: tuple[AttributedValue, ...] = ()
 
     @model_serializer(mode='wrap')
     def _omit_empty_additions(self, handler):
         data = handler(self)
-        for name in ('record_status', 'provider_retrieved_at'):
+        for name in ('record_status', 'provider_retrieved_at', 'cut_lists'):
             if not data.get(name):
                 data.pop(name, None)
         return data
+
+    def list_cuts(self) -> tuple[tuple[str, str, bool], ...]:
+        """(provider, list, known) for each list that does not hold all the provider's values: `known` is false for a
+        full list of a version before 3, which did not record a cut. Version 1 cut before it removed duplicates, so
+        for its shorter lists nothing can be told."""
+        found = {(c.source, c.value): True for c in self.cut_lists if c.value in CUT_NAMES}
+        if self.normalization_version < 3:
+            for name in CUT_NAMES:
+                sources = [item.source for item in getattr(self, name)]
+                for source in sorted(set(sources)):
+                    if sources.count(source) >= MAX_LIST:
+                        found.setdefault((source, name), False)
+        return tuple((*key, found[key]) for key in sorted(found))
 
 
 class ContextContribution(Contract):

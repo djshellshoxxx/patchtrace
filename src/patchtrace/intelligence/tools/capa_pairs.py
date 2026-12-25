@@ -310,10 +310,12 @@ def _compute(older: ToolEvidenceSet, newer: ToolEvidenceSet, groups: Sequence[Pa
         lambda: {'older': [], 'newer': []})
     loose: dict[tuple[str, str, UnattributedReason], dict] = {}
     total = attributed = 0
+    matched: dict[str, set[str]] = {side: set() for side in sides}   # every rule with a match, placed or not
     for side, evidence in sides.items():
         for item in evidence.capabilities:
             if item.kind == 'limitation':
                 continue
+            matched[side].add(item.rule_id)
             if item.kind == 'capability':
                 total += 1
             rva = _function_rva(item.location)
@@ -352,7 +354,8 @@ def _compute(older: ToolEvidenceSet, newer: ToolEvidenceSet, groups: Sequence[Pa
     notes = (*_notes(groups, older, newer), *reader_notes)
     return PairCapabilityDelta(
         comparable=True, pairing='available', changes=tuple(shown[:MAX_ROWS]),
-        unattributed=_unattributed(loose, {side: sides[side].truncated for side in sides}), coverage=_coverage(groups, states, attributed, total), counts=counts,
+        unattributed=_unattributed(loose, matched, {side: sides[side].truncated for side in sides}),
+        coverage=_coverage(groups, states, attributed, total), counts=counts,
         notes=notes, truncated=truncated or older.truncated or newer.truncated, **base)
 
 
@@ -383,10 +386,13 @@ def _counts(rows: Sequence[PairChange]) -> dict[str, int]:
     return counts
 
 
-def _unattributed(loose: dict, cut: Mapping[str, bool]) -> tuple[Unattributed, ...]:
+def _unattributed(loose: dict, matched: Mapping[str, set[str]],
+                  cut: Mapping[str, bool]) -> tuple[Unattributed, ...]:
+    """One row per unplaced (rule, scope, reason). The counts are the row's own unplaced matches; `change` looks at
+    every match of the rule, so a rule that matched in a paired function of the other file is in both files."""
     out = []
     for (rule_id, scope, reason), entry in loose.items():
-        if entry['older'] and entry['newer']:
+        if rule_id in matched['older'] and rule_id in matched['newer']:
             change = 'unchanged'
         elif cut['newer' if entry['older'] else 'older']:   # a cut side cannot prove absence, as in `_cell`
             change = 'not-compared'

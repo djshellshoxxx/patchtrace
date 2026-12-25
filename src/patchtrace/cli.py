@@ -513,7 +513,7 @@ def cmd_correlate(args, cancel) -> int:
     warnings += [f'{c}: snapshot loaded from file is unverified (provider bodies unavailable); '
                  'feature-ID claims ignored' for c in sorted({s.cve_id for s in snapshots if s.snapshot_id in unverified})]
     warnings += [f'{c}: CVE snapshot is stale; check its retrieval date' for c in result.contextual.stale_snapshots]
-    warnings += cve.record_status_warnings(snapshots)
+    warnings += cve.record_status_warnings(snapshots) + cve.list_cut_warnings(snapshots)
     status = 'partial' if (result.contextual.stale_snapshots or fetch_failed or missing) \
         and result.contextual.status == 'complete' else result.contextual.status
     names = _match_names(result.views.matches)

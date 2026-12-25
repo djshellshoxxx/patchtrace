@@ -4,13 +4,12 @@ the preview can be built on a worker thread. The `ui.py` dialog only binds widge
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, replace
 
 from ..models import ComparisonProject
 from .export import _LatestRun
 from .export import render as render_v2
-from .inputs import SectionInputs
+from .inputs import SectionInputs, SectionNote
 from .options import ExportOptions, resolve
 from .sections.symbols import build_symbols
 
@@ -63,12 +62,6 @@ def _count(value) -> int:
         return 0
     rows = getattr(value, 'rows', None) or getattr(value, 'builds', None)
     return len(rows) if rows is not None else (len(value) if isinstance(value, tuple) else 1)
-
-
-def _note_key(note: str) -> str:
-    """The section a producer's note is about: `adapters` writes `<section key>: ...` or `<section key> (origin): ...`."""
-    match = re.match(r'([a-z_]+)(?: \([^()]*\))?: ', note)
-    return match[1] if match and match[1] in SECTION_LABELS else ''
 
 
 class ExportViewModel:
@@ -155,7 +148,8 @@ class ExportViewModel:
         left_out = {row.key: row.count + cut.get(row.key, 0) for row in rows if row.enabled and not row.checked}
         return replace(self._sections, **{row.key: None for row in rows if not row.checked},
                        truncated=tuple(t for t in self._sections.truncated if t.section not in left_out),
-                       unknowns=tuple(u for u in self._sections.unknowns if _note_key(u) not in left_out),
+                       unknowns=tuple(u for u in self._sections.unknowns
+                                      if not (isinstance(u, SectionNote) and u.section in left_out)),
                        excluded=tuple(left_out.items()),
                        evidence_rows=() if 'engine_evidence' in left_out else self._sections.evidence_rows)
 

@@ -92,6 +92,9 @@ def snapshot_limitations(snapshot: CveSnapshot) -> tuple[str, ...]:
     ignored = len(snapshot.cwes) - len(stated)
     if ignored:
         lines.append(f'{ignored} CWE value(s) in the record are not CWE ids and were ignored.')
+    cut = [f'{clean_line(provider, 32)} cwes' for provider, field, _known in snapshot.list_cuts() if field == 'cwes']
+    if cut:
+        lines.append(f'The CWE list may not be complete, it was cut or may have been cut: {", ".join(cut)}.')
     return tuple(clean_line(line) for line in lines)
 
 
