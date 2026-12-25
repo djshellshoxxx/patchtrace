@@ -87,3 +87,104 @@ def test_save_invalid_timeout_from_profiles_returns_to_visible_error(dialog):
     assert view.timeout.hasFocus()
     assert view.isVisible() and view.timeout_choice.error.text() == ERROR
     assert settings.value('backend/timeout', type=int) == 4567
+
+
+def automatic_dialog(qtbot, tmp_path, monkeypatch, stored=None):
+    monkeypatch.setattr(ui.SetupDialog, 'discover_existing', lambda self: None)
+    settings = QSettings(str(tmp_path / 'fresh.ini'), QSettings.Format.IniFormat)
+    if stored is not None:
+        settings.setValue('backend/timeout', stored)
+    view = ui.SetupDialog(settings, profile_directory=tmp_path / 'profiles')
+    qtbot.addWidget(view)
+    view.show()
+    return view, settings
+
+
+@pytest.mark.parametrize('stored', [None, '-5', 'huge', 9, 86401])
+def test_without_a_usable_saved_timeout_the_dialog_is_automatic(qtbot, tmp_path, monkeypatch, stored):
+    view, _ = automatic_dialog(qtbot, tmp_path, monkeypatch, stored)
+    assert view.timeout_choice.presets.currentText() == 'Automatic'
+    assert view.timeout_choice.seconds() is None and view.config().timeout_seconds is None
+    assert view.timeout.text() == '' and view.timeout.placeholderText() == 'Automatic'
+    assert view.timeout_choice.error.text() == '' and view.timeout_choice.validate()
+    view.accept()
+    assert view.result() == QDialog.DialogCode.Accepted
+
+
+def test_a_typed_limit_leaves_automatic_and_clearing_it_is_an_error(qtbot, tmp_path, monkeypatch):
+    view, _ = automatic_dialog(qtbot, tmp_path, monkeypatch)
+    view.timeout.setFocus()
+    qtbot.keyClicks(view.timeout, '7200')
+    assert view.timeout_choice.seconds() == 7200 == view.config().timeout_seconds
+    assert view.timeout_choice.presets.currentText() == '2 hours (7200 seconds)'
+    view.timeout.setText('')
+    assert view.timeout_choice.error.text() == ERROR and view.timeout.placeholderText() == ''
+    view.accept()
+    assert view.isVisible()
+
+
+def test_automatic_can_be_chosen_again(dialog):
+    view, _ = dialog
+    presets = view.timeout_choice.presets
+    presets.setCurrentIndex(presets.findText('Automatic'))
+    presets.activated.emit(presets.currentIndex())
+    assert view.timeout_choice.seconds() is None and view.timeout_choice.error.text() == ''
+    assert presets.currentText() == 'Automatic'
+    view.accept()
+    assert view.result() == QDialog.DialogCode.Accepted
+
+
+def test_custom_after_automatic_asks_for_a_limit_and_otherwise_stays_selected(qtbot, tmp_path, monkeypatch):
+    view, _ = automatic_dialog(qtbot, tmp_path, monkeypatch)
+    presets = view.timeout_choice.presets
+
+    def custom():
+        presets.setCurrentIndex(0)
+        presets.activated.emit(0)
+
+    custom()
+    assert view.timeout_choice.error.text() == ERROR and view.focusWidget() is view.timeout
+    assert not view.timeout_choice.validate()
+    view.timeout.setText('3600')
+    assert presets.currentText() == '1 hour (3600 seconds)'
+    custom()
+    assert presets.currentText() == 'Custom' and view.timeout_choice.seconds() == 3600
+
+
+@pytest.mark.parametrize(('stored', 'chosen', 'saved'), [
+    (None, None, None),  # Save setup without touching the timeout must not store 3600
+    (None, 600, 600), (4567, 4567, 4567), (4567, None, None)])
+def test_setup_saves_only_a_chosen_timeout(qtbot, tmp_path, monkeypatch, stored, chosen, saved):
+    monkeypatch.setattr(ui.SetupDialog, 'discover_existing', lambda self: None)
+    settings = QSettings(str(tmp_path / 'main.ini'), QSettings.Format.IniFormat)
+    if stored is not None:
+        settings.setValue('backend/timeout', stored)
+    view = ui.MainWindow(ui.ProjectService.sample(tmp_path / 'case'), settings)
+    qtbot.addWidget(view)
+    assert view.backend_config().timeout_seconds == stored
+
+    def accept(dialog):
+        if chosen is None:
+            presets = dialog.timeout_choice.presets
+            presets.activated.emit(presets.findText('Automatic'))
+        elif chosen != stored:
+            dialog.timeout.setText(str(chosen))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(ui.SetupDialog, 'exec', accept)
+    view.setup()
+    assert settings.contains('backend/timeout') is (saved is not None)
+    assert view.backend_config().timeout_seconds == saved
+
+
+def test_the_desktop_leaves_the_limit_of_a_bundle_in_force(qtbot, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from patchtrace.backend import effective_timeout
+    settings = QSettings(str(tmp_path / 'bundle.ini'), QSettings.Format.IniFormat)
+    monkeypatch.setattr(ui, 'bundle_config', lambda config: replace(config, bundle=True, bundle_timeout_seconds=14400))
+    view = ui.MainWindow(ui.ProjectService.sample(tmp_path / 'case'), settings)
+    qtbot.addWidget(view)
+    assert effective_timeout(view.backend_config()) == 14400
+    settings.setValue('backend/timeout', 3600)
+    assert effective_timeout(view.backend_config()) == 3600

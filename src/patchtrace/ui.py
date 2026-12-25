@@ -170,6 +170,11 @@ def setting_int(settings, key: str, default: int, low: int, high: int) -> int:
     return value if low <= value <= high else default
 
 
+def saved_timeout(settings) -> int | None:
+    """The comparison limit that the user saved. None (nothing usable saved) leaves the bundle policy in force."""
+    return setting_int(settings, 'backend/timeout', 0, 10, 86400) or None
+
+
 def plain_view(text='', parent=None):
     view = QPlainTextEdit(parent)
     view.setReadOnly(True)
@@ -1002,7 +1007,7 @@ class SetupDialog(QDialog):
         self.env_passthrough = QLineEdit(str(settings.value('backend/env_passthrough', '')))
         self.env_passthrough.setPlaceholderText('Extra variable names kept when restricted, comma-separated')
         form.addRow('Environment passthrough', self.env_passthrough)
-        self.timeout_choice = TimeoutChoice(form, setting_int(settings, 'backend/timeout', 3600, 10, 86400))
+        self.timeout_choice = TimeoutChoice(form, saved_timeout(settings))
         self.timeout = self.timeout_choice.edit
         self.font_size = QSpinBox()
         self.font_size.setRange(8, 28)
@@ -1111,7 +1116,7 @@ class SetupDialog(QDialog):
 
     def config(self):
         return BackendConfig(python_executable=self.python.text().strip(), ghidra_dir=self.ghidra.text().strip(),
-                             timeout_seconds=self.timeout.value(),
+                             timeout_seconds=self.timeout_choice.seconds(),
                              allow_symbol_downloads=self.allow_symbol_downloads.isChecked(),
                              java_home=self.java_home.text().strip(), restrict_env=self.restrict_env.isChecked(),
                              env_passthrough=parse_env_passthrough(self.env_passthrough.text()), **self.symbols.kwargs())
@@ -2556,7 +2561,7 @@ class MainWindow(QMainWindow):
         symbol_dirs = str(self.settings.value('backend/symbol_dirs', ''))
         config = BackendConfig(python_executable=str(self.settings.value('backend/python', '')),
                              ghidra_dir=str(self.settings.value('backend/ghidra', '')),
-                             timeout_seconds=setting_int(self.settings, 'backend/timeout', 3600, 10, 86400),
+                             timeout_seconds=saved_timeout(self.settings),
                              allow_symbol_downloads=effective == 'online',
                              java_home=str(self.settings.value('backend/java_home', '')),
                              **config_kwargs(effective == 'local', symbol_dirs),
@@ -2965,7 +2970,11 @@ class MainWindow(QMainWindow):
         self.settings.setValue('backend/java_home', dialog.java_home.text().strip())
         self.settings.setValue('backend/restrict_env', dialog.restrict_env.isChecked())
         self.settings.setValue('backend/env_passthrough', dialog.env_passthrough.text().strip())
-        self.settings.setValue('backend/timeout', dialog.timeout.value())
+        seconds = dialog.timeout_choice.seconds()
+        if seconds is None:
+            self.settings.remove('backend/timeout')
+        else:
+            self.settings.setValue('backend/timeout', seconds)
         dialog.symbols.save(self.settings)
         self.settings.setValue('desktop/font_size', dialog.font_size.value())
         self.settings.setValue('provider/context_budget', dialog.context_budget.value())
