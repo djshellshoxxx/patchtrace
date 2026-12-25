@@ -37,7 +37,7 @@ from ...artifact_bytes import ArtifactBytesError
 from ...intelligence.tools import capa
 from ...intelligence.tools.capa_pairs import not_evaluated
 from ...intelligence.tools.common import DEFAULT_LIMITS as TOOL_LIMITS
-from ...intelligence.tools.common import LOCALIZED, EvidenceLink, ToolError, ToolEvidenceSet, load_json_strict
+from ...intelligence.tools.common import EvidenceLink, ToolError, ToolEvidenceSet, load_json_strict
 from ...intelligence.tools.delta import (
     MAX_LOCATIONS,
     MAX_STRING_CHANGES,
@@ -162,7 +162,7 @@ class FlossStrings:
             items = [self._one(change, side, f'{side}-only' if known else 'unknown', encoding, places)
                      for encoding, places in sorted(self._static(change, side).items())
                      if encoding in _ENCODINGS and encoding not in there]
-            if change.secret_kind or side not in self._evidence:   # one string, however many were tried
+            if side not in self._evidence:   # the encodings were only tried: what the bytes hold, or one
                 items = [item for item in items if item.data] or items[:1]
             found += items
         return found
@@ -311,8 +311,7 @@ class CapaCapabilities:
         self._unchanged_known = unchanged_known
         self._places = {
             side: frozenset((item.kind, item.rule_id, item.scope, item.location.function_id)
-                            for item in found.capabilities if item.location.attribution in LOCALIZED)
-            for side, found in self._evidence.items()}
+                            for item in found.capabilities) for side, found in self._evidence.items()}
 
     def unread(self, pair: PairSource) -> dict[Side, str]:
         """The builds whose function of the pair capa is not known to have evaluated, and why
@@ -344,18 +343,15 @@ class CapaCapabilities:
                     or _function(pair, side) is None):
                 continue
             _check_links(pair, side, getattr(change, side))
-            mine = self._in_function(pair, side, change)
-            if mine is None:
-                partial.add(side)
-            elif mine and _OPPOSITE[side] not in unread:
+            if _OPPOSITE[side] not in unread and self._in_function(pair, side, change):
                 items.append(self._observation(pair, side, change))
         cut = _coverage(delta, self._evidence)
         coverage = Coverage(*('partial' if side in partial else getattr(cut, side) for side in SIDES))
         return CapabilityChannel(coverage, tuple(items))
 
-    def _in_function(self, pair: PairSource, side: Side, change: CapabilityChange) -> bool | None:
+    def _in_function(self, pair: PairSource, side: Side, change: CapabilityChange) -> bool:
         """Whether the change is one of the pair's own function. The delta shows the first places of a change;
-        past those the evidence sets answer, for both functions of the pair (`None`: they are not there)."""
+        past those the evidence sets answer, for both functions of the pair."""
         links = getattr(change, side)
         own, other = _function(pair, side), _function(pair, _OPPOSITE[side])
         if any(link.function_id == _function_id(own) for link in links):
@@ -364,12 +360,9 @@ class CapaCapabilities:
             return False
         rule = change.kind, change.rule_id, change.scope
 
-        def holds(where: Side, function: FunctionRef | None) -> bool | None:
-            if function is None:
-                return False
-            return (*rule, _function_id(function)) in self._places[where] if where in self._places else None
-        found = holds(side, own), holds(_OPPOSITE[side], other)
-        return None if None in found else found == (True, False)
+        def holds(where: Side, function: FunctionRef | None) -> bool:
+            return function is not None and (*rule, _function_id(function)) in self._places.get(where, ())
+        return holds(side, own) and not holds(_OPPOSITE[side], other)
 
     def _observation(self, pair: PairSource, side: Side, change: CapabilityChange) -> CapabilityObservation:
         function = _function(pair, side)

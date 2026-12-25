@@ -908,7 +908,7 @@ def newer_rule(root) -> str:
 
 
 def test_a_capability_in_the_metadata_does_not_tie_the_condition_to_the_function(world, engine, capsys):
-    """Without the raw capa document no import goes with the capability: the condition is file-level strings."""
+    """Without the raw capa document no import goes with the capability: the condition is strings only."""
     world.accept('log')
     world.store_tools()
     for raw in (world.root / 'intel-tools' / 'raw').glob('capa-*.json'):

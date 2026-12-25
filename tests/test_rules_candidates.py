@@ -796,11 +796,16 @@ def test_without_the_evidence_sets_no_capability_is_called_new_in_a_function_tha
 
 
 def test_the_evidence_sets_of_other_builds_are_refused(bench):
-    world = rf.capa_world(bench)
-    swapped = {'older': world.evidence['newer'], 'newer': world.evidence['older']}
-    with pytest.raises(RuleError) as stale:
-        td.CapaCapabilities(world.delta, evidence=swapped).capabilities(rf.capa_pair(bench, 'log'))
-    assert (stale.value.code, stale.value.reason) == ('PT-RULE-STALE', 'artifact-moved')
+    world, strings = rf.capa_world(bench), rf.floss_sets(bench)
+
+    def swapped(sets):
+        return {'older': sets['newer'], 'newer': sets['older']}
+    capabilities = td.CapaCapabilities(world.delta, evidence=swapped(world.evidence)).capabilities
+    texts = td.FlossStrings(rf.floss_delta(bench), {}, evidence=swapped(strings)).strings
+    for ask, pair in ((capabilities, rf.capa_pair(bench, 'log')), (texts, rf.strings_pair(bench))):
+        with pytest.raises(RuleError) as stale:
+            ask(pair)
+        assert (stale.value.code, stale.value.reason) == ('PT-RULE-STALE', 'artifact-moved')
 
 
 @pytest.mark.parametrize('spelling,expected', [
