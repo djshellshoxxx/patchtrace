@@ -134,7 +134,7 @@ def signatures(draw, level: int = 0):
 
 def parsed_signatures(blob: bytes):
     data = struct.pack('<IHH', len(blob) + 8, 0x200, 2) + blob
-    context = SimpleNamespace(limits=Limits(), read=lambda offset, size: data[offset:offset + size])
+    context = SimpleNamespace(limits=Limits(), check=lambda: None, read=lambda offset, size: data[offset:offset + size])
     entry = SimpleNamespace(offset=0, length=len(data), cert_type=2, revision=0x200)
     began = time.process_time()
     out = _read_entry(context, 0, entry)

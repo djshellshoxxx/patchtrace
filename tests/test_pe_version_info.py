@@ -388,6 +388,29 @@ def test_a_part_that_is_not_read_is_stated(tmp_path, blob, code, strings, transl
     assert (len(block.strings), len(block.translations)) == (strings, translations)
 
 
+@pytest.mark.parametrize('filler', [bytes(1), bytes(4), b'\x01\x02\x03\x04', bytes(64)], ids=['odd', 'zeros', 'data', 'long'])
+def test_children_behind_a_root_value_that_really_is_longer_are_read(tmp_path, filler):
+    value = fixed_file_info() + filler
+    block, codes = one(tmp_path, node('VS_VERSION_INFO', value, wtype=0, value_length=len(value), children=[
+        node('StringFileInfo', children=[TABLE]), VARS]))
+    assert (block.status, codes) == ('partial', {'version_block_malformed'}) and block.fixed is not None
+    assert (len(block.strings), len(block.translations)) == (7, 2)
+
+
+@pytest.mark.parametrize('end, strings', [('StringFileInfo', 0), ('VarFileInfo', 7)])
+def test_a_root_that_ends_before_its_children_is_stated(tmp_path, end, strings):
+    blob = bytearray(unread_parts())
+    struct.pack_into('<H', blob, 0, blob.find(end.encode('utf-16-le')) - 6)
+    block, codes = one(tmp_path, bytes(blob))
+    assert (block.status, codes) == ('partial', {'version_block_malformed'}) and block.fixed is not None
+    assert (len(block.strings), len(block.translations)) == (strings, 0)
+
+
+def test_zeros_after_the_root_are_padding(tmp_path):
+    block, codes = one(tmp_path, unread_parts() + bytes(12))
+    assert block.status == 'ok' and codes == set()
+
+
 def test_a_string_that_swallows_the_next_one_is_stated(tmp_path):
     blob = bytearray(unread_parts())
     first, second = (blob.find(key.encode('utf-16-le')) - 6 for key in ('CompanyName', 'FileDescription'))

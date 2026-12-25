@@ -37,6 +37,8 @@ _HEADER = 6
 _FIXED_SIZE = 52
 _SIGNATURE = 0xFEEF04BD
 _ROOT_KEY = 'VS_VERSION_INFO'
+_CHILD_KEYS = ('stringfileinfo', 'varfileinfo')
+_CHILD_KEY_BYTES = 2 * len('StringFileInfo') + 2
 _TABLE_KEY = re.compile(r'[0-9A-Fa-f]{8}')
 _LEADING_VERSION = re.compile(r'\s*(\d+(?:\s*[.,]\s*\d+){0,3})')
 _MESSAGES = {
@@ -183,18 +185,25 @@ class _Parser:
                 self._overrun(root.logical_end if value_end <= root.logical_end else root.end)
                 return False
             self._fixed(root.value_start)
-            if root.value_length != _FIXED_SIZE:    # the children start after the fixed part, whatever the length says
+            if root.value_length != _FIXED_SIZE:
                 self.flag('version_block_malformed')
-                value_end = root.value_start + _FIXED_SIZE
+                if not self._child_starts(_align4(value_end), root.end):  # else the value really is longer
+                    value_end = root.value_start + _FIXED_SIZE
         for child in self._children(root, start=_align4(value_end)):
             kind = child.key.casefold()
-            if kind == 'stringfileinfo':
+            if kind == _CHILD_KEYS[0]:
                 self._string_file_info(child)
-            elif kind == 'varfileinfo':
+            elif kind == _CHILD_KEYS[1]:
                 self._var_file_info(child)
             else:
                 self.flag('version_key_mismatch')
+        if any(self.data[root.end:]):  # a length that ends the root before its children
+            self.flag('version_block_malformed')
         return True
+
+    def _child_starts(self, pos: int, end: int) -> bool:
+        key = self.data[pos + _HEADER:min(pos + _HEADER + _CHILD_KEY_BYTES, end)].decode('utf-16-le', 'replace')
+        return key.split('\0')[0].casefold() in _CHILD_KEYS
 
     def _overrun(self, limit: int) -> None:
         """A byte cap explains missing bytes only if the enclosing structure allows them."""

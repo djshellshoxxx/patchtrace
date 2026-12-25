@@ -49,7 +49,7 @@ from pe_meta_builder import (
 )
 
 from patchtrace.artifact_bytes import VerifiedArtifactReader
-from patchtrace.pe_overview import Limits, inspect_pe
+from patchtrace.pe_overview import Limits, inspect_pe, signature
 from patchtrace.pe_overview.signature import _read_entry, verify_embedded
 
 DEFAULT = Limits()
@@ -336,6 +336,30 @@ def test_broken_timestamp_token_is_flagged_not_fatal(tmp_path):
     assert [(t.kind, t.token_structure_ok, t.claimed_time_utc) for t in sig.timestamps] == [('rfc3161', False, None)]
 
 
+def test_timestamp_tokens_have_a_bounded_cost(tmp_path, monkeypatch):
+    """Every token is parsed on its own, so a small file could ask for the node limit many times over."""
+    parsed, polls, real = [], [], signature.parse
+
+    def counting(data, limits):
+        parsed.append(limits.max_nodes)
+        return real(data, limits)
+
+    def signed(token, count):
+        return signed_pe(lambda d: [authenticode_blob('sha256', d['sha256'], unauth=(
+            attribute(RFC3161_ATTR, *[token] * count),))])[0]
+
+    monkeypatch.setattr(signature, 'parse', counting)
+    dense = token_for(seq(integer(1), *[b'\x05\x00'] * 5000))
+    (sig,) = verify(tmp_path, signed(dense, 1))
+    assert [(t.claimed_time_utc, t.token_structure_ok) for t in sig.timestamps] == [(None, False)]
+    assert parsed[-1] == signature._MAX_TST_NODES
+
+    parsed.clear()
+    (sig,) = verify(tmp_path, signed(tst_token('20240301102030'), 30), cancel=lambda: bool(polls.append(1)))
+    assert len(sig.timestamps) == 8 and 'signature_der_over_cap' in sig.warnings
+    assert parsed.count(signature._MAX_TST_NODES) == 8 and len(polls) > 30
+
+
 def _damaged_certificate():
     eku = seq(oid('2.5.29.37'), octets(b'\x30\x7f'))  # the usage list claims more bytes than it has
     tbs = seq(explicit(0, integer(2)), integer(4242), alg_id('1.2.840.113549.1.1.11'), name('PT Test Root'),
@@ -412,7 +436,7 @@ def test_digest_survives_pe32(tmp_path):
 
 def read_blob(blob):
     data = struct.pack('<IHH', len(blob) + 8, 0x200, 2) + blob
-    context = SimpleNamespace(limits=DEFAULT, read=lambda offset, size: data[offset:offset + size])
+    context = SimpleNamespace(limits=DEFAULT, check=lambda: None, read=lambda offset, size: data[offset:offset + size])
     entry = SimpleNamespace(offset=0, length=len(data), cert_type=2, revision=0x200)
     return _read_entry(context, 0, entry)
 
