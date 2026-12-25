@@ -236,7 +236,9 @@ names. So only the start is recognised, and each path is replaced by one `[PATH 
 | `local` | up to the closing quote | up to the end of the word after its last separator on the line |
 
 **What can stay of a path in a `local` report**: of an unquoted path the words after the first space of its last name
-(`C:\Clients\Contoso Legal Ltd` leaves `Legal Ltd`, `/home/Ann Lee` leaves `Lee`). Nothing else of it stays.
+(`C:\Clients\Contoso Legal Ltd` leaves `Legal Ltd`, `/home/Ann Lee` leaves `Lee`). Nothing else of it stays. When one
+such word is joined to the next path or web address, it goes as well: `C:\Users\Ann Lee;D:\x` leaves only the `;`, and
+`old=C:\a.dll new=C:\b.dll` loses `new`. The patterns before A-8 removed that word too.
 `tests/test_report_paths.py` generates paths with natural names in many sentences and compares the whole text with this
 table, for both profiles. It also proves that no word that the patterns before A-8 removed comes back.
 
@@ -245,7 +247,8 @@ table, for both profiles. It also proves that no word that the patterns before A
 `!X!\`, `$X/`, `${X}/`, `$(X)/`, `$env:X\`), `user@host:path`; the addresses `file:`, `smb:`, `cifs:`, `nfs:`, `afp:`, `ssh:`, `sftp:`,
 `scp:`, `dav:`, `rsync:`, `svn:`, `vscode:` and every scheme with a `+` (`git+file:`, `svn+ssh:`, also `git+https:`). The `//` of
 any other scheme starts a path as well; then the name of the scheme stays. A path glued to a compiler or command switch
-starts behind it (`-I/home/x`, `-LC:\x`, `/I"C:\x"`, `--out=/x`); `/IC:\x` goes as a whole.
+starts behind it (`-I/home/x`, `-LC:\x`, `/I"C:\x"`, `--out=/x`); `/IC:\x` goes as a whole. The `+` or `-` of a diff line
+before an address changes nothing (`+git+ssh://host/x` is a path, `-https://host/x` a web address).
 
 **Not a path, so it stays:** a web address (`http`, `https`, `hxxp`, `ftp`, `ws`, `git`, or a host name with a public suffix), a
 registry key, an NT object or account name, a run of byte or character escapes (`\x41\x42`, `\u0041`, `\0\0`, `\r\n`), a

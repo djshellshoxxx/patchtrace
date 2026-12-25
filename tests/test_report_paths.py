@@ -187,6 +187,17 @@ def test_addresses_and_prose_stay(text):
     (r'cl /I"C:\Qcase Qacme\inc" /GS', f'cl /I"{MARKER}" /GS'),
     (r'cl -IC:\Qcase\inc a.c', f'cl -I{MARKER} a.c'), ('cl -Lc:/Qacme/lib a.c', f'cl -L{MARKER} a.c'),
     (r'cl /IC:\Qcase\inc a.c', f'cl {MARKER} a.c'),
+    (r'PATH=C:\Users\Qmary Qann;C:\Qcase', f'PATH={MARKER};{MARKER}'),
+    (r'old=C:\a.dll new=C:\b.dll', f'old={MARKER}={MARKER}'),
+    ('/home/Qmary Qann:/home/Qacme', f'{MARKER}:{MARKER}'), (r'C:\a.dll (C:\b.dll)', f'{MARKER} ({MARKER})'),
+    (r'C:\Users\Qmary Qann=https://example.com/a', f'{MARKER}=https://example.com/a'),
+    # Lines of a diff.
+    ('+git+ssh://srv/Qacme/x', f'+{MARKER}'), ('-hg+http://srv/Qacme', f'-{MARKER}'),
+    ('+https://[REDACTED]@srv/Qacme', '+[CREDENTIAL URL REDACTED]'),
+    ('+https://example.com/a', '+https://example.com/a'),
+    ('-https://example.com/a', '-https://example.com/a'),
+    ('-uhttps://example.com/a', '-uhttps://example.com/a'),
+    ('-https://[REDACTED]@srv/Qacme', '-[CREDENTIAL URL REDACTED]'), ('-Is:/Qacme', f'-I{MARKER}'),
     ('cannot open /Qacme twice', f'cannot open {MARKER} twice'),
     ('<b>x</b> and </Qacme case/x>', f'<b>x</b> and <{MARKER}>'),
     ('ld --out=/Qcase/Qacme.so ok', f'ld --out={MARKER} ok'),
@@ -294,8 +305,8 @@ def test_a_local_report_removes_every_word_that_the_old_patterns_removed():
     rng = random.Random(1015)
     glued = ['\\', '/', '\\\\', '//', '-I/', '-LC:\\', '/IC:\\', 'x\\', 'x/', 'C:\\ ', 'x../', ')/', '\\/',
              '/-', '/_']
-    apart = [' '] * 4 + ['  ', '\t', '\n', ', ', ': ', '; ', ' (', ' "', '" ', ' <',
-                         '> ']  # `newer=C:\\x` keeps `newer=`, which the old patterns ate
+    apart = [' '] * 4 + ['  ', '\t', '\n', ', ', ': ', '; ', ' (', ' "', '" ', ' <', '> ', '=', ';', ' new=',
+             '|', '(', ',', ':', '-', '+']
     between = [' '] * 6 + ['\t', '  ', '.', ', ', ': ', '; ', ' (', ') ', "'", '"', ' "', '" ', ' <', '> ',
                            '|', '`', '=', '-', ' - ', '\n', '\u00a0', ',', '!', '+']
     for _ in range(40_000):

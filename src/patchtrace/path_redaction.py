@@ -51,12 +51,12 @@ _SWITCH = (r'(?:[a-z?](?=[\s,;)\]}"`|]|\'(?!\w)|\Z)'
            r'(?::[\w,]{1,32}|-)?(?="|[,;:.)\]}\'`|]{0,4}(?:\s|\Z)))')
 _DRIVE = r'[a-z]:'
 # What `redact_credentials` leaves of `https://bob:pw@host/x`.
-_LOGIN = r'(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,30}://\[REDACTED\]@'
+_LOGIN = r'(?<![a-z0-9])[a-z][a-z0-9+.-]{0,30}://\[REDACTED\]@'
 # Addresses of files and hosts. The `//` of any other scheme counts too (`shared`), only its name stays.
 _SCHEME = (r'(?:(?:[a-z][a-z0-9.-]{0,30}(?:\+[a-z0-9.-]{1,30}){1,4}|file|smb|cifs|nfs|afp|ssh|sftp|scp|davs?'
            r'|rsync|svn|tftp|ldaps?|s3|vscode):[\\/]{1,5})')
 _ROOTS = {
-    'url': rf'(?<![a-z0-9+.-]){_SCHEME}(?:{_DRIVE}[\\/]{{1,4}})?{_NEXT}',
+    'url': rf'(?<![a-z0-9]){_SCHEME}(?:{_DRIVE}[\\/]{{1,4}})?{_NEXT}',
     'scp': r'(?<![\w.@-])[\w.-]{1,64}@[\w.-]{1,255}:(?=[~/]|[\w.-]{1,128}/)',
     'encoded': r'(?<![a-z])(?:[a-z](?::|%3A)(?:%5C|%2F)|file(?::|%3A)%2F)',
     # `\\server`, `\\?\C:\`, `\??\C:\`
@@ -81,8 +81,9 @@ _ROOTS = {
     'posix': (rf'(?<![\w/<])(?<![0-9]%)(?:(?<!\.)|(?=/(?!\.)))/(?!{_SWITCH}){_NAME}'),
 }
 # `-I/home/x`, `--sysroot~/x`: the switch stays, the path starts behind it. `/IC:\x` is a word that starts
-# with a slash.
-_FLAG = (rf'(?<![\w-])-{{1,2}}[a-z][\w-]{{0,40}}?(?=/[\w.$@~]|{_DRIVE}[\\/]|\\\\|\\\w{{2,64}}\\'
+# with a slash. The `s:/` of `-https://x`, a removed line of a diff, is no drive.
+_FLAG = (r'(?<![\w-])-{1,2}(?=[a-z])(?:(?!(?:h(?:tt|xx)ps?|ftps?|wss?|git)://)[\w-]){1,41}?'
+         rf'(?=/[\w.$@~]|{_DRIVE}[\\/]|\\\\|\\\w{{2,64}}\\'
          r'|[~%$][\w{}():%]{0,64}[\\/]|\.{1,2}[\\/]'
          r'|(?:file|smb):)')
 _BEHIND_FLAG = re.compile(r'(?i)[a-z]{1,8}:[\\/]+|(?s:.)')
@@ -124,6 +125,8 @@ _WORD = {False: re.compile(rf'[^ \t<>"{_LINE}]*+'),
          True: re.compile(rf'(?:\\[ ](?=\S)|[^ \t<>"{_LINE}])*+')}  # a slash path: `a\ b/c`
 _LEAD = re.compile(r'[ \t]{0,4}')  # of `C:\ Contoso\x`, see `_NEAR`
 _SPACES = re.compile(r'[ \t]+(?=[^\s<>"\\/]*+[\\/])')
+# The word right before the next path or address: ` Lee` of `C:\Users\Ann Lee;D:\x`.
+_GLUED = re.compile(r'''[ \t]+[^\s<>"'\\/]*\w(?=[^\s\w<>"'\\/]*\Z)''')
 _LAST = {'\\': re.compile(r'(?s).*\S\\'), '/': re.compile(r'(?s).*[^\s/*<]/(?![=*/])'),
          '\\/': re.compile(r'(?s).*(?:\S\\|[^\s/*<]/(?![=*/]))')}
 _POSITION = re.compile(r'(?::[0-9]{1,7}){1,3}\Z')
@@ -197,6 +200,8 @@ def _local_end(text: str, begin: int, body: int, line: _Line) -> int:
         end = word.match(text, last.end(), cut).end()
     while spaces := _SPACES.match(text, end, cut):
         end = word.match(text, spaces.end(), cut).end()
+    if cut < len(text) and (glued := _GLUED.match(text, end, cut)):
+        return glued.end()
     end = _trimmed(text, body, end)
     position = _POSITION.search(text, max(body, end - 24), end)
     return position.start() if position else end
