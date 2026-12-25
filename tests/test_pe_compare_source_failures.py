@@ -134,7 +134,7 @@ def test_unreadable_certificate_table_is_not_a_removed_signature(tmp_path):
     struct.pack_into('<I', bad, info['cert_off'], 0xFFFFFF)  # WIN_CERTIFICATE length past the table
     found = by_field(compare_metadata(meta(tmp_path, data), meta(tmp_path, bytes(bad), 'b.bin')))
     assert statuses(found, SIGNATURE) == {'unavailable'}
-    assert found['Signature (embedded)'].newer == ''
+    assert found['Signature (embedded)'].newer == 'Signature present, structure unreadable'
 
 
 def test_unreadable_signature_structure(tmp_path):
