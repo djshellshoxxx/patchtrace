@@ -63,6 +63,11 @@ def _collect_qt_garbage(request):
         gc.collect()
 
 
+def pytest_collection_finish():
+    """Each of those collections walks every live object, and the collected suite is 880,000 of them (1 s per Qt test).
+    They live until the end of the run anyway, so take them out of the collector's sight once."""
+    gc.collect()
+    gc.freeze()
 
 
 def pytest_addoption(parser):
