@@ -91,7 +91,8 @@ KEPT = [
     'www.example.org/a/b.html', 'n /= 2 and m /= n', 'read/write access to TCP/IP and/or N/A', 'built with /GS /O2 /W4 /DYNAMICBASE and /guard:cf', r'the regex \bfoo\b and \d+',
     'x = a / b; /* note */ y // comment', 'a</b> closes </i>', '1/2 of 10/12/2024', 'the ratio is 3:/ or so', 'C:\\ is the drive',
     r'the text ends in \r\n or \x41', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion', 'HKCU:\\Software\\Classes\\CLSID',
-    r'\Registry\Machine\System\CurrentControlSet', r'runs as NT AUTHORITY\SYSTEM', 'a::operator/ and a::operator/=(b)',
+    r'\Registry\Machine\System\CurrentControlSet', r'sets HKLM\Software\x:y=1, then HKCR\CLSID\{0A-1B}\InprocServer32',
+    r'"HKLM\\Software\\x" and HKLM:\\Software\\x and \BaseNamedObjects\Global\a:b', r'runs as NT AUTHORITY\SYSTEM', 'a::operator/ and a::operator/=(b)',
     'std::vector<int>::~vector', '100%/50% of $5/unit', '+/- 3 bytes', 'I/O error', 'error:\\n second', 'application/json',
     'KERNEL32.DLL!CreateFileW+0x10', '~5 of 10', '.../... and ...', 'the C: drive', 's:// is no scheme', '-/-', 'a // b',
     r'overflow with \x41\x41\x41\x41 in the header', r'checks the magic \x7fELF\x02\x01 first',
@@ -349,6 +350,90 @@ def test_a_local_path_ends_at_the_first_space_after_the_last_separator_on_its_li
         assert is_local(written, 'see ', path if rest else 'x', (rest or stays) + '\nnext/line'), (path, written)
 
 
+KEYS = {'run': r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Updater', 'spaced': r'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion',
+        'drive': r'HKLM:\SYSTEM\CurrentControlSet\Services\qx\ImagePath', 'escaped': r'HKLM\\Software\\Qx\\Path',
+        'provider': r'Registry::HKEY_LOCAL_MACHINE\Software\Qx', 'native': r'\Registry\Machine\System\Qx', 'object': r'\BaseNamedObjects\Global\Qx'}
+
+
+@pytest.mark.parametrize('strict', [False, True], ids=['local', 'share'])
+@pytest.mark.parametrize('key', KEYS.values(), ids=KEYS)
+def test_a_path_joined_to_a_registry_key_or_object_name_is_removed_and_the_key_stays(key, strict):
+    rng, made = random.Random(key), itertools.count()
+    for root in BACKSLASH + SLASH:
+        for join in ('=', ':', ',', ';', '(', '="', "='", '=[', '->', '|', ' = ', ' '):
+            path = generated(rng, lambda: f'Qw{next(made)}z', root)
+            written = redact_paths(f'sets {key}{join}{path}', strict=strict)
+            assert written.startswith(f'sets {key}{join}'), (key, join, path, written)
+            assert re.findall('Qw[0-9]+z', written) == ([] if strict else re.findall('Qw[0-9]+z', may_stay(path))), (
+                key, join, path, written)
+    for root in ('C:\\', 'd:/', '\\??\\C:\\', '%APPDATA%\\', '\\\\srv\\', '~/'):  # a file name as the name of a value or an object
+        path = root + 'Qmary\\Qcase\\Qacme.exe'
+        written = redact_paths(f'sets {key}\\{path} to 1', strict=strict)
+        assert re.fullmatch(re.escape(f'sets {key}') + r'\\?' + re.escape(MARKER) + ('' if strict else ' to 1'), written), written
+
+
+@pytest.mark.parametrize('label', ['token: ', 'token=', 'token = "', "token='", 'api_key=', 'password: ', 'secret = ', '--token ', 'bearer ',
+                                   'authorization: ', 'Authorization: Bearer ', 'Cookie: a=', 'Cookie: a=b; c=', 'password=x;token: '])
+@pytest.mark.parametrize('strict', [False, True], ids=['local', 'share'])
+def test_no_part_of_a_path_behind_a_credential_label_stays(label, strict):
+    """The credential rule takes one word. It must not take the start of a path and leave the rest."""
+    rng, made = random.Random(label), itertools.count()
+    quote = label[-1] if label[-1] in '"\'' else ''
+    for root in BACKSLASH + SLASH:
+        for after in ('', ' now'):
+            path = generated(rng, lambda: f'Qw{next(made)}z', root)
+            written = _redact(f'uses {label}{path}{quote}{after}', strict=strict)
+            stays = '' if strict or quote else may_stay(path)
+            assert set(re.findall('Qw[0-9]+z', written)) <= set(re.findall('Qw[0-9]+z', stays)), (label + path, written)
+            assert written.startswith('uses ') and 'REDACTED]' in written
+            if not strict or quote:
+                assert written.endswith(after)
+
+
+@pytest.mark.parametrize('text, hidden', [
+    (r'C:\my docs\token: hunter2secret', 'hunter2secret'), (r'token: C:\my docs\token: hunter2secret', 'hunter2secret'),
+    (r'token: C:\my docs\x --password hunter2secret', 'hunter2secret'),
+    (r'authorization: C:\my docs\Cookie: a=hunter2secret', 'hunter2secret'), ("password='correct horse /battery hunter2secret' x", 'hunter2secret'),
+    ("..\\Qmary/ hunter2secret token=Qw3z/ 'Qw4z/", 'hunter2secret'), ("C:\\x 'hunter2secretpassword='Qw3z) y/", 'hunter2secret'),
+    ('token: C:/my docs/--token hunter2secret  x', 'hunter2secret'), ('Cookie: a=bC:/x y Cookie: a=c/; hunter2secret', 'hunter2secret'),
+    ('token: C:/my docs/password=ab\\--token hunter2secret', 'hunter2secret'),
+    ('token: C:/my docs/api_key: ab/Cookie: a=hunter2secret', 'hunter2secret'),
+    ('token: "abc"/qw2z \'hunter2secret\\', 'hunter2secret'), ('--password abC:/x/Cookie: a=hunter2secret', 'hunter2secret'), ('api_key=/srv/a b/password=hunter2secret now', 'hunter2secret'),
+    ('https://bob:hunter2secret@srv/Qacme case/x', 'hunter2secret'), ('ssh://bob:hunter2secret@srv/Qacme case/x', 'hunter2secret')])
+def test_a_path_does_not_hide_a_credential_label_from_its_rule(text, hidden):
+    assert hidden not in _redact(text) and hidden not in _redact(text, strict=True)
+
+
+@pytest.mark.parametrize('strict', [False, True], ids=['local', 'share'])
+def test_a_quoted_folder_name_inside_a_path_is_a_part_of_it(strict):
+    """`cd C:\\"Contoso Ltd"\\x`: the shells need the quotes only around the name with the space."""
+    rng, made = random.Random(20261226), itertools.count()
+
+    def name() -> str:
+        words = ' '.join(f'Qw{next(made)}z' for _ in range(rng.randint(1, 4)))
+        quote = rng.choice('"\'') if ' ' in words else rng.choice(['"', "'", ''])
+        return quote + words + quote
+    for root in BACKSLASH + SLASH:
+        for _ in range(20):
+            separator = '\\' if '\\' in root else '/'
+            path = root + ''.join(name() + separator for _ in range(rng.randint(1, 4))) + 'x.dll'
+            for before, after in (('copy to ', ' now'), ('older=', '; newer=3'), ('(from ', ') today')):
+                written = redact_paths(before + path + after, strict=strict)
+                assert written == before + MARKER + ('' if strict else after), (before + path + after, written)
+            last = root + name()
+            written = redact_paths(f'copy to {last} now', strict=strict)
+            assert written == f'copy to {MARKER}' + ('' if strict else ' now'), (last, written)
+
+
+@pytest.mark.parametrize('text', [
+    'https://a.org/x?f=file:///home/Qmary/y', 'https://a.org/x?f=file%3A%2F%2F%2Fhome%2FQmary', 'http://localhost:8080/?p=~/Qacme/y',
+    'https://a.org/x,/home/Qmary/y', '(https://a.org/x),/home/Qmary/y', 'a.com/C:/Users/Qmary/x', 'https://a.org/x?f=%7E%2FQacme'])
+def test_a_home_directory_in_a_web_address_is_removed(text):
+    for strict in (False, True):
+        written = redact_paths(text, strict=strict)
+        assert leaks(written) == [] and MARKER in written and ('a.org' in written or 'localhost' in written or 'a.com' in written)
+
+
 def base_rule(text: str) -> str:
     """The two path patterns of commit 101c85b2. They ate web addresses too. No removed path may come back."""
     text = re.sub(r'(?i)(?:[a-z]:[\\/]|\\\\)[^\s<>"\']*(?:[ \t]+[^\s<>"\'\\/]*[\\/][^\s<>"\']*)*', MARKER,
@@ -358,7 +443,7 @@ def base_rule(text: str) -> str:
 
 def test_a_local_report_removes_every_word_that_the_old_patterns_removed():
     rng = random.Random(1015)
-    glued = ['\\', '/', '\\\\', '//', '-I/', '-LC:\\', '/IC:\\', 'x\\', 'x/', 'C:\\ ', 'x../', ')/', '\\/',
+    glued = ['HKLM\\a\\b=C:\\', 'HKCU\\a:/', '\\BaseNamedObjects\\C:\\', 'HKLM\\a=\\\\', '\\', '/', '\\\\', '//', '-I/', '-LC:\\', '/IC:\\', 'x\\', 'x/', 'C:\\ ', 'x../', ')/', '\\/',
              '/-', '/_', './.', '../.', '.\\.', '..\\.', './..', 'x./.', '-I//', '-L//', '/.', '\\\\.', 'C:\\.',
              '\\\\\u2018', 'C:\\\u201c', '/(', '/)', '/]', '/}', '/=', '/:', '/;', '/,', '/?', '/*', '/|', '/&', 'C:\\|', '\\\\|', '/~', '/#']
     apart = [' '] * 4 + ['  ', '\t', '\n', ', ', ': ', '; ', ' (', ' "', '" ', ' <', '> ', '=', ';', ' new=',

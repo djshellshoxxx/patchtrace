@@ -217,6 +217,7 @@ only name a credential. Behind the name of a flag (`--token : x`) only the first
 | a number of up to 5 digits, a hexadecimal one, `NULL`, `none`, `true`, `false`; a CVE, CWE or KB id; a `FUN_`, `DAT_` ... name | `token = 0x3e7` | `token`, `authorization` |
 | a sentence: a word of letters, then a space and more text; behind `authorization:` the next word must not hold a digit and 8 characters | `The access token: the process token ...` | `token:`, `authorization:`; in a string literal of code all labels |
 | an ordinary word behind `bearer` or a scheme | `bearer tokens are checked` | all |
+| behind `Cookie:` a value without `=`: a word without a digit, or what follows a comma | `cookie: the value is random` | all |
 | a C statement, outside string literals and comments: the names of a decompiler, a cast, a dereference, a call, a keyword, or an assignment that ends in `;` or, at the end of its line, in an operator | `password = param_2;`, `token: iVar1 = 0;` | `code` |
 
 Everything else in code stays byte for byte. `tests/test_report_credentials.py` generates labels, separators, secrets, remarks
@@ -242,6 +243,9 @@ these: the end of the line, a `"`, `“`, `”`, `«` or `»`, a backtick, `<`, 
 registry key or escape run. One that stands alone between spaces does not count (`1 / 2`, the `\` of a continued shell line).
 The next path starts at one of the starts below behind a space, a quote or one of `( [ { < > = : , ; |`.
 
+Quotes that a shell needs around one name directly behind a separator belong to the path (2026-12-25):
+`C:\"Contoso Ltd"\x.dll` and `~/'Contoso Ltd'/x` go whole, in both profiles.
+
 **What can stay of a path in a `local` report**: of an unquoted path the words after that first space, and nothing before it.
 
 - Of a last name with spaces its later words: `C:\Clients\Contoso Legal Ltd` leaves `Legal Ltd`, `/home/Ann Lee` leaves `Lee`.
@@ -252,7 +256,12 @@ One word that is joined to the next path or web address goes as well: `C:\Users\
 `old=C:\a.dll new=C:\b.dll` loses `new`. The patterns before A-8 removed that word too.
 `tests/test_report_paths.py` generates paths with natural names, with one kind of separator or both, in many sentences and
 behind many switches, and compares the whole text with this rule, for both profiles. It also mixes roots, separators and
-punctuation freely and proves that no word that the patterns before A-8 removed comes back.
+punctuation freely, registry keys with a path joined to them included, and compares with the patterns before A-8: no word
+that they removed comes back.
+
+**A path behind a credential label** (2026-12-25). The credential rules run first and take one word as the value, which is
+only the start of `token: C:\Users\Ann Lee\key.txt`. A hidden value that holds the start of a path therefore ends where the
+path ends, or where the value of a label inside that path ends.
 
 **Starts.** Drive (`C:\`, `C:/`, `C:x\y`), UNC (`\\server`, `//server/share`), `\\?\`, `\??\`, `\Users\...`,
 `\Device\HarddiskVolumeN\...` and any other `\Name\name`, any `/name`, `~/`, `~user/`, `./`, `../`, environment forms
@@ -267,9 +276,12 @@ is a path, `-https://host/x` a web address).
 **Not a path, so it stays:** a web address (`http`, `https`, `hxxp`, `ftp`, `ws`, `git`, or a host name with a public
 suffix), a registry key, an NT object or account name, a run of byte or character escapes (`\x41\x42`, `\u0041`, `\0\0`,
 `\r\n`), a one-letter switch or one of a closed list of Microsoft tool switches (`/GS`, `/O2`, `/guard:cf`), `</b>`,
-`n /= 2`, `and/or`, a `/` with a quote directly behind it (`` `a`/`b` ``), any other root with its closing quote directly
-behind it (`` `C:\` ``). A drive path or a home directory inside a web address is removed; in `local` the address before it
-stays, and of an encoded one also the next parameters.
+`n /= 2`, `and/or`, a `/` between two quoted words (`` `a`/`b` ``), any other root with its closing quote directly
+behind it (`` `C:\` ``). Inside a web address a drive path is removed, a home directory behind `=`, `,`, `;`, `(` or `)`, and
+`~/` or `file:` behind `=`, also percent-encoded; in `local` the address before it stays, and of an encoded one also the next
+parameters. A path that is joined to a registry key or an object name is removed and the key stays
+(`HKCU\...\Run\Updater=C:\Users\...`, `...\Layers\C:\Users\...`): behind a backslash of the key a drive, `\\server`, `\??\`, `~/`
+or an environment form, behind other punctuation each of the starts above.
 
 **Limits, stated instead of hidden:**
 
@@ -282,6 +294,7 @@ stays, and of an encoded one also the next parameters.
   with `\` from the capitalised words before the first separator or from the opening quote; with `/` only when a file with
   an extension follows on the line. Lower-case words directly before an unquoted relative path can stay (`see contoso
   legal\case x` leaves `contoso`), and so does a relative `/` path without an extension.
+- In `share` a relative path that is joined to a registry key (`HKCU\...\Run\x=Contoso\y.dll`) reads as a part of the key.
 - After a drive letter an escape is a path (`C:\x41\x42`). A line number after a path stays (`:12:5`), a symbol after `!` goes.
 - A file name or a project name without a separator is not a path and stays.
 

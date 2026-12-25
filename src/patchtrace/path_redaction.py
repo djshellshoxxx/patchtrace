@@ -9,23 +9,31 @@ end is a rule:
   `/` on the line that comes before a quote, `<`, `>`, `|` and the start of the next path or address. One that
   stands alone between spaces does not count.
 
-Web addresses, registry keys, object manager names and runs of byte or character escapes are not paths.
+In both, quotes that a shell needs around one folder name (`C:\\"Contoso Ltd"\\x`) are a part of the path.
+
+Web addresses, registry keys, object manager names and runs of byte or character escapes are not paths. A path
+inside or joined to one of the first three is.
 
 Linear on any input: repeats are bounded or possessive, and what is searched ahead is remembered."""
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 MARKER = '[PATH REDACTED]'
 LOGIN_MARKER = '[CREDENTIAL URL REDACTED]'
 
 _LINE = '\\n\\r\\x0b\\x0c\\x1c-\\x1e\\x85\\u2028\\u2029'
 _OPEN = r'(?![`\u2018\u2019\u201c\u201d\u00ab\u00bb](?!\w))'  # `C:\` in quotes has no name behind it
-_NEXT = _OPEN + r'(?=[^\s<>"\'\\/])'  # a root counts only when a name follows it: `C:\ is the drive` stays
-_NEAR = _OPEN + r'(?=[^\s<>"\'\\/]|[ \t]{1,4}[^\s<>"\'\\/]{1,255}[\\/])'  # `C:\ Contoso\x`
+# Quotes around one name of a path, directly behind a separator: `"Contoso Ltd"` of `C:\"Contoso Ltd"\x`.
+_QUOTED = '(?:' + '|'.join(rf'{q}[\w.$~%(][^{q}{_LINE}]{{0,254}}{q}(?=[\\/\s,;:.)]|\Z)' for q in '"\'') + ')'
+# A root counts only when a name follows it: `C:\ is the drive` stays.
+_NEXT = rf'(?:{_OPEN}(?=[^\s<>"\'\\/])|(?={_QUOTED}))'
+_NEAR = rf'(?:{_OPEN}(?=[^\s<>"\'\\/]|[ \t]{{1,4}}[^\s<>"\'\\/]{{1,255}}[\\/])|(?={_QUOTED}))'  # `C:\ Contoso\x`
 # After a slash, which prose uses too: a letter or a digit before the next space, not `n /= 2`, `../..`, and no
 # quote directly behind it (`a`/`b`).
-_NAME = r'(?![`\u2018\u2019\u201c\u201d\u00ab\u00bb])(?=[^\s\w<>"\']{0,8}\w)'
+_NAME = (r'(?:(?![`\u2018\u2019\u201c\u201d\u00ab\u00bb])(?=[^\s\w<>"\']{0,8}\w)'
+         rf'|(?<!["\']/)(?<!["\']//)(?={_QUOTED}))')  # not `"a"/"b"`
 _WEB = r'''(?:h(?:tt|xx)ps?|(?<![a-z])(?:ftps?|wss?|git))(?:\[:\]|:)//[^\s<>"'`|\\\u201c\u201d]{0,8192}'''
 _HOST = (r'(?<![\w.@\\/%-])(?:[a-z0-9-]{1,63}\.){1,8}(?:com|org|net|io|gov|mil|edu|int|dev|app|info|eu|uk|de|fr|nl|ch|at|us|ca|au|jp|cn|ru'
          r'''|in|br|it|es|pl|se|no|example|invalid|test)(?::[0-9]{1,5})?/(?!/)[^\s<>"'`|\\\u201c\u201d]{0,8192}''')
@@ -84,6 +92,15 @@ _FORMS = {
     'posix': (r'(?<![\w/<])(?<![0-9]%)', rf'/(?!{_SWITCH}){_NAME}'),
 }
 _ROOTS = {name: before + form for name, (before, form) in _FORMS.items()}
+# A path that is joined to a registry key or an object name: `...\Run\x=C:\y`, `...\Layers\C:\y`. A backslash is
+# the separator of the key itself, so a root that starts with one counts only behind other punctuation.
+_IN_KEY = re.compile('(?i)' + '|'.join([
+    f'(?P<web>{_WEB}|{_HOST})', r'(?:\\\?\?\\|\\{3,8})' + _NEAR,
+    rf"(?<=\\)(?:{_FORMS['env'][1]}|{_FORMS['home'][1]})",
+    *(r"(?<=[=:,;(\[{'])" + form if name in ('unc', 'rooted') else before + form
+      for name, (before, form) in _FORMS.items() if name not in ('glued', 'tag'))]))
+_KEY_HEAD = re.compile(r'[^\\]*\\+')
+_MAY_START = re.compile(r'(?<![A-Za-z])|(?=\W)|(?=[A-Z]:)')  # where a root of `_IN_KEY` can be, to try only there
 # `-I/home/x`, `--sysroot~/x`: the switch stays, the path starts behind it. `/IC:\x` is a word that starts
 # with a slash. `--limit/--offset` are two switches. The `s:/` of `-https://x`, a removed line of a diff, is no drive.
 _FLAG = (r'(?<![\w-])-{1,2}(?=[a-z])(?:(?!(?:h(?:tt|xx)ps?|ftps?|wss?|git)://)[\w-]){1,41}?'
@@ -114,19 +131,22 @@ _START = {False: _compile(_FIRST, _ROOTS), True: _compile(_FIRST, {**_ROOTS, **_
 # Where a local path ends at the latest: the next thing with a start of its own. A host name without a scheme
 # does not count, because `Contoso Acme.com/x` is a folder name as well.
 _CUT = re.compile(r'(?i)(?<![^\s"\'`(\[{<>=:,;|\u2018\u2019\u201c\u201d\u00ab\u00bb])'
-                  r'(?<![\\/][a-z]:)(?<!\w[\'\u2019])(?:'
+                  r'(?<![\\/][a-z]:)(?<![\w.)!&+-]["\'\u2019])(?:'
                   + '|'.join([_LOGIN, _WEB, r'www\.', _REGISTRY, _ESCAPES,
                               *(rf'(?<!:){form}' if name == 'rooted' else form
                                 for name, form in _ROOTS.items() if name != 'glued')]) + ')')
 _WHOLE_WEB = re.compile(r'(?i)(?:h(?:tt|xx)ps?|ftps?|wss?|git)://[^\s<>"\']*')
 _LOCAL_IN_WEB = re.compile(r'(?i)(?<![a-z])[a-z](?::|%3A)(?:[\\/]|%5C|%2F)'
-                           r'|(?<==)(?:/|%2F)(?:home|Users)(?:/|%2F)')
+                           r'|(?<==)(?:~|%7E|file(?::|%3A))(?:/|%2F)'
+                           r'|(?<=[=,;()])(?:/|%2F)(?:home|Users)(?:/|%2F)')
 _FILE = re.compile(rf'(?i)(?P<web>{_WEB}|{_HOST})'
                    r'|(?<=[^\s/<])/[^\s/\\<>"|]{0,128}\.[0-9]?[a-z][a-z0-9]{0,7}(?![\w-])')
+_PARAMETER = re.compile(r'[^\s&#;<>"\']*')
 _END_OF_LINE = re.compile(f'[{_LINE}]')
 _STOP = re.compile(rf'[{_LINE}<>"`|\u201c\u201d\u00ab\u00bb]')  # no name goes on behind one of these
-_WORD = {False: re.compile(rf'[^ \t<>"{_LINE}]*+'),
-         True: re.compile(rf'(?:\\[ ](?=\S)|[^ \t<>"{_LINE}])*+')}  # a slash path: `a\ b/c`
+_NAME_IN_QUOTES = re.compile(_QUOTED)
+_WORD = {False: re.compile(rf'(?:(?<=[\\/]){_QUOTED}|[^ \t<>"{_LINE}])*+'),
+         True: re.compile(rf'(?:(?<=[\\/]){_QUOTED}|\\[ ](?=\S)|[^ \t<>"{_LINE}])*+')}  # a slash path: `a\ b/c`
 _LEAD = re.compile(r'[ \t]{0,4}')  # of `C:\ Contoso\x`, see `_NEAR`
 _SPACES = re.compile(r'[ \t]+(?![\\/](?:[ \t]|\Z))(?=[^\s<>"\\/]*+[\\/])')
 # The word right before the next path or address: ` Lee` of `C:\Users\Ann Lee;D:\x`.
@@ -170,6 +190,8 @@ class _Line:
         if opener not in self.closers or not opener:
             return -1
         end, found = self.end(begin), self.closers[opener](begin)
+        while found < end and self.text[found - 1] in '\\/' and (name := _NAME_IN_QUOTES.match(self.text, found)):
+            found = self.closers[opener](name.end())
         if found >= end:
             return -1
         if last and opener in "'\u2018":
@@ -196,51 +218,56 @@ def _local_end(text: str, begin: int, body: int, line: _Line) -> int:
     cut = max(line.cut(body + 1), body + 1)
     word = _WORD['/' in text[begin:body]]
     end = word.match(text, _LEAD.match(text, body).end(), cut).end()
-    stop = min(line.stop(end), cut)
-    if last := _LAST.match(text, end, stop):
+    while last := _LAST.match(text, end, min(line.stop(end), cut)):  # again behind a name in quotes
         end = word.match(text, last.end(), cut).end()
     while spaces := _SPACES.match(text, end, cut):
         end = word.match(text, spaces.end(), cut).end()
     if cut < len(text) and (glued := _GLUED.match(text, end, cut)):
         return glued.end()
-    end = _trimmed(text, body, end)
+    if text[end - 1] != "'" or text[body:end].count("'") % 2:  # the quote behind the last name belongs to it
+        end = _trimmed(text, body, end)
     position = _POSITION.search(text, max(body, end - 24), end)
     return position.start() if position else end
 
 
-def redact_paths(text: str, marker: str = MARKER, *, strict: bool = False) -> str:
-    """`text` with `marker` for every local path and `LOGIN_MARKER` for an address that held a credential.
+def _joined(text: str, begin: int, end: int) -> re.Match | None:
+    """The first path or web address in the registry key or object name at `begin`."""
+    places = _MAY_START.finditer(text, _KEY_HEAD.match(text, begin).end(), end)
+    return next(filter(None, (_IN_KEY.match(text, place.start()) for place in places if place.start() < end)), None)
 
-    `strict` is for a report that leaves the analyst's hands: an unquoted path takes the rest of its line, and
-    relative paths with separators (`Contoso\\case\\x.dll`, `src/net/x.c`) go as well."""
+
+def path_spans(text: str, *, strict: bool = False) -> Iterator[tuple[int, int, bool]]:
+    """Begin and end of what `redact_paths` replaces, and whether it is an address that held a credential."""
     if '\\' not in text and '/' not in text and '%' not in text:
-        return text
+        return
     start, line = _START[strict], _Line(text)
-    out: list[str] = []
-    done = at = 0
+    at = 0
     while match := start.search(text, at):
         begin, body = match.span()
         kind = match.lastgroup
-        shown = marker
         if kind == 'login':
-            shown, address = LOGIN_MARKER, _WHOLE_WEB.match(text, begin)
+            address = _WHOLE_WEB.match(text, begin)
             if address and not _LOCAL_IN_WEB.search(text, body, address.end()):
-                end = max(_trimmed(text, body, address.end()), body)
-                out += text[done:begin], shown
-                done = at = end
+                at = max(_trimmed(text, body, address.end()), body)
+                yield begin, at, True
                 continue
         elif kind == 'web':
-            local = _LOCAL_IN_WEB.search(text, begin + 8, body + 1)  # the address ends before a backslash
+            local = _LOCAL_IN_WEB.search(text, begin, body + 1)  # the address ends before a backslash
             if not local:
                 at = body
                 continue
             begin, body = local.span()
             if '%' in local.group() and not strict:  # an encoded path is one parameter of the address
-                end = re.compile(r'[^\s&#;<>"\']*').match(text, body).end()
-                out += text[done:begin], marker
-                done = at = end
+                at = _PARAMETER.match(text, body).end()
+                yield begin, at, False
                 continue
-        elif kind in ('registry', 'escape'):
+        elif kind == 'registry':
+            found = _joined(text, begin, body)
+            if not found or found.lastgroup == 'web':  # the address has its own rule
+                at = found.start() if found else body
+                continue
+            begin, body = found.span()
+        elif kind == 'escape':
             at = body
             continue
         elif kind == 'flag':
@@ -251,8 +278,20 @@ def redact_paths(text: str, marker: str = MARKER, *, strict: bool = False) -> st
         end = line.closing(begin, strict)
         if end < 0:
             end = line.end(body) if strict else _local_end(text, begin, body, line)
-        out += text[done:begin], shown
-        done = at = max(end, body)
+        at = max(end, body)
+        yield begin, at, kind == 'login'
+
+
+def redact_paths(text: str, marker: str = MARKER, *, strict: bool = False) -> str:
+    """`text` with `marker` for every local path and `LOGIN_MARKER` for an address that held a credential.
+
+    `strict` is for a report that leaves the analyst's hands: an unquoted path takes the rest of its line, and
+    relative paths with separators (`Contoso\\case\\x.dll`, `src/net/x.c`) go as well."""
+    out: list[str] = []
+    done = 0
+    for begin, end, login in path_spans(text, strict=strict):
+        out += text[done:begin], LOGIN_MARKER if login else marker
+        done = end
     return ''.join(out) + text[done:] if out else text
 
 
