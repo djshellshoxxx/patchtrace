@@ -98,17 +98,26 @@ hits). The coverage reason says what is missing and how much:
   wherever a name is lost. A name pointer that was changed to other readable bytes cannot be noticed.
 - **Tool output.** A tool run that kept only part of its output is `truncated` (`SourceSpec.partial`), also when the
   stored rows are all indexed. A string of which the evidence stores only a prefix is a cut document (question 9).
+- **Advisories and CVE records.** Their documents keep 64 KiB of text each, and one that was longer is a cut
+  document. The KB numbers of an advisory are read from its whole text before the cut, so a `kb` document
+  exists for each of them. Only markup is removed: a tag, a comment or a declaration. `< 1.5 and >`,
+  `<https://...>` and `<KB5012345>` stay text; an attribute of a tag (a link target) is markup and is not
+  indexed. When a stored advisory file or record could not be used, the group is `truncated`
+  (`SourceSpec.partial`) and the number is part of the inputs. Residual: a stored CVE record keeps the first
+  64 products and references per provider and does not say when there were more, so the search cannot say it
+  either.
+- **Raw entries** of a form without a text field that the reader knows are a gap; an empty string is not.
 - **Raw strings** are indexed whole, up to the field limit of 64 KiB; before, everything after 256 characters was
   dropped without a word. The title stays the first 256 characters. The secret check covers all text that is
   indexed, in overlapping windows, and a match redacts the whole string.
 - **Signatures** (`doc.extra`) keep 4,096 characters instead of 200, because `in:signature` searches them.
 - The panel names the incomplete groups (Q6b) when nothing else is missing.
 
-The reason is stored in the segment (`meta.gaps`, at most 160 characters, fixed texts and counts, no text of the
-project). Segments are derived files that are named by a digest over the builder version, so nothing migrates:
-builder version 2, raw reader 3, PE inputs 2, tool inputs 2 and function inputs 2 (whether the code was cut is part
-of the inputs) give new file names, and an older release keeps using its own files. `search/1` is unchanged: the
-status `truncated` and the reason exist since the first version.
+The reason is stored in the segment (`meta.gaps`, at most 160 characters, fixed texts and counts, no text of
+the project). Segments are derived files that are named by a digest over the builder version, so nothing
+migrates: builder version 2, raw reader 3, PE inputs 2, tool inputs 2, advisory inputs 2 and function inputs 2
+(whether the code was cut is part of the inputs) give new file names, and an older release keeps using its own
+files. `search/1` is unchanged: the status `truncated` and the reason exist since the first version.
 
 ## Saved and recent workflow amendment (2026-11-18)
 

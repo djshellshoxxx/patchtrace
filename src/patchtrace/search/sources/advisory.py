@@ -2,8 +2,9 @@
 
 Both stores are read through ports (`AdvisoryStore.advisories()` has the `AdvisoryPort` shape), once, on the GUI
 thread. Every revision stays indexed: a superseded advisory or an older snapshot is flagged in `extra`, never
-dropped. Vendor and database text is an untrusted claim: tags are stripped, each document is capped at 64 KiB,
-and the wording stays "advisory text" (no causation is implied). KB and CWE ids become their own documents.
+dropped. Vendor and database text is an untrusted claim: tags are stripped, each document is capped at 64 KiB (a
+cut document says so, and KB ids are read before the cut), and the wording stays "advisory text" (no causation is
+implied). KB and CWE ids become their own documents.
 """
 from __future__ import annotations
 
@@ -17,12 +18,15 @@ from patchtrace.search.sources.base import SourceSpec, skipped
 ADV_KINDS = ('advisory', 'cwe', 'kb')
 CVE_KINDS = ('cve', 'cwe')
 TABLE_SETS = ('text',)
-ADVISORY_VERSION = 1
+# 2: a cut document and an advisory that was not read are marked, KB ids come from the whole text, and only markup
+# is removed, not every text between angle brackets
+ADVISORY_VERSION = 2
 MAX_TEXT_BYTES = 64 * 1024
 EXTRA_CHARS = 200
 NO_ADVISORIES = 'Advisories are not available for this project.'
 NO_SNAPSHOTS = 'CVE records are not available for this project.'
-_TAG = re.compile(r'<[^<>]{0,2000}>')
+# A tag, comment or declaration. `< 1.5 and >`, `<https://...>` and `<KB5012345>` are text.
+_TAG = re.compile(r'</?[A-Za-z]{1,16}[1-6]?(?::[A-Za-z]{1,16})?(?:[\s/][^<>]{0,2000})?>|<[!?][^<>]{0,2000}>')
 _KB = re.compile(r'\bKB[0-9]{6,8}\b', re.IGNORECASE)
 
 
@@ -36,14 +40,19 @@ class CveSnapshotPort(Protocol):
         """Every stored `CveSnapshot` row."""
 
 
+def _capped(text: str) -> tuple[str, bool]:
+    """Markup removed (never rendered or executed) and the text cut to 64 KiB on a character boundary; whether it
+    was cut."""
+    stripped = _TAG.sub(' ', text).encode('utf-8')
+    return stripped[:MAX_TEXT_BYTES].decode('utf-8', 'ignore'), len(stripped) > MAX_TEXT_BYTES
+
+
 def plain(text: str) -> str:
-    """Markup removed (never rendered or executed) and the text cut to 64 KiB on a character boundary."""
-    stripped = _TAG.sub(' ', text)
-    return stripped.encode('utf-8')[:MAX_TEXT_BYTES].decode('utf-8', 'ignore')
+    return _capped(text)[0]
 
 
 def _join(parts: Iterable[str | None]) -> str:
-    return plain('\n'.join(part for part in parts if part))
+    return '\n'.join(part for part in parts if part)
 
 
 def _extra(*parts: str) -> str:
@@ -75,8 +84,8 @@ def _advisory_text(facts: Any) -> str:
     return _join(parts)
 
 
-def _kb_ids(text: str) -> set[str]:
-    return {match.upper() for match in _KB.findall(text)}
+def _kb_ids(text: str) -> tuple[str, ...]:
+    return tuple(sorted({match.upper() for match in _KB.findall(text)}))
 
 
 def _advisory_rows(advisories: Sequence[Any]) -> list[tuple]:
@@ -84,8 +93,9 @@ def _advisory_rows(advisories: Sequence[Any]) -> list[tuple]:
     for item in advisories:
         facts = item.facts
         cves = ' '.join(facts.cves())
+        text = _advisory_text(facts)
         rows.append((facts.facts_id, facts.tracking_id, facts.revision, bool(item.superseded), cves,
-                     item.source.retrieved_at, plain(facts.title), _advisory_text(facts),
+                     item.source.retrieved_at, plain(facts.title), *_capped(text), _kb_ids(text),
                      tuple(sorted((v.cwe.id, v.cwe.name) for v in facts.vulnerabilities if v.cwe))))
     return sorted(rows)
 
@@ -94,12 +104,13 @@ def _advisory_docs(rows: list[tuple]) -> Iterable[SegmentDoc]:
     ref = 0
     cwes: dict[str, str] = {}
     kbs: dict[str, str] = {}
-    for _, tracking, revision, superseded, cves, retrieved, title, text, refs in rows:
+    for _, tracking, revision, superseded, cves, retrieved, title, text, cut, named, refs in rows:
         extra = _extra('superseded' if superseded else '', f'{tracking} r{revision}', cves, f'retrieved {retrieved}')
-        yield SegmentDoc('advisory', None, tracking[:64], title, ref, extra=extra, text_title=title, text_body=text)
+        yield SegmentDoc('advisory', None, tracking[:64], title, ref, extra=extra, text_title=title, text_body=text,
+                         cut=cut)
         ref += 1
         cwes.update({ident: name for ident, name in refs})
-        for kb in _kb_ids(text):
+        for kb in named:
             kbs.setdefault(kb, f'{tracking} r{revision}')
     for ident, name in sorted(cwes.items()):
         yield SegmentDoc('cwe', None, ident, f'{ident} {name}'[:200], ref, extra='named by an advisory',
@@ -113,9 +124,12 @@ def _advisory_docs(rows: list[tuple]) -> Iterable[SegmentDoc]:
 def _advisory_spec(port: AdvisoryPort) -> SourceSpec:
     advisories, warnings = port.advisories()
     rows = _advisory_rows(advisories)
-    reason = f'{len(warnings)} advisory file(s) could not be used and were skipped.' if warnings else ''
-    inputs = {'facts': [(row[0], row[3], row[5]) for row in rows], 'version': ADVISORY_VERSION}
-    return SourceSpec('adv', ADV_KINDS, TABLE_SETS, None, inputs, lambda: _advisory_docs(rows), reason=reason)
+    reason = (f'{len(warnings)} advisory file(s) or stored record(s) could not be used; an advisory may be missing.'
+              if warnings else '')
+    inputs = {'facts': [(row[0], row[3], row[5]) for row in rows], 'unusable': len(warnings),
+              'version': ADVISORY_VERSION}
+    return SourceSpec('adv', ADV_KINDS, TABLE_SETS, None, inputs, lambda: _advisory_docs(rows), reason=reason,
+                      partial=bool(warnings))
 
 
 # ------------------------------------------------------------------------------------------------ snapshots
@@ -142,8 +156,8 @@ def _snapshot_docs(rows: list[tuple]) -> Iterable[SegmentDoc]:
         extra = _extra('older snapshot' if old else '', 'sources conflict' if conflict else '', f'retrieved {retrieved}',
                        ' '.join(providers))
         shown = f'{cve} {descriptions[0].partition(": ")[2]}' if descriptions else cve
-        yield SegmentDoc('cve', None, cve, shown[:200], ref, extra=extra, text_title=cve,
-                         text_body=_join((*descriptions, *listed)))
+        body, cut = _capped(_join((*descriptions, *listed)))
+        yield SegmentDoc('cve', None, cve, shown[:200], ref, extra=extra, text_title=cve, text_body=body, cut=cut)
         ref += 1
         for ident, source in refs:
             cwes.setdefault(ident, source)
