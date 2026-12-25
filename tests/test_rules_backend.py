@@ -6,6 +6,7 @@ full, and that a proposal changes nothing but the candidates it stores."""
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
 import sqlite3
@@ -205,7 +206,6 @@ def test_a_build_that_is_not_the_recorded_file_is_stale_for_both_directions(worl
     elif damage == 'cut':
         path.write_bytes(data[:-512])
     else:
-        import hashlib
         path.write_bytes(b'plain text' * 100)
         request = dataclasses.replace(request, hashes={
             **request.hashes, side: hashlib.sha256(path.read_bytes()).hexdigest()})
@@ -388,6 +388,43 @@ def test_a_stale_or_damaged_unified_result_is_said_and_settles_nothing(world):
     assert pair.materiality == 'unknown' and 'unified-stale' in notes
 
 
+def damage(world, how):
+    """The pointer row of the unified result: `row` fails its own hash, `body` no longer fits its contract."""
+    (row,) = EnrichmentStore(world.service.store).entries('unified-result')
+    text = json.dumps({**row.body, 'relative_dir': None}) if how == 'body' else row.body_json
+    digest = 'f' * 64 if how == 'row' else hashlib.sha256(text.encode()).hexdigest()
+    db = world.service.store.connection
+    db.execute('UPDATE enrichment_entries SET body=?,body_sha256=? WHERE id=?', (text, digest, row.id))
+    db.commit()
+
+
+@pytest.mark.parametrize('how', ['row', 'body'])
+def test_a_unified_result_whose_row_cannot_be_read_is_said_and_not_taken_for_none(world, capsys, how):
+    world.accept('log')
+    run_unified(world.service, UnifiedOptions(isolate=False))
+    assert both(world, 'log')[0].materiality == 'material'
+    damage(world, how)
+    pair, notes = both(world, 'log')
+    assert pair.materiality == 'unknown' and notes[0] == 'unified-unusable:pointer-unreadable'
+    root, match = world.root, world.ids['log']
+    world.service.close()
+    code, _, err = command(capsys, 'propose', root, '--match', match)
+    assert code == 2 and 'The stored unified comparison could not be used (pointer-unreadable)' in err
+
+
+def test_a_damaged_row_beside_an_older_result_is_said_too(world):
+    """The older result is out of date and the newer one cannot be read: neither hides the other."""
+    world.accept('log')
+    run_unified(world.service, UnifiedOptions(isolate=False))
+    store = EnrichmentStore(world.service.store)
+    (row,) = store.entries('unified-result')
+    damage(world, 'body')
+    other = dataclasses.replace(row.guard, raw_sha256='0' * 64)
+    store.publish(row.kind, row.guard, other, row.project_revision, row.status, row.body, 'older-result')
+    notes = both(world, 'log')[1]
+    assert notes[:2] == ('unified-stale', 'unified-unusable:pointer-unreadable')
+
+
 def both(world, name):
     with live.open_pair(live.capture(world.service, world.ids[name])) as loaded:
         return loaded.pair, loaded.notes
@@ -437,7 +474,6 @@ def corrupted(world, engine, side):
     db = world.service.store.connection
     store = EnrichmentStore(world.service.store)
     (row,) = [e for e in store.entries(EVIDENCE_KIND) if (e.body['engine'], e.body['side']) == (engine, side)]
-    import hashlib
     text = json.dumps({**row.body, 'anomalies': ['not what was stored']})
     db.execute('UPDATE enrichment_entries SET body=?,body_sha256=? WHERE id=?',
                (text, hashlib.sha256(text.encode()).hexdigest(), row.id))

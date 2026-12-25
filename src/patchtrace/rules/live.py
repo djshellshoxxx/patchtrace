@@ -62,6 +62,7 @@ EVIDENCE_TEXT = {
     'unified-unusable': 'The stored unified comparison could not be used ({0})',
     'no-decoder': 'The x86 decoder is not available; no byte pattern was tried',
 }
+UNREADABLE_POINTER = 'unified-unusable:pointer-unreadable'
 WORDS = {'floss': 'FLOSS', 'capa': 'capa', 'diec': 'Detect It Easy',
          'older': 'the older build', 'newer': 'the newer build', 'both': 'either build'}
 
@@ -209,15 +210,19 @@ def _materiality(service: ProjectService, match: FunctionMatch) -> tuple[str, tu
     from ..unified.read_model import capture_candidates, resolve_best
     if match.category != 'modified':   # one-sided: the verdict is not applicable
         return 'unknown', ()
+    damaged: list[str] = []
     try:
-        if not EnrichmentStore(service.store).entries('unified-result', on_corrupt=lambda _id: None):
-            return 'unknown', ()       # none was ever computed: the plan (a read of both builds) is not needed
+        if not EnrichmentStore(service.store).entries('unified-result', on_corrupt=damaged.append):
+            # no row, or none that can be read: the plan (a read of both builds) is not needed
+            return 'unknown', (UNREADABLE_POINTER,) if damaged else ()
         plan = resolve_best(capture_candidates(service))
         loaded = pipeline.load_current(service, plan)
+        if loaded.state == 'none':
+            return 'unknown', (UNREADABLE_POINTER,)
         if loaded.state == 'stale':
-            return 'unknown', ('unified-stale',)
+            return 'unknown', ('unified-stale', *((UNREADABLE_POINTER,) if loaded.skipped else ()))
         if loaded.state != 'current':
-            return 'unknown', () if loaded.state == 'none' else (f'unified-unusable:{loaded.reason}',)
+            return 'unknown', (f'unified-unusable:{loaded.reason}',)
         rows = list(pipeline.read_rows(loaded))   # all of them: a damaged part after the row is damage too
     except (UnifiedError, EnrichmentError, sqlite3.Error, OSError, ValueError) as exc:
         reason = getattr(exc, 'reason', None) or getattr(exc, 'code', None) or type(exc).__name__
