@@ -12,21 +12,23 @@ Design points (all deliberate, all tested):
 * Candidates compete by strength (A exact key > B two agreeing keys / two votes / thunk of a B pair > C). A
   candidate survives only if it is strictly stronger than every rival sharing exactly one endpoint; equals drop
   each other. Tier A/B survivors are accepted, tier C survivors become soft candidates (never consume pools).
-* A relation never overrides exact bytes: a candidate is dropped while one of its functions has a globally
-unique exact-bytes partner elsewhere. The neighbour set of one changed call holds exactly the wrong function,
-and the waves after the name passes run before the exact pass. * Seeds are accepted pairs only. A newly
-accepted pair re-queues the matched pairs adjacent to it ("dirty" anchors) because their neighbour sets just
-shrank; BinDiff gets the same effect by re-visiting every fixed point. * Hubs (fan-in > L-17) are neither
-neighbours nor voters; neighbour lists are cut at L-18 by ascending fid and the cut is recorded in
-`limits_hit`. L-18 bounds the candidates, not the uniqueness test: a key must also be unique among ALL
-unmatched non-hub neighbours of the anchor, or a twin behind the cut would make its double look unique. *
-Implied matches align call-site sequences between the anchors of a pair. The alignment is the
-order-independent subset of an LCS: unique matched/imported tokens split the sequences, and each gap is paired
-positionally only if both gaps have the same length and every position is compatible (otherwise it yields no
-vote). Bound: 512 sites. """
+* Exact bytes outvote a relation when they identify a function (`_exact_bytes_disagree`): the callee set of
+  one changed call holds exactly the wrong function, and the waves after the name passes run before the exact
+  pass. They do not among look-alikes that moved: equal bytes at another address reach another target.
+* Seeds are accepted pairs only. A newly accepted pair re-queues the matched pairs adjacent to it ("dirty"
+  anchors) because their neighbour sets just shrank; BinDiff gets the same effect by re-visiting every fixed point.
+* Hubs (fan-in > L-17) are neither neighbours nor voters; neighbour lists are cut at L-18 by ascending fid and
+  the cut is recorded in `limits_hit`. L-18 bounds the candidates, not the uniqueness test: a key must also be
+  unique among ALL unmatched non-hub neighbours of the anchor, or a twin behind the cut would make its double
+  look unique.
+* Implied matches align call-site sequences between the anchors of a pair. The alignment is the order-independent
+  subset of an LCS: unique matched/imported tokens split the sequences, and each gap is paired positionally only if
+  both gaps have the same length and every position is compatible (otherwise it yields no vote). Bound: 512 sites.
+"""
 from __future__ import annotations
 
 from bisect import bisect_left
+from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass, field
 
@@ -116,12 +118,37 @@ def _process_wave(st: State, wave: list[tuple[int, int]], rnd: int) -> list[tupl
         if st.mate_a[a] == b:
             _thunk_candidate(st, a, b, cands)
     _vote_candidates(st, cands)
-    for x, y in sorted(cands):
-        if st.exact_partner_elsewhere(x, y):
-            st.bump('exact-partner-elsewhere')
-            if cands.pop((x, y)).votes:
-                st.votes.touched.add((x, y))       # looked at again when a later wave is decided
+    for x, y in _exact_bytes_disagree(st, cands):
+        st.bump('exact-partner-elsewhere')
+        if cands.pop((x, y)).votes:
+            st.votes.touched.add((x, y))           # looked at again when a later wave is decided
     return _resolve_and_accept(st, cands, rnd)
+
+
+def _exact_bytes_disagree(st: State, cands: dict[tuple[int, int], Cand]) -> list[tuple[int, int]]:
+    """The candidates (x, y) that are dropped because the exact bytes pair x or y elsewhere (04 s5).
+    Look-alikes (equal masked body) differ only in the targets of their operands, and equal bytes at a moved
+    address reach another target, so the exact pair counts in two cases only: every look-alike of both images
+    has an exact counterpart, or the pair sits at one address and no second look-alike moves as far as x does.
+    In a table that moved by whole entries each address holds the bytes of the next entry, and the calls of
+    all entries say so."""
+    moves: Counter = Counter(_move(st, x, y) for (x, y), cand in cands.items() if cand.tier(st) != 'C')
+    dropped = []
+    for x, y in sorted(cands):
+        table_moved = moves[_move(st, x, y)] >= 2
+        if any(st.whole_family(*pair) or st.in_place(*pair) and not table_moved
+               for pair in st.exact_partners_elsewhere(x, y)):
+            dropped.append((x, y))
+    return dropped
+
+
+def _move(st: State, x: int, y: int) -> tuple:
+    """Look-alikes that moved by the same distance share this key; two different bodies share it with
+    nobody."""
+    body = st.a.h1[x]
+    if body is None or body != st.b.h1[y]:
+        return x, y, None
+    return body, st.b.rva[y] - st.a.rva[x]
 
 
 # ---- neighbour-set matching --------------------------------------------------------------------------------------------------
