@@ -189,13 +189,14 @@ def _snapshot(project: ComparisonProject, include_code: bool, include_notes: boo
                 data[side].append(function)
         matches.append(data)
     recorded = finding_pairs(project)
-    interpretations = []
+    interpretations, cited = [], set()
     for run in sorted(project.interpretations, key=lambda r: r.id):
         run_findings = [f for f in run.findings if f.id in selected]
         if finding_ids is not None and not run_findings:
             continue
         citations = {ref for f in run_findings for h in [f.hypothesis] + f.alternatives
                      for ref in h.supporting + h.contradicting}
+        cited |= citations
         context = run.context.model_dump(exclude={'payload', 'evidence'})
         context['evidence'] = []
         for ref in sorted(run.context.evidence, key=lambda e: e.id):
@@ -226,7 +227,8 @@ def _snapshot(project: ComparisonProject, include_code: bool, include_notes: boo
                    for a in sorted(project.annotations, key=lambda a: a.id)
                    if include_notes and not is_record(a) and (
                        finding_ids is None or a.target_id in relevant
-                       or (a.id in places and not relevant.isdisjoint(places[a.id].match_ids)))]
+                       or (a.id in places and (not relevant.isdisjoint(places[a.id].match_ids)
+                                               or (places[a.id].pair is None and a.target_id in cited))))]
     result = {
         'schema_version': 1, 'project_id': project.id, 'name': project.name, 'revision': project.revision,
         'created': project.created, 'sample': project.sample,
