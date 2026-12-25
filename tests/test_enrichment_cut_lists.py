@@ -3,7 +3,7 @@ Variants of the captured NVD response are synthetic; nothing uses a socket."""
 from __future__ import annotations
 
 from test_enrichment_cve import CVE_ID, MSRC, NEW, NVD, OLD, edited, snap
-from test_enrichment_record_status import contextual
+from test_enrichment_record_status import contextual, correlate, project, saved  # noqa: F401, F811 - fixtures
 
 from patchtrace.enrichment import cve
 from patchtrace.enrichment.contracts import CveSnapshot
@@ -72,3 +72,10 @@ def test_the_pilot_source_says_that_the_cwe_list_was_cut():
     s = snap(nvd=many(cwes=65))
     assert any('nvd cwes' in line and 'cut' in line for line in snapshot_limitations(s))
     assert not any('cut' in line for line in snapshot_limitations(snap(nvd=many(products=65))))
+
+
+def test_correlate_names_the_cut_lists(correlate, tmp_path):  # noqa: F811
+    fresh = snap(nvd=many(products=65)).model_copy(update={'retrieved_at': '2099-01-01T00:00:00+00:00'})
+    code, out = correlate('--snapshot', saved(tmp_path / 's.json', fresh))
+    assert code == 0 and out['status'] == 'partial'
+    assert any('cut to 64 values per provider: nvd products' in w for w in out['warnings'])
