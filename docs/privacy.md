@@ -34,7 +34,7 @@ Developer-only tools (not part of the shipped app, each run by hand): pinned rel
 ## Known gaps (not yet closed, so do not rely on them)
 
 - There is no product-wide offline switch. Offline is the default because every request needs consent, but a single setting that blocks all requests is only proposed (SPEC-42 section 4).
-- Symbol lookups: PatchTrace cannot observe what Ghidra sends, and it is not verified that `--no-symbols` stops all symbol-server access (SPEC-42 E5). With the default settings (restricted child environment off), Ghidriff inherits your full environment, including proxy variables and tokens; the restricted environment is used only in bundle mode or when enabled (found by the consent tests, `docs/qa.md` [CONSENT]).
+- Symbol lookups: PatchTrace cannot observe what Ghidra sends, and it is not verified that `--no-symbols` stops all symbol-server access (SPEC-42 E5). By default Ghidriff gets a restricted environment: an allowlist, with proxy and CA variables passed only when symbol downloads are allowed. It inherits your full environment, including proxy variables and tokens, only when you turn the restriction off (a saved "off" is kept) or set `PATCHTRACE_CHILD_ENV=inherit`, and never in bundle mode.
 - Redaction is pattern based and best effort. Cookie, SAS, Slack, JWT and `--password value` shapes are not removed from `analysis.log`, and the command-line entry point echoes unexpected exception text unredacted (`docs/qa.md` [CONSENT] findings). Read a log before sharing it.
 - A secret typed into the AI "Model" field (free text) would be saved to preferences; no test covers it (SPEC-43 C4 G1).
 - The CLI names the Azure blob host only once a download starts, not in the consent step (SPEC-42 F4).

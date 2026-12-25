@@ -1,3 +1,52 @@
+## December 24 — accuracy, data-safety and calibration consolidation (PR #393)
+
+Open pull requests, compared by content with main `2ba412f4`. "Close" is a proposal for the owner; nothing was closed.
+
+| PR | Disposition | Still unique, or why it waits |
+|---|---|---|
+| #168, #392 | merged by ancestry into #393 | — |
+| #134, #222, #282 | content is on main; close | — |
+| #72, #82, #135, #139, #143, #174, #179, #284, #307, #319, #321 | superseded; close | #284 keeps old status notes, #321 two native check tools |
+| #144, #316, #318 | matching, call-graph and KB fixes recovered in #393 | #316 package intake is far larger than one slice and needs a scope decision |
+| #312 | `src/` fixes recovered in #393 | release admission and the dependency scanner need an owner decision |
+| #85 | single-use final look recovered in #393 | — |
+| #78 | label and output transfer recovered in #393 | optional rehearsal training job |
+| #289 | paused branch; defects and the CSAF applicability on context cards recovered by content only | `capa --hypothesis`, repair preview for `kb attach` |
+| #320 | keep-draft branch; offline Tier W stages recovered by content only | runner and review stages |
+| #379 | mostly on main | package-intake foundation (scope decision) |
+| #129, #150, #176 | mostly on main | research notes, receipt race test, keyboard column sort |
+| #224 | keep the branch | `secondary-engine.md` section 9 cites it |
+| #130, #133 | documentation only | dated claims |
+| #375 | waits | needs one hosted `train=true` run approved by the owner |
+| #68 | waits | 24 recipes without a pinned commit |
+| #385 | held | reporting contract |
+| #61, #382, #384 | owner decision | agent rules; Mergify rules (#384 names a placeholder team) |
+
+Open after #393:
+
+- [ ] Owner: decide the rows marked "owner" or "scope" above, and which closed-by-content pull requests to close.
+- [ ] Hosted: the Tier R nightly must finish inside its time budget on main; only a scheduled run can show it.
+- [ ] Next PR: 28 confirmed defects (9 in reports, privacy of shared exports first; 10 in enrichment; 7 in unified
+  proofs, signature and search; 2 in rules) and 11 in `rules/` that no caller can reach yet.
+- [ ] After that: window freezes at review commit, export dialog and backup; notes lost on re-import; an unreadable
+  manifest shown as a changed privilege; the live `PairBackend` for `rules propose`.
+- [ ] LBL-31: hosted upload and download of the label and output artifacts was not observed.
+- [ ] LBL-25: no real Winbindex data, Microsoft binary or PDB was used; run it on an owner machine.
+
+## December 2 Pacific — existing #168 native workflow follow-up
+
+- [x] Preserve the original native research branch and its five scoped paths.
+- [x] Reproduce the Windows launcher/negative-control issue and repair the harness.
+- [x] Repair both independent-review gaps; pass 153 source-bound affected tests.
+- [x] Independently review the repair and composition with frozen #391 source.
+- [ ] Publish once on existing #168 and qualify all actual final-source hosted gates.
+- [ ] Integrate #391 first; resolve draft readiness using a permitted REST-only path.
+- [ ] Inspect native artifacts and merge only after every applicable gate passes.
+
+Evidence: `docs/engineering/evidence/native168-portability-20261202/qualification.json`.
+Native research success does not close runtime quarantine, Windows, Tier R,
+disconnected, signing or L1/L2/L3 accuracy acceptance. Preserve release/deploy holds.
+
 ## December 2 Pacific — desktop continuation on existing PR #391
 
 - [x] Publish the reviewed parent composition as #391; preserve both donor refs.
@@ -659,7 +708,7 @@ Plan and worker briefs: [unified-soundness-swarm-prompt-20261111](../docs/plans/
 
 ## Enrichment hardening follow-up (2026-10-14)
 - [x] H2 history bound, H8 single raw copy, H9 cancel latency, H10 NVD pacing (local evidence; CI pending)
-- [x] H7 builder + opt-in `restrict_env`/`env_passthrough`; [ ] native Windows `raw-cache-hit` with restriction, then flip default; [ ] wire rz-diff CLI to `for_tool='rizin'`
+- [x] H7 builder + opt-in `restrict_env`/`env_passthrough`; [x] default is on since 2026-11-29; [ ] native Windows Ghidriff qualification with the restriction; [ ] wire rz-diff CLI to `for_tool='rizin'`
 - [ ] H2 pre-prune verified backup; [ ] H8 legacy duplicate cleanup on open; [ ] H10 live NVD probe fixture
 - [ ] Frozen EXE headless smoke A1-A5, A10, A6s (`tools/frozen_smoke.py`, `tests/test_acceptance_smoke.py`, `tools/milestone_notes.py` wired into the release body): awaiting Windows CI run; A6 native `--run`, A7-A9, A11, A12 of windows-acceptance spec section 2 still open
 
@@ -905,7 +954,8 @@ Plan and worker briefs: [unified-soundness-swarm-prompt-20261111](../docs/plans/
 - [x] Deltas, hub registry, API hints, groups, blast/entry, paths, leads; section 5 known answer reproduced (P first, L hub-only, 3 of 5 `called` flags cleared). [ ] Live gate: real Ghidriff label forms (`name_matches`, import labels) still unconfirmed; fixtures are synthetic. [ ] G4 CLI/JSON/DOT and a composition-root `EntryPort`/hint source.
 ### [K3:kbcorrelation-service] KB-CVE correlator K3 (2026-10-14)
 - [x] components (tier D/E), manual pairs (grade B/X, KB9 copy), local plan, documentary context (stated CWE -> curated hypothesis, unknowns, limitations), JSON/Markdown export, `KbService`, production `ProjectPort`, `kb` dispatcher (`index`, `search`, `products`, `components`, `pairs`, `import-pair`, `plan`, `attach --repair`, `explain`, `export`); `cli_index` moved onto `WorkspaceStore`; offline E0 script steps 1-4 and 6 incl. SIGKILL at five crash points then idempotent repair; banned-word sweep
-- [ ] NOT done / open: step 5 (`rank` then `kb leads`, slice K4a); the 6-line `patchtrace/cli.py` hook (integrator); CSAF applicability report in the context; `kb attach` to a foreign project (W3); `kb plan`/`kb pairs` need K5; KEV adapter (K8); `ContextBundle` JSON schema; Windows CI run of the new tests (subprocess kill uses `os._exit(137)` there)
+- [ ] NOT done / open: step 5 (`rank` then `kb leads`, slice K4a); the 6-line `patchtrace/cli.py` hook (integrator); `kb attach` to a foreign project (W3); `kb plan`/`kb pairs` need K5; KEV adapter (K8); `ContextBundle` JSON schema; Windows CI run of the new tests (subprocess kill uses `os._exit(137)` there)
+- [x] CSAF applicability report in the context (KBF-03 s5.2 and s5.3, 2026-12-24), recovered by content from PR #289; a context without a CSAF statement keeps its bytes and key.
 ### [WB1:S4:service-rank]
 - [x] Query engine, ranking, pair expansion, fuzzy and `SearchService`; synergy test (`test_container_size_beats_each_channel`), permutation-stable order, 100k-document and 100k-name timeout gates, cursor bound to index key and plan, too-broad cap. [ ] Not done: tool/advisory/IR sources (S8/S9) feed the service through `extra_specs`; `Evidence.seen_by` lists one origin (no cross-group corroboration); no `representation changed` change class 1 signal; unified summary, tool delta and series stay empty with a stated limitation.
 ### [D4:buildenv-store-cli-report] (2026-10-14, Sonnet 5.5, worktree)
@@ -1146,7 +1196,7 @@ Plan and worker briefs: [unified-soundness-swarm-prompt-20261111](../docs/plans/
 - [ ] BLOCKED, external: whether Ghidriff `--no-symbols` stops all symbol-server traffic (SPEC-42 E5) needs a native run that records the hosts contacted; the child is a process and no in-process guard can see its sockets
 - [ ] Windows CI for the five files (run on Linux, CPython 3.13.16 only); the guard test starts one pytest subprocess
 - [ ] Still open in SPEC-42 section 7: `test_network_census.py`, `test_offline_switch.py`, F4 (blob host printed before any CLI request), F5 (accepted LLM send transmits exactly `context.payload`); SPEC-43 G1 and G2 (secret-shaped Model and endpoint text refused before a save) belong to the provider owner
-- [ ] Owner decisions the tests surfaced: `restrict_env` is off by default, so the SPEC-42 row 9 sentence "proxy and CA variables passed only when on" holds for restricted and bundle mode only (an unrestricted child inherits every proxy variable and token); `cli.main` prints `{type(exc).__name__}: {exc}` for an unexpected exception without redaction (no path that carries a key was found); `redact_log` stays pattern-based and leaves Cookie and `Set-Cookie` values, SAS `sig=`, Slack and JWT tokens and `--password value` visible
+- [ ] Owner decisions the tests surfaced: `restrict_env` is on by default since 2026-11-29 and SPEC-42 row 9 says so since 2026-12-24; `cli.main` prints `{type(exc).__name__}: {exc}` for an unexpected exception without redaction (no path that carries a key was found); `redact_log` stays pattern-based and leaves Cookie and `Set-Cookie` values, SAS `sig=`, Slack and JWT tokens and `--password value` visible
 ### [PIL-B2:engine] Patch-intent localization fusion, tiers, ranking and the service (2026-10-14; plan `docs/specs/program-e/PIL-integration-plan.md` s9)
 - [x] `pilot/{quality,tiers,ranking,fusion,why,service}.py`, `tests/test_pilot_{fusion,ranking,properties}.py`, `tests/pilot_localize_support.py`: `localize(inputs, config, cancel) -> PilotAssessment`; the PIL-T oracle is green (22 strict xfails now pass; only the markers were removed, no assertion touched; `localize()` in `tests/pilot_synergy_support.py` needed no change because `LocalizeInputs` is structural); gates `test_synergy_*` (all), properties (permutation, repetition, idempotence, removing support and adding doubt never raise a class, unknown never "not seen"), the 5 s target (`test_5000_pairs_by_8_cves_localize_within_the_5_second_target`, CPU time)
 - [x] Invariants guarded by tests: no float, division or rounding in the six modules (AST scan), order keys are integer tuples, the tier derivation never returns `strong` and every flag is monotone over its whole fact space (15,360 combinations), shared origin counts once, cancel before and during a run, the deadline, P-01 and P-03
@@ -1518,7 +1568,7 @@ Done: dock with state matrix, consent, import, changes, copy, go to CVE. Open: r
 - [x] Reproduce missing source documents behind actual CLI output digests and selectively reconcile #78 retention against current scoring. Fresh exclusive run directories, exact canonical bytes, atomic no-overwrite publication, truthful failure metrics and attention ranking fields are covered by 164 focused passes (2 native-tool BLOCKED skips). See `docs/qa/corpus-output-persistence-20261101.md`.
 - [x] Independent output-retention review cleared `ad35469`: 164 focused passes/2 native-tool BLOCKED skips, production-loader/two-rank replay and failure/no-key differential controls. Reader metadata-loss finding closed.
 - [ ] Coordinator integration and exact-source cross-OS gates remain pending; library persistence is explicitly opt-in.
-- [ ] #78 verified shard/merge transfer and the remaining GT05 growth/source/pin/license, both-side recipe controls, pre-lock/native lineage/OOD, single-use-final CLI and guarded-promotion acceptance remain open. No real locked evaluation consumed or numeric confidence promoted.
+- [ ] #78 verified shard/merge transfer and the remaining GT05 growth/source/pin/license, both-side recipe controls, pre-lock/native lineage/OOD, and guarded-promotion acceptance remain open (the single-use final CLI was built on 2026-12-24). No real locked evaluation consumed or numeric confidence promoted.
 ### PR #157 credited replay follow-up (2026-11-01)
 - [x] Reproduce incompatible ranking keys, encode-before-validation and valid failed-artifact adoption by the actual loader; repair producer validation and new managed-run report-bound replay with meaningful CLI/reader controls (237 passed, 2 native-tool BLOCKED skips).
 - [x] Preserve old no-key bytes/ranking and private in-memory unified support; keep persisted engine vocabulary unchanged; expose legacy unmarked replay as unverified rather than infer historical credit.

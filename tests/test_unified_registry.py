@@ -167,10 +167,20 @@ def test_the_orientation_free_l39_cut_moves_config_digest():
     by the earlier order get a new config_digest (the current `ude/2` engine contract is preserved)."""
     from patchtrace.unified.compute import compute_config_digest
     from patchtrace.unified.keys import ENGINE_VERSION
-    assert dict(REGISTRY.channel_versions)['arbiter'] == 2 and ENGINE_VERSION == 'ude/2'
+    assert dict(REGISTRY.channel_versions)['arbiter'] == 3 and ENGINE_VERSION == 'ude/2'
     before = dataclasses.replace(REGISTRY, channel_versions=tuple(
         row for row in REGISTRY.channel_versions if row[0] != 'arbiter'))
     assert compute_config_digest(before) != compute_config_digest(REGISTRY)
+
+
+def test_the_named_tier_b_witness_moves_config_digest():
+    """05 s1.4: `arbiter` version 2 could name two atoms of one class and cut the corroborating one, so its results
+    are not reused. Only that channel moves; the pass table and the proofs keep their identity."""
+    from patchtrace.unified.compute import compute_config_digest
+    before = dataclasses.replace(REGISTRY, channel_versions=tuple(
+        (name, 2 if name == 'arbiter' else version) for name, version in REGISTRY.channel_versions))
+    assert before.digest() != REGISTRY.digest() and compute_config_digest(before) != compute_config_digest(REGISTRY)
+    assert before.pass_table_digest() == REGISTRY.pass_table_digest()
 
 
 def test_tier_rank_orders_m_a_b_c_w():

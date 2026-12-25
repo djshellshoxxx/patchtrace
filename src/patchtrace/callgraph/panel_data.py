@@ -17,8 +17,9 @@ from .leads import build_leads
 from .limits import GraphError
 from .project_input import ProjectInput, read_project_input
 from .query import QueryDirection, find_node, neighbourhood, partner
-from .snapshot import CallSnapshot, build_snapshot
-from .view_model import NeighbourRow, neighbour_rows
+from .snapshot import CallSnapshot, GhidriffListSource, build_snapshot
+from .text import sanitize
+from .view_model import NeighbourRow, PanelFlag, neighbour_rows
 
 Cancel = Callable[[], bool]
 NEIGHBOUR_NODES = 500   # normal cap of the spec (the default query is 100)
@@ -31,7 +32,8 @@ class GraphData:
     snapshot: CallSnapshot
     deltas: tuple[CallDelta, ...]
     leads: tuple[GraphLead, ...]
-    raw_missing: bool
+    raw_missing: bool  # preserved raw output unusable: missing, unreadable, malformed or hash mismatch
+    raw_absent: bool = False  # nothing wrong with the file, but no unchanged-pair data to read
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,8 @@ class Neighbourhood:
     rows: tuple[NeighbourRow, ...]
     total: int
     diagram: Layout | Failure
+    empty: PanelFlag | None = None  # why there is no row, when there is none
+    query_capped: bool = False  # the query reached its own limit; the project cap also sets `view.truncated`
 
 
 def load_graph_data(project: ComparisonProject, root: Path | None, cancel: Cancel) -> GraphData | Failure:
@@ -76,7 +80,7 @@ def load_from_input(data: ProjectInput, project: ComparisonProject, cancel: Canc
         leads = build_leads(snapshot, deltas, None, cancel)
     except GraphError as exc:
         return Failure(exc.code, exc.message)
-    return GraphData(snapshot, deltas, leads, data.raw.status != 'ok')
+    return GraphData(snapshot, deltas, leads, data.raw.status == 'degraded', data.raw.status == 'absent')
 
 
 def seed_label(data: GraphData, spec: QuerySpec) -> str | None:
@@ -86,23 +90,39 @@ def seed_label(data: GraphData, spec: QuerySpec) -> str | None:
     return delta.newer_label if spec.side == 'newer' else delta.older_label
 
 
-def query(data: GraphData, spec: QuerySpec, cancel: Cancel) -> Neighbourhood | Failure | None:
-    """Worker: the bounded neighbourhood of the seed row. None means the seed has no node on this side."""
+def query(data: GraphData, spec: QuerySpec, cancel: Cancel) -> Neighbourhood | Failure | PanelFlag | None:
+    """Worker: the bounded neighbourhood of the seed row. None means the seed has no function on this side; a flag says
+    why it has no node: no entry that was read names it (an import has no node of its own)."""
     label = seed_label(data, spec)
     if label is None:
         return None
     try:
+        if (label not in data.snapshot.side(spec.side).by_label
+                and (missing := _why_empty(data.snapshot, spec, label, cancel)) != 'not-tied'):
+            return missing
         focus = find_node(data.snapshot, spec.side, label)
         view = neighbourhood(data.snapshot, spec.side, [focus.id], spec.direction, spec.depth,
                              NEIGHBOUR_NODES, NEIGHBOUR_EDGES, cancel)
-        view = _without_unresolved(view) if not spec.show_unresolved else view
+        capped = _query_capped(data.snapshot, view)
+        hidden = set() if spec.show_unresolved else _unresolved(view) - {focus.id}  # the centre is never filtered
+        view = _only(view, {n.id for n in view.nodes} - hidden)
         delta = next((d for d in data.deltas if d.match_id == spec.match_id), None)
         pairings = {n.id: _pairing(data.snapshot, spec.side, n.id) for n in view.nodes}
         rows, total = neighbour_rows(view, focus.id, delta=delta, pairings=pairings)
+        view = _only(view, {focus.id, *(row.node_id for row in rows)})  # the diagram and export show what the table lists
+        empty = None if rows else 'all-hidden' if hidden else _why_empty(data.snapshot, spec, label, cancel)
         diagram = _diagram(view, focus.id, cancel)
     except GraphError as exc:
         return Failure(exc.code, exc.message)
-    return Neighbourhood(spec, view, focus.id, rows, total, diagram)
+    return Neighbourhood(spec, view, focus.id, rows, total, diagram, empty, capped)
+
+
+def _query_capped(snapshot: CallSnapshot, view: GraphView) -> bool:
+    """Whether the unfiltered `view` reached a limit of the query. A graph over the project cap marks every
+    view as truncated, so the view's own size decides there; a view of exactly that size counts as capped."""
+    if not snapshot.truncated:
+        return view.truncated
+    return bool(view.more) or len(view.nodes) >= NEIGHBOUR_NODES or len(view.edges) >= NEIGHBOUR_EDGES
 
 
 def _diagram(view: GraphView, focus: str, cancel: Cancel) -> Layout | Failure:
@@ -119,8 +139,43 @@ def _pairing(snapshot: CallSnapshot, side: Side, node_id: str) -> Pairing:
     return partner(snapshot, side, node_id)
 
 
-def _without_unresolved(view: GraphView) -> GraphView:
-    keep = {n.id for n in view.nodes if n.kind not in ('label-only', 'external')}
+def _named(snapshot: CallSnapshot, side: Side, label: str,
+           cancel: Cancel) -> tuple[set[QueryDirection], set[QueryDirection]]:
+    """The directions in which a stored list names `label`: in entries the graph read, also where they never became an
+    edge, and in entries past its cap. The cap counts the entries of both sides, the older ones first."""
+    source = GhidriffListSource(snapshot.data)
+    before = 0 if side == 'older' else sum(1 for _ in source.claims('older', cancel))
+    read: set[QueryDirection] = set()
+    unread: set[QueryDirection] = set()
+    for number, claim in enumerate(source.claims(side, cancel), before):
+        found = read if number < snapshot.claims else unread
+        found |= {d for d, name in (('in', claim.callee), ('out', claim.caller)) if sanitize(name) == label}
+    return read, unread
+
+
+def _why_empty(snapshot: CallSnapshot, spec: QuerySpec, label: str, cancel: Cancel) -> PanelFlag:
+    """What the status line may say about a query without neighbours: names that are stored are never denied, and
+    entries the cap left out are not blamed on the function."""
+    read, unread = _named(snapshot, spec.side, label, cancel)
+    graph = snapshot.side(spec.side)
+    for position in graph.by_label.get(label, ()):
+        read |= {d for d, linked in (('in', graph.graph.predecessors(position)),
+                                     ('out', graph.graph.successors(position))) if len(linked)}
+    chosen = {'in', 'out'} if spec.direction == 'both' else {spec.direction}
+    if not read | unread:
+        return 'no-lists'
+    if chosen & unread:
+        return 'not-read'
+    if chosen & read:
+        return 'not-tied'
+    return 'no-callers' if spec.direction == 'in' else 'no-callees'
+
+
+def _unresolved(view: GraphView) -> set[str]:
+    return {n.id for n in view.nodes if n.kind in ('label-only', 'external')}
+
+
+def _only(view: GraphView, keep: set[str]) -> GraphView:
     return view.model_copy(update={
         'nodes': tuple(n for n in view.nodes if n.id in keep),
         'edges': tuple(e for e in view.edges if e.src in keep and e.dst in keep)})

@@ -9,7 +9,7 @@
    "upstream_git": "https://github.com/Mbed-TLS/mbedtls.git",
    "license_spdx": "Apache-2.0",
    "license_file": "LICENSE",
-   "license_evidence": "LICENSE read at all 6 pins (first 2ca6c285), 1 distinct SHA-256: LICENSE: Mbed TLS files are provided under a dual Apache-2.0 OR GPL-2.0-or-later license; users may choose which (Apache-2.0 recorded)",
+   "license_evidence": "LICENSE read at all 8 pins (first 2ca6c285), 1 distinct SHA-256: LICENSE: Mbed TLS files are provided under a dual Apache-2.0 OR GPL-2.0-or-later license; users may choose which (Apache-2.0 recorded)",
    "libc": "mingw",
    "output": "mbedtls.dll",
    "sources": [
@@ -27,6 +27,27 @@
     "MBEDTLS_NO_PLATFORM_ENTROPY",
     "MBEDTLS_NO_DEFAULT_ENTROPY_SOURCES",
     "MBEDTLS_TEST_NULL_ENTROPY"
+   ],
+   "variants": [
+    {
+     "match": [
+      "9325883d9fb270cae63af5a254eb6a855813a189",
+      "6165e715899a9b370851e2868fe312d7e0a2cb83"
+     ],
+     "defines": [
+      "MBEDTLS_TEST_SW_INET_PTON",
+      "MBEDTLS_NO_PLATFORM_ENTROPY",
+      "MBEDTLS_NO_DEFAULT_ENTROPY_SOURCES",
+      "MBEDTLS_TEST_NULL_ENTROPY",
+      "MBEDTLS_USER_CONFIG_FILE=\"ka_user_config.h\""
+     ],
+     "write": [
+      {
+       "path": "include/ka_user_config.h",
+       "text": "/* Known-answer factory configuration for commits between releases, which lack the script-generated sources.\n   Off: every option whose code is generated, and every default option that needs the PSA core. */\n#undef MBEDTLS_PSA_CRYPTO_C\n#undef MBEDTLS_PSA_CRYPTO_STORAGE_C\n#undef MBEDTLS_SSL_PROTO_TLS1_3\n#undef MBEDTLS_LMS_C\n#undef MBEDTLS_DEBUG_C\n#undef MBEDTLS_ERROR_C\n#undef MBEDTLS_VERSION_FEATURES\n"
+      }
+     ]
+    }
    ],
    "pins": [
     {
@@ -64,9 +85,21 @@
      "commit": "e185d7fd85499c8ce5ca2a54f5cf8fe7dbe3f8df",
      "license_sha256": "9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b",
      "date": "2025-10-13"
+    },
+    {
+     "ref": "6165e7158~1",
+     "commit": "9325883d9fb270cae63af5a254eb6a855813a189",
+     "license_sha256": "9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b",
+     "date": "2025-06-04"
+    },
+    {
+     "ref": "6165e7158",
+     "commit": "6165e715899a9b370851e2868fe312d7e0a2cb83",
+     "license_sha256": "9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b",
+     "date": "2025-06-04"
     }
    ],
-   "notes": "The 3.6 LTS single-tree layout only (4.x moved crypto to the tf-psa-crypto submodule). Dual-licensed: the Apache-2.0 option is recorded. library/net_sockets.c is excluded (winsock) and three -D switches avoid the bcrypt/ws2_32 import libraries the fixed link line cannot name: the software inet_pton and no platform entropy source (image is never executed). Otherwise the default mbedtls_config.h."
+   "notes": "The 3.6 LTS single-tree layout only (4.x moved crypto to the tf-psa-crypto submodule). Dual-licensed: the Apache-2.0 option is recorded. library/net_sockets.c is excluded (winsock) and three -D switches avoid the bcrypt/ws2_32 import libraries the fixed link line cannot name: the software inet_pton and no platform entropy source (image is never executed). Otherwise the default mbedtls_config.h. The CVE-2025-52497 pair lies between releases: only release commits carry error.c, version_features.c, ssl_debug_helpers_generated.c, psa_crypto_driver_wrappers.h and its _no_static.c, and no generator script is run, so that variant turns PSA, TLS 1.3, LMS, debug, strerror and the feature list off through MBEDTLS_USER_CONFIG_FILE."
   }
  ]
 }

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 
 from ..enrichment.identity import domain_id, parse_address
 from ..models import ComparisonProject, FunctionMatch, FunctionRecord
+from ..normalization import relation_groups
 from .contracts import (
     MAX_BUILDS,
     MAX_NODES,
@@ -152,27 +153,40 @@ def external_limitations(raw: Mapping) -> tuple[str, ...]:
 
 
 def _raw_relations(raw: Mapping, run_id: str, taken_old: set, taken_new: set) -> list[RawRelation]:
-    """Engine relations from Ghidriff address_matches for endpoints no normalized match touches.
+    """Engine relations from Ghidriff address_matches for relation groups no normalized match touches.
 
     EXTERNAL entries are skipped and counted by `_read_address_matches`; they never become relations.
     """
     parsed = _read_address_matches(raw)[0]
-    claims: dict[int, int] = {}
-    for entries in parsed.values():
-        for new in {new for new, _ in entries}:
-            claims[new] = claims.get(new, 0) + 1
-    relations = []
-    for old in sorted(parsed):
-        entries = parsed[old]
-        targets = sorted({new for new, _ in entries})
-        if old in taken_old or any(new in taken_new for new in targets):
+    one_to_one: dict[int, bool] = {}
+    for pairs in relation_groups((old, new) for old, entries in parsed.items() for new, _ in entries):
+        if any(old in taken_old or new in taken_new for old, new in pairs):
             continue  # normalized and manual relations always win over raw engine relations
-        one = len(targets) == 1 and len(entries) == 1 and claims[targets[0]] == 1
+        one_to_one.update((old, len(pairs) == 1) for old, _ in pairs)
+    relations = []
+    for old in sorted(one_to_one):
+        entries, one = parsed[old], one_to_one[old]
+        targets = sorted({new for new, _ in entries})
         relations.append(RawRelation(
             id=f'raw:{run_id}:{old:x}', category='unchanged' if one else 'ambiguous',
             older=[RawFunction(f'{old:x}')], newer=[RawFunction(f'{new:x}') for new in targets],
             match_types=list(entries[0][1]) if one else []))
     return relations
+
+
+def _taken(project: ComparisonProject) -> tuple[set, set]:
+    return ({_key(f) for m in project.matches for f in m.older}, {_key(f) for m in project.matches for f in m.newer})
+
+
+def entry_rule_differs(raw: Mapping, project: ComparisonProject) -> bool:
+    """Whether the reader before `RAW_READER` 2, which judged single entries, made a relation that `_raw_relations`
+    leaves out: an entry that names no normalized function but shares its group with one. Both give every other entry
+    the same relation, so False proves that the change of the rule did not touch this pair."""
+    parsed = _read_address_matches(raw)[0]
+    taken_old, taken_new = _taken(project)
+    before = {old for old, entries in parsed.items()
+              if old not in taken_old and not any(new in taken_new for new, _ in entries)}
+    return before != {parse_address(r.older[0].address) for r in _raw_relations(raw, '', taken_old, taken_new)}
 
 
 def _ratio_text(match) -> str | None:
@@ -191,10 +205,8 @@ class _Pair:
         newer: dict[Key, list[FunctionMatch]] = {}
         relations: list = list(project.matches)
         if raw is not None:
-            taken_old = {_key(f) for m in project.matches for f in m.older}
-            taken_new = {_key(f) for m in project.matches for f in m.newer}
             run_id = project.matches[0].run_id if project.matches else 'run'
-            relations += _raw_relations(raw, run_id, taken_old, taken_new)
+            relations += _raw_relations(raw, run_id, *_taken(project))
         for match in relations:
             for side, index in (('older', older), ('newer', newer)):
                 for func in getattr(match, side):

@@ -19,6 +19,7 @@ from qt_support import (  # noqa: F401  (the fixtures are used by name)
     settings,
     top_level_windows,
 )
+from test_unified_manual_reason import NEW, OLD, atom, manual_group, record
 from unified_read_support import contested_row, make_row, material, publish, request
 
 import patchtrace.ui_unified as ui_unified
@@ -31,6 +32,8 @@ from patchtrace.unified.exchange import fail
 from patchtrace.unified.pair_text import DECOMPILED, DISASSEMBLY, CodeChannel, RowCode
 from patchtrace.unified.panel import TEMPLATES, TIPS
 from patchtrace.unified.read_model import UnifiedLoadRequest, load_unified
+from patchtrace.unified.read_text import reason_text
+from patchtrace.unified.sources import SourceGroup
 
 
 @pytest.fixture(autouse=True)
@@ -167,6 +170,24 @@ def test_hostile_names_render_as_plain_text(panel, tmp_path, text):
     assert not set(shown) & set('\x00\x1b‮ ') and '\n' not in shown
     for role in (Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.AccessibleTextRole):
         assert not set(panel.model.data(index, role)) & set('\x00\x1b‮')
+
+
+def test_the_decision_tooltip_gives_the_reason_of_the_row(panel, tmp_path):
+    """05 s1.4: an ambiguous group an analyst set is not explained as shared engine evidence, here either."""
+    links = tuple(atom(OLD, NEW + offset, 'ghidriff', 'SymbolsHash', 'A', 'E-NAME', '1:N') for offset in (0, 16))
+    engine = record([], [SourceGroup(kind='ghidriff-1n', source='ghidriff', older=(OLD,), newer=(NEW, NEW + 16),
+                                     decision='ambiguous', reason='one-to-many', atoms=links)])
+    analyst = record([], [manual_group('ambiguous', (OLD + 0x100,), (NEW + 0x100,), 'ambiguous')])
+    one_sided = record([atom(OLD + 0x200, None)])
+    rows = {m.row_id: m for m in (engine, analyst, one_sided, pair('plain_fn', 0x5000))}
+    panel.set_view_model(ready(tmp_path, rows=list(rows.values())))
+    panel.show_hidden.setChecked(True)
+    assert panel.model.rowCount() == len(rows)
+    for number in range(len(rows)):
+        tip = panel.model.data(panel.model.index(number, 1), Qt.ItemDataRole.ToolTipRole)
+        row = rows[panel.model.row_at(number).row_id]
+        assert reason_text(row) in tip, row.decision
+        assert ('Set by an analyst correction' in tip) == (row in (analyst, one_sided))
 
 
 def test_controls_are_named_tipped_and_plain(panel):

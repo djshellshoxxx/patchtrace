@@ -143,6 +143,16 @@ def test_a_product_outside_the_investigation_scopes_is_refused():
     assert isinstance(refused, KbcIssue) and refused.code == 'PT-KBC-STATE'
 
 
+def test_a_product_listed_by_withheld_rows_can_be_selected_and_an_empty_answer_offers_none():
+    searched = {'outcome': 'NOT_OBSERVED', 'scope_ids': (SCOPE,), 'coverage_ids': ('d' * 64,)}
+    listed = walk(first(), ('lead_parsed', {}), ('search_done', searched))
+    chosen = step(listed, 'product_selected', scope_id=SCOPE)
+    assert (chosen.state, chosen.selected_scope_id) == ('PRODUCT_SELECTED', SCOPE)
+    empty = walk(first(), ('lead_parsed', {}), ('search_done', {'outcome': 'NOT_OBSERVED'}))
+    refused = reduce(empty, Event('product_selected', empty.revision, scope_id=SCOPE))
+    assert isinstance(refused, KbcIssue) and refused.code == 'PT-KBC-STATE'
+
+
 def test_the_plan_that_was_consented_to_is_the_plan_that_acquires():
     snapshot = walk(first(), *KB_PATH[:7])
     assert snapshot.state == 'PLAN_READY'

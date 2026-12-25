@@ -105,6 +105,7 @@ def test_problem_messages_cover_every_kind_and_slug():
     kinds = {
         'binexport-orientation': ('ORIENTATION', 'swapped'), 'binexport-wrong-artifact': ('PAIR', 'different file'),
         'binexport-same-file': ('PAIR', 'same .BinExport'), 'binexport-arch-mismatch': ('PAIR', 'architectures'),
+        'binexport-basis-mixed': ('PAIR', 'Subtract Imagebase'),
         'binexport-unbound': ('INPUT', 'does not record a SHA-256'), 'binexport-unsupported': (
             'UNSUPPORTED', 'not available in this build'), 'binexport-invalid': ('INPUT', 'not a valid BinExport2'),
         'binexport-too-large': ('LIMIT', '256 MiB'), 'identical-pair': ('PAIR', 'identical'),
@@ -260,6 +261,38 @@ def test_validate_real_architecture_mismatch(tmp_path, private_tmp):
     assert result.status == 'failed' and result.problem.kind == 'binexport-arch-mismatch', result.problem
 
 
+def test_validate_real_mixed_address_basis(tmp_path, private_tmp):
+    """With the project's artifact files the check refuses the pair a run would refuse; without them it cannot
+    determine the basis, accepts, and says so in the technical details."""
+    subtracted = FIXTURES / 'synthetic-newer-rva.BinExport'
+    unknown = svc.validate_binexports(request(OLDER, subtracted), threading.Event())
+    assert unknown.status == 'ok' and unknown.technical.count('address basis unknown') == 2
+    artifacts = [tmp_path / 'older.sys', tmp_path / 'newer.sys']
+    for index, path in enumerate(artifacts):
+        path.write_bytes(synthetic_pe(index))
+    files = dict(older_artifact=artifacts[0], newer_artifact=artifacts[1])
+    refused = svc.validate_binexports(request(OLDER, subtracted, **files), threading.Event())
+    assert refused.status == 'failed' and refused.problem.kind == 'binexport-basis-mixed', refused
+    assert 'Subtract Imagebase' in refused.message and refused.problem.side is None
+    good = svc.validate_binexports(request(**files), threading.Event())
+    assert good.status == 'ok' and (good.older.address_basis, good.newer.address_basis) == ('va', 'va')
+
+
+def test_validate_says_why_the_basis_of_a_named_artifact_is_unknown(tmp_path, private_tmp, monkeypatch):
+    """A read error of the project file must not fail the check of the exports; the technical details name it."""
+    older, newer = tmp_path / 'older.sys', tmp_path / 'newer.sys'
+    older.write_bytes(synthetic_pe(0))
+
+    def fail(*_args):
+        raise OSError(5, 'Input/output error')
+    monkeypatch.setattr('patchtrace.artifact_bytes._read_exact', fail)
+    result = svc.validate_binexports(request(older_artifact=older, newer_artifact=newer), threading.Event())
+    assert result.status == 'ok' and result.technical.count('address basis unknown') == 2, result
+    assert result.older.warnings[-1] == 'artifact layout unknown: unreadable: Input/output error'
+    assert result.newer.warnings[-1].startswith('artifact layout unknown: unreadable: cannot open input')
+    assert 'Input/output error' in result.technical
+
+
 def test_validate_cancelled_before_start_runs_nothing(private_tmp):
     cancel = threading.Event()
     cancel.set()
@@ -362,7 +395,7 @@ def fake_acceptor_factory(private_dir: Path):
     """C3 stand-in for FAKE-BINEXPORT text inputs (the fake `bindiff` cannot read protobuf). Mocked."""
     from types import SimpleNamespace
 
-    def accept(path, *, artifact_sha256, role, accept_unbound, cancel, other_sha256=None):
+    def accept(path, *, artifact_sha256, role, accept_unbound, cancel, other_sha256=None, pe_layout=None):
         data = Path(path).read_bytes()
         ident = data.split(b'\n', 1)[0].split()[1].decode()
         kind = 'sha256' if re.fullmatch('[0-9a-f]{64}', ident) else 'md5'

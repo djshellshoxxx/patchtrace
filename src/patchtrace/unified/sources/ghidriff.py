@@ -2,8 +2,9 @@
 
 Edges come from the non-manual `modified` matches and from the preserved raw `matches.address_matches` table; the
 connected components of that relation graph are 1:1 edges (one atom each) or `ghidriff-1n` groups, never
-cross-multiplied. `added`/`deleted` are one-sided tier-W observations; the normalizer's one-to-many abstentions (A-32)
-give names only and are counted. Ratios and diff types are display text and hints only; no rule reads them (R03 s2).
+cross-multiplied. `added`/`deleted` are one-sided tier-W observations, and so is a function that a later correction left
+without a counterpart when the raw table is usable and no relation names it; without the table such a function, like the
+normalizer's one-to-many abstentions (A-32), gives its name only and is counted. Ratios and diff types are display text and hints only; no rule reads them (R03 s2).
 """
 from __future__ import annotations
 
@@ -184,9 +185,10 @@ class GhidriffAdapter:
         edges: dict[tuple[int, int], _Edge] = {}
         nodes: dict[tuple[str, int], str | None] = {}
         one_sided: list[Atom] = []
+        left_over: set[tuple[str, int]] = set()
         for match in matches:
             budget.tick()
-            self._collect(match, addr, basis, edges, nodes, one_sided, ledger)
+            self._collect(match, addr, basis, edges, nodes, one_sided, left_over, ledger)
         for old_value, new_value, types in relations:
             budget.tick()
             o, n = addr.to_rva('older', old_value, basis), addr.to_rva('newer', new_value, basis)
@@ -197,6 +199,13 @@ class GhidriffAdapter:
             edge.ref = edge.ref or f'raw:{o:x}'
             nodes.setdefault(('older', o), None)
             nodes.setdefault(('newer', n), None)
+        # Ghidriff paired a function that an edge names, so only the others are one-sided. No `ref`: the project gives
+        # every remainder a new id, which the result identity does not cover (it would be `result-drift`).
+        unpaired = left_over - {end for o, n in edges for end in (('older', o), ('newer', n))}
+        if status == 'ok':
+            one_sided.extend(self._one_sided('remainder', side, rva, None) for side, rva in unpaired)
+        else:  # only the table could tell whether Ghidriff paired it, so an atom would invent a one-sided report
+            ledger.count('ghidriff-remainder-unverified', len(unpaired))
         atoms, groups = self._components(edges)
         node_records = tuple(NodeRecord(side, rva, name) for (side, rva), name in sorted(nodes.items()))
         return AdapterOutput(atoms=tuple(sorted([*atoms, *one_sided], key=atom_order)), groups=groups,
@@ -235,7 +244,8 @@ class GhidriffAdapter:
             out.extend((old, new, types) for new, types in parsed if new is not None)
         return out
 
-    def _collect(self, match, addr, basis, edges, nodes, one_sided: list[Atom], ledger: Ledger) -> None:
+    def _collect(self, match, addr, basis, edges, nodes, one_sided: list[Atom],
+                 left_over: set[tuple[str, int]], ledger: Ledger) -> None:
         if match.category == 'modified' and len(match.older) == 1 and len(match.newer) == 1:
             old, new = match.older[0], match.newer[0]
             o = function_rva(old, 'older', addr, basis, ledger)
@@ -254,9 +264,7 @@ class GhidriffAdapter:
             if rva is None:
                 return
             nodes[(side, rva)] = nodes.get((side, rva)) or clean_name(function.name)
-            one_sided.append(Atom(source='ghidriff', step='added' if side == 'newer' else 'deleted', tier='W',
-                                  cardinality='1:1', cls='E-UNKNOWN', older_rva=rva if side == 'older' else None,
-                                  newer_rva=rva if side == 'newer' else None, ref=match.id[:128]))
+            one_sided.append(self._one_sided('added' if side == 'newer' else 'deleted', side, rva, match.id[:128]))
         elif is_abstention(match):
             # A-32: the normalizer abstained on a one-to-many group. Not a one-sided vote: the group's edges come from
             # the raw address_matches table, so only the name is taken here.
@@ -265,8 +273,21 @@ class GhidriffAdapter:
             if rva is not None:
                 nodes[(side, rva)] = nodes.get((side, rva)) or clean_name(function.name)
             ledger.count('ghidriff-one-to-many-abstained')
+        elif match.category == 'unmatched' and not (match.older and match.newer):
+            # What `correct_match` leaves of a relation it took functions from: no counterpart is known any more.
+            side = 'newer' if match.newer else 'older'
+            for function in match.newer or match.older:
+                rva = function_rva(function, side, addr, basis, ledger)
+                if rva is not None:
+                    nodes[(side, rva)] = nodes.get((side, rva)) or clean_name(function.name)
+                    left_over.add((side, rva))
         else:
             ledger.count('ghidriff-shape-skipped')
+
+    @staticmethod
+    def _one_sided(step: str, side: str, rva: int, ref: str | None) -> Atom:
+        return Atom(source='ghidriff', step=step, tier='W', cardinality='1:1', cls='E-UNKNOWN',
+                    older_rva=rva if side == 'older' else None, newer_rva=rva if side == 'newer' else None, ref=ref)
 
     # -- relation graph ----------------------------------------------------------------------------------------------
 

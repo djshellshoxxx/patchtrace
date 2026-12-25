@@ -153,3 +153,28 @@ This metadata observation does not independently verify clean source content or
 authenticity. Exact-tree/dirty-state evidence and input hashes remain separate.
 Old receipts remain immutable; new execution produces new receipts with the
 resolved identity. No accuracy claim follows from source identification.
+
+## Receipt value types, finite numbers and timestamps (RQ-00, 2026-12-24)
+
+The validator, loader and writer refuse a receipt whose values only look right:
+
+- `schema_version` is the integer 1 and `result.exit_code` is an integer or null.
+  Booleans, floats and strings are not process exit codes. Negative signal exits
+  and unsigned Windows exit values stay valid.
+- `patchtrace` is an object. `repo` is a string; `ref` and `sha` are strings or
+  null, so an unknown source identity can still be recorded.
+- Slugs and SHA-256 fields match their whole value; a trailing newline is an error.
+- Every number is finite, at any depth. The loader also refuses a token such as
+  `1e999` that overflows a float, even when a repeated key would hide it.
+- A tuple from a Python producer is written as a JSON list, so its values pass the
+  same number, path and secret checks.
+- `observed.started_utc` and `observed.ended_utc` are real UTC calendar times.
+  They are compared with every fractional digit; trailing zeros do not matter.
+
+An invalid receipt is refused before its output directory is created. The schema
+version, the bytes of valid receipts and the rerun comparison are unchanged.
+
+If writing a receipt fails and its temporary file cannot be removed either, the
+write error is raised with a note about the leftover file. If the receipt was
+published and only the cleanup failed, the cleanup error is raised and the
+receipt stays.

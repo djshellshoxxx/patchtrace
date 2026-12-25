@@ -1,3 +1,78 @@
+## December 24 — accuracy, data-safety and calibration consolidation (PR #393)
+
+One branch merges file-exclusive packages, each written and reviewed by different workers. Review found blocking
+defects in most packages before the merge, and again in the merged tree; all were fixed and reviewed once more.
+Numbers below are observations on Linux with synthetic or self-made inputs unless a line says otherwise.
+
+- **Whole suite, merged tree:** 28372 passed, 1 failed, 94 skipped, 3 xfailed in 1230 s on `a9260e3b`; the failure is
+  the sandbox refusal named below. The next commit `62f2aa5c` changes how a Tier R shard stops a command and reads its
+  case rows; for it the test files that name Tier R, its CI summary or the process code were run again: every
+  test passes. The hosted jobs test the exact head.
+- **Windows job at its limit:** the hosted `qa (windows-latest)` leg of `cc921caa` was cancelled at 120 minutes while the
+  suite was still running; main needs 84 minutes for a smaller suite. The files are now dealt over three Windows jobs
+  (`--suite-slice`). The three slices collect exactly the 28,491 tests of the undivided suite. `qt-gate` no longer reads
+  the test folder once per file argument: 130 arguments collect in 13 s instead of 41 s, with the same tests in the same
+  order.
+- **Main before the change** (`2ba412f4`, same machine): 26458 passed, 5 failed, 83 skipped, 3 xfailed. The failures
+  were two test races, two load-sensitive time limits and the sandbox refusal of
+  `test_dry_run_with_fake_bundle_proves_denial_and_equal_digest`, which still fails here: this sandbox does not let
+  the test read network connections.
+- **Tier R:** `evaluate --jobs 1` and `--jobs 3` give the same report digest with rizin 0.9.1. A command that dies
+  without a summary, a noise variant that cannot be built and a missing compiler are failures or BLOCKED, never a
+  pass. On a complete two-shard run with real compilers and rz-diff the merged files are byte-identical before and
+  after these outcome changes. An interrupted or timed-out evaluation leaves no engine behind (Linux only). The nightly
+  time budget is proven only by a nightly run on main.
+- **LBL-31 label and output transfer:** real rz-diff 0.9.1 on 4 built noise pairs gave 4 feature documents that
+  `train.read_merge` accepts. Hosted artifact upload was not observed. No training, receipt or accuracy claim.
+- **LBL-25 offline Tier W command line:** synthetic Winbindex records and the self-made tiny PE and PDB fixtures only.
+  No Microsoft binary or PDB was used.
+- **Calibration follow-ups:** the locked-test receipt is written and flushed before any input is opened. The mbedTLS
+  CVE-2025-52497 pair builds (1208 functions, 0 disagreements), but the fixed function is inlined at O2, so the pair
+  has no `changed` label: it serves noise and A/A, not as a positive fix example. No locked evaluation was consumed.
+- **KB and CVE text:** the sentences under a KB search and the reasons for a missing card come from pure functions with
+  a truth table; every cell is tested against the authored facts. Synthetic advisories only.
+- **Desktop:** a comparison or import asks before it replaces corrections and reviews. Five typed characters in the
+  navigator at 10,000 matches blocked the window for 2.3 s before and 0 ms after. Offscreen only: no Narrator, NVDA or
+  live Windows desktop run.
+- **Interrupts:** a real Ctrl+C sent while a tool starts left 35 of 60 tools running before and 0 of 330 after (Linux;
+  the Windows path was only read).
+- **Windows child handles:** the handle list is tested with a fake kernel32 here; native proof is the hosted Windows leg
+  of `tests/test_jobs_windows_handles_native.py`.
+- **H7:** the environment allowlist default is on and the rz-diff path uses it. This supersedes the older
+  "Default OFF" line.
+
+Not run: live Ghidriff, BinDiff or IDA here, signing, installer or disconnected acceptance, and any locked evaluation.
+
+## December 2 Pacific — retained native research workflow portability
+
+Existing draft PR #168 retains donor `ab542a4d` and composes it with the frozen
+application candidate `fd050299`. Reviewed local code `be7e257a` repairs the Bash
+contract harness; composition `5f1ea533` / tree `e53300f537ec521b629310708e1b86ad9299abb2`
+has exactly five research-scope paths versus the application parent. Independent
+source review approved both the repair and composition. No production parser,
+quarantine, producer pin or Tier R acceptance policy changes.
+
+Original Windows job 143327276869 retained **2 failed / 26,147 passed / 203 skipped /
+3 xfailed**: bare Bash resolved to an unconfigured WSL launcher. A Linux injected
+launcher reproduced both positive failures and the old negative test's false
+pass. Git Bash resolution, explicit execution markers, NUL-delimited argv and
+independent wrong-checkout/wrong-upstream controls repair those weaknesses.
+Review mutations demonstrated that missing path quotes and a weakened upstream
+guard were accepted before the final test repair and refused afterward.
+
+The final composed affected selection passed **153 tests, zero skips** in 1.89s
+after fetching and checking exact pinned Rizin source blob `8544259e` and SHA-256
+`a0b196dbc39e4fb3df4f850e156482ba9668838ccf5bb99a25563fd7a8c7ee5a`.
+The earlier 149-pass/four-absent-source-skip run and independent nine-case replay
+overlap. Whole-tree Ruff and whitespace checks passed. These are Linux Bash,
+source-boundary and simulated Windows resolver controls, not live Windows or
+native Rizin qualification. Current-head hosted/full/package/native/artifact
+gates and draft readiness remain open. The workflow stays research-only.
+
+[Structured record and original evidence](engineering/evidence/native168-portability-20261202/qualification.json)
+preserve red, intermediate, review and final results. Later publication/gate
+receipts belong in the existing PR body without moving its frozen source.
+
 ## December 2 Pacific — desktop cancellation continuation
 
 Reviewed source `d6618a23636a08fe797db16514bd3d9f1c74b336` (tree `bed10ceecc77f63643598ca7316dcf70200dcd91`), based on
@@ -804,7 +879,7 @@ See `docs/plans/audit-20261014-and-next-phase.md` for findings, fixes, deferred 
 Re-baselines (deliberate): `signals`/`wil` group keys change because `_TEMP` is now a closed table (H6); SignalSet/ranking status semantics (H3: missing code is `partial`, one-sided pairings no longer degrade the run); contextual identifier points need binary evidence (H4, e.g. a signal-less pairing with a matching name no longer gains +16); `select_latest` merges providers (H13). Stage versions signals 2, wil 2, ranking 2, contextual 2 invalidate derived caches and stored rows by design. Local Linux: full suite and Ruff clean; Windows CI not run from this worktree.
 ## 2026-10-14 enrichment hardening H7 / H2 / H8 / H9 / H10
 Local Linux automated evidence only (see PR checks for CI): new tests `test_child_env.py`, `test_history_bound.py`, `test_raw_single_copy.py`, `test_cancel_latency.py`, `test_nvd_pacing.py`; `test_enrichment_intelligence.py` re-baselined deliberately (NVD retry sleeps now include 6 s keyless pacing top-ups; keyed 403 is retried and ends as recoverable `PT-ENRICH-NETWORK`).
-- H7: `backend.build_child_env` + `BackendConfig.restrict_env` / `env_passthrough` (Setup: checkbox and field). **Default OFF**: the Windows variable list is unvalidated by a native run, so the allowlist stays opt-in; `PATCHTRACE_CHILD_ENV=inherit` overrides. Open gate: native Windows `raw-cache-hit` job with `restrict_env=True` and a seeded `JAVA_TOOL_OPTIONS`/fake token probe; flip the default only after it is green. rz-diff CLI path still inherits (builder supports `for_tool='rizin'`, not wired).
+- H7: `backend.build_child_env` + `BackendConfig.restrict_env` / `env_passthrough` (Setup: checkbox and field). **Default OFF**: the Windows variable list is unvalidated by a native run, so the allowlist stays opt-in; `PATCHTRACE_CHILD_ENV=inherit` overrides. Open gate: native Windows `raw-cache-hit` job with `restrict_env=True` and a seeded `JAVA_TOOL_OPTIONS`/fake token probe; flip the default only after it is green. rz-diff CLI path still inherits (builder supports `for_tool='rizin'`, not wired). Superseded 2026-11-29: the default is on; see `docs/engineering/primary-environment-recovery-20261129.md`.
 - H2: history keeps newest 100 rows / 512 MiB, never the current snapshot or the newest row of each revision; identical-hash re-saves add no row. Not done: pre-prune verified backup.
 - H8: backend output inside `runs/<id>/` is reused in place; staged import copies are deleted on `discard_import`. Not done: startup cleanup of duplicate files in legacy projects.
 - H9: `netutil.interruptible` (daemon thread, cap of 4 abandoned) on CVE and LLM provider connects/reads; cancel observed in about 0.1 s in fake-blocker tests. Not verified on native Windows sockets.

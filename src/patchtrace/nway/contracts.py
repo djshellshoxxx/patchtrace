@@ -11,6 +11,9 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 CONTRACT = 'nway/1'
+# How the preserved raw match tables were read (SPEC-09 s3). 2: in the project's current orientation, judged per relation
+# group. The earlier reader took them as recorded and judged single entries; its files carry no version.
+RAW_READER = 2
 MIN_BUILDS, MAX_BUILDS = 3, 8
 MAX_NODES = 100_000
 Sha256 = Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
@@ -121,6 +124,7 @@ class Series(Record):
     pair_projects: tuple[PairRef, ...]
     direct_project: PairRef | None = None
     node_count: int = Field(ge=0, le=MAX_NODES)
+    raw_reader: Literal[2] | None = None  # RAW_READER; None = written before it was recorded
     chains: tuple[Chain, ...] = ()
 
     model_config = ConfigDict(extra='forbid', strict=True, frozen=True, populate_by_name=True)

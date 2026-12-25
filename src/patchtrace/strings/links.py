@@ -16,6 +16,7 @@ from ..enrichment.identity import parse_address
 from ..intelligence.tools.common import ToolError, display_text, load_json_strict
 from ..intelligence.tools.normalize import FunctionPairing, _record_rva
 from ..models import FunctionMatch, FunctionRecord
+from ..normalization import raw_orientation
 from . import clit
 from .contracts import FunctionRef, Side, StringLink, StringsError
 from .limits import MAX_CHANGE_LINKS, MAX_GHIDRIFF_STRINGS, NONE_U32
@@ -58,9 +59,12 @@ class LinkResult:
     notes: tuple[str, ...] = ()
 
 
-def ghidriff_strings(raw: bytes, *, expected_raw_sha256: str, image_bases: Mapping[str, int]) -> GhidriffStrings:
-    """The root `strings` {added, deleted} of a raw Ghidriff document. `added` entries live in the newer build and
-    `deleted` in the older one. The bytes must hash to the recorded run (`PT-STR-STALE` otherwise)."""
+def ghidriff_strings(raw: bytes, *, expected_raw_sha256: str, image_bases: Mapping[str, int],
+                     inputs: tuple[str, str]) -> GhidriffStrings:
+    """The root `strings` {added, deleted} of a raw Ghidriff document. `added` entries live in the newer file of the run
+    and `deleted` in its older one; `inputs`, the project's current (older, newer) input SHA-256, tells which side of
+    the project that is today (docs/specs/nway.md s3). A document of other files gives no entries, with a note. The
+    bytes must hash to the recorded run (`PT-STR-STALE` otherwise)."""
     actual = hashlib.sha256(raw).hexdigest()
     if actual != expected_raw_sha256:
         raise StringsError('PT-STR-STALE', 'the stored Ghidriff output is not the recorded run')
@@ -71,9 +75,14 @@ def ghidriff_strings(raw: bytes, *, expected_raw_sha256: str, image_bases: Mappi
     section = document.get('strings') if isinstance(document, dict) else None
     if not isinstance(section, dict):
         return GhidriffStrings((), actual, ('the Ghidriff output has no strings section',))
+    orientation = raw_orientation(document, *inputs)
+    if orientation == 'mismatch':
+        return GhidriffStrings((), actual, ('the Ghidriff output names other input files than this project; its strings '
+                                            'are not used',))
+    added, deleted = ('older', 'newer') if orientation == 'crosswise' else ('newer', 'older')
     entries: list[GhidriffString] = []
     skipped = dropped = 0
-    for key, side in (('added', 'newer'), ('deleted', 'older')):
+    for key, side in (('added', added), ('deleted', deleted)):
         items = section.get(key, [])
         if not isinstance(items, list):
             skipped += 1
@@ -88,6 +97,10 @@ def ghidriff_strings(raw: bytes, *, expected_raw_sha256: str, image_bases: Mappi
             else:
                 entries.append(entry)
     notes = []
+    if orientation == 'crosswise':
+        notes.append('project was swapped after the run; the Ghidriff strings are shown on the side they are now in')
+    if orientation == 'unverified':
+        notes.append('the Ghidriff output does not name its two inputs; its strings are read in the recorded order')
     if skipped:
         notes.append(f'{skipped} Ghidriff string entries were unusable and skipped')
     if dropped:

@@ -78,7 +78,12 @@ def test_s07_type5_only_kb_is_not_observed_and_empty_documents_are_not_zero_cves
     """S07: a KB named only in known-issue text is not a remediation; an empty month is not '0 CVEs'."""
     result = loaded('cvrf-2099-Feb-neg.json').lookup_kb('KB5099006', now=NOW)
     assert result.status == 'not_observed' and result.exit_code == 4 and result.edges == ()
-    assert len(result.mention_only) == 1 and any(w.startswith('MENTION_ONLY') for w in result.warnings)
+    assert len(result.mention_only) == 1
+    note = ('MENTION_ONLY: the current documents give no fix row for this search, only known-issue text, which is not a '
+            'remediation')
+    assert note in result.warnings
+    of_a_cve = loaded('cvrf-2099-Feb-neg.json').lookup_cve(result.mention_only[0].cve, now=NOW)
+    assert (note in of_a_cve.warnings) == (of_a_cve.edges == of_a_cve.disputed == ())  # it does not speak of 'the KB'
     empty = loaded('cvrf-2099-Feb-empty.xml').lookup_kb('KB5099001', now=NOW)
     assert empty.status == 'not_observed' and any(w.startswith('EMPTY_DOCUMENTS') for w in empty.warnings)
     assert 'no CVEs' not in empty.text

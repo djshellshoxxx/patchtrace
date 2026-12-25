@@ -1,20 +1,21 @@
 """Bounded child-process execution. Targets are never executed by this module."""
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 LOG_LIMIT = 2 * 1024 * 1024
 _PROGRESS_TAIL_LIMIT = 16 * 1024
-# Windows: inheritable pipe/NUL handles exist from CreatePipe until the parent closes the child ends after
-# CreateProcessW(bInheritHandles=True). Serialising that window stops a concurrent run_process child from
-# inheriting another run's pipe write end (which would keep that reader from ever seeing EOF).
+# Windows: inheritable pipe/NUL handles exist from CreatePipe until the parent closes the child ends. Each child
+# is limited to its own by an explicit handle list; serialising the window as well keeps one run's ends out of
+# another run_process call's window.
 _WINDOWS_SPAWN_LOCK = threading.Lock()
 # prlimit()/setrlimit() raise OverflowError (not OSError) beyond the rlim_t range; no real cap is this large.
 MEMORY_LIMIT_CEILING = 1 << 62
@@ -122,6 +123,9 @@ def _windows_process(argv: Sequence[str], cwd: Path, env: Mapping[str, str], sep
                     ('show', w.WORD), ('reserved_size', w.WORD), ('reserved2', c.c_void_p),
                     ('stdin', w.HANDLE), ('stdout', w.HANDLE), ('stderr', w.HANDLE)]
 
+    class StartupEx(c.Structure):
+        _fields_ = [('startup', Startup), ('attributes', c.c_void_p)]
+
     class ProcessInfo(c.Structure):
         _fields_ = [('process', w.HANDLE), ('thread', w.HANDLE), ('pid', w.DWORD), ('tid', w.DWORD)]
 
@@ -144,8 +148,13 @@ def _windows_process(argv: Sequence[str], cwd: Path, env: Mapping[str, str], sep
         'CreatePipe': ([c.POINTER(w.HANDLE), c.POINTER(w.HANDLE), c.POINTER(Security), w.DWORD], w.BOOL),
         'SetHandleInformation': ([w.HANDLE, w.DWORD, w.DWORD], w.BOOL),
         'CreateFileW': ([w.LPCWSTR, w.DWORD, w.DWORD, c.POINTER(Security), w.DWORD, w.DWORD, w.HANDLE], w.HANDLE),
+        # SIZE_T and DWORD_PTR are pointer-sized (c_size_t), not DWORD.
+        'InitializeProcThreadAttributeList': ([c.c_void_p, w.DWORD, w.DWORD, c.POINTER(c.c_size_t)], w.BOOL),
+        'UpdateProcThreadAttribute': ([c.c_void_p, w.DWORD, c.c_size_t, c.c_void_p, c.c_size_t,
+                                       c.c_void_p, c.POINTER(c.c_size_t)], w.BOOL),
+        'DeleteProcThreadAttributeList': ([c.c_void_p], None),
         'CreateProcessW': ([w.LPCWSTR, w.LPWSTR, c.c_void_p, c.c_void_p, w.BOOL,
-                            w.DWORD, c.c_void_p, w.LPCWSTR, c.POINTER(Startup), c.POINTER(ProcessInfo)], w.BOOL),
+                            w.DWORD, c.c_void_p, w.LPCWSTR, c.POINTER(StartupEx), c.POINTER(ProcessInfo)], w.BOOL),
         'CreateJobObjectW': ([c.c_void_p, w.LPCWSTR], w.HANDLE),
         'SetInformationJobObject': ([w.HANDLE, c.c_int, c.c_void_p, w.DWORD], w.BOOL),
         'AssignProcessToJobObject': ([w.HANDLE, w.HANDLE], w.BOOL),
@@ -171,7 +180,7 @@ def _windows_process(argv: Sequence[str], cwd: Path, env: Mapping[str, str], sep
     err_read, err_write = w.HANDLE(), w.HANDLE()
     security = Security(c.sizeof(Security), None, True)
     info = ProcessInfo()
-    job = null = None
+    job = null = attributes = None
     stdout = stderr = None
     _WINDOWS_SPAWN_LOCK.acquire()
     try:
@@ -182,14 +191,30 @@ def _windows_process(argv: Sequence[str], cwd: Path, env: Mapping[str, str], sep
             check(kernel.SetHandleInformation(err_read, 1, 0))
         null = kernel.CreateFileW('NUL', 0x80000000, 3, c.byref(security), 3, 0, None)
         if null == c.c_void_p(-1).value:
+            null = None  # INVALID_HANDLE_VALUE is not a handle to close.
             raise c.WinError(c.get_last_error())
-        startup = Startup()
-        startup.cb, startup.flags = c.sizeof(Startup), 0x100
-        startup.stdin, startup.stdout = null, write
-        startup.stderr = err_write if separate_streams else write
+        startup = StartupEx()
+        startup.startup.cb, startup.startup.flags = c.sizeof(StartupEx), 0x100  # STARTF_USESTDHANDLES
+        startup.startup.stdin, startup.startup.stdout = null, write
+        startup.startup.stderr = err_write if separate_streams else write
+        # The child inherits these handles and no others. Windows rejects a repeated entry, and merged output
+        # uses one pipe handle for both stdout and stderr.
+        listed = tuple(dict.fromkeys((null, write.value, startup.startup.stderr)))
+        # The list points into this array, so both stay referenced until DeleteProcThreadAttributeList.
+        inherited = (w.HANDLE * len(listed))(*listed)
+        size = c.c_size_t()
+        # The sizing call fails by design; if it gave no size, the initialising call below fails.
+        kernel.InitializeProcThreadAttributeList(None, 1, 0, c.byref(size))
+        buffer = c.create_string_buffer(size.value)
+        check(kernel.InitializeProcThreadAttributeList(buffer, 1, 0, c.byref(size)))
+        attributes = buffer  # initialised: the `finally` must now delete it
+        check(kernel.UpdateProcThreadAttribute(attributes, 0, 0x20002,  # PROC_THREAD_ATTRIBUTE_HANDLE_LIST
+                                               inherited, c.sizeof(inherited), None, None))
+        startup.attributes = c.addressof(attributes)
         command = c.create_unicode_buffer(subprocess.list2cmdline(list(argv)))
         check(kernel.CreateProcessW(str(argv[0]), command, None, None, True,
-                                    0x4 | 0x400 | 0x08000000, environment, str(cwd),
+                                    # SUSPENDED, UNICODE_ENVIRONMENT, NO_WINDOW, EXTENDED_STARTUPINFO_PRESENT
+                                    0x4 | 0x400 | 0x08000000 | 0x80000, environment, str(cwd),
                                     c.byref(startup), c.byref(info)))
         job = check(kernel.CreateJobObjectW(None, None))
         limits = ExtendedLimits()
@@ -221,6 +246,8 @@ def _windows_process(argv: Sequence[str], cwd: Path, env: Mapping[str, str], sep
         raise
     finally:
         try:
+            if attributes is not None:
+                kernel.DeleteProcThreadAttributeList(attributes)
             for handle in [write, read, err_write, err_read, null, info.thread]:
                 if handle:
                     kernel.CloseHandle(handle)
@@ -288,6 +315,43 @@ def _posix_prlimit(child, memory_limit_bytes: int) -> None:
         raise
 
 
+@contextlib.contextmanager
+def signals_held() -> Iterator[None]:
+    """Run Python signal handlers only after the block. One that raises (Ctrl+C) inside the spawn, or before its
+    result is assigned, would lose a child that only the operating system knows. Handlers run on the main thread, so
+    no other thread needs this. A signal without a Python handler keeps its effect."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    old: dict[int, Callable] = {}
+    seen: list[tuple] = []
+    held = True
+
+    def stand_in(number, frame):
+        # A handler that is already back can raise before the next one is: this one must then work like the original.
+        if held:
+            seen.append((number, frame))
+        else:
+            old[number](number, frame)
+
+    def replay() -> None:
+        with contextlib.ExitStack() as handlers:  # each one runs, also after one that raises
+            for number, frame in reversed(seen):
+                handlers.callback(old[number], number, frame)
+
+    with contextlib.ExitStack() as after:  # last in, first out: SIGINT comes back last, then the handlers run
+        after.callback(replay)
+        for number in (getattr(signal, name, None) for name in ('SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK')):
+            if number is not None and callable(handler := signal.getsignal(number)):
+                old[number] = handler
+                after.callback(signal.signal, number, handler)
+                signal.signal(number, stand_in)
+        try:
+            yield
+        finally:
+            held = False
+
+
 def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
                 cancel: threading.Event, timeout_seconds: float,
                 check_output: Callable[[], str | None] | None = None,
@@ -336,18 +400,12 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
                                        ('waitid', 'P_PID', 'WEXITED', 'WNOHANG', 'WNOWAIT'))
     if os.name != 'nt' and not peek_exit:
         raise OSError('PT-BACKEND: safe process supervision requires POSIX waitid with WNOWAIT')
-    if os.name == 'nt':
-        child = _windows_process(argv, cwd, env, separate_streams, memory_limit_bytes)
-    else:
-        if signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN:
-            # The kernel then reaps children itself and Popen reports every exit status (even a crash) as 0.
-            raise OSError('PT-BACKEND: SIGCHLD is ignored by this process, so child exit statuses would be lost; '
-                          'restore it with signal.signal(signal.SIGCHLD, signal.SIG_DFL)')
-        child = subprocess.Popen(list(argv), cwd=cwd, env=dict(env), shell=False,
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE if separate_streams else subprocess.STDOUT,
-                                 start_new_session=True, bufsize=0,
-                                 preexec_fn=_posix_preexec(memory_limit_bytes))
+    if os.name != 'nt' and signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN:
+        # The kernel then reaps children itself and Popen reports every exit status (even a crash) as 0.
+        raise OSError('PT-BACKEND: SIGCHLD is ignored by this process, so child exit statuses would be lost; '
+                      'restore it with signal.signal(signal.SIGCHLD, signal.SIG_DFL)')
+    child = None
+    readers: list[threading.Thread] = []
     tail, err_tail = bytearray(), bytearray()
     totals = {'out': 0, 'err': 0}
     last_output_at: float | None = None
@@ -366,11 +424,6 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
         except (OSError, ValueError):
             pass
 
-    readers = [threading.Thread(target=collect, args=(child.stdout, tail, log_limit, 'out'),
-                                name='patchtrace-log', daemon=True)]
-    if separate_streams:
-        readers.append(threading.Thread(target=collect, args=(child.stderr, err_tail, stderr_limit, 'err'),
-                                        name='patchtrace-err', daemon=True))
     # POSIX invariant (TB-09): the group is signalled only while its leader is unreaped. A reaped leader's pid can
     # be recycled, and killpg would then reach an unrelated group. So the exit is observed without reaping (WNOWAIT
     # leaves the zombie holding the pid), the group is killed, and only then does wait() reap. Unsupported POSIX
@@ -414,8 +467,22 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
             pass  # Observation cannot change child supervision, exit status, or failure evidence.
 
     try:
-        # Everything after the spawn is covered by the `finally`: a failed memory cap, a reader thread that
-        # cannot start (thread exhaustion) or an interrupt must not leave the child tree running or its pipes open.
+        # The `finally` covers everything from the spawn on: a failed memory cap, a reader thread that cannot start
+        # (thread exhaustion) or an interrupt must not leave the child tree running or its pipes open.
+        with signals_held():
+            if os.name == 'nt':
+                child = _windows_process(argv, cwd, env, separate_streams, memory_limit_bytes)
+            else:
+                child = subprocess.Popen(list(argv), cwd=cwd, env=dict(env), shell=False,
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE if separate_streams else subprocess.STDOUT,
+                                         start_new_session=True, bufsize=0,
+                                         preexec_fn=_posix_preexec(memory_limit_bytes))
+        readers.append(threading.Thread(target=collect, args=(child.stdout, tail, log_limit, 'out'),
+                                        name='patchtrace-log', daemon=True))
+        if separate_streams:
+            readers.append(threading.Thread(target=collect, args=(child.stderr, err_tail, stderr_limit, 'err'),
+                                            name='patchtrace-err', daemon=True))
         if os.name != 'nt' and memory_limit_bytes is not None:
             _posix_prlimit(child, memory_limit_bytes)
         for reader in readers:
@@ -481,16 +548,20 @@ def run_process(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str],
                              elapsed_seconds, activity_elapsed(elapsed_seconds, output_at))
     finally:
         try:
-            terminate()
+            if child is not None:
+                terminate()
         finally:  # a failing kill must not leak the Job/process handles or the pipes
-            if os.name != 'nt':
+            if child is not None:
                 try:
-                    child.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    pass  # Already reported above; do not mask the primary error.
-            if os.name == 'nt':
-                child.close()
-            streams = [child.stdout, child.stderr][:len(readers)]
-            for reader, stream in zip(readers, streams, strict=True):
-                if not reader.is_alive():
-                    stream.close()
+                    terminate()  # again: a second signal can raise before the first call has reached the system
+                finally:
+                    if os.name != 'nt':
+                        try:
+                            child.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            pass  # Already reported above; do not mask the primary error.
+                    if os.name == 'nt':
+                        child.close()
+                    for index, stream in enumerate((child.stdout, child.stderr)):
+                        if stream is not None and not (index < len(readers) and readers[index].is_alive()):
+                            stream.close()

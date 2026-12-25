@@ -52,6 +52,7 @@ from .contracts import (
 from .errors import KbcIssue, OperationResult
 from .limits import DEFAULT_LIMITS, KbcLimits
 from .ports import AdvisoryPort, ClockPort, ProjectPort
+from .sources.cvrf import DIALECT_JSON, DIALECT_XML
 from .sources.importer import ImportedDocument, gunzip_bounded, import_bytes
 from .workflow import Event, reduce
 
@@ -144,6 +145,14 @@ def _sha(data: bytes) -> str:
 
 def _json(model: Contract) -> str:
     return model.model_dump_json()
+
+
+def _rows_agree(doc: ImportedDocument, recorded: int) -> bool:
+    """Whether a stored document still parses to the ``recorded`` number of rows. Earlier releases also recorded the
+    shortened KB number at the cut of an over-long synthetic description; that row is wrong and no longer made, so
+    such a document, and no other, may now have fewer rows."""
+    cut = doc.source.dialect in (DIALECT_JSON, DIALECT_XML) and any(p.code == 'TEXT_LIMIT' for p in doc.problems)
+    return len(doc.edges) == recorded or cut and len(doc.edges) < recorded
 
 
 class WorkspaceStore:
@@ -373,9 +382,8 @@ class WorkspaceStore:
         for source in self.sources():
             raw = self.read_object(source.sha256)
             doc = import_bytes(raw, now=source.retrieved_at, advisory=advisory, limits=self.limits)
-            stored = self.segments(source.doc_id)
-            if doc.doc_id != source.doc_id or sum(1 for _ in doc.edges) != sum(
-                    n for k, n in stored.items() if k != 'vulnerabilities'):
+            recorded = sum(n for k, n in self.segments(source.doc_id).items() if k != 'vulnerabilities')
+            if doc.doc_id != source.doc_id or not _rows_agree(doc, recorded):
                 raise KbcStoreError('PT-KBC-VERIFY', 'a stored document no longer parses to its recorded rows')
             index.add(doc)
         return index
@@ -689,7 +697,7 @@ class ProjectAttachment:
             body = self._cas(op_id, body, 'project_created', both_sides=True, flag='cas_created')
         failure: KbcStoreError | None = None
         try:
-            self._sidecars(body)
+            self._sidecars(body, context)
             self.fault('after_sidecar_write')
             self._rows(body, context)
         except KbcStoreError as exc:  # a failure after PROJECT_CREATED keeps the project: CONTEXT_PENDING
@@ -704,7 +712,7 @@ class ProjectAttachment:
     def _attach_context(self, op_id: str, body: dict, context: tuple[tuple[str, bytes], ...]) -> dict:
         """`kb attach --repair` with a rebuilt context: add the missing sidecars and rows to an already created
         project. The sidecars are written here too: a first attach can fail before them (issue #105 BUG-KBC-4)."""
-        self._sidecars(body)
+        self._sidecars(body, context)
         self._rows(body, context)
         body = self._cas(op_id, {**body, 'link_state': 'attached'}, 'context_attached', flag='cas_final', final=True)
         self._record(body, True)
@@ -719,7 +727,9 @@ class ProjectAttachment:
              final: bool = False) -> dict:
         base = _revision_of(body)
         current = self.ws.current_revision(base.investigation_id)
-        assert current is not None  # created by the caller before attach
+        if current is None:
+            raise KbcStoreError('PT-KBC-STALE', 'the current investigation revision is missing; '
+                                'restore the workspace before resuming attachment')
         result = reduce(current, Event(kind, current.revision, both_sides=both_sides))
         if isinstance(result, KbcIssue):
             raise KbcStoreError(result.code, result.message)
@@ -741,14 +751,17 @@ class ProjectAttachment:
             raise KbcStoreError('PT-KBC-STORAGE', 'a sidecar path escapes the project')
         return path
 
-    def _sidecars(self, body: dict) -> None:
+    def _sidecars(self, body: dict, context: tuple[tuple[str, bytes], ...]) -> None:
+        # A resume or repair rebuilds the context from the current index, which can cite documents that the first
+        # attempt did not know: the project keeps the bytes of those too.
+        cited = (source['sha256'] for _key, data in context for source in json.loads(data).get('sources', ()))
         try:
-            self._write_sidecars(body)
+            self._write_sidecars(body, tuple(dict.fromkeys((*body['source_shas'], *cited))))
         except OSError as exc:                      # disk full, permissions, a file in the way (issue #105 KBC-5)
             raise KbcStoreError('PT-KBC-STORAGE', 'a project sidecar could not be written',
                                 details={'cause': type(exc).__name__}) from exc
 
-    def _write_sidecars(self, body: dict) -> None:
+    def _write_sidecars(self, body: dict, source_shas: tuple[str, ...]) -> None:
         directory = Path(body['directory'])
         rev = _revision_of(body)
         evidence = self._acquisition(body)
@@ -758,7 +771,7 @@ class ProjectAttachment:
         sources = directory / 'kb' / 'sources'
         used = sum(p.stat().st_size for p in sources.glob('*.json.gz')) if sources.is_dir() else 0
         by_sha = {s.sha256: s for s in self.ws.sources()}
-        for sha in body['source_shas']:
+        for sha in source_shas:
             path = self._confined(directory, 'kb', 'sources', f'{sha}.json.gz')
             source = by_sha.get(sha)
             if source is None:

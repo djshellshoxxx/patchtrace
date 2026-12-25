@@ -25,6 +25,7 @@ from ..enrichment.storage import EnrichmentStore, Entry, Guard
 from ..models import FunctionMatch
 from . import bindiff_probe, cli_bindiff, load_secondary, scheduler
 from .bindiff_inputs import MAX_BINEXPORT_BYTES, BoundInput, bind_pair
+from .binexport_identity import artifact_pe_layout
 from .contracts import Capability, SecondaryError, SecondaryMatchSet
 from .engine_env import engine_env
 from .evidence_view import (
@@ -403,6 +404,10 @@ class ValidationRequest:
     older_sha256: str
     newer_sha256: str
     accept_unbound: bool = False
+    # Additive: the project's artifact files, read only for the PE layout behind the address-basis check. Without
+    # them the basis stays `unknown` here; the run reads them itself and still refuses a proven mix.
+    older_artifact: Path | None = None
+    newer_artifact: Path | None = None
 
     @property
     def key(self) -> tuple[str, str, bool, str, str]:
@@ -503,7 +508,7 @@ def _plain_problem(code: str, kind: str | None, reason: str, side: str | None) -
         return (f'{who} {detail}, so PatchTrace cannot check that it belongs to this project. Re-export it with an '
                 'exporter that records SHA-256 (Ghidra does), or tick the confirmation below if you exported it '
                 'from exactly this file yourself.')
-    if reason == 'address_basis_mixed':
+    if kind == 'binexport-basis-mixed' or reason == 'address_basis_mixed':
         return ('One file uses virtual addresses and the other subtracted the image base. Export both with the '
                 'same "Subtract Imagebase" choice.')
     if kind == 'binexport-too-large' or reason == 'too_large':
@@ -585,10 +590,12 @@ def _same_file(older: Path, newer: Path, cancel: threading.Event) -> bool:
         return False  # unreadable files are reported by the acceptor with their own reason
 
 
-def _side_view(accepted, bound: BoundInput) -> BinExportSideView:
+def _side_view(accepted, bound: BoundInput, layout_unknown: str | None) -> BinExportSideView:
     summary = accepted.summary
     addresses = getattr(summary, 'function_addresses', None)
     warnings = tuple(sanitize_text(w, 80) for w in (getattr(summary, 'warnings', None) or ()))[:16]
+    if layout_unknown is not None:
+        warnings += (sanitize_text(f'artifact layout unknown: {layout_unknown}', 160),)
     return BinExportSideView(bound.role, len(addresses) if addresses is not None else None,
                              sanitize_text(getattr(summary, 'architecture_name', None) or 'unknown', 60),
                              bound.id_kind, bound.file_sha256,
@@ -636,19 +643,28 @@ def validate_binexports(request: ValidationRequest, cancel: threading.Event, *,
                 raise SecondaryError('PT-SECONDARY-UNSUPPORTED', 'BinExport validation is unavailable in this '
                                      'build.', kind='binexport-unsupported')
             common = dict(accept_unbound=request.accept_unbound, cancel=cancel)
+
+            unknown: dict[str, str] = {}
+
+            def layout(artifact: Path | None, sha256: str):
+                return None if artifact is None else artifact_pe_layout(
+                    artifact, sha256, cancel, lambda why: unknown.update({sha256: why}))
             side = 'older'
             step('older')
             older = acceptor(older_path, artifact_sha256=request.older_sha256, role='older',
-                             other_sha256=request.newer_sha256, **common)
+                             other_sha256=request.newer_sha256,
+                             pe_layout=layout(request.older_artifact, request.older_sha256), **common)
             side = 'newer'
             step('newer')
             newer = acceptor(newer_path, artifact_sha256=request.newer_sha256, role='newer',
-                             other_sha256=request.older_sha256, **common)
+                             other_sha256=request.older_sha256,
+                             pe_layout=layout(request.newer_artifact, request.newer_sha256), **common)
             side = None
             step('pair')
             pair = bind_pair(older, newer, request.older_sha256, request.newer_sha256,
                              accept_unbound=request.accept_unbound)
-            return BinExportValidation('ok', key, _side_view(older, pair.older), _side_view(newer, pair.newer),
+            return BinExportValidation('ok', key, _side_view(older, pair.older, unknown.get(request.older_sha256)),
+                                       _side_view(newer, pair.newer, unknown.get(request.newer_sha256)),
                                        pair.provenance()['binexport_binding'])
         finally:
             _remove_private(folder)

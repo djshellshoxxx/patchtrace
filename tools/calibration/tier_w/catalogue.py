@@ -128,6 +128,9 @@ def build_catalogue(data: bytes, file_name: str, data_date: str, *, compressed: 
             virtual_size=cand.virtual_size, last_section_va=cand.last_section_va,
             last_section_raw=cand.last_section_raw, version=cand.version[:128] if cand.version else None,
             download=cand.download, record_sha256=cand.record_sha256, lines=lines))
+    if not builds:  # an error body or a changed format: stored, the family would vanish without a trace
+        raise TierWError('PT-TIERW-INPUT', f'Winbindex record for {file_name} has no usable x64 build '
+                                           f'({parsed.skipped} skipped, {non_x64} not x64)')
     builds.sort(key=lambda b: b.sha256)
     return Catalogue(contract='tier-w-catalogue/1', tier=TIER, file_name=name,
                      family=family or family_of(name), source=f'winbindex@{data_date}',

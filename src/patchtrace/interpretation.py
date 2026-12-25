@@ -129,11 +129,14 @@ def _no_duplicates(pairs):
 
 def validate_response(raw: str, context: AnalysisContext) -> list[Finding]:
     data = validate_context(context)
-    if len(raw.encode('utf-8')) > MAX_RESPONSE_BYTES:
+    if len(raw.encode('utf-8', 'surrogatepass')) > MAX_RESPONSE_BYTES:
         raise InterpretationError('PT-PROVIDER: oversized response quarantined, no findings created')
     try:
         parsed = json.loads(raw, object_pairs_hook=_no_duplicates,
                             parse_constant=lambda value: (_ for _ in ()).throw(ValueError('invalid JSON number')))
+        # A lone surrogate parses, and pydantic lets it through in list items; it cannot be saved. One dump
+        # checks every key and string without a Python call per string and nesting level.
+        json.dumps(parsed, ensure_ascii=False).encode('utf-8')
         response = Response.model_validate(parsed)
     except (ValueError, ValidationError, TypeError, RecursionError):
         raise InterpretationError('PT-PROVIDER: malformed response; raw text quarantined, no findings created') from None
@@ -257,10 +260,13 @@ def interpret(context: AnalysisContext, config: ProviderConfig, cancel: threadin
         validate_context(context)
         if cancel.is_set():
             raise ProviderCancelled('PT-CANCEL: interpretation cancelled')
-        run.raw_response = request_completion(config, system_prompt(), context.payload, cancel)
+        raw = request_completion(config, system_prompt(), context.payload, cancel)
+        # A lone surrogate (a token limit can cut an emoji in half) cannot be stored as UTF-8; keep it as an
+        # escape. Validate the original: the escaped spelling can turn broken JSON into valid JSON.
+        run.raw_response = raw.encode('utf-8', 'backslashreplace').decode('utf-8')
         if cancel.is_set():
             raise ProviderCancelled('PT-CANCEL: interpretation cancelled')
-        findings = validate_response(run.raw_response, context)
+        findings = validate_response(raw, context)
         run.findings, kinds = screen_claims(findings, context)
         if findings and not run.findings:
             raise InterpretationError(_quarantine_note(len(findings), len(findings), kinds))

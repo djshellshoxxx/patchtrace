@@ -158,6 +158,26 @@ def test_idempotence_no_overwrite_and_lock_not_stolen(tmp_path):
     assert lock.read_text() == 'other process'
 
 
+def test_a_stale_lock_refusal_names_the_file_and_when_it_may_be_deleted(tmp_path):
+    """The lock is a hidden file: after a kill or a power loss every retry repeats this refusal, so it has to be enough
+    to find the file. Deleting it is the analyst's step; the installer never does it."""
+    plan = inspect_offline_bundle(make_bundle(tmp_path))
+    root = tmp_path / 'runtimes'
+    root.mkdir()
+    lock = root / f'.runtime-{RUNTIME_ID}.lock'
+    lock.touch()
+    for _ in range(2):
+        with pytest.raises(OfflineBundleError) as refused:
+            install_offline_bundle(plan, root)
+        message = str(refused.value)
+        assert message.startswith('PT-OFFLINE: installation lock exists; a concurrent or interrupted install must be '
+                                  'reviewed')
+        assert str(lock) in message and 'no PatchTrace installer is running' in message
+        assert [path.name for path in root.iterdir()] == [lock.name]
+    lock.unlink()
+    assert install_offline_bundle(plan, root).root == root / RUNTIME_ID
+
+
 def test_detects_archive_replacement_after_inspection(tmp_path):
     archive = make_bundle(tmp_path)
     plan = inspect_offline_bundle(archive)

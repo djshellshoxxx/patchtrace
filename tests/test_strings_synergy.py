@@ -55,7 +55,8 @@ def delta(tmp_path_factory):
         digest, rows = scanned_rows(tmp_path_factory, side, data)
         tables[side] = builtin_table(side, digest, rows + [src(t) for t in extras[side]])
     raw = PDIFF.read_bytes()
-    pdiff = ghidriff_strings(raw, expected_raw_sha256=hashlib.sha256(raw).hexdigest(), image_bases=BASES)
+    pdiff = ghidriff_strings(raw, expected_raw_sha256=hashlib.sha256(raw).hexdigest(), image_bases=BASES,
+                             inputs=('a' * 64, 'b' * 64))
     # ParseHeader is the one modified pair; InitRegistry is deliberately not in the match set.
     matches, pairing, functions = project([record('older', 'ParseHeader', CODE_OLD)],
                                           [record('newer', 'ParseHeader', CODE_NEW)])

@@ -20,6 +20,7 @@ from patchtrace.strings.sources import SourceRow
 PDIFF = Path(__file__).resolve().parent / 'fixtures' / 'strings' / 'pdiff' / 'synthetic-ghidriff-strings.json'
 GROUP = 'ghidra:' + 'f' * 64
 BASES = {'older': IMAGE_BASE, 'newer': IMAGE_BASE}
+INPUTS = ('a' * 64, 'b' * 64)  # SHA-256 of the project's (older, newer) file
 
 
 def sha(text: str) -> bytes:
@@ -65,7 +66,7 @@ def tables(tmp_path_factory):
 @pytest.fixture(scope='module')
 def pdiff():
     raw = PDIFF.read_bytes()
-    return ghidriff_strings(raw, expected_raw_sha256=hashlib.sha256(raw).hexdigest(), image_bases=BASES)
+    return ghidriff_strings(raw, expected_raw_sha256=hashlib.sha256(raw).hexdigest(), image_bases=BASES, inputs=INPUTS)
 
 
 def by_text(result, side, text):
@@ -238,14 +239,14 @@ def doc(**sections) -> bytes:
     return json.dumps({'strings': sections}).encode()
 
 
-def parse(raw: bytes, **kw):
-    return ghidriff_strings(raw, expected_raw_sha256=hashlib.sha256(raw).hexdigest(), image_bases=BASES, **kw)
+def parse(raw: bytes, inputs=INPUTS):
+    return ghidriff_strings(raw, expected_raw_sha256=hashlib.sha256(raw).hexdigest(), image_bases=BASES, inputs=inputs)
 
 
 def test_stale_raw_rejected():
     raw = doc(added=[])
     with pytest.raises(StringsError) as caught:
-        ghidriff_strings(raw, expected_raw_sha256='0' * 64, image_bases=BASES)
+        ghidriff_strings(raw, expected_raw_sha256='0' * 64, image_bases=BASES, inputs=INPUTS)
     assert caught.value.code == 'PT-STR-STALE'
 
 
@@ -255,6 +256,50 @@ def test_unusable_documents_give_no_entries_or_a_typed_error(raw):
         assert parse(raw).entries == ()
     except StringsError as exc:
         assert exc.code == 'PT-STR-INPUT'
+
+
+def of_run(older: str | None, newer: str | None) -> bytes:
+    """A document of a run that compared `older` with `newer`: one string only in each of the two files."""
+    document = {'strings': {'added': [{'address': '140002000', 'calling': ['in_newer']}],
+                            'deleted': [{'address': '140003000', 'calling': ['in_older']}]}}
+    if older is not None:
+        document |= {'old_meta': {'SHA256': older.upper()}, 'new_meta': {'sha256': newer}}
+    return json.dumps(document).encode()
+
+
+def sides(result):
+    return {(e.side, e.rva, e.calling) for e in result.entries}
+
+
+def test_a_swapped_project_reads_added_and_deleted_from_the_side_they_are_now_in():
+    """`added` is a string of the run's newer file, whichever side of the project that file is today."""
+    raw = of_run(*INPUTS)
+    before = parse(raw)
+    assert sides(before) == {('newer', 0x2000, ('in_newer',)), ('older', 0x3000, ('in_older',))} and before.notes == ()
+    after = parse(raw, INPUTS[::-1])
+    assert sides(after) == {('older', 0x2000, ('in_newer',)), ('newer', 0x3000, ('in_older',))}
+    assert any('swapped' in note for note in after.notes)
+    assert parse(of_run(*INPUTS[::-1]), INPUTS[::-1]).entries == before.entries        # a run made after the swap
+
+
+def test_image_bases_follow_the_side_a_string_is_now_in():
+    """The base is the one of the file the string lives in, so an address keeps its RVA through a swap."""
+    raw, bases = of_run(*INPUTS), {'older': IMAGE_BASE + 0x1000, 'newer': IMAGE_BASE}  # as they are after the swap
+    result = ghidriff_strings(raw, expected_raw_sha256=hashlib.sha256(raw).hexdigest(), image_bases=bases,
+                              inputs=INPUTS[::-1])
+    assert sides(result) == {('older', 0x1000, ('in_newer',)), ('newer', 0x3000, ('in_older',))}
+
+
+def test_strings_of_other_input_files_are_not_used():
+    for inputs in (('c' * 64, 'b' * 64), ('b' * 64, 'c' * 64)):
+        result = parse(of_run(*INPUTS), inputs)
+        assert result.entries == () and any('other input files' in note for note in result.notes)
+
+
+def test_a_document_that_does_not_name_its_inputs_is_read_as_recorded_and_says_so():
+    result = parse(of_run(None, None))
+    assert sides(result) == sides(parse(of_run(*INPUTS)))
+    assert any('does not name its two inputs' in note for note in result.notes)
 
 
 def test_hostile_entries_are_skipped_with_a_note():

@@ -4,12 +4,15 @@ The immutable capture compares each assessment separately: above P-03 a stored
 assessment can legitimately cover an explicit CVE subset. Advisory identity uses
 the same tracking groups as StoredAdvisorySource, including withdrawing revisions.
 Unavailable sources stay distinguishable from intentionally empty local inputs.
+The unified result a run used is checked from the stored pointer rows alone: this
+module opens no PE file and parses no raw output, because readers call it per click.
 """
 from __future__ import annotations
 
 import json
 import sqlite3
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
@@ -27,6 +30,7 @@ from .limits import DEFAULT_LIMITS, PilotError
 from .origins import DefaultOriginRegistry
 from .rules.data import pilot_rules_digest
 from .sources import kb_context
+from .sources.advisory import ADVISORY_GATE_VERSION
 from .tiers import TIERS_VERSION
 
 
@@ -35,6 +39,14 @@ class AdvisoryIdentity:
     facts_id: str
     group: tuple[str, str]
     cves: frozenset[str]
+
+
+@dataclass(frozen=True, slots=True)
+class UnifiedIdentity:
+    """A stored unified result that this build would still make for the current run and file pair."""
+    result_id: str
+    stored: datetime
+    manifest_sha256: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +59,7 @@ class CurrentInputs:
     kev_available: bool
     retained: kb_context.ContextSnapshot
     csaf_readable: bool
+    unified: tuple[UnifiedIdentity, ...] | None = ()  # None: the stored results could not be read
 
     def changed(self, assessment: PilotAssessment) -> tuple[str, ...]:
         """Pure check: names of changed or unverifiable required inputs, without changing history."""
@@ -59,7 +72,27 @@ class CurrentInputs:
             changed.append('advisory_facts_ids')
         if not self.kev_available:
             changed.append('kev_snapshot_id')
+        if unified := self._unified_change(assessment):
+            changed.append(unified)
         return tuple(dict.fromkeys(changed))
+
+    def _unified_change(self, assessment: PilotAssessment) -> str | None:
+        """The input to name when the unified result behind the leads can no longer be used, another was stored
+        after they were prepared, or its content was replaced under the same id (a run cut short by its deadline
+        that was finished, a decompile that added text). A result stored earlier was there for the collector,
+        which chose this one. Leads that used no unified result claim nothing about one."""
+        inputs = assessment.inputs
+        if inputs.unified_result_id is None:
+            return None
+        mine = next((u for u in self.unified or () if u.result_id == inputs.unified_result_id), None)
+        if mine is None:
+            return 'unified_result_id'
+        since = max(mine.stored, datetime.fromisoformat(assessment.created_utc))
+        if any(u.stored > since for u in self.unified if u is not mine):
+            return 'unified_result_id'
+        # A build that recorded no gate version recorded no digest either: that alone makes its leads stale.
+        recorded = inputs.advisory_gate_version is not None
+        return 'unified_manifest_sha256' if recorded and inputs.unified_manifest_sha256 != mine.manifest_sha256 else None
 
     def _same_advisories(self, assessment: PilotAssessment) -> bool:
         if self.advisories is None:
@@ -110,6 +143,34 @@ def _advisories(service, enrichment: EnrichmentStore, project) -> tuple[tuple[Ad
         return None, False
 
 
+def _unified(enrichment: EnrichmentStore, sides: dict[str, str], run) -> tuple[UnifiedIdentity, ...] | None:
+    """The stored unified results of this run and pair whose configuration this build still has; `unified
+    status` calls any other one stale. A damaged row, or one of a newer PatchTrace, is left out."""
+    try:
+        rows = enrichment.entries('unified-result', on_corrupt=lambda _row: None)
+        if not rows or run is None:
+            return ()
+        from ..unified import compute
+        from ..unified.contracts import parse_pointer
+        from ..unified.limits import UnifiedError
+        settings = {compute.compute_config_digest(residual=residual) for residual in (True, False)}
+        found = []
+        for entry in rows:
+            try:
+                pointer = parse_pointer(entry.body)
+                stored = datetime.fromisoformat(entry.created).astimezone(UTC)
+            except (UnifiedError, ValueError):  # a pydantic ValidationError is a ValueError
+                continue
+            pair = tuple(getattr(pointer, f'{side}_sha256', sides.get(side)) for side in ('older', 'newer'))
+            if (not entry.stale and pointer.config_digest in settings
+                    and (entry.guard.run_id, entry.guard.raw_sha256) == (run.id, run.raw_sha256)
+                    and pair == (sides.get('older'), sides.get('newer'))):
+                found.append(UnifiedIdentity(pointer.result_id, stored, pointer.manifest_sha256))
+        return tuple(found)
+    except (EnrichmentError, sqlite3.Error, ValueError, TypeError):
+        return None
+
+
 def _kev() -> tuple[str | None, bool]:
     try:
         status = kev_store.KevStore(kev_store.default_kev_dir()).status()
@@ -135,6 +196,6 @@ def capture(service, enrichment: EnrichmentStore, project=None) -> CurrentInputs
         ('kev_snapshot_id', kev_id), ('kb_link_digest', retained.digest),
         ('lexicon_digest', lexicon_digest()), ('rules_digest', rules_digest()),
         ('pilot_rules_digest', pilot_rules_digest()), ('origins_digest', DefaultOriginRegistry().digest()),
-        ('tiers_version', TIERS_VERSION))
+        ('tiers_version', TIERS_VERSION), ('advisory_gate_version', ADVISORY_GATE_VERSION))
     return CurrentInputs(project_id, revision, (project.id, project.revision) == (project_id, revision), known,
-                         advisories, kev_available, retained, csaf_readable)
+                         advisories, kev_available, retained, csaf_readable, _unified(enrichment, sides, run))

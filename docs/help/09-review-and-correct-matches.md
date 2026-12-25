@@ -22,6 +22,33 @@ The correction preserves its reason and prior relationships rather than rewritin
 
 `Project → Undo latest match correction` restores the latest eligible correction. It is not a general undo for notes, reviews, or every project edit.
 
+## Running the comparison again
+
+A new comparison or a JSON import replaces every relationship in the project. Your corrections and your accepted, rejected or needs-review marks are not carried over to the new relationships, because the engine may pair the functions differently this time.
+
+The desktop asks before it starts such a run or import and shows how many corrections and reviewed relationships are affected. `No` changes nothing.
+
+They are not lost. Before the new result is saved, PatchTrace writes them to `superseded-corrections.json` in the directory of the new run: `runs/<run id>/superseded-corrections.json` inside the project. The analysis log names the file. If that file cannot be written, the new result is not applied and the project stays as it was. When one relationship is the cause, the message names it: undo its correction, or set its review back to unreviewed, and run again. Finding reviews and notes stay in the project and are marked stale.
+
+Undo reaches only the latest correction, and it brings back an earlier correction of the same relationship. If the correction that is named is an older one, correct that relationship again and select other functions than the one that does not fit. That function then becomes unmatched, and your correction of it is not saved.
+
+When the engine matches one function to several, PatchTrace does not choose. It lists each function as its own ambiguous relationship and marks it needs-review itself. That mark is not your review, so it is not counted or saved, and the new result sets it again where it applies. If you accept or reject such a relationship, that is your review and it is saved.
+
+To put them on the new result, close the project in the desktop, check what would change, then import:
+
+```console
+patchtrace corrections import PROJECT PROJECT/runs/<run id>/superseded-corrections.json --dry-run
+patchtrace corrections import PROJECT PROJECT/runs/<run id>/superseded-corrections.json
+```
+
+The import is all or nothing. It is refused, with the reason, when a function or a reviewed relationship no longer exists in the new result. In that case correct a copy of the file, or repeat the corrections by hand.
+
+A large project limits how much one import can apply. An import of N corrections and reviews is accepted only while N times the size of the project data stays within 64 MiB, so a project with 4 MiB of data takes at most 16 at a time. If the saved file holds more, the analysis log (or the warning of `patchtrace project import-json` and `patchtrace compare --force`) says so and gives the number for your project. Then split the file: make copies outside the project, leave fewer entries of `corrections` and `review.matches` in each, and import the corrections before the reviews. Each correction makes the project larger while the import runs, because the project keeps the relationship it replaces, with the code of both functions. So a file close to that number can be refused too, and in a project just under 16 MiB even a single correction. If an import is refused with `PT-CORR-LIMIT`, use smaller parts, and repeat by hand an entry that is refused alone. A project with more than 16 MiB of data accepts no import at all; repeat the corrections and reviews by hand there. The saved file stays readable as a list of what they were.
+
+See [patchtrace corrections](79-cli-corrections.md).
+
+## What becomes stale
+
 A correction, correction undo, new comparison, import, or orientation change can make existing interpretations stale. Retained historical evidence must not silently navigate into unrelated current code.
 
-Sources: `README.md,` “Correct matches and record your review”; `docs/specs/ui.md;` `AGENTS.md.`
+Sources: `README.md,` “Correct matches and record your review”; `docs/specs/ui.md;` `docs/specs/manual-corrections-exchange.md;` `AGENTS.md.`

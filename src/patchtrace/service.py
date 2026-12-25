@@ -6,7 +6,7 @@ import json
 import os
 import stat
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .ingestion import display_text, inspect_artifact, safe_path
@@ -16,6 +16,7 @@ from .normalization import normalize_ghidriff, verify_diff_identity
 from .persistence import ProjectStore, strict_json
 
 MAX_RAW_BYTES = 100 * 1024 * 1024
+SUPERSEDED_CORRECTIONS = 'superseded-corrections.json'
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,36 @@ class PreparedImport:
     run: AnalysisRun
     matches: tuple[FunctionMatch, ...]
     fingerprint: tuple
+
+
+@dataclass(frozen=True)
+class SupersededCorrections:
+    """Analyst state on the current relations that a new result replaces; `path` and `sha256` name the
+    project-relative `corrections-exchange/1` document once it is saved (docs/specs/manual-corrections-exchange.md s.9).
+    A relation that is manual and reviewed counts in both numbers."""
+    corrections: int
+    reviewed_matches: int
+    path: str | None = None
+    sha256: str | None = None
+
+
+def _publish_new(destination: Path, data: bytes, created: list[tuple[Path, os.stat_result]], *, prefix: str) -> None:
+    """Synced bytes, then an exclusive hard link: atomic, and never over a foreign file published concurrently."""
+    fd, temporary = tempfile.mkstemp(prefix=prefix, dir=destination.parent)
+    stage = Path(temporary)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        # Record before exclusive publication: an interrupt can land after linking succeeds.
+        created.append((destination, stage.stat()))
+        os.link(stage, destination)
+    finally:
+        stage.unlink(missing_ok=True)
+    # Hard links share the Windows read-only attribute. Remove the
+    # staging name before protecting the published inode.
+    destination.chmod(0o444)
 
 
 def _remove_owned(path: Path, recorded: os.stat_result, *, database: bool = False,
@@ -123,13 +154,16 @@ class ProjectService:
         store = ProjectStore(root)
         try:
             service = cls(store.root, store.load(), store)
-        except Exception:
-            store.close()
+            if maintenance:  # SPEC-07h H8: journalled, verified, best effort; an interrupt still ends the open
+                from .raw_cleanup import cleanup_legacy_raw_duplicates
+                cleanup_legacy_raw_duplicates(service.root, service.project)
+            return service
+        except BaseException as primary:
+            try:
+                store.close()
+            except BaseException:
+                add_cleanup_note(primary, 'PT-STORAGE: project open cleanup failed; resources may remain')
             raise
-        if maintenance:  # SPEC-07h H8: journalled, verified, best effort; never raises
-            from .raw_cleanup import cleanup_legacy_raw_duplicates
-            cleanup_legacy_raw_duplicates(service.root, service.project)
-        return service
 
     @classmethod
     def sample(cls, root: Path) -> ProjectService:
@@ -199,14 +233,14 @@ class ProjectService:
                           settings={'source': 'analyst import; input identity verified'})
         return self._prepare_analysis(path, run)
 
-    def import_diff(self, path: Path) -> None:
-        self.apply_import(self.prepare_import(path))
+    def import_diff(self, path: Path) -> SupersededCorrections | None:
+        return self.apply_import(self.prepare_import(path))
 
-    def apply_analysis(self, raw_path: Path, run: AnalysisRun) -> None:
+    def apply_analysis(self, raw_path: Path, run: AnalysisRun) -> SupersededCorrections | None:
         if run.status == 'identical':
             self.record_terminal_run(run)
-        else:
-            self.apply_import(self._prepare_analysis(raw_path, run))
+            return None
+        return self.apply_import(self._prepare_analysis(raw_path, run))
 
     def prepare_analysis(self, raw_path: Path, run: AnalysisRun) -> PreparedImport:
         return self._prepare_analysis(raw_path, run)
@@ -281,21 +315,7 @@ class ProjectService:
                 if destination.read_bytes() != raw_bytes:
                     raise ValueError('PT-STORAGE: preserved raw output cannot be replaced')
             else:
-                fd, temporary = tempfile.mkstemp(prefix='.raw-', dir=destination.parent)
-                stage = Path(temporary)
-                try:
-                    with os.fdopen(fd, 'wb') as stream:
-                        stream.write(raw_bytes)
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                    # Record before exclusive publication: an interrupt can land after linking succeeds.
-                    created.append((destination, stage.stat()))
-                    os.link(stage, destination)  # never overwrite a foreign file published concurrently
-                finally:
-                    stage.unlink(missing_ok=True)
-                # Hard links share the Windows read-only attribute. Remove the
-                # staging name before protecting the published inode.
-                destination.chmod(0o444)
+                _publish_new(destination, raw_bytes, created, prefix='.raw-')
             owned_run.raw_path, owned_run.raw_sha256 = relative, digest
             prepared = PreparedImport(candidate.id, candidate.revision, owned_run, tuple(normalized),
                                       self.store.file_fingerprint(destination))
@@ -310,8 +330,39 @@ class ProjectService:
                 _remove_owned(path, recorded)
             raise
 
-    def apply_import(self, prepared: PreparedImport) -> None:
+    def superseded_by_import(self) -> SupersededCorrections | None:
+        """What applying a new result now would take off the current relations, or None; reads memory only.
+        Finding reviews, notes and correction records are not in it: they stay in the project, marked stale."""
+        from .corrections_exchange import analyst_reviewed
+        corrections = sum(match.manual for match in self.project.matches)
+        reviewed = sum(map(analyst_reviewed, self.project.matches))
+        return SupersededCorrections(corrections, reviewed) if corrections or reviewed else None
+
+    def _save_superseded(self, run_id: str,
+                         created: list[tuple[Path, os.stat_result]]) -> SupersededCorrections | None:
+        """Publish the state `superseded_by_import` names under the new run, before the commit that replaces it."""
+        superseded = self.superseded_by_import()
+        if superseded is None:
+            return None
+        from .corrections_exchange import ExchangeError, build_superseded, render
+        relative = f'runs/{run_id}/{SUPERSEDED_CORRECTIONS}'
+        refused = 'the current corrections and reviews could not be saved, so the new result was not applied'
+        try:
+            data = render(build_superseded(self.project))
+            _publish_new(safe_path(self.root, relative), data, created, prefix='.corrections-')
+        except ExchangeError as exc:
+            raise ValueError(f'{exc}; {refused}. To continue, set the review back to unreviewed, undo the correction '
+                             'if it is the latest and replaced no earlier one, or correct the relation again with '
+                             'other functions than the one that does not fit') from exc
+        except OSError as exc:
+            raise ValueError(f'PT-STORAGE: {refused} ({exc.strerror or type(exc).__name__})') from exc
+        return replace(superseded, path=relative, sha256=hashlib.sha256(data).hexdigest())
+
+    def apply_import(self, prepared: PreparedImport) -> SupersededCorrections | None:
+        """Commit a prepared result. Manual corrections and relation reviews are never carried over silently: they
+        are saved first and the return value names their number and document; None when there were none."""
         self.store._check_open()
+        self._check_reconciled()
         owned = self._prepared.get(prepared.run.id)
         if owned is None or owned[0] is not prepared:
             raise ValueError('PT-SCHEMA: import was not prepared by this project service')
@@ -327,8 +378,19 @@ class ProjectService:
         self._invalidate(candidate)
         candidate.matches = list(owned_matches)
         self.store.remember_verified(path, owned_run.raw_sha256, prepared.fingerprint)
-        self._commit(candidate)
+        created: list[tuple[Path, os.stat_result]] = []
+        try:
+            superseded = self._save_superseded(owned_run.id, created)
+            self._commit(candidate)
+        except BaseException as failure:
+            # self.project is the committed snapshot again, unless its state is uncertain: then nothing is removed.
+            committed = any(item.id == owned_run.id and item.status == 'completed' for item in self.project.runs)
+            if not committed and not self._commit_uncertain:
+                for document, recorded in created:
+                    _remove_owned(document, recorded, primary=failure)
+            raise
         self._prepared.pop(prepared.run.id, None)
+        return superseded
 
     def discard_import(self, prepared: PreparedImport) -> None:
         owned = self._prepared.get(prepared.run.id)

@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QFont, QKeySequence, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -49,10 +49,9 @@ from .acquisition.transport import BLOB_SUFFIX, METADATA_HOST, SYMBOL_HOST, Acqu
 from .alignment import alignment_strategy, diff_hunks
 from .backend import BackendConfig, diagnose, parse_env_passthrough, quarantine_failed_run, run_comparison
 from .evidence import build_context, resolve_evidence
-from .gui.qt.codediff import clear_selections, compose_selections, row_selection, view_text
+from .gui.qt.codediff import clear_selections, compose_selections, hunk_selection, no_hunks_note, view_text
 from .gui.qt.host import PanelHost
 from .gui.qt.project_adoption import adopt_project, project_path_hint, recent_projects
-from .gui.qt.theme import DARK
 from .input_readers import InputReadError
 from .interpretation import interpret, system_prompt
 from .offline_bundle import inspect_offline_bundle, install_offline_bundle
@@ -71,6 +70,7 @@ from .runtime_discovery import (
 from .service import ProjectService
 from .tooltips import apply_tooltip, apply_tooltips
 from .ui_bundle_setup import BundleSetup
+from .ui_drafts import DraftEditors
 from .ui_help import WORKFLOW_HELP_TEXT
 from .ui_inspection import make_inspection_thread, publish_metadata_cache, side_summary
 from .ui_job_events import JobEventRelay
@@ -78,7 +78,9 @@ from .ui_persistence import commit_and_report
 from .ui_profiles import PROFILE_SETTING, profiles_dir, selected_profile
 from .ui_raw_alignment import RawAlignmentController, build_raw_navigation
 from .ui_raw_paging import RawPagingController
+from .ui_search_box import SearchBox
 from .ui_signal_navigation import reveal_signal_location
+from .ui_superseded import apply_completed, apply_imported, may_replace
 from .ui_symbols import SymbolChoice, config_kwargs, configured_symbol_mode, effective_profile_symbol_mode
 from .ui_timeout import TimeoutChoice
 
@@ -178,6 +180,23 @@ def plain_view(text='', parent=None):
     return view
 
 
+def restore_rows(items, current_id, selected_ids):
+    """Restore the current row and the selection of a rebuilt list by ID, in one selection change. Selecting row by
+    row takes quadratic time, because the view recomputes the whole selection after every call."""
+    model, chooser, flags = items.model(), items.selectionModel(), QItemSelectionModel.SelectionFlag
+    selection, first = QItemSelection(), None
+    ids = [items.item(row).data(Qt.ItemDataRole.UserRole) for row in range(items.count())]
+    if current_id in ids:
+        chooser.setCurrentIndex(model.index(ids.index(current_id), 0), flags.NoUpdate)
+    for row, item_id in enumerate([*ids, None]):  # the end closes the last block of adjacent rows
+        if item_id in selected_ids:
+            first = row if first is None else first
+        elif first is not None:
+            selection.select(model.index(first, 0), model.index(row - 1, 0))
+            first = None
+    chooser.select(selection, flags.Select)
+
+
 def dialog_buttons(dialog, accepted='OK', scope=None):
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
     buttons.button(QDialogButtonBox.StandardButton.Ok).setText(accepted)
@@ -204,6 +223,7 @@ def text_dialog(parent, title, text):
     dialog.resize(800, 560)
     layout = QVBoxLayout(dialog)
     view = plain_view(text)
+    view.setAccessibleName(title)
     apply_tooltip(view, 'dialog.text_view')
     layout.addWidget(view)
     close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -751,6 +771,8 @@ class ProfilesPanel(QWidget):
             horizontal.addWidget(spin)
             horizontal.addWidget(check)
             self.weights[detector], self.enabled[detector] = spin, check
+            spin.setAccessibleName(f'{detector} weight')  # one tooltip ID serves every row
+            check.setAccessibleName(f'{detector} enabled')
             apply_tooltip(spin, 'profile.detector_weight', name=f'profile.detector_weight.{detector}',
                           detector=detector)
             apply_tooltip(check, 'profile.detector_enabled', name=f'profile.detector_enabled.{detector}',
@@ -1622,9 +1644,8 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(pane)
         layout.setContentsMargins(0, 0, 6, 0)
         layout.addWidget(PlainLabel('FUNCTION MATCHES'))
-        self.search = QLineEdit()
+        self.search = SearchBox()
         self.search.setPlaceholderText('Search names or addresses…')
-        self.search.setClearButtonEnabled(True)
         self.search.setAccessibleName('Search function names and addresses')
         layout.addWidget(self.search)
         self.category_filter = QComboBox()
@@ -1674,11 +1695,9 @@ class MainWindow(QMainWindow):
         self.correct_button = QPushButton('Correct match…')
         self.correct_button.clicked.connect(self.correct_match)
         layout.addWidget(self.correct_button)
-        for control in [self.search, self.category_filter, self.review_filter]:
-            if isinstance(control, QLineEdit):
-                control.textChanged.connect(self.filter_matches)
-            else:
-                control.currentTextChanged.connect(self.filter_matches)
+        self.search.apply_requested.connect(self.filter_matches)
+        for control in [self.category_filter, self.review_filter]:
+            control.currentTextChanged.connect(self.filter_matches)
         apply_tooltips(self, {
             'search': 'nav.search', 'category_filter': 'nav.category_filter',
             'review_filter': 'nav.review_filter', 'order': 'nav.order', 'manual_filter': 'nav.manual_filter',
@@ -1825,6 +1844,7 @@ class MainWindow(QMainWindow):
             'conclusion': 'findings.conclusion', 'review_button': 'findings.save_review',
             'note_target': 'findings.note_target', 'notes': 'findings.notes',
             'note_button': 'findings.save_note', 'raw_button': 'findings.inspect_responses'})
+        self.drafts = DraftEditors(self)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -1990,13 +2010,16 @@ class MainWindow(QMainWindow):
         self._updating = False
         self.render_match()
         self.update_controls()
+        self.drafts.report_replaced()
         self.panels.project_changed()
 
     def filter_matches(self, *_):
+        self.search.settle()
         previous = self.navigator.currentItem()
         selected_id = previous.data(Qt.ItemDataRole.UserRole) if previous else None
         selected_ids = {item.data(Qt.ItemDataRole.UserRole) for item in self.navigator.selectedItems()}
         self.navigator.blockSignals(True)
+        self.navigator.clearSelection()  # clear() alone deselects row by row
         self.navigator.clear()
         query = self.search.text().lower().strip()
         total = len(self.project.matches) if self.project else 0
@@ -2036,9 +2059,7 @@ class MainWindow(QMainWindow):
                         f'{len(entry.groups)} edit group(s), evidence {entry.evidence})')
             item.setToolTip(plain_tip(tip))
             self.navigator.addItem(item)
-            if match.id == selected_id:
-                self.navigator.setCurrentItem(item)
-            item.setSelected(match.id in selected_ids)
+        restore_rows(self.navigator, selected_id, selected_ids)
         if self.navigator.currentRow() < 0 and self.navigator.count():
             first_modified = next((index for index in range(self.navigator.count())
                                    if self.navigator.item(index).text().split('\n')[-1].startswith('modified')), 0)
@@ -2083,24 +2104,27 @@ class MainWindow(QMainWindow):
             self._render_raw(match)
             self.update_controls()
             return
-        texts = {}
+        texts, bodies, cut = {}, [], False
         for side in ['older', 'newer']:
             chunks = []
             line_offset = 0
             for function in getattr(match, side):
                 header = f'// {function.name} · {function.address or "address unavailable"}\n'
                 if self.mode.currentIndex() == 0:
-                    body = function.code or '[Decompiled code unavailable for this function]'
+                    body, placeholder = function.code, '[Decompiled code unavailable for this function]'
                 elif self.mode.currentIndex() == 1:
-                    body = function.assembly or '[Assembly unavailable from this analysis backend]'
+                    body, placeholder = function.assembly, '[Assembly unavailable from this analysis backend]'
                 else:
-                    body = json.dumps(function.model_dump(mode='json', exclude={'code', 'assembly'}), indent=2)
+                    body, placeholder = json.dumps(
+                        function.model_dump(mode='json', exclude={'code', 'assembly'}), indent=2), ''
+                bodies.append(body)
                 self._function_offsets[function.id] = (side, line_offset + 1)
-                chunk = header + body.rstrip('\n')
+                chunk = header + (body or placeholder).rstrip('\n')
                 chunks.append(chunk)
                 line_offset += len(chunk.splitlines()) + 1
             texts[side] = '\n\n'.join(chunks) or f'[No {side} function in this relationship]'
             if len(texts[side]) > MAX_VIEW_CHARS:
+                cut = True
                 texts[side] = texts[side][:MAX_VIEW_CHARS] + '\n[View truncated at 200,000 characters; provenance copy uses full records.]'
         # Alignment preserves original line numbers for evidence navigation through a row map.
         old_lines = texts['older'].splitlines()
@@ -2132,13 +2156,15 @@ class MainWindow(QMainWindow):
         self.hunk_list.blockSignals(False)
         if self._hunks:
             self.select_hunk(0)
+        else:
+            self.match_label.setText(f'{self.match_label.text()} · '
+                                     f'{no_hunks_note(self.mode.currentText().lower(), bodies, cut)}')
         if not self._finding:
             self.show_match_annotations()
         self.update_controls()
 
     def _highlight_hunks(self, view):
-        selections = (row_selection(view, start, start + length - 1,
-                                    DARK.hunk_replace if operation == 'replace' else DARK.hunk_other)
+        selections = (hunk_selection(view, start, start + length - 1, operation)
                       for start, length, operation in self._hunks)
         compose_selections(view, 'diff', [item for item in selections if item])
 
@@ -2246,6 +2272,7 @@ class MainWindow(QMainWindow):
         current_id = self._finding.id if self._finding else None
         selected_ids = {item.data(Qt.ItemDataRole.UserRole) for item in self.findings_list.selectedItems()}
         self.findings_list.blockSignals(True)
+        self.findings_list.clearSelection()
         self.findings_list.clear()
         for run in self.project.interpretations if self.project else []:
             for finding in run.findings:
@@ -2262,9 +2289,7 @@ class MainWindow(QMainWindow):
                 item.setData(Qt.ItemDataRole.UserRole, finding.id)
                 item.setToolTip(plain_tip(finding.summary))
                 self.findings_list.addItem(item)
-                if finding.id == current_id:
-                    self.findings_list.setCurrentItem(item)
-                item.setSelected(finding.id in selected_ids)
+        restore_rows(self.findings_list, current_id, selected_ids)
         self.findings_list.blockSignals(False)
         self.select_finding()
 
@@ -2280,7 +2305,7 @@ class MainWindow(QMainWindow):
                     self._finding = finding
                     self._context = run.context
         self.evidence_list.clear()
-        self.conclusion.clear()
+        self.drafts.show_review(self._finding)
         if not self._finding:
             self._noted_finding_id = None
             self.show_match_annotations()
@@ -2308,8 +2333,6 @@ class MainWindow(QMainWindow):
         if notes:
             detail += '\n\nAnalyst annotations:\n' + '\n'.join(f'{a.kind}{" [stale]" if a.stale else ""}: {a.text}' for a in notes)
         self.finding_detail.setPlainText(detail)
-        self.finding_review.setCurrentText(finding.review)
-        self.conclusion.setPlainText(finding.analyst_conclusion)
         self._evidence = {e.id: e for e in self._context.evidence}
         groups = [('Support', hypothesis.supporting), ('Counterevidence', hypothesis.contradicting)]
         for number, alternative in enumerate(finding.alternatives, 1):
@@ -2527,13 +2550,17 @@ class MainWindow(QMainWindow):
                 evidence_id, 'Evidence bookmarked by analyst', kind='bookmark'), 'Evidence bookmark saved.')
 
     def review_finding(self):
-        if self._finding:
+        if self._finding and self.drafts.may_save_review(self._finding):
             if commit_and_report(self, lambda: self.service.review_finding(
                     self._finding.id, self.finding_review.currentText(), self.conclusion.toPlainText())):
+                self.drafts.review_saved()
                 self.refresh_findings()
 
+    def _note_target(self):
+        return self._finding if self.note_target.currentIndex() == 1 else self.current_match()
+
     def save_note(self):
-        target = self._finding if self.note_target.currentIndex() == 1 else self.current_match()
+        target = self._note_target()
         text = self.notes.toPlainText().strip()
         if target and text:
             if commit_and_report(self, lambda: self.service.annotate(target.id, text, kind='note'),
@@ -2740,6 +2767,8 @@ class MainWindow(QMainWindow):
         if not str(config.python_executable) or not str(config.ghidra_dir):
             self.show_error('Configure the external Python executable and Ghidra directory in Setup.')
             return
+        if not may_replace(self):
+            return
         self.show_file_overview()
         snapshot, root, service = self.project.model_copy(deep=True), self.service.root, self.service
         def compare(cancel, event):
@@ -2771,10 +2800,8 @@ class MainWindow(QMainWindow):
             run = quarantine_failed_run(self.service.root, run, 'PT-CANCEL: cancelled before result commit')
             run = run.model_copy(update={'status': 'cancelled'})
         if run.status == 'completed':
-            if prepared is not None:
-                self.service.apply_import(prepared)
-            else:
-                self.service.apply_analysis(raw_path, run)
+            run = apply_completed(self, raw_path, run, prepared)
+        if run.status == 'completed':
             self.refresh()
         elif run.status == 'identical':
             self.service.record_terminal_run(run)
@@ -2793,7 +2820,7 @@ class MainWindow(QMainWindow):
         if not self.project:
             return
         path, _ = QFileDialog.getOpenFileName(self, 'Import Ghidriff JSON for current artifact pair', '', 'JSON (*.json)')
-        if not path:
+        if not path or not may_replace(self):
             return
         # Service prepare_import performs bounded parsing/normalization without touching its aggregate.
         service = self.service
@@ -2802,7 +2829,7 @@ class MainWindow(QMainWindow):
                 service.discard_import(prepared)
                 self.job_label.setText('Cancelled · import not applied')
                 return
-            service.apply_import(prepared)
+            apply_imported(self, prepared)
             self.refresh()
         self.start_job('Importing Ghidriff JSON', lambda cancel, event: service.prepare_import(Path(path)), commit)
 
@@ -2841,9 +2868,10 @@ class MainWindow(QMainWindow):
             if run.error:  # a partial quarantine is a completed run with a note; the analyst must see it
                 self.job_label.setText('Note · ' + run.error)
                 self.logs.appendPlainText('NOTE: ' + run.error)
-                self.statusBar().showMessage(run.error)
             if run.findings:
                 self.findings_list.setCurrentRow(self.findings_list.count() - len(run.findings))
+            if run.error:
+                self.statusBar().showMessage(run.error)  # last: the selection change can report a kept draft
 
     def start_job(self, title, task, complete):
         if self.worker:
@@ -2940,16 +2968,17 @@ class MainWindow(QMainWindow):
         self.cancel_action.setEnabled(not idle and not self.worker.cancel.is_set())
         self.correct_button.setEnabled(bool(match) and idle)
         self.match_review.setEnabled(bool(match) and idle)
-        self.previous_diff.setEnabled(bool(self._hunks))
-        self.next_diff.setEnabled(bool(self._hunks))
+        for button in [self.previous_diff, self.next_diff]:
+            button.setEnabled(bool(match))  # navigate_hunk moves on, or says why it cannot
         self.hunk_list.setEnabled(bool(self._hunks))
         self.finding_review.setEnabled(bool(self._finding) and idle)
         self.conclusion.setEnabled(bool(self._finding) and idle)
         self.review_button.setEnabled(bool(self._finding) and idle)
-        note_target = self._finding if self.note_target.currentIndex() == 1 else match
+        note_target = self._note_target()
+        self.drafts.show_note(note_target)
         self.note_button.setEnabled(bool(note_target) and idle)
         self.note_target.setEnabled(project and idle)
-        self.notes.setEnabled(project and idle)
+        self.notes.setEnabled(bool(note_target) and idle)  # text always belongs to a match or a finding
         self.bookmark_button.setEnabled(bool(self.evidence_list.currentItem()) and idle)
         self.raw_button.setEnabled(project and bool(self.project.interpretations))
 
@@ -3030,6 +3059,7 @@ class MainWindow(QMainWindow):
             self.cancel_job()
             event.ignore()
             return
+        self.search.settle()
         self.settings.setValue('desktop/geometry', self.saveGeometry())
         for name, splitter in [('workspace', self.workspace), ('vertical', self.vertical), ('code', self.code_split)]:
             self.settings.setValue('desktop/' + name, splitter.saveState())

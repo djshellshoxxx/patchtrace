@@ -225,13 +225,17 @@ def test_the_first_ctrl_c_during_a_comparison_cancels_it_cleanly(runtime, capsys
     seen = {}
 
     def interrupted(config, project, project_root, cancel, on_event):
+        setters, real_set = [], cancel.set
+        monkeypatch.setattr(cancel, 'set', lambda: (setters.append(threading.current_thread()), real_set()))
         signal.raise_signal(signal.SIGINT)  # the analyst presses Ctrl+C while the backend runs
-        seen['cancel'] = cancel.is_set()
+        seen['cancel'] = cancel.wait(20)
+        # This thread can hold the event's lock when the signal arrives, so setting it here could block for ever.
+        seen['other thread'] = threading.main_thread() not in setters
         seen['restored'] = signal.getsignal(signal.SIGINT) is previous  # a second Ctrl+C interrupts as usual
         return real(config, project, project_root, cancel, on_event)
     monkeypatch.setattr(backend, 'run_comparison', interrupted)
     code, doc, _ = jrun(['compare', root, *flags], capsys)
-    assert seen == {'cancel': True, 'restored': True}
+    assert seen == {'cancel': True, 'restored': True, 'other thread': True}
     assert code == 5 and doc['status'] == 'cancelled'
     assert [r.status for r in runs_of(root).runs] == ['cancelled']
     assert signal.getsignal(signal.SIGINT) is previous
@@ -286,6 +290,35 @@ def test_an_interrupt_after_the_commit_never_moves_the_committed_output(runtime,
     [kept] = runs_of(root).runs
     assert kept.status == 'completed' and (root / 'runs' / kept.id).is_dir()
     assert list((root / 'runs').glob('quarantine-*')) == []
+
+
+def test_a_forced_compare_saves_and_names_the_corrections_it_replaces(runtime, capsys):
+    """docs/specs/manual-corrections-exchange.md section 9: the new result starts without the analyst's corrections,
+    so they are saved under its run directory and the command says how many and where."""
+    root, _, flags = runtime
+    assert run(['compare', root, *flags], capsys)[0] == 0
+    with ProjectService.open(root) as service:
+        [match] = service.project.matches
+        service.correct_match(match.id, [match.older[0].id], [match.newer[0].id], 'unchanged', 'checked by hand')
+    code, doc, _ = jrun(['compare', root, *flags, '--force'], capsys)
+    saved = doc['result']['superseded_corrections']
+    assert code == 0 and (saved['corrections'], saved['reviewed_matches']) == (1, 0)
+    assert saved['path'] == f'runs/{doc["result"]["run_id"]}/superseded-corrections.json'
+    assert json.loads((root / saved['path']).read_text(encoding='ascii'))['corrections'][0]['note'] == 'checked by hand'
+    assert len(doc['warnings']) == 1 and saved['path'] in doc['warnings'][0]
+    assert not any(m.manual for m in runs_of(root).matches)
+
+
+def test_a_forced_compare_says_when_the_saved_corrections_cannot_be_imported(runtime, capsys, monkeypatch):
+    root, _, flags = runtime
+    assert run(['compare', root, *flags], capsys)[0] == 0
+    with ProjectService.open(root) as service:
+        [match] = service.project.matches
+        service.review_match(match.id, 'accepted')
+    monkeypatch.setattr('patchtrace.corrections_exchange.import_capacity', lambda project: 0)
+    code, doc, _ = jrun(['compare', root, *flags, '--force'], capsys)
+    assert code == 0 and doc['result']['superseded_corrections']['reviewed_matches'] == 1
+    assert 'does not accept a project snapshot over 16 MiB' in doc['warnings'][0]
 
 
 def test_a_failed_forced_compare_keeps_the_committed_result(runtime, capsys):

@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from loopback_https import install_loopback_https
 
 from patchtrace import netutil
 from patchtrace.kev import limits
@@ -490,7 +491,7 @@ class Loopback:
 
     @property
     def url(self) -> str:
-        return f'http://127.0.0.1:{self._listener.getsockname()[1]}/known_exploited_vulnerabilities.json'
+        return f'https://127.0.0.1:{self._listener.getsockname()[1]}/known_exploited_vulnerabilities.json'
 
     def _accept(self) -> None:
         while not self.stop.is_set():
@@ -522,7 +523,8 @@ class Loopback:
 
 
 @pytest.fixture
-def serve():
+def serve(monkeypatch):
+    install_loopback_https(monkeypatch)
     servers = []
 
     def start(handler) -> Loopback:
@@ -642,10 +644,10 @@ def test_the_real_opener_ignores_environment_proxies(serve, monkeypatch):
     origin = serve(reply(b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n', b'{}'))
     decoy = serve(reply(b'HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n', b'proxy'))
     for name in ('http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY'):
-        monkeypatch.setenv(name, decoy.url.rsplit('/', 1)[0])
+        monkeypatch.setenv(name, decoy.url.rsplit('/', 1)[0].replace('https://', 'http://'))
     for name in ('no_proxy', 'NO_PROXY'):
         monkeypatch.delenv(name, raising=False)
-    assert urllib.request.build_opener().open(origin.url, timeout=5).read() == b'proxy'       # the control
+    assert urllib.request.build_opener().open(origin.url.replace('https://', 'http://'), timeout=5).read() == b'proxy'
     assert (decoy.connections, origin.connections) == (1, 0)
     response = tr.urllib_open(origin.url, FIXED, 5)
     response.close()
@@ -658,7 +660,7 @@ def test_the_real_opener_returns_http_errors_as_responses_and_maps_connection_fa
     port = refusing.getsockname()[1]
     refusing.close()
     with pytest.raises(OSError):
-        tr.urllib_open(f'http://127.0.0.1:{port}/', FIXED, 2)
+        tr.urllib_open(f'https://127.0.0.1:{port}/', FIXED, 2)
     response = tr.urllib_open(serve(reply(b'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n')).url, FIXED, 5)
     try:
         assert response.status == 404

@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
+import sys
 import tempfile
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -58,6 +61,25 @@ class Blocked(Exception):
 
 class ToolError(RuntimeError):
     pass
+
+
+@contextmanager
+def exits_on_sigterm() -> Iterator[None]:
+    """End a command on SIGTERM as Ctrl-C does: running tools are stopped and scratch folders removed. The default action
+    leaves both. A second SIGTERM cannot interrupt that clean-up. Only the main thread can do this; others run as before."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def stop(signum, _frame):
+        signal.signal(signum, signal.SIG_IGN)
+        sys.exit(128 + signum)
+
+    before = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL if before is None else before)
 
 
 @dataclass(frozen=True)

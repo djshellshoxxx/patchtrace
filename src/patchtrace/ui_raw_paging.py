@@ -4,8 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .artifact_bytes import VerifiedArtifactReader
-from .gui.qt.codediff import clear_selections, compose_selections, row_selection
-from .gui.qt.theme import DARK
+from .gui.qt.codediff import clear_selections, compose_selections, hunk_selection
 from .pe_overview import PeOverview
 from .raw_view import RawSide, build_side, differing_lines
 from .representations import DEFAULT_PAGE_SIZE, Representation
@@ -177,7 +176,7 @@ class RawPagingController:
         for side, raw in sides.items():
             view = window.views[side]
             view.setPlainText(raw.rendered.text if raw.rendered else f'[{raw.message}]')
-            selections = (row_selection(view, line, line, DARK.hunk_replace)
+            selections = (hunk_selection(view, line, line, 'replace')
                           for line in result.differing if raw.rendered)
             compose_selections(view, 'diff', [item for item in selections if item])
         captions = [f'{side.upper()}: {raw.rendered.caption}' for side, raw in sides.items() if raw.rendered]

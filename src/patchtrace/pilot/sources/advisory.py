@@ -61,6 +61,11 @@ from ..origins import DefaultOriginRegistry
 if TYPE_CHECKING:
     from ..ports import OriginRegistry
 
+# What decides a CVE gate, as one number: `intelligence.explain.build_report` with the applicability and
+# supersession rules under it, `cve_gate` below and the retained-context rules of `kb_context`. Every result
+# records it, so raise it when one of them gives another gate for the same stored advisories: earlier results
+# then read as stale. A result without a recorded version is older than all of these.
+ADVISORY_GATE_VERSION = 1
 ASSUMED = 'The analyst assumed that this CVE applies to these builds; the advisory could not tie it to them.'
 ASSUMPTION_NOT_NEEDED = ('The assumption that this CVE applies was not needed: '
                          'the advisory already ties it to these builds.')

@@ -1,7 +1,23 @@
-"""GUI write boundary: report success only after project persistence completes."""
+"""GUI write boundary: ask before stored work is replaced; report success only after persistence completes."""
 from __future__ import annotations
 
 from collections.abc import Callable
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QMessageBox
+
+from .tooltips import apply_tooltip
+
+
+def confirm_replacing(window, title: str, text: str) -> bool:
+    """A plain-text Yes/No question; No is the default."""
+    choices = QMessageBox.StandardButton
+    box = QMessageBox(QMessageBox.Icon.Question, title, text, choices.Yes | choices.No, window)
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setDefaultButton(choices.No)
+    apply_tooltip(box.button(choices.Yes), 'confirm.yes')
+    apply_tooltip(box.button(choices.No), 'confirm.no')
+    return box.exec() == choices.Yes
 
 
 def commit_and_report(window, writer: Callable[[], None], success_message: str = '') -> bool:
