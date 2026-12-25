@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from typing import TypeVar
 
 from . import text
-from .inputs import SectionInputs
+from .inputs import SectionInputs, SectionNote
 from .sections import collect
 from .sections.advisories import AdvisoryRecord
 from .sections.build_facts import FactRecord
@@ -33,11 +33,16 @@ FACTS_NOT_PARSED = ('build_facts: signer_subject, manifest_exec_level, original_
 
 
 class _Unknowns(list):
+    def about(self, section: str, *lines: str) -> None:
+        """Add the lines as notes of one section (`SectionNote`)."""
+        self.extend(SectionNote(section, line) for line in lines)
+
     def attempt(self, section: str, producer: Callable[[], T], omitted: str = 'section omitted') -> T | None:
         try:
             return producer()
         except Exception as exc:  # noqa: BLE001 - a failing producer degrades its section only
-            self.append(f'{section}: producer failed ({type(exc).__name__}); {omitted}')
+            # the label of a second producer names its origin: 'advisories (KB context)'
+            self.about(section.partition(' ')[0], f'{section}: producer failed ({type(exc).__name__}); {omitted}')
             return None
 
 
@@ -111,8 +116,8 @@ def _evidence(service, unknowns: _Unknowns) -> _EvidencePort | None:
     sets = [match_set for _, match_set in chosen]
     assessment = assess_reports(tuple(reconcile(project.matches, s) for s in sets))
     stored = {s.engine for s in sets}
-    unknowns.extend(f'engine_evidence: {engine} has no stored match set; unknown, not a negative result'
-                    for engine in KNOWN_ENGINES if engine not in stored)
+    unknowns.about('engine_evidence', *(f'engine_evidence: {engine} has no stored match set; unknown, not a negative '
+                                        'result' for engine in KNOWN_ENGINES if engine not in stored))
     return _EvidencePort(assessment, any((s.older_sha256, s.newer_sha256) != pair for s in sets))
 
 
@@ -129,7 +134,7 @@ def _advisories(service, unknowns: _Unknowns) -> _Rows | None:
     project = service.project
     stored, warnings = AdvisoryStore(service.root, EnrichmentStore(service.store), project.id,
                                      project.revision).advisories()
-    unknowns.extend(f'advisories: {w}' for w in warnings[:MAX_UNKNOWN_WARNINGS])
+    unknowns.about('advisories', *(f'advisories: {w}' for w in warnings[:MAX_UNKNOWN_WARNINGS]))
     records: list[AdvisoryRecord] = []
     for advisory in stored:
         source = advisory.source
@@ -158,13 +163,13 @@ def _kb_context(service, unknowns: _Unknowns) -> tuple[AdvisoryRecord, ...]:
     if bundle is None:
         return ()
     if bundle.older_sha is None or bundle.newer_sha is None or None in _pair(service.project):
-        unknowns.append(kb_context.NOTE_NO_PAIR)
+        unknowns.about('advisories', kb_context.NOTE_NO_PAIR)
         return ()
     if (bundle.older_sha, bundle.newer_sha) != _pair(service.project):
-        unknowns.append(kb_context.NOTE_OTHER_PAIR)
+        unknowns.about('advisories', kb_context.NOTE_OTHER_PAIR)
         return ()
     records, notes = kb_context.records(bundle)
-    unknowns.extend(notes)
+    unknowns.about('advisories', *notes)
     return records
 
 
@@ -186,7 +191,8 @@ def _pe_facts(artifact, root, unknowns: _Unknowns) -> list[FactRecord]:
                 return facts
             version = read_version_info(reader, overview)
     except ArtifactBytesError as exc:
-        unknowns.append(f'build_facts: {side} artifact could not be read ({exc.code}); its facts are unknown')
+        unknowns.about('build_facts',
+                       f'build_facts: {side} artifact could not be read ({exc.code}); its facts are unknown')
         return facts
     if version.file_version:
         facts.append(FactRecord(side, 'file_version', version.file_version, 'pe-version-resource'))
@@ -210,7 +216,7 @@ def _build_facts(service, unknowns: _Unknowns) -> _Rows | None:
             records.extend(_pe_facts(artifact, service.root, unknowns))
     if not records:
         return None
-    unknowns.append(FACTS_NOT_PARSED)
+    unknowns.about('build_facts', FACTS_NOT_PARSED)
     return _Rows(tuple(records))
 
 
@@ -251,7 +257,7 @@ def _leads(service, unknowns: _Unknowns) -> _Rows | None:
         why = loaded.reason or 'unverified'
         if loaded.changed:  # the same words as the command line and the dock
             why += f': {changed_words(loaded.changed)} changed'
-        unknowns.append(f'leads: the stored pilot result is {loaded.state} ({why}); leads omitted')
+        unknowns.about('leads', f'leads: the stored pilot result is {loaded.state} ({why}); leads omitted')
         return None
     assessment = loaded.assessment
     channels_of = {o.obs_id: o.channel for o in assessment.observations}
@@ -277,4 +283,5 @@ def collect_from_service(service) -> SectionInputs:
 
 
 def _with_unknowns(sections: SectionInputs, unknowns: _Unknowns) -> SectionInputs:
-    return replace(sections, unknowns=tuple(text.normalize_text(u, max_chars=text.CAP_NAME) for u in unknowns))
+    return replace(sections, unknowns=tuple(
+        SectionNote(u.section, text.normalize_text(u, max_chars=text.CAP_NAME)) for u in unknowns))

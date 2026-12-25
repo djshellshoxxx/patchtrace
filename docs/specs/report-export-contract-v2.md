@@ -320,9 +320,10 @@ optional sections and `unknowns` also pass the rules of A-7 and A-8, and `rules_
 A section that holds data but was unticked in the Export dialog reaches `build_report` as `SectionInputs.excluded` (key and
 number of stored records, including those a cap cut). `unknowns` then says `<section> left out by choice; the project holds
 N record(s).` in place of the sentence for a section without data, and the section's own notes and `truncated` record
-leave with it. Unticking Symbols now has an effect: the section is not rebuilt from the run, and the symbol keys of
-`analysis_runs[].settings` (mode, staged PDB names, input digest, launcher version, download consent) are left out too.
-The command line has no option to leave out a section. The contract fields do not change.
+leave with it. A producer's note names its section in a field (`inputs.SectionNote`), not by the prefix of its text,
+which stays as it was. Unticking Symbols now has an effect: the section is not rebuilt from the run, and the symbol keys
+of `analysis_runs[].settings` (mode, staged PDB names, input digest, launcher version, download consent) are left out
+too. The command line has no option to leave out a section. The contract fields do not change.
 
 ### A-11: the selection and the row caps are visible (2026-12-24)
 

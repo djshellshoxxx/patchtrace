@@ -14,9 +14,11 @@ from PySide6.QtCore import Qt
 from test_report2_support import hostile_project, synergy_sections
 
 from patchtrace.models import AnalysisRun
+from patchtrace.report2 import adapters
 from patchtrace.report2.assemble import _ABSENT
 from patchtrace.report2.contracts import Series, SeriesBuild, SeriesPair, Truncated, UnifiedResult
 from patchtrace.report2.export_vm import SECTION_LABELS, ExportViewModel
+from patchtrace.report2.inputs import SectionInputs, SectionNote
 from patchtrace.reports import export_project
 from patchtrace.ui import ExportDialog
 
@@ -31,7 +33,7 @@ LEFT_OUT = {
     'advisories': ('Advisories left out by choice; the project holds 1 record.', 'evil.example'),
     'leads': ('Leads left out by choice; the project holds 1 record.', 'Two channels agree'),
 }
-NOTES = tuple(f'{key}{extra}: a note about {key}' for key in LEFT_OUT for extra in ('', ' (KB context)'))
+NOTES = tuple(SectionNote(key, f'{key}{extra}: a note about {key}') for key in LEFT_OUT for extra in ('', ' (KB context)'))
 
 
 @pytest.fixture(autouse=True)
@@ -102,3 +104,22 @@ def test_the_other_run_settings_stay_when_symbols_are_left_out(tmp_path, full):
     export_project(project, 'json', out, **vm.export_kwargs())
     settings = [run['settings'] for run in json.loads(out.read_text(encoding='utf-8'))['analysis_runs']]
     assert {'ghidra_version': '11.3'} in settings
+
+
+def test_a_note_leaves_with_its_section_by_its_field_not_by_its_text(full):
+    project, sections = full
+    notes = (SectionNote('advisories', 'a note that names no section'), 'a note about the whole report')
+    vm = ExportViewModel(project, replace(sections, unknowns=notes))
+    vm.set_contract(1)
+    vm.set_section_checked('advisories', False)
+    assert vm.sections_for_export().unknowns == ('a note about the whole report',)
+
+
+def test_every_producer_note_carries_its_section_key():
+    unknowns = adapters._Unknowns()
+    assert unknowns.attempt('advisories (KB context)', lambda: 1 / 0, 'omitted') is None
+    unknowns.about('leads', 'no prefix here')
+    done = adapters._with_unknowns(SectionInputs(), unknowns)
+    assert [(n.section, str(n)) for n in done.unknowns] == [
+        ('advisories', 'advisories (KB context): producer failed (ZeroDivisionError); omitted'),
+        ('leads', 'no prefix here')]
