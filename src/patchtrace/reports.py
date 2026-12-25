@@ -148,10 +148,10 @@ def _ranking_section(project: ComparisonProject, enrichment: dict | None, select
             'entries': entries}
 
 
-def _annotation(annotation, include_code: bool, place) -> dict:
+def _annotation(annotation, include_code: bool, project: ComparisonProject, place) -> dict:
     """A match override embeds full previous matches (code, assembly); without code export keep only ids. A note whose
     match was replaced names the functions it was written about (manual-corrections-exchange.md s.10)."""
-    data = annotation.model_dump() | report_fields(place)
+    data = annotation.model_dump() | report_fields(place, project)
     if annotation.kind == 'match-override' and not include_code:
         try:
             record = json.loads(annotation.text)
@@ -215,14 +215,15 @@ def _snapshot(project: ComparisonProject, include_code: bool, include_notes: boo
             result = f.model_dump()
             result['stale'] = f.stale or context['stale']
             if f.id in recorded:
-                result['recorded_functions'] = report_finding(recorded[f.id])
+                result['recorded_functions'] = report_finding(recorded[f.id], project)
             if not include_notes:
                 result.pop('analyst_conclusion', None)
             data['findings'].append(result)
         interpretations.append(data)
     relevant = {project.id} | selected_matches | function_ids | set(selected)
     places = {p.note.id: p for p in note_places(project).places} if include_notes else {}
-    annotations = [_annotation(a, include_code, places.get(a.id)) for a in sorted(project.annotations, key=lambda a: a.id)
+    annotations = [_annotation(a, include_code, project, places.get(a.id))
+                   for a in sorted(project.annotations, key=lambda a: a.id)
                    if include_notes and not is_record(a) and (
                        finding_ids is None or a.target_id in relevant
                        or (a.id in places and not relevant.isdisjoint(places[a.id].match_ids)))]

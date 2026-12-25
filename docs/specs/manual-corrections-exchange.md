@@ -266,14 +266,16 @@ was all that a saved note had, so its text survived without the function it was 
 - While a note is current (not stale), its target is unchanged in the same snapshot since the note was written: every
   operation that changes the functions of a match also marks all annotations stale (`ProjectService._invalidate`). The
   snapshot itself therefore says which functions of which run a current note is about, and no record is needed.
-- `_invalidate` runs before the matches change. For every note and bookmark on a match or a function, and for every
-  interpretation context, that is still current, it first appends one identity record. The record, the stale marks and the
-  change are one snapshot and one commit. A target has one record; a later change never rewrites it.
+- `_invalidate` runs before the matches change. For every note and bookmark on a match, a function or evidence, and
+  for every interpretation context, that is still current, it first appends one identity record. The record, the stale marks and the
+  change are one snapshot and one commit. A target has one record, also when two interpretations share one context; a
+  later change or interpretation never rewrites it.
 - The record is an ordinary `AnalystAnnotation` with `kind: "validation"` and `stale: true`. `target_id` is the ID of the
   note, or of the context for its findings and evidence. `text` is JSON: `action` = `record-functions`, `origin` =
-  `project` or `history` (10.3), and `pairs`: per match `match_id`, `run_id`, and for `older` and `newer` the artifact
-  `sha256` and the `functions` with `id`, `name`, `address` (or null) and `address_space`. Readers ignore other keys, use
-  the first readable record of a target, and treat an unreadable one as absent.
+  `project` or `history` (10.3), and `pairs` (empty when the pair is not known): per match `match_id`, `run_id`, and for
+  `older` and `newer` the artifact `sha256` and the `functions` with `id`, `name`, `address` (or null) and
+  `address_space`. Readers ignore other keys, use the first readable record of a target, and treat an unreadable one as
+  absent.
 - Storage choice. The v1 models refuse unknown fields (schemas.md), so a new field on `AnalystAnnotation` would stop an
   older release from opening the project. A stale annotation may already target an ID that is not in the project, so an
   older release opens, edits, exports and backs up a project with these records; it lists them as validation records.
@@ -294,12 +296,20 @@ desktop, the exact report preview, the written report and the search agree.
 | `detached` | the target is gone and no match, or more than one, holds the pair, or nothing is recorded | in one list of notes without a current function, with the recorded names, addresses, file hashes and run |
 | `other` | the target is not a function: a finding, an artifact, a run | where it was |
 
-- The same pair means: the same two files by SHA-256, older with older and newer with newer, and on each side the same set
-  of addresses in the same address space. An address that is missing or not hexadecimal matches nothing. A name is never
-  compared, neither to find a match nor to refuse one; when the names differ, the recorded ones are shown.
-- After an orientation swap a note stays on its match, because the match and its functions stay. A result that is imported
-  after the swap has the two files the other way round, which is not the same pair.
-- A bookmark on evidence is about the function of that evidence. Its pair is in the record of the context.
+- The same pair means: the same two files by SHA-256, and in each file the same set of addresses in the same address
+  space. An address that is missing or not hexadecimal matches nothing. A name is never compared, neither to find a match
+  nor to refuse one; when the names differ, the recorded ones are shown.
+- Which file is called older is not part of the pair (amended 2026-12-25). An orientation swap keeps every match and its
+  functions, so it never moves a note, whether it was written on the match or carried to it, and there is nothing to count.
+  A result imported after the swap gets the note when each function is in its own file again; the same two addresses, each
+  in the other file, are another pair. When the pair was recorded with the sides the other way round, it is shown with
+  `before older and newer were exchanged`, also when both sides read the same. A note about one function names the side the
+  function is on now.
+- In a project of two identical files the sides cannot be told apart, so two matches that pair the same two addresses
+  crosswise count as two holders of one pair.
+- A bookmark on evidence is about the function of that evidence, and its pair is in the record of the context.
+- When a match is corrected, the notes written on it stay (`changed`). A note that was carried to it has no target in the
+  project, so it goes by its pair: it becomes `detached`, is counted (10.4), and returns when the correction is undone.
 - A stale finding shows the pairs of its matches and whether each pair is in the current result. The finding stays stale:
   the same pair does not make a hypothesis about an earlier result current.
 
@@ -308,8 +318,9 @@ desktop, the exact report preview, the written report and the search agree.
 A stale note or context without a record comes from an earlier release. The history table keeps the last snapshot of every
 revision, so `ProjectService.open` looks there: for a context in its own revision, for a note in the first revision whose
 last snapshot is not older than the note, and it accepts a snapshot only when the note is current in it and the stored
-hash is right. The recovered records (`origin: "history"`) are added in memory, so opening writes nothing and the next
-commit stores them. A report and a backup made before that commit use the same records.
+hash is right. The recovered records
+(`origin: "history"`) are added in memory, so opening writes nothing and the next commit stores them. A report and a
+backup made before that commit use the same records.
 
 At most 256 MiB of snapshots are read (`MAX_RECOVERY_BYTES`), and 64 MiB more to look for a note whose time does not fit
 the history (`MAX_SEARCH_BYTES`). When a note is not found, an empty record is kept so that later opens do not read the

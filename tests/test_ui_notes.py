@@ -163,6 +163,27 @@ def test_a_bookmark_on_evidence_is_shown_on_the_match_of_its_function(window, qt
     assert 'Evidence bookmarked by analyst' in text and f'about {side} function read_item' in text
 
 
+def test_an_exchange_of_the_sides_keeps_a_carried_note_on_its_match(window, qtbot, monkeypatch, tmp_path):
+    service = window.service
+    service.annotate(match_of(service.project, 'get_version').newer[0].id, 'about its newer function')
+    Flow('import', window, qtbot, monkeypatch, tmp_path).start()
+    assert shown_on(window) == ['get_version']
+    shown = match_of(window.project, 'get_version').id
+    monkeypatch.setattr(QMessageBox, 'question', lambda *_: QMessageBox.StandardButton.Yes)
+    window.swap_orientation()
+    assert match_of(window.project, 'get_version').id == shown and shown_on(window) == ['get_version']
+    assert not window.detached_notes_button.isEnabled()
+    lines = select(window, 'get_version').splitlines()
+    [line] = [line for line in lines if NOTE in line]
+    assert ('recorded for older: get_version @ 180001600; newer: get_version @ 180001700, '
+            'before older and newer were exchanged') in line
+    [line] = [line for line in lines if 'about its newer function' in line]
+    assert 'about older function get_version' in line
+    window.findings_list.setCurrentRow(0)
+    assert ('older: read_item @ 180001000; newer: read_item @ 180001080, before older and newer were '
+            'exchanged (this pair is in the current result)') in window.finding_detail.toPlainText()
+
+
 def test_a_stale_finding_names_the_functions_it_was_written_about(window, qtbot, monkeypatch, tmp_path):
     flow = Flow('import', window, qtbot, monkeypatch, tmp_path)
     flow.start()

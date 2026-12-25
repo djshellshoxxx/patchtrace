@@ -11,6 +11,7 @@ from note_support import (
     NOTE,
     OLDER,
     drop_get_version,
+    exchange_sides,
     match_of,
     move_newer_get_version,
     old_release_invalidate,
@@ -142,6 +143,48 @@ def test_an_exchange_of_the_sides_keeps_the_note_on_its_functions(service, tmp_p
     found = place(service, 'on read_item')
     assert (found.status, found.match_id) == ('current', match.id)
     assert recorded_text(found, service.project).startswith('recorded for older: read_item @ 180001000')
+
+
+def test_an_exchange_of_the_sides_keeps_a_carried_note_on_its_match(service, tmp_path):
+    """The match keeps its ID and both functions; only which file is called older changes."""
+    function = match_of(service.project, 'get_version').newer[0]
+    service.annotate(function.id, 'about one function')
+    service.import_diff(result_file(service, tmp_path))
+    before = service.note_places()
+    assert {p.status for p in before.places} == {'carried'}
+    service.swap_orientation()
+    after = service.note_places()
+    assert [(p.note.id, p.status, p.match_id) for p in after.places] == [
+        (p.note.id, p.status, p.match_id) for p in before.places]
+    assert recorded_text(place(service), service.project) == (
+        'recorded for older: get_version @ 180001600; newer: get_version @ 180001700, '
+        'before older and newer were exchanged')
+    assert place(service, 'about one function').side == 'older'  # the side its file has now
+    [(_pair, current)] = finding_pairs(service.project)[finding_of(service)[1].id]
+    assert current == match_of(service.project, 'read_item').id
+    service.swap_orientation()
+    assert recorded_text(place(service), service.project) == ''
+
+
+def test_a_result_after_an_exchange_gets_the_note_when_each_function_is_in_its_own_file(service, tmp_path):
+    exchanged = result_file(service, tmp_path, exchange_sides, 'exchanged.json')
+    service.swap_orientation()
+    service.import_diff(result_file(service, tmp_path))  # the same two addresses, each in the other file
+    assert place(service).status == 'detached'
+    service.import_diff(exchanged)
+    found = place(service)
+    assert (found.status, found.match_id) == ('carried', match_of(service.project, 'get_version').id)
+
+
+def test_an_exchange_says_so_when_both_sides_read_the_same(service, tmp_path):
+    def same_address(raw):
+        raw['functions']['modified'][1]['new']['address'] = '180001600'
+    service.import_diff(result_file(service, tmp_path, same_address, 'same.json'))
+    service.annotate(match_of(service.project, 'get_version').id, 'the newer one returns 2')
+    service.import_diff(result_file(service, tmp_path, same_address, 'same.json'))
+    service.swap_orientation()
+    assert 'before older and newer were exchanged' in recorded_text(
+        place(service, 'the newer one returns 2'), service.project)
 
 
 def test_a_note_on_one_function_names_it(service, tmp_path):
@@ -306,6 +349,19 @@ def test_a_record_that_cannot_be_read_is_no_record(service, tmp_path, text):
         AnalystAnnotation(target_id=note.id, kind='validation', text=text, stale=True)]
     [found] = [p for p in note_places(project).places if p.note.id == note.id]
     assert found.status == 'detached' and found.pair is None
+
+
+def test_a_report_row_of_a_function_whose_pair_is_lost_does_not_contradict_itself(old_project, tmp_path):
+    with ProjectService.open(old_project) as service:
+        function = match_of(service.project, 'get_version').newer[0]
+        service.annotate(function.id, 'about one function')
+        project = service.project.model_copy(deep=True)
+    old_release_invalidate(project)
+    [found] = [p for p in note_places(project).places if p.note.text == 'about one function']
+    fields = note_functions.report_fields(found, project)
+    [row] = note_functions.report_rows([found.note.model_dump() | fields])
+    assert row[2] == 'function get_version; its pair is not recorded'
+    assert row[3] == f'on match {found.match_id}; it is not recorded whether that was changed'
 
 
 def test_an_export_and_a_backup_of_an_old_project_keep_what_the_window_shows(old_project, tmp_path):

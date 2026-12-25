@@ -373,10 +373,11 @@ def notes_report(moved) -> tuple[dict[str, Any], list[str], list[str]]:
     showed (`ProjectService.note_outcome`); empty when there were none."""
     if not moved.total and not moved.returned:
         return {}, [], []
-    warnings = [f'{moved.detached} of {moved.total} analyst note(s) or bookmark(s) on the replaced matches have no '
-                'current function, because the new result does not hold exactly the same function pair. They stay in '
-                'the project with the functions they were written about; the desktop, the report and the search list '
-                'them'] if moved.detached else []
+    warnings = [
+        f'{moved.detached} of {moved.total} analyst note(s) or bookmark(s) on the replaced matches have no '
+        'current function, because no single match of the new result was found to hold exactly the same '
+        'function pair. They stay in the project with the functions they were written about; the desktop, '
+        'the report and the search list them'] if moved.detached else []
     return ({'notes': {'on_replaced_matches': moved.total, 'on_the_same_pair': moved.attached,
                        'without_a_current_function': moved.detached, 'with_a_function_again': moved.returned}}, warnings,
             [f'notes on the replaced matches: {moved.total}; on the same function pair of the new result: '

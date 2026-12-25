@@ -65,3 +65,14 @@ def test_a_note_whose_pair_comes_back_is_counted_as_such(service, tmp_path, caps
     document = json.loads(capsys.readouterr().out)
     assert document['warnings'] == [] and document['result']['notes'] == {
         'on_replaced_matches': 1, 'on_the_same_pair': 1, 'without_a_current_function': 0, 'with_a_function_again': 1}
+
+
+def test_an_exchange_of_the_sides_takes_no_note_off_its_match(service, tmp_path, capsys):
+    service.import_diff(result_file(service, tmp_path))
+    before, root = service.note_places(), service.root
+    assert len(before.attached) == 2
+    service.close()
+    assert cli.main(['project', 'swap', str(root), '--confirm', '--json']) == 0
+    assert json.loads(capsys.readouterr().out)['warnings'] == []
+    with ProjectService.open(root) as opened:
+        assert [p.match_id for p in opened.note_places().places] == [p.match_id for p in before.places]

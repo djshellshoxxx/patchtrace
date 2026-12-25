@@ -67,6 +67,36 @@ def test_the_report_counts_the_notes_without_a_current_function(service, tmp_pat
                    report(service, tmp_path, report_version=version, include_notes=False)['limitations'])
 
 
+@pytest.mark.parametrize('version', [1, 2])
+def test_the_report_says_that_older_and_newer_were_exchanged_since(service, tmp_path, version):
+    service.import_diff(result_file(service, tmp_path))
+    assert 'sides_exchanged' not in the_note(report(service, tmp_path, report_version=version))
+    service.swap_orientation()
+    document = report(service, tmp_path, report_version=version)
+    note = the_note(document)
+    assert note['placement'] == 'carried' and note['sides_exchanged'] is True
+    assert note['recorded_functions']['older']['sha256'] == next(
+        a['sha256'] for a in document['artifacts'] if a['side'] == 'newer')
+    assert document['interpretations'][0]['findings'][0]['recorded_functions'][0]['sides_exchanged'] is True
+    for form in ('md', 'html'):
+        text = report(service, tmp_path, form, report_version=version)
+        shown = text[:text.index('Evidence and provenance' if version == 1 else 'Appendix')]
+        assert shown.count('before older and newer were exchanged') == 3  # two notes and the finding
+
+
+def test_the_report_names_the_side_of_one_function_as_it_was_recorded(service, tmp_path):
+    """Corrected first, then exchanged: the function is on the older side now, in the recorded pair on the
+    newer."""
+    read, version = match_of(service.project, 'read_item'), match_of(service.project, 'get_version')
+    service.annotate(version.newer[0].id, 'about one function')
+    service.correct_match(read.id, [read.older[0].id], [version.newer[0].id], 'modified', 'checked')
+    service.swap_orientation()
+    [note] = [a for a in report(service, tmp_path)['annotations'] if a['text'] == 'about one function']
+    assert note['placement'] == 'changed' and note['recorded_function']['side'] == 'newer'
+    assert ('newer function get_version of older: get_version @ 180001600; newer: get_version @ 180001700, '
+            'before older and newer were exchanged') in report(service, tmp_path, 'md').replace('\\', '')
+
+
 def test_a_report_of_a_project_nothing_was_replaced_in_says_nothing_about_it(service, tmp_path):
     document = report(service, tmp_path)
     assert set(the_note(document)) == {'schema_version', 'id', 'target_id', 'kind', 'text', 'created', 'stale'}
@@ -102,6 +132,19 @@ def test_the_search_ties_a_carried_note_to_the_match_of_the_same_pair(service, t
                      '--json']) == 0
     [hit] = json.loads(capsys.readouterr().out)['result']['hits']
     assert {c['name'] for c in hit['expansion']['counterparts']} == {'get_version'}
+
+
+def test_the_search_ties_a_carried_note_to_its_match_after_an_exchange(service, tmp_path, capsys):
+    service.import_diff(result_file(service, tmp_path))
+    service.swap_orientation()
+    root = service.root
+    service.close()
+    for query, names in (('OBSERVATION', [{'get_version'}]), ('exchanged', [{'get_version'}, {'read_item'}])):
+        assert cli.main(['search', str(root), '--query', query, '--cache-dir', str(tmp_path / 'cache'),
+                         '--json']) == 0
+        hits = json.loads(capsys.readouterr().out)['result']['hits']
+        found = [{c['name'] for c in hit['expansion']['counterparts']} for hit in hits]
+        assert sorted(found, key=sorted) == names
 
 
 def test_the_exact_preview_is_what_is_written(service, tmp_path):

@@ -141,6 +141,8 @@ newer: afd_old.sys dc71b8420acc68418eaebfb8a4848cd2f63626125868e9977f017010c8d30
 project revision 2; 2 matches mirrored; marked stale: 0 interpretation(s), 0 finding(s), 0 annotation(s)
 ```
 
+Notes and bookmarks stay on their relationships: a swap changes neither the relationships nor their functions.
+
 ## Exit codes
 
 | Code | Meaning |
