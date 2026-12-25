@@ -28,6 +28,7 @@ from pe_rsrc_builder import (
     string_table,
     tree,
     utf16z,
+    var_node,
     version_blob,
 )
 
@@ -349,6 +350,51 @@ def test_a_wrong_fixed_signature_gives_no_fixed_info_but_keeps_the_strings(tmp_p
 def test_a_lying_child_length_keeps_what_was_read_before_it(tmp_path):
     block, _codes = one(tmp_path, HOSTILE['zero-length-child'][0])
     assert values(block) == {'FileVersion': '1.0.0.1'} and block.fixed is not None
+
+
+PAIRS = ((LANG_EN_US, 0x4B0), (0x0407, 0x4E4))
+TABLE = string_table('040904B0', standard_strings()['040904B0'])
+VARS = node('VarFileInfo', children=[var_node(PAIRS)])
+
+
+def unread_parts(*, value_length=52, var=None, strings_key='StringFileInfo', vars_key='VarFileInfo', extra=()):
+    return node('VS_VERSION_INFO', fixed_file_info(), wtype=0, value_length=value_length, children=[
+        node(strings_key, children=[TABLE]), node(vars_key, children=[var or var_node(PAIRS)]), *extra])
+
+
+def test_the_undamaged_resource_of_the_next_test_is_read_without_a_warning(tmp_path):
+    block, codes = one(tmp_path, unread_parts())
+    assert block.status == 'ok' and codes == set() and len(block.strings) == 7 and len(block.translations) == 2
+
+
+@pytest.mark.parametrize('blob, code, strings, translations', [
+    (unread_parts(strings_key='TtringFileInfo'), 'version_key_mismatch', 0, 2),
+    (unread_parts(vars_key='UarFileInfo'), 'version_key_mismatch', 7, 0),
+    (unread_parts(var=node('Uranslation', struct.pack('<4H', *PAIRS[0], *PAIRS[1]), wtype=0, value_length=8)),
+     'version_key_mismatch', 7, 0),
+    (unread_parts(extra=[node('Private', utf16z('x'), value_length=2)]), 'version_key_mismatch', 7, 2),
+    (unread_parts(value_length=127), 'version_block_malformed', 7, 2),
+    (unread_parts(value_length=53), 'version_block_malformed', 7, 2),
+    (unread_parts(var=node('Translation', struct.pack('<4H', *PAIRS[0], *PAIRS[1]), wtype=0, value_length=4)),
+     'version_block_malformed', 7, 1),
+    (unread_parts(var=node('Translation', struct.pack('<4H', *PAIRS[0], *PAIRS[1]), wtype=0, value_length=0)),
+     'version_block_malformed', 7, 0),
+], ids=['strings-key', 'vars-key', 'translation-key', 'extra-child', 'root-value-long', 'root-value-odd', 'one-pair-counted',
+        'no-pair-counted'])
+def test_a_part_that_is_not_read_is_stated(tmp_path, blob, code, strings, translations):
+    """Without the warning the block would say that the file has no such strings or languages."""
+    block, codes = one(tmp_path, blob)
+    assert (block.status, codes) == ('partial', {code}) and block.fixed is not None
+    assert (len(block.strings), len(block.translations)) == (strings, translations)
+
+
+def test_a_string_that_swallows_the_next_one_is_stated(tmp_path):
+    blob = bytearray(unread_parts())
+    first, second = (blob.find(key.encode('utf-16-le')) - 6 for key in ('CompanyName', 'FileDescription'))
+    struct.pack_into('<H', blob, first, second + struct.unpack_from('<H', blob, second)[0] - first)
+    block, codes = one(tmp_path, bytes(blob))
+    assert (block.status, codes) == ('partial', {'version_block_malformed'}) and len(block.strings) == 6
+    assert values(block)['CompanyName'] == 'Example Corp'
 
 
 def test_odd_unterminated_and_surrogate_values_are_decoded_leniently(tmp_path):

@@ -160,6 +160,11 @@ table. Otherwise:
 - A String's `wValueLength` counts UTF-16 units. A count in bytes is accepted only when it is exactly the size of
   the terminated string.
 - A `Translation` value length that is not a multiple of 4 gives `version_block_malformed`; complete pairs are kept.
+- A part that is not read is stated, because the block would otherwise say that the file has no such strings or
+  languages. A child of the root other than `StringFileInfo` and `VarFileInfo`, and a child of `VarFileInfo` other than
+  `Translation`, gives `version_key_mismatch`. Non-zero bytes after the terminator of a String value or after the
+  counted `Translation` pairs give `version_block_malformed`. So does a root value length above 52; the children are
+  then read from the end of the 52 byte fixed part.
 - A signature stays `ok` but carries `signature_der_invalid` when a certificate SEQUENCE is not an X.509
   certificate, a key usage list cannot be read (`eku_code_signing` is then `None`) or an unsigned attribute is not
   an OID with a SET of values, or is a timestamp or nested-signature attribute with no value (that attribute is not

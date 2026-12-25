@@ -183,12 +183,17 @@ class _Parser:
                 self._overrun(root.logical_end if value_end <= root.logical_end else root.end)
                 return False
             self._fixed(root.value_start)
+            if root.value_length != _FIXED_SIZE:    # the children start after the fixed part, whatever the length says
+                self.flag('version_block_malformed')
+                value_end = root.value_start + _FIXED_SIZE
         for child in self._children(root, start=_align4(value_end)):
             kind = child.key.casefold()
             if kind == 'stringfileinfo':
                 self._string_file_info(child)
             elif kind == 'varfileinfo':
                 self._var_file_info(child)
+            else:
+                self.flag('version_key_mismatch')
         return True
 
     def _overrun(self, limit: int) -> None:
@@ -277,6 +282,8 @@ class _Parser:
         in_bytes = terminator >= 0 and item.value_length == terminator + 2 - item.value_start
         if item.value_start + 2 * item.value_length > item.logical_end and not in_bytes:
             self.flag('version_block_malformed')
+        if terminator >= 0 and any(self.data[terminator + 2:item.end]):     # more than the value shown
+            self.flag('version_block_malformed')
         end = item.end if terminator < 0 else terminator
         value, cut = decode_utf16(self.data[item.value_start:end], self.limits.max_value_chars)
         return value, cut or (terminator < 0 and item.end < item.logical_end)
@@ -285,10 +292,13 @@ class _Parser:
         for var in self._children(node):
             if var.key.casefold() == 'translation':
                 self._translation(var)
+            else:
+                self.flag('version_key_mismatch')
 
     def _translation(self, var: _Node) -> None:
         value_end = var.value_start + var.value_length
-        if value_end > var.logical_end or var.value_length % 4:  # a list of 4 byte pairs
+        # A list of 4 byte pairs, and nothing after it.
+        if value_end > var.logical_end or var.value_length % 4 or any(self.data[value_end:var.end]):
             self.flag('version_block_malformed')
         raw = self.data[var.value_start:min(value_end, var.end)]
         pairs = len(raw) // 4
