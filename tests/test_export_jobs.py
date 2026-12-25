@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import threading
+from pathlib import Path
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -121,11 +124,11 @@ def test_closing_the_dialog_while_a_build_runs_is_safe(qtbot, service, monkeypat
     release, finished, real = threading.Event(), threading.Event(), reports.render_report
 
     def slow(*args, **kwargs):
-        release.wait(10)
         try:
+            release.wait(10)
             return real(*args, **kwargs)
         finally:
-            finished.set()
+            finished.set()   # also when the closed dialog stops the build
 
     monkeypatch.setattr(reports, 'render_report', slow)
     dialog = ExportDialog(service.project, service.root, [], None)
@@ -216,3 +219,107 @@ def test_cancel_after_staging_leaves_no_partial_file(service, tmp_path):
     with pytest.raises(reports.ExportCancelled):
         reports.write_report(service.project, out, built, project_root=service.root, cancelled=lambda: True)
     assert [p.name for p in tmp_path.iterdir() if p.is_file()] == ['report.md'] and out.read_bytes() == b'previous'
+
+
+EXIT_WHILE_BUILDING = '''
+import threading, time
+from pydantic import BaseModel, field_validator
+from patchtrace import export_job
+
+inside = threading.Event()
+
+
+class Slow(BaseModel):
+    value: int
+
+    @field_validator('value')
+    @classmethod
+    def busy(cls, value):
+        inside.set()
+        end = time.monotonic() + 1
+        while time.monotonic() < end:
+            pass
+        return value
+
+
+builds = export_job.LatestBuild()
+builds.submit('k', lambda: Slow(value=1))
+assert inside.wait(10)
+'''
+
+
+def test_the_process_can_exit_while_a_build_is_inside_a_validator(tmp_path):
+    """A thread killed at interpreter shutdown unwinds through pydantic-core's Rust frames and aborts."""
+    env = {**os.environ, 'PYTHONPATH': str(Path(export_job.__file__).parents[1])}
+    done = subprocess.run([sys.executable, '-c', EXIT_WHILE_BUILDING], env=env, cwd=tmp_path, capture_output=True,
+                          text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+
+
+def preview_threads():
+    return [thread for thread in threading.enumerate() if thread.name == 'patchtrace-export-preview']
+
+
+@pytest.fixture
+def endless(monkeypatch):
+    """A Markdown render that stays in Python code until something stops it."""
+    entered, give_up, real = threading.Event(), threading.Event(), reports.render_report
+
+    def render(project, format, *args, **kwargs):
+        if format == 'md':
+            entered.set()
+            while not give_up.is_set():
+                sum(range(100))
+        return real(project, format, *args, **kwargs)
+
+    monkeypatch.setattr(reports, 'render_report', render)
+    yield entered
+    give_up.set()
+
+
+@pytest.mark.parametrize('leave', [lambda dialog: dialog.reject(),
+                                   lambda dialog: dialog.format.setCurrentText('json')])
+def test_a_build_nobody_waits_for_is_stopped(qtbot, service, endless, leave):
+    dialog = make(qtbot, service)
+    qtbot.waitUntil(endless.is_set, timeout=10000)
+    leave(dialog)
+    qtbot.waitUntil(lambda: not [t for t in preview_threads() if t.is_alive()] or dialog.preview_state.settled,
+                    timeout=3000)
+
+
+def test_a_build_that_finished_before_a_change_is_not_shown(qtbot, service):
+    dialog = make(qtbot, service)
+    state = dialog.preview_state
+    state.poll.setInterval(60000)
+    qtbot.waitUntil(lambda: state.poll.isActive() and not any(t.is_alive() for t in preview_threads()),
+                    timeout=10000)
+    dialog.notes.setChecked(False)
+    state._collect()
+    assert not ok(dialog).isEnabled() and dialog.preview.toPlainText() == ''
+
+
+def test_a_stop_that_python_swallows_is_sent_again():
+    """An exception raised into a weakref callback or finalizer is only reported, and the build carries on."""
+    entered, swallowed, give_up = threading.Event(), threading.Event(), threading.Event()
+
+    def build():
+        try:
+            entered.set()
+            while not give_up.is_set():
+                sum(range(100))
+        except BaseException:  # noqa: B036 - stands in for the interpreter swallowing it
+            swallowed.set()
+        while not give_up.is_set():
+            sum(range(100))
+
+    builds = export_job.LatestBuild()
+    builds.submit('k', build)
+    assert entered.wait(10)
+    thread = preview_threads()[-1]
+    builds.cancel()
+    try:
+        thread.join(3)
+        assert swallowed.is_set() and not thread.is_alive()
+    finally:
+        give_up.set()
+        thread.join(10)

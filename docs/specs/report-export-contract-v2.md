@@ -301,7 +301,8 @@ report schema or layout changes.
 ### A-15: the Export dialog builds off the GUI thread and writes what it showed (2026-12-24)
 
 - The dialog renders one report in memory per state of its choices, on a worker thread, after a short debounce. The
-  result of a superseded state is discarded. A closed dialog ignores a build that is still running.
+  build of a superseded state, and of a closed dialog, is stopped and its result discarded. The build thread is not a
+  daemon: the process does not finalize the interpreter while it still runs.
 - The preview shows the first 200 KiB of that build followed by the section 8 note. Write stays disabled until the
   shown build matches the current choices; a refusal (for example `PT-EXPORT-SIZE`) is shown in its place.
 - Write publishes the bytes of that build, so the file equals the preview up to the cap and `generated_at` is the time

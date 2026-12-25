@@ -189,13 +189,13 @@ class Preview(QObject):
         self.dialog.preview.clear()
         self.dialog.preview.setPlaceholderText('Building preview…')
         self.dialog.error.clear()
-        self.builds.drop()
+        self.builds.cancel()
         self.debounce.start()
 
     def stop(self, *_) -> None:
         self.debounce.stop()
         self.poll.stop()
-        self.builds.drop()
+        self.builds.cancel()
 
     def _submit(self) -> None:
         try:
@@ -207,7 +207,7 @@ class Preview(QObject):
 
     def _collect(self) -> None:
         done = self.builds.poll()
-        if done is None or done[0] != self.wanted:
+        if done is None:   # `request` cancels, so a finished build is always the wanted state's
             return
         self.poll.stop()
         self._show(done[1], done[2])
