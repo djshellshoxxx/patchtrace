@@ -15,7 +15,8 @@ resolves only when exactly one of the exact name, `A` or `W` is imported, and on
 These gates are therefore capa's spelling checked against the table, not a decoded call; call pins (R4) are exact.
 
 Unknown is not a negative vote: a delta that cannot be compared, or has no function pairing, makes the channel
-`unavailable`, which is different from a complete channel that found nothing.
+`unavailable`, which is different from a complete channel that found nothing. Evidence that was cut at a limit makes the
+channel `partial` for that build: more may have been there.
 """
 from __future__ import annotations
 
@@ -30,7 +31,7 @@ from ...artifact_bytes import ArtifactBytesError
 from ...intelligence.tools import capa
 from ...intelligence.tools.common import DEFAULT_LIMITS as TOOL_LIMITS
 from ...intelligence.tools.common import EvidenceLink, ToolError, ToolEvidenceSet, load_json_strict
-from ...intelligence.tools.delta import CapabilityChange, StringChange, ToolDelta
+from ...intelligence.tools.delta import MAX_STRING_CHANGES, CapabilityChange, StringChange, ToolDelta
 from ..contracts import ApiRef, PairSource, Side, writable_import
 from ..errors import RuleError
 from ..limits import DEFAULT_LIMITS
@@ -51,7 +52,6 @@ _ENCODINGS = {'ASCII': ('ascii', 1), 'UTF-16LE': ('wide', 2)}
 # A string longer than a text pattern may be is read only this far: enough for the feature builder to see it is too long.
 READ_CAP = 2 * (DEFAULT_LIMITS.text_pattern_bytes + 1)
 _UNAVAILABLE = Coverage('unavailable', 'unavailable')
-_COMPLETE = Coverage('complete', 'complete')
 
 
 class ByteReader(Protocol):
@@ -76,6 +76,15 @@ def _check_links(pair: PairSource, side: Side, links: tuple[EvidenceLink, ...]) 
         raise _stale(f'{side} tool evidence')
 
 
+def _coverage(delta: ToolDelta, evidence: Mapping[Side, ToolEvidenceSet]) -> Coverage:
+    """What a comparable delta read of each build. A side whose evidence was cut is `partial`. Both are when the list of
+    changes itself was cut, or when the delta says that something was and no set tells which."""
+    cut = {side: side in evidence and evidence[side].truncated for side in SIDES}
+    listed = delta.truncated and (len(delta.strings) >= MAX_STRING_CHANGES or not any(cut.values()))
+    return Coverage(*('partial' if listed or cut[side] or (delta.truncated and side not in evidence) else 'complete'
+                      for side in SIDES))
+
+
 # --- strings ---------------------------------------------------------------------------------------------------------
 
 def _text_hash(data: bytes, encoding: str) -> str | None:
@@ -87,11 +96,14 @@ def _text_hash(data: bytes, encoding: str) -> str | None:
 
 
 class FlossStrings:
-    """`StringSource` over a FLOSS `ToolDelta`; `readers` maps a side to the verified artifact of that build."""
+    """`StringSource` over a FLOSS `ToolDelta`; `readers` maps a side to the verified artifact of that build, and
+    `evidence` (the normalised sets per side) tells which build a cut delta was cut in."""
 
-    def __init__(self, delta: ToolDelta | None, readers: Mapping[Side, ByteReader]):
+    def __init__(self, delta: ToolDelta | None, readers: Mapping[Side, ByteReader], *,
+                 evidence: Mapping[Side, ToolEvidenceSet] | None = None):
         self._delta = delta
         self._readers = readers
+        self._evidence = evidence or {}
 
     def strings(self, pair: PairSource) -> StringChannel:
         delta = self._delta
@@ -105,7 +117,7 @@ class FlossStrings:
         if not delta.comparable:
             return StringChannel(_UNAVAILABLE)
         found = (self._observe(pair, change) for change in delta.strings)
-        return StringChannel(_COMPLETE, tuple(item for items in found for item in items))
+        return StringChannel(_coverage(delta, self._evidence), tuple(item for items in found for item in items))
 
     def _observe(self, pair: PairSource, change: StringChange) -> tuple[StringObservation, ...]:
         if change.change == 'added':
@@ -224,7 +236,8 @@ def resolve_api(spelling: str, table: ImportTable) -> ApiRef | None:
 class CapaCapabilities:
     """`CapabilitySource` over a capa `ToolDelta`.
 
-    `evidence` (the normalised sets per side) supplies the ATT&CK ids, which the delta does not keep; `apis` maps a side to
+    `evidence` (the normalised sets per side) supplies the ATT&CK ids, which the delta does not keep, and tells which build
+    a cut delta was cut in; `apis` maps a side to
     `capa_api_names` of that side's raw capa document; `imports` resolves those names against the real import tables. Each
     is optional: without it the capability is still offered, with fewer attributes."""
 
@@ -245,7 +258,7 @@ class CapaCapabilities:
         if not delta.comparable or delta.pairing != 'available':
             return CapabilityChannel(_UNAVAILABLE)
         found = (self._observe(pair, change) for change in delta.capabilities)
-        return CapabilityChannel(_COMPLETE, tuple(item for item in found if item is not None))
+        return CapabilityChannel(_coverage(delta, self._evidence), tuple(item for item in found if item is not None))
 
     def _observe(self, pair: PairSource, change: CapabilityChange) -> CapabilityObservation | None:
         wanted = {'added': ('newer', 'newly-introduced'), 'removed': ('older', 'removed-with-code')}

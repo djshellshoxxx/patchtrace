@@ -573,6 +573,43 @@ def test_floss_channel_states_and_refusals(bench):
     assert stale.value.code == 'PT-RULE-STALE'
 
 
+PARTLY = {'older': Coverage('partial', 'complete'), 'newer': Coverage('complete', 'partial')}
+
+
+@pytest.mark.parametrize('cut', rf.SIDES)
+def test_floss_strings_of_a_build_that_were_cut_are_partial_and_the_other_build_says_nothing_about_them(bench, cut):
+    """The tool stopped at a limit: what the other build has may be beyond the cut."""
+    older, newer = rf.floss_sets(bench).values()
+    sets = {'older': older, 'newer': newer}
+    sets[cut] = sets[cut].model_copy(update={'truncated': True, 'truncated_types': ('static',)})
+    delta = rf.floss_delta(bench, sets)
+    readers = {side: bench.build('floss-static', side).reader for side in rf.SIDES}
+    channel = td.FlossStrings(delta, readers, evidence=sets).strings(rf.strings_pair(bench))
+    assert channel.coverage == PARTLY[cut]
+    other = 'newer' if cut == 'older' else 'older'
+    assert {o.side: o.separation for o in channel.items} == {other: 'unknown', cut: f'{cut}-only'}
+    # without the sets nobody can say which build was cut
+    assert td.FlossStrings(delta, readers).strings(rf.strings_pair(bench)).coverage == Coverage('partial', 'partial')
+
+
+def test_a_floss_delta_that_was_cut_after_its_last_change_is_partial_for_both_builds(bench):
+    sets = rf.floss_sets(bench)
+    delta = rf.floss_delta(bench).model_copy(update={'truncated': True})   # neither set was cut: the list of changes was
+    readers = {side: bench.build('floss-static', side).reader for side in rf.SIDES}
+    channel = td.FlossStrings(delta, readers, evidence=sets).strings(rf.strings_pair(bench))
+    assert channel.coverage == Coverage('partial', 'partial') and len(channel.items) == 2
+
+
+def test_a_floss_delta_and_a_set_that_were_both_cut_are_partial_for_both_builds(bench, monkeypatch):
+    sets = rf.floss_sets(bench)
+    sets['older'] = sets['older'].model_copy(update={'truncated': True})
+    delta = rf.floss_delta(bench, sets)
+    monkeypatch.setattr(td, 'MAX_STRING_CHANGES', len(delta.strings))   # as many changes as the delta may hold
+    readers = {side: bench.build('floss-static', side).reader for side in rf.SIDES}
+    channel = td.FlossStrings(delta, readers, evidence=sets).strings(rf.strings_pair(bench))
+    assert channel.coverage == Coverage('partial', 'partial')
+
+
 # --- adapter: capa capabilities --------------------------------------------------------------------------------------
 
 def capa_source(bench, world=None, *, apis=True, imports=True, evidence=True):
@@ -633,6 +670,17 @@ def test_capa_channel_states_and_refusals(bench):
     with pytest.raises(RuleError) as stale:
         source.capabilities(rf.strings_pair(bench))
     assert stale.value.code == 'PT-RULE-STALE'
+
+
+@pytest.mark.parametrize('cut', rf.SIDES)
+def test_capa_matches_of_a_build_that_were_cut_are_partial(bench, cut):
+    world = rf.capa_world(bench, cut=cut)
+    pair = rf.capa_pair(bench, 'log')
+    channel = td.CapaCapabilities(world.delta, evidence=world.evidence).capabilities(pair)
+    assert channel.coverage == PARTLY[cut]
+    # the capability of the newer function may be beyond the cut in the older build: it is not called introduced
+    assert [c.rule_id for c in channel.items] == ([] if cut == 'older' else ['write file on Windows'])
+    assert td.CapaCapabilities(world.delta).capabilities(pair).coverage == Coverage('partial', 'partial')
 
 
 @pytest.mark.parametrize('spelling,expected', [
