@@ -54,6 +54,6 @@ def adopt_project(window, service):
             if previous is not service:
                 service.close()
         raise
-    service.store.prune_in_background()  # a click must not wait for a copy of the database
+    service.store.prune_in_background()  # a click does not make a copy of the database
     if previous and previous is not service:
         previous.close()

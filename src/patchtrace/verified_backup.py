@@ -302,9 +302,24 @@ def _copy(source: sqlite3.Connection, part: Path) -> None:
         copy.close()
 
 
-def write_verified_backup(root: Path, connection: sqlite3.Connection, label: str, *,
-                          compare: Sequence[str] = ()) -> Path:
-    """Copy `connection` into a new backup and verify it on a re-opened read-only connection."""
+def _copy_of_one_state(source: sqlite3.Connection, part: Path, queries: Sequence[str],
+                       expected: list[list[tuple]]) -> list[list[tuple]]:
+    """Copy `source`, and return the answers of the state the copy was made of. Only beside the owner can that be a
+    later state than the one that gave `expected`: a commit during the copy is in it, one after the copy is not."""
+    _copy(source, part)
+    while _STEP.get() is not None:
+        expected = _answers(source, queries)
+        with contextlib.closing(_open_read_only(part)) as copied:
+            if _answers(copied, queries) == expected:
+                break
+        _copy(source, part)
+    return expected
+
+
+def write_verified_backup(root: Path, connection: sqlite3.Connection, label: str, *, compare: Sequence[str] = (),
+                          copying: Callable[[], contextlib.AbstractContextManager] = contextlib.nullcontext) -> Path:
+    """Copy `connection` into a new backup and verify it on a re-opened read-only connection. `copying` is entered for
+    as long as a commit of somebody else makes the copy start again; the checks after it read only the copy."""
     root = Path(root)
     queries = (SNAPSHOT_SHA, *compare)
     try:
@@ -327,12 +342,8 @@ def write_verified_backup(root: Path, connection: sqlite3.Connection, label: str
             owned = info.st_dev, info.st_ino
         finally:
             os.close(descriptor)
-        _copy(connection, part)
-        # Only beside the owner can a commit fall between the answers and the end of the copy. The copy is good
-        # then, but it must be compared with the state it was made of.
-        while _STEP.get() is not None and (now := _answers(connection, queries)) != expected:
-            expected = now
-            _copy(connection, part)
+        with copying():
+            expected = _copy_of_one_state(connection, part, queries, expected)
         _after_copy(part)
         checked = _fingerprint(part)
         if checked is None:
@@ -390,9 +401,11 @@ def live_project_id(connection: sqlite3.Connection) -> str | None:
 
 def ensure_verified_backup(root: Path, connection: sqlite3.Connection, label: str, *,
                            project_id: str | None = None, compare: Sequence[str] = (),
-                           require_tables: Sequence[str] = (), current: bool = False) -> Path:
+                           require_tables: Sequence[str] = (), current: bool = False,
+                           copying: Callable[[], contextlib.AbstractContextManager] = contextlib.nullcontext) -> Path:
     """A trusted backup for `label`: a verified existing one of this project, or a new verified copy.
     `current=True` also requires the backup to hold exactly the live snapshot (pre-creation backups).
+    `copying`: see `write_verified_backup`.
     Raises BackupError; the caller then deletes nothing."""
     if project_id is None:
         project_id = live_project_id(connection)
@@ -407,7 +420,7 @@ def ensure_verified_backup(root: Path, connection: sqlite3.Connection, label: st
                                  require_tables=require_tables)
     if found is not None:
         return found
-    return write_verified_backup(root, connection, label, compare=compare)
+    return write_verified_backup(root, connection, label, compare=compare, copying=copying)
 
 
 __all__ = ['BACKUP_DIR', 'BackupError', 'SNAPSHOT_SHA', 'beside_the_owner', 'ensure_verified_backup',

@@ -11,15 +11,15 @@ between. Later prunes keep using the copy ("taken once", H2): the rows they dele
 then gone.
 
 The owner comes first. A deletion is a transaction of its own with a pause after it, long enough for a connection that
-waits for the lock to look again.
+waits for the lock to look again. A commit starts a copy again, so after `OVERTAKEN` saves the next one waits for it.
 """
 from __future__ import annotations
 
 import logging
 import sqlite3
 import threading
-from collections.abc import Iterable
-from contextlib import closing
+from collections.abc import Iterable, Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from . import verified_backup
@@ -32,6 +32,7 @@ READ_WAIT = 30    # seconds; a waiting reader is in nobody's way
 WRITE_WAIT = 5    # seconds the thread waits until the owner has committed
 COMMIT_WAIT = 0.1  # seconds it waits for readers to end; meanwhile the owner can neither write nor read
 OWNER_TURN = 0.15  # seconds without a lock after a deletion; SQLite looks every 0.1 s at most whether one is free
+OVERTAKEN = 3     # saves that may start one copy again
 RETRY_AFTER = 0.5
 RETRIES = 5       # then the next save asks again
 
@@ -95,10 +96,30 @@ class HistoryPruner:
         self._thread: threading.Thread | None = None
         self._wanted: tuple[str, int, int] | None = None
         self._known: dict[int, Row] = {}  # rows never change, so the size of one is read once
+        self._copied = threading.Event()  # cleared while a commit would start a copy again
+        self._copied.set()
+        self._overtaken = 0  # saves since this copy began
         self.blocked = False  # a pre-prune backup failed in this session: keep every row
+
+    def before_save(self) -> None:
+        """Before the owner begins the transaction of a save, with none open: let a copy end that was overtaken too
+        often, or it never does and the history grows with every save."""
+        if self._overtaken >= OVERTAKEN:
+            self._copied.wait()
+
+    @contextmanager
+    def _copying(self) -> Iterator[None]:
+        self._overtaken = 0
+        self._copied.clear()
+        try:
+            yield
+        finally:
+            self._copied.set()
 
     def request(self, project_id: str, keep: int, max_bytes: int) -> None:
         """After a committed save."""
+        if not self._copied.is_set():
+            self._overtaken += 1
         with self._lock:
             if self.blocked or self._stopping.is_set():
                 return
@@ -172,7 +193,8 @@ class HistoryPruner:
             backup = self._trusted(project_id)
             if backup is None:
                 verified_backup.ensure_verified_backup(self._root, reader, LABEL, project_id=project_id,
-                                                       compare=(STATS,), require_tables=('history',))
+                                                       compare=(STATS,), require_tables=('history',),
+                                                       copying=self._copying)
                 backup = self._trusted(project_id)
                 if backup is None:
                     return

@@ -676,6 +676,8 @@ class ProjectStore:
         if checkpoint is not None:
             checkpoint(0)
         self._prune_deferred = False
+        if self._pruner is not None and not self.connection.in_transaction:
+            self._pruner.before_save()
         try:
             with preserve_primary(self.connection, 'PT-STORAGE: snapshot rollback failed; database state is uncertain'):
                 if not (self._creation_transaction and self.connection.in_transaction):

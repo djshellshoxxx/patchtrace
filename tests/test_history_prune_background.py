@@ -305,8 +305,32 @@ def test_the_copy_starts_again_when_the_owner_commits_in_the_middle(service, mon
     committed.set()
     _settled(service)
     backup, = _backups(service.root)
-    assert len(parts) == 2 and set(_rows(backup)) == set(seen.rows)
+    assert len(parts) == 1 and set(_rows(backup)) == set(seen.rows)  # SQLite did it: no second complete copy
     assert len(_live(service)) == 3 and len(seen.assert_nothing_lost()) == 2
+
+
+def test_a_save_right_after_the_copy_makes_another_one(service, monkeypatch):
+    """Its answers are compared with the live database, which has moved on."""
+    seen = Seen(service)
+    copied, committed = threading.Event(), threading.Event()
+    original, parts = verified_backup._copy, []
+
+    def copy(source, part):
+        original(source, part)
+        parts.append(set(_rows(part)))
+        if len(parts) == 1:
+            copied.set()
+            assert committed.wait(WAIT)
+    monkeypatch.setattr(verified_backup, '_copy', copy)
+    for number in range(3):
+        seen.save(f'n{number}')
+    assert copied.wait(WAIT)
+    seen.save('right after it')
+    committed.set()
+    _settled(service)
+    backup, = _backups(service.root)
+    assert parts == [set(seen.rows) - {max(seen.rows)}, set(seen.rows)] and _rows(backup) == seen.rows
+    assert len(_live(service)) == 3 and not service.store._pruner.blocked
 
 
 def test_a_long_reader_only_postpones_the_deletion_and_blocks_no_read_of_the_owner(service, monkeypatch):
@@ -379,6 +403,64 @@ def test_the_owner_gets_in_between_two_deletions(service, monkeypatch, write):
             owner.execute("INSERT INTO enrichment_meta(key,value) VALUES('test','while the thread deletes')")
     assert owner.execute('SELECT COUNT(*) FROM history').fetchone()[0] > persistence.HISTORY_KEEP + 20
     service.close()  # nor does closing wait for the rest
+
+
+def test_a_copy_that_saves_overtake_makes_the_next_save_wait(service, monkeypatch):
+    """Each commit starts the copy again. Without a limit an analyst who saves more often than a copy takes kept it
+    from ever being finished, and the history grew by a snapshot per click."""
+    for number in range(2):
+        _save(service, f'n{number}')
+    _settled(service)
+    seen = Seen(service)
+    monkeypatch.setattr(verified_backup, '_COPY_PAGES', 1)
+    original, copying, overtaken = verified_backup._copy, threading.Event(), threading.Event()
+
+    def slow(source, part):
+        step = verified_backup._STEP.get()
+
+        def slowly():
+            copying.set()
+            assert overtaken.wait(WAIT)
+            time.sleep(0.01)
+            step()
+        with verified_backup.beside_the_owner(slowly):
+            original(source, part)
+    monkeypatch.setattr(verified_backup, '_copy', slow)
+    seen.save('starts the thread')
+    assert copying.wait(WAIT)
+    for number in range(12):
+        seen.save(f'meanwhile {number}')
+        if number + 1 == history_prune.OVERTAKEN:
+            overtaken.set()
+        elif overtaken.is_set():
+            time.sleep(0.05)  # so that a copy under way starts again before the next save
+    _settled(service)
+    first = _rows(_backups(service.root)[0])
+    assert len(first) == 4 + history_prune.OVERTAKEN  # and the save after them waited
+    assert len(_backups(service.root)) == 1 and len(_live(service)) == 3
+    assert service.store.load().name == 'meanwhile 11'
+
+
+def test_a_save_that_waits_for_a_copy_goes_on_when_the_copy_fails(service, monkeypatch, caplog):
+    seen = Seen(service)
+    entered, release = threading.Event(), threading.Event()
+
+    def failing(_source, _part):
+        entered.set()
+        assert release.wait(WAIT)
+        time.sleep(0.2)  # the last save waits by now
+        raise sqlite3.OperationalError('database or disk is full')
+    monkeypatch.setattr(verified_backup, '_copy', failing)
+    for number in range(3):
+        seen.save(f'n{number}')
+    assert entered.wait(WAIT)
+    for number in range(history_prune.OVERTAKEN):
+        seen.save(f'meanwhile {number}')
+    release.set()
+    seen.save('after the failure')
+    _settled(service)
+    assert service.store._pruner.blocked and _live(service) == seen.rows
+    assert service.store.load().name == 'after the failure'
 
 
 def test_a_backup_that_goes_away_during_the_deletions_ends_them(service, monkeypatch):

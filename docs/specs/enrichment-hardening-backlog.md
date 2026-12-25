@@ -277,19 +277,23 @@ A full history makes the owner of a project pay on every save: the first time fo
 later for a fresh hash of that copy. A command that ends with its save keeps doing both itself, as specified above. The
 desktop saves on its window thread. After it has adopted a project it calls `ProjectStore.prune_in_background()`, and
 from then on a save does not apply the bound itself: after the commit it asks `history_prune.HistoryPruner`, which owns
-one thread that lives only while there is something to check.
+one thread that lives only while there is something to check. A save can still wait for this thread in two cases, both
+limited: for one deletion, and for the rest of a copy ("The owner comes first").
 
 - **Same bound, same rule.** Both ways use one function, `history_prune.excess`: 100 rows, 512 MiB, never the current
   snapshot or the newest row of a revision. No deletion without a trusted backup, whose complete bytes are hashed again
   right before (issue #121). No schema change, no other storage format.
 - **Own connections.** The thread lists and copies through a read-only connection. It copies 1,024 pages at a time and
   holds no lock in between, so a save commits in the middle of a copy. SQLite then starts the copy again, and the copy is
-  always one state of the database. If the state is no longer the one whose answers were noted for the comparison, the
-  copy is made once more. A second connection deletes, one row per transaction, oldest first. It waits up to 5 seconds for a transaction of the owner to end. For a long reader it waits a
+  always one state of the database. Right after the copy, it and the live database must give the same answers to the
+  identity queries; if a save came in between, the copy is made again. A second connection deletes, one row per
+  transaction, oldest first. It waits up to 5 seconds for a transaction of the owner to end. For a long reader it waits a
   tenth of a second, tries again for a few seconds, then leaves the rows to the next save.
 - **The owner comes first.** Everything PatchTrace writes to a project while it is open goes through the owner's
   connection, and that connection looks for a free lock only every tenth of a second. So the thread holds no lock for
-  0.15 seconds after each deletion, and a write or read of the owner waits for one deletion, not for all of them.
+  0.15 seconds after each deletion, and a write or read of the owner waits for one deletion, not for all of them. A
+  commit during a copy starts the copy again. After three saves during one copy (`OVERTAKEN`) the next save waits until
+  that copy is made, or has failed; the checks after it read only the copy and hold nobody up.
 - **What is deleted.** Only rows listed before the copy was made. So the first prune deletes nothing that its new copy
   does not hold, however many saves come in between. Later prunes reuse the copy, as specified above ("taken once"), and
   can delete rows newer than it; those are then in neither place.
@@ -303,7 +307,8 @@ one thread that lives only while there is something to check.
 - **Failure.** As above: the save stands, every row stays, one warning is logged and the session makes no second copy. A
   stop, or a database that is busy, is no failure.
 - **Consequence.** Until the thread is done the history holds more than the bound: the rows that were too many when the
-  thread began, and those saved since. If the copy fails, nothing is deleted in this session and the history grows with
+  thread began, and those saved since. While the copy is made that is at most three saves. No save can delay the checks
+  and the deletions behind it for good. If the copy fails, nothing is deleted in this session and the history grows with
   every save, as without this thread.
 
 Tests: `tests/test_history_prune_background.py`, with real files, threads and a process that ends in the middle of the
