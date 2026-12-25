@@ -1,11 +1,14 @@
 """`StringSource` and `CapabilitySource` over the SPEC-29 older/newer tool deltas (YRX-integration-plan sections 4 and 7).
 
-Strings (FLOSS delta). Only *static* strings that one build has and the other lacks (`added`, `removed`, or `indeterminate`
-when a truncated list cannot tell) are offered. The delta carries an escaped, bounded display form that must never seed a
-pattern, so the exact bytes are re-read from the verified artifact at the recorded file offset and checked against the
-tool's own string hash; bytes that cannot be re-read or do not match are left empty ("unverified"), and a string that looks
-like a secret never has its bytes read at all. Decoded, stack and language strings are not file bytes and are not offered.
-Every link is file-level: a decoded RIP-relative target equal to the string's RVA (`xref`) needs the decoder (R4).
+Strings (FLOSS delta). Only *static* strings that one build has and the other lacks (`added`, `removed`, or
+`indeterminate` when a truncated list cannot tell) are offered, once for each encoding: the same text as ASCII
+and as UTF-16LE is two patterns, and one that both builds hold is still offered in an encoding that only one
+of them has (`representation-changed`). The delta carries an escaped, bounded display form that must never
+seed a pattern, so the exact bytes are re-read from the verified artifact at the recorded file offset and
+checked against the tool's own string hash; bytes that cannot be re-read or do not match are left empty
+("unverified"), and a string that looks like a secret never has its bytes read at all. Decoded, stack and
+language strings are not file bytes and are not offered. Every link is file-level: a decoded RIP-relative
+target equal to the string's RVA (`xref`) needs the decoder (R4).
 
 Capabilities (capa delta). Only `newly-introduced` and `removed-with-code` capabilities with a match in the
 *pair's own function* are offered; `newly-detectable`, unlocalized and unchanged ones are ignored. One is
@@ -25,7 +28,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Protocol
 
 from pydantic import ValidationError
@@ -35,7 +38,13 @@ from ...intelligence.tools import capa
 from ...intelligence.tools.capa_pairs import not_evaluated
 from ...intelligence.tools.common import DEFAULT_LIMITS as TOOL_LIMITS
 from ...intelligence.tools.common import LOCALIZED, EvidenceLink, ToolError, ToolEvidenceSet, load_json_strict
-from ...intelligence.tools.delta import MAX_STRING_CHANGES, CapabilityChange, StringChange, ToolDelta
+from ...intelligence.tools.delta import (
+    MAX_LOCATIONS,
+    MAX_STRING_CHANGES,
+    CapabilityChange,
+    StringChange,
+    ToolDelta,
+)
 from ..contracts import ApiRef, FunctionRef, PairSource, Side, writable_import
 from ..errors import RuleError
 from ..limits import DEFAULT_LIMITS
@@ -81,6 +90,12 @@ def _check_links(pair: PairSource, side: Side, links: tuple[EvidenceLink, ...]) 
         raise _stale(f'{side} tool evidence')
 
 
+def _check_sets(pair: PairSource, evidence: Mapping[Side, ToolEvidenceSet]) -> None:
+    for side, found in evidence.items():
+        if found.artifact_sha256 != _hash(pair, side):
+            raise _stale(f'{side} tool evidence')
+
+
 def _coverage(delta: ToolDelta, evidence: Mapping[Side, ToolEvidenceSet]) -> Coverage:
     """What a comparable delta read of each build. A side whose evidence was cut is `partial`. Both are when the list of
     changes itself was cut, or when the delta says that something was and no set tells which."""
@@ -101,14 +116,22 @@ def _text_hash(data: bytes, encoding: str) -> str | None:
 
 
 class FlossStrings:
-    """`StringSource` over a FLOSS `ToolDelta`; `readers` maps a side to the verified artifact of that build, and
-    `evidence` (the normalised sets per side) tells which build a cut delta was cut in."""
+    """`StringSource` over a FLOSS `ToolDelta`; `readers` maps a side to the verified artifact of that build.
+    `evidence` (the normalised sets per side) says which build a cut delta was cut in and where a string is in
+    each encoding. Without it the places of the delta are tried in each encoding it names; the bytes tell."""
 
     def __init__(self, delta: ToolDelta | None, readers: Mapping[Side, ByteReader], *,
                  evidence: Mapping[Side, ToolEvidenceSet] | None = None):
         self._delta = delta
         self._readers = readers
         self._evidence = evidence or {}
+        changed = {change.value_hash for change in delta.strings} if delta is not None else set()
+        self._places: dict[Side, dict[str, dict[str, list[EvidenceLink]]]] = {
+            side: defaultdict(lambda: defaultdict(list)) for side in self._evidence}
+        for side, found in self._evidence.items():
+            for item in found.strings:
+                if item.type == 'static' and item.value_hash in changed:
+                    self._places[side][item.value_hash][item.encoding].append(item.source_location)
 
     def strings(self, pair: PairSource) -> StringChannel:
         delta = self._delta
@@ -119,36 +142,50 @@ class FlossStrings:
         for side, reader in self._readers.items():
             if reader.sha256 != _hash(pair, side):
                 raise _stale(f'{side} artifact')
+        _check_sets(pair, self._evidence)
         if not delta.comparable:
             return StringChannel(_UNAVAILABLE)
-        found = (self._observe(pair, change) for change in delta.strings)
-        return StringChannel(_coverage(delta, self._evidence), tuple(item for items in found for item in items))
+        coverage = _coverage(delta, self._evidence)
+        return StringChannel(coverage, tuple(item for change in delta.strings if change.change != 'unchanged'
+                                             for item in self._observe(pair, change, coverage)))
 
-    def _observe(self, pair: PairSource, change: StringChange) -> tuple[StringObservation, ...]:
-        if change.change == 'added':
-            sides = (('newer', 'newer-only'),)
-        elif change.change == 'removed':
-            sides = (('older', 'older-only'),)
-        elif change.change == 'indeterminate':
-            sides = tuple((side, 'unknown') for side in SIDES if (change.older if side == 'older' else change.newer))
-        else:
-            return ()
-        return tuple(item for side, separation in sides
-                     if (item := self._one(pair, change, side, separation)) is not None)
+    def _observe(self, pair: PairSource, change: StringChange, coverage: Coverage) -> list[StringObservation]:
+        """One observation for each encoding that only one build has. The same text in another encoding is
+        another pattern; whether a build that was cut has it is not known."""
+        found = []
+        for side in SIDES:
+            other = _OPPOSITE[side]
+            _check_links(pair, side, getattr(change, side))
+            there = {'ASCII' if name == 'UTF-8' else name for name in getattr(change, f'{other}_encodings')}
+            known = change.change in ('added', 'removed') or (change.change == 'representation-changed'
+                                                              and getattr(coverage, other) == 'complete')
+            items = [self._one(change, side, f'{side}-only' if known else 'unknown', encoding, places)
+                     for encoding, places in sorted(self._static(change, side).items())
+                     if encoding in _ENCODINGS and encoding not in there]
+            if change.secret_kind or side not in self._evidence:   # one string, however many were tried
+                items = [item for item in items if item.data] or items[:1]
+            found += items
+        return found
 
-    def _one(self, pair: PairSource, change: StringChange, side: Side, separation: str) -> StringObservation | None:
-        types, encodings, links = ((change.older_types, change.older_encodings, change.older) if side == 'older'
-                                   else (change.newer_types, change.newer_encodings, change.newer))
-        if not links or 'static' not in types or len(encodings) != 1 or encodings[0] not in _ENCODINGS:
-            return None
-        _check_links(pair, side, links)
-        encoding, width = _ENCODINGS[encodings[0]]
-        located = sorted((link for link in links if link.file_offset is not None), key=lambda link: link.file_offset)
-        offset = located[0].file_offset if located else 0
-        data = b'' if change.secret_kind or not located else self._reread(side, offset, change.length * width,
-                                                                           encoding, change.value_hash)
-        return StringObservation(side=side, value_sha256=change.value_hash, data=data, encoding=encoding,
-                                 offset=offset, evidence_run_id=(located or links)[0].tool_run_id,
+    def _static(self, change: StringChange, side: Side) -> Mapping[str, Sequence[EvidenceLink]]:
+        """FLOSS encoding -> the places where the build holds the static string in it."""
+        if side in self._evidence:
+            return self._places[side].get(change.value_hash, {})
+        links = getattr(change, side) if 'static' in getattr(change, f'{side}_types') else ()
+        return dict.fromkeys(getattr(change, f'{side}_encodings'), links) if links else {}
+
+    def _one(self, change: StringChange, side: Side, separation: str, encoding: str,
+             links: Sequence[EvidenceLink]) -> StringObservation:
+        name, width = _ENCODINGS[encoding]
+        located = sorted((link for link in links if link.file_offset is not None),
+                         key=lambda link: link.file_offset)[:MAX_LOCATIONS]
+        place, data = (located or links)[0], b''
+        for link in () if change.secret_kind else located:
+            if data := self._reread(side, link.file_offset, change.length * width, name, change.value_hash):
+                place = link
+                break
+        return StringObservation(side=side, value_sha256=change.value_hash, data=data, encoding=name,
+                                 offset=place.file_offset or 0, evidence_run_id=place.tool_run_id,
                                  linked_by='file-level', separation=separation, secret_kind=change.secret_kind)
 
     def _reread(self, side: Side, offset: int, wanted: int, encoding: str, value_hash: str) -> bytes:
@@ -294,9 +331,7 @@ class CapaCapabilities:
             return CapabilityChannel(_UNAVAILABLE)
         if delta.engine != 'capa':
             raise RuleError('PT-RULE-INPUT', 'The capability delta is not a capa delta', reason='wrong-engine')
-        for side, found in self._evidence.items():
-            if found.artifact_sha256 != _hash(pair, side):
-                raise _stale(f'{side} tool evidence')
+        _check_sets(pair, self._evidence)
         unread = self.unread(pair)
         # A row without coverage compares nothing, as in `capa_pairs`.
         if not delta.comparable or delta.pairing != 'available' or 'no-coverage' in unread.values():

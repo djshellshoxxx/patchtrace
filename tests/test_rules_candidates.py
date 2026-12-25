@@ -553,7 +553,84 @@ def test_floss_only_static_ascii_and_wide_strings_are_offered(bench):
     for name, variant in variants.items():
         found = td.FlossStrings(delta.model_copy(update={'strings': (variant,)}), readers).strings(
             rf.strings_pair(bench)).items
-        assert bool(found) == (name == 'static-and-language'), name
+        # which place has which encoding is not in the delta, so the bytes say it: this one is ASCII
+        offered = name in ('static-and-language', 'mixed')
+        assert [(o.encoding, bool(o.data)) for o in found] == ([('ascii', True)] if offered else []), name
+
+
+class Holds:
+    """The reader of a build that also holds `extra` (offset -> bytes)."""
+
+    def __init__(self, reader, extra):
+        self.sha256, self._reader, self._extra = reader.sha256, reader, extra
+
+    def read(self, offset, length, *, clip=True):
+        if offset in self._extra:
+            return self._extra[offset][:length]
+        return self._reader.read(offset, length, clip=clip)
+
+
+WIDE_AT = 10**6
+CODEC = {'UTF-16LE': 'utf-16-le', 'wide': 'utf-16-le'}
+
+
+def in_forms(bench, older, newer, *, text=ADDED, cut=None, secret=None):
+    """(delta, evidence sets, readers) where each build has the one string `text`, at these places:
+    (encoding, type, offset)."""
+    sets, readers = rf.floss_sets(bench), {}
+    for side, places in (('older', older), ('newer', newer)):
+        sample = next(s for s in sets[side].strings if s.type == 'static')
+        link = sample.source_location
+        extra = {at: text.encode(CODEC.get(encoding, 'ascii')) for encoding, _, at in places}
+        strings = tuple(sample.model_copy(update={
+            'value_hash': sha(text), 'length': len(text), 'display_value': text[:200], 'encoding': encoding,
+            'type': kind, 'secret_kind': secret,
+            'source_location': link.model_copy(update={'file_offset': at})}) for encoding, kind, at in places)
+        sets[side] = sets[side].model_copy(update={
+            'strings': strings, 'counts': {'strings': len(strings)}, 'truncated': side == cut})
+        readers[side] = Holds(bench.build('floss-static', side).reader, extra)
+    return rf.floss_delta(bench, sets), sets, readers
+
+
+ASCII, WIDE = ('ASCII', 'static', 64), ('UTF-16LE', 'static', WIDE_AT)
+
+
+@pytest.mark.parametrize('older,newer,offered', [
+    ((), (ASCII, WIDE), [('newer', 'ascii', 64), ('newer', 'wide', WIDE_AT)]),
+    ((ASCII, WIDE), (), [('older', 'ascii', 64), ('older', 'wide', WIDE_AT)]),
+    ((), (ASCII, ('UTF-8', 'language', 64)), [('newer', 'ascii', 64)]),
+    ((), (WIDE, ('ASCII', 'stack', None)), [('newer', 'wide', WIDE_AT)]),
+    ((ASCII,), (ASCII, WIDE), [('newer', 'wide', WIDE_AT)]),
+    ((ASCII,), (WIDE,), [('older', 'ascii', 64), ('newer', 'wide', WIDE_AT)]),
+    ((('UTF-8', 'language', 64),), (ASCII,), []), ((('ASCII', 'stack', None),), (ASCII,), []),
+    ((), (*(('ASCII', 'static', 64 + 4 * i) for i in range(17)), WIDE),
+     [('newer', 'ascii', 64), ('newer', 'wide', WIDE_AT)])],
+    ids=['two-encodings', 'two-encodings-older', 'also-language', 'also-stack', 'one-more-encoding',
+         'another-encoding', 'language-there', 'stack-there', 'seventeen-places'])
+def test_floss_offers_each_encoding_that_only_one_build_has(bench, older, newer, offered):
+    """FLOSS lists one string per place: the same text can be there as ASCII and as UTF-16LE."""
+    delta, sets, readers = in_forms(bench, older, newer)
+    channel = td.FlossStrings(delta, readers, evidence=sets).strings(rf.strings_pair(bench))
+    assert channel.coverage == rf.COMPLETE
+    assert [(o.side, o.encoding, o.offset) for o in channel.items] == offered
+    assert all(o.separation == f'{o.side}-only' and o.value_sha256 == sha(ADDED) for o in channel.items)
+    assert all(o.data == ADDED.encode(CODEC.get(o.encoding, 'ascii')) for o in channel.items)
+
+
+def test_floss_another_encoding_beside_a_build_that_was_cut_is_unknown(bench):
+    delta, sets, readers = in_forms(bench, (ASCII,), (ASCII, WIDE), cut='older')
+    channel = td.FlossStrings(delta, readers, evidence=sets).strings(rf.strings_pair(bench))
+    assert [(o.encoding, o.separation) for o in channel.items] == [('wide', 'unknown')]
+    assert channel.coverage == PARTLY['older']
+
+
+@pytest.mark.parametrize('text,secret,note', [
+    ('x' * 300, None, 'string-size:1'), (ADDED, 'aws-access-key', 'string-secret:1')],
+    ids=['too-long', 'secret'])
+def test_a_string_that_is_left_out_in_two_encodings_is_one_string(bench, text, secret, note):
+    delta, sets, readers = in_forms(bench, (), (ASCII, WIDE), text=text, secret=secret)
+    channel = td.FlossStrings(delta, readers, evidence=sets).strings(rf.strings_pair(bench))
+    assert ft.string_features(channel.items) == ft.Built((), (note,))
 
 
 def test_floss_indeterminate_strings_are_unknown_not_added(bench):

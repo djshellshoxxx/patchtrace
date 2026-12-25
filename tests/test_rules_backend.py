@@ -694,6 +694,23 @@ def test_a_capability_that_both_functions_have_is_not_offered_for_its_places_els
     assert capability_view(world, 'log') == (WHOLE, [], ())
 
 
+def test_a_string_in_two_encodings_still_makes_a_rule(world, engine):
+    """FLOSS lists the new string as ASCII and as UTF-16LE; the place of the second holds other bytes."""
+    text = 'GetEnvironmentVariableA'
+    world.accept('log')
+
+    def newer(evidence):
+        (mine,) = (s for s in evidence.strings if s.display_value == text)
+        wide = mine.model_copy(update={'encoding': 'UTF-16LE'})
+        return evidence.model_copy(update={'strings': (wide, *evidence.strings)})
+    world.store_tools(floss_newer=newer, without=[('capa', side) for side in rf.SIDES])
+    proposal = propose(world, 'log')
+    (candidate,) = (c for c in proposal.candidates if c.direction == 'newer')
+    assert (text, 'ascii', True) in [(f.text, f.encoding, f.included) for f in candidate.features
+                                     if f.kind == 'string']
+    assert channels(proposal)['strings'] == WHOLE and 'string-unverified:1' in proposal.notes
+
+
 def gates_of(world, name):
     with live.open_pair(live.capture(world.service, world.ids[name])) as loaded:
         (item,) = loaded.sources.capabilities.capabilities(loaded.pair).items
