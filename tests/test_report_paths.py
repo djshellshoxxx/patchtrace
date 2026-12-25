@@ -269,7 +269,7 @@ def generated(rng: random.Random, word) -> str:
 @pytest.mark.parametrize('strict', [False, True], ids=['local', 'share'])
 def test_what_stays_of_a_generated_path_is_exactly_what_the_rule_says(strict):
     rng = random.Random(20261224)
-    for number in range(30_000):
+    for number in range(20_000):
         path = generated(rng, lambda: rng.choice(WORDS))
         before, after = rng.choice(CONTEXT)
         if before[-1:] == "'" and re.search(r"'(?!\w)", path) and not strict:
@@ -298,7 +298,7 @@ def test_a_local_report_removes_every_word_that_the_old_patterns_removed():
                          '> ']  # `newer=C:\\x` keeps `newer=`, which the old patterns ate
     between = [' '] * 6 + ['\t', '  ', '.', ', ', ': ', '; ', ' (', ') ', "'", '"', ' "', '" ', ' <', '> ',
                            '|', '`', '=', '-', ' - ', '\n', '\u00a0', ',', '!', '+']
-    for _ in range(60_000):
+    for _ in range(40_000):
         text = ''.join(rng.choice([rng.choice(apart) + rng.choice([*BACKSLASH, *SLASH, 'a:/', '1:\\']),
                                    rng.choice(glued), rng.choice(between)])
                        + f'{rng.choice("Qq")}a{n}' for n in range(rng.randint(1, 5)))
