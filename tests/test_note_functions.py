@@ -12,6 +12,7 @@ from note_support import (
     OLDER,
     drop_get_version,
     exchange_sides,
+    interpret_again,
     match_of,
     move_newer_get_version,
     old_release_invalidate,
@@ -349,6 +350,53 @@ def test_a_record_that_cannot_be_read_is_no_record(service, tmp_path, text):
         AnalystAnnotation(target_id=note.id, kind='validation', text=text, stale=True)]
     [found] = [p for p in note_places(project).places if p.note.id == note.id]
     assert found.status == 'detached' and found.pair is None
+
+
+@pytest.fixture
+def old_release(monkeypatch):
+    """Everything until `undo` is written as an older release writes it: no records at all."""
+    monkeypatch.setattr(ProjectService, '_invalidate', staticmethod(old_release_invalidate))
+    monkeypatch.setattr('patchtrace.service.recover_functions', lambda *_: None)
+    return monkeypatch
+
+
+def test_a_selection_that_was_interpreted_twice_does_not_stop_the_recovery(old_release, tmp_path):
+    """Both interpretations have one context ID: the provider failed the first time."""
+    with ProjectService.sample(tmp_path / 'old') as service:
+        service.annotate(match_of(service.project, 'get_version').id, NOTE)
+        assert interpret_again(service, 'get_version').id == interpret_again(service, 'get_version').id
+        service.import_diff(result_file(service, tmp_path))
+        assert not any(is_record(a) for a in service.project.annotations)
+    old_release.undo()
+    with ProjectService.open(tmp_path / 'old') as service:
+        assert place(service).status == 'carried' and named(place(service).pair.newer) == [NEWER]
+        targets = [a.target_id for a in service.project.annotations if is_record(a)]
+        assert len(targets) == len(set(targets)) == 4  # two notes, two contexts
+
+
+def test_a_selection_that_was_interpreted_twice_has_one_record(service, tmp_path):
+    interpret_again(service, 'get_version')
+    interpret_again(service, 'get_version')
+    service.import_diff(result_file(service, tmp_path))
+    targets = [a.target_id for a in service.project.annotations if is_record(a)]
+    assert len(targets) == len(set(targets)) == 4
+
+
+def test_what_was_recovered_before_an_error_is_kept(old_project, monkeypatch):
+    """The first note is in revision 1; the snapshot of the second one cannot be read."""
+    read, original = [], note_functions._History.snapshot
+
+    def failing(self, revision):
+        if read:
+            raise sqlite3.DatabaseError('database disk image is malformed')
+        read.append(revision)
+        return original(self, revision)
+    monkeypatch.setattr(note_functions._History, 'snapshot', failing)
+    with ProjectService.open(old_project) as service:
+        assert named(place(service).pair.newer) == [NEWER]
+        assert place(service, 'second').pair is None
+        assert not any(is_record(a) and a.target_id == place(service, 'second').note.id
+                       for a in service.project.annotations)  # not looked for: the next open tries again
 
 
 def test_a_report_row_of_a_function_whose_pair_is_lost_does_not_contradict_itself(old_project, tmp_path):

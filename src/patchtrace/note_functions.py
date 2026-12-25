@@ -228,11 +228,17 @@ def _notes(project: ComparisonProject) -> list[AnalystAnnotation]:
     return [annotation for annotation in project.annotations if annotation.kind in NOTE_KINDS]
 
 
+def _contexts(project: ComparisonProject, stale: bool) -> list[AnalysisContext]:
+    """Each context once: a selection interpreted twice in one state has the same context both times."""
+    contexts = {run.context.id: run.context for run in project.interpretations}
+    return [context for context in contexts.values() if context.stale == stale]
+
+
 def record_functions(candidate: ComparisonProject) -> None:
     """Call before the matches change and before anything is marked stale: every note, bookmark and finding that is
     still current gets its function pair recorded, in the same commit as the change."""
     notes = [note for note in _notes(candidate) if not note.stale]
-    contexts = [run.context for run in candidate.interpretations if not run.context.stale]
+    contexts = _contexts(candidate, stale=False)
     if not notes and not contexts:
         return
     known, sha256 = _records(candidate), _hashes(candidate)
@@ -508,7 +514,7 @@ def _unrecorded(project: ComparisonProject) -> tuple[list[AnalystAnnotation], li
     if notes:
         others = _other_ids(project) | {e.id for run in project.interpretations for e in run.context.evidence}
         notes = [note for note in notes if note.target_id not in others]
-    return notes, [run.context for run in project.interpretations if run.context.stale and run.context.id not in known]
+    return notes, [context for context in _contexts(project, stale=True) if context.id not in known]
 
 
 class _History:
@@ -592,14 +598,18 @@ def _recovered(project: ComparisonProject, history: _History) -> Iterator[Analys
 
 def recover_functions(project: ComparisonProject, store: object) -> None:
     """Add, in memory, the records an older release did not write, from the project's own history. The next commit
-    stores them. A history that cannot be read leaves the notes as they are: `function not recorded`."""
+    stores them. What cannot be read leaves its notes as they are, `function not recorded`, and the next open
+    tries again; what was found before that is kept."""
     connection = getattr(store, 'connection', None)
     if connection is None or not any(_unrecorded(project)):
         return
+    found: list[AnalystAnnotation] = []
     try:
-        project.annotations.extend(list(_recovered(project, _History(connection))))
+        for record in _recovered(project, _History(connection)):
+            found.append(record)
     except (sqlite3.Error, ValueError, KeyError, TypeError):
-        return
+        pass
+    project.annotations.extend(found)
 
 
 def adopt_records(project: ComparisonProject, source: ComparisonProject) -> None:

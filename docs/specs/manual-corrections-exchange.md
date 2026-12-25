@@ -318,7 +318,7 @@ desktop, the exact report preview, the written report and the search agree.
 A stale note or context without a record comes from an earlier release. The history table keeps the last snapshot of every
 revision, so `ProjectService.open` looks there: for a context in its own revision, for a note in the first revision whose
 last snapshot is not older than the note, and it accepts a snapshot only when the note is current in it and the stored
-hash is right. The recovered records
+hash is right. When reading fails part of the way, what was found is kept and the next open looks for the rest. The recovered records
 (`origin: "history"`) are added in memory, so opening writes nothing and the next commit stores them. A report and a
 backup made before that commit use the same records.
 
