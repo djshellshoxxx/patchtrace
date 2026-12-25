@@ -108,6 +108,12 @@ Pinned input and implementation references:
 
 ### 1.1.2 Downloaded Windows artifact acceptance (2026-11-21)
 
+The exact-source publication guard also requires the separate downloaded
+Windows artifact job and both Linux native acceptance variants on the same
+source commit. A successful builder does not replace those consumers. The
+dependency/security scanner supplies four native inventory profiles and a
+static job. Its source alone never supplies qualifying exact-head results.
+
 Recover the historical CI donor's separate `windows-validate` job without
 replacing the current build, full pytest, Qt repetition or frozen CLI gates.
 After both `qa` legs succeed, a fresh `windows-latest` job checks out this
@@ -185,6 +191,89 @@ Naming:
 - `v0.1.0-beta.<run_number>` remains the automatic integration build from `main`. It is not an acceptance statement.
 - Acceptance candidates use an **annotated** tag on the reviewed SHA: `v0.1.0-alpha.<n>` (n starts at 1 and never reuses a number).
 - **(recovered from PR #281 on 2026-11-16)** A `v*` tag names its release `PatchTrace <tag> (Windows x64, Linux x86-64)`; the notes title already derives from the tag (`tools/milestone_notes.py --tag`, "tagged build"). Automatic main builds keep `PatchTrace beta <run_number>`. `tests/test_release_gate.py` pins both names.
+
+### 1.2a Exact-source publication qualification amendment (2026-11-18)
+
+Both the desktop release job and backend-bundle publisher must run the shared
+`tools/release_qualification.py` guard immediately before any release/tag/asset
+mutation. Cadence decides whether publication is due; it does not establish
+qualification. Its existing fail-open cadence behavior stays unchanged. The
+guard itself fails closed on absent, queued, skipped, failed, stale, ambiguous,
+malformed or unreadable evidence. It never triggers a workflow or publishes.
+
+The checked-out commit must equal the requested full SHA. The actual commit
+message, read independently of the event payload, must not contain the literal
+`[no release]`; that hold applies to tags, manual runs and backend bundles too.
+Only exact-source `push`, `workflow_dispatch` or scheduled runs from this same
+repository can supply acceptance. PR merge previews and foreign/fork runs cannot
+qualify canonical release bytes. The latest eligible run and its latest attempt
+must own every required job; recheck selections/attempts before returning a pass.
+Current publisher-run prerequisites may be complete while its overall run is
+still in progress. An unrelated in-progress workflow cannot supply acceptance.
+
+Required existing lanes are QA on Linux/Windows (including Windows frozen ZIP,
+installer and full tests), all Qt repeat shards, Linux package/smoke legs, all
+native Ghidriff variants, Rizin on both platforms, BinDiff on both platforms,
+unified extraction on both platforms, optional-wheel imports, and bounded parser
+fuzzing. Their named critical steps must actually complete successfully. A
+successful advisory job or a test that only reports blocked acceptance is not a
+pass. BinDiff additionally requires its exact run's named, nonexpired status
+artifact, created within the selected job's latest-attempt execution interval,
+with unmocked `passed` status and passed native subchecks. ZIP/JSON reads are
+bounded and never extracted or executed.
+
+Dependency vulnerability auditing and static security scanning are mandatory.
+`dependency-security.yml` has four `dependency-audit (<OS>, <profile>)` jobs
+covering Windows/Linux and runtime/packaging, plus `security-scan`; each has an
+explicit required step. The scanner contract is in
+`dependency-security-qualification.md`. A candidate workflow or its authored
+fixtures are not a clean hosted scan; a missing, stale, failed, or incomplete
+exact-source lane blocks publication. No finding may be suppressed merely to
+clear the publication guard.
+
+For a backend bundle, the selected platforms must additionally have successful
+build and disconnected acceptance jobs in the current bundle run. Before either
+publisher uses an existing release, the tag must peel through a bounded chain of
+annotated tag objects to the exact target SHA, and the release must already be a
+published prerelease. Existing asset-name collisions are refused before upload;
+neither publisher may overwrite existing assets. API errors never mean that a
+release or tag is absent. A later concurrent authorized ref mutation is outside
+this read-only point-in-time check; upload still uses no-replacement semantics.
+
+The guard emits bounded machine-readable reasons and exact run/job/attempt
+references. API calls, pagination, artifact sizes and tag peeling have fixed
+limits. Missing or late-running lanes leave publication blocked; they are not
+automatically dispatched or polled indefinitely. The desktop/NSIS build artifacts
+remain available independently of a publication hold. GitHub Pages is a separate
+site deployment workflow and is not invoked or changed by this release repair.
+
+Independent-review clarification (2026-11-18): source identity requires the actual
+tracked file bytes and modes to match the canonical commit tree. Do not trust Git
+replacement objects, index flags/stat caches, external diff drivers or clean
+filters as evidence of those bytes. Verify bounded regular-file/symlink content
+against canonical blob identities and refuse unsupported or changing entries.
+The two publishers run on Linux with canonical checkout bytes; a filtered
+checkout whose bytes differ must be refused, without changing product platform
+support. All parsed JSON numbers must remain finite, including exponent overflow
+inside otherwise unused metadata. Distinct platform artifacts must have distinct
+artifact IDs; one archive cannot qualify two platform results.
+
+For Windows regular files, bind the opened descriptor to a plain, non-reparse
+path using nonzero volume and file IDs, size, last-write time, creation time and
+mode (apart from the execute bits Windows synthesizes from the path suffix).
+CPython 3.12 can report creation time in path `st_ctime_ns` and change time
+in descriptor `st_ctime_ns`. Compare complete identity snapshots within each
+view, including descriptor change time, before and after reading. Reopen the path
+to recheck both snapshots at the end of the read and in the final whole-tree
+pass. Require plain, non-reparse parent directories with known Windows volume
+and file IDs both during traversal and at the final parent check. POSIX retains
+its exact path/descriptor state checks. Qualifying this behavior on Windows
+requires a native run on the candidate source.
+
+Publication and dependency qualification share the bounded application-source
+enumeration described in [dependency security qualification](dependency-security-qualification.md).
+Each verifier must refuse linked or unreadable application directories and
+untracked Python modules before returning a successful source check.
 
 ### 1.3 Verification after each release
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -30,7 +31,7 @@ _ABS_PATH = re.compile(r"(?<![\w.:/])/(?:home|Users|root|tmp|var|mnt|private)/\S
 _SECRET = re.compile(
     r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}"
 )
-_ISO_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$")
+_ISO_UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?Z")
 
 _TOP_KEYS = {
     "schema_version", "experiment_id", "scenario_id", "patchtrace", "tool", "runtime", "fixture",
@@ -156,16 +157,16 @@ def build_receipt(
     }
 
 
-def _walk_strings(node: Any, path: str = ""):
-    if isinstance(node, str):
-        yield path, node
-    elif isinstance(node, dict):
+def _walk_scalars(node: Any, path: str = ""):
+    if isinstance(node, dict):
         for k, v in node.items():
-            yield from _walk_strings(k, f"{path}.<key>")
-            yield from _walk_strings(v, f"{path}.{k}")
+            yield from _walk_scalars(k, f"{path}.<key>")
+            yield from _walk_scalars(v, f"{path}.{k}")
     elif isinstance(node, list):
         for i, v in enumerate(node):
-            yield from _walk_strings(v, f"{path}[{i}]")
+            yield from _walk_scalars(v, f"{path}[{i}]")
+    else:
+        yield path, node
 
 
 def _check_hash(errors: list[str], where: str, value: Any, *, nullable: bool, unverified: list[str]) -> None:
@@ -173,8 +174,21 @@ def _check_hash(errors: list[str], where: str, value: Any, *, nullable: bool, un
         if not nullable and where not in unverified:
             errors.append(f"{where}: null requires an entry '{where}' in result.unverified")
         return
-    if not isinstance(value, str) or not _HEX64.match(value):
+    if not isinstance(value, str) or not _HEX64.fullmatch(value):
         errors.append(f"{where}: must be a lowercase 64-char hex SHA-256")
+
+
+def _utc_order_key(value: Any) -> tuple[str, str] | None:
+    """Validate the calendar, then retain exact fractional order without microsecond rounding."""
+    if not isinstance(value, str) or not _ISO_UTC.fullmatch(value):
+        return None
+    whole_seconds = value[:19]
+    try:
+        datetime.fromisoformat(whole_seconds)
+    except ValueError:
+        return None
+    fraction = value[20:-1].rstrip("0") if value[19] == "." else ""
+    return whole_seconds, fraction
 
 
 def validate_receipt(r: Any) -> list[str]:
@@ -189,11 +203,20 @@ def validate_receipt(r: Any) -> list[str]:
     if missing:
         errors.append(f"missing top-level keys: {sorted(missing)}")
         return errors
-    if r["schema_version"] != SCHEMA_VERSION:
+    version = r["schema_version"]
+    if not isinstance(version, int) or isinstance(version, bool) or version != SCHEMA_VERSION:
         errors.append(f"schema_version must be {SCHEMA_VERSION}")
     for k in ("experiment_id", "scenario_id"):
-        if not isinstance(r[k], str) or not _SLUG.match(r[k]):
+        if not isinstance(r[k], str) or not _SLUG.fullmatch(r[k]):
             errors.append(f"{k}: must match {_SLUG.pattern}")
+    source = r["patchtrace"]
+    if not isinstance(source, dict):
+        errors.append("patchtrace must be an object")
+    else:
+        for k in ("repo", "ref", "sha"):
+            if k in source and not (isinstance(source[k], str) or (k != "repo" and source[k] is None)):
+                expected = "a string" if k == "repo" else "a string or null"
+                errors.append(f"patchtrace.{k}: must be {expected}")
     res = r["result"]
     if not isinstance(res, dict) or set(res) != _RESULT_KEYS:
         errors.append(f"result: keys must be exactly {sorted(_RESULT_KEYS)}")
@@ -201,6 +224,9 @@ def validate_receipt(r: Any) -> list[str]:
     status = res["status"]
     if status not in STATUSES:
         errors.append(f"result.status must be one of {STATUSES}")
+    exit_code = res["exit_code"]
+    if exit_code is not None and (not isinstance(exit_code, int) or isinstance(exit_code, bool)):
+        errors.append("result.exit_code must be an integer or null")
     unverified = res["unverified"] if isinstance(res["unverified"], list) else []
     for k in ("validations_run", "unverified", "blocked_reasons"):
         if not isinstance(res[k], list) or not all(isinstance(x, str) and x for x in res[k]):
@@ -244,15 +270,19 @@ def validate_receipt(r: Any) -> list[str]:
     if not isinstance(obs, dict):
         errors.append("observed must be an object")
     else:
+        timestamps = {}
         for k in ("started_utc", "ended_utc"):
-            if k in obs and not (isinstance(obs[k], str) and _ISO_UTC.match(obs[k])):
-                errors.append(f"observed.{k}: must be an ISO-8601 UTC timestamp ending in Z")
+            if k in obs:
+                order_key = _utc_order_key(obs[k])
+                if order_key is None:
+                    errors.append(f"observed.{k}: must be an ISO-8601 UTC timestamp ending in Z")
+                else:
+                    timestamps[k] = order_key
         dur = obs.get("duration_s")
         if dur is not None and (not isinstance(dur, (int, float)) or isinstance(dur, bool) or dur < 0):
             errors.append("observed.duration_s must be a non-negative number")
-        if "started_utc" in obs and "ended_utc" in obs and isinstance(obs["started_utc"], str):
-            if isinstance(obs["ended_utc"], str) and obs["ended_utc"] < obs["started_utc"]:
-                errors.append("observed.ended_utc precedes started_utc")
+        if len(timestamps) == 2 and timestamps["ended_utc"] < timestamps["started_utc"]:
+            errors.append("observed.ended_utc precedes started_utc")
     arts = r["artifacts"]
     if not isinstance(arts, list):
         errors.append("artifacts must be a list")
@@ -273,11 +303,14 @@ def validate_receipt(r: Any) -> list[str]:
         not isinstance(rv, dict) or not rv.get("reviewer") or not rv.get("decision") or not rv.get("accepted_commit")
     ):
         errors.append("review, when present, needs reviewer, decision and accepted_commit")
-    for where, s in _walk_strings(r):
-        if _ABS_PATH.search(s):
-            errors.append(f"{where}: contains an absolute or home path")
-        if _SECRET.search(s):
-            errors.append(f"{where}: contains a secret-like token")
+    for where, value in _walk_scalars(r):
+        if isinstance(value, float) and not math.isfinite(value):
+            errors.append(f"{where}: JSON numbers must be finite")
+        elif isinstance(value, str):
+            if _ABS_PATH.search(value):
+                errors.append(f"{where}: contains an absolute or home path")
+            if _SECRET.search(value):
+                errors.append(f"{where}: contains a secret-like token")
     return errors
 
 
@@ -349,8 +382,9 @@ def write_receipt(r: dict[str, Any], out_dir: str | os.PathLike[str]) -> Path:
     target = out / receipt_filename(r)
     if target.exists():
         raise ReceiptError(f"refusing to overwrite existing receipt {target.name}")
-    data = json.dumps(r, indent=2, sort_keys=True) + "\n"
+    data = json.dumps(r, indent=2, sort_keys=True, allow_nan=False) + "\n"
     fd, tmp = tempfile.mkstemp(prefix=".receipt-", suffix=".tmp", dir=out)
+    primary: BaseException | None = None
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(data)
@@ -358,18 +392,29 @@ def write_receipt(r: dict[str, Any], out_dir: str | os.PathLike[str]) -> Path:
             os.fsync(f.fileno())
         os.link(tmp, target)  # fails if the target appeared meanwhile, unlike os.replace
     except FileExistsError as e:
-        raise ReceiptError(f"refusing to overwrite existing receipt {target.name}") from e
+        primary = ReceiptError(f"refusing to overwrite existing receipt {target.name}")
+        raise primary from e
+    except BaseException as e:
+        primary = e
+        raise
     finally:
         try:
             os.unlink(tmp)
         except FileNotFoundError:
             pass
+        except Exception:
+            if primary is None:
+                raise
+            try:
+                BaseException.add_note(primary, "Receipt staging cleanup also failed; a temporary file may remain.")
+            except Exception:
+                pass
     return target
 
 
 def load_receipt(path: str | os.PathLike[str]) -> dict[str, Any]:
     with open(path, encoding="utf-8") as f:
-        data = json.load(f, parse_constant=_reject_constant)
+        data = json.load(f, parse_constant=_reject_constant, parse_float=_finite_float)
     problems = validate_receipt(data)
     if problems:
         raise ReceiptError(f"{path}: " + "; ".join(problems))
@@ -378,6 +423,13 @@ def load_receipt(path: str | os.PathLike[str]) -> dict[str, Any]:
 
 def _reject_constant(name: str) -> Any:
     raise ReceiptError(f"strict JSON only: {name} is not allowed")
+
+
+def _finite_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ReceiptError("strict JSON only: non-finite number is not allowed")
+    return number
 
 
 def _git_text(path: Path, limit: int = 65_536) -> str:

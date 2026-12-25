@@ -40,6 +40,7 @@ Not egress: `socket.gethostname()` values go only to local lock and cache owner 
 **R1. Consent is operation-specific.**
 Current: five mechanisms gate the operations above: `AcquisitionConsent`, built only from the displayed plan (`src/patchtrace/acquisition/transport.py:45-54`, docstring at `:47`); `FetchConsent` (`src/patchtrace/enrichment/intelligence.py:91-99`); `CsafConsent`, hosts only (`src/patchtrace/intelligence/csaf/transport.py:49-59`); the LLM `ContextDialog` (`src/patchtrace/ui.py:1275`, `:2918-2936`); and the symbol-lookup checkbox (`src/patchtrace/ui.py:1017-1019`).
 Rule: a new host needs its own consent object, a test that the request is refused without consent, and a row in section 1 (census test, section 7).
+The acquisition, MSRC/NVD enrichment, CSAF and KEV default `urllib_open` helpers must also reject a non-HTTPS URL before constructing or opening a request. This is a boundary check for direct helper calls; the existing plan, consent, host and redirect checks still govern which HTTPS URLs may be fetched. Regression tests use controlled local files and a loopback-only socket adapter without external network access.
 [proposal] CSAF consent stays host-level, because the index is read before document URLs exist. Each document URL still passes `check_url` on every GET (`csaf/transport.py:62-79,250`), and the consent text must say so.
 
 **R2. No silent upload of binary content.**

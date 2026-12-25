@@ -163,6 +163,8 @@ class _UrllibResponse:
 
 def urllib_open(url: str, headers: Mapping[str, str], timeout: float):
     """Default opener: returns a response for any HTTP status, raises TimeoutError/OSError otherwise."""
+    if not url.startswith('https://'):
+        raise EnrichmentError('PT-ENRICH-NETWORK', 'non-HTTPS request refused')
     request = urllib.request.Request(url, headers=dict(headers), method='GET')
     try:
         return _UrllibResponse(build_urllib_opener().open(request, timeout=timeout))

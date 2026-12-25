@@ -7,6 +7,7 @@ import urllib.request
 
 import pytest
 from drip_server import drip_server
+from loopback_https import install_loopback_https
 
 from patchtrace.acquisition import transport as tr
 from patchtrace.acquisition.contracts import AcquisitionError, PlannedDownload
@@ -311,6 +312,7 @@ def test_download_has_a_total_deadline(tmp_path):
 
 def test_slow_drip_download_stops_at_the_total_deadline(tmp_path, monkeypatch):
     import time
+    install_loopback_https(monkeypatch)
     local, close = drip_server(40, 0.2)  # 8 s of dripping against a 1 s deadline
     monkeypatch.setattr(tr, 'DOWNLOAD_DEADLINE', 1.0)
     t, _ = make(lambda method, url, headers, timeout: tr.urllib_open(method, local, headers, timeout))
@@ -324,8 +326,9 @@ def test_slow_drip_download_stops_at_the_total_deadline(tmp_path, monkeypatch):
     assert time.monotonic() - started < 4
 
 
-def test_slow_drip_download_observes_cancel(tmp_path):
+def test_slow_drip_download_observes_cancel(tmp_path, monkeypatch):
     import time
+    install_loopback_https(monkeypatch)
     local, close = drip_server(40, 0.2)
     cancel = threading.Event()
     threading.Timer(0.5, cancel.set).start()

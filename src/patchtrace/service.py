@@ -123,13 +123,16 @@ class ProjectService:
         store = ProjectStore(root)
         try:
             service = cls(store.root, store.load(), store)
-        except Exception:
-            store.close()
+            if maintenance:  # SPEC-07h H8: journalled, verified, best-effort maintenance
+                from .raw_cleanup import cleanup_legacy_raw_duplicates
+                cleanup_legacy_raw_duplicates(service.root, service.project)
+            return service
+        except BaseException as primary:
+            try:
+                store.close()
+            except BaseException:
+                add_cleanup_note(primary, 'PT-STORAGE: project open cleanup failed; resources may remain')
             raise
-        if maintenance:  # SPEC-07h H8: journalled, verified, best effort; never raises
-            from .raw_cleanup import cleanup_legacy_raw_duplicates
-            cleanup_legacy_raw_duplicates(service.root, service.project)
-        return service
 
     @classmethod
     def sample(cls, root: Path) -> ProjectService:

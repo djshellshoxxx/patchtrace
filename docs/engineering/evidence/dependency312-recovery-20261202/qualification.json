@@ -1,0 +1,596 @@
+{
+  "schema": "patchtrace-engineering-recovery/1",
+  "date_pacific": "2026-12-02",
+  "record_created_at_utc": "2026-12-03T04:46:43.267913+00:00",
+  "pr": 312,
+  "branch": "codex/release-qualification-reviewed-20261118",
+  "remote_head_at_preparation": "5f731be21eacb983714e55f118d6d155cb9beb5d",
+  "reviewed_implementation_head": "207e997192c95f897c91eae7390e094d178e991b",
+  "reviewed_implementation_tree": "e66d6f0c1e9633ebab8e9daede7c737164567e7c",
+  "parent_application_head": "fd05029900ff76fa8e33c94944ad65698fa82587",
+  "parent_application_tree": "7498d74524348290d347630cfd2e6793f8325622",
+  "observed_main": "fa7d0420538348a512c2c0a00714027250d00f58",
+  "publication": "This record precedes its own publication. The PR body records the later record-bearing head/tree and actual hosted results.",
+  "intended_ordered_remote_parents": [
+    "5f731be21eacb983714e55f118d6d155cb9beb5d",
+    "fd05029900ff76fa8e33c94944ad65698fa82587"
+  ],
+  "scope": [
+    "Restore literal pip wheel version/provenance comparison using published metadata 26.2.",
+    "Reconcile Windows path/descriptor identity without dropping same-view timestamps, file IDs, reparse or whole-read/source checks.",
+    "Share bounded complete source enumeration; reject linked/reparse roots and descendants, directory races and untracked portable .py/.pyw files.",
+    "Traverse ordinary source-suffixed directories; retain external canonical-link policy.",
+    "Reject empty literal query/fragment delimiters before provider request construction; preserve encoded path characters and existing privacy/host policies.",
+    "Consolidate with reviewed application parent391 while preserving old312 and parent391 ancestry."
+  ],
+  "implementation_commits": [
+    {
+      "head": "e52d3bf2b6023d893c1e1439cb18b9c668fb3175",
+      "change": "pip literal metadata identity",
+      "result": "original3failed/7passed; repaired187passed"
+    },
+    {
+      "head": "362ee307c05a04e2a009bb3351f416bbfea94a76",
+      "change": "Windows source/receipt identity",
+      "result": "original14failed/24passed and six late-parent red controls;224passed"
+    },
+    {
+      "head": "a0a5d8cba057c187f717cd6747b7c196ed89e749",
+      "change": "merge application parent391 and preserve current workflow census",
+      "result": "566passed/2 existing strict CODEX5 xfails"
+    },
+    {
+      "head": "f1a5c3bdfbb2f92c636cf78f14c6b7bbe7fea621",
+      "change": "complete directory census",
+      "result": "original17failed/5passed;248passed"
+    },
+    {
+      "head": "0b5f3f73f0c809d8b422faf66aada56c5653864b",
+      "change": "portable source suffix classification",
+      "result": "original8failed/12passed;82release+186dependency passed in separate complete modules;independent44passed"
+    },
+    {
+      "head": "207e997192c95f897c91eae7390e094d178e991b",
+      "change": "provider literal delimiter refusal",
+      "result": "original4failed/4positive controls;author107passed;independent55endpoint+16in-memory selectors passed"
+    }
+  ],
+  "final_local_affected": {
+    "head": "207e997192c95f897c91eae7390e094d178e991b",
+    "tree": "e66d6f0c1e9633ebab8e9daede7c737164567e7c",
+    "platform": "Linux CPython 3.12.16",
+    "runs": [
+      {
+        "module": "test_release_qualification",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_release_qualification.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-integrated-0",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-integrated/test_release_qualification.xml"
+        ],
+        "start_epoch": 1796273011.306872,
+        "elapsed_seconds": 1.633,
+        "returncode": 0,
+        "log": "test_release_qualification.log",
+        "log_sha256": "10e09a0c66f14d73c5ebe3ae38ca29465d6dbea4e0d9a9704889350027a9c40a",
+        "junit": "test_release_qualification.xml",
+        "junit_sha256": "384d99f91df9096981a7531a4bfd21183b3695f63a0b4a986076c37271ccfa12",
+        "counts": {
+          "tests": 82,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_dependency_security",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_dependency_security.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-integrated-1",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-integrated/test_dependency_security.xml"
+        ],
+        "start_epoch": 1796273012.9573026,
+        "elapsed_seconds": 3.044,
+        "returncode": 0,
+        "log": "test_dependency_security.log",
+        "log_sha256": "9df1fc3df96156052ef5cb662a77d30857a4bfe7cdbe93870fd5d0e211c36f70",
+        "junit": "test_dependency_security.xml",
+        "junit_sha256": "9ec46ed94634350678e7693df6c09271a2b753980b51bdf8f3a9ab9c64e60270",
+        "counts": {
+          "tests": 186,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_backend_bundle_workflow",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_backend_bundle_workflow.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-integrated-2",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-integrated/test_backend_bundle_workflow.xml"
+        ],
+        "start_epoch": 1796273016.0178266,
+        "elapsed_seconds": 0.874,
+        "returncode": 0,
+        "log": "test_backend_bundle_workflow.log",
+        "log_sha256": "592d256029ad6e61224eb47699509c4243e9722870ee2d00ba3f842e7af0d989",
+        "junit": "test_backend_bundle_workflow.xml",
+        "junit_sha256": "862bb93182bff484f2b8e53c14b900d28d9e591ace4745d35206befa1fddf534",
+        "counts": {
+          "tests": 13,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_codex5_command_audit_20261121",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_codex5_command_audit_20261121.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-integrated-3",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-integrated/test_codex5_command_audit_20261121.xml"
+        ],
+        "start_epoch": 1796273016.9063115,
+        "elapsed_seconds": 1.638,
+        "returncode": 0,
+        "log": "test_codex5_command_audit_20261121.log",
+        "log_sha256": "c08bfc1779a9070d2c95a6cf0f91c2549901d97b845fffb21b01f753c3a0c966",
+        "junit": "test_codex5_command_audit_20261121.xml",
+        "junit_sha256": "bc84ea138ff2d6d0614d22a6872b734431691e2dfa5c2799a41e191713d30157",
+        "counts": {
+          "tests": 104,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 1
+        }
+      },
+      {
+        "module": "test_codex_pkg_workflows",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_codex_pkg_workflows.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-integrated-4",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-integrated/test_codex_pkg_workflows.xml"
+        ],
+        "start_epoch": 1796273018.561121,
+        "elapsed_seconds": 0.821,
+        "returncode": 0,
+        "log": "test_codex_pkg_workflows.log",
+        "log_sha256": "9b13023183e572641f6174e58531fcdc6a4c4ddbab66029a0f866dfc7105f14c",
+        "junit": "test_codex_pkg_workflows.xml",
+        "junit_sha256": "b7409ec468d62b3d789ba3967a5712df70fd3e0318549d73b39da271d7c48d50",
+        "counts": {
+          "tests": 13,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 1
+        }
+      },
+      {
+        "module": "test_transport_opener_schemes",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_transport_opener_schemes.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-integrated-5",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-integrated/test_transport_opener_schemes.xml"
+        ],
+        "start_epoch": 1796273019.3984272,
+        "elapsed_seconds": 1.008,
+        "returncode": 0,
+        "log": "test_transport_opener_schemes.log",
+        "log_sha256": "cce5f7ae517c87d398f4f08a4afa760295509221ab0510bd0958d9589474e324",
+        "junit": "test_transport_opener_schemes.xml",
+        "junit_sha256": "5d2ee174592e49aaedcd7ce6cb3281b0cd395239092927831be2d43c2994efab",
+        "counts": {
+          "tests": 12,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_acquisition_transport",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_acquisition_transport.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-integrated-6",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-integrated/test_acquisition_transport.xml"
+        ],
+        "start_epoch": 1796273020.4203742,
+        "elapsed_seconds": 2.51,
+        "returncode": 0,
+        "log": "test_acquisition_transport.log",
+        "log_sha256": "afe2c7d0877875a6ff3dde3ef70f716ec3b20f4fa926e68313d24c53ea7a826a",
+        "junit": "test_acquisition_transport.xml",
+        "junit_sha256": "e93d01b528f3313db887693f7ac11bd89cff0be9b2143010958269e56c40d513",
+        "counts": {
+          "tests": 29,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_acquisition_hardening",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_acquisition_hardening.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-integrated-7",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-integrated/test_acquisition_hardening.xml"
+        ],
+        "start_epoch": 1796273022.943977,
+        "elapsed_seconds": 11.812,
+        "returncode": 0,
+        "log": "test_acquisition_hardening.log",
+        "log_sha256": "7c98f2b859ad2dd83345727982a70b92d1e57c5d8454f80fb8d51e7aa4857eb4",
+        "junit": "test_acquisition_hardening.xml",
+        "junit_sha256": "4b65523f2ce02aacf2cda1d5ee761b9a37e681caa349a23e94768816790fa3f3",
+        "counts": {
+          "tests": 26,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_enrichment_intelligence",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_enrichment_intelligence.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-integrated-8",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-integrated/test_enrichment_intelligence.xml"
+        ],
+        "start_epoch": 1796273034.7772548,
+        "elapsed_seconds": 2.556,
+        "returncode": 0,
+        "log": "test_enrichment_intelligence.log",
+        "log_sha256": "9d66b19e5c84667d7d2ba1a82fa0cc01c8c2c44d9925cfc2a08f138a38a79bdb",
+        "junit": "test_enrichment_intelligence.xml",
+        "junit_sha256": "f8874226e4c6882bf8a690359f34392044472cbb03e9c555a7597f0880ccf499",
+        "counts": {
+          "tests": 52,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_kev_transport",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_kev_transport.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-integrated-9",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-integrated/test_kev_transport.xml"
+        ],
+        "start_epoch": 1796273037.345231,
+        "elapsed_seconds": 5.711,
+        "returncode": 0,
+        "log": "test_kev_transport.log",
+        "log_sha256": "25ded1c56be418f182dc405bf178601ede66469c7145f915d09a6b52601ee390",
+        "junit": "test_kev_transport.xml",
+        "junit_sha256": "2c0e7bd8b44091abbaa297e82ace8b716d4fff1e0c6dc0ee91134ecf6ad5dd36",
+        "counts": {
+          "tests": 95,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_providers_endpoint",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_providers_endpoint.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-integrated-10",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-integrated/test_providers_endpoint.xml"
+        ],
+        "start_epoch": 1796273043.0708256,
+        "elapsed_seconds": 0.868,
+        "returncode": 0,
+        "log": "test_providers_endpoint.log",
+        "log_sha256": "27449bf8b576afa395b86e662d149160ff6a3c048a6e489b7f9f2d3478fc822f",
+        "junit": "test_providers_endpoint.xml",
+        "junit_sha256": "494fb00d919b145de77bb524e3961798ef658566f3cdb3d8594414297a8ec628",
+        "counts": {
+          "tests": 55,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_providers_transport",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_providers_transport.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-integrated-11",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-integrated/test_providers_transport.xml"
+        ],
+        "start_epoch": 1796273043.950978,
+        "elapsed_seconds": 3.908,
+        "returncode": 0,
+        "log": "test_providers_transport.log",
+        "log_sha256": "ed33ca2779112fd036d817053194d5d7c1d8488d0a3c5057d0d71973f28c6590",
+        "junit": "test_providers_transport.xml",
+        "junit_sha256": "d4fa4ef6d4c5bbc27da50e0f46c91ccdfd85e8079dec0a378b773b7911ed301c",
+        "counts": {
+          "tests": 70,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      }
+    ],
+    "completed": true,
+    "counts_overlap_previous_runs": true,
+    "hosted_credit": false,
+    "native_windows_credit": false,
+    "clean_source_verified_at_end": true,
+    "distinct_case_counts": {
+      "tests": 737,
+      "passed": 735,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "xfailed": 2
+    },
+    "unique_case_count": 737
+  },
+  "non_pytest_checks": {
+    "source_head": "207e997192c95f897c91eae7390e094d178e991b",
+    "source_tree": "e66d6f0c1e9633ebab8e9daede7c737164567e7c",
+    "ruff_project": {
+      "version": "0.17.6",
+      "exit_code": 0,
+      "log": "ruff.log"
+    },
+    "pip_check": {
+      "exit_code": 0,
+      "log": "pip-check.log",
+      "note": "Existing prepared environment remains editable-bound to frozen parent checkout; no environment rebind."
+    },
+    "static_diagnostic": {
+      "version": "0.17.5",
+      "exit_code": 1,
+      "findings": 80,
+      "rules": {
+        "S310": 6,
+        "S101": 9,
+        "S608": 36,
+        "S105": 14,
+        "S110": 11,
+        "S603": 1,
+        "S314": 2,
+        "S108": 1
+      },
+      "json": "static-findings.json",
+      "stderr": "static-stderr.log",
+      "command": "python -m ruff check --isolated --no-cache --ignore-noqa --select S --output-format json src",
+      "scope": "Actual pinned detector execution on final implementation source; not a qualified hosted scanner receipt, no waiver or suppression."
+    }
+  },
+  "canonical_source_and_hold": "checked_tree verified actual tracked bytes, full source census and exact tree on Linux; checked_source refused actual [no release] commit.",
+  "prior_hosted_failure": {
+    "run_id": 46842600592,
+    "head": "5f731be21eacb983714e55f118d6d155cb9beb5d",
+    "checkout": "98d01c5f031e5a8696e00a28999c0af43a9f22f1",
+    "source_tree": "0a11111651d8592bb3e0fff974ad962552270006",
+    "jobs_failed": 5,
+    "original_artifact_ids": [
+      15594814346,
+      15590174329,
+      15590922988,
+      15596790216,
+      15588036806
+    ],
+    "artifacts": "All five downloaded ZIP sizes/SHA256/CRC and member hashes checked; originals and receipts retained in reviewed-results.zip.",
+    "linux": "Both profiles passed14 prerequisite commands, then strict26.2.0 selector vs observed26.2 metadata check failed before pip-audit.",
+    "windows": "Both profiles emitted tracked file changed at open, without per-field evidence; no individual mismatching field is attributed to those hosted runs.",
+    "static": "Actual pinned Ruff0.17.5 exited1 with80 findings; no timeout/output-limit; all raw findings retained."
+  },
+  "unresolved_actual_attempts": [
+    {
+      "scope": "earlier612-case affected aggregate",
+      "status": "exit137; incomplete; no terminal totals/JUnit",
+      "cause": "unestablished",
+      "evidence": "dependency312-census/final-affected.log",
+      "actual_head_before_commit": "f1a5c3bdfbb2f92c636cf78f14c6b7bbe7fea621",
+      "working_source_equivalent_to_later_commit": "0b5f3f73f0c809d8b422faf66aada56c5653864b",
+      "note": "The repaired filename changes were present but uncommitted during this interrupted attempt; the later commit preserves that source."
+    },
+    {
+      "source": "a0a5d8cba057c187f717cd6747b7c196ed89e749",
+      "scope": "actual local runtime dependency scan",
+      "status": "product installation child-9; no audit ran; parentexit1",
+      "cause": "unestablished, no timeout/output-limit",
+      "evidence": "dependency312-original/live-runtime-disposition.json",
+      "raw_files_retained": 40
+    }
+  ],
+  "security_triage": {
+    "pinned_final_detector": "Ruff0.17.5 on implementation207e9971 exits1,80findings. This actual diagnostic is not a qualified hosted scan receipt.",
+    "rule_counts": {
+      "S310": 6,
+      "S101": 9,
+      "S608": 36,
+      "S105": 14,
+      "S110": 11,
+      "S603": 1,
+      "S314": 2,
+      "S108": 1
+    },
+    "review_scope": "Nine URL/XML/spawn sites and36SQL sites reviewed; one confirmed same-origin provider target defect repaired. Other reviewed paths have explicit defenses; remaining35findings unreviewed here.",
+    "review_tests": "218 distinct URL/XML/spawn focused cases and223 distinct SQL focused cases plus inert boundary observations; overlap with other selections is not summed.",
+    "policy": "No ignores, noqa, baseline waiver, zero-exit substitution, or claim that all80 are vulnerabilities or safe. Static gate remains failed."
+  },
+  "independent_review": [
+    "dependency312-review/final-census-approval.md",
+    "dependency312-provider/independent-review.md"
+  ],
+  "archive": {
+    "path": "docs/engineering/evidence/dependency312-recovery-20261202/reviewed-results.zip",
+    "bytes": 1118436,
+    "sha256": "fe0224b2c58992f15431c4934c28afac8aa2c525c50c8a3a06a36c5873d9d597",
+    "payload_members": 155,
+    "sha256_manifest": "SHA256SUMS",
+    "includes_original_failures": true
+  },
+  "parent391_full_result": {
+    "pr": 391,
+    "published_head": "fd05029900ff76fa8e33c94944ad65698fa82587",
+    "local_equivalent_head": "a2fe99129d0cf7dcefb4b6411c08d01d865f34cc",
+    "source_tree": "7498d74524348290d347630cfd2e6793f8325622",
+    "hosted_merge_checkout": "813134265109db3d7607f739359bf7c55cbf145d",
+    "local_default_inventory": 26549,
+    "local_modules": 1000,
+    "accepted_batches": 41,
+    "local_outcomes": {
+      "passed": 26384,
+      "failed": 1,
+      "errors": 0,
+      "skipped": 160,
+      "xfailed": 4
+    },
+    "collection_errors": 0,
+    "collection_skips": 0,
+    "missing_cases": 0,
+    "duplicate_cases": 0,
+    "unfinished_cases": 0,
+    "default_inventory_sha256": "3603cee05689ed6602674bd1dd65d939bd7a09f37e7ce3bb2f1873a6230e791d",
+    "failed_case": "tests/test_network_consent_guard.py::test_a_local_unix_socket_is_not_network",
+    "failure_boundary": "AF_UNIX socket constructor EPERM before product code, also observed on baseline and isolated stdlib",
+    "archive": {
+      "path": "docs/engineering/evidence/completion-20261202/prepared-a2fe9912-evidence.tar.gz",
+      "bytes": 3652159,
+      "sha256": "3f6bd397caffc0eebacfe0e57050f995367fddfcbbd6e6548d5fe58491dc4157",
+      "payload_members": 462
+    },
+    "independent_review": "docs/engineering/evidence/completion-20261202/prepared-a2fe9912-independent-review.json",
+    "method_limits": [
+      "Three gzip parameter IDs mapped one-to-one only across four creation-MTIME bytes; audited mapping retained.",
+      "Accepted batches 1-31 used failed-only temporary retention, batches 32-41 default all; original batch32 teardown error/interruption retained.",
+      "Earlier monolithic and collector exit137, ENOSPC/setup/identity stops and unavailable reset-lost logs remain separately recorded.",
+      "No full-suite result for descendant PR312 is inferred from this exact parent tree."
+    ],
+    "hosted_checkpoint": {
+      "qa_run": 47027077952,
+      "native_run": 47027077884,
+      "windows_native": "All five Windows legs completed successfully on the named checkout; artifacts and raw cache miss-to-hit identity verified.",
+      "qa": "Two Linux Qt repetition shards passed at the 04:40 UTC observation; full Linux/Windows and remaining Qt/package jobs pending.",
+      "linux_native": "Queued at the 04:40 UTC observation; no qualification inferred."
+    },
+    "merge_status": "pending all applicable hosted jobs and blocking review disposition",
+    "donor_ancestries_retained": {
+      "389": "ed6b46d02d6326490c911445015664665bd542a5",
+      "390": "d87eb2ac6b0ed36ea2f243b30a30fac14731719f"
+    },
+    "later_status_location": "https://github.com/djshellshoxxx/patchtrace/pull/391",
+    "release_ready": false
+  },
+  "retained168_followup": {
+    "pr": 168,
+    "branch": "repair/rzdiff-native-red-control-20261103",
+    "published_head": "c1b2dbf1b4de671a700b5e287e6d8d06645de1a9",
+    "source_tree": "2991266b7cd75c2066122c495babfddfc5356216",
+    "ordered_parents": [
+      "ab542a4dc33e5f1cab9f35c38d8bb1d7d0983d24",
+      "fd05029900ff76fa8e33c94944ad65698fa82587"
+    ],
+    "implementation": "Git Bash selection, executed-script negative controls, NUL argv boundaries and independently checked upstream identity; runtime/pins/quarantine unchanged.",
+    "local_qualification": "153 passed, zero skips; independent 9 passed; deliberate argv/upstream mutants rejected; overlapping counts.",
+    "hosted_runs": [
+      47032659923,
+      47032659944,
+      47032659975
+    ],
+    "hosted_checkpoint": "All three attempt1 runs queued at 04:44 UTC; no current native Windows or rzdiff oracle credit.",
+    "record_url": "https://github.com/djshellshoxxx/patchtrace/blob/c1b2dbf1b4de671a700b5e287e6d8d06645de1a9/docs/engineering/evidence/native168-portability-20261202/qualification.json",
+    "state": "draft, retained existing branch, main integration pending after parent391 and applicable gates",
+    "readiness_limit": "Available ready-for-review mutation uses GraphQL; repository requires REST. No prohibited transition or replacement PR used.",
+    "release_ready": false
+  },
+  "release_ready": false,
+  "main_merge_eligible": false,
+  "holds": [
+    "[no release]",
+    "[no deploy]"
+  ],
+  "remaining": [
+    "Fresh exact-source Windows/Linux scanner, QA, Qt, native and package workflows; prior failed jobs remain historical.",
+    "Resolve actual dependency/advisory outcomes and80 static findings under unchanged policy; no ignored findings.",
+    "Parent391 expected-head integration only after applicable gates; donor389/390 remain open until ancestry proven on main.",
+    "Native168 current workflow/oracle receipts and permitted draft readiness transition.",
+    "Existing #385 reporting hold and broader #318/#320 exclusions; manual Windows, offline runtime, signing, accessibility and separate L1/L2/L3 gates."
+  ],
+  "worker_ownership": {
+    "root": "PR312 integration, records and expected-old-head publication; no other writer in this checkout",
+    "windows_receipt_repair": "Windows/census and isolated provider implementations completed; ownership released",
+    "release_guard_review": "Independent census/provider reviews complete; final records review next",
+    "release_ci_repair": "Read-only PR391 hosted qualification",
+    "native_research_qualification": "Read-only PR168 hosted qualification and completed bounded static triage"
+  }
+}

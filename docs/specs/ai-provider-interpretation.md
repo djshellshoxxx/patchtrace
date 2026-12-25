@@ -29,7 +29,7 @@ Requirements without a [proposal] tag describe what the code does today and what
 
 ### 2.2 Endpoint validation
 
-- **R8** An endpoint MUST have a parseable port, no userinfo, query or fragment, and no whitespace or control characters (`providers.py:54-62`).
+- **R8** An endpoint MUST have a parseable port, no userinfo, query or fragment, and no whitespace or control characters. Reject literal `?` and `#` before building a request, even when the query or fragment is empty. Percent-encoded `%3F` and `%23` in the path remain unchanged when applying the R2 or R3 suffix (`providers.py:54-62`).
 - **R9** `openai` MUST use `https` and any non-empty host (`providers.py:63-65`). A loopback HTTPS endpoint is accepted (P1).
 - **R10** `ollama` MUST use `http` or `https` with a loopback host: a loopback IP literal, or the literal name `localhost` in any letter case (`providers.py:66-79`). Names are not resolved, so a DNS override of `localhost` is not detected. Keep as is.
 - **R11** An ollama endpoint whose host is an IPv4-mapped IPv6 literal (`::ffff:a.b.c.d`) MUST be refused on every Python version, whatever the mapped address, with `PT-PROVIDER: IPv4-mapped IPv6 addresses are not accepted; use 127.0.0.1 or [::1]`. Before the fix, `ipaddress.ip_address('::ffff:127.0.0.1').is_loopback` was False on CPython 3.12 and True on 3.13 (P1), so `http://[::ffff:127.0.0.1]:11434` was rejected on 3.12 and accepted on 3.13 (`providers.py:71-77`; `tests/test_providers_endpoint.py:56-66`).
