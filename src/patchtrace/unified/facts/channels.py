@@ -68,6 +68,18 @@ def call_graph_pairs(rows: Iterable[Decided]) -> dict[tuple[int, int], tuple[int
     return out
 
 
+def body_pairs(rows: Iterable[Decided]) -> set[tuple[int, int]]:
+    """The mapped pairs that only the ladder supports at tier A, and only by their bodies: a key that is unique
+    among the functions left, not in the whole image, was decided by the calls that took the others away."""
+    out = set()
+    for row in rows:
+        if row.mapped and row.pair:
+            strong = [a for a in row.atoms if a.tier in ('A', 'M') and (a.older_rva, a.newer_rva) == row.pair]
+            if strong and all(a.source in ('pt-ladder', 'pt-bytes') and a.cls == 'E-BODY' for a in strong):
+                out.add(row.pair)
+    return out
+
+
 def _show_number(token: str) -> str:
     if token.startswith('#'):
         number, _, qualifier = token[1:].partition(':')
@@ -151,7 +163,7 @@ class FactsContext:
         unique = {side: {name: next(iter(found)) for name, found in table.items() if len(found) == 1}
                   for side, table in names.items()}
         ir = IrFacts(ir_sides, [r.pair for r in rows if r.mapped and r.pair], limits=limits, budget=budget,
-                     call_pairs=call_graph_pairs(rows)) if ir_sides is not None else None
+                     call_pairs={**dict.fromkeys(body_pairs(rows)), **call_graph_pairs(rows)}) if ir_sides is not None else None
         return cls(older_sha256, newer_sha256, addr, 'va' if basis == 'not-comparable' else basis,
                    PairMap.from_rows(older_sha256, newer_sha256, rows), functions, unique, frozenset(modified),
                    dict(bindiff_flags), limits, ir, decompiled)
