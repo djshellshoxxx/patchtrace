@@ -1,0 +1,556 @@
+"""Which function pair a saved note, bookmark or finding was written about, and where that pair is in the current
+result (docs/specs/manual-corrections-exchange.md s.10). Pure: no Qt, no writes; `recover_functions` reads the
+project's own history table.
+
+A current note needs no record: its match is unchanged in the same snapshot since the note was written. The change that
+marks it stale appends one identity record before anything else happens to the match (`record_functions`). The record is
+an ordinary stale `validation` annotation whose target is the note, or the context of a finding, so a release that does
+not know it opens the project all the same. Placement depends on the project alone: the desktop, the report and the
+search always agree.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from .enrichment.identity import parse_address
+from .hostile_text import escape_text
+from .models import (
+    AnalysisContext,
+    AnalystAnnotation,
+    ComparisonProject,
+    FunctionMatch,
+    FunctionRecord,
+)
+
+NOTE_KINDS = frozenset({'note', 'bookmark'})
+NOT_RECORDED = 'function not recorded'
+_PREFIX = '{"action": "record-functions"'  # `_record_text` sorts its keys, so the action comes first
+# Bytes of stored snapshots read to recover the functions of an older project: those that must hold them, then any other.
+# What the first limit leaves out is looked for again on the next open.
+MAX_RECOVERY_BYTES = 256 * 1024 * 1024
+MAX_SEARCH_BYTES = 64 * 1024 * 1024
+
+Status = Literal['current', 'changed', 'carried', 'detached', 'other']
+
+
+@dataclass(frozen=True)
+class RecordedFunction:
+    id: str
+    name: str
+    address: str | None
+    address_space: str
+
+
+@dataclass(frozen=True)
+class RecordedSide:
+    sha256: str
+    functions: tuple[RecordedFunction, ...]
+
+
+@dataclass(frozen=True)
+class RecordedPair:
+    match_id: str
+    run_id: str
+    older: RecordedSide
+    newer: RecordedSide
+
+    def ids(self) -> set[str]:
+        return {function.id for function in self.older.functions + self.newer.functions}
+
+    def as_dict(self) -> dict[str, Any]:
+        def side(recorded: RecordedSide) -> dict[str, Any]:
+            return {'sha256': recorded.sha256, 'functions': [
+                {'id': f.id, 'name': f.name, 'address': f.address, 'address_space': f.address_space}
+                for f in recorded.functions]}
+        return {'match_id': self.match_id, 'run_id': self.run_id, 'older': side(self.older), 'newer': side(self.newer)}
+
+
+@dataclass(frozen=True)
+class NotePlace:
+    """`match_id` is the current match the note is shown on. `current`: the match still holds the functions the note was
+    written about. `changed`: the same match holds other functions now, or what it held then is not recorded. `carried`:
+    another match of the current result holds exactly the recorded pair. `detached`: none does. `other`: the note is not
+    about functions at all, for example a note on a finding."""
+    note: AnalystAnnotation
+    status: Status
+    match_id: str | None = None
+    pair: RecordedPair | None = None
+    side: str | None = None  # with `function`: the note is about this one function, not about the whole match
+    function: RecordedFunction | None = None
+
+    @property
+    def match_ids(self) -> tuple[str, ...]:
+        """The match the note was written on, when that is recorded, and the one that shows it now."""
+        return tuple(match_id for match_id in (self.pair and self.pair.match_id, self.match_id) if match_id)
+
+
+@dataclass(frozen=True)
+class NotePlaces:
+    places: tuple[NotePlace, ...] = ()
+
+    @property
+    def attached(self) -> tuple[str, ...]:
+        """The notes that a current match shows, by annotation id."""
+        return tuple(place.note.id for place in self.places if place.match_id is not None)
+
+    @property
+    def detached(self) -> tuple[NotePlace, ...]:
+        return tuple(place for place in self.places if place.status == 'detached')
+
+    def on(self, match_id: str) -> tuple[NotePlace, ...]:
+        return tuple(place for place in self.places if place.match_id == match_id)
+
+    def of(self, annotation_id: str) -> NotePlace | None:
+        return next((place for place in self.places if place.note.id == annotation_id), None)
+
+
+@dataclass(frozen=True)
+class NoteOutcome:
+    """Where the notes that a match showed before a change are after it, and how many others a match shows again."""
+    total: int
+    attached: int
+    detached: int
+    returned: int = 0
+
+
+# ---- names and addresses as text ---------------------------------------------------------------------------------
+
+def _side_text(functions: tuple[RecordedFunction, ...], limit: int | None) -> str:
+    shown = functions if limit is None else functions[:limit]
+    named = ', '.join(f'{escape_text(f.name)} @ {escape_text(f.address) if f.address else "address unknown"}'
+                      for f in shown)
+    more = len(functions) - len(shown)
+    return (named + (f' and {more} more' if more else '')) or 'none'
+
+
+def describe(pair: RecordedPair, limit: int | None = None) -> str:
+    """One line: `older: name @ address; newer: name @ address`."""
+    return f'older: {_side_text(pair.older.functions, limit)}; newer: {_side_text(pair.newer.functions, limit)}'
+
+
+# ---- records -----------------------------------------------------------------------------------------------------
+
+def is_record(annotation: AnalystAnnotation) -> bool:
+    return annotation.kind == 'validation' and annotation.text.startswith(_PREFIX)
+
+
+def _recorded(functions: Iterable[FunctionRecord]) -> tuple[RecordedFunction, ...]:
+    return tuple(RecordedFunction(f.id, f.name, f.address, f.address_space) for f in functions)
+
+
+def pair_of(match: FunctionMatch, sha256: dict[str, str]) -> RecordedPair:
+    """`sha256` maps each side to the hash of its artifact."""
+    return RecordedPair(match.id, match.run_id, RecordedSide(sha256['older'], _recorded(match.older)),
+                        RecordedSide(sha256['newer'], _recorded(match.newer)))
+
+
+def _record(target_id: str, origin: str, pairs: Iterable[RecordedPair]) -> AnalystAnnotation:
+    text = json.dumps({'action': 'record-functions', 'origin': origin, 'pairs': [pair.as_dict() for pair in pairs]},
+                      ensure_ascii=False, sort_keys=True)
+    return AnalystAnnotation(target_id=target_id, kind='validation', text=text, stale=True)
+
+
+def _parse_side(value: Any) -> RecordedSide:
+    functions = []
+    for item in value['functions']:
+        address = item['address']
+        if not all(isinstance(item[key], str) for key in ('id', 'name', 'address_space')) or not (
+                address is None or isinstance(address, str)):
+            raise ValueError('function')
+        functions.append(RecordedFunction(item['id'], item['name'], address, item['address_space']))
+    if not isinstance(value['sha256'], str):
+        raise ValueError('sha256')
+    return RecordedSide(value['sha256'], tuple(functions))
+
+
+def _parse(annotation: AnalystAnnotation) -> tuple[RecordedPair, ...] | None:
+    """None for a record this release cannot read; keys it does not know are ignored."""
+    try:
+        pairs = []
+        for item in json.loads(annotation.text)['pairs']:
+            if not isinstance(item['match_id'], str) or not isinstance(item['run_id'], str):
+                raise ValueError('identity')
+            pairs.append(RecordedPair(item['match_id'], item['run_id'], _parse_side(item['older']),
+                                      _parse_side(item['newer'])))
+        return tuple(pairs)
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+
+
+def _records(project: ComparisonProject) -> dict[str, tuple[RecordedPair, ...]]:
+    """Target id (a note or a context) to its recorded pairs; the first readable record of a target counts."""
+    found: dict[str, tuple[RecordedPair, ...]] = {}
+    for annotation in project.annotations:
+        if is_record(annotation) and annotation.target_id not in found:
+            pairs = _parse(annotation)
+            if pairs is not None:
+                found[annotation.target_id] = pairs
+    return found
+
+
+def _hashes(project: ComparisonProject) -> dict[str, str]:
+    return {artifact.side: artifact.sha256 for artifact in project.artifacts}
+
+
+def _holders(matches: Iterable[FunctionMatch]) -> dict[str, FunctionMatch]:
+    return {function.id: match for match in matches for function in match.older + match.newer}
+
+
+def _context_matches(context: AnalysisContext, matches: dict[str, FunctionMatch],
+                     holders: dict[str, FunctionMatch]) -> list[FunctionMatch]:
+    """The matches a finding or an evidence bookmark of this context can be about."""
+    cited = (holders.get(evidence.function_id) for evidence in context.evidence)
+    found = {match.id: match for match in (*map(matches.get, context.match_ids), *cited) if match is not None}
+    return list(found.values())
+
+
+def _notes(project: ComparisonProject) -> list[AnalystAnnotation]:
+    return [annotation for annotation in project.annotations if annotation.kind in NOTE_KINDS]
+
+
+def record_functions(candidate: ComparisonProject) -> None:
+    """Call before the matches change and before anything is marked stale: every note, bookmark and finding that is
+    still current gets its function pair recorded, in the same commit as the change."""
+    notes = [note for note in _notes(candidate) if not note.stale]
+    contexts = [run.context for run in candidate.interpretations if not run.context.stale]
+    if not notes and not contexts:
+        return
+    known, sha256 = _records(candidate), _hashes(candidate)
+    matches = {match.id: match for match in candidate.matches}
+    holders = _holders(candidate.matches)
+    added = []
+    for note in notes:
+        match = matches.get(note.target_id) or holders.get(note.target_id)
+        if match is not None and note.id not in known:
+            added.append(_record(note.id, 'project', [pair_of(match, sha256)]))
+    for context in contexts:
+        found = _context_matches(context, matches, holders)
+        if found and context.id not in known:
+            added.append(_record(context.id, 'project', [pair_of(match, sha256) for match in found]))
+    candidate.annotations.extend(added)
+
+
+# ---- placement ---------------------------------------------------------------------------------------------------
+
+_Key = tuple[tuple[str, tuple[tuple[str, int], ...]], ...]
+
+
+def _key(sides: Iterable[tuple[str, Iterable[RecordedFunction | FunctionRecord]]]) -> _Key | None:
+    """Both binaries by hash and the exact addresses on each side; None when one address is missing or unreadable."""
+    result = []
+    for sha256, functions in sides:
+        addresses = []
+        for function in functions:
+            address = parse_address(function.address)
+            if address is None:
+                return None
+            addresses.append((function.address_space, address))
+        result.append((sha256, tuple(sorted(addresses))))
+    return tuple(result)
+
+
+class _Finder:
+    """Current matches by exact function pair, indexed on first use: most projects need no lookup."""
+
+    def __init__(self, project: ComparisonProject):
+        self._project = project
+        self._index: dict[_Key, str | None] | None = None
+
+    def find(self, pair: RecordedPair) -> str | None:
+        """The one match that holds exactly this pair, older with older and newer with newer. Never by name."""
+        key = _key(((pair.older.sha256, pair.older.functions), (pair.newer.sha256, pair.newer.functions)))
+        if key is None:
+            return None
+        if self._index is None:
+            sha256, self._index = _hashes(self._project), {}
+            for match in self._project.matches:
+                found = _key(((sha256['older'], match.older), (sha256['newer'], match.newer)))
+                if found is not None:
+                    self._index[found] = None if found in self._index else match.id
+        return self._index.get(key)
+
+
+def _other_ids(project: ComparisonProject) -> set[str]:
+    """What a note can be about that is neither a match nor a function; none of it leaves a project."""
+    ids = {project.id, *(a.id for a in project.artifacts), *(r.id for r in project.runs),
+           *(a.id for a in project.annotations)}
+    for run in project.interpretations:
+        ids |= {run.id, run.context.id}
+        for finding in run.findings:
+            ids |= {finding.id, *(h.id for h in [finding.hypothesis, *finding.alternatives])}
+    return ids
+
+
+def _about(function_id: str, match: FunctionMatch | None,
+           pair: RecordedPair | None) -> tuple[str | None, RecordedFunction | None]:
+    """The one function a note is about, on the side it is on now; else as it was recorded."""
+    for source in (match, pair):
+        for side in ('older', 'newer') if source is not None else ():
+            members = getattr(source, side)
+            for function in members if isinstance(source, FunctionMatch) else members.functions:
+                if function.id == function_id:
+                    return side, RecordedFunction(function.id, function.name, function.address, function.address_space)
+    return None, None
+
+
+def note_places(project: ComparisonProject) -> NotePlaces:
+    """Every note and bookmark of the project with the current match that shows it, if any."""
+    notes = _notes(project)
+    if not notes:
+        return NotePlaces()
+    records, finder = _records(project), _Finder(project)
+    matches = {match.id: match for match in project.matches}
+    holders = _holders(project.matches) if any(note.target_id not in matches for note in notes) else {}
+    evidence = {item.id: (run.context, item) for run in project.interpretations for item in run.context.evidence}
+    others = _other_ids(project)
+    places = []
+    for note in notes:
+        function_id, stale, pair = None, note.stale, next(iter(records.get(note.id, ())), None)
+        match = matches.get(note.target_id)
+        if match is None and note.target_id in evidence:
+            context, item = evidence[note.target_id]
+            function_id, stale = item.function_id, context.stale
+            pair = next((p for p in records.get(context.id, ()) if function_id in p.ids()), None)
+            match = holders.get(function_id)
+        elif match is None and note.target_id in others:
+            places.append(NotePlace(note, 'other'))
+            continue
+        elif match is None:
+            match = holders.get(note.target_id)
+            if match is not None or (pair is not None and pair.match_id != note.target_id):
+                function_id = note.target_id
+        carried = None
+        if match is not None:
+            same = not stale if pair is None else pair.ids() == {f.id for f in match.older + match.newer}
+            status: Status = 'current' if same else 'changed'
+        else:
+            carried = finder.find(pair) if pair is not None else None
+            status = 'carried' if carried is not None else 'detached'
+        shown = match if match is not None else matches.get(carried) if carried is not None else None
+        side, function = _about(function_id, match, pair) if function_id is not None else (None, None)
+        places.append(NotePlace(note, status, shown.id if shown is not None else None, pair, side, function))
+    return NotePlaces(tuple(places))
+
+
+def recorded_text(place: NotePlace, project: ComparisonProject) -> str:
+    """What a note shown on a current match must say about the pair it was written about; empty when the match reads
+    exactly as it did then."""
+    if place.pair is None:
+        return '' if place.status == 'current' else NOT_RECORDED
+    match = next((m for m in project.matches if m.id == place.match_id), None)
+    if match is not None and describe(place.pair) == describe(pair_of(match, _hashes(project))):
+        return ''
+    return f'recorded for {describe(place.pair, 3)}'
+
+
+def finding_pairs(project: ComparisonProject) -> dict[str, list[tuple[RecordedPair, str | None]]]:
+    """Finding id to the pairs a stale finding was written about, each with the current match that holds exactly that
+    pair. A finding without recorded pairs has an empty list; a current finding is not in the result."""
+    stale = [(run.context, finding) for run in project.interpretations for finding in run.findings if finding.stale]
+    if not stale:
+        return {}
+    records, finder = _records(project), _Finder(project)
+    matches = {match.id: match for match in project.matches}
+
+    def holder(pair: RecordedPair) -> str | None:
+        match = matches.get(pair.match_id)
+        if match is not None and pair.ids() == {f.id for f in match.older + match.newer}:
+            return match.id
+        return finder.find(pair)
+    return {finding.id: [(pair, holder(pair)) for pair in records.get(context.id, ())
+                         if pair.match_id in finding.match_ids] for context, finding in stale}
+
+
+# ---- the report --------------------------------------------------------------------------------------------------
+
+REPORT_TITLE = 'Analyst notes on replaced function matches'
+REPORT_COLUMNS = ('Kind', 'Written', 'Written about', 'Now', 'Text')
+
+
+def report_fields(place: NotePlace | None) -> dict[str, Any]:
+    """What the report adds to a note whose match was replaced or changed after it was written; nothing otherwise."""
+    if place is None or place.status == 'other' or (place.status == 'current' and place.pair is None):
+        return {}
+    fields: dict[str, Any] = {'placement': place.status, 'current_match_id': place.match_id,
+                              'recorded_functions': None if place.pair is None else place.pair.as_dict()}
+    if place.function is not None:
+        fields['recorded_function'] = {'side': place.side, 'name': place.function.name,
+                                       'address': place.function.address}
+    return fields
+
+
+def _affected(annotations: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [item for item in annotations if item.get('placement', 'current') != 'current']
+
+
+def report_limitation(annotations: Iterable[dict[str, Any]]) -> str | None:
+    affected = _affected(annotations)
+    if not affected:
+        return None
+    count = {status: sum(item['placement'] == status for item in affected) for status in ('carried', 'changed', 'detached')}
+    return (f'{len(affected)} analyst note(s) or bookmark(s) in this report were written on an earlier state of the '
+            f'function matches: {count["carried"]} on the same function pair of the current result, {count["changed"]} on '
+            f'a match that was changed or whose earlier functions are not recorded, {count["detached"]} without a current '
+            'function. A note with no current function is listed with the functions it was written about, when they are '
+            'recorded.')
+
+
+def _written_about(recorded: dict[str, Any] | None) -> str:
+    if recorded is None:
+        return NOT_RECORDED
+    return describe(RecordedPair(recorded['match_id'], recorded['run_id'], _parse_side(recorded['older']),
+                                 _parse_side(recorded['newer'])))
+
+
+def report_rows(annotations: Iterable[dict[str, Any]]) -> list[list[str]]:
+    """One row per affected note, in the order of REPORT_COLUMNS, from the report's own data."""
+    now = {'carried': 'the same function pair, match {}', 'changed': 'on match {}, which was changed',
+           'unknown': 'on match {}; it is not recorded whether that was changed', 'detached': 'no current function'}
+    rows = []
+    for item in _affected(annotations):
+        about, one = _written_about(item['recorded_functions']), item.get('recorded_function')
+        if one is not None:
+            about = f'{one["side"]} function {escape_text(one["name"])} of {about}'
+        placement = 'unknown' if item['placement'] == 'changed' and item['recorded_functions'] is None else item['placement']
+        rows.append([item['kind'], item['created'], about, now[placement].format(item['current_match_id']), item['text']])
+    return rows
+
+
+def report_finding(pairs: list[tuple[RecordedPair, str | None]]) -> list[dict[str, Any]]:
+    return [pair.as_dict() | {'current_match_id': current} for pair, current in pairs]
+
+
+def report_finding_text(recorded: list[dict[str, Any]]) -> str:
+    return 'Written about: ' + ('; and '.join(_written_about(item) + (
+        f' (match {item["current_match_id"]})' if item['current_match_id'] else ' (this pair is not in the current result)')
+        for item in recorded) or NOT_RECORDED)
+
+
+# ---- a change in numbers -------------------------------------------------------------------------------------------
+
+def outcome(before: NotePlaces, after: NotePlaces) -> NoteOutcome:
+    had, lacked, now = set(before.attached), {place.note.id for place in before.detached}, set(after.attached)
+    return NoteOutcome(len(had), len(had & now), len(had - now), len(lacked & now))
+
+
+def lost_text(count: int, planned: bool = False) -> str:
+    """For a correction or its undo, which can take a function out of a match that has notes."""
+    return (f'{count} analyst note(s) or bookmark(s) {"would have" if planned else "have"} no current function after this '
+            'change. They stay in the project with the functions they were written about; the desktop, the report and '
+            'the search list them')
+
+
+# ---- projects of releases that recorded nothing --------------------------------------------------------------------
+
+def _unrecorded(project: ComparisonProject) -> tuple[list[AnalystAnnotation], list[AnalysisContext]]:
+    known, others = {a.target_id for a in project.annotations if is_record(a)}, None
+    notes = [note for note in _notes(project) if note.stale and note.id not in known]
+    if notes:
+        others = _other_ids(project) | {e.id for run in project.interpretations for e in run.context.evidence}
+        notes = [note for note in notes if note.target_id not in others]
+    return notes, [run.context for run in project.interpretations if run.context.stale and run.context.id not in known]
+
+
+class _History:
+    """The last stored snapshot of each revision, read one at a time within a budget of bytes."""
+
+    def __init__(self, connection: sqlite3.Connection):
+        self._connection = connection
+        self.rows = {revision: (sequence, created, size) for sequence, revision, created, size in connection.execute(
+            'SELECT sequence,revision,created,length(CAST(payload AS BLOB)) FROM history ORDER BY sequence')}
+        self.budget = MAX_RECOVERY_BYTES
+        self.exhausted = False
+
+    def revision_at(self, created: str) -> int | None:
+        """The revision a note of that time was written in: the first whose last snapshot is not older than it."""
+        return next((revision for revision in sorted(self.rows) if self.rows[revision][1] >= created), None)
+
+    def snapshot(self, revision: int | None) -> _Snapshot | None:
+        if revision not in self.rows:
+            return None
+        sequence, _created, size = self.rows[revision]
+        if size > self.budget:
+            self.exhausted = True
+            return None
+        self.budget -= size
+        row = self._connection.execute('SELECT payload,sha256 FROM history WHERE sequence=?', (sequence,)).fetchone()
+        try:
+            if row is None or hashlib.sha256(row[0].encode()).hexdigest() != row[1]:
+                raise ValueError('hash')
+            return _Snapshot(json.loads(row[0]))
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            return None  # a damaged row proves nothing about a note
+
+
+class _Snapshot:
+    def __init__(self, payload: dict[str, Any]):
+        self._sha256 = {item['side']: item['sha256'] for item in payload['artifacts']}
+        self.current = {item['id'] for item in payload['annotations'] if not item['stale']}
+        self._matches = {item['id']: item for item in payload['matches']}
+        self._holders = {function['id']: item for item in payload['matches']
+                         for function in item['older'] + item['newer']}
+
+    def pair(self, target_id: str) -> RecordedPair | None:
+        found = self._matches.get(target_id) or self._holders.get(target_id)
+        try:
+            return None if found is None else pair_of(FunctionMatch.model_validate(found), self._sha256)
+        except (ValueError, KeyError):
+            return None
+
+
+def _recovered(project: ComparisonProject, history: _History) -> Iterator[AnalystAnnotation]:
+    notes, contexts = _unrecorded(project)
+    pending = {note.id: note for note in notes}
+
+    def from_snapshot(snapshot: _Snapshot | None) -> Iterator[AnalystAnnotation]:
+        for note in [note for note in pending.values() if snapshot is not None and note.id in snapshot.current]:
+            # The match of a current note has not changed since the note was written.
+            pair = snapshot.pair(note.target_id)
+            del pending[note.id]
+            yield _record(note.id, 'history', [pair] if pair is not None else [])
+    wanted = {context.id: context.revision for context in contexts}
+    likely = {history.revision_at(note.created) for note in notes} | set(wanted.values())
+    for revision in sorted(r for r in likely if r is not None):
+        snapshot = history.snapshot(revision)
+        yield from from_snapshot(snapshot)
+        for context in contexts if snapshot is not None else ():
+            if context.revision == revision:
+                targets = [*context.match_ids, *(evidence.function_id for evidence in context.evidence)]
+                pairs = {pair.match_id: pair for pair in map(snapshot.pair, targets) if pair is not None}
+                del wanted[context.id]
+                yield _record(context.id, 'history', pairs.values())
+    if history.exhausted:
+        return
+    history.budget = MAX_SEARCH_BYTES
+    for revision in sorted(set(history.rows) - likely):  # only needed when the clock was set back in between
+        if not pending:
+            break
+        yield from from_snapshot(history.snapshot(revision))
+    for target_id in [*pending, *wanted]:  # looked for: do not read the history again on every open
+        yield _record(target_id, 'history', [])
+
+
+def recover_functions(project: ComparisonProject, store: object) -> None:
+    """Add, in memory, the records an older release did not write, from the project's own history. The next commit
+    stores them. A history that cannot be read leaves the notes as they are: `function not recorded`."""
+    connection = getattr(store, 'connection', None)
+    if connection is None or not any(_unrecorded(project)):
+        return
+    try:
+        project.annotations.extend(list(_recovered(project, _History(connection))))
+    except (sqlite3.Error, ValueError, KeyError, TypeError):
+        return
+
+
+def adopt_records(project: ComparisonProject, source: ComparisonProject) -> None:
+    """Give a freshly loaded snapshot the recovered records that `source`, the open project, already has."""
+    known = {annotation.id for annotation in project.annotations}
+    present = known | {run.context.id for run in project.interpretations}
+    project.annotations.extend(annotation.model_copy() for annotation in source.annotations
+                               if is_record(annotation) and annotation.id not in known
+                               and annotation.target_id in present)

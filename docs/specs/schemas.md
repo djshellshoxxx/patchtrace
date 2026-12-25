@@ -18,7 +18,7 @@ The 15 JSON Schema draft 2020-12 files under ../schemas/ are normative field/typ
 | InterpretationRun | Provider/model/prompt context fixed; raw text quarantined separately from accepted findings; no credentials |
 | Finding | Context and selected matches only; model hypothesis separate from analyst conclusion; starts unreviewed |
 | Hypothesis | Explanation plus support/counterevidence IDs; confidence qualitative not probability; unknowns/preconditions/verification |
-| AnalystAnnotation | Human-origin note/bookmark/correction/validation with target identity; stale may retain historical text |
+| AnalystAnnotation | Human-origin note/bookmark/correction/validation with target identity; stale may retain historical text. The target of a stale annotation need not be in the project. A stale `validation` whose JSON text has `action: record-functions` is written by the service: the function pair of the note or context it targets (manual-corrections-exchange.md, section 10). An older release opens a project with such records |
 | JobEvent | Run-owned stage/message, progress null means indeterminate; no made-up percentage |
 | ExportManifest | Immutable project revision/format/flags/finding IDs/output digest; report can be regenerated |
 

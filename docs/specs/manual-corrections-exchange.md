@@ -251,6 +251,87 @@ the project. Manual relations and relation review states therefore do not exist 
   corrected results").
 - The document lives under `runs/`, so `project backup` copies it. The snapshot does not refer to it: no persisted
   contract changes, and older projects open unchanged.
+- Notes, bookmarks and finding reviews are not in the document. They stay in the project; section 10 says how each keeps
+  the function it is about.
+
+## 10. The function pair of a note, bookmark or finding (2026-12-24)
+
+An annotation and a finding name a match or a function by its project-owned ID. A new result creates every match and
+function again with new IDs, and a correction removes the matches it takes functions from. Until this amendment the ID
+was all that a saved note had, so its text survived without the function it was about, and nothing said so.
+`note_functions.py` (pure, no Qt) is the one place that records and compares functions.
+
+### 10.1 The identity record
+
+- While a note is current (not stale), its target is unchanged in the same snapshot since the note was written: every
+  operation that changes the functions of a match also marks all annotations stale (`ProjectService._invalidate`). The
+  snapshot itself therefore says which functions of which run a current note is about, and no record is needed.
+- `_invalidate` runs before the matches change. For every note and bookmark on a match or a function, and for every
+  interpretation context, that is still current, it first appends one identity record. The record, the stale marks and the
+  change are one snapshot and one commit. A target has one record; a later change never rewrites it.
+- The record is an ordinary `AnalystAnnotation` with `kind: "validation"` and `stale: true`. `target_id` is the ID of the
+  note, or of the context for its findings and evidence. `text` is JSON: `action` = `record-functions`, `origin` =
+  `project` or `history` (10.3), and `pairs`: per match `match_id`, `run_id`, and for `older` and `newer` the artifact
+  `sha256` and the `functions` with `id`, `name`, `address` (or null) and `address_space`. Readers ignore other keys, use
+  the first readable record of a target, and treat an unreadable one as absent.
+- Storage choice. The v1 models refuse unknown fields (schemas.md), so a new field on `AnalystAnnotation` would stop an
+  older release from opening the project. A stale annotation may already target an ID that is not in the project, so an
+  older release opens, edits, exports and backs up a project with these records; it lists them as validation records.
+  `corrections-exchange/1` is unchanged. A file beside the snapshot was rejected: it would not be part of the commit.
+- Identity records are never shown as annotations: not in the desktop, the report or the search, and `project info` does
+  not count them.
+
+### 10.2 Where a note is now
+
+`ProjectService.note_places()` gives each note and bookmark one state. It depends on the project snapshot only, so the
+desktop, the exact report preview, the written report and the search agree.
+
+| State | When | Shown |
+|---|---|---|
+| `current` | the target is a match or function of the project and the match holds the functions of the record (or the note is not stale) | on the match |
+| `changed` | the target is still in the project, but its match now holds other functions, because it was corrected itself, or what it held is not recorded | on the match, with the recorded pair or `function not recorded` |
+| `carried` | the target is gone and exactly one current match holds exactly the recorded pair | on that match, marked as carried from an earlier result |
+| `detached` | the target is gone and no match, or more than one, holds the pair, or nothing is recorded | in one list of notes without a current function, with the recorded names, addresses, file hashes and run |
+| `other` | the target is not a function: a finding, an artifact, a run | where it was |
+
+- The same pair means: the same two files by SHA-256, older with older and newer with newer, and on each side the same set
+  of addresses in the same address space. An address that is missing or not hexadecimal matches nothing. A name is never
+  compared, neither to find a match nor to refuse one; when the names differ, the recorded ones are shown.
+- After an orientation swap a note stays on its match, because the match and its functions stay. A result that is imported
+  after the swap has the two files the other way round, which is not the same pair.
+- A bookmark on evidence is about the function of that evidence. Its pair is in the record of the context.
+- A stale finding shows the pairs of its matches and whether each pair is in the current result. The finding stays stale:
+  the same pair does not make a hypothesis about an earlier result current.
+
+### 10.3 Projects of earlier releases
+
+A stale note or context without a record comes from an earlier release. The history table keeps the last snapshot of every
+revision, so `ProjectService.open` looks there: for a context in its own revision, for a note in the first revision whose
+last snapshot is not older than the note, and it accepts a snapshot only when the note is current in it and the stored
+hash is right. The recovered records (`origin: "history"`) are added in memory, so opening writes nothing and the next
+commit stores them. A report and a backup made before that commit use the same records.
+
+At most 256 MiB of snapshots are read (`MAX_RECOVERY_BYTES`), and 64 MiB more to look for a note whose time does not fit
+the history (`MAX_SEARCH_BYTES`). When a note is not found, an empty record is kept so that later opens do not read the
+history again; when the first limit was reached, nothing is recorded and the next open continues. Either way the note says
+`function not recorded`.
+
+Measured on 2026-12-24 on a shared 4-core Linux machine with 5,004 matches: opening an older project with five snapshots
+of 8.4 MiB to read took 1.64 s instead of 1.18 s; placing its notes took 0.04 s.
+
+### 10.4 What the analyst is told
+
+- The desktop question of section 9 also gives the number of notes and bookmarks on function matches and says what happens
+  to them. Notes alone are no reason to ask, because none is lost.
+- After a new result, the analysis log, `project import-json` and `compare` state how many notes and bookmarks were on the
+  replaced matches, how many are on the same pair of the new result, how many have no current function, and how many
+  earlier notes have their function again. The commands add `notes` to the result (`on_replaced_matches`,
+  `on_the_same_pair`, `without_a_current_function`, `with_a_function_again`) when there were any, and a warning when one
+  has no current function.
+- A correction, its undo, and `corrections import` and `corrections undo` say how many notes have no current function after
+  the change, and nothing when there are none. A dry run says how many would.
+- When it is not known whether the result was committed, the log says that the notes stay in the project either way, with
+  their number, and not where they are.
 
 ## 2026-11-16 implementation amendments
 Read-only operations, dry runs, and refusal paths open `ProjectStore` and call `load(recover_interrupted=False)`; they never repair interrupted runs or perform raw cleanup. Lock contention is exit 3, consistent with project/compare CLI. Exports are immutable create-only publications (synced temporary bytes, exclusive link); existing identical content is a no-op, different content is refused. The unshipped `--force` proposal is withdrawn.

@@ -1,0 +1,320 @@
+"""Which function pair a saved note, bookmark or finding was written about, and where it is after the matches were
+replaced (docs/specs/manual-corrections-exchange.md s.10). Evidence class: hermetic, on the synthetic sample project."""
+from __future__ import annotations
+
+import json
+import sqlite3
+
+import pytest
+from note_support import (
+    NEWER,
+    NOTE,
+    OLDER,
+    drop_get_version,
+    match_of,
+    move_newer_get_version,
+    old_release_invalidate,
+    result_file,
+)
+
+from patchtrace import note_functions
+from patchtrace.evidence import build_context
+from patchtrace.models import AnalystAnnotation, InterpretationRun
+from patchtrace.note_functions import finding_pairs, is_record, note_places, recorded_text
+from patchtrace.service import ProjectService
+
+
+@pytest.fixture
+def service(tmp_path):
+    with ProjectService.sample(tmp_path / 'project') as opened:
+        opened.annotate(match_of(opened.project, 'get_version').id, NOTE)
+        yield opened
+
+
+def place(service, text=NOTE):
+    [found] = [p for p in service.note_places().places if p.note.text == text]
+    return found
+
+
+def named(side):
+    return [(f.name, f.address) for f in side.functions]
+
+
+def rename_newer_get_version(raw):
+    raw['functions']['modified'][1]['new']['name'] = 'renamed'
+    raw['functions']['modified'][1]['new']['fullname'] = 'renamed'
+
+
+# ---- a new result ------------------------------------------------------------------------------------------------
+
+def test_a_current_note_needs_no_record_and_the_first_replacement_writes_one(service, tmp_path):
+    assert not any(is_record(a) for a in service.project.annotations) and place(service).status == 'current'
+    before = match_of(service.project, 'get_version')
+    service.import_diff(result_file(service, tmp_path))
+    found = place(service)
+    assert named(found.pair.older) == [OLDER] and named(found.pair.newer) == [NEWER]
+    assert (found.pair.match_id, found.pair.run_id) == (before.id, before.run_id)
+    assert {found.pair.older.sha256, found.pair.newer.sha256} == {a.sha256 for a in service.project.artifacts}
+    records = [a for a in service.project.annotations if is_record(a)]
+    service.import_diff(result_file(service, tmp_path))
+    assert [a for a in service.project.annotations if is_record(a)] == records  # recorded once, never rewritten
+    assert place(service).pair == found.pair
+
+
+def test_the_exact_pair_of_the_new_result_shows_the_note(service, tmp_path):
+    service.import_diff(result_file(service, tmp_path))
+    found = place(service)
+    assert found.status == 'carried' and found.match_id == match_of(service.project, 'get_version').id
+    assert found.note.stale and found in service.note_places().on(found.match_id)
+
+
+def test_a_new_name_at_the_same_two_addresses_is_the_same_pair_and_says_the_recorded_name(service, tmp_path):
+    service.import_diff(result_file(service, tmp_path, rename_newer_get_version))
+    found = place(service)
+    assert found.status == 'carried' and found.match_id == match_of(service.project, 'renamed', 'newer').id
+    assert recorded_text(found, service.project) == (
+        'recorded for older: get_version @ 180001600; newer: get_version @ 180001700')
+
+
+@pytest.mark.parametrize('change', [move_newer_get_version, drop_get_version], ids=['another-pair', 'no-pair'])
+def test_the_same_names_at_another_address_never_get_the_note(service, tmp_path, change):
+    service.import_diff(result_file(service, tmp_path, change))
+    found = place(service)
+    assert found.status == 'detached' and found.match_id is None
+    assert named(found.pair.older) == [OLDER] and named(found.pair.newer) == [NEWER]
+    service.import_diff(result_file(service, tmp_path))  # the pair is back
+    assert place(service).status == 'carried'
+
+
+def test_a_pair_that_two_matches_hold_is_not_guessed(service, tmp_path):
+    service.import_diff(result_file(service, tmp_path))
+    project = service.project.model_copy(deep=True)
+    match = match_of(project, 'get_version')
+    twin = match.model_copy(deep=True, update={'id': 'twin'})
+    project.matches.append(twin)
+    [found] = [p for p in note_places(project).places if p.note.text == NOTE]
+    assert found.status == 'detached'
+
+
+def test_an_address_that_is_not_recorded_matches_nothing(service, tmp_path):
+    project = service.project.model_copy(deep=True)
+    match_of(project, 'get_version').newer[0].address = None
+    note_functions.record_functions(project)
+    for note in project.annotations:
+        note.stale = True
+    for number, match in enumerate(project.matches):
+        match.id = f'new-{number}'
+    [found] = [p for p in note_places(project).places if p.note.text == NOTE]
+    assert found.status == 'detached' and 'get_version @ address unknown' in recorded_text(found, project)
+
+
+# ---- corrections, undo and orientation ---------------------------------------------------------------------------
+
+def take_newer_get_version(service):
+    read, version = match_of(service.project, 'read_item'), match_of(service.project, 'get_version')
+    service.correct_match(read.id, [read.older[0].id], [version.newer[0].id], 'modified', 'checked')
+    return version.id
+
+
+def test_a_neighbouring_correction_leaves_the_note_with_its_recorded_functions(service):
+    gone = take_newer_get_version(service)
+    assert gone not in {m.id for m in service.project.matches}
+    found = place(service)
+    assert found.status == 'detached' and named(found.pair.older) == [OLDER] and named(found.pair.newer) == [NEWER]
+    override = next(a for a in service.project.annotations if a.kind == 'match-override')
+    service.restore_match_override(override.id)
+    assert place(service).status == 'current' and place(service).match_id == gone
+
+
+def test_a_note_on_the_corrected_match_stays_there_and_says_what_it_was_written_about(service):
+    version, read = match_of(service.project, 'get_version'), match_of(service.project, 'read_item')
+    service.correct_match(version.id, [version.older[0].id], [read.newer[0].id], 'modified', 'checked')
+    found = place(service)
+    assert (found.status, found.match_id) == ('changed', version.id)
+    assert recorded_text(found, service.project) == (
+        'recorded for older: get_version @ 180001600; newer: get_version @ 180001700')
+
+
+def test_an_exchange_of_the_sides_keeps_the_note_on_its_functions(service, tmp_path):
+    match = match_of(service.project, 'read_item')
+    service.annotate(match.id, 'on read_item')
+    service.swap_orientation()
+    found = place(service, 'on read_item')
+    assert (found.status, found.match_id) == ('current', match.id)
+    assert recorded_text(found, service.project).startswith('recorded for older: read_item @ 180001000')
+
+
+def test_a_note_on_one_function_names_it(service, tmp_path):
+    function = match_of(service.project, 'get_version').newer[0]
+    service.annotate(function.id, 'about one function')
+    assert place(service, 'about one function').match_id == match_of(service.project, 'get_version').id
+    service.import_diff(result_file(service, tmp_path))
+    found = place(service, 'about one function')
+    assert (found.status, found.side, found.function.name) == ('carried', 'newer', 'get_version')
+
+
+def test_a_note_on_something_that_is_not_a_function_is_not_touched(service, tmp_path):
+    finding = service.project.interpretations[0].findings[0]
+    service.annotate(finding.id, 'on the finding')
+    service.annotate(service.project.artifacts[0].id, 'on the file')
+    service.import_diff(result_file(service, tmp_path, drop_get_version))
+    for text in ('on the finding', 'on the file'):
+        assert place(service, text).status == 'other'
+    assert [p.note.text for p in service.note_places().detached] == [NOTE]
+
+
+# ---- findings and evidence ---------------------------------------------------------------------------------------
+
+def finding_of(service, index=0):
+    run = service.project.interpretations[index]
+    return run.context, run.findings[0]
+
+
+def test_a_finding_and_a_bookmark_on_its_evidence_keep_their_functions(service, tmp_path):
+    context, finding = finding_of(service)
+    evidence = context.evidence[0]
+    service.annotate(evidence.id, 'Evidence bookmarked by analyst', 'bookmark')
+    assert finding_pairs(service.project) == {}  # current: its matches are in the project
+    service.import_diff(result_file(service, tmp_path))
+    [(pair, current)] = finding_pairs(service.project)[finding.id]
+    assert pair.match_id == finding.match_ids[0] and current == match_of(service.project, 'read_item').id
+    marked = place(service, 'Evidence bookmarked by analyst')
+    assert (marked.status, marked.side, marked.function.name) == ('carried', evidence.side, 'read_item')
+
+
+def test_a_bookmark_on_evidence_of_an_earlier_result_keeps_its_function(service, tmp_path):
+    service.import_diff(result_file(service, tmp_path))
+    service.annotate(finding_of(service)[0].evidence[0].id, 'late bookmark', 'bookmark')
+    assert not place(service, 'late bookmark').note.stale
+    assert place(service, 'late bookmark').status == 'carried'
+
+
+def test_an_interpretation_that_comes_after_the_replacement_keeps_its_functions(service, tmp_path):
+    context = build_context(service.project, [match_of(service.project, 'get_version').id])
+    service.import_diff(result_file(service, tmp_path))
+    finding = service.project.interpretations[0].findings[0].model_copy(deep=True, update={
+        'id': 'late', 'context_id': context.id, 'match_ids': context.match_ids})
+    finding.hypothesis = finding.hypothesis.model_copy(update={'id': 'late-h', 'supporting': [], 'contradicting': []})
+    finding.alternatives = []
+    service.add_interpretation(InterpretationRun(context=context, provider='test', model='test', status='completed',
+                                                 findings=[finding]))
+    [(pair, _current)] = finding_pairs(service.project)['late']
+    assert named(pair.newer) == [NEWER]
+
+
+# ---- other releases ----------------------------------------------------------------------------------------------
+
+def test_the_stored_snapshot_has_nothing_an_older_release_would_refuse(service, tmp_path):
+    """The v1 models forbid unknown fields, and an older release accepts any target of a stale annotation."""
+    service.import_diff(result_file(service, tmp_path))
+    payload = json.loads(service.store.connection.execute('SELECT payload FROM current_snapshot').fetchone()[0])
+    records = [a for a in payload['annotations'] if a['kind'] == 'validation']
+    assert len(records) == 3  # two notes and the context of the finding
+    for record in records:
+        assert set(record) == {'schema_version', 'id', 'target_id', 'kind', 'text', 'created', 'stale'}
+        assert record['stale'] is True and json.loads(record['text'])['action'] == 'record-functions'
+    assert set(payload) == {'schema_version', 'id', 'name', 'created', 'revision', 'artifacts', 'runs', 'matches',
+                            'interpretations', 'annotations', 'sample'}
+
+
+@pytest.fixture
+def old_project(tmp_path, monkeypatch):
+    """A project in which an older release replaced the matches: stale notes, and nothing recorded."""
+    root = tmp_path / 'old'
+    with monkeypatch.context() as old, ProjectService.sample(root) as service:
+        old.setattr(ProjectService, '_invalidate', staticmethod(old_release_invalidate))
+        service.annotate(match_of(service.project, 'get_version').id, NOTE)
+        service.review_match(match_of(service.project, 'read_item').id, 'accepted')
+        service.import_diff(result_file(service, tmp_path, drop_get_version))
+        service.annotate(match_of(service.project, 'read_item').id, 'second')
+        service.import_diff(result_file(service, tmp_path))
+        assert not any(is_record(a) for a in service.project.annotations)
+    return root
+
+
+def history_reads(service, monkeypatch):
+    reads = []
+    monkeypatch.setattr(note_functions, '_Snapshot', lambda payload: reads.append(payload) or 1 / 0)
+    return reads
+
+
+def test_the_functions_of_an_old_project_come_back_from_its_history(old_project, monkeypatch):
+    with ProjectService.open(old_project) as service:
+        stored = service.store.snapshot_sha256()
+        assert place(service).status == 'carried' and named(place(service).pair.newer) == [NEWER]
+        assert named(place(service, 'second').pair.newer) == [('read_item', '180001080')]
+        assert finding_pairs(service.project)[finding_of(service)[1].id]
+        assert service.store.snapshot_sha256() == stored  # opening writes nothing
+        service.annotate(match_of(service.project, 'get_version').id, 'third')  # the next commit stores what was found
+        assert service.project.annotations[-1].text == 'third'
+    reads = history_reads(service, monkeypatch)
+    with ProjectService.open(old_project) as service:
+        assert place(service).status == 'carried' and reads == []
+
+
+def test_a_history_that_lost_the_match_says_that_the_function_is_not_recorded(old_project, monkeypatch):
+    connection = sqlite3.connect(old_project / 'project.sqlite3')
+    newest = connection.execute('SELECT MAX(sequence) FROM history').fetchone()
+    connection.execute('DELETE FROM history WHERE sequence < ?', newest)
+    connection.commit()
+    connection.close()
+    with ProjectService.open(old_project) as service:
+        found = place(service)
+        assert found.status == 'detached' and found.pair is None
+        assert recorded_text(found, service.project) == 'function not recorded'
+        service.review_match(match_of(service.project, 'read_item').id, 'accepted')
+    reads = history_reads(service, monkeypatch)
+    with ProjectService.open(old_project) as service:
+        assert place(service).pair is None and reads == []  # looked for once
+
+
+def test_a_damaged_history_row_is_not_believed(old_project):
+    connection = sqlite3.connect(old_project / 'project.sqlite3')
+    connection.execute("UPDATE history SET payload=replace(payload,'180001700','180001799')")
+    connection.commit()
+    connection.close()
+    with ProjectService.open(old_project) as service:
+        assert place(service).pair is None
+
+
+def test_a_note_time_that_does_not_fit_the_history_is_still_found(old_project):
+    """The clock was set back between two notes: the revision has to be found by looking."""
+    connection = sqlite3.connect(old_project / 'project.sqlite3')
+    connection.execute("UPDATE history SET created='2020-01-01T00:00:00+00:00'")
+    connection.commit()
+    connection.close()
+    with ProjectService.open(old_project) as service:
+        assert named(place(service).pair.newer) == [NEWER]
+
+
+def test_recovery_reads_a_bounded_part_of_the_history(old_project, monkeypatch):
+    monkeypatch.setattr(note_functions, 'MAX_RECOVERY_BYTES', 10)
+    with ProjectService.open(old_project) as service:
+        assert place(service).pair is None
+        assert not any(is_record(a) for a in service.project.annotations)  # not looked for: the next open tries again
+
+
+@pytest.mark.parametrize('text', ['{"action": "record-functions"', '{"action": "record-functions"}',
+                                  '{"action": "record-functions", "pairs": 1}',
+                                  '{"action": "record-functions", "pairs": [{"match_id": 1}]}',
+                                  '{"action": "record-functions", "pairs": [[]]}'])
+def test_a_record_that_cannot_be_read_is_no_record(service, tmp_path, text):
+    service.import_diff(result_file(service, tmp_path, drop_get_version))
+    project = service.project.model_copy(deep=True)
+    note = place(service).note
+    project.annotations = [a for a in project.annotations if a.target_id != note.id] + [
+        AnalystAnnotation(target_id=note.id, kind='validation', text=text, stale=True)]
+    [found] = [p for p in note_places(project).places if p.note.id == note.id]
+    assert found.status == 'detached' and found.pair is None
+
+
+def test_an_export_and_a_backup_of_an_old_project_keep_what_the_window_shows(old_project, tmp_path):
+    from patchtrace.reports import export_project
+    with ProjectService.open(old_project) as service:
+        export_project(service.project, 'json', tmp_path / 'preview.json')
+        service.export_report('json', tmp_path / 'written.json')
+        assert (tmp_path / 'preview.json').read_bytes() == (tmp_path / 'written.json').read_bytes()
+        service.backup(tmp_path / 'copy')
+        assert place(service).status == 'carried'
+    with ProjectService.open(tmp_path / 'copy') as service:
+        assert place(service).status == 'carried'

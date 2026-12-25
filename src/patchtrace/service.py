@@ -13,6 +13,17 @@ from .ingestion import display_text, inspect_artifact, safe_path
 from .input_readers import InputReadError, ReadCheckpoint, add_cleanup_note
 from .models import AnalysisRun, AnalystAnnotation, ComparisonProject, FunctionMatch, InterpretationRun
 from .normalization import normalize_ghidriff, verify_diff_identity
+from .note_functions import (
+    NoteOutcome,
+    NotePlaces,
+    RecordedPair,
+    adopt_records,
+    finding_pairs,
+    note_places,
+    outcome,
+    record_functions,
+    recover_functions,
+)
 from .persistence import ProjectStore, strict_json
 
 MAX_RAW_BYTES = 100 * 1024 * 1024
@@ -118,6 +129,8 @@ class ProjectService:
         self.project = project
         self.store = store
         self._commit_uncertain = False
+        self._derived: tuple[ComparisonProject, tuple[int, int], dict] | None = None  # `note_places`, `finding_pairs`
+        recover_functions(project, store)  # notes of older releases; in memory, stored by the next commit
         self._prepared: dict[str, tuple[PreparedImport, AnalysisRun, tuple[FunctionMatch, ...],
                                         tuple[tuple[Path, os.stat_result], ...]]] = {}
 
@@ -174,11 +187,39 @@ class ProjectService:
         if self._commit_uncertain:
             raise ValueError('PT-STORAGE: project save outcome is uncertain; reopen the project before editing')
 
+    def _reloaded(self, **options) -> ComparisonProject:
+        committed = self.store.load(**options)
+        adopt_records(committed, self.project)
+        return committed
+
+    def _once(self, build):
+        """`build(project)`, computed once per state of the project: the desktop asks on every selection."""
+        project = self.project
+        size = len(project.annotations), len(project.matches)
+        if self._derived is None or self._derived[0] is not project or self._derived[1] != size:
+            self._derived = project, size, {}
+        results = self._derived[2]
+        if build not in results:
+            results[build] = build(project)
+        return results[build]
+
+    def note_places(self) -> NotePlaces:
+        """Where every saved note and bookmark is in the current result (manual-corrections-exchange.md s.10)."""
+        return self._once(note_places)
+
+    def finding_pairs(self, finding_id: str) -> list[tuple[RecordedPair, str | None]]:
+        """The function pairs a stale finding was written about, each with the current match that holds it, if any."""
+        return self._once(finding_pairs).get(finding_id, [])
+
+    def note_outcome(self, before: NotePlaces) -> NoteOutcome:
+        """Where the notes that a match showed in `before` are now."""
+        return outcome(before, self.note_places())
+
     def _reconcile_save_failure(self, failure: BaseException) -> None:
         # Deferred history maintenance may fail after the snapshot committed.
         # Read the actual outcome without recovering jobs or writing another snapshot.
         try:
-            self.project = self.store.load(recover_interrupted=False)
+            self.project = self._reloaded(recover_interrupted=False)
         except BaseException:
             self._commit_uncertain = True
             add_cleanup_note(failure, 'PT-STORAGE: committed snapshot could not be reloaded; '
@@ -200,7 +241,7 @@ class ProjectService:
         from .reports import export_project
 
         self.store._check_open()
-        committed = self.store.load(recover_interrupted=False)
+        committed = self._reloaded(recover_interrupted=False)
         return export_project(committed, format, destination, project_root=self.root, **options)
 
     def close(self) -> None:
@@ -212,7 +253,7 @@ class ProjectService:
         self._check_reconciled()
         # load() may persist interrupted-run recovery; keep the service on the committed snapshot.
         try:
-            self.project = self.store.load()
+            self.project = self._reloaded()
             return self.store.backup(destination)
         except BaseException as failure:
             self._reconcile_save_failure(failure)
@@ -220,6 +261,8 @@ class ProjectService:
 
     @staticmethod
     def _invalidate(candidate: ComparisonProject) -> None:
+        """Call it before the matches change: what is current now gets its functions recorded first."""
+        record_functions(candidate)
         candidate.revision += 1
         for interpretation in candidate.interpretations:
             interpretation.context.stale = True
@@ -332,7 +375,8 @@ class ProjectService:
 
     def superseded_by_import(self) -> SupersededCorrections | None:
         """What applying a new result now would take off the current relations, or None; reads memory only.
-        Finding reviews, notes and correction records are not in it: they stay in the project, marked stale."""
+        Finding reviews, notes and correction records are not in it: they stay in the project, marked stale, and
+        `note_places` says which match, if any, has each note afterwards."""
         from .corrections_exchange import analyst_reviewed
         corrections = sum(match.manual for match in self.project.matches)
         reviewed = sum(map(analyst_reviewed, self.project.matches))
@@ -433,6 +477,8 @@ class ProjectService:
             for finding in owned.findings:
                 finding.stale = True
         candidate.interpretations.append(owned)
+        if owned.context.stale:  # it came late: its functions are those of an earlier revision
+            recover_functions(candidate, self.store)
         self._commit(candidate)
 
     def review_match(self, match_id: str, status: str) -> None:
@@ -493,8 +539,8 @@ class ProjectService:
                                                      **{side: remaining}, quality='manual correction remainder'))
             else:
                 matches.append(match)
-        candidate.matches = matches + [corrected]
         self._invalidate(candidate)
+        candidate.matches = matches + [corrected]
         record = {'previous_matches': previous, 'older_ids': older_ids, 'newer_ids': newer_ids,
                   'category': category, 'reason': reason}
         candidate.annotations.append(AnalystAnnotation(target_id=match_id, kind='match-override',
