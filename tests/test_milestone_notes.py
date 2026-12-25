@@ -56,6 +56,13 @@ def test_counts_results_and_assets(tmp_path):
     assert 'Not implemented or not run: A6 native' in text
 
 
+def test_the_counts_of_the_slices_of_one_suite_are_added(tmp_path):
+    parts = [junit(tmp_path / f'{k}.xml', 10 + k, failures=k, skipped=1) for k in range(3)]
+    text = gen(tmp_path, *(word for part in parts for word in ('--junit', f'windows={part}')),
+               '--result', 'qa-windows=failure')
+    assert 'FAIL: 27 passed, 3 skipped, 3 failed' in text
+
+
 def test_the_setup_installer_is_listed_with_its_digest(tmp_path):
     # Recover the installer receipt from 0bf1f830 without its workflow redesign.
     assets = tmp_path / 'assets'

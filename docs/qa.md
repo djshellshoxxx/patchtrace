@@ -8,6 +8,11 @@ Numbers below are observations on Linux with synthetic or self-made inputs unles
   the sandbox refusal named below. The next commit `62f2aa5c` changes how a Tier R shard stops a command and reads its
   case rows; for it the test files that name Tier R, its CI summary or the process code were run again: every
   test passes. The hosted jobs test the exact head.
+- **Windows job at its limit:** the hosted `qa (windows-latest)` leg of `cc921caa` was cancelled at 120 minutes while the
+  suite was still running; main needs 84 minutes for a smaller suite. The files are now dealt over three Windows jobs
+  (`--suite-slice`). The three slices collect exactly the 28,491 tests of the undivided suite. `qt-gate` no longer reads
+  the test folder once per file argument: 130 arguments collect in 13 s instead of 41 s, with the same tests in the same
+  order.
 - **Main before the change** (`2ba412f4`, same machine): 26458 passed, 5 failed, 83 skipped, 3 xfailed. The failures
   were two test races, two load-sensitive time limits and the sandbox refusal of
   `test_dry_run_with_fake_bundle_proves_denial_and_equal_digest`, which still fails here: this sandbox does not let

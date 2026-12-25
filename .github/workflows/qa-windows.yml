@@ -44,7 +44,8 @@ jobs:
           tests/test_research_qualification_winpairs_integrity.py
           tests/test_research_qualification_winpairs_publication.py
           --junitxml=pair-publication-results.xml
-      - run: python -m pytest -q --junitxml=qa-results.xml
+      # One Windows job does not have the time for the whole suite; qa-windows-suite runs the other slices.
+      - run: python -m pytest -q --suite-slice ${{ runner.os == 'Windows' && '1/3' || '1/1' }} --junitxml=qa-results.xml
       - run: python -m ruff check src tests tools
       - name: BinExport worker memory cap measurement (SPEC-10b U7, non-gating)
         if: runner.os == 'Windows'
@@ -95,6 +96,29 @@ jobs:
             dist/PatchTrace-0.1.0-windows-x64.zip.sha256
             dist/PatchTrace-Windows-x64-Setup.exe
             dist/PatchTrace-Windows-x64-Setup.exe.sha256
+  qa-windows-suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [2/3, 3/3]
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - run: "python -m pip install --only-binary=:all: -e '.[dev,search,rules]'"
+      - run: python -m pytest -q --suite-slice ${{ matrix.slice }} --junitxml=qa-results.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: qa-Windows-suite-${{ strategy.job-index }}
+          path: qa-results.xml
   windows-validate:
     needs: qa
     runs-on: windows-latest
@@ -157,7 +181,7 @@ jobs:
       fail-fast: false
       matrix:
         # One pass of the GUI files takes about 5 minutes on a runner, so 20 repeats of all of them overrun any sane
-        # timeout; the Linux repeat count stays 20 but the files are dealt over four legs.
+        # timeout; the repeat counts stay 20 and 5, but the files are dealt over four Linux and two Windows legs.
         include:
           - os: ubuntu-latest
             repeat: 20
@@ -173,7 +197,10 @@ jobs:
             shard: 4/4
           - os: windows-latest
             repeat: 5
-            shard: 1/1
+            shard: 1/2
+          - os: windows-latest
+            repeat: 5
+            shard: 2/2
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     env:
@@ -283,7 +310,7 @@ jobs:
         run: python tools/release_gate.py --head "$GITHUB_SHA" --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" >> "$GITHUB_OUTPUT"
   release:
     if: (startsWith(github.ref, 'refs/tags/v') || needs.release-gate.outputs.publish == 'true') && !contains(github.event.head_commit.message, '[no release]')
-    needs: [qa, qt-gate, windows-validate, linux-smoke, release-gate]
+    needs: [qa, qa-windows-suite, qt-gate, windows-validate, linux-smoke, release-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -325,6 +352,7 @@ jobs:
           REF_KIND: ${{ startsWith(github.ref, 'refs/tags/') && 'tag' || 'main' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           QA_RESULT: ${{ needs.qa.result }}
+          SUITE_RESULT: ${{ needs.qa-windows-suite.result }}
           SMOKE_RESULT: ${{ needs.linux-smoke.result }}
           GATE_MILESTONES: ${{ needs.release-gate.outputs.milestones }}
           GATE_REASON: ${{ needs.release-gate.outputs.reason }}
@@ -334,6 +362,7 @@ jobs:
           QA_WINDOWS=$(tr -d '[:space:]' < qa-results/qa-Windows/qa-leg-result.txt 2>/dev/null || true)
           QA_LINUX=${QA_LINUX:-$QA_RESULT}
           QA_WINDOWS=${QA_WINDOWS:-$QA_RESULT}
+          if [ "$SUITE_RESULT" != success ]; then QA_WINDOWS=$SUITE_RESULT; fi
           cat > "$RUNNER_TEMP/preamble.md" <<'EOF'
           Windows x64 desktop package. Run the per-user Setup.exe installer or extract the portable ZIP before launching PatchTrace.exe.
           Linux x86-64 package (built on Ubuntu 22.04; smoke-tested on 22.04 and 24.04). Extract the tar.gz and run PatchTrace/PatchTrace.
@@ -346,6 +375,8 @@ jobs:
           python3 src-tree/tools/milestone_notes.py --tag "$TAG" --sha "$GITHUB_SHA" --ref-kind "$REF_KIND" \
             --run-url "$RUN_URL" --run-number "$GITHUB_RUN_NUMBER" --assets release \
             --junit linux=qa-results/qa-Linux/qa-results.xml --junit windows=qa-results/qa-Windows/qa-results.xml \
+            --junit windows=qa-results/qa-Windows-suite-0/qa-results.xml \
+            --junit windows=qa-results/qa-Windows-suite-1/qa-results.xml \
             --result "qa-ubuntu=$QA_LINUX" --result "qa-windows=$QA_WINDOWS" --result "linux-smoke=$SMOKE_RESULT" \
             --preamble "$RUNNER_TEMP/preamble.md" --output "$RUNNER_TEMP/notes.md" \
             || { echo "::warning::milestone_notes failed; using static preamble only"; cp "$RUNNER_TEMP/preamble.md" "$RUNNER_TEMP/notes.md"; }

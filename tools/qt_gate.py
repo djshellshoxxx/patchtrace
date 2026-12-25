@@ -40,7 +40,8 @@ def build_command(files: list[str], repeat: int, python: str = sys.executable) -
         raise ValueError('--repeat must be at least 1')
     if not files:
         raise ValueError('no GUI test files to repeat')
-    return [python, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--keep-duplicates', *(files * repeat)]
+    return [python, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--keep-duplicates', '--listed-files-only',
+            *(files * repeat)]
 
 
 def environment(base: dict[str, str] | None = None) -> dict[str, str]:
