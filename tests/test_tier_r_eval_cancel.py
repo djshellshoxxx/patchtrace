@@ -275,6 +275,25 @@ def test_a_stop_request_during_the_stop_of_a_command_still_kills_it(monkeypatch,
     assert signal.getsignal(signal.SIGTERM) is before
 
 
+@posix_only
+def test_a_stop_request_during_the_start_of_a_command_does_not_lose_it(monkeypatch):
+    """The signal can arrive when only the operating system knows the new process."""
+    children, spawn = [], subprocess.Popen
+
+    def interrupted(*args, **kwargs):
+        children.append(spawn(*args, **kwargs))
+        signal.raise_signal(signal.SIGTERM)
+        return children[0]
+    monkeypatch.setattr(S.subprocess, 'Popen', interrupted)
+    try:
+        with pytest.raises(SystemExit), T.exits_on_sigterm():
+            S.default_runner([sys.executable, '-c', 'import time; time.sleep(60)'], 30, dict(os.environ))
+        assert children[0].returncode is not None and children[0].stdout.closed and children[0].stderr.closed
+    finally:
+        children[0].kill()
+        children[0].wait()
+
+
 SURVIVOR = '''
 import subprocess, sys, time
 print("said", file=sys.stderr, flush=True)

@@ -261,21 +261,25 @@ def default_runner(argv: list[str], timeout: int, env: dict[str, str]) -> tuple[
     stopped takes its engine processes with it, although `run_process` gives each of them a session (or job) of its own."""
     if os.name == 'nt':
         return _run_in_job(argv, timeout, env)
+    child = None
     try:
-        child = subprocess.Popen(argv, cwd=REPO_ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    except OSError as exc:
-        return 127, '', f'cannot start: {exc.strerror or exc}', ''
-    with child:
         try:
-            out, err = child.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return None, '', f'timeout after {timeout}s', _stderr_text(_stop(child))
-        except BaseException:
+            with signals_held():                # a handler that raises before the assignment would lose the process
+                child = subprocess.Popen(argv, cwd=REPO_ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except OSError as exc:
+            return 127, '', f'cannot start: {exc.strerror or exc}', ''
+        out, err = child.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None, '', f'timeout after {timeout}s', _stderr_text(_stop(child))
+    except BaseException:
+        if child is not None:
             _stop(child)
-            raise
-        finally:                                # a further stop request can end `_stop`; `with` would then wait for ever
-            if child.returncode is None:
-                _kill_tree(child)
+        raise
+    finally:
+        if child is not None:
+            with child:                         # closes the pipes, then waits
+                if child.returncode is None:    # a further stop request ended `_stop`
+                    _kill_tree(child)
     return child.returncode, out[-STDOUT_BYTES:].decode('utf-8', 'replace'), None, _stderr_text(err)
 
 
@@ -711,6 +715,8 @@ def load_shards(directory: Path, *, plan: dict | None = None) -> list[dict]:
             raise ShardError(f'{path.name}: shard digest mismatch')
         if path.name != f'shard-{doc["shard"]}.json':
             raise ShardError(f'{path.name}: file name does not match shard index {doc["shard"]}')
+        if not isinstance(doc['cases'], list):
+            raise ShardError(f'{path.name}: damaged case list')
         for row in doc['cases']:
             if not (isinstance(row, dict) and isinstance(row.get('id'), str) and isinstance(row.get('status'), str)
                     and 'reason' in row and isinstance(row['reason'], str | None)):
