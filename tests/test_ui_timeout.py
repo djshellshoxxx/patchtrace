@@ -208,3 +208,70 @@ def test_the_desktop_leaves_the_limit_of_a_bundle_in_force(qtbot, tmp_path, monk
     assert effective_timeout(view.backend_config()) == 14400
     settings.setValue('backend/timeout', 3600)
     assert effective_timeout(view.backend_config()) == 3600
+
+
+def test_automatic_survives_fallback_scope_timeout_and_preserves_unrelated_fallbacks(qtbot, tmp_path, monkeypatch):
+    from dataclasses import replace
+    from pathlib import Path
+
+    from patchtrace.backend import effective_timeout
+
+    monkeypatch.setattr(ui.SetupDialog, 'discover_existing', lambda self: None)
+    monkeypatch.setattr(ui, 'bundle_config', lambda config: replace(config, bundle=True, bundle_timeout_seconds=14400))
+    user_dir, sys_dir = tmp_path / 'user_cfg', tmp_path / 'sys_cfg'
+    user_dir.mkdir()
+    sys_dir.mkdir()
+    org, app = f'PatchTraceTest_{tmp_path.name}', 'TimeoutFallback'
+    prior_user = str(Path(QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, org, app).fileName()).parents[1])
+    prior_sys = str(Path(QSettings(QSettings.Format.IniFormat, QSettings.Scope.SystemScope, org, app).fileName()).parents[1])
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(user_dir))
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.SystemScope, str(sys_dir))
+    try:
+        system_cfg = QSettings(QSettings.Format.IniFormat, QSettings.Scope.SystemScope, org, app)
+        system_cfg.setValue('backend/timeout', 7200)
+        system_cfg.setValue('desktop/unrelated_fallback', 'kept')
+        system_cfg.sync()
+
+        settings = QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, org, app)
+        settings.setValue('backend/timeout', 3600)
+        settings.sync()
+        view = ui.MainWindow(ui.ProjectService.sample(tmp_path / 'case'), settings)
+        qtbot.addWidget(view)
+        assert effective_timeout(view.backend_config()) == 3600
+
+        # Cancel keeps primary 3600 intact.
+        monkeypatch.setattr(ui.SetupDialog, 'exec', lambda _dialog: QDialog.DialogCode.Rejected)
+        view.setup()
+        assert effective_timeout(view.backend_config()) == 3600
+
+        # Choosing Automatic must shadow the SystemScope 7200 fallback so the 14400 bundle limit applies.
+        def choose_automatic(dialog):
+            presets = dialog.timeout_choice.presets
+            presets.activated.emit(presets.findText('Automatic'))
+            return QDialog.DialogCode.Accepted
+
+        monkeypatch.setattr(ui.SetupDialog, 'exec', choose_automatic)
+        view.setup()
+        settings.sync()
+        assert ui.saved_timeout(settings) is None
+        assert effective_timeout(view.backend_config()) == 14400
+        assert settings.value('desktop/unrelated_fallback') == 'kept'
+
+        # Reopening Setup shows Automatic, not the SystemScope 7200 fallback.
+        reopened = ui.SetupDialog(settings, profile_directory=tmp_path / 'profiles')
+        qtbot.addWidget(reopened)
+        assert reopened.timeout_choice.presets.currentText() == 'Automatic'
+        assert reopened.timeout_choice.seconds() is None
+
+        # Explicit numeric choice still overrides both bundle policy and SystemScope fallback.
+        def choose_explicit(dialog):
+            dialog.timeout.setText('3600')
+            return QDialog.DialogCode.Accepted
+
+        monkeypatch.setattr(ui.SetupDialog, 'exec', choose_explicit)
+        view.setup()
+        assert ui.saved_timeout(settings) == 3600
+        assert effective_timeout(view.backend_config()) == 3600
+    finally:
+        QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, prior_user)
+        QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.SystemScope, prior_sys)

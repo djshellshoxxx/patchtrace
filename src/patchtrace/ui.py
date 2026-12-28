@@ -2973,6 +2973,8 @@ class MainWindow(QMainWindow):
         seconds = dialog.timeout_choice.seconds()
         if seconds is None:
             self.settings.remove('backend/timeout')
+            if saved_timeout(self.settings) is not None:
+                self.settings.setValue('backend/timeout', 'auto')
         else:
             self.settings.setValue('backend/timeout', seconds)
         dialog.symbols.save(self.settings)

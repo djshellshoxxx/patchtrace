@@ -163,6 +163,7 @@ def package_source_check(launcher: Sequence[str], scratch: Path, check: Callable
         valid = (child.returncode == 0 and not child.stderr and report['contract'] == 'enrichment-cli/1'
                  and report['command'] == 'package-source' and report['status'] == 'complete'
                  and report['warnings'] == [] and result['signature_state'] == 'signature-unknown'
+                 and result['source_claims'] == []
                  and source.display_name == path.name and source.size == len(fixture)
                  and source.sha256 == hashlib.sha256(fixture).hexdigest() and path.read_bytes() == fixture)
     except (KeyError, OSError, TypeError, ValueError):

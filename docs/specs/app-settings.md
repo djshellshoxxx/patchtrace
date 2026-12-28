@@ -8,7 +8,7 @@ This is the registry of record for user settings that `src/patchtrace` persists,
 
 In scope: the QSettings store `QSettings('PatchTrace', 'PatchTrace')` (`ui.py:1492`), analysis profile files (`profile/1`, `enrichment.md:141-147`), and credentials, which are never persisted (section 7). Out of scope: project data, per-run records (`AnalysisRun.settings`, `backend.py:495-498`), the enrichment cache, and engine-owned directories (`backend.py:227`).
 
-Method: grep of `src/patchtrace` for `settings.value(`, `setValue(`, `_save(`, `QSettings(`, `SETTING_`, `PROFILE_SETTING` and the key prefixes. All QSettings reads and writes are in `ui.py`, `ui_evidence.py`, `ui_series.py`, `ui_engine_setup.py` and `__main__.py:36` (self-test). Other hits are run-record dictionaries (`backend.py`, `reports.py`, `models.py:182`) or docstrings. `enrichment/profiles.py` writes JSON, not QSettings. No settings `remove` or `clear` call exists; `ui.py:3137` is `sync()` only.
+Method: grep of `src/patchtrace` for `settings.value(`, `setValue(`, `_save(`, `QSettings(`, `SETTING_`, `PROFILE_SETTING` and the key prefixes. All QSettings reads and writes are in `ui.py`, `ui_evidence.py`, `ui_series.py`, `ui_engine_setup.py` and `__main__.py:36` (self-test). Other hits are run-record dictionaries (`backend.py`, `reports.py`, `models.py:182`) or docstrings. `enrichment/profiles.py` writes JSON, not QSettings. No global `clear()` call exists; `MainWindow.setup` removes only `backend/timeout` (or writes `'auto'` when a fallback scope supplies a usable value) when the user picks Automatic, and `ui.py` calls `sync()` on close.
 
 ## 1. Inventory as built
 
@@ -23,7 +23,7 @@ Method: grep of `src/patchtrace` for `settings.value(`, `setValue(`, `_save(`, `
 | `backend/allow_symbol_downloads` | bool | `False` | r `ui.py:1018, 2562`; w `ui.py:3054` | POLICY (network consent) |
 | `backend/restrict_env` | bool | `False` | r `ui.py:1021, 2571`; w `ui.py:3051` | POLICY (experimental) |
 | `backend/env_passthrough` | string, comma or semicolon separated names | `""` | r `ui.py:1023, 2572`; w `ui.py:3052` | POLICY (names only) |
-| `backend/timeout` | int seconds, 10 to 86400, or absent | absent: the bundle policy, else 3600 | r `saved_timeout` in `ui.py`; w `MainWindow.setup`, which removes the key for Automatic | POLICY |
+| `backend/timeout` | int seconds, 10 to 86400, absent, or `'auto'` sentinel | absent / `'auto'`: the bundle policy, else 3600 | r `saved_timeout` in `ui.py`; w `MainWindow.setup` (removes key for Automatic, or writes `'auto'` when shadowing a fallback scope) | POLICY |
 | `desktop/font_size` | int points, 8 to 28 | `11` | r `ui.py:1032, 3123`; w `ui.py:3055` | UI |
 | `desktop/sync` | bool | `True` | r `ui.py:1039, 3124`; w `ui.py:3057, 3135` | UI |
 | `desktop/geometry` | QByteArray | unset | r `ui.py:3106`; w `ui.py:3132` | UI (layout) |
@@ -67,7 +67,7 @@ D5. A stored path is a hint. It is probed before use (`ui_engine_setup.py:615-61
 
 ## 4. Reset to defaults
 
-R1. As built there is no reset. No settings removal or clear call exists. The only `reset` hits are Qt model resets (`ui_evidence.py:202-213`; `ui_series.py:110-142`).
+R1. As built there is no global reset or `clear()` call; only `backend/timeout` is removed (or set to `'auto'` when a fallback scope supplies a usable value) when the user explicitly selects Automatic in Setup. The only `reset` hits are Qt model resets (`ui_evidence.py:202-213`; `ui_series.py:110-142`).
 R2. `[proposal]` `Setup > Reset preferences` opens a confirmation that lists the keys. It calls `remove(key)` for each registered key, never `clear()`, so keys written by a newer build survive a downgrade. It clears the `recent/*` keys too. It never touches profile files, because nothing is deleted automatically (`docs/plans/program-e-research-brief.md:9`, analyst control).
 R3. `[proposal]` `View > Reset panel layout` removes `layout/*` only (`GUI-integration-plan.md:208`).
 R4. Reset cannot expose a credential, because none is persisted (section 7).

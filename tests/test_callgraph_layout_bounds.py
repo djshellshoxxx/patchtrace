@@ -182,3 +182,54 @@ def test_layout_leaves_the_collector_as_it_found_it(enabled, outcome):
         assert gc.isenabled() is enabled
     finally:
         (gc.enable if was else gc.disable)()
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+@pytest.mark.parametrize('first_leaves_first', [True, False])
+def test_gc_paused_overlapping_threads_restore_initial_state(enabled, first_leaves_first):
+    import threading
+
+    from patchtrace.gc_pause import gc_paused
+
+    was = gc.isenabled()
+    entered_a, entered_b = threading.Event(), threading.Event()
+    leave_a, leave_b = threading.Event(), threading.Event()
+    exited_a, exited_b = threading.Event(), threading.Event()
+    states = {}
+
+    def worker(name, entered, leave, exited):
+        with gc_paused():
+            states[f'{name}_in'] = gc.isenabled()
+            entered.set()
+            assert leave.wait(3.0)
+        exited.set()
+
+    try:
+        (gc.enable if enabled else gc.disable)()
+        ta = threading.Thread(target=worker, args=('a', entered_a, leave_a, exited_a))
+        tb = threading.Thread(target=worker, args=('b', entered_b, leave_b, exited_b))
+        ta.start()
+        assert entered_a.wait(3.0)
+        tb.start()
+        assert entered_b.wait(3.0)
+        assert not gc.isenabled()
+        if first_leaves_first:
+            leave_a.set()
+            assert exited_a.wait(3.0)
+            assert not gc.isenabled()
+            leave_b.set()
+            assert exited_b.wait(3.0)
+        else:
+            leave_b.set()
+            assert exited_b.wait(3.0)
+            assert not gc.isenabled()
+            leave_a.set()
+            assert exited_a.wait(3.0)
+        ta.join(3.0)
+        tb.join(3.0)
+        assert states == {'a_in': False, 'b_in': False}
+        assert gc.isenabled() is enabled
+    finally:
+        leave_a.set()
+        leave_b.set()
+        (gc.enable if was else gc.disable)()

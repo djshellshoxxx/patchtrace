@@ -327,7 +327,8 @@ def test_native_missing_linked_and_busy_sources_say_why(tmp_path, capsys):
     assert cli.main(['package-source', str(held)]) == 0
 
 
-@pytest.mark.parametrize('fault', ['none', 'digest', 'no-signature', 'renamed', 'warnings', 'stderr', 'mutated'])
+@pytest.mark.parametrize('fault', ['none', 'digest', 'no-signature', 'missing-claims', 'nonempty-claims',
+                                   'renamed', 'warnings', 'stderr', 'mutated'])
 def test_frozen_source_smoke_requires_complete_unchanged_fixture(tmp_path, monkeypatch, fault):
     from types import SimpleNamespace
 
@@ -343,6 +344,10 @@ def test_frozen_source_smoke_requires_complete_unchanged_fixture(tmp_path, monke
             result['sha256'] = 'b' * 64
         if fault == 'no-signature':
             del result['signature_state']
+        if fault == 'missing-claims':
+            del result['source_claims']
+        if fault == 'nonempty-claims':
+            result['source_claims'] = ['authored claim']
         if fault == 'renamed':
             result['display_name'] = 'other.cab'
         if fault == 'mutated':
