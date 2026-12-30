@@ -62,8 +62,8 @@ class PairMap:
         opinions = self._extra.get((side, label), [])
         if not tied:
             return self._untied(side, label, opinions)
-        if self.names.several(side, label) and not self.names.has(side, label):
-            # Several records: a correction of one or an engine that names functions tells none apart.
+        if self.names.several_records(side, label):
+            # A correction of one or an engine that names functions tells none apart.
             return Pairing(kind='many', engines=tuple(opinions)) if opinions else UNKNOWN
         primary = self._ghidriff(side, label)
         if primary.via == 'manual' or not opinions:

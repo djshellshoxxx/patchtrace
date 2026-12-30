@@ -5,15 +5,21 @@ from dataclasses import dataclass
 
 from ..enrichment.identity import domain_id
 from .contracts import GraphNode, NodeFlag, NodeKind, NodeTier, NodeVia, Side
-from .labels import default_address, parse_external, split_count_suffix, thunk_target
-from .project_input import SHARED_NAME, Entry, ProjectInput, SharedNames
+from .labels import (
+    default_address,
+    is_default_name,
+    is_import_label,
+    parse_external,
+    split_count_suffix,
+    thunk_target,
+)
+from .project_input import SHARED_NAME, SHARED_RECORDS, Entry, ProjectInput, SharedNames
 from .text import sanitize
 
 MAX_CANDIDATES = 20
 OTHER_FUNCTION = 'possibly another function of the same name'
-_LIBRARY_EXTENSIONS = ('.dll', '.drv', '.sys', '.exe', '.ocx', '.so')
-_EXTERNAL_PREFIX = 'EXTERNAL:'
 _UNRESOLVED = 'not-in-emitted-or-matched-sets'
+_MANY_PAIRS = 'the name pairs with several functions of the other build'
 
 
 def _safe_key(text: str) -> str:
@@ -81,7 +87,8 @@ class Resolver:
         records = self._records.get(label, [])
         if len(records) > 1:
             ids = sorted(e.function_id for e in records)
-            return _Hit('ambiguous', label, 'emitted-record', 'record', candidates=tuple(ids[:MAX_CANDIDATES]))
+            return _Hit('ambiguous', label, 'emitted-record', 'record', candidates=tuple(ids[:MAX_CANDIDATES]),
+                        reason=SHARED_RECORDS)
         if records:
             entry = records[0]
             if entry.external:
@@ -90,7 +97,7 @@ class Resolver:
                 return _Hit('ambiguous', label, 'emitted-record', 'record',
                             candidates=(entry.function_id, OTHER_FUNCTION), reason=SHARED_NAME)
             return _Hit('function', label, 'emitted-record', 'record', entry, entry.address)
-        if self._looks_external(label):
+        if is_import_label(label):
             return _Hit('external', self._external_key(label), 'external', 'label', flags=('import',))
         partners = self._names.get(label)
         if partners:
@@ -103,15 +110,10 @@ class Resolver:
     @staticmethod
     def _paired(label: str, via: NodeVia, partners: list[str], address: int | None) -> _Hit:
         if len(partners) > 1:
-            return _Hit('ambiguous', label, via, 'pairing', candidates=tuple(sorted(partners)[:MAX_CANDIDATES]))
+            reason = _MANY_PAIRS if is_default_name(label) else SHARED_NAME
+            return _Hit('ambiguous', label, via, 'pairing', candidates=tuple(sorted(partners)[:MAX_CANDIDATES]),
+                        reason=reason)
         return _Hit('paired-unchanged', label, via, 'pairing', address=address)
-
-    @staticmethod
-    def _looks_external(label: str) -> bool:
-        if label.startswith(_EXTERNAL_PREFIX):
-            return True
-        library, sep, _ = label.partition('::')
-        return bool(sep) and parse_external(label) is not None and library.strip().lower().endswith(_LIBRARY_EXTENSIONS)
 
     @staticmethod
     def _external_key(label: str) -> str:

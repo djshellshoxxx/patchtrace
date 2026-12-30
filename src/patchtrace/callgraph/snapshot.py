@@ -17,7 +17,8 @@ from .text import sanitize
 MAX_CLAIMS = 250_000  # GL-01
 # 2: a name that several functions can have is tied to a record only by its own lists
 # 3: a caller whose own name is shared ties no such name; a call change needs a pair that both ends agree on
-ALGO = 'callgraph/3'
+# 4: nor does one that only the raw pairs show; a hub is one function, and such a name is never only noise
+ALGO = 'callgraph/4'
 SIDES: tuple[Side, ...] = ('older', 'newer')
 
 

@@ -65,8 +65,9 @@ def signals_for(delta: CallDelta) -> tuple[GraphSignal, ...]:
     changed = [c for c in delta.changes if c.cls != 'same-link']
     out: list[GraphSignal] = []
     if delta.downgrade == 'hub-only':
-        out.append(_signal('hub-only', f'Only hub calls changed: {_names(c.newer_label or c.older_label for c in changed)}',
-                           delta.newer_function_id))
+        unclear = ' or cannot be compared' if any(c.cls == 'cannot-determine' for c in changed) else ''
+        names = _names(c.newer_label or c.older_label for c in changed)
+        out.append(_signal('hub-only', f'Only hub calls changed{unclear}: {names}', delta.newer_function_id))
     else:
         out.extend(_change_signals(delta, changed))
     if delta.callers_listed_newer != delta.callers_listed_older:

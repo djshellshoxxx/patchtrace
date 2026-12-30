@@ -9,6 +9,7 @@ from ..models import ComparisonProject
 from .apis import api_hits
 from .contracts import GraphNode, Pairing, Side
 from .contracts_delta import MAX_CHANGES, ApiHintPort, CallDelta, CalleeChange, ChangeClass, Downgrade
+from .labels import is_default_name
 from .limits import CANCEL_CLAIM_INTERVAL, CancelCheck, GraphError
 from .noise import DEFAULT_HUBS, HubRegistry, hub_flags
 from .project_input import SHARED_NAME, Entry
@@ -77,8 +78,17 @@ def _flags(pair: _Pair, side: Side, label: str, found: tuple[int, GraphNode] | N
             flags.append('newly-imported')
     if 'thunk-suspect' in node.flags:
         flags.append('thunk-suspect')
-    flags.extend(hub_flags(pair.ctx.registry, label, pair.snap.side(side).graph.in_degree(position)))
+    fan_in = pair.snap.side(side).graph.in_degree(position) if _one_function(pair, label, node) else 0
+    flags.extend(hub_flags(pair.ctx.registry, label, fan_in))
     return tuple(flags)
+
+
+def _one_function(pair: _Pair, label: str, node: GraphNode) -> bool:
+    """Whether the callers of a node are those of one function. A node stands for a name, so it can hold the callers
+    of several functions; then their sum makes none of them a hub."""
+    if node.kind == 'external' or is_default_name(label):
+        return True
+    return node.kind in {'function', 'paired-unchanged'} and not pair.snap.pairs.names.unknown(label)
 
 
 def _change(pair: _Pair, cls: ChangeClass, older: str | None, newer: str | None, pairing: Pairing,
@@ -160,11 +170,11 @@ def _new_changes(pair: _Pair, old: set[str], new: list[str], covered: set[str]) 
 
 
 def _shares_names(pair: _Pair) -> bool:
-    """Whether a compared name can mean several functions. A list holds such a name once, however many of them
-    are called, so nothing says that the calls are the same or that only some of them changed."""
+    """Whether a compared name can mean several functions. The name is compared once, however many of them are
+    called, so nothing says that the calls are the same or that only some of them changed."""
     names = pair.snap.pairs.names
-    return (any(names.several('older', label) for label in pair.older.callees)
-            or any(names.several('newer', label) for label in pair.newer.callees))
+    lists: tuple[tuple[Side, Entry], ...] = (('older', pair.older), ('newer', pair.newer))
+    return any(names.several(side, label) or names.unknown(label) for side, entry in lists for label in entry.callees)
 
 
 def _downgrade(changes: list[CalleeChange], diff_types: tuple[str, ...]) -> Downgrade:
