@@ -4,6 +4,7 @@ Synthetic projects only; real SQLite files, threads and one real process that en
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import sqlite3
@@ -229,7 +230,7 @@ def test_a_stop_after_publication_completes_the_copy_and_deletes_nothing(service
         assert _live(reopened) == seen.rows
 
 
-@pytest.mark.parametrize('failure', ['corrupt copy', 'error', 'no backups folder', 'no space'])
+@pytest.mark.parametrize('failure', ['corrupt copy', 'error', 'no backups folder', 'no space', 'no flush'])
 def test_without_a_verified_copy_the_save_stands_and_every_row_stays(service, monkeypatch, caplog, failure):
     seen = Seen(service)
     attempts = []
@@ -247,6 +248,10 @@ def test_without_a_verified_copy_the_save_stands_and_every_row_stays(service, mo
     monkeypatch.setattr(verified_backup, '_after_copy', after)
     if failure == 'no backups folder':
         (service.root / 'backups').write_text('not a directory', encoding='utf-8')
+    if failure == 'no flush':
+        def refused(_descriptor):
+            raise OSError(28, 'No space left on device')
+        monkeypatch.setattr(os, 'fsync', refused)
     with caplog.at_level('WARNING'):
         for number in range(6):
             seen.save(f'n{number}')
@@ -332,6 +337,97 @@ def test_a_save_right_after_the_copy_makes_another_one(service, monkeypatch):
     backup, = _backups(service.root)
     assert parts == [set(seen.rows) - {max(seen.rows)}, set(seen.rows)] and _rows(backup) == seen.rows
     assert len(_live(service)) == 3 and not service.store._pruner.blocked
+
+
+def test_saves_go_on_while_the_copy_is_flushed_to_the_disk(service, monkeypatch):
+    """SQLite flushed the whole copy in the last step of it, with its lock on the project still held. On a slow
+    disk that takes seconds: a save in that time froze the window, or was refused after its timeout."""
+    seen = Seen(service)
+    entered, release, flush = threading.Event(), threading.Event(), os.fsync
+
+    def slow_disk(descriptor):
+        if threading.current_thread() is service.store._pruner._thread:
+            entered.set()
+            assert release.wait(WAIT)
+        flush(descriptor)
+    monkeypatch.setattr(os, 'fsync', slow_disk)
+    waited = []
+    monkeypatch.setattr(service.store._pruner, '_waiting',
+                        lambda: waited.append(1) or contextlib.nullcontext())
+    for number in range(3):
+        seen.save(f'n{number}')
+    try:
+        assert entered.wait(WAIT)
+        flushed, = (part.read_bytes() for part in _parts(service.root))
+        service.store.connection.execute('PRAGMA busy_timeout=0')  # any lock of the thread refuses the save
+        for number in range(history_prune.OVERTAKEN + 2):
+            seen.save(f'meanwhile {number}')
+        assert waited == [] and service.store.load().name == f'meanwhile {number}'
+        assert _backups(service.root) == [] and _live(service) == seen.rows  # not trusted before the flush
+    finally:
+        service.store.connection.execute('PRAGMA busy_timeout=5000')
+        release.set()
+    _settled(service)
+    backup, = _backups(service.root)
+    assert backup.read_bytes() == flushed and _parts(service.root) == []
+    assert len(_live(service)) == 3
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='only Linux can flush a part of a file')
+def test_the_flush_leaves_the_disk_to_others_in_between_and_can_be_stopped(service, monkeypatch):
+    """A slow disk that has the whole copy to write keeps every save waiting, although nothing is locked."""
+    path = verified_backup.write_verified_backup(service.root, service.store.connection, history_prune.LABEL)
+    monkeypatch.setattr(verified_backup, '_FLUSH_BYTES', 4096)
+    pieces, done, fsync, sleep = path.stat().st_size // 4096, [], os.fsync, time.sleep
+    writer = verified_backup._range_writer()
+    monkeypatch.setattr(verified_backup, '_range_writer', lambda: lambda descriptor, start, size: (
+        done.append(start), sleep(0.002), writer(descriptor, start, size))[2])
+    monkeypatch.setattr(time, 'sleep', lambda seconds: done.append(seconds >= 0.002))
+    monkeypatch.setattr(os, 'fsync', lambda descriptor: done.append('fsync') or fsync(descriptor))
+    verified_backup._flush(path, lambda: None)
+    assert pieces >= 3 and done == [
+        each for start in range(pieces) for each in (start * 4096, True)] + ['fsync', 'fsync']  # file, folder
+
+    class Stop(Exception):
+        pass
+
+    def stop():
+        if len(done) >= 4:
+            raise Stop
+    done.clear()
+    with pytest.raises(Stop):
+        verified_backup._flush(path, stop)
+    assert done == [0, True, 4096, True]
+    for unavailable in (None, lambda *_: -1):  # then `fsync` does all of it
+        done.clear()
+        monkeypatch.setattr(verified_backup, '_range_writer', lambda answer=unavailable: answer)
+        verified_backup._flush(path, lambda: None)
+        assert done == ['fsync', 'fsync']
+
+
+@pytest.mark.parametrize('beside', [True, False])
+def test_the_copy_beside_the_owner_is_not_flushed_under_the_lock(service, monkeypatch, beside):
+    """Python cannot see SQLite flush, but it can ask the connection that writes the copy whether it will."""
+    flushes = []
+
+    class Asked(sqlite3.Connection):
+        def close(self):
+            flushes.append(self.execute('PRAGMA synchronous').fetchone()[0] != 0)
+            super().close()
+    module = types.SimpleNamespace(**vars(sqlite3))
+    module.connect = functools.partial(sqlite3.connect, factory=Asked)
+    explicit, flush = [], os.fsync
+    monkeypatch.setattr(os, 'fsync', lambda descriptor: explicit.append(descriptor) or flush(descriptor))
+    copy = verified_backup._copy
+
+    def only_the_copy(source, part):
+        with monkeypatch.context() as patch:
+            patch.setattr(verified_backup, 'sqlite3', module)
+            copy(source, part)
+    monkeypatch.setattr(verified_backup, '_copy', only_the_copy)
+    with verified_backup.beside_the_owner((lambda: None) if beside else None):
+        verified_backup.write_verified_backup(service.root, service.store.connection, history_prune.LABEL)
+    assert flushes == [not beside] and bool(explicit) is beside  # one of the two, never none
 
 
 def test_a_long_reader_only_postpones_the_deletion_and_blocks_no_read_of_the_owner(service, monkeypatch):

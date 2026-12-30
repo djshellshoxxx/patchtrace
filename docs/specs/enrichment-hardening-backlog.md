@@ -277,23 +277,33 @@ A full history makes the owner of a project pay on every save: the first time fo
 later for a fresh hash of that copy. A command that ends with its save keeps doing both itself, as specified above. The
 desktop saves on its window thread. After it has adopted a project it calls `ProjectStore.prune_in_background()`, and
 from then on a save does not apply the bound itself: after the commit it asks `history_prune.HistoryPruner`, which owns
-one thread that lives only while there is something to check. A save can still wait for this thread in two cases, both
-limited: for one deletion, and for the rest of a copy ("The owner comes first").
+one thread that lives only while there is something to check. A save can still wait for this thread: for one read of a
+row, one part of a copy or one deletion, and in one case for the rest of a copy ("The owner comes first").
 
 - **Same bound, same rule.** Both ways use one function, `history_prune.excess`: 100 rows, 512 MiB, never the current
   snapshot or the newest row of a revision. No deletion without a trusted backup, whose complete bytes are hashed again
   right before (issue #121). No schema change, no other storage format.
 - **Own connections.** The thread lists and copies through a read-only connection. It copies 1,024 pages at a time and
-  holds no lock in between, so a save commits in the middle of a copy. SQLite then starts the copy again, and the copy is
-  always one state of the database. Right after the copy, it and the live database must give the same answers to the
-  identity queries; if a save came in between, the copy is made again. A second connection deletes, one row per
-  transaction, oldest first. It waits up to 5 seconds for a transaction of the owner to end. For a long reader it waits a
-  tenth of a second, tries again for a few seconds, then leaves the rows to the next save.
+  holds no lock on the project in between, so a save commits in the middle of a copy. SQLite then starts the copy again,
+  and the copy is always one state of the database. Right after the copy, it and the live database must give the same
+  answers to the identity queries; if a save came in between, the copy is made again. A second connection deletes, one row
+  per transaction, oldest first. It waits up to 5 seconds for a transaction of the owner to end. For a long reader it
+  waits a tenth of a second, tries again for a few seconds, then leaves the rows to the next save.
+- **On the disk before anything is deleted, but not under the lock** (2026-12-30). SQLite ends a copy with the flush of
+  the whole file and lets go of the project only after that. On a slow disk a save in that time waited for seconds, or
+  was refused after its 5 seconds. So SQLite flushes nothing here (`synchronous=OFF` for the connection that writes the
+  copy). The thread flushes the file, and on POSIX its folder entry, when the copy is made and no lock is held: before
+  the copy is hashed and checked, and so before it has its final name or a row is deleted. A copy that cannot be flushed
+  is a failed backup. Nothing is locked then, but the disk is shared: with writes limited to 100 MB/s, a save during one
+  flush of the whole file still waited for most of it. On Linux the thread therefore writes 4 MiB at a time
+  (`sync_file_range`) and pauses after each for as long as that took, at most half a second; the `fsync` at the end
+  decides. Windows gets one flush of the file, and what that means for a save on a slow disk is not measured. A backup
+  made inside a save, or by a command, is flushed by SQLite as before.
 - **The owner comes first.** Everything PatchTrace writes to a project while it is open goes through the owner's
   connection, and that connection looks for a free lock only every tenth of a second. So the thread holds no lock for
   0.15 seconds after each deletion, and a write or read of the owner waits for one deletion, not for all of them. A
   commit during a copy starts the copy again. After three saves during one copy (`OVERTAKEN`) the next save waits until
-  that copy is made, or has failed; the checks after it read only the copy and hold nobody up. The window says so in its
+  that copy is made, or has failed; the flush and the checks after it need only the copy. The window says so in its
   status bar before it stops answering (`prune_in_background(waiting)`).
 - **No evidence changes.** The thread writes to `history` only. SQLite reports its commits to the owner's connection like
   those of anybody else, so a reader there must look at its own rows before it takes a commit for a changed source, as
@@ -304,10 +314,10 @@ limited: for one deletion, and for the rest of a copy ("The owner comes first").
 - **Between the hash and the last deletion.** With the pauses many deletions take a while. Before each one the backup must
   still have the identity, size and times it had when its bytes were hashed. If not, the remaining rows wait for the next
   save, which starts with the full check again.
-- **Stop.** `ProjectStore.close` ends the thread before it closes the database and releases the project lock. A copy
-  under way is dropped and its staging file removed; a copy already published is completed. Neither deletes a row, and
-  closing does not make up for it: the next save after the project is opened again does. A crash can leave a staging file,
-  which is never trusted.
+- **Stop.** `ProjectStore.close` ends the thread before it closes the database and releases the project lock. It waits
+  for the part the thread is at: of a copy, a flush, a hash or a check, or one deletion. Only on Linux does the flush have parts. A copy under way is dropped and its staging file removed; a
+  copy already published is completed. Neither deletes a row, and closing does not make up for it: the next save after
+  the project is opened again does. A crash can leave a staging file, which is never trusted.
 - **Failure.** As above: the save stands, every row stays, one warning is logged and the session makes no second copy. A
   stop, or a database that is busy, is no failure.
 - **Consequence.** Until the thread is done the history holds more than the bound: the rows that were too many when the
@@ -316,7 +326,7 @@ limited: for one deletion, and for the rest of a copy ("The owner comes first").
   every save, as without this thread.
 
 Tests: `tests/test_history_prune_background.py`, with real files, threads and a process that ends in the middle of the
-copy, of its publication and of the deletions. `tests/test_search_wiring.py` and `tests/test_search_wiring_boundaries.py`
+copy, of its publication and of the deletions; saves while the flush is held. `tests/test_search_wiring.py` and `tests/test_search_wiring_boundaries.py`
 capture and search while rows are deleted.
 
 ## H7 default-isolation recovery amendment — 2026-11-29

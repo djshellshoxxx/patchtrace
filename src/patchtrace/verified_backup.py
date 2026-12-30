@@ -15,7 +15,9 @@ metadata after an edit cannot retain trust. SQLite checks run once per verified 
 The cache is shared between threads (a worker may verify; the owner re-hashes before deletion).
 
 A thread that works beside the owner of the project (`history_prune.py`) does so inside `beside_the_owner`: it can be
-stopped, and the owner can commit while it copies. What makes a backup trusted is the same.
+stopped, and the owner can commit while it copies. What makes a backup trusted is the same. SQLite ends a copy
+with the flush of the whole file, and lets go of the source only after that. So beside the owner this module
+flushes the file itself, when no lock is held any more and before the first check.
 
 Pure stdlib plus `ingestion.safe_path`; no Qt. Errors are `BackupError` (a `ValueError` whose message
 starts with `PT-STORAGE:`); callers keep every row when they see one.
@@ -27,8 +29,10 @@ import hashlib
 import os
 import sqlite3
 import stat
+import sys
 import tempfile
 import threading
+import time
 from bisect import bisect_left
 from collections.abc import Callable, Iterator, Sequence
 from contextvars import ContextVar
@@ -57,7 +61,8 @@ class _Facts:
 
 
 _STEP: ContextVar[Callable[[], None] | None] = ContextVar('patchtrace_backup_step', default=None)
-_COPY_PAGES = 1024  # 4 MiB with SQLite's default page: a few milliseconds for which a commit of the owner waits
+_COPY_PAGES = 1024  # 4 MiB with SQLite's default page; a commit of the owner waits while they are copied
+_FLUSH_BYTES = 4 * 1024 * 1024
 _CHECK_EVERY = 100_000  # SQLite virtual machine steps
 
 
@@ -297,9 +302,50 @@ def _copy(source: sqlite3.Connection, part: Path) -> None:
         if step is None:
             source.backup(copy)
         else:
+            copy.execute('PRAGMA synchronous=OFF')  # `_flush` does it, without a lock on the source
             source.backup(copy, pages=_COPY_PAGES, progress=lambda *_: step(), sleep=0.05)
     finally:
         copy.close()
+
+
+def _range_writer() -> Callable[[int, int, int], int] | None:
+    """Linux can bring a part of a file to the disk: (descriptor, start, bytes) -> 0, or another number if not."""
+    if sys.platform != 'linux':
+        return None
+    import ctypes
+
+    try:
+        write = ctypes.CDLL(None).sync_file_range
+    except AttributeError:
+        return None
+    write.argtypes = (ctypes.c_int, ctypes.c_int64, ctypes.c_int64, ctypes.c_uint)
+    write.restype = ctypes.c_int
+    return lambda descriptor, start, size: write(descriptor, start, size, 7)  # wait before, write, wait after
+
+
+def _flush(part: Path, step: Callable[[], None]) -> None:
+    """Bring the copy to the disk, which SQLite was told to leave out: a deletion may follow.
+
+    Only the answer of `fsync` counts. Before it Linux writes the file in pieces, with a pause as long as each one
+    took: a slow disk that has the whole copy to write keeps a save waiting, although nothing is locked. The pieces
+    have a descriptor of their own, because a failed write is reported once to each."""
+    with open(part, 'rb+') as copied, open(part, 'rb') as pieces:
+        write = _range_writer()
+        for start in range(0, os.fstat(copied.fileno()).st_size, _FLUSH_BYTES):
+            step()
+            began = time.monotonic()
+            if write is None or write(pieces.fileno(), start, _FLUSH_BYTES) != 0:
+                break
+            time.sleep(min(time.monotonic() - began, 0.5))  # no longer, because a stop waits for it
+        step()
+        os.fsync(copied.fileno())
+    if os.name == 'posix':
+        with contextlib.suppress(OSError):  # its name, too; SQLite also goes on where that is impossible
+            folder = os.open(part.parent, os.O_RDONLY)
+            try:
+                os.fsync(folder)
+            finally:
+                os.close(folder)
 
 
 def _copy_of_one_state(source: sqlite3.Connection, part: Path, queries: Sequence[str],
@@ -319,9 +365,11 @@ def _copy_of_one_state(source: sqlite3.Connection, part: Path, queries: Sequence
 def write_verified_backup(root: Path, connection: sqlite3.Connection, label: str, *, compare: Sequence[str] = (),
                           copying: Callable[[], contextlib.AbstractContextManager] = contextlib.nullcontext) -> Path:
     """Copy `connection` into a new backup and verify it on a re-opened read-only connection. `copying` is entered for
-    as long as a commit of somebody else makes the copy start again; the checks after it read only the copy."""
+    as long as a commit of somebody else makes the copy start again; the flush and the checks after it need only
+    the copy."""
     root = Path(root)
     queries = (SNAPSHOT_SHA, *compare)
+    step = _STEP.get()
     try:
         directory = safe_path(root, BACKUP_DIR)
         directory.mkdir(exist_ok=True)
@@ -344,6 +392,8 @@ def write_verified_backup(root: Path, connection: sqlite3.Connection, label: str
             os.close(descriptor)
         with copying():
             expected = _copy_of_one_state(connection, part, queries, expected)
+        if step is not None:
+            _flush(part, step)
         _after_copy(part)
         checked = _fingerprint(part)
         if checked is None:
