@@ -217,6 +217,7 @@ class PeTables:
     code_loader: Callable[[int, int], bytes | None] | None = None      # (rva, length) -> the bytes of the file
     slot_loader: Callable[[], Mapping[int, str]] | None = None      # RVA of an import slot -> `<dll>!<name>`
     pad_loader: Callable[[Primary], Sequence[int]] | None = None    # the landing pads of a GCC/LLVM function
+    prefix_loader: Callable[[int, int], bytes] | None = None    # `code_loader`: what the file has of them
     _slots: Mapping[int, str] | None = field(default=None, init=False, repr=False)
     _starts: list[int] = field(default_factory=list, init=False, repr=False)
 
@@ -233,6 +234,12 @@ class PeTables:
     def is_executable(self, rva: int) -> bool:
         section = self.section_of(rva)
         return bool(section and section.executable)
+
+    def in_range_of(self, entry: int, rva: int) -> bool:
+        """Whether `rva` lies in the .pdata range of the function at `entry`."""
+        primary = self.primaries.get(entry)
+        spans = () if primary is None else ((primary.begin, primary.end), *primary.chunks)
+        return any(low <= rva < high for low, high in spans)
 
     def reloc_in(self, low: int, high: int) -> bool:
         return _any_in(self.relocs, low, high)
@@ -660,6 +667,7 @@ def read_pe_tables(reader: VerifiedArtifactReader) -> PeTables:
     sections = _parse_sections(overview)
     tables = PeTables(image_base=overview.image_base, size_of_image=overview.size_of_image, sections=sections)
     rva_reader = _Rva(reader, overview.section_map())
+    tables.prefix_loader = rva_reader.read_prefix
     entries = _read_runtime_functions(rva_reader, overview.directory('Exception'), sections, tables)
     if entries:
         _resolve_chains(rva_reader, entries, tables)

@@ -27,8 +27,8 @@ MODULES = (
     'facts.fnview', 'facts.irchannels', 'facts.layout', 'facts.operands', 'facts.pseudo', 'facts.refacts',
     'facts.trace', 'facts.verdict', 'fusion', 'fusion.arbiter', 'fusion.components', 'ir', 'ir.cfg', 'ir.features',
     'ir.ingest', 'ir.ins', 'ir.ladder_port', 'ir.lsda', 'ir.mdindex', 'ir.operands', 'ir.pe_tables',
-    'ir.place', 'ir.reader', 'ir.records', 'ir.schema', 'keys', 'ladder', 'ladder.assign', 'ladder.blocking',
-    'ladder.engine',
+    'ir.place', 'ir.reader', 'ir.records', 'ir.schema', 'ir.switches', 'keys', 'ladder', 'ladder.assign',
+    'ladder.blocking', 'ladder.engine',
     'ladder.groups', 'ladder.passes', 'ladder.passspec', 'ladder.ports', 'ladder.propagate', 'ladder.residual',
     'ladder.side', 'ladder.state', 'ladder.types', 'limits', 'pair_text', 'panel', 'pipeline', 'read_model', 'read_text', 'registry',
     'sources', 'sources.diaphora', 'sources.ghidriff', 'sources.ladder', 'sources.manual', 'sources.secondary', 'store', 'worker')

@@ -284,6 +284,41 @@ def e_load_tab(rva, r, reg, base, index, table):
                  'MOV', FALL, f'MOV {reg},dword ptr [{base} + {index}*0x4 + {_va(target)}]', data=target)
 
 
+def e_load_rel(rva, r, reg, base, index, scale=4):
+    """MOVSXD reg64, dword ptr [base64 + index64*4]: the offset of a case from its table (GCC, LLVM)."""
+    raw = bytes((0x48, 0x63, 0x04 | R64[reg] << 3, scale.bit_length() - 1 << 6 | R64[index] << 3 | R64[base]))
+    return _insn(raw, 'f8ffc700', [
+        [OPT_REG, '00003800', [['reg', reg]], []],
+        [OPT_DYN, '000000ff', [['reg', base], ['reg', index], ['scalar', scale]], []]],
+                 'MOVSXD', FALL, f'MOVSXD {reg},dword ptr [{base} + {index}*0x{scale:x}]')
+
+
+def e_load_byte_tab(rva, r, reg, base, index, table):
+    """MOVZX reg32, byte ptr [base64 + index64 + table_rva]: the byte table of a two-level switch (MSVC),
+    without a reference."""
+    target = r(table)
+    raw = bytes((0x0F, 0xB6, 0x84 | R32[reg] << 3, R64[index] << 3 | R64[base])) + _dword(target)
+    return _insn(raw, 'ffffc70000000000', [
+        [OPT_REG, '0000380000000000', [['reg', reg]], []],
+        [OPT_DYN, '000000ffffffffff', [['reg', base], ['reg', index], ['scalar', 1], ['scalar', target]],
+         []]],
+        'MOVZX', FALL, f'MOVZX {reg},byte ptr [{base} + {index}*0x1 + 0x{target:x}]')
+
+
+def e_add_rr64(rva, r, dst, src):
+    raw = bytes((0x48, 0x01, 0xC0 | R64[src] << 3 | R64[dst]))
+    return _insn(raw, 'f8ffc0', [[OPT_REG, '000007', [['reg', dst]], []],
+                                 [OPT_REG, '000038', [['reg', src]], []]], 'ADD', FALL, f'ADD {dst},{src}')
+
+
+def e_switch_mem(rva, r, base, index, labels):
+    """JMP qword ptr [base64 + index64*8]: a table of absolute addresses."""
+    raw = bytes((0xFF, 0x24, 0xC0 | R64[index] << 3 | R64[base]))
+    return _insn(raw, 'ffff00', [[OPT_DYN, '0000ff', [['reg', base], ['reg', index], ['scalar', 8]], []]],
+                 'JMP', COMPUTED_JUMP, f'JMP qword ptr [{base} + {index}*0x8]',
+                 switch=[r(label) for label in labels], terminal=True)
+
+
 def e_setcc(rva, r, cc, reg8):
     return _insn(bytes((0x0F, 0x90 + CC[cc], 0xC0 | R8[reg8])), 'ffffc0', [[OPT_REG, '000007', [['reg', reg8]], []]],
                  f'SET{cc}', FALL, f'SET{cc} {reg8}')
@@ -338,6 +373,8 @@ ENCODERS = {
     'load_g': e_load_g, 'store_g': e_store_g, 'lea_g': e_lea_g, 'load_m': e_load_m, 'store_m': e_store_m,
     'load_s': e_load_s, 'store_s': e_store_s, 'load_s64': e_load_s64, 'store_s64': e_store_s64, 'load_tab': e_load_tab, 'setcc': e_setcc, 'cmov': e_cmov,
     'push': e_push, 'pop': e_pop, 'inc': e_inc, 'mov_rr64': e_mov_rr64, 'lea_rsp': e_lea_rsp, 'lea_m': e_lea_m,
+    'load_rel': e_load_rel, 'load_byte_tab': e_load_byte_tab, 'add_rr64': e_add_rr64,
+    'switch_mem': e_switch_mem,
 }
 
 
@@ -407,6 +444,7 @@ def function(rva: int, items: list, *, name: str = 'f', sym: dict[str, int] | No
     instructions, _labels = assemble(rva, items, sym or {})
     raw = b''.join(i['raw'] for i in instructions)
     insns, calls, strings, offset = [], [], [], 0
+    own = {insn['rva'] for insn in instructions}
     for insn in instructions:
         length = len(insn['raw'])
         insns.append([offset, length, insn['mnem'], insn['imask'], insn['ops'], insn['flow']])
@@ -414,6 +452,8 @@ def function(rva: int, items: list, *, name: str = 'f', sym: dict[str, int] | No
         if 'call' in insn:
             target, key, ckind = insn['call']
             calls.append([insn['rva'], target, key, ckind])
+        calls += [[insn['rva'], target, None, 'jump'] for target in dict.fromkeys(insn.get('switch', ()))
+                  if target not in own]
         if insn.get('string') is not None:
             text = insn['string']
             strings.append([insn['rva'], hashlib.sha256(text.encode('utf-8')).hexdigest(), len(text), text[:64]])

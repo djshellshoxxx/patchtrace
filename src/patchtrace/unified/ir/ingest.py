@@ -57,6 +57,7 @@ from .records import (
     parse_header,
     parse_json_line,
 )
+from .switches import Read, switches
 
 FLUSH_EVERY = 500
 MAX_WARNINGS = 64
@@ -66,7 +67,10 @@ class PeView(Protocol):
     image_base: int
     size_of_image: int
     warnings: list[str]
+    prefix_loader: Read | None
 
+    def section_of(self, rva: int) -> object | None: ...
+    def in_range_of(self, entry: int, rva: int) -> bool: ...
     def reloc_in(self, low: int, high: int) -> bool: ...
     def is_executable(self, rva: int) -> bool: ...
     def extent(self, entry: int, ranges) -> int: ...
@@ -152,6 +156,9 @@ class _Tables:
         self.ref: list[tuple] = []
         self.ins: list[tuple] = []
         self.calls: list[tuple] = []        # (fid, site, target_rva, import_key, kind) until callees are resolved
+        # (fid, block, entry of the function, `Switch.leads`) of the jumps without known targets, until all
+        # functions are known
+        self.open_jumps: list[tuple[int, int, int, tuple[int, ...]]] = []
         self.mnemonics: set[str] = set()
         self.rva_to_fid: dict[int, int] = {}
         self.counts = {'functions': 0, 'blocks': 0, 'instructions': 0, 'call_edges': 0, 'strings': 0, 'consts': 0,
@@ -320,7 +327,12 @@ def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, t
     hmv, hmsv = sequence_key(kept_mnemonics), multiset_key(kept_mnemonics)
     if kept == 0:
         h1v = h2v = h3v = hmv = hmsv = None
-    n_bb, n_edge, loops, md_td, md_bu = _blocks(record, fid, rvas, l1_chunks, skipped, tables, limits)
+    found = [] if pe.prefix_loader is None else switches(
+        record, rvas, pe.prefix_loader, pe.image_base, lambda rva: pe.section_of(rva) is not None,
+        pe.is_executable)
+    cases = {item.ord: item.tables for item in found if not item.leads}
+    tables.open_jumps += [(fid, item.ord, record.rva, item.leads) for item in found if item.leads]
+    n_bb, n_edge, loops, md_td, md_bu = _blocks(record, fid, rvas, l1_chunks, skipped, cases, tables, limits)
     if mask_missing:
         flags |= schema.FN_FLAGS['mask-missing']
     if unlocated:
@@ -332,7 +344,8 @@ def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, t
     return h0, h1v, h2v, h3v, hmv, hmsv, n_bb, n_edge, loops, md_td, md_bu, flags
 
 
-def _blocks(record: FnRec, fid: int, rvas: list[int], l1_chunks, skipped, tables: _Tables, limits: UnifiedLimits):
+def _blocks(record: FnRec, fid: int, rvas: list[int], l1_chunks, skipped,
+            cases: dict[int, tuple[tuple[int, ...], ...]], tables: _Tables, limits: UnifiedLimits):
     blocks = record.blocks
     if not blocks:
         return 0, 0, 0, None, None
@@ -361,7 +374,10 @@ def _blocks(record: FnRec, fid: int, rvas: list[int], l1_chunks, skipped, tables
         for k in body:
             stream.add(l1_chunks[k])
         mnemonics = [record.insns[k].mnem for k in indexes if not skipped[k]]
-        succ_json = json.dumps([[t, schema.EDGE_KIND_CODES[kind]] for t, kind in pairs], separators=(',', ':'))
+        successors: list = [[t, schema.EDGE_KIND_CODES[kind]] for t, kind in pairs]
+        if i in cases:
+            successors.append({'tables': cases[i]})
+        succ_json = json.dumps(successors, separators=(',', ':'))
         tables.bb.append((fid, i, block.rva, block.length, block.n_insn, stream.value() if body else None,
                           multiset_key(mnemonics) if mnemonics else None, succ_json))
     tables.counts['blocks'] += len(blocks)
@@ -465,9 +481,22 @@ def _check_footer(footer, tables: _Tables) -> None:
                            reason='footer-mismatch')
 
 
+def _unrecovered_switches(tables: _Tables, pe: PeView) -> Iterator[tuple[int, int]]:
+    """(fid, block) of the jumps without known targets that a jump table feeds (03 s12.10): it leads to code
+    that is the entry of no function, or into the function itself. Entries of other functions are an array of
+    function pointers."""
+    for fid, number, entry, leads in tables.open_jumps:
+        if any(rva not in tables.rva_to_fid or rva != entry and pe.in_range_of(entry, rva) for rva in leads):
+            yield fid, number
+
+
 def _finish(connection, db_path: Path, header, expect: ExpectedSide, tables: _Tables, limits: UnifiedLimits, footer,
             created_utc: str | None) -> IrBuildResult:
     tables.flush()
+    for place in _unrecovered_switches(tables, expect.pe):
+        (succ,) = connection.execute('SELECT succ FROM bb WHERE fid=? AND ord=?', place).fetchone()
+        succ = json.dumps([*json.loads(succ), {'tables': []}], separators=(',', ':'))
+        connection.execute('UPDATE bb SET succ=? WHERE fid=? AND ord=?', (succ, *place))
     resolved = []
     for fid, site, target, key, kind in tables.calls:
         callee = tables.rva_to_fid.get(target) if target is not None else None
