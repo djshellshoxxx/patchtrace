@@ -102,8 +102,9 @@ class State:
         self.stats: Counter[str] = Counter()
         self.pass_start_seq = 0           # pairs with seq below this existed before the current pass began
         self.pass_cache: dict[str, Any] = {}    # what a rule derived from those pairs; empty when a pass begins
-        # refused look-alike pair -> the anchors of the relation that proposed it, looked at again in a later wave
-        self.refused: dict[tuple[int, int], set[tuple[int, int]]] = {}
+        # look-alike pairs that were refused because another one fitted better (`lookalikes.py`), with everything that
+        # proposed them: looked at again when that one is taken, in a later wave or after the last candidates
+        self.refused: dict[tuple[int, int], SoftCand] = {}
         self._pass_data: dict[str, PassData] = {}
         # exact key -> how many open functions carry it and the sum of their fids, per side
         self._open_exact: tuple[tuple[Counter, Counter], tuple[Counter, Counter]] | None = None
@@ -208,6 +209,14 @@ class State:
         merged_hints = tuple(sorted({*old.hints, *cand.hints}))
         merged_anchors = tuple(sorted({*old.anchors, *cand.anchors}))[:4]
         old.hints, old.anchors = merged_hints, merged_anchors
+
+    def add_refused(self, cand: SoftCand) -> None:
+        old = self.refused.setdefault((cand.older_fid, cand.newer_fid), cand)
+        if old is not cand:
+            old.chain = tuple(dict.fromkeys(p for p in (*old.chain, cand.pass_id, *cand.chain) if p != old.pass_id))
+            old.hints = tuple(sorted({*old.hints, *cand.hints}))
+            old.anchors = tuple(sorted({*old.anchors, *cand.anchors}))
+            old.votes = max(old.votes, cand.votes)
 
     def note_conflict(self, x: int, y: int, hint: str) -> None:
         """Remember why a function stayed unmatched (reported as a leftover hint)."""

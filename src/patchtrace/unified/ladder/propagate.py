@@ -90,9 +90,9 @@ def _initial_wave(st: State) -> list[tuple[int, int]]:
 def _anchors_of_refused(st: State) -> set[tuple[int, int]]:
     """The anchors that proposed a refused pair of look-alikes which is still open: the look-alike that fitted
     better may be paired by now, and then the pair stands again."""
-    st.refused = {pair: anchors for pair, anchors in st.refused.items()
+    st.refused = {pair: cand for pair, cand in st.refused.items()
                   if st.mate_a[pair[0]] < 0 and st.mate_b[pair[1]] < 0}
-    return {anchor for anchors in st.refused.values() for anchor in anchors}
+    return {anchor for cand in st.refused.values() for anchor in cand.anchors}
 
 
 # ---- entry point -----------------------------------------------------------------------------------------------------------
@@ -145,7 +145,7 @@ def _process_wave(st: State, wave: list[tuple[int, int]], rnd: int) -> list[tupl
     for x, y in [pair for pair in sorted(cands) if calls_fit_another(st, *pair)]:
         st.bump('calls-fit-another')
         cand = cands.pop((x, y))
-        st.refused.setdefault((x, y), set()).update(cand.anchors)
+        st.add_refused(_soft(st, cand, rnd))
         if cand.votes:
             st.votes.touched.add((x, y))
     for x, y in _exact_bytes_disagree(st, cands):
@@ -430,11 +430,10 @@ def _resolve_and_accept(st: State, cands: dict[tuple[int, int], Cand], rnd: int)
     return accepted
 
 
-def _commit(st: State, cand: Cand, tier: str, rnd: int) -> None:
-    anchors = tuple(sorted(cand.anchors))[:4]
+def _soft(st: State, cand: Cand, rnd: int) -> SoftCand:
+    """The candidate as a pair, with all its anchors."""
     order = st.pass_order
     keyed = sorted(cand.passes, key=lambda pid: order.get(pid, 999))
-    hints = tuple(sorted(cand.hints))
     if keyed:
         spec = st.pass_by_id[keyed[0]]
         pass_id, step, chain = spec.id, spec.step, tuple(keyed[1:])
@@ -442,13 +441,19 @@ def _commit(st: State, cand: Cand, tier: str, rnd: int) -> None:
         pass_id, step, chain = 'PV', 'PV-implied-match', ()
     else:
         pass_id, step, chain = 'PT', 'PT-thunk-target', ()
-    family, cls = FAMILY_STRUCT, 'E-CALL'      # propagated pairs inherit the call-graph dependency (05 s1.1)
+    # propagated pairs inherit the call-graph dependency (05 s1.1)
+    return SoftCand(cand.older_fid, cand.newer_fid, pass_id, step, FAMILY_STRUCT, 'E-CALL', rnd, chain,
+                    tuple(sorted(cand.anchors)), tuple(sorted(cand.hints)), cand.votes)
+
+
+def _commit(st: State, cand: Cand, tier: str, rnd: int) -> None:
+    pair = _soft(st, cand, rnd)
+    pair.anchors = pair.anchors[:4]
     if tier == 'C':
-        st.add_soft(SoftCand(cand.older_fid, cand.newer_fid, pass_id, step, family, cls, rnd, chain, anchors, hints,
-                             cand.votes))
+        st.add_soft(pair)
         return
-    st.accept(cand.older_fid, cand.newer_fid, pass_id=pass_id, step=step, tier=tier, family=family, cls=cls,
-              rnd=rnd, votes=cand.votes, chain=chain, anchors=anchors, hints=hints)
+    st.accept(pair.older_fid, pair.newer_fid, pass_id=pair.pass_id, step=pair.step, tier=tier, family=pair.family,
+              cls=pair.cls, rnd=rnd, votes=pair.votes, chain=pair.chain, anchors=pair.anchors, hints=pair.hints)
 
 
 __all__ = ['Cand', 'MAX_CALL_SITES', 'dirty_anchors', 'propagate_to_fixpoint']

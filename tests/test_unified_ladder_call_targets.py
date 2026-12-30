@@ -25,9 +25,11 @@ from unified_ir_builder import (  # noqa: E402
 )
 
 from patchtrace.unified.ladder import lookalikes  # noqa: E402
-from patchtrace.unified.ladder.engine import run_ladder  # noqa: E402
+from patchtrace.unified.ladder.engine import _says_which, run_ladder  # noqa: E402
 from patchtrace.unified.ladder.residual import pass_table  # noqa: E402
-from patchtrace.unified.limits import Budget  # noqa: E402
+from patchtrace.unified.ladder.side import SideData  # noqa: E402
+from patchtrace.unified.ladder.state import SoftCand, State  # noqa: E402
+from patchtrace.unified.limits import DEFAULT_LIMITS, Budget  # noqa: E402
 
 NOTE, SHAPE = 1, 5                    # body of the shared callee, body of the look-alikes
 TEXT, NAME, CLASS, REAL = ('imp:u32!OemToCharBuffA', 'imp:u32!CharToOemBuffA', 'imp:u32!GetClassNameA',
@@ -198,6 +200,54 @@ def test_a_refused_pair_is_looked_at_again_when_the_better_look_alike_is_taken()
     assert dict(corr.stats)['calls-fit-another'] >= 1
 
 
+def _takes_over(ir, *, title_in_use=False):
+    """`name` now calls the checked copy, which `title` has always called. Nothing calls `title` directly."""
+    ir.add('raw', seed=60)
+    ir.add('checked', seed=61)
+    wrapper(ir, 'title', 'note', 'checked')
+    wrapper(ir, 'name', 'note', 'checked' if ir.new else 'raw')
+    for i in range(3):
+        ir.add(f'user{i}', seed=41 + i, calls=('name',))
+    if title_in_use:
+        ir.add('user_of_title', seed=51, calls=('title',))
+    ir.add('entry', seed=52, calls=('user0', 'user1', 'user2', 'raw'))
+
+
+def test_a_wrapper_that_takes_the_callee_of_another_one_is_still_the_same_function():
+    """`title` fits the changed `name` as well as itself, and only weak evidence pairs it, at the very end. The callers
+    of `name` proposed the pair long before that; it was refused only as long as `title` was open."""
+    older, newer = images(_takes_over)
+    corr = run_ladder(older, newer, passes=pass_table())
+    pairs = pairs_by_tag(corr, older, newer)
+    assert {('title', 'title'), ('name', 'name')} <= set(pairs)
+    assert (pairs[('title', 'title')].tier, pairs[('name', 'name')].tier) == ('C', 'C')
+    assert pairs[('name', 'name')].anchors                              # the callers that proposed it
+    assert mirror(corr.pairs) == mirrored(run_ladder(newer, older, passes=pass_table()).pairs)
+
+
+def test_it_keeps_its_exact_tier_when_the_other_wrapper_is_paired_in_time():
+    older, newer = images(lambda ir: _takes_over(ir, title_in_use=True))
+    pairs = pairs_by_tag(run_ladder(older, newer, passes=pass_table()), older, newer)
+    assert pairs[('name', 'name')].tier == pairs[('title', 'title')].tier == 'A'
+
+
+def test_a_refused_pair_remembers_everything_that_proposed_it():
+    """Which relation comes first depends on the wave; whether the pair is looked at again must not."""
+    older, newer = images(_takes_over)
+    st = State(SideData.from_ir(older, DEFAULT_LIMITS), SideData.from_ir(newer, DEFAULT_LIMITS), limits=DEFAULT_LIMITS,
+               budget=Budget(), passes=pass_table())
+
+    def refused(*proposers):
+        st.refused.clear()
+        for pass_id, anchor in proposers:
+            st.add_refused(SoftCand(1, 2, pass_id, pass_id, 'F-PT-STRUCT', 'E-CALL', 2, (), (anchor,), (), 0))
+        return st.refused[(1, 2)]
+    for cand in (refused(('P11', (3, 3)), ('P05', (4, 4))), refused(('P05', (4, 4)), ('P11', (3, 3)))):
+        assert _says_which(cand) and cand.anchors == ((3, 3), (4, 4))
+        assert sorted((cand.pass_id, *cand.chain)) == ['P05', 'P11']
+    assert not _says_which(refused(('P04', (3, 3)), ('P11', (4, 4)), ('P04', (3, 3))))
+
+
 # ---- what a call site says --------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize('older, newer, expected', [
@@ -286,3 +336,20 @@ def test_the_budget_ends_the_early_rehash_like_any_pass(build):
         seen.add(sum(pass_id == 'P15' for _x, _y, pass_id in got))
         status, limit = part.status, limit + 1
     assert seen == {0, wrappers} and got == full
+
+
+def test_the_budget_ends_the_last_look_between_two_rounds_only():
+    """The weak pair of `title` and then the refused pair of `name`: never the second one without the first."""
+    older, newer = images(_takes_over)
+    full = run_ladder(older, newer, passes=pass_table())
+    whole = [(p.older_fid, p.newer_fid, p.tier) for p in sorted(full.pairs, key=lambda p: p.seq)]
+    seen, limit, status = set(), 0, 'partial'
+    while status == 'partial':
+        part = run_ladder(older, newer, passes=pass_table(), budget=Budget(cancel=Countdown(limit), check_every=1))
+        got = [(p.older_fid, p.newer_fid, p.tier) for p in sorted(part.pairs, key=lambda p: p.seq)]
+        assert got == whole[:len(got)]
+        seen.add(tuple(pair for pair in tag_pairs(part, older, newer) if pair[0] in ('title', 'name')))
+        status, limit = part.status, limit + 1
+    assert got == whole
+    assert {frozenset(pairs) for pairs in seen} == {
+        frozenset(), frozenset({('title', 'title')}), frozenset({('title', 'title'), ('name', 'name')})}

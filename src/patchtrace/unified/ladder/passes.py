@@ -31,7 +31,8 @@ from .types import FAMILY_BYTES, TIER_RANK, weaker
 
 # 6: uniqueness on uncut neighbour lists, exact partners first, the only anchor of a pair in `ref`, group
 # members listed; 7: exact bytes at a moved address do not outvote the callers of look-alikes; 8: look-alikes are
-# told apart by what they call before anything else pairs them (P15 also before propagation, `lookalikes.py`)
+# told apart by what they call before anything else pairs them (P15 also before propagation, `lookalikes.py`), and a
+# pair refused for that reason is looked at again when the better look-alike is taken, also after the candidates
 LADDER_VERSION = 'ladder/8'
 FAMILY_STRUCT = 'F-PT-STRUCT'
 P15_MAX_WAVES = 8

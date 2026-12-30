@@ -179,32 +179,57 @@ def finalize_soft(st: State, rnd: int) -> None:
     """Tier-C candidates become pairs only now, if both endpoints are still unmatched and no other candidate shares
     an endpoint (two weak opinions about one function cancel each other: precision first). Conflict-free implied-match
     votes below the L-19 bar (04 s5.1: exactly one vote at the default) are derived here from the persistent vote
-    table. Look-alikes whose calls fit another open one are no candidates (04 s5). The budget can only end before the
-    first candidate is accepted."""
-    st.begin()
-    cands = dict(st.soft)
+    table.
+
+    Look-alikes whose calls fit another open one are held back (04 s5), these candidates as well as the pairs that a
+    pass or a wave refused. The one that fits better may be paired only here, so they are looked at once more after
+    each round that paired something; a pair that stands then is a candidate like any other. Each round is applied
+    completely or not at all: the budget can only end before its first pair."""
+    held = dict(st.soft)
     need = st.limits.l19_implied_min_votes
     for (x, y), anchors in sorted(st.votes.anchors.items()):
-        if 0 < len(anchors) < need and (x, y) not in cands and not st.votes.conflicts(x, y):
-            cands[(x, y)] = SoftCand(x, y, 'PV', 'PV-implied-match', FAMILY_STRUCT, 'E-CALL', rnd, (),
-                                     tuple(sorted(anchors))[:4], (), len(anchors))
-    still_open = [cands[k] for k in sorted(cands) if st.mate_a[k[0]] < 0 and st.mate_b[k[1]] < 0]
-    live = [c for c in still_open if not calls_fit_another(st, c.older_fid, c.newer_fid)]
-    if len(live) < len(still_open):
-        st.bump('calls-fit-another:soft', len(still_open) - len(live))
-    count_x = Counter(c.older_fid for c in live)
-    count_y = Counter(c.newer_fid for c in live)
-    for cand in live:
-        if count_x[cand.older_fid] > 1 or count_y[cand.newer_fid] > 1:
-            st.bump('soft-conflicts')
-            st.note_conflict(cand.older_fid, cand.newer_fid, 'candidate-conflict')
-            continue
-        st.accept(cand.older_fid, cand.newer_fid, pass_id=cand.pass_id, step=cand.step, tier='C',
-                  family=cand.family, cls=cand.cls, rnd=cand.round if cand.round else rnd, votes=cand.votes,
-                  chain=cand.chain, anchors=cand.anchors, hints=cand.hints)
+        if 0 < len(anchors) < need and (x, y) not in held and not st.votes.conflicts(x, y):
+            held[(x, y)] = SoftCand(x, y, 'PV', 'PV-implied-match', FAMILY_STRUCT, 'E-CALL', rnd, (),
+                                    tuple(sorted(anchors))[:4], (), len(anchors))
+    drawn: list[SoftCand] = []                               # two candidates for one function: neither, ever
+    first = paired = True
+    while paired:
+        st.begin()
+        held = {pair: held[pair] for pair in sorted(held) if _both_open(st, held[pair])}
+        live = [cand for cand in held.values() if not calls_fit_another(st, cand.older_fid, cand.newer_fid)]
+        for cand in live:
+            del held[cand.older_fid, cand.newer_fid]
+        if first:
+            st.bump('calls-fit-another:soft', len(held))
+            held.update((pair, cand) for pair, cand in st.refused.items() if _says_which(cand))
+            first = False
+        drawn = [cand for cand in drawn if _both_open(st, cand)]
+        count_x = Counter(c.older_fid for c in (*live, *drawn))
+        count_y = Counter(c.newer_fid for c in (*live, *drawn))
+        paired = False
+        for cand in live:
+            if count_x[cand.older_fid] > 1 or count_y[cand.newer_fid] > 1:
+                st.bump('soft-conflicts')
+                st.note_conflict(cand.older_fid, cand.newer_fid, 'candidate-conflict')
+                drawn.append(cand)
+                continue
+            st.accept(cand.older_fid, cand.newer_fid, pass_id=cand.pass_id, step=cand.step, tier='C',
+                      family=cand.family, cls=cand.cls, rnd=cand.round if cand.round else rnd, votes=cand.votes,
+                      chain=cand.chain, anchors=cand.anchors[:4], hints=cand.hints)
+            paired = True
     for (x, y), _anchors in sorted(st.votes.anchors.items()):
         if st.mate_a[x] < 0 and st.mate_b[y] < 0 and st.votes.conflicts(x, y):
             st.note_conflict(x, y, 'implied-conflict')
+
+
+def _says_which(cand: SoftCand) -> bool:
+    """A call site or the only look-alike among the neighbours of a pair proposed it. Equal bytes alone (P04) reach
+    another target at another address, and a graph key does not know the callee either."""
+    return cand.votes > 0 or 'P05' in (cand.pass_id, *cand.chain)
+
+
+def _both_open(st: State, cand: SoftCand) -> bool:
+    return st.mate_a[cand.older_fid] < 0 and st.mate_b[cand.newer_fid] < 0
 
 
 # ---- result ----------------------------------------------------------------------------------------------------------------------------
