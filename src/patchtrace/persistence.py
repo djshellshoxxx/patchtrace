@@ -683,7 +683,8 @@ class ProjectStore:
         try:
             with preserve_primary(self.connection, 'PT-STORAGE: snapshot rollback failed; database state is uncertain'):
                 if not (self._creation_transaction and self.connection.in_transaction):
-                    self.connection.execute('BEGIN IMMEDIATE')
+                    with nullcontext() if self._pruner is None else self._pruner.between_deletions():
+                        self.connection.execute('BEGIN IMMEDIATE')
                 self._creation_transaction = False
                 current = self.connection.execute(
                     "SELECT json_extract(payload,'$.id'), json_extract(payload,'$.revision') "

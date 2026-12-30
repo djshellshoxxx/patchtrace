@@ -315,6 +315,15 @@ row, one part of a copy or one deletion, and in one case for the rest of a copy 
   commits to the project database or shuts readers out, because then the copy starts again or stands still for as long
   as that program likes. The save then goes on. If the project is locked, it is refused after its own timeout, as it is
   without this thread.
+- **No save is refused because of a deletion** (2026-12-30). One deletion can take longer than the 5 seconds for which
+  the owner's connection waits for a lock: about 6 seconds for a row of 44 MiB at 15 MB/s, or for one of 240 MiB at
+  100 MB/s, measured with slowed flushes and not on a slow disk. So a save begins its transaction between two deletions
+  (`HistoryPruner.between_deletions`) and waits there for as long as the one under way takes. The status bar does not
+  announce this wait. A lock of another program adds a tenth of a second at a time, because a deletion waits no longer
+  for one, and a deletion that cannot begin lets a waiting save go on. The limit: whatever else the owner reads or
+  writes, and the commit of a save while the thread reads a row or a part of a copy, still waits in SQLite. That fails
+  after 5 seconds if the thread needs longer. With rows and a disk as above, a panel that reads the project, or an edit
+  that is stored without a save, can therefore find it locked while old rows are deleted.
 - **No evidence changes.** The thread writes to `history` only. SQLite reports its commits to the owner's connection like
   those of anybody else, so a reader there must look at its own rows before it takes a commit for a changed source, as
   the search does ([WB1](program-e/WB1-integration-plan.md), "Production stored-source completion").
@@ -338,8 +347,9 @@ row, one part of a copy or one deletion, and in one case for the rest of a copy 
   save, as without this thread.
 
 Tests: `tests/test_history_prune_background.py`, with real files, threads and a process that ends in the middle of the
-copy, of its publication and of the deletions; saves while the flush is held, and another program that locks the project
-or writes to it while a save waits. `tests/test_search_wiring.py` and `tests/test_search_wiring_boundaries.py`
+copy, of its publication and of the deletions; saves while the flush is held or during a deletion longer than the timeout
+of the owner's connection, reads during deletions of rows larger than SQLite's page cache, and another program that locks
+the project or writes to it while a save waits. `tests/test_search_wiring.py` and `tests/test_search_wiring_boundaries.py`
 capture and search while rows are deleted.
 
 ## H7 default-isolation recovery amendment — 2026-11-29

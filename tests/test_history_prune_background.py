@@ -566,6 +566,88 @@ def test_the_owner_gets_in_between_two_deletions(service, monkeypatch, write):
     service.close()  # nor does closing wait for the rest
 
 
+@pytest.mark.parametrize('ends', ['committed', 'failed', 'stopped'])
+def test_a_save_waits_for_a_deletion_longer_than_sqlite_would(service, monkeypatch, ends):
+    """One large row on a slow disk can take longer than the owner's connection waits for a lock: the save was
+    refused, although nobody but PatchTrace had the project."""
+    seen, deleting = Seen(service), threading.Event()
+
+    def long():
+        if deleting.is_set():
+            return
+        deleting.set()
+        time.sleep(1)
+        if ends == 'failed':
+            raise sqlite3.OperationalError('disk I/O error')
+        if ends == 'stopped':
+            service.store._pruner._stopping.set()  # what close() does first
+    _on_delete(monkeypatch, long)
+    service.store.connection.execute('PRAGMA busy_timeout=100')
+    for number in range(4):
+        seen.save(f'n{number}')
+        if number == 2:
+            assert deleting.wait(WAIT)
+    assert service.store.load().name == 'n3'
+    _settled(service)
+    assert len(seen.assert_nothing_lost()) == {'committed': 2, 'failed': 2, 'stopped': 1}[ends]
+    seen.save('goes on')
+    service.close()
+
+
+def test_a_deletion_that_another_program_locks_out_keeps_neither_a_save_nor_a_close_waiting(service, monkeypatch):
+    """The thread may wait long for that program to end. The save must not wait for the thread meanwhile, and
+    reports the lock itself."""
+    seen, begins = Seen(service), threading.Event()
+    monkeypatch.setattr(history_prune, 'WRITE_WAIT', WAIT)
+    entered, release, _ = _hold(monkeypatch)
+    for number in range(4):
+        seen.save(f'n{number}')
+    assert entered.wait(WAIT)
+    observed = history_prune._observed
+    monkeypatch.setattr(history_prune, '_observed', lambda path: begins.set() or observed(path))
+    service.store.connection.execute('PRAGMA busy_timeout=100')
+    with closing(sqlite3.connect(service.root / 'project.sqlite3', isolation_level=None)) as other:
+        other.execute('BEGIN IMMEDIATE')
+        release.set()
+        assert begins.wait(WAIT)
+        time.sleep(0.3)  # the thread is waiting by now
+        for _ in range(2):
+            started = time.monotonic()
+            with pytest.raises(ValueError, match='PT-STORAGE: project save failed; prior snapshot retained'):
+                _save(service, 'refused')
+            assert time.monotonic() - started < 2
+        assert _live(service) == seen.rows
+        started = time.monotonic()
+        service.close()
+        assert time.monotonic() - started < 2
+
+
+@pytest.mark.parametrize('where', ['between', 'inside'])
+def test_a_save_on_the_thread_that_deletes_does_not_wait_for_itself(service, monkeypatch, where):
+    """No code of PatchTrace does that. If some ever does, it gets an answer and no standstill."""
+    monkeypatch.setattr(history_prune.HistoryPruner, 'request', lambda *_: None)
+    seen, answers, pruner = Seen(service), [], service.store._pruner
+    for number in range(4):
+        seen.save(f'n{number}')
+    service.store.connection.execute('PRAGMA busy_timeout=100')
+
+    def save():
+        try:
+            seen.save(f'a save {where}')
+            answers.append('saved')
+        except ValueError as exc:
+            answers.append(str(exc))
+    if where == 'inside':
+        _on_delete(monkeypatch, save)
+    else:
+        observed = history_prune._observed
+        monkeypatch.setattr(history_prune, '_observed', lambda path: save() or observed(path))
+    pruner._prune(service.project.id, 3, persistence.HISTORY_MAX_BYTES)
+    refused = 'PT-STORAGE: project save failed; prior snapshot retained'
+    assert set(answers) == {'saved' if where == 'between' else refused}
+    assert len(seen.assert_nothing_lost()) == 2
+
+
 def test_a_copy_that_saves_overtake_makes_the_next_save_wait(service, monkeypatch):
     """Each commit starts the copy again. Without a limit an analyst who saves more often than a copy takes kept it
     from ever being finished, and the history grew by a snapshot per click."""

@@ -11,14 +11,15 @@ between. Later prunes keep using the copy ("taken once", H2): the rows they dele
 then gone.
 
 The owner comes first. A deletion is a transaction of its own with a pause after it, long enough for a connection that
-waits for the lock to look again. A commit starts a copy again, so after `OVERTAKEN` saves the next one waits for
-it, unless another program keeps the copy from ending.
+waits for the lock to look again. A save waits for the one under way as long as that takes. A commit starts a
+copy again, so after `OVERTAKEN` saves the next one waits for it, unless another program keeps the copy from ending.
 """
 from __future__ import annotations
 
 import logging
 import sqlite3
 import threading
+import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, closing, contextmanager, nullcontext, suppress
 from pathlib import Path
@@ -30,8 +31,8 @@ from .sqlite_paths import project_database_uri
 LABEL = 'history-prune'
 STATS = 'SELECT COUNT(*), MAX(sequence) FROM history'
 READ_WAIT = 5     # seconds the thread waits for a lock before it looks whether the project is closing
-WRITE_WAIT = 5    # seconds the thread waits until the owner has committed
-COMMIT_WAIT = 0.1  # seconds a deletion waits for readers to end; meanwhile the owner can neither write nor read
+WRITE_WAIT = 5    # seconds the thread tries to begin a deletion while somebody else writes
+COMMIT_WAIT = 0.1  # seconds a deletion waits for a lock; at its commit nobody else can read or write then
 OWNER_TURN = 0.15  # seconds without a lock after a deletion; SQLite looks every 0.1 s at most whether one is free
 OVERTAKEN = 3     # saves that may start one copy again
 LOOK_EVERY = 0.25  # seconds between two looks of a waiting save at what other programs do
@@ -102,6 +103,7 @@ class HistoryPruner:
         self._copied = threading.Event()  # cleared while a commit would start a copy again
         self._copied.set()
         self._overtaken = 0  # saves since a copy began that is not finished yet
+        self._deletion = threading.RLock()  # held for one deletion at a time, never in a pause or a callback
         self.blocked = False  # a pre-prune backup failed in this session: keep every row
 
     def before_save(self) -> None:
@@ -118,6 +120,12 @@ class HistoryPruner:
             while not self._copied.wait(LOOK_EVERY):
                 if others.execute('PRAGMA data_version').fetchone() != commits:
                     return
+
+    def between_deletions(self) -> AbstractContextManager:
+        """A save begins its transaction inside this. A deletion under way ends first, however long the disk takes
+        for it: SQLite would refuse the save after the timeout of its connection. No other one begins until the
+        save has the lock on the database. A deletion waits only `COMMIT_WAIT` for a lock of somebody else."""
+        return self._deletion
 
     def _reader(self, wait: float) -> sqlite3.Connection:
         database = project_database_uri(safe_path(self._root, 'project.sqlite3'))
@@ -215,22 +223,36 @@ class HistoryPruner:
                     return
         hashed = _observed(backup)
         database = project_database_uri(safe_path(self._root, 'project.sqlite3'))
-        with closing(sqlite3.connect(f'{database}?mode=rw', uri=True)) as writer:
-            # The pages of a large row stay in memory until the commit. SQLite would write some of them in the middle
-            # of the DELETE, and from then on nobody could read.
+        with closing(sqlite3.connect(f'{database}?mode=rw', uri=True, timeout=COMMIT_WAIT)) as writer:
+            # The pages of a large row stay in memory until the commit. SQLite would write some of them in the
+            # middle of the DELETE, and from then on nobody could read.
             writer.execute('PRAGMA cache_spill=OFF')
             for sequence in delete:
                 self._step()
                 if hashed is None or _observed(backup) != hashed:
                     _log.info('History prune postponed to the next save: the backup changed')
                     return
-                writer.execute(f'PRAGMA busy_timeout={WRITE_WAIT * 1000}')
-                writer.execute('BEGIN IMMEDIATE')
-                with writer:
-                    writer.execute(f'PRAGMA busy_timeout={COMMIT_WAIT * 1000:.0f}')
-                    writer.execute('DELETE FROM history WHERE sequence=?', (sequence,))
+                self._delete(writer, sequence)
                 self._known.pop(sequence, None)
                 self._stopping.wait(OWNER_TURN)
+
+    def _delete(self, writer: sqlite3.Connection, sequence: int) -> None:
+        """One row, in a transaction of its own. While somebody else writes it cannot begin. Between two tries a
+        save that waits for this thread goes on, and closing ends them."""
+        until = time.monotonic() + WRITE_WAIT
+        while True:
+            with self._deletion:
+                try:
+                    writer.execute('BEGIN IMMEDIATE')
+                except sqlite3.OperationalError as exc:
+                    if not verified_backup.is_busy(exc) or time.monotonic() >= until:
+                        raise
+                else:
+                    with writer:
+                        writer.execute('DELETE FROM history WHERE sequence=?', (sequence,))
+                    return
+            self._stopping.wait(OWNER_TURN)
+            self._step()
 
     def _trusted(self, project_id: str) -> Path | None:
         return verified_backup.trusted_backup(self._root, LABEL, project_id=project_id, require_tables=('history',))
