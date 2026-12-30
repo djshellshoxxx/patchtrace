@@ -269,16 +269,16 @@ def test_a_table_ends_where_the_next_one_of_the_function_begins(tmp_path, form):
     assert cases_of(side, (*NAMES, 'more')) == [[list(ORDER)], [['two', 'more', 'two', 'other']]]
 
 
-def test_a_target_behind_the_beginning_of_the_next_table_is_a_doubtful_case(tmp_path):
-    """The jump goes to `other`, but a second table begins before an entry leads there. The extractor read too
-    many entries, or one of the two is no table. A difference in front of the second table is a change."""
+def test_the_next_table_ends_a_table_whatever_the_extractor_listed(tmp_path):
+    """The jump goes to `other`, but a second table begins before an entry leads there: the extractor read too
+    many entries."""
     jump = dispatch('rvas', DATA_RVA + 4 * 4)
     jump[-1] = (*jump[-1][:-1], ('one', 'other'))
     body = [*dispatch('rvas'), ('label', 'more'), *jump, *TAIL]
     data = entries('rvas', ('zero', 'one', 'two', 'zero', 'one', 'other'), body, TEXT)
     side = Side(tmp_path, 'old', body, b'', data=data)
     first = [block for block in side.reader.blocks(0) if block.tables is not None][0]
-    assert (len(first.tables[0]), first.sure) == (6, (4,))
+    assert (len(first.tables[0]), first.sure) == (4, (4,))
 
 
 def cases_of(side: Side, names: tuple) -> list:

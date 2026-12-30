@@ -172,31 +172,30 @@ def test_a_case_behind_an_unknown_one_is_compared(tmp_path):
 # --- the end of a table, when all tables of the image are known -----------------------------------------------
 
 
-def end(cases: int, targets: int, needed: int, most: int, sure: int | None) -> End:
-    return End(0x1000, 4, cases, targets, needed, most, sure)
+def end(cases: int, targets: int, most: int, sure: int | None) -> End:
+    return End(0x1000, 4, cases, targets, most, sure)
 
 
 @pytest.mark.parametrize(
     ('table', 'following', 'found'),
     [
         # 20 values pass the check. The first 16 entries are targets, and 4 lead to all blocks.
-        (end(20, 16, 4, 20, 4), 16, (16, 16)),
-        (end(20, 16, 4, 20, 4), 18, (18, 4)),  # two entries in front of the next table are no targets
-        (end(20, 16, 4, 20, 4), 14, (14, 14)),  # two entries of the next table look like targets by chance
-        (end(20, 16, 4, 20, 4), 21, (20, 4)),
-        (end(20, 16, 4, 20, 4), 3, (20, 3)),  # only the fourth entry leads to the last block
-        (end(16, 16, 4, MAX_ENTRIES + 1, 4), 16, (16, 16)),  # no check; the next value was not read
+        (end(20, 16, 20, 4), 16, (16, 16)),
+        (end(20, 16, 20, 4), 18, (18, 4)),  # two entries in front of the next table are no targets
+        (end(20, 16, 20, 4), 14, (14, 14)),  # two entries of the next table look like targets by chance
+        (end(20, 16, 20, 4), 21, (20, 4)),
+        (end(20, 16, 20, 4), 20, (20, None)),  # the check and the next table say that these are the cases
+        (end(20, 16, 20, 4), 3, (3, 3)),  # the extractor took one target from the next table
+        (end(16, 16, MAX_ENTRIES + 1, 4), 16, (16, 16)),  # no check; the next value was not read
         # All that the check allows are targets.
-        (end(6, 6, 4, 6, None), 6, (6, None)),
-        (end(6, 6, 4, 6, None), 9, (6, None)),
-        (end(6, 6, 4, 6, None), 5, (6, 5)),  # two tables claim the last entry
-        (end(6, 6, 4, 6, None), 3, (6, 3)),
+        (end(6, 6, 6, None), 6, (6, None)),
+        (end(6, 6, 6, None), 9, (6, None)),
+        (end(6, 6, 6, None), 5, (5, 5)),  # the last one is so by chance
         # The extractor found a target that only the ninth entry leads to. The check allows six.
-        (end(9, 9, 9, 6, 6), 9, (9, 6)),
-        (end(9, 9, 9, 6, 6), 8, (9, 6)),
-        (end(9, 9, 9, 6, 6), 6, (6, None)),  # the check and the next table say that it read too far
-        (end(20, 16, 4, 20, 4), 20, (20, None)),  # they say that it missed a target
-        (end(9, 9, 9, 6, 6), 5, (9, 5)),
+        (end(9, 9, 6, 6), 10, (9, 6)),
+        (end(9, 9, 6, 6), 8, (8, 6)),
+        (end(9, 9, 6, 6), 6, (6, None)),
+        (end(9, 9, 6, 6), 5, (5, 5)),
     ],
 )
 def test_the_next_table_of_the_image_ends_a_table(table, following, found):
@@ -205,7 +204,7 @@ def test_the_next_table_of_the_image_ends_a_table(table, following, found):
 
 def test_one_of_several_tables_is_no_more_certain_where_the_next_one_begins():
     """Two tables lead to all targets of the jump, and nothing tells which one it uses."""
-    assert settle(end(20, 16, 0, MAX_ENTRIES + 1, 0), [0x1000, 0x1040], alone=False) == (16, 0)
+    assert settle(end(20, 16, MAX_ENTRIES + 1, 0), [0x1000, 0x1040], alone=False) == (16, 0)
 
 
 # --- the table of bytes of a two-level switch -----------------------------------------------------------------

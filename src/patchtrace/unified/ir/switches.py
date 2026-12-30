@@ -46,7 +46,6 @@ class End(NamedTuple):
     width: int  # of an entry
     cases: int  # that were kept
     targets: int  # how many cases at the beginning lead to targets of the jump
-    needed: int  # the length of the shortest beginning that leads to all targets of the jump
     most: int  # what the code in front of the jump allows, more than a table can have when it does not tell
     sure: int | None  # as in `Switch`
 
@@ -300,15 +299,9 @@ class _Finder:
                 inner = list(self.values(table, jump, limit, 0 if count is None else limit))
                 start, width = self.names(selector.op)[0], 1
                 values = [inner[value] for value in self.selected(start, room(starts, start, 1), len(inner))]
-            alone = {rva for rva in table.leads if shared[rva] == 1}
-            needed = cover(values, alone)
-            if needed is None and selector is None:
-                # Another table begins in front of a target of this one. `settle` takes no more for certain
-                # than what lies in front of it, and what follows is compared all the same.
-                values = list(self.values(table, jump, MAX_ENTRIES + 1, count or 0))
-                needed = cover(values, alone)
-            if needed is None:
-                return [], []
+            needed = cover(values, {rva for rva in table.leads if shared[rva] == 1})
+            if needed is None:  # another table begins before, so the extractor read too far
+                needed = len(values) if selector is None else 0
             targets = next((at for at, rva in enumerate(values) if rva not in jump.targets), len(values))
             # Targets that the extractor found beyond the bound are kept as doubtful cases.
             end = len(values) if count is None else max(count, needed)
@@ -321,7 +314,7 @@ class _Finder:
             self.work.spend(len(values))
             out.append(values)
             most = MAX_ENTRIES + 1 if count is None else count
-            ends.append(End(start, width, len(values), min(targets, len(values)), needed, most, sure))
+            ends.append(End(start, width, len(values), min(targets, len(values)), most, sure))
         return out, ends
 
     def selected(self, start: int, limit: int, size: int) -> list[int]:
@@ -364,17 +357,16 @@ def room(starts: Sequence[int], start: int, width: int) -> int:
 def settle(end: End, starts: Sequence[int], alone: bool) -> tuple[int, int | None]:
     """(cases, certain cases) of a table when the tables of the whole image are known, which start at `starts`.
     The compiler puts the tables of two functions one behind the other, so this one ends where the next one
-    begins, except when both need the same entry. Every entry in front of that is certain when all of them lead
-    to targets of the jump, and no other table could be meant (`alone`)."""
+    begins. It is complete when the code allows as many cases. All its cases are certain, too, when they lead to
+    targets of the jump and no other table could be meant (`alone`)."""
     fit = room(starts, end.start, end.width)
-    if fit >= end.cases and end.sure is None or fit > end.cases:
+    if fit > end.cases or fit == end.cases and end.sure is None:
         return end.cases, end.sure
-    if fit == end.most:  # the code says the same, whatever targets the extractor listed
+    if fit == end.most:
         return fit, None
-    sure = fit if end.sure is None else min(fit, end.sure)
-    if end.sure is None or fit < end.needed:
-        return end.cases, sure
-    return fit, min(fit, end.most) if alone and fit <= end.targets else sure
+    if alone and fit <= end.targets:
+        return fit, min(fit, end.most)
+    return fit, min(fit, end.sure or 0)
 
 
 def cover(entries: Sequence[int], needed: set[int]) -> int | None:
