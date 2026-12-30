@@ -18,6 +18,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import TypeVar
 
+from ..models import shared_copy
 from . import text
 from .inputs import SectionInputs, SectionNote
 from .sections import collect
@@ -97,13 +98,41 @@ class UnifiedReferencePort:
             plan = None
         return pipeline.load_current(self._service, plan)
 
+    def capture(self) -> Callable[[object], object]:
+        """`load` in two halves. Owner thread: the store rows. The returned function reads, verifies and lays out
+        the files, on any thread; `token` is None or the cancel token of the task that runs it."""
+        from ..unified import pipeline, store
+        from ..unified.limits import Budget, BudgetExhausted, UnifiedError
+        from ..unified.read_model import capture_candidates, read_capture, resolve_best
+        try:
+            captured = capture_candidates(self._service, read_files=False)
+        except UnifiedError:
+            captured = None
+        stored = pipeline.capture_results(self._service)
+        unmatched = pipeline.result_guard(self._service, None)
+
+        def load(token=None):
+            plan = None
+            if captured is not None:
+                budget = Budget(cancel=token)
+                try:
+                    plan = resolve_best(read_capture(captured, budget=budget), budget=budget)
+                except BudgetExhausted:
+                    raise
+                except UnifiedError:
+                    plan = None
+            return store.open_results(stored, unmatched if plan is None else plan.guard())
+
+        return load
+
 
 def _pair(project) -> tuple[str, str] | None:
     sides = {a.side: a.sha256 for a in project.artifacts}
     return (sides['older'], sides['newer']) if {'older', 'newer'} <= sides.keys() else None
 
 
-def _evidence(service, unknowns: _Unknowns) -> _EvidencePort | None:
+def _evidence(service) -> Callable[[_Unknowns], _EvidencePort] | None:
+    """Owner thread: the stored match sets. The returned function reconciles them, on any thread."""
     from ..enrichment.storage import EnrichmentStore
     from ..secondary import load_secondary
     from ..secondary.evidence import assess_reports
@@ -114,11 +143,16 @@ def _evidence(service, unknowns: _Unknowns) -> _EvidencePort | None:
     if not chosen:
         return None
     sets = [match_set for _, match_set in chosen]
-    assessment = assess_reports(tuple(reconcile(project.matches, s) for s in sets))
-    stored = {s.engine for s in sets}
-    unknowns.about('engine_evidence', *(f'engine_evidence: {engine} has no stored match set; unknown, not a negative '
-                                        'result' for engine in KNOWN_ENGINES if engine not in stored))
-    return _EvidencePort(assessment, any((s.older_sha256, s.newer_sha256) != pair for s in sets))
+    matches = tuple(shared_copy(project).matches)
+
+    def finish(unknowns: _Unknowns) -> _EvidencePort:
+        assessment = assess_reports(tuple(reconcile(matches, s) for s in sets))
+        stored = {s.engine for s in sets}
+        unknowns.about('engine_evidence', *(f'engine_evidence: {engine} has no stored match set; unknown, not a '
+                                            'negative result' for engine in KNOWN_ENGINES if engine not in stored))
+        return _EvidencePort(assessment, any((s.older_sha256, s.newer_sha256) != pair for s in sets))
+
+    return finish
 
 
 def _advisory_text(advisory, vulnerability) -> str:
@@ -128,12 +162,21 @@ def _advisory_text(advisory, vulnerability) -> str:
     return f'{title}{facts.title} (tracking id {facts.tracking_id}, revision {facts.revision}{note})'
 
 
-def _advisories(service, unknowns: _Unknowns) -> _Rows | None:
+def _advisories(service, read_files: bool) -> Callable[[_Unknowns], _Rows | None]:
+    """Owner thread: the store rows. The returned function reads the advisory files, on any thread; with
+    `read_files` they are read here."""
     from ..enrichment.storage import EnrichmentStore
     from ..intelligence.storage import AdvisoryStore
     project = service.project
-    stored, warnings = AdvisoryStore(service.root, EnrichmentStore(service.store), project.id,
-                                     project.revision).advisories()
+    store = AdvisoryStore(service.root, EnrichmentStore(service.store), project.id, project.revision)
+    if read_files:
+        read = store.advisories()
+        return lambda unknowns: _advisory_records(*read, unknowns)
+    load = store.capture()
+    return lambda unknowns: _advisory_records(*load(), unknowns)
+
+
+def _advisory_records(stored, warnings, unknowns: _Unknowns) -> _Rows | None:
     unknowns.about('advisories', *(f'advisories: {w}' for w in warnings[:MAX_UNKNOWN_WARNINGS]))
     records: list[AdvisoryRecord] = []
     for advisory in stored:
@@ -179,14 +222,14 @@ def _with_kb_context(advisories: _Rows | None, kb_rows: tuple[AdvisoryRecord, ..
     return _Rows((*(advisories.rows if advisories else ()), *kb_rows))
 
 
-def _pe_facts(artifact, root, unknowns: _Unknowns) -> list[FactRecord]:
+def _pe_facts(artifact, root, unknowns: _Unknowns, cancel=None) -> list[FactRecord]:
     from ..artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
     from ..intelligence.csaf.identity import read_version_info
     from ..pe_overview import inspect_pe
     side, facts = artifact.side, []
     try:
-        with VerifiedArtifactReader.open_artifact(artifact, root) as reader:
-            overview = inspect_pe(reader)
+        with VerifiedArtifactReader.open_artifact(artifact, root, cancel) as reader:
+            overview = inspect_pe(reader, cancel=cancel)
             if overview.status in ('not_pe', 'cancelled'):
                 return facts
             version = read_version_info(reader, overview)
@@ -209,11 +252,11 @@ def _pe_facts(artifact, root, unknowns: _Unknowns) -> list[FactRecord]:
     return facts
 
 
-def _build_facts(service, unknowns: _Unknowns) -> _Rows | None:
+def _build_facts(artifacts, root, unknowns: _Unknowns, cancel=None) -> _Rows | None:
     records = []
-    for artifact in sorted(service.project.artifacts, key=lambda a: a.side):
+    for artifact in sorted(artifacts, key=lambda a: a.side):
         if artifact.side in ('older', 'newer'):
-            records.extend(_pe_facts(artifact, service.root, unknowns))
+            records.extend(_pe_facts(artifact, root, unknowns, cancel))
     if not records:
         return None
     unknowns.about('build_facts', FACTS_NOT_PARSED)
@@ -242,15 +285,22 @@ def _has_enrichment(service) -> bool:
     return row is not None
 
 
-def _leads(service, unknowns: _Unknowns) -> _Rows | None:
+def _leads(service) -> Callable[[_Unknowns], _Rows | None] | None:
+    """Owner thread: the store rows. The returned function reads the result files and those that decide whether
+    the result is current, on any thread."""
     from ..enrichment.storage import EnrichmentStore
     from ..pilot import current_inputs, store
-    from ..pilot.read_model import changed_words
-    from ..pilot.why import disputed_copy
     if not _has_enrichment(service):
         return None
     enrichment = EnrichmentStore(service.store)
-    loaded = store.load(enrichment, check_current=current_inputs.capture(service, enrichment).changed)
+    current = current_inputs.capture_deferred(service, enrichment)
+    load = store.capture_load(enrichment)
+    return lambda unknowns: _lead_rows(load(current().changed), unknowns)
+
+
+def _lead_rows(loaded, unknowns: _Unknowns) -> _Rows | None:
+    from ..pilot.read_model import changed_words
+    from ..pilot.why import disputed_copy
     if loaded.state == 'none':
         return None
     if loaded.state != 'current':
@@ -266,20 +316,66 @@ def _leads(service, unknowns: _Unknowns) -> _Rows | None:
     return _Rows(tuple(records)) if records else None
 
 
+def stored_rows(service) -> tuple:
+    """Owner thread: which rows the producers of the sections would find now. A row that is written again, also under
+    the same id, makes a difference: the files behind it may be others."""
+    if not _has_enrichment(service):
+        return ()
+    return tuple(service.store.connection.execute(
+        'SELECT id, created, stale, status, body_sha256 FROM enrichment_entries ORDER BY id'))
+
+
+def capture_from_service(service, *, read_files: bool = False) -> Callable[..., SectionInputs]:
+    """Owner thread: run what needs the project store. The returned function reads the files (advisory facts, the
+    stored pilot result, the build facts of both inputs, the stored unified result), reconciles the engine sets and
+    assembles the sections; it opens no database, so it runs on any thread. `token`, when given, is the cancel
+    token of its task: the work then ends between two producers, or between two chunks of an input file, with the
+    exception of the token. With `read_files=True` the function runs on the owner thread only."""
+    # one list of notes per producer, joined in the order of the sections
+    evidence_notes, advisory_notes, kb_notes = _Unknowns(), _Unknowns(), _Unknowns()
+    facts_notes, lead_notes, unified_notes = _Unknowns(), _Unknowns(), _Unknowns()
+    evidence_rest = evidence_notes.attempt('engine_evidence', lambda: _evidence(service))
+    advisory_rest = advisory_notes.attempt('advisories', lambda: _advisories(service, read_files),
+                                           'its CSAF-store records are omitted')
+    kb_rows = kb_notes.attempt('advisories (KB context)', lambda: _kb_context(service, kb_notes),
+                               'its kb and cve records are omitted')
+    artifacts, root = tuple(a.model_copy() for a in service.project.artifacts), service.root
+    lead_rest = lead_notes.attempt('leads', lambda: _leads(service))
+    port = UnifiedReferencePort(service)
+    load = (lambda _token=None: port.load()) if read_files else unified_notes.attempt('unified_result', port.capture)
+
+    def finish(token=None) -> SectionInputs:
+        cancel = None if token is None else token.checkpoint
+
+        def step() -> None:
+            if cancel is not None and cancel():
+                token.raise_if_cancelled()
+
+        step()
+        evidence = None if evidence_rest is None else evidence_notes.attempt(
+            'engine_evidence', lambda: evidence_rest(evidence_notes))
+        step()
+        advisories = None if advisory_rest is None else advisory_notes.attempt(
+            'advisories', lambda: advisory_rest(advisory_notes), 'its CSAF-store records are omitted')
+        advisories = _with_kb_context(advisories, kb_rows)
+        step()
+        leads = None if lead_rest is None else lead_notes.attempt('leads', lambda: lead_rest(lead_notes))
+        step()
+        facts = facts_notes.attempt('build_facts', lambda: _build_facts(artifacts, root, facts_notes, cancel))
+        step()
+        unified = None if load is None else unified_notes.attempt('unified_result', lambda: load(token))
+        step()
+        sections = collect(evidence=evidence, unified=_Loaded(unified), build_facts=facts,
+                           advisories=advisories, leads=leads)
+        return _with_unknowns(sections, _Unknowns(
+            (*evidence_notes, *advisory_notes, *kb_notes, *facts_notes, *lead_notes, *unified_notes)))
+
+    return finish
+
+
 def collect_from_service(service) -> SectionInputs:
     """Every optional section a stored producer can supply, plus `unknowns` for what could not be read."""
-    unknowns = _Unknowns()
-    evidence = unknowns.attempt('engine_evidence', lambda: _evidence(service, unknowns))
-    advisories = unknowns.attempt('advisories', lambda: _advisories(service, unknowns),
-                                  'its CSAF-store records are omitted')
-    advisories = _with_kb_context(advisories, unknowns.attempt(
-        'advisories (KB context)', lambda: _kb_context(service, unknowns), 'its kb and cve records are omitted'))
-    facts = unknowns.attempt('build_facts', lambda: _build_facts(service, unknowns))
-    leads = unknowns.attempt('leads', lambda: _leads(service, unknowns))
-    unified = unknowns.attempt('unified_result', UnifiedReferencePort(service).load)
-    sections = collect(evidence=evidence, unified=_Loaded(unified), build_facts=facts,
-                       advisories=advisories, leads=leads)
-    return _with_unknowns(sections, unknowns)
+    return capture_from_service(service, read_files=True)()
 
 
 def _with_unknowns(sections: SectionInputs, unknowns: _Unknowns) -> SectionInputs:

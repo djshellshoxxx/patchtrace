@@ -246,6 +246,24 @@ class SearchController(ControllerBase):
             self._probe_index()
         self._render()
 
+    reviews_without_reading = True   # the host tells this panel about a review also while it is hidden
+
+    def match_reviewed(self) -> None:
+        """The leads stay as they were found; each names the review that its pair has now."""
+        project = self.port.project()
+        if project is None or not self.hits:
+            return
+        reviews = {f.id: m.review for m in project.matches for f in (*m.older, *m.newer)}
+        shown = self._selected_hit()
+        for hit_id, hit in list(self.hits.items()):
+            pair = hit.expansion
+            now = next((reviews[c.function_id] for c in pair.counterparts if c.function_id in reviews), None) \
+                if pair is not None else None
+            if now is not None and now != pair.review:
+                self.hits[hit_id] = hit.model_copy(update={'expansion': pair.model_copy(update={'review': now})})
+        if self._selected_hit() is not shown:
+            self._selection_changed()
+
     def busy_changed(self, busy: bool) -> None:
         self._enable()
 

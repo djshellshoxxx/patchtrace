@@ -7,6 +7,7 @@ import threading
 import pytest
 from unified_s0_fixtures import bd, bindiff_set, make_project, rz, rzdiff_set
 
+from patchtrace import artifact_bytes
 from patchtrace.enrichment.storage import EnrichmentStore, Guard
 from patchtrace.secondary.store import publish_engine_set
 from patchtrace.unified import keys, pipeline
@@ -169,3 +170,53 @@ def test_fewer_sources_of_a_capture_are_a_capture_of_fewer_sources(project, sour
     everything = pipeline.capture_plan(project)
     assert len(everything.secondary) == 2
     assert pipeline.with_sources(everything, sources) == pipeline.capture_plan(project, sources)
+
+
+def test_a_deferred_capture_opens_no_file_and_reads_to_the_same_plan(project, monkeypatch):
+    whole = pipeline.capture_plan(project)
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError('the owner half must not read a file')
+
+    with monkeypatch.context() as patched:
+        patched.setattr(pipeline, '_layouts', refuse)
+        patched.setattr(pipeline, '_raw_state', refuse)
+        patched.setattr(pipeline, '_find_ir', refuse)
+        captured = pipeline.capture_plan(project, read_files=False)
+    assert pipeline.read_plan(captured) == whole
+
+
+@pytest.mark.parametrize('change', ['changed', 'missing'])
+def test_a_deferred_capture_refuses_a_replaced_input(project, change):
+    captured = pipeline.capture_plan(project, read_files=False)
+    path = project.root / captured.artifacts[0].relative_path
+    path.chmod(0o600)
+    if change == 'missing':
+        path.unlink()
+    else:
+        path.write_bytes(path.read_bytes() + b'x')
+    with pytest.raises(UnifiedError, match='unreadable') as refused:
+        pipeline.read_plan(captured)
+    with pytest.raises(UnifiedError) as synchronous:
+        pipeline.capture_plan(project)
+    assert (refused.value.code, str(refused.value)) == (synchronous.value.code, str(synchronous.value))
+
+
+@pytest.mark.parametrize('read', ['input', 'raw'])
+def test_reading_a_capture_stops_between_chunks_when_cancelled(project, monkeypatch, read):
+    captured = pipeline.capture_plan(project, read_files=False)
+    cancel = threading.Event()
+    budget = Budget(cancel=cancel)
+    if read == 'input':
+        monkeypatch.setattr(artifact_bytes, 'HASH_CHUNK', 64)
+        real = artifact_bytes._read_exact
+
+        def then_cancel(*args):
+            cancel.set()
+            return real(*args)
+
+        monkeypatch.setattr(artifact_bytes, '_read_exact', then_cancel)
+    else:
+        monkeypatch.setattr(pipeline, '_layouts', lambda *_args: (cancel.set(), (None, None))[1])
+    with pytest.raises(BudgetExhausted):
+        pipeline.read_plan(captured, budget=budget)

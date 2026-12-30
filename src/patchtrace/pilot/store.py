@@ -28,6 +28,7 @@ import zlib
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -312,11 +313,23 @@ def load(enrichment: EnrichmentStore, known: Mapping[str, object] | None = None,
     """Newest verifying current result, else newest verifying history. `known` is the legacy partial-input API;
     production readers also supply a shared per-assessment current-input check. Missing/corrupt sidecars cannot hide
     an intact older result. Reading never edits the assessment, its sources or review events."""
+    return capture_load(enrichment, known)(check_current)
+
+
+def capture_load(enrichment: EnrichmentStore, known: Mapping[str, object] | None = None
+                 ) -> Callable[[FreshnessCheck | None], Loaded]:
+    """`load` in two halves. Owner thread: the pointer rows. The returned function reads and verifies the result
+    files, on any thread; it takes the freshness check of `load`."""
     _owner(enrichment)
     rows, skipped = _pointers(enrichment)
+    return partial(_load_files, enrichment.store.root, rows, skipped, known)
+
+
+def _load_files(root: Path, rows: list, skipped: list[str], known: Mapping[str, object] | None,
+                check_current: FreshnessCheck | None) -> Loaded:
     if not rows:
         return Loaded('none', 'no-result', skipped=tuple(skipped))
-    root, failure, historical = enrichment.store.root, None, None
+    failure, historical = None, None
     for entry, pointer in rows:  # newest first
         try:
             manifest = _manifest_of(root, pointer)

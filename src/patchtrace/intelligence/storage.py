@@ -17,7 +17,9 @@ import json
 import os
 import tempfile
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -169,6 +171,11 @@ class AdvisoryStore:
     def advisories(self) -> tuple[list[StoredAdvisory], list[str]]:
         """Every stored advisory (one per distinct content), with derived supersession, plus warnings for rows
         or files that could not be used. Unusable sources are skipped, never guessed."""
+        return self.capture()()
+
+    def capture(self) -> Callable[[], tuple[list[StoredAdvisory], list[str]]]:
+        """`advisories` in two halves. Owner thread: the store rows. The returned function reads and verifies the
+        files, once, on any thread."""
         warnings: list[str] = []
         try:
             source_rows = self.store.entries(SOURCE_KIND, on_corrupt=lambda rid: warnings.append(
@@ -188,6 +195,10 @@ class AdvisoryStore:
             if seen is None or (source.retrieved_at, source.retrieval_id) > (seen.retrieved_at, seen.retrieval_id):
                 seen = source
             latest[source.sha256] = (seen, count + 1)
+        return partial(self._read_advisories, latest, fact_rows, warnings)
+
+    def _read_advisories(self, latest: dict, fact_rows: dict, warnings: list[str]
+                         ) -> tuple[list[StoredAdvisory], list[str]]:
         loaded: list[tuple[AdvisorySource, AdvisoryFacts, int]] = []
         for sha in sorted(latest):
             source, count = latest[sha]

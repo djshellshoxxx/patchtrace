@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 
 from pydantic import ValidationError
 
@@ -117,29 +119,45 @@ class CurrentInputs:
         return assessment.inputs.advisory_facts_ids == tuple(sorted(facts))
 
 
-def _advisories(service, enrichment: EnrichmentStore, project) -> tuple[tuple[AdvisoryIdentity, ...] | None, bool]:
-    """Verify every source; cache recovery is allowed for CSAF but warnings withhold CVRF fallback."""
+_Advisories = tuple[tuple[AdvisoryIdentity, ...] | None, bool]
+_UNREADABLE = (IntelError, EnrichmentError, ValidationError, sqlite3.Error, OSError, ValueError, TypeError,
+               AttributeError)
+
+
+def _advisories(service, enrichment: EnrichmentStore, project) -> Callable[[], _Advisories]:
+    """Verify every source; cache recovery is allowed for CSAF but warnings withhold CVRF fallback. Owner thread:
+    the rows. The returned function reads the files."""
+    def unreadable() -> _Advisories:
+        return None, False
+
     try:
         corrupt = []
         rows = enrichment.entries(SOURCE_KIND, on_corrupt=corrupt.append)
         expected = set()
         for entry in rows:
             if not isinstance(entry.body, dict) or entry.guard.project_id != project.id:
-                return None, False
+                return unreadable
             source = AdvisorySource.model_validate_json(json.dumps(entry.body.get('source')))
             if entry.guard.raw_sha256 != source.sha256:
-                return None, False
+                return unreadable
             expected.add(source.sha256)
         if corrupt:
-            return None, False
-        advisories, warnings = AdvisoryStore(service.root, enrichment, project.id, project.revision).advisories()
+            return unreadable
+        stored = AdvisoryStore(service.root, enrichment, project.id, project.revision).capture()
+    except _UNREADABLE:
+        return unreadable
+    return partial(_identities, stored, expected)
+
+
+def _identities(stored, expected: set[str]) -> _Advisories:
+    try:
+        advisories, warnings = stored()
         if expected != {item.source.sha256 for item in advisories}:
             return None, False  # an old revision cannot silently become current after a source was skipped
         return tuple(AdvisoryIdentity(item.facts.facts_id,
                                      (item.facts.publisher_namespace, item.facts.tracking_id),
                                      frozenset(item.facts.cves())) for item in advisories), not warnings
-    except (IntelError, EnrichmentError, ValidationError, sqlite3.Error, OSError, ValueError, TypeError,
-            AttributeError):
+    except _UNREADABLE:
         return None, False
 
 
@@ -183,19 +201,32 @@ def _kev() -> tuple[str | None, bool]:
 
 def capture(service, enrichment: EnrichmentStore, project=None) -> CurrentInputs:
     """Read on the existing connection's owner thread. Workers receive no connection or service."""
+    return capture_deferred(service, enrichment, project)()
+
+
+def capture_deferred(service, enrichment: EnrichmentStore, project=None) -> Callable[[], CurrentInputs]:
+    """`capture` in two halves. Owner thread: the store rows. The returned function reads the KEV store and the
+    advisory files, on any thread."""
     project = service.project if project is None else project
     project_id, revision = store.project_owner(enrichment)
     sides = {artifact.side: artifact.sha256 for artifact in project.artifacts}
     run = store.completed_run(project)
-    kev_id, kev_available = _kev()
-    advisories, csaf_readable = _advisories(service, enrichment, project)
+    stored_advisories = _advisories(service, enrichment, project)
     retained = kb_context.capture(service, enrichment, project=project)
-    known = (
-        ('older_sha256', sides.get('older')), ('newer_sha256', sides.get('newer')),
-        ('ghidriff_run_id', run.id if run else None), ('raw_sha256', run.raw_sha256 if run else None),
-        ('kev_snapshot_id', kev_id), ('kb_link_digest', retained.digest),
-        ('lexicon_digest', lexicon_digest()), ('rules_digest', rules_digest()),
-        ('pilot_rules_digest', pilot_rules_digest()), ('origins_digest', DefaultOriginRegistry().digest()),
-        ('tiers_version', TIERS_VERSION), ('advisory_gate_version', ADVISORY_GATE_VERSION))
-    return CurrentInputs(project_id, revision, (project.id, project.revision) == (project_id, revision), known,
-                         advisories, kev_available, retained, csaf_readable, _unified(enrichment, sides, run))
+    unified = _unified(enrichment, sides, run)
+    project_current = (project.id, project.revision) == (project_id, revision)
+
+    def finish() -> CurrentInputs:
+        kev_id, kev_available = _kev()
+        advisories, csaf_readable = stored_advisories()
+        known = (
+            ('older_sha256', sides.get('older')), ('newer_sha256', sides.get('newer')),
+            ('ghidriff_run_id', run.id if run else None), ('raw_sha256', run.raw_sha256 if run else None),
+            ('kev_snapshot_id', kev_id), ('kb_link_digest', retained.digest),
+            ('lexicon_digest', lexicon_digest()), ('rules_digest', rules_digest()),
+            ('pilot_rules_digest', pilot_rules_digest()), ('origins_digest', DefaultOriginRegistry().digest()),
+            ('tiers_version', TIERS_VERSION), ('advisory_gate_version', ADVISORY_GATE_VERSION))
+        return CurrentInputs(project_id, revision, project_current, known,
+                             advisories, kev_available, retained, csaf_readable, unified)
+
+    return finish
