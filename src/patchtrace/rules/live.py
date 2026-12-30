@@ -55,7 +55,8 @@ EVIDENCE_TEXT = {
     'capa-function-not-recovered': 'The stored capa result for {0} does not list the changed function as '
                                    'evaluated; a capability missing there is unknown, not absent',
     'capa-no-coverage': 'The stored capa result for {0} does not say which functions were evaluated; '
-                        'capabilities were not compared',
+                        'capabilities were not compared. To record it, run `patchtrace intel-tools run --no-cache` '
+                        'and propose again',
     'raw-pairs-unknown': 'The stored raw diff gave no unchanged function pairs; a capability that also matches in such a '
                          'function may be missing here',
     'unified-stale': 'The stored unified comparison is out of date and did not decide whether the change is material',

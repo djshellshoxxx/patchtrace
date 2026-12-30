@@ -401,7 +401,7 @@ is printed with `Not tied to the changed function`, also when a capability of th
 | `tool-not-comparable:<engine>` | the two runs had different versions, rules or options |
 | `capa-document:<side>` | the raw capa document is gone, changed or not readable: its capabilities have no API gate |
 | `capa-library-function:<side>`, `capa-function-not-recovered:<side>` | capa skipped the function of the pair as library code, or does not list it as evaluated: `partial`, and no capability of the other build is called new or gone for this pair |
-| `capa-no-coverage:<side>` | the row was stored before capa's coverage was, so nobody knows which functions were evaluated: capabilities are `unavailable`, as `intel-tools pairs` refuses them |
+| `capa-no-coverage:<side>` | the row was stored before capa's coverage was, so nobody knows which functions were evaluated: capabilities are `unavailable`, as `intel-tools pairs` refuses them. A run from the cache reuses the row, so the note names `intel-tools run --no-cache` |
 | `raw-pairs-unknown` | the preserved raw diff gave no unchanged pairs: the capabilities of both builds are `partial` |
 | `unified-stale`, `unified-unusable:<reason>` | a stored unified result exists and did not decide the materiality; `pointer-unreadable`: a row of it is damaged or of a later version |
 | `no-decoder` | iced-x86 is not there or does not load: no byte pattern was tried |

@@ -573,7 +573,8 @@ UNREAD = {
     'function-not-recovered': 'The stored capa result for the {side} build does not list the changed '
                               'function as evaluated; a capability missing there is unknown, not absent',
     'no-coverage': 'The stored capa result for the {side} build does not say which functions were evaluated; '
-                   'capabilities were not compared'}
+                   'capabilities were not compared. To record it, run `patchtrace intel-tools run --no-cache` and '
+                   'propose again'}
 
 
 def skipped(rva, reason, *, matches=True):
@@ -919,6 +920,19 @@ def test_a_capability_in_the_metadata_does_not_tie_the_condition_to_the_function
     _, text, _ = command(capsys, 'propose', root, *options)
     assert '1 rules proposed' in text and 'pe.imports' not in newer_rule(root)
     assert rules_cli.FILE_LEVEL_TEXT in text.splitlines()
+
+
+def test_a_new_capa_run_brings_back_what_a_row_without_coverage_could_not_say(world):
+    """The advice of the note: a run from the cache reuses the old row, a new run stores its coverage."""
+    world.accept('log')
+    world.store_tools(**{f'capa_{side}': skipped(rva, 'no-coverage')
+                         for side, rva in zip(rf.SIDES, AT['log'], strict=True)})
+    for side in rf.SIDES:
+        world.store_tool('capa', side, run_id=f'capa-{side}-cached', cached=True)
+    assert capability_view(world, 'log')[0] == NOTHING
+    for side in rf.SIDES:
+        world.store_tool('capa', side, run_id=f'capa-{side}-no-cache')
+    assert capability_view(world, 'log')[0] == WHOLE
 
 
 # --- 8: threads and open files ---------------------------------------------------------------------------------------
