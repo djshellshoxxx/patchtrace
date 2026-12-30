@@ -72,6 +72,16 @@ def test_a_callee_delta_tells_two_functions_at_one_address_apart(tmp_path, sourc
     assert texts(facts, 'callee') == [('C2', f'{text} ; {old}', f'{text} ; {new}')]
 
 
+def test_two_imports_with_the_same_long_start_are_told_apart_by_their_digests(tmp_path):
+    """The slot is the same, and the C++ names differ behind the length that a note may have."""
+    start = 'msvcp140.dll!??0?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAA@PEAV?$basic_streambuf@DU'
+    old, new = (image([('call_iat', 0x2000, f'{start}@{end}'), ('ret',)]) for end in 'AB')
+    ((channel, before, after),) = texts(run_facts(tmp_path, old, new).facts('f'), 'callee')
+    assert channel == 'C2' and before != after and max(len(before), len(after)) <= 120
+    for text in (before, after):
+        assert text.startswith('CALL qword ptr [0x180002000] ; msvcp140.dll!??0?$basic') and ' sha256 ' in text
+
+
 def test_a_data_delta_names_the_counterpart_that_the_other_functions_know(tmp_path):
     """The four users read `g_a` at 0x3000 and then at 0x3040; `f` reads 0x3000 in both builds."""
     users = lambda g_a: [function(0x1400 + 0x40 * k, [('load_g', reg, g_a), ('ret',)], name=f'u{k}')  # noqa: E731

@@ -11,6 +11,7 @@ CFG logic's (`layout.py`).
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -123,11 +124,15 @@ def string_notes(old: StringRow | None, new: StringRow | None) -> tuple[str | No
 
 
 def target_notes(targets: TargetMap, cls: str, x: object, y: object) -> tuple[str, str]:
-    """What tells two targets apart when the instructions read the same: their symbols, or the known counterpart of each
-    one. `cls` is `fn` or `data`."""
+    """What tells two targets apart when the instructions read the same: their symbols, or the known
+    counterpart of each one. `cls` is `fn` or `data`. The keys of two imports that read the same up to the
+    limit carry their digests, as two strings do."""
     names = [strip_unsafe(name, replacement='?')[:NOTE_LIMIT] if name else None
              for name in (targets.target_name(side, cls, value) for side, value in (('older', x), ('newer', y)))]
     if names[0] == names[1]:
+        if isinstance(x, str) and isinstance(y, str) and x != y:
+            digests = [f' sha256 {hashlib.sha256(key.encode()).hexdigest()[:12]}' for key in (x, y)]
+            return tuple(name[:NOTE_LIMIT - len(end)] + end for name, end in zip(names, digests, strict=True))
         names = [None, None]
     found = [targets.counterpart(side, cls, value) for side, value in (('older', x), ('newer', y))]
     return tuple(name or ('no confirmed counterpart' if other is None else f'{build} counterpart at RVA 0x{other:x}')
