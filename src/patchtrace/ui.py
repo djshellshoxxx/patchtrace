@@ -2735,7 +2735,7 @@ class MainWindow(QMainWindow):
                         prepared = None
                         raise ValueError('PT-CANCEL: cancelled during normalization')
                 except Exception as exc:
-                    run = quarantine_failed_run(root, run, str(exc))
+                    run = quarantine_failed_run(root, run, exc)
                     if cancel.is_set():
                         run = run.model_copy(update={'status': 'cancelled'})
             return raw_path, run, prepared

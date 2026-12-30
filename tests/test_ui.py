@@ -397,6 +397,46 @@ def test_backend_normalization_error_is_quarantined_and_recorded(window, monkeyp
     assert errors and 'PT-SCHEMA' in errors[0]
 
 
+@pytest.mark.parametrize('when', ['refused', 'late-cancel'])
+def test_a_finished_result_refused_on_a_full_disk_keeps_the_runs_own_reason(window, monkeypatch, qtbot, when):
+    import errno
+    import hashlib
+
+    from patchtrace.models import uid
+    run_id = uid()
+    raw = window.service.root / 'runs' / run_id / 'raw' / 'result.json'
+    raw.parent.mkdir(parents=True)
+    raw.write_bytes(b'{}')
+    run = AnalysisRun(id=run_id, status='completed', raw_path=raw.relative_to(window.service.root).as_posix(),
+                      raw_sha256=hashlib.sha256(b'{}').hexdigest())
+
+    def finished(config, snapshot, root, cancel, event):
+        if when == 'late-cancel':
+            cancel.set()
+        return raw, run
+    monkeypatch.setattr('patchtrace.ui.run_comparison', finished)
+    original = Path.write_text
+
+    def write_text(path, *args, **kwargs):
+        if path.name == 'failure.txt':
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'write_text', write_text)
+    errors = []
+    monkeypatch.setattr(window, 'show_error', errors.append)
+    window.settings.setValue('backend/python', '/configured/test-python')
+    window.settings.setValue('backend/ghidra', '/configured/test-ghidra')
+    window.run_analysis()
+    qtbot.waitUntil(lambda: window.worker is None, timeout=5000)
+    terminal = window.project.runs[-1]
+    assert terminal.id == run_id and terminal.raw_path.startswith('runs/quarantine-')
+    if when == 'late-cancel':
+        assert terminal.status == 'cancelled' and not errors
+        assert window.job_label.text() == 'Cancelled · previous results preserved'
+    else:
+        assert terminal.status == 'failed' and len(errors) == 1 and errors[0].startswith('PT-SCHEMA')
+
+
 def test_symbol_server_policy_disabled_by_default_and_persisted(window, monkeypatch):
     from patchtrace.ui import SetupDialog
 

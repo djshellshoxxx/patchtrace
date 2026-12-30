@@ -532,6 +532,8 @@ class ProjectService:
             cause = str(exc) if isinstance(exc, ValueError) else f'PT-STORAGE: {exc.strerror or type(exc).__name__}'
             kept = f'runs/quarantine-{run.id}'
             where = f' Its output is in {kept}.' if (self.root / kept).is_dir() else ''
+            if not where and run.status in {'failed', 'cancelled'} and (self.root / 'runs' / run.id).is_dir():
+                where = f' Its output could not be moved to quarantine and is in runs/{run.id}.'
             return f'{reason}\nThe run could not be recorded in the project history ({cause}).{where}'
 
     def add_interpretation(self, run: InterpretationRun) -> None:

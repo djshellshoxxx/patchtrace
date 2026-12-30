@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
@@ -572,11 +573,14 @@ def _keep_note(path: Path, text: str, event: Callable[[str, str], None]) -> None
         event('warning', redact_log(f'{path.name} could not be written: {error.strerror or type(error).__name__}', 512))
 
 
-def quarantine_failed_run(root: Path, run: AnalysisRun, error: str) -> AnalysisRun:
+def quarantine_failed_run(root: Path, run: AnalysisRun, error: str | BaseException) -> AnalysisRun:
     """Retain a CLI result rejected by normalization as a failed, hash-linked attempt.
 
     The service commits the returned copy; this function never changes its project.
     Only PatchTrace's canonical UUID run directory can be renamed.
+
+    A full or locked disk never replaces the reason for the refusal: failure.txt is best effort, and when the
+    directory cannot be renamed the failed run is still returned, pointing at the output where it is.
     """
     root = Path(root).resolve()
     try:
@@ -598,12 +602,15 @@ def quarantine_failed_run(root: Path, run: AnalysisRun, error: str) -> AnalysisR
         raw_relative = raw_path.relative_to(source)
     message = redact_log(str(error), 4096) or 'PT-SCHEMA: analysis normalization failed'
     if not message.startswith('PT-'):
-        message = 'PT-SCHEMA: ' + message
-    # Write the explanation before the atomic directory rename. A write failure
-    # leaves the original run intact and visibly propagates to the caller.
-    safe_path(root, f'runs/{run.id}/failure.txt').write_text(message, encoding='utf-8')
-    source.rename(destination)
-    raw_path = (destination / raw_relative).relative_to(root).as_posix() if raw_relative else None
+        message = ('PT-STORAGE: ' if isinstance(error, OSError) else 'PT-SCHEMA: ') + message
+    note = safe_path(root, f'runs/{run.id}/failure.txt')
+    with suppress(OSError):
+        note.write_text(message, encoding='utf-8')
+    kept = source
+    with suppress(OSError):
+        source.rename(destination)
+        kept = destination
+    raw_path = (kept / raw_relative).relative_to(root).as_posix() if raw_relative else None
     return run.model_copy(deep=True, update={'status': 'failed', 'error': message, 'raw_path': raw_path})
 
 
@@ -807,8 +814,7 @@ def run_comparison(config: BackendConfig, project: ComparisonProject, root: Path
                 (raw / 'json').mkdir()
                 cached = raw / 'json' / 'result.ghidriff.json'
                 cached.write_bytes(payload)
-                (quarantine / 'analysis.log').write_text('Raw output reused from cache; Ghidriff not run\n',
-                                                         encoding='utf-8')
+                _keep_note(quarantine / 'analysis.log', 'Raw output reused from cache; Ghidriff not run\n', event)
                 try:
                     json_path, run = publish(cached, origin)
                 except (ValueError, RuntimeError):

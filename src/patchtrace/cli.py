@@ -663,6 +663,7 @@ def _run_pair(config, path: Path, cancel) -> str | None:
     """Run one pair through the same backend/apply path the desktop uses; return an error or None."""
     from .backend import quarantine_failed_run, run_comparison
     from .cli_backend_progress import CliBackendProgress
+    from .compare_cli import _must_preserve_output
     service = _open(path)
     try:
         if any(run.status in {'completed', 'identical'} for run in service.project.runs):
@@ -678,11 +679,13 @@ def _run_pair(config, path: Path, cancel) -> str | None:
                 service.apply_import(service.prepare_analysis(raw_path, run))
                 return None
             except Exception as exc:
-                run = quarantine_failed_run(service.root, run, str(exc))
+                if _must_preserve_output(service, run):
+                    return str(exc)   # the run may be committed: its output is evidence and stays in place
+                run = quarantine_failed_run(service.root, run, exc)
                 if cancel.is_set():
                     run = run.model_copy(update={'status': 'cancelled'})
         if note := service.try_record_terminal_run(run):
-            return note
+            return note.replace('\n', ' ')
         return None if run.status == 'identical' else (run.error or f'comparison {run.status}')
     finally:
         service.close()

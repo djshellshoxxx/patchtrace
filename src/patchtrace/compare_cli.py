@@ -116,7 +116,7 @@ def _run(service, config, cancel: threading.Event):
         except Exception as exc:
             if _must_preserve_output(service, run):
                 raise
-            run = backend.quarantine_failed_run(service.root, run, str(exc))
+            run = backend.quarantine_failed_run(service.root, run, exc)
             if cancel.is_set():
                 run = run.model_copy(update={'status': 'cancelled'})
         except BaseException:  # a second Ctrl+C during the commit: nothing is recorded, the output is kept aside
@@ -146,6 +146,8 @@ def _keep_interrupted_output(service, run) -> None:
         backend.quarantine_failed_run(service.root, run, 'PT-CANCEL: interrupted before the result was committed; '
                                       'partial output retained in quarantine')
     except (ValueError, OSError):
+        pass
+    if (service.root / 'runs' / run.id).exists():
         print('compare: the interrupted output could not be moved to quarantine; it is left under runs/',
               file=sys.stderr)
 
@@ -180,12 +182,19 @@ def _finished(args: Namespace, base: dict[str, Any], service, run, saved, noted)
 
 def _unfinished(args: Namespace, base: dict[str, Any], root: Path, run, note: str = '') -> int:
     kept = output_dir(root, run.id)
-    result = base | {'error': run.error, 'error_code': error_code(run.error), 'output_dir': kept}
-    print(f'error: {safe(note or run.error or f"comparison {run.status}", 4000)}', file=sys.stderr)
+    reason, _, unrecorded = note.partition('\n')
+    error, status = run.error, run.status
+    if note and status == 'identical':   # nothing failed but the save; `identical` is not an envelope status
+        error, status = f'PT-STORAGE: {unrecorded}', 'failed'
+    result = base | {'error': error, 'error_code': error_code(error), 'output_dir': kept}
+    for line in (reason or run.error or f'comparison {run.status}', unrecorded):
+        if line:
+            print(f'error: {safe(line, 4000)}', file=sys.stderr)
     recorded = 'could not be recorded' if note else 'was recorded'
     text = (f'comparison {run.status}: run {run.id} {recorded}; earlier results are unchanged'
             + (f'; its output is kept under {kept}' if kept else ''))
-    _emit(args, 'compare', run.status, result, [], text)
+    warnings = [unrecorded] if unrecorded and args.json else []   # text mode has said it on stderr
+    _emit(args, 'compare', status, result, warnings, text)
     return CANCELLED if run.status == 'cancelled' else RUNTIME
 
 

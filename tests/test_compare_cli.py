@@ -259,6 +259,76 @@ def test_a_full_disk_keeps_the_runs_own_reason(runtime, capsys, monkeypatch, can
     assert ('could not be recorded' in err) is save
 
 
+@pytest.mark.parametrize('cancelled', [False, True], ids=['refused', 'late-cancel'])
+@pytest.mark.parametrize('save', [False, True], ids=['saved', 'unsaved'])
+def test_a_completed_result_refused_on_a_full_disk_is_still_quarantined(runtime, capsys, monkeypatch, cancelled, save):
+    """The failure note of a refused or late-cancelled result is best effort: the run keeps its own reason."""
+    root, _, flags = runtime
+    full_disk(monkeypatch, save=save)
+
+    def refuse(self, *args, **kwargs):
+        if cancelled:
+            events[0].set()   # the command's own cancel event
+            raise ValueError('PT-CANCEL: cancelled during normalization')
+        raise OSError(errno.ENOSPC, 'No space left on device')
+
+    events: list = []
+    original = threading.Event
+
+    class Spy(original):
+        def __init__(self):
+            super().__init__()
+            events.append(self)
+    monkeypatch.setattr(cli.threading, 'Event', Spy)
+    monkeypatch.setattr(ProjectService, 'prepare_analysis', refuse)
+    code, doc, _ = jrun(['compare', root, *flags], capsys)
+    status, reason = ('cancelled', 'PT-CANCEL') if cancelled else ('failed', 'PT-STORAGE')
+    assert (code, doc['status']) == (5 if cancelled else 3, status)
+    assert doc['result']['error'].startswith(reason)
+    run_id = doc['result']['run_id']
+    assert [p.name for p in (root / 'runs').iterdir()] == [f'quarantine-{run_id}']
+    assert [r.status for r in runs_of(root).runs] == ([] if save else [status])
+    assert any('could not be recorded' in w for w in doc['warnings']) is save
+
+
+def test_a_result_that_cannot_be_moved_to_quarantine_keeps_its_reason_and_says_where_it_is(runtime, capsys, monkeypatch):
+    root, _, flags = runtime
+    full_disk(monkeypatch, save=True)
+    original = Path.rename
+
+    def rename(path, target):
+        if Path(target).name.startswith('quarantine-') and path.parent.name == 'runs' and \
+                not path.name.startswith('quarantine-'):
+            raise PermissionError(errno.EACCES, 'Access is denied')
+        return original(path, target)
+
+    def refuse(self, *args, **kwargs):
+        raise ValueError('PT-SCHEMA: refused for the test')
+    monkeypatch.setattr(Path, 'rename', rename)
+    monkeypatch.setattr(ProjectService, 'prepare_analysis', refuse)
+    code, doc, err = jrun(['compare', root, *flags], capsys)
+    run_id = doc['result']['run_id']
+    assert code == 3 and doc['result']['error'] == 'PT-SCHEMA: refused for the test'
+    assert doc['result']['output_dir'] == f'runs/{run_id}'
+    [warning] = doc['warnings']
+    assert f'runs/{run_id}' in warning and 'quarantine-' not in warning
+
+
+def test_an_identical_pair_that_cannot_be_recorded_says_so_in_the_document(fake_runtime, capsys, monkeypatch):  # noqa: F811
+    tmp, package, _, config = fake_runtime
+    write_backend(package, FAKE_GHIDRIFF)
+    root = new_project(tmp, 'same', (0, 0))
+    full_disk(monkeypatch, save=True)
+    flags = ['--python', config.python_executable, '--ghidra-dir', config.ghidra_dir, '--force']
+    code, doc, _ = jrun(['compare', root, *flags], capsys)
+    assert (code, doc['status']) == (3, 'failed')
+    assert doc['result']['status'] == 'identical' and doc['result']['error_code'] == 'PT-STORAGE'
+    assert 'could not be recorded' in doc['result']['error']
+    assert any('could not be recorded' in w for w in doc['warnings'])
+    code, out, err = run(['compare', root, *flags], capsys)
+    assert code == 3 and '\\x0a' not in err and 'identical' in err and 'could not be recorded' in err
+
+
 def test_the_first_ctrl_c_during_a_comparison_cancels_it_cleanly(runtime, capsys, monkeypatch):
     """Ctrl+C sets the cancel event instead of unwinding, so the backend stops and the cancelled run is recorded."""
     root, _, flags = runtime
@@ -611,3 +681,42 @@ def test_interrupt_between_database_commit_and_service_assignment_keeps_output(r
     assert len(project.runs) == 1 and project.runs[0].status == 'completed'
     assert (root / project.runs[0].raw_path).is_file()
     assert not list((root / 'runs').glob('quarantine-*'))
+
+
+@pytest.mark.parametrize('failure', ['unsaved', 'refused', 'committed'])
+def test_series_pair_runs_keep_their_reason_when_the_project_cannot_be_saved(failure, fake_runtime, tmp_path, capsys,  # noqa: F811
+                                                                           monkeypatch):
+    """`series create --run`: each pair shows its own reason and the later pairs still run."""
+    tmp, package, _, config = fake_runtime
+    write_backend(package, FAKE_GHIDRIFF if failure != 'unsaved' else
+                  'print("java.io.IOException: No space left on device")\nsys.exit(1)\n')
+    builds = []
+    for index in range(3):
+        builds.append(tmp_path / f'build{index}.dll')
+        builds[-1].write_bytes(synthetic_pe(index))
+    full_disk(monkeypatch, save=failure != 'committed')
+    apply = ProjectService.apply_import
+
+    def refuse(self, prepared):
+        if failure == 'committed':
+            apply(self, prepared)
+        raise ValueError('PT-STORAGE: project save failed; prior snapshot retained')
+    if failure != 'unsaved':
+        monkeypatch.setattr(ProjectService, 'apply_import', refuse)
+    code = cli.main([str(a) for a in ('series', 'create', '--builds', *builds, '--root', tmp / 'series', '--run',
+                                      '--python', config.python_executable, '--ghidra-dir', config.ghidra_dir,
+                                      '--json')])
+    doc = json.loads(capsys.readouterr().out)
+    shown = [w for w in doc['warnings'] if w.startswith('pair-') and ': PT-' in w]
+    assert code == 3 and doc['status'] == 'partial' and len(shown) == 2, doc
+    assert all('\n' not in w for w in shown)
+    pairs = [tmp / 'series' / pair['path'] for pair in doc['result']['pair_projects']]
+    if failure == 'committed':   # the output of a committed run is evidence: it is never moved
+        for root in pairs:
+            [recorded] = runs_of(root).runs
+            assert recorded.status == 'completed' and (root / recorded.raw_path).is_file()
+    else:
+        reason = 'PT-BACKEND' if failure == 'unsaved' else 'PT-STORAGE: project save failed'
+        assert all(reason in w and 'could not be recorded' in w for w in shown)
+        for root in pairs:
+            assert [p.name.startswith('quarantine-') for p in (root / 'runs').iterdir()] == [True]
