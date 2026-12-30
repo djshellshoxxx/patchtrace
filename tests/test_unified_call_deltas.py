@@ -14,8 +14,8 @@ from unified_facts_builder import BASE, function, run_facts
 from patchtrace.unified.registry import CHANNEL_VERSIONS
 
 SYM = {'one': 0x1200, 'two': 0x1240, 'three': 0x1280, 'sleep': 0x1300, 'beep': 0x1320, 'i_sleep': 0x2100,
-       'i_beep': 0x2108}
-SLEEP, BEEP = 'kernel32.dll!Sleep', 'kernel32.dll!Beep'
+       'i_beep': 0x2108, 'i_open': 0x2110}
+SLEEP, BEEP, OPEN = 'kernel32.dll!Sleep', 'kernel32.dll!Beep', 'kernel32.dll!Open'
 THUNK = {'sleep': ('call_thunk', 'sleep', SLEEP), 'beep': ('call_thunk', 'beep', BEEP)}
 SLOT = {'sleep': ('call_iat', 'i_sleep', SLEEP), 'beep': ('call_iat', 'i_beep', BEEP)}
 ONE, TWO, THREE = (('call', name) for name in ('one', 'two', 'three'))
@@ -36,21 +36,25 @@ def image(items):
 @pytest.fixture
 def judge(tmp_path):
     """`judge(old, new)` -> (verdict, second channel, C4, calls); a call is (class, channel, older RVA, newer RVA) in
-    offsets from `f`. The swapped comparison must say the same with the sides exchanged."""
+    offsets from `f`. The swapped comparison must say the same with the sides exchanged, about everything."""
     mirror = {'call-removed': 'call-added', 'call-added': 'call-removed', 'block-removed': 'block-added',
               'block-added': 'block-removed'}
 
-    def one_way(old, new):
-        facts = run_facts(tmp_path, image(old), image(new)).facts('f')
-        calls = [(d.cls, d.channel, *(None if rva is None else rva - 0x1000 for rva in (d.older_rva, d.newer_rva)))
-                 for d in facts.deltas if 'CALL' in f'{d.old}{d.new}' or d.channel == 'C4']
-        return facts.verdict, facts.second_channel, dict(facts.channels)['C4'], sorted(calls, key=repr)
+    def said(facts):
+        return sorted(((d.cls, d.channel, d.older_rva, d.newer_rva, d.old, d.new) for d in facts.deltas),
+                      key=repr)
 
     def run(old, new):
-        there, back = one_way(old, new), one_way(new, old)
-        assert back[:3] == there[:3]
-        assert sorted(((mirror.get(cls, cls), ch, o, n) for cls, ch, n, o in back[3]), key=repr) == there[3]
-        return there
+        there, back = (run_facts(tmp_path, image(a), image(b)).facts('f')
+                       for a, b in ((old, new), (new, old)))
+        assert (back.verdict, back.second_channel) == (there.verdict, there.second_channel)
+        assert back.channels == there.channels
+        assert said(there) == sorted(((mirror.get(cls, cls), channel, o, n, before, after)
+                                      for cls, channel, n, o, after, before in said(back)), key=repr)
+        calls = [(cls, channel, *(None if rva is None else rva - 0x1000 for rva in (o, n)))
+                 for cls, channel, o, n, before, after in said(there)
+                 if 'CALL' in f'{before}{after}' or channel == 'C4']
+        return there.verdict, there.second_channel, dict(there.channels)['C4'], sorted(calls, key=repr)
     return run
 
 
@@ -152,6 +156,68 @@ def test_what_is_said_about_calls_adds_up_to_what_changed(tmp_path, seed):
     truth.subtract(run)
     assert {name: n for name, n in net.items() if n} == {name: n for name, n in truth.items() if n}
     assert len(set(olds)) == len(olds) and len(set(news)) == len(news)
+
+
+def guarded(number, *calls):
+    """A block with these calls behind a check; `number` says which block it is."""
+    label = f'skip{number}'
+    return [('cmp_ri', 'ECX', 6 + number), ('jcc', 'A', label), ('mov_ri', 'EDX', number), *calls,
+            ('label', label)]
+
+
+@pytest.mark.parametrize('old, new, expected', [
+    # both blocks called `one`, and one call of it is gone
+    ([*guarded(1, ONE), *guarded(2, ONE), RET], [*guarded(2, THREE), *guarded(1, TWO), *guarded(3, ONE), RET],
+     [('call-added', 'C2', None, 0xa), ('call-added', 'C2', None, 0x19), ('call-removed', 'C2', 0xa, None),
+      ('unknown', 'C2', 0x19, None)]),
+    # no call is gone: each block calls another function now
+    ([*guarded(1, ONE), *guarded(2, ONE), RET], [*guarded(2, THREE), *guarded(1, TWO), RET],
+     [('callee', 'C2', 0xa, 0x19), ('callee', 'C2', 0x19, 0xa)]),
+    # the same around a block that kept its place and whose call is replaced for certain
+    ([*guarded(1, ONE), *guarded(2, SLOT['sleep']), *guarded(3, ONE), RET],
+     [*guarded(3, THREE), *guarded(2, SLOT['beep']), *guarded(1, TWO), *guarded(4, ONE), RET],
+     [('call-added', 'C2', None, 0xa), ('call-added', 'C2', None, 0x29), ('call-removed', 'C2', 0xa, None),
+      ('callee', 'C2', 0x19, 0x19), ('unknown', 'C2', 0x29, None)]),
+], ids=['one-leftover-for-two', 'enough-for-both', 'around-a-replaced-call'])
+def test_blocks_that_changed_places_say_the_same_in_both_directions(judge, old, new, expected):
+    """Two blocks of equal size changed places, so nothing tells which of the two calls comes first. `judge`
+    looks at the swapped comparison too: what is listed as replaced must not depend on which is older."""
+    verdict, second, c4, calls = judge(old, new)
+    assert (verdict, second, c4) == ('material', 'C4', 'differs')
+    assert calls == sorted(expected, key=repr)
+
+
+def test_function_pointers_in_blocks_that_changed_places_say_the_same_in_both_directions(judge):
+    """Both blocks loaded `Sleep`; one loads `Beep` now and the other one `Open`, and both are called."""
+    def load(name, key):
+        return 'load_iat', 'RSI', name, key
+
+    def call(key):
+        return 'call_reg', 'RSI', key
+    old = [*guarded(1, load('i_sleep', SLEEP)), *guarded(2, load('i_sleep', SLEEP)), call(SLEEP), RET]
+    new = [*guarded(2, load('i_beep', BEEP)), *guarded(1, load('i_open', OPEN)), call(BEEP),
+           *guarded(3, ('push', 'RBX'), call(OPEN), ('pop', 'RBX')), RET]
+    *_verdict, c4, calls = judge(old, new)
+    assert c4 == 'differs'
+    assert [call for call in calls if call[1] == 'C4'] == [('call-added', 'C4', None, 0x0),
+                                                           ('callee', 'C4', 0x0, 0x0)]
+
+
+@pytest.mark.parametrize('seed', range(60))
+def test_edited_and_moved_blocks_say_the_same_in_both_directions(judge, seed):
+    """05 s2.3: no verdict, proof or delta depends on which side is older. Blocks of equal size with one call
+    or one function pointer each change places, come, go and refer to something else."""
+    rng = random.Random(f'blocks:{seed}')
+    pointers = [[('load_iat', 'RSI', slot, key), ('call_reg', 'RSI', key)] for slot, key in
+                (('i_sleep', SLEEP), ('i_beep', BEEP), ('i_open', OPEN))]
+    pool = [[ONE], [TWO], [THREE], *(pointers if rng.random() < 0.3 else [])]
+    blocks = {number: rng.choice(pool[:2]) for number in range(1, rng.randint(3, 5))}
+    after = {number: rng.choice(pool) if rng.random() < 0.6 else items for number, items in blocks.items()}
+    if rng.random() < 0.5:
+        after[9] = rng.choice(pool)
+    order = sorted(after, reverse=True) if rng.random() < 0.5 else rng.sample(sorted(after), len(after))
+    judge([*(item for number, items in blocks.items() for item in guarded(number, *items)), RET],
+          [*(item for number in order for item in guarded(number, *after[number])), RET])
 
 
 def test_calls_that_changed_places_with_each_other_are_changed_callees(judge):

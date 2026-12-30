@@ -196,6 +196,7 @@ def _call_delta(cls: str, older: Delta | None, newer: Delta | None, info: DeltaI
 
 Calls = tuple[dict[int, CallTarget], dict[int, CallTarget]]       # older and newer calls: index of the delta -> callee
 Match = Callable[[list[CallTarget], list[CallTarget]], _Matched]
+Pairs = dict[int, tuple[CallTarget, CallTarget]]              # index of a `callee` delta -> its two callees
 
 
 def _settle_calls(deltas: Deltas, old: FnView, new: FnView, only_old: Sequence[CallTarget],
@@ -207,26 +208,28 @@ def _settle_calls(deltas: Deltas, old: FnView, new: FnView, only_old: Sequence[C
     alike shifts the others against each other: the alignment then has a `callee` delta for each of them and one
     unmatched call at the end, and none of these is what changed. Such a delta is taken apart into its two calls.
     Calls that only changed places with each other keep their `callee` deltas. So does an instruction that loads
-    another function without calling it; it names what no call has named, a call through that pointer."""
+    another function without calling it; it names what no call has named, a call through that pointer.
+
+    The first places come first. Nothing says which place is the first one when two blocks of equal size
+    changed places, so their deltas are settled together (`_replacing`), or the order of one build would
+    decide."""
     left = Counter(only_old), Counter(only_new)
     calls: Calls = ({}, {})
-    loads: list[tuple[CallTarget, CallTarget]] = []
-
-    def replaces(before: CallTarget, after: CallTarget) -> bool:
-        found = left[0][before] > 0 and left[1][after] > 0
-        if found:
-            left[0][before] -= 1
-            left[1][after] -= 1
-        return found
-    aligned = [at for at, (delta, _info) in enumerate(deltas) if delta.cls == 'callee']
-    for at in sorted(aligned, key=lambda at: (deltas[at][0].older_rva or 0) + (deltas[at][0].newer_rva or 0)):
-        delta, info = deltas[at]
-        older, newer = _called_at(old, delta.older_rva), _called_at(new, delta.newer_rva)
-        if older is None or newer is None:
-            if info.tokens[0] is not None and info.tokens[1] is not None:
-                loads.append((info.tokens[0], info.tokens[1]))
-        elif not replaces(older, newer):
-            calls[0][at], calls[1][at] = older, newer
+    replaced: dict[int, Pairs] = {}                                # by place
+    loads: dict[int, Pairs] = {}
+    for at, (delta, info) in enumerate(deltas):
+        if delta.cls == 'callee':
+            place = (delta.older_rva or 0) + (delta.newer_rva or 0)
+            older, newer = _called_at(old, delta.older_rva), _called_at(new, delta.newer_rva)
+            if older is not None and newer is not None:
+                replaced.setdefault(place, {})[at] = older, newer
+            elif info.tokens[0] is not None and info.tokens[1] is not None:
+                loads.setdefault(place, {})[at] = info.tokens[0], info.tokens[1]
+    for place in sorted(replaced):
+        found = _replacing(replaced[place], left)
+        for at, (older, newer) in replaced[place].items():
+            if at not in found:
+                calls[0][at], calls[1][at] = older, newer
     turned = match(*(sorted(side.values(), key=_call_key) for side in calls))
     unmatched = [(side, at, info.tokens[side]) for at, (delta, info) in enumerate(deltas)
                  for side, cls in enumerate(('call-removed', 'call-added')) if delta.cls == cls]
@@ -235,10 +238,23 @@ def _settle_calls(deltas: Deltas, old: FnView, new: FnView, only_old: Sequence[C
             if target is not None:
                 calls[side][at] = target
         deltas = _tell_calls(deltas, calls, left, match)
-    for before, after in loads:
-        replaces(before, after)
+    for place in sorted(loads):
+        _replacing(loads[place], left)
     gone, came = (sorted(side.elements(), key=_call_key) for side in left)
     return deltas, gone, came
+
+
+def _replacing(pairs: Pairs, left: tuple[Counter, Counter]) -> set[int]:
+    """Which `callee` deltas of one place have both callees `left` over; they use them up. Where fewer calls
+    of a callee are left over than these deltas ask for, nothing says which delta it is: none gets one."""
+    asked = {at: pair for at, pair in pairs.items() if left[0][pair[0]] > 0 and left[1][pair[1]] > 0}
+    before, after = (Counter(pair[side] for pair in asked.values()) for side in (0, 1))
+    found = {at for at, (old, new) in asked.items()
+             if before[old] <= left[0][old] and after[new] <= left[1][new]}
+    for at in found:
+        left[0][asked[at][0]] -= 1
+        left[1][asked[at][1]] -= 1
+    return found
 
 
 def _tell_calls(deltas: Deltas, calls: Calls, left: tuple[Counter, Counter], match: Match) -> Deltas:
