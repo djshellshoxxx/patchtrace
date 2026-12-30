@@ -404,15 +404,19 @@ at every hit, breaks this rule.
 - A registry key or an object name can read as a path, and then goes, when something in front of it changes its start: the
   `-` of a removed line of a diff (`-HKLM\Software\Foo` leaves `-HKLM`), a `~`, `$`, `/` or `.`, a web address without a space
   (`https://h/x,HKLM:\Software\y` leaves `HKLM:`), or a second backslash (`\\Registry\\Machine\\x` in escaped text).
-- An escape directly in front of the first key of a text, or of a web address or a path with no key before it, is glued to it. A
-  key goes (`see\nHKLM:\\Software\\x` leaves `\nHKLM:`), a web address goes when a `:` stands before the escape, and a `/` path other
-  than `/home/` and `/Users/` stays, in both profiles (`\n/srv/Ann Lee/x`).
+- An escape directly in front of the first key of a text, or of a web address or a path with no key that reaches up to the escape,
+  is glued to it. A key goes (`see\nHKLM:\\Software\\x` leaves `\nHKLM:`), a web address goes when a `:` stands before the escape,
+  and a `/` path other than `/home/` and `/Users/` stays, in both profiles (`\n/srv/Ann Lee/x`, `HKLM\\Foo now\n/srv/Ann Lee/x`,
+  `HKLM.\n/srv/Ann Lee/x`). `~user/`, `$HOME/` and a percent-encoded path can stay there too.
 - `local`, in escaped text: the escaped quote behind a sentence reads as a separator, so the words up to it are lost
   (`\"see C:\\a.dll is gone\"` leaves nothing of `is gone`). Quotes around the path keep the sentence.
 - When only the key is escaped and each folder of the path starts with the letter of an escape, nothing tells the path from a
   variable, `~` or `..` alone on its line, and it stays, in both profiles: `HKLM\\Foo=%TEMP%\new\net.txt`. A drive goes there
   (`HKLM\\Foo=C:\new\net.txt`),
-  and so does a path in which one `\` starts no escape (`HKLM\\Foo=%TEMP%\new\Ann Lee\x`).
+  and so does a path in which one `\` starts no escape (`HKLM\\Foo=%TEMP%\new\Ann Lee\x`). The same holds behind a plain key when each
+  name in it starts with such a letter as well, the first one with `n`, `r` or `t`: `HKLM\new=%TEMP%\new\net.txt` can be `HKLM` alone on
+  its line. Behind any other plain key a variable, `~`, `..` or a switch alone on its line reads as a path that goes on
+  (`HKLM\A\n$items\nThe and/or x` leaves `HKLM\A\n[PATH REDACTED] x`).
 - In escaped text a relative path with `\` takes the escape in front of it, and what that escape is glued to, when it stands
   behind a hidden value (`password='x'\nContoso\\case` leaves nothing of `\nContoso`), behind a `:`, a `,` or
   the last separator of a registry key (`HKLM\\Foo,\nContoso\\case` leaves `HKLM\\Foo,`), or starts with a code behind a `=`
@@ -424,7 +428,8 @@ at every hit, breaks this rule.
   (`/\"Contoso Ltd\"/x`) hides it too. A letter directly behind a name in quotes
   (`C:\"Contoso Ltd"foo\x.exe`) is not covered either: `local` keeps such a path, `share` keeps its start.
 - A lone or odd quote moves the end of a path. Then words that stand between two quotes can go or stay with it.
-- `share`: a credential value that reads as the start of a relative path (`token=private\nCompleted 72`) takes the rest of its line.
+- `share`: a credential value that reads as the start of a relative path (`token=private\nCompleted 72`, also in single quotes:
+  `token='private'\nCompleted 72`) takes the rest of its line.
 - After a drive letter an escape is a path (`C:\x41\x42`). A line number after a path stays (`:12:5`), a symbol after `!` goes.
 - A file name or a project name without a separator is not a path and stays.
 
