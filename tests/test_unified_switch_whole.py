@@ -7,6 +7,7 @@ target) in records of real Ghidra 12.0.4; the machine code and the records here 
 
 from __future__ import annotations
 
+import random
 import struct
 
 import pytest
@@ -589,3 +590,225 @@ def test_empty_entries_never_end_a_table(tmp_path):
     old = [*OPS[:6], *[0] * (SIGHT + 8), 'one', 'two']
     assert len(stored(side(tmp_path, 'first', body, old, stamp=9))[0][0]) == len(old) < MAX_ENTRIES
     check(tmp_path, body, old, exchanged(old, -1, -2), None)
+
+
+# --- an array that begins with something else ---------------------------------------------------------------
+
+FIELDS = {  # `struct {long id; void *handler; ..} ops[8]; goto *ops[i].handler`
+    'operand': (16, 8, [('shl_ri64', 'RCX', 4), ('switch_mem', 'RBX', 'RCX', None, (), 8, 1)]),
+    'added': (16, 8, [('shl_ri64', 'RCX', 4), ('add_rr64', 'RCX', 'RBX'), ('switch_ptr', 'RCX', None, 8)]),
+    'loaded': (16, 8, [('shl_ri64', 'RCX', 4), ('add_rr64', 'RCX', 'RBX'), ('load_m64', 'RAX', 'RCX', 8),
+                       ('switch_jmp', 'RAX', None)]),
+    'far': (128, 104, [('shl_ri64', 'RCX', 7), ('switch_mem', 'RBX', 'RCX', None, (), 104, 1)]),
+    'over-the-stack': (128, 104, [('shl_ri64', 'RCX', 7), ('add_rr64', 'RCX', 'RBX'), ('load_m64', 'RAX', 'RCX', 104),
+                                  ('store_s64', 32, 'RAX'), ('load_s64', 'RAX', 32), ('switch_jmp', 'RAX', None)]),
+}  # fmt: skip
+
+
+def numbered(order: tuple, size: int, field: int) -> list:
+    """The other fields hold numbers, and none of them is 0."""
+    return [value or 0x500 for value in structs(order, size, field)]
+
+
+def behind_a_number(shape: str, targets: tuple) -> list:
+    return [*LOAD, *FRONTS['mask'], *([targets if part is None else part for part in item] for item in FIELDS[shape][2])]
+
+
+@pytest.mark.parametrize('targets', [(), ('two',)], ids=['no-target', 'one-target'])
+@pytest.mark.parametrize('shape', sorted(FIELDS))
+def test_a_table_behind_another_field_is_not_overlooked_without_its_targets(tmp_path, shape, targets):
+    """The function names the array, and that begins with the number of the first struct. That leads nowhere, so the
+    jump counted as a tail call through a pointer, and two builds with other handlers were `UNCH/1`."""
+    size, field, _jump = FIELDS[shape]
+    body = [tuple(item) for item in behind_a_number(shape, targets)] + TAIL
+    old, new = (side(tmp_path, f'side{stamp}', body, numbered(order, size, field), stamp=stamp)
+                for stamp, order in enumerate((OPS, SWAPPED)))  # fmt: skip
+    assert_never_equal(compare(tmp_path, old, new))
+
+
+@pytest.mark.parametrize('front', [[7], [7, 9, 11], [0, 7, 0]], ids=str)
+@pytest.mark.parametrize('targets', [(), ('two',)], ids=['no-target', 'one-target'])
+def test_a_table_that_begins_with_a_number_is_not_overlooked_without_its_targets(tmp_path, front, targets):
+    body = [*LOAD, *FRONTS['mask'], ('switch_mem', 'RBX', 'RCX', targets), *TAIL]
+    old, new = (side(tmp_path, f'side{stamp}', body, [*front, *order[len(front) :]], stamp=stamp)
+                for stamp, order in enumerate((OPS, SWAPPED)))  # fmt: skip
+    assert_never_equal(compare(tmp_path, old, new))
+
+
+@pytest.mark.parametrize('shape', sorted(FIELDS))
+def test_functions_behind_another_field_are_data(tmp_path, shape):
+    """`return ops[i].run(x);`: no place in the array leads into the function (D-35)."""
+    size, field, _jump = FIELDS[shape]
+    body = [tuple(item) for item in behind_a_number(shape, ())] + TAIL
+    first, second = (BASE + TEXT + at for at in (0x200, 0x220))
+    old, new = (side(tmp_path, f'side{stamp}', body, numbered(order, size, field), stamp=stamp)
+                for stamp, order in enumerate(((first, second) * 4, (second, first) * 4)))  # fmt: skip
+    assert outcome(compare(tmp_path, old, new)) == PROVED
+
+
+def test_a_named_array_of_structs_makes_a_guess_doubtful(tmp_path):
+    """As `test_a_named_table_that_no_jump_is_known_to_use_is_not_overlooked`, with a number in front of the labels."""
+    body = [
+        ('lea_g', 'RBX', DATA_RVA + 192), ('lea_g', 'RSI', DATA_RVA), ('cmp_ri', 'EDX', 3), ('cmov64', 'Z', 'RBX', 'RSI'),
+        ('store_s64', 32, 'RBX'), ('label', 'again'), ('and_ri', 'ECX', 7), ('load_s64', 'RBX', 32),
+        ('switch_mem', 'RBX', 'RCX', NAMES), *TAIL,
+    ]  # fmt: skip
+    old, new = (side(tmp_path, f'side{stamp}', body, [*numbered((name,) * 8, 16, 8), *[7] * 8, *OPS], stamp=stamp)
+                for stamp, name in enumerate(('one', 'two')))  # fmt: skip
+    assert_never_equal(compare(tmp_path, old, new))
+
+
+# --- a jump without targets that reads more of a table than another one -------------------------------------
+
+FURTHER = {
+    'addresses': [('lea_g', 'RBX', DATA_RVA), ('switch_mem', 'RBX', 'RCX', None)],
+    'offsets': [('lea_g', 'RBX', DATA_RVA), ('load_rel', 'RAX', 'RBX', 'RCX'), ('add_rr64', 'RAX', 'RBX'),
+                ('switch_jmp', 'RAX', None)],
+    'rvas': [('lea_g', 'RBX', 0), ('load_tab', 'EAX', 'RBX', 'RCX', DATA_RVA), ('add_rr64', 'RAX', 'RBX'),
+             ('switch_jmp', 'RAX', None)],
+}  # fmt: skip
+
+
+def further(form: str, first: list, second: list) -> list:
+    """Two jumps that read one table. Ghidra knows the targets of the first one only."""
+    begin, *jump = FURTHER[form]
+    parts = [[tuple(targets if part is None else part for part in item) for item in jump] for targets in (NAMES, ())]
+    return [begin, ('label', 'again'), ('cmp_ri', 'EDX', 3), ('jcc', 'Z', 'inner'), *first, *parts[0],
+            ('label', 'inner'), *second, *parts[1], *TAIL]  # fmt: skip
+
+
+def sides(tmp_path, form: str, body: list, *orders: tuple) -> list[Side]:
+    return [Side(tmp_path, f'side{stamp}', body, b'', stamp=stamp, data=entries(form, order, body, TEXT), others=READERS)
+            for stamp, order in enumerate(orders)]  # fmt: skip
+
+
+@pytest.mark.parametrize('place', [4, 9, 15])
+@pytest.mark.parametrize('second', [[('and_ri', 'ECX', 15)], []], ids=['mask', 'none'])
+@pytest.mark.parametrize('first', [3, 11])
+@pytest.mark.parametrize('form', sorted(FURTHER))
+def test_a_jump_without_targets_can_go_further_than_the_other_one(tmp_path, form, first, second, place):
+    """The table of `goto *L[k & 3]` is compared for that jump. It was left out for the other one, `goto *L[k & 15]`,
+    and two builds with other labels in entry 9 were `UNCH/1`."""
+    body = further(form, [('and_ri', 'ECX', first)], second)
+    other = [*WHOLE]
+    other[place] = NAMES[NAMES.index(WHOLE[place]) - 1]
+    assert_never_equal(compare(tmp_path, *sides(tmp_path, form, body, WHOLE, tuple(other))))
+
+
+@pytest.mark.parametrize('form', sorted(FURTHER))
+def test_a_jump_without_targets_that_reads_no_more_keeps_the_proof(tmp_path, form):
+    """A compiler repeats the dispatch of a loop. All that the second jump can read is compared for the first one."""
+    body = further(form, [('and_ri', 'ECX', 7)], [('and_ri', 'ECX', 7)])
+    old, same, new = sides(tmp_path, form, body, WHOLE, WHOLE, exchanged(WHOLE, 5, 6))
+    assert outcome(compare(tmp_path, old, same)) == PROVED
+    (tmp_path / 'result').rename(tmp_path / 'before')
+    assert 'cfg' in compare(tmp_path, old, new).row.change_classes
+
+
+def test_a_jump_without_targets_can_begin_inside_the_table_of_the_other_one(tmp_path):
+    """`goto *L[k & 15]` and `goto *L[(k & 15) + 5]`: more than eight of its entries are compared, and the last ones are
+    not."""
+    body = inner([('and_ri', 'ECX', 15), ('switch_mem', 'RBX', 'RCX', (), (), 40)])
+    table = [*WHOLE, *NAMES, 'zero']
+    old, new = (side(tmp_path, f'side{stamp}', body, order, stamp=stamp)
+                for stamp, order in enumerate((table, exchanged(table, 17, 18))))  # fmt: skip
+    assert_never_equal(compare(tmp_path, old, new))
+
+
+@pytest.mark.parametrize('others', [9, 200])
+def test_foreign_entries_do_not_end_the_table_of_a_jump_without_targets(tmp_path, others):
+    """The code says where the table begins, and nothing checks the index. The entries for places outside the function
+    stand in front of the changed one."""
+    body = further('addresses', [('and_ri', 'ECX', 3)], [])
+    outside = [BASE + TEXT + 0x200] * others
+    old, new = (side(tmp_path, f'side{stamp}', body, [*NAMES, *outside, name, 'two'], stamp=stamp)
+                for stamp, name in enumerate(('zero', 'one')))  # fmt: skip
+    assert_never_equal(compare(tmp_path, old, new))
+
+
+@pytest.mark.parametrize('place', [1, 9, 15])
+def test_the_entries_between_those_of_the_other_jump_are_not_overlooked(tmp_path, place):
+    """`goto *L[2 * (k & 7)]` has every second label. The other jump reads all of them, from an address that the code
+    does not tell in one place."""
+    body = [
+        *LOAD, ('cmp_ri', 'EDX', 3), ('jcc', 'Z', 'inner'), *FRONTS['mask'], ('shl_ri64', 'RCX', 1),
+        ('switch_mem', 'RBX', 'RCX', NAMES), ('label', 'inner'), ('lea_m', 'RSI', 'RBX', 8), ('and_ri', 'ECX', 15),
+        ('switch_mem', 'RSI', 'RCX', (), (), -8), *TAIL,
+    ]  # fmt: skip
+    table = [name for name in OPS for _twice in range(2)]
+    other = [*table]
+    other[place] = NAMES[NAMES.index(table[place]) - 1]
+    old, new = (side(tmp_path, f'side{stamp}', body, order, stamp=stamp) for stamp, order in enumerate((table, other)))
+    assert_never_equal(compare(tmp_path, old, new))
+
+
+@pytest.mark.parametrize('form', ['offsets', 'rvas'])
+@pytest.mark.parametrize('targets', [(), ('one',)], ids=['no-target', 'one-target'])
+def test_a_jump_that_reads_4_bytes_from_no_known_table_is_a_switch(tmp_path, form, targets):
+    """The function names no table whose first entry leads to code, so there is no array of functions either. The jump
+    counted as a tail call."""
+    begin, *jump = FURTHER[form]
+    body = [begin, ('label', 'again'), *FRONTS['mask'],
+            *(tuple(targets if part is None else part for part in item) for item in jump), *TAIL]  # fmt: skip
+    old, new = (
+        Side(tmp_path, f'side{stamp}', body, b'', stamp=stamp, others=READERS,
+             data=struct.pack('<i', 7) + entries(form, order, body, TEXT)[4:])
+        for stamp, order in enumerate((OPS, SWAPPED))
+    )  # fmt: skip
+    assert_never_equal(compare(tmp_path, old, new))
+
+
+# --- all of it together -------------------------------------------------------------------------------------
+
+
+def random_jumps(rnd: random.Random) -> tuple[list, list, list]:
+    """(code, array, the entries that its jumps can use) of a function with up to three jumps over one array of labels.
+    They begin at different entries, some use every second or third one, and the extractor knows the targets of some."""
+    size = rnd.randint(8, 24)
+    array = [rnd.choice((*NAMES * 5, 0, 7)) for _entry in range(size)]
+    begin, code, reach = [('lea_g', 'RBX', DATA_RVA), ('label', 'again')], [], set()
+    for number in range(rnd.randint(1, 3)):
+        first, step, front = rnd.choice((0, 0, rnd.randrange(min(size - 3, 15)))), rnd.choice((1, 1, 2, 3)), rnd.randrange(3)
+        room = (size - first + step - 1) // step
+        last = [rnd.randrange(1, room), rnd.choice([mask for mask in (1, 3, 7) if mask < room]), room - 1][front]
+        used = [first + step * case for case in range(last + 1)]
+        targets = tuple(sorted({array[at] for at in used if array[at] in NAMES}))
+        targets = rnd.choice((targets, targets, targets, targets[1:], targets[:1], ()))
+        base, shift = rnd.choice((('RBX', 8 * first), ('RSI', 0)))
+        begin += [('cmp_ri', 'EDX', 3 + number), ('jcc', 'Z', f'jump{number}')]
+        code += [
+            ('label', f'jump{number}'),
+            *([('cmp_ri', 'ECX', last), ('jcc', 'A', 'other')], [('and_ri', 'ECX', last)], [])[front],
+            *([('lea_m', 'RSI', 'RBX', 8 * first)] if base == 'RSI' else []),
+            *([], [('shl_ri64', 'RCX', 1)], [('lea_x', 'RCX', 'RCX', 'RCX', 2)])[step - 1],
+            ('switch_mem', base, 'RCX', targets, (), shift),
+        ]
+        reach.update(at for at in used if array[at] in NAMES)
+    return [*begin, ('ret',), *code, *TAIL], array, sorted(reach)
+
+
+@pytest.mark.parametrize('seed', [12, 22, 31, 34, 36, 41, 47, 50, 65, 78, 98, 106, 107, 110, 122, 143])
+def test_no_function_with_another_case_is_proved(tmp_path, seed):
+    """Each of these functions had a proof for one of the changed arrays."""
+    rnd = random.Random(seed)
+    body, array, reach = random_jumps(rnd)
+    old = side(tmp_path, 'old', body, array)
+    for stamp, place in enumerate(rnd.sample(reach, min(len(reach), 6)), 1):
+        other = [*array]
+        other[place] = rnd.choice([name for name in NAMES if name != array[place]])
+        assert_never_equal(compare(tmp_path, old, side(tmp_path, f'new{stamp}', body, other, stamp=stamp)))
+        (tmp_path / 'result').rename(tmp_path / f'result{stamp}')
+
+
+@pytest.mark.parametrize('targets', [NAMES, ('one',), ()], ids=['all-targets', 'one-target', 'no-target'])
+def test_offsets_that_count_from_a_label_are_not_read(tmp_path, targets):
+    """`goto *(&&zero + offsets[i])`. With known targets the jump counted as not read, and without them as a tail call."""
+    body = [('lea_g', 'RBX', DATA_RVA), ('lea_g', 'RDI', 'zero'), ('label', 'again'), *FRONTS['mask'],
+            ('load_rel', 'RAX', 'RBX', 'RCX'), ('add_rr64', 'RAX', 'RDI'), ('switch_jmp', 'RAX', targets), *TAIL]  # fmt: skip
+    labels = assemble(TEXT, body, {})[1]
+    old, new = (
+        Side(tmp_path, f'side{stamp}', body, b'', stamp=stamp, others=READERS,
+             data=struct.pack('<8i', *(labels[name] - labels['zero'] for name in order)))
+        for stamp, order in enumerate((OPS, SWAPPED))
+    )  # fmt: skip
+    assert_not_compared(compare(tmp_path, old, new))

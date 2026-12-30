@@ -154,6 +154,15 @@ def _pointer(op: RawOp) -> tuple[str, int] | None:
     return (found[0], sum(value for _kind, value in op.objs[1:])) if found and found[1] == 64 else None
 
 
+def field(op: RawOp) -> int:
+    """How far behind the address in its register a memory operand reads, with an index or without one. 0 for a register
+    and for a slot of the stack."""
+    if scale(op):
+        return displacement(op)
+    found = _pointer(op)
+    return found[1] if found and found[0] != 'RSP' else 0
+
+
 def _indexed(names: list, factor: int, shift: int) -> RawOp:
     """The operand `[base + index*factor + shift]`."""
     objs = *(('reg', name) for name in names), ('scalar', factor), ('scalar', shift)

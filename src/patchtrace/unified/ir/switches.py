@@ -28,6 +28,7 @@ from .index_bound import (
     TableRead,
     Walk,
     displacement,
+    field,
     register_copy,
     registers,
     scale,
@@ -226,6 +227,7 @@ class _Finder:
         # The arrays that the jumps of the function use: their addresses, and the kinds at each of them.
         self.starts: list[int] = []
         self.kinds: dict[int, set[tuple[int, int]]] = {}
+        self.arrays: list[_Array] = []
         # Kind -> the addresses of the entries that are compared for a jump.
         self.compared: dict[tuple[int, int], set[int]] = {}
         # (kind, start) -> (step, targets of the jump, targets reached) of an array without a number, behind whose
@@ -514,7 +516,7 @@ class _Finder:
     def is_switch(self, use: _Use) -> bool:
         """Whether one of the first cases leads into the function, but not to its beginning."""
         return any(
-            rva != self.record.rva and self.own(rva)
+            self.inside(rva)
             for table in use.tables
             for rva in self.begin(table.start, table.form, table.step)
         )
@@ -534,6 +536,7 @@ class _Finder:
     def enter(self, uses: Iterable[_Use]) -> None:
         """Every address at which a table of the function begins ends the one in front of it."""
         for use in uses:
+            self.arrays += use.arrays
             for array in use.arrays:
                 self.kinds.setdefault(array.start, set()).add(array.kind)
             if use.selector is not None:
@@ -692,9 +695,99 @@ class _Finder:
         not tell its table can use that one."""
         compared = frozenset().union(*self.compared.values())
         rest = [(start, form) for start, form, rva in self.first if start not in compared and self.is_code(rva)]
+        named = dict.fromkeys(start for start, _form, _rva in self.first if start not in compared)
         return any(
-            rva != self.record.rva and self.own(rva) for start, form in rest for rva in self.begin(start, form, 0)
+            self.inside(rva)
+            for found in (
+                *(self.begin(start, form, 0) for start, form in rest if form != ADDRESSES),
+                *(self.pointers(start) for start in named),
+            )
+            for rva in found
         )
+
+    @cached_property
+    def farthest(self) -> int:
+        """How many values of 8 bytes stand in front of the last field that the function reads through a pointer, among
+        those that lie less than the longest step behind it."""
+        shifts = (field(op) for insn in self.record.insns for op in insn.ops)
+        return max((shift // WIDTHS[ADDRESSES] for shift in shifts if 0 < shift < CHUNK), default=0)
+
+    def pointers(self, start: int) -> Iterator[int]:
+        """The code to which the addresses at the beginning of an array lead, except for entries that are compared for a
+        jump. Numbers can stand in front of them and between them (`struct {long id; void *handler;} ops[]`). Looked at
+        are the first `MAX_LEADS` other values that are not empty, and all as far as the function reads a field."""
+        if self.filled(start, ADDRESSES) is None:
+            return
+        empty, filled = self.target(start, ADDRESSES, 0), 0
+        compared = self.compared.get((ADDRESSES, 0), ())
+        for place, rva in enumerate(islice(self.entries(start, ADDRESSES), SIGHT)):
+            if rva == empty or start + place * WIDTHS[ADDRESSES] in compared:
+                continue
+            filled += 1
+            if filled > MAX_LEADS and place > self.farthest:
+                return
+            if self.is_code(rva):
+                yield rva
+
+    def covered(self, jump: _Jump) -> bool:
+        """Whether every case of a jump without known targets is compared for another jump."""
+        use = self.use(jump)
+        self.work.spend((use.count or 0) * len(use.arrays))
+        return use.count is not None and bool(use.arrays) and all(
+            array.start + place * array.step in self.compared.get(array.kind, ())
+            for array in use.arrays
+            for place in range(use.count)
+        )
+
+    def further(self, jump: _Jump) -> Iterator[Lead]:
+        """Where the cases of a jump without known targets lead that are not compared for another jump, although its
+        table is. `goto *L[k & 15]` reads more than `goto *L[k & 3]`. When the code does not tell the table, it can be
+        each one that the read fits."""
+        use = self.use(jump)
+        if not use.arrays:
+            reads, complete = self.walk.table_reads(jump.last)
+            known = complete and all(read.op is not None and scale(read.op) for read in reads)
+            for form, rva in self.behind:
+                if not known or any(self.reads(read, form) for read in reads):
+                    yield Lead(form == ADDRESSES, (rva,))
+        for array in use.arrays:
+            compared, empty, others = self.compared.get(array.kind, ()), self.empty(array), 0
+            for place in range(MAX_ENTRIES + 1 if use.count is None else use.count):
+                self.work.spend(1)
+                address = array.start + place * array.step
+                if address in compared:
+                    continue
+                if self.inside(rva := self.entry(array, address)):
+                    yield Lead(array.kind[0] == ADDRESSES, (rva,))
+                    break
+                others += rva is None or rva != empty
+                if use.count is None and others > SIGHT:
+                    break
+
+    def reads(self, read: TableRead, form: int) -> bool:
+        """Whether an operand can read a table in a form."""
+        return bool(self.walk.byte_reads(read)[0] if form == BYTES else self.steps(read, form))
+
+    @cached_property
+    def behind(self) -> list[tuple[int, int]]:
+        """(form, target) for each array that has an entry which leads into the function and is not compared. Among
+        addresses that is any one before `SIGHT` others that are not empty, because another jump can read an array of
+        structs, or a part of one, in other steps. In the other forms only the next entry has a meaning."""
+        out = []
+        for array in dict.fromkeys(self.arrays):
+            form, compared, empty = array.kind[0], self.compared.get(array.kind, ()), self.empty(array)
+            others, sight = 0, SIGHT if form == ADDRESSES else 0
+            for place in range(array.start, array.start + MAX_ENTRIES * array.step, array.width):
+                self.work.spend(1)
+                if place in compared:
+                    continue
+                if self.inside(rva := self.entry(array, place)):
+                    out.append((form, rva))
+                    break
+                others += rva is None or rva != empty
+                if others > sight:
+                    break
+        return out
 
     def in_front(self, array: _Array, jump: _Jump) -> bool:
         """Whether an entry in front of an array leads to a target of the jump or into the function. Without a number
@@ -719,13 +812,19 @@ class _Finder:
         if place + array.width in self.closed:
             return False  # another array ends there
         rva = self.entry(array, place)
-        return rva in jump.targets or rva is not None and rva != self.record.rva and self.own(rva)
+        return rva in jump.targets or self.inside(rva)
+
+    def inside(self, rva: int | None) -> bool:
+        """Whether an entry leads into the function, but not to its beginning."""
+        return rva is not None and rva != self.record.rva and self.own(rva)
 
     def entry(self, array: _Array, place: int) -> int | None:
         """Where the entry of an array at an address leads."""
         form, start = array.kind
         if form != BYTES:
-            return self.begins(place)[form]
+            data = self.read(place, WIDTHS[form])
+            whole = len(data) == WIDTHS[form]
+            return self.target(start, form, int.from_bytes(data, 'little')) if whole else None
         inner = self.inner(start)
         return next((inner[at] for at in self.bytes(place, 1) if at < len(inner)), None)
 
@@ -738,19 +837,44 @@ class _Finder:
             if len(data) < CHUNK:
                 return
 
-    def leads(self, skip: set[int]) -> tuple[Lead, ...]:
-        """Where the tables that the function names lead, except for those at `skip`. Four bytes of an address
-        that leads to code are no offset. An array that the file does not hold is no jump table."""
+    def is_unread(self, jump: _Jump, skip: set[int]) -> bool:
+        """Whether a jump without known targets reads 4 bytes from a table that nothing tells: the function names data,
+        but no array whose first offset or RVA leads to other code (`return handlers[i](x);`). The tables at `skip`
+        belong to other jumps."""
+        fits = [
+            [bool(self.steps(read, form)) for form in (OFFSETS, ADDRESSES)]
+            for read in self.walk.table_reads(jump.last)[0]
+            if read.op is not None and scale(read.op)
+        ]
+        if [True, False] not in fits or self.use(jump).arrays:
+            return False
+        named = [item for item in self.first if item[1] != ADDRESSES]
+        functions = any(
+            start not in skip and self.is_code(rva) and not self.inside(rva) for start, _form, rva in named
+        )
+        return not functions and any(
+            start in skip or self.filled(start, form) is not None for start, form, _rva in named
+        )
+
+    def leads(self, skip: set[int], jumps: list[_Jump]) -> tuple[Lead, ...] | None:
+        """Where the cases of `jumps` can lead, whose targets are not known: `further`, and the beginnings of the
+        tables that the function names, except for those at `skip`, which other jumps use. None when nothing tells the
+        table of one of them. Four bytes of an address that leads to code are no offset. An array that the file does not
+        hold is no jump table."""
+        if any(self.is_unread(jump, skip) for jump in jumps):
+            return None
         found: dict[tuple[int, bool], tuple[int, ...]] = {}
         for start, form, rva in self.first:
             if start not in skip and self.is_code(rva):
                 key = start, form == ADDRESSES
                 found[key] = (*found.get(key, ()), rva)
-        for start, absolute in tuple(found):
-            if absolute:
+        for start in dict.fromkeys(start for start, _form, _rva in self.first if start not in skip):
+            if found.pop((start, True), None):
                 found.pop((start, False), None)
-                found[start, True] = tuple(self.begin(start, ADDRESSES, 0))
-        return tuple(dict.fromkeys(Lead(absolute, rvas) for (_start, absolute), rvas in found.items()))
+            if leads := tuple(self.pointers(start)):
+                found[start, True] = leads
+        named = (Lead(absolute, rvas) for (_start, absolute), rvas in found.items())
+        return tuple(dict.fromkeys((*named, *(lead for jump in jumps for lead in self.further(jump)))))
 
 
 def following(starts: Sequence[int], start: int, width: int, step: int) -> int:
@@ -859,8 +983,8 @@ def switches(
     known = {item.ord for item in found}
     unknown = [jump for jump in jumps if jump.ord not in known]
     try:
-        reading = [jump for jump in unknown if finder.reads_table(jump)]
-        leads = finder.leads(used) if reading else ()
+        reading = [jump for jump in unknown if finder.reads_table(jump) and not finder.covered(jump)]
+        leads = finder.leads(used, reading) if reading else ()
     except TooMuch:
         reading, leads = unknown, None
     return found + [Switch(jump.ord, (), (), leads) for jump in reading if leads != ()]
