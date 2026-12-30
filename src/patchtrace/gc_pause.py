@@ -33,9 +33,10 @@ def gc_paused():
     collector would otherwise walk all of it up to three times in a row, on the next thread that makes an
     object. It does not count what joins them in this way, and its counts start again from zero, so it may
     not walk the oldest objects for a whole session. Therefore the pause itself ends with a full collection
-    when the program has doubled: cycles that such work leaves do not pile up without end. Re-entrant and
-    thread-safe: the first entrant records whether collection was enabled and the last one to leave restores
-    exactly that. Also usable as a decorator, `@gc_paused()`."""
+    when the program has doubled: cycles that such work leaves do not pile up without end. That bounds small
+    objects, not bytes, so paused work must not leave large buffers in cycles. Re-entrant and thread-safe: the
+    first entrant records whether collection was enabled and the last one to leave restores exactly that. Also
+    usable as a decorator, `@gc_paused()`."""
     with _LOCK:
         if _STATE['depth'] == 0:
             _STATE['was_enabled'] = gc.isenabled()

@@ -124,7 +124,7 @@ Longest time without an answer and time until every panel is done, 10,000 functi
 | Review a match | 0.8 to 0.9 s | 0.7 to 0.9 s | 1 s | 1 s |
 | Show the Calls panel | 1.1 to 1.3 s | 0.9 s | 32 to 41 s | 7 to 8 s |
 
-When the Calls panel is opened, the memory blocks in use have more than doubled since the project was opened, so its first load ends with one full garbage collection ([SPEC-01](architecture.md), cost of a save); without that the gap was 0.2 to 0.3 s. The edits of these runs set off none.
+When the Calls panel is opened, the memory blocks in use have more than doubled since the project was opened, so its first load ends with one full garbage collection ([SPEC-01](architecture.md), cost of a save); without that the gap was 0.2 to 0.3 s. The edits of these runs set off none. With only the evidence and unified panels open, the first edit of a session can set it off once, about 0.6 s.
 
 The two input files of this project have 1 KB each. The Unified panel hashes both input files on the window thread at each load, so also at each edit while it is shown: 0.2 to 0.35 s for two files of 60 MB, which the table does not contain.
 
