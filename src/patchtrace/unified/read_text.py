@@ -211,22 +211,26 @@ _UNCOVERED_TEXT = {
                          'the same code and data in both builds.',
     'uncovered-differs': 'They differ between the builds.',
     'uncovered-unread': 'They could not be read in full, so they were not compared.'}
+_SWITCH_TEXT = ('This function has an indirect jump, such as a switch, whose targets could not be compared. '
+                'It may lead to other code in the newer build.')
 
 
 def row_limitations(facts: ChangeFacts | None) -> list[str]:
-    """What the facts of one row do not cover, as sentences (05 s2.5): the .pdata bytes outside the analysed body."""
+    """What the facts of one row do not cover, as sentences (05 s2.5): the .pdata bytes outside the analysed
+    body, and the cases of a `switch` that could not be compared."""
     slugs = facts.limits_hit if facts else ()
+    switch = [_SWITCH_TEXT] if 'switch-not-compared' in slugs else []
     sizes = dict(found.groups() for slug in slugs if (found := _UNCOVERED.fullmatch(slug)))
     state = next((slug for slug in _UNCOVERED_TEXT if slug in slugs), None)
     if state is None or len(sizes) != 2:
-        return []
+        return switch
     old, new = (f'{size} byte{"" if size == "1" else "s"}' for size in (sizes['older'], sizes['newer']))
     count = old if old == new else f'{old} (older) and {new} (newer)'
     text = (f"{count} in this function's .pdata range are not part of its analysed code. This can be an exception "
             f'handler block. {_UNCOVERED_TEXT[state]}')
     if state == 'uncovered-differs' and old == new:
         text += ' A moved call or data address alone can cause that.'
-    return [text]
+    return [text, *switch]
 
 
 MANUAL_GROUP = 'manual-group:'      # the arbiter's hints on the rows an analyst claim decides (02 s10 item 5)

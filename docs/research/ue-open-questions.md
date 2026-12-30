@@ -38,7 +38,7 @@ Scope: every open decision, TBD, `[unv]` item and residual risk in `docs/specs/u
 | B5 | Ghidriff `match_types` drift in versions after the pinned one | each pin bump | unknown names already map to tier C, E-UNKNOWN; the pin-bump checklist should diff the names |
 | B6 | FID marker code change in the extractor script (Q1) | a live probe with an installed FID database | spec text updated now, code later |
 | B7 | Tier W anchors (ntoskrnl, afd.sys) | USER corpus, local only | unchanged |
-| B8 | 05 s9 open limits 1-5 (permuted switch targets, no block-similarity fallback, unmapped data, per-pair decode cost, MSVC) | reported, not hidden | recorded limitations, nothing to decide |
+| B8 | 05 s9 open limits 1-5 (permuted switch targets, closed 2026-12-30 for recovered switches; no block-similarity fallback, unmapped data, per-pair decode cost, MSVC) | reported, not hidden | recorded limitations, nothing to decide |
 
 ## D. Owner questions (shortest list)
 - O1: legal/patent review of the BinDiff MD-index port before the first release that ships it (U-01).

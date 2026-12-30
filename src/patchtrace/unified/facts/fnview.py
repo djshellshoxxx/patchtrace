@@ -156,7 +156,8 @@ def load_view(reader: IrReader, side: Side, fid: int) -> FnView | None:
 
 def positional_cfg_equal(old: FnView, new: FnView) -> bool:
     """The blocks correspond by ordinal: same block count, and per block the same kept length, the same terminator
-    mnemonic and the same successor list (switch tables included). COS-ADDR/1 and the positional alignment need it."""
+    mnemonic and the same successor list. COS-ADDR/1 and the positional alignment need it. The successors of a
+    `switch` are the set of its targets: which case leads to which one is compared in `layout.compare_cfg`."""
     if len(old.blocks) != len(new.blocks):
         return False
     for number, (block_old, block_new) in enumerate(zip(old.blocks, new.blocks, strict=True)):

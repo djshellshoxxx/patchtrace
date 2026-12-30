@@ -4,9 +4,10 @@ S0 mode (no ProgramIR): the only proof is COS-PSEUDO/1 (decompiler-relative, lis
 needs a callee-class delta whose SAME change another data group shows (MAT-ANCHOR). IR mode (S3) adds UNCH/1, COS-ADDR/1
 and COS-LAYOUT/1, each requiring target consistency of EVERY address operand (05 s2.7) and EH-EQ; `unchanged` is no
 longer "raw bytes equal" alone (R-03). No proof holds while the .pdata range of a function has code that no channel read,
-unless that code is shown to be equal on both sides (`eh.uncovered_state`). Absence is never evidence of
-sameness: no signal at all is `unknown`. Ghidriff's diff types are hints (F4) and never decide. A cheap-tier
-semantic delta always beats COS-PSEUDO (cross-tier consistency).
+unless that code is shown to be equal on both sides (`eh.uncovered_state`), nor while the cases of a `switch`
+could not be compared (`layout.compare_cfg`). Absence is never evidence of sameness: no signal at all is
+`unknown`. Ghidriff's diff types are hints (F4) and never decide. A cheap-tier semantic delta always beats
+COS-PSEUDO (cross-tier consistency).
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from ..contracts import (
     ChangeFacts,
 )
 from ..limits import DEFAULT_LIMITS, UnifiedLimits
-from . import SEVERITY_ORDER, Evidence
+from . import SEVERITY_ORDER, SWITCH_NOT_COMPARED, Evidence
 
 NON_CODE_TYPES = {'address': 'address-only', 'refcount': 'refcount-only', 'size': 'size-only', 'name': 'name-only'}
 ONE_SIDED = ('older-only', 'newer-only', 'ambiguous')
@@ -53,8 +54,8 @@ def judge(row_id: str, decision: str, ev: Evidence, limits: UnifiedLimits = DEFA
     semantic = [d for d in deltas if d.cls in SEMANTIC_CLASSES]
     targets_ok = ev.targets[1] == 0 and ev.targets[2] == 0
     proof = second = None
-    if ev.uncovered not in ('', 'equal'):
-        pass                                # code nobody compared differs, or could not be read: nothing is proved
+    if ev.uncovered not in ('', 'equal') or SWITCH_NOT_COMPARED in ev.limits_hit:
+        pass                    # what nobody compared differs, or could not be read: nothing is proved
     elif ev.ir is not None:
         proof = _ir_proof(ev, states, classes, semantic, targets_ok, omitted)
     elif _pseudo_proof(ev, states, classes, semantic, targets_ok):
@@ -68,7 +69,8 @@ def judge(row_id: str, decision: str, ev: Evidence, limits: UnifiedLimits = DEFA
         if second is not None:
             verdict = 'material'
         elif (semantic or ev.targets[1] or ev.targets[2] or deltas or ev.change_signal or ev.eh == 'differs'
-              or ev.uncovered in ('differs', 'unread') or 'align-cap' in ev.limits_hit
+              or ev.uncovered in ('differs', 'unread')
+              or {'align-cap', SWITCH_NOT_COMPARED} & set(ev.limits_hit)
               or any(states.get(c) == 'differs' for c in CHANNELS)):
             verdict = 'review'
         else:

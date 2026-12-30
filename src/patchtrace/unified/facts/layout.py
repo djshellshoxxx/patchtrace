@@ -7,15 +7,18 @@ every edge of an old block must map, through that pairing, to an edge of the pai
 A conditional branch may be inverted only by the closed table JZ/JNZ, JB/JAE, JBE/JA, JL/JGE, JLE/JG, JS/JNS, JO/JNO,
 JP/JNP with the successors swapped; a terminating unconditional JMP to the fall-through block may be added or removed.
 Branch operands whose edges are verified count as `mapped` targets; anything else is a `cfg` delta (never cosmetic).
-The entry points must correspond too: the same blocks and edges entered at another block are another function
-(a bound check that moved in front of the first write turns do-while into while and changes nothing else).
+The edges of a `switch` are the set of its targets. Which case reaches which one is compared from the jump
+tables. The entry points must correspond too: the same blocks and edges entered at another block are another
+function (a bound check that moved in front of the first write turns do-while into while and changes nothing
+else).
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..contracts import Delta
-from ..ir.features import is_conditional_branch
+from ..ir.features import F_COMPUTED, F_JUMP, is_conditional_branch
 from .align import Alignment
 from .datamap import CONFLICT, MAPPED, UNMAPPED, TargetMap, Voter
 from .fnview import FnView, positional_cfg_equal
@@ -48,6 +51,7 @@ class CfgResult:
     deltas: list[tuple[Delta, DeltaInfo]] = field(default_factory=list)
     cons: Consistency = field(default_factory=Consistency)
     layout_ok: bool = True       # every block paired by key, every terminator and edge polarity-preserving
+    switches_ok: bool = True     # False: the cases of a jump could not be compared, so nothing is proved
 
 
 def _edge(edges, kind: str) -> int | None:
@@ -110,8 +114,62 @@ def _fall_through_jump_ok(old: FnView, new: FnView, bo: int, bn: int, to: int | 
     return {k_old, k_new} == kinds and k_old != k_new and mapping.get(t_old) == t_new
 
 
+def _tables(view: FnView, number: int) -> tuple[tuple[int, ...], ...] | None:
+    """The jump tables of the computed jump that ends the block; () when they are not known, None when it goes
+    to no more than one known place, or when the block has none."""
+    block, last = view.blocks[number], view.block_kept[number][-1:]
+    if block.tables is not None or not last:
+        return block.tables
+    if not (view.insns[last[0]].flags & F_COMPUTED and view.insns[last[0]].flags & F_JUMP):
+        return None
+    outward = view.calls_at.get(view.insns[last[0]].rva, ())
+    return () if sum(kind == 'switch' for _, kind in block.succ) + len(outward) > 1 else None
+
+
+def _case_delta(old: FnView, new: FnView, bo: int, bn: int, mapping: dict[int, int], place: int, before: int,
+                after: int) -> tuple[Delta, DeltaInfo]:
+    """The first entry of a jump table that leads elsewhere, located at the jump. The new text also names the
+    block that is paired with the old target: an address alone does not tell a moved block from another
+    one."""
+    out = []
+    for view, block, case, paired in ((old, bo, before, None), (new, bn, after, mapping.get(before))):
+        jump = view.block_kept[block][-1]
+        target = -case if case < 0 else view.blocks[case].rva
+        instead = '' if paired is None else f' instead of 0x{view.blocks[paired].rva:x}'
+        out.append((view.insns[jump].rva,
+                    short(f'{view.text(jump)} (entry {place} of its jump table: 0x{target:x}{instead})')))
+    (rva_old, text_old), (rva_new, text_new) = out
+    delta = Delta(cls='cfg', channel='C2', older_rva=rva_old, newer_rva=rva_new, old=text_old, new=text_new)
+    return delta, DeltaInfo()
+
+
+def _check_switch(old: FnView, new: FnView, bo: int, bn: int, mapping: dict[int, int],
+                  destination: Callable[[int, int], str], out: CfgResult) -> None:
+    """Every case of a `switch` leads to the paired block (03 s12.10). A table can be read a little too far,
+    never too short, so the entries that both sides have are the ones that count."""
+    tables_old, tables_new = _tables(old, bo), _tables(new, bn)
+    if tables_old is None and tables_new is None:
+        return
+    if not tables_old or not tables_new or len(tables_old) != len(tables_new):
+        out.layout_ok = out.switches_ok = False
+        return
+    for table_old, table_new in zip(tables_old, tables_new, strict=True):
+        for place, (before, after) in enumerate(zip(table_old, table_new, strict=False)):
+            if before < 0 and after < 0:
+                state = destination(-before, -after)
+            else:
+                state = MAPPED if mapping.get(before) == after else CONFLICT
+            if state == UNMAPPED:
+                out.layout_ok = out.switches_ok = False
+            elif state != MAPPED:
+                out.layout_ok = False
+                out.deltas.append(_case_delta(old, new, bo, bn, mapping, place, before, after))
+                break
+
+
 def _check_block(old: FnView, new: FnView, bo: int, bn: int, to: int | None, tn: int | None, mapping: dict[int, int],
-                 targets: TargetMap, voter: Voter | None, out: CfgResult) -> None:
+                 targets: TargetMap, voter: Voter | None, destination: Callable[[int, int], str],
+                 out: CfgResult) -> None:
     edges_old, edges_new = old.blocks[bo].succ, new.blocks[bn].succ
     same, unpaired = _same_edges(edges_old, edges_new, mapping)
     mismatch = _block_delta('cfg', old, new, bo, bn, to, tn)
@@ -119,6 +177,8 @@ def _check_block(old: FnView, new: FnView, bo: int, bn: int, to: int | None, tn:
         if not same:
             out.layout_ok = False
             out.deltas.append(mismatch)
+        elif not targets.identical:
+            _check_switch(old, new, bo, bn, mapping, destination, out)
         return
     if to is None or tn is None:
         if not _fall_through_jump_ok(old, new, bo, bn, to, tn, mapping):
@@ -186,13 +246,17 @@ def _check_entry(old: FnView, new: FnView, mapping: dict[int, int], out: CfgResu
     out.cons.add(UNMAPPED)
 
 
-def compare_cfg(old: FnView, new: FnView, align: Alignment, targets: TargetMap, voter: Voter | None = None) -> CfgResult:
+def compare_cfg(old: FnView, new: FnView, align: Alignment, targets: TargetMap, voter: Voter | None = None,
+                destination: Callable[[int, int], str] | None = None) -> CfgResult:
+    """`destination(t, u)` tells whether two places outside the functions are the same one (the state of 05
+    s2.7)."""
+    destination = destination or (lambda t, u: targets.function_state(t, u, voter))
     out = CfgResult(layout_ok=align.by_key and not align.capped)
     mapping = align.block_map
     if not align.capped:                # a capped alignment pairs no block: nothing is known about the entry
         _check_entry(old, new, mapping, out)
     for (bo, bn), (to, tn) in align.terminators.items():
-        _check_block(old, new, bo, bn, to, tn, mapping, targets, voter, out)
+        _check_block(old, new, bo, bn, to, tn, mapping, targets, voter, destination, out)
     for ordinal in align.old_blocks_only:
         out.layout_ok = False
         out.deltas.append(_block_delta('block-removed', old, new, ordinal, None, None, None,

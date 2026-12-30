@@ -18,9 +18,9 @@ from ..contracts import Delta
 from ..ir import schema
 from ..ir.reader import IrReader
 from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
-from . import severity
+from . import SWITCH_NOT_COMPARED, severity
 from .align import align
-from .datamap import MAPPED, Section, TargetMap, Voter
+from .datamap import MAPPED, UNMAPPED, Section, TargetMap, Voter
 from .eh import eh_state, uncovered_state
 from .fnview import FnView, load_view
 from .layout import compare_cfg, positional_cfg_equal
@@ -305,6 +305,11 @@ class IrFacts:
         index = bisect_right(spans, offset, key=lambda span: span[0]) - 1
         return index >= 0 and offset < spans[index][1]
 
+    def _destination(self, t: int, u: int, voter: Voter) -> str:
+        """The state (05 s2.7) of two places outside the functions, which need not be function entries."""
+        state = self.targets.function_state(t, u, voter)
+        return MAPPED if state == UNMAPPED and self._same_destination(t, u, voter) else state
+
     def _equal_spans(self, f: int, g: int) -> list[tuple[int, int]]:
         """(begin, end) offsets of the blocks when both functions hold the same bytes at the same offsets, else none."""
         older, newer = self.sides.older, self.sides.newer
@@ -342,7 +347,8 @@ class IrFacts:
         self.budget.tick(len(old.insns) + len(new.insns))
         alignment = align(old, new, limits=self.limits, budget=self.budget)
         operands = operand_deltas(old, new, alignment, self.targets, voter)
-        cfg = compare_cfg(old, new, alignment, self.targets, voter)
+        cfg = compare_cfg(old, new, alignment, self.targets, voter,
+                          lambda t, u: self._destination(t, u, voter))
         cons = Consistency(*(a + b for a, b in zip(operands.cons.as_tuple(), cfg.cons.as_tuple(), strict=True)))
         deltas = [*operands.deltas, *cfg.deltas]
         only_old, only_new = callee_leftovers(old, new, self.targets, voter, self.budget)
@@ -357,7 +363,7 @@ class IrFacts:
         deltas.sort(key=lambda item: severity(item[0]))
         eh = eh_state(old, new, self.targets, voter, unreadable=any(self.unreadable))
         limits_hit = (*(('align-cap',) if alignment.capped else ()), *sorted(self.targets.limits_hit),
-                      *uncovered_slugs)
+                      *uncovered_slugs, *(() if cfg.switches_ok else (SWITCH_NOT_COMPARED,)))
         counts_differ = any(table_old.get(c, fo) != table_new.get(c, fn) for c in ('n_bb', 'n_edge'))
         return IrPair(states, tuple(deltas), cons.as_tuple(), eh, positional_cfg_equal(old, new), cfg.layout_ok,
                       unlocated, (tuple(only_old), tuple(only_new)), limits_hit, flags, counts_differ,

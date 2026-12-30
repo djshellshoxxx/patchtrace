@@ -22,6 +22,8 @@ CALL_CLASSES = ('callee', 'call-added', 'call-removed')
 CONTEXT_MNEMONICS = frozenset({'CMP', 'TEST', 'AND', 'OR', 'XOR', 'NOT', 'BT', 'BTS', 'BTR', 'BTC', 'SHL', 'SHR', 'SAR',
                                'SAL', 'ROL', 'ROR', 'RCL', 'RCR'})
 
+SWITCH_NOT_COMPARED = 'switch-not-compared'     # limits_hit: the cases of a jump could not be compared
+
 
 def severity(delta: Delta) -> tuple:
     rank = float(SEVERITY_ORDER.index(delta.cls))
