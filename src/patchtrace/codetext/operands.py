@@ -105,10 +105,12 @@ def rbp_is_frame(lines: Sequence[str]) -> bool:
     copies: set[str] = set()
     for line in lines[:PROLOGUE_LINES]:
         tokens = tokenize_line(line, 'asm').tokens
-        _first, mnemonic = asm_mnemonic(line, tokens)
+        first, mnemonic = asm_mnemonic(line, tokens)
         if mnemonic in BRANCHES:
             break
-        rest = [line[token.start:token.end] for token in tokens if token.kind not in ('ws', 'mnemonic')]
+        # neither the address column before the mnemonic nor a comment is an operand
+        rest = [line[token.start:token.end] for token in tokens[first + 1:]
+                if token.kind not in ('ws', 'mnemonic', 'comment')]
         if not rest:
             continue
         target, origin = _wide(rest[0]), None

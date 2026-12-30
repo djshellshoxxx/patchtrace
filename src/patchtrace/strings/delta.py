@@ -7,7 +7,9 @@ from `links.py` and are attached, never inferred here; ranking is `rank.py`; edi
 """
 from __future__ import annotations
 
+import hashlib
 import re
+import sys
 from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -29,7 +31,7 @@ from .contracts import (
 )
 from .cues import CueContext, cues_for, secret_kind
 from .edits import Candidate, EditPair, pair_edits
-from .limits import MAX_CHANGE_LINKS, MAX_CHANGE_OFFSETS, MAX_DELTA_ROWS, NONE_U32
+from .limits import DISPLAY_CHARS, MAX_CHANGE_LINKS, MAX_CHANGE_OFFSETS, MAX_DELTA_ROWS, NONE_U32
 from .links import LinkResult, display_links
 from .regions import REGION_RESOURCE, region_for_rva
 from .table import CONFIDENCE, ENCODINGS, FLAG_SECRET, TYPES, StringRow, StringTable, shortened
@@ -39,6 +41,7 @@ _IN_WORD = 'The {other} build holds this text as the end of a longer word.'
 IN_WORD_NOTES = frozenset(_IN_WORD.format(other=side) for side in ('older', 'newer'))  # anchors skip these rows
 # the spellings `display_text` writes for a character it does not show as itself
 _ESCAPE = re.compile(r'\\(?:[tnr]|x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})')
+_CUT_CHARS = DISPLAY_CHARS - 9  # the shortest cut display: its next escape, ten characters at most, did not fit
 _EMULATION = frozenset(TYPES.index(t) for t in EMULATION_TYPES)
 _STATIC = frozenset(TYPES.index(t) for t in ('static', 'language'))
 
@@ -140,8 +143,20 @@ _OTHER: dict[str, Side] = {'only-older': 'newer', 'only-newer': 'older'}
 _WIDE = ENCODINGS.index('UTF-16LE')
 
 
+def _spelled(match: re.Match[str]) -> str:
+    code = int(match.group()[2:], 16) if match.group()[2:] else ord({'t': '\t', 'n': '\n', 'r': '\r'}[match.group()[1]])
+    return chr(code) if code <= sys.maxunicode else match.group()
+
+
 def _whole(row: StringRow) -> bool:
-    return row.type in _STATIC and len(row.display) >= row.length  # a cut display has lost its end
+    """Whether the display of a static string shows its end. A cut display ends in dots, and escapes can make it
+    longer than the text; then only the hash of the value shows that the dots belong to the text."""
+    if row.type not in _STATIC or len(row.display) < row.length:
+        return False
+    if len(row.display) < _CUT_CHARS or not row.display.endswith('...'):
+        return True
+    return any(hashlib.sha256(text.encode('utf-8', 'surrogatepass')).digest() == row.value_sha256
+               for text in (row.display, _ESCAPE.sub(_spelled, row.display)))
 
 
 def _tails(needles: Mapping[str, Collection[int]], texts: set[tuple[str, int]]) -> dict[tuple[str, int], bool]:
