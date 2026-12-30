@@ -212,6 +212,15 @@ def generated(rng: random.Random) -> tuple[str, str, str, bool, str]:
 @pytest.mark.parametrize('text, expected', [
     ('Seen in lsass: secret=bearer the, token=q1w2e3 now', 'Seen in lsass: secret=bearer the, token=[X] now'),
     ('Seen in lsass: secret= bearer, password=hunter2 now', 'Seen in lsass: secret= bearer, [X] now'),
+    # Behind an earlier value too, whatever kind it has.
+    ('password=hunter2 fails.\nThe reader now checks the length.\nThe secret: bearer auth is new.',
+     '[X] fails.\nThe reader now checks the length.\nThe secret: bearer auth is new.'),
+    ('password=hunter2 is used in the lookup, secret=bearer the, token=q1w2 now',
+     '[X] is used in the lookup, secret=bearer the, token=[X] now'),
+    ('api_key: "a1b2" goes first and it sends "Authorization: Bearer" to the host',
+     '[X] goes first and it sends "Authorization: Bearer" to the host'),
+    ('token=q1w2 then password = bearer', 'token=[X] then password = bearer'),
+    ('password=a1;secret=bearer the', '[X]bearer the'),  # one value: the second label lies in it
 ])
 def test_text_before_a_label_that_only_names_a_bearer_stays(text, expected):
     """It went without a marker, so a reader could not see that the report left something out."""

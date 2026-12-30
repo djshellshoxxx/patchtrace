@@ -228,9 +228,11 @@ written as `[CREDENTIAL URL REDACTED]` as a whole. Redaction works on patterns a
 of these forms stays, and so does the second word of a value with spaces that has no quotes.
 
 What A-7 hides does not depend on paths: a value in quotes ends at its closing quote, one without quotes after one word.
-A path in or beside such a value is the business of A-8, "A path in a credential value". Text in front of a label whose value
-is only the word `bearer` stays (2026-12-25): `Seen in x: secret=bearer the, token=q1` lost `Seen in x: secret=` without a
-marker.
+A path in or beside such a value is the business of A-8, "A path in a credential value". In prose and code a label whose
+value is only the word `bearer` names no value, so the text in front of it stays: `Seen in x: secret=bearer the, token=q1`
+lost `Seen in x: secret=` without a marker (2026-12-25). It stays behind an earlier value too (2026-12-30):
+`password=x1 fails. The secret: bearer auth is new.` lost everything from `password` up to `bearer`, across lines as well.
+A label that is a part of an earlier value goes with it (`password=x1;secret=bearer` leaves `bearer`).
 
 ### A-8: the start of a path is a pattern, its end is a rule (2026-12-24)
 

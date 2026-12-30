@@ -222,12 +222,10 @@ def _assigned_values(text: str, marker: str, style: str) -> list[tuple[int, int]
         next_label = _next_label(text, first, end)
         if next_label and next_label['bearer']:
             end = next_label.start()  # `_BEARER_VALUE` hides what follows
-        if end > first and (not hidden or start >= hidden[-1][1]):
-            hidden.append((start, end))
-        elif hidden:
-            # The label lies in the value before it, or only `bearer` follows it. All up to there goes,
-            # because the rest of an open quote can stand between them.
+        if hidden and start < hidden[-1][1]:  # the label lies in the value before it
             hidden[-1] = hidden[-1][0], max(end, hidden[-1][1])
+        elif end > first:  # else only `bearer` follows it
+            hidden.append((start, end))
         at = next_label.start() if next_label and not next_label['bearer'] else max(end, at)
     return hidden
 
