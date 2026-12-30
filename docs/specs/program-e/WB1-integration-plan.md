@@ -156,27 +156,36 @@ So the letter of an escape is never joined to the next word by the index: a stri
 hold `nopen`, `nop` does not find it and `-nopen` does not remove it. Only an escape that the text itself has written
 out joins, as it does in the path.
 
+bm25 counts the words of all columns in the length of a text, also of a column with weight 0, so a text with these
+readings would rank as two or three times as long. The tables `rank_text` (title and body) and `rank_code` (body and
+identifiers) therefore hold the text alone, without a copy of it (`content=''`): what is found there has its bm25 from
+there. A text that only another reading finds has the bm25 of the wide table, in which `shown` weighs nothing
+(2026-12-30).
+
 A token that no text and no query can hold stands between two copies. So no phrase joins two of them, and a snippet is
 cut there: it is one run of the text in its own order. A result shows a line break in code as a space and in other
 text as `\n`.
 
-The query has one meaning: an escape in it is the characters that were typed. `\temp` looks for the word `temp` and for
-a shown `\temp`, never for the word `emp`. An exclusion removes a text that holds, or is shown with, what was typed.
-Letter case does not matter, also where a path part stands beside a shown escape (2026-12-30): `key:\tsystem\netdriver`
-finds the tab and `\NetDriver`. For this, each escape in a word or phrase is looked up both as an escape and as plain
-text. A word or phrase with more than four of them is looked up only as a result writes it, so there the letter case of
-an escape and of a path part that begins like one matters. An `\x`, `\u` or `\U` at the end of a word that is completed
-may be an escape typed in part or a path part (`\uac`); both are looked up.
-Any piece of a title or a snippet that holds a word, has no `"` and is not cut inside a word or an escape finds its
-result again when it is pasted in quotes. One limit: in code without control characters, a piece that starts directly
+The query has one meaning: an escape in it is the characters that were typed. `\temp` looks for the word `temp` and
+for a shown `\temp`, never for the word `emp`. An exclusion removes a text that holds, or is shown with, what was
+typed. Letter case does not matter, also where a path part stands beside a shown escape (2026-12-30):
+`key:\tsystem\netdriver` finds the tab and `\NetDriver`, and `\u000e0041` finds the eight-digit `\U000e0041`. For
+this, each escape in a word or phrase is looked up both as an escape and as plain text. A word or phrase with more
+than four of them is looked up only as a result writes it, so there the letter case of an escape and of a path part
+that begins like one matters. An `\x`, `\u` or `\U` at the end of a word that is completed may be an escape typed in
+part or a path part (`\uac`); both are looked up. Any piece of a title or a snippet that holds a word, has no `"` and
+is not cut inside a word or an escape finds its result again when it is pasted in quotes. Here the start of a path
+part with n, t or r counts as an escape: from `C:\temp\tstart` with a tab before `start`, `\temp\tstart` finds the
+text again and `temp\tstart` does not. One limit: in code without control characters, a piece that starts directly
 after an escape and holds another one must lie in one line. `search-query/1` is unchanged.
 
-Mode `auto` completes the last word, but in `shown` not when it is one path part with one to three characters after its
-n, t or r (2026-12-30). `\nt` would find every text with a line break before a word with t, and those can come first:
-`shown` has no weight in bm25, but the ordering key compares bm25 only after the change class, the attention rank and
-the table. `interpreted_as` says so and names the way out: `\nt*` (or mode `prefix`) does complete it, and those texts
-then stand where the ordering key puts them. A longer part (`\tExpo`) is completed: with four characters after the
-letter, a path part is hardly ever the start of a word that follows a line break or a tab.
+Mode `auto` completes the last word, but in `shown` not when it is one path part with one to three characters after
+its n, t or r (2026-12-30). `\nt` would find every text with a line break before a word with t, and those can come
+first: `shown` has no weight in bm25, but the ordering key compares bm25 only after the change class, the attention
+rank and the table. `interpreted_as`, and the panel when nothing is found, name the way out: `\nt*` (or mode `prefix`)
+does complete it, and those texts then stand where the ordering key puts them. A longer part (`\tExpo`) is completed:
+with four characters after the letter, a path part is hardly ever the start of a word that follows a line break or a
+tab.
 
 A filter on kind or side is applied to the documents that match the words. Before, SQLite could walk every document of
 the kind and ask the full-text table about each, and `Name* kind:function` timed out at 10,000 functions.

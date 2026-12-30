@@ -42,17 +42,19 @@ from patchtrace.search.normalize import (
     shown_copy,
     text_copies,
 )
-from patchtrace.search.query import TABLE_COLUMNS
+from patchtrace.search.query import RANK_TABLES, TABLE_COLUMNS
 
 # 2: a segment records which text was cut or not read (`gaps`). 3: a word after a tab, a carriage return or a
 # written escape of one is indexed as a word. 4: and after any other control character. 5: other readings of a
-# text have a column of their own. 6: and so has the text as a result shows it
+# text have a column of their own. 6: and so has the text as a result shows it; the text alone is ranked in a table
+# of its own
 BUILDER_VERSION = 6
 NORM_VERSION = 1
 CODE_CHARS = 2 * MIB  # decompiled body cap per function (section 7 'Index sources')
 SUBJECT_CHARS, DISPLAY_CHARS, EXTRA_CHARS, GAP_CHARS = 64, 200, 4096, 160
 SQLITE_MAGIC = b'SQLite format 3\x00'
-TABLE_SETS = {'name': ('fts_name', 'tri_name'), 'code': ('fts_code',), 'text': ('fts_text',)}
+TABLE_SETS = {'name': ('fts_name', 'tri_name'), 'code': ('fts_code', 'rank_code'),
+              'text': ('fts_text', 'rank_text')}
 _DDL = {
     'meta': 'CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID',
     'doc': ('CREATE TABLE doc(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, side TEXT, subject TEXT NOT NULL, '
@@ -66,9 +68,11 @@ _DDL = {
                  "tokenize='unicode61', detail=full)"),
     'fts_text': ("CREATE VIRTUAL TABLE fts_text USING fts5(title, body, copies, shown, "
                  "tokenize='unicode61', detail=full)"),
+    'rank_code': "CREATE VIRTUAL TABLE rank_code USING fts5(body, idents, content='', tokenize='unicode61')",
+    'rank_text': "CREATE VIRTUAL TABLE rank_text USING fts5(title, body, content='', tokenize='unicode61')",
 }
-_FTS_TABLES = ('fts_name', 'tri_name', 'fts_code', 'fts_text')
-_SHADOW = re.compile(r'^(?:fts_name|tri_name|fts_code|fts_text)_(?:data|idx|content|docsize|config)$')
+_FTS_TABLES = tuple(name for names in TABLE_SETS.values() for name in names)
+_SHADOW = re.compile(rf'^(?:{"|".join(_FTS_TABLES)})_(?:data|idx|content|docsize|config)$')
 _SCHEMA_TABLES = frozenset({'sqlite_master', 'sqlite_schema', 'sqlite_temp_master', 'sqlite_temp_schema'})
 _FUNCTIONS = frozenset({'match', 'bm25', 'snippet', 'highlight', 'count', 'char', 'instr', 'lower', 'length'})
 _SHA256 = re.compile(r'^[0-9a-f]{64}$')
@@ -202,7 +206,11 @@ def _rows(chunk: tuple[SegmentDoc, ...], first_id: int, sets: tuple[str, ...],
     def add(table: str, doc_id: int, *values: tuple[str, bool]) -> bool:
         if table not in rows:
             raise _source_error(f'a document carries text for {table}, which this segment does not have')
-        rows[table].append((doc_id, *(text for text, _cut in values)))
+        row = dict(zip(TABLE_COLUMNS[table], (text for text, _cut in values), strict=True))
+        rows[table].append((doc_id, *row.values()))
+        if table in RANK_TABLES:
+            ranked = RANK_TABLES[table]
+            rows[ranked].append((doc_id, *(row[column] for column in TABLE_COLUMNS[ranked])))
         return any(was_cut for _text, was_cut in values)
 
     for doc_id, doc in enumerate(chunk, first_id):

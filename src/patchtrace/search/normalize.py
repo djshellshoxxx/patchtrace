@@ -24,8 +24,9 @@ _MARKED = re.compile('\x1f([\x0e-\x1d]*)\x1f')
 _GAP = _MARK * 2  # a run without digits: a gap between words that a result does not show
 # An escape that is written as such in the text (FLOSS display values, string literals in decompiled code).
 _WRITTEN = re.compile(r'\\(?:[ntr]|x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})')
-# In a query: in any letter case, because `\netdriver` is typed for `\NetDriver` and the other way round.
-_TYPED = re.compile(r'\\(?:U[0-9a-f]{8}|(?i:[ntr]|x[0-9a-f]{2}|u[0-9a-f]{4}))')
+# In a query: in any letter case, because `\netdriver` is typed for `\NetDriver` and the other way round. `\u000e0041`
+# is the eight-digit form: no result writes a character below U+0100 as `\uNNNN`.
+_TYPED = re.compile(r'\\(?i:(?-i:U)[0-9a-f]{8}|u00(?:0[1-9a-f]|10)[0-9a-f]{4}|[ntr]|x[0-9a-f]{2}|u[0-9a-f]{4})')
 _CUT = re.compile(r'\\(?:U[0-9a-f]{0,7}|(?i:x[0-9a-f]?|u[0-9a-f]{0,3}))$')  # the last one, typed in part
 _TYPED_CUT = re.compile(f'{_CUT.pattern}|{_TYPED.pattern}')
 _READ_ALL_WAYS = 4  # escapes in one word or phrase: 15 spellings
@@ -176,6 +177,13 @@ def path_start_letter(text: str) -> str:
     with t. With four characters after the letter hardly any word begins so: `\tExpo` is a shown text."""
     part = _PATH_START.fullmatch(text)
     return part[1].lower() if part else ''
+
+
+def only_whole(word: str) -> str:
+    """What to type where the last word of a query is not completed, see `path_start_letter`; else ''."""
+    letter = path_start_letter(word)
+    name = {'n': 'line break', 't': 'tab', 'r': 'carriage return'}.get(letter)
+    return f'in text where \\{letter} is shown for a real {name}, type "{word}*" to find longer words' if name else ''
 
 
 def hit_part(snippet: str) -> str:

@@ -15,7 +15,7 @@ from patchtrace.search.contracts import SearchRequest
 from patchtrace.search.normalize import sanitize_text
 from patchtrace.search.query import parse_query
 from patchtrace.search.service import SearchService
-from patchtrace.search.view_model import row_view
+from patchtrace.search.view_model import panel_state, row_view
 
 RAW = ('reading\rwriting', 'Name:\tValue', 'usage:\t%s [options]', '\tInvalidHeader\r', 'a\t\tb c', 'head\t!\ttail',
        'page\x0cBreak', 'esc\x1bTitle', 'zero\u200bWidth', 'first\nSecond', r'C:\new\test',
@@ -232,6 +232,25 @@ def test_a_text_that_holds_the_word_comes_before_one_that_only_shows_it(tmp_path
         assert titles(result)[0].startswith(r'SOFTWARE\Windows NT') and result.total == 61, query
 
 
+def test_other_readings_of_a_text_do_not_move_it_down(tmp_path):
+    """bm25 counts the words of all columns: a text that is stored in three of them ranked as three times as long."""
+    longer = [f'cannot create a new temporary file number {n} because the volume is full' for n in range(60)]
+    lines = [f'Create of part{n} failed for this device{end}' for n in range(60) for end in ('', '\n')]
+    path = r'C:\Windows\temp\setup.log'
+    service = raw_service(tmp_path, path, *longer, *lines, *(f'{line} as it did before' for line in lines[::2]))
+    for query in ('temp', r'\temp'):
+        assert titles(ask(service, tmp_path, query)[0])[0] == path, query
+    first = titles(ask(service, tmp_path, 'failed')[0])
+    assert len(first) == 50 and not any(title.endswith('before') for title in first)
+    assert 15 <= sum(title.endswith(r'\n') for title in first) <= 35
+
+
+def test_a_word_after_a_written_escape_is_ranked_by_that_reading(tmp_path):
+    service = raw_service(tmp_path, r'%s\nready now', 'x\nready', *(f'not ready at {n}' for n in range(5)))
+    result, _ = ask(service, tmp_path, 'ready')
+    assert result.total == 7 and r'%s\nready now' in titles(result)
+
+
 # --- a path part that starts like an escape, beside texts that only show the escape ----------------------
 
 NOTE = 'Reviewed on Windows.\nThe return value changed.\n\tEmployee names are checked.'
@@ -254,8 +273,12 @@ def test_a_star_the_whole_word_or_four_letters_find_the_text_after_a_shown_line_
     service.project.annotations.append(AnalystAnnotation(target_id='m-mod', kind='note', text=NOTE))
     result, _ = ask(service, tmp_path, r'\nth')
     assert (result.status, result.hits) == ('no-results', ())
-    assert (r'also matches as a prefix; in text where \n is shown for a real line break, only "\nth*" does'
+    assert (r'also matches as a prefix; in text where \n is shown for a real line break, type "\nth*" to find longer words'
             in result.interpreted_as)
+    assert (r'. In text where \n is shown for a real line break, type "\nth*" to find longer words. This does not show'
+            in panel_state(has_project=True, query=r'\nth', result=result).text)
+    other, _ = ask(service, tmp_path, r'zz \nthx9 \zz')
+    assert other.status == 'no-results' and 'type' not in panel_state(has_project=True, query=r'zz', result=other).text
     for query, title in ((r'\nThis', sanitize_text(locked, 200)), (r'\nth*', sanitize_text(locked, 200)),
                          (r'Name:\tVal', r'Name:\tValue'), (r'\tHead:\tTa', r'\tHead:\tTail'),
                          (r'\r\nTra', r'\r\nTrail'), (r'\tExpo', r'\tExport Table')):
@@ -268,7 +291,7 @@ def test_a_star_the_whole_word_or_four_letters_find_the_text_after_a_shown_line_
 
 MIXED = ('Policy:\tSystem\\uac\\level', 'Profile:\tC:\\Users\\Public', 'Root:\t%SystemRoot%\\xcopy.exe',
          'Key:\tSYSTEM\\Setup\\Upgrade\\NetDriver', 'Drive:\tD:\\u', 'List:\r\n\tC:\\new\\Temp\\run.log',
-         'reset\x1b[0m now')
+         'reset\x1b[0m now', 'NT\U000e0041Up')
 
 
 @pytest.mark.parametrize('query, mode, row', [
@@ -282,6 +305,7 @@ MIXED = ('Policy:\tSystem\\uac\\level', 'Profile:\tC:\\Users\\Public', 'Root:\t%
     (r'KEY:\TSYSTEM\SETUP\UPGRADE\NETDRIVER', 'auto', 3), (r'\tc:\NEW\temp', 'auto', 5),
     (r'"C:\New\temp\Run.log"', 'auto', 5), (r'List:\r\n\tC:\new\Temp\run.log', 'auto', 5),
     (r'reset\x', 'auto', 6), (r'reset\x1', 'auto', 6), (r'reset\x1b[0', 'auto', 6), ('X1B', 'auto', 6),
+    (r'NT\U000e0041Up', 'auto', 7), (r'NT\U000E0041Up', 'auto', 7), (r'"nt\u000e0041up"', 'auto', 7),
 ])
 def test_a_path_part_beside_a_shown_escape_is_found_as_typed(tmp_path, query, mode, row):
     service = raw_service(tmp_path, *MIXED)

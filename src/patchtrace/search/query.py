@@ -26,7 +26,11 @@ from patchtrace.search.limits import DEFAULT_LIMITS, SearchLimits
 from patchtrace.search.normalize import clean_query_text, fold, path_start_letter, query_error, typed_as_shown
 
 TABLE_COLUMNS = {'fts_name': ('raw', 'words'), 'tri_name': ('name',),
-                 'fts_code': ('body', 'copies', 'shown', 'idents'), 'fts_text': ('title', 'body', 'copies', 'shown')}
+                 'fts_code': ('body', 'copies', 'shown', 'idents'), 'fts_text': ('title', 'body', 'copies', 'shown'),
+                 'rank_code': ('body', 'idents'), 'rank_text': ('title', 'body')}
+# bm25 counts the words of every column in the length of a text, also of one with weight 0. So the texts that have
+# other readings beside them are ranked in a table of their own, which holds the text alone.
+RANK_TABLES = {'fts_code': 'rank_code', 'fts_text': 'rank_text'}
 _FILTERS: dict[str, tuple[str, ...]] = {
     'kind': get_args(SearchKind), 'side': get_args(Side), 'in': get_args(InField),
     'scope': get_args(Scope), 'is': get_args(IsValue)}
@@ -206,7 +210,7 @@ def _lookup(table: str, text: str, *, prefix: bool = False, typed_star: bool = F
     base = _quoted(text) + star
     if alt:
         base = '(' + ' OR '.join([base, *(_quoted(a) for a in alt)]) + ')'
-    if table == 'fts_name':
+    if 'shown' not in TABLE_COLUMNS[table]:
         return base
     columns = [c for c in TABLE_COLUMNS[table] if c != 'shown' and not (excluded and c == 'copies')]
     found = '{' + ' '.join(columns) + '} : ' + base
@@ -217,7 +221,7 @@ def _lookup(table: str, text: str, *, prefix: bool = False, typed_star: bool = F
 
 
 def match_words(plan: QueryPlan, table: str, columns: tuple[str, ...] | None = None) -> str | None:
-    """FTS5 expression for a word table (`fts_name`, `fts_code`, `fts_text`); None without a positive part.
+    """FTS5 expression for a word table (all but `tri_name`); None without a positive part.
     Name tables match the NFKC-folded form, text tables the NFC form (compat folding is for names only)."""
     if table not in TABLE_COLUMNS or table == 'tri_name':
         raise ValueError(f'not a word table: {table!r}')
