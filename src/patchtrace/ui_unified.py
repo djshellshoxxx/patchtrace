@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .gc_pause import gc_paused
 from .gui.qt.codediff import CodeDiffView
 from .gui.qt.docks import ControllerBase
 from .gui.qt.labels import PlainLabel, SafeTextView
@@ -569,22 +570,32 @@ class UnifiedPanel(QWidget):
         self.table.scrollTo(self.model.index(position, 0))
         return True
 
-    def set_view_model(self, vm: UnifiedViewModel) -> None:
-        """Show a view model: the state text, banners, summary and (U3/U4/U6/U8) the table."""
+    def set_view_model(self, vm: UnifiedViewModel) -> bool:
+        """Show a view model: the state text, banners, summary and (U3/U4/U6/U8) the table. True when its rows are the
+        ones that are shown (`read_model.KeptTable`): the table then keeps its filters, order and selection."""
         self.header.setText(read_model.header_text(vm))
         self.banner.setPlainText('\n'.join(vm.banners[1:] if vm.state in ('U4', 'U6') else vm.banners))
         self.banner.setVisible(bool(self.banner.toPlainText()))
-        self._set_sources(vm)
+        same = bool(vm.rows) and vm.rows is self.model.rows and vm.sources is self.model.vm.sources
+        if not same:
+            self._set_sources(vm)
         self._sizing = True
         try:
-            self.model.set_view_model(vm)
+            if same:
+                self.model.vm = vm
+            else:
+                self.model.set_view_model(vm)
             self._size_columns(vm)
         finally:
             self._sizing = False
-        self.apply_filters()
+        if same:
+            self._show_counts(vm)
+        else:
+            self.apply_filters()
         self.retry_button.setVisible(vm.state == 'U5')
         self.copy_error_button.setVisible(vm.state == 'U5')
         self.cancel_button.setVisible(vm.state == 'U2')
+        return same
 
     def set_column_widths(self, widths: Mapping[str, int]) -> None:
         """The remembered widths (already validated by the controller); they apply at the next view model."""
@@ -700,7 +711,7 @@ class UnifiedController(ControllerBase):
     """Owns the load and run tasks; reads the project through the panel host's port. Every result is applied only if
     it still belongs to the project that asked (the key is compared on the GUI thread, 07 s9)."""
 
-    def __init__(self, ctx: PanelContext, *, loader: Callable = read_model.load_unified,
+    def __init__(self, ctx: PanelContext, *, loader: Callable | None = None,
                  row_code: RowCodeReader | None = None, engine_busy: Callable[[], bool] | None = None) -> None:
         panel = UnifiedPanel()
         super().__init__(panel)
@@ -714,6 +725,8 @@ class UnifiedController(ControllerBase):
         self._copy_text = ctx.shell.copy_text
         self.nav = ctx.nav
         self.loader = loader
+        self._kept = read_model.KeptTable()
+        self._told: str | None = None  # the match that the window selected last
         self._code_source = RowCodeSource() if row_code is None else None
         self.row_code = row_code or self._code_source
         self.engine_busy = engine_busy or self._evidence_run_active
@@ -781,9 +794,9 @@ class UnifiedController(ControllerBase):
         if key is None:
             self.tasks.cancel(LOAD_CHANNEL)
             self._load_generation += 1
-            self._resolved_plan = None
+            self._resolved_plan = self._told = None
             self.loaded_key = None
-            self._show(self.loader(UnifiedLoadRequest(None)))
+            self._show(self._load(UnifiedLoadRequest(None)))
         else:
             self.reload()
         self.update_controls()
@@ -798,11 +811,15 @@ class UnifiedController(ControllerBase):
         self.update_controls()
 
     def selection_changed(self, match_id: str | None) -> None:
-        if match_id is not None:
+        """Also told after an edit, and then mostly the match it was told before: the analyst may have gone to another
+        row of this table by now."""
+        again, self._told = match_id == self._told, match_id
+        if match_id is not None and not (again and self.panel.current_row() is not None):
             self.panel.select_match(match_id)
 
     def shutdown(self) -> None:
         self._resolved_plan = None
+        self._kept = read_model.KeptTable()
         self._load_generation += 1
         self._drop_action()
         for channel in (LOAD_CHANNEL, RUN_CHANNEL, DETAIL_CHANNEL, CODE_CHANNEL):
@@ -821,6 +838,15 @@ class UnifiedController(ControllerBase):
         backend = self._backend()
         return bool(backend and backend.python_executable and backend.ghidra_dir)
 
+    def _load(self, request: UnifiedLoadRequest, token=None) -> UnifiedViewModel:
+        """On a worker (with a token) it gives way to the window thread wherever the reader looks for a cancellation."""
+        if self.loader is not None:
+            return self.loader(request, token)
+        if token is None:
+            return read_model.load_unified(request)
+        with gc_paused():
+            return read_model.load_unified(request, token.checkpoint, self._kept)
+
     def reload(self) -> None:
         self._load_generation += 1
         generation = self._load_generation
@@ -828,7 +854,7 @@ class UnifiedController(ControllerBase):
         if service is None or self.port.project() is None:
             self.tasks.cancel(LOAD_CHANNEL)
             self._resolved_plan = None
-            self._show(self.loader(UnifiedLoadRequest(None)))
+            self._show(self._load(UnifiedLoadRequest(None)))
             return
         key = self.port.key()
         configured = self._extraction_configured()
@@ -845,9 +871,15 @@ class UnifiedController(ControllerBase):
         self.loaded_key, self.dirty = key, False
         self.panel.show_text_state('load', read_model.progress_text('loading', 0, None))
         previous = self._resolved_plan
+
+        def resolve(token, _report):
+            if captured is None:
+                return None
+            with gc_paused():
+                return read_model.resolve_best(captured, budget=Budget(cancel=token), previous=previous)
+
         self.tasks.submit(
-            LOAD_CHANNEL, lambda token, report: None if captured is None else read_model.resolve_best(
-                captured, budget=Budget(cancel=token), previous=previous),
+            LOAD_CHANNEL, resolve,
             on_result=partial(self._plan_loaded, service, key, generation, configured), on_error=self._load_failed)
 
     def _plan_loaded(self, service, key, generation, configured, plan) -> None:
@@ -855,7 +887,7 @@ class UnifiedController(ControllerBase):
             return
         self._resolved_plan = plan
         request = read_model.request_from_plan(service, plan, extraction_configured=configured)
-        self.tasks.submit(LOAD_CHANNEL, lambda token, report: self.loader(request, token),
+        self.tasks.submit(LOAD_CHANNEL, lambda token, report: self._load(request, token),
                           on_result=partial(self._loaded, key), on_error=self._load_failed)
 
     def _loaded(self, key, vm: UnifiedViewModel) -> None:
@@ -872,8 +904,15 @@ class UnifiedController(ControllerBase):
     def _show(self, vm: UnifiedViewModel) -> None:
         self.vm = vm
         self.last_error = vm.error or ''
-        self.panel.set_view_model(vm)
-        self.panel.set_detail('')
+        if not vm.rows:
+            self._kept = read_model.KeptTable()
+        row = self.panel.current_row()
+        if self.panel.set_view_model(vm):
+            self._row_changed(row)  # its detail says why the result is stale
+        else:
+            self.panel.set_detail('')
+            if self._told is not None:
+                self.panel.select_match(self._told)
         self.update_controls()
         self._announce(vm.state_text if vm.state != 'U3' else read_model.summary_text(vm))
 

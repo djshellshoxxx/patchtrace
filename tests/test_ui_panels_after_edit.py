@@ -4,15 +4,22 @@ A real MainWindow over an authored project, offscreen. A panel does what the edi
 reads the edited project for the first time shows."""
 from __future__ import annotations
 
+import threading
+
 import pytest
 from callgraph_cli_support import make_project
 from callgraph_fixtures import build_fixture
 from qt_support import join_gui_threads, settings  # noqa: F401
 from test_ui_edit_refresh import answered  # noqa: F401
+from unified_s0_fixtures import bd, bindiff_set, rz, rzdiff_set
+from unified_s0_fixtures import make_project as make_unified_project
 
 from patchtrace import ui
+from patchtrace.enrichment.storage import EnrichmentStore, Guard
 from patchtrace.nway import series
+from patchtrace.secondary.store import publish_engine_set
 from patchtrace.service import ProjectService
+from patchtrace.unified import pipeline, store
 
 
 @pytest.fixture
@@ -213,3 +220,121 @@ def test_the_window_thread_copies_no_record_for_the_graph(qtbot, window, graph):
     project, copy = window.project, graph.project_copy
     assert copy is not project and copy.matches is not project.matches and copy.annotations is not project.annotations
     assert all(a is b for a, b in zip(copy.matches, project.matches, strict=True))
+
+
+# ---- the unified panel -----------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def unified_window(qtbot, answered, settings, tmp_path):  # noqa: F811
+    service = make_unified_project(tmp_path / 'unified')
+    project, run = service.project, service.project.runs[-1]
+    sides = {f'{a.side}': a.sha256 for a in project.artifacts}
+    for engine_set in (bindiff_set([bd(0x1000, 0x1080), bd(0x1200, 0x1280)], **sides), rzdiff_set([rz(0x1600, 0x1700)], **sides)):
+        guard = Guard(project.id, run.id, run.raw_sha256, engine_set.file_sha256)
+        publish_engine_set(EnrichmentStore(service.store), guard, guard, project.revision, engine_set)
+    pipeline.run_unified(service, pipeline.UnifiedOptions(isolate=False))
+    window = ui.MainWindow(service, settings, tmp_path / 'profile')
+    qtbot.addWidget(window)
+    window.show()
+    yield window
+    window.close()
+
+
+@pytest.fixture
+def unified(qtbot, unified_window):
+    return opened(qtbot, unified_window, 'unified')
+
+
+def unified_text(controller) -> tuple:
+    panel, model = controller.panel, controller.panel.model
+    return (panel.header.full_text(), panel.status.full_text(), panel.banner.toPlainText(), panel.summary.full_text(),
+            panel.table.isVisibleTo(panel), controller.vm.state, controller.vm.stale_reason, controller.vm.revision,
+            controller.vm.rows, controller.vm.counts, controller.vm.sources, controller.vm.edit_groups,
+            [model.data(model.index(i, c)) for i in range(model.rowCount()) for c in range(model.columnCount())],
+            getattr(panel.current_row(), 'row_id', None), panel.detail.toPlainText())
+
+
+def fresh_unified(qtbot, window) -> tuple:
+    from PySide6.QtWidgets import QWidget  # noqa: F401
+
+    from patchtrace.gui.registry import PanelContext
+    from patchtrace.ui_unified import UnifiedController
+    live = window.panels.panels['unified']
+    port = live.port
+    controller = UnifiedController(PanelContext(live.spec, port, port, port, port))
+    qtbot.addWidget(controller.panel)
+    controller.project_changed(port.key())
+    settle(qtbot, window)
+    if (row := live.controller.panel.current_row()) is not None:
+        controller.panel.select_match(row.ghidriff_match_id)
+    settle(qtbot, window)
+    found = unified_text(controller)
+    controller.shutdown()
+    return found
+
+
+def test_the_unified_panel_shows_after_an_edit_what_a_fresh_one_shows(qtbot, unified_window, unified):
+    window = unified_window
+    select(qtbot, window, 'read_item')
+    assert unified.vm.stale_reason is None and unified.vm.rows
+    correct(qtbot, window)
+    assert unified.vm.state == 'U6' and 'a manual correction changed the inputs' in unified.vm.stale_reason
+    assert unified_text(unified) == fresh_unified(qtbot, window)
+    undo(qtbot, window)
+    assert unified_text(unified) == fresh_unified(qtbot, window)
+
+
+def test_the_unified_panel_keeps_its_row_and_filters_after_an_edit(qtbot, unified_window, unified):
+    """The stored result is the same, so its rows are. The detail names the reason that the result is stale."""
+    window, panel = unified_window, unified.panel
+    panel.show_hidden.setChecked(True)  # a new filter drops the row
+    select(qtbot, window, 'get_version')
+    match = select(qtbot, window, 'read_item')
+    assert panel.current_row().ghidriff_match_id == match.id
+    other = next(i for i in range(panel.model.rowCount()) if panel.model.row_at(i).ghidriff_match_id != match.id)
+    panel.table.selectRow(other)
+    settle(qtbot, window)
+    row, rows, detail = panel.current_row(), unified.vm.rows, panel.detail.toPlainText()
+    assert detail and unified.vm.stale_reason is None
+    correct(qtbot, window)
+    assert unified.vm.rows is rows and panel.current_row() is row and panel.show_hidden.isChecked()
+    assert unified.vm.stale_reason in panel.detail.toPlainText() and unified.vm.stale_reason not in detail
+
+
+def test_the_unified_panel_opened_for_a_selected_match_shows_its_row(qtbot, unified_window):
+    match = select(qtbot, unified_window, 'read_item')
+    unified = opened(qtbot, unified_window, 'unified')
+    assert unified.panel.current_row().ghidriff_match_id == match.id and unified.panel.detail.toPlainText()
+
+
+def test_an_edit_parses_neither_the_raw_output_nor_the_stored_rows_again(qtbot, unified_window, monkeypatch):
+    raw, rows, facts = [], [], []
+    for module, name, calls in ((pipeline, 'load_raw', raw), (store, 'read_rows', rows), (store, 'read_facts', facts)):
+        real = getattr(module, name)
+        monkeypatch.setattr(module, name, lambda *a, real=real, calls=calls, **kw: calls.append(1) or real(*a, **kw))
+    unified = opened(qtbot, unified_window, 'unified')
+    select(qtbot, unified_window, 'read_item')
+    assert unified.vm.stale_reason is None and (len(raw), len(rows), len(facts)) == (1, 1, 1)
+    correct(qtbot, unified_window)
+    undo(qtbot, unified_window)
+    assert (len(raw), len(rows), len(facts)) == (1, 1, 1)
+
+
+def test_the_stored_result_is_checked_on_every_load_and_never_on_the_window_thread(qtbot, unified_window, unified,
+                                                                                  monkeypatch):
+    """The check reads and hashes every part of the result: 0.4 s of an edit at 10,000 pairs."""
+    threads, real = [], store._verify
+    monkeypatch.setattr(store, '_verify', lambda *a, **kw: threads.append(threading.current_thread()) or real(*a, **kw))
+    select(qtbot, unified_window, 'read_item')
+    correct(qtbot, unified_window)
+    assert threads and threading.main_thread() not in threads
+
+
+def test_a_stored_result_that_was_damaged_is_not_answered_from_memory(qtbot, unified_window, unified):
+    select(qtbot, unified_window, 'read_item')
+    assert unified.vm.rows
+    part = next(p for p in unified.vm.result_dir.iterdir() if p.name == store.ROWS)
+    part.chmod(0o600)
+    part.write_bytes(part.read_bytes()[:-9])
+    correct(qtbot, unified_window)
+    assert unified.vm.state == 'U5' and not unified.vm.rows and unified.panel.model.rowCount() == 0

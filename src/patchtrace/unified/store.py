@@ -25,7 +25,7 @@ import stat
 import time
 import zlib
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -643,13 +643,13 @@ def publish_run(enrichment: EnrichmentStore, run: UnifiedRun, *, guard: Guard, c
                    if exc.code == 'PT-ENRICH-LIMIT' else 'run-publish') from None
 
 
-def _pointers(enrichment: EnrichmentStore, current: Guard | None = None):
+def _pointers(enrichment: EnrichmentStore):
     """Valid pointer rows newest first (`/1` and `/2`, through the version-gated `parse_pointer`), the ids skipped
     as corrupt, invalid or newer, and the subset written by a newer PatchTrace: cache misses, never deleted here."""
     skipped: list[str] = []
     newer: list[str] = []
     out = []
-    for entry in enrichment.entries(RESULT_KIND, current, on_corrupt=skipped.append):
+    for entry in enrichment.entries(RESULT_KIND, on_corrupt=skipped.append):
         try:
             # `EnrichmentStore.entries` keeps the last of two equal keys, so the row text is checked here as well
             json.loads(entry.body_json or '', object_pairs_hook=_no_duplicate_keys)
@@ -673,12 +673,22 @@ class LoadedResult:
     skipped: tuple[str, ...] = ()
 
 
-def _open(enrichment: EnrichmentStore, entry: Entry, pointer: UnifiedResultPointer,
+@dataclass(frozen=True)
+class StoredResults:
+    """The pointer rows of a project, newest first, as its owner thread read them; `Entry.stale` is what the row says.
+    `open_results` checks the directories they name, which is most of the work, on any thread."""
+    root: Path
+    rows: tuple[tuple[Entry, UnifiedResultPointer], ...] = ()
+    skipped: tuple[str, ...] = ()
+    newer: bool = False
+
+
+def _open(root: Path, entry: Entry, pointer: UnifiedResultPointer,
           limits: UnifiedLimits) -> tuple[Path, UnifiedResultManifest]:
     """The directory and manifest a pointer row stands for. Hashes are verified (the row pins the manifest that
     publish verified deeply) and the row must agree with it: same run, raw output, pair, status, counts and
     config, and a directory inside its own run. Raises UnifiedError or ValueError (unsafe path)."""
-    directory = safe_path(enrichment.store.root, pointer.relative_dir)
+    directory = safe_path(root, pointer.relative_dir)
     try:
         manifest, _sha = _verify(directory, expected_result_id=pointer.result_id,
                                  expected_manifest_sha256=pointer.manifest_sha256, limits=limits, deep=False)
@@ -702,28 +712,38 @@ def _open(enrichment: EnrichmentStore, entry: Entry, pointer: UnifiedResultPoint
     return directory, manifest
 
 
-def load_result(enrichment: EnrichmentStore, current: Guard,
-                limits: UnifiedLimits = DEFAULT_LIMITS) -> LoadedResult:
+def stored_results(enrichment: EnrichmentStore) -> StoredResults:
+    _require_owner(enrichment)
+    rows, skipped, newer = _pointers(enrichment)
+    return StoredResults(Path(enrichment.store.root), tuple(rows), tuple(skipped), bool(newer))
+
+
+def open_results(stored: StoredResults, current: Guard, limits: UnifiedLimits = DEFAULT_LIMITS) -> LoadedResult:
     """The current result if one verifies, else the newest stale one that does (shown for reference), never a
     crash. A corrupt current sidecar therefore never hides an intact older result; when nothing verifies, the
-    failure of the first candidate is reported."""
-    _require_owner(enrichment)
-    rows, skipped, newer = _pointers(enrichment, current)
-    if not rows:
-        if newer:
-            return LoadedResult('invalid', 'newer-contract', skipped=tuple(skipped))
-        return LoadedResult('none', 'no-result', skipped=tuple(skipped))
+    failure of the first candidate is reported. Any thread; it reads no database."""
+    if not stored.rows:
+        if stored.newer:
+            return LoadedResult('invalid', 'newer-contract', skipped=stored.skipped)
+        return LoadedResult('none', 'no-result', skipped=stored.skipped)
     failure = None
+    rows = [(replace(entry, stale=entry.stale or entry.guard != current), pointer) for entry, pointer in stored.rows]
     for entry, pointer in sorted(rows, key=lambda row: row[0].stale):  # current first; newest first within each
         try:
-            directory, manifest = _open(enrichment, entry, pointer, limits)
+            directory, manifest = _open(stored.root, entry, pointer, limits)
         except (UnifiedError, ValueError) as exc:
             failure = failure or LoadedResult('invalid', getattr(exc, 'reason', None) or 'dir-invalid', entry,
-                                              pointer, skipped=tuple(skipped))
+                                              pointer, skipped=stored.skipped)
             continue
         return LoadedResult('stale' if entry.stale else 'current', 'guard-moved' if entry.stale else None, entry,
-                            pointer, manifest, directory, tuple(skipped))
+                            pointer, manifest, directory, stored.skipped)
     return failure
+
+
+def load_result(enrichment: EnrichmentStore, current: Guard,
+                limits: UnifiedLimits = DEFAULT_LIMITS) -> LoadedResult:
+    """`stored_results` and `open_results` in one call, on the owner thread."""
+    return open_results(stored_results(enrichment), current, limits)
 
 
 def cached_result(enrichment: EnrichmentStore, result_id: str,
@@ -735,7 +755,7 @@ def cached_result(enrichment: EnrichmentStore, result_id: str,
     for entry, pointer in rows:
         if pointer.result_id == result_id:
             try:
-                directory, manifest = _open(enrichment, entry, pointer, limits)
+                directory, manifest = _open(enrichment.store.root, entry, pointer, limits)
             except (UnifiedError, ValueError):
                 return None
             return LoadedResult('stale' if entry.stale else 'current', 'guard-moved' if entry.stale else None, entry,
