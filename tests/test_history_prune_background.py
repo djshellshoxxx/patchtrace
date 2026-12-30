@@ -560,6 +560,105 @@ def test_a_save_that_waits_for_a_copy_goes_on_when_the_copy_fails(service, monke
     assert service.store.load().name == 'after the failure'
 
 
+def _overtaken_copy(service, monkeypatch, seen):
+    """A copy that stands between two of its parts, without a lock, and that the next save has to wait for.
+    Returns the event that lets it go on."""
+    monkeypatch.setattr(verified_backup, '_COPY_PAGES', 1)
+    original, copying, go_on = verified_backup._copy, threading.Event(), threading.Event()
+
+    def standing(source, part):
+        step = verified_backup._STEP.get()
+
+        def stand():
+            copying.set()
+            assert go_on.wait(WAIT)
+            step()
+        with verified_backup.beside_the_owner(stand):
+            original(source, part)
+    monkeypatch.setattr(verified_backup, '_copy', standing)
+    for number in range(3):
+        seen.save(f'n{number}')
+    assert copying.wait(WAIT)
+    for number in range(history_prune.OVERTAKEN):
+        seen.save(f'meanwhile {number}')
+    return go_on
+
+
+def test_a_save_does_not_wait_for_a_copy_that_another_program_locks_out(service, monkeypatch):
+    """The copy cannot go on until that program lets go, which may be never. The save reports the lock itself."""
+    seen = Seen(service)
+    go_on = _overtaken_copy(service, monkeypatch, seen)
+    service.store.connection.execute('PRAGMA busy_timeout=100')
+    with closing(sqlite3.connect(service.root / 'project.sqlite3', isolation_level=None,
+                                 check_same_thread=False)) as other:
+        other.execute('BEGIN EXCLUSIVE')
+        lets_go = threading.Timer(10, other.rollback)  # or an unlimited wait would have no end here
+        lets_go.start()
+        go_on.set()
+        with pytest.raises(ValueError, match='PT-STORAGE: project save failed; prior snapshot retained'):
+            seen.save('refused')
+        lets_go.cancel()
+        lets_go.join()
+        other.rollback()
+    service.store.connection.execute('PRAGMA busy_timeout=5000')
+    assert service.project.name == service.store.load().name == f'meanwhile {history_prune.OVERTAKEN - 1}'
+    _settled(service)
+    assert not service.store._pruner.blocked and len(seen.assert_nothing_lost()) == len(seen.rows) - 3
+
+
+def test_a_save_waits_no_longer_when_another_program_starts_the_copy_again(service, monkeypatch):
+    """A program that writes all the time would let the copy, and with it the save, never end."""
+    seen = Seen(service)
+    go_on = _overtaken_copy(service, monkeypatch, seen)
+
+    def written_by_another_program():
+        with closing(sqlite3.connect(service.root / 'project.sqlite3')) as other, other:
+            other.execute('CREATE TABLE of_another_program(x)')
+    writes, ends = threading.Timer(0.5, written_by_another_program), threading.Timer(10, go_on.set)
+    writes.start()
+    ends.start()
+    try:
+        seen.save('goes on')
+        assert not writes.is_alive() and not go_on.is_set()
+    finally:
+        ends.cancel()
+        go_on.set()
+    _settled(service)
+    assert service.store.load().name == 'goes on' and len(_live(service)) == 3
+    seen.assert_nothing_lost()
+
+
+def test_a_database_that_is_busy_right_after_the_copy_is_no_failed_backup(service, monkeypatch):
+    """Its answers are compared with the live database. That another program has it locked says nothing about
+    the copy: the thread tries again, and the saves that have overtaken the first attempt still count."""
+    seen, retries = Seen(service), []
+    monkeypatch.setattr(history_prune, 'READ_WAIT', 0.05)
+    monkeypatch.setattr(history_prune, 'RETRY_AFTER', 0.05)
+    copied, locked, original = threading.Event(), threading.Event(), verified_backup._copy
+    pruner = service.store._pruner
+
+    def copy(source, part):
+        retries.append(pruner._overtaken)
+        original(source, part)
+        if len(retries) == 1:
+            copied.set()
+            assert locked.wait(WAIT)
+    monkeypatch.setattr(verified_backup, '_copy', copy)
+    for number in range(3):
+        seen.save(f'n{number}')
+    assert copied.wait(WAIT)
+    seen.save('meanwhile')
+    with closing(sqlite3.connect(service.root / 'project.sqlite3', isolation_level=None)) as other:
+        other.execute('BEGIN EXCLUSIVE')
+        locked.set()
+        time.sleep(0.2)
+        other.rollback()
+    _settled(service)
+    assert not pruner.blocked and retries == [0, 1] and pruner._overtaken == 0
+    assert len(_live(service)) == 3 and len(_backups(service.root)) == 1 and _parts(service.root) == []
+    seen.assert_nothing_lost()
+
+
 def test_a_backup_that_goes_away_during_the_deletions_ends_them(service, monkeypatch):
     """Its bytes are hashed right before the first deletion, and there are pauses after that one."""
     _backlog(service, 12)

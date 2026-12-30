@@ -304,7 +304,10 @@ row, one part of a copy or one deletion, and in one case for the rest of a copy 
   0.15 seconds after each deletion, and a write or read of the owner waits for one deletion, not for all of them. A
   commit during a copy starts the copy again. After three saves during one copy (`OVERTAKEN`) the next save waits until
   that copy is made, or has failed; the flush and the checks after it need only the copy. The window says so in its
-  status bar before it stops answering (`prune_in_background(waiting)`).
+  status bar before it stops answering (`prune_in_background(waiting)`). The wait ends early when another program
+  commits to the project database or shuts readers out, because then the copy starts again or stands still for as long
+  as that program likes. The save then goes on. If the project is locked, it is refused after its own timeout, as it is
+  without this thread.
 - **No evidence changes.** The thread writes to `history` only. SQLite reports its commits to the owner's connection like
   those of anybody else, so a reader there must look at its own rows before it takes a commit for a changed source, as
   the search does ([WB1](program-e/WB1-integration-plan.md), "Production stored-source completion").
@@ -315,18 +318,21 @@ row, one part of a copy or one deletion, and in one case for the rest of a copy 
   still have the identity, size and times it had when its bytes were hashed. If not, the remaining rows wait for the next
   save, which starts with the full check again.
 - **Stop.** `ProjectStore.close` ends the thread before it closes the database and releases the project lock. It waits
-  for the part the thread is at: of a copy, a flush, a hash or a check, or one deletion. Only on Linux does the flush have parts. A copy under way is dropped and its staging file removed; a
+  for the part the thread is at: of a copy, a flush, a hash or a check, one deletion, or at most 5 seconds for a lock of
+  somebody else. Only on Linux does the flush have parts. A copy under way is dropped and its staging file removed; a
   copy already published is completed. Neither deletes a row, and closing does not make up for it: the next save after
   the project is opened again does. A crash can leave a staging file, which is never trusted.
 - **Failure.** As above: the save stands, every row stays, one warning is logged and the session makes no second copy. A
-  stop, or a database that is busy, is no failure.
+  stop, or a project database that is busy, is no failure, also when the thread compares its new copy with it.
 - **Consequence.** Until the thread is done the history holds more than the bound: the rows that were too many when the
-  thread began, and those saved since. While the copy is made that is at most three saves. No save can delay the checks
-  and the deletions behind it for good. If the copy fails, nothing is deleted in this session and the history grows with
-  every save, as without this thread.
+  thread began, and those saved since. While the copy is made that is at most three saves, unless another program, or a
+  save that needs more than 5 seconds to commit, keeps the copy from ending. No save can delay the checks and the
+  deletions behind it for good. If the copy fails, nothing is deleted in this session and the history grows with every
+  save, as without this thread.
 
 Tests: `tests/test_history_prune_background.py`, with real files, threads and a process that ends in the middle of the
-copy, of its publication and of the deletions; saves while the flush is held. `tests/test_search_wiring.py` and `tests/test_search_wiring_boundaries.py`
+copy, of its publication and of the deletions; saves while the flush is held, and another program that locks the project
+or writes to it while a save waits. `tests/test_search_wiring.py` and `tests/test_search_wiring_boundaries.py`
 capture and search while rows are deleted.
 
 ## H7 default-isolation recovery amendment — 2026-11-29

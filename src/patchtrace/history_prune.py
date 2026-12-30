@@ -11,7 +11,8 @@ between. Later prunes keep using the copy ("taken once", H2): the rows they dele
 then gone.
 
 The owner comes first. A deletion is a transaction of its own with a pause after it, long enough for a connection that
-waits for the lock to look again. A commit starts a copy again, so after `OVERTAKEN` saves the next one waits for it.
+waits for the lock to look again. A commit starts a copy again, so after `OVERTAKEN` saves the next one waits for
+it, unless another program keeps the copy from ending.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ import logging
 import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext, suppress
 from pathlib import Path
 
 from . import verified_backup
@@ -28,11 +29,12 @@ from .sqlite_paths import project_database_uri
 
 LABEL = 'history-prune'
 STATS = 'SELECT COUNT(*), MAX(sequence) FROM history'
-READ_WAIT = 30    # seconds; a waiting reader is in nobody's way
+READ_WAIT = 5     # seconds the thread waits for a lock before it looks whether the project is closing
 WRITE_WAIT = 5    # seconds the thread waits until the owner has committed
 COMMIT_WAIT = 0.1  # seconds it waits for readers to end; meanwhile the owner can neither write nor read
 OWNER_TURN = 0.15  # seconds without a lock after a deletion; SQLite looks every 0.1 s at most whether one is free
 OVERTAKEN = 3     # saves that may start one copy again
+LOOK_EVERY = 0.25  # seconds between two looks of a waiting save at what other programs do
 RETRY_AFTER = 0.5
 RETRIES = 5       # then the next save asks again
 
@@ -99,22 +101,34 @@ class HistoryPruner:
         self._known: dict[int, Row] = {}  # rows never change, so the size of one is read once
         self._copied = threading.Event()  # cleared while a commit would start a copy again
         self._copied.set()
-        self._overtaken = 0  # saves since this copy began
+        self._overtaken = 0  # saves since a copy began that is not finished yet
         self.blocked = False  # a pre-prune backup failed in this session: keep every row
 
     def before_save(self) -> None:
         """Before the owner begins the transaction of a save, with none open: let a copy end that was overtaken too
-        often, or it never does and the history grows with every save. `waiting` is entered for that time."""
-        if self._overtaken >= OVERTAKEN and not self._copied.is_set():
-            with self._waiting():
-                self._copied.wait()
+        often, or it never does and the history grows with every save. `waiting` is entered for that time.
+
+        The owner writes nothing meanwhile. So a commit, or a lock that shuts out a reader, is of another program:
+        the copy starts again or stands still, for as long as that program likes. The save then goes on, and
+        reports a locked database itself."""
+        if self._overtaken < OVERTAKEN or self._copied.is_set():
+            return
+        with self._waiting(), suppress(sqlite3.Error, OSError, ValueError), closing(self._reader(0)) as others:
+            commits = others.execute('PRAGMA data_version').fetchone()
+            while not self._copied.wait(LOOK_EVERY):
+                if others.execute('PRAGMA data_version').fetchone() != commits:
+                    return
+
+    def _reader(self, wait: float) -> sqlite3.Connection:
+        database = project_database_uri(safe_path(self._root, 'project.sqlite3'))
+        return sqlite3.connect(f'{database}?mode=ro', uri=True, timeout=wait)
 
     @contextmanager
     def _copying(self) -> Iterator[None]:
-        self._overtaken = 0
         self._copied.clear()
         try:
             yield
+            self._overtaken = 0
         finally:
             self._copied.set()
 
@@ -178,7 +192,7 @@ class HistoryPruner:
                 self._prune(project_id, keep, max_bytes)
                 return
             except sqlite3.OperationalError as exc:
-                if getattr(exc, 'sqlite_errorcode', 0) & 0xFF != sqlite3.SQLITE_BUSY:
+                if not verified_backup.is_busy(exc):
                     raise
             # A long reader, such as a project backup. The next attempt starts with the hash of the copy again.
             self._stopping.wait(RETRY_AFTER)
@@ -186,8 +200,7 @@ class HistoryPruner:
         _log.info('History prune postponed to the next save: the project database is busy')
 
     def _prune(self, project_id: str, keep: int, max_bytes: int) -> None:
-        database = project_database_uri(safe_path(self._root, 'project.sqlite3'))
-        with closing(sqlite3.connect(f'{database}?mode=ro', uri=True, timeout=READ_WAIT)) as reader:
+        with closing(self._reader(READ_WAIT)) as reader:
             rows, current_sha = self._rows(reader)
             delete = excess(rows, current_sha, keep, max_bytes)
             if not delete:
@@ -201,6 +214,7 @@ class HistoryPruner:
                 if backup is None:
                     return
         hashed = _observed(backup)
+        database = project_database_uri(safe_path(self._root, 'project.sqlite3'))
         with closing(sqlite3.connect(f'{database}?mode=rw', uri=True)) as writer:
             for sequence in delete:
                 self._step()

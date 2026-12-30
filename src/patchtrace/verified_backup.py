@@ -78,6 +78,12 @@ def beside_the_owner(step: Callable[[], None] | None) -> Iterator[None]:
         _STEP.reset(token)
 
 
+def is_busy(exc: BaseException) -> bool:
+    """Somebody else had the database locked for as long as the connection waits."""
+    code = getattr(exc, 'sqlite_errorcode', 0)
+    return isinstance(exc, sqlite3.Error) and code & 0xFF == sqlite3.SQLITE_BUSY
+
+
 _LOCK = threading.Lock()
 _Version = tuple[int, int, int, int, str]
 # str(path) -> ((device, inode, size, mtime_ns, fresh SHA-256), facts or failed-check None)
@@ -366,7 +372,7 @@ def write_verified_backup(root: Path, connection: sqlite3.Connection, label: str
                           copying: Callable[[], contextlib.AbstractContextManager] = contextlib.nullcontext) -> Path:
     """Copy `connection` into a new backup and verify it on a re-opened read-only connection. `copying` is entered for
     as long as a commit of somebody else makes the copy start again; the flush and the checks after it need only
-    the copy."""
+    the copy. Beside the owner a locked database raises SQLite's error, not `BackupError`: no backup has failed."""
     root = Path(root)
     queries = (SNAPSHOT_SHA, *compare)
     step = _STEP.get()
@@ -377,6 +383,8 @@ def write_verified_backup(root: Path, connection: sqlite3.Connection, label: str
         target = safe_path(root, f'{BACKUP_DIR}/project-pre-{label}-{stamp}.sqlite3')
         expected = _answers(connection, queries)
     except (sqlite3.Error, OSError, ValueError) as exc:
+        if step is not None and is_busy(exc):
+            raise
         raise BackupError(f'PT-STORAGE: pre-{label} database backup could not be prepared '
                           f'({type(exc).__name__})') from exc
     part: Path | None = None
@@ -426,6 +434,8 @@ def write_verified_backup(root: Path, connection: sqlite3.Connection, label: str
     except BackupError:
         raise
     except (sqlite3.Error, OSError, ValueError, NotImplementedError) as exc:
+        if step is not None and is_busy(exc):
+            raise
         raise BackupError(f'PT-STORAGE: pre-{label} database backup failed ({type(exc).__name__})') from exc
     finally:
         if part is not None and owned is not None and not retain_stage:
@@ -474,4 +484,5 @@ def ensure_verified_backup(root: Path, connection: sqlite3.Connection, label: st
 
 
 __all__ = ['BACKUP_DIR', 'BackupError', 'SNAPSHOT_SHA', 'beside_the_owner', 'ensure_verified_backup',
-           'find_verified_backup', 'forget_all', 'live_project_id', 'trusted_backup', 'write_verified_backup']
+           'find_verified_backup', 'forget_all', 'is_busy', 'live_project_id', 'trusted_backup',
+           'write_verified_backup']
