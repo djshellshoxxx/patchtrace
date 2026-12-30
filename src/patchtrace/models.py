@@ -233,6 +233,12 @@ class ComparisonProject(Record):
         return self
 
 
+def shared_copy(project: ComparisonProject) -> ComparisonProject:
+    """The project as it is now: its own lists of the same records. An edit puts a changed copy in the place of a record
+    and never assigns to one (`ProjectService`), so this stays what it is for an edit and for a worker that reads it."""
+    return project.model_copy(update={name: list(value) for name, value in project if isinstance(value, list)})
+
+
 class ExportManifest(Record):
     project_id: str
     revision: int

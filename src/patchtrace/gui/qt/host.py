@@ -395,6 +395,11 @@ class PanelHost(QObject):
             else:
                 panel.dirty = True
         self._refresh_availability()
+        current = getattr(self.window, 'current_match', None)
+        if callable(current):  # the window selects without a signal while it refreshes
+            self._selected = getattr(current(), 'id', None)
+            self._debounce.stop()
+            self._flush_selection()
 
     def selection_changed(self, match: object) -> None:
         """`match` is the selected match (or None); delivery is debounced because arrow-key scrolling selects fast."""

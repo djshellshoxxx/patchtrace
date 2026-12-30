@@ -1,0 +1,215 @@
+"""What the evidence, unified, search and graph panels do after an edit (docs/specs/ui.md, "Panels after an edit").
+
+A real MainWindow over an authored project, offscreen. A panel does what the edit needs, and shows what a panel that
+reads the edited project for the first time shows."""
+from __future__ import annotations
+
+import pytest
+from callgraph_cli_support import make_project
+from callgraph_fixtures import build_fixture
+from qt_support import join_gui_threads, settings  # noqa: F401
+from test_ui_edit_refresh import answered  # noqa: F401
+
+from patchtrace import ui
+from patchtrace.nway import series
+from patchtrace.service import ProjectService
+
+
+@pytest.fixture
+def window(qtbot, answered, settings, tmp_path):  # noqa: F811
+    service = ProjectService.open(make_project(tmp_path / 'project', build_fixture('svc_pair')))
+    window = ui.MainWindow(service, settings, tmp_path / 'profile')
+    qtbot.addWidget(window)
+    window.show()
+    yield window
+    window.close()
+
+
+@pytest.fixture
+def graph(qtbot, window):
+    return opened(qtbot, window, 'graph')
+
+
+def opened(qtbot, window, panel_id):
+    window.panels.move_panel(panel_id, 'bottom')
+    settle(qtbot, window)
+    return window.panels.controller(panel_id)
+
+
+def settle(qtbot, window) -> None:
+    host = window.panels
+    quiet = 0
+
+    def done():
+        nonlocal quiet
+        quiet = 0 if host.tasks.busy() or host._debounce.isActive() or window.worker is not None else quiet + 1
+        return quiet > 3
+    qtbot.waitUntil(done, timeout=20_000)
+
+
+def choose(window, match) -> None:
+    from PySide6.QtCore import Qt
+    rows = [window.navigator.item(i).data(Qt.ItemDataRole.UserRole) for i in range(window.navigator.count())]
+    window.navigator.setCurrentRow(rows.index(match.id))
+
+
+def select(qtbot, window, name: str):
+    match = next(m for m in window.project.matches if name in [f.name for f in (*m.older, *m.newer)])
+    choose(window, match)
+    settle(qtbot, window)
+    return match
+
+
+def correct(qtbot, window) -> None:
+    revision = window.project.revision
+    window.correct_match()
+    assert window.project.revision == revision + 1
+    settle(qtbot, window)
+
+
+def undo(qtbot, window) -> None:
+    revision = window.project.revision
+    window.undo_match_correction()
+    assert window.project.revision == revision + 1
+    settle(qtbot, window)
+
+
+def shown(controller) -> tuple:
+    """Everything the graph panel says about its function."""
+    panel, found = controller.panel, controller.found
+    neighbours, changes = panel.neighbours.table_model, panel.changes.table_model
+    return (controller.seed, None if found is None else (found.spec, found.view, found.rows, found.diagram, found.empty),
+            panel.state.status_label().full_text(), panel.detail.toPlainText(), sorted(controller.flags),
+            [neighbours.texts_at(i) for i in range(neighbours.rowCount())],
+            [changes.texts_at(i) for i in range(changes.rowCount())],
+            row.match_id if (row := controller.current_change()) else None, panel.canvas.node_count)
+
+
+def fresh(qtbot, window) -> tuple:
+    """What a graph panel shows that reads the project as it is now for the first time."""
+    from PySide6.QtWidgets import QWidget  # noqa: F401 - the widget toolkit must be loaded before the panel module
+
+    from patchtrace.callgraph.panel_qt import CallsController
+    from patchtrace.gui.registry import PanelContext
+    live = window.panels.panels['graph']
+    controller = CallsController(PanelContext(live.spec, live.port, live.port, live.port, live.port))
+    qtbot.addWidget(controller.panel)
+    for channel in ('side', 'direction', 'depth'):
+        ours, theirs = getattr(controller.panel, channel), getattr(live.controller.panel, channel)
+        ours.setValue(theirs.value()) if channel == 'depth' else ours.setCurrentIndex(theirs.currentIndex())
+    controller.project_changed(live.port.key())
+    settle(qtbot, window)
+    controller.selection_changed(live.controller.seed)
+    settle(qtbot, window)
+    found = shown(controller)
+    controller.shutdown()
+    return found
+
+
+# ---- the graph panel keeps its function ------------------------------------------------------------------------------
+
+def test_the_graph_shows_the_corrected_match_and_after_the_undo_the_restored_one(qtbot, window, graph):
+    match = select(qtbot, window, 'DriverEntry')
+    assert graph.seed == match.id and graph.found is not None
+    correct(qtbot, window)
+    assert window.current_match().manual and graph.seed == window.current_match().id and graph.found is not None
+    assert shown(graph) == fresh(qtbot, window)
+    undo(qtbot, window)
+    assert not window.current_match().manual and graph.seed == window.current_match().id
+    assert shown(graph) == fresh(qtbot, window)
+
+
+def test_a_function_opened_in_the_graph_itself_stays_open(qtbot, window, graph):
+    """The window's own match did not change, so nothing asks the panel to leave the function it shows."""
+    match = select(qtbot, window, 'DriverEntry')
+    other = next(d.match_id for d in graph.data.deltas if d.match_id != match.id)
+    graph._set_seed(other, remember=True)
+    settle(qtbot, window)
+    correct(qtbot, window)
+    assert (graph.seed, graph.history) == (other, [match.id]) and graph.found is not None
+    graph.back()
+    settle(qtbot, window)
+    assert graph.seed == match.id
+
+
+def test_a_graph_function_that_the_edit_removed_gives_way_to_the_selected_match(qtbot, window, graph, monkeypatch):
+    from test_ui_edit_refresh import Answer
+    matches = [m for m in window.project.matches if m.older and m.newer]
+    first, second = select(qtbot, window, matches[0].newer[0].name), matches[1]
+    graph._set_seed(second.id, remember=True)
+    settle(qtbot, window)
+    monkeypatch.setattr(Answer, 'pair', (second, second))  # its functions move to the match that is being corrected
+    correct(qtbot, window)
+    assert second.id not in {m.id for m in window.project.matches}
+    assert graph.seed == first.id and graph.history == []
+    assert shown(graph) == fresh(qtbot, window)
+
+
+def test_a_graph_that_does_not_follow_the_selection_keeps_its_own_function(qtbot, window, graph):
+    match = select(qtbot, window, 'DriverEntry')
+    graph.panel.flags['follow'].setChecked(False)
+    other = next(m for m in window.project.matches if m.id != match.id)
+    choose(window, other)
+    settle(qtbot, window)
+    correct(qtbot, window)
+    assert window.current_match().id == other.id and graph.seed == match.id and graph.found is not None
+
+
+def test_a_graph_opened_for_a_selected_match_shows_it(qtbot, window):
+    """The selection reaches the panel while it still reads the project."""
+    match = select(qtbot, window, 'DriverEntry')
+    graph = opened(qtbot, window, 'graph')
+    assert graph.seed == match.id and graph.found is not None
+
+
+def test_another_project_starts_without_the_earlier_function(qtbot, window, graph, tmp_path):
+    select(qtbot, window, 'DriverEntry')
+    window.set_service(ProjectService.open(make_project(tmp_path / 'other', build_fixture('cycle_hub'), seed=4)))
+    settle(qtbot, window)
+    assert graph.history == [] and graph.seed in {None, *(m.id for m in window.project.matches)}
+    assert graph.seed == (window.current_match().id if window.current_match() else None)
+
+
+# ---- the graph panel reads what the edit changed ---------------------------------------------------------------------
+
+def test_the_raw_output_of_a_run_is_parsed_once(qtbot, window, monkeypatch):
+    parsed = []
+    real = series.strict_json
+    monkeypatch.setattr(series, 'strict_json', lambda text: parsed.append(len(text)) or real(text))
+    graph = opened(qtbot, window, 'graph')
+    select(qtbot, window, 'DriverEntry')
+    assert len(parsed) == 1
+    correct(qtbot, window)
+    undo(qtbot, window)
+    assert len(parsed) == 1 and not graph.data.raw_missing
+    assert shown(graph) == fresh(qtbot, window)
+
+
+def test_a_raw_output_that_changed_on_disk_is_not_answered_from_memory(qtbot, window, graph):
+    select(qtbot, window, 'DriverEntry')
+    assert not graph.data.raw_missing
+    run = window.project.runs[-1]
+    path = window.service.root / run.raw_path
+    data = path.read_bytes()
+    path.chmod(0o600)
+    path.write_bytes(data.replace(b'name_matches', b'name_matchez', 1))
+    graph.reload()
+    settle(qtbot, window)
+    assert graph.data.raw_missing and shown(graph) == fresh(qtbot, window)
+
+
+def test_a_swapped_project_gets_the_raw_pairs_of_its_new_sides(qtbot, window, graph):
+    select(qtbot, window, 'DriverEntry')
+    before = graph.data.snapshot.data.raw.matches
+    window.service.swap_orientation()
+    window.refresh()
+    settle(qtbot, window)
+    after = graph.data.snapshot.data.raw.matches
+    assert before.names and after.names == before.reverse_names and shown(graph) == fresh(qtbot, window)
+
+
+def test_the_window_thread_copies_no_record_for_the_graph(qtbot, window, graph):
+    """0.8 s at 10,000 pairs. An edit puts a new record in the place of an old one, so the lists alone are copied."""
+    project, copy = window.project, graph.project_copy
+    assert copy is not project and copy.matches is not project.matches and copy.annotations is not project.annotations
+    assert all(a is b for a, b in zip(copy.matches, project.matches, strict=True))

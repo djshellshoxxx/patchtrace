@@ -11,7 +11,14 @@ from pathlib import Path
 
 from .ingestion import display_text, inspect_artifact, safe_path
 from .input_readers import InputReadError, ReadCheckpoint, add_cleanup_note
-from .models import AnalysisRun, AnalystAnnotation, ComparisonProject, FunctionMatch, InterpretationRun
+from .models import (
+    AnalysisRun,
+    AnalystAnnotation,
+    ComparisonProject,
+    FunctionMatch,
+    InterpretationRun,
+    shared_copy,
+)
 from .normalization import normalize_ghidriff, verify_diff_identity
 from .note_functions import (
     NoteOutcome,
@@ -285,8 +292,7 @@ class ProjectService:
         """The open project for one edit: its own lists of the same records. An edit puts a changed copy in the place
         of a record and never assigns to one, because the open project and everybody who reads it hold the same
         records. `store.save` returns a project of new records, so nothing is shared once the edit is committed."""
-        return self.project.model_copy(update={name: list(value) for name, value in self.project
-                                               if isinstance(value, list)})
+        return shared_copy(self.project)
 
     @staticmethod
     def _invalidate(candidate: ComparisonProject) -> None:
