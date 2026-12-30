@@ -320,6 +320,7 @@ class TargetMap:
         self._uncalled: Set[Voter] = frozenset()                # only other look-alikes call them
         self._claims: set[Voter] = set()                        # what callers call instead of one of them
         self._same_code_cache: dict[Voter, bool] = {}
+        self._cases_read: dict[tuple[str, int], tuple[Leads, Places | None]] = {}
         self._cases_cache: dict[Voter, tuple[frozenset[Voter], str]] = {}
         self._leads_cache: dict[tuple[str, int], tuple[Leads, Places]] = {}
         self._followers: dict[Voter, set[Voter]] = {}           # look-alike pair -> its matched callers
@@ -1152,21 +1153,40 @@ class TargetMap:
         """The functions that the same entries of the jump tables of two functions lead to, and what the other
         entries say: that the two are not the same (`conflict`), or that this is not known (05 s2.5)."""
         if (t, u) not in self._cases_cache:
-            sides = (self.older, 'older', t), (self.newer, 'newer', u)
-            if all((reader.functions.get('n_edge', self._function(side, rva)) or 0)
-                   + (reader.functions.get('n_call', self._function(side, rva)) or 0) < 2 for reader, side, rva in sides):
-                return frozenset(), MAPPED                       # no jump that has several targets
-            (old, at_old), (new, at_new) = (self._leads(side, rva) for _, side, rva in sides)
+            (old, at_old), (new, at_new) = self._cases_of('older', t), self._cases_of('newer', u)
             places, whole = paired_cases(old, new)
             self.budget.tick(1 + len(places))
-            led = frozenset((x, y) for x, y in places if (x, y) != (t, u)
-                            and self.is_entry('older', x) and self.is_entry('newer', y))
-            same = all(pair in led or self.same_place(at_old, at_new, *pair) for pair in places)
-            self._cases_cache[t, u] = led, CONFLICT if not same else MAPPED if whole else UNMAPPED
-            if (t, u) not in self._derived:
-                for _, side, rva in sides:                       # read for this only, and as long as the code
-                    del self._leads_cache[side, rva]
+            led, states = set(), {MAPPED if whole else UNMAPPED}
+            for a, b in places:
+                entries = self.is_entry('older', a), self.is_entry('newer', b)
+                if all(entries) and (a, b) != (t, u):
+                    led.add((a, b))
+                elif at_old.sizes != at_new.sizes and not any(entries):
+                    states.add(UNMAPPED)                         # the numbers of their parts say nothing
+                elif not self.same_place(at_old, at_new, a, b):
+                    states.add(CONFLICT)
+            self._cases_cache[t, u] = frozenset(led), next(
+                state for state in (CONFLICT, UNMAPPED, MAPPED) if state in states)
         return self._cases_cache[t, u]
+
+    def _cases_of(self, side: str, rva: int) -> tuple[Leads, Places | None]:
+        """What the IR holds about the cases of a function, read once. How many targets Ghidra listed for a
+        jump does not say whether it has any (03 s12.10)."""
+        if (side, rva) not in self._cases_read:
+            reader, fid = self.older if side == 'older' else self.newer, self._function(side, rva)
+            blocks, calls = reader.blocks(fid), reader.calls(fid)
+            self.budget.tick(1 + len(blocks) + len(calls))
+            found = Leads([], True, {}, True), None              # no jump that has a table or several targets
+            if len({call.site for call in calls}) < len(calls) or any(
+                    block.tables is not None or any(kind == 'switch' for _, kind in block.succ)
+                    for block in blocks):
+                kept = (side, rva) in self._leads_cache
+                leads, places = self._leads(side, rva)
+                found = leads._replace(rows=[]), places
+                if not kept:                                     # as long as the code, and read for this only
+                    del self._leads_cache[side, rva]
+            self._cases_read[side, rva] = found
+        return self._cases_read[side, rva]
 
     def _cases_open(self, t: int, u: int, depth: int = 0) -> bool:
         """Two functions with the same bytes and no matched row: a case leads to another place, or is not known to
