@@ -1,0 +1,208 @@
+{
+  "schema": "patchtrace-audit-archive-review/1",
+  "reviewer": "/root/coordination_audit",
+  "reviewed_at_utc": "2026-12-06T15:07:52.404134+00:00",
+  "verdict": "VERIFIED_ARTIFACT_FINALIZATION_CONDITIONS_RESOLVED",
+  "scope": "Bounded final artifact integrity, metadata/provenance consistency and relative-link review only. No source-tree re-verification, test rerun, target/native execution or remote action.",
+  "archive": {
+    "path": "reviewed-results.zip",
+    "bytes": 1633743,
+    "sha256": "c6ab784fa82bd5d74c9e54c891042de73fd3d8227ec3cb0a73350eb1429ee5b8",
+    "crc_all_members_pass": true,
+    "zip_members": 294,
+    "manifest_input_members": 292,
+    "generated_metadata_members": [
+      "MANIFEST.json",
+      "MANIFEST.sha256"
+    ],
+    "all_manifest_members_sizes_and_sha256_match": true,
+    "selected_input_bytes": 8564655,
+    "no_unlisted_duplicate_or_unsafe_members": true,
+    "declared_required_members_present": true,
+    "hosted_artifact_bytes_preserved": true
+  },
+  "manifest": {
+    "path": "evidence-manifest.json",
+    "sha256": "619998d56d44c97f9becdbcff93592e50a819a7bfafd5537b7878ca824a53fc7",
+    "bytes": 62577,
+    "hash_list_path": "evidence-manifest.sha256",
+    "hash_list_sha256": "56247ec6f3f14d65de999f9b25befa606f8146bb2f90c396b7f583594d36b164",
+    "internal_and_external_metadata_identical": true,
+    "selection_policy_sha256": "baaffce88e96fe6e574ec682bf5defd6db72ed571f114ef29f778d88f8ec0dcb"
+  },
+  "qualification": {
+    "path": "qualification.json",
+    "sha256": "67b267dd6b464e743a1e23afb2b297260cd5854754fe681ced8037bea6a427ea",
+    "bytes": 9802,
+    "archive_identity_and_inventory_match": true,
+    "all_reviewed_record_input_values_preserved": true,
+    "all_archive_and_file_references_resolve": true,
+    "full_result_status": "failed",
+    "full_result_exit_code": 1,
+    "counts": {
+      "passed": 26891,
+      "failed": 1,
+      "skipped": 172,
+      "xfailed": 4,
+      "errors": 0,
+      "xpassed": 0,
+      "collected": 27068,
+      "warnings": 20
+    },
+    "raw_log_junit_and_receipt_consistent": true,
+    "source_manifest_artifact": {
+      "bytes": 2905,
+      "sha256": "e22fc9d821ef22803c55e53f677661dbdeb26ad7a73eabe8f92bfb2fbc3788c4"
+    }
+  },
+  "independent_review_artifacts": {
+    "root/full-qa-review.json": {
+      "bytes": 5227,
+      "sha256": "617f9b5f437769ce50545639ecd0e1500e4fd133085bd946dbe9370ef934c38f"
+    },
+    "root/full-qa-case-review.json": {
+      "bytes": 7968,
+      "sha256": "ab19b5626058ac387b9e18469781e74ef656619e691caa72cd8f980fc90930c9"
+    },
+    "root/full-qa-source-review.json": {
+      "bytes": 2645,
+      "sha256": "efa0475de89e699eccd0ff75118a4488b48a6195b69a940c3e1d92a25ed265f1"
+    },
+    "root/record-review.json": {
+      "bytes": 8118,
+      "sha256": "c650521ae15fa51665cc22c4f509a5c24189de4f9470d5004032f2806c87c73c"
+    },
+    "root/final-report-review.json": {
+      "bytes": 7632,
+      "sha256": "b0bc1aca5b8a567e710dd347991c73eec4345ee087d358add6d4be0c57a0291e"
+    },
+    "root/record-application.json": {
+      "bytes": 1409,
+      "sha256": "9954e41b02405e13e73bbada9d00364e822fc5c4e4005448c6779e37a8ed3e7d"
+    },
+    "scanner-independent/final-review.json": {
+      "bytes": 13977,
+      "sha256": "502dcf431876cf3b14229810cd8a880af307513026eec714ef11a66e8b4329cc"
+    },
+    "coordination_ci/workflow_review.json": {
+      "bytes": 960,
+      "sha256": "a2849aa3325bd1925e87f632fb357cef0591a640a96bc1977776da96c68d876a"
+    },
+    "coordination_ci/open_review.xml": {
+      "bytes": 7152,
+      "sha256": "3047f6fbb63cd50190f26bc6c27419a3cb3a71df5d28a6bbbd0b3fdffe1b3631"
+    },
+    "project-open/qualification.json": {
+      "bytes": 3459,
+      "sha256": "e7399d8c113cf8b49032b5ae5ae89311d30b4d2a4834cfcc5a3d942ab224ede5"
+    }
+  },
+  "record_preparation_provenance": {
+    "input_sha256": "491dd79644c10f80585fa41d237ba423442844106275f35198b616ebc880b4d2",
+    "baseline_sha256": "5f5d3d0522c4be1a8c8e4e48fca9fb445018a5444344f05bde7729698c5db9e9",
+    "renderer_sha256": "945dcf4f30f1447627bc4171fed2f6da6fcbebd45634f8b31ab23e5cfdedfe7d",
+    "schema_sha256": "cfc9a262768160ea2f3d907b4414b535543d5fca176c7ca93e0f8c6bd642d3ca",
+    "diff_sha256": "edfe7c5a34d7797e0a867690012108f935e4973c3d322dfb86014b08a2364676",
+    "staged": {
+      "member": "record-prep/rendered/preparation-staged.json",
+      "sha256": "c0d2b93e2d5176ee804458694d33c180963fe6503f4ea64d90d509c1a4fa0099",
+      "repository_write_requested": false
+    },
+    "applied": {
+      "member": "record-prep/rendered/preparation.json",
+      "sha256": "ce585bb0c986a44620275b28679dd9ac8ae21e4d274dd8f29cedcd3f20d70f9f",
+      "repository_write_requested": true
+    },
+    "only_preparation_change": "repository_write_requested false -> true; all other bytes identical",
+    "staged_matches_original_independent_review": true,
+    "four_applied_records_match_reviewed_hashes": true,
+    "application_receipt_sha256": "9954e41b02405e13e73bbada9d00364e822fc5c4e4005448c6779e37a8ed3e7d"
+  },
+  "final_report": {
+    "path": "docs/engineering/audit-continuation-20261206.md",
+    "bytes": 17081,
+    "sha256": "d5a68b5413186db876d673a194bfee720aa0db8e7d71d5b5e061a75a9beb7ac5",
+    "matches_reviewed_sha256": true,
+    "all_seven_relative_links_exist": true,
+    "links": [
+      {
+        "target": "evidence/audit-20261206/source-manifest.json",
+        "path": "docs/engineering/evidence/audit-20261206/source-manifest.json",
+        "sha256": "e22fc9d821ef22803c55e53f677661dbdeb26ad7a73eabe8f92bfb2fbc3788c4"
+      },
+      {
+        "target": "evidence/audit-20261206/qualification.json",
+        "path": "docs/engineering/evidence/audit-20261206/qualification.json",
+        "sha256": "67b267dd6b464e743a1e23afb2b297260cd5854754fe681ced8037bea6a427ea"
+      },
+      {
+        "target": "evidence/audit-20261206/reviewed-results.zip",
+        "path": "docs/engineering/evidence/audit-20261206/reviewed-results.zip",
+        "sha256": "c6ab784fa82bd5d74c9e54c891042de73fd3d8227ec3cb0a73350eb1429ee5b8"
+      },
+      {
+        "target": "evidence/audit-20261206/static-review-sql.md",
+        "path": "docs/engineering/evidence/audit-20261206/static-review-sql.md",
+        "sha256": "8ef1350b522cdf06632ba4bbaee1103b0b14a2659160a29cfc3bf37b91ee8268"
+      },
+      {
+        "target": "evidence/audit-20261206/static-review-exceptions.md",
+        "path": "docs/engineering/evidence/audit-20261206/static-review-exceptions.md",
+        "sha256": "da7d1634ea23d6219bd1e6140eb118c13513b61ad7b0f31ea8f0ebd2bb952946"
+      },
+      {
+        "target": "evidence/audit-20261206/static-review-boundaries.md",
+        "path": "docs/engineering/evidence/audit-20261206/static-review-boundaries.md",
+        "sha256": "fc57e2a51728f9e0eee4c2a7fdc62eae857e3b7853f757c06e0a9395b1cd337c"
+      },
+      {
+        "target": "evidence/audit-20261206/receipt-ownership-next.md",
+        "path": "docs/engineering/evidence/audit-20261206/receipt-ownership-next.md",
+        "sha256": "edb3d146a5d912e1b640758702558406ac9fa8e8264761f1721a294400f49f2d"
+      }
+    ]
+  },
+  "copied_memos": [
+    {
+      "path": "static-review-sql.md",
+      "archive_member": "static-review-sql.md",
+      "bytes": 3246,
+      "sha256": "8ef1350b522cdf06632ba4bbaee1103b0b14a2659160a29cfc3bf37b91ee8268"
+    },
+    {
+      "path": "static-review-exceptions.md",
+      "archive_member": "static-review-exceptions.md",
+      "bytes": 11859,
+      "sha256": "da7d1634ea23d6219bd1e6140eb118c13513b61ad7b0f31ea8f0ebd2bb952946"
+    },
+    {
+      "path": "static-review-boundaries.md",
+      "archive_member": "static-review-boundaries.md",
+      "bytes": 10218,
+      "sha256": "fc57e2a51728f9e0eee4c2a7fdc62eae857e3b7853f757c06e0a9395b1cd337c"
+    },
+    {
+      "path": "receipt-ownership-next.md",
+      "archive_member": "root/receipt-ownership-next.md",
+      "bytes": 12756,
+      "sha256": "edb3d146a5d912e1b640758702558406ac9fa8e8264761f1721a294400f49f2d"
+    }
+  ],
+  "resolved_conditions": [
+    {
+      "original_condition": "Finalize evidence/audit-20261206/qualification.json and evidence/audit-20261206/reviewed-results.zip, the only expected incomplete report links at review time.",
+      "status": "resolved",
+      "evidence": "Finalized qualification and CRC/member/hash-verified archive resolve both previously missing links and bind the unchanged reviewed report, source-manifest artifact, raw full-suite evidence and four memo bytes."
+    },
+    {
+      "original_condition": "Verify finalized qualification and archive bind this exact report hash, source manifest, unchanged raw full-suite evidence and copied memo bytes. This review does not approve as-yet unwritten archive bytes.",
+      "status": "resolved",
+      "evidence": "Finalized qualification and CRC/member/hash-verified archive resolve both previously missing links and bind the unchanged reviewed report, source-manifest artifact, raw full-suite evidence and four memo bytes."
+    }
+  ],
+  "unresolved_artifact_conditions": [],
+  "gate_clearance_granted": false,
+  "remaining_gate_boundary": "Full pytest remains failed. The 79 strict-static findings, receipt parent/staging issue, actual-head hosted/native/package, manual/offline/signing/accessibility, owner and separate accuracy gates remain open. This review grants no merge, release or deployment clearance.",
+  "written_file": "docs/engineering/evidence/audit-20261206/archive-review.json",
+  "self_inclusion_note": "This final review is outside the already sealed archive and does not include its own digest."
+}

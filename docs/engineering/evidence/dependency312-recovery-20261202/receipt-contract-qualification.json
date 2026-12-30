@@ -1,0 +1,161 @@
+{
+  "schema": 1,
+  "observed_at_utc": "2026-12-03T06:59:16.637075+00:00",
+  "scope": "Reviewed receipt scalar/calendar/canonical/numeric contract and independent actual Windows package static qualification",
+  "status": "implemented-independently-reviewed-final-local-qualified; record-publication-and-current-hosted-gates-pending",
+  "source_commit": "9e644305cd49f885bef894827d8d6c6d9376a0bb",
+  "source_tree": "2e397dd64b6d64f2431ebd9e88ebfc096fe7f745",
+  "reviewed_author_commit": "8c83595f9922f7ec93f7926a96762223c3c9abf5",
+  "reviewed_author_tree": "32f188b534e25c5b3f4918371d54a479e48abd5c",
+  "all_implementation_test_spec_blobs_equal_reviewed_author": true,
+  "author_commits_in_order": [
+    "f3e6f1c5e893b775ba11eb13dc8b770ee5a9e98a",
+    "ebf836e29484085ae782a5ae71ec90ee113932fe",
+    "cf3dfe51b17f75a98981521892ba18333e1a656d",
+    "8c83595f9922f7ec93f7926a96762223c3c9abf5"
+  ],
+  "local_integration_commits_in_order": [
+    "6f8f561c318c97bce8abc1141d2c46405ad864e9",
+    "fb4b0a2a236c3a00e794eb296381c60c8a21fcd6",
+    "47972cc021ff0f15b88107ec3d30cd0685360c95",
+    "9e644305cd49f885bef894827d8d6c6d9376a0bb"
+  ],
+  "changed_runtime_scope": [
+    "tools/research_qualification/receipt.py",
+    "tests/test_research_qualification_receipt.py",
+    "docs/plans/accuracy-validation-plan-20261106.md"
+  ],
+  "resolved_defects": [
+    "Boolean/floating-point schema versions or exit codes were accepted as integers; malformed source objects or declared source-field types passed validation.",
+    "Impossible calendar values were accepted; equal UTC instants with different precision could be rejected, and fractional ordering needed full precision.",
+    "Terminal newlines could bypass slug and SHA-256 regular-expression matching.",
+    "Direct NaN/infinity values could be published although the strict reader refused the resulting receipt.",
+    "JSON floating exponent overflow could escape validation when an earlier same-named member was discarded by the decoder."
+  ],
+  "preserved_behavior": [
+    "Unknown source SHA/ref values remain representable; no new resolved-provenance prerequisite.",
+    "Finite floats, negative zero, subnormal values, large integers, negative signal exits and unsigned Windows exit codes retain their representation.",
+    "Every fractional timestamp digit participates in exact ordering; omitted or trailing fractional zeros compare equal.",
+    "Repeated finite JSON member behavior, schema version, valid serialization and deterministic projection remain unchanged.",
+    "Receipt publication, collision handling and cleanup semantics are unchanged; parent/staging defects remain separate."
+  ],
+  "verification": {
+    "final_integrated": {
+      "source_commit": "9e644305cd49f885bef894827d8d6c6d9376a0bb",
+      "source_tree": "2e397dd64b6d64f2431ebd9e88ebfc096fe7f745",
+      "modules": 7,
+      "cases": 514,
+      "passed": 513,
+      "skipped": 1,
+      "xfailed": 0,
+      "failures": 0,
+      "errors": 0,
+      "missing_cases": 0,
+      "duplicate_cases": 0,
+      "skip": "Existing optional psutil test",
+      "full_repository_suite": false,
+      "hosted_credit": false,
+      "native_windows_credit": false
+    },
+    "author_final": "245 passed / 1 optional psutil skip, 246 distinct cases across five RQ modules; overlaps integrated selection",
+    "independent_review": "APPROVED exact 8c83595f; 179 prior scalar/calendar/canonical examples, 15 direct refusals, 35 raw refusals, 50 valid roundtrips, five duplicate-token examples and six prior cleanup tests; controls are not additive coverage",
+    "original_reds": [
+      "64 failures / 66 positive or existing passes on unchanged f4f3848b production",
+      "10 canonical-format failures / 5 positive controls on unchanged f3e6f1c5 production",
+      "27 non-finite failures / 1 positive control on unchanged ebf836e2 production",
+      "4 overwritten-token failures / 3 finite controls on unchanged cf3dfe51 production"
+    ],
+    "original_harness_failure": "Wrong perf-test filename exited 4 with zero tests; raw outcome retained",
+    "whole_project_ruff": "passed",
+    "whitespace": "passed",
+    "canonical_source": "passed before/after; clean frozen source",
+    "schema_generation": "passed; no generated changes",
+    "publication_holds": "Both holds present; actual author release guard refused publication"
+  },
+  "previous_source_specific_qualification": {
+    "published_head": "d01b70810dc2b701bfe454e545a9d3e30dd46049",
+    "inspection_source": "f04e19056bb3e9ef1459dff8d3a9fe92ba48452a",
+    "inspection_result": "1,310 passed / 3 skipped, 1,313 distinct affected cases across 35 modules",
+    "dependency_source": "334b299cdba92dd1b389788c8f68f2b81a0ed68a",
+    "dependency_result": "Local runtime 17 and packaging 32 complete overlapping third-party closures passed with zero reported vulnerabilities/skips; not current-source hosted acceptance",
+    "strict_static_source": "f04e19056bb3e9ef1459dff8d3a9fe92ba48452a",
+    "strict_static_result": "Failed with 79 findings under unchanged pinned policy; no waiver; source runtime tree unchanged by this tools-only repair",
+    "do_not_sum_results_or_credit_prior_tests_to_current_source": true,
+    "record": "docs/engineering/evidence/dependency312-recovery-20261202/inspection-recovery-qualification.json"
+  },
+  "windows391_package_static": {
+    "source_head": "fd05029900ff76fa8e33c94944ad65698fa82587",
+    "runner_checkout": "813134265109db3d7607f739359bf7c55cbf145d",
+    "tree": "7498d74524348290d347630cfd2e6793f8325622",
+    "workflow_run": 47027077952,
+    "run_number": 1249,
+    "artifact_id": 15690585113,
+    "actual_outer_bytes": 393479298,
+    "actual_outer_sha256": "6bbeafaa1061da58656964749dcfc0ad0d8713184a5e8f02b8d948faae4a7380",
+    "portable_bytes": 198202412,
+    "portable_sha256": "c599141e2f5df3ee8e3a3e9e4fbcaad634e74ed7194ef07f769cb561aaf3984e",
+    "installer_bytes": 196210427,
+    "installer_sha256": "bfaf139ff29da79cb95a9f1872eaad0345b2fbc27da8c20c469abc1f8b9344c1",
+    "checks": "Actual download/sidecar digests, every outer and portable member CRC, safe paths,2921-file inventory, replaceable Python/Qt runtime, required notices and embedded source metadata passed.",
+    "portable_members": 3188,
+    "portable_expanded_bytes": 319760761,
+    "label": "0.1.0-dev.1249, derived from actual workflow run number and source release-label helper",
+    "source_fingerprint": "Embedded d0e0cbae... matches builder observations and a 697-file reconstruction of actual Git source using CRLF while honoring the two committed eol=lf exceptions.",
+    "earlier_fingerprint_attempts": "Raw Linux and blanket CRLF fingerprints did not match; both original observations retained before repository-attribute reconciliation.",
+    "not_executed_locally": true,
+    "fresh_windows_consumer_credit": false,
+    "credit_for_current312_source": false,
+    "raw_binaries_not_duplicated_in_repo": true
+  },
+  "late_hosted168": {
+    "head": "c1b2dbf1b4de671a700b5e287e6d8d06645de1a9",
+    "runner_checkout": "58affdbeb09fc7ea96591e3fc29d5ecf3efd9989",
+    "tree": "2991266b7cd75c2066122c495babfddfc5356216",
+    "linux_full_qa": "26,500 passed / 56 skipped / 4 xfailed, 26,560 distinct cases, zero failures/errors; actual JUnit ZIP verified",
+    "native": "Additional seeded-store and no-adjacent-PDB original ZIPs verified with embedded SQLite/run/execution identities",
+    "qt": "Ubuntu shard4 logged success with 10,780 repetitions; later shard3 success remains outside this sealed checkpoint",
+    "source_and_artifact_digest_record": "hosted-168-late/04-late-hosted-checkpoint.json inside archive",
+    "all_other_gates_pending": true,
+    "credit_for_current312_source": false
+  },
+  "evidence_archive": {
+    "bytes": 801068,
+    "sha256": "d2329ff0e1c55f2bf05abf6374cabfcabc22d175375d229d185cef837a7315e3",
+    "payload_members": 131,
+    "manifest_sha256": "75f58cbe2c2c6e96598e9952f193e1d19fce5fefb032d8a550222dac9604c63d",
+    "zip_crc_and_payload_hashes_verified": true,
+    "nested_hosted_zip_crc_verified": true,
+    "source_commit": "9e644305cd49f885bef894827d8d6c6d9376a0bb",
+    "source_tree": "2e397dd64b6d64f2431ebd9e88ebfc096fe7f745",
+    "integrated_counts": {
+      "cases": 514,
+      "passed": 513,
+      "skipped": 1,
+      "xfailed": 0,
+      "failures": 0,
+      "errors": 0
+    },
+    "path": "docs/engineering/evidence/dependency312-recovery-20261202/receipt-contract-results.zip"
+  },
+  "publication": {
+    "pr": 312,
+    "branch": "codex/release-qualification-reviewed-20261118",
+    "expected_old_remote_head": "d01b70810dc2b701bfe454e545a9d3e30dd46049",
+    "draft": true,
+    "method": "Append one exact-tree commit on prior published d01b7081, then expected-old-head REST ref update with force=false",
+    "actual_record_bearing_head": "Recorded in existing PR body and publication readback after this record commits",
+    "main_merge": false,
+    "no_release": true,
+    "no_deploy": true
+  },
+  "remaining": [
+    "Current-source hosted Linux/Windows full QA, dependency/security, Qt, native and package acceptance; queued or cancelled runs grant no pass.",
+    "The 79 strict static findings remain open under unchanged policy; local dependency findings do not waive that gate.",
+    "RQ receipt parent substitution and moved staging remain unresolved; preserve supported platforms/filesystems and held150 lineage.",
+    "Parent391 package/fresh-consumer jobs remain runner-queued with no reported approval block; all other exact-source gates green.",
+    "Sibling168 remaining full/Qt/native/package gates, separate oracle evidence acceptance and a permitted draft-readiness mechanism.",
+    "Retain #385, whole #318/#320, production singleton quarantine, manual Windows/offline/signing/accessibility and separate L1/L2/L3 acceptance."
+  ],
+  "release_ready": false,
+  "main_merge_eligible": false
+}

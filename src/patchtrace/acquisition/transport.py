@@ -144,6 +144,8 @@ class _Response:
 def urllib_open(method: str, url: str, headers: Mapping[str, str], timeout: float):
     """Default opener. ProxyHandler({}) ignores environment proxies, which would otherwise see
     which builds an analyst is fetching."""
+    if not url.startswith('https://'):
+        raise AcquisitionError('PT-ACQ-NETWORK', 'non-HTTPS request refused')
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     try:
         return _Response(opener.open(urllib.request.Request(url, headers=dict(headers), method=method),

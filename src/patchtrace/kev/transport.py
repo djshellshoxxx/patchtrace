@@ -96,6 +96,8 @@ def build_director() -> urllib.request.OpenerDirector:
 
 
 def urllib_open(url: str, headers: Mapping[str, str], timeout: float) -> Response:
+    if not url.startswith('https://'):
+        raise KevError(NETWORK, 'non-HTTPS request refused')
     request = urllib.request.Request(url, headers=dict(headers), method='GET')
     try:
         return Response(build_director().open(request, timeout=timeout))

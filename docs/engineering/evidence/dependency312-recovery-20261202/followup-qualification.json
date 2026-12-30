@@ -1,0 +1,680 @@
+{
+  "schema": "patchtrace-runtime-recovery-followup/1",
+  "date_pacific": "2026-12-02",
+  "created_at_utc": "2026-12-03T05:06:47.481167+00:00",
+  "pr": 312,
+  "branch": "codex/release-qualification-reviewed-20261118",
+  "remote_parent_at_preparation": "c090d08f7d02b90cfb4349557700c19e2a25251d",
+  "implementation_head": "5029bd81e01ce69667676287bfaf55f1714b80cb",
+  "implementation_tree": "1e6f8e7028b02fec3c39128d04d77e903e13987b",
+  "record_publication": "This record precedes its own record-bearing commit. The existing PR body supplies the subsequent published head/tree and actual gate results.",
+  "runtime_commits": [
+    {
+      "head": "db2cee4d100bdfcd5385f1a684ff651d7bf758f3",
+      "change": "Replace missing-current KB attachment assertion with explicit PT-KBC-STALE, preserving the public OperationResult boundary, revision history, journal and existing project.",
+      "evidence": "Three original failures;69 affected passes. Real temporary SQLite/project controls cover missing investigation and missing pointed revision, error propagation through resume/repair, byte preservation, restore and idempotent continuation; separate -O control."
+    },
+    {
+      "head": "e616969ece724dc605dbea7f1f4109fd4b91d785",
+      "change": "Return not-found on malformed BinDiff paths and probe-failed on private workspace OSError before reporting/caching success.",
+      "evidence": "Original first fixture selection1failed/4passed exposed an uncreated parent, so it did not establish real NUL traversal. Corrected existing-parent fixtures on unchanged09f2a source:3failed/2passed. Additional workspace creation/preparation/cleanup controls:3failed. Final combined runtime selection115passed."
+    },
+    {
+      "head": "69b0f10c0a3deeeaf30a7f12900d6bfa42bb2e69",
+      "change": "Use one stable direct-index default-key sorting path without the intermediate index/key tuple partition. Generic nullable custom sort stays unchanged.",
+      "donor": "55a14e2da2770e1e8a7cb8b219f3ca2f5ff70e4e",
+      "donor_pr": 82,
+      "donor_disposition": "Selective single-branch recovery only. Duplicate03805023 implementation, recipe/calibration and other donor scope not recovered; original PR/ref retained.",
+      "evidence": "Both baseline and candidate Linux budgets passed.8 focused cases and200 independent small parity combinations pass; final integration runs all53 cases in the read-model module."
+    }
+  ],
+  "performance": {
+    "platform": "Linux CPython 3.12.16",
+    "authored_rows": 100000,
+    "timing_samples": 7,
+    "default_median_seconds_before": 0.04637390499920002,
+    "default_median_seconds_after": 0.01873115700072958,
+    "separate_traced_peak_bytes_before": 14403296,
+    "separate_traced_peak_bytes_after": 2355864,
+    "generic_source_median_seconds_before": 0.0385482450001291,
+    "generic_source_median_seconds_after": 0.04053194300104224,
+    "descending_function_median_seconds_before": 0.04632561400103441,
+    "descending_function_median_seconds_after": 0.04364584900031332,
+    "all_three_result_digests_equal": true,
+    "existing_thresholds_changed": false,
+    "limits": "Tracing measures Python allocations, not whole-process/native memory. Timed and traced runs are separate. Baseline passed Linux budgets; no fresh Windows regression or qualification is claimed.",
+    "historical_windows": "Donor handoff attributes 0.8823358 s versus 0.75 s to old Windows job 116916633534 / run 38883698492. Failure status and handoff were checked; raw historical job log retrieval was unavailable. This is not a new reproduction."
+  },
+  "independent_reviews": {
+    "runtime": "26 selected controls passed, plus an inert failure/retry/cache sequence; exact source e616969e reviewed and unchanged by composition.",
+    "sorting": "200 deterministic parity controls; true full-key ties, repeated/subset/negative indices, both directions and nullable custom ordering. Benchmark identities/digests and the original budget AST were checked.",
+    "previous_record": "Original 09f2a6fb record approval, all 131 original tasks and archive manifests retained in this followup bundle."
+  },
+  "final_local_affected": {
+    "head": "5029bd81e01ce69667676287bfaf55f1714b80cb",
+    "tree": "1e6f8e7028b02fec3c39128d04d77e903e13987b",
+    "platform": "Linux CPython 3.12.16",
+    "runs": [
+      {
+        "module": "test_release_qualification",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_release_qualification.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-0",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_release_qualification.xml"
+        ],
+        "start_epoch": 1796274082.9011045,
+        "elapsed_seconds": 1.345,
+        "returncode": 0,
+        "log": "test_release_qualification.log",
+        "log_sha256": "9e5c40eff39bab4fa7c905b9a9922a5291caedc12f4bb5dfa1e3a6447fee725a",
+        "junit": "test_release_qualification.xml",
+        "junit_sha256": "f787844e3272443fa7f6cfd9a1198a1740497cf50699e7c3f73f3953bc8f5486",
+        "counts": {
+          "tests": 82,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_dependency_security",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_dependency_security.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-1",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_dependency_security.xml"
+        ],
+        "start_epoch": 1796274084.2599816,
+        "elapsed_seconds": 2.761,
+        "returncode": 0,
+        "log": "test_dependency_security.log",
+        "log_sha256": "dd1326b348e5f4db980ebc74b8c1bbe0815bf001bc620c6aca68aa6e8e8d2c59",
+        "junit": "test_dependency_security.xml",
+        "junit_sha256": "a04ab5327ce71bb251b691a1fa44bdfaa80e77263485ac643295fd35c4a662fc",
+        "counts": {
+          "tests": 186,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_backend_bundle_workflow",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_backend_bundle_workflow.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-2",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_backend_bundle_workflow.xml"
+        ],
+        "start_epoch": 1796274087.0313787,
+        "elapsed_seconds": 0.828,
+        "returncode": 0,
+        "log": "test_backend_bundle_workflow.log",
+        "log_sha256": "b43951754f14a0935bd994c5cd5d88142c7550226c3b07393d4a9894fd6bf511",
+        "junit": "test_backend_bundle_workflow.xml",
+        "junit_sha256": "03bdde6c21f3cccb1523e79b284b81491e3ef1cf401cf71b06e8042c94dc72e2",
+        "counts": {
+          "tests": 13,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_codex5_command_audit_20261121",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_codex5_command_audit_20261121.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-3",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_codex5_command_audit_20261121.xml"
+        ],
+        "start_epoch": 1796274087.8702157,
+        "elapsed_seconds": 1.704,
+        "returncode": 0,
+        "log": "test_codex5_command_audit_20261121.log",
+        "log_sha256": "290406e2233e6f983c631fcb088d2d2f3914ae28c62aedf48438faf7c816a9a6",
+        "junit": "test_codex5_command_audit_20261121.xml",
+        "junit_sha256": "8eeaf7bd2ae7f5c97e925aac0842d5040c427a6b2bef7014576b06839fa6e0c1",
+        "counts": {
+          "tests": 104,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 1
+        }
+      },
+      {
+        "module": "test_codex_pkg_workflows",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_codex_pkg_workflows.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-4",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_codex_pkg_workflows.xml"
+        ],
+        "start_epoch": 1796274089.5853848,
+        "elapsed_seconds": 0.855,
+        "returncode": 0,
+        "log": "test_codex_pkg_workflows.log",
+        "log_sha256": "5dfabd0a1900d6ba3031e7f4ad186229e91fcc90685c395d0b1b679ba3c74b91",
+        "junit": "test_codex_pkg_workflows.xml",
+        "junit_sha256": "c16a396cd7c9b9348e6c3b319e1a2a05d29e8ebe4f42b8ac2394d871a4cc7248",
+        "counts": {
+          "tests": 13,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 1
+        }
+      },
+      {
+        "module": "test_transport_opener_schemes",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_transport_opener_schemes.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-5",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_transport_opener_schemes.xml"
+        ],
+        "start_epoch": 1796274090.4501004,
+        "elapsed_seconds": 0.84,
+        "returncode": 0,
+        "log": "test_transport_opener_schemes.log",
+        "log_sha256": "827ddcc4b6d1a1a93d16ee5d4110069b645d4b08851dcb41ce3c086eeb70b9be",
+        "junit": "test_transport_opener_schemes.xml",
+        "junit_sha256": "5099a9dc6b047e27854751e67b51b14b45af657c9215ea7d61b6e87a9a1fe560",
+        "counts": {
+          "tests": 12,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_acquisition_transport",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_acquisition_transport.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-6",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_acquisition_transport.xml"
+        ],
+        "start_epoch": 1796274091.3005025,
+        "elapsed_seconds": 2.455,
+        "returncode": 0,
+        "log": "test_acquisition_transport.log",
+        "log_sha256": "8e8fe63a84fe0fd53f11c922e9f708ea07d691db066f7a1a0062a2573e9c3c90",
+        "junit": "test_acquisition_transport.xml",
+        "junit_sha256": "e81bfa2726aceabf1a06a5b98a7481a019598fb42c0e03681d85efd3dd905c32",
+        "counts": {
+          "tests": 29,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_acquisition_hardening",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_acquisition_hardening.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-7",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_acquisition_hardening.xml"
+        ],
+        "start_epoch": 1796274093.765497,
+        "elapsed_seconds": 11.542,
+        "returncode": 0,
+        "log": "test_acquisition_hardening.log",
+        "log_sha256": "9a025704b5d3d1764da0e1f53d9b70d08552651db34fd8153fe298852ab4d17d",
+        "junit": "test_acquisition_hardening.xml",
+        "junit_sha256": "6b3ef8c618afa1ee3212f2a46c50e5c5efa1b892cd26eee91d3a70592a519c91",
+        "counts": {
+          "tests": 26,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_enrichment_intelligence",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_enrichment_intelligence.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-8",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_enrichment_intelligence.xml"
+        ],
+        "start_epoch": 1796274105.3197193,
+        "elapsed_seconds": 2.44,
+        "returncode": 0,
+        "log": "test_enrichment_intelligence.log",
+        "log_sha256": "ed49cb90efa1f7b30776224b2cca44d1ff463f7d766ff01ab5a9d1759803d0d2",
+        "junit": "test_enrichment_intelligence.xml",
+        "junit_sha256": "71ab1d7ca46fe112f4e475739b9ac5896c9e072928ac3065f92a37f3f59965d2",
+        "counts": {
+          "tests": 52,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_kev_transport",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_kev_transport.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-9",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_kev_transport.xml"
+        ],
+        "start_epoch": 1796274107.772149,
+        "elapsed_seconds": 5.917,
+        "returncode": 0,
+        "log": "test_kev_transport.log",
+        "log_sha256": "648fd3861ea441284d5402ede381cf955068ebd17d21ab31c80e5798ac75ec86",
+        "junit": "test_kev_transport.xml",
+        "junit_sha256": "3a7290c9c4ac216c8cc89c592f185908d07f268c2a9553d3b74be0a66e1cbcf5",
+        "counts": {
+          "tests": 95,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_providers_endpoint",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_providers_endpoint.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-10",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_providers_endpoint.xml"
+        ],
+        "start_epoch": 1796274113.7078896,
+        "elapsed_seconds": 0.886,
+        "returncode": 0,
+        "log": "test_providers_endpoint.log",
+        "log_sha256": "4ec2a9ba5024fee3db48e075db7b9b568e605d347d48cf36df9a879a138498db",
+        "junit": "test_providers_endpoint.xml",
+        "junit_sha256": "421f5dca3442dc162d6fa07ba931f1a0da5e71d64ab6b131fedfedf33a624ac6",
+        "counts": {
+          "tests": 55,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_providers_transport",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_providers_transport.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-11",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_providers_transport.xml"
+        ],
+        "start_epoch": 1796274114.605303,
+        "elapsed_seconds": 3.987,
+        "returncode": 0,
+        "log": "test_providers_transport.log",
+        "log_sha256": "962564a2a2577a7976885f0516da55b9e1eb380168b0906c7201113dd6a8b493",
+        "junit": "test_providers_transport.xml",
+        "junit_sha256": "ceb0771c02b9418aae56d57f1d8d8abac0d5cc126d9404a204d12754016c750e",
+        "counts": {
+          "tests": 70,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_kbc_recovery",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_kbc_recovery.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-12",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_kbc_recovery.xml"
+        ],
+        "start_epoch": 1796274118.6040928,
+        "elapsed_seconds": 5.426,
+        "returncode": 0,
+        "log": "test_kbc_recovery.log",
+        "log_sha256": "768452a6c31588169dbd8c22e525ff032330825c2ac5b3ea8c2573bb9206df64",
+        "junit": "test_kbc_recovery.xml",
+        "junit_sha256": "084fa81107be0fffedad431d3bfe919b7dc582a8fddda98c9f449d493cf071d4",
+        "counts": {
+          "tests": 20,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_kbc_store",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_kbc_store.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-13",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_kbc_store.xml"
+        ],
+        "start_epoch": 1796274124.0429718,
+        "elapsed_seconds": 1.003,
+        "returncode": 0,
+        "log": "test_kbc_store.log",
+        "log_sha256": "c17495ce63dbff2fee04fb81d71ad682111676d49b23770c06a7301fc0071aa6",
+        "junit": "test_kbc_store.xml",
+        "junit_sha256": "31f20ff50a9315e56f2993093b1225b4d976dcd349fa11ea689e19609c0c9fe5",
+        "counts": {
+          "tests": 19,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_kbc_workflow",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_kbc_workflow.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-14",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_kbc_workflow.xml"
+        ],
+        "start_epoch": 1796274125.0570524,
+        "elapsed_seconds": 0.768,
+        "returncode": 0,
+        "log": "test_kbc_workflow.log",
+        "log_sha256": "c02121eb2179866e76105b69391a0f7aa089af3366eb92711c8f8f8c1dddac95",
+        "junit": "test_kbc_workflow.xml",
+        "junit_sha256": "d1f6be3c639ac7050116551cde1e8033d4ed6ef5851a6ebe3c9aaa71d669f338",
+        "counts": {
+          "tests": 30,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_bindiff_probe",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_bindiff_probe.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-15",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_bindiff_probe.xml"
+        ],
+        "start_epoch": 1796274125.8346078,
+        "elapsed_seconds": 2.102,
+        "returncode": 0,
+        "log": "test_bindiff_probe.log",
+        "log_sha256": "17df4f1edc4bf4d47921e31a4ef2e28fcffadbe7042d4e220314cc567b40161a",
+        "junit": "test_bindiff_probe.xml",
+        "junit_sha256": "11b9b53ae3a3c383473bbbc9bc9e8a6e53886b5488089476b9e452f9883fa1e7",
+        "counts": {
+          "tests": 46,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      },
+      {
+        "module": "test_unified_read_model",
+        "argv": [
+          "/workspace/scratch/9a2f85ce8408/.venv/bin/python",
+          "-m",
+          "pytest",
+          "tests/test_unified_read_model.py",
+          "-q",
+          "-p",
+          "no:cacheprovider",
+          "--basetemp=/tmp/pt312-followup-16",
+          "--junitxml=/workspace/scratch/9a2f85ce8408/evidence/dependency312-followup-integrated/test_unified_read_model.xml"
+        ],
+        "start_epoch": 1796274127.9478486,
+        "elapsed_seconds": 3.586,
+        "returncode": 0,
+        "log": "test_unified_read_model.log",
+        "log_sha256": "f507ab0d1773055a2bbeaf67264800ecc61346b2799026ea8d56405edfc5a8bf",
+        "junit": "test_unified_read_model.xml",
+        "junit_sha256": "d92ed12c4202f5c898bedce2a3cdc368c9c0f17da09cb5d44536a18076963b25",
+        "counts": {
+          "tests": 53,
+          "failed": 0,
+          "errors": 0,
+          "skipped_or_xfailed": 0
+        }
+      }
+    ],
+    "completed": true,
+    "counts_overlap_previous_runs": true,
+    "hosted_credit": false,
+    "native_windows_credit": false,
+    "clean_source_verified_at_end": true,
+    "distinct_case_counts": {
+      "tests": 905,
+      "passed": 903,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "xfailed": 2
+    },
+    "unique_case_count": 905
+  },
+  "non_pytest_checks": {
+    "head": "5029bd81e01ce69667676287bfaf55f1714b80cb",
+    "tree": "1e6f8e7028b02fec3c39128d04d77e903e13987b",
+    "whole_ruff": {
+      "version": "0.17.6",
+      "exit_code": 0
+    },
+    "diff_check": {
+      "exit_code": 0
+    },
+    "static_diagnostic": {
+      "version": "0.17.5",
+      "exit_code": 1,
+      "findings": 79,
+      "rules": {
+        "S310": 6,
+        "S101": 8,
+        "S608": 36,
+        "S105": 14,
+        "S110": 11,
+        "S603": 1,
+        "S314": 2,
+        "S108": 1
+      },
+      "qualified_hosted_receipt": false,
+      "suppression_or_policy_change": false
+    }
+  },
+  "source_and_hold": "Actual tracked-byte/source census matched the named tree on Linux; publication guard refused the held commit.",
+  "security_review": {
+    "original_diagnostics": 80,
+    "review_completed_for_original_sites": 80,
+    "new_actual_pinned_detector_findings": 79,
+    "exit_code": 1,
+    "rules": {
+      "S310": 6,
+      "S101": 8,
+      "S608": 36,
+      "S105": 14,
+      "S110": 11,
+      "S603": 1,
+      "S314": 2,
+      "S108": 1
+    },
+    "meaning": "Substantive bounded review found the provider target, KB recovery and BinDiff input-error defects; an adjacent private-workspace error boundary was also reproduced and repaired. One assertion became an explicit runtime validation. Remaining diagnostics and all original reports are retained.",
+    "limits": "Review is not a clean detector run, an exploitability proof for every condition, a native security audit or a waiver. The strict static gate remains failed with79 findings. No suppression, policy or detector-output rewrite."
+  },
+  "parent391_hosted_linux": {
+    "artifact_id": 15687975810,
+    "run_id": 47027077952,
+    "job_id": 143982623006,
+    "job_conclusion": "success",
+    "head_sha": "fd05029900ff76fa8e33c94944ad65698fa82587",
+    "log_checkout_sha": "813134265109db3d7607f739359bf7c55cbf145d",
+    "checkout_tree": "7498d74524348290d347630cfd2e6793f8325622",
+    "archive_bytes": 458585,
+    "archive_sha256": "2f05d1edd371939f7a690b5b789256b9aa537f4444bb6e5b4610871a8c76fc6a",
+    "archived_log_ruff": "All checks passed!",
+    "archived_log_full_counts": {
+      "passed": 26489,
+      "skipped": 56,
+      "xfailed": 4,
+      "warnings": 21
+    },
+    "members": [
+      {
+        "name": "pair-publication-results.xml",
+        "bytes": 18280,
+        "sha256": "6629eb1ceb2959f444faf84b039d041df4df4e6564f7003c0f1af65002027a46",
+        "junit_attributes": {
+          "tests": 111,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 2
+        },
+        "observed_case_outcomes": {
+          "passed": 109,
+          "skipped": 2,
+          "xfailed": 0,
+          "failed": 0,
+          "error": 0
+        }
+      },
+      {
+        "name": "qa-results.xml",
+        "bytes": 3701456,
+        "sha256": "41240dabd8ed045c6732509e51378b63690864821af514c39249a71067134dee",
+        "junit_attributes": {
+          "tests": 26549,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 60
+        },
+        "observed_case_outcomes": {
+          "passed": 26489,
+          "skipped": 56,
+          "xfailed": 4,
+          "failed": 0,
+          "error": 0
+        }
+      },
+      {
+        "name": "qa-leg-result.txt",
+        "bytes": 8,
+        "sha256": "81b2bd4ea98c8db66554fbc8d7637a1a69a130f331feb732b75caab4c4868fd5",
+        "leg_status": "success"
+      }
+    ]
+  },
+  "parent391_other_checkpoint": {
+    "observation_utc": "2026-12-03T05:05:00Z",
+    "windows_native_legs": "five completed successfully, including intended negative control; artifact receipts retained",
+    "qt_linux_shards": {
+      "2/4": {
+        "passed_invocations": 11960,
+        "duration_seconds": 1471.54
+      },
+      "3/4": {
+        "passed_invocations": 10520
+      },
+      "4/4": {
+        "passed_invocations": 10780
+      }
+    },
+    "remaining": "Windows full QA, Ubuntu Qt1/4, Windows Qt, Linux native dependents and package/consumer gates still pending at this checkpoint."
+  },
+  "parent_result_scope": "The archived hosted Linux JUnit is for #391 tree 7498d74524348290d347630cfd2e6793f8325622 only. Its 26,549 cases contain 26,489 passed / 56 skipped / 4 xfailed / zero failures/errors. The original local AF_UNIX failure remains preserved separately; no descendant full-suite result is inferred.",
+  "archive": {
+    "path": "docs/engineering/evidence/dependency312-recovery-20261202/followup-results.zip",
+    "bytes": 543778,
+    "sha256": "47e71f6396e18925a701d2b909409a5721300c332d68423ec52f0660e170b2a9",
+    "payload_members": 92,
+    "manifest": "SHA256SUMS"
+  },
+  "release_ready": false,
+  "main_merge_eligible": false,
+  "hold_markers": [
+    "[no release]",
+    "[no deploy]"
+  ],
+  "remaining": [
+    "Expected-old-head append to existing312 draft and actual new-source hosted qualification.",
+    "Strict79-finding static gate and complete installed-closure audit; native/platform/package and manual acceptance remain unresolved.",
+    "Finish parent391 all applicable jobs, guardedREST merge with both holds, verify main tree/parents and retained389/390 ancestry before reconciliation.",
+    "Keep sibling168 frozen and qualify its current oracle/QA plus permitted draft readiness; no GraphQL workaround.",
+    "Retain #82 unique work, #385 reporting hold and whole #318/#320 exclusions, manual Windows/offline/signing/accessibility and separate L1/L2/L3 gates."
+  ]
+}

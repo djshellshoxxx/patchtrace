@@ -1,0 +1,302 @@
+{
+  "schema": 1,
+  "title": "Interrupted inspection and receipt cycle",
+  "local_date": "2026-12-02",
+  "observed_at_utc": "2026-12-03 05:52:57 UTC",
+  "status": "DRAFT_ONLY_UNFINISHED_REVIEW_AND_QUALIFICATION",
+  "previous_published_head": "dbbe86c32b57a62361089ec9f9194ab0cea92629",
+  "prepared_code_commit": "3ccd0d0a97ce0d5972f3666033142ec70ee1954f",
+  "prepared_code_tree": "c2ee36b7824ef0a2bdeb052a1c03b38606976229",
+  "main_last_observed": "fa7d0420538348a512c2c0a00714027250d00f58",
+  "outage": {
+    "executor": "explicitly unavailable after exec-server transport disconnection and failed recovery",
+    "last_verified_local_commit": "b538f4b5e134d3c549d78e11c128a339534ea786",
+    "cap_followup": "NOT_APPLIED; patch operation rejected before edits, no followup test or commit",
+    "preservation": "Existing GitHub REST Git-data access remained available. Reconstructed only the captured committed diffs against immutable dbbe86c3 files; both Git tree hashes exactly matched the previously recorded local trees. No unexecuted cap design was inserted into production.",
+    "new_local_raw_evidence": "Local paths were written before the outage but were not uploaded to Git before it. Their present availability is unknown. This record preserves observed results and known digests; it is not the missing raw archive.",
+    "prior_durable_archives": "All evidence already committed at dbbe86c3 and c090d08f remains untouched.",
+    "post_outage_local_tests": 0
+  },
+  "code_equivalence": [
+    {
+      "local_commit": "2ce95e8d151896ccaeecf728e3f61e363a9ad3e3",
+      "remote_commit": "0cf0eeff0ada032de84bb1b3468717de6239b701",
+      "tree": "de215015af759631e887d30bcb6a293b0012d339",
+      "remote_parent": "dbbe86c32b57a62361089ec9f9194ab0cea92629",
+      "paths": 3,
+      "independent_code_review": "APPROVED for cleanup only"
+    },
+    {
+      "local_commit": "b538f4b5e134d3c549d78e11c128a339534ea786",
+      "runtime_commit": "90ab48fae015ab965ff4e6279c62fca539c2bda9",
+      "remote_commit": "3ccd0d0a97ce0d5972f3666033142ec70ee1954f",
+      "tree": "c2ee36b7824ef0a2bdeb052a1c03b38606976229",
+      "remote_parent": "0cf0eeff0ada032de84bb1b3468717de6239b701",
+      "additional_paths": 6,
+      "independent_code_review": "CHANGES_REQUESTED"
+    }
+  ],
+  "receipt_cleanup": {
+    "behavior": "An ordinary staging cleanup failure preserves the original publication exception and traceback. ReceiptError retains FileExistsError cause on collision. Successful publication plus cleanup failure still reports the cleanup error while retaining the receipt. Cleanup control-flow exceptions propagate.",
+    "baseline": {
+      "passed": 37,
+      "failed": 2
+    },
+    "author_affected": {
+      "passed": 108,
+      "skipped": 1,
+      "skip_reason": "optional psutil unavailable",
+      "failures": 0,
+      "errors": 0
+    },
+    "independent": {
+      "receipt_module_passed": 39,
+      "additional_controls": "Exact primary/traceback under fsync and cleanup double faults, including SystemExit, MemoryError and unusable exception notes; real synchronized competing publishers preserve one valid winner, one typed collision and no staging remnants."
+    },
+    "integrated": {
+      "source": "2ce95e8d151896ccaeecf728e3f61e363a9ad3e3",
+      "tree": "de215015af759631e887d30bcb6a293b0012d339",
+      "unique_cases": 377,
+      "passed": 376,
+      "skipped": 1,
+      "xfailed": 0,
+      "failed": 0,
+      "errors": 0,
+      "modules": 7,
+      "whole_ruff": "passed",
+      "canonical_source_check": "passed",
+      "publication_hold": "correctly refused [no release] commit",
+      "counts_overlap_earlier_results": true
+    },
+    "remaining": [
+      "Replacing a confined parent can redirect named-path publication.",
+      "Moving the staging directory can leave a temporary file behind.",
+      "Direct substitution with shared owned_publication would narrow other POSIX dispatch and Linux filesystem capability; no platform narrowing or parent-race repair was applied."
+    ],
+    "preserved_failed_test_attempt": "107 passed / 1 skipped / 1 assertion failure because pytest match included notes. Corrected test compares str(exception) and notes separately; runtime unchanged.",
+    "raw_local_folders": [
+      "evidence/rq00-receipt-recovery",
+      "evidence/rq00-receipt-review",
+      "evidence/rq00-receipt-integrated"
+    ]
+  },
+  "version_backing": {
+    "behavior": "Readable fixed/string/translation facts survive an unbacked declared tail, with partial status and version_block_malformed. Fully backed padding stays accepted. Metadata cache identity advances 3 to 4; old rows remain but cannot serve current inspection.",
+    "baseline": {
+      "failed": 3,
+      "controls_passed": 3
+    },
+    "author_priority": {
+      "passed": 66,
+      "failed": 0,
+      "scope": "parser, SQLite v3 reopen, production worker/Signing tab and existing v2 manifest regression"
+    },
+    "completed_module_legs": {
+      "modules": 24,
+      "passed": 653,
+      "skipped": 2,
+      "source_limits": "23 completed module results on runtime90ab48fa plus the 24-case cache comparison module rerun on test-only b538f4b5. These overlap priority tests. This is not a complete 28-module pass."
+    },
+    "interrupted_modules": [
+      "tests/test_pe_manifest.py",
+      "tests/test_pe_metadata_cache.py",
+      "tests/test_pe_overview_export_names.py",
+      "tests/test_pe_resources.py"
+    ],
+    "failure_history": [
+      "Two monolithic attempts exited137 without final JUnit/totals.",
+      "First per-module attempt had missing basetemp parent setup errors and one property-test failure caused by the same missing parent; no product repair was made for that setup fault.",
+      "Corrected per-module attempt left four processes at -9 without JUnit and exposed a second exact v3 envelope test pin; the latter was updated to v4 and its 24-test module reran successfully."
+    ],
+    "independent": {
+      "focused_passed": 10,
+      "verdict": "CHANGES_REQUESTED",
+      "observations": [
+        "A valid fully backed 612-byte resource with cap0 reports unbacked/unreadable.",
+        "Caps6 and20 within a valid root key add a false malformed diagnostic alongside version_over_cap.",
+        "With 4708 declared and 612 backed bytes, cap612 gives only over_cap; cap613 gives only malformed, retaining facts."
+      ]
+    },
+    "required_followup": "Reproduce and repair zero/small-byte-cap diagnosis. Preserve logical parent/node bounds so a known malformed header, unterminated fully read key, or child length remains malformed even when another part is capped. Cap-only incomplete roots should remain partial with no invented facts. No followup patch was applied.",
+    "final_test_plan": {
+      "inventory_source": "2ce95e8d151896ccaeecf728e3f61e363a9ad3e3",
+      "inventory_only": true,
+      "total_cases": 251,
+      "per_module": {
+        "test_pe_manifest": 141,
+        "test_pe_metadata_cache": 53,
+        "test_pe_overview_export_names": 5,
+        "test_pe_resources": 52
+      },
+      "execution": "Recollect on the final frozen SHA, run exact IDs in groups <=8 in fresh processes, isolate costly/failing-boundary cases, record start/call/finish events and JUnit, reconcile every ID once. A kill stops its lane and identifies the last unfinished node. Ordinary temp retention with existing parents; no weaker assertions or timeouts.",
+      "runner_write": "unconfirmed when host disconnected"
+    },
+    "raw_local_folders": [
+      "evidence/version-backing-recovery",
+      "evidence/version-backing-review",
+      "evidence/pe-interrupted-qualification"
+    ]
+  },
+  "dependency_install": {
+    "source": "22c741608ba741dcb6519fb798781287973a672b",
+    "tree": "efe1dffe2edd51aeff66de9581560b9471d607c2",
+    "exact_scan": {
+      "successful_prerequisites": 10,
+      "failed_command": "profile-install",
+      "exit_code": -9,
+      "elapsed_seconds": 6.040219,
+      "timed_out": false,
+      "output_limited": false,
+      "error": null,
+      "controller_exit_code": 1,
+      "final_product_inventory": false,
+      "advisory_audit": false,
+      "partial_distribution_metadata": [
+        "pip 26.2",
+        "setuptools 84.2.1"
+      ],
+      "independent_verification": "40 raw receipt files matched before cleanup; 16-item install report is a resolver plan, not installed coverage."
+    },
+    "one_uncached_diagnostic": {
+      "exit_code": -9,
+      "elapsed_seconds": 14.495977,
+      "changes": [
+        "copied explicit Python path",
+        "--no-cache-dir",
+        "new report path",
+        "owned /dev/shm temporary spool"
+      ],
+      "sampled_peak_tree_rss_kib": 107648,
+      "wait4_max_rss_kib": 107328,
+      "min_host_memavailable_kib": 1431952,
+      "min_alternate_free_bytes": 5116006400,
+      "samples": 143,
+      "timed_out": false,
+      "output_limited": false,
+      "stderr_bytes": 0,
+      "final_product_inventory": false,
+      "advisory_audit": false
+    },
+    "cause": "UNESTABLISHED; cache bypass and alternate available storage did not avoid SIGKILL. No scanner cache-policy change justified.",
+    "older_failure": "Separate earlier a0a5d8cb install child -9 remains in the already committed initial archive.",
+    "raw_local_folders": [
+      "evidence/dependency312-runtime-retry",
+      "evidence/dependency312-install-resource-probe"
+    ]
+  },
+  "parent391": {
+    "head": "fd05029900ff76fa8e33c94944ad65698fa82587",
+    "checkout": "813134265109db3d7607f739359bf7c55cbf145d",
+    "tree": "7498d74524348290d347630cfd2e6793f8325622",
+    "qa_run": 47027077952,
+    "native_run": 47027077884,
+    "linux_full": {
+      "passed": 26489,
+      "skipped": 56,
+      "xfailed": 4,
+      "failed": 0,
+      "errors": 0,
+      "unique_cases": 26549,
+      "raw_artifact_already_committed_at": "dbbe86c32b57a62361089ec9f9194ab0cea92629"
+    },
+    "windows_full": {
+      "job": 143982623479,
+      "conclusion": "success",
+      "passed": 26342,
+      "skipped": 204,
+      "xfailed": 3,
+      "warnings": 22,
+      "seconds": 5341.55,
+      "evidence_level": "archived runner log; no new ZIP interior inspection after outage"
+    },
+    "qt": {
+      "linux_shards_passed": [
+        12400,
+        11960,
+        10520,
+        10780
+      ],
+      "linux_repeats": 20,
+      "windows_passed": 11415,
+      "windows_repeats": 5,
+      "all_jobs": "success",
+      "counts_are_repeated_invocations_not_additional_unique_cases": true
+    },
+    "windows_packaging": "Runner log reports Ruff, frozen EXE smoke/self-test, portable extraction/version checks, pinned NSIS installation and installer build/install/launch/uninstall passed.",
+    "pending_at_0551_utc": [
+      "Linux raw-cache native job144003673432 running",
+      "Linux clean native job144003673433 queued",
+      "windows-validate144042627177 queued",
+      "linux-package144042627112 queued; Linux consumers not qualified"
+    ],
+    "artifacts_metadata_only_after_outage": [
+      {
+        "id": 15688554744,
+        "bytes": 472208,
+        "sha256": "37f99917e1271aec1443ff7bdb0f4ce5191ab31af86adcb77e1d23f7a8ab4d98",
+        "kind": "Windows full QA JUnit"
+      },
+      {
+        "id": 15690585113,
+        "bytes": 393479298,
+        "sha256": "6bbeafaa1061da58656964749dcfc0ad0d8713184a5e8f02b8d948faae4a7380",
+        "kind": "Windows package"
+      }
+    ],
+    "merge": "NOT_PERFORMED; all applicable checks and fresh review/head/base guards still required"
+  },
+  "native168": {
+    "head": "c1b2dbf1b4de671a700b5e287e6d8d06645de1a9",
+    "tree": "2991266b7cd75c2066122c495babfddfc5356216",
+    "synthetic_checkout": "58affdbeb09fc7ea96591e3fc29d5ecf3efd9989",
+    "draft": true,
+    "producer_run": 47032659975,
+    "producer_checkout": "Direct head c1b2dbf1; receipt workflow SHA is synthetic58aff",
+    "corrected": {
+      "job": 144001062281,
+      "conclusion": "success",
+      "boundary_tests_passed": 152,
+      "artifact": 15690131841,
+      "bytes": 57230,
+      "sha256": "41285960444079959f15d52bdae916f0d4caa3dba14fc0af6543bf0c78da3586",
+      "actual_zip_verified_before_outage": true,
+      "members": 29,
+      "controls": "matrix/I/O return0; intentional wrong-I/O and wrong-bytes return1; receipts accepted=true with source/run/attempt and stdout/stderr hashes"
+    },
+    "stock": {
+      "job": 144001062507,
+      "conclusion": "success",
+      "boundary_tests_passed": 152,
+      "artifact": 15689564008,
+      "bytes": 54577,
+      "sha256": "480d89022396fe0eea66fae08b64cf2bfa09c971ee18a4e4600338c988f52a7d",
+      "evidence_level": "archived log plus artifact metadata only during outage",
+      "controls": "Stock native matrix/I/O accepted=true with expected return1; this is a red-control success, not a production algorithm correctness claim."
+    },
+    "clean_windows_native": {
+      "job": 144001062496,
+      "conclusion": "success",
+      "checkout": "58affdbeb09fc7ea96591e3fc29d5ecf3efd9989",
+      "artifact": 15689657856,
+      "bytes": 97828,
+      "sha256": "64290a21da048c7d808a7c2bcaa3567b588ab13650c50a046003740b20c2dbcd",
+      "evidence_level": "runner log and metadata; actual ZIP interior unavailable after host disconnection"
+    },
+    "limitations": [
+      "Other current QA/Qt/native/package gates incomplete.",
+      "Stock/corrected are the actual producer workflow jobs; it has no queued downstream differential job.",
+      "Existing production quarantine and separate research acceptance remain.",
+      "Exposed GraphQL draft-readiness tool is incompatible with REST-only instructions; do not bypass."
+    ]
+  },
+  "blockers": [
+    "Execution host unavailable; further implementation and local verification blocked.",
+    "PE cap-edge changes requested; four PE modules not qualified.",
+    "Receipt parent-identity and moved-staging defects remain open; portable secure publication design required.",
+    "Strict pinned static result remains79 findings at the prior source; no post-PE scanner run or waiver claimed.",
+    "No completed installed-dependency closure/advisory audit.",
+    "Current exact-source hosted/platform/package checks and independent final approval pending.",
+    "Preserve #385 and whole #318/#320 holds; manual Windows/offline/signing/accessibility and L1/L2/L3 acceptance remain separate."
+  ],
+  "publication": "This record precedes its own append-only publication to existing draft #312. The PR body records the actual later head and workflow IDs. No main merge, release, tag or deployment."
+}

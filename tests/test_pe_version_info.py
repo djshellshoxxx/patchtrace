@@ -32,7 +32,13 @@ from pe_rsrc_builder import (
 )
 
 from patchtrace.intelligence.csaf.identity import read_version_info
-from patchtrace.pe_overview.resources import DEFAULT_RESOURCE_LIMITS, ResourceLimits, parse_resources
+from patchtrace.pe_overview.metadata import inspect_metadata
+from patchtrace.pe_overview.resources import (
+    DEFAULT_RESOURCE_LIMITS,
+    ResourceLimits,
+    parse_resources,
+    read_leaf,
+)
 from patchtrace.pe_overview.version_info import (
     FixedFileInfo,
     VersionString,
@@ -112,6 +118,30 @@ def test_duplicate_keys_are_kept_in_file_order(tmp_path):
 def test_trailing_padding_after_the_root_is_ignored(tmp_path):
     block, codes = one(tmp_path, version_blob(strings=standard_strings()) + bytes(40))
     assert block.status == 'ok' and codes == set()
+
+
+def test_version_leaf_with_unbacked_tail_preserves_facts_and_reports_partial(tmp_path):
+    blob = version_blob(strings=standard_strings(), translations=[(0x409, 0x4B0)])
+    declared_size = len(blob) + 0x1000
+    data, _ = rsrc_pe(tree({RT_VERSION: {1: {LANG_EN_US: Data(blob, size=declared_size)}}}))
+    with open_pe(tmp_path, data) as pe:
+        inventory = parse_resources(pe.ctx, pe.smap, pe.resource.rva, pe.resource.size)
+        (leaf,) = inventory.leaves
+        assert leaf.size == declared_size < DEFAULT_RESOURCE_LIMITS.max_version_bytes
+        assert pe.smap.rva_to_file_ranges(leaf.rva, leaf.size) is None
+        readable = read_leaf(pe.ctx, pe.smap, leaf, DEFAULT_RESOURCE_LIMITS.max_version_bytes)
+        assert readable.startswith(blob) and len(readable) < leaf.size
+        metadata = inspect_metadata(pe.reader, pe.overview)
+
+    (block,) = metadata.version.blocks
+    assert block.fixed.file_version == (1, 0, 0, 1)
+    assert values(block)['FileVersion'] == '1.0.0.1'
+    assert block.translations == ('040904B0',)
+    assert block.status == metadata.status == 'partial'
+    assert block.warnings == ('version_block_malformed',)
+    serialized = json.loads(json.dumps(metadata.to_dict()))
+    assert serialized['status'] == serialized['version']['blocks'][0]['status'] == 'partial'
+    assert {warning['code'] for warning in serialized['warnings']} == {'version_block_malformed'}
 
 
 def test_absent_version_resource_gives_an_empty_set(tmp_path):
@@ -297,7 +327,7 @@ def test_an_empty_leaf_is_malformed(tmp_path):
 
 def test_a_leaf_over_the_byte_cap_is_read_up_to_the_cap(tmp_path):
     block, codes = one(tmp_path, version_blob(strings=standard_strings()) + bytes(100_000))
-    assert 'version_over_cap' in codes and block.status == 'partial'
+    assert codes == {'version_over_cap'} and block.status == 'partial'
     assert block.fixed.file_version == (1, 0, 0, 1) and len(block.strings) == 7
 
 
@@ -306,10 +336,130 @@ def test_a_structure_cut_by_the_byte_cap_keeps_the_parsed_prefix(tmp_path):
     assert block.fixed is not None and 'version_over_cap' in codes and block.status == 'partial'
 
 
-def test_declared_size_far_beyond_the_file_is_clipped_to_the_cap(tmp_path):
+@pytest.mark.parametrize('cap', [0, 1, 5, 6, 20, 38, 60])
+def test_cap_that_prevents_reading_a_valid_root_reports_partial_without_facts(tmp_path, cap):
+    block, codes = one(tmp_path, GOOD, ResourceLimits(max_version_bytes=cap))
+    assert block.status == 'partial'
+    assert block.warnings == ('version_over_cap',) and codes == {'version_over_cap'}
+    assert block.fixed is None and block.strings == () and block.translations == ()
+
+
+def test_zero_budget_does_not_classify_a_nonempty_short_leaf(tmp_path):
+    block, codes = one(tmp_path, b'\x01', ResourceLimits(max_version_bytes=0))
+    assert block.status == 'partial' and codes == {'version_over_cap'}
+
+
+def test_byte_cap_inside_a_valid_child_key_keeps_fixed_facts(tmp_path):
+    cap = locate(GOOD, 'StringFileInfo') + 7
+    block, codes = one(tmp_path, GOOD, ResourceLimits(max_version_bytes=cap))
+    assert block.status == 'partial' and codes == {'version_over_cap'}
+    assert block.fixed.file_version == (1, 0, 0, 1) and block.strings == ()
+
+
+@pytest.mark.parametrize('cap', [2, 6])
+def test_invalid_root_length_observed_before_the_cap_is_malformed(tmp_path, cap):
+    blob = patched(GOOD, 'VS_VERSION_INFO', '<H', 3)
+    block, codes = one(tmp_path, blob, ResourceLimits(max_version_bytes=cap))
+    assert block.status == 'malformed' and codes == {'version_block_malformed', 'version_over_cap'}
+
+
+def test_observed_root_length_beyond_the_leaf_is_malformed_at_two_bytes(tmp_path):
+    blob = patched(GOOD, 'VS_VERSION_INFO', '<H', len(GOOD) + 1)
+    block, codes = one(tmp_path, blob, ResourceLimits(max_version_bytes=2))
+    assert block.status == 'malformed' and codes == {'version_block_malformed', 'version_over_cap'}
+
+
+@pytest.mark.parametrize('key', ['StringFileInfo', '040904B0'])
+@pytest.mark.parametrize('short_length', [False, True])
+def test_observed_invalid_child_length_remains_visible_when_only_two_bytes_were_read(tmp_path, key, short_length):
+    start = locate(GOOD, key)
+    length = 4 if short_length else len(GOOD) - start + 1
+    blob = patched(GOOD, key, '<H', length)
+    block, codes = one(tmp_path, blob, ResourceLimits(max_version_bytes=start + 2))
+    assert block.status == 'partial' and codes == {'version_block_malformed', 'version_over_cap'}
+    assert block.fixed.file_version == (1, 0, 0, 1) and block.strings == ()
+
+
+def test_two_bytes_of_trailing_padding_are_ignored_at_a_byte_cap(tmp_path):
+    root = node('VS_VERSION_INFO', fixed_file_info(), wtype=0, children=[node('StringFileInfo')])
+    assert len(root) % 4 == 0
+    padded = struct.pack('<H', len(root) + 2) + root[2:] + bytes(2)
+    block, codes = one(tmp_path, padded + bytes(40), ResourceLimits(max_version_bytes=len(padded)))
+    assert block.status == 'partial' and codes == {'version_over_cap'}
+    assert block.fixed.file_version == (1, 0, 0, 1)
+
+
+@pytest.mark.parametrize('overstated', [False, True])
+@pytest.mark.parametrize('clipped', [False, True])
+def test_observed_string_extent_and_partial_text(tmp_path, overstated, clipped):
+    value = utf16z('ValueMarker')
+    item = node('Comments', value, value_length=len(value) // 2 + (100 if overstated else 0))
+    table = node('040904B0', children=[item])
+    blob = node('VS_VERSION_INFO', fixed_file_info(), wtype=0, children=[node('StringFileInfo', children=[table])])
+    cap = blob.index(value) + 4 if clipped else len(blob)
+    block, codes = one(tmp_path, blob, ResourceLimits(max_version_bytes=cap))
+    expected = {'version_block_malformed'} if overstated else set()
+    if clipped:
+        expected.add('version_over_cap')
+    assert codes == expected
+    assert block.status == ('partial' if expected else 'ok')
+    assert block.strings == (VersionString('040904B0', 'Comments', 'Va' if clipped else 'ValueMarker', clipped),)
+
+
+def test_observed_string_terminator_marks_text_complete_even_when_padding_is_capped(tmp_path):
+    blob = version_blob(strings={'040904B0': {'Comments': 'ValueMarker'}})
+    block, codes = one(tmp_path, blob + bytes(40), ResourceLimits(max_version_bytes=len(blob)))
+    assert block.status == 'partial' and codes == {'version_over_cap'}
+    assert block.strings == (VersionString('040904B0', 'Comments', 'ValueMarker', False),)
+
+
+@pytest.mark.parametrize('overstated', [False, True])
+@pytest.mark.parametrize('clipped', [False, True])
+def test_observed_translation_extent_and_complete_pairs(tmp_path, overstated, clipped):
+    value = struct.pack('<HHHH', 0x409, 1200, 0x407, 1252)
+    var = node('Translation', value, value_length=len(value) + (100 if overstated else 0), wtype=0)
+    blob = node('VS_VERSION_INFO', fixed_file_info(), wtype=0, children=[node('VarFileInfo', children=[var])])
+    cap = blob.index(value) + 5 if clipped else len(blob)
+    block, codes = one(tmp_path, blob, ResourceLimits(max_version_bytes=cap))
+    expected = {'version_block_malformed'} if overstated else set()
+    if clipped:
+        expected.add('version_over_cap')
+    assert codes == expected
+    assert block.status == ('partial' if expected else 'ok')
+    assert block.translations == (('040904B0',) if clipped else ('040904B0', '040704E4'))
+
+
+def test_byte_cap_does_not_hide_a_fully_read_unterminated_root_key(tmp_path):
+    blob = HOSTILE['root-key-unterminated'][0]
+    block, codes = one(tmp_path, blob + bytes(40), ResourceLimits(max_version_bytes=len(blob)))
+    assert block.status == 'malformed' and codes == {'version_block_malformed', 'version_over_cap'}
+
+
+def test_byte_cap_does_not_hide_a_wrong_root_key(tmp_path):
+    block, codes = one(tmp_path, HOSTILE['root-key-wrong'][0], ResourceLimits(max_version_bytes=40))
+    assert block.status == 'malformed' and codes == {'version_key_mismatch', 'version_over_cap'}
+
+
+def test_byte_cap_does_not_hide_a_root_value_length_beyond_its_declared_end(tmp_path):
+    blob = patched(GOOD, 'VS_VERSION_INFO', '<H', 0xFFFF, delta=2)
+    block, codes = one(tmp_path, blob, ResourceLimits(max_version_bytes=40))
+    assert block.status == 'malformed' and codes == {'version_block_malformed', 'version_over_cap'}
+
+
+def test_node_boundary_is_not_a_byte_cap_when_the_leaf_has_padding(tmp_path):
+    too_long = node('StringFileInfo')
+    blob = child_blob(struct.pack('<H', len(too_long) + 4) + too_long[2:])
+    block, codes = one(tmp_path, blob + bytes(40), ResourceLimits(max_version_bytes=len(blob)))
+    assert block.status == 'partial' and codes == {'version_block_malformed', 'version_over_cap'}
+    assert block.fixed.file_version == (1, 0, 0, 1)
+
+
+def test_leaf_with_a_huge_declared_size_can_stop_at_the_unbacked_boundary_before_the_cap(tmp_path):
     root = tree({RT_VERSION: {1: {0: Data(GOOD, size=0xFFFFFFF0)}}})
-    (block,) = read(tmp_path, root)[0].blocks
+    info, codes = read(tmp_path, root)
+    (block,) = info.blocks
     assert block.fixed is not None and values(block)['FileVersion'] == '1.0.0.1'
+    assert block.status == 'partial' and codes == {'version_block_malformed'}
 
 
 def test_only_sixteen_blocks_are_read(tmp_path):

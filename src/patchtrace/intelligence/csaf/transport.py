@@ -108,6 +108,8 @@ def build_director() -> urllib.request.OpenerDirector:
 
 
 def urllib_open(url: str, headers: Mapping[str, str], timeout: float):
+    if not url.startswith('https://'):
+        raise IntelError('PT-INTEL-CONFIG', 'non-HTTPS request refused')
     request = urllib.request.Request(url, headers=dict(headers), method='GET')
     try:
         return _Response(build_director().open(request, timeout=timeout))

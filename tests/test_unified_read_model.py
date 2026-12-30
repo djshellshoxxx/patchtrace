@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 import tracemalloc
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import get_args
 
@@ -794,6 +794,24 @@ def synthetic_rows(count: int):
             word, classes[i % 4], None, 'A', (), (ghidriff, bindiff[i % 10]), sources, None, 0, change == 'unchanged',
             (i % 9, 0, 0, i % 18, rm.ATTENTION_NONE, i), f'function_{i} {i:x}'))
     return tuple(rows)
+
+
+@pytest.mark.parametrize(('descending', 'expected', 'nullable_expected'), [
+    (False, [3, 0, 5, 2, 5, 4], [3, 0, 4, 5, 2, 5]),
+    (True, [4, 5, 2, 5, 3, 0], [4, 3, 0, 5, 2, 5]),
+])
+def test_default_sort_keeps_input_order_for_equal_full_keys(descending, expected, nullable_expected):
+    originals = synthetic_rows(6)
+    groups = (0, 1, 1, 0, 2, 1)
+    rows = [replace(row, sort_keys=originals[group].sort_keys) for row, group in zip(originals, groups, strict=True)]
+    indices = (5, 4, 3, 2, 0, 5)  # filtered subset with a repeated index and two nontrivial tie groups
+    assert rm.sort_rows(rows, indices, descending=descending) == expected
+    assert rm.sort_rows(rows, indices, lambda row: row.sort_keys, descending=descending) == expected
+
+    def nullable(row):
+        return None if row.sort_keys == rows[5].sort_keys else row.sort_keys
+
+    assert rm.sort_rows(rows, indices, nullable, descending=descending) == nullable_expected
 
 
 def test_filter_and_sort_budget_at_100000_rows():

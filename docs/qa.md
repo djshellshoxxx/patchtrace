@@ -1,3 +1,240 @@
+## December 6 Pacific — audit continuation and frozen local qualification
+
+ProjectService.open attempts owned-store cleanup exactly once through load, construction and maintenance failures while preserving primary exceptions and conservative ownership on uncertain close. Scanner-controlled isolated Python children use explicit UTF-8, and Windows evidence fixtures retain exact canonical bytes without production normalization. Reconcile the full protected workflow fingerprint with its existing source-bound publication guard and register the dependency-security specification.
+
+Observed main `2ba412f485e849dbbb3863a403cbcec013c2e53a`, PR #312 base `fa7d0420538348a512c2c0a00714027250d00f58` and head `3c85b5f657ec07ad18e195cee0398ca1b03e49ca` at 2026-12-06T14:54:31Z. PRs #391, #370 and #376 are merged; older pending instructions below retain their historical dates.
+
+Frozen local full-suite result: **failed — 26,891 passed / 172 skipped / 4 xfailed / 1 failed / 0 errors / 0 xpassed**, 27,068 collected; exit 1. Failure context: The sole failure is test_network_consent_guard.py::test_a_local_unix_socket_is_not_network: stdlib socket.socket(AF_UNIX) raises PermissionError [Errno 1] at construction, before NetworkGuard is entered. This matches the previously documented environment refusal; no test or access-control change was made. The full run remains failed and fresh applicable qualification is required.
+
+The result belongs to the frozen local source manifest `docs/engineering/evidence/audit-20261206/source-manifest.json` (SHA-256 `e22fc9d821ef22803c55e53f677661dbdeb26ad7a73eabe8f92bfb2fbc3788c4`), based on commit `3c85b5f657ec07ad18e195cee0398ca1b03e49ca` / tree `2d9ea8b98b2730468e65e3471adfdcdab0dc7203`. The nine reviewed working-tree changes map exactly to implementation commit 1ae93877a7ac518f13af27860102a06a4fe7c913 / tree 2d6afa4e343269dee7ac25f2a830b2ff5b90d963; the archive retains the complete 5,330-file frozen inventory and post-run verification, while subsequent report/history changes are separately reviewed. It does not qualify the eventual record-bearing commit, whose identity and hosted gates remain pending.
+
+Keep existing #312 draft. The **79 strict-static findings** and receipt parent-substitution/moved-staging defect remain open. Native/manual, offline, signing, accessibility, owner holds and separate L1/L2/L3 accuracy acceptance remain open. Neither main-merge eligibility nor release readiness is granted. Refresh current ownership and exact heads before continuing; retain both [no release] [no deploy] holds. Exact source, result, evidence and remaining gates: `docs/engineering/evidence/audit-20261206/qualification.json`. Static evidence: `reviewed-results.zip!artifact-15697217050.zip (Actions 47054660741 / static job 144074914781); source-context review does not clear the failing gate`.
+
+All earlier results, failed controls and source-specific records remain unchanged below.
+
+## December 2 Pacific — strict receipt round trips and actual Windows artifact
+
+Receipt contract repairs are independently approved and integrated at
+`9e644305cd49f885bef894827d8d6c6d9376a0bb`, tree `2e397dd64b6d64f2431ebd9e88ebfc096fe7f745`, with source/test/specification blobs equal to reviewed
+author 8c83595f. The validator rejects boolean/floating process or schema values,
+invalid source structures, impossible UTC dates, and terminal-newline slugs or
+digests. Timestamp ordering retains all fractional digits and accepts equal
+instants at different precision. Non-finite numeric values are refused before
+output creation, including nested values and exponent overflow in JSON members
+later discarded by the decoder. Unknown source fields, finite numeric values,
+large integers, repeated finite members, schema and publication behavior remain
+unchanged. Parent substitution and moved staging remain separate open defects.
+
+The final integrated seven-module selection completed **513 passed / 1 optional
+psutil skip**, **514 distinct cases**, with no failures, errors, xfails or
+duplicates. Whole-project Ruff, whitespace, canonical source and publication
+hold checks passed; schema generation produced no changes. The author 245/1 and
+independent examples overlap this scope. All initial red controls, the wrong
+filename command and the intermediate loader review finding remain raw history.
+This result is not a full-repository or native Windows qualification.
+
+The actual #391 Windows artifact 15690585113 was downloaded and checked:
+393,479,298 bytes, SHA256 6bbeafaa1061da58656964749dcfc0ad0d8713184a5e8f02b8d948faae4a7380.
+Portable and installer sidecars matched. The portable archive passed all-member
+CRC, safe-path, 2,921-file inventory, runtime, notices and source metadata checks.
+Its embedded hash is reproduced from 697 Git Python files using Windows CRLF
+conversion while preserving the two committed LF exceptions. The earlier Linux
+and blanket-CRLF mismatches remain recorded. No packaged executable ran locally;
+the fresh Windows consumer and Linux package/consumer jobs remain queued.
+
+Late #168 actual Linux QA JUnit (26,500 passed / 56 skipped / 4 xfailed) and seeded/no-PDB
+native ZIPs are preserved separately. These outcomes belong to that sibling's
+synthetic 58aff source, not this descendant. Prior f04 PE qualification, 334b
+dependency audits and f04's 79 strict-static findings retain their own identities;
+none is relabeled as a current-source hosted pass.
+
+[Exact source, raw evidence and remaining gates](engineering/evidence/dependency312-recovery-20261202/receipt-contract-qualification.json).
+Archive `receipt-contract-results.zip` is 801,068 bytes, SHA256 `d2329ff0e1c55f2bf05abf6374cabfcabc22d175375d229d185cef837a7315e3`.
+Keep existing #312 draft, all owner holds and the unresolved static/hosted/manual
+acceptance gates. The PR body records the later record-bearing publication.
+
+## December 2 Pacific — recovered inspection source qualified locally
+
+The recovered implementation is independently approved at final integration
+`f04e19056bb3e9ef1459dff8d3a9fe92ba48452a`, tree `f601d1ca1bdc4318851079d2daafbaa37b2570bb`. All implementation, test and specification blobs match
+reviewed author f4f3848b; only five historical record paths differ. The receipt
+cleanup repair preserves the primary error and traceback, while the completed
+PE repair distinguishes cap-only truncation from unbacked or malformed nodes,
+checks string/translation value extents and visible two-byte lengths, preserves
+readable facts, and refreshes stale v3 cache results using identity 4 without
+deleting old rows. Real SQLite reopen, production inspection worker and Qt paths
+are included. Earlier changes-requested reviews and failing controls remain raw
+history; their parser findings are resolved on this final source.
+
+The complete affected local selection has **1,310 passed / 3 skipped**, **1,313
+distinct cases across 35 modules**, with no failures, errors, missing IDs,
+duplicates or unfinished cases. The 28 PE modules contribute 934 passes/two native
+Windows skips; seven receipt/release/security-tool modules contribute 376 passes
+and one optional psutil skip. These two module selections are disjoint. The four
+previously interrupted PE modules were rerun on final source; prior d107 or
+earlier subset totals are not added. Whole-project Ruff, whitespace, canonical
+source and publication-hold checks passed; schema generation produced no diff.
+This is affected local qualification, not a new full-repository or native
+Windows run.
+
+Both unmodified live dependency profile audits completed on earlier recovered
+source `334b299cdba92dd1b389788c8f68f2b81a0ed68a`, tree `4bf7caa6ced9b2e307f4455bf3d1b383422bc932`: runtime audited all 17 third-party
+distributions and packaging all 32, with no reported vulnerabilities or skips.
+All15 required commands in each profile passed, installed closure/origins/wheel
+digests were independently reconciled, and pip check passed. Packaging includes
+the same 17 runtime pairs, so the counts are not additive. These are exact-source
+local audits; they do not grant final f04 or hosted acceptance. The fresh strict
+static scan on final f04 **still fails with 79 findings**. No policy, waiver,
+suppression or assertion was weakened. Earlier -9/137 attempts remain failed,
+with causes unestablished.
+
+The execution host returned; existing worktrees were restored from preserved
+Git objects and raw workspace receipts were recovered. The historical outage
+record below is unchanged. The new raw archive is `inspection-recovery-results.zip`,
+8,584,173 bytes, SHA256 `d72be99d39d8b2a2657b2f4497b9c2bebd748d90a2d181acff042392fd7ccca0`; its manifest and member
+hashes are independently verified. Parent #391 now has successful full Linux
+and Windows QA, the complete Qt matrix and all seven native jobs. Package/fresh
+consumer gates still govern its merge. Sibling #168's stock/corrected producer
+ZIPs and Windows native-clean artifact are byte-verified; separate acceptance
+remains open. Neither parent nor sibling results qualify this descendant.
+
+[Final source, raw evidence and exact remaining gates](engineering/evidence/dependency312-recovery-20261202/inspection-recovery-qualification.json).
+Existing #312 remains draft, with strict-static, hosted and receipt parent-race
+blocks. All owner exclusions and release/manual/accuracy gates remain in force.
+The PR body records the later record-bearing publication identity.
+
+## December 2 Pacific — interrupted receipt and PE inspection cycle
+
+The completed receipt cleanup repair is preserved in Git commit
+`0cf0eeff0ada032de84bb1b3468717de6239b701`, tree
+`de215015af759631e887d30bcb6a293b0012d339`, exactly matching independently
+reviewed local 2ce95e8d. Final local qualification passed **376 tests with one
+optional psutil skip**, 377 distinct cases in seven modules, with no failures,
+errors or xfails. Whole-project Ruff, canonical-source verification and the
+publication hold passed. Independent real competing writers and exception
+controls passed. Parent substitution and moved staging remain unresolved.
+
+The additional PE VERSIONINFO work is **unfinished draft work** at equivalent
+code commit `3ccd0d0a97ce0d5972f3666033142ec70ee1954f`, tree
+`c2ee36b7824ef0a2bdeb052a1c03b38606976229`, matching local b538f4b5.
+It preserves readable facts, reports unbacked declared tails as partial, and
+invalidates metadata cache v3 while retaining historical rows. Three failures
+were reproduced; the 66-case priority parser/SQLite-reopen/Qt lane passed.
+Completed module legs account for 653 passes and two skips; four interrupted
+modules remain unqualified. These selections overlap. Independent review
+requested repairs for zero/small read budgets that still falsely report
+malformed data. That proposed followup was **not applied or tested**.
+
+The first per-module setup fault was a missing basetemp parent, which was
+corrected without product changes. Monolithic exit137 and four later child-9
+attempts have no completed JUnit qualification and remain recorded. A fresh
+strict dependency scan also stopped at product installation (-9) after ten
+successful setup commands. One measured uncached diagnostic on alternate storage
+also stopped at -9. The kill origins remain unestablished; no final installed
+closure or advisory audit exists. The prior pinned static result remains
+79 findings; no post-PE scan or policy waiver is claimed.
+
+The execution host then became explicitly unavailable. REST Git-data publication
+could preserve the captured committed diffs: both reconstructed trees exactly
+match their previously observed local Git trees. No unexecuted cap design was
+added to production. New raw local evidence was not uploaded before the outage;
+its continued local availability is unknown. Prior committed archives remain
+unchanged. This record reports observed results and limits, not a recovered raw
+archive or final-source qualification.
+
+Parent #391 now has successful full Linux and Windows QA and the complete
+Linux/Windows Qt matrix. Windows full reports 26,342 passed / 204 skipped /
+three xfailed, plus successful runner packaging/install smoke. Native Linux and
+downstream package consumers remain pending. #168's stock/corrected producer jobs
+passed their expected controls; corrected ZIP bytes were verified before the
+outage, whereas later stock/Windows-native artifact receipts remain metadata/log
+only. These source identities do not qualify this descendant.
+
+[Source mapping, exact outcomes, blockers and continuation plan](engineering/evidence/dependency312-recovery-20261202/interrupted-inspection-qualification.json).
+Keep the existing #312 draft, all review findings and publication holds. Earlier
+dated observations below remain unchanged.
+
+## December 2 Pacific — runtime recovery and default-sort followup
+
+Reviewed and composed implementation `5029bd81e01ce69667676287bfaf55f1714b80cb`
+(tree `1e6f8e7028b02fec3c39128d04d77e903e13987b`) fixes three additional failure
+boundaries: missing current KB revisions return `PT-KBC-STALE` with recoverable
+journal/project state; malformed BinDiff paths return unsupported; private probe
+workspace errors return `probe-failed` without caching success or exposing error
+details. The original missing-revision, path and workspace failures remain retained.
+A first NUL fixture encountered a missing parent instead; its original result is
+kept alongside the corrected real-path controls. No real target or BinDiff ran.
+
+The retained #82 default-sort optimization was recovered once, leaving its other
+work and original ref intact. On 100,000 authored Linux rows, seven-sample median
+default sort fell from 46.37 to 18.73 ms; separately traced peak Python allocation
+fell from 14,403,296 to 2,355,864 bytes. All three measured sort outputs match the
+baseline. Both versions passed existing Linux budgets; no current Windows result
+is claimed. Two hundred independent ordering controls passed, including equal
+full keys, unsorted/repeated/subset indices, both directions and nullable custom
+keys. No threshold, schema or dependency changed.
+
+Final source completed **903 passed / two existing strict CODEX-5 expected failures**,
+905 distinct cases across 17 complete modules, with zero ordinary failures/errors/
+skips. Whole-project Ruff, whitespace and actual canonical-source/publication-hold checks passed.
+Component reviews approved the code. These results overlap earlier selections.
+The pinned Ruff 0.17.5 security diagnostic still **fails with 79 findings** after one
+assertion became explicit validation. All 80 original sites received bounded review;
+that review grants no detector waiver, native acceptance or complete security claim.
+
+Parent #391's actual hosted Linux full JUnit is now preserved: **26,489 passed /
+56 skipped / four xfailed / zero failures/errors**, 26,549 total, plus a clean whole-project Ruff check.
+This source is tree 7498d745, not the descendant. The original local AF_UNIX refusal
+is unchanged history. At 05:05 UTC three Linux Qt shards and all five Windows native
+legs had passed; Windows full QA, other Qt, Linux native and packaging remained
+pending. Later exact-source receipts belong in the existing PR bodies.
+
+[Followup sources, original outcomes and archived evidence](engineering/evidence/dependency312-recovery-20261202/followup-qualification.json).
+Release and deployment remain held. Prior dated results below keep their original
+source and verdict.
+
+## December 2 Pacific — retained dependency/publication draft repaired
+
+Existing draft #312 now composes its prior guard/scanner scope with #391. Reviewed
+implementation `207e997192c95f897c91eae7390e094d178e991b`, tree
+`e66d6f0c1e9633ebab8e9daede7c737164567e7c`, corrects the observed pip metadata
+identity mismatch, Windows path/descriptor comparisons, complete source census
+and empty provider query/fragment delimiters. Native Windows behavior remains
+unverified locally. The final 12 complete affected modules contain **735 passed,
+two existing strict CODEX-5 expected failures, zero failures/errors/ordinary skips**
+(737 unique cases). Whole project Ruff, pip consistency, whitespace, actual Linux
+tracked-byte/source checks and the publication hold passed. Independent source
+reviews approved the bounded changes; their replay counts overlap this selection.
+
+Preserved failures include all five original hosted scanner jobs and verified ZIPs,
+actual red controls, the incomplete 612-case run ending exit 137 with no final
+JUnit/totals, and a live local dependency attempt whose install child ended -9
+before an audit ran. Neither kill has an established cause. Final pinned Ruff
+0.17.5 still exits 1 with **80 S-rule findings**. Review of nine URL/XML/spawn sites
+and 36 SQL sites found the repaired provider defect and existing defenses on the
+other reviewed paths; this is not a clean scan or a waiver. Thirty-five findings
+remain outside that review. No advisory or frozen-artifact security pass is claimed.
+
+The complete parent #391 local inventory is now preserved: **26,384 passed,
+160 skipped, four expected failures, one AF_UNIX-constructor EPERM failure, zero
+errors**, covering all 26,549 unique default cases across 1,000 modules and 41
+accepted batches. Earlier killed/setup/teardown attempts remain in the evidence.
+The parent archive is SHA256 `3f6bd397caffc0eebacfe0e57050f995367fddfcbbd6e6548d5fe58491dc4157`.
+It qualifies only parent tree `7498d74524348290d347630cfd2e6793f8325622`, not this
+descendant. Five Windows native legs and two Linux Qt repetition shards have
+completed on the parent hosted checkout; other parent hosted gates remain pending.
+
+The independent #168 draft was append-only published at `c1b2dbf1` with the same
+#391 parent and its existing ancestry retained. It passed 153 composed local cases
+with no skips and independent argv/upstream mutation controls. Its three current
+workflows were still queued at 04:44 UTC; no new native oracle pass is inferred.
+
+[Source-bound record, original artifacts and actual outcomes](engineering/evidence/dependency312-recovery-20261202/qualification.json).
+This dated record precedes its own publication; each existing PR body carries the
+later published identity and exact hosted results. Release/deployment and existing
+held/manual/offline/signing/accessibility/accuracy gates remain open. Older entries
+below retain their original historical verdicts.
+
 ## December 2 Pacific — desktop cancellation continuation
 
 Reviewed source `d6618a23636a08fe797db16514bd3d9f1c74b336` (tree `bed10ceecc77f63643598ca7316dcf70200dcd91`), based on
