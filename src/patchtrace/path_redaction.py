@@ -67,10 +67,13 @@ _KEY_HEADS = ''.join(rf'(?<!{head})' for head in (
 # nothing glued to it. `\\10.0.0.5\x` and `\\a-server` are no escapes.
 _CODED = r'(?:x[0-9a-f]{2}|u[0-9a-f]{4}|(?-i:U)[0-9a-f]{8})'
 _SHORT = r'(?:[0-7]{1,3}|[abefnrtv])(?![\w$-]|\.\w)'
-_ESCAPE = rf'\\{{1,2}}(?:{_CODED}|{_SHORT})[^\s\\/]{{0,64}}+'
+_BEHIND_ESCAPE = r'[^\s\\/]{0,64}+'
+_ESCAPE = rf'\\{{1,2}}(?:{_CODED}|{_SHORT}){_BEHIND_ESCAPE}'
 _ESCAPES = (rf'(?:(?:{_ESCAPE}){{2,32}}+(?!\\)|(?:{_ESCAPE}){{32}}'
             rf'|\\{{1,2}}(?:{_CODED}(?![\w$-]|\.\w)|{_SHORT})(?!\\))')
-_ESCAPES_QUOTED = _ESCAPES.replace(r'(?!\\)', r'(?!\\(?!["\']))')  # also before an escaped quote: `\\x41\"`
+# In a registry key also before an escaped quote (`\\x41\"`), and only up to what is joined to the run.
+_ESCAPES_IN_KEY = (_ESCAPES.replace(r'(?!\\)', r'(?!\\(?!["\']))')
+                   .replace(_BEHIND_ESCAPE, r'[\w.$-]{0,64}+'))
 # Command switches of the Microsoft tools. Closed, because every other `/word` can be a folder.
 _SWITCH = (r'(?:[a-z?](?![.:])|(?:o[12dxtisy]|w(?:[0-4x]|all)|[fg][a-z]|mdd?|mtd?|ldd?|z[i7]|eh[a-z]{1,3}|nologo'
            r'|sdl)-?'
@@ -117,9 +120,9 @@ _JOINTS = "=:,;([{'"
 _JOINT = f'(?<=[{re.escape(_JOINTS)}])'
 _IN_KEY = re.compile('(?i)' + '|'.join([
     f'(?P<web>{_WEB}|{_HOST})', rf'\\\?\?\\{_NEAR}', rf'(?<!\\)(?P<server>\\{{3,}}+){_NEAR}',
-    rf"(?<=\\)(?:{_FORMS['env'][1]}|{_FORMS['home'][1]})", rf'{_JOINT}(?P<escape>{_ESCAPES_QUOTED})',
+    rf"(?<=\\)(?:{_FORMS['env'][1]}|{_FORMS['home'][1]})", rf'{_JOINT}(?P<escape>{_ESCAPES_IN_KEY})',
     # The `d:` of `\Driver\e1d:\Device\x` is the end of a name and no drive.
-    rf"(?!(?<=[0-9])[a-z]:(?:\\+{_OBJECT}\\|{_ESCAPES_QUOTED})){''.join(_FORMS['drive'])}",
+    rf"(?!(?<=[0-9])[a-z]:(?:\\+{_OBJECT}\\|{_ESCAPES_IN_KEY})){''.join(_FORMS['drive'])}",
     *(_JOINT + form if name in ('unc', 'rooted') else before + form
       for name, (before, form) in _FORMS.items() if name not in ('drive', 'glued', 'tag'))]))
 _KEY_HEAD = re.compile(r'[^\\]*(\\+)')
@@ -291,8 +294,8 @@ def _is_server(text: str, at: int, backslashes: str, between: int) -> bool:
 
 
 def _joined(text: str, begin: int, end: int) -> re.Match | None:
-    """The first path in the registry key or object name at `begin` or in a key that is joined to it, or a web
-    address there."""
+    """The first path in the registry key or object name at `begin` or in a key that is joined to it, or the
+    first web address there that has a path in it."""
     head = _KEY_HEAD.match(text, begin)
     at, between = head.end(), len(head[1])
     for place in _MAY_START.finditer(text, at, end):
@@ -304,12 +307,13 @@ def _joined(text: str, begin: int, end: int) -> re.Match | None:
             found = _IN_KEY.match(text, start)
             # `https://h/x,HKLM:\y`: the root of a key inside that of a path is no part of a path
             key = found and _NEXT_KEY.search(text, start, found.end() + 1)
-        if found and found.lastgroup == 'web' and key and _LOCAL_IN_WEB.search(text, start, key.start()):
+        web = found and found.lastgroup == 'web'
+        if web and _LOCAL_IN_WEB.search(text, start, key.start() if key else found.end() + 1):
             return found
         if key:
             key = _NEXT_KEY.match(text, key.start())
             at, between = key.end(), len(key['between'])
-        elif found and found.lastgroup == 'escape':
+        elif web or found and found.lastgroup == 'escape':
             at = found.end()
         elif found and (found.lastgroup != 'server' or _is_server(text, start, found['server'], between)):
             return found

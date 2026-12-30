@@ -117,6 +117,9 @@ KEPT = [
     r'reads HKLM\Software\Qx=\x41\x42 and more',
     r"reads HKLM\Software\Qx,\x41\x42(\0\0) and '\Registry\Machine\Qx=\u0041\u0042'",
     r'reads HKLM\\\\Software\\\\Microsoft\\\\Windows and returns',
+    r'reads HKLM:\Qx=\x41\x42;https://example.com/a/b and returns',
+    r'reads HKLM:\\Software\\Qx=https://example.com/a,\\Registry\\Machine\\Qy and returns',
+    r'reads HKLM:\Qx=\x41\x42&HKLM:\Qy=\0\0:BUILTIN\Qz and returns',
     r'{"m":"HKLM:\\Run=\\x41\\x42\"x"} and more', r'reads HKLM:\Run=\x41\" and more',
     r'{\"key\": \"HKCU\\\\Software\\\\Windows NT\\\\x=1\"} and more',
     'the pattern ' + 'HKLM' + '\\' * 8 + 'Software' + '\\' * 8 + 'Qx and more',
@@ -413,7 +416,8 @@ def test_two_joined_keys_stay_and_a_path_behind_the_second_one_goes():
                   for first, second in texts if first.startswith('HK') and r'\\' not in first + second]
     joins = ('=', ':', ',', ';', '(', '[', '{', "'", ',(', "=('", "','", '=@{')
     for (first, second), join in itertools.product(texts, joins):
-        for middle in ('', join + first) if r'\\\\' not in first else ('',):  # a key has 64 separators at most
+        escapes = '=' + re.match(r'[^\\]*(\\+)', first)[1] + 'x41,\\x42\\x43'
+        for middle in ('', escapes, join + first) if r'\\\\' not in first else ('',):  # 64 separators at most
             joined = f'reads {first}{middle}{join}{second}'
             for strict in (False, True):
                 assert redact_paths(joined + ' and returns', strict=strict) == joined + ' and returns'
