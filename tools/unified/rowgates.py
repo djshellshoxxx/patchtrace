@@ -17,7 +17,7 @@ from typing import Any
 from tools.unified.corpus import manifest as corpus_manifest
 
 from . import cluster
-from .outcomes import OutcomeRow, OutcomeSet, PairOutcome
+from .outcomes import OutcomeRow, OutcomeSet, PairOutcome, planted_verdict
 
 PRECISION_MIN = 0.995           # G-U3: matched-pair precision
 PRECISION_CI_LOW_MIN = 0.99     # G-U3: lower bound of the lineage-cluster interval
@@ -157,14 +157,23 @@ def g_u3(manifest: corpus_manifest.CorpusManifest, sets: Sequence[OutcomeSet]) -
 
 # ---- G-U6 -----------------------------------------------------------------------------------------------------------------
 
-def _planted_row(outcome: PairOutcome) -> OutcomeRow | None:
-    planted = outcome.planted
-    return None if planted is None else next((r for r in outcome.rows if planted.older_rva in r.older), None)
+def _planted_hits(outcome: PairOutcome, tool: str) -> tuple[bool, bool | None, bool]:
+    """(unified found the planted function, the legacy tool did, the unified row does not pair it). The legacy answer
+    is the tool's own match list; without that record it is read from the unified row, and is None when the row does
+    not pair the planted function, because the row's flags then belong to another pair."""
+    planted, verdict = outcome.planted, planted_verdict(outcome)
+    lost = verdict in ('mispaired', 'unpaired')
+    if outcome.planted_flagged is not None:
+        legacy = tool in outcome.planted_flagged
+    else:
+        legacy = None if lost else any(planted.older_rva in r.older and tool in r.legacy for r in outcome.rows)
+    return verdict in ('material', 'review'), legacy, verdict == 'mispaired'
 
 
 def _g6_counts(have: list[tuple[Any, PairOutcome]], tool: str) -> dict[str, list[float]]:
-    """Per lineage, over the pairs the tool ran on: [unified false leads, tool false leads, planted, unified hits, tool hits]."""
-    groups: dict[str, list[float]] = defaultdict(lambda: [0.0] * 5)
+    """Per lineage, over the pairs the tool ran on: [unified false leads, tool false leads, planted, unified hits, tool
+    hits, planted functions mispaired by the unified result, tool answers that were not recorded]."""
+    groups: dict[str, list[float]] = defaultdict(lambda: [0.0] * 7)
     for pair, outcome in have:
         if tool not in outcome.legacy_tools:
             continue
@@ -172,11 +181,13 @@ def _g6_counts(have: list[tuple[Any, PairOutcome]], tool: str) -> dict[str, list
         for row in (r for r in outcome.rows if r.edited == 'not-edited'):
             cell[0] += row.materiality == 'material'
             cell[1] += tool in row.legacy
-        row = _planted_row(outcome)
         if outcome.planted is not None:
+            found, legacy, mispaired = _planted_hits(outcome, tool)
             cell[2] += 1
-            cell[3] += row is not None and row.materiality in ('material', 'review')
-            cell[4] += row is not None and tool in row.legacy
+            cell[3] += found
+            cell[4] += bool(legacy)
+            cell[5] += mispaired
+            cell[6] += legacy is None
     return groups
 
 
@@ -192,12 +203,13 @@ def g_u6(manifest: corpus_manifest.CorpusManifest, sets: Sequence[OutcomeSet]) -
     failed = undecided = False
     for tool in tools:
         groups = _g6_counts(have, tool)
-        total = [int(sum(g[i] for g in groups.values())) for i in range(5)]
+        total = [int(sum(g[i] for g in groups.values())) for i in range(7)]
         interval = cluster.ci(groups, _reduction, seed=f'G-U6:{tool}')
-        fl_u, fl_t, planted, hit_u, hit_t = total
+        fl_u, fl_t, planted, hit_u, hit_t, mispaired, unrecorded = total
         per_tool[tool] = {'pairs': sum(1 for _, o in have if tool in o.legacy_tools), 'false_leads_unified': fl_u,
                           'false_leads_legacy': fl_t, 'reduction': interval, 'planted': planted,
-                          'recall_unified': cluster.rate(hit_u, planted), 'recall_legacy': cluster.rate(hit_t, planted)}
+                          'recall_unified': cluster.rate(hit_u, planted), 'mispaired': mispaired,
+                          'recall_legacy': None if unrecorded else cluster.rate(hit_t, planted)}
         if interval['anti_conservative']:
             undecided = True
             reasons.append(f'{tool}: {interval["groups"]} lineages, fewer than {cluster.MIN_GROUPS_HEADLINE}: the '
@@ -216,7 +228,12 @@ def g_u6(manifest: corpus_manifest.CorpusManifest, sets: Sequence[OutcomeSet]) -
                            f'below {float(FALSE_LEAD_REDUCTION_MIN):.0%}')
         if hit_u < hit_t:
             failed = True
-            reasons.append(f'{tool}: planted recall fell, {hit_u} of {planted} against {hit_t} for the legacy output')
+            reasons.append(f'{tool}: planted recall fell, {hit_u} of {planted} against '
+                           f'{"at least " if unrecorded else ""}{hit_t} for the legacy output')
+        elif unrecorded:
+            undecided = True
+            reasons.append(f'{tool}: for {unrecorded} planted functions that the unified result does not pair, the legacy '
+                           'answer was not recorded')
     observed = {'legacy_tools': tools, 'per_tool': per_tool,
                 'not_supplied': [t for t in ('ghidriff', 'bindiff', 'rz-diff') if t not in tools],
                 'thresholds': {'reduction': float(FALSE_LEAD_REDUCTION_MIN)}}

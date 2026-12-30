@@ -102,3 +102,11 @@ parsed one at a time, so repeated `--junit` arguments do not retain all raw XML 
 strict UTF-8, NUL, DTD/entity-declaration, XML-root and outcome checks remain in force for direct parser
 callers as well. This is a per-file admission limit, not a bound on the total number of input files or
 the merged outcome map. Other artifact input limits are unchanged.
+
+G-U6 planted recall (2026-12-30; thresholds unchanged): the unified result finds a planted function only when the row
+that holds the older function also holds its planted counterpart, with materiality `material` or `review`
+(`outcomes.planted_verdict`, shared with G-U2). The legacy answer comes from the tool's own match list, recorded per
+pair as the optional `planted_flagged` field of `unified-outcomes/1` (tools that flag exactly the planted older and
+newer address). Without that record the answer is read from the unified row, and when that row does not pair the
+planted function it is unknown: `recall_legacy` is then empty and the gate cannot pass. `per_tool` also reports
+`mispaired`.
