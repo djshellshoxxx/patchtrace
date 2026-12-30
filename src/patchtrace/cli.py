@@ -670,48 +670,12 @@ def _nway_error(exc) -> CliError:
     return CliError(ENVIRONMENT, str(exc))
 
 
-def _run_pair(config, path: Path, cancel) -> str | None:
-    """Run one pair through the same backend/apply path the desktop uses; return an error or None."""
-    from .backend import quarantine_failed_run, run_comparison
-    from .cli_backend_progress import CliBackendProgress
-    from .compare_cli import _must_preserve_output
-    from .runtime_discovery import require_bundle_ok
-    service = _open(path)
-    try:
-        if any(run.status in {'completed', 'identical'} for run in service.project.runs):
-            return None  # reuse the existing directional result
-        try:
-            require_bundle_ok(config, cancel)  # as the desktop does: a damaged bundled runtime is not started
-        except (OSError, ValueError) as exc:  # also a cancelled check: the caller looks at the event
-            return str(exc)
-        snapshot = service.project.model_copy(deep=True)
-        listener = CliBackendProgress(lambda event: print(f'{path.name}: {event.stage}: {event.message}',
-                                                         file=sys.stderr))
-        raw_path, run = run_comparison(config, snapshot, service.root, cancel, listener)
-        if run.status == 'completed':
-            try:
-                if cancel.is_set():
-                    raise ValueError('PT-CANCEL: cancelled before normalization')
-                service.apply_import(service.prepare_analysis(raw_path, run))
-                return None
-            except Exception as exc:
-                if _must_preserve_output(service, run):
-                    return str(exc)   # the run may be committed: its output is evidence and stays in place
-                run = quarantine_failed_run(service.root, run, exc)
-                if cancel.is_set():
-                    run = run.model_copy(update={'status': 'cancelled'})
-        if note := service.try_record_terminal_run(run):
-            return note.replace('\n', ' ')
-        return None if run.status == 'identical' else (run.error or f'comparison {run.status}')
-    finally:
-        service.close()
-
-
 def _chain_row(chain, series, stale) -> dict:
     return chain.model_dump(mode='json') | {'stale': stale.chain_stale(chain, len(series.builds) - 1)}
 
 
 def cmd_series(args, cancel) -> int:
+    from . import series_run
     from .nway import series as store
     from .nway.contracts import NwayError
     command = f'series {args.action}'
@@ -739,7 +703,7 @@ def cmd_series(args, cancel) -> int:
             for path in [*plan.pair_paths, *([plan.direct_path] if plan.direct_path else [])]:
                 if cancel.is_set():
                     raise CliError(CANCELLED, 'cancelled; completed pair results are preserved')
-                error = _run_pair(config, path, cancel)
+                error = series_run.run_pair(config, path, cancel)
                 if error:
                     failed = True
                     warnings.append(f'{path.name}: {error}')

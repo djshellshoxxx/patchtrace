@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from patchtrace import backend, backend_cli, cli
+from patchtrace import backend, backend_cli, series_run
 from patchtrace.backend import BackendConfig
 from patchtrace.jobs import run_process
 from patchtrace.models import AnalysisRun, JobEvent, uid
@@ -111,7 +111,7 @@ def test_pair_callback_bounds_long_run_output_and_preserves_results(tmp_path, pa
     cancel = threading.Event()
     seen = install_event_engine(monkeypatch, status)
 
-    error = cli._run_pair(config, root, cancel)
+    error = series_run.run_pair(config, root, cancel)
     captured = capsys.readouterr()
     assert captured.out == ''
     assert_visible_output(captured.err, root.name, seen['visible'])
@@ -160,7 +160,7 @@ def test_selftest_callback_bounds_long_run_output_and_keeps_exit_contract(
 def invoke_surface(surface, pair, root, config, cancel):
     if surface == 'series':
         ProjectService.create(*pair, 'CLI observation fixture', root).close()
-        return cli._run_pair(config, root, cancel)
+        return series_run.run_pair(config, root, cancel)
     args = SimpleNamespace(action='selftest', json=True, older=pair[0], newer=pair[1],
                            expect_function=['patched_fn'])
     return backend_cli._run_selftest(args, cancel, config, SimpleNamespace(runtime_id='test-runtime'), root)

@@ -295,12 +295,12 @@ TOOL = 'a tool of its own, which gets no Python, Java or Ghidra'
 # (docs/specs/runtime-discovery.md), or why the site starts none. A new site fails until it is classified.
 BUNDLE_CHECK: dict[str, tuple[str, ...] | str] = {
     'backend.py::_java_version': ('backend.py::_bundle_line', 'ui.py::MainWindow.run_analysis.compare',
-                                  'cli.py::_run_pair', 'compare_cli.py::_refuse_damaged_bundle',
+                                  'series_run.py::run_pair', 'compare_cli.py::_refuse_damaged_bundle',
                                   'backend_cli.py::_selftest'),
     'backend.py::_probe_backend': ('backend.py::_bundle_line', 'ui.py::MainWindow.run_analysis.compare',
-                                   'cli.py::_run_pair', 'compare_cli.py::_refuse_damaged_bundle',
+                                   'series_run.py::run_pair', 'compare_cli.py::_refuse_damaged_bundle',
                                    'backend_cli.py::_selftest'),
-    'backend.py::run_comparison': ('ui.py::MainWindow.run_analysis.compare', 'cli.py::_run_pair',
+    'backend.py::run_comparison': ('ui.py::MainWindow.run_analysis.compare', 'series_run.py::run_pair',
                                    'compare_cli.py::_refuse_damaged_bundle', 'backend_cli.py::_selftest'),
     'buildinfo.py::_git': TOOL,
     'intelligence/tools/process.py::execute': ('intelligence/tools/capa.py::require_runtime',),
@@ -319,7 +319,7 @@ BUNDLE_CHECK: dict[str, tuple[str, ...] | str] = {
 CHECKS = frozenset({'require_bundle_ok', 'require_paths_ok', 'check_configured_bundle', 'check_bundle'})
 # The functions that start a runtime, and everything in the product that calls them.
 RUNTIME_CALLERS = {
-    'run_comparison': {'ui.py::MainWindow.run_analysis.compare', 'cli.py::_run_pair', 'compare_cli.py::_run',
+    'run_comparison': {'ui.py::MainWindow.run_analysis.compare', 'series_run.py::run_pair', 'compare_cli.py::_run',
                        'backend_cli.py::_run_selftest'},
     '_probe_backend': {'backend.py::diagnose', 'backend.py::run_comparison'},
     '_java_version': {'backend.py::_java_line', 'backend.py::_open_raw_cache'},

@@ -21,7 +21,7 @@ from test_jobs import fake_runtime, write_backend  # noqa: F401  (fixture reuse:
 from test_nway_series import FAKE_GHIDRIFF
 from unified_wire_support import DAMAGE, bundle_next_to, damage_bundle, lead_to_bundled_java
 
-from patchtrace import backend, cli, jobs, runtime_discovery
+from patchtrace import backend, cli, jobs, runtime_discovery, series_run
 from patchtrace.backend_bundle import BundleCancelled
 from patchtrace.cli_commands import discover
 from patchtrace.sample import synthetic_pe
@@ -604,7 +604,7 @@ def test_compare_records_what_the_series_pair_runner_records(body, fake_runtime,
     series_config = backend.BackendConfig(python_executable=config.python_executable, ghidra_dir=config.ghidra_dir,
                                           timeout_seconds=3600, allow_symbol_downloads=False, symbol_mode='off',
                                           symbol_pdb_dirs=(), cache_dir='')
-    error = cli._run_pair(series_config, via_series, threading.Event())
+    error = series_run.run_pair(series_config, via_series, threading.Event())
     code, doc, _ = jrun(['compare', via_compare, '--python', config.python_executable, '--ghidra-dir',
                          config.ghidra_dir], capsys)
     assert (code == 0) == (error is None)
@@ -623,7 +623,7 @@ def test_compare_builds_the_backend_config_exactly_as_series_create_run_does(run
     shared = [*flags, '--timeout', '120', '--cache-dir', tmp_path / 'raw-cache', '--symbols', 'local',
               '--symbol-dir', pdbs]
     seen = {}
-    monkeypatch.setattr(cli, '_run_pair', lambda config, path, cancel: seen.setdefault('series', config) and None)
+    monkeypatch.setattr(series_run, 'run_pair', lambda config, path, cancel: seen.setdefault('series', config) and None)
 
     def record(config, *rest):
         seen['compare'] = config
@@ -740,7 +740,7 @@ def bundled(tmp_path, monkeypatch):
     return ref, ['--python', ref.python, '--ghidra-dir', ref.ghidra], started
 
 
-def series_run(tmp_path, flags, capsys):
+def series_create_run(tmp_path, flags, capsys):
     builds = []
     for index in range(3):
         builds.append(tmp_path / f'b{index}.dll')
@@ -780,7 +780,7 @@ def test_a_damaged_bundled_runtime_is_refused_and_named(bundled, tmp_path, capsy
 def test_a_series_run_names_a_damaged_bundle_for_every_pair(bundled, tmp_path, capsys, damage):
     ref, flags, started = bundled
     damage_or_remove(ref, damage, tmp_path / 'aside')
-    code, doc, _, pairs = series_run(tmp_path, flags, capsys)
+    code, doc, _, pairs = series_create_run(tmp_path, flags, capsys)
     assert not started and code == 3 and doc['status'] == 'partial' and len(pairs) == 2
     said = [w for w in doc['warnings'] if f': {GONE[damage]}: ' in w and w.endswith(WAY_OUT)]
     assert len(said) == 2 and not any(runs_of(pair).runs for pair in pairs)
@@ -792,7 +792,7 @@ def test_an_intact_bundled_runtime_is_started_in_its_own_mode(bundled, tmp_path,
     assert code == 3 and doc['result']['status'] == 'failed'      # the stand-in for a start raised
     assert started and set(started) == {(str(ref.python), str(ref.java_home))}
     started.clear()
-    assert series_run(tmp_path, flags, capsys)[0] == 3
+    assert series_create_run(tmp_path, flags, capsys)[0] == 3
     assert len(started) == 2 and set(started) == {(str(ref.python), str(ref.java_home))}
 
 
@@ -823,7 +823,7 @@ def test_an_own_runtime_is_refused_when_its_java_is_the_one_of_a_damaged_bundle(
     assert code == 2 and doc['status'] == 'failed' and tree(root) == before
     assert doc['error'].startswith('PT-BUNDLE-SIZE: ') and doc['error'].endswith(WAY_OUT)
     assert f'({name} leads to the Java of the bundled runtime)' in doc['error'] and 'PT-BUNDLE-SIZE' in err
-    code, doc, _, pairs = series_run(tmp_path, flags, capsys)
+    code, doc, _, pairs = series_create_run(tmp_path, flags, capsys)
     assert code == 3 and sum('PT-BUNDLE-SIZE: ' in w and w.endswith(WAY_OUT) for w in doc['warnings']) == 2
     assert len(pairs) == 2 and not any(runs_of(pair).runs for pair in pairs)
 
@@ -849,6 +849,6 @@ def test_a_cancel_during_the_bundle_check_records_nothing(bundled, tmp_path, mon
         code, doc, _ = jrun(['compare', root, *flags], capsys)
         pairs = [root]
     else:
-        code, doc, _, pairs = series_run(tmp_path, flags, capsys)
+        code, doc, _, pairs = series_create_run(tmp_path, flags, capsys)
     assert code == 5 and doc['status'] == 'cancelled' and not started
     assert not any(runs_of(pair).runs for pair in pairs)

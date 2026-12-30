@@ -1,9 +1,9 @@
 """`patchtrace compare`: the primary Ghidriff analysis for one project pair (docs/specs/cli-project-compare.md s.4).
 
-Qt-free dispatcher; `cli_commands/compare.py` is the registry adapter. The flow is the one `cli._run_pair` runs
+Qt-free dispatcher; `cli_commands/compare.py` is the registry adapter. The flow is the one `series_run.run_pair` runs
 for `series create --run` and the desktop runs for F5: `backend.run_comparison`, then `prepare_analysis` and
 `apply_import`; a result the service rejects is quarantined; a failed, cancelled or identical run is recorded.
-`_run_pair` itself cannot force a new run and returns neither the run nor a cancellation, so the flow is repeated
+`run_pair` itself cannot force a new run and returns neither the run nor a cancellation, so the flow is repeated
 here and tests/test_compare_cli.py pins that both record the same project. Exit codes: 0 compared or already
 compared, 2 invalid runtime flags (checked before the project is opened) or a damaged bundled runtime (checked
 right before it would start), 3 failed run or locked project, 5 cancelled. The target binaries are analysed
