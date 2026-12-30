@@ -6,6 +6,8 @@ from typing import Literal
 from ..enrichment.identity import domain_id
 from .contracts import GraphEdge, GraphNode, GraphView, MoreMarker, Pairing, Side
 from .limits import CANCEL_POP_INTERVAL, CancelCheck, GraphError
+from .project_input import Entry
+from .resolver import node_label
 from .snapshot import CallSnapshot, SideGraph
 from .text import sanitize
 
@@ -14,6 +16,8 @@ DEFAULT_NODES, MAX_NODES = 100, 500
 DEFAULT_EDGES, MAX_EDGES = 250, 2_000
 NEIGHBOURS_PER_NODE = 64
 CAPPED_VIEW_NOTE = 'The view is capped; some nodes or edges may be omitted.'
+SHARED_CENTRE_NOTE = ('The name at the centre is ambiguous. A call to it that is not tied to one function can belong to any '
+                      'function of that name, and calls from it are listed only when they are tied to one.')
 
 QueryDirection = Literal['out', 'in', 'both']
 
@@ -21,13 +25,28 @@ QueryDirection = Literal['out', 'in', 'both']
 def find_node(snap: CallSnapshot, side: Side, label: str) -> GraphNode:
     """Exact label lookup; never a fuzzy or first-wins fallback."""
     graph = snap.side(side)
-    positions = graph.by_label.get(sanitize(label), ())
+    positions = graph.by_label.get(node_label(label), ())
     if not positions:
         raise GraphError('PT-GRAPH-INPUT', f'no {side} function labelled {sanitize(label, 80)!r} in the call graph')
     if len(positions) > 1:
         raise GraphError('PT-GRAPH-INPUT', f'{len(positions)} {side} nodes share the label {sanitize(label, 80)!r}; '
                          'select by node id')
     return graph.nodes[positions[0]]
+
+
+def named_nodes(snap: CallSnapshot, side: Side, label: str) -> list[GraphNode]:
+    """Every node of an exact label: the one of its record first, then the one of calls that could not be tied to that
+    record (`SharedNames`). Any other shared label is an error, as in `find_node`."""
+    graph = snap.side(side)
+    nodes = [graph.nodes[p] for p in graph.by_label.get(node_label(label), ())]
+    if len(nodes) == 2 and snap.pairs.names.has(side, label):
+        return sorted(nodes, key=lambda n: n.kind == 'ambiguous')
+    return [find_node(snap, side, label)]
+
+
+def entry_node(snap: CallSnapshot, side: Side, entry: Entry) -> GraphNode:
+    """The node of one stored record."""
+    return named_nodes(snap, side, entry.label)[0]
 
 
 def _position(graph: SideGraph, side: Side, node_id: str) -> int:
@@ -103,12 +122,13 @@ def neighbourhood(snap: CallSnapshot, side: Side, focus: list[str], direction: Q
                         truncated = True
                     else:
                         edges[pair] = None
-    return _view(snap, side, graph, list(seen), list(edges), more, truncated)
+    notes = [SHARED_CENTRE_NOTE] if any(graph.nodes[p].kind == 'ambiguous' for p in roots) else []
+    return _view(snap, side, graph, list(seen), list(edges), more, truncated, notes)
 
 
 def _view(snap: CallSnapshot, side: Side, graph: SideGraph, nodes: list[int], edges: list[tuple[int, int]],
-          more: list[MoreMarker], truncated: bool) -> GraphView:
-    limitations = list(snap.limitations)
+          more: list[MoreMarker], truncated: bool, notes: list[str]) -> GraphView:
+    limitations = [*snap.limitations, *notes]
     if truncated or snap.truncated:
         limitations.append(CAPPED_VIEW_NOTE)
     shown = sorted((graph.nodes[p] for p in nodes), key=lambda n: (n.label, n.id))

@@ -50,13 +50,14 @@ IDENTITY_OF_DECISION: Mapping[str, str] = MappingProxyType({
     'matched': 'corroborated', 'contested': 'contested', 'ambiguous': 'contested', 'tentative': 'unassessed',
     'candidate': 'unassessed', 'older-only': 'unassessed', 'newer-only': 'unassessed', 'unknown': 'unassessed'})
 NUISANCE_FLAGS = ('hub', 'icf', 'import', 'library', 'thunk', 'tiny')
-QUALITY_FLAGS = ('ir-missing', 'mask-missing', 'mask-unlocated', 'oversize', 'truncated')
+QUALITY_FLAGS = ('ir-missing', 'mask-missing', 'mask-unlocated', 'oversize', 'truncated', 'uncovered-code')
 FLAG_TEXT = {
     'hub': 'called from very many places', 'icf': 'identical code folded with another function',
     'import': 'import stub', 'library': 'matches library code', 'thunk': 'thunk: a jump to another function',
     'tiny': 'very small function', 'ir-missing': 'no ProgramIR for this function',
     'mask-missing': 'no address mask for this function', 'mask-unlocated': 'the address mask could not be placed',
-    'oversize': 'too large to analyze in full', 'truncated': 'code was cut at the scan limit'}
+    'oversize': 'too large to analyze in full', 'truncated': 'code was cut at the scan limit',
+    'uncovered-code': 'part of the .pdata range of this function is not in its analyzed code'}
 SHAPE_CLASSES = frozenset({'block-added', 'block-removed', 'callee', 'call-added', 'call-removed', 'comparison',
                            'condition', 'constant', 'data-ref', 'struct-offset'})
 NUISANCE_CLASSES = ('address-only', 'frame', 'layout-only', 'name-only', 'refcount-only', 'register-only',
@@ -108,6 +109,8 @@ def _proof_observation(fact: ChangeFacts, spot, registry: OriginRegistry) -> Obs
     else:
         relative = ' (decompiler-relative)' if fact.proof == 'COS-PSEUDO/1' else ''
         detail = f'proof {fact.proof} holds: the change is cosmetic{relative}'
+    if any(slug.startswith('uncovered-') for slug in fact.limits_hit):  # 05 s2.5: equal bytes outside the body
+        detail += ', as far as the function was analyzed'
     return build_observation(
         registry, source='change-facts', channel='code', kind=f'cf:{fact.verdict}', role='conflict',
         verification='tool-reported', evidence_class=EVIDENCE_CLASS_OF_PROOF[fact.proof or ''],

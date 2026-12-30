@@ -8,7 +8,8 @@ because masking hides a difference and over-masking would hide an edit.
 * `address`: a Ghidra address-derived name (`FUN_140001000`, `DAT_14000b000`); a number inside the image range, when
   the range is known; the target of a direct call or branch; a RIP-relative displacement; the address column of a
   listing line.
-* `stack`: a number in a bracketed operand whose first register is RSP, RBP, ESP or EBP.
+* `stack`: a number in a bracketed operand whose first register is RSP or ESP, or RBP or EBP in a function whose text
+  makes it the frame register (`rbp_is_frame`): most x64 functions use RBP as an ordinary register.
 * `memory`: any other bracketed displacement.
 * `scalar`: any other number.
 * `register`: a register name.
@@ -25,7 +26,7 @@ from typing import Literal, NamedTuple, Protocol
 
 from .names import parse_auto_name
 from .oracle import Target
-from .tokens import Language, Token
+from .tokens import Language, Token, tokenize_line
 
 OperandClass = Literal['address', 'stack', 'memory', 'scalar', 'register']
 OPERAND_CLASSES = ('address', 'stack', 'memory', 'scalar', 'register')  # the unified engine's `vkind` strings
@@ -33,7 +34,10 @@ CONDITIONAL_JUMPS = frozenset(
     'ja jae jb jbe jc je jg jge jl jle jna jnae jnb jnbe jnc jne jng jnge jnl jnle jno jnp jns jnz jo jp jpe jpo js '
     'jz jcxz jecxz jrcxz'.split())
 BRANCHES = CONDITIONAL_JUMPS | frozenset({'jmp', 'call', 'loop', 'loope', 'loopne', 'loopz', 'loopnz'})
-_FRAME_REGISTERS = frozenset({'rsp', 'rbp', 'esp', 'ebp'})
+_STACK_POINTERS = frozenset({'rsp', 'esp'})
+_BASE_POINTERS = frozenset({'rbp', 'ebp'})
+_FRAME_SET = re.compile(r'\b(?:MOV\s+[RE]BP\s*,\s*[RE]SP\b|LEA\s+[RE]BP\s*,\s*\[\s*[RE]SP\b)', re.IGNORECASE)
+PROLOGUE_LINES = 64  # how far a copy of the stack pointer (`MOV RAX,RSP`) is followed
 # 0x.., decimal, and the `10h` form; at most a 64-bit value, so hostile digit runs never reach `int`.
 _INTEGER = re.compile(r'(?:0[xX]([0-9A-Fa-f]{1,16})|([0-9]{1,18})|([0-9][0-9A-Fa-f]{0,15})[hH])[uUlL]{0,3}')
 
@@ -85,6 +89,42 @@ def asm_mnemonic(line: str, tokens: Sequence[Token]) -> tuple[int, str]:
     return first, line[tokens[last].start:tokens[last].end].lower()
 
 
+def _wide(register: str) -> str:
+    register = register.lower()
+    if len(register) == 3 and register[0] == 'e':
+        return 'r' + register[1:]
+    return register[:-1] if register[:1] == 'r' and register[-1:] == 'd' and register[1:-1].isdigit() else register
+
+
+def rbp_is_frame(lines: Sequence[str]) -> bool:
+    """Whether the assembly text of a function sets RBP (EBP) from the stack pointer: directly on any line, or through a
+    copy made before the first branch (`MOV RAX,RSP` .. `LEA RBP,[RAX + -0x5f]`). The unwind data and the handler
+    blocks that the unified engine also reads are not in the text; without evidence RBP is an ordinary register."""
+    if any(_FRAME_SET.search(line) for line in lines):
+        return True
+    copies: set[str] = set()
+    for line in lines[:PROLOGUE_LINES]:
+        tokens = tokenize_line(line, 'asm').tokens
+        _first, mnemonic = asm_mnemonic(line, tokens)
+        if mnemonic in BRANCHES:
+            break
+        rest = [line[token.start:token.end] for token in tokens if token.kind not in ('ws', 'mnemonic')]
+        if not rest:
+            continue
+        target, origin = _wide(rest[0]), None
+        if mnemonic == 'mov' and len(rest) == 3:
+            origin = _wide(rest[2])
+        elif mnemonic == 'lea' and rest[1:3] == [',', '['] and len(rest) > 3:
+            origin = _wide(rest[3])
+        if target == 'rbp' and origin in copies:
+            return True
+        if origin == 'rsp':
+            copies.add(target)
+        elif mnemonic not in ('cmp', 'test', 'push'):
+            copies.discard(target)
+    return False
+
+
 def _auto_operand(name: str) -> Operand:
     parsed = parse_auto_name(name)
     return Operand('address', Target(parsed.kind, parsed.address) if parsed else None)
@@ -92,10 +132,12 @@ def _auto_operand(name: str) -> Operand:
 
 class TextOperandSource:
     """Operand classes from the spelling alone. `image` (the build's loaded range) is what lets a plain number count as
-    an address; without it a number is a `scalar`, so an unknown image can only make marks louder, never quieter."""
+    an address; without it a number is a `scalar`, so an unknown image can only make marks louder, never quieter. `rbp_frame` says that RBP is the frame register of the
+    function the lines belong to: one line cannot show that."""
 
-    def __init__(self, image: ImageRange | None = None) -> None:
+    def __init__(self, image: ImageRange | None = None, *, rbp_frame: bool = False) -> None:
         self.image = image
+        self._frame_registers = _STACK_POINTERS | _BASE_POINTERS if rbp_frame else _STACK_POINTERS
 
     def operands(self, line: str, tokens: Sequence[Token], language: Language) -> Mapping[int, Operand]:
         if language == 'asm':
@@ -161,7 +203,7 @@ class TextOperandSource:
     def _bracketed(self, out: dict[int, Operand], line: str, tokens: Sequence[Token], displacements: list[int],
                    base: str | None) -> None:
         for index in displacements:
-            if base in _FRAME_REGISTERS:
+            if base in self._frame_registers:
                 out[index] = Operand('stack')
             elif base == 'rip':
                 out[index] = Operand('address')  # RIP-relative: the number is a displacement, not the target

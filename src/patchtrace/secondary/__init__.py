@@ -21,7 +21,7 @@ def load_secondary(store: EnrichmentStore, current: Guard | None = None) -> list
     """Every readable stored set. A corrupt or invalid row is skipped with a warning (per-row
     isolation): one bad row must never crash `secondary reconcile` or hide the good ones."""
     def corrupt(row_id: str) -> None:
-        _log.warning('Skipping secondary row %s: failed its integrity hash', row_id)
+        _log.warning('Skipping secondary row %s: it failed its integrity hash or cannot be read', row_id)
 
     out = []
     for entry in store.entries(KIND, current, on_corrupt=corrupt):

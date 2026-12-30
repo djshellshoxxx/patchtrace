@@ -19,7 +19,7 @@ ChangeClass = Literal['constant', 'comparison', 'condition', 'callee', 'call-add
     'struct-offset', 'cfg', 'block-added', 'block-removed', 'string', 'size-only', 'refcount-only',
     'address-only', 'register-only', 'layout-only', 'name-only', 'frame', 'eh', 'unknown']   # frame, eh: R-14, R-16
 RowFlag = Literal['tiny', 'thunk', 'import', 'hub', 'icf', 'oversize', 'truncated', 'ir-missing', 'pdata-confirmed', 'library',
-    'mask-missing', 'mask-unlocated']
+    'mask-missing', 'mask-unlocated', 'uncovered-code']   # uncovered-code: 03 s12.6, 2026-12-30
 ProofId = Literal['UNCH/1', 'COS-ADDR/1', 'COS-LAYOUT/1', 'COS-PSEUDO/1']     # 05 s2.5; UNCH/1 makes 'unchanged' auditable too
 EvidenceClass = Literal['E-NAME', 'E-BODY', 'E-CFG', 'E-CALL', 'E-DATA', 'E-DECOMP', 'E-LAYOUT', 'E-RESID', 'E-MANUAL', 'E-UNKNOWN']
 ```
@@ -77,7 +77,7 @@ Key columns (computed by `ir/features.py`, all 64-bit `blake2b(digest_size=8)` s
 | `h3` | L3 | SLEIGH instruction mask applied (all operand fields zeroed; the bytes Ghidra's ExactInstructions hashes, over the non-NOP instructions only: its classes equal that hasher's on every function without a skipped NOP or INT3-padding instruction and are coarser, never finer, on the others; A-27) |
 | `hm` / `hms` | M / MS | ordered mnemonic sequence / sorted mnemonic multiset (exact, not a prime product: R02 s6) |
 | `md_td`, `md_bu` | topology | BinDiff-style flow-graph MD index top-down / bottom-up, `round(md * 10**12)` (D-16); NULL when `n_bb < L-11` |
-| `extent_src` | | 0 = Ghidra function body, 1 = confirmed by a `.pdata` RUNTIME_FUNCTION with the same begin/end, 2 = conflict (flag) |
+| `extent_src` | | 0 = Ghidra function body, 1 = confirmed by a `.pdata` RUNTIME_FUNCTION with the same begin/end, 2 = conflict, also when the .pdata range holds code that the body leaves out (then with the flag `uncovered-code`, 03 s12.6) |
 `content_digest` = SHA-256 over canonical JSON of every table's rows in primary-key order (file bytes are not deterministic). Manifest `program-ir/1`:
 ```json
 {"contract":"program-ir/1","ir_key":"<64hex>","content_digest":"<64hex>","artifact_sha256":"<64hex>",

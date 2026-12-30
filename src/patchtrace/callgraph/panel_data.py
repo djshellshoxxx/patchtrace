@@ -4,21 +4,23 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from ..models import ComparisonProject
-from .contracts import GraphView, Pairing, Side
+from .contracts import GraphNode, GraphView, Pairing, Side
 from .contracts_delta import CallDelta, GraphLead
 from .delta import DeltaContext, compute_deltas, diff_types_by_match
 from .dot import render_dot
 from .export_json import GraphExport, default_name
+from .labels import split_count_suffix
 from .layout import Layout, layout_view
 from .leads import build_leads
 from .limits import GraphError
-from .project_input import ProjectInput, read_project_input
-from .query import QueryDirection, find_node, neighbourhood, partner
+from .project_input import Entry, ProjectInput, read_project_input
+from .query import QueryDirection, entry_node, neighbourhood, partner
+from .resolver import node_label
 from .snapshot import CallSnapshot, GhidriffListSource, build_snapshot
-from .text import sanitize
 from .view_model import NeighbourRow, PanelFlag, neighbour_rows
 
 Cancel = Callable[[], bool]
@@ -34,6 +36,19 @@ class GraphData:
     leads: tuple[GraphLead, ...]
     raw_missing: bool  # preserved raw output unusable: missing, unreadable, malformed or hash mismatch
     raw_absent: bool = False  # nothing wrong with the file, but no unchanged-pair data to read
+
+    @cached_property
+    def entries(self) -> dict[tuple[Side, str], Entry]:
+        """(side, match id) -> the first stored record. The GUI thread asks on every selection."""
+        found: dict[tuple[Side, str], Entry] = {}
+        for entry in self.snapshot.data.entries:
+            found.setdefault((entry.side, entry.match_id), entry)
+        return found
+
+    @cached_property
+    def recorded(self) -> frozenset[tuple[Side, str]]:
+        """(side, name) of every stored record, with the name as a node shows it."""
+        return frozenset((entry.side, node_label(entry.label)) for entry in self.snapshot.data.entries)
 
 
 @dataclass(frozen=True)
@@ -83,24 +98,43 @@ def load_from_input(data: ProjectInput, project: ComparisonProject, cancel: Canc
     return GraphData(snapshot, deltas, leads, data.raw.status == 'degraded', data.raw.status == 'absent')
 
 
-def seed_label(data: GraphData, spec: QuerySpec) -> str | None:
-    delta = next((d for d in data.deltas if d.match_id == spec.match_id), None)
-    if delta is None:
-        return None
-    return delta.newer_label if spec.side == 'newer' else delta.older_label
+def seed_entry(data: GraphData, match_id: str | None, side: Side) -> Entry | None:
+    """The stored record of a match on one side. An added or a removed function has one too, but no call change."""
+    return data.entries.get((side, match_id)) if match_id is not None else None
 
 
-def query(data: GraphData, spec: QuerySpec, cancel: Cancel) -> Neighbourhood | Failure | PanelFlag | None:
-    """Worker: the bounded neighbourhood of the seed row. None means the seed has no function on this side; a flag says
-    why it has no node: no entry that was read names it (an import has no node of its own)."""
-    label = seed_label(data, spec)
-    if label is None:
+def in_change_set(data: GraphData, match_id: str | None) -> bool:
+    return seed_entry(data, match_id, 'newer') is not None or seed_entry(data, match_id, 'older') is not None
+
+
+def why_no_focus(data: GraphData, node: GraphNode) -> PanelFlag | None:
+    """Why the view cannot be centred on a node; None when the node has a stored record of its own. The node of a name
+    that several functions have holds no record, also when some of them changed."""
+    if in_change_set(data, node.match_id):
         return None
+    split = split_count_suffix(node.label)
+    names = {node.label, split[0]} if split else {node.label}
+    return 'shared-name' if any((node.side, name) in data.recorded for name in names) else 'not-in-set'
+
+
+def _no_entry(data: GraphData, spec: QuerySpec) -> PanelFlag:
+    if not in_change_set(data, spec.match_id):
+        return 'not-in-set'
+    return 'newer-only' if spec.side == 'older' else 'older-only'
+
+
+def query(data: GraphData, spec: QuerySpec, cancel: Cancel) -> Neighbourhood | Failure | PanelFlag:
+    """Worker: the bounded neighbourhood of the seed. A flag says why there is none: the match has no function on this
+    side, or no entry that was read names it (an import has no node of its own)."""
+    entry = seed_entry(data, spec.match_id, spec.side)
+    if entry is None:
+        return _no_entry(data, spec)
+    label = node_label(entry.label)
     try:
         if (label not in data.snapshot.side(spec.side).by_label
                 and (missing := _why_empty(data.snapshot, spec, label, cancel)) != 'not-tied'):
             return missing
-        focus = find_node(data.snapshot, spec.side, label)
+        focus = entry_node(data.snapshot, spec.side, entry)
         view = neighbourhood(data.snapshot, spec.side, [focus.id], spec.direction, spec.depth,
                              NEIGHBOUR_NODES, NEIGHBOUR_EDGES, cancel)
         capped = _query_capped(data.snapshot, view)
@@ -149,7 +183,7 @@ def _named(snapshot: CallSnapshot, side: Side, label: str,
     unread: set[QueryDirection] = set()
     for number, claim in enumerate(source.claims(side, cancel), before):
         found = read if number < snapshot.claims else unread
-        found |= {d for d, name in (('in', claim.callee), ('out', claim.caller)) if sanitize(name) == label}
+        found |= {d for d, name in (('in', claim.callee), ('out', claim.caller)) if node_label(name) == label}
     return read, unread
 
 

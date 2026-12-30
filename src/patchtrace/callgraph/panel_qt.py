@@ -63,6 +63,7 @@ from .view_model import (
     FOOTER,
     NEIGHBOUR_COLUMNS,
     NO_EDGE_TEXT,
+    REFUSED_FLAGS,
     ChangesRow,
     ChangesView,
     NeighbourRow,
@@ -421,7 +422,7 @@ class CallsController(ControllerBase):
     def show_anchor(self, anchor: AnchorRef) -> NavResult:
         if anchor.kind != 'match' or self.data is None:
             return NavResult.blocked('Calls', f'it does not open {anchor.kind} links')
-        if all(d.match_id != anchor.key for d in self.data.deltas):
+        if not pd.in_change_set(self.data, anchor.key):
             return NavResult.not_found(anchor.label or anchor.key, anchor.run_id)
         self._set_seed(anchor.key, remember=True)
         return NavResult.shown()
@@ -511,7 +512,10 @@ class CallsController(ControllerBase):
         row = self.panel.changes.table_model.view_row_of(match_id)
         if row >= 0:
             self.panel.changes.selectRow(row)
+        else:  # no call change, or a hidden row: an earlier selection is another function
+            self.panel.changes.selectionModel().clear()
         self.panel.changes.selectionModel().blockSignals(False)
+        self.panel.changes.viewport().update()  # the blocked signals would have repainted it
         self._show_change_detail()
         self._query()
 
@@ -520,7 +524,7 @@ class CallsController(ControllerBase):
         if data is None or seed is None:
             return
         spec = self._spec(seed)
-        self.flags -= {'not-in-set', 'too-large', 'cancelled', *EMPTY_FLAGS}
+        self.flags -= {'newer-only', 'older-only', 'too-large', 'cancelled', *EMPTY_FLAGS, *REFUSED_FLAGS}
         self.loading = True
         self._render()
         self.tasks.submit('graph-query', lambda token, _report: pd.query(data, spec, token),
@@ -562,6 +566,8 @@ class CallsController(ControllerBase):
         panel = self.panel
         panel.neighbours.set_prepared(prepare_table(NEIGHBOUR_SPEC, NEIGHBOUR_COLS, found.rows))
         self._refresh_edges(found.focus_id)
+        if all(d.match_id != found.spec.match_id for d in self.data.deltas):
+            self._show_node_detail(found.focus_id)
         self._fill_tree(found)
         self._fill_diagram(found)
 
@@ -663,24 +669,38 @@ class CallsController(ControllerBase):
         lead = next((x for x in self.data.leads if x.match_id == self.seed), None)
         if delta is not None:
             self.panel.detail.setPlainText(copy_text(change_detail(delta, lead, self.found.view if self.found else None)))
+        else:
+            self.panel.detail.setPlainText('')  # filled by `_apply_found`; the last text is another function
 
     def _neighbour_selected(self) -> None:
         row, found = self.current_neighbour(), self.found
         if row is not None and found is not None:
-            node = next((n for n in found.view.nodes if n.id == row.node_id), None)
-            if node is not None:
-                partner_ = pd.partner(self.data.snapshot, found.spec.side, node.id)
-                self.panel.detail.setPlainText(copy_text(node_detail(node, partner_, found.view)))
+            self._show_node_detail(row.node_id)
             self._refresh_edges(row.node_id)
+        self._selection_moved()
+
+    def _selection_moved(self) -> None:
+        """An answer of Focus here was about the neighbour that was selected before."""
+        if self.found is not None and self.flags & REFUSED_FLAGS:
+            self.flags -= REFUSED_FLAGS
+            self._render()
         self._enable()
 
+    def _show_node_detail(self, node_id: str) -> None:
+        found = self.found
+        node = next((n for n in found.view.nodes if n.id == node_id), None)
+        if node is not None:
+            partner_ = pd.partner(self.data.snapshot, found.spec.side, node.id)
+            self.panel.detail.setPlainText(copy_text(node_detail(node, partner_, found.view)))
+
     def _tree_selected(self) -> None:
-        self._enable()
+        self._selection_moved()
 
     def _canvas_focused(self, node_id: str) -> None:
         row = self.panel.neighbours.table_model.view_row_of(node_id)
         if row >= 0:
             self.panel.neighbours.selectRow(row)
+        self._selection_moved()  # the centre has no row
 
     def _selected_node_id(self) -> str | None:
         tabs = self.panel.tabs.currentIndex()
@@ -733,15 +753,22 @@ class CallsController(ControllerBase):
         delta = next((d for d in self.data.deltas if row and d.match_id == row.match_id), None) if self.data else None
         if delta is not None and delta.newer_function_id:
             return delta.newer_function_id, 'newer', delta.newer_label or ''
+        if row is None and self.data is not None:
+            for side in ('newer', 'older'):
+                if (entry := pd.seed_entry(self.data, self.seed, side)) is not None:
+                    return entry.function_id, side, entry.label
         return None
 
     def focus_here(self) -> None:
-        """Re-seed on the selected neighbour when it is a changed function; otherwise say why not."""
+        """Re-seed on the selected neighbour when it has a stored record; otherwise say why not."""
         found, node_id = self.found, self._selected_node_id()
         node = next((n for n in found.view.nodes if n.id == node_id), None) if found else None
-        if node is None or node.match_id is None or self.data is None \
-                or all(d.match_id != node.match_id for d in self.data.deltas):
-            self.flags.add('not-in-set')
+        if node is None or self.data is None:
+            return
+        self.flags -= REFUSED_FLAGS
+        if (refused := pd.why_no_focus(self.data, node)) is not None:
+            self.flags.add(refused)
+        if refused is not None or node.match_id == self.seed:
             return self._render()
         self._set_seed(node.match_id, remember=True)
 
@@ -861,7 +888,8 @@ class CallsController(ControllerBase):
         buttons['export_dot'].setEnabled(self.data is not None and self.found is not None and not self.loading)
 
     def _selected_target_exists(self) -> bool:
-        return self.current_change() is not None or self._selected_node_id() is not None
+        return (self.current_change() is not None or self._selected_node_id() is not None
+                or pd.in_change_set(self.data, self.seed))
 
     # ---- state -------------------------------------------------------------------------------------
 

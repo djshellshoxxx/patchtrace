@@ -277,7 +277,10 @@ class FactsContext:
             states = dict(s0.states)
             if pair is not None:
                 states.update(C0=pair.states['C0'], C1=pair.states['C1'])
-            return dataclasses.replace(s0, states=states, row_flags=(*(pair.flags if pair else ()), 'ir-missing'))
+            if pair is None:
+                return dataclasses.replace(s0, states=states, row_flags=('ir-missing',))
+            return dataclasses.replace(s0, states=states, row_flags=(*pair.flags, 'ir-missing'), uncovered=pair.uncovered,
+                                       limits_hit=tuple(dict.fromkeys((*s0.limits_hit, *pair.limits_hit))))
         states = {**s0.states, **pair.states}
         inputs = AnchorInputs(states=states, pair=pair, canon_old=canon_old, canon_new=canon_new, bindiff_flags=flags,
                               identity=self._callee_identity, data_token=self.ir.targets.data_token)
@@ -288,7 +291,7 @@ class FactsContext:
                         limits_hit=tuple(dict.fromkeys((*s0.limits_hit, *pair.limits_hit))),
                         ir=IrEvidence(pair.positional_cfg, pair.layout_ok, pair.mask_unlocated, pseudo_unmapped,
                                       pair.trace_arg),
-                        row_flags=pair.flags)
+                        row_flags=pair.flags, uncovered=pair.uncovered)
 
     def _callee_identity(self, side: str, target: CallTarget | None) -> str | None:
         """A callee as the canonical pseudo-code writes it: the token of its matched row, else its trusted name."""

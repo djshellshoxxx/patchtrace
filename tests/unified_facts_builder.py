@@ -259,6 +259,21 @@ def e_store_s(rva, r, disp, reg):
                  FALL, f'MOV dword ptr [RSP + 0x{disp:x}],{reg}')
 
 
+def e_load_s64(rva, r, reg, disp):
+    """MOV reg64, qword ptr [RSP + disp8] without a stack reference."""
+    raw = bytes((0x48, 0x8B, 0x44 | R64[reg] << 3, 0x24)) + struct.pack('<b', disp)
+    return _insn(raw, 'f8ffc73800', [[OPT_REG, '0000380000', [['reg', reg]], []],
+                                     [OPT_DYN, '00000007ff', [['reg', 'RSP'], ['scalar', disp]], []]], 'MOV', FALL,
+                 f'MOV {reg},qword ptr [RSP + 0x{disp:x}]')
+
+
+def e_store_s64(rva, r, disp, reg):
+    raw = bytes((0x48, 0x89, 0x44 | R64[reg] << 3, 0x24)) + struct.pack('<b', disp)
+    return _insn(raw, 'f8ffc73800', [[OPT_DYN, '00000007ff', [['reg', 'RSP'], ['scalar', disp]], []],
+                                     [OPT_REG, '0000380000', [['reg', reg]], []]], 'MOV', FALL,
+                 f'MOV qword ptr [RSP + 0x{disp:x}],{reg}')
+
+
 def e_load_tab(rva, r, reg, base, index, table):
     """MOV reg32, dword ptr [base64 + index64*4 + table_rva]: an RVA-form table operand (SIB + disp32 = table RVA)."""
     target = r(table)
@@ -280,13 +295,49 @@ def e_cmov(rva, r, cc, dst, src):
                  f'CMOV{cc}', FALL, f'CMOV{cc} {dst},{src}')
 
 
+def e_push(rva, r, reg):
+    return _insn(bytes((0x50 | R64[reg],)), 'f8', [[OPT_REG, '07', [['reg', reg]], []]], 'PUSH', FALL, f'PUSH {reg}')
+
+
+def e_pop(rva, r, reg):
+    return _insn(bytes((0x58 | R64[reg],)), 'f8', [[OPT_REG, '07', [['reg', reg]], []]], 'POP', FALL, f'POP {reg}')
+
+
+def e_inc(rva, r, reg):
+    return _insn(bytes((0xFF, 0xC0 | R32[reg])), 'fff8', [[OPT_REG, '0007', [['reg', reg]], []]], 'INC', FALL,
+                 f'INC {reg}')
+
+
+def e_mov_rr64(rva, r, dst, src):
+    raw = bytes((0x48, 0x89, 0xC0 | R64[src] << 3 | R64[dst]))
+    return _insn(raw, 'f8ffc0', [[OPT_REG, '000007', [['reg', dst]], []], [OPT_REG, '000038', [['reg', src]], []]],
+                 'MOV', FALL, f'MOV {dst},{src}')
+
+
+def e_lea_rsp(rva, r, reg, disp):
+    """LEA reg64, [RSP + disp8]; the stack reference sits on the register operand (03 s12.1, fact 4)."""
+    raw = bytes((0x48, 0x8D, 0x44 | R64[reg] << 3, 0x24)) + struct.pack('<b', disp)
+    return _insn(raw, 'f8ffc73800', [[8704, '0000380000', [['reg', reg]], [['DATA', f'stack:{disp - 0x60}']]],
+                                     [OPT_DYN, '00000007ff', [['reg', 'RSP'], ['scalar', disp]], []]], 'LEA', FALL,
+                 f'LEA {reg},[RSP + 0x{disp:x}]')
+
+
+def e_lea_m(rva, r, reg, base, disp):
+    """LEA reg64, [base64 + disp8] with a base other than RSP and no reference."""
+    raw = bytes((0x48, 0x8D, 0x40 | R64[reg] << 3 | R64[base])) + struct.pack('<b', disp)
+    return _insn(raw, 'f8ffc000', [[OPT_REG, '00003800', [['reg', reg]], []],
+                                   [OPT_DYN, '000007ff', [['reg', base], ['scalar', disp]], []]], 'LEA', FALL,
+                 f'LEA {reg},[{base} + 0x{disp:x}]')
+
+
 ENCODERS = {
     'mov_rr': e_mov_rr, 'mov_ri': e_mov_ri, 'cmp_ri': e_cmp_ri, 'add_ri': e_add_ri, 'sub_ri': e_sub_ri,
     'sub_rsp': e_sub_rsp, 'add_rsp': e_add_rsp, 'test_rr': e_test_rr, 'xor_rr': e_xor_rr, 'nop': e_nop,
     'int3': e_int3, 'ret': e_ret, 'jcc': e_jcc, 'jmp': e_jmp, 'call': e_call, 'tail_call': e_tail_call,
     'call_iat': e_call_iat, 'jmp_iat': e_jmp_iat, 'call_reg': e_call_reg, 'switch_jmp': e_switch_jmp,
     'load_g': e_load_g, 'store_g': e_store_g, 'lea_g': e_lea_g, 'load_m': e_load_m, 'store_m': e_store_m,
-    'load_s': e_load_s, 'store_s': e_store_s, 'load_tab': e_load_tab, 'setcc': e_setcc, 'cmov': e_cmov,
+    'load_s': e_load_s, 'store_s': e_store_s, 'load_s64': e_load_s64, 'store_s64': e_store_s64, 'load_tab': e_load_tab, 'setcc': e_setcc, 'cmov': e_cmov,
+    'push': e_push, 'pop': e_pop, 'inc': e_inc, 'mov_rr64': e_mov_rr64, 'lea_rsp': e_lea_rsp, 'lea_m': e_lea_m,
 }
 
 

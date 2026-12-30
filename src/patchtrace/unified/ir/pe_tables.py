@@ -6,23 +6,28 @@ Malformed tables never fail the IR: the affected part is absent and a warning is
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import struct
 from array import array
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from ...artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
 from ...pe_overview import inspect_pe
+from ...pe_overview import tables as pe_image
 from ..limits import UnifiedError
 
 RUNTIME_FUNCTION_SIZE = 12
 MAX_RUNTIME_FUNCTIONS = 1_000_000
 MAX_RELOCATIONS = 4_000_000
 MAX_EH_BYTES = 4096
+MAX_LSDA_BYTES = 64 * 1024
 MAX_SCOPES = 64
 MAX_CHAIN_HOPS = 16
+MAX_OUTWARD_CALLS = 64        # calls and jumps out of a function that are stored for its uncovered code
 PAD_TOLERANCE = 15            # alignment padding between/after Ghidra's ranges that .pdata still covers
 MAX_RELOC_DIRECTORY = 32 * 1024 * 1024
 SCN_MEM_EXECUTE = 0x20000000
@@ -30,6 +35,30 @@ SCN_CNT_CODE = 0x20
 UNW_FLAG_EHANDLER, UNW_FLAG_UHANDLER, UNW_FLAG_CHAININFO = 1, 2, 4
 RELOC_ABSOLUTE, RELOC_DIR64 = 0, 10
 EH_UNAVAILABLE = '{"trunc":true,"v":1}'
+# What compilers put where nothing runs: NOP forms (alignment), and INT3 or UD2 (between functions and behind a call
+# that does not return). Possessive repeats: a run of any length is matched without backtracking state.
+_NOP = (rb'[\x66\x2e]{0,12}(?:\x90|\x0f\x1f(?:[\xc0-\xc7]|[\x00-\x03\x06\x07]|\x04\x00|\x44..|\x84.{5}'
+        rb'|[\x40-\x43\x45-\x47].|[\x05\x80-\x83\x85-\x87].{4}))')
+_NOPS = re.compile(rb'(?:' + _NOP + rb')*+', re.DOTALL)
+_FILLER = re.compile(rb'(?:\xcc|\x0f\x0b|' + _NOP + rb')*+', re.DOTALL)
+# What can name an address outside a function. The bytes are not decoded, so a constant can read like one too:
+# the ModRM of [rip + disp32]; CALL, JMP, Jcc, XBEGIN with rel32; JMP, Jcc, LOOP, JRCXZ with rel8.
+_RIP_FIELD = re.compile(rb'[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](?=(.{4}))', re.DOTALL)
+_BRANCH = re.compile(rb'(?:[\xe8\xe9]|\x0f[\x80-\x8f]|\xc7\xf8)(?=(.{4}))', re.DOTALL)
+_SHORT_BRANCH = re.compile(rb'[\xeb\x70-\x7f\xe0-\xe3](?=(.))', re.DOTALL)
+
+
+def _any_byte(matches: Callable[[int], bool]) -> bytes:
+    """The character class of the byte values that `matches` accepts."""
+    return b'[' + b''.join(re.escape(bytes([value])) for value in range(256) if matches(value)) + b']'
+
+
+# In front of a disp32 that is added to a register: a ModRM, a ModRM and a SIB (group 1), or a ModRM and a SIB without
+# a base. The SIB 24h is RSP, or R12 after one of the prefixes that can say so (REX.B, VEX, EVEX, XOP, REX2).
+_BASED = b'|'.join((_any_byte(lambda value: value >> 6 == 2 and value & 7 != 4),
+                    _any_byte(lambda value: value >> 6 == 2 and value & 7 == 4) + rb'(.)',
+                    _any_byte(lambda value: value >> 6 == 0 and value & 7 == 4) + _any_byte(lambda value: value & 7 == 5)))
+_MAY_BE_R12 = re.compile(rb'[\x41\x43\x45\x47\x49\x4b\x4d\x4f\x62\x8f\xc4\xd5]')
 
 
 @dataclass(frozen=True)
@@ -48,6 +77,22 @@ class Primary:
     chunks: list[tuple[int, int]] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class Uncovered:
+    """Bytes inside a function's .pdata range that its body leaves out and that are no filler. `raw` is the digest of
+    the bytes as the file holds them; it is kept only when `digest` is another one (jump table entries).
+    `imports` is the digest of the imports whose slots the bytes refer to, None when they refer to none that
+    is known. `at` is the digest of where in the function the bytes lie. `calls` are the (offset from the
+    function entry, target RVA) of the direct calls and jumps out of the function, None when the bytes may use
+    another address outside it."""
+    size: int
+    digest: str | None      # None: the bytes could not be read
+    raw: str | None = None
+    imports: str | None = None
+    at: str | None = None
+    calls: list[tuple[int, int]] | None = None
+
+
 def _coalesce(pairs: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     for begin, end in sorted(pairs):
@@ -58,6 +103,78 @@ def _coalesce(pairs: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
     return out
 
 
+def _gaps(wanted: Sequence[tuple[int, int]], got: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The parts of the `wanted` spans that no `got` span covers (both coalesced and sorted)."""
+    out, first = [], 0
+    for begin, end in wanted:
+        while first < len(got) and got[first][1] <= begin:
+            first += 1
+        cursor, index = begin, first
+        while index < len(got) and got[index][0] < end:
+            if got[index][0] > cursor:
+                out.append((cursor, got[index][0]))
+            cursor = max(cursor, got[index][1])
+            index += 1
+        if cursor < end:
+            out.append((cursor, end))
+    return out
+
+
+def _table_entries(data: bytes, low: int, table_reads: Sequence[int], jump_targets: frozenset[int],
+                   landings: Sequence[int]) -> list[int]:
+    """Offsets of the jump table entries in `data` (the bytes at RVA `low`): the values that follow each other from an
+    address the code reads as a table (`table_reads`, sorted), up to the first one that no computed jump leads to. Any
+    other value may be a constant, also when it equals the RVA of a block. A handler ends a table."""
+    out, end, high = [], low, low + len(data)
+    for start in table_reads[bisect_left(table_reads, low):bisect_left(table_reads, high)]:
+        if start < end:
+            continue                        # inside the table before it
+        stop = min((rva for rva in landings if start <= rva < high), default=high)
+        end = start
+        while end + 4 <= stop and struct.unpack_from('<I', data, end - low)[0] in jump_targets:
+            out.append(end - low)
+            end += 4
+    return out
+
+
+def _any_in(rvas: Sequence[int], low: int, high: int) -> bool:
+    """Whether one of the sorted `rvas` lies in [low, high)."""
+    index = bisect_left(rvas, low)
+    return index < len(rvas) and rvas[index] < high
+
+
+def _holds(spans: Sequence[tuple[int, int]], rva: int) -> bool:
+    """Whether one of the coalesced `spans` contains `rva`."""
+    index = bisect_right(spans, rva, key=lambda span: span[0]) - 1
+    return index >= 0 and rva < spans[index][1]
+
+
+def _values(data: bytes, low: int, high: int, before: bytes = b'', after: bytes = b'') -> Iterator[tuple[re.Match, int]]:
+    """The 32-bit values from `low` to `high` at any offset of `data`, between what the patterns match."""
+    if low > high:
+        return iter(())
+    top = re.escape(bytes([low >> 24])) + b'-' + re.escape(bytes([high >> 24]))
+    found = re.finditer(b'(?=(?:' + before + b')(?P<value>.{3}[' + top + b'])' + after + b')', data, re.DOTALL)
+    return ((match, value) for match in found if low <= (value := struct.unpack('<I', match['value'])[0]) <= high)
+
+
+def _slot_references(data: bytes, low: int, slots: Mapping[int, str]) -> Iterator[tuple[int, str]]:
+    """(offset, import) of what reads like a RIP-relative reference to an import slot in `data` (the bytes at RVA
+    `low`)."""
+    found = ((match.start(), low + match.start() + 5 + struct.unpack('<i', match[1])[0])
+             for match in _RIP_FIELD.finditer(data))
+    return ((offset, slots[target]) for offset, target in found if target in slots)
+
+
+def _relative_entries(data: bytes, entries: Sequence[int], entry: int) -> bytes:
+    """`data` with the image-relative addresses at `entries` made relative to the function entry, and where they are:
+    without the offsets a rewritten value could equal another value that the file really holds."""
+    out = bytearray(data)
+    for offset in entries:
+        struct.pack_into('<I', out, offset, struct.unpack_from('<I', data, offset)[0] - entry & 0xFFFFFFFF)
+    return bytes(out) + struct.pack(f'<{len(entries) + 1}I', len(entries), *entries)
+
+
 @dataclass
 class PeTables:
     """Everything the ingest needs from the PE. Tests may build one directly (`eh` filled, no reader)."""
@@ -65,10 +182,14 @@ class PeTables:
     size_of_image: int
     sections: tuple[Section, ...] = ()
     primaries: dict[int, Primary] = field(default_factory=dict)
-    relocs: array = field(default_factory=lambda: array('I'))
+    relocs: array = field(default_factory=lambda: array('I'))          # DIR64
+    other_relocs: array = field(default_factory=lambda: array('I'))    # any other type, for `uncovered` only
     warnings: list[str] = field(default_factory=list)
     eh: dict[int, str | None] = field(default_factory=dict)
     eh_loader: Callable[[Primary], str | None] | None = None
+    code_loader: Callable[[int, int], bytes | None] | None = None      # (rva, length) -> the bytes of the file
+    slot_loader: Callable[[], Mapping[int, str]] | None = None      # RVA of an import slot -> `<dll>!<name>`
+    _slots: Mapping[int, str] | None = field(default=None, init=False, repr=False)
     _starts: list[int] = field(default_factory=list, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -86,11 +207,11 @@ class PeTables:
         return bool(section and section.executable)
 
     def reloc_in(self, low: int, high: int) -> bool:
-        index = bisect_left(self.relocs, low)
-        return index < len(self.relocs) and self.relocs[index] < high
+        return _any_in(self.relocs, low, high)
 
     def extent(self, entry: int, ranges: Sequence[Sequence[int]]) -> int:
-        """`fn.extent_src`: 1 pdata-confirmed, 2 conflict, 0 unknown (03 s12.6).
+        """`fn.extent_src` from the ranges alone: 1 pdata-confirmed, 2 conflict, 0 unknown (03 s12.6). Ingest also
+        stores 2 when `uncovered` finds code in a gap.
 
         Confirmed = every Ghidra range lies inside the union of the primary and chained RUNTIME_FUNCTIONs, each
         pdata component starts exactly where a Ghidra range starts, and the bytes of a component that Ghidra does
@@ -115,6 +236,114 @@ class PeTables:
             if end - cursor > PAD_TOLERANCE:
                 return 2
         return 1 if not remaining else 2
+
+    def uncovered(self, entry: int, ranges: Sequence[Sequence[int]],
+                  table_reads: frozenset[int] = frozenset(),
+                  jump_targets: frozenset[int] = frozenset()) -> Uncovered | None:
+        """The bytes of the function's .pdata components that `ranges` leave out, or None when all of them are filler
+        (03 s12.6). A body follows flow, so a block that only a scope table names is missing from it.
+
+        Filler is NOP, INT3 and UD2. Filler that stops counts as code where a scope record of the function lands on
+        it: an `__except` block may be a single trap. `table_reads` are the RVAs that a load of 4-byte elements by
+        index names and `jump_targets` the blocks that a computed jump of the function reaches: the entries of a jump
+        table enter `digest` relative to the function entry, because they move with the function. The same
+        bytes can reach another import, function or datum, so what they refer to is stored beside them."""
+        primary = self.primaries.get(entry)
+        if primary is None or self.code_loader is None:
+            return None
+        wanted = _coalesce([(primary.begin, primary.end), *primary.chunks])
+        got = _coalesce([(start, start + length) for start, length in ranges])
+        gaps = _gaps(wanted, got)
+        landings = self._scope_landings(primary) if gaps else []
+        reads = sorted(table_reads) if gaps else []
+        size, readable, has_entries, raw, relative = 0, True, False, hashlib.sha256(), hashlib.sha256()
+        imports, places, has_imports = hashlib.sha256(), hashlib.sha256(), False
+        calls: list[tuple[int, int]] | None = []
+        for number, (low, high) in enumerate(gaps):
+            data = self.code_loader(low, high - low)
+            if data is not None and _FILLER.fullmatch(data) and all(
+                    _NOPS.fullmatch(data, rva - low) for rva in landings if low <= rva < high):
+                continue
+            size += high - low
+            if data is None:
+                readable = False
+                continue
+            entries = _table_entries(data, low, reads, jump_targets, landings)
+            has_entries = has_entries or bool(entries)
+            places.update(struct.pack('<q', low - entry))
+            for start, stop in _gaps([(0, len(data))], [(offset, offset + 4) for offset in entries]):
+                code, rva = data[start:stop], low + start               # no instruction reaches into a table
+                for offset, name in _slot_references(code, rva, self._import_slots()):
+                    imports.update(f'{number} {start + offset} {name!a}\n'.encode())
+                    has_imports = True
+                found = None if calls is None else self._outward_calls(code, rva, wanted)
+                calls = None if found is None or len(calls) + len(found) > MAX_OUTWARD_CALLS else [
+                    *calls, *((site - entry, target) for site, target in found)]
+            for digest, content in ((raw, data), (relative, _relative_entries(data, entries, entry))):
+                digest.update(struct.pack('<I', len(data)))
+                digest.update(content)
+        if not size or not readable:
+            return Uncovered(size, None) if size else None
+        plain = raw.hexdigest()[:32]
+        used, at = imports.hexdigest()[:32] if has_imports else None, places.hexdigest()[:32]
+        if has_entries:
+            return Uncovered(size, relative.hexdigest()[:32], plain, used, at, calls)
+        return Uncovered(size, plain, None, used, at, calls)
+
+    def _outward_calls(self, data: bytes, low: int,
+                       own: Sequence[tuple[int, int]]) -> list[tuple[int, int]] | None:
+        """(RVA, target RVA) of what reads like a relative call or jump out of the spans `own` in `data` (the
+        bytes at RVA `low`). None for too many of them, and when the bytes may use an outside address in a way that
+        no function target shows. What lies there in the other build cannot be told from here."""
+        if self._uses_other_address(data, low, own):
+            return None
+        found: list[tuple[int, int]] = []
+        for pattern, form in ((_BRANCH, '<i'), (_SHORT_BRANCH, '<b')):
+            for match in pattern.finditer(data):
+                target = low + match.end(1) + struct.unpack(form, match[1])[0]
+                if 0 <= target < self.size_of_image and not _holds(own, target):
+                    found.append((low + match.start(), target))
+                    if len(found) > MAX_OUTWARD_CALLS:
+                        return None
+        return found
+
+    def _uses_other_address(self, data: bytes, low: int, own: Sequence[tuple[int, int]]) -> bool:
+        """Whether something in the bytes reads like an absolute address, a RIP-relative operand other than an import
+        slot, or the RVA of an outside place that is added to a register."""
+        if self._absolute_in(data) or 'reloc-unreadable' in self.warnings or any(
+                _any_in(relocs, low - 7, low + len(data)) for relocs in (self.relocs, self.other_relocs)):
+            return True
+        slots = self._import_slots()
+        for match in _RIP_FIELD.finditer(data):
+            target = low + match.start() + 5 + struct.unpack('<i', match[1])[0]
+            # An immediate of up to 4 bytes can follow the displacement and moves the real target up.
+            if (target not in slots and -4 <= target < self.size_of_image
+                    and not (_holds(own, target) and _holds(own, target + 4))):
+                return True
+        first = self._starts[0] if self._starts else 0
+        return any(not _holds(own, target)
+                   and (match[1] != b'\x24' or _MAY_BE_R12.search(data, max(match.start() - 5, 0), match.start()))
+                   for match, target in _values(data, first, self.size_of_image - 1, before=_BASED))
+
+    def _absolute_in(self, data: bytes) -> bool:
+        """Whether 8 bytes at any offset read like an address of the image as linked. 4 bytes do where an instruction
+        can extend them to one: in an image in the lowest 4 GiB or the highest."""
+        first, last = self.image_base, min(self.image_base + self.size_of_image, 1 << 64) - 1
+        for upper in {first >> 32, last >> 32}:
+            low, high = max(first, upper << 32) & 0xFFFFFFFF, min(last, upper << 32 | 0xFFFFFFFF) & 0xFFFFFFFF
+            after = b'' if upper in (0, 0xFFFFFFFF) else re.escape(struct.pack('<I', upper))
+            if next(_values(data, low, high, after=after), None):
+                return True
+        return False
+
+    def _import_slots(self) -> Mapping[int, str]:
+        if self._slots is None:
+            self._slots = self.slot_loader() if self.slot_loader is not None else {}
+        return self._slots
+
+    def _scope_landings(self, primary: Primary) -> list[int]:
+        scopes = json.loads(self.eh_for(primary.begin) or '{}').get('scopes') or ()
+        return [primary.begin + target for _begin, _end, _filter, target in scopes if target]
 
     def eh_for(self, entry: int) -> str | None:
         if entry in self.eh:
@@ -241,8 +470,9 @@ def _resolve_chains(rva_reader: _Rva, entries: list[tuple[int, int, int]], table
         primary.chunks.append((by_begin[begin][0], by_begin[begin][1]))
 
 
-def _eh_signature(rva_reader: _Rva, primary: Primary) -> str | None:
-    """Normalised UNWIND_INFO of a primary entry (03 s12.6); scope begin/end/target are function-relative."""
+def _eh_signature(rva_reader: _Rva, primary: Primary, ends: Sequence[int] = ()) -> str | None:
+    """Normalised UNWIND_INFO of a primary entry (03 s12.6); scope begin/end/target are function-relative. `ends`
+    are the sorted RVAs at which handler data must stop: the unwind records and the ends of the sections."""
     header = _unwind_header(rva_reader, primary.unwind)
     if header is None:
         return EH_UNAVAILABLE
@@ -276,6 +506,15 @@ def _eh_signature(rva_reader: _Rva, primary: Primary) -> str | None:
                     document['scopes'] = [[begin - primary.begin, end - primary.begin, filt,
                                            target - primary.begin if target else 0]
                                           for begin, end, filt, target in struct.iter_unpack('<IIII', table)]
+        if document['scopes'] is None and rva_reader.read(tail + 4, 1) == b'\xff':
+            # An exception table of GCC or LLVM (no base for its landing pads). Its call-site table says which code
+            # of the function leads to which landing pad. It is compared as a whole, never read.
+            index = bisect_right(ends, tail + 4)
+            length = ends[index] - tail - 4 if index < len(ends) else 0
+            table = rva_reader.read(tail + 4, length) if 0 < length <= MAX_LSDA_BYTES else None
+            if table is None:
+                return EH_UNAVAILABLE
+            document['lsda'] = hashlib.sha256(table).hexdigest()[:32]
     text = json.dumps(document, sort_keys=True, separators=(',', ':'))
     return text if len(text) <= MAX_EH_BYTES else EH_UNAVAILABLE
 
@@ -301,6 +540,7 @@ def _read_relocations(rva_reader: _Rva, directory, size_of_image: int, tables: P
         tables.warnings.append('reloc-unreadable')
         return
     found: list[int] = []
+    others: list[int] = []
     seen_types: set[int] = set()
     position = 0
     while position + 8 <= len(data):
@@ -318,16 +558,25 @@ def _read_relocations(rva_reader: _Rva, directory, size_of_image: int, tables: P
                 if kind not in seen_types:
                     seen_types.add(kind)
                     tables.warnings.append(f'reloc-type-{kind}')
-                continue
-            if page + offset >= size_of_image:
-                if 'reloc-out-of-image' not in tables.warnings:
-                    tables.warnings.append('reloc-out-of-image')
-                continue
-            found.append(page + offset)
-            if len(found) > MAX_RELOCATIONS:
+                if page + offset < size_of_image:
+                    others.append(page + offset)
+            elif page + offset < size_of_image:
+                found.append(page + offset)
+            elif 'reloc-out-of-image' not in tables.warnings:
+                tables.warnings.append('reloc-out-of-image')
+            if len(found) + len(others) > MAX_RELOCATIONS:
                 raise _limit('The image holds more base relocations than the cap', 'reloc-cap')
         position += size
-    tables.relocs = array('I', sorted(found))
+    tables.relocs, tables.other_relocs = array('I', sorted(found)), array('I', sorted(others))
+
+
+def _import_slots(reader: VerifiedArtifactReader, overview) -> dict[int, str]:
+    """RVA of an import slot -> `<dll lower case>!<name>`; empty when the import table cannot be read in full."""
+    try:
+        slots = pe_image.PeTables(reader, overview).import_slots()
+    except pe_image.PeTableError:
+        return {}
+    return {rva: f'{dll.lower()}!{name}' for rva, (dll, name) in slots.items()}
 
 
 def read_pe_tables(reader: VerifiedArtifactReader) -> PeTables:
@@ -342,6 +591,9 @@ def read_pe_tables(reader: VerifiedArtifactReader) -> PeTables:
     entries = _read_runtime_functions(rva_reader, overview.directory('Exception'), sections, tables)
     if entries:
         _resolve_chains(rva_reader, entries, tables)
-        tables.eh_loader = lambda primary: _eh_signature(rva_reader, primary)
+        ends = sorted({unwind for _begin, _end, unwind in entries} | {section.end for section in sections})
+        tables.eh_loader = lambda primary: _eh_signature(rva_reader, primary, ends)
+        tables.code_loader = rva_reader.read
+        tables.slot_loader = lambda: _import_slots(reader, overview)
     _read_relocations(rva_reader, overview.directory('BaseReloc'), overview.size_of_image, tables)
     return tables

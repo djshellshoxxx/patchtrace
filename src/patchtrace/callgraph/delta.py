@@ -3,14 +3,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from ..models import ComparisonProject
 from .apis import api_hits
 from .contracts import GraphNode, Pairing, Side
 from .contracts_delta import MAX_CHANGES, ApiHintPort, CallDelta, CalleeChange, ChangeClass, Downgrade
+from .labels import is_default_name
 from .limits import CANCEL_CLAIM_INTERVAL, CancelCheck, GraphError
 from .noise import DEFAULT_HUBS, HubRegistry, hub_flags
-from .project_input import Entry
+from .project_input import SHARED_NAME, Entry
+from .resolver import node_label
 from .snapshot import CallSnapshot
 from .text import sanitize
 
@@ -18,6 +21,7 @@ _ORDER: dict[str, int] = {c: i for i, c in enumerate(
     ('call-to-new-function', 'added-call', 'removed-call', 'callee-deleted', 'cannot-determine', 'same-link'))}
 _NEW_CLASSES = frozenset({'added-call', 'call-to-new-function'})
 _NOTE = 'only distinct callees are compared: call counts, order and call sites are not known'
+_SHARED_NOTE = 'a listed name can mean several functions; a call to another one of them would not show'
 
 
 @dataclass(frozen=True)
@@ -39,15 +43,31 @@ def diff_types_by_match(project: ComparisonProject) -> dict[str, tuple[str, ...]
     return found
 
 
-def lookup(snap: CallSnapshot, side: Side, label: str) -> tuple[int, GraphNode] | None:
-    """The unique node of a raw label (same encoding rule as the resolver); ambiguous labels have none."""
+class _Pair(NamedTuple):
+    """One modified pair under comparison: the records whose call lists are compared."""
+    snap: CallSnapshot
+    ctx: DeltaContext
+    older: Entry
+    newer: Entry
+
+    def caller(self, side: Side) -> str:
+        return (self.older if side == 'older' else self.newer).label
+
+
+def lookup(snap: CallSnapshot, side: Side, label: str, caller: str | None = None) -> tuple[int, GraphNode] | None:
+    """The unique node of a raw label (same encoding rule as the resolver); ambiguous labels have none. A name that
+    several functions can have may have two nodes: the one of its record, or the other one when `caller` is not tied
+    to the record."""
     graph = snap.side(side)
-    positions = graph.by_label.get(sanitize(label.encode('utf-8', 'backslashreplace').decode('utf-8')), ())
+    positions = graph.by_label.get(node_label(label), ())
+    if len(positions) > 1 and snap.pairs.names.has(side, label):
+        tied = caller is None or snap.pairs.names.ties_callee(side, label, caller)
+        positions = tuple(p for p in positions if (graph.nodes[p].kind != 'ambiguous') == tied)
     return (positions[0], graph.nodes[positions[0]]) if len(positions) == 1 else None
 
 
-def _flags(snap: CallSnapshot, ctx: DeltaContext, side: Side, label: str, found: tuple[int, GraphNode] | None,
-           pairing: Pairing, cls: ChangeClass) -> tuple[str, ...]:
+def _flags(pair: _Pair, side: Side, label: str, found: tuple[int, GraphNode] | None, pairing: Pairing,
+           cls: ChangeClass) -> tuple[str, ...]:
     flags: list[str] = ['inferred'] if pairing.inferred else []
     if found is None:
         return tuple(flags)
@@ -58,19 +78,28 @@ def _flags(snap: CallSnapshot, ctx: DeltaContext, side: Side, label: str, found:
             flags.append('newly-imported')
     if 'thunk-suspect' in node.flags:
         flags.append('thunk-suspect')
-    flags.extend(hub_flags(ctx.registry, label, snap.side(side).graph.in_degree(position)))
+    fan_in = pair.snap.side(side).graph.in_degree(position) if _one_function(pair, label, node) else 0
+    flags.extend(hub_flags(pair.ctx.registry, label, fan_in))
     return tuple(flags)
 
 
-def _change(snap: CallSnapshot, ctx: DeltaContext, cls: ChangeClass, older: str | None, newer: str | None,
-            pairing: Pairing, reason: str = '') -> CalleeChange:
-    old_found = lookup(snap, 'older', older) if older is not None else None
-    new_found = lookup(snap, 'newer', newer) if newer is not None else None
+def _one_function(pair: _Pair, label: str, node: GraphNode) -> bool:
+    """Whether the callers of a node are those of one function. A node stands for a name, so it can hold the callers
+    of several functions; then their sum makes none of them a hub."""
+    if node.kind == 'external' or is_default_name(label):
+        return True
+    return node.kind in {'function', 'paired-unchanged'} and not pair.snap.pairs.names.unknown(label)
+
+
+def _change(pair: _Pair, cls: ChangeClass, older: str | None, newer: str | None, pairing: Pairing,
+            reason: str = '') -> CalleeChange:
+    old_found = lookup(pair.snap, 'older', older, pair.caller('older')) if older is not None else None
+    new_found = lookup(pair.snap, 'newer', newer, pair.caller('newer')) if newer is not None else None
     side: Side = 'newer' if newer is not None else 'older'
     label, found = (newer, new_found) if newer is not None else (older, old_found)
     assert label is not None
-    flags = _flags(snap, ctx, side, label, found, pairing, cls)
-    hits = api_hits(ctx.hints, label) if found is not None and found[1].kind == 'external' and cls != 'same-link' else ()
+    flags = _flags(pair, side, label, found, pairing, cls)
+    hits = api_hits(pair.ctx.hints, label) if found is not None and found[1].kind == 'external' and cls != 'same-link' else ()
     return CalleeChange(
         cls=cls, older_label=sanitize(older) if older is not None else None,
         newer_label=sanitize(newer) if newer is not None else None,
@@ -78,45 +107,74 @@ def _change(snap: CallSnapshot, ctx: DeltaContext, cls: ChangeClass, older: str 
         pairing=pairing, flags=(*flags, 'api-hint') if hits else flags, api=hits, reason=sanitize(reason, 200))
 
 
-def _why(pairing: Pairing) -> str:
-    return {'many': 'the callee pairs with several functions',
-            'contested': 'engines disagree on the pairing'}.get(pairing.kind, 'no pairing was found for this callee')
+def _doubt(pair: _Pair, side: Side, label: str, pairing: Pairing) -> str:
+    """Why the function that a call list names `label` has no counterpart that can be named."""
+    names = pair.snap.pairs.names
+    told = {'many': 'the callee pairs with several functions', 'contested': 'engines disagree on the pairing'}
+    if names.several(side, label) and not (pairing.kind in told and names.has(side, label)
+                                           and names.ties_callee(side, label, pair.caller(side))):
+        return SHARED_NAME
+    return told.get(pairing.kind, 'no pairing was found for this callee')
 
 
-def _old_changes(snap: CallSnapshot, ctx: DeltaContext, old: list[str], new: set[str],
-                 covered: set[str]) -> list[CalleeChange]:
+def _undetermined(pair: _Pair, side: Side, label: str, pairing: Pairing) -> CalleeChange:
+    labels = (label, None) if side == 'older' else (None, label)
+    return _change(pair, 'cannot-determine', *labels, pairing, _doubt(pair, side, label, pairing))
+
+
+def _old_changes(pair: _Pair, old: list[str], new: set[str], covered: set[str]) -> list[CalleeChange]:
     out = []
     for label in old:
-        pairing = snap.pairs.partner('older', label)
+        pairing = pair.snap.pairs.callee('older', pair.older.label, label)
         if pairing.kind in {'one', 'many'}:
             covered.update(pairing.partners)
         if pairing.kind == 'one':
             partner = pairing.partners[0]
-            out.append(_change(snap, ctx, 'same-link', label, partner, pairing) if partner in new
-                       else _change(snap, ctx, 'removed-call', label, None, pairing))
+            if partner not in new:
+                out.append(_change(pair, 'removed-call', label, None, pairing))
+                continue
+            # The newer list can name another function that way: a link is a pair that both ends agree on.
+            back = pair.snap.pairs.callee('newer', pair.newer.label, partner)
+            if back.kind == 'one' and back.partners == (label,):
+                out.append(_change(pair, 'same-link', label, partner, pairing))
+            else:
+                why = _doubt(pair, 'newer', partner, back)
+                out.append(_change(pair, 'cannot-determine', label, partner, pairing, why))
         elif pairing.kind == 'removed':
-            out.append(_change(snap, ctx, 'callee-deleted', label, None, pairing))
+            out.append(_change(pair, 'callee-deleted', label, None, pairing))
         else:
-            out.append(_change(snap, ctx, 'cannot-determine', label, None, pairing, _why(pairing)))
+            out.append(_undetermined(pair, 'older', label, pairing))
     return out
 
 
-def _new_changes(snap: CallSnapshot, ctx: DeltaContext, new: list[str], covered: set[str]) -> list[CalleeChange]:
-    out = []
+def _new_changes(pair: _Pair, old: set[str], new: list[str], covered: set[str]) -> list[CalleeChange]:
+    out, pairs = [], pair.snap.pairs
     for label in new:
         if label in covered:
             continue
-        pairing = snap.pairs.partner('newer', label)
+        pairing = pairs.callee('newer', pair.newer.label, label)
         if pairing.kind == 'one':
-            out.append(_change(snap, ctx, 'added-call', pairing.partners[0], label, pairing))
+            partner = pairing.partners[0]
+            if partner in old:  # the older list may name this very function
+                why = _doubt(pair, 'older', partner, pairs.callee('older', pair.older.label, partner))
+                out.append(_change(pair, 'cannot-determine', partner, label, pairing, why))
+            else:
+                out.append(_change(pair, 'added-call', partner, label, pairing))
         elif pairing.kind == 'added':
-            found = lookup(snap, 'newer', label)
+            found = lookup(pair.snap, 'newer', label)
             external = found is not None and found[1].kind == 'external'
-            out.append(_change(snap, ctx, 'added-call' if external else 'call-to-new-function', None, label,
-                               pairing))
+            out.append(_change(pair, 'added-call' if external else 'call-to-new-function', None, label, pairing))
         else:
-            out.append(_change(snap, ctx, 'cannot-determine', None, label, pairing, _why(pairing)))
+            out.append(_undetermined(pair, 'newer', label, pairing))
     return out
+
+
+def _shares_names(pair: _Pair) -> bool:
+    """Whether a compared name can mean several functions. The name is compared once, however many of them are
+    called, so nothing says that the calls are the same or that only some of them changed."""
+    names = pair.snap.pairs.names
+    lists: tuple[tuple[Side, Entry], ...] = (('older', pair.older), ('newer', pair.newer))
+    return any(names.several(side, label) or names.unknown(label) for side, entry in lists for label in entry.callees)
 
 
 def _downgrade(changes: list[CalleeChange], diff_types: tuple[str, ...]) -> Downgrade:
@@ -145,13 +203,15 @@ def _delta(snap: CallSnapshot, ctx: DeltaContext, match_id: str, older: list[Ent
     if not (old.callees or new.callees or old.callers or new.callers):
         return CallDelta(state='unavailable', limitations=('no call lists are stored for this pair',), **base)
     covered: set[str] = set()
-    new_set = set(new.callees)
-    changes = _old_changes(snap, ctx, sorted(set(old.callees)), new_set, covered)
-    changes += _new_changes(snap, ctx, sorted(new_set), covered)
+    old_set, new_set, pair = set(old.callees), set(new.callees), _Pair(snap, ctx, old, new)
+    changes = _old_changes(pair, sorted(old_set), new_set, covered)
+    changes += _new_changes(pair, old_set, sorted(new_set), covered)
+    shared = _shares_names(pair)
+    downgrade = 'none' if shared else _downgrade(changes, types)
     ordered = sorted(changes, key=lambda c: (_ORDER[c.cls], c.newer_label or '', c.older_label or ''))
     return CallDelta(
-        state='compared', downgrade=_downgrade(changes, types), changes=tuple(ordered[:MAX_CHANGES]),
-        omitted=max(0, len(ordered) - MAX_CHANGES), limitations=(_NOTE,),
+        state='compared', downgrade=downgrade, changes=tuple(ordered[:MAX_CHANGES]),
+        omitted=max(0, len(ordered) - MAX_CHANGES), limitations=(_NOTE, _SHARED_NOTE) if shared else (_NOTE,),
         callers_listed_older=len(set(old.callers)), callers_listed_newer=len(set(new.callers)), **base)
 
 

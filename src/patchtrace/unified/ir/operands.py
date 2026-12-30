@@ -8,6 +8,8 @@ masked, and an unlocated `address` operand marks the function `mask-unlocated`.
 """
 from __future__ import annotations
 
+import json
+from collections.abc import Iterable
 from typing import NamedTuple, Protocol
 
 # Ghidra 12.0.4 OperandType flags (the extractor script compares its complete table with the live class).
@@ -19,7 +21,11 @@ OPTYPE_DYNAMIC = 0x400000
 
 VK_REGISTER, VK_SCALAR, VK_MEMORY, VK_STACK, VK_ADDRESS = range(5)
 VKIND_NAMES = ('register', 'scalar', 'memory', 'stack', 'address')
-FRAME_REGISTERS = frozenset({'RSP', 'RBP', 'ESP', 'EBP', 'SP', 'BP'})
+STACK_POINTERS = frozenset({'RSP', 'ESP', 'SP'})
+BASE_POINTERS = frozenset({'RBP', 'EBP', 'BP'})     # frame registers only where `base_pointer_is_frame` says so
+_WIDE = {f'E{name}': f'R{name}' for name in ('AX', 'BX', 'CX', 'DX', 'SI', 'DI', 'SP', 'BP')} | {
+    f'R{number}D': f'R{number}' for number in range(8, 16)}         # a write to EAX replaces RAX
+UNWIND_RBP = 5                                      # UNWIND_INFO.FrameRegister
 FIELD_LENGTHS = (1, 2, 4, 8)
 
 STATE_NONE = 'none'            # no field is needed or possible (register operand)
@@ -85,9 +91,65 @@ def locate_field(mask: bytes | None, imask: bytes | None, raw: bytes, dynamic: b
     return STATE_UNLOCATED, None, None
 
 
+def _names_frame(eh: str | None) -> bool:
+    try:
+        frame = json.loads(eh or '{}').get('frame') or (0, 0)
+    except ValueError:              # a signature that EH-EQ reads as `unavailable` names nothing
+        return False
+    return frame[0] == UNWIND_RBP
+
+
+def _registers(op) -> tuple[bool, list[str]]:
+    """(the operand addresses memory, its registers under their 64-bit names)."""
+    names = [value.upper() for kind, value in op.objs if kind == 'reg']
+    return bool(op.optype & OPTYPE_DYNAMIC), [_WIDE.get(name, name) for name in names]
+
+
+def base_pointer_is_frame(eh: str | None, insns: Iterable) -> bool:
+    """Whether RBP addresses the stack frame in this function (03 s6). Most x64 functions use it as an ordinary
+    register, so this needs evidence: the unwind data name it as the frame register, or the code sets it from the stack
+    pointer, directly or through a copy made before the first branch or call (`MOV RAX,RSP` .. `LEA RBP,[RAX + n]`).
+    A handler block that is a function of its own gets the frame of its parent in RDX: it stores RDX to its home slot
+    first, or pushes RBP and no other register, and then sets RBP from RDX. One answer covers the whole function, also
+    one that uses RBP both ways (known limit, 03 s12.4)."""
+    if _names_frame(eh):
+        return True
+    copies: set[str] = set()                   # registers that still hold the stack pointer
+    pushed: list[str] = []
+    prologue, homed = True, False
+    for number, insn in enumerate(insns):
+        if insn.flow != 'FALL_THROUGH':
+            prologue = False
+            copies.clear()
+            continue
+        operands = [_registers(op) for op in insn.ops]
+        if not operands or not operands[0][1]:
+            continue
+        (to_memory, target), (from_memory, source) = operands[0], operands[1] if len(operands) > 1 else (False, [])
+        if insn.mnem == 'PUSH':
+            pushed.append(target[0])
+            continue
+        if to_memory:
+            homed = homed or (number == 0 and insn.mnem == 'MOV' and target == ['RSP'] and source == ['RDX'])
+            continue
+        # The value of a register (MOV r,r) or an address built from one (LEA r,[r + n]); a load is neither.
+        origin = source[0] if source and insn.mnem == ('LEA' if from_memory else 'MOV') else None
+        of_stack = origin == 'RSP' or origin in copies
+        if target[0] == 'RBP':
+            of_parent = prologue and origin == 'RDX' and pushed[:1] == ['RBP'] and (homed or len(pushed) == 1)
+            if of_stack or of_parent:
+                return True
+        elif of_stack and prologue and target[0] != 'RSP':
+            copies.add(target[0])
+        elif insn.mnem not in ('CMP', 'TEST'):
+            copies.discard(target[0])
+    return False
+
+
 def classify_operand(rva: int, length: int, raw: bytes, imask: bytes | None, optype: int, omask: bytes | None,
-                     objs: list, refs: list, image: ImageView) -> OperandFacts:
-    """Type one operand and locate its field. `objs` = [(kind, value)], `refs` = [(reftype, target-text)]."""
+                     objs: list, refs: list, image: ImageView, *, rbp_frame: bool) -> OperandFacts:
+    """Type one operand and locate its field. `objs` = [(kind, value)], `refs` = [(reftype, target-text)];
+    `rbp_frame` is `base_pointer_is_frame` of the function."""
     regs = tuple(value for kind, value in objs if kind == 'reg')
     scalars = [value for kind, value in objs if kind == 'scalar']
     addr_objs = [value for kind, value in objs if kind == 'addr' and value is not None]
@@ -99,7 +161,8 @@ def classify_operand(rva: int, length: int, raw: bytes, imask: bytes | None, opt
     positive = bool(image_refs or imports or (addr_objs and optype & OPTYPE_ADDRESS))
     if positive:
         vkind = VK_ADDRESS
-    elif stack_refs or (dynamic and regs and regs[0].upper() in FRAME_REGISTERS):
+    elif stack_refs or (dynamic and regs and (regs[0].upper() in STACK_POINTERS
+                                              or (rbp_frame and regs[0].upper() in BASE_POINTERS))):
         vkind = VK_STACK
     elif dynamic:
         vkind = VK_MEMORY

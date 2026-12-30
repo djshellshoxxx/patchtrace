@@ -101,7 +101,7 @@ def load_contexts(store: EnrichmentStore) -> tuple[tuple[Recorded, ...], tuple[s
     warnings: list[str] = []
 
     def damaged(row_id: str) -> None:
-        warnings.append(f'KEV row {clean_text(row_id, 40)} failed its integrity hash; skipped')
+        warnings.append(f'KEV row {clean_text(row_id, 40)} failed its integrity hash or cannot be read; skipped')
 
     try:
         entries = store.entries(KIND, on_corrupt=damaged)

@@ -71,6 +71,32 @@ warning follows it. The loading, cancelled, error and stale states keep their ow
 When only the Changes table is capped, the text names that table and its own
 counts (E18), not the neighbours.
 
+### A function of one build only (2026-12-30 amendment, CG-2)
+
+An added or a removed function has a stored record with call lists, but no call
+change, so it has no row in the Changes table. Selecting it, a link to it and
+Focus here therefore look for its record (`panel_data.seed_entry`), never for a
+call change. With its record on the selected Side the views are filled as for any
+other function, the detail shows the function itself, and no earlier row of the
+Changes table stays selected.
+
+| Key | Shown when |
+|---|---|
+| E20 | the match has a record in the newer build only and Side is Older |
+| E21 | the match has a record in the older build only and Side is Newer |
+| E4 | the match has no record on either side, or the neighbour chosen for Focus here has a name without a record on the selected Side |
+| E22 | the neighbour chosen for Focus here has a name that several functions can have, and at least one of them has a record on the selected Side (2026-12-30, CG-1) |
+
+The node of a name with several functions holds no record, also when one or all of
+them changed, so E4 would be false for it (`panel_data.why_no_focus`). When none of
+them has a record, E4 is true and stays. A name with a call count (`name-2`) is
+judged by the name without it. E4 and E22 after Focus here are about the selected
+neighbour: they go when another one is selected, and Focus here without a selected
+neighbour says nothing. Open shows the reason that the node itself gives.
+
+E20 and E21 name the Side to choose. They do not say that the function is absent
+from the other build: a match without a counterpart does not prove that.
+
 ### Why the Neighbours table is empty (2026-12-24 amendment)
 
 A finished query without a row to show gives exactly one of these reasons. It is

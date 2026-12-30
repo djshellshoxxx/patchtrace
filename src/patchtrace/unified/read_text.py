@@ -11,6 +11,7 @@ so one detail costs a decompression of the part (about 25 ms at 10,000 rows), no
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -196,6 +197,38 @@ def facts_lines(facts: ChangeFacts | None) -> list[str]:
     return lines
 
 
+_UNCOVERED = re.compile(r'uncovered-(older|newer)-(\d+)')
+_UNCOVERED_TEXT = {
+    'uncovered-equal': 'Compared as bytes they show no difference. They were not disassembled, so what they '
+                       'do was not checked.',
+    'uncovered-moved': 'They differ only in jump table entries, which moved with the function. They were not '
+                       'disassembled, so what they do was not checked.',
+    'uncovered-moved-targets': 'They differ only in jump table entries, which moved with the function, but it could '
+                               'not be shown that they use the same code and data in both builds.',
+    'uncovered-imports': 'Compared as bytes they show no difference, but it could not be shown that they use the same '
+                         'imports.',
+    'uncovered-targets': 'Compared as bytes they show no difference, but it could not be shown that they use '
+                         'the same code and data in both builds.',
+    'uncovered-differs': 'They differ between the builds.',
+    'uncovered-unread': 'They could not be read in full, so they were not compared.'}
+
+
+def row_limitations(facts: ChangeFacts | None) -> list[str]:
+    """What the facts of one row do not cover, as sentences (05 s2.5): the .pdata bytes outside the analysed body."""
+    slugs = facts.limits_hit if facts else ()
+    sizes = dict(found.groups() for slug in slugs if (found := _UNCOVERED.fullmatch(slug)))
+    state = next((slug for slug in _UNCOVERED_TEXT if slug in slugs), None)
+    if state is None or len(sizes) != 2:
+        return []
+    old, new = (f'{size} byte{"" if size == "1" else "s"}' for size in (sizes['older'], sizes['newer']))
+    count = old if old == new else f'{old} (older) and {new} (newer)'
+    text = (f"{count} in this function's .pdata range are not part of its analysed code. This can be an exception "
+            f'handler block. {_UNCOVERED_TEXT[state]}')
+    if state == 'uncovered-differs' and old == new:
+        text += ' A moved call or data address alone can cause that.'
+    return [text]
+
+
 MANUAL_GROUP = 'manual-group:'      # the arbiter's hints on the rows an analyst claim decides (02 s10 item 5)
 MANUAL_ONE_SIDED = 'manual-one-sided'
 LADDER_GROUP = 'ladder-group:'  # the arbiter's hint on a row whose function the ladder keeps in a group
@@ -338,7 +371,7 @@ def detail_text(manifest: UnifiedResultManifest, record: RowRecord, *, notes: Se
     lines += _section('Contest', _contest_lines(match))
     lines += _section(f'Atoms ({len(match.atoms)})', [atom_line(i, a) for i, a in enumerate(match.atoms)] or ['none'])
     lines += _section('Change facts', facts_lines(facts))
-    limits = [*(clean(x) for x in manifest.limitations)]
+    limits = [*row_limitations(facts), *(clean(x) for x in manifest.limitations)]
     lines += _section('Limitations', [f'- {x}' for x in limits] or ['- none recorded'])
     lines += _section('Provenance', _provenance_lines(manifest, registry))
     lines += ['', FOOTER]
@@ -353,6 +386,7 @@ def _row_block(record: RowRecord) -> str:
              f'Decision: {DECISION_LABELS[m.decision]} ({m.decision}) | Change: {MATERIALITY_LABELS[m.materiality]} '
              f'({m.materiality}) | classes: {", ".join(m.change_classes) or "none"}'
              + (f' | proof {f.proof}' if f and f.proof else ''), *('Support: ' + line for line in _support_lines(m))]
+    lines += [f'Limitation: {text}' for text in row_limitations(f)]
     if m.contest:
         lines.append(f'Contest: {m.contest.strength}, atoms against {", ".join(map(str, m.contest.against))}')
     return '\n'.join(lines)

@@ -15,8 +15,12 @@ from .resolver import Resolver
 from .text import sanitize
 
 MAX_CLAIMS = 250_000  # GL-01
-ALGO = 'callgraph/1'
+# 2: a name that several functions can have is tied to a record only by its own lists
+# 3: a caller whose own name is shared ties no such name; a call change needs a pair that both ends agree on
+# 4: nor does one that only the raw pairs show; a hub is one function, and such a name is never only noise
+ALGO = 'callgraph/4'
 SIDES: tuple[Side, ...] = ('older', 'newer')
+UNATTRIBUTED = 'call claims were not attributed: the name of the caller is ambiguous.'
 
 
 class GhidriffListSource:
@@ -58,6 +62,7 @@ class SideGraph:
     listed: frozenset[int]  # nodes whose own call lists are stored
     index: dict[str, int]  # node id -> position
     by_label: dict[str, tuple[int, ...]]  # sanitized label -> positions
+    unfollowed: int = 0  # functions with stored lists whose name is ambiguous, so that no list belongs to one node
 
 
 @dataclass(frozen=True)
@@ -89,16 +94,16 @@ def snapshot_key(data: ProjectInput, options: SnapshotOptions | None = None) -> 
 
 
 class _Builder:
-    def __init__(self, resolver: Resolver) -> None:
-        self.resolver = resolver
+    def __init__(self, resolver: Resolver, side: Side) -> None:
+        self.resolver, self.side = resolver, side
         self.nodes: list[GraphNode] = []
         self.raw: list[str] = []
         self.index: dict[str, int] = {}
         self.edges: dict[tuple[int, int], set[Support]] = {}
         self.dropped = 0
 
-    def node(self, label: str) -> int:
-        node = self.resolver.resolve(label)
+    def node(self, label: str, tied: bool = True) -> int:
+        node = self.resolver.resolve(label, tied)
         position = self.index.get(node.id)
         if position is None:
             position = self.index[node.id] = len(self.nodes)
@@ -107,22 +112,28 @@ class _Builder:
         return position
 
     def add(self, claim: Claim) -> None:
-        caller, callee = self.node(claim.caller), self.node(claim.callee)
-        if self.nodes[caller].kind == 'ambiguous':  # which of the same-named functions called it is unknowable
+        names = self.resolver.names
+        tied = names.ties_callee(self.side, claim.callee, claim.caller)
+        caller = self.node(claim.caller, names.ties_caller(self.side, claim.caller, claim.callee))
+        callee = self.node(claim.callee, tied)
+        # Which function of that name called it is unknowable. A callers list that holds a shared name says no
+        # more than that; the call from the record of the shared name comes from its own list.
+        if self.nodes[caller].kind == 'ambiguous' or (claim.support == 'calling' and not tied):
             self.dropped += 1
             return
         self.edges.setdefault((caller, callee), set()).add(claim.support)
 
     def finish(self, listed_labels: Iterable[str]) -> SideGraph:
-        listed = {self.node(label) for label in listed_labels}
-        listed = {p for p in listed if self.nodes[p].kind != 'ambiguous'}
+        positions = [self.node(label) for label in listed_labels]
+        listed = {p for p in positions if self.nodes[p].kind != 'ambiguous'}
         by_label: dict[str, list[int]] = {}
         for position, node in enumerate(self.nodes):
             by_label.setdefault(node.label, []).append(position)
         return SideGraph(
             tuple(self.nodes), tuple(self.raw), build_csr(len(self.nodes), self.edges),
             {edge: frozenset(support) for edge, support in self.edges.items()}, frozenset(listed),
-            dict(self.index), {label: tuple(positions) for label, positions in by_label.items()})
+            dict(self.index), {label: tuple(found) for label, found in by_label.items()},
+            sum(self.nodes[p].kind == 'ambiguous' for p in positions))
 
 
 def build_snapshot(data: ProjectInput, source: CallSource | None = None,
@@ -130,7 +141,7 @@ def build_snapshot(data: ProjectInput, source: CallSource | None = None,
                    extra_pairings: Iterable[ExtraOpinion] = ()) -> CallSnapshot:
     source = source or GhidriffListSource(data)
     options = options or SnapshotOptions()
-    builders = {side: _Builder(Resolver(data, side, options.resolve_thunks)) for side in SIDES}
+    builders = {side: _Builder(Resolver(data, side, options.resolve_thunks), side) for side in SIDES}
     claims, truncated = 0, False
     for side in SIDES:
         for claim in source.claims(side, cancel):
@@ -155,15 +166,16 @@ def _limitations(data: ProjectInput, source: CallSource, graphs: dict[Side, Side
                  dropped: int) -> tuple[str, ...]:
     notes = ['Direct calls only: tail-call jumps and unresolved indirect calls are not listed.']
     if source.completeness == 'changed-set-lists':
-        counts = ' and '.join(f'{len(graphs[s].listed)} {s}' for s in SIDES)
+        counts = ' and '.join(f'{len(graphs[s].listed) + graphs[s].unfollowed} {s}' for s in SIDES)
         notes.append(f'Not found among the functions with stored call lists ({counts}); '
                      'a missing edge is unknown, not removed.')
     if data.raw.status != 'ok':
         notes.append('Raw Ghidriff matches are not available: unchanged functions are not paired and '
-                     'equal non-default labels are inferred.')
+                     'equal non-default labels are inferred. A listed name can also mean an unchanged '
+                     'function that has no record.')
     notes.extend(data.raw.notes)
     if truncated:
         notes.append(f'Call claims were capped at {MAX_CLAIMS:,}; the graph is incomplete.')
     if dropped:
-        notes.append(f'{dropped} call claims from same-named functions were not attributed to either one.')
+        notes.append(f'{dropped} {UNATTRIBUTED}')
     return tuple(sanitize(n, 300) for n in notes)

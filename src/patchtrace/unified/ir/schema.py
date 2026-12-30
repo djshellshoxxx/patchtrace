@@ -22,7 +22,15 @@ NORM_VERSION = 'norm/1'
 # `extract.INGEST_REVISION` (the runner predicts the key without importing `ir`).
 # 3 (2026-11-04): a C scope table longer than MAX_SCOPES ingests as EH unavailable, no longer handler-only.
 # 4 (2026-11-07): ... but only when plausible scope records follow; a GS cookie offset stays handler-only.
-INGEST_REVISION = 4
+# 5 (2026-12-30): code inside the .pdata range that the body leaves out is an extent conflict and is stored (XIR-1);
+#    an operand based on RBP is `stack` only in a function that uses RBP as its frame register (XIR-2).
+# 6 (2026-12-30): in that code only the entries of a jump table are stored relative to the function, no longer every
+#    value that equals the RVA of a block; the digest of the bytes as they stand is kept beside them, and so
+#    are the imports whose slots that code refers to, where in the function it lies and what it calls.
+# 7 (2026-12-30): jumps with an 8-bit displacement count among what that code calls. Nothing is stored about its
+#    calls when it may hold an absolute address, found by value and by relocations of any type, or an RVA added to a
+#    register. The `eh` document holds the digest of a GCC/LLVM exception table.
+INGEST_REVISION = 7
 INS_VERSION = 'ins/1'
 DB_NAME = 'ir.sqlite3'
 MANIFEST_NAME = 'manifest.json'
@@ -32,7 +40,7 @@ MAX_BLOB = 64 * 1024 * 1024                                          # decompres
 KIND_CODES = {'normal': 0, 'thunk': 1, 'external': 2}
 NAME_SRC_CODES = {'DEFAULT': 0, 'ANALYSIS': 1, 'IMPORTED': 2, 'USER_DEFINED': 3, 'AI': 4}
 FN_FLAGS = {'tiny': 1, 'thunk': 2, 'import': 4, 'oversize': 8, 'truncated': 16, 'pdata-confirmed': 32,
-            'library': 64, 'mask-missing': 128, 'mask-unlocated': 256}
+            'library': 64, 'mask-missing': 128, 'mask-unlocated': 256, 'uncovered-code': 512}
 EDGE_KIND_CODES = {'fall': 0, 'jump': 1, 'cond': 2, 'switch': 3, 'call-return': 4}
 CALL_KIND_CODES = {'call': 0, 'jump': 1}
 REF_KIND_CODES = {'code': 0, 'data': 1, 'import': 2, 'stack': 3}

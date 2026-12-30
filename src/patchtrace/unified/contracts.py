@@ -178,7 +178,7 @@ ChangeClass = Literal['constant', 'comparison', 'condition', 'callee', 'call-add
                       'struct-offset', 'cfg', 'block-added', 'block-removed', 'string', 'size-only', 'refcount-only',
                       'address-only', 'register-only', 'layout-only', 'name-only', 'frame', 'eh', 'unknown']
 RowFlag = Literal['tiny', 'thunk', 'import', 'hub', 'icf', 'oversize', 'truncated', 'ir-missing', 'pdata-confirmed',
-                  'library', 'mask-missing', 'mask-unlocated']
+                  'library', 'mask-missing', 'mask-unlocated', 'uncovered-code']
 ProofId = Literal['UNCH/1', 'COS-ADDR/1', 'COS-LAYOUT/1', 'COS-PSEUDO/1']
 EvidenceClass = Literal['E-NAME', 'E-BODY', 'E-CFG', 'E-CALL', 'E-DATA', 'E-DECOMP', 'E-LAYOUT', 'E-RESID',
                         'E-MANUAL', 'E-UNKNOWN']
