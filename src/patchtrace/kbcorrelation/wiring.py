@@ -49,9 +49,10 @@ MACHINES: dict[int, Arch] = {0x8664: 'amd64', 0xAA64: 'arm64', 0x14C: 'x86'}
 HEADER_BYTES = 4096
 
 
+KB_KINDS = ('kb-investigation', 'kb-acquisition', 'kb-context')
 # Checked on the re-opened backup against the live database, beside the snapshot hash (verified_backup).
-KB_ROWS = ("SELECT CAST(id AS BLOB), CAST(body_sha256 AS BLOB) FROM enrichment_entries WHERE kind IN ('kb-investigation', 'kb-context', "
-           "'kb-acquisition') ORDER BY id")
+KB_ROWS = ('SELECT CAST(id AS BLOB), CAST(body_sha256 AS BLOB) FROM enrichment_entries '
+           f'WHERE kind IN {KB_KINDS} ORDER BY id')
 
 
 class WorkspaceFileIndex:
@@ -423,12 +424,13 @@ class RealProjectPort:
 
     @staticmethod
     @contextmanager
-    def _opened(root: Path, *, writes_rows: bool = False):
+    def _opened(root: Path):
         """The project at ``root``, closed afterwards; every failure to open or read it is ``ProjectUnavailable``.
-        Only ``writes_rows`` lets the open save the recovery of an interrupted run; a read saves nothing."""
+        The open never saves the recovery of an interrupted run: no kb row needs it, and a failure of that
+        save would read as a project that cannot be opened."""
         from ..service import ProjectService
         try:
-            service = ProjectService.open(root, maintenance=False, recover_interrupted=writes_rows)
+            service = ProjectService.open(root, maintenance=False, recover_interrupted=False)
         except Exception:
             raise ProjectUnavailable() from None
         with service:
@@ -441,7 +443,7 @@ class RealProjectPort:
         from ..service import ProjectService
         root = Path(directory)
         if self.reuse_existing and (root / 'project.sqlite3').is_file():
-            service = ProjectService.open(root, maintenance=False)
+            service = ProjectService.open(root, maintenance=False, recover_interrupted=False)
         else:
             service = ProjectService.create(Path(older_path), Path(newer_path), self.name, root)
         try:
@@ -600,7 +602,7 @@ class RealProjectPort:
         from ..enrichment.contracts import EnrichmentError
         from ..enrichment.storage import EnrichmentStore, Guard
         from .acquisition_evidence import MAX_EVIDENCE_BYTES, read_evidence
-        with self._opened(self._directory(project_id), writes_rows=True) as service:
+        with self._opened(self._directory(project_id)) as service:
             storage = EnrichmentStore(service.store)
             if kind == 'kb-acquisition':
                 try:
@@ -648,6 +650,16 @@ class RealProjectPort:
                 return b''
         return None if entry is None else json.dumps(entry.body, sort_keys=True).encode()
 
+    def unreadable_rows(self, project_id: str) -> tuple[tuple[str, str], ...]:
+        """(kind, row id as far as it can be read) of every stored kb row that cannot be read."""
+        from ..enrichment.storage import EnrichmentStore
+        found: list[tuple[str, str]] = []
+        with self._opened(self._directory(project_id)) as service:
+            for kind in KB_KINDS:
+                EnrichmentStore(service.store).entries(
+                    kind, on_corrupt=lambda row_id, kind=kind: found.append((kind, row_id)))
+        return tuple(found)
+
     def backup(self, project_id: str, label: str) -> str:
         """A new verified copy of the project database (``verified_backup``: written aside, re-opened read-only,
         integrity-checked and compared with the live rows) before a repair replaces a row; never reuses an older
@@ -666,9 +678,9 @@ def _refused_row(exc) -> KbcStoreError:
     """A row that the enrichment store (``EnrichmentError``) did not take; its code stays in ``details``."""
     details = {'cause': exc.code}
     if exc.code == 'PT-ENRICH-LIMIT':
-        return KbcStoreError('PT-KBC-LIMIT', 'an advisory context row does not fit the storage limits of the project '
-                             '(128 MiB for all stored results, 32 MiB for one); no stored result was removed to make '
-                             'room', details=details)
+        return KbcStoreError('PT-KBC-LIMIT', 'an advisory context row does not fit the storage limits of the '
+                             'project (128 MiB for all stored results, 32 MiB for one); no stored result was '
+                             'removed to make room', details=details)
     return KbcStoreError('PT-KBC-STORAGE', 'a project row could not be written', details=details)
 
 

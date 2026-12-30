@@ -119,6 +119,10 @@ TEXT_PAIRS_E0 = ('Pair candidates need the Windows file index, which is not avai
 
 REPAIR_BACKUP_LABEL = 'kb-repair'  # backups/project-pre-kb-repair-<UTC stamp>.sqlite3 (verified_backup)
 NOT_ATTACHED = 'Context is not attached yet.'
+TEXT_UNREADABLE = ('PT-KBC-VERIFY: the project holds a stored kb row that cannot be read and that this '
+                   'repair does not replace; no kb command removes it.')
+TEXT_UNREADABLE_CONTEXT = (' It is an advisory context row, so "kb explain" and "kb export" refuse this '
+                           'project.')
 
 
 def _plan_text(plan: Sequence[PlannedRepair]) -> str:
@@ -158,6 +162,9 @@ class ProjectAccess(ProjectPort, Protocol):
     def open_project(self, directory: str) -> str: ...
 
     def list_rows(self, project_id: str, kind: str) -> Mapping[str, bytes]: ...
+
+    def unreadable_rows(self, project_id: str) -> Sequence[tuple[str, str]]:
+        """(kind, row id as far as it can be read) of every stored kb row that cannot be read."""
 
     def backup(self, project_id: str, label: str) -> str:
         """A new verified copy of the project database; its path inside the project. Raises ``KbcStoreError``."""
@@ -1180,6 +1187,7 @@ class KbService:
                 prepared = self._prepared_rows(ws, current, ours)
                 port = self.env.project(ws, 'KB comparison')
                 plan = preview(ws, port, context_for=lambda op, body: prepared[op], only=only)
+                notes = self._beyond_repair(port, plan)
             except (KbcStoreError, OSError) as exc:
                 if isinstance(exc, OSError):  # the path stays out of the message: it can name the analyst's folders
                     exc = KbcStoreError('PT-KBC-STORAGE', 'a file the repair needs cannot be read '
@@ -1191,12 +1199,25 @@ class KbService:
                 return self._link_outcome(ours, None, f'{NOT_ATTACHED} The repair could not be previewed: {reason}',
                                           warnings=[reason])
             if not repair_it:
-                return self._link_outcome(ours, None, _plan_text(plan), plan=plan)
+                return self._link_outcome(ours, None, _plan_text(plan), plan=plan, notes=notes)
             backups = [port.backup(project_id, REPAIR_BACKUP_LABEL)
                        for project_id in dict.fromkeys(p.project_id for p in plan if p.replaces_rows())]
             result = repair(ws, port, context_for=lambda op, body: prepared[op], only=only)
             return self._link_outcome(self._ops_for(ws, directory, investigation), result,
-                                      'The context is still pending; see the issues.', plan=plan, backups=backups)
+                                      'The context is still pending; see the issues.', plan=plan,
+                                      backups=backups, notes=notes)
+
+    @staticmethod
+    def _beyond_repair(port: ProjectAccess, plan: Sequence[PlannedRepair]) -> list[str]:
+        """What to say about stored kb rows that cannot be read and that the plan does not touch: a row with a
+        damaged id, for example, is not the row that the repair writes."""
+        planned = {change.name for step in plan for change in step.changes if change.target == 'row'}
+        projects = dict.fromkeys(step.project_id for step in plan if step.project_id and step.changes)
+        kinds = {kind for project_id in projects for kind, row_id in port.unreadable_rows(project_id)
+                 if row_id not in planned}
+        if not kinds:
+            return []
+        return [TEXT_UNREADABLE + (TEXT_UNREADABLE_CONTEXT if 'kb-context' in kinds else '')]
 
     def _prepared_rows(self, ws: WorkspaceStore, current: InvestigationRevision,
                        ours: list[tuple[str, str, dict]]) -> dict[str, tuple[tuple[str, bytes], ...]]:
@@ -1215,7 +1236,8 @@ class KbService:
     @staticmethod
     def _link_outcome(ops: list[tuple[str, str, dict]], result, pending_text: str, *,
                       plan: Sequence[PlannedRepair] = (), backups: Sequence[str] = (),
-                      warnings: Sequence[str] = ()) -> Outcome:
+                      warnings: Sequence[str] = (), notes: Sequence[str] = ()) -> Outcome:
+        """``notes`` are warnings that the text answer repeats."""
         links = [{'project_id': body['project_id'], 'project_revision': body['project_revision'],
                   'state': (body['link_state'] or 'context-pending') if state == 'done' else 'intent',
                   'pair_id': body['pair_id']} for _, state, body in ops]
@@ -1225,9 +1247,10 @@ class KbService:
                    'repair_plan': [asdict(p) for p in plan], 'backups': list(backups)}
         text = (TEXT_KB13 if done else pending_text) + ''.join(
             [f'\nThe repair stopped: {i.code}: {i.message}' for i in (result.issues if result else ())]
-            + [f'\nThe project database was backed up first: {name}' for name in backups])
+            + [f'\nThe project database was backed up first: {name}' for name in backups]
+            + [f'\n{note}' for note in notes])
         return Outcome(0 if done else 3, 'complete' if done else 'partial', payload, text,
-                       [*(result.warnings if result else ()), *warnings])
+                       [*(result.warnings if result else ()), *warnings, *notes])
 
     @staticmethod
     def _ops_for(ws: WorkspaceStore, directory: str, investigation: str) -> list[tuple[str, str, dict]]:

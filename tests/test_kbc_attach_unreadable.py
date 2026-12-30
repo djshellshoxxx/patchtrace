@@ -284,3 +284,67 @@ def test_a_preview_and_explain_leave_an_unfinished_run_as_it_was_saved(tmp_path,
         assert [run.status for run in store.load(recover_interrupted=False).runs] == ['running']
     finally:
         store.close()
+
+
+def unrecorded(tmp_path, capsys):
+    return interrupted_attach(tmp_path, capsys, Interrupt('after_project_create'))
+
+
+@pytest.mark.parametrize('stopped', [pending, unfinished, unrecorded])
+def test_a_repair_saves_no_recovery_of_an_unfinished_run_either(tmp_path, capsys, stopped):
+    """The rows do not need it, and a disk that fills at that save read as a project that cannot be opened."""
+    kb, inv, project = stopped(tmp_path, capsys)
+    store = ProjectStore(project)
+    saved = store.load()
+    saved.runs.append(AnalysisRun(status='running', id='r1'))
+    store.save(saved)
+    digest = store.snapshot_sha256()
+    store.close()
+    assert kb('attach', str(project), '--investigation', inv, '--repair')[0] == 0
+    store = ProjectStore(project)
+    try:
+        assert store.snapshot_sha256() == digest
+        assert [run.status for run in store.load(recover_interrupted=False).runs] == ['running']
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize('kind', ['kb-context', 'kb-investigation'])
+def test_an_unreadable_row_that_the_repair_cannot_replace_is_named_before_and_after(tmp_path, capsys, kind):
+    """A damaged row id names no row: the repair adds the right one beside it, and the damaged one stays."""
+    kb, inv, project = unfinished(tmp_path, capsys)
+    db = sqlite3.connect(project / 'project.sqlite3')
+    with db:
+        db.execute(f"UPDATE enrichment_entries SET {bad_utf8('id', len(kind) + 3)} WHERE kind=?", (kind,))
+    db.close()
+    attach = ('attach', str(project), '--investigation', inv)
+    texts = []
+    for flags, expected in (((), 3), (('--repair',), 0)):
+        code, doc, _ = kb(*attach, *flags)
+        assert code == expected
+        assert [a for _, a, name in changes(doc) if (name or '').startswith(f'{kind}:')] == ['add']
+        (warning,) = doc['warnings']
+        assert warning.startswith('PT-KBC-VERIFY: ') and 'does not replace' in warning
+        texts.append(warning)
+        assert ('kb explain' in warning) is (kind == 'kb-context')
+    assert texts[0] == texts[1]
+    code, doc, _ = kb('explain', str(project))
+    assert code == (3 if kind == 'kb-context' else 0)
+
+
+def test_the_text_answer_names_the_unreadable_row_too(tmp_path, capsys):
+    kb, inv, project = unfinished(tmp_path, capsys)
+    db = sqlite3.connect(project / 'project.sqlite3')
+    with db:
+        db.execute(f"UPDATE enrichment_entries SET {bad_utf8('id', 15)} WHERE kind='kb-context'")
+    db.close()
+    for flags in ((), ('--repair',)):
+        text = kb('attach', str(project), '--investigation', inv, *flags, as_json=False)[1]
+        assert 'PT-KBC-VERIFY: ' in text and '\ufffd' not in text and '\\x' not in text
+
+
+def test_a_damaged_row_that_the_repair_replaces_needs_no_warning(tmp_path, capsys):
+    kb, inv, project = unfinished(tmp_path, capsys)
+    damage(project, 'kb-context', 'hash')
+    for flags in ((), ('--repair',)):
+        assert kb('attach', str(project), '--investigation', inv, *flags)[1]['warnings'] == []

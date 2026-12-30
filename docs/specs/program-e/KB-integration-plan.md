@@ -460,26 +460,29 @@ These checks provide no native, vendor-format or frozen-corpus qualification cre
 
 ### `kb attach` preview and repair backup (amendment 2026-12-30)
 `kb attach PROJECT --investigation INV` without `--repair` changes no project row, sidecar or workspace record. It
-returns the links and `repair_plan`, one entry per unfinished or context-pending attach of that project:
-`operation`, `state`, `project_id`, `changes[{target: project|row|sidecar, action:
-create|add|keep|replace|conflict, name}]` and `blocked`. Sidecar names are relative to the project and include the
-acquisition and replay-source files. There is no delete action, and nothing makes room by deletion: rows that would
-take the project over its enrichment limits (128 MiB in all, 32 MiB for one row) are refused as `PT-KBC-LIMIT`
-(`details.cause` `PT-ENRICH-LIMIT`) before the first sidecar is written, the step is `blocked` in the preview, and no
-stored result is evicted. `keep` for the project means a database is already
-there from a create the journal never recorded; it holds the verified pair, and any other pair is `blocked`. An
-acquisition row or file that differs is a `conflict`, as is a differing investigation sidecar. A stored row that
-fails its integrity hash, holds text that is not UTF-8 or is not valid JSON differs: `replace` (backed up first), or
-`conflict` for acquisition evidence. Such a row is that row's integrity failure and never makes the project
-unavailable. Opening the project to read it (`kb explain`, this preview, the pre-repair backup) saves no recovery
-of an interrupted run; only a row write does. A backup or row write that fails after the project was read is
-reported as that failure (`PT-KBC-STORAGE`), not as a project that cannot be opened. `blocked` is the `PT-KBC-*` code and message of a check the preview's own reads
-already failed (a changed input file, an exhausted source budget, a stale investigation); the list is what the
-repair is set to write, not a promise that every write succeeds. A project whose links are all attached needs no
-plan: without `--repair` the index is not read and `repair_plan` is empty. If the plan cannot be built at all
-(including a project that is open elsewhere, damaged or moved: `PT-KBC-STORAGE`), the preview still returns the
-links, with an empty `repair_plan`, the reason in `warnings` and the words "could not be
-previewed" (exit 3); `--repair` then refuses with that error.
+returns the links and `repair_plan`, one entry per unfinished or context-pending attach of that project: `operation`,
+`state`, `project_id`, `changes[{target: project|row|sidecar, action: create|add|keep|replace|conflict, name}]` and
+`blocked`. Sidecar names are relative to the project and include the acquisition and replay-source files. There is no
+delete action, and nothing makes room by deletion: rows that would take the project over its enrichment limits (128
+MiB in all, 32 MiB for one row) are refused as `PT-KBC-LIMIT` (`details.cause` `PT-ENRICH-LIMIT`) before the first
+sidecar is written, and no stored result is evicted. The preview of a project that exists makes the same check and
+shows the step as `blocked`. `keep` for the project means a database is already there from a create the journal never
+recorded; it holds the verified pair, and any other pair is `blocked`. An acquisition row or file that differs is a
+`conflict`, as is a differing investigation sidecar. A stored row that fails its integrity hash, holds text that is
+not UTF-8 or is not valid JSON differs: `replace` (backed up first), or `conflict` for acquisition evidence. Such a
+row is that row's integrity failure and never makes the project unavailable. A row whose id is damaged is not the row
+that the repair writes: the repair adds the right one, and no `kb` command removes the damaged one. When a plan with
+changes does not name an unreadable kb row, the preview and the repair therefore report that row in `warnings` and in
+the text (`PT-KBC-VERIFY`); while it is a `kb-context` row, `kb explain` and `kb export` refuse the project. Opening
+the project (`kb explain`, this preview, the backup, a row write) saves no recovery of an interrupted run. A backup or
+row write that fails after the project was read is reported as that failure (`PT-KBC-STORAGE`), not as a project that
+cannot be opened. `blocked` is the `PT-KBC-*` code and message of a check the preview's own reads already failed (a
+changed input file, an exhausted source budget or enrichment limit, a stale investigation); the list is what the
+repair is set to write, not a promise that every write succeeds. A project whose links are all attached needs no plan:
+without `--repair` the index is not read and `repair_plan` is empty. If the plan cannot be built at all (including a
+project that is open elsewhere, damaged or moved: `PT-KBC-STORAGE`), the preview still returns the links, with an
+empty `repair_plan`, the reason in `warnings` and the words "could not be previewed" (exit 3); `--repair` then refuses
+with that error.
 
 `--repair` builds the context once, so it writes the bytes its preview compared. When a stored `kb-investigation`
 or `kb-context` row would be replaced by different content it first writes a new `verified_backup` copy of the
