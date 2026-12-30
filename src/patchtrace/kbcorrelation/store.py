@@ -732,6 +732,7 @@ class ProjectAttachment:
             body = self._cas(op_id, body, 'project_created', both_sides=True, flag='cas_created')
         failure: KbcStoreError | None = None
         try:
+            self._check_room(body, context)
             self._sidecars(body, context)
             self.fault('after_sidecar_write')
             self._rows(body, context)
@@ -747,6 +748,7 @@ class ProjectAttachment:
     def _attach_context(self, op_id: str, body: dict, context: tuple[tuple[str, bytes], ...]) -> dict:
         """`kb attach --repair` with a rebuilt context: add the missing sidecars and rows to an already created
         project. The sidecars are written here too: a first attach can fail before them (issue #105 BUG-KBC-4)."""
+        self._check_room(body, context)
         self._sidecars(body, context)
         self._rows(body, context)
         body = self._cas(op_id, {**body, 'link_state': 'attached'}, 'context_attached', flag='cas_final', final=True)
@@ -859,19 +861,25 @@ class ProjectAttachment:
         if action == 'add':
             atomic_write(path, text)
 
+    def row_plan(self, body: dict, context: tuple[tuple[str, bytes], ...],
+                 rev: InvestigationRevision) -> tuple[tuple[str, str, bytes], ...]:
+        """(kind, key, bytes) of every project row ``resume`` writes for the post-create revision ``rev``, in
+        the order it writes them."""
+        evidence = self._acquisition(body)
+        rows = [('kb-investigation', f'{rev.investigation_id}:{rev.revision}', _json(rev).encode())]
+        if evidence is not None:
+            rows.append(('kb-acquisition', evidence.evidence_id, evidence.as_bytes()))
+        return (*rows, *(('kb-context', key, data) for key, data in context))
+
+    def _check_room(self, body: dict, context: tuple[tuple[str, bytes], ...]) -> None:
+        """A project that is too full for the rows is refused before its first sidecar is written."""
+        self.project.check_room(body['directory'], self.row_plan(body, context, _revision_of(body)))
+
     def _rows(self, body: dict, context: tuple[tuple[str, bytes], ...]) -> None:
-        rev = _revision_of(body)
         try:
-            self.fault('attach_before_row')
-            self.project.put_row(body['project_id'], 'kb-investigation', f'{rev.investigation_id}:{rev.revision}',
-                                 _json(rev).encode())
-            evidence = self._acquisition(body)
-            if evidence is not None:
+            for kind, key, data in self.row_plan(body, context, _revision_of(body)):
                 self.fault('attach_before_row')
-                self.project.put_row(body['project_id'], 'kb-acquisition', evidence.evidence_id, evidence.as_bytes())
-            for key, data in context:
-                self.fault('attach_before_row')
-                self.project.put_row(body['project_id'], 'kb-context', key, data)
+                self.project.put_row(body['project_id'], kind, key, data)
         except KbcStoreError:
             raise
         except Exception as exc:

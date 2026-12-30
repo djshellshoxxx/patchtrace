@@ -585,7 +585,19 @@ class RealProjectPort:
                     'older': {**manifest.older.model_dump(mode='json'), 'pointer': manifest.older.pointer},
                     'newer': {**manifest.newer.model_dump(mode='json'), 'pointer': manifest.newer.pointer}}
 
+    def check_room(self, directory: str, rows: Sequence[tuple[str, str, bytes]]) -> None:
+        """Refuse rows that would take the project over its storage limits, before anything is written."""
+        from ..enrichment.contracts import EnrichmentError
+        from ..enrichment.storage import EnrichmentStore
+        with self._opened(Path(directory)) as service:
+            try:
+                EnrichmentStore(service.store).check_room(
+                    (f'{kind}:{key}', json.loads(body)) for kind, key, body in rows)
+            except EnrichmentError as exc:
+                raise _refused_row(exc) from None
+
     def put_row(self, project_id: str, kind: str, key: str, body: bytes) -> None:
+        from ..enrichment.contracts import EnrichmentError
         from ..enrichment.storage import EnrichmentStore, Guard
         from .acquisition_evidence import MAX_EVIDENCE_BYTES, read_evidence
         with self._opened(self._directory(project_id), writes_rows=True) as service:
@@ -606,7 +618,10 @@ class RealProjectPort:
                                         ) from None
             guard = Guard(project_id, 'kb', hashlib.sha256(body).hexdigest(), f'{kind}:{key}')
             try:
-                storage.publish(kind, guard, guard, service.project.revision, 'ok', json.loads(body), f'{kind}:{key}')
+                storage.publish(kind, guard, guard, service.project.revision, 'ok', json.loads(body),
+                                f'{kind}:{key}', evict=False)
+            except EnrichmentError as exc:
+                raise _refused_row(exc) from None
             except DATABASE_ERRORS as exc:  # the project was opened and read: only the write failed
                 raise KbcStoreError('PT-KBC-STORAGE', 'a project row could not be written',
                                     details={'cause': type(exc).__name__}) from None
@@ -645,6 +660,16 @@ class RealProjectPort:
                 raise KbcStoreError('PT-KBC-STORAGE', 'the verified backup of the project database failed; nothing '
                                     'was repaired or changed', details={'cause': str(exc)[:200]}) from None
         return path.relative_to(directory).as_posix()
+
+
+def _refused_row(exc) -> KbcStoreError:
+    """A row that the enrichment store (``EnrichmentError``) did not take; its code stays in ``details``."""
+    details = {'cause': exc.code}
+    if exc.code == 'PT-ENRICH-LIMIT':
+        return KbcStoreError('PT-KBC-LIMIT', 'an advisory context row does not fit the storage limits of the project '
+                             '(128 MiB for all stored results, 32 MiB for one); no stored result was removed to make '
+                             'room', details=details)
+    return KbcStoreError('PT-KBC-STORAGE', 'a project row could not be written', details=details)
 
 
 def encode_rows(entries, kind: str) -> dict[str, bytes]:

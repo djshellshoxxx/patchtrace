@@ -134,6 +134,11 @@ def _snapshot_sha(db: sqlite3.Connection):
     return db.execute('SELECT sha256 FROM current_snapshot WHERE singleton=1').fetchone()
 
 
+def _over_total() -> EnrichmentError:
+    return EnrichmentError('PT-ENRICH-LIMIT', 'project enrichment data would exceed 128 MiB',
+                           recoverable=True)
+
+
 def _write_backup(root, db: sqlite3.Connection, label: str) -> None:
     """Verified SQLite backup of `db` into `<root>/backups` (`verified_backup.write_verified_backup`): written
     under a `.part` name, closed, re-opened read-only, integrity-checked and compared with the live database
@@ -257,15 +262,9 @@ class EnrichmentStore:
         self.read_only = version > EXTENSION_VERSION
         self._ready = True
 
-    def publish(self, kind: str, guard: Guard, current: Guard, revision: int, status: str,
-                body: dict, entry_id: str, protect: Collection[str] = ()) -> Entry:
-        """Store a result; `current` is the guard recomputed from the live project right now.
-        `protect` lists the row ids of the generation being written; the cap fallback never evicts them."""
-        if kind not in KINDS:
-            raise EnrichmentError('PT-ENRICH-INPUT', f'unknown enrichment kind {kind!r}')
-        self.ensure()
-        if self.read_only:
-            raise EnrichmentError('PT-ENRICH-STALE', 'project enrichment data was written by a newer PatchTrace')
+    @staticmethod
+    def _row_text(body: dict) -> tuple[str, int]:
+        """A body as it is stored and its size in bytes; raises for one that no row may hold."""
         try:
             text = json.dumps(body, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False)
         except ValueError as exc:  # NaN or infinity in the body
@@ -273,15 +272,44 @@ class EnrichmentStore:
         size = len(text.encode('utf-8'))
         if size > MAX_ROW:
             raise EnrichmentError('PT-ENRICH-LIMIT', 'enrichment result exceeds 32 MiB row limit')
+        return text, size
+
+    def check_room(self, rows: Iterable[tuple[str, dict]]) -> None:
+        """Raise the size error that `publish(..., evict=False)` of these (row id, body) pairs, each id once,
+        would raise. Reads only."""
+        stored = 'enrichment_entries' in self._tables()
+        used = self._db.execute('SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))),0) FROM enrichment_entries'
+                                ).fetchone()[0] if stored else 0
+        for entry_id, body in rows:
+            used += self._row_text(body)[1]
+            replaced = self._db.execute(
+                'SELECT LENGTH(CAST(body AS BLOB)) FROM enrichment_entries WHERE id=?',
+                (entry_id,)).fetchone() if stored else None
+            used -= replaced[0] if replaced else 0
+            if used > MAX_TOTAL:
+                raise _over_total()
+
+    def publish(self, kind: str, guard: Guard, current: Guard, revision: int, status: str,
+                body: dict, entry_id: str, protect: Collection[str] = (), *, evict: bool = True) -> Entry:
+        """Store a result; `current` is the guard recomputed from the live project right now.
+        `protect` lists the row ids of the generation being written; the cap fallback never evicts them.
+        With `evict=False` it evicts nothing: at the cap the write is refused with PT-ENRICH-LIMIT."""
+        if kind not in KINDS:
+            raise EnrichmentError('PT-ENRICH-INPUT', f'unknown enrichment kind {kind!r}')
+        self.ensure()
+        if self.read_only:
+            raise EnrichmentError('PT-ENRICH-STALE', 'project enrichment data was written by a newer PatchTrace')
+        text, size = self._row_text(body)
         used = self._db.execute('SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))),0) FROM enrichment_entries '
                                 'WHERE id IS NOT ?', (entry_id,)).fetchone()[0]
         if used + size > MAX_TOTAL:
+            if not evict:
+                raise _over_total()
             self.make_room(used + size - MAX_TOTAL, current, {entry_id, *protect})
             used = self._db.execute('SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))),0) FROM enrichment_entries '
                                     'WHERE id IS NOT ?', (entry_id,)).fetchone()[0]
             if used + size > MAX_TOTAL:
-                raise EnrichmentError('PT-ENRICH-LIMIT', 'project enrichment data would exceed 128 MiB',
-                                      recoverable=True)
+                raise _over_total()
         stale = guard != current
         created = datetime.now(UTC).isoformat()
         v2_only = kind == RUN_KIND or (isinstance(body, dict) and body.get('contract') == 'secondary/2')

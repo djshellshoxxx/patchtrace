@@ -463,7 +463,10 @@ These checks provide no native, vendor-format or frozen-corpus qualification cre
 returns the links and `repair_plan`, one entry per unfinished or context-pending attach of that project:
 `operation`, `state`, `project_id`, `changes[{target: project|row|sidecar, action:
 create|add|keep|replace|conflict, name}]` and `blocked`. Sidecar names are relative to the project and include the
-acquisition and replay-source files. There is no delete action. `keep` for the project means a database is already
+acquisition and replay-source files. There is no delete action, and nothing makes room by deletion: rows that would
+take the project over its enrichment limits (128 MiB in all, 32 MiB for one row) are refused as `PT-KBC-LIMIT`
+(`details.cause` `PT-ENRICH-LIMIT`) before the first sidecar is written, the step is `blocked` in the preview, and no
+stored result is evicted. `keep` for the project means a database is already
 there from a create the journal never recorded; it holds the verified pair, and any other pair is `blocked`. An
 acquisition row or file that differs is a `conflict`, as is a differing investigation sidecar. A stored row that
 fails its integrity hash, holds text that is not UTF-8 or is not valid JSON differs: `replace` (backed up first), or
@@ -485,5 +488,5 @@ in `backups` (path inside the project). A backup that cannot be written or verif
 cannot be read, is `PT-KBC-STORAGE` exit 3 and nothing is repaired. A source sidecar whose bytes differ is moved to
 `<name>.replaced-<sha256[:16]>` before it is rewritten, and an identical one is not rewritten. Additive result
 fields: `repair_plan`, `backups`. Exit codes unchanged (0 attached, 2 arguments, 3 pending or runtime, 5
-cancelled). Tests: `tests/test_kbc_attach_repair.py`,
-`tests/test_kbc_attach_unreadable.py`.
+cancelled). Tests: `tests/test_kbc_attach_repair.py`, `tests/test_kbc_attach_unreadable.py`,
+`tests/test_kbc_attach_storage_limit.py`.

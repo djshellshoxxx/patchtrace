@@ -135,8 +135,9 @@ def _same_json(stored: bytes, data: bytes) -> bool:
 
 def _changes(attachment: ProjectAttachment, project: ProjectPort, op: str, state: str, body: dict,
              context: tuple[tuple[str, bytes], ...]) -> tuple[Change, ...]:
-    evidence = attachment._acquisition(body, op_id=op)
+    attachment._acquisition(body, op_id=op)
     changes = []
+    created = True
     if state == 'intent':
         for path, sha in ((body['older_path'], body['older_sha']), (body['newer_path'], body['newer_sha'])):
             if _file_sha(path) != sha:
@@ -147,6 +148,7 @@ def _changes(attachment: ProjectAttachment, project: ProjectPort, op: str, state
             raise KbcStoreError('PT-KBC-VERIFY', 'the project already in that folder holds other files than the '
                                 'verified pair')
         changes.append(Change('project', 'keep' if left else 'create'))
+        created = left
     revision = InvestigationRevision.model_validate_json(json.dumps(body['revision']))
     if state != 'done' and not body['cas_created']:  # rows and sidecars are named after the next revision
         current = attachment.ws.current_revision(revision.investigation_id)
@@ -155,11 +157,10 @@ def _changes(attachment: ProjectAttachment, project: ProjectPort, op: str, state
         revision = reduce(current, Event('project_created', current.revision, both_sides=True))
         if isinstance(revision, KbcIssue):
             raise KbcStoreError(revision.code, revision.message)
+    rows = attachment.row_plan(body, context, revision)
+    if created:
+        project.check_room(body['directory'], rows)
     changes += [Change('sidecar', action, name) for name, action in attachment.sidecar_plan(body, context, revision)]
-    rows = [('kb-investigation', f'{revision.investigation_id}:{revision.revision}',
-             revision.model_dump_json().encode()),
-            *((('kb-acquisition', evidence.evidence_id, evidence.as_bytes()),) if evidence is not None else ()),
-            *(('kb-context', key, data) for key, data in context)]
     for kind, key, data in rows:
         stored = None if body['project_id'] is None else project.get_row(body['project_id'], kind, key)
         differing = 'conflict' if kind == 'kb-acquisition' else 'replace'  # acquisition evidence is immutable

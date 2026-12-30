@@ -1224,7 +1224,8 @@ class KbService:
                    'issues': [i.model_dump(mode='json') for i in result.issues] if result else [],
                    'repair_plan': [asdict(p) for p in plan], 'backups': list(backups)}
         text = (TEXT_KB13 if done else pending_text) + ''.join(
-            f'\nThe project database was backed up first: {name}' for name in backups)
+            [f'\nThe repair stopped: {i.code}: {i.message}' for i in (result.issues if result else ())]
+            + [f'\nThe project database was backed up first: {name}' for name in backups])
         return Outcome(0 if done else 3, 'complete' if done else 'partial', payload, text,
                        [*(result.warnings if result else ()), *warnings])
 
