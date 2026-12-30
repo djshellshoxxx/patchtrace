@@ -256,12 +256,21 @@ A stop inside a name in quotes (`C:\"a|b"\x`) does not count.
 The next path starts at one of the starts below behind a space, a quote or one of `( [ { < > = : , ; |`.
 
 Quotes that a shell needs around one name directly behind a separator belong to the path (2026-12-25):
-`C:\"Contoso Ltd"\x.dll` and `~/'Contoso Ltd'/x` go whole, in both profiles. The name starts with a letter, a digit or one of
-`_ . $ ~ % (`, and behind its closing quote stands a separator, a space, the end, or one of `, ; : . ) ] } & | < >`.
-A closing quote with one or three backslashes before it can be an escaped quote of the text (`(\"word\")`,
-`"%s:\"%s\"\n"`). Such a pair counts only with a separator in front of it (2026-12-30): the opening quote has more backslashes
-before it than the closing one (`C:\\Users\\\"Ann Lee\"`), or as many and a `/` before them (`/home/\"Ann Lee\"`). A pair whose
-closing quote has another number of them before it never counts.
+`C:\"Contoso Ltd"\x.dll` and `~/'Contoso Ltd'/x` go whole, in both profiles. The name starts with a letter, a digit or `_`, or with
+up to four of `. $ ~ % (` and then one of those. Behind its closing quote stands a separator, a space, the end, or one of
+`, ; : . ) ] } & | < >`.
+
+**Quotes in escaped text** (2026-12-30). JSON, C and Python write a quote as `\"`, and once more escaped as `\\\"`. So the backslashes
+before both quotes of a name count. Behind a `\` these pairs (opening, closing) can be a name: 1 and 0, 2 and 0 or 1, 3 and 1, 4 and
+0 or 3, 5 and 1, 7 and 3 (`C:\\Users\\\"Ann Lee\"`). Directly behind a `/` both have the same number, 0, 1 or 3
+(`/home/\"Ann Lee\"`). No other pair counts (`(\"word\")`, `"%s:\"%s\"\n"`).
+
+A quote with 1, 3 or 7 can also close the quotes around the path, and the next one ends the string:
+`"open \"C:\\a.dll\". Access is denied."`. It does, and the sentence stays, when the escaping of the text explains all of its
+backslashes, so that none is a separator. The last separator before it tells how often the text was escaped (`\\` once, `\\\\`
+twice), and so does an escaped quote directly in front of the path. A `/` does not tell. There the last quote in front of the
+path does, and a separator behind the name makes it a name in any case (`\"D:/a\"b c"\x\"`).
+
 A name in quotes also makes a root of a single `/` (`/"Contoso Ltd"/x`), but only where a word starts: at the start, or behind a
 space, an opening typographic quote or one of `= : , ; ( [ { | & @`. So `` `null`/"empty" ``, `(a)/'b'` and `**a**/"b"` stay.
 

@@ -146,6 +146,9 @@ KEPT = [
     r'{\"m\":\"cannot read \'HKLM:\\\\Software\\\\Qx\'\\nand/or \'HKLM\\\\Qy\\\\\'\\r\\n- it fails\"}',
     r'{"m":"reads HKLM\\Software\\Qx.\r\nHKCU\\Software\\Qy.\n\\Driver\\Qz and returns"}',
     r'reads HKLM:\Software\Qx=\x0d\x0aHKLM:\Software\Qy\000HKLM:\Software\Qz and returns',
+    # A quote that JSON escaped closes the quotes around a root. The next one ends the string.
+    r'{"m":"cannot open \"C:\\\". The disk is full."}', r'{"m":"cannot open \"~/\". It is gone."} and more',
+    r'{\"m\":\"cannot open \\\"C:\\\\\\\". The disk is full.\"}',
     # Formats with an escaped quote behind `x:`, also escaped again. No name stands behind a separator here.
     *(f'the format {before}:{quote}%s{quote}{after} is new and the and/or check fails'
       for before in ('"%s', '"error %d', '"I/O')
@@ -639,11 +642,79 @@ def test_a_quoted_folder_name_inside_a_path_is_a_part_of_it(strict):
     (r'cd C:\\\\Qx\\\\\\\"Qann Qmary\\\" now', f'cd {MARKER} now'),
     (r'cd /home/\\\"Qann Qmary\\\" now', f'cd {MARKER} now'),
     ('cl -I/"Qcase Qacme"/x a.c', f'cl -I{MARKER} a.c'),
+    ('reads HKLM\\Qx of `/Qann/` now', f'reads HKLM\\Qx of `{MARKER}` now'),
+    ('reads HKLM\\Qx of \u201cC:\\Qann\\\u201d now', f'reads HKLM\\Qx of \u201c{MARKER}\u201d now'),
+    # The path before the name holds another separator than the one in front of the quote.
+    (r'{"m":"see C:/Qann/x -> D:\\\"Qann Qmary\": no"}', f'{{"m":"see {MARKER} -> {MARKER}: no"}}'),
+    (r'{"m":"{\"m\":\"see\\nC:\\\\\\\"Qann Qmary\\\"\"}"}', f'{{"m":"{{\\"m\\":\\"see{MARKER}"}}"}}'),
+    # The next quote ends the string, and `\n` behind that is no part of a path.
+    (r'"open \"/Qann/x.dll\". It failed."\n', rf'"open \"{MARKER}\". It failed."\n'),
+    (r'"open \"/Qann/x.dll\", 5(s). \"1. A\"\n"', rf'"open \"{MARKER}\", 5(s). \"1. A\"\n"'),
     (r'see C:\\a\\x.dll (\"word\") now', f'see {MARKER}"word\\") now'),
     ("copy 'Qcase Qacme'\\Qann Qmary\\x.dll now", f"copy 'Qcase Qacme'{MARKER} now")])
 def test_boundaries_of_a_quoted_name(text, expected):
     assert redact_paths(text) == expected
     assert leaks(redact_paths(text, strict=True)) == []
+
+
+def around_path(text: str, level: int, quote: str = '"') -> tuple[str, str]:
+    """What stands before and behind `PATH` in `text` after JSON, C or Python escaped it `level` times."""
+    for _ in range(level):  # JSON leaves a single quote, C and Python escape the one around the string
+        text = quote + text.replace('\\', '\\\\').replace(quote, '\\' + quote) + quote
+    begin, end = text.split('PATH')
+    return begin, end
+
+
+@pytest.mark.parametrize('level', [1, 2], ids=['once', 'twice'])
+@pytest.mark.parametrize('quote', ['"', "'"])
+def test_the_sentence_behind_a_path_in_escaped_quotes_stays(quote, level):
+    """`"open \"C:\\a.dll\". It failed."`: the last quote ends the string and closes no folder name."""
+    rng, made = random.Random(level), itertools.count()
+    for root in BACKSLASH + SLASH:
+        separator = '\\' if '\\' in root else '/'
+        for behind in ('. Access is denied.', '.', ', then it stops.', '%d of $x.', '~5 (of 6)', ' now', '',
+                       's are (a) gone, ok;', '(1). The value is new.', ': no such file', '. It fails, x',
+                       '. Access is denied.}'):
+            for last in ('', separator):
+                path = generated(rng, lambda: f'Qw{next(made)}z', root) + last
+                inner = path.replace('\\', '\\' * 2 ** level)
+                begin, end = around_path(f'cannot open {quote}PATH{quote}{behind}', level, quote)
+                # Stated: a letter behind `'` makes it an apostrophe, and `share` takes the last one.
+                profiles = (False, True) if quote == '"' else () if behind[:1] == 's' else (False,)
+                for strict in profiles if root[0] != '.' or level == 1 else ():  # `..\\\\x` has no root
+                    written = redact_paths(begin + inner + end, strict=strict)
+                    assert written == begin + MARKER + end, (path, written)
+                if quote == '"':  # the path starts behind another word
+                    begin, end = around_path(f'he said {quote}see PATH{quote}{behind}', level)
+                    written = redact_paths(begin + inner + end)
+                    assert written.endswith(end.lstrip('\\')), (path, written)
+                    assert shown(written) <= shown(may_stay(path)), (path, written)
+
+
+@pytest.mark.parametrize('level', [0, 1, 2])
+def test_a_quoted_name_in_text_that_was_escaped_is_a_part_of_the_path(level):
+    """The backslashes that escape a quote come on top of a whole separator, or stand behind a `/`."""
+    made = itertools.count()
+
+    def word() -> str:
+        return f'Qw{next(made)}z'
+    for root in BACKSLASH + SLASH:
+        separator = '\\' if '\\' in root else '/'
+        for behind in ('. Access is denied.', '', ' now', ', then', '%d'):
+            for tail in (f'{separator}x.dll', f'{separator}"{word()}"{separator}x', '')[:3 if level else 2]:
+                path = f'{root}{word()} {word()}{separator}"{word()} {word()}"{tail}'
+                inner = path
+                for _ in range(level):
+                    inner = json.dumps(inner)[1:-1]
+                begin, end = around_path(f'open "PATH"{behind}', level)
+                written = redact_paths(begin + inner + end)
+                text = begin + inner + end
+                assert written.endswith(end.lstrip('\\') if root[0] == '.' else end), (text, written)
+                assert not shown(written) and not shown(redact_paths(text, strict=True)), (text, written)
+                begin, end = around_path(f'open PATH{behind}', level)
+                if tail or behind != '%d':  # a letter or a `%` behind the quote: a stated limit
+                    text = begin + inner + end
+                    assert not shown(redact_paths(text) + redact_paths(text, strict=True)), text
 
 
 @pytest.mark.parametrize('stop', ['|', '`', '|"Qx y"\\|'])
@@ -733,7 +804,9 @@ HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a
            'quoted-escaped': ('', 'C:\\\\\\"b*\\"'), 'quoted-format': ('"', '%s:\\"%s\\"\\n'),
            'key-line': ('', 'HKLM:\\\\a\\n'), 'key-lines': ('HKLM\\a', '=\\nHKLM\\b'),
            'key-stop': ('HKLM\\\\a', "'.\\n-"), 'key-odd': ('HKLM\\\\a', '=\\\\\\n'),
-           'encoded': ('', '%5C%5Ca '),
+           'encoded': ('', '%5C%5Ca '), 'name-twice': ("'C:/", "a'\\\\'b'"),
+           'name-odd': ('"', '\\"C:\\\\a\\\\\\"b" '), 'name-slash': ('"', '/a\\"b" '),
+           'name-chain': ('\\"/', 'a\\"b\\"/'), 'name-escaped': ('\\"C:\\\\', '"a b"../"a b"%a%\\\\"\u2018'),
            'space-path': ('', 'C:\\a  '), 'parenthesis': ('', "('a"), 'lines': ('', 'C:\\a b\n')}
 
 

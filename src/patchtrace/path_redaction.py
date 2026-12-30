@@ -29,19 +29,22 @@ Pieces = list[tuple[int, int, int]]  # see `diagnostics.hide_credentials`
 
 _LINE = '\\n\\r\\x0b\\x0c\\x1c-\\x1e\\x85\\u2028\\u2029'
 _OPEN = r'(?![`\u2018\u2019\u201c\u201d\u00ab\u00bb](?!\w))'  # `C:\` in quotes has no name behind it
-# Quotes around one name of a path, directly behind a separator: `"Contoso Ltd"` of `C:\"Contoso Ltd"\x`. A
-# closing quote with backslashes before it can be an escaped quote of the text (`(\"word\")`, `%s:\"%s\"\n`).
-# Then those before the opening quote belong to it as well, and a separator needs at least one more of them,
-# or a `/` before them: `C:\\Users\\\"Ann Lee\"`, `/home/\"Ann Lee\"`.
-def _quoted(quote: str) -> Iterator[str]:
-    name = rf'{quote}[\w.$~%(][^{quote}{_LINE}]{{0,254}}'
-    yield rf'{name}(?<!\\){quote}(?=[\s,;:.)\]}}&|<>\\/]|\Z)'
-    for count, more in ((1, 2), (3, 4)):  # escaped once, twice
-        yield (rf'(?:(?<=\\{{{more}}})|(?<=/\\{{{count}}})){name}(?<=\\{{{count}}})(?<!\\{{{more}}}){quote}'
-               r'(?=[\s,;:.)\]}&|<>\\/"]|\Z)')
+# Quotes around one name of a path, directly behind a separator: `"Contoso Ltd"` of `C:\"Contoso Ltd"\x`. The
+# number of backslashes before each quote counts, with those that escape it: (opening, closing). Behind a `/`
+# both have the same number. A separator has 1, 2 or 4: `C:\\\"Contoso Ltd\"\\x` in text escaped once.
+_PAIRS = ((1, 0), (2, 0), (2, 1), (3, 1), (4, 0), (4, 3), (5, 1), (7, 3))
 
 
-_QUOTED = '(?:' + '|'.join((*_quoted('"'), *_quoted("'"))) + ')'
+def _quoted() -> Iterator[str]:
+    for quote in '"\'':
+        for before, closing in [*((rf'/\\{{{count}}}', count) for count in (0, 1, 3)),
+                                *((rf'[^\\/]\\{{{opening}}}', closing) for opening, closing in _PAIRS)]:
+            yield (rf'(?<={before}){quote}(?=[.$~%(]{{0,4}}\w)[^{quote}{_LINE}]{{1,255}}+'
+                   rf'(?<=[^\\]\\{{{closing}}}){quote}'
+                   rf'(?=[\s,;:.)\]}}&|<>\\/{'"' * (closing > 0)}]|\Z)')
+
+
+_QUOTED = '(?:' + '|'.join(_quoted()) + ')'  # what a name can look like; whether it is one says `_Line.name`
 # A root counts only when a name follows it: `C:\ is the drive` stays.
 _NEXT = rf'(?:{_OPEN}(?=[^\s<>"\'\\/])|(?={_QUOTED}))'
 _NEAR = rf'{_OPEN}(?=[^\s<>"\'\\/]|[ \t]{{1,4}}[^\s<>"\'\\/]{{1,255}}[\\/])'  # `C:\ Contoso\x`
@@ -178,7 +181,8 @@ def _compile(first: dict[str, str], roots: dict[str, str]) -> re.Pattern:
 _ADDRESS = re.compile(f'(?i){_WEB}|{_HOST}')
 _FIRST = {'login': _LOGIN, 'web': f'{_WEB}|{_HOST}', 'registry': _REGISTRY, 'escape': _ESCAPES, 'flag': _FLAG}
 _START = {False: _compile(_FIRST, _ROOTS), True: _compile(_FIRST, {**_ROOTS, **_SHARE_ROOTS})}
-_NOT_IN_NAMES = r'''(?<![\w.)!&+-]["'\u2019])(?<![\w.)!&+-]\\["'])'''  # `\d` of `C:\"a b"\d` starts nothing
+# `\d` of `C:\"a b"\d` starts nothing.
+_NOT_IN_NAMES = r'''(?<![\w.)!&+-]["'\u2019])(?<![\w.)!&+-]\\["'])(?<![\w.)!&+-]\\{3}["'])'''
 # Where a local path ends at the latest: the next thing with a start of its own. A host name without a scheme
 # does not count, because `Contoso Acme.com/x` is a folder name as well.
 _CUT = re.compile(r'(?i)(?<![^\s"\'`(\[{<>=:,;|\u2018\u2019\u201c\u201d\u00ab\u00bb])'
@@ -196,9 +200,10 @@ _PARAMETER = re.compile(r'[^\s&#;<>"\']*')
 _END_OF_LINE = re.compile(f'[{_LINE}]')
 _STOP = re.compile(rf'[{_LINE}<>"`|\u201c\u201d\u00ab\u00bb]')  # no name goes on behind one of these
 _SPACE, _GOES_ON = re.compile(r'\s'), re.compile(r'[\w\\/~]|\.{1,2}[\\/]')  # behind a closing quote
-_WORD = re.compile(rf'(?:(?<=[\\/]){_QUOTED}|[^ \t<>"{_LINE}])*+')
-_SLASH_WORD = re.compile(rf'(?:(?<=[\\/]){_QUOTED}|\\[ ](?=\S)|[^ \t<>"{_LINE}])*+')  # `a\ b/c`
-_NAME_IN_QUOTES = re.compile(rf'(?<=[\\/]){_QUOTED}')
+# A word up to a quote that can open a name, see `_Line.word`. The second one is for paths with `/`: `a\ b/c`.
+_WORD = re.compile(rf'''(?:[^ \t<>"'{_LINE}]|(?<![\\/])')*+''')
+_SLASH_WORD = re.compile(rf'''(?:\\[ ](?=\S)|[^ \t<>"'{_LINE}]|(?<![\\/])')*+''')
+_NAME_IN_QUOTES = re.compile(_QUOTED)
 _AMBIGUOUS = re.compile(rf'(?i){_REGISTRY}|(?<=[\\/]){_QUOTED}')
 
 
@@ -221,8 +226,8 @@ _LAST = re.compile(r'(?s).*(?:(?<![ \t])[\\/]|[\\/](?![ \t]|\Z))')  # not one th
 _POSITION = re.compile(r'(?::[0-9]{1,7}){1,3}\Z')
 _CLOSERS = {'"': '"', '`': '`', '<': '>', '\u201c': '\u201d', '\u00ab': '\u00bb',
             "'": "['\u2019](?!\\w)", '\u2018': "['\u2019](?!\\w)"}
-_PAIRS = {')': '(', ']': '[', '}': '{'}
-_RUN = re.compile(r'\\{0,64}')
+_BRACKETS = {')': '(', ']': '[', '}': '{'}
+_RUN, _SEPARATOR = re.compile(r'\\{0,64}'), re.compile(rf'(?i)/|\\{{1,8}}(?!{_SHORT})')
 
 
 class _Ahead:
@@ -244,13 +249,71 @@ class _Line:
     """What lies ahead on the line of a path."""
 
     def __init__(self, text: str, wide: bool):
-        self.text, self.wide = text, wide
-        self.name, self.word = _reading(wide, _NAME_IN_QUOTES), _reading(wide, _WORD)
-        self.slash_word = _reading(wide, _SLASH_WORD)
+        self.text, self.wide, self.begin, self.escaped = text, wide, 0, 0
         self.end, self.stop = _Ahead(_END_OF_LINE, text), _Ahead(_STOP, text)
         self.cut, self.file = _Ahead(_reading(wide, _CUT), text), _Ahead(_FILE, text)
         self.closers = {opener: _Ahead(re.compile(closer), text) for opener, closer in _CLOSERS.items()}
-        self.behind_names: dict[int, int] = {}
+        self.behind_names: dict[tuple[int, int, int], int] = {}
+        self.last_name = -1, 0  # its end and its level
+        self.before = {'"': 0, "'": 0}  # the backslashes that escape the last quote in front of the path
+
+    def start(self, begin: int) -> None:
+        """The path to look at. `escaped` backslashes escape the quote directly in front of it."""
+        for quote in self.before:
+            if (last := self.text.rfind(quote, self.begin, begin)) >= 0:
+                self.before[quote] = self.backslashes(last)
+        self.begin, self.last_name = begin, (-1, 0)
+        self.escaped = self.backslashes(begin - 1) if self.text[begin - 1:begin] in ('"', "'") else 0
+
+    def backslashes(self, at: int) -> int:
+        """How many stand before `at`, up to 8."""
+        before = self.text[max(at - 8, 0):at]
+        return len(before) - len(before.rstrip('\\'))
+
+    def level(self, at: int) -> int:
+        """How often the text was escaped, as the last separator before the quote at `at` tells. A `/` does
+        not tell. Then it is a guess, below 0: as often as the last quote in front of the path."""
+        own = self.backslashes(at)
+        first = max(self.begin, at - own - 512)  # a name is not as long
+        before = max(self.text.rfind(separator, first, at - own) for separator in '\\/')
+        end, level = self.last_name
+        if before < end <= at:
+            return level  # `\\"a b\"\\\"c d\"`: the last one escapes a quote
+        if before >= 0 and self.text[before] == '/':
+            return -self.before[self.text[at]].bit_length()
+        count = self.backslashes(before + 1) if before >= 0 else own
+        if before >= 0 and before + 1 - count <= self.begin and count > 1:
+            count //= 2  # of `\\\\server`
+        # Directly behind an escaped quote the text was escaped, whatever the path looks like.
+        return max(count.bit_length() - 1, self.escaped.bit_length() if count < 2 or before < 0 else 0)
+
+    def name(self, at: int, end: int | None = None) -> int:
+        """The end of the name in quotes that opens at `at`, else -1. In escaped text a quote can close those
+        around the path, and the next one ends the text: `"open \\"C:\\\\a.dll\\". It failed."`. Such a quote
+        has only the backslashes that escape it: 1, 3 or 7."""
+        found = self.wide and (_NAME_IN_QUOTES.match(self.text, at) if end is None else
+                               _NAME_IN_QUOTES.match(self.text, at, end))
+        if not found:
+            return -1
+        own, level = self.backslashes(at), self.level(at)
+        if own % 2 and own.bit_length() <= abs(level) and self.text[at - own - 1] != '/' and not (
+                level < 0 and _SEPARATOR.match(self.text, found.end())):  # `\"D:/a\"b c"\x\"`
+            return -1
+        self.last_name = found.end(), level
+        return found.end()
+
+    def word(self, pattern: re.Pattern, at: int, cut: int) -> tuple[int, int]:
+        """The end of the word at `at`, and of the last name in quotes in it, else -1."""
+        last = -1
+        while True:
+            at = pattern.match(self.text, at, cut).end()
+            quote = self.text[at:at + 1] if at < cut else ''
+            if quote in ('"', "'") and (end := self.name(at, cut)) > 0:
+                at = last = end
+            elif quote == "'":
+                at += 1
+            else:
+                return at, last
 
     def closing(self, begin: int, last: bool) -> int:
         """The closing quote of a path that starts right behind an opening one, else -1. A single quote is an
@@ -261,23 +324,28 @@ class _Line:
             return -1
         end, found = self.end(begin), self.closers[opener](begin)
         passed = []  # the quotes before each name in quotes: the paths between them need not walk again
-        while found < end and found not in self.behind_names and self.text[found - 1] in '\\/' and (
-                name := self.name.match(self.text, found)):
-            passed.append(found)
-            found = self.closers[opener](name.end())
-        found = self.behind_names.get(found, found)
+        while self.wide and found < end and self.text[found] in self.before and self.text[found - 1] in '\\/':
+            place = found, self.level(found), self.escaped
+            if place in self.behind_names:
+                found = self.behind_names[place]
+                break
+            name = self.name(found)
+            if name < 0:
+                break
+            passed.append(place)
+            found = self.closers[opener](name)
         self.behind_names.update(dict.fromkeys(passed, found))
         if found >= end:
             return -1
         if last and opener in "'\u2018":
             found = [m.start() for m in self.closers[opener].pattern.finditer(self.text, found, end)][-1]
-        escaped = self.text[begin - 2:begin - 1] == '\\' == self.text[found - 1]
-        return max(begin, found - escaped)
+        return max(begin, found - min(self.escaped, self.backslashes(found)))
 
 
 def _trimmed(text: str, start: int, end: int) -> int:
     """Leave the punctuation of the sentence: `(C:\\Program Files (x86)).` loses `).`, not the balanced bracket."""
-    counts = {closer: text.count(closer, start, end) - text.count(opener, start, end) for closer, opener in _PAIRS.items()}
+    counts = {closer: text.count(closer, start, end) - text.count(opener, start, end)
+              for closer, opener in _BRACKETS.items()}
     while end > start:
         last = text[end - 1]
         if counts.get(last, 0) > 0:
@@ -291,20 +359,19 @@ def _trimmed(text: str, start: int, end: int) -> int:
 def _local_end(text: str, begin: int, body: int, line: _Line) -> int:
     """The first space after the last separator, and after each next word that holds one."""
     cut = max(line.cut(body + 1), body + 1)
-    word = line.slash_word if '/' in text[begin:body] else line.word
-    end = word.match(text, _LEAD.match(text, body).end(), cut).end()
+    word = _SLASH_WORD if '/' in text[begin:body] else _WORD
+    end, name = line.word(word, _LEAD.match(text, body).end(), cut)
     at = end
     while last := _LAST.match(text, at, min(line.stop(at), cut)):
-        end = word.match(text, last.end(), cut).end()
-        names = [name.end() for name in line.name.finditer(text, last.end() - 1, end)]
-        if not names:
+        end, name = line.word(word, last.end(), cut)
+        if name < 0:
             break
-        at = names[-1]  # a stop inside a name in quotes does not count
+        at = name  # a stop inside a name in quotes does not count
     while spaces := _SPACES.match(text, end, cut):
-        end = word.match(text, spaces.end(), cut).end()
+        end, name = line.word(word, spaces.end(), cut)
     if cut < len(text) and (glued := _GLUED.match(text, end, cut)):
         return glued.end()
-    if not line.wide or text[end - 1] != "'" or text[body:end].count("'") % 2:
+    if text[end - 1] != "'" or name != end:
         end = _trimmed(text, body, end)  # else the quote belongs to the last name
     position = _POSITION.search(text, max(body, end - 24), end)
     return position.start() if position else end
@@ -391,6 +458,10 @@ def _spans(text: str, strict: bool, wide: bool) -> Iterator[tuple[int, int, int,
             begin, body = body, _BEHIND_FLAG.match(text, body).end()
         elif kind == 'slashes' and line.file(begin) >= line.end(begin):
             at = begin + 1  # not behind it: a root can start inside, as in `($HOME/x`
+            continue
+        line.start(begin)
+        if text[body:body + 1] in ('"', "'") and wide and line.name(body) < 0:
+            at = begin + 1  # not a name: `\"C:\\\". It is full."`
             continue
         at = line.closing(begin, strict)
         if at < body:  # none, or one inside the root: `'Contoso' as legal\\x`
