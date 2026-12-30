@@ -154,3 +154,13 @@ def test_a_failing_file_half_leaves_report_v2_bare_and_is_logged(qtbot, monkeypa
 
     export(monkeypatch, window, inside)
     assert 'Export sections unavailable: RuntimeError' in window.logs.toPlainText()
+
+
+def test_the_arrival_of_the_sections_keeps_the_warning_on_screen(qtbot, monkeypatch, window):
+    def inside(dialog):
+        dialog.contract.setCurrentIndex(1)
+        assert dialog.hint.text() == export_vm.LOCAL_WARNING
+        qtbot.waitUntil(lambda: dialog.preview_state.settled)
+        assert dialog.hint.text() == export_vm.LOCAL_WARNING
+
+    export(monkeypatch, window, inside)

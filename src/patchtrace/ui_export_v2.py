@@ -177,7 +177,9 @@ class PendingSections:
 def arrived(dialog: QDialog, sections) -> None:
     dialog.pending = None
     dialog.vm.set_sections(sections)
+    hint = dialog.hint.text()   # the warning is shown once per dialog: the rows that arrive must not take it away
     show(dialog)
+    dialog.hint.setText(hint)
     dialog.preview_state.request()
 
 
