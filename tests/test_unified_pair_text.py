@@ -533,17 +533,41 @@ def test_a_listed_change_that_a_marked_line_shows_is_not_counted(publish, old, n
     assert len(channel.pair.hunks) == 1 and channel.notes == ()
 
 
-def test_a_block_that_goes_elsewhere_is_not_counted_when_the_line_that_stands_for_it_is_marked(publish):
-    """Neither block ends with a branch, so the facts quote the first instruction of both."""
+@pytest.mark.parametrize('start', [[], [('nop',)]], ids=['plain', 'padding'])
+def test_a_block_that_goes_elsewhere_is_not_counted_when_the_line_that_stands_for_it_is_marked(publish, start):
+    """Neither block ends with a branch, so the facts quote the first instruction of both, behind any padding."""
     def split(value, parts):
-        items = [('mov_ri', 'EAX', value), ('push', 'RSI'), ('mov_ri', 'EDX', 1), ('pop', 'RSI'), ('ret',)]
+        items = [*start, ('mov_ri', 'EAX', value), ('push', 'RSI'), ('mov_ri', 'EDX', 1), ('pop', 'RSI'), ('ret',)]
         size = function(0x1a00, items)['ranges'][0][1]
-        blocks = [[0x1a00, 6, 2, [0x1a06], ['fall']], [0x1a06, size - 6, 3, [], []]]
+        first = 6 + len(start)
+        blocks = [[0x1a00, first, 2 + len(start), [0x1a00 + first], ['fall']], [0x1a00 + first, size - first, 3, [], []]]
         return function(0x1a00, items, name='split', **({'blocks': blocks} if parts == 2 else {}))
     vm, source = publish([('ret',)], [('ret',)], old_more=(split(1, 1),), new_more=(split(2, 2),))
     assert ('cfg', 'MOV EAX,0x1', 'MOV EAX,0x2') in {(d.cls, d.old, d.new) for d in facts_of(vm, 'split').deltas}
     channel = source(vm, row_named(vm, 'split')).disassembly
     assert ('MOV EAX,0x1', 'MOV EAX,0x2') in marked(channel.pair)[0] and not any('cfg' in note for note in channel.notes)
+
+
+def test_a_block_that_the_facts_did_not_pair_and_that_reads_the_same_is_counted_apart(publish):
+    """Three cases read the same on both sides, and in the fourth one the changed constant is marked."""
+    old, new = (switch(OPEN, READ, said(2, 'write', added(value)), CLOSE) for value in (1, 2))
+    vm, source = publish(old, new)
+    assert [d.cls for d in facts_of(vm, 'stay').deltas if d.channel == 'C2'] == ['block-added'] * 4 + ['block-removed'] * 4 + ['cfg']
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert channel.notes == (pair_text.READS_THE_SAME.format(classes='3 block-added, 3 block-removed'),
+                             pair_text.NOT_AT_A_LINE.format(classes='1 cfg'))
+
+
+@pytest.mark.parametrize('start', [[], [('nop',)]], ids=['plain', 'padding'])
+def test_a_listed_block_with_a_marked_line_is_not_counted(publish, start):
+    """The delta lies at the start of the block, also when that is padding, and quotes the first instruction."""
+    old, new = (switch(*([*start, ('mov_ri', 'EAX', value), ('mov_ri', 'ECX', 7)] for value in values))
+                for values in ((1, 2), (3, 4)))
+    vm, source = publish(old, new)
+    assert ('block-added', 'MOV EAX,0x3') in {(d.cls, d.new) for d in facts_of(vm, 'stay').deltas}
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [[('MOV EAX,0x1', 'MOV EAX,0x3')], [('MOV EAX,0x2', 'MOV EAX,0x4')]]
+    assert not any('block' in note for note in channel.notes)
 
 
 def test_a_listed_change_below_the_cut_is_counted(publish, monkeypatch):

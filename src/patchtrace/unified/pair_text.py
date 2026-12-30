@@ -62,8 +62,11 @@ NOT_SHOWN_EQUAL = 'no line is marked, but the change facts do not show this row 
 SAME_TEXT = 'lines marked although both sides read the same, because the change facts list a change there: {count}'
 OMITTED = 'entries of the change facts that are not stored, so a line that reads the same can be unmarked: {count}'
 NOT_AT_A_LINE = 'listed in the change facts, but at no marked line: {classes}'
+READS_THE_SAME = ('listed as added or removed in the change facts, although every line of it reads the same on both sides: '
+                  '{classes}')
 FACTS_CAPPED = ('the change facts were not aligned in full (align-cap), so what they list as added or removed can be '
                 'unchanged')
+_BLOCKS = ('block-added', 'block-removed')
 _DECOMP_KEYS = frozenset({'side', 'rva', 'status', 'code'})
 
 
@@ -303,15 +306,23 @@ def _by_position(old: Sequence[str], new: Sequence[str]) -> list[tuple[int, int]
 
 def _line_of(view: FnView, delta: Delta, rva: int | None, text: str | None) -> int | None:
     """The shown instruction that one side of a C2 delta quotes. A delta of the block graph lies at the start of its
-    block and quotes the branch that ends it, or the first instruction of a block without one."""
+    block, which can be padding, and quotes the branch that ends it or the first instruction."""
     index = None if rva is None else view.index_of.get(rva)
-    if index is None or delta.cls not in ('cfg', 'condition'):
+    if index is None or delta.cls not in ('cfg', 'condition', *_BLOCKS):
         return index
     block = view.block_of[index]
-    end = view.terminator(block)
-    if end is not None and view.blocks[block].rva == rva and text == short(view.text(end)):
-        return end
+    if view.blocks[block].rva == rva and view.block_kept[block]:
+        end = view.terminator(block)
+        if delta.cls not in _BLOCKS and end is not None and text == short(view.text(end)):
+            return end
+        index = view.block_kept[block][0]
     return index if text is not None and text.startswith(short(view.text(index))) else None     # else below the cut
+
+
+def _lines_in_block(view: FnView, rva: int | None) -> range:
+    """The shown lines of the block that starts at `rva`, padding included."""
+    block = None if rva is None else view.block_start_ord(rva)
+    return range(0) if block is None else range(bisect_left(view.block_of, block), bisect_left(view.block_of, block + 1))
 
 
 def _leads_somewhere(view: FnView, index: int) -> bool:
@@ -372,8 +383,8 @@ class _Marked:
     """The marked lines of one side and what stands in them: the callees and constants in the words of the C4 and C5
     deltas, and the strings by digest."""
 
-    def __init__(self, view: FnView, lines: Set[int]) -> None:
-        self.view, self.lines = view, lines
+    def __init__(self, view: FnView, lines: Set[int], cut: bool) -> None:
+        self.view, self.lines, self.cut = view, lines, cut
         self.callees = {_callee_text(call) for call in view.calls if self.at(call.site)}
         self.constants = {f'0x{row.value:x}' if row.value >= 0 else f'-0x{-row.value:x}'
                           for row in view.consts if self.at(row.site)}
@@ -396,18 +407,28 @@ class _Marked:
         return self.at(rva)
 
 
-def _not_at_a_line(older: _Marked, newer: _Marked, deltas: Iterable[Delta]) -> Counter[str]:
-    """The listed changes that no marked line shows, by class. A value in a marked line counts as shown, also when that
-    line is marked for another reason."""
-    out: Counter[str] = Counter()
+def _not_at_a_line(older: _Marked, newer: _Marked, deltas: Iterable[Delta]) -> tuple[Counter[str], Counter[str]]:
+    """The listed changes that no marked line shows, by class: what the facts list as added or removed and the pane shows
+    beside equal lines, and the others. A value in a marked line counts as shown, also when that line is marked for
+    another reason, and a block with any of its lines."""
+    same: Counter[str] = Counter()
+    other: Counter[str] = Counter()
     for delta in deltas:
-        if delta.channel == 'C2':
-            lines = _quoted((older.view, newer.view), delta)
-            shown = lines[0] in older.lines or lines[1] in newer.lines
-        else:
+        if delta.channel != 'C2':
             shown = older.shows(delta, delta.older_rva, delta.old) or newer.shows(delta, delta.newer_rva, delta.new)
-        out[delta.cls] += not shown
-    return +out
+            other[delta.cls] += not shown
+            continue
+        if delta.cls in _BLOCKS:
+            lines = [(side, _lines_in_block(side.view, rva))
+                     for side, rva in ((older, delta.older_rva), (newer, delta.newer_rva)) if rva is not None]
+            whole = all(rows and (not side.cut or rows.stop < len(side.view.insns)) for side, rows in lines)
+        else:
+            quoted = zip((older, newer), _quoted((older.view, newer.view), delta), strict=True)
+            lines = [(side, (line,)) for side, line in quoted if line is not None]
+            whole = bool(lines) and None in (delta.older_rva, delta.newer_rva)
+        if not any(line in side.lines for side, rows in lines for line in rows):
+            (same if whole else other)[delta.cls] += 1
+    return +same, +other
 
 
 def _string_names(old: FnView, new: FnView, pairs: Iterable[tuple[int, int]],
@@ -687,10 +708,11 @@ class RowCodeSource:
         if silent:
             notes.append(SAME_TEXT.format(count=silent))
         ranges = [change for operation, *change in opcodes if operation != 'equal']
-        marked = (_Marked(old, {k for a, b, _, _ in ranges for k in range(a, b)}),
-                  _Marked(new, {k for _, _, c, d in ranges for k in range(c, d)}))
-        if ranges and (missing := _not_at_a_line(*marked, deltas)):
-            notes.append(NOT_AT_A_LINE.format(classes=', '.join(f'{n} {cls}' for cls, n in sorted(missing.items()))))
+        marked = (_Marked(old, {k for a, b, _, _ in ranges for k in range(a, b)}, older.cut),
+                  _Marked(new, {k for _, _, c, d in ranges for k in range(c, d)}, newer.cut))
+        for note, missing in zip((READS_THE_SAME, NOT_AT_A_LINE), _not_at_a_line(*marked, deltas), strict=True):
+            if ranges and missing:
+                notes.append(note.format(classes=', '.join(f'{n} {cls}' for cls, n in sorted(missing.items()))))
         if facts is not None and 'align-cap' in facts.limits_hit:
             notes.append(FACTS_CAPPED)
         if facts is not None and facts.deltas_omitted:
