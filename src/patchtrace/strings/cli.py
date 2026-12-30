@@ -55,7 +55,8 @@ def register(sub, common, handlers: dict | None = None) -> None:
     ls.add_argument('--type', nargs='+', choices=TYPES, default=None, dest='types')
     ls.add_argument('--function', metavar='ID', help='a project function id, match id or function name')
     ls.add_argument('--cue', nargs='+', default=None, metavar='K')
-    ls.add_argument('--limit', type=_bounded(1, 50_000), default=DEFAULT_LIMIT, metavar='N')
+    ls.add_argument('--limit', type=_bounded(1, 50_000), default=DEFAULT_LIMIT, metavar='N',
+                    help=f'rows to print, in review order (default {DEFAULT_LIMIT})')
     delta = common(act.add_parser('delta', help='the whole strings-delta/1 document'))
     _project_options(delta)
     explain = common(act.add_parser('explain', help='links, reasons and provenance of one changed string'))
@@ -159,8 +160,11 @@ def _list(args, service, cancel) -> int:
     rows = [_dump(c, reveal) for c in computed.delta.changes if _keep(c, args)]
     result = {**_summary(computed), 'counts': computed.delta.counts, 'total': len(rows), 'changes': rows[:args.limit]}
     code, status = _exit(computed.delta, results=bool(rows))
-    _emit(args, 'strings list', status, result, computed.notes,
-          '\n'.join([*computed.delta.basis_notes, *(_line(r) for r in result['changes'])]))
+    lines = [*computed.delta.basis_notes, *(_line(r) for r in result['changes'])]
+    if len(result['changes']) < len(rows):
+        what = 'changed strings' if args.change == 'changed' else 'matching strings'
+        lines.append(f'Showing {len(result["changes"])} of {len(rows)} {what}; use --limit N for more.')
+    _emit(args, 'strings list', status, result, computed.notes, '\n'.join(lines))
     return code
 
 
