@@ -405,6 +405,8 @@ the finished rule does, not what the other file holds.
 **What the text says of an import.** Only the static import table of each build is read (`PeImports`): delay-load, bound and
 runtime-resolved imports are not. So `show` writes `newer-only in the static import table` (or `older-only`) and the panel cell
 of the other build reads `Not in the static import table`. The stored separation values are unchanged.
+Imports are compared by DLL plus name or ordinal, so a function imported by ordinal in one build and by name in the other is two
+imports here; the help pages say so.
 
 **What the text says of a capability.** The separation of a capability compares the two functions of the pair, not the two
 builds: the other build can match it in another function, unchanged or not. So `show` writes `newer-only in the changed

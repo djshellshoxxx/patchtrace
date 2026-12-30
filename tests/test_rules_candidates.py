@@ -231,6 +231,11 @@ def test_unreferenced_delta_imports_are_capped_but_referenced_ones_survive():
     built = ft.import_features(table(), newer, keep)
     assert len(built.features) == ft.OFFERED_IMPORTS + 1 and built.notes == ('imports-not-offered:4',)
     assert 'Fn020' in {f.name for f in built.features}
+    # Only the static tables are compared, and the note must not claim more.
+    assert cd.note_sentence('imports-not-offered:1') == \
+        '1 more import differs between the static import tables and is not listed'
+    assert cd.note_sentence('imports-not-offered:3') == \
+        '3 more imports differ between the static import tables and are not listed'
 
 
 def test_ordinal_and_invalid_imports():
@@ -1223,3 +1228,8 @@ def test_no_qt_in_the_rules_package():
         if path.name == 'qt_panel.py':  # the one Qt module of the package: the Rules dock's widgets
             continue
         assert not {m for m in imported_modules(path) if m.startswith(('PySide', 'shiboken'))}, path.name
+
+
+def test_a_window_says_that_only_the_code_of_the_other_build_was_counted():
+    assert g.absent_elsewhere(0).detail == 'not found in the executable sections of the other build'
+    assert g.absent_elsewhere(2).detail == 'also found 2 times in the executable sections of the other build'

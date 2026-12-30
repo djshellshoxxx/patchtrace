@@ -14,7 +14,7 @@ In the features of a rule, `Not listed` for a string means that FLOSS does not l
 
 A byte pattern is counted in the executable sections of each build only. `0 in code` or `Not found in code` does not mean that the file does not hold those bytes: another section can, for example an embedded file in the resources.
 
-`Not in the static import table` for an import means that the table that was read does not list it. Delay-load imports and imports that are resolved at run time are not read, so the build can still use that function.
+`Not in the static import table` for an import means that the table that was read does not list it. Delay-load imports and imports that are resolved at run time are not read, so the build can still use that function. An import by ordinal is not matched to the same function imported by name.
 
 `Not matched in this function` for a capability means that capa did not match it in the changed function of that build. The build can have the same capability in another function.
 

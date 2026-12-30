@@ -25,6 +25,7 @@
     },
     "BytesFeature": {
       "additionalProperties": false,
+      "description": "A masked code window of one build. ``source_hits``, ``other_hits`` and ``separation`` count the pattern in the\nexecutable sections of each build only: another section of the other file can still hold the same bytes.",
       "properties": {
         "included": {
           "title": "Included",
@@ -456,6 +457,7 @@
     },
     "ImportFeature": {
       "additionalProperties": false,
+      "description": "An import that differs between the builds. ``separation`` compares the static import tables by DLL plus name or\nordinal: delay-load and run-time imports are not read, and a function imported by ordinal in one build and by name in\nthe other counts as two imports, so the other build can still use it.",
       "properties": {
         "delay": {
           "default": false,

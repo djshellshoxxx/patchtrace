@@ -2,6 +2,7 @@
   "$id": "https://patchtrace.local/schemas/rules/1/ImportFeature.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
+  "description": "An import that differs between the builds. ``separation`` compares the static import tables by DLL plus name or\nordinal: delay-load and run-time imports are not read, and a function imported by ordinal in one build and by name in\nthe other counts as two imports, so the other build can still use it.",
   "properties": {
     "delay": {
       "default": false,

@@ -42,6 +42,7 @@
   "$id": "https://patchtrace.local/schemas/rules/1/BytesFeature.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
+  "description": "A masked code window of one build. ``source_hits``, ``other_hits`` and ``separation`` count the pattern in the\nexecutable sections of each build only: another section of the other file can still hold the same bytes.",
   "properties": {
     "included": {
       "title": "Included",

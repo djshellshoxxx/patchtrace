@@ -342,6 +342,8 @@ class CallPin(Record):
 
 
 class BytesFeature(Record):
+    """A masked code window of one build. ``source_hits``, ``other_hits`` and ``separation`` count the pattern in the
+    executable sections of each build only: another section of the other file can still hold the same bytes."""
     kind: Literal['bytes'] = 'bytes'
     included: bool
     side: Side
@@ -408,6 +410,9 @@ class StringFeature(Record):
 
 
 class ImportFeature(Record):
+    """An import that differs between the builds. ``separation`` compares the static import tables by DLL plus name or
+    ordinal: delay-load and run-time imports are not read, and a function imported by ordinal in one build and by name in
+    the other counts as two imports, so the other build can still use it."""
     kind: Literal['import'] = 'import'
     included: bool
     dll: PlainLine256
