@@ -48,7 +48,8 @@ class Side:
 
     def __init__(self, tmp_path, label: str, body: list, rest: bytes, *, scopes=None, end: int | None = None,
                  begin: int = TEXT, pad: bytes = b'', stamp: int = 1):
-        record = function(begin, body, name='parse', sym={'slot': SLOT})
+        code_size = len(function(begin, body, sym={'slot': SLOT, 'table': 0})['raw']) // 2
+        record = function(begin, body, name='parse', sym={'slot': SLOT, 'table': begin + code_size})
         handler = function(HANDLER, [('jmp_iat', SLOT + 8, SEH_HANDLER)], name='__C_specific_handler', kind='thunk',
                            imp={'dll': 'vcruntime140.dll', 'name': '__C_specific_handler', 'ordinal': None})
         code = bytes.fromhex(record['raw'])
@@ -122,6 +123,23 @@ def except_sets_a_limit(tmp_path, label: str, limit: int, *, stamp: int = 0) -> 
     return Side(tmp_path, label, body, rest, scopes=[(0x0e, 0x15, 1, 0x1d)], stamp=stamp)
 
 
+def except_stores(tmp_path, label: str, limit: int, *, stamp: int = 0) -> Side:
+    """`__except (1) { state = 0; limit = LIM; r = -5; }`: 27 bytes behind the return, LIM 4-byte aligned."""
+    body = [('push', 'RBP'), ('sub_rsp', 0x20), ('lea_rsp', 'RBP', 0x20), ('call_iat', 'slot', RISKY), ('inc', 'EAX'),
+            ('add_rsp', 0x20), ('pop', 'RBP'), ('ret',)]
+    rest = (bytes.fromhex('c705e21f000000000000c705d41f0000') + struct.pack('<I', limit)
+            + bytes.fromhex('b8fcffffffebdf'))
+    return Side(tmp_path, label, body, rest, scopes=[(0x0a, 0x11, 1, 0x18)], stamp=stamp)
+
+
+def except_writes_through(tmp_path, label: str, value: int, *, begin: int = TEXT, stamp: int = 0) -> Side:
+    """`__except (1) { p[1] = VALUE; r = -5; }`: 14 bytes behind the return, VALUE 4-byte aligned."""
+    body = [('push', 'RBP'), ('push', 'RSI'), ('sub_rsp', 0x28), ('lea_rsp', 'RBP', 0x20), ('mov_rr64', 'RSI', 'RCX'),
+            ('call_iat', 'slot', RISKY), ('inc', 'EAX'), ('add_rsp', 0x28), ('pop', 'RSI'), ('pop', 'RBP'), ('ret',)]
+    return Side(tmp_path, label, body, bytes.fromhex('c74604') + struct.pack('<I', value) + bytes.fromhex('b8fcffffffebeb'),
+                scopes=[(0x0e, 0x15, 1, 0x1d)], begin=begin, stamp=stamp)
+
+
 # --- the two reproduced pairs ---------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize(('build', 'before', 'after', 'count'), [
@@ -147,6 +165,25 @@ def test_an_equal_except_block_keeps_the_proof_and_names_the_bytes(tmp_path, bui
     assert (r.facts.verdict, r.facts.proof) == ('unchanged', 'UNCH/1') and 'uncovered-code' in r.row.flags
     assert f'{count} bytes' in r.limits and 'no difference' in r.limits and 'not checked' in r.limits
     assert f'{count} bytes' in r.copied                                           # the clipboard carries the proof too
+
+
+@pytest.mark.parametrize(('before', 'after'), [(0, TEXT), (TEXT, 0)])
+def test_a_constant_that_equals_a_block_address_is_a_change(tmp_path, before, after):
+    """0x1000 is the page size and the usual RVA of the first function. Nothing says that it is an address here."""
+    old, new = except_stores(tmp_path, 'old', before), except_stores(tmp_path, 'new', after, stamp=1)
+    r = compare(tmp_path, old, new)
+    assert (r.facts.verdict, r.facts.proof) == ('review', None) and 'uncovered-differs' in r.facts.limits_hit
+    assert not is_collapsed(r.row.decision, r.row.materiality, r.facts.proof)
+    assert '27 bytes' in r.limits and 'They differ between the builds.' in r.limits
+
+
+def test_equal_bytes_stay_equal_when_the_function_moves(tmp_path):
+    """The constant 0x1000 is the entry of the older function only."""
+    old = except_writes_through(tmp_path, 'old', TEXT)
+    new = except_writes_through(tmp_path, 'new', TEXT, begin=TEXT + 0x10, stamp=1)
+    r = compare(tmp_path, old, new)
+    assert r.facts.proof is not None and 'uncovered-equal' in r.facts.limits_hit
+    assert '14 bytes' in r.limits and 'Compared as bytes they show no difference' in r.limits
 
 
 # --- what counts as filler, and what the bytes are compared by --------------------------------------------------------------
@@ -186,17 +223,70 @@ def test_a_trap_behind_a_landing_nop_differs_from_no_trap(tmp_path):
     assert r.facts.verdict == 'review' and '2 bytes (older) and 0 bytes (newer)' in r.limits
 
 
+def switch_function(tmp_path, label: str, begin: int, order: tuple[int, ...], stamp: int, *, load='load_tab',
+                    jump: tuple = ('switch_jmp', 'RCX', ('zero', 'one', 'two')), tail: bytes = b'') -> Side:
+    """`switch (n) { .. }` as MSVC lays it out: a table of image-relative block addresses behind the code, inside the
+    .pdata range. Offsets 0x00 to 0x14, blocks of the cases at 0x09, 0x0c and 0x0f."""
+    read = (load, 'ECX', 'RDX', 'RAX', 'table') if load == 'load_tab' else (load, 'ECX', 'RDX', 4)
+    body = [read, jump, ('label', 'zero'), ('xor_rr', 'EAX', 'EAX'), ('ret',), ('label', 'one'), ('inc', 'EAX'),
+            ('ret',), ('label', 'two'), ('inc', 'EAX'), ('test_rr', 'EAX', 'EAX'), ('ret',)]
+    return Side(tmp_path, label, body, struct.pack(f'<{len(order)}I', *(begin + block for block in order)) + tail,
+                begin=begin, stamp=stamp)
+
+
+CASES = (0x09, 0x0c, 0x0f)
+
+
 def test_the_table_entries_of_a_moved_function_compare_equal(tmp_path):
     """A jump table inside the .pdata range holds image-relative addresses of blocks: they move with the function."""
-    body = [('test_rr', 'EAX', 'EAX'), ('jcc', 'Z', 'zero'), ('mov_ri', 'EAX', 1), ('ret',), ('label', 'zero'), ('nop',),
-            ('ret',)]                                         # 12 bytes, blocks at 0, 4 and 10
-    def side(label, begin, order, stamp=0):
-        return Side(tmp_path, label, body, struct.pack('<III', *(begin + block for block in order)), begin=begin,
-                    stamp=stamp)
-    old, moved = side('old', TEXT, (0, 4, 10)), side('moved', TEXT + 0x40, (0, 4, 10), 1)
-    swapped = side('swapped', TEXT + 0x40, (0, 10, 4), 2)
+    old, moved = (switch_function(tmp_path, name, begin, CASES, stamp)
+                  for name, begin, stamp in (('old', TEXT, 0), ('moved', TEXT + 0x40, 1)))
+    swapped = switch_function(tmp_path, 'swapped', TEXT + 0x40, (0x09, 0x0f, 0x0c), 2)
+    assert old.size == 0x14 and [b.rva - TEXT for b in old.reader.blocks(0)] == [0, *CASES]
     assert old.eh['uncovered'] == moved.eh['uncovered'] and old.eh['uncovered'][0] == 12
     assert swapped.eh['uncovered'][1] != moved.eh['uncovered'][1]
+    r = compare(tmp_path, old, moved)
+    assert 'uncovered-moved' in r.facts.limits_hit and 'unknown' not in r.row.change_classes
+    assert '12 bytes' in r.limits and 'They differ only in jump table entries, which moved with the function' in r.limits
+    assert 'no difference' not in r.limits and 'not checked' in r.limits                    # as bytes they do differ
+
+
+def test_a_moved_table_with_two_cases_swapped_differs(tmp_path):
+    old = switch_function(tmp_path, 'old', TEXT, CASES, 0)
+    r = compare(tmp_path, old, switch_function(tmp_path, 'new', TEXT + 0x40, (0x09, 0x0f, 0x0c), 1))
+    assert 'uncovered-differs' in r.facts.limits_hit and r.facts.proof is None
+
+
+@pytest.mark.parametrize('changes', [{'load': 'load_m'}, {'jump': ('jmp_iat', 'slot', RISKY)}], ids=['no-read', 'no-jump'])
+def test_block_addresses_that_no_code_reads_as_a_table_are_only_bytes(tmp_path, changes):
+    """Without a table read and a computed jump nothing shows what the values are. They are compared as they stand."""
+    old = switch_function(tmp_path, 'old', TEXT, CASES, 0, **changes)
+    r = compare(tmp_path, old, switch_function(tmp_path, 'new', TEXT + 0x40, CASES, 1, **changes))
+    assert 'uncovered_raw' not in old.eh and 'uncovered-differs' in r.facts.limits_hit and r.facts.proof is None
+    assert 'They differ between the builds.' in r.limits
+
+
+def test_a_constant_behind_the_table_is_not_an_entry(tmp_path):
+    """The table ends at the first value that is no target of the jump: `XOR EAX,EAX`,
+    `MOV dword ptr [RSI + 4],0x1009`, `RET` behind it."""
+    def side(label, value, stamp):
+        return switch_function(tmp_path, label, TEXT, CASES, stamp,
+                               tail=bytes.fromhex('33c0c78604000000') + struct.pack('<I', value) + b'\xc3')
+    old, new = side('old', 0, 0), side('new', TEXT + 0x09, 1)
+    assert old.eh['uncovered'][1] != new.eh['uncovered'][1] and old.eh['uncovered_raw'] != new.eh['uncovered_raw']
+    assert 'uncovered-differs' in compare(tmp_path, old, new).facts.limits_hit
+
+
+def test_a_handler_block_ends_the_table_in_front_of_it(tmp_path):
+    """The first four bytes of the handler read like one more entry."""
+    side = switch_function(tmp_path, 'h', TEXT, CASES, 0, tail=struct.pack('<I', TEXT + 0x09) + b'\xc3')
+    entry, ranges = TEXT, [(TEXT, 0x14)]
+    tables = frozenset({TEXT + 0x14}), frozenset(TEXT + case for case in CASES)
+    with VerifiedArtifactReader.open_path(tmp_path / 'h.dll') as reader:
+        plain, handler = read_pe_tables(reader), read_pe_tables(reader)
+        handler.eh[entry] = json.dumps({'v': 1, 'scopes': [[0, 5, 1, 0x14 + 12]]})
+        four, three = plain.uncovered(entry, ranges, *tables), handler.uncovered(entry, ranges, *tables)
+    assert four.digest == side.eh['uncovered'][1] and three.raw == four.raw and three.digest != four.digest
 
 
 def test_unreadable_bytes_block_the_proof_and_say_so(tmp_path):
@@ -265,6 +355,16 @@ def test_a_sidecar_from_before_the_check_says_nothing():
         'differs', ('uncovered-older-0', 'uncovered-newer-4', 'uncovered-differs'))
 
 
+@pytest.mark.parametrize('uncovered', ['5', '[1]', '{"a":1}', '["x",5]', '[-4,"q"]', '[true,"q"]', '[1,"q",2]', 'true', '[1e400,"q"]'])
+def test_a_damaged_document_is_a_named_error(uncovered):
+    from patchtrace.unified.facts.eh import uncovered_state
+    from patchtrace.unified.limits import UnifiedError
+    for pair in ((f'{{"v":1,"uncovered":{uncovered}}}', None), (None, f'{{"v":1,"uncovered":{uncovered}}}')):
+        with pytest.raises(UnifiedError) as error:
+            uncovered_state(*pair)
+        assert error.value.code == 'PT-UNIFIED-STORE' and error.value.reason == 'ir-corrupt'
+
+
 def test_the_rule_versions_moved_so_that_stored_verdicts_are_computed_again():
     from patchtrace.unified.registry import PROOF_VERSIONS
-    assert dict(PROOF_VERSIONS)['UNCH/1'] == 3 and schema.INGEST_REVISION >= 5
+    assert dict(PROOF_VERSIONS)['UNCH/1'] == 3 and schema.INGEST_REVISION >= 6

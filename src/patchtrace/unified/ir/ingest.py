@@ -71,7 +71,7 @@ class PeView(Protocol):
     def is_executable(self, rva: int) -> bool: ...
     def extent(self, entry: int, ranges) -> int: ...
     def eh_for(self, entry: int) -> str | None: ...
-    def uncovered(self, entry: int, ranges, starts: frozenset[int]): ...
+    def uncovered(self, entry: int, ranges, table_reads: frozenset[int], jump_targets: frozenset[int]): ...
 
 
 @dataclass(frozen=True)
@@ -170,10 +170,24 @@ def _import_key(imported: dict | None) -> str | None:
     return f'{imported["dll"].lower()}!{name}'
 
 
-def _with_uncovered(eh: str | None, size: int, digest: str | None) -> str:
-    """The `eh` document of the function plus `uncovered`: what its .pdata range holds beyond the body (03 s12.6)."""
-    return json.dumps({**json.loads(eh or '{"v":1}'), 'uncovered': [size, digest]}, sort_keys=True,
-                      separators=(',', ':'))
+def _jump_tables(record: FnRec) -> tuple[frozenset[int], frozenset[int]]:
+    """Where the code can read the entries of a jump table, `MOV/MOVSXD r,[base + index*4 ..]` with a reference to an
+    image address, and the blocks that its computed jumps reach (03 s12.6)."""
+    targets = frozenset(target for block in record.blocks for target, kind in zip(block.succ, block.kinds, strict=True)
+                         if kind == 'switch')
+    if not targets:
+        return targets, targets
+    return frozenset(int(text[4:]) for insn in record.insns if insn.mnem in ('MOV', 'MOVSXD') for op in insn.ops[1:]
+                     if [kind for kind, _ in op.objs[:3]] == ['reg', 'reg', 'scalar'] and op.objs[2][1] == 4
+                     for _, text in op.refs if text.startswith('rva:')), targets
+
+
+def _with_uncovered(eh: str | None, rest) -> str:
+    """The `eh` document of the function plus what its .pdata range holds beyond the body (03 s12.6)."""
+    document = {**json.loads(eh or '{"v":1}'), 'uncovered': [rest.size, rest.digest]}
+    if rest.raw is not None:
+        document['uncovered_raw'] = rest.raw
+    return json.dumps(document, sort_keys=True, separators=(',', ':'))
 
 
 def _ref_rows(fid: int, ordinal: int, opi: int, refs, pe: PeView) -> list[tuple]:
@@ -211,10 +225,10 @@ def _process(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, tables:
         tables.str.append((fid, site, sha, length, prefix))
     tables.counts['strings'] += len(record.strings)
     extent, eh = pe.extent(record.rva, record.ranges), pe.eh_for(record.rva)
-    rest = pe.uncovered(record.rva, record.ranges, frozenset(block.rva for block in record.blocks))
+    rest = pe.uncovered(record.rva, record.ranges, *_jump_tables(record))
     if rest is not None:
         extent, flags = 2, flags | schema.FN_FLAGS['uncovered-code']
-        eh = _with_uncovered(eh, rest.size, rest.digest)
+        eh = _with_uncovered(eh, rest)
     if extent == 1:
         flags |= schema.FN_FLAGS['pdata-confirmed']
         tables.counts['pdata_confirmed'] += 1

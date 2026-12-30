@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 
+from ..limits import UnifiedError
 from .datamap import CONFLICT, MAPPED, TargetMap, Voter
 from .fnview import FnView
 
@@ -26,22 +27,34 @@ def _parse(text: str) -> dict | None:
     return document if isinstance(document, dict) and document.get('v') == 1 else None
 
 
-def _uncovered(text: str | None) -> tuple[int, str | None]:
-    found = (_parse(text) or {}).get('uncovered') if text else None
-    return (found[0], found[1]) if found else (0, None)
+def _uncovered(text: str | None) -> tuple[int, str | None, str | None]:
+    """(bytes, digest with the jump table entries relative to the function, digest of the bytes as they stand when that
+    is another one)."""
+    document = (_parse(text) or {}) if text else {}
+    if 'uncovered' not in document:
+        return 0, None, None
+    found, raw = document['uncovered'], document.get('uncovered_raw')
+    if not (isinstance(found, list) and len(found) == 2 and type(found[0]) is int and found[0] > 0
+            and all(value is None or isinstance(value, str) for value in (found[1], raw))):
+        raise UnifiedError('PT-UNIFIED-STORE', 'The IR database holds a malformed row', reason='ir-corrupt')
+    return found[0], found[1], raw
 
 
 def uncovered_state(old: str | None, new: str | None) -> tuple[str, tuple[str, ...]]:
     """('' | `equal` | `differs` | `unread`, limit slugs) of the .pdata bytes that the bodies of two functions leave
-    out, from their `eh` documents (03 s12.6). `equal` compares bytes: where they call or point is not known."""
-    (size_old, digest_old), (size_new, digest_new) = _uncovered(old), _uncovered(new)
+    out, from their `eh` documents (03 s12.6). `equal` compares bytes: where they call or point is not known. Bytes
+    that differ only in the entries of a jump table that moved with the function are `equal` too (slug `moved`)."""
+    (size_old, digest_old, raw_old), (size_new, digest_new, raw_new) = _uncovered(old), _uncovered(new)
     if not size_old and not size_new:
         return '', ()
+    state = found = 'differs'
     if (size_old and digest_old is None) or (size_new and digest_new is None):
-        state = 'unread'
-    else:
-        state = 'equal' if (size_old, digest_old) == (size_new, digest_new) else 'differs'
-    return state, (f'uncovered-older-{size_old}', f'uncovered-newer-{size_new}', f'uncovered-{state}')
+        state = found = 'unread'
+    elif (size_old, raw_old or digest_old) == (size_new, raw_new or digest_new):
+        state = found = 'equal'
+    elif raw_old and raw_new and (size_old, digest_old) == (size_new, digest_new):
+        state, found = 'equal', 'moved'
+    return state, (f'uncovered-older-{size_old}', f'uncovered-newer-{size_new}', f'uncovered-{found}')
 
 
 def _within(view: FnView, rva: int) -> bool:

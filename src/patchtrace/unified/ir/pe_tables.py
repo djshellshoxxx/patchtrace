@@ -58,9 +58,11 @@ class Primary:
 
 @dataclass(frozen=True)
 class Uncovered:
-    """Bytes inside a function's .pdata range that its body leaves out and that are no filler."""
+    """Bytes inside a function's .pdata range that its body leaves out and that are no filler. `raw` is the digest of
+    the bytes as the file holds them; it is kept only when `digest` is another one (jump table entries)."""
     size: int
     digest: str | None      # None: the bytes could not be read
+    raw: str | None = None
 
 
 def _coalesce(pairs: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -90,17 +92,30 @@ def _gaps(wanted: Sequence[tuple[int, int]], got: Sequence[tuple[int, int]]) -> 
     return out
 
 
-def _relative_table_entries(data: bytes, low: int, entry: int, starts: frozenset[int]) -> bytes:
-    """`data` with every aligned dword that is the RVA of one of the function's block starts made relative to the
-    entry: the entries of a jump table inside the .pdata range move with the function."""
-    skip = -low % 4
-    words = array('I', data[skip:skip + (len(data) - skip) // 4 * 4]) if len(data) > skip else ()
-    out = None
-    for index, value in enumerate(words):
-        if value in starts:
-            out = out or bytearray(data)
-            struct.pack_into('<I', out, skip + 4 * index, value - entry & 0xFFFFFFFF)
-    return data if out is None else bytes(out)
+def _table_entries(data: bytes, low: int, table_reads: Sequence[int], jump_targets: frozenset[int],
+                   landings: Sequence[int]) -> list[int]:
+    """Offsets of the jump table entries in `data` (the bytes at RVA `low`): the values that follow each other from an
+    address the code reads as a table (`table_reads`, sorted), up to the first one that no computed jump leads to. Any
+    other value may be a constant, also when it equals the RVA of a block. A handler ends a table."""
+    out, end, high = [], low, low + len(data)
+    for start in table_reads[bisect_left(table_reads, low):bisect_left(table_reads, high)]:
+        if start < end:
+            continue                        # inside the table before it
+        stop = min((rva for rva in landings if start <= rva < high), default=high)
+        end = start
+        while end + 4 <= stop and struct.unpack_from('<I', data, end - low)[0] in jump_targets:
+            out.append(end - low)
+            end += 4
+    return out
+
+
+def _relative_entries(data: bytes, entries: Sequence[int], entry: int) -> bytes:
+    """`data` with the image-relative addresses at `entries` made relative to the function entry, and where they are:
+    without the offsets a rewritten value could equal another value that the file really holds."""
+    out = bytearray(data)
+    for offset in entries:
+        struct.pack_into('<I', out, offset, struct.unpack_from('<I', data, offset)[0] - entry & 0xFFFFFFFF)
+    return bytes(out) + struct.pack(f'<{len(entries) + 1}I', len(entries), *entries)
 
 
 @dataclass
@@ -164,12 +179,15 @@ class PeTables:
         return 1 if not remaining else 2
 
     def uncovered(self, entry: int, ranges: Sequence[Sequence[int]],
-                  starts: frozenset[int] = frozenset()) -> Uncovered | None:
+                  table_reads: frozenset[int] = frozenset(),
+                  jump_targets: frozenset[int] = frozenset()) -> Uncovered | None:
         """The bytes of the function's .pdata components that `ranges` leave out, or None when all of them are filler
         (03 s12.6). A body follows flow, so a block that only a scope table names is missing from it.
 
         Filler is NOP, INT3 and UD2. Filler that stops counts as code where a scope record of the function lands on
-        it: an `__except` block may be a single trap. `starts` are the RVAs of the function's blocks."""
+        it: an `__except` block may be a single trap. `table_reads` are the RVAs that a load of 4-byte elements by
+        index names and `jump_targets` the blocks that a computed jump of the function reaches: the entries of a jump
+        table enter `digest` relative to the function entry, because they move with the function."""
         primary = self.primaries.get(entry)
         if primary is None or self.code_loader is None:
             return None
@@ -177,7 +195,8 @@ class PeTables:
         got = _coalesce([(start, start + length) for start, length in ranges])
         gaps = _gaps(wanted, got)
         landings = self._scope_landings(primary) if gaps else []
-        size, readable, digest = 0, True, hashlib.sha256()
+        reads = sorted(table_reads) if gaps else []
+        size, readable, has_entries, raw, relative = 0, True, False, hashlib.sha256(), hashlib.sha256()
         for low, high in gaps:
             data = self.code_loader(low, high - low)
             if data is not None and _FILLER.fullmatch(data) and all(
@@ -186,10 +205,16 @@ class PeTables:
             size += high - low
             if data is None:
                 readable = False
-            else:
+                continue
+            entries = _table_entries(data, low, reads, jump_targets, landings)
+            has_entries = has_entries or bool(entries)
+            for digest, content in ((raw, data), (relative, _relative_entries(data, entries, entry))):
                 digest.update(struct.pack('<I', len(data)))
-                digest.update(_relative_table_entries(data, low, entry, starts))
-        return Uncovered(size, digest.hexdigest()[:32] if readable else None) if size else None
+                digest.update(content)
+        if not size or not readable:
+            return Uncovered(size, None) if size else None
+        plain = raw.hexdigest()[:32]
+        return Uncovered(size, relative.hexdigest()[:32], plain) if has_entries else Uncovered(size, plain)
 
     def _scope_landings(self, primary: Primary) -> list[int]:
         scopes = json.loads(self.eh_for(primary.begin) or '{}').get('scopes') or ()
