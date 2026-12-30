@@ -466,8 +466,11 @@ create|add|keep|replace|conflict, name}]` and `blocked`. Sidecar names are relat
 acquisition and replay-source files. There is no delete action. `keep` for the project means a database is already
 there from a create the journal never recorded; it holds the verified pair, and any other pair is `blocked`. An
 acquisition row or file that differs is a `conflict`, as is a differing investigation sidecar. A stored row that
-fails its integrity hash or is not valid JSON differs: `replace` (backed up first), or `conflict` for acquisition
-evidence. `blocked` is the `PT-KBC-*` code and message of a check the preview's own reads
+fails its integrity hash, holds text that is not UTF-8 or is not valid JSON differs: `replace` (backed up first), or
+`conflict` for acquisition evidence. Such a row is that row's integrity failure and never makes the project
+unavailable. Opening the project to read it (`kb explain`, this preview, the pre-repair backup) saves no recovery
+of an interrupted run; only a row write does. A backup or row write that fails after the project was read is
+reported as that failure (`PT-KBC-STORAGE`), not as a project that cannot be opened. `blocked` is the `PT-KBC-*` code and message of a check the preview's own reads
 already failed (a changed input file, an exhausted source budget, a stale investigation); the list is what the
 repair is set to write, not a promise that every write succeeds. A project whose links are all attached needs no
 plan: without `--repair` the index is not read and `repair_plan` is empty. If the plan cannot be built at all

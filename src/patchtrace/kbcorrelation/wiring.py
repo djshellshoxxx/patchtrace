@@ -50,7 +50,7 @@ HEADER_BYTES = 4096
 
 
 # Checked on the re-opened backup against the live database, beside the snapshot hash (verified_backup).
-KB_ROWS = ("SELECT id, body_sha256 FROM enrichment_entries WHERE kind IN ('kb-investigation', 'kb-context', "
+KB_ROWS = ("SELECT CAST(id AS BLOB), CAST(body_sha256 AS BLOB) FROM enrichment_entries WHERE kind IN ('kb-investigation', 'kb-context', "
            "'kb-acquisition') ORDER BY id")
 
 
@@ -423,11 +423,12 @@ class RealProjectPort:
 
     @staticmethod
     @contextmanager
-    def _opened(root: Path):
-        """The project at ``root``, closed afterwards; every failure to open or read it is ``ProjectUnavailable``."""
+    def _opened(root: Path, *, writes_rows: bool = False):
+        """The project at ``root``, closed afterwards; every failure to open or read it is ``ProjectUnavailable``.
+        Only ``writes_rows`` lets the open save the recovery of an interrupted run; a read saves nothing."""
         from ..service import ProjectService
         try:
-            service = ProjectService.open(root, maintenance=False)
+            service = ProjectService.open(root, maintenance=False, recover_interrupted=writes_rows)
         except Exception:
             raise ProjectUnavailable() from None
         with service:
@@ -587,7 +588,7 @@ class RealProjectPort:
     def put_row(self, project_id: str, kind: str, key: str, body: bytes) -> None:
         from ..enrichment.storage import EnrichmentStore, Guard
         from .acquisition_evidence import MAX_EVIDENCE_BYTES, read_evidence
-        with self._opened(self._directory(project_id)) as service:
+        with self._opened(self._directory(project_id), writes_rows=True) as service:
             storage = EnrichmentStore(service.store)
             if kind == 'kb-acquisition':
                 try:
@@ -604,7 +605,11 @@ class RealProjectPort:
                     raise KbcStoreError('PT-KBC-VERIFY', 'the acquisition row has invalid identity or ownership'
                                         ) from None
             guard = Guard(project_id, 'kb', hashlib.sha256(body).hexdigest(), f'{kind}:{key}')
-            storage.publish(kind, guard, guard, service.project.revision, 'ok', json.loads(body), f'{kind}:{key}')
+            try:
+                storage.publish(kind, guard, guard, service.project.revision, 'ok', json.loads(body), f'{kind}:{key}')
+            except DATABASE_ERRORS as exc:  # the project was opened and read: only the write failed
+                raise KbcStoreError('PT-KBC-STORAGE', 'a project row could not be written',
+                                    details={'cause': type(exc).__name__}) from None
 
     def list_rows(self, project_id: str, kind: str) -> dict[str, bytes]:
         from ..enrichment.contracts import EnrichmentError
@@ -636,7 +641,7 @@ class RealProjectPort:
         with self._opened(directory) as service:
             try:
                 path = service.store.copy_verified(label, compare=(KB_ROWS,))
-            except ValueError as exc:  # verified_backup.BackupError
+            except (ValueError, DATABASE_ERRORS) as exc:  # verified_backup.BackupError, or a failed write
                 raise KbcStoreError('PT-KBC-STORAGE', 'the verified backup of the project database failed; nothing '
                                     'was repaired or changed', details={'cause': str(exc)[:200]}) from None
         return path.relative_to(directory).as_posix()

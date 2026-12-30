@@ -31,8 +31,11 @@ from test_kbc_attach_repair import (
     workspace_state,
 )
 
+from patchtrace.enrichment.storage import EnrichmentStore
 from patchtrace.kbcorrelation import wiring
 from patchtrace.kbcorrelation.store import KbcStoreError, WorkspaceStore
+from patchtrace.models import AnalysisRun
+from patchtrace.persistence import ProjectStore
 from patchtrace.sample import synthetic_pe
 from patchtrace.service import ProjectService
 
@@ -118,7 +121,14 @@ def test_a_table_that_cannot_be_queried_is_named_too(tmp_path, capsys):
         assert raised.value.code == 'PT-KBC-STORAGE'
 
 
-DAMAGE = {'hash': "body = replace(body, 'unknowns', 'unknownz')", 'json': "body = '{'"}
+def bad_utf8(column, at):
+    """``column`` with its byte ``at`` (1-based) turned into one that no UTF-8 text can hold there."""
+    blob = f'CAST({column} AS BLOB)'
+    return f"{column} = CAST(substr({blob}, 1, {at - 1}) || X'80' || substr({blob}, {at + 1}) AS TEXT)"
+
+
+DAMAGE = {'hash': "body = replace(body, 'unknowns', 'unknownz')", 'json': "body = '{'", 'utf8': bad_utf8('body', 41),
+          **{name: bad_utf8(name, 1) for name in ('body_sha256', 'status', 'created', 'project_id', 'run_id', 'input_digest')}}
 
 
 def damage(project, kind, how):
@@ -128,7 +138,7 @@ def damage(project, kind, how):
     db.close()
 
 
-@pytest.mark.parametrize('how', ['hash', 'json'])
+@pytest.mark.parametrize('how', list(DAMAGE))
 def test_a_damaged_context_row_is_backed_up_and_then_replaced(tmp_path, capsys, how):
     kb, inv, project = unfinished(tmp_path, capsys)
     damage(project, 'kb-context', how)
@@ -223,3 +233,54 @@ def test_a_preview_of_an_unrecorded_create_reads_the_database_it_would_reuse(tmp
         assert any(warning.startswith('PT-KBC-STORAGE') for warning in doc['warnings'])
     finally:
         holder.close()
+
+
+def test_a_damaged_investigation_row_is_backed_up_and_then_replaced(tmp_path, capsys):
+    kb, inv, project = unfinished(tmp_path, capsys)
+    damage(project, 'kb-investigation', 'utf8')
+    code, doc, _ = kb('attach', str(project), '--investigation', inv)
+    assert [a for _, a, name in changes(doc) if (name or '').startswith('kb-investigation:')] == ['replace']
+    code, doc, _ = kb('attach', str(project), '--investigation', inv, '--repair')
+    assert code == 0 and [link['state'] for link in doc['result']['links']] == ['attached']
+    assert len(repair_backups(project)) == 1
+
+
+def full_disk(*args, **kwargs):
+    raise sqlite3.OperationalError('database or disk is full')
+
+
+def test_a_row_that_cannot_be_written_is_not_reported_as_a_project_that_cannot_be_opened(tmp_path, capsys,
+                                                                                        monkeypatch):
+    kb, inv, project = pending(tmp_path, capsys)
+    monkeypatch.setattr(EnrichmentStore, 'publish', full_disk)
+    code, doc, _ = kb('attach', str(project), '--investigation', inv, '--repair')
+    (issue,) = doc['result']['issues']
+    assert code == 3 and (issue['code'], issue['message']) == ('PT-KBC-STORAGE', 'a project row could not be written')
+    assert issue['details'] == {'cause': 'OperationalError'}
+
+
+def test_a_backup_that_cannot_be_written_is_named_as_the_backup(tmp_path, capsys, monkeypatch):
+    kb, inv, project = unfinished(tmp_path, capsys)
+    damage(project, 'kb-context', 'hash')
+    monkeypatch.setattr(ProjectStore, 'copy_verified', full_disk)
+    code, doc, _ = kb('attach', str(project), '--investigation', inv, '--repair')
+    assert code == 3 and doc['error'].startswith('PT-KBC-STORAGE: the verified backup')
+
+
+@pytest.mark.parametrize('stopped', [pending, unfinished])
+def test_a_preview_and_explain_leave_an_unfinished_run_as_it_was_saved(tmp_path, capsys, stopped):
+    kb, inv, project = stopped(tmp_path, capsys)
+    store = ProjectStore(project)
+    saved = store.load()
+    saved.runs.append(AnalysisRun(status='running', id='r1'))
+    store.save(saved)
+    digest = store.snapshot_sha256()
+    store.close()
+    assert kb('attach', str(project), '--investigation', inv)[0] == 3
+    kb('explain', str(project))
+    store = ProjectStore(project)
+    try:
+        assert store.snapshot_sha256() == digest
+        assert [run.status for run in store.load(recover_interrupted=False).runs] == ['running']
+    finally:
+        store.close()
