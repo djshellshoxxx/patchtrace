@@ -1,3 +1,76 @@
+## December 30 — report privacy, matching proofs, strings, call graph and saves without a freeze (#396)
+
+Follow-up of #393: 28 confirmed defects in reports, enrichment and matching, 13 in `rules/`, the notes that lost their
+function on a re-import, and three window freezes. Each package was written by one worker and reviewed by another
+that ran its own generators; every blocking finding was fixed and reviewed again. Numbers are from Linux with
+synthetic or self-made inputs unless a line says otherwise.
+
+- **Whole suite, merged tree:** 34,607 passed, 98 skipped, 3 xfailed and 5 failed of 34,713 tests in 76 minutes with
+  two workers. Four of the failures were wall clock limits of 3 s in the linear time tests of the report rules (3.1 to
+  3.9 s at a load of 10 on 4 cores); they now measure processor time and growth. The fifth,
+  `test_dry_run_with_fake_bundle_proves_denial_and_equal_digest`, needs a refused connection that this container does
+  not give; it fails on `main` here too.
+- **Shared reports:** random texts in plain, escaped and twice escaped form, both profiles, were compared with the step before
+  in every review (about 1.2 million results in the largest). What came back belongs to classes that A-7 and A-8
+  of `report-export-contract-v2.md` name. 128 KiB of hostile text took at most 2.4 s of processor time per
+  profile on a loaded machine, and the time grows linearly. In escaped text harmless words can be lost next to a hidden value or a key; A-8 says when. The set of
+  rules is a closed list, not a proof that free text holds no private word.
+- **Matching proofs:** 2,800 synthetic worlds of look-alike functions, wrappers and jump thunks with seeds that were not used
+  before, `main` against this change: hidden changed functions 1,430 to 111, false material claims 893 to 1, no world hides
+  a function that `main` shows. The price: 9,881 to 18,982 of 58,000 functions stand in `review`. The worlds are made to be
+  hard; on 1,926 rows of six real library pairs the last two steps changed nothing. Planted mutants stay at 60 material,
+  200 review, 0 hidden; recorded A/A stays unchanged. In hand-made families two functions that changed places with all that
+  they refer to can still hide a changed call (residuals (4) and (6) of `05-fusion-and-noise.md` s2.7).
+- **Contextual digest:** re-baselined from `3d16cbd7` to `de5c6b19` (`NORMALIZATION_VERSION` 3: rejected CVEs, provider
+  lists that were cut, and the rule text for a rejected CVE). `signals`, `wil` and `ranking` are unchanged.
+- **Real PE files, read only and never run:** 60 distinct files that the build container already holds (5 signed WebView2
+  files, distlib and setuptools launchers, mingw-w64 runtime DLLs, ripgrep, Node add-ons, Go test data), none copied
+  into the repository. Sections, entry point, checksum, imports, exports, debug types, CodeView and Rich header equal
+  pefile 2024.8.26, apart from the last digit of the entropy and the overlay, which leaves out the certificate table.
+  `.pdata` (up to 11,208 entries) and relocations (up to 20,461) of 30 AMD64 files equal a direct read. Version resources
+  of 14 files equal pefile. The signing time of all 5 signed files was unreadable before and is read now.
+- **Hostile signatures:** 20 signatures with 6 dense timestamp tokens each (4.8 MB) took 11.2 s and take 0.2 s.
+- **Window freezes at 10,000 pairs** (real `MainWindow`, offscreen, longest gap): opening Export 20.3 s to 1.4 s, one
+  option change 10.7 s to 0.7 s, Write 10.7 s to 0.2 s, backup 9.0 s to 0.3 s (the job loads the project itself).
+- **Test runs that got slower with every repeat:** the hosted Qt repeats of `cc921caa` took 157 s for the first and
+  302 s for the twentieth pass of the same files (Windows: 833 s to 1386 s over five passes). A full garbage collection
+  follows every Qt test and walked the whole collected suite. With 31,800 tests collected (880,000 objects) one
+  collection took 982 ms; the suite is now frozen once (`gc.freeze`) and it takes 33 ms. Four files repeated on the same
+  loaded machine for 280 s: 987 tests before, 1,527 after. The check for thread leaks is unchanged.
+- **Stopping a preview build:** 28,000 builds at a switch interval of 1 microsecond, 0 wrong threads stopped (2 of 9,495 before).
+- **Saves at 10,000 pairs** (real `MainWindow`, offscreen, 19.1 MiB snapshot, shared 4-core machine, longest gap): review a
+  match 4.7 to 5.2 s, now 1.5 to 2.6 s; save a note 5.0 to 6.1 s, now 0.9 to 1.2 s; correct a match 7.0 to 8.2 s, now 2.5 to
+  3.5 s; the click that makes the copy of a full history 12.2 s, now 2.1 s. Old history rows are deleted by a background thread
+  after a verified copy exists. 67 runs killed at random moments lost no acknowledged save and every project opened. A save
+  can still wait for one running deletion, and the fourth save during one copy waits for the rest of it: 6 s with 44 MiB rows
+  on a disk slowed to 15 MB/s (a model that slows the flush, not a real slow disk).
+- **Edits at 10,000 pairs** change only the rows that they touch (`docs/specs/ui.md`, "Rows after an edit", has the table):
+  the median of a correction went from 2.5 to 1.6 s and of an undo that makes the ranking current again from 4.8 to 2.3 s
+  on a busy machine. Old and new window side by side: 60 random runs of 60 steps, 3,660 states compared, no difference
+  except the documented ones. The digest of the ranking inputs equals a fresh one in 3,750 random states.
+- **Open panels at 10,000 pairs** (evidence, unified, search and graph open, same machine, old and new code in turn): a
+  correction 7.0 to 9.3 s, now 1.5 to 2.9 s; an undo 7.3 to 10.2 s, now 1.4 to 1.8 s; all panels done after 43 to 51 s, now 7
+  to 11 s. 17 random sessions with 358 steps gave the same projects, revisions and errors as the old code, and the Calls
+  panel equalled a fresh one after each of 141 edits. A failed read of a stored file is repeated at the next load.
+- **String comparison on compiled pairs** (mingw and lld-link, read only and never run): seven defects found on real files are
+  fixed. 1,400 generated pairs plus 11 pairs of real programs give no `only in` claim that the previous step did not make.
+  A wide string whose first letter cannot be told from a text stored before it stays "Not established".
+- **Live evidence for `rules propose`:** 1,860 rule, help and spec tests. No real capa or FLOSS run was made for it.
+- **Damaged stored rows:** about 700 single bit flips over the header, id and kind of two kb rows: no crash and no analysis row
+  lost. At the real 128 MiB limit a repair is refused and removes nothing.
+- **Hosted Qt repeats:** the slowest Ubuntu leg took 55 minutes and the fastest 12. Files are now dealt by their run time; one
+  local pass per leg takes 114 to 117 s. The hosted times are in the pull request.
+- **Code that no decompiler body covers** (exception handlers, landing pads): a function is no longer proved unchanged or
+  cosmetic over such bytes unless they are equal, lie at the same place and lead to the same things. Compiled pairs
+  (clang for the MSVC and GNU targets, nasm for switch tables; read only, never run): 255 switch table pairs, and 3,400 C++ pairs in
+  the last review with no false proof; 68 changed functions that the step before proved are now shown, and no unchanged one
+  lost its proof. About 75,000 damaged images in all gave only named errors. MSVC C++ handler tables are not read (open point).
+- **Call graph with shared names:** 1,200 random builds; a name that several records share claims no added or removed call, and
+  its callers are not called unchanged or hubs.
+
+Not run: live Ghidriff, BinDiff or IDA, a real screen, Narrator or NVDA, signing, installer or disconnected acceptance,
+and any locked evaluation. No Windows file version of Microsoft Windows itself was read.
+
 ## December 24 — accuracy, data-safety and calibration consolidation (PR #393)
 
 One branch merges file-exclusive packages, each written and reviewed by different workers. Review found blocking
