@@ -339,6 +339,16 @@ def test_require_names_the_unusable_bundle_when_no_path_is_saved(exe, tmp_path, 
         require_bundle_ok(config)
 
 
+def test_a_relative_bundle_directory_gives_absolute_runtime_paths(exe, tmp_path, monkeypatch):
+    """Validation refuses a relative path, so the bundle's own paths must not depend on the current folder."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', exe.name)
+    absolute = find_bundled_runtime(exe, host=HOST)
+    assert find_bundled_runtime(host=HOST) == absolute == find_bundled_runtime(Path(exe.name), host=HOST)
+    config = bundle_config(saved_bundle_paths(exe), work_dir=tmp_path / 'work')
+    assert config.bundle and Path(config.python_executable).is_absolute()
+
+
 # ---- backend.diagnose line ---------------------------------------------------------------
 
 @pytest.fixture

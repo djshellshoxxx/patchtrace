@@ -808,6 +808,14 @@ def test_a_damaged_bundle_is_no_matter_when_nothing_would_run(runtime, tmp_path,
     assert code == 0 and doc['result']['ran'] is True
 
 
+def test_a_relative_bundle_directory_starts_the_bundle_that_absolute_flags_name(bundled, tmp_path, monkeypatch, capsys):
+    ref, flags, started = bundled
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', 'app')
+    code, doc, _ = jrun(['compare', new_project(tmp_path), *flags], capsys)
+    assert started and set(started) == {(str(ref.python), str(ref.java_home))}, doc
+
+
 @pytest.mark.parametrize('verb', ['compare', 'series'])
 def test_a_cancel_during_the_bundle_check_records_nothing(bundled, tmp_path, monkeypatch, capsys, verb):
     ref, flags, started = bundled

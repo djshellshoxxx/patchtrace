@@ -322,6 +322,14 @@ def test_diagnose_ok_has_real_bundle_line(app, capsys, probed):
     assert any(line.endswith(': fast check ok') and line.startswith('Bundled runtime ') for line in doc['result']['lines'])
 
 
+def test_a_relative_bundle_dir_is_usable(app, capsys, monkeypatch, probed):
+    exe, work = app
+    find_bundled_runtime(exe, host=HOST).python.chmod(0o755)
+    monkeypatch.chdir(exe.parent)
+    code, doc = run_json(capsys, (exe.name, work), 'diagnose')
+    assert code == 0 and doc['result']['problems'] == []
+
+
 def test_diagnose_backend_problem_exits_3(app, capsys, monkeypatch):
     exe, _ = app
     find_bundled_runtime(exe, host=HOST).python.chmod(0o755)
