@@ -54,6 +54,7 @@ from collections.abc import Iterable, Mapping, Sequence, Set
 from copy import copy
 
 from ..ir import schema
+from ..ir.features import F_NOP
 from ..ir.operands import VK_ADDRESS
 from ..ir.reader import IrReader, RefRow
 from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
@@ -227,6 +228,7 @@ class TargetMap:
         self._same_code_cache: dict[Voter, bool] = {}
         self._followers: dict[Voter, set[Voter]] = {}           # look-alike pair -> its matched callers
         self._names_cache: dict[tuple[str, int], dict[tuple[int, int], str]] = {}
+        self._places: dict[tuple[str, int], dict[int, int]] = {}
         self._bodies: dict[str, dict[int, list[int]]] = {}
         self._named_by: dict[tuple[str, int | None], set[frozenset]] = {}
         self._derived = {} if identical else self._look_alikes(call_pairs or {})
@@ -549,11 +551,9 @@ class TargetMap:
             return {UNMAPPED}
         if self._names_say_others(fo, fn):
             return {CONFLICT}
-        size = old.get('size', fo) or 0
-        pairs = zip(refs_old, refs_new, strict=True)
-        return {self._reference_state(t, u, size, a, b) for a, b in pairs}
+        return {self._reference_state(t, u, a, b) for a, b in zip(refs_old, refs_new, strict=True)}
 
-    def _reference_state(self, t: int, u: int, size: int, a: RefRow, b: RefRow) -> str:
+    def _reference_state(self, t: int, u: int, a: RefRow, b: RefRow) -> str:
         if a.kind == 'stack':
             return MAPPED                                        # no address: the masked body compares it
         if a.kind == 'import':
@@ -570,11 +570,30 @@ class TargetMap:
                     and self._denied_by_readers(a.target, b.target, 1 if uncalled else 2)):
                 return DENIED
             return UNMAPPED if state == STRING else state        # two texts, or one that was edited
-        if 0 <= a.target - t < size and a.target - t == b.target - u:
+        inside = self._place_inside('older', t, a.target)
+        if inside is not None and inside == self._place_inside('newer', u, b.target):
             return MAPPED                                        # the same place inside both functions
         if (a.target, b.target) in self._different:
             return CONFLICT                                      # they call two different functions
         return self.function_state(a.target, b.target, (t, u), checking=True)
+
+    def _place_inside(self, side: str, rva: int, target: int) -> int | None:
+        """The instruction of the function at `rva` that a jump to `target` reaches: its number, padding not
+        counted, -1 for the entry, None when it is no instruction of this function. Two functions with equal
+        `h1` have the same instructions in the same order, but not always at the same distances, and other
+        functions can stand between their blocks."""
+        if self.is_entry(side, target):
+            return -1 if target == rva else None                 # it calls itself, or another function
+        fid = self._function(side, rva)
+        if (side, fid) not in self._places:
+            instructions = (self.older if side == 'older' else self.newer).instructions(fid)
+            self.budget.tick(len(instructions))
+            places, number = {}, 0
+            for insn in instructions:
+                places[insn.rva] = number
+                number += not insn.flags & F_NOP
+            self._places[(side, fid)] = {at: place for at, place in places.items() if place < number}
+        return self._places[(side, fid)].get(target)
 
     # What a look-alike calls or prints by name says which one it is, without any address or vote.
 

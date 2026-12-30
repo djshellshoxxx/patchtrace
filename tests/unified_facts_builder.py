@@ -6,8 +6,9 @@ only the shapes the S3 tests need. Basic blocks are derived the way Ghidra's sim
 these shapes (a call does not end a block; a direct branch, a return, a computed jump and a tail call do). Nothing
 here executes a binary, so a result built from it is a synthetic unit test, never live evidence.
 
-A function is a list of items: `('label', name)` or an instruction tuple (see `ENCODERS`). Branch targets are
-labels of the same function; `sym` maps names to RVAs for functions (call targets) and globals.
+A function is a list of items: `('label', name)`, `('gap', n)` for n bytes that are no part of it (padding
+between two blocks, or another function) or an instruction tuple (see `ENCODERS`). Branch targets are labels
+of the same function; `sym` maps names to RVAs for functions (call targets) and globals.
 """
 from __future__ import annotations
 
@@ -368,12 +369,17 @@ def assemble(rva: int, items: list, sym: dict[str, int]) -> tuple[list[dict], di
     for item in items:
         if item[0] == 'label':
             labels[item[1]] = cursor
+        elif item[0] == 'gap':
+            cursor += item[1]
         else:
             cursor += len(ENCODERS[item[0]](cursor, Resolver({}, sym, True), *item[1:])['raw'])
     out, cursor = [], rva
     resolver = Resolver(labels, sym, False)
     for item in items:
         if item[0] == 'label':
+            continue
+        if item[0] == 'gap':
+            cursor += item[1]
             continue
         encoded = ENCODERS[item[0]](cursor, resolver, *item[1:])
         encoded['rva'] = cursor
@@ -425,8 +431,12 @@ def function(rva: int, items: list, *, name: str = 'f', sym: dict[str, int] | No
     instructions, _labels = assemble(rva, items, sym or {})
     raw = b''.join(i['raw'] for i in instructions)
     insns, calls, strings, offset = [], [], [], 0
+    ranges: list[list[int]] = [[rva, 0]]
     for insn in instructions:
         length = len(insn['raw'])
+        if insn['rva'] != sum(ranges[-1]):
+            ranges.append([insn['rva'], 0])
+        ranges[-1][1] += length
         insns.append([offset, length, insn['mnem'], insn['imask'], insn['ops'], insn['flow']])
         offset += length
         if 'call' in insn:
@@ -435,7 +445,7 @@ def function(rva: int, items: list, *, name: str = 'f', sym: dict[str, int] | No
         if insn.get('string') is not None:
             text = insn['string']
             strings.append([insn['rva'], hashlib.sha256(text.encode('utf-8')).hexdigest(), len(text), text[:64]])
-    return {'type': 'fn', 'rva': rva, 'ranges': [[rva, len(raw)]], 'name': name, 'name_src': name_src,
+    return {'type': 'fn', 'rva': rva, 'ranges': ranges, 'name': name, 'name_src': name_src,
             'aliases': list(aliases), 'kind': kind, 'thunk_target': thunk_target, 'import': imp, 'lib': False,
             'raw': raw.hex(), 'truncated': False, 'blocks': blocks if blocks is not None else _blocks(rva, instructions),
             'insns': insns, 'calls': calls, 'strings': strings, 'text': [i['text'] for i in instructions]}
