@@ -144,10 +144,19 @@ def compare(sources: Mapping[str, tuple[object, str]], images: Mapping[str, Imag
         tables[side] = table_from_source(source.load())
         check_cancelled(cancel)
     tables['older'], tables['newer'], trimmed = align_wide_overlaps(tables['older'], tables['newer'])
+    linking: list[str] = []
+    found = project_links(root, project, tables, images, linking)
+    code = found.linked.code if found.linked is not None else None
+    if code:  # the code can place the first letter of a wide string too; the links then follow the new reading
+        held = {side: holds.held for side, holds in code.items()}
+        tables['older'], tables['newer'], more = align_wide_overlaps(tables['older'], tables['newer'], held)
+        if more:
+            trimmed, linking = trimmed + more, []
+            found = project_links(root, project, tables, images, linking)
     if trimmed:
-        notes.append(f'{trimmed} wide strings were compared without their first letter, which is also the last letter '
-                     'of the ASCII string before them')
-    found = project_links(root, project, tables, images, notes)
+        notes.append(f'{trimmed} wide strings were compared without their first letter, which can be the end of the '
+                     'text stored before them; the other build has the shorter text')
+    notes += linking
     check_cancelled(cancel)
     hints = terms(anchors)
     contexts = {}

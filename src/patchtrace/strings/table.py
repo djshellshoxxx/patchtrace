@@ -12,7 +12,7 @@ import json
 import struct
 import sys
 from array import array
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import get_args
 
@@ -232,9 +232,23 @@ def _check_row(row: StringRow) -> None:
             raise _fail('value does not fit 32 bits')
 
 
+def shortened(row: StringRow) -> StringRow | None:
+    """A wide row read without its first letter; None when the row's text is cut or is not the hashed value."""
+    if ENCODINGS[row.encoding] != 'UTF-16LE' or len(row.display) != row.length or row.length < 2:
+        return None
+    if hashlib.sha256(row.display.encode('utf-8', 'surrogatepass')).digest() != row.value_sha256:
+        return None
+    text = row.display[1:]
+    return replace(
+        row, value_sha256=hashlib.sha256(text.encode('utf-8', 'surrogatepass')).digest(), display=text,
+        length=row.length - 1, offset=row.offset if row.offset == NONE_U32 else row.offset + 2,
+        rva=row.rva if row.rva == NONE_U32 else row.rva + 2)
+
+
 def wide_overlaps(table: StringTable) -> dict[bytes, StringRow]:
     """value hash -> the row without its first letter, for each wide static row that starts on the last letter and NUL
-    of an ASCII static row. The scan (like FLOSS and GNU strings) reads those two bytes as one more wide character."""
+    of an ASCII static row. The scan (like FLOSS and GNU strings) reads those two bytes as one more wide character.
+    A shorter ASCII text has no row, so this cannot see it."""
     ends: dict[int, str] = {}
     wide: list[StringRow] = []
     static = TYPES.index('static')
@@ -246,24 +260,33 @@ def wide_overlaps(table: StringTable) -> dict[bytes, StringRow]:
                 ends[row.offset + row.length - 1] = row.display[-1]
         elif ENCODINGS[row.encoding] == 'UTF-16LE':
             wide.append(row)
+    found = ((row, shortened(row)) for row in wide if ends.get(row.offset) == row.display[0])
+    return {row.value_sha256: short for row, short in found if short is not None}
+
+
+def _literal_overlaps(table: StringTable, held: Collection[tuple[bool, bytes]]) -> dict[bytes, StringRow]:
+    """value hash -> the shortened row where the build's own code holds the wide text without the first letter and
+    not with it."""
     out = {}
-    for row in wide:
-        if ends.get(row.offset) != row.display[0] or len(row.display) != row.length:
-            continue
-        if hashlib.sha256(row.display.encode('utf-8', 'surrogatepass')).digest() != row.value_sha256:
-            continue
-        text = row.display[1:]
-        out[row.value_sha256] = replace(
-            row, value_sha256=hashlib.sha256(text.encode('utf-8', 'surrogatepass')).digest(), display=text,
-            length=row.length - 1, offset=row.offset + 2, rva=row.rva if row.rva == NONE_U32 else row.rva + 2)
+    for row in table:
+        short = shortened(row) if row.type == TYPES.index('static') else None
+        if short is not None and (True, short.value_sha256) in held and (True, row.value_sha256) not in held:
+            out[row.value_sha256] = short
     return out
 
 
-def align_wide_overlaps(older: StringTable, newer: StringTable) -> tuple[StringTable, StringTable, int]:
+def align_wide_overlaps(older: StringTable, newer: StringTable,
+                        held: Mapping[str, Collection[tuple[bool, bytes]]] | None = None
+                        ) -> tuple[StringTable, StringTable, int]:
     """The two tables for one comparison: an overlapped wide row is read without its first letter when only that
-    reading is also in the other build. The third value counts the rows read that way; stored evidence is untouched."""
+    reading is also in the other build. The overlap is shown by the ASCII row before it, or by `held`: per side,
+    the (wide, value hash) literals of its code. The third value counts the rows read that way; stored evidence is
+    untouched."""
     tables = older, newer
     found = [wide_overlaps(table) for table in tables]
+    if held:
+        for side, name in enumerate(('older', 'newer')):
+            found[side] |= _literal_overlaps(tables[side], held.get(name, ()))
     wide = ENCODINGS.index('UTF-16LE')
     values = [{row.value_sha256 for row in table if row.encoding == wide} for table in tables]
     out, count = [], 0

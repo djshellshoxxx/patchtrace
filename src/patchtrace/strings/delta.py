@@ -7,7 +7,6 @@ from `links.py` and are attached, never inferred here; ranking is `rank.py`; edi
 """
 from __future__ import annotations
 
-from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -31,8 +30,8 @@ from .cues import CueContext, cues_for, secret_kind
 from .edits import Candidate, EditPair, pair_edits
 from .limits import MAX_CHANGE_LINKS, MAX_CHANGE_OFFSETS, MAX_DELTA_ROWS, NONE_U32
 from .links import LinkResult, display_links
-from .regions import region_for_rva
-from .table import ENCODINGS, FLAG_SECRET, TYPES, StringRow, StringTable
+from .regions import REGION_RESOURCE, region_for_rva
+from .table import ENCODINGS, FLAG_SECRET, TYPES, StringRow, StringTable, shortened
 
 EMULATION_NOTE = 'Found by emulation only: emulation can miss strings, so absence is not evidence.'
 _EMULATION = frozenset(TYPES.index(t) for t in EMULATION_TYPES)
@@ -49,7 +48,7 @@ class _Entry:
     status: ChangeStatus
     relocated: bool = False
     edit_of: EditPair | None = None
-    inside_longer: bool = False
+    elsewhere: str | None = None  # `inside-longer` or `first-letter`: the other build may hold the text
 
 
 def _group(table: StringTable, verdict: BasisVerdict) -> tuple[Groups, int]:
@@ -126,37 +125,104 @@ def _links(entry: _Entry, links: LinkResult) -> tuple[tuple[StringLink, ...], tu
     return links.complete(('older', older_sha)), links.complete(('newer', entry.sha))
 
 
-def _mark_tails(entries: Sequence[_Entry], groups: Mapping[str, Groups]) -> None:
-    """A one-sided static string that the other build holds as the end of a longer one (tail merging by the linker,
-    which leaves no string of its own to find there) is not claimed for one side."""
-    ends: dict[tuple[str, int], list[str]] = {}
-    for entry in entries:
-        if entry.status not in ('only-older', 'only-newer'):
-            continue
-        rows = entry.older or entry.newer
-        other = 'newer' if entry.older else 'older'
-        for row in rows:
-            if row.type not in _STATIC or len(row.display) < row.length:  # a cut display has lost its end
-                continue
-            key = other, row.encoding
-            if key not in ends:
-                ends[key] = sorted(r.display[::-1] for found in groups[other].values() for r in found
-                                   if r.encoding == row.encoding and r.type in _STATIC and len(r.display) >= r.length)
-            if _ends_one_of(row.display, ends[key]):
-                entry.status, entry.inside_longer = 'indeterminate', True
+_OTHER: dict[str, Side] = {'only-older': 'newer', 'only-newer': 'older'}
+_WIDE = ENCODINGS.index('UTF-16LE')
+
+
+def _whole(row: StringRow) -> bool:
+    return row.type in _STATIC and len(row.display) >= row.length  # a cut display has lost its end
+
+
+def _tails(needles: set[str], texts: set[str]) -> dict[str, bool]:
+    """needle -> True when some longer text ends in it at a word boundary, or it has a space; False when it only
+    ends longer names. Needles that end no text are absent. Linear: each text is cut once per needle length."""
+    lengths: dict[str, set[int]] = defaultdict(set)
+    for needle in needles:
+        lengths[needle[-1:]].add(len(needle))
+    ordered = {last: sorted(found) for last, found in lengths.items()}
+    out: dict[str, bool] = {}
+    for text in texts:
+        for length in ordered.get(text[-1:], ()):
+            if length >= len(text):
                 break
+            tail = text[-length:]
+            if tail in needles:
+                out[tail] = out.get(tail, False) or ' ' in tail or not text[-length - 1].isalnum()
+    return out
 
 
-def _ends_one_of(text: str, reversed_others: Sequence[str]) -> bool:
-    """True when `text` is the tail of a longer string at a word boundary, or has a space itself. A name that merely
-    ends a longer name (`GetValue` in `TlsGetValue`) is ordinary and keeps its one-sided claim."""
-    needle = text[::-1]
-    at = bisect_right(reversed_others, needle)
-    while at < len(reversed_others) and reversed_others[at].startswith(needle):
-        if ' ' in text or not reversed_others[at][len(needle)].isalnum():
-            return True
-        at += 1
-    return False
+def _mark_tails(entries: Sequence[_Entry], groups: Mapping[str, Groups], links: LinkResult) -> None:
+    """A one-sided static string that the other build holds as the end of a longer one (tail merging by the linker,
+    which leaves no string of its own to find there). The other build's decompiled code decides when it can: it
+    holds the text (not one-sided), or the functions that use it do not (the claim stands, and is noted). Without
+    that, a tail at a word boundary is not claimed for one side."""
+    needles: dict[tuple[str, int], dict[str, list[_Entry]]] = defaultdict(lambda: defaultdict(list))
+    for entry in entries:
+        if entry.status in _OTHER:
+            for encoding, text in {(r.encoding, r.display) for r in entry.older or entry.newer if _whole(r)}:
+                needles[_OTHER[entry.status], encoding][text].append(entry)
+    for (other, encoding), wanted in needles.items():
+        texts = {r.display for found in groups[other].values() for r in found if r.encoding == encoding and _whole(r)}
+        code = (links.code or {}).get(other)
+        for text, boundary in _tails(set(wanted), texts).items():
+            for entry in wanted[text]:
+                side: Side = 'older' if entry.older else 'newer'
+                users = (link.function.match_id for link in links.complete((side, entry.sha)))
+                if code is not None and code.holds(encoding == _WIDE, entry.sha):
+                    entry.status, entry.elsewhere = 'indeterminate', 'inside-longer'
+                elif boundary:
+                    entry.elsewhere = 'inside-longer'
+                    if code is None or not code.shows_no_use(users, encoding == _WIDE, text):
+                        entry.status = 'indeterminate'
+
+
+def _mark_first_letters(entries: Sequence[_Entry], groups: Mapping[str, Groups], links: LinkResult,
+                        region_of: Callable[[Side, int], str | None]) -> None:
+    """A wide string whose first letter can be the end of a text too short to have a row. When the two builds agree
+    without that letter, and the code does not show that the letter belongs to the string, neither side is claimed.
+    Resource strings are stored with a length, not after other text, so they keep their first letter."""
+    plain: dict[str, set[bytes]] = {'older': set(), 'newer': set()}
+    short: dict[str, set[bytes]] = {'older': set(), 'newer': set()}
+    own: dict[tuple[str, bytes], bytes] = {}
+    for side, found in groups.items():
+        code = (links.code or {}).get(side)
+        for sha, rows in found.items():
+            for row in rows:
+                if (row.encoding != _WIDE or row.type not in _STATIC
+                        or (row.rva != NONE_U32 and region_of(side, row.rva) == REGION_RESOURCE)):
+                    continue
+                plain[side].add(sha)
+                cut = shortened(row)
+                if cut is not None and not (code is not None and code.holds(True, sha)):
+                    short[side].add(cut.value_sha256)
+                    own[side, sha] = cut.value_sha256
+    for entry in entries:
+        if entry.status not in _OTHER:
+            continue
+        other = _OTHER[entry.status]
+        side = 'older' if entry.older else 'newer'
+        code = (links.code or {}).get(side)
+        if code is not None and code.holds(True, entry.sha):
+            continue
+        cut_value = own.get((side, entry.sha))
+        if (cut_value is not None and (cut_value in plain[other] or cut_value in short[other])
+                or entry.sha in plain[side] and entry.sha in short[other]):
+            entry.status, entry.elsewhere = 'indeterminate', 'first-letter'
+
+
+def _notes(entry: _Entry) -> list[str]:
+    if entry.elsewhere is None:
+        return []
+    this, other = ('newer', 'older') if entry.newer else ('older', 'newer')
+    unsure = f'so it is not established that only the {this} build has this text.'
+    if entry.elsewhere == 'first-letter':
+        return [f'A wide string in the {other} build differs from this one only by a first letter, which can be the '
+                f'end of the text stored before it, {unsure}']
+    held = f'The {other} build holds this text as the end of a longer string'
+    if entry.status == 'indeterminate':
+        return [f'{held}, {unsure}']
+    return [f'{held}. The decompiled code of the {other} build shows no use of the text on its own by the functions '
+            'that use it here.']
 
 
 def _change(entry: _Entry, links: LinkResult, contexts: Mapping[Side, CueContext],
@@ -176,12 +242,8 @@ def _change(entry: _Entry, links: LinkResult, contexts: Mapping[Side, CueContext
     listed, unlisted = display_links(before, after)
     emulation = any(r.type in _EMULATION for r in rows) and entry.status != 'both'
     tier, reasons = rank.review_tier(entry.status, cues, found, emulation=emulation, lookalike=lookalike,
-                                     format_spec=bool(pair and pair.format_spec), inside_longer=entry.inside_longer)
-    notes = [EMULATION_NOTE] if emulation else []
-    if entry.inside_longer:
-        this, other = ('newer', 'older') if entry.newer else ('older', 'newer')
-        notes.append(f'The {other} build holds this text as the end of a longer string, so it is not established '
-                     f'that only the {this} build has it.')
+                                     format_spec=bool(pair and pair.format_spec), elsewhere=entry.elsewhere)
+    notes = [*([EMULATION_NOTE] if emulation else []), *_notes(entry)]
     edit = EditRef(of=pair.older.hex(), kind=pair.kind) if pair else None
     ident = domain_id('strings.change', 1, {'value': entry.sha.hex(), 'of': pair.older.hex() if pair else None})
     return StringChange(
@@ -206,13 +268,14 @@ def compute_delta(older: StringTable, newer: StringTable, *, pairing: FunctionPa
     new_groups, new_left = _group(newer, verdict)
     entries = [_classify(sha, old_groups.get(sha, []), new_groups.get(sha, []), verdict)
                for sha in sorted(old_groups.keys() | new_groups.keys())]
-    merged, edit_notes = _pair_edits(entries, link_map)
-    _mark_tails([e for e in entries if e.sha not in merged], {'older': old_groups, 'newer': new_groups})
-    final = [e for e in entries if e.sha not in merged]
-    final += {id(e): e for e in merged.values()}.values()
-
+    groups = {'older': old_groups, 'newer': new_groups}
+    _mark_tails(entries, groups, link_map)  # before pairing: an unchanged string must not become half of an edit
     def region_of(side: Side, rva: int) -> str | None:
         return region_for_rva(rva, sections[side]) if sections and side in sections else None
+    _mark_first_letters(entries, groups, link_map, region_of)
+    merged, edit_notes = _pair_edits(entries, link_map)
+    final = [e for e in entries if e.sha not in merged]
+    final += {id(e): e for e in merged.values()}.values()
     changes = [_change(e, link_map, contexts or {}, region_of) for e in final
                if e.status != 'both' or (e.relocated and any(_links(e, link_map)))]
     changes.sort(key=rank.sort_key)

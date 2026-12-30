@@ -1,16 +1,24 @@
 """Accuracy of string changes: complete function sets, honest one-sided claims and edit pairs (WB3 s7)."""
 from __future__ import annotations
 
+import json
+import time
+
 import pytest
+from test_intel_tools_pe import KERNEL32, MSVC_RICH, _image
 from test_strings_basis import basis
 from test_strings_delta import sha, table, with_basis
 from test_strings_links import GROUP, project, record
 
+from patchtrace import cli
 from patchtrace.intelligence.contracts import Anchor, AnchorSet
+from patchtrace.pe_overview.models import SectionInfo
+from patchtrace.service import ProjectService
 from patchtrace.strings.anchors import attach_anchors
 from patchtrace.strings.delta import compute_delta
 from patchtrace.strings.edits import Candidate, pair_edits
 from patchtrace.strings.links import link_strings
+from patchtrace.strings.pairing import LinkOutcome
 from patchtrace.strings.table import StringRow, align_wide_overlaps
 from patchtrace.strings.view_model import StringsFilter, apply_filter, build_rows
 
@@ -39,7 +47,7 @@ def only(result, text):
 
 def test_tail_of_a_longer_string_is_not_claimed_as_only_newer():
     result, _ = linked_delta(['connection was refused by policy'], ['refused by policy', 'connection closed'],
-                             {'f_tail': [], 'f_long': ['connection was refused by policy']},
+                             {'f_tail': ['refused by policy'], 'f_long': ['connection was refused by policy']},
                              {'f_tail': ['refused by policy'], 'f_long': ['connection closed']})
     change = only(result, 'refused by policy')
     assert change.status == 'indeterminate' and change.review_tier == 5
@@ -69,9 +77,9 @@ def test_a_shortened_string_of_one_function_stays_an_edit():
 # ---- complete function sets; the cap is for display only ------------------------------------------------------
 
 def shared():
-    older = {f'op{i}': ['request rejected'] for i in range(8)}
-    newer = {f'op{i}': ['request rejected by policy'] for i in range(7)}
-    newer['op7'] = []
+    older = {f'op{i}': ['request rejected'] for i in range(9)}
+    newer = {f'op{i}': ['request rejected by policy'] for i in range(8)}
+    newer['op8'] = []
     older_fns = [record('older', n, code(*t), rva=0x1000 + 16 * i) for i, (n, t) in enumerate(older.items())]
     newer_fns = [record('newer', n, code(*t), rva=0x1000 + 16 * i) for i, (n, t) in enumerate(newer.items())]
     matches, _, _ = project(older_fns, newer_fns)
@@ -97,7 +105,7 @@ def test_every_function_of_both_builds_stays_findable_past_the_cap():
     assert {link.function.side for link in change.links} == {'older', 'newer'}
     assert 'pair-added' in change.reasons
     every = [link.function for link in change.links] + list(change.unlisted_functions)
-    assert len(every) == 16 and any(f.name == 'validate_len' for f in every)
+    assert len(every) == 18 and any(f.name == 'validate_len' for f in every)
     (row,) = build_rows(result)
     assert apply_filter([row], StringsFilter(function=added_match)).rows == (row,)
     assert apply_filter([row], StringsFilter(function=added_id)).rows == (row,)
@@ -122,9 +130,14 @@ def test_cli_function_filter_and_export_use_the_complete_set():
 
 
 def test_many_lines_of_one_function_do_not_crowd_out_another():
-    older = {'many': [], 'zz_small': []}
-    newer = {'many': ['bad argument seen'] * 9, 'zz_small': ['bad argument seen']}
-    result, ids = linked_delta([], ['bad argument seen'], older, newer)
+    many = 'void f(void) {\n' + '  g("bad argument seen");\n' * 9 + '}'
+    older = [record('older', 'many', code()), record('older', 'zz_small', code(), rva=0x1010)]
+    newer = [record('newer', 'many', many), record('newer', 'zz_small', code('bad argument seen'), rva=0x1010)]
+    matches, pairing, functions = project(older, newer)
+    both = {'older': table('older', []), 'newer': table('newer', ['bad argument seen'])}
+    links = link_strings(both, pairing=pairing, functions=functions, ghidra_group=GROUP)
+    result = compute_delta(both['older'], both['newer'], pairing=pairing, links=links)
+    ids = {m.newer[0].name: m.id for m in matches}
     change = only(result, 'bad argument seen')
     assert {link.function.name for link in change.links} == {'many', 'zz_small'}
     (row,) = build_rows(result)
@@ -213,3 +226,181 @@ def test_anchor_presence_is_read_from_each_builds_own_text(phrase, presence):
                             older_texts={result.changes[0].edit.of: before}).anchors.hits
     assert (hit.presence_older, hit.presence_newer) == presence
     assert {link.function.side for link in hit.links} == {s for s, on in zip(('older', 'newer'), presence, strict=True) if on}
+
+
+# ---- the other build's own code decides what a tail means (review 1) ------------------------------------------
+
+def test_an_unchanged_tail_is_not_paired_as_the_newer_text_of_an_edit():
+    result, _ = linked_delta(['config: file not found'], ['file not found', 'using defaults'],
+                             {'load': ['config: file not found', 'file not found']},
+                             {'load': ['using defaults', 'file not found']})
+    held = only(result, 'file not found')
+    assert held.status == 'indeterminate' and held.edit is None and 'inside-longer' in held.reasons
+    assert only(result, 'config: file not found').status == 'only-older'
+
+
+def test_an_unchanged_tail_does_not_swallow_the_string_that_was_really_edited():
+    result, _ = linked_delta(['connection was refused by policy', 'refused by rules'],
+                             ['refused by policy', 'access denied', 'connection closed'],
+                             {'f_tail': ['refused by policy', 'refused by rules'],
+                              'f_long': ['connection was refused by policy']},
+                             {'f_tail': ['refused by policy', 'access denied'], 'f_long': ['connection closed']})
+    assert only(result, 'refused by policy').status == 'indeterminate'
+    assert not any(c.edit and c.display == 'refused by policy' for c in result.changes)
+
+
+def test_an_identifier_tail_held_by_the_other_builds_code_is_not_claimed():
+    result, _ = linked_delta(['TlsGetValue'], ['GetValue', 'TlsSetData'],
+                             {'ident': ['GetValue'], 'identl': ['TlsGetValue']},
+                             {'ident': ['GetValue'], 'identl': ['TlsSetData']})
+    change = only(result, 'GetValue')
+    assert change.status == 'indeterminate' and 'inside-longer' in change.reasons and change.edit is None
+
+
+def test_a_new_use_of_a_tail_text_keeps_its_tier():
+    result, _ = linked_delta(['login: access denied', 'checking the length'],
+                             ['login: access denied', 'access denied', 'checking the length'],
+                             {'check': ['checking the length'], 'login': ['login: access denied']},
+                             {'check': ['checking the length', 'access denied'], 'login': ['login: access denied']})
+    change = only(result, 'access denied')
+    assert change.status == 'only-newer' and change.review_tier == 1
+    assert 'pair-modified' in change.reasons and 'inside-longer' in change.reasons
+    assert any('end of a longer string' in note for note in change.notes)
+
+
+@pytest.mark.parametrize('older, newer, anchor', [('prefix-TlsSetData', 'TlsSetData', 'TlsSetData'),
+                                                  ('x|xkqzvbnm;;==', 'xkqzvbnm;;==', 'xkqzvbnm;;==')])
+def test_a_low_ranked_tail_still_says_both_builds_hold_it(older, newer, anchor):
+    result = compute_delta(table('older', [older]), table('newer', [newer]), pairing=project([], [])[1])
+    change = only(result, newer)
+    assert 'inside-longer' in change.reasons
+    found = Anchor(anchor_id='a' * 64, kind='string', value=anchor, source='csaf-note', quality='explicit', label='x')
+    hits = attach_anchors(result, AnchorSet(cve='CVE-2026-0001', anchors=(found,))).anchors.hits
+    (hit,) = [h for h in hits if h.string_id == change.value_sha256]
+    assert hit.presence_older and hit.presence_newer
+
+
+def test_many_one_sided_rows_against_many_longer_strings_stay_linear():
+    count = 20_000
+    older = table('older', [f'x{i:05d}none' for i in range(count)])
+    newer = table('newer', ['none'] * count)
+    started = time.perf_counter()
+    result = compute_delta(older, newer, pairing=project([], [])[1])
+    assert only(result, 'none').status == 'only-newer'
+    assert time.perf_counter() - started < 20  # quadratic took more than a minute
+
+
+# ---- a wide string behind an ASCII string too short to have a row of its own -----------------------------------
+
+def behind_short_text(side, seen):
+    return with_basis([StringRow(sha(seen), 0, 1, len(seen), offset=0x602, rva=0x2002, display=seen)], basis(side))
+
+
+def test_first_letter_that_cannot_be_placed_is_not_claimed():
+    result = compute_delta(behind_short_text('older', 'xUnchanged after one'),
+                           behind_short_text('newer', 'yUnchanged after one'), pairing=project([], [])[1])
+    assert [c.status for c in result.changes] == ['indeterminate', 'indeterminate']
+    assert all('first-letter' in c.reasons and c.edit is None and c.notes for c in result.changes)
+
+
+def test_a_wide_literal_settles_the_first_letter_and_links_it():
+    fns = {side: [record(side, 'report', 'void f(void) { g(L"Service ended"); }')] for side in ('older', 'newer')}
+    _, pairing, functions = project(fns['older'], fns['newer'])
+    tables = {'older': behind_short_text('older', 'dService ended'), 'newer': behind_short_text('newer', 'uService ended')}
+    links = link_strings(tables, pairing=pairing, functions=functions, ghidra_group=GROUP)
+    assert links.links[('newer', sha('uService ended'))][0].join == 'contains'
+    held = {side: holds.held for side, holds in links.code.items()}
+    older, newer, count = align_wide_overlaps(tables['older'], tables['newer'], held)
+    assert count == 2 and compute_delta(older, newer, pairing=pairing).changes == ()
+
+
+def test_a_real_first_letter_change_that_the_code_shows_keeps_its_claim():
+    result, _ = linked_delta([], [], {'f': []}, {'f': []},
+                             older=behind_short_text('older', 'Xerror text'),
+                             newer=behind_short_text('newer', 'Yerror text'))
+    assert [c.status for c in result.changes] == ['indeterminate', 'indeterminate']
+    older_fn = [record('older', 'f', 'void f(void) { g(L"Xerror text"); }')]
+    newer_fn = [record('newer', 'f', 'void f(void) { g(L"Yerror text"); }')]
+    _, pairing, functions = project(older_fn, newer_fn)
+    both = {'older': behind_short_text('older', 'Xerror text'), 'newer': behind_short_text('newer', 'Yerror text')}
+    links = link_strings(both, pairing=pairing, functions=functions, ghidra_group=GROUP)
+    (change,) = compute_delta(both['older'], both['newer'], pairing=pairing, links=links).changes
+    assert change.status == 'edited'
+
+
+# ---- the composition, on real bytes (CLI) ----------------------------------------------------------------------
+
+def pe_with(data: bytes) -> bytes:
+    def body(asm, _rd):
+        asm.label('main')
+        asm.raw(b'\x31\xc0\xc3')
+    return _image(body, {KERNEL32: ['OutputDebugStringA']}, {'s_data': data}, rich=MSVC_RICH)
+
+
+def built_project(base, older: bytes, newer: bytes):
+    for side, data in (('older', older), ('newer', newer)):
+        (base / f'{side}.bin').write_bytes(pe_with(data))
+    service = ProjectService.create(base / 'older.bin', base / 'newer.bin', 'accuracy', base / 'case')
+    root = service.root
+    service.store.close()
+    return root
+
+
+def strings_json(capsys, *argv):
+    assert cli.main(['strings', *argv, '--json']) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def test_cli_reads_a_wide_string_behind_an_ascii_string_without_its_first_letter(tmp_path, capsys):
+    def image(tag: bytes) -> bytes:
+        return b'\0' * 16 + tag + b'\0' + 'Unchanged wide text'.encode('utf-16-le') + b'\0' * 16
+    doc = strings_json(capsys, 'list', str(built_project(tmp_path, image(b'level_a'), image(b'level_b'))))
+    shown = {c['display'] for c in doc['result']['changes']}
+    assert {'level_a', 'level_b'} <= shown and not any('Unchanged wide text' in text for text in shown)
+    assert any('without their first letter' in note for note in doc['result']['notes'])
+
+
+def test_cli_anchors_read_the_older_text_of_an_edited_row(tmp_path, capsys, monkeypatch):
+    before, after = 'request rejected, old wording', 'request rejected by policy'
+    result, _ = linked_delta([before], [after], {'f': [before]}, {'f': [after]})
+    root = built_project(tmp_path, before.encode() + b'\0', after.encode() + b'\0')
+    monkeypatch.setattr('patchtrace.strings.pairing.project_links',
+                        lambda *args, **kwargs: linked_outcome(before, after))
+    assert result.changes[0].status == 'edited'
+    anchor = Anchor(anchor_id='a' * 64, kind='string', value='old wording', source='csaf-note', quality='explicit',
+                    label='x')
+    path = tmp_path / 'anchors.json'
+    path.write_text(AnchorSet(cve='CVE-2026-0001', anchors=(anchor,)).model_dump_json(), encoding='utf-8')
+    doc = strings_json(capsys, 'delta', str(root), '--anchors', str(path))
+    (hit,) = doc['result']['anchors']['hits']
+    assert (hit['presence_older'], hit['presence_newer']) == (True, False)
+
+
+def linked_outcome(before, after):
+    matches, pairing, functions = project([record('older', 'f', code(before))], [record('newer', 'f', code(after))])
+    both = {'older': table('older', [before]), 'newer': table('newer', [after])}
+    return LinkOutcome(pairing, link_strings(both, pairing=pairing, functions=functions, ghidra_group=GROUP))
+
+
+def test_cli_explain_names_each_side_the_unlisted_functions_and_the_notes():
+    from patchtrace.strings.cli import _explain_lines
+    result, _, _ = shared()
+    change = only(result, 'request rejected by policy')
+    lines = _explain_lines(change.model_dump(mode='json'), change)
+    assert any(line.startswith('link older ') for line in lines) and any(line.startswith('link newer ') for line in lines)
+    named = [line.split()[-1] for line in lines if line.startswith(('link ', 'function '))]
+    assert {f'op{i}' for i in range(9)} | {'validate_len'} <= set(named)
+    assert any('10 more functions' in line for line in lines)
+    marked, _ = linked_delta(['refused by policy'], ['connection was refused by policy'], {'a': []}, {'a': []})
+    tail = only(marked, 'refused by policy')
+    assert any(line.startswith('note: ') for line in _explain_lines(tail.model_dump(mode='json'), tail))
+
+
+def test_a_resource_string_keeps_its_first_letter():
+    sections = (SectionInfo(name='.rsrc', virtual_address=0x2000, virtual_size=0x1000, raw_offset=0x400,
+                            raw_size=0x1000, characteristics=0x40000040, flags=(), entropy=None, entropy_bytes=0,
+                            sampled=False),)
+    result = compute_delta(behind_short_text('older', 'w64.exe'), behind_short_text('newer', 't64.exe'),
+                           pairing=project([], [])[1], sections={'older': sections, 'newer': sections})
+    assert sorted(c.status for c in result.changes) != ['indeterminate', 'indeterminate']
+    assert not any('first-letter' in c.reasons for c in result.changes)

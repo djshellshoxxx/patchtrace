@@ -12,15 +12,26 @@ from collections.abc import Collection, Sequence
 from .contracts import Cue, StringChange, StringLink
 
 REASONS = ('pair-modified', 'pair-added', 'pair-removed', 'relocated', 'representation', 'lookalike', 'format-spec',
-           'emulation', 'noise', 'resource', 'api', 'not-established', 'other-difference', 'inside-longer')
+           'emulation', 'noise', 'resource', 'api', 'not-established', 'other-difference', 'inside-longer',
+           'first-letter')
 _WORDING = frozenset({'message', 'format', 'advisory-text'})
 _API_LIKE = frozenset({'api-name', 'dynamic-api', 'path', 'registry', 'url', 'guid', 'dll-name', 'advisory-api'})
 _OLDER_TEXT = frozenset({'message', 'format', 'path', 'registry'})
 
 
 def review_tier(status: str, cues: Collection[Cue], links: Sequence[StringLink], *, emulation: bool = False,
-                lookalike: bool = False, format_spec: bool = False, inside_longer: bool = False) -> tuple[int, tuple[str, ...]]:
-    """`(tier, reasons)` for a change that is not an unchanged string. Reasons are ids from `REASONS`."""
+                lookalike: bool = False, format_spec: bool = False,
+                elsewhere: str | None = None) -> tuple[int, tuple[str, ...]]:
+    """`(tier, reasons)` for a change that is not an unchanged string. Reasons are ids from `REASONS`. `elsewhere`
+    (`inside-longer` or `first-letter`) says why the other build may hold the text; it is a reason at every tier."""
+    tier, reasons = _tier(status, cues, links, emulation, lookalike, format_spec)
+    if elsewhere and status != 'both':
+        reasons = (elsewhere, *(r for r in reasons if r != 'not-established'))
+    return tier, reasons
+
+
+def _tier(status: str, cues: Collection[Cue], links: Sequence[StringLink], emulation: bool, lookalike: bool,
+          format_spec: bool) -> tuple[int, tuple[str, ...]]:
     if status == 'both':
         return 7, ('relocated',)  # a moved string carries no reading priority; it is listed for its links
     pairs = {link.pair_status for link in links}
@@ -36,7 +47,7 @@ def review_tier(status: str, cues: Collection[Cue], links: Sequence[StringLink],
     if 'resource' in cues:
         return 7, ('resource', *reasons)
     if status == 'indeterminate':
-        return 5, (('inside-longer', *reasons) if inside_longer else ('not-established',))
+        return 5, ('not-established',)
     cue_set = set(cues)
     newer_side = status in ('only-newer', 'edited')
     if newer_side and cue_set & _WORDING and 'modified' in pairs:

@@ -354,20 +354,31 @@ Native Windows screen-reader acceptance remains separate.
   shared between the builds, added and removed functions first. The additive field `unlisted_functions`
   (default empty) holds the functions that have no listed link, and the row and the delta notes say so.
 - **A string at the end of a longer one.** A linker may store a string as the tail of a longer one (lld-link
-  does by default), and the scan then finds no string of its own. A static or language value that is otherwise
-  only-older or only-newer, and that ends a longer string of the same encoding in the other build (with a space
-  in it, or starting at a non-alphanumeric boundary there), is `indeterminate` with reason `inside-longer`,
-  tier R5 and a note. Edited pairs are decided first. A tail that starts inside a word and has no space
-  (`GetValue` in `TlsGetValue`) is not treated this way, so a tail-merged identifier can still show as
-  one-sided. A longer string beyond the 256-character display is not seen.
+  does by default), and the scan then finds no string of its own. This is decided before edit pairing, for a
+  static or language value that is otherwise only-older or only-newer and ends a longer string of the same
+  encoding in the other build. The decompiled literals of that other build decide where they can:
+  - its code holds the value (with or without a word boundary): `indeterminate`, and the row is never half of
+    an edit;
+  - its code is read completely for every function that uses the value here (or those functions have no
+    counterpart there), none holds it, and no cut literal leaves it open: the one-sided claim, its tier and
+    edit pairing stand;
+  - otherwise a tail with a space, or starting at a non-alphanumeric boundary, is `indeterminate`, and a tail
+    that only ends a longer name (`GetValue` in `TlsGetValue`) keeps its one-sided claim.
+  A boundary tail or a held value has reason `inside-longer` and a note at every tier, the noise and resource
+  tiers included, so anchors count both builds. A function the analysis lists no record for (an unchanged one)
+  cannot be checked. A longer string beyond the 256-character display is not seen.
 - **Look-alikes and edits.** A difference of letter case alone is not a look-alike; it is an ordinary edit and
   pairs only inside a matched function. Two values that are both linked and share no matched function are
   never paired, look-alike or not. `%%` is not a format specifier.
 - **Wide string behind an ASCII string.** The last letter and NUL of an ASCII string also read as the first
   wide character of a directly following UTF-16LE string (FLOSS and GNU strings read it so, and the scan keeps
   that parity). For one comparison such a row is read without that character when only that reading is in the
-  other build, with a note that counts them; a code literal equal to that reading links with join `contains`.
-  Stored evidence and `strings scan` are unchanged.
+  other build and either an ASCII row ends there or the build's code holds the wide literal without the letter
+  and not with it; a note counts them, and a literal equal to that reading links with join `contains`. A text
+  of 1 to 3 letters has no row, so where the two builds agree only without the first letter and no literal
+  settles it, the rows are `indeterminate` with reason `first-letter` and are not paired as an edit (resource
+  strings are stored with a length, so they are never read this way). Stored
+  evidence and `strings scan` are unchanged.
 - **Anchors.** Each build's own text is matched (the older text of an edited row too), `presence_older` and
   `presence_newer` say which matched, and only links of those builds are carried. Only listed (changed or
   linked) strings are searched, and the result notes say that unchanged ones are not.
