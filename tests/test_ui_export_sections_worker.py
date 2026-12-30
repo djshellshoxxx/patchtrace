@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 
 import pytest
 from PySide6.QtCore import QSettings
@@ -16,6 +17,7 @@ from unified_s0_fixtures import make_project
 
 from patchtrace import ui, ui_export_v2
 from patchtrace.artifact_bytes import VerifiedArtifactReader
+from patchtrace.gui.qt.tasks import CancelToken, TaskCancelled
 from patchtrace.report2 import adapters, export_vm
 from patchtrace.unified import pipeline, store
 
@@ -188,8 +190,9 @@ def project_opens(service, seen) -> list[str]:
             if name.startswith(root) or not os.path.isabs(name)]
 
 
-def test_with_stored_leads_and_advisories_the_window_thread_opens_no_project_file(
-        qtbot, monkeypatch, tmp_path, unified_service):  # noqa: F811
+@pytest.fixture
+def led(qtbot, tmp_path, unified_service):  # noqa: F811
+    """A window over a project with a stored unified result, advisories and leads."""
     prepare(unified_service)
     view = ui.MainWindow(unified_service, QSettings(str(tmp_path / 'ui.ini'), QSettings.Format.IniFormat),
                          tmp_path / 'profiles')
@@ -197,6 +200,65 @@ def test_with_stored_leads_and_advisories_the_window_thread_opens_no_project_fil
     view.show()
     qtbot.wait(300)
     qtbot.waitUntil(lambda: not view.panels.tasks.busy())
+    yield view
+    view.close()
+
+
+def prepare_again(view) -> None:
+    """The leads of the same inputs once more: the same result id and files, with a later time in the manifest."""
+    folder = next((view.service.root / 'intelligence' / 'pilot').glob('*/manifest.json'))
+    before = folder.read_bytes()
+    time.sleep(1.1)
+    prepare(view.service)
+    assert folder.read_bytes() != before
+
+
+@pytest.mark.parametrize('when', ['before report v2 is chosen', 'while the sections are read'])
+def test_leads_that_are_stored_again_while_the_dialog_is_open_are_those_it_shows(qtbot, monkeypatch, led, when):
+    """The rows and the files behind them must be of one state: an old row beside new files reads as damage."""
+    whole = expected_labels(led, adapters.collect_from_service(led.service))
+    started, gate, reads, real = threading.Event(), threading.Event(), [], adapters._leads
+
+    def held(service):
+        load = real(service)
+
+        def read(unknowns):
+            reads.append(1)
+            started.set()
+            gate.wait(10)
+            return load(unknowns)
+        return read
+
+    monkeypatch.setattr(adapters, '_leads', held)
+
+    def inside(dialog):
+        if when.startswith('before'):
+            prepare_again(led)
+        dialog.contract.setCurrentIndex(1)
+        assert started.wait(10)
+        if when.startswith('while'):
+            prepare_again(led)
+        gate.set()
+        qtbot.waitUntil(lambda: dialog.preview_state.settled, timeout=20000)
+        assert labels(dialog) == whole
+        assert 'pilot result is' not in dialog.preview.toPlainText()
+
+    export(monkeypatch, led, inside)
+    assert len(reads) == (1 if when.startswith('before') else 2)
+
+
+def test_a_cancelled_read_runs_no_further_producer(monkeypatch, led):
+    finish, token = adapters.capture_from_service(led.service), CancelToken()
+    ran = []
+    monkeypatch.setattr(adapters, '_build_facts', lambda *_args: ran.append(1))
+    token.set()
+    with pytest.raises(TaskCancelled):
+        finish(token)
+    assert ran == []
+
+
+def test_with_stored_leads_and_advisories_the_window_thread_opens_no_project_file(qtbot, monkeypatch, led):
+    view = led
     whole = expected_labels(view, adapters.collect_from_service(view.service))
     assert any(label.startswith('Leads (') for label in whole)
     assert any(label.startswith('Advisories (') for label in whole)
@@ -212,5 +274,4 @@ def test_with_stored_leads_and_advisories_the_window_thread_opens_no_project_fil
         export(monkeypatch, view, inside)
     finally:
         monkeypatch.undo()
-        view.close()
-    assert project_opens(unified_service, seen) == []
+    assert project_opens(view.service, seen) == []

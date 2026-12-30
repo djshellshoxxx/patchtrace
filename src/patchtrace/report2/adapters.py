@@ -316,12 +316,21 @@ def _lead_rows(loaded, unknowns: _Unknowns) -> _Rows | None:
     return _Rows(tuple(records)) if records else None
 
 
+def stored_rows(service) -> tuple:
+    """Owner thread: which rows the producers of the sections would find now. A row that is written again, also under
+    the same id, makes a difference: the files behind it may be others."""
+    if not _has_enrichment(service):
+        return ()
+    return tuple(service.store.connection.execute(
+        'SELECT id, created, stale, status, body_sha256 FROM enrichment_entries ORDER BY id'))
+
+
 def capture_from_service(service, *, read_files: bool = False) -> Callable[..., SectionInputs]:
     """Owner thread: run what needs the project store. The returned function reads the files (advisory facts, the
     stored pilot result, the build facts of both inputs, the stored unified result), reconciles the engine sets and
     assembles the sections; it opens no database, so it runs on any thread. `token`, when given, is the cancel
-    token of its task: it stops between two producers and the file reads of the inputs between two chunks, and what
-    it returns after that is for nobody. With `read_files=True` the function runs on the owner thread only."""
+    token of its task: the work then ends between two producers, or between two chunks of an input file, with the
+    exception of the token. With `read_files=True` the function runs on the owner thread only."""
     # one list of notes per producer, joined in the order of the sections
     evidence_notes, advisory_notes, kb_notes = _Unknowns(), _Unknowns(), _Unknowns()
     facts_notes, lead_notes, unified_notes = _Unknowns(), _Unknowns(), _Unknowns()
@@ -337,7 +346,11 @@ def capture_from_service(service, *, read_files: bool = False) -> Callable[..., 
 
     def finish(token=None) -> SectionInputs:
         cancel = None if token is None else token.checkpoint
-        step = cancel or (lambda: None)
+
+        def step() -> None:
+            if cancel is not None and cancel():
+                token.raise_if_cancelled()
+
         step()
         evidence = None if evidence_rest is None else evidence_notes.attempt(
             'engine_evidence', lambda: evidence_rest(evidence_notes))
@@ -347,8 +360,11 @@ def capture_from_service(service, *, read_files: bool = False) -> Callable[..., 
         advisories = _with_kb_context(advisories, kb_rows)
         step()
         leads = None if lead_rest is None else lead_notes.attempt('leads', lambda: lead_rest(lead_notes))
+        step()
         facts = facts_notes.attempt('build_facts', lambda: _build_facts(artifacts, root, facts_notes, cancel))
+        step()
         unified = None if load is None else unified_notes.attempt('unified_result', lambda: load(token))
+        step()
         sections = collect(evidence=evidence, unified=_Loaded(unified), build_facts=facts,
                            advisories=advisories, leads=leads)
         return _with_unknowns(sections, _Unknowns(

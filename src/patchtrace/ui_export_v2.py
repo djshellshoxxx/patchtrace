@@ -8,7 +8,6 @@ existing tooltip and test surface stays the same.
 from __future__ import annotations
 
 from collections.abc import Callable
-from functools import partial
 from itertools import pairwise
 from pathlib import Path
 
@@ -83,12 +82,13 @@ def show(dialog: QDialog, notice: str | None = None) -> None:
     dialog.contract.setCurrentIndex(dialog.vm.contract_index)
     dialog.profile.setCurrentIndex(dialog.vm.profile_index)
     dialog.sections_list.clear()
+    if waits_for_sections(dialog):
+        dialog.pending.start(dialog)
     waiting = waits_for_sections(dialog)
     if waiting:   # no count before there is one to state
         item = QListWidgetItem(READING)
         item.setFlags(item.flags() & ~(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable))
         dialog.sections_list.addItem(item)
-        dialog.pending.start(dialog)
     for row in () if waiting else dialog.vm.section_rows():
         item = QListWidgetItem(f'{row.label} ({row.count})' if row.enabled else f'{row.label}: {row.reason}')
         item.setData(Qt.ItemDataRole.UserRole, row.key)
@@ -150,28 +150,53 @@ def waits_for_sections(dialog: QDialog) -> bool:
 
 
 class PendingSections:
-    """The half of the report v2 sections that reads files. It is run once, on a worker, when a dialog first shows
-    report v2; a dialog that stays with report v1 reads nothing."""
+    """The report v2 sections of a dialog, read when it first shows report v2: the store rows on the owner thread and
+    the files behind them on a worker. A dialog that stays with report v1 reads nothing. A panel can store a result
+    while the dialog is open; the rows are then taken again, so rows and files are of one state."""
 
-    def __init__(self, finish: Callable, tasks, log: Callable[[str], None]):
-        self.finish, self.tasks, self.log, self.started = finish, tasks, log, False
+    def __init__(self, service, tasks, log: Callable[[str], None]):
+        self.service, self.tasks, self.log, self.started = service, tasks, log, False
 
     def start(self, dialog: QDialog) -> None:
         if self.started:
             return
         self.started = True
-        finish = self.finish
+        if self._read(dialog):
+            dialog.finished.connect(lambda _result: self.tasks.cancel(SECTIONS_CHANNEL))
+        else:
+            dialog.pending = None
+
+    def _read(self, dialog: QDialog) -> bool:
+        """False when the store rows cannot be read: report v2 is then bare."""
+        from .report2 import adapters
+        try:
+            rows, finish = adapters.stored_rows(self.service), adapters.capture_from_service(self.service)
+        except Exception as exc:  # noqa: BLE001 - the dialog still works and report v1 is unaffected
+            self.log(f'Export sections unavailable: {type(exc).__name__}')
+            return False
 
         def work(token, _report):
             with gc_paused():
                 return finish(token)
 
+        def unchanged() -> bool:
+            try:
+                return adapters.stored_rows(self.service) == rows
+            except Exception:  # noqa: BLE001 - `_read` names what is wrong
+                return False
+
+        def done(sections):
+            if unchanged():
+                arrived(dialog, sections)
+            elif not self._read(dialog):
+                arrived(dialog, None)
+
         def failed(failure):
             self.log(f'Export sections unavailable: {failure.exception_class}')
             arrived(dialog, None)
 
-        self.tasks.submit(SECTIONS_CHANNEL, work, partial(arrived, dialog), failed)
-        dialog.finished.connect(lambda _result: self.tasks.cancel(SECTIONS_CHANNEL))
+        self.tasks.submit(SECTIONS_CHANNEL, work, done, failed)
+        return True
 
 
 def arrived(dialog: QDialog, sections) -> None:
@@ -181,17 +206,6 @@ def arrived(dialog: QDialog, sections) -> None:
     show(dialog)
     dialog.hint.setText(hint)
     dialog.preview_state.request()
-
-
-def report_sections(service, log: Callable[[str], None], tasks) -> PendingSections | None:
-    """Report v2 sections: the stored rows are read here, on the owner thread, and the files by `PendingSections`.
-    A failure only leaves v2 bare."""
-    try:
-        from .report2.adapters import capture_from_service
-        return PendingSections(capture_from_service(service), tasks, log)
-    except Exception as exc:  # noqa: BLE001 - the dialog still opens and report v1 is unaffected
-        log(f'Export sections unavailable: {type(exc).__name__}')
-        return None
 
 
 class Preview(QObject):
@@ -286,7 +300,7 @@ def export_report(window, dialog_class: type[QDialog]) -> None:
         return
     project, snapshot = opened
     dialog = dialog_class(project, window.service.root, selected, window,
-                          report_sections(window.service, window.logs.appendPlainText, window.panels.tasks),
+                          PendingSections(window.service, window.panels.tasks, window.logs.appendPlainText),
                           window._enrichment_export())
     accepted = dialog.exec() == QDialog.DialogCode.Accepted
     dialog.deleteLater()

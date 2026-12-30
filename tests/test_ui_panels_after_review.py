@@ -21,7 +21,10 @@ from test_ui_panels_after_edit import (  # noqa: F401
     window,
 )
 
+from patchtrace.callgraph import panel_data as pd
+from patchtrace.callgraph import panel_qt
 from patchtrace.callgraph.panel_qt import NO_EDGE_TEXT, TREE_ROLE
+from patchtrace.callgraph.view_model import STATE_TEXT
 from patchtrace.nway import series
 
 SEED, OTHER = 'FUN_140001800', 'FUN_140001c00'   # the two pairs of the fixture that have a lead
@@ -261,11 +264,10 @@ def test_leads_of_an_earlier_review_say_so_until_a_read_succeeds(qtbot, window, 
     settle(qtbot, window)
     graph.loader = None
     select(qtbot, window, OTHER)
-    status = graph.panel.state.status_label().full_text()
-    assert chosen.id in lead_ids(graph) and 'match review' in status
+    assert chosen.id in lead_ids(graph) and 'match review' in status(graph)
     graph.reload()
     settle(qtbot, window)
-    assert chosen.id not in lead_ids(graph) and 'match review' not in graph.panel.state.status_label().full_text()
+    assert chosen.id not in lead_ids(graph) and 'match review' not in status(graph)
 
 
 @pytest.mark.parametrize('next_status', ['unreviewed', 'accepted'])
@@ -282,3 +284,80 @@ def test_a_review_after_a_cancelled_read_is_compared_with_what_was_read(qtbot, w
     review(qtbot, window, next_status)
     assert chosen.id in lead_ids(graph)
     assert apart_from_detail(shown(graph)) == apart_from_detail(fresh(qtbot, window))
+
+
+def status(graph) -> str:  # noqa: F811
+    return graph.panel.state.status_label().full_text()
+
+
+def test_another_function_chosen_while_a_review_is_read_still_shows_the_read(qtbot, window, graph):  # noqa: F811
+    chosen = select(qtbot, window, SEED)
+    gate = held(graph)
+    window.match_review.setCurrentText('rejected')
+    qtbot.waitUntil(lambda: graph.loading)
+    other = pair(window, OTHER).id
+    graph._set_seed(other, remember=True)
+    qtbot.waitUntil(lambda: graph.found is not None and graph.found.spec.match_id == other)
+    assert graph.loading and graph.panel.escape_cancels() and status(graph) == STATE_TEXT['E2']
+    assert chosen.id in lead_ids(graph)
+    gate.set()
+    settle(qtbot, window)
+    assert not graph.loading and chosen.id not in lead_ids(graph)
+
+
+def test_escape_after_the_data_arrived_leaves_no_rows_of_the_earlier_review(  # noqa: F811
+        qtbot, monkeypatch, window, graph):  # noqa: F811
+    chosen = select(qtbot, window, SEED)
+    gate, seen, view, query = threading.Event(), [], panel_qt.changes_view, pd.query
+
+    def hold(name, real):
+        def call(*args, **kwargs):
+            seen.append(name)
+            gate.wait(10)
+            return real(*args, **kwargs)
+        return call
+
+    monkeypatch.setattr(panel_qt, 'changes_view', hold('rows', view))
+    monkeypatch.setattr(panel_qt.pd, 'query', hold('query', query))
+    window.match_review.setCurrentText('rejected')
+    qtbot.waitUntil(lambda: set(seen) == {'rows', 'query'})
+    assert graph.panel.escape_cancels()
+    graph.cancel()
+    gate.set()
+    settle(qtbot, window)
+    select(qtbot, window, OTHER)
+    assert chosen.id not in lead_ids(graph)
+    assert apart_from_detail(shown(graph)) == apart_from_detail(fresh(qtbot, window))
+
+
+def test_a_review_taken_back_shows_the_function_that_was_chosen_last(qtbot, monkeypatch, window, graph):  # noqa: F811
+    """The review drops the query of a newly chosen function; with the read stopped too, nothing else asks for it."""
+    select(qtbot, window, SEED)
+    real, gate, other = pd.query, threading.Event(), pair(window, OTHER).id
+    monkeypatch.setattr(panel_qt.pd, 'query', lambda *args: (gate.wait(10), real(*args))[1])
+    reading = held(graph)
+    graph._set_seed(other, remember=True)
+    window.match_review.setCurrentText('rejected')
+    qtbot.waitUntil(lambda: graph.reading)
+    graph.cancel()
+    gate.set()
+    reading.set()
+    settle(qtbot, window)
+    graph.loader = None
+    assert graph.found.spec.match_id != graph.seed == other
+    review(qtbot, window, 'unreviewed')
+    assert graph.found.spec.match_id == graph.seed == other and not graph.behind
+
+
+def test_the_error_of_a_failed_read_goes_when_the_review_is_taken_back(qtbot, window, graph):  # noqa: F811
+    select(qtbot, window, SEED)
+    before = status(graph)
+
+    def boom(*_args):
+        raise MemoryError()
+
+    graph.loader = boom
+    review(qtbot, window, 'rejected')
+    assert 'could not be read' in status(graph)
+    review(qtbot, window, 'unreviewed')
+    assert status(graph) == before and not graph.behind

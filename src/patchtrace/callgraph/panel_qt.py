@@ -429,9 +429,11 @@ class CallsController(ControllerBase):
         now = _graph_reviews(project)
         self.project_copy = shared_copy(project)
         if now == last:
-            if self.behind:  # the later review was taken back: what is shown holds again
-                self.behind = False
+            if self.behind:  # the later review was taken back: what was read holds again
+                self.behind, self.error = False, ('', '')
                 self.flags.discard('cancelled')
+                if self.seed is not None and (self.found is None or self.found.spec.match_id != self.seed):
+                    self._query()  # the read dropped the query of the function that was chosen last
                 self._render()
             return
         if self.data is None:  # the first read is in flight or failed, with the earlier review
@@ -455,10 +457,11 @@ class CallsController(ControllerBase):
         self._render()
 
     def cancel(self) -> None:
-        """Escape: stop the reads in flight; what is shown stays."""
+        """Escape: stop the reads in flight; what is shown stays. The rows of the changes table are no read: they are
+        made from the data that has arrived, and stopping them would leave those of the data before it."""
         if not self.loading:
             return
-        for channel in ('graph-load', 'graph-rows', 'graph-query'):
+        for channel in ('graph-load', 'graph-query'):
             self.tasks.cancel(channel)
         self.loading = False
         self.flags.add('cancelled')
@@ -554,7 +557,7 @@ class CallsController(ControllerBase):
     def _failed(self, failure, epoch: int) -> None:
         if not self._current(epoch):
             return
-        self.loading = False
+        self.loading = self.reading
         self.error = (failure.code, f'{failure.exception_class} stopped the work')
         self._render()
 
@@ -624,7 +627,7 @@ class CallsController(ControllerBase):
     def _queried(self, result, epoch: int) -> None:
         if not self._current(epoch):
             return
-        self.loading = False
+        self.loading = self.reading  # a read beside the view, as after a review, goes on
         if self.port.key() != self.key:
             self.stale_reason = 'the project changed while the call diagram was prepared'
             return self._render()
