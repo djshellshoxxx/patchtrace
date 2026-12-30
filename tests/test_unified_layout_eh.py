@@ -1,6 +1,8 @@
 """SPEC-31 S3 CFG edge logic (05 s2.5 COS-LAYOUT/1, review R-04) and EH-EQ (R-16) in isolation."""
 from __future__ import annotations
 
+import json
+
 import pytest
 from test_unified_ir_facts import image
 from unified_facts_builder import build_pair, eh_json, function, run_facts
@@ -10,6 +12,7 @@ from patchtrace.unified.facts.align import align
 from patchtrace.unified.facts.datamap import TargetMap
 from patchtrace.unified.facts.eh import eh_state
 from patchtrace.unified.facts.fnview import load_view
+from patchtrace.unified.limits import UnifiedError
 
 SYM = {'helper': 0x1200, 'other': 0x1300}
 OLD_EH = {0x1000: eh_json(handler=0x1200, scopes=[[0x10, 0x20, 1, 0x30]])}
@@ -214,3 +217,48 @@ def test_unreadable_pdata_in_the_manifest_makes_the_channel_unavailable(tmp_path
     pair = IrFacts(IrSides(old, new), [(0x1000, 0x1000)]).analyze(0x1000, 0x1000)
     assert pair.eh == 'unavailable'
     assert run_facts(tmp_path, fns, fns).facts('f').eh == 'absent'
+
+
+# --- functions in several parts (03 s12.6) ----------------------------------------------------------------------------------
+
+def parted(parts: list, *scopes: list) -> dict:
+    document = json.loads(eh_json(handler=0x1200, scopes=list(scopes)))
+    return {0x1000: json.dumps({**document, 'parts': parts}, sort_keys=True, separators=(',', ':'))}
+
+
+NEAR, FAR, FRONT = [[0, 0x40], [0x100, 0x40]], [[0, 0x40], [0x180, 0x40]], [[-0x200, 0x40], [0, 0x40]]
+
+
+@pytest.mark.parametrize('parts', [NEAR, FAR, FRONT, [[0, 0x40], [0x40, 0x40]]],
+                         ids=['same', 'far', 'in-front', 'adjacent'])
+@pytest.mark.parametrize('last,expected', [(0x40, 'equal'), (0x3f, 'differs')], ids=['same-end', 'other-end'])
+def test_scope_records_are_compared_by_part(tmp_path, parts, last, expected):
+    """The other part can lie anywhere: farther away, right behind the first one, or in front of the entry."""
+    begin = next(low for low, _size in parts if low)
+    old = parted(NEAR, [0x10, 0x20, 1, 0x30], [0x100, 0x140, 0, 0])
+    assert state(tmp_path, old, parted(parts, [0x10, 0x20, 1, 0x30], [begin, begin + last, 0, 0])) == expected
+    assert state(tmp_path, old, parted(parts, [0x10, 0x20, 1, 0x30], [0x10, 0x20, 0, 0])) == 'differs'
+
+
+def test_a_filter_is_looked_for_in_the_parts_only(tmp_path):
+    """Between them lie other functions."""
+    inside = parted(NEAR, [0x10, 0x20, 0x1108, 0x30])
+    assert state(tmp_path, inside, parted(FAR, [0x10, 0x20, 0x1188, 0x30])) == 'equal'
+    assert state(tmp_path, inside, parted(FAR, [0x10, 0x20, 0x118c, 0x30])) == 'differs'
+    between = state(tmp_path, parted(NEAR, [0x10, 0x20, 0x1050, 0x30]), parted(FAR, [0x10, 0x20, 0x1060, 0x30]))
+    assert between == 'unavailable'                                     # nothing shows what lies there
+
+
+@pytest.mark.parametrize('parts', [5, [5], [[0]], [['0', 4]], [[0, 4], [0, 4]], [[8, 4], [0, 4]], [[4, 4]]],
+                         ids=['number', 'numbers', 'short', 'text', 'twice', 'order', 'no-entry'])
+def test_damaged_parts_are_a_named_error(tmp_path, parts):
+    with pytest.raises(UnifiedError) as error:
+        state(tmp_path, parted(parts, [0x10, 0x20, 1, 0x30]), parted(NEAR, [0x10, 0x20, 1, 0x30]))
+    assert (error.value.code, error.value.reason) == ('PT-UNIFIED-STORE', 'ir-corrupt')
+
+
+@pytest.mark.parametrize('scope', [[0x10], [0x10, 0x20, 1], [0x10, 0x20, 0, 1, 0x30]], ids=['one', 'three', 'five'])
+def test_a_scope_record_with_another_number_of_fields_is_a_named_error(tmp_path, scope):
+    with pytest.raises(UnifiedError) as error:
+        state(tmp_path, doc(handler=0x1200, scopes=[scope]), doc(handler=0x1200, scopes=[scope]))
+    assert (error.value.code, error.value.reason) == ('PT-UNIFIED-STORE', 'ir-corrupt')

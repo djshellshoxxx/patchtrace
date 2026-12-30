@@ -13,6 +13,8 @@ import struct
 from collections import Counter
 
 import pytest
+from test_unified_catch_types import table as lsda
+from test_unified_catch_types import uleb
 from test_unified_uncovered_code import compare
 from unified_cxx_builder import (
     AFTER_RISKY,
@@ -76,6 +78,10 @@ def assert_open(r) -> None:
 def pair(tmp_path, old, new, *, older: dict | None = None, newer: dict | None = None, **both):
     return compare(tmp_path, Image(tmp_path, 'old', old, **both, **(older or {})),
                    Image(tmp_path, 'new', new, stamp=1, **both, **(newer or {})))
+
+
+def raw(data: bytes):
+    return lambda at: {'parse': data}
 
 
 @FORMS
@@ -255,6 +261,154 @@ def test_each_pair_of_handlers_is_compared_once(tmp_path, monkeypatch):
     assert len(parsed) == 2 * 50 + 2 * 2 and targets.budget.used - used >= 50 * 3
 
 
+# --- functions in several parts ------------------------------------------------------------------------------
+
+HOT = [('sub_rsp', 0x28), ('cmp_ri', 'ECX', 1), ('far_jcc', 'Z', 'cold'), ('call', 'risky'),
+       ('mov_ri', 'EAX', 1), ('add_rsp', 0x28), ('ret',)]
+COLD = [('mov_ri', 'ECX', 99), ('call', 'safe'), ('mov_ri', 'ECX', 98), ('call', 'risky'),
+        *[('mov_ri', 'EDX', number) for number in range(12)], ('far_jmp', 'goes_on')]
+TRY, BACK = 13, 18                              # offsets in `HOT`: the call, and what follows it
+SPLIT = {'extra': {'parse': HOT, 'cold': COLD}, 'parts': {'cold': 'parse'}, 'goes_on': BACK}
+APART = pytest.mark.parametrize('moved,apart', [({'ahead': {'cold': 0x40}}, 0x40), ({'shift': 0x40}, 0), (
+    {'shift': 0x30, 'ahead': {'cold': 0x80}}, 0x80)], ids=['only-the-distance', 'as-a-whole', 'both'])
+
+
+def split_table(form, *, first: int = 0, end: int = 20, resumes: tuple = (), filter_name: str | None = None):
+    """The `try` block holds the call in the first part and the bytes from `first` to `end` of the other one."""
+    def table(at):
+        begin, cold = at['parse'], at['cold']
+        if form == 'scopes':
+            code = at[filter_name] if filter_name else 1
+            return {'parse': struct.pack('<9I', 2, begin + TRY, begin + BACK, code, cold + 5,
+                                         cold + first, cold + end, 1, begin + BACK)}
+        handler = Catch(at['catch'], at['int'], resumes=tuple(at[name] + offset - begin
+                                                              for name, offset in resumes))
+        return {'parse': guarded(at, tries=[(1, 1, 2, [handler])], ranges=sorted([
+            (begin, -1), (begin + TRY, 1), (begin + BACK, 0), (at['clean'], -1), (cold, 0), (cold + first, 1),
+            (cold + end, 0)] if form == 3 else [
+            (begin, -1), (begin + TRY, 1), (begin + BACK, 0), (cold + first + 1, 1), (cold + end, 0)]))}
+    return table
+
+
+EVERY_FORM = pytest.mark.parametrize('form', [3, 4, 'scopes'])
+
+
+def split_pair(tmp_path, form, old, new, **options):
+    return pair(tmp_path, old, new, form=3 if form == 'scopes' else form, **{**SPLIT, **options})
+
+
+@EVERY_FORM
+@APART
+def test_a_part_that_moved_away_from_the_entry_keeps_the_proof(tmp_path, form, moved, apart):
+    """Hot and cold code of a function lie apart, with chained .pdata entries. When a function between them
+    grows, only the distance changes."""
+    table = split_table(form, first=5, resumes=(('cold', 10),) if form == 4 else ())
+    old, new = Image(tmp_path, 'k', table, **SPLIT), Image(tmp_path, 'm', table, **SPLIT, **moved)
+    assert (new.at['cold'] - new.at['parse']) - (old.at['cold'] - old.at['parse']) == apart
+    r = split_pair(tmp_path, form, table, table, newer=moved)
+    assert_proved(r)
+    assert r.facts.targets[1:] == (0, 0)
+
+
+@EVERY_FORM
+@APART
+@pytest.mark.parametrize('change', [{'end': 10}, {'first': 10}], ids=['end', 'begin'])
+def test_another_range_inside_the_moved_part_is_a_change(tmp_path, form, moved, apart, change):
+    """The `try` block of the cold part covers other calls. The code is the same."""
+    assert_changed(split_pair(tmp_path, form, split_table(form, first=5), split_table(form, **{'first': 5, **change}),
+                              newer=moved))
+
+
+@APART
+def test_another_place_to_go_on_in_the_moved_part_is_a_change(tmp_path, moved, apart):
+    old, new = (split_table(4, resumes=(('cold', place),)) for place in (10, 15))
+    assert_changed(split_pair(tmp_path, 4, old, new, newer=moved))
+
+
+def test_a_filter_between_the_parts_is_no_part_of_the_function(tmp_path):
+    """All parts together are longer than the way to the filter, which is a function of its own. It moved."""
+    table = split_table('scopes', filter_name='catch')
+    assert_proved(split_pair(tmp_path, 'scopes', table, table, newer={'ahead': {'catch': 0x10}}))
+    (tmp_path / 'other').mkdir()
+    assert_changed(split_pair(tmp_path / 'other', 'scopes', table, split_table('scopes', filter_name='catch_2'),
+                              newer={'ahead': {'catch': 0x10}}))
+
+
+@pytest.mark.parametrize('target,check', [('cold', assert_proved), ('goes_on', assert_open)],
+                         ids=['same', 'other'])
+@APART
+def test_handlers_that_look_alike_go_on_in_the_moved_part(tmp_path, moved, apart, target, check):
+    """Nothing tells which of two equal handlers is which, so their code decides. Both return a place in the
+    cold part of the function under judgment."""
+    def table(*names):
+        return lambda at: {'parse': guarded(at, tries=[(1, 1, 2, [Catch(at[name]) for name in names])])}
+
+    def code(place):
+        items = [('sub_rsp', 0x28), ('lea_g', 'RAX', place), ('add_rsp', 0x28), ('ret',)]
+        return {'extra': {'catch': items, 'twin': items, **SPLIT['extra']}}
+    check(pair(tmp_path, table('catch', 'twin'), table('twin', 'catch'), parts=SPLIT['parts'], goes_on=BACK,
+               older=code('cold'), newer={**moved, **code(target)}))
+
+
+@pytest.mark.parametrize('called,check', [('free_b', assert_proved), ('free_a', assert_changed)],
+                         ids=['same', 'other'])
+def test_cleanups_that_look_alike_can_have_parts_too(tmp_path, called, check):
+    """Each one jumps to its own cold part, which moved away from it."""
+    def table(first, second):
+        return lambda at: {'parse': guarded(at, actions=[(-1, at[first]), (0, at[second]), (0, 0)])}
+
+    def code(name):
+        hot = [('sub_rsp', 0x28), ('cmp_ri', 'ECX', 1), ('call', 'free_a'), ('add_rsp', 0x28), ('ret',)]
+        cold = [('call', name), ('add_rsp', 0x28), ('ret',)]
+        return {'extra': {body: [*hot[:2], ('far_jcc', 'Z', f'cold_{body}'), *hot[2:]] for body in ('clean', 'twin')}
+                | {'cold_clean': cold, 'cold_twin': cold}}
+    check(pair(tmp_path, table('clean', 'twin'), table('twin', 'clean'), older=code('free_b'),
+               newer={'ahead': {'cold_clean': 0x40}, **code(called)},
+               parts={'cold_clean': 'clean', 'cold_twin': 'twin'}))
+
+
+def test_a_place_in_a_part_says_nothing_when_the_code_was_divided_in_another_way(tmp_path):
+    """Both builds of the cleanup hold the same instructions and jump to the start of its second part. The new
+    linker put one more block there, so it now skips the call."""
+    def table(first, second):
+        return lambda at: {'parse': guarded(at, actions=[(-1, at[first]), (0, at[second]), (0, 0)])}
+
+    def code(block: list, hot_has_it: bool):
+        cold, out = [('call', 'free_b'), ('add_rsp', 0x28), ('ret',)], {}
+        for body in ('clean', 'twin'):
+            hot = [('sub_rsp', 0x28), ('cmp_ri', 'ECX', 1), ('far_jcc', 'Z', f'cold_{body}'), ('add_rsp', 0x28), ('ret',)]
+            out |= {body: [*hot, *block] if hot_has_it else hot, f'cold_{body}': cold if hot_has_it else [*block, *cold]}
+        return {'extra': out}
+    block = [('mov_ri', 'EAX', 7), ('add_rsp', 0x28), ('ret',)]
+    parts = {'cold_clean': 'clean', 'cold_twin': 'twin'}
+    assert_open(pair(tmp_path, table('clean', 'twin'), table('twin', 'clean'), older=code(block, True),
+                     newer=code(block, False), parts=parts))
+
+
+@pytest.mark.parametrize('moved,reach,check', [
+    ({'shift': 0x40}, True, assert_proved), ({'shift': 0x40}, False, assert_proved),
+    ({'ahead': {'cold': 0x40}}, False, assert_proved), ({'ahead': {'cold': 0x40}}, True, assert_open)],
+    ids=['as-a-whole', 'as-a-whole-entry-part', 'entry-part', 'apart'])
+def test_a_gcc_table_counts_from_the_entry(tmp_path, moved, reach, check):
+    """Its call sites are offsets from the entry. Equal ones name other code when they lie behind the first
+    part and the rest moved."""
+    sites = bytes([TRY, 5, BACK, 1]) + (uleb(0x240) + bytes([5, BACK, 1]) if reach else b'')
+    table = raw(lsda(None, sites=sites))
+    image = Image(tmp_path, 'k', table, **SPLIT)
+    assert image.at['cold'] - image.at['parse'] == 0x240 and 'lsda' in json.loads(image.eh())
+    check(split_pair(tmp_path, 3, table, table, newer=moved))
+
+
+@APART
+def test_code_outside_the_body_can_lead_into_another_part(tmp_path, moved, apart):
+    """Equal bytes that jump from one part to another one lead elsewhere when the distance changes. They are
+    not decoded, so there is no proof then, and the row says why."""
+    r = split_pair(tmp_path, 3, split_table(3), split_table(3), after={'parse': b'\x31\xc0\xc3'}, newer=moved)
+    assert r.facts.eh == 'equal' and (r.facts.proof is None) is bool(apart)
+    assert ('uncovered-targets' if apart else 'uncovered-equal') in r.facts.limits_hit
+    assert '3 bytes in this function' in r.limits
+
+
 # --- the data of other handlers -----------------------------------------------------------------------------
 
 COOKIE = [('sub_rsp', 0x28), ('load_cookie', 'cookie'), ('xor_rsp',), *BODIES['parse'][1:]]
@@ -263,10 +417,6 @@ GS = {'extra': {'parse': COOKIE}}
 
 def word(value: int, size: int = 4) -> bytes:
     return value.to_bytes(4, 'little').ljust(size, b'\0')
-
-
-def raw(data: bytes):
-    return lambda at: {'parse': data}
 
 
 def test_the_place_of_the_stack_cookie_is_read(tmp_path):

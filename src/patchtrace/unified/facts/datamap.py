@@ -46,13 +46,13 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence, Set
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 
 from ..ir import schema
 from ..ir.operands import VK_ADDRESS
 from ..ir.reader import IrReader, RefRow
 from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
-from .fnview import FnView
+from .fnview import FnView, Places
 
 MAPPED, UNMAPPED, CONFLICT, STRING = 'mapped', 'unmapped', 'conflict', 'string'
 KIND_THUNK = 1
@@ -209,11 +209,11 @@ class TargetMap:
             proven |= same
         self._resting = {pair: anchor for pair, anchor in self._resting.items() if pair not in proven}
 
-    def same_code(self, t: int, u: int, home: Voter | None = None) -> str:
+    def same_code(self, t: int, u: int, home: Callable[[int, int], bool] | None = None) -> str:
         """`mapped` when two functions hold the same code (`h1`) and everything that it refers to corresponds:
         running the one or the other is no change, whatever pairs they are in. `conflict` when the code is the
-        same and one of its references goes elsewhere. `home` is a pair of functions with the same code at the
-        same places, into which both may lead at one offset: the function of which they handle the
+        same and one of its references goes elsewhere. `home` tells whether two addresses are one place in a
+        pair of functions with the same code, into which both may lead: the function of which they handle the
         exceptions."""
         if (t, u) not in self._same_code:
             left: list[Voter] = []
@@ -224,9 +224,7 @@ class TargetMap:
         state, inside = self._same_code[t, u]
         if state != MAPPED or not inside:
             return state
-        size = 0 if home is None else self.older.functions.get('size', self._function('older', home[0])) or 0
-        return MAPPED if home is not None and all(
-            0 <= a - home[0] < size and a - home[0] == b - home[1] for a, b in inside) else UNMAPPED
+        return MAPPED if home is not None and all(home(a, b) for a, b in inside) else UNMAPPED
 
     def _reference_states(self, t: int, u: int, proven: Set[Voter] | None,
                           inside: list[Voter] | None = None) -> set[str]:
@@ -242,10 +240,10 @@ class TargetMap:
         if (flags & schema.FN_FLAGS['mask-unlocated']
                 or [(a.ord, a.opi, a.kind) for a in refs_old] != [(b.ord, b.opi, b.kind) for b in refs_new]):
             return {UNMAPPED}
-        size = old.get('size', fo) or 0
+        places = Places(t, old.get('size', fo) or 0, old.eh[fo]), Places(u, new.get('size', fn) or 0, new.eh[fn])
         states = set()
         for a, b in zip(refs_old, refs_new, strict=True):
-            state = self._reference_state(t, u, size, a, b, proven)
+            state = self._reference_state(t, u, places, a, b, proven)
             if inside is not None and state == UNMAPPED and a.kind == 'code' and a.target is not None \
                     and b.target is not None and not self.is_entry('older', a.target) \
                     and not self.is_entry('newer', b.target):
@@ -254,7 +252,7 @@ class TargetMap:
                 states.add(state)
         return states
 
-    def _reference_state(self, t: int, u: int, size: int, a: RefRow, b: RefRow,
+    def _reference_state(self, t: int, u: int, places: tuple[Places, Places], a: RefRow, b: RefRow,
                          proven: Set[Voter] | None) -> str:
         if a.kind == 'stack':
             return MAPPED                                        # no address: the masked body compares it
@@ -264,7 +262,8 @@ class TargetMap:
             return UNMAPPED
         if a.kind == 'data':
             return self.data_state(a.target, b.target, (t, u))
-        if 0 <= a.target - t < size and a.target - t == b.target - u:
+        old, new = places
+        if old.sizes == new.sizes and old.inside(a.target) and old.at(a.target) == new.at(b.target):
             return MAPPED                                        # the same place inside both functions
         return self.function_state(a.target, b.target, (t, u), proven=proven)
 

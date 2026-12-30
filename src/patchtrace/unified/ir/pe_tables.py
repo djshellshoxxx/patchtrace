@@ -21,7 +21,7 @@ from ...pe_overview import inspect_pe
 from ...pe_overview import tables as pe_image
 from ..limits import UnifiedError
 from .cxxeh import CxxTables, Unread, span_at
-from .lsda import ExceptionTables
+from .lsda import ExceptionTable, ExceptionTables
 
 RUNTIME_FUNCTION_SIZE = 12
 MAX_RUNTIME_FUNCTIONS = 1_000_000
@@ -548,7 +548,21 @@ def _handler_field(unwind: int, codes: int) -> int:
 
 
 def _spans(primary: Primary) -> list[tuple[int, int]]:
-    return _coalesce([(primary.begin, primary.end), *primary.chunks])
+    return _coalesce(_parts(primary))
+
+
+def _parts(primary: Primary) -> list[tuple[int, int]]:
+    """The .pdata entries of a function, sorted. Two that touch in one build can lie apart in the next one."""
+    return sorted([(primary.begin, primary.end), *primary.chunks])
+
+
+def _anchored(table: ExceptionTable, primary: Primary) -> str:
+    """The digest of a GCC/LLVM table for this function. The table counts from the entry, so what it says behind
+    the first part depends on where the other parts lie."""
+    if not primary.chunks or table.reach <= primary.end - primary.begin:
+        return table.digest
+    places = [low - primary.begin for low, _high in _parts(primary)]
+    return hashlib.sha256(repr((table.digest, places)).encode()).hexdigest()[:32]
 
 
 def _frame_size(codes: bytes, version: int) -> int:
@@ -595,6 +609,8 @@ class _Handlers:
         document: dict = {'v': EH_VERSION, 'ver': version, 'fl': flags, 'prolog': prolog,
                           'frame': [frame & 15, frame >> 4], 'codes': codes_bytes.hex(), 'handler': None,
                           'hlen': None, 'scopes': None}
+        if primary.chunks:
+            document['parts'] = [[low - primary.begin, high - low] for low, high in _parts(primary)]
         tail = _handler_field(primary.unwind, codes)
         if flags & (UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER):
             handler = self._read(tail, 4)
@@ -661,7 +677,7 @@ class _Handlers:
         return self._read(rva, 1) == b'\xff'
 
     def _catches(self, primary: Primary, rva: int) -> set[tuple[int, tuple[int, ...]]]:
-        return self._cxx.catches(self._dword(rva) or 0, _spans(primary), primary.begin)
+        return self._cxx.catches(self._dword(rva) or 0, _parts(primary), primary.begin)
 
     def _document(self, primary: Primary, rva: int, frame: int) -> dict | None:
         """What the handler data at `rva` hold, with `data` when that is not all of them. None: they cannot be
@@ -683,14 +699,15 @@ class _Handlers:
         try:
             if not found:
                 try:
-                    table, parts = self._cxx.describe(first, _spans(primary), primary.begin)
+                    table, parts = self._cxx.describe(first, _parts(primary), primary.begin)
                     found = {'cxx': table}
                 except Unread as error:
                     if error.reason != 'unknown':
                         raise
                     if self._is_gcc_table(rva):
                         table = self._exceptions.at(rva)
-                        return None if table is None else {'lsda': table.digest, 'types': table.types}
+                        return None if table is None else {'lsda': _anchored(table, primary),
+                                                           'types': table.types}
                     return {'word': self._only_word(primary, frame, rva)}
             behind = rva + found.get('hlen', 4)
             word = self._cookie(primary, frame, behind, parts)

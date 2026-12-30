@@ -87,6 +87,24 @@ def test_the_state_at_the_entry_can_begin_in_front_of_the_function():
     assert base != places((0x900, 0), (0x100c, 1), (0x5000, -1))
 
 
+@FORMS
+def test_the_parts_of_a_function_can_lie_anywhere(form):
+    """The states of each part, and the places where form 4 goes on, are found by part and offset."""
+    def places(cold: int, *changes: int) -> str:
+        first, second, back = (value + change for value, change in zip((9, 20, 4), changes or (0, 0, 0), strict=True))
+        table = Table(actions=[(-1, 0), (0, 0)], ranges=sorted([
+            (cold, 0), (cold + first, 1), (FUNCTION, -1), (FUNCTION + second, 0)]),
+            tries=[(0, 0, 1, [Catch(0x3000, resumes=(cold + back - FUNCTION,) if form == 4 else ())])])
+        data = form3(INFO, table) if form == 3 else form4(INFO, table, FUNCTION)
+        parts = sorted([(FUNCTION, FUNCTION + 0x40), (cold, cold + 0x30)])
+        return Memory({INFO: data}).tables.describe(INFO, parts, FUNCTION)[0]['places']
+    base = places(0x2000)
+    assert base == places(0x2080) == places(FUNCTION + 0x40)
+    assert form == 4 or base == places(0x800)           # form 4 counts upwards from the entry
+    assert base not in (places(0x2000, 1, 0, 0), places(0x2000, 0, 1, 0), places(0x2080, 1, 0, 0))
+    assert (base == places(0x2000, 0, 0, 1)) is (form == 3)
+
+
 def rich(form: int) -> bytes:
     handlers = [Catch(0x3000, 0x40000, 9, 0x24, resumes=(5,)), Catch(0x3000, 0, 0x40, resumes=(5, 9)),
                 Catch(0x3040)]

@@ -126,7 +126,7 @@ def test_a_caller_that_disagrees_leaves_the_pair_unproven(judged):
 
 
 def test_the_data_map_version_moved():
-    assert dict(CHANNEL_VERSIONS)['datamap'] == 4
+    assert dict(CHANNEL_VERSIONS)['datamap'] == 5
 
 
 def test_the_only_anchor_survives_the_store(judged):

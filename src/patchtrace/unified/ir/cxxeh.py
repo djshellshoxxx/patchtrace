@@ -107,6 +107,15 @@ def span_at(spans: Sequence[tuple[int, int]], rva: int) -> tuple[int, int] | Non
     return spans[index] if index >= 0 and rva < spans[index][1] else None
 
 
+def part_place(begins: Sequence[int], own: int, place: int) -> tuple[int, int]:
+    """Where `place` lies in a function whose parts begin at the sorted `begins`: the number of its part and
+    the offset in that. The linker moves the parts against each other when something between them changes its
+    size, so an offset from the entry is no place. The part `own`, which has the entry, is number 0, and the
+    others count in ascending order. Two different values never have the same place."""
+    index = max(bisect_right(begins, place) - 1, 0)
+    return 0 if index == own else index + (index < own), place - begins[index]
+
+
 def _digest(values: object) -> str:
     return hashlib.sha256(repr(values).encode()).hexdigest()[:32]
 
@@ -142,7 +151,7 @@ class CxxTables:
 
     def describe(self, rva: int, spans: Sequence[tuple[int, int]],
                  entry: int) -> tuple[dict, tuple[int, ...]]:
-        """The table at `rva` for the function at `entry` that covers `spans`, in the form of the `eh`
+        """The table at `rva` for the function at `entry` with the parts `spans`, in the form of the `eh`
         document, and the sorted RVAs at which its parts begin. `tables` and `places` are digests, `targets`
         and `data` RVAs to be mapped. `Unread` otherwise. The states of code in other functions are left out:
         a handler that is a function has a document too."""
@@ -163,7 +172,10 @@ class CxxTables:
         self._spend(sum(len(block.catches) for block in blocks))
         return {(catch.code, catch.resumes) for block in blocks for catch in block.catches}
 
-    def _shape(self, info: _Info) -> _Shape:
+    def _shape(self, info: _Info, spans: Sequence[tuple[int, int]] = (), entry: int = 0) -> _Shape:
+        """`spans` and `entry` count for form 4, which says where the function goes on behind a handler."""
+        begins = [low for low, _high in spans]
+        own = bisect_left(begins, entry)
         targets, types, data = _Numbers(), _Numbers(), _Numbers()
         shape: list[object] = [info.flags]
         places: list[object] = [info.frame]
@@ -178,21 +190,25 @@ class CxxTables:
             shape.append((block.low, block.high, block.last))
             for catch in block.catches:
                 shape.append((catch.adjectives, types.of(self._named(catch.type)), targets.of(catch.code)))
-                places.append((catch.place, catch.frame, catch.resumes))
+                places.append((catch.place, catch.frame,
+                               [part_place(begins, own, entry + offset) for offset in catch.resumes]))
         return _Shape(_digest(shape), _digest(places), tuple(targets), tuple(types), tuple(data))
 
     def _own_states(self, states: Sequence[tuple[int, int]], spans: Sequence[tuple[int, int]],
-                    entry: int) -> list[tuple[int, int | None]]:
-        """(offset, state from there on) in the code of the function. A state holds until the next one begins,
-        so the one at the start of a span can begin in front of it."""
-        out: list[tuple[int, int | None]] = []
+                    entry: int) -> list[tuple[int, int, int | None]]:
+        """(number of the part, offset in it, state from there on) in the code of the function. A state holds
+        until the next one begins, so the one at the start of a part can begin in front of it."""
+        out: list[tuple[int, int, int | None]] = []
+        begins = [low for low, _high in spans]
+        own = bisect_left(begins, entry)
         for low, high in spans:
+            number, _start = part_place(begins, own, low)
             first = bisect_right(states, low, key=lambda item: item[0])
-            out.append((low - entry, states[first - 1][1] if first else None))
+            out.append((number, 0, states[first - 1][1] if first else None))
             last = bisect_left(states, high, lo=first, key=lambda item: item[0])
             self._spend(last - first)
-            out.extend((place - entry, state) for place, state in states[first:last])
-        return out
+            out.extend((number, place - low, state) for place, state in states[first:last])
+        return sorted(out, key=lambda item: item[0])
 
     def _spend(self, work: int) -> None:
         self._left -= work
@@ -222,7 +238,7 @@ class CxxTables:
             info = self._read_form4(rva, spans, entry)
         except (IndexError, struct.error):
             raise Unread('unknown') from None
-        return info, self._shape(info)
+        return info, self._shape(info, spans, entry)
 
     # --- form 3 -------------------------------------------------------------------------------------------
 

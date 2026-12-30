@@ -37,10 +37,11 @@ class ExceptionTable(NamedTuple):
     """`types` has one text per type entry that the table uses, in the order of their numbers: '' for `catch
     (...)`, `i` and a digest of `<dll>!<name>` for an import, `t` and a digest of the type name for a typeinfo
     object, and `?` with the address for an entry of which nothing shows what it names. `pads` are the landing
-    pads, relative to the function entry."""
+    pads, relative to the function entry, and `reach` the largest such offset that the table names."""
     digest: str
     types: tuple[str, ...] = ()
     pads: tuple[int, ...] = ()
+    reach: int = 0
 
 
 class _Layout(NamedTuple):
@@ -48,6 +49,7 @@ class _Layout(NamedTuple):
     entries: list[tuple[int, int]]  # (offset, value) of the type entries in use
     encoding: int                   # of the type entries
     pads: tuple[int, ...]
+    reach: int
 
 
 def _digest(data: bytes) -> str:
@@ -81,15 +83,16 @@ def _layout(data: bytes) -> _Layout:
     stop = at + size
     if form not in (ULEB128, UDATA4) or not stop <= (stop if base is None else base) <= len(data):
         raise ValueError('an unknown form or a part outside the table')
-    pads, records = set(), set()
+    pads, records, reach = set(), set(), 0
     while at < stop:
         if form == UDATA4:
-            (pad,), at = struct.unpack_from('<8xI', data, at), at + 12
+            (begin, length, pad), at = struct.unpack_from('<3I', data, at), at + 12
         else:
-            _begin, at = _leb(data, at)
-            _length, at = _leb(data, at)
+            begin, at = _leb(data, at)
+            length, at = _leb(data, at)
             pad, at = _leb(data, at)
         action, at = _leb(data, at)
+        reach = max(reach, begin + length, pad)
         if pad:
             pads.add(pad)
             if action:
@@ -116,7 +119,7 @@ def _layout(data: bytes) -> _Layout:
             raise ValueError('type entries of an unknown form, too many of them, or one inside another part')
         entries = [(at, struct.unpack_from(entry, data, at)[0])
                    for at in (base - number * width for number in sorted(numbers))]
-    return _Layout(data[:end] + data[base or 0:tail], entries, encoding, tuple(sorted(pads)))
+    return _Layout(data[:end] + data[base or 0:tail], entries, encoding, tuple(sorted(pads)), reach)
 
 
 def _follow(data: bytes, records: set[int], first: int) -> tuple[int, set[int], set[int]]:
@@ -166,7 +169,7 @@ class ExceptionTables:
         except (IndexError, ValueError, struct.error):
             return ExceptionTable(_digest(data), ('?',))
         types = tuple(self._entry(rva + at, value, layout.encoding) for at, value in layout.entries)
-        return ExceptionTable(_digest(layout.content), types, layout.pads)
+        return ExceptionTable(_digest(layout.content), types, layout.pads, layout.reach)
 
     def _entry(self, place: int, value: int, encoding: int) -> str:
         """What the type entry `value` at the RVA `place` names."""

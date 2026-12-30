@@ -19,9 +19,8 @@ import json
 from collections.abc import Callable
 from typing import NamedTuple
 
-from ..limits import UnifiedError
 from .datamap import CONFLICT, MAPPED, UNMAPPED, TargetMap, Voter
-from .fnview import FnView
+from .fnview import FnView, corrupt
 
 PLAIN_FILTERS = (0, 1)        # 0 = __finally, 1 = EXCEPTION_EXECUTE_HANDLER: not RVAs
 VERSIONS = (1, 2)             # of the document; 1 does not tell when the data of a handler were not read
@@ -34,10 +33,6 @@ def _parse(text: str) -> dict | None:
     except ValueError:
         return None
     return document if isinstance(document, dict) and document.get('v') in VERSIONS else None
-
-
-def _corrupt() -> UnifiedError:
-    return UnifiedError('PT-UNIFIED-STORE', 'The IR database holds a malformed row', reason='ir-corrupt')
 
 
 class _Uncovered(NamedTuple):
@@ -61,7 +56,7 @@ def _uncovered(text: str | None) -> _Uncovered:
             and all(value is None or isinstance(value, str) for value in (found[1], raw, imports, at))
             and (calls is None or isinstance(calls, list) and all(
                 isinstance(call, list) and [type(value) for value in call] == [int, int] for call in calls))):
-        raise _corrupt()
+        raise corrupt()
     return _Uncovered(found[0], found[1], raw, imports, at,
                       None if calls is None else tuple((offset, target) for offset, target in calls))
 
@@ -99,28 +94,34 @@ def uncovered_state(old: str | None, new: str | None, *, identical: bool = False
     return state, (f'uncovered-older-{a.size}', f'uncovered-newer-{b.size}', f'uncovered-{found}')
 
 
-def _within(view: FnView, rva: int) -> bool:
-    return view.rva <= rva < view.rva + max(view.size, 1)
+def _same_place(old: FnView, new: FnView, a: int, b: int) -> bool:
+    return old.places.at(a) == new.places.at(b)
 
 
 def _filter_state(old: FnView, new: FnView, a: int, b: int, targets: TargetMap, voter: Voter | None) -> str | None:
     """None = equal, else 'differs' or 'unavailable'."""
     if a in PLAIN_FILTERS or b in PLAIN_FILTERS:
         return None if a == b else 'differs'
-    if _within(old, a) and _within(new, b):
-        return None if a - old.rva == b - new.rva else 'differs'
+    if old.places.inside(a) and new.places.inside(b):
+        return None if _same_place(old, new, a, b) else 'differs'
     state = targets.function_state(a, b, voter)
     return None if state == MAPPED else ('differs' if state == CONFLICT else 'unavailable')
 
 
 def _scopes_state(old: FnView, new: FnView, scopes_old: list, scopes_new: list, targets: TargetMap,
                   voter: Voter | None) -> str | None:
+    if any(not isinstance(scope, list) or [type(value) for value in scope] != [int] * 4
+           for scope in (*scopes_old, *scopes_new)):
+        raise corrupt()
     if len(scopes_old) != len(scopes_new):
         return 'differs'
     verdict = None
     for (begin_a, end_a, filter_a, target_a), (begin_b, end_b, filter_b, target_b) in zip(scopes_old, scopes_new,
                                                                                            strict=True):
-        if (begin_a, end_a, target_a) != (begin_b, end_b, target_b):
+        # A record ends behind its last byte: the next address can belong to another part of the function.
+        places = (begin_a, begin_b), (end_a - 1, end_b - 1), (target_a, target_b)
+        if bool(target_a) != bool(target_b) or any(not _same_place(old, new, old.rva + x, new.rva + y)
+                                                   for x, y in places):
             return 'differs'
         state = _filter_state(old, new, filter_a, filter_b, targets, voter)
         if state == 'differs':
@@ -133,7 +134,7 @@ def _catch_types(document: dict) -> list[str]:
     """What the type entries of the exception table name (03 s12.6), `?` for one that names nothing known."""
     found = document.get('types', ['?'] if 'lsda' in document else [])
     if not (isinstance(found, list) and all(isinstance(item, str) for item in found)):
-        raise _corrupt()
+        raise corrupt()
     return found
 
 
@@ -164,13 +165,13 @@ def _cxx(document: dict) -> _Cxx | None:
         return None
     found = document['cxx']
     if not isinstance(found, dict) or found.keys() != set(_Cxx._fields):
-        raise _corrupt()
+        raise corrupt()
     table = _Cxx(**found)
     if not (type(table.form) is int and isinstance(table.tables, str) and isinstance(table.places, str)
             and isinstance(table.targets, list) and all(type(item) in (int, str) for item in table.targets)
             and isinstance(table.types, list) and all(isinstance(item, str) for item in table.types)
             and isinstance(table.data, list) and all(type(item) is int for item in table.data)):
-        raise _corrupt()
+        raise corrupt()
     return table
 
 
@@ -207,7 +208,8 @@ class _Tables:
     def __init__(self, old: FnView, new: FnView, targets: TargetMap, voter: Voter | None,
                  same_body: bool) -> None:
         self.targets, self.voter, self.same_body = targets, voter, same_body
-        self.home = (old.rva, new.rva)
+        self.home = self._same_place if same_body else None
+        self.old, self.new = old, new
         self.names = ''                 # digest of the addresses in the tables under judgment
 
     def state(self, old: _Cxx, new: _Cxx) -> str | None:
@@ -239,13 +241,16 @@ class _Tables:
         if found == MAPPED:
             return None
         # Handlers look alike, so the matcher can leave them unpaired or pair them crosswise.
-        code = self.targets.same_code(t, u, self.home if self.same_body else None)
+        code = self.targets.same_code(t, u, self.home)
         if code == MAPPED:
             self.names = self.names or _names(old, new)
             return None if self._same_unwind(t, u) else 'unavailable'
         if code == CONFLICT:
             return 'differs'
         return 'differs' if found == CONFLICT and not self._look_alike(t, u) else 'unavailable'
+
+    def _same_place(self, a: int, b: int) -> bool:
+        return self.old.places.inside(a) and _same_place(self.old, self.new, a, b)
 
     def _look_alike(self, t: int, u: int) -> bool:
         hashes = [reader.functions.get('h1', fid) for reader, fid in self._functions(t, u)]
@@ -297,8 +302,8 @@ class _Tables:
 def eh_state(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None = None, *,
              unreadable: bool = False, same_body: bool = True) -> str:
     """`equal` | `differs` | `absent` | `unavailable` for the pair. `same_body`: both hold the same code at
-    the same places. Without it equal offsets in the tables are no evidence: `COS-LAYOUT/1` allows blocks to
-    trade places."""
+    the same places (`Places`). Without it equal places in the tables are no evidence: `COS-LAYOUT/1` allows
+    blocks to trade places."""
     if unreadable:
         return 'unavailable'
     if old.eh is None and new.eh is None:

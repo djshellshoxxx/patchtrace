@@ -11,7 +11,20 @@ from dataclasses import dataclass, field
 
 from pe_builder import CODE, DATA, RDATA, PeSpec, SectionSpec, build_pe
 from unified_extract_builder import footer, header, write_jsonl
-from unified_facts_builder import BASE, ENCODERS, FALL, OPT_ADDR_DATA, OPT_REG, function
+from unified_facts_builder import (
+    BASE,
+    CC,
+    COND,
+    ENCODERS,
+    FALL,
+    OPT_ADDR_CODE,
+    OPT_ADDR_DATA,
+    OPT_REG,
+    UNCOND,
+    _blocks,
+    assemble,
+    function,
+)
 
 from patchtrace.artifact_bytes import VerifiedArtifactReader
 from patchtrace.unified.ir.ingest import ExpectedSide, ingest
@@ -34,7 +47,24 @@ def _xor_rsp(rva, resolve):
             'ops': [[OPT_REG, '000038', [['reg', 'RAX']], []], [OPT_REG, '000007', [['reg', 'RSP']], []]]}
 
 
-ENCODERS.update(load_cookie=_load_cookie, xor_rsp=_xor_rsp)
+def _far(rva, resolve, opcode: bytes, mnem: str, flow: str, name):
+    """A branch with a 32-bit displacement: into another part of the function."""
+    target, length = resolve(name), len(opcode) + 4
+    return {'raw': opcode + struct.pack('<i', target - rva - length), 'imask': 'ff' * len(opcode) + '00000000',
+            'mnem': mnem, 'flow': flow, 'text': f'{mnem} 0x{BASE + target:x}', 'branch': target,
+            'ops': [[OPT_ADDR_CODE, '00' * len(opcode) + 'ffffffff', [['addr', target]],
+                     [[flow, f'rva:{target}']]]]}
+
+
+def _far_jcc(rva, resolve, condition, name):
+    return _far(rva, resolve, bytes([0x0f, 0x80 + CC[condition]]), f'J{condition}', COND, name)
+
+
+def _far_jmp(rva, resolve, name):
+    return _far(rva, resolve, b'\xe9', 'JMP', UNCOND, name)
+
+
+ENCODERS.update(load_cookie=_load_cookie, xor_rsp=_xor_rsp, far_jcc=_far_jcc, far_jmp=_far_jmp)
 
 TEXT, XDATA, PDATA, DATA_RVA, SLOTS = 0x1000, 0x2000, 0x3000, 0x4000, 0x4ff0
 CODES = bytes.fromhex('0442')                                    # sub rsp, 28h
@@ -161,12 +191,29 @@ def form4(at: int, table: Table, entry: int) -> bytes:
 Place = Mapping[str, int]
 
 
+def in_parts(bodies: Mapping[str, list], names: list[str], at: Place) -> dict:
+    """One record of a function whose code lies in the bodies `names`, the entry first."""
+    pieces = [function(at[name], bodies[name], name=name, sym=at) for name in names]
+    out, size = dict(pieces[0]), 0
+    for key in ('ranges', 'calls', 'strings', 'text'):
+        out[key] = [item for piece in pieces for item in piece[key]]
+    out['raw'], out['insns'] = ''.join(piece['raw'] for piece in pieces), []
+    for piece in pieces:
+        out['insns'] += [[size + insn[0], *insn[1:]] for insn in piece['insns']]
+        size += len(piece['raw']) // 2
+    out['blocks'] = _blocks(at[names[0]], [insn for name in names
+                                           for insn in assemble(at[name], bodies[name], at)[0]])
+    return out
+
+
 class Image:
     """One build. `tables` gives the table of each function by name from the places of all functions and
     types; `shift` and `data_shift` move the code and the data, as a rebuild with other neighbours does.
     `extra` adds or replaces functions, `code` adds bytes that no function holds, `tail` more data
     behind those of a handler, `after` bytes at the end of a function that are not in its analysed body,
-    and `hidden` functions are missing from the IR. `directories` adds data directories by number."""
+    and `hidden` functions are missing from the IR. `directories` adds data directories by number.
+    `parts` names bodies that are a further part of another function, with a chained .pdata entry. `ahead`
+    puts bytes in front of a body, so everything from there on moves. `goes_on` is an offset in `parse`."""
 
     def __init__(self, tmp_path, label: str, tables: Callable[[Place], Mapping[str, Table | bytes]], *,
                  form: int = 3, types: Mapping[str, bytes] | None = None, shift: int = 0, data_shift: int = 0,
@@ -174,16 +221,19 @@ class Image:
                  code: Mapping[str, Callable[[Place], bytes]] | None = None,
                  tail: Mapping[str, bytes] | None = None, after: Mapping[str, bytes] | None = None,
                  hidden: tuple[str, ...] = (),
-                 directories: Mapping[int, tuple[int, int]] | None = None) -> None:
+                 directories: Mapping[int, tuple[int, int]] | None = None,
+                 parts: Mapping[str, str] | None = None, ahead: Mapping[str, int] | None = None,
+                 goes_on: int = END) -> None:
         types = {'int': b'.H'} if types is None else dict(types)
-        bodies = {**BODIES, **(extra or {})}
+        bodies, parts, ahead = {**BODIES, **(extra or {})}, parts or {}, ahead or {}
         self.at: dict[str, int] = {'handler': TEXT + 0x7f0, 'cookie': DATA_RVA + data_shift,
                                    'nowhere': 0x900000}
         place = TEXT + shift
         self.begin = place
         for name in (*bodies, *(code or {})):
+            place += ahead.get(name, 0)
             self.at[name], place = place, place + 0x40
-        self.at['goes_on'] = self.at['parse'] + END
+        self.at['goes_on'] = self.at['parse'] + goes_on
         data, data_at = bytearray(0x1000), DATA_RVA + 0x100 + data_shift
         for name, text in types.items():
             self.at[name] = data_at
@@ -196,12 +246,14 @@ class Image:
         pieces = {name: bytes.fromhex(record['raw']) + (after or {}).get(name, b'')
                   for name, record in records.items()}
         pieces |= {name: make(self.at) for name, make in (code or {}).items()}
+        ends = [TEXT, *sorted(self.at[name] + len(raw) for name, raw in pieces.items())]
+        assert all(end <= begin for end, begin in zip(ends, sorted(self.at[name] for name in pieces), strict=False))
         for name, raw in pieces.items():
             text[self.at[name] - TEXT:self.at[name] - TEXT + len(raw)] = raw
         handler = function(self.at['handler'], [('jmp_iat', SLOTS, 'vcruntime140.dll!__CxxFrameHandler3')],
                            name='__CxxFrameHandler3', kind='thunk', imp=HANDLER_IMPORT)
         text[0x7f0:0x7f0 + len(handler['raw']) // 2] = bytes.fromhex(handler['raw'])
-        found, xdata, pdata, written = tables(self.at), b'', b'', {}
+        found, xdata, pdata, written = tables(self.at), b'', {}, {}
         data_at = DATA_RVA + 0x800 + data_shift
         for name in sorted((n for n in bodies if n not in LEAVES), key=self.at.__getitem__):
             table = found.get(name)
@@ -216,18 +268,22 @@ class Image:
             unwind = bytes([1 | (3 << 3 if table is not None else 0), 4, 1, 0]) + CODES + b'\0\0'
             if table is not None:
                 unwind += struct.pack('<I', self.at['handler']) + table + (tail or {}).get(name, b'')
+            if name in parts:
+                unwind = bytes([1 | 4 << 3, 0, 0, 0]) + pdata[parts[name]]
             end = self.at[name] + len(pieces[name])
-            pdata += struct.pack('<III', self.at[name], end, XDATA + len(xdata))
+            pdata[name] = struct.pack('<III', self.at[name], end, XDATA + len(xdata))
             xdata += unwind + bytes(-len(unwind) % 4)
         path = tmp_path / f'{label}.dll'
         path.write_bytes(build_pe(PeSpec(kind='dll', image_base=BASE, timestamp=stamp, sections=[
             SectionSpec('.text', bytes(text), CODE), SectionSpec('.xdata', xdata, RDATA),
-            SectionSpec('.pdata', pdata, RDATA), SectionSpec('.data', bytes(data), DATA)],
-            extra_directories={3: (PDATA, len(pdata)), **(directories or {})})))
+            SectionSpec('.pdata', b''.join(pdata.values()), RDATA), SectionSpec('.data', bytes(data), DATA)],
+            extra_directories={3: (PDATA, 12 * len(pdata)), **(directories or {})})))
         self.path = path
         work = tmp_path / label
         (work / 'ir').mkdir(parents=True)
-        lines = [*(record for name, record in records.items() if name not in hidden), handler]
+        for name in {*parts.values()}:
+            records[name] = in_parts(bodies, [name, *(part for part in parts if parts[part] == name)], self.at)
+        lines = [*(record for name, record in records.items() if name not in {*hidden, *parts}), handler]
         with VerifiedArtifactReader.open_path(path) as reader:
             self.sha, self.tables = reader.sha256, read_pe_tables(reader)
             path = write_jsonl(work / 'ir.jsonl', [
