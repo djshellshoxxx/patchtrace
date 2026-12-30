@@ -364,6 +364,10 @@ Native Windows screen-reader acceptance remains separate.
     edit pairing stand;
   - otherwise a tail with a space, or starting at a non-alphanumeric boundary, is `indeterminate`, and a tail
     that only ends a longer name (`GetValue` in `TlsGetValue`) keeps its one-sided claim.
+  Boundaries are those of the characters, not of the escaped display: a tail just after or starting with an
+  escaped TAB or other escaped character (`Enabled` after a TAB) starts at a boundary, and the letters of an
+  escape are not text a tail can start in. A typed backslash that only looks like an escape cannot always be
+  told apart, and is then read as a boundary.
   A boundary tail, a held value or a tail of a longer name has reason `inside-longer` and a note at every tier,
   the noise and resource tiers included. The note of a tail of a longer name says "the end of a longer word", and
   anchors do not count such a row for the other build; they count both builds for the other two. An edited row

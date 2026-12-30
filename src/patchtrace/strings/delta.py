@@ -7,6 +7,7 @@ from `links.py` and are attached, never inferred here; ranking is `rank.py`; edi
 """
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -36,6 +37,8 @@ from .table import CONFIDENCE, ENCODINGS, FLAG_SECRET, TYPES, StringRow, StringT
 EMULATION_NOTE = 'Found by emulation only: emulation can miss strings, so absence is not evidence.'
 _IN_WORD = 'The {other} build holds this text as the end of a longer word.'
 IN_WORD_NOTES = frozenset(_IN_WORD.format(other=side) for side in ('older', 'newer'))  # anchors skip these rows
+# the spellings `display_text` writes for a character it does not show as itself
+_ESCAPE = re.compile(r'\\(?:[tnr]|x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})')
 _EMULATION = frozenset(TYPES.index(t) for t in EMULATION_TYPES)
 _STATIC = frozenset(TYPES.index(t) for t in ('static', 'language'))
 
@@ -141,21 +144,30 @@ def _whole(row: StringRow) -> bool:
     return row.type in _STATIC and len(row.display) >= row.length  # a cut display has lost its end
 
 
-def _tails(needles: set[str], texts: set[str]) -> dict[str, bool]:
+def _tails(needles: set[str], texts: set[tuple[str, int]]) -> dict[str, bool]:
     """needle -> True when some longer text ends in it at a word boundary, or it has a space; False when it only
-    ends longer names. Needles that end no text are absent. Linear: each text is cut once per needle length."""
+    ends longer names. Needles that end no text are absent. Linear: each text is cut once per needle length.
+    A text comes with how much longer its display is than its row's length, which only escapes make it: the
+    character before a tail may be an escaped one, which ends a word, and the spelling of an escape is not a tail."""
     lengths: dict[str, set[int]] = defaultdict(set)
     for needle in needles:
         lengths[needle[-1:]].add(len(needle))
     ordered = {last: sorted(found) for last, found in lengths.items()}
     out: dict[str, bool] = {}
-    for text in texts:
+    for text, extra in texts:
+        spans = [match.span() for match in _ESCAPE.finditer(text)] if extra else []
+        edges = {edge for span in spans for edge in span}  # an escaped character ends a word before and after it
+        # a typed backslash can look like an escape; only when the lengths add up is every one of them real
+        inside: set[int] = set()
+        if spans and sum(end - start - 1 for start, end in spans) == extra:
+            inside = {i for start, end in spans for i in range(start + 1, end)}
         for length in ordered.get(text[-1:], ()):
             if length >= len(text):
                 break
-            tail = text[-length:]
-            if tail in needles:
-                out[tail] = out.get(tail, False) or ' ' in tail or not text[-length - 1].isalnum()
+            start = len(text) - length
+            tail = text[start:]
+            if tail in needles and start not in inside:
+                out[tail] = out.get(tail, False) or ' ' in tail or start in edges or not text[start - 1].isalnum()
     return out
 
 
@@ -168,10 +180,11 @@ def _mark_tails(entries: Sequence[_Entry], groups: Mapping[str, Groups], links: 
     needles: dict[tuple[str, int], dict[str, list[_Entry]]] = defaultdict(lambda: defaultdict(list))
     for entry in entries:
         if entry.status in _OTHER:
-            for encoding, text in {(r.encoding, r.display) for r in entry.older or entry.newer if _whole(r)}:
+            for encoding, text in sorted({(r.encoding, r.display) for r in entry.older or entry.newer if _whole(r)}):
                 needles[_OTHER[entry.status], encoding][text].append(entry)
     for (other, encoding), wanted in needles.items():
-        texts = {r.display for found in groups[other].values() for r in found if r.encoding == encoding and _whole(r)}
+        texts = {(r.display, len(r.display) - r.length) for found in groups[other].values() for r in found
+                 if r.encoding == encoding and _whole(r)}
         code = (links.code or {}).get(other)
         for text, boundary in _tails(set(wanted), texts).items():
             for entry in wanted[text]:

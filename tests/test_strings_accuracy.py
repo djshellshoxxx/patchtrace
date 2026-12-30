@@ -583,6 +583,59 @@ def test_an_edit_whose_older_text_only_ends_a_longer_word_says_word():
     assert change.notes == ('The newer build holds the older text of this edit as the end of a longer word.',)
 
 
+def escaped(side, display, length):
+    """A row whose control characters are shown as escapes: `length` counts the characters, not the display."""
+    return with_basis([StringRow(sha(display), 0, 0, length, offset=0x600, rva=0x2000, display=display)],
+                      basis(side))
+
+
+@pytest.mark.parametrize('display, length, tail', [
+    (r'\tEnabled', 8, 'Enabled'), (r'\nEnabled', 8, 'Enabled'), (r'\x1bEnabled', 8, 'Enabled'),
+    (r'\u200bEnabled', 8, 'Enabled'), (r'Open\tCtrl+O', 11, 'Ctrl+O'), (r'\nC:\tEnabled', 12, 'Enabled')])
+def test_a_tail_behind_an_escaped_character_does_not_end_a_longer_word(display, length, tail):
+    result = compute_delta(escaped('older', display, length), table('newer', [tail]), pairing=project([], [])[1])
+    change = only(result, tail)
+    assert change.status == 'indeterminate' and 'inside-longer' in change.reasons
+    assert 'end of a longer string' in change.notes[0]
+    (hit,) = [h for h in tail_anchor(result, tail) if h.string_id == change.value_sha256]
+    assert hit.presence_older and hit.presence_newer
+
+
+def test_a_typed_backslash_is_not_an_escape():
+    result = compute_delta(table('older', [r'C:\tEnabled']), table('newer', ['Enabled']), pairing=project([], [])[1])
+    change = only(result, 'Enabled')
+    assert change.status == 'only-newer'
+    assert change.notes == ('The older build holds this text as the end of a longer word.',)
+
+
+@pytest.mark.parametrize('display, length, inner', [(r'\tEnabled', 8, 'tEnabled'), (r'\x1bfoobar', 7, '1bfoobar')])
+def test_the_spelling_of_an_escape_is_not_text_of_the_other_build(display, length, inner):
+    result = compute_delta(escaped('older', display, length), table('newer', [inner]), pairing=project([], [])[1])
+    change = only(result, inner)
+    assert change.status == 'only-newer' and 'inside-longer' not in change.reasons and change.notes == ()
+
+
+@pytest.mark.parametrize('display, length, tail, tail_length', [
+    (r'Menu\tOpen', 9, r'\tOpen', 5),  # the tail starts with the escaped character
+    (r'\nC:\tEnabled', 12, 'tEnabled', 8)])  # a typed backslash-t next to a real escape: the text may be there
+def test_a_tail_at_an_escape_is_found_and_not_called_part_of_a_word(display, length, tail, tail_length):
+    newer = escaped('newer', tail, tail_length)
+    result = compute_delta(escaped('older', display, length), newer, pairing=project([], [])[1])
+    change = only(result, tail)
+    assert change.status == 'indeterminate' and 'end of a longer string' in change.notes[0]
+
+
+@pytest.mark.parametrize('word_encoding', [0, 1])
+def test_a_boundary_tail_in_either_encoding_outweighs_a_word_tail(word_encoding):
+    def rows(side, *texts):
+        return with_basis([StringRow(sha(text), 0, encoding, len(text), offset=0x600 + 64 * i, display=text)
+                           for i, (encoding, text) in enumerate(texts)], basis(side))
+    older = rows('older', (word_encoding, 'xaccess'), (1 - word_encoding, 'login: access'))
+    result = compute_delta(older, rows('newer', (0, 'access'), (1, 'access')), pairing=project([], [])[1])
+    change = only(result, 'access')
+    assert change.status == 'indeterminate' and 'longer string' in change.notes[0]
+
+
 # ---- a case change of the first letter with nothing printable before it (review 3) -----------------------------
 
 def alone(side, *seen):
