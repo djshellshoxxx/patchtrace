@@ -755,6 +755,15 @@ def failing_rows(docs: Iterable[dict]) -> list[dict]:
                    if c['status'] not in PASSING), key=lambda c: c['id'])
 
 
+def unfinished_evaluations(doc: dict) -> dict[str, dict]:
+    """engine -> the case row of an evaluation in this shard that failed, timed out or was blocked and left no report
+    for the engine. Its pairs (the shard's `labels`) were never scored."""
+    reported = {row['engine'] for report in doc['reports'] for row in report['engines']}
+    cases = {case['id']: case for case in doc['cases']}
+    return {e: cases[f'evaluate:{e}'] for e in doc['engines']
+            if e not in reported and cases.get(f'evaluate:{e}', {}).get('status') in ('timeout', 'failed', 'blocked')}
+
+
 def merge(docs: list[dict], feature_rows: Sequence[dict] = ()) -> tuple[dict, dict]:
     """(tier-r-report/1 aggregate, tier-r-merge/1 provenance). Both carry deterministic digests. `feature_rows` are the
     documents built from the shards' verified label and output sets; they join `features` of the provenance."""
@@ -789,6 +798,13 @@ def merge(docs: list[dict], feature_rows: Sequence[dict] = ()) -> tuple[dict, di
                 strata.setdefault(stratum, {}).setdefault(engine, []).append(metrics)
         wrong += report['wrong_matches']
         truncated += report['wrong_matches_truncated']
+    for doc in docs:
+        for engine, case in unfinished_evaluations(doc).items():
+            blocked = case['status'] == 'blocked'
+            why = f'shard {doc["shard"]} evaluation {case["status"]}: {case["reason"] or "no reason recorded"}'
+            engine_rows.setdefault(engine, []).append({'engine': engine, 'status': 'blocked' if blocked else 'failed',
+                                                       'version': None, 'runs': 0, 'failures': int(not blocked),
+                                                       'reason': why})
     requested = sorted({e for d in docs for e in d['engines']})
     for engine in requested:
         engine_rows.setdefault(engine, [{'engine': engine, 'status': 'blocked', 'version': None, 'runs': 0,
