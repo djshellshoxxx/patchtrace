@@ -2,7 +2,7 @@
 
     python tools/qt_gate.py --repeat 20                    # Linux PR job and nightly (Windows PR job: 5)
     python tools/qt_gate.py --repeat 5 tests/test_gui_tasks.py
-    python tools/qt_gate.py --repeat 20 --shard 2/4        # the 2nd of 4 round-robin slices of the files (CI matrix)
+    python tools/qt_gate.py --repeat 20 --shard 2/4        # the 2nd of 4 slices of equal work (CI matrix)
 
 The files are listed ``--repeat`` times with ``--keep-duplicates`` (the method behind the ``docs/qa.md`` Qt abort
 rows) and ``PYTHONFAULTHANDLER=1``, so a SIGABRT from a destroyed running QThread prints every thread's stack.
@@ -17,6 +17,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PATTERNS = ('test_gui_*.py', 'test_ui_*.py', 'test_evidence_ui.py', 'test_tooltips.py')
+# Seconds of one pass of the slow files (measured 2026-12-30), only to deal them evenly; every other file counts as
+# OTHER_SECONDS. A stale number makes a CI leg longer, it never leaves a file out.
+SLOW_SECONDS = {
+    'test_ui_callgraph_empty_truth': 38, 'test_ui_unified': 20, 'test_ui_superseded': 16,
+    'test_ui_raw_alignment': 16, 'test_evidence_ui': 15, 'test_ui_codetext': 14, 'test_ui_bundle_setup': 13,
+    'test_ui_dialog_access_names': 13, 'test_ui_export_accessibility': 12, 'test_ui_engine_setup': 11,
+    'test_gui_project_adoption': 11, 'test_ui_related_panel': 11, 'test_ui_timeout': 11, 'test_ui_drafts': 11,
+    'test_ui_unified_pipeline': 10, 'test_tooltips': 9, 'test_gui_tasks': 9, 'test_ui_engine_setup_service': 8,
+    'test_ui_notes': 8, 'test_ui_export_v2': 8, 'test_ui_leads': 8, 'test_ui_backend_progress': 8,
+    'test_gui_table': 8, 'test_ui_rules_panel': 7, 'test_ui_navigator_typing': 7, 'test_ui_strings_panel': 7,
+    'test_ui_setup_dialog': 7, 'test_ui_strings_composition': 6}
+OTHER_SECONDS = 2
 
 
 def default_files(root: Path = ROOT) -> list[str]:
@@ -24,15 +36,26 @@ def default_files(root: Path = ROOT) -> list[str]:
     return sorted(path.relative_to(root).as_posix() for path in found)
 
 
+def pass_seconds(file: str) -> int:
+    return SLOW_SECONDS.get(Path(file).stem, OTHER_SECONDS)
+
+
 def shard_files(files: list[str], shard: str) -> list[str]:
-    """Slice ``K/N`` (1-based) of the sorted files, dealt round-robin so every slice mixes the heavy and light files."""
+    """Slice ``K/N`` (1-based) of the files, sorted. Each file, slowest first, goes to the slice with the least work so
+    far; files of equal cost are dealt round-robin."""
     try:
         index, count = (int(part) for part in shard.split('/'))
     except ValueError:
         raise ValueError(f'--shard must look like K/N, got {shard!r}') from None
     if count < 1 or not 1 <= index <= count:
         raise ValueError(f'--shard K/N needs 1 <= K <= N, got {shard!r}')
-    return sorted(files)[index - 1::count]
+    slices: list[list[str]] = [[] for _ in range(count)]
+    seconds = [0] * count
+    for file in sorted(files, key=lambda file: (-pass_seconds(file), file)):
+        least = seconds.index(min(seconds))
+        slices[least].append(file)
+        seconds[least] += pass_seconds(file)
+    return sorted(slices[index - 1])
 
 
 def build_command(files: list[str], repeat: int, python: str = sys.executable) -> list[str]:

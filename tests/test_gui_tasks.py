@@ -704,6 +704,17 @@ def test_qt_gate_shards_cover_every_file_exactly_once_and_reject_bad_specs():
             gate.shard_files(files, bad)
 
 
+@pytest.mark.parametrize('count', [2, 4])
+def test_qt_gate_deals_the_slow_files_evenly_and_loses_none(count):
+    gate = _qt_gate()
+    files = gate.default_files()
+    assert {f'tests/{name}.py' for name in gate.SLOW_SECONDS} <= set(files), 'remove a renamed file from SLOW_SECONDS'
+    slices = [gate.shard_files(files, f'{k}/{count}') for k in range(1, count + 1)]
+    assert sorted(file for part in slices for file in part) == files
+    seconds = [sum(map(gate.pass_seconds, part)) for part in slices]
+    assert max(seconds) - min(seconds) <= gate.OTHER_SECONDS
+
+
 def test_qt_gate_environment_enables_faulthandler_and_offscreen():
     env = _qt_gate().environment({})
     assert env == {'QT_QPA_PLATFORM': 'offscreen', 'PYTHONFAULTHANDLER': '1'}
