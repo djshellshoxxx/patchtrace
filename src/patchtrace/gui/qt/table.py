@@ -9,7 +9,15 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import QAbstractTableModel, QItemSelection, QItemSelectionModel, QModelIndex, Qt, Signal
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QEvent,
+    QItemSelection,
+    QItemSelectionModel,
+    QModelIndex,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import QGuiApplication, QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableView, QWidget
 
@@ -238,7 +246,34 @@ def _header_tip(tip_id: str) -> str:
         return ''
 
 
-class VirtualTable(QTableView):
+class RowTable(QTableView):
+    """A table of rows in which the program can choose one while a key is held. Qt's own `selectRow` and
+    `setCurrentIndex` read the keyboard, so during Ctrl+Z they took away the row that they were asked for."""
+
+    _program_chooses = False
+
+    def selectRow(self, row: int) -> None:  # noqa: N802
+        self._choose(super().selectRow, row)
+
+    def setCurrentIndex(self, index: QModelIndex) -> None:  # noqa: N802
+        self._choose(super().setCurrentIndex, index)
+
+    def _choose(self, choose: Callable[[Any], None], what: Any) -> None:
+        before, self._program_chooses = self._program_chooses, True
+        try:
+            choose(what)
+        finally:
+            self._program_chooses = before
+
+    def selectionCommand(self, index: QModelIndex, event: QEvent | None = None):  # noqa: N802
+        """Qt asks this for a click and a key press too, for a click also a second time without its event."""
+        if self._program_chooses:
+            flags = QItemSelectionModel.SelectionFlag
+            return flags.ClearAndSelect | flags.Rows
+        return super().selectionCommand(index, event)
+
+
+class VirtualTable(RowTable):
     """The view: fixed row height from font metrics, hidden vertical header, sortable header, extended row
     selection kept by `row_key`, and the keyboard contract (Enter, Space, Ctrl+C, Alt+Shift sort keys).
 

@@ -9,7 +9,8 @@ import threading
 import pytest
 from callgraph_cli_support import make_project
 from callgraph_fixtures import build_fixture
-from qt_support import join_gui_threads, settings  # noqa: F401
+from PySide6.QtCore import Qt
+from qt_support import held, join_gui_threads, settings  # noqa: F401
 from test_ui_edit_refresh import answered  # noqa: F401
 from unified_s0_fixtures import bd, bindiff_set, rz, rzdiff_set
 from unified_s0_fixtures import make_project as make_unified_project
@@ -58,7 +59,6 @@ def settle(qtbot, window) -> None:
 
 
 def choose(window, match) -> None:
-    from PySide6.QtCore import Qt
     rows = [window.navigator.item(i).data(Qt.ItemDataRole.UserRole) for i in range(window.navigator.count())]
     window.navigator.setCurrentRow(rows.index(match.id))
 
@@ -432,6 +432,22 @@ def test_the_evidence_panel_keeps_a_row_of_its_own_after_an_edit(qtbot, unified_
     evidence.panel.select_match(other.id)
     correct(qtbot, unified_window)
     assert evidence.panel.current_row().match_id == other.id
+
+
+def test_the_panels_choose_one_row_while_the_analyst_holds_a_key(qtbot, unified_window, evidence, unified):
+    """Ctrl+Z, or Ctrl+click in the navigator: the panels follow before the analyst lets go of Ctrl."""
+    window = unified_window
+    unified.panel.show_hidden.setChecked(True)
+    other = select(qtbot, window, 'get_version')
+    with held(window, Qt.KeyboardModifier.ControlModifier):
+        match = select(qtbot, window, 'read_item')
+        assert [row.match_id for row in evidence.panel.selected_rows()] == [match.id]
+        assert [row.ghidriff_match_id for row in unified.panel.selected_rows()] == [match.id]
+        evidence.panel.select_match(other.id)
+        correct(qtbot, window)
+        assert [row.match_id for row in evidence.panel.selected_rows()] == [other.id]
+        undo(qtbot, window)
+        assert [row.match_id for row in evidence.panel.selected_rows()] == [other.id]
 
 
 def test_an_evidence_row_whose_match_the_edit_removed_gives_way_to_the_selected_match(

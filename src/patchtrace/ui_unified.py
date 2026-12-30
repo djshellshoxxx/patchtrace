@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QMenu,
     QPushButton,
     QSplitter,
-    QTableView,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -34,6 +33,7 @@ from .gc_pause import gc_paused
 from .gui.qt.codediff import CodeDiffView
 from .gui.qt.docks import ControllerBase
 from .gui.qt.labels import PlainLabel, SafeTextView
+from .gui.qt.table import RowTable
 from .gui.registry import PanelContext
 from .tooltips import apply_tooltip, template, tooltip
 from .unified import pipeline, read_model
@@ -202,7 +202,7 @@ class UnifiedTableModel(QAbstractTableModel):
                         provenance=f'{info.display} {info.version}'.strip(), reason=cell.kind)
 
 
-class UnifiedTable(QTableView):
+class UnifiedTable(RowTable):
     """Keyboard: Enter shows the row in the code panes, Ctrl+C copies provenance."""
     activated_row = Signal()
     copy_requested = Signal()

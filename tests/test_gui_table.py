@@ -9,7 +9,7 @@ from PySide6.QtCore import QItemSelectionModel, QPersistentModelIndex, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from qt_support import HOSTILE, a11y_audit, assert_lazy_model, join_gui_threads  # noqa: F401
+from qt_support import HOSTILE, a11y_audit, assert_lazy_model, held, join_gui_threads  # noqa: F401
 
 from patchtrace.gui.qt.table import (
     CHIP_ROLE,
@@ -284,6 +284,34 @@ def test_selection_survives_a_filter_for_visible_rows(table):
 
 
 # -- keyboard and copy --------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize('modifier', [Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.ShiftModifier],
+                         ids=['ctrl', 'shift'])
+def test_a_row_that_the_program_chooses_ignores_the_keys_that_are_held(table, modifier):
+    """Qt's `selectRow` and `setCurrentIndex` read the keyboard: during Ctrl+Z they took the chosen row away."""
+    table.set_prepared(prepare(6))
+    table.selectRow(2)
+    with held(table, modifier):
+        table.selectRow(2)
+        assert (table.selected_keys(), table.current_key()) == (['fn000002'], 'fn000002')
+        table.selectRow(4)
+        assert (table.selected_keys(), table.current_key()) == (['fn000004'], 'fn000004')
+        table.setCurrentIndex(table.table_model.index(1, 0))
+        assert (table.selected_keys(), table.current_key()) == (['fn000001'], 'fn000001')
+
+
+def test_ctrl_and_shift_still_extend_the_selection_with_the_mouse(table):
+    table.set_prepared(prepare(6))
+
+    def click(row, modifier):
+        QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, modifier,
+                         table.visualRect(table.table_model.index(row, 0)).center())
+    table.selectRow(1)
+    click(3, Qt.KeyboardModifier.ShiftModifier)
+    assert table.selected_keys() == ['fn000001', 'fn000002', 'fn000003']
+    click(2, Qt.KeyboardModifier.ControlModifier)
+    assert table.selected_keys() == ['fn000001', 'fn000003']
+
 
 def test_enter_space_and_double_click_report_the_key(table, qtbot):
     table.set_prepared(prepare(10))
