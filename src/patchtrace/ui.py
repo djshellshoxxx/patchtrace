@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelection, QItemSelectionModel, QSettings, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QFont, QKeySequence, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -50,6 +50,7 @@ from .backend import BackendConfig, diagnose, parse_env_passthrough, quarantine_
 from .evidence import build_context, resolve_evidence
 from .gui.qt.codediff import clear_selections, compose_selections, hunk_selection, no_hunks_note, view_text
 from .gui.qt.host import PanelHost
+from .gui.qt.list_rows import restore_rows
 from .gui.qt.project_adoption import adopt_project, project_path_hint, recent_projects
 from .input_readers import InputReadError
 from .interpretation import interpret, system_prompt
@@ -181,23 +182,6 @@ def plain_view(text='', parent=None):
     view.setPlainText(text)
     view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
     return view
-
-
-def restore_rows(items, current_id, selected_ids):
-    """Restore the current row and the selection of a rebuilt list by ID, in one selection change. Selecting row by
-    row takes quadratic time, because the view recomputes the whole selection after every call."""
-    model, chooser, flags = items.model(), items.selectionModel(), QItemSelectionModel.SelectionFlag
-    selection, first = QItemSelection(), None
-    ids = [items.item(row).data(Qt.ItemDataRole.UserRole) for row in range(items.count())]
-    if current_id in ids:
-        chooser.setCurrentIndex(model.index(ids.index(current_id), 0), flags.NoUpdate)
-    for row, item_id in enumerate([*ids, None]):  # the end closes the last block of adjacent rows
-        if item_id in selected_ids:
-            first = row if first is None else first
-        elif first is not None:
-            selection.select(model.index(first, 0), model.index(row - 1, 0))
-            first = None
-    chooser.select(selection, flags.Select)
 
 
 def dialog_buttons(dialog, accepted='OK', scope=None):
