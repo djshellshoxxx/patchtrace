@@ -182,10 +182,11 @@ def exit_for(result, plan) -> int:
 
 
 def _text(result) -> str:
+    from patchtrace.search.view_model import locator_text
     lines = [f'{result.status}: {result.interpreted_as}']
     for hit in result.hits:
         first = hit.evidence[0]
-        lines.append(f'{first.kind:<10} {first.side or "-":<7} {first.title}  [{first.locator.scheme}]')
+        lines.append(f'{first.kind:<10} {first.side or "-":<7} {first.title}  [{locator_text(first.locator)}]')
     lines += [f'warning: {w}' for w in result.warnings]
     if result.cursor:
         lines.append(f'next page: --cursor {result.cursor}')

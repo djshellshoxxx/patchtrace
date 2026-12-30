@@ -122,7 +122,7 @@ def test_real_result_rows_and_columns(real):
     first = rows[0]
     assert vm.HEADERS == ('Side', 'Kind', 'Match', 'Where', 'Change', 'Why')
     assert first.cells[:2] == ('Both', 'Function') and first.cells[2] == 'ClfsValidateContainerSize'
-    assert first.cells[3] == 'function' and first.cells[4] == 'Modified; Only in newer'
+    assert first.cells[3] == 'function rva 0x1000' and first.cells[4] == 'Modified; Only in newer'
     assert first.cells[5].startswith('tier 1: every query word') and first.function_linked and first.other_side
     assert first.accessible == (f'Function in Both: ClfsValidateContainerSize; {first.cells[3]}; Modified; Only in newer; '
                                 f'{first.cells[5]}')

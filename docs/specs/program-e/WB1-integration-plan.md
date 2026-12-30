@@ -160,6 +160,13 @@ phrase is one literal fragment; in exact mode it is compared with the whole fold
 of names like `auto`, so a name that equals the query is a result. The planned `instr()` scan of other text is not
 built.
 
+## Addresses of function results (2026-12-30)
+
+A function, code and counterpart reference carries the RVA, computed from the image base of its side as the index
+builder does; a string keeps its own location. When no image base can be read, `Locator.address` and
+`FunctionRef.address` (additive, optional) hold the recorded virtual address and every form shows it as
+`address 0x...`, never as an RVA. The CLI text shows the location of each hit.
+
 ## Saved and recent workflow amendment (2026-11-18)
 
 `search/saved_actions.py` supplies shared query preparation and existing-store

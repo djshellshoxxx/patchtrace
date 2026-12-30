@@ -117,6 +117,7 @@ class Locator(_Strict):
     side: Side | None = None
     function_id: _Id | None = None
     rva: _Count | None = None
+    address: _Count | None = None  # the recorded virtual address, when no image base gives an rva
     file_offset: _Count | None = None
     line_start: _Count | None = None
     line_end: _Count | None = None
@@ -167,6 +168,7 @@ class FunctionRef(_Strict):
     name: _sanitized(200)
     side: Side
     rva: _Count | None = None
+    address: _Count | None = None  # the recorded virtual address, when no image base gives an rva
 
 
 class Attention(_Strict):

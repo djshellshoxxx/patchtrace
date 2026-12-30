@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from patchtrace.models import ComparisonProject, FunctionMatch, FunctionRecord
 from patchtrace.search.contracts import Attention, FunctionRef, Locator, PairExpansion
@@ -27,9 +27,11 @@ class PairIndex:
     matches: dict[str, FunctionMatch]
     functions: dict[str, tuple[FunctionMatch, FunctionRecord, str]]
     by_name: dict[tuple[str, str], FunctionMatch]  # (side, name) of names that belong to exactly one pairing
+    bases: dict[str, int | None] = field(default_factory=dict)  # PE image base of each side, where known
 
     @classmethod
-    def build(cls, project: ComparisonProject, run_id: str | None) -> PairIndex:
+    def build(cls, project: ComparisonProject, run_id: str | None,
+              bases: dict[str, int | None] | None = None) -> PairIndex:
         run = selected_run(project, run_id)
         if run is None:
             return cls(None, {}, {}, {})
@@ -40,7 +42,7 @@ class PairIndex:
         for (match, record, side) in functions.values():
             owners.setdefault((side, record.name), set()).add(match.id)
         by_name = {key: matches[next(iter(ids))] for key, ids in owners.items() if len(ids) == 1}
-        return cls(run.id, matches, functions, by_name)
+        return cls(run.id, matches, functions, by_name, bases or {})
 
     def match_of(self, subject: str) -> FunctionMatch | None:
         found = self.functions.get(subject)
@@ -63,9 +65,17 @@ def excerpt_sha256(record: FunctionRecord) -> str:
     return hashlib.sha256((record.code or record.name).encode('utf-8', 'surrogatepass')).hexdigest()
 
 
-def function_ref(record: FunctionRecord, side: str) -> FunctionRef:
-    rva = _hex(record.address) if record.address_space == 'relative' else None
-    return FunctionRef(function_id=record.id[:64], name=record.name, side=side, rva=rva)
+def function_ref(record: FunctionRecord, side: str, base: int | None = None) -> FunctionRef:
+    """`base` is the image base of the side: a virtual address below it, or without it, is shown as recorded."""
+    value, rva, address = _hex(record.address), None, None
+    if value is not None and record.address_space == 'relative':
+        rva = value
+    elif value is not None and record.address_space == 'virtual':
+        if base is not None and value >= base:
+            rva = value - base
+        else:
+            address = value
+    return FunctionRef(function_id=record.id[:64], name=record.name, side=side, rva=rva, address=address)
 
 
 def function_locator(index: PairIndex, subject: str) -> Locator | None:
@@ -74,8 +84,9 @@ def function_locator(index: PairIndex, subject: str) -> Locator | None:
     if found is None or not _ID.match(subject):
         return None
     _, record, side = found
+    ref = function_ref(record, side, index.bases.get(side))
     return Locator(scheme='function', run_id=index.run_id if _ID.match(index.run_id or '') else None, side=side,
-                   function_id=subject, rva=function_ref(record, side).rva, excerpt_sha256=excerpt_sha256(record))
+                   function_id=subject, rva=ref.rva, address=ref.address, excerpt_sha256=excerpt_sha256(record))
 
 
 def validate_locator(index: PairIndex, locator: Locator) -> None:
@@ -89,10 +100,11 @@ def validate_locator(index: PairIndex, locator: Locator) -> None:
         raise SearchError('PT-SEARCH-LOCATOR', STALE_LOCATOR, recoverable=True)
 
 
-def expansion(match: FunctionMatch, rank: Attention | None, attention_note: str = '') -> PairExpansion:
+def expansion(match: FunctionMatch, rank: Attention | None, attention_note: str = '',
+              bases: dict[str, int | None] | None = None) -> PairExpansion:
     """Category, counterparts (split, merged and ambiguous ones are all listed, none picked), pairing quality and
     the attention ordinal. An absent rank is unknown, never zero."""
-    refs = tuple(function_ref(f, side) for side, records in (('older', match.older), ('newer', match.newer))
+    refs = tuple(function_ref(f, side, (bases or {}).get(side)) for side, records in (('older', match.older), ('newer', match.newer))
                  for f in records)[:16]
     limits = ()
     if rank is None and match.category != 'unchanged':
@@ -104,6 +116,6 @@ def expansion(match: FunctionMatch, rank: Attention | None, attention_note: str 
 
 def rename_candidates(index: PairIndex) -> tuple[list[FunctionRef], list[FunctionRef]]:
     """Names of removed (older) and added (newer) functions, sorted: the inputs of the rename detective."""
-    older = [function_ref(f, 'older') for m in index.matches.values() if m.category == 'removed' for f in m.older]
-    newer = [function_ref(f, 'newer') for m in index.matches.values() if m.category == 'added' for f in m.newer]
+    older = [function_ref(f, 'older', index.bases.get('older')) for m in index.matches.values() if m.category == 'removed' for f in m.older]
+    newer = [function_ref(f, 'newer', index.bases.get('newer')) for m in index.matches.values() if m.category == 'added' for f in m.newer]
     return sorted(older, key=lambda r: (r.name, r.function_id)), sorted(newer, key=lambda r: (r.name, r.function_id))

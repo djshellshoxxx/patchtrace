@@ -162,6 +162,8 @@ def locator_text(loc: Locator) -> str:
     parts = [loc.scheme]
     if loc.rva is not None:
         parts.append(f'rva 0x{loc.rva:x}')
+    elif loc.address is not None:
+        parts.append(f'address 0x{loc.address:x}')
     elif loc.file_offset is not None:
         parts.append(f'offset 0x{loc.file_offset:x}')
     if loc.line_start is not None:
@@ -174,10 +176,11 @@ def locator_text(loc: Locator) -> str:
 def _where(hit: SearchHit) -> str:
     """The first locator; a function lead without an address borrows the newer (else older) counterpart's."""
     loc = hit.evidence[0].locator
-    if loc.rva is None and loc.file_offset is None and hit.expansion and hit.expansion.counterparts:
-        known = sorted((c for c in hit.expansion.counterparts if c.rva is not None), key=lambda c: c.side != 'newer')
+    if loc.rva is None and loc.address is None and loc.file_offset is None and hit.expansion:
+        known = sorted((c for c in hit.expansion.counterparts if c.rva is not None or c.address is not None),
+                       key=lambda c: c.side != 'newer')
         if known:
-            return locator_text(loc.model_copy(update={'rva': known[0].rva}))
+            return locator_text(loc.model_copy(update={'rva': known[0].rva, 'address': known[0].address}))
     return locator_text(loc)
 
 
@@ -295,8 +298,8 @@ def _pair_lines(hit: SearchHit) -> list[str]:
         return ['No pairing: this lead is not a function.']
     lines = [f'Category: {pair.category}; quality {pair.quality}; review {pair.review}'
              + ('; manual pairing' if pair.manual else '')]
-    lines += [f'{c.side.capitalize()}: {c.name}' + (f' at 0x{c.rva:x}' if c.rva is not None else '')
-              for c in pair.counterparts]
+    lines += [f'{c.side.capitalize()}: {c.name}' + (f' at 0x{c.rva:x}' if c.rva is not None else
+              f' at address 0x{c.address:x}' if c.address is not None else '') for c in pair.counterparts]
     if pair.match_types:
         lines.append('Match types: ' + ', '.join(pair.match_types))
     attention = pair.attention
@@ -375,7 +378,8 @@ class SuggestionRow:
 
 def suggestion_row(suggestion: NameSuggestion) -> SuggestionRow:
     loc = suggestion.locator
-    rva = f'0x{loc.rva:x}' if loc.rva is not None else '-'
+    rva = f'0x{loc.rva:x}' if loc.rva is not None else \
+        f'address 0x{loc.address:x}' if loc.address is not None else '-'
     edits = 'same name' if suggestion.edits == 0 else f'{suggestion.edits} edit' + ('s' if suggestion.edits > 1 else '')
     return SuggestionRow(f'{suggestion.name} | {rva} | {loc.side or "-"} | {edits}', suggestion.name, loc)
 

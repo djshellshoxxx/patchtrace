@@ -416,7 +416,8 @@ class SearchService:
     def counterpart_hints(self, run_id: str | None = None) -> tuple[CounterpartHint, ...]:
         if not fuzzy.available():
             return ()
-        older, newer = expand.rename_candidates(expand.PairIndex.build(self.service.project, run_id))
+        index = expand.PairIndex.build(self.service.project, run_id, _bases(self.build_request(run_id)))
+        older, newer = expand.rename_candidates(index)
         return fuzzy.counterpart_hints(older, newer, limits=self.limits)
 
     # -- search
@@ -466,7 +467,7 @@ class SearchService:
 
     def _run(self, plan_request: builds.BuildRequest, run_id: str | None) -> _Run:
         project = self.service.project
-        index = expand.PairIndex.build(project, run_id or plan_request.run_id)
+        index = expand.PairIndex.build(project, run_id or plan_request.run_id, _bases(plan_request))
         ranks, note = {}, ''
         result = None
         if self._attention is not None:
@@ -516,7 +517,7 @@ class SearchService:
         rank_ = None
         if lead.attention_rank is not None:
             rank_ = Attention(rank=lead.attention_rank, of=max(lead.attention_of, lead.attention_rank))
-        expansion = (expand.expansion(lead.match, rank_, run.attention_note)
+        expansion = (expand.expansion(lead.match, rank_, run.attention_note, run.index.bases)
                      if request.expand and lead.match is not None else None)
         reasons = ('unranked: too many documents match',) if broad else rank.rank_reasons(lead, run.attention_note)
         return SearchHit(hit_id='h-' + domain_id('search-hit', 1, lead.key)[:24], tier=lead.tier,
@@ -608,10 +609,16 @@ def _interpreted(plan: QueryPlan) -> str:
     return '; '.join(parts)[:300]
 
 
+def _bases(request: builds.BuildRequest) -> dict[str, int | None]:
+    return {side: request.image_base(side) for side in ('older', 'newer')}
+
+
 def _locator(run: _Run, c: Candidate) -> Locator:
     head = c.group.partition(':')[0]
     linked = expand.function_locator(run.index, c.subject) if head in FUNCTION_LINKED else None
     if linked is not None:
+        if c.rva is not None:  # the builder's own, from the same image base; for a string, where the string is
+            linked = linked.model_copy(update={'rva': c.rva, 'address': None})
         return linked.model_copy(update={'scheme': SCHEME[c.kind] if c.kind in ('string', 'capability', 'rule') else 'function'})
     return Locator(scheme=SCHEME[c.kind], side=c.side, rva=c.rva, source_ref=f'{c.group}#{c.ref}')
 
