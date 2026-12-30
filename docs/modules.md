@@ -46,6 +46,14 @@
   `tests/test_security_child_launch_inventory.py` (`BUNDLE_CHECK`, `RUNTIME_CALLERS`) fails for a new launch site until it says who
   makes the check. `unified/pipeline.refusal_text`, `WorkerOutput.refused`: a damaged bundle skips only the decompile stage.
   `runtime-discovery.md`; `tests/test_runtime_discovery_bundle.py`, `tests/test_ui_bundle_setup.py`.
+- `search/segment.py` (builder version 6): the full-text tables hold a text (`body`, `title`), its written escapes as separators
+  (`copies`) and the text as a result shows it (`shown`); `rank_code` and `rank_text` hold the text alone and give bm25
+  (`query.RANK_TABLES`). `search/normalize.py` makes the readings (`text_copies`, `shown_copy`, `shown_code`) and reads a query the same way
+  (`typed_as_shown`); `only_whole` words the hint for a short path part. WB1 plan, section "Words after tabs, control characters and
+  written escapes"; `tests/test_search_shown_text.py`, `tests/test_search_escaped_words.py`.
+- `secondary/reconcile.py` `RECONCILE_VERSION` 2 and `PilotInputs.secondary_rules_version`: engine leads that older comparison rules made
+  are named as such. `tests/test_secondary_reconcile.py`, `tests/test_pilot_logic_staleness.py`.
+- `series_run.py`: one pair project of `series create --run`, moved out of `cli.py`.
 - `gui/qt/table.py` `sort_current_column`: the Unified and Evidence tables sort from the keyboard (accessibility baseline, K8).
 
 ## Report privacy, note identity, PE corrections, saves and strings (2026-12-30)
@@ -245,7 +253,6 @@ Verification seams: `tests/test_r7_slicing.py`, `tests/test_r7_patterns.py`.
 |---|---|---|
 | `project_cli.py`, `cli_commands/project.py` | Headless project creation, inspection, imports, backups and orientation swap through existing services | `test_project_cli.py`; refusal, cancellation and read-only invariants |
 | `compare_cli.py`, `cli_commands/compare.py` | Supervised primary comparison and transactional result application | `test_compare_cli.py`; fake backend, retained results and cancellation |
-| `series_run.py` | One pair project of `series create --run`: bundle check, comparison, result; kept out of `cli.py` | `test_cli_backend_progress.py`, `test_compare_cli.py` |
 | `doctor_cli.py`, `cli_commands/doctor.py` | Local health report without network or subprocess execution | `test_doctor_cli.py` |
 | `enrichment/profile_cli.py`, `cli_commands/profile.py` | Shared profile repository operations and validation | `test_profile_cli.py` |
 | `tools/research_qualification/l1_run.py` | Frozen-manifest offline advisory-join receipts, excluding unverified cases | `test_research_qualification_l1_run.py`; synthetic mechanics, not real accuracy |
