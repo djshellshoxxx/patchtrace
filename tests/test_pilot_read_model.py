@@ -7,11 +7,13 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime, timedelta
 
+import pilot_localize_support as S
 import pytest
 from leads_support import HOSTILE, KEV, lead_of, loaded_of, sample_assessment
 from pilot_localize_support import CVE_A, CVE_B, sha
 
 from patchtrace.gui.state import chip_collisions
+from patchtrace.pilot import cli, report
 from patchtrace.pilot import contracts as c
 from patchtrace.pilot import read_model as rm
 from patchtrace.pilot.review import LeadReview
@@ -275,3 +277,20 @@ def test_the_hostile_name_stays_text_in_every_cell(model):
 
 def test_loaded_helper_marks_a_result_stale(assessment):
     assert loaded_of(assessment, 'stale', ('raw_sha256',)).changed == ('raw_sha256',)
+
+
+def test_the_row_counts_the_same_rule_as_the_class_the_detail_the_report_and_the_cli():
+    """Two weaknesses: the rule that made the class meets 1 of 1; the other meets 2 of 3 without its required change."""
+    a = S.candidate(1, 'ParseHeader')
+    rules = (S.hypothesis('R-MEMORY-WRITE', 'CWE-787'), S.hypothesis('R-INPUT', 'CWE-20'))
+    seen = [(a, S.observation(kind, line=10 + i)) for i, kind in enumerate(('b1:VAL', 'b1:SIZE', 'b1:OVF'))]
+    result = S.run(S.build([a], seen, cves={CVE_A: rules}, entries={CVE_A: [S.advisory_entry()]}))
+    lead = S.leads_of(result, CVE_A)[a.candidate_key]
+    assert lead.lead_class == 'fit' and [(f.rule_id, f.met, f.total) for f in lead.fits] == [
+        ('R-INPUT', 1, 1), ('R-MEMORY-WRITE', 2, 3)]
+    model = rm.LeadsModel(result)
+    row = model.rows(CVE_A)[0]
+    assert row.expected == report.expected_seen(lead) == '1 of 1'
+    assert '1 of 1 expected changes seen' in row.accessible
+    assert 'expected changes seen 1 of 1' in model.detail(row)
+    assert cli._listing([lead], {})[1].split()[3:6] == ['1', 'of', '1']

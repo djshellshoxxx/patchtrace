@@ -24,6 +24,7 @@ from .contracts import (
     Observation,
     PilotAssessment,
 )
+from .report import expected_seen
 from .review import LeadReview, ReviewKey, pinned_first
 from .why import (
     CHANNEL_LABELS,
@@ -215,11 +216,9 @@ def rank_text(lead: Lead) -> str:
 
 
 def expected_text(lead: Lead) -> str:
-    """The best-matching hypothesis' count, e.g. '2 of 3'; a count of what was seen, never a score."""
-    if not lead.fits:
-        return NO_FITS
-    best = max(lead.fits, key=lambda fit: (fit.met, -fit.total))
-    return f'{best.met} of {best.total}'
+    """The count of the rule that gave the lead its class, e.g. '2 of 3', as the report and the CLI show it; a
+    count of what was seen, never a score."""
+    return expected_seen(lead) if lead.fits else NO_FITS
 
 
 def _channel_words(channels: Iterable[str]) -> list[str]:
