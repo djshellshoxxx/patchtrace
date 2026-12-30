@@ -112,22 +112,27 @@ def _t(value: object) -> str:
     return one_line(value)
 
 
+def _name(node) -> str:
+    """A node as the text output shows it; a call that no record can be tied to says so."""
+    return _t(node.label) + (' (ambiguous name)' if node.kind == 'ambiguous' else '')
+
+
 def _focus_nodes(args, analysis, side: str) -> list[str]:
     """Node ids to centre on for one side, from --match, --function or --name."""
-    from .query import find_node
+    from .query import entry_node, named_nodes
     snap, data = analysis.snapshot, analysis.data
     if args.name is not None:
         try:
-            return [find_node(snap, side, args.name).id]
+            return [node.id for node in named_nodes(snap, side, args.name)]
         except GraphError as error:
             if 'share the label' in error.message:
                 raise
             return []
     if args.match is not None:
-        labels = [e.label for e in data.side_entries(side) if e.match_id == args.match]
+        entries = [e for e in data.side_entries(side) if e.match_id == args.match]
     else:
-        labels = [e.label for e in data.side_entries(side) if e.function_id == args.function]
-    return [find_node(snap, side, label).id for label in labels[:1]]
+        entries = [e for e in data.side_entries(side) if e.function_id == args.function]
+    return [entry_node(snap, side, entry).id for entry in entries[:1]]
 
 
 def _neighbours(args, cancel) -> int:
@@ -147,7 +152,7 @@ def _neighbours(args, cancel) -> int:
     lines = [f'{v.side}: {len(v.nodes)} nodes, {len(v.edges)} edges' + (' (capped)' if v.truncated else '')
              for v in views]
     for view in views:
-        names = {n.id: _t(n.label) for n in view.nodes}
+        names = {n.id: _name(n) for n in view.nodes}
         lines += [f'  {view.side}: {names[e.src]} -> {names[e.dst]}' for e in view.edges]
     return _finish(args, any(v.truncated for v in views), {'views': _dump(views)}, [NOTE], '\n'.join(lines),
                  empty=edges == 0)
@@ -163,8 +168,10 @@ def _delta(args, cancel) -> int:
     shown = deltas[:args.limit]
     lines = [f'{len(shown)} of {len(deltas)} deltas']
     for item in shown:
-        counts = sum(c.cls != 'same-link' for c in item.changes)
+        unclear = sum(c.cls == 'cannot-determine' for c in item.changes)
+        counts = sum(c.cls != 'same-link' for c in item.changes) - unclear
         lines.append(f'  {_t(item.newer_label or item.older_label)}: {item.state}, {counts} changed callees'
+                     + (f', {unclear} not comparable' if unclear else '')
                      + (f', {item.downgrade}' if item.downgrade != 'none' else ''))
     result = {'total': len(deltas), 'shown': len(shown), 'deltas': _dump(shown),
               'groups': _dump(build_groups(deltas))}
@@ -188,10 +195,10 @@ def _leads(args, cancel) -> int:
 def _targets(analysis, side: str, target: str) -> list[str]:
     """Node ids for `--to`: an exact function label, else every import whose API name equals `target`."""
     from .labels import parse_external
-    from .query import find_node
+    from .query import named_nodes
     graph = analysis.snapshot.side(side)
     try:
-        return [find_node(analysis.snapshot, side, target).id]
+        return [node.id for node in named_nodes(analysis.snapshot, side, target)]
     except GraphError as error:
         if 'share the label' in error.message:
             raise
@@ -202,9 +209,9 @@ def _targets(analysis, side: str, target: str) -> list[str]:
 
 def _paths(args, cancel) -> int:
     from .paths import find_paths
-    from .query import find_node
+    from .query import named_nodes
     analysis = _analysis(args, cancel)
-    source = find_node(analysis.snapshot, args.side, args.source).id
+    source = named_nodes(analysis.snapshot, args.side, args.source)[0].id
     targets = _targets(analysis, args.side, args.target)
     if not targets:
         raise GraphError('PT-GRAPH-INPUT', 'function-not-indexed: no function or import has that name in the '
@@ -214,9 +221,12 @@ def _paths(args, cancel) -> int:
         found = find_paths(analysis.snapshot, args.side, source, target, cancel.is_set)
         results.append(found.model_copy(update={'paths': found.paths[:args.max_paths]}))
     count = sum(len(r.paths) for r in results)
-    lines = [f'{count} observed paths']
+    lines, graph = [f'{count} observed paths'], analysis.snapshot.side(args.side)
+
+    def names(node_id: str) -> str:
+        return _name(graph.nodes[graph.index[node_id]])
     for result in results:
-        lines += [f'  {" -> ".join(_t(result.labels[n]) for n in path)}' for path in result.paths]
+        lines += [f'  {" -> ".join(names(n) for n in path)}' for path in result.paths]
         lines.append(f'  {result.note}')
     return _finish(args, any(r.truncated for r in results), {'results': _dump(results)}, [NOTE], '\n'.join(lines),
                  empty=count == 0)

@@ -6,10 +6,11 @@ from dataclasses import dataclass
 from ..enrichment.identity import domain_id
 from .contracts import GraphNode, NodeFlag, NodeKind, NodeTier, NodeVia, Side
 from .labels import default_address, parse_external, split_count_suffix, thunk_target
-from .project_input import Entry, ProjectInput
+from .project_input import SHARED_NAME, Entry, ProjectInput, SharedNames
 from .text import sanitize
 
 MAX_CANDIDATES = 20
+OTHER_FUNCTION = 'possibly another function of the same name'
 _LIBRARY_EXTENSIONS = ('.dll', '.drv', '.sys', '.exe', '.ocx', '.so')
 _EXTERNAL_PREFIX = 'EXTERNAL:'
 _UNRESOLVED = 'not-in-emitted-or-matched-sets'
@@ -50,23 +51,26 @@ class Resolver:
             self._names, self._addresses = raw.names, raw.addresses
         else:
             self._names, self._addresses = raw.reverse_names, raw.reverse_addresses
-        self._cache: dict[str, GraphNode] = {}
+        self.names = SharedNames(data)
+        self._cache: dict[tuple[str, bool], GraphNode] = {}
 
-    def resolve(self, label: str) -> GraphNode:
-        node = self._cache.get(label)
+    def resolve(self, label: str, tied: bool = True) -> GraphNode:
+        """`tied` is False for a name that more than one function can have (`SharedNames`) when nothing says that its
+        record is meant."""
+        node = self._cache.get((label, tied))
         if node is None:
-            node = self._cache[label] = self._node(label, self._ladder(label))
+            node = self._cache[label, tied] = self._node(label, self._ladder(label, tied))
         return node
 
-    def _ladder(self, label: str) -> _Hit:
-        hit = self._exact(label)
+    def _ladder(self, label: str, tied: bool) -> _Hit:
+        hit = self._exact(label, tied)
         if hit is None and self._thunks and (target := thunk_target(label)) is not None:
             hit = self._thunk(label, target)
         if hit is None:
             hit = self._count_suffix(label)
         return hit or _Hit('label-only', label, 'unresolved', 'label', reason=_UNRESOLVED)
 
-    def _exact(self, label: str) -> _Hit | None:
+    def _exact(self, label: str, tied: bool) -> _Hit | None:
         """Rungs 1-4. An import-looking label is external even when name_matches pairs it: the pair map
         still reports the pairing, but the node keeps its import kind."""
         records = self._records.get(label, [])
@@ -77,6 +81,9 @@ class Resolver:
             entry = records[0]
             if entry.external:
                 return _Hit('external', self._external_key(label), 'external', 'record', entry, flags=('import',))
+            if not tied:
+                return _Hit('ambiguous', label, 'emitted-record', 'record',
+                            candidates=(entry.function_id, OTHER_FUNCTION), reason=SHARED_NAME)
             return _Hit('function', label, 'emitted-record', 'record', entry, entry.address)
         if self._looks_external(label):
             return _Hit('external', self._external_key(label), 'external', 'label', flags=('import',))
@@ -107,7 +114,7 @@ class Resolver:
         return parsed.key if parsed else label
 
     def _thunk(self, label: str, target: str) -> _Hit | None:
-        inner = self._exact(target)
+        inner = self._exact(target, not self.names.has(self._side, target))
         if inner is None or inner.kind == 'ambiguous':
             return None
         return _Hit(inner.kind, label, 'thunk', inner.tier, inner.entry, inner.address,
@@ -115,7 +122,7 @@ class Resolver:
 
     def _count_suffix(self, label: str) -> _Hit | None:
         split = split_count_suffix(label)
-        inner = self._exact(split[0]) if split else None
+        inner = self._exact(split[0], not self.names.has(self._side, split[0])) if split else None
         if inner is None or inner.kind == 'ambiguous':  # the stem must resolve to exactly one thing
             return None
         return _Hit(inner.kind, label, 'count-suffix', inner.tier, inner.entry, inner.address,

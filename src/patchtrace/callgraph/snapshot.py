@@ -15,7 +15,7 @@ from .resolver import Resolver
 from .text import sanitize
 
 MAX_CLAIMS = 250_000  # GL-01
-ALGO = 'callgraph/1'
+ALGO = 'callgraph/2'  # 2: a name that several functions can have is tied to a record only by its own lists
 SIDES: tuple[Side, ...] = ('older', 'newer')
 
 
@@ -89,16 +89,16 @@ def snapshot_key(data: ProjectInput, options: SnapshotOptions | None = None) -> 
 
 
 class _Builder:
-    def __init__(self, resolver: Resolver) -> None:
-        self.resolver = resolver
+    def __init__(self, resolver: Resolver, side: Side) -> None:
+        self.resolver, self.side = resolver, side
         self.nodes: list[GraphNode] = []
         self.raw: list[str] = []
         self.index: dict[str, int] = {}
         self.edges: dict[tuple[int, int], set[Support]] = {}
         self.dropped = 0
 
-    def node(self, label: str) -> int:
-        node = self.resolver.resolve(label)
+    def node(self, label: str, tied: bool = True) -> int:
+        node = self.resolver.resolve(label, tied)
         position = self.index.get(node.id)
         if position is None:
             position = self.index[node.id] = len(self.nodes)
@@ -107,8 +107,10 @@ class _Builder:
         return position
 
     def add(self, claim: Claim) -> None:
-        caller, callee = self.node(claim.caller), self.node(claim.callee)
-        if self.nodes[caller].kind == 'ambiguous':  # which of the same-named functions called it is unknowable
+        names = self.resolver.names
+        caller = self.node(claim.caller, names.ties_caller(self.side, claim.caller, claim.callee))
+        callee = self.node(claim.callee, names.ties_callee(self.side, claim.callee, claim.caller))
+        if self.nodes[caller].kind == 'ambiguous':  # which function of that name called it is unknowable
             self.dropped += 1
             return
         self.edges.setdefault((caller, callee), set()).add(claim.support)
@@ -130,7 +132,7 @@ def build_snapshot(data: ProjectInput, source: CallSource | None = None,
                    extra_pairings: Iterable[ExtraOpinion] = ()) -> CallSnapshot:
     source = source or GhidriffListSource(data)
     options = options or SnapshotOptions()
-    builders = {side: _Builder(Resolver(data, side, options.resolve_thunks)) for side in SIDES}
+    builders = {side: _Builder(Resolver(data, side, options.resolve_thunks), side) for side in SIDES}
     claims, truncated = 0, False
     for side in SIDES:
         for claim in source.claims(side, cancel):
@@ -165,5 +167,5 @@ def _limitations(data: ProjectInput, source: CallSource, graphs: dict[Side, Side
     if truncated:
         notes.append(f'Call claims were capped at {MAX_CLAIMS:,}; the graph is incomplete.')
     if dropped:
-        notes.append(f'{dropped} call claims from same-named functions were not attributed to either one.')
+        notes.append(f'{dropped} call claims were not attributed: several functions can have the name of the caller.')
     return tuple(sanitize(n, 300) for n in notes)

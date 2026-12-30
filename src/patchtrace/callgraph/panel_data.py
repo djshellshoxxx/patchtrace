@@ -16,7 +16,7 @@ from .layout import Layout, layout_view
 from .leads import build_leads
 from .limits import GraphError
 from .project_input import ProjectInput, read_project_input
-from .query import QueryDirection, find_node, neighbourhood, partner
+from .query import QueryDirection, named_nodes, neighbourhood, partner
 from .snapshot import CallSnapshot, GhidriffListSource, build_snapshot
 from .text import sanitize
 from .view_model import NeighbourRow, PanelFlag, neighbour_rows
@@ -100,7 +100,7 @@ def query(data: GraphData, spec: QuerySpec, cancel: Cancel) -> Neighbourhood | F
         if (label not in data.snapshot.side(spec.side).by_label
                 and (missing := _why_empty(data.snapshot, spec, label, cancel)) != 'not-tied'):
             return missing
-        focus = find_node(data.snapshot, spec.side, label)
+        focus = named_nodes(data.snapshot, spec.side, label)[0]  # the record, not another function of its name
         view = neighbourhood(data.snapshot, spec.side, [focus.id], spec.direction, spec.depth,
                              NEIGHBOUR_NODES, NEIGHBOUR_EDGES, cancel)
         capped = _query_capped(data.snapshot, view)

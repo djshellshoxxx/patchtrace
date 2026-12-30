@@ -8,11 +8,12 @@ import time
 from pathlib import Path
 from typing import Literal
 
-from .contracts import GraphView, Model, Side
+from .contracts import GraphNode, GraphView, Model, Side
 from .delta import lookup
 from .limits import CancelCheck, GraphError
-from .query import find_node, neighbourhood, partner
+from .query import entry_node, neighbourhood, partner
 from .snapshot import CallSnapshot
+from .text import sanitize
 
 MAX_EXPORT_NODES = 2_000  # GL-10: per file, both sides together
 MAX_EXPORT_EDGES = 2_000
@@ -37,8 +38,15 @@ class GraphExport(Model):
 
 
 def _focus(snap: CallSnapshot, match_id: str, side: Side) -> str | None:
-    labels = [e.label for e in snap.data.side_entries(side) if e.match_id == match_id]
-    return find_node(snap, side, labels[0]).id if labels else None
+    entry = next((e for e in snap.data.side_entries(side) if e.match_id == match_id), None)
+    return entry_node(snap, side, entry).id if entry else None
+
+
+def _back(snap: CallSnapshot, newer: GraphNode, older: GraphNode) -> bool:
+    """Whether the record node of a name that several functions can have pairs with `older`, not with another one."""
+    if newer.kind != 'function' or not snap.pairs.names.has('newer', snap.newer.raw_labels[snap.newer.index[newer.id]]):
+        return True
+    return [sanitize(name) for name in partner(snap, 'newer', newer.id).partners] == [older.label]
 
 
 def _correspondence(snap: CallSnapshot, older: GraphView, newer: GraphView) -> tuple[tuple[str, str], ...]:
@@ -49,7 +57,7 @@ def _correspondence(snap: CallSnapshot, older: GraphView, newer: GraphView) -> t
         if pairing.kind != 'one':
             continue
         found = lookup(snap, 'newer', pairing.partners[0])
-        if found is not None and found[1].id in shown:
+        if found is not None and found[1].id in shown and _back(snap, found[1], node):
             pairs.append((node.id, found[1].id))
     return tuple(sorted(pairs))
 

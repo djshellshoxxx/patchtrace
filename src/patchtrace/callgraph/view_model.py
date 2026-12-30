@@ -324,13 +324,17 @@ def neighbour_rows(view: GraphView, focus_id: str, *, delta: CallDelta | None = 
         for label in (c.newer_label, c.older_label):
             if label is not None:
                 changes.setdefault(sanitize(label), change_text(c))
+    # Two nodes can have one label: a record and the calls that could not be tied to it. The change is the direct callee's.
+    direct = {n.label for n in view.nodes if down.get(n.id) == 1}
     rows: list[NeighbourRow] = []
     for node in view.nodes:
         if node.id == focus_id:
             continue
         if node.id not in around:
             continue
-        rows.append(_neighbour(node, down.get(node.id), up.get(node.id), around[node.id], changes.get(node.label, ''), (pairings or {}).get(node.id)))
+        change = changes.get(node.label, '') if down.get(node.id) == 1 or node.label not in direct else ''
+        rows.append(_neighbour(node, down.get(node.id), up.get(node.id), around[node.id], change,
+                               (pairings or {}).get(node.id)))
     rows.sort(key=lambda r: (r.hops, r.name, r.node_id))
     return tuple(rows[:cap]), len(rows)
 
@@ -425,7 +429,11 @@ def node_detail(node: GraphNode, pairing: Pairing | None, view: GraphView) -> De
     detail['Pairing'].append(pairing_text(pairing))
     if pairing and pairing.partners:
         detail['Pairing'].append('Partners: ' + ', '.join(one_line(p, 80) for p in pairing.partners[:5]))
-    detail['Call evidence'].append(f'Resolved by {node.via} ({node.tier} tier)')
+    if node.kind == 'ambiguous':
+        why = one_line(node.reason, 200) or 'several functions have this name'
+        detail['Call evidence'].append(f'Not resolved: {why}')
+    else:
+        detail['Call evidence'].append(f'Resolved by {node.via} ({node.tier} tier)')
     detail['Limits'] += [one_line(t, 300) for t in view.limitations] + [FOOTER]
     detail['Provenance'].append(f'Source {sanitize(view.source.source_id, 60)} {sanitize(view.source.version, 40)}, '
                                 f'run {sanitize(view.run_id, 60)}')

@@ -35,7 +35,7 @@ def entry_distance(snap: CallSnapshot, side: Side, node_id: str, entries: EntryP
     present = False
     for label in sorted(entries.entries(side)) if entries is not None else ():
         positions = graph.by_label.get(sanitize(label), ())
-        if len(positions) != 1:
+        if len(positions) != 1 or snap.pairs.names.has(side, label):  # the entry can be another function of that name
             continue
         present = True
         hops = shortest_distance(graph.graph, positions[0], target, cancel)

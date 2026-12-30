@@ -6,6 +6,7 @@ from typing import Literal
 from ..enrichment.identity import domain_id
 from .contracts import GraphEdge, GraphNode, GraphView, MoreMarker, Pairing, Side
 from .limits import CANCEL_POP_INTERVAL, CancelCheck, GraphError
+from .project_input import Entry
 from .snapshot import CallSnapshot, SideGraph
 from .text import sanitize
 
@@ -28,6 +29,21 @@ def find_node(snap: CallSnapshot, side: Side, label: str) -> GraphNode:
         raise GraphError('PT-GRAPH-INPUT', f'{len(positions)} {side} nodes share the label {sanitize(label, 80)!r}; '
                          'select by node id')
     return graph.nodes[positions[0]]
+
+
+def named_nodes(snap: CallSnapshot, side: Side, label: str) -> list[GraphNode]:
+    """Every node of an exact label: the one of its record first, then the one of calls that could not be tied to that
+    record (`SharedNames`). Any other shared label is an error, as in `find_node`."""
+    graph = snap.side(side)
+    nodes = [graph.nodes[p] for p in graph.by_label.get(sanitize(label), ())]
+    if len(nodes) == 2 and snap.pairs.names.has(side, label):
+        return sorted(nodes, key=lambda n: n.kind == 'ambiguous')
+    return [find_node(snap, side, label)]
+
+
+def entry_node(snap: CallSnapshot, side: Side, entry: Entry) -> GraphNode:
+    """The node of one stored record."""
+    return named_nodes(snap, side, entry.label)[0]
 
 
 def _position(graph: SideGraph, side: Side, node_id: str) -> int:
