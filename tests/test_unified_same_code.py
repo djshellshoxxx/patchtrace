@@ -424,6 +424,15 @@ def test_a_function_in_the_gap_of_another_one_is_no_part_of_it(tmp_path, into, s
     assert ask(rule(tmp_path, old, changed), 0x1000, 0x1100) == UNMAPPED
 
 
+def test_a_function_in_the_pdata_range_of_another_one_is_no_part_of_it(tmp_path):
+    """The one .pdata entry covers the gap as well."""
+    old, same, changed = (around(*each) for each in ((0x1000, FREE), (0x1100, FREE), (0x1100, OTHER)))
+    document = json.dumps(json.loads(eh_json()) | {'v': 2, 'parts': [[0, 0x28]]})
+    eh = {0x1000: document}, {0x1100: document}
+    assert ask(rule(tmp_path, old, same, eh=eh), 0x1000, 0x1100) == MAPPED
+    assert ask(rule(tmp_path, old, changed, eh=eh), 0x1000, 0x1100) == UNMAPPED
+
+
 @pytest.mark.parametrize('enclosed,state', [(FREE, MAPPED), (OTHER, UNMAPPED)], ids=['same', 'other'])
 def test_the_target_map_too_compares_a_function_in_the_gap(tmp_path, enclosed, state):
     """The rows pair the two outer functions only because of the call that is judged (05 s2.7 rule 5(i))."""
@@ -529,6 +538,17 @@ def test_an_answer_holds_for_its_depth_and_its_tables_only(tmp_path):
     first, second, *_, last = zip(*([record['rva'] for record in image] for image in images), strict=True)
     assert [ask(same, *each, 'x') for each in (first, second, last)] == [UNMAPPED, CONFLICT, MAPPED]
     assert ask(same, *last, 'z') == CONFLICT
+
+
+@pytest.mark.parametrize('order', ['xz', 'zx'])
+def test_an_answer_does_not_depend_on_the_questions_before_it(tmp_path, order):
+    """A handler that shares the tables of the function that leads to it (form 3) is asked about without them,
+    and the same handler with its own tables is another question."""
+    images = [[function(base, [('call', base + 0x40), ('ret',)]), function(base + 0x40, FREE)]
+              for base in (0x1000, 0x1200)]
+    same = rule(tmp_path, *images, unwinding=lambda old, new: Unwinding('x', lambda: (CONFLICT,))
+                if old.rva == 0x1000 else Unwinding())
+    assert {names: ask(same, 0x1000, 0x1200, names) for names in order} == {'x': MAPPED, 'z': CONFLICT}
 
 
 def test_two_tables_are_one_when_they_name_the_same_addresses():
