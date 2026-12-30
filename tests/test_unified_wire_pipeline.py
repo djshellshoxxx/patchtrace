@@ -4,12 +4,13 @@ and the Ghidriff document are the synthetic ones of the S0 tests; the sidecars a
 real ingest and the real placement (tests/unified_wire_support.py). Synthetic: nothing here is live evidence."""
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
 import pytest
 from unified_s0_fixtures import make_project
-from unified_wire_support import new_functions, old_functions, place, place_pair
+from unified_wire_support import fake_backend, new_functions, old_functions, place, place_pair
 
 from patchtrace.unified import compute, exchange, pipeline, store
 from patchtrace.unified.contracts import ProgramIrManifest
@@ -239,3 +240,21 @@ def test_sidecars_given_in_the_wrong_order_are_an_orientation_error(project, tmp
     with pytest.raises(UnifiedError) as bad:
         compute.run_request(path, staged)
     assert (bad.value.code, bad.value.reason) == ('PT-UNIFIED-ORIENTATION', 'ir-reversed')
+
+
+@pytest.mark.parametrize('decompile', [True, False])
+def test_an_unusable_bundled_runtime_blocks_the_run_before_it_is_started(project, tmp_path, decompile):
+    """The run starts the bundled Python and Ghidra to decompile, so it needs the check Compare makes."""
+    backend = fake_backend(tmp_path, {})
+    broken = dataclasses.replace(backend, bundle=True, bundle_policy_error=(
+        'PT-BUNDLE-SIZE: ghidra/Ghidra/lib.jar - extract the complete ZIP again'))
+    started = []
+    options = inproc(backend=broken, decompile=decompile, runner=lambda *a, **k: started.append(a))
+    if not decompile:   # nothing of the bundle is started
+        pipeline.run_unified(project, options)
+    else:
+        with pytest.raises(UnifiedError) as refused:
+            pipeline.run_unified(project, options)
+        assert refused.value.code == 'PT-UNIFIED-UNSUPPORTED' and refused.value.reason == 'bundle'
+        assert refused.value.message.startswith('PT-BUNDLE-SIZE: ghidra/Ghidra/lib.jar')
+    assert not started

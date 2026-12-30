@@ -505,10 +505,24 @@ def capture_request(service, options: UnifiedOptions | None = None, *,
 
 def resolve_request(request: UnifiedRequest, *, cancel=None, limits: UnifiedLimits = DEFAULT_LIMITS,
                     registry: Registry = REGISTRY, previous: Plan | None = None) -> UnifiedRequest:
-    """Complete a captured request off-thread before executing or publishing it."""
+    """Complete a captured request off-thread before executing or publishing it. A run that may decompile is refused
+    here, as Compare is, when its backend is a bundled runtime that fails the fast check."""
+    if request.decompile and request.backend is not None:
+        _require_usable_runtime(request.backend, cancel)
     budget = Budget(request.started_monotonic + request.timeout_s, cancel)
     plan = resolve_plan(request.plan, limits=limits, registry=registry, budget=budget, previous=previous)
     return dataclasses.replace(request, plan=plan, prepare_ms=_ms(request.started_monotonic))
+
+
+def _require_usable_runtime(backend: BackendConfig, cancel) -> None:
+    from ..backend_bundle import BundleCancelled
+    from ..runtime_discovery import require_bundle_ok
+    try:
+        require_bundle_ok(backend, cancel)
+    except BundleCancelled:
+        raise fail('PT-UNIFIED-CANCEL', 'cancelled') from None
+    except ValueError as exc:   # the PT-BUNDLE-* line
+        raise UnifiedError('PT-UNIFIED-UNSUPPORTED', str(exc), reason='bundle') from None
 
 
 def prepare(service, options: UnifiedOptions | None = None, *, limits: UnifiedLimits = DEFAULT_LIMITS,
