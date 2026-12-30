@@ -51,7 +51,7 @@ class CfgResult:
     deltas: list[tuple[Delta, DeltaInfo]] = field(default_factory=list)
     cons: Consistency = field(default_factory=Consistency)
     layout_ok: bool = True       # every block paired by key, every terminator and edge polarity-preserving
-    switches_ok: bool = True     # False: the cases of a jump could not be compared, so nothing is proved
+    switches_ok: bool = True     # False: the cases of a jump could not all be compared, so nothing is proved
 
 
 def _edge(edges, kind: str) -> int | None:
@@ -114,13 +114,14 @@ def _fall_through_jump_ok(old: FnView, new: FnView, bo: int, bn: int, to: int | 
     return {k_old, k_new} == kinds and k_old != k_new and mapping.get(t_old) == t_new
 
 
-def _tables(view: FnView, number: int) -> tuple[tuple[int, ...], ...] | None:
-    """The jump tables of the computed jump that ends the block; () when they are not known, None when it goes
-    to no more than one known place, or when the block has none."""
+def _tables(view: FnView, number: int) -> tuple[tuple[tuple[int, ...], int | None], ...] | None:
+    """The jump tables of the computed jump that ends the block, each with its number of certain cases (None:
+    the cases are complete); () when they are not known, None when the jump goes to no more than one known
+    place, or when the block has none."""
     block, last = view.blocks[number], view.block_kept[number][-1:]
-    if block.tables is not None or not last:
-        return block.tables
-    if not (view.insns[last[0]].flags & F_COMPUTED and view.insns[last[0]].flags & F_JUMP):
+    if block.tables is not None:
+        return tuple(zip(block.tables, block.sure, strict=False))
+    if not last or not (view.insns[last[0]].flags & F_COMPUTED and view.insns[last[0]].flags & F_JUMP):
         return None
     outward = view.calls_at.get(view.insns[last[0]].rva, ())
     return () if sum(kind == 'switch' for _, kind in block.succ) + len(outward) > 1 else None
@@ -145,24 +146,32 @@ def _case_delta(old: FnView, new: FnView, bo: int, bn: int, mapping: dict[int, i
 
 def _check_switch(old: FnView, new: FnView, bo: int, bn: int, mapping: dict[int, int],
                   destination: Callable[[int, int], str], out: CfgResult) -> None:
-    """Every case of a `switch` leads to the paired block (03 s12.10). A table can be read a little too far,
-    never too short, so the entries that both sides have are the ones that count."""
+    """Every case of a `switch` leads to the paired block (03 s12.10). What follows the certain cases of a
+    table can be other data: a difference there is neither a change nor a sign that there is none. Two
+    complete tables of different length have different bounds in the code, which is a delta of its own."""
     tables_old, tables_new = _tables(old, bo), _tables(new, bn)
     if tables_old is None and tables_new is None:
         return
     if not tables_old or not tables_new or len(tables_old) != len(tables_new):
         out.layout_ok = out.switches_ok = False
         return
-    for table_old, table_new in zip(tables_old, tables_new, strict=True):
+    for (table_old, sure_old), (table_new, sure_new) in zip(tables_old, tables_new, strict=True):
+        certain = min(len(table) if sure is None else sure
+                      for table, sure in ((table_old, sure_old), (table_new, sure_new)))
+        if len(table_old) != len(table_new):
+            out.layout_ok = False
+            out.switches_ok &= sure_old is None and sure_new is None
         for place, (before, after) in enumerate(zip(table_old, table_new, strict=False)):
             if before < 0 and after < 0:
                 state = destination(-before, -after)
             else:
                 state = MAPPED if mapping.get(before) == after else CONFLICT
-            if state == UNMAPPED:
-                out.layout_ok = out.switches_ok = False
-            elif state != MAPPED:
-                out.layout_ok = False
+            if state == MAPPED:
+                continue
+            out.layout_ok = False
+            if state == UNMAPPED or place >= certain:
+                out.switches_ok = False
+            else:
                 out.deltas.append(_case_delta(old, new, bo, bn, mapping, place, before, after))
                 break
 

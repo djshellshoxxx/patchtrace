@@ -39,9 +39,10 @@ class BlockRow(NamedTuple):
     h1: int | None
     hms: int | None
     succ: tuple[tuple[int, str], ...]
-    # The jump tables of the computed jump that ends the block (`switches.Switch.tables`): () when ingest
-    # could not read them, None when it recorded nothing about them.
+    # The jump tables of the computed jump that ends the block (`switches.Switch`, `tables` and `sure`): ()
+    # when ingest could not read them, None when it recorded nothing about them.
     tables: tuple[tuple[int, ...], ...] | None = None
+    sure: tuple[int | None, ...] = ()
 
 
 class CallRow(NamedTuple):
@@ -202,13 +203,18 @@ class IrReader:
         with _corruption_is_store():
             for ord_, rva, size, n_insn, h1, hms, succ in self._db.execute(
                     'SELECT ord, rva, size, n_insn, h1, hms, succ FROM bb WHERE fid=? ORDER BY ord', (fid,)):
-                edges, tables = json.loads(succ), None
+                edges, tables, sure = json.loads(succ), None, ()
                 if edges and type(edges[-1]) is dict:
-                    tables = tuple(tuple(table) for table in edges.pop()['tables'])
+                    item = edges.pop()
+                    tables, sure = tuple(tuple(table) for table in item['tables']), tuple(item['sure'])
+                    if any(count is not None and (type(count) is not int or not 0 <= count <= len(table))
+                           for table, count in zip(tables, sure, strict=True)):
+                        raise ValueError('jump table')
                 if any(not 0 <= kind < len(EDGE_KIND_NAMES) for _target, kind in edges):
                     raise ValueError('edge kind')
                 out.append(BlockRow(ord_, rva, size, n_insn, h1, hms,
-                                    tuple((target, EDGE_KIND_NAMES[kind]) for target, kind in edges), tables))
+                                    tuple((target, EDGE_KIND_NAMES[kind]) for target, kind in edges), tables,
+                                    sure))
             if any(type(case) is not int or case >= len(out) for block in out for table in block.tables or ()
                    for case in table):
                 raise ValueError('jump table')

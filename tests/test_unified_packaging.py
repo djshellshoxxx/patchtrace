@@ -195,7 +195,7 @@ S1_ALLOWED = {
                   'patchtrace.unified.ir.ins', 'patchtrace.unified.limits', 'pydantic'},
     'ir/records': {'patchtrace.unified.contracts', 'patchtrace.unified.limits'},
     'ir/schema': {'patchtrace.unified.limits'},
-    'ir/switches': {'patchtrace.unified.ir.records'},
+    'ir/switches': {'patchtrace.unified.ir.index_bound', 'patchtrace.unified.ir.records'},
 }
 FORBIDDEN = {'PySide6', 'urllib', 'http', 'socket', 'ssl', 'subprocess', 'ctypes', 'ghidriff', 'pyghidra', 'jpype',
              'multiprocessing', 'ftplib', 'smtplib', 'requests'}

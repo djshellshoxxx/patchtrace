@@ -14,6 +14,7 @@ from array import array
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from operator import itemgetter
 
 from ...artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
 from ...pe_overview import inspect_pe
@@ -220,6 +221,7 @@ class PeTables:
     prefix_loader: Callable[[int, int], bytes] | None = None    # `code_loader`: what the file has of them
     _slots: Mapping[int, str] | None = field(default=None, init=False, repr=False)
     _starts: list[int] = field(default_factory=list, init=False, repr=False)
+    _spans: dict[int, list[tuple[int, int]]] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.sections = tuple(sorted(self.sections, key=lambda section: section.start))
@@ -237,9 +239,13 @@ class PeTables:
 
     def in_range_of(self, entry: int, rva: int) -> bool:
         """Whether `rva` lies in the .pdata range of the function at `entry`."""
-        primary = self.primaries.get(entry)
-        spans = () if primary is None else ((primary.begin, primary.end), *primary.chunks)
-        return any(low <= rva < high for low, high in spans)
+        spans = self._spans.get(entry)
+        if spans is None:
+            primary = self.primaries.get(entry)
+            spans = [] if primary is None else _coalesce([(primary.begin, primary.end), *primary.chunks])
+            self._spans[entry] = spans
+        place = bisect_right(spans, rva, key=itemgetter(0)) - 1
+        return place >= 0 and rva < spans[place][1]
 
     def reloc_in(self, low: int, high: int) -> bool:
         return _any_in(self.relocs, low, high)

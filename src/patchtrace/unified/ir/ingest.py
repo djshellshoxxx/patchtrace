@@ -57,7 +57,7 @@ from .records import (
     parse_header,
     parse_json_line,
 )
-from .switches import Read, switches
+from .switches import Read, Switch, Work, switches
 
 FLUSH_EVERY = 500
 MAX_WARNINGS = 64
@@ -156,9 +156,10 @@ class _Tables:
         self.ref: list[tuple] = []
         self.ins: list[tuple] = []
         self.calls: list[tuple] = []        # (fid, site, target_rva, import_key, kind) until callees are resolved
-        # (fid, block, entry of the function, `Switch.leads`) of the jumps without known targets, until all
+        # (fid, entry of the function, `Switch.leads`, blocks) of the jumps without known targets, until all
         # functions are known
-        self.open_jumps: list[tuple[int, int, int, tuple[int, ...]]] = []
+        self.open_jumps: list[tuple[int, int, tuple[int, ...] | None, list[int]]] = []
+        self.table_work = Work()
         self.mnemonics: set[str] = set()
         self.rva_to_fid: dict[int, int] = {}
         self.counts = {'functions': 0, 'blocks': 0, 'instructions': 0, 'call_edges': 0, 'strings': 0, 'consts': 0,
@@ -329,9 +330,11 @@ def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, t
         h1v = h2v = h3v = hmv = hmsv = None
     found = [] if pe.prefix_loader is None else switches(
         record, rvas, pe.prefix_loader, pe.image_base, lambda rva: pe.section_of(rva) is not None,
-        pe.is_executable)
-    cases = {item.ord: item.tables for item in found if not item.leads}
-    tables.open_jumps += [(fid, item.ord, record.rva, item.leads) for item in found if item.leads]
+        pe.is_executable, lambda rva: _belongs(record, pe, rva), tables.table_work)
+    cases = {item.ord: item for item in found if item.leads == ()}
+    unknown = [item for item in found if item.leads != ()]
+    if unknown:                             # `leads` are those of the function
+        tables.open_jumps.append((fid, record.rva, unknown[0].leads, [item.ord for item in unknown]))
     n_bb, n_edge, loops, md_td, md_bu = _blocks(record, fid, rvas, l1_chunks, skipped, cases, tables, limits)
     if mask_missing:
         flags |= schema.FN_FLAGS['mask-missing']
@@ -344,8 +347,13 @@ def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, t
     return h0, h1v, h2v, h3v, hmv, hmsv, n_bb, n_edge, loops, md_td, md_bu, flags
 
 
-def _blocks(record: FnRec, fid: int, rvas: list[int], l1_chunks, skipped,
-            cases: dict[int, tuple[tuple[int, ...], ...]], tables: _Tables, limits: UnifiedLimits):
+def _belongs(record: FnRec, pe: PeView, rva: int) -> bool:
+    """Whether an address lies in the function: in its analysed body or in its .pdata range."""
+    return pe.in_range_of(record.rva, rva) or any(low <= rva < low + size for low, size in record.ranges)
+
+
+def _blocks(record: FnRec, fid: int, rvas: list[int], l1_chunks, skipped, cases: dict[int, Switch],
+            tables: _Tables, limits: UnifiedLimits):
     blocks = record.blocks
     if not blocks:
         return 0, 0, 0, None, None
@@ -376,7 +384,7 @@ def _blocks(record: FnRec, fid: int, rvas: list[int], l1_chunks, skipped,
         mnemonics = [record.insns[k].mnem for k in indexes if not skipped[k]]
         successors: list = [[t, schema.EDGE_KIND_CODES[kind]] for t, kind in pairs]
         if i in cases:
-            successors.append({'tables': cases[i]})
+            successors.append({'tables': cases[i].tables, 'sure': cases[i].sure})
         succ_json = json.dumps(successors, separators=(',', ':'))
         tables.bb.append((fid, i, block.rva, block.length, block.n_insn, stream.value() if body else None,
                           multiset_key(mnemonics) if mnemonics else None, succ_json))
@@ -482,12 +490,13 @@ def _check_footer(footer, tables: _Tables) -> None:
 
 
 def _unrecovered_switches(tables: _Tables, pe: PeView) -> Iterator[tuple[int, int]]:
-    """(fid, block) of the jumps without known targets that a jump table feeds (03 s12.10): it leads to code
-    that is the entry of no function, or into the function itself. Entries of other functions are an array of
-    function pointers."""
-    for fid, number, entry, leads in tables.open_jumps:
-        if any(rva not in tables.rva_to_fid or rva != entry and pe.in_range_of(entry, rva) for rva in leads):
-            yield fid, number
+    """(fid, block) of the jumps without known targets that a jump table feeds (03 s12.10): a table of the
+    function leads to code that is the entry of no function, or into the function itself. Entries of other
+    functions are an array of function pointers."""
+    for fid, entry, leads, blocks in tables.open_jumps:
+        if leads is None or any(
+                rva not in tables.rva_to_fid or rva != entry and pe.in_range_of(entry, rva) for rva in leads):
+            yield from ((fid, number) for number in blocks)
 
 
 def _finish(connection, db_path: Path, header, expect: ExpectedSide, tables: _Tables, limits: UnifiedLimits, footer,
@@ -495,7 +504,7 @@ def _finish(connection, db_path: Path, header, expect: ExpectedSide, tables: _Ta
     tables.flush()
     for place in _unrecovered_switches(tables, expect.pe):
         (succ,) = connection.execute('SELECT succ FROM bb WHERE fid=? AND ord=?', place).fetchone()
-        succ = json.dumps([*json.loads(succ), {'tables': []}], separators=(',', ':'))
+        succ = json.dumps([*json.loads(succ), {'tables': [], 'sure': []}], separators=(',', ':'))
         connection.execute('UPDATE bb SET succ=? WHERE fid=? AND ord=?', (succ, *place))
     resolved = []
     for fid, site, target, key, kind in tables.calls:
@@ -525,6 +534,9 @@ def _finish(connection, db_path: Path, header, expect: ExpectedSide, tables: _Ta
         warnings.append(f'sanitized-text-fields: {tables.sanitized}')
     if tables.l2_unlocated:
         warnings.append(f'l2-unlocated-operands: {tables.l2_unlocated}')
+    if tables.table_work.exceeded:
+        tables.limits_hit.add('jump-tables')
+        warnings.append('jump-tables: some jump tables were not read, because that would take too much work')
     manifest = ProgramIrManifest(
         ir_key=key, content_digest=digest, artifact_sha256=header.artifact_sha256,
         program_sha256=header.program_sha256, image_base=header.image_base, size_of_image=header.size_of_image,

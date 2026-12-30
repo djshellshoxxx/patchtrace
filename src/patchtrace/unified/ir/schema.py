@@ -31,9 +31,9 @@ NORM_VERSION = 'norm/1'
 #    calls when it may hold an absolute address, found by value and by relocations of any type, or an RVA added to a
 #    register. The `eh` document holds the digest of a GCC/LLVM exception table and what its types name.
 #    A trap in filler to which that code or a landing pad leads counts as code.
-# 9 (2026-12-30): `bb.succ` holds the cases of a jump table in table order, read from the image (RM4-1). A
-#    `switch` whose table was not read is recorded as such. 8 is the revision of a change that was made at the
-#    same time.
+# 9 (2026-12-30): `bb.succ` holds the cases of a jump table in table order, read from the image (RM4-1), and
+#    how many of them are certain. A `switch` whose table was not read is recorded as such. 8 is the revision
+#    of a change that was made at the same time.
 INGEST_REVISION = 9
 INS_VERSION = 'ins/1'
 DB_NAME = 'ir.sqlite3'

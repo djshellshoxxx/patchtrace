@@ -211,13 +211,13 @@ _UNCOVERED_TEXT = {
                          'the same code and data in both builds.',
     'uncovered-differs': 'They differ between the builds.',
     'uncovered-unread': 'They could not be read in full, so they were not compared.'}
-_SWITCH_TEXT = ('This function has an indirect jump, such as a switch, whose targets could not be compared. '
-                'It may lead to other code in the newer build.')
+_SWITCH_TEXT = ('This function has an indirect jump, such as a switch, whose targets could not all be '
+                'compared. It may lead to other code in the newer build.')
 
 
 def row_limitations(facts: ChangeFacts | None) -> list[str]:
     """What the facts of one row do not cover, as sentences (05 s2.5): the .pdata bytes outside the analysed
-    body, and the cases of a `switch` that could not be compared."""
+    body, and the cases of a `switch` that could not all be compared."""
     slugs = facts.limits_hit if facts else ()
     switch = [_SWITCH_TEXT] if 'switch-not-compared' in slugs else []
     sizes = dict(found.groups() for slug in slugs if (found := _UNCOVERED.fullmatch(slug)))

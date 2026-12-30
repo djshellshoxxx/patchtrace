@@ -52,7 +52,7 @@ READERS = tuple(
     function(TEXT + at, [('load_g', 'EAX', DATA_RVA + 0x700), last, ('ret',)], name=name, sym={})
     for at, name, last in ((0x200, 'reads', ('inc', 'EAX')), (0x220, 'adds', ('add_ri', 'EAX', 3)))
 )
-NOT_COMPARED = 'This function has an indirect jump, such as a switch, whose targets could not be compared.'
+NOT_COMPARED = 'whose targets could not all be compared. It may lead to other code in the newer build.'
 
 
 def dispatch(form: str, table: int = DATA_RVA) -> list:
@@ -666,6 +666,12 @@ def test_many_jumps_over_a_long_table_stay_cheap(tmp_path):
         '[[2,3],{"other":[]}]',
         '[{"tables":[]},[2,3]]',
         '[[2,3],{"tables":[[true]]}]',
+        '[[2,3],{"tables":[[2,3]]}]',
+        '[[2,3],{"tables":[[2,3]],"sure":[]}]',
+        '[[2,3],{"tables":[[2,3]],"sure":[3]}]',
+        '[[2,3],{"tables":[[2,3]],"sure":[-1]}]',
+        '[[2,3],{"tables":[[2,3]],"sure":[true]}]',
+        '[[2,3],{"tables":[[2,3]],"sure":5}]',
     ],
 )
 def test_a_damaged_table_is_a_named_error(tmp_path, succ):
