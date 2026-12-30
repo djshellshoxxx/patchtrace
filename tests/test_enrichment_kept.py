@@ -9,6 +9,7 @@ import pytest
 
 from patchtrace.enrichment import identity, pipeline, views
 from patchtrace.enrichment.contracts import EnrichmentError, RankingConfig
+from patchtrace.enrichment.inputs import KeptInputs, guard_for
 from patchtrace.enrichment.ranking import config_digest
 from patchtrace.enrichment.storage import EnrichmentStore
 from patchtrace.models import AnalysisRun, FunctionMatch, FunctionRecord
@@ -166,6 +167,59 @@ def test_reading_after_random_edits_equals_a_first_read(service, seed):
         entry = store.entries('pipeline', pipeline.guard_for(service.project))
         assert any(not e.stale for e in entry) == (got[0] is not None)
     assert outcomes == {True, False}
+
+
+@pytest.mark.parametrize('seed', range(4))
+def test_the_kept_digest_parts_follow_every_field_that_the_digest_reads(service, seed):
+    """Any field of any function on either side, the runs and the files, whether an edit of today changes it or
+    not: a field that `_inputs` leaves out would answer for a project that is no longer the same."""
+    grow(service, 6)
+    rnd = random.Random(seed)
+    project, kept, answers, refused = service.project, KeptInputs(), set(), 0
+    run = next(r for r in project.runs if r.status == 'completed' and r.raw_sha256)
+
+    def ask(read):
+        try:
+            return read(project)
+        except EnrichmentError as exc:
+            return str(exc)
+
+    whole = project
+    for step in range(120):
+        # a match that was refused is put right in the next step, or every later answer would be a refusal
+        project = whole if isinstance(ask(guard_for), str) else project
+        whole, matches = project, list(project.matches)
+        index = rnd.randrange(len(matches))
+        kind = rnd.choice(['function'] * 5 + ['match', 'order', 'run', 'artifact'])
+        if kind == 'function':
+            side = rnd.choice(['older', 'newer'])
+            function = getattr(matches[index], side)[0]
+            owner = next(a.id for a in project.artifacts if a.side == side)
+            field, value = rnd.choice([
+                ('name', rnd.choice(NAMES)), ('address', rnd.choice([None, '10', '20'])),
+                ('code', rnd.choice(CODE)), ('run_id', rnd.choice([run.id] * 4 + ['other'])),
+                ('artifact_id', rnd.choice([owner] * 4 + ['other']))])
+            matches[index] = matches[index].model_copy(
+                update={side: [function.model_copy(update={field: value})]})
+        elif kind == 'match':
+            matches[index] = matches[index].model_copy(update=rnd.choice([
+                {'quality': rnd.choice('qr')}, {'manual': not matches[index].manual},
+                {'category': rnd.choice(['modified', 'added'])}, {'id': f'other-{step}'}]))
+        elif kind == 'order':
+            rnd.shuffle(matches)
+        elif kind == 'run':
+            project = project.model_copy(update={'runs': [
+                r.model_copy(update={'raw_sha256': rnd.choice('ab') * 64}) if r.id == run.id else r
+                for r in project.runs]})
+        else:
+            project = project.model_copy(update={'artifacts': [
+                a.model_copy(update={'sha256': rnd.choice('cd') * 64}) for a in project.artifacts]})
+        project = project.model_copy(update={'matches': matches})
+        answer = ask(kept.guard)
+        assert answer == ask(guard_for), (step, kind)
+        answers.add(str(answer))
+        refused += isinstance(answer, str)
+    assert len(answers) > 30 and 0 < refused < 60
 
 
 def test_a_replaced_or_damaged_row_is_not_answered_from_memory(service):
