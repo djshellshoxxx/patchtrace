@@ -202,7 +202,8 @@ def test_a_replaced_string_is_marked_without_a_stored_delta(publish, monkeypatch
     monkeypatch.setattr(pair_text, 'records_for', lambda _vm, _rows: {row.row_id: bare})
     channel = source(vm, row).disassembly
     assert marked(channel.pair) == [[('LEA RCX,[0x180000f00] ; "value too long"', 'LEA RCX,[0x180000f00] ; "value rejected"')]]
-    assert channel.notes == (pair_text.OMITTED.format(count=3),)
+    # nothing says either that both calls of 0x1300, where only the older build has a function, reach the same one
+    assert channel.notes == (pair_text.NOT_CONFIRMED.format(count=1), pair_text.OMITTED.format(count=3))
 
 
 HOSTILE_STRINGS = {
@@ -699,6 +700,10 @@ def signed(at=0x1a00, name='check_signature', **more):
     return function(at, [('xor_rr', 'EAX', 'EAX'), ('push', 'RDI'), ('pop', 'RDI'), ('ret',)], name=name, **more)
 
 
+def third(at=0x1a00, name='check_third', **more):
+    return function(at, [('mov_ri', 'ECX', 0x99), ('push', 'RBX'), ('pop', 'RBX'), ('ret',)], name=name, **more)
+
+
 def nameless(build, at=0x1a00):
     return build(at, f'FUN_18000{at:x}', name_src='DEFAULT')
 
@@ -957,15 +962,17 @@ def test_a_replaced_callee_that_the_facts_list_beside_another_one_is_marked_and_
     assert channel.notes == ()
 
 
-def through(callee):
-    """A function with one call through the slot 0xe00: an import, or a pointer to `callee` (None: to a place that
-    nothing shows)."""
-    name = 'kernel32.dll!lstrcpyA'
-    found = function(0x1b00, [('call_iat', 0xe00, name), ('push', 'RSI'), ('pop', 'RSI'), ('ret',)], name='through')
-    if callee == name:
-        return found
-    pointer = json.loads(json.dumps(found).replace(f'"ext:{name}"', '"rva:3584"'))
-    return {**pointer, 'calls': [[site, callee, None, kind] for site, _target, _key, kind in found['calls']]}
+def through(*callees, more=()):
+    """A function with one call through each of the slots from 0xe00 on: an import, or a pointer to a function (None:
+    to a place that nothing shows)."""
+    keys = [callee if isinstance(callee, str) else f'slot!{k}' for k, callee in enumerate(callees)]
+    code = [item for k, key in enumerate(keys) for item in (('call_iat', 0xe00 + 8 * k, key), ('push', 'RSI'), ('pop', 'RSI'))]
+    text = json.dumps(function(0x1b00, [*code, *more, ('ret',)], name='through'))
+    for k in range(len(keys)):
+        text = text.replace(f'"ext:slot!{k}"', f'"rva:{0xe00 + 8 * k}"')
+    found = json.loads(text)
+    return {**found, 'calls': [[site, *((None, callee) if isinstance(callee, str) else (callee, None)), kind]
+                               for (site, _target, _key, kind), callee in zip(found['calls'], callees, strict=True)]}
 
 
 @pytest.mark.parametrize('build', [lambda fn, at: fn(at), nameless], ids=['names', 'no-names'])
@@ -982,6 +989,64 @@ def test_a_call_through_one_slot_that_the_facts_list_with_two_callees_is_marked(
     channel = source(vm, row_named(vm, 'through')).disassembly
     assert marked(channel.pair) == [[tuple(slot(0, f' ; {names.get(word, word)}') for word in words)]]
     assert channel.notes == ()
+
+
+@pytest.mark.parametrize('build', [lambda fn, at: fn(at), nameless], ids=['names', 'no-names'])
+@pytest.mark.parametrize('known', [0x1a00, 'kernel32.dll!lstrcpyA'], ids=['function', 'import'])
+def test_two_calls_that_trade_an_unknown_callee_are_counted(publish, known, build):
+    """The first slot leads to the callee in one build and to an unknown place in the other one, and the second slot
+    does the reverse. The two changes even out in the callees that the facts compare, so they list none."""
+    vm, source = publish([('ret',)], [('ret',)],
+                         old_more=(build(legacy, 0x1a00), through(known, None, more=[added(1)])),
+                         new_more=(build(legacy, 0x1a00), through(None, known, more=[added(2)])))
+    assert callees_of(vm, 'through') == []
+    channel = source(vm, row_named(vm, 'through')).disassembly
+    assert marked(channel.pair) == [EDIT] and channel.notes == (pair_text.NOT_CONFIRMED.format(count=2),)
+
+
+def test_calls_of_an_address_where_only_one_build_has_a_function_are_counted(publish):
+    """The function moved from one of the two addresses to the other one, and both builds call both of them."""
+    old, new = ([('call', 0x1a00), ('push', 'RSI'), ('call', 0x1a40), added(value), ('ret',)] for value in (1, 2))
+    vm, source = publish(old, new, old_more=(legacy(),), new_more=(legacy(0x1a40),))
+    assert callees_of(vm) == []
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [EDIT] and channel.notes == (pair_text.NOT_CONFIRMED.format(count=2),)
+
+
+@pytest.mark.parametrize(('new', 'count'), [
+    ((legacy(), signed(0x1a10)), 0), ((legacy(0x1a10), signed()), 0),
+    ((legacy(), nameless(third, 0x1a10)), 1), ((nameless(third), signed(0x1a10)), 1)],
+    ids=['same', 'changed-places', 'second-replaced', 'first-replaced'])
+def test_a_site_with_several_callees_is_counted_when_one_of_them_is_not_confirmed(publish, monkeypatch, new, count):
+    """The facts of the row are not there. Which of the callees one side has beside which one does not matter."""
+    vm, source = publish([('ret',)], [('ret',)],
+                         old_more=(legacy(), signed(0x1a10), two_callees([('call', 0x1a00), added(1), ('ret',)])),
+                         new_more=(*new, two_callees([('call', 0x1a00), added(2), ('ret',)])))
+    row = row_named(vm, 'twice')
+    bare = SimpleNamespace(match=records_for(vm, [row])[row.row_id].match, facts=None)
+    monkeypatch.setattr(pair_text, 'records_for', lambda _vm, _rows: {row.row_id: bare})
+    channel = source(vm, row).disassembly
+    assert marked(channel.pair) == [EDIT]
+    assert channel.notes == (pair_text.NOT_CONFIRMED.format(count=1),) * count
+
+
+def test_a_call_of_nothing_known_is_not_counted_as_one_of_a_function(publish):
+    old, new = ([('call_reg', 'RAX'), ('push', 'RSI'), ('call', 0x1a40), added(value), ('ret',)] for value in (1, 2))
+    channel = pane_of(publish, old, new)
+    assert marked(channel.pair) == [EDIT] and channel.notes == ()
+
+
+@pytest.mark.parametrize('turned', [False, True], ids=['place-then-function', 'function-then-place'])
+def test_an_address_in_the_function_that_is_another_function_in_the_other_build_is_counted(publish, turned):
+    """The code at the end of `stay` is gone, and a function starts where it was."""
+    tail = [('mov_ri', 'ECX', 0x77), ('add_ri', 'ECX', 3), ('ret',)]
+    head = [('lea_g', 'RCX', 0x190d), ('call', 0x1a80), ('ret',)]
+    whole, short_one = (head + tail, ()), (head, (signed(0x190d, 'other'),))
+    (old, old_more), (new, new_more) = (short_one, whole) if turned else (whole, short_one)
+    channel = pane_of(publish, old, new, old_more=(*old_more, HANDLER), new_more=(*new_more, HANDLER))
+    gone = [('MOV ECX,0x77', ''), ('ADD ECX,0x3', ''), ('RET', '')]
+    assert marked(channel.pair) == [[row[::-1] for row in gone] if turned else gone]
+    assert channel.notes == (pair_text.NOT_CONFIRMED.format(count=1),)
 
 
 def test_a_part_with_too_many_lines_to_compare_is_named(publish, monkeypatch):
