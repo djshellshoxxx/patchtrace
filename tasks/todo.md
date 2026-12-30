@@ -25,17 +25,16 @@
   (CG-3, CG-4); stored Diaphora rows that a run cannot use are named (DIA-1).
 - [x] Tier R: the nightly smoke run and the noise run no longer share a concurrency group; a late noise run cancelled the smoke
   run on 2026-12-28 and 2026-12-30 (`known-answer-corpus.md` s13).
-- [ ] MSVC C++ handler data (`__CxxFrameHandler3`/`4`): the contents are not compared, so a change of a `try` range alone can
-  still be proved unchanged. The spec names this limit.
+- [x] MSVC C++ handler data (`__CxxFrameHandler3`/`4`) are compared, with the cleanups and destructors that they name
+  (`05-fusion-and-noise.md` s2.5).
 - [ ] Record a real Ghidra extraction of a `__try`/`__except` binary and of an MSVC jump table; the checks above use a stand-in.
 - [ ] Reads and writes of the window that are not a save can still fail with a locked project after 5 s while a very large
   history row is deleted on a very slow disk; measure this on Windows.
 - [x] Open panels no longer hold the window for seconds after an edit, the Calls panel keeps its function, and Export Write and
   a backup load the project on their worker (`ui.md`, "Panels after an edit").
-- [ ] A correction still takes 1.2 to 2.9 s at 10,000 pairs, most of it the save and one layout of all rows. The Unified panel
-  hashes both input files on the window thread at each load (0.2 to 0.35 s for two files of 60 MB).
-- [ ] A match review does not refresh the Calls panel, so its leads follow a review only at the next load; opening the Export
-  dialog still takes about 2.7 s at 10,000 pairs.
+- [ ] A correction still takes 1.2 to 2.9 s at 10,000 pairs, most of it the save and one layout of all rows.
+- [x] The Unified panel hashes its input files on a worker; the Calls panel and Search follow a match review; the Export dialog
+  reads its project files on a worker (`ui.md`, `report-export-contract-v2.md` A-16).
 - [ ] SPEC-50 7.6 asks for a report in 2 s; 10,000 pairs take 3 to 5 s per format.
 - [ ] `pilot/sources/snapshot.py` should state a rejected CVE once it has a production caller.
 - [ ] Windows: an interactive check of the export dialog, the backup cancel and the notes list.

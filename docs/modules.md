@@ -1,5 +1,33 @@
 # Module index
 
+## Exception tables, look-alike cleanups, reviews in the window and untrusted text (2026-12-31)
+
+- `unified/ir/cxxeh.py` (new, pure): the tables of the Microsoft C++ exception handlers, forms 3 (`FuncInfo`) and 4 (compressed), bounded; digests
+  of the tables, places, types and targets; `part_place` counts a place by `.pdata` part. `03-extraction.md` s12.6; ingest revision 10.
+  `tests/test_unified_cxx_tables.py`, `tests/test_unified_cxx_reader.py`, fixtures `tests/unified_cxx_builder.py`.
+- `unified/facts/samecode.py` (new, pure): `SameCode` compares two functions that no row pairs, with everything that they lead to
+  (`Side`, `Unwinding`; at most `MAX_NESTED` steps deep, `MAX_WORK` per run, `MAX_HELD` characters of documents).
+  `05-fusion-and-noise.md` s2.5; `tests/test_unified_same_code.py`.
+- `unified/facts/eh.py`: EH-EQ 3 compares these tables and the filters of scope records; `eh_evidence` gives the reason (`REASONS`,
+  sentences in `read_text.EH_REASON_TEXT`) why it is unknown. `tests/test_unified_eh_reasons.py`, `tests/test_unified_layout_eh.py`.
+- `unified/facts/fnview.py`: `Places` and `spans`, where an address lies in a function of several parts; datamap 6 uses them, and
+  `datamap.references` finds the addresses and callees without a reference row.
+- `output_file.py` (new, pure): writes one file completely or not at all and never replaces a different one unless told to
+  (`check_target`, `write_file`, `OutputRefused`); used by `correlate --save-snapshot`. `tests/test_enrichment_record_status.py`.
+- `hostile_text.is_hidden`, `escape_hidden`, `exact_text`: characters that show nothing are written out in the preview of the context that
+  a provider gets. `gui/tips.py` `literal_tip`, `safe_tip`, `apply_text_tip`, `plain_line`: text of analysed files is text in every
+  tooltip and accessible description; a source test refuses a raw `setToolTip` outside `gui/tips.py` and `gui/qt/labels.py`.
+  `gui/qt/layout.describe_toolbar_buttons` keeps the markup out of what a screen reader says.
+  `tests/test_ui_untrusted_markup.py`.
+- `netutil.declared_length`: an answer that ends before its announced size is refused (CSAF, CVE, KEV).
+- `corrections_exchange.plan_import(replace_reviews=)`: an import that would replace a differing review or conclusion is refused with its
+  names; `manual-corrections-exchange.md` rule 7.
+- `callgraph/panel_qt.match_reviewed`, `gui/qt/host.py`: the Calls panel and Search follow a match review without losing the tree, zoom
+  and call sites. `ui_export_v2.PendingSections`, `report2/adapters.stored_rows` and `capture_from_service`: the files behind the
+  Export dialog are read on its worker, from the state of the store that is shown. `unified/pipeline.capture_results` hashes the
+  input files on the worker of the Unified panel.
+- `gui/qt/table.py` `sort_current_column`: the Unified and Evidence tables sort from the keyboard (accessibility baseline, K8).
+
 ## Report privacy, note identity, PE corrections, saves and strings (2026-12-30)
 
 - `path_redaction.py` (new, pure): where a local path starts and ends in free text, for both report profiles;
@@ -519,7 +547,7 @@ S2 notes (for S0b, S1, S5 and the integration owner):
 | unified GZF retention | src/patchtrace/unified/extract/retain.py, `backend.py` seam (7 lines) | `BackendConfig.retain_gzf` (default off): moves the two Ghidriff GZFs into `runs/<id>/unified/gzf/` before scratch removal, hashes recorded, never fails the run | limits; backend imports it lazily | tests/test_unified_retain_gzf.py; real Ghidriff run in live-unified |
 | unified IR ingest | src/patchtrace/unified/ir/{records,ingest,operands,features,ins,cfg,mdindex}.py | strict hostile-input parse of the extractor JSONL, operand typing with located fields, `norm/1` keys, instruction blobs, loops, BinDiff-style MD index (Apache-2.0 attribution) -> read-only sidecar SQLite | contracts, limits, schema | tests/test_unified_ir_{operands,graph,records,ingest}.py; recorded real fixtures in tests/fixtures/unified/ |
 | unified IR read side | src/patchtrace/unified/ir/{schema,reader,place}.py | hardened read-only SQLite (authorizer, immutable), bounded blob decoders, content digest, verified columnar reader, content-addressed placement | contracts, limits, ingestion | tests/test_unified_ir_reader.py |
-| unified PE tables | src/patchtrace/unified/ir/pe_tables.py | sections, `.pdata` primaries and chunks with padding-tolerant extent confirmation, EH signature, DIR64 relocations, caps; hostile tables degrade, never fail | artifact_bytes, pe_overview | tests/test_unified_ir_pe_tables.py |
+| unified PE tables | src/patchtrace/unified/ir/pe_tables.py, ir/cxxeh.py, ir/lsda.py | sections, `.pdata` primaries and chunks with padding-tolerant extent confirmation, EH signature with the exception tables of C, C++ and GCC/LLVM handlers, DIR64 relocations, caps; hostile tables degrade, never fail | artifact_bytes, pe_overview | tests/test_unified_ir_pe_tables.py |
 | unified packaging | tools/pyinstaller_hooks/hook-patchtrace.unified.extract.py, third_party/notices/bindiff-v8-aecc14d/, tools/build_{windows,linux}.py, tools/frozen_smoke.py | extractor script as a frozen data file, BinDiff notice gates, frozen-smoke U1 / U2 | PyInstaller | tests/test_unified_packaging.py; frozen probe on Linux (docs/qa.md) |
 | unified live acceptance | tools/live_unified_check.py, .github/workflows/live-unified.yml | determinism, gzf == analyze, Ghidriff retention, Ghidra hasher classes, cross-OS digests, fixture recorder | runner, ir, backend | tests/test_unified_live_tool.py; the workflow itself |
 ### [K1:kbcorrelation-sources] KB-CVE correlator K1: CVRF/CSAF edges, scope, index, import and plan verbs (2026-10-14)
@@ -1054,7 +1082,7 @@ F6b notes: `setMinimumRenderSize` is a `QGraphicsScene` method, set on every new
 | DATA-MAP/1 | facts/datamap.py | `TargetMap`: votes of matched A/M pairs with equal `h1` (L-40), `function_state` (rows, import keys, thunk collapse, rule iv), `data_state` (strings, header region, bidirectional consensus with >= 2 voters, conflict, region shift), `data_token` labels for canon/1, identical-artifact mode; answers `mapped` / `unmapped` / `conflict` / `string` | ir.reader, limits | tests/test_unified_datamap.py |
 | operand classifier C2 | facts/operands.py | every operand of every aligned pair, also with equal masked bytes (R-01): address operands through `TargetMap` (`Consistency` counters), `constant`, `frame` (R-14), `struct-offset`, `register-only`, `data-ref`, `callee`, `string`, `comparison` (SETcc/CMOVcc), `call-added`/`call-removed`, `unknown`; `DeltaInfo` (the numbers MAT-ANCHOR needs) travels beside every delta | align, datamap | tests/test_unified_operands.py |
 | CFG logic | facts/layout.py | positional equality (COS-ADDR), polarity-preserving block bijection with the closed inversion table (COS-LAYOUT), added or removed JMP to the fall-through block, tail jumps judged as function targets, `cfg` / `condition` / `block-added` / `block-removed` deltas | align, datamap | tests/test_unified_layout_eh.py |
-| EH-EQ | facts/eh.py | `eh_state`: `absent` / `equal` / `differs` / `unavailable` over the normalised unwind signature, the handler (mapped or equal import key) and the scope records (filters function-relative, plain or mapped); truncated or unreadable `pdata` = `unavailable` | datamap | tests/test_unified_layout_eh.py, tests/test_unified_gu_mutants.py |
+| EH-EQ | facts/eh.py, facts/samecode.py | `eh_state` / `eh_evidence`: `absent` / `equal` / `differs` / `unavailable` with a reason, over the normalised unwind signature, the handler, the scope records with their filters, and the GCC/LLVM and Microsoft C++ exception tables; what those name corresponds by a row, as the same import or by the same-code rule; truncated or unreadable `pdata` and handler data that nothing read = `unavailable` | datamap, ir.cxxeh, ir.lsda | tests/test_unified_layout_eh.py, tests/test_unified_same_code.py, tests/test_unified_eh_reasons.py, tests/test_unified_gu_mutants.py |
 | IR channels | facts/irchannels.py | `IrSides` and `IrFacts.analyze(older_rva, newer_rva)` -> `IrPair`: C0, C1, C2, C3 (filter), C4 (callee leftovers after mapping), C5 (all non-address constants and defined strings), deltas sorted by severity, `(mapped, unmapped, conflict)`, EH state, proof inputs, row flags | the modules above | tests/test_unified_ir_facts.py, tests/test_unified_operands.py |
 | MAT-ANCHOR | facts/anchors.py | `anchor_for(delta, info, inputs)`: the second channel of ANOTHER data group that shows the SAME change (calls via C4 / C6 / C8, numbers via the C6 literals, operators, mapped data tokens, string literals, block deltas via C3 counts or C8 flag G) | irchannels, pseudo | tests/test_unified_anchors.py |
 | trace argument | facts/trace.py | F17: a constant delta that loads an argument register consumed by a call to a tracing import (closed table, thunks resolved) -> hint `trace-arg` (ordering only) | datamap, operands | tests/test_unified_gu_mutants.py, tests/test_unified_verdict_ir.py |
