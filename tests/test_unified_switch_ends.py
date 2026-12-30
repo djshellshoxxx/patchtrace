@@ -190,11 +190,7 @@ def test_a_case_that_no_longer_leads_to_a_block_is_never_equal(tmp_path, form, p
     sides = [Side(tmp_path, f'side{stamp}', body, b'', stamp=stamp, data=data, others=READERS)
              for stamp, data in enumerate((old, new))]  # fmt: skip
     r = compare(tmp_path, *sides)
-    if form != 'rvas' and place == 'inside an instruction':  # six cases, all of them known
-        assert outcome(r) == ('review', None, ('cfg',), ())
-        assert '(entry 4 of its jump table: ' in r.facts.deltas[0].old
-    else:
-        assert_not_compared(r)
+    assert_not_compared(r)
 
 
 # --- the table of bytes -------------------------------------------------------------------------------------

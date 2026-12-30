@@ -3,12 +3,12 @@
 The extractor lists the successors of a block sorted by address. The edges of a computed jump therefore say
 which blocks it reaches, not which case reaches which block; the image holds that in the jump table. A table
 is read only with evidence from the analysed code: an operand of the function names its address, and the
-values from there on, in one of the known forms, lead to exactly the targets of the jump. Its length comes
-from the comparison in front of the jump (`index_bound`). Without one it is known only in part where the table
-ends, and `Switch.sure` says how far. A jump without a readable table is reported as such, and what follows
-from that is the rule of 05 s2.5. For a jump whose targets the extractor does not know, `leads` says where the
-tables of the function go; ingest tells from that whether one is a jump table or an array of function
-pointers."""
+values from there on, in one of the known forms, lead to exactly the targets of the jump. The comparison in
+front of the jump (`index_bound`) says how many entries it has at most, and the start of the next table of the
+image (`settle`) where it ends at the latest. `Switch.sure` says how many of its entries are certain. A jump
+without a readable table is reported as such, and what follows from that is the rule of 05 s2.5. For a jump
+whose targets the extractor does not know, `leads` says where the tables of the function go; ingest tells from
+that whether one is a jump table or an array of function pointers."""
 
 from __future__ import annotations
 
@@ -38,6 +38,19 @@ OFFSETS, RVAS, ADDRESSES = range(3)  # the forms of an entry
 Read = Callable[[int, int], bytes]  # (rva, length) -> as many of these bytes as the file holds
 
 
+class End(NamedTuple):
+    """What tells where a table ends. The table is the one that the number of a case selects from: a table of
+    bytes, if the switch has one."""
+
+    start: int
+    width: int  # of an entry
+    cases: int  # that were kept
+    targets: int  # how many cases at the beginning lead to targets of the jump
+    needed: int  # the length of the shortest beginning that leads to all targets of the jump
+    most: int  # what the code in front of the jump allows, more than a table can have when it does not tell
+    sure: int | None  # as in `Switch`
+
+
 class Lead(NamedTuple):
     """The code to which the beginning of a table leads: that of the first entry in each form with 4 bytes, or
     of the first entries when they are absolute addresses."""
@@ -49,15 +62,17 @@ class Lead(NamedTuple):
 class Switch(NamedTuple):
     """The computed jump at the end of block `ord`. `tables` holds the cases of every jump table it uses, in
     table order: the ordinal of a block of the function, or the negated RVA of a target outside it or inside a
-    block. Empty: no table was read. `sure` has an item for each table: None when the code in front bounds the
-    index, so the cases are complete; else how many of them are certain, and what follows can be other data.
-    `leads`: for a jump without known targets that reads its target from a table, where the tables of the
-    function lead; None when that could not be told."""
+    block. Empty: no table was read. `sure` has an item for each table: None when the code in front allows
+    exactly these cases; else how many of them are certain, and what follows can be other data. `ends` has the
+    evidence for that, and `starts` the addresses of the tables. `leads`: for a jump without known targets that
+    reads its target from a table, where the tables of the function lead; None when that could not be told."""
 
     ord: int
     tables: tuple[tuple[int, ...], ...]
     sure: tuple[int | None, ...] = ()
     leads: tuple[Lead, ...] | None = ()
+    ends: tuple[End, ...] = ()
+    starts: tuple[int, ...] = ()
 
 
 class TooMuch(Exception):
@@ -253,6 +268,15 @@ class _Finder:
             return selector, self.walk.bound(selector.at, selector.index)
         return None, self.walk.cases(read, table.width)
 
+    def values(self, table: _Table, jump: _Jump, limit: int, allowed: int) -> Iterator[int]:
+        """The RVAs to which the entries lead. An entry that the code allows ends the table when it leads to
+        no code: no compiler writes such a case. Any other entry already does when it leads neither to a
+        target of the jump nor into the function."""
+        for place, rva in enumerate(islice(self.entries(table.start, table.form), limit)):
+            if rva not in jump.targets and not self.own(rva) and (place >= allowed or not self.is_code(rva)):
+                return
+            yield rva
+
     def cases(
         self,
         jump: _Jump,
@@ -260,40 +284,45 @@ class _Finder:
         selector: ByteRead | None,
         count: int | None,
         starts: list[int],
-    ) -> tuple[tuple[tuple[int, ...], ...], tuple[int | None, ...]]:
-        """The targets by case and `Switch.sure` for the tables of one jump, both empty when they cannot be
-        told. `starts` are the addresses of all tables that the jumps of the function use."""
+    ) -> tuple[list[list[int]], list[End]]:
+        """The targets by case and the `End` of the tables of one jump, both empty when they cannot be told.
+        `starts` are the addresses of all tables that the jumps of the function use."""
         self.work.spend(sum(len(table.leads) for table in tables))
         shared = Counter(rva for table in tables for rva in table.leads)
-        out, sure = [], []
+        out, ends = [], []
         for table in tables:
-            values: list[int] = []
-            limit = min(room(starts, table.start, table.width), MAX_ENTRIES + 1)
-            for rva in islice(self.entries(table.start, table.form), limit):
-                if rva not in jump.targets and not self.own(rva):
-                    break
-                values.append(rva)
-            if selector is not None:
+            start, width, limit = table.start, table.width, room(starts, table.start, table.width)
+            if selector is None:
+                values = list(self.values(table, jump, limit, count or 0))
+            else:
                 # MSVC puts a table of bytes in front of the table of targets when many cases share a few
                 # targets: the byte of a case selects its entry.
-                start = self.names(selector.op)[0]
-                limit = min(room(starts, start, 1), MAX_ENTRIES + 1)
-                values = [values[value] for value in self.selected(start, limit, len(values))]
-            certain = cover(values, {rva for rva in table.leads if shared[rva] == 1})
-            if count is not None and len(values) < count <= limit:
-                return (), ()  # the code allows a case whose target cannot be told
-            if count is not None and (count == limit or certain is not None and count < limit):
-                # Targets that the extractor found beyond the bound are kept as doubtful cases.
-                end = max(count, certain or 0)
-                values, certain = values[:end], None if end == count else count
-            else:
-                certain = certain or 0
+                inner = list(self.values(table, jump, limit, 0 if count is None else limit))
+                start, width = self.names(selector.op)[0], 1
+                values = [inner[value] for value in self.selected(start, room(starts, start, 1), len(inner))]
+            alone = {rva for rva in table.leads if shared[rva] == 1}
+            needed = cover(values, alone)
+            if needed is None and selector is None:
+                # Another table begins in front of a target of this one. `settle` takes no more for certain
+                # than what lies in front of it, and what follows is compared all the same.
+                values = list(self.values(table, jump, MAX_ENTRIES + 1, count or 0))
+                needed = cover(values, alone)
+            if needed is None:
+                return [], []
+            targets = next((at for at, rva in enumerate(values) if rva not in jump.targets), len(values))
+            # Targets that the extractor found beyond the bound are kept as doubtful cases.
+            end = len(values) if count is None else max(count, needed)
+            sure = needed
+            if count is not None and targets >= count:
+                sure = None if end == count else count
+            values = values[:end]
             if not values or len(values) > MAX_ENTRIES:
-                return (), ()
+                return [], []
             self.work.spend(len(values))
-            out.append(tuple(values))
-            sure.append(certain)
-        return tuple(out), tuple(sure)
+            out.append(values)
+            most = MAX_ENTRIES + 1 if count is None else count
+            ends.append(End(start, width, len(values), min(targets, len(values)), needed, most, sure))
+        return out, ends
 
     def selected(self, start: int, limit: int, size: int) -> list[int]:
         """The values of a table of bytes, up to the first one that selects none of `size` entries."""
@@ -323,11 +352,29 @@ class _Finder:
         return tuple(dict.fromkeys(Lead(absolute, rvas) for (_start, absolute), rvas in found.items()))
 
 
-def room(starts: list[int], start: int, width: int) -> int:
-    """How many entries fit in front of the next table of the function. Its entries can lead to the same
-    blocks. Nothing is lost, because every table here is compared for a jump of its own."""
+def room(starts: Sequence[int], start: int, width: int) -> int:
+    """How many entries fit in front of the next table, at most one more than a table can have. The entries of
+    that table can lead to the same blocks. Nothing is lost, because every table here is compared for a jump of
+    its own."""
     place = bisect_right(starts, start)
-    return MAX_ENTRIES + 1 if place == len(starts) else (starts[place] - start) // width
+    fit = MAX_ENTRIES + 1 if place == len(starts) else (starts[place] - start) // width
+    return min(fit, MAX_ENTRIES + 1)
+
+
+def settle(end: End, starts: Sequence[int], alone: bool) -> tuple[int, int | None]:
+    """(cases, certain cases) of a table when the tables of the whole image are known, which start at `starts`.
+    The compiler puts the tables of two functions one behind the other, so this one ends where the next one
+    begins, except when both need the same entry. Every entry in front of that is certain when all of them lead
+    to targets of the jump, and no other table could be meant (`alone`)."""
+    fit = room(starts, end.start, end.width)
+    if fit >= end.cases and end.sure is None or fit > end.cases:
+        return end.cases, end.sure
+    if fit == end.most:  # the code says the same, whatever targets the extractor listed
+        return fit, None
+    sure = fit if end.sure is None else min(fit, end.sure)
+    if end.sure is None or fit < end.needed:
+        return end.cases, sure
+    return fit, min(fit, end.most) if alone and fit <= end.targets else sure
 
 
 def cover(entries: Sequence[int], needed: set[int]) -> int | None:
@@ -380,15 +427,17 @@ def _recovered(finder: _Finder, jumps: list[_Jump]) -> tuple[list[Switch], set[i
     """The jumps with known targets, and the addresses of the tables that they use."""
     ordinal = {block.rva: number for number, block in enumerate(finder.record.blocks)}
     tables = {jump.ord: finder.tables(jump) for jump in jumps}
-    how = {
-        number: finder.index(found[0], read) if read else (None, None)
-        for number, (found, read) in tables.items()
-    }
-    used = {table.start for found, _read in tables.values() for table in found}
-    used |= {finder.names(selector.op)[0] for selector, _count in how.values() if selector is not None}
-    starts, out = sorted(used), []
+    how, uses = {}, {}
+    for number, (found, read) in tables.items():
+        selector, count = how[number] = finder.index(found[0], read) if read else (None, None)
+        uses[number] = [table.start for table in found]
+        if selector is not None:
+            uses[number].append(finder.names(selector.op)[0])
+    used, out = {start for starts in uses.values() for start in starts}, []
+    ordered = sorted(used)
     for jump in jumps:
-        cases, sure = finder.cases(jump, tables[jump.ord][0], *how[jump.ord], starts)
+        cases, ends = finder.cases(jump, tables[jump.ord][0], *how[jump.ord], ordered)
         places = tuple(tuple(ordinal.get(rva, -rva) for rva in table) for table in cases)
-        out.append(Switch(jump.ord, places, sure))
+        sure = tuple(end.sure for end in ends)
+        out.append(Switch(jump.ord, places, sure, (), tuple(ends), tuple(uses[jump.ord])))
     return out, used

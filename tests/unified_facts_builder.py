@@ -112,6 +112,10 @@ def e_sub_ri(rva, r, reg, value, wide=False):
     return _group1(rva, r, 0xE8, 'SUB', reg, value, wide)
 
 
+def e_and_ri(rva, r, reg, value, wide=False):
+    return _group1(rva, r, 0xE0, 'AND', reg, value, wide)
+
+
 def _rsp_adjust(rva, r, modrm, mnem, value):
     raw = bytes((0x48, 0x83, modrm)) + struct.pack('<b', value)
     return _insn(raw, 'f8fff800', [[OPT_REG, '00000700', [['reg', 'RSP']], []],
@@ -383,6 +387,7 @@ def e_lea_m(rva, r, reg, base, disp):
 
 ENCODERS = {
     'mov_rr': e_mov_rr, 'mov_ri': e_mov_ri, 'cmp_ri': e_cmp_ri, 'add_ri': e_add_ri, 'sub_ri': e_sub_ri,
+    'and_ri': e_and_ri,
     'sub_rsp': e_sub_rsp, 'add_rsp': e_add_rsp, 'test_rr': e_test_rr, 'xor_rr': e_xor_rr, 'nop': e_nop,
     'int3': e_int3, 'ret': e_ret, 'jcc': e_jcc, 'jcc_near': e_jcc_near, 'jmp': e_jmp, 'jmp_near': e_jmp_near,
     'call': e_call, 'tail_call': e_tail_call,

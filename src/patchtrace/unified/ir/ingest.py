@@ -12,7 +12,7 @@ import hashlib
 import json
 import os
 from bisect import bisect_right
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from operator import itemgetter
@@ -58,7 +58,7 @@ from .records import (
     parse_header,
     parse_json_line,
 )
-from .switches import Lead, Read, Switch, Work, switches
+from .switches import End, Lead, Read, Switch, Work, settle, switches
 
 FLUSH_EVERY = 500
 MAX_WARNINGS = 64
@@ -161,6 +161,9 @@ class _Tables:
         # (fid, entry of the function, `Switch.leads`, blocks) of the jumps without known targets, until all
         # functions are known
         self.open_jumps: list[tuple[int, int, tuple[Lead, ...] | None, list[int]]] = []
+        # (fid, block, the evidence for the end of its tables), until the tables of all functions are known
+        self.table_ends: list[tuple[int, int, tuple[End, ...]]] = []
+        self.table_starts: set[int] = set()
         self.table_work = Work()
         self.mnemonics: set[str] = set()
         self.rva_to_fid: dict[int, int] = {}
@@ -334,6 +337,8 @@ def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, t
         record, rvas, pe.prefix_loader, pe.image_base, lambda rva: pe.section_of(rva) is not None,
         pe.is_executable, lambda rva: _belongs(record, pe, rva), tables.table_work)
     cases = {item.ord: item for item in found if item.leads == ()}
+    tables.table_ends += [(fid, item.ord, item.ends) for item in found if item.ends]
+    tables.table_starts.update(rva for item in found for rva in item.starts)
     unknown = [item for item in found if item.leads != ()]
     if unknown:                             # `leads` are those of the function
         tables.open_jumps.append((fid, record.rva, unknown[0].leads, [item.ord for item in unknown]))
@@ -492,6 +497,16 @@ def _check_footer(footer, tables: _Tables) -> None:
                            reason='footer-mismatch')
 
 
+def _settled_tables(tables: _Tables) -> Iterator[tuple[int, int, list[tuple[int, int | None]]]]:
+    """(fid, block, `settle` for each of its tables) of the switches whose tables end earlier, or are certain for
+    longer, now that the tables of all functions are known (03 s12.10)."""
+    starts = sorted(tables.table_starts)
+    for fid, number, ends in tables.table_ends:
+        settled = [settle(end, starts, len(ends) == 1) for end in ends]
+        if settled != [(end.cases, end.sure) for end in ends]:
+            yield fid, number, settled
+
+
 def _unrecovered_switches(tables: _Tables, pe: PeView) -> Iterator[tuple[int, int]]:
     """(fid, block) of the jumps without known targets that a jump table feeds (03 s12.10)."""
     entries = sorted(tables.rva_to_fid)
@@ -515,13 +530,25 @@ def _is_jump_table(lead: Lead, entry: int, entries: list[int], tables: _Tables, 
     return any(rva not in tables.rva_to_fid or inside(rva) for rva in lead.rvas)
 
 
+def _successors(connection, place: Sequence[int]) -> list:
+    (succ,) = connection.execute('SELECT succ FROM bb WHERE fid=? AND ord=?', tuple(place)).fetchone()
+    return json.loads(succ)
+
+
+def _store_tables(connection, place: Sequence[int], edges: list, cases: list, sure: list) -> None:
+    succ = json.dumps([*edges, {'tables': cases, 'sure': sure}], separators=(',', ':'))
+    connection.execute('UPDATE bb SET succ=? WHERE fid=? AND ord=?', (succ, *place))
+
+
 def _finish(connection, db_path: Path, header, expect: ExpectedSide, tables: _Tables, limits: UnifiedLimits, footer,
             created_utc: str | None) -> IrBuildResult:
     tables.flush()
+    for *place, settled in _settled_tables(tables):
+        *edges, found = _successors(connection, place)
+        cases = [table[:length] for table, (length, _sure) in zip(found['tables'], settled, strict=True)]
+        _store_tables(connection, place, edges, cases, [sure for _length, sure in settled])
     for place in _unrecovered_switches(tables, expect.pe):
-        (succ,) = connection.execute('SELECT succ FROM bb WHERE fid=? AND ord=?', place).fetchone()
-        succ = json.dumps([*json.loads(succ), {'tables': [], 'sure': []}], separators=(',', ':'))
-        connection.execute('UPDATE bb SET succ=? WHERE fid=? AND ord=?', (succ, *place))
+        _store_tables(connection, place, _successors(connection, place), [], [])
     resolved = []
     for fid, site, target, key, kind in tables.calls:
         callee = tables.rva_to_fid.get(target) if target is not None else None
