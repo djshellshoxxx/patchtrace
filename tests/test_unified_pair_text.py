@@ -21,8 +21,10 @@ from unified_wire_support import new_functions, old_functions, place, place_pair
 
 from patchtrace.gui.pair_text import align_pair
 from patchtrace.unified import pair_text, pipeline, store
-from patchtrace.unified.contracts import SideRef
+from patchtrace.unified.contracts import Delta, SideRef
+from patchtrace.unified.facts import irchannels
 from patchtrace.unified.ir import reader as ir_reader
+from patchtrace.unified.limits import DEFAULT_LIMITS
 from patchtrace.unified.pair_text import DECOMPILED, DISASSEMBLY, RowCodeSource
 from patchtrace.unified.pipeline import UnifiedOptions
 from patchtrace.unified.read_model import load_unified, records_for, request_from_service
@@ -326,6 +328,61 @@ def test_a_string_that_only_one_build_refers_to_is_named_on_that_side(publish):
     assert marked(pair) == [[('LEA RCX,[0x180001f00]', 'LEA RCX,[0x180001f00] ; "only here"')]]
 
 
+def cases(*values):
+    """`cmp`, a branch over one `mov` and the target block, once for every value: many blocks, all of them alike."""
+    items = []
+    for k, value in enumerate(values):
+        items += [('cmp_ri', 'ECX', k + 1), ('jcc', 'Z', f'l{k}'), ('mov_ri', 'EAX', value), ('label', f'l{k}')]
+    return [*items, ('ret',)]
+
+
+@pytest.fixture
+def capped_facts(monkeypatch):
+    """The facts of every function over three instructions come from the capped alignment (L-27), as over 20,000 ones."""
+    real, limits = irchannels.align, dataclasses.replace(DEFAULT_LIMITS, l27_align_instructions=3)
+    monkeypatch.setattr(irchannels, 'align', lambda old, new, **kw: real(old, new, **{**kw, 'limits': limits}))
+
+
+def test_a_block_that_the_facts_could_not_pair_marks_no_line_that_has_a_partner(publish, monkeypatch, capped_facts):
+    """Above L-27 the facts pair no block and list every one as added and removed; one constant is another one."""
+    vm, source = publish(cases(1, 2, 3, 4), cases(1, 2, 3, 5))
+    facts = facts_of(vm, 'stay')
+    assert 'align-cap' in facts.limits_hit and {d.cls for d in facts.deltas} >= {'block-added', 'block-removed'}
+    pair = source(vm, row_named(vm, 'stay')).disassembly.pair
+    assert marked(pair) == [[('MOV EAX,0x4', 'MOV EAX,0x5')]]
+    monkeypatch.setattr(pair_text, 'MAX_LINES', 9)                              # the constant lies below the cut
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert channel.pair.hunks == () and channel.unmarked == pair_text.NO_MARKS
+    assert not any(note.startswith(pair_text.SAME_TEXT[:20]) for note in channel.notes)
+    assert pair_text.FACTS_CAPPED in channel.notes
+
+
+def test_equal_lines_are_not_marked_when_the_builds_split_them_into_other_blocks(publish):
+    """The alignment pairs one block with the first of two; every instruction still reads the same line by line."""
+    items = [('mov_ri', 'EAX', 1), ('push', 'RSI'), ('mov_ri', 'EDX', 1), ('pop', 'RSI'), ('ret',)]
+    one = function(0x1a00, items, name='split')
+    size = one['ranges'][0][1]
+    two = function(0x1a00, items, name='split', blocks=[[0x1a00, 6, 2, [0x1a06], ['fall']], [0x1a06, size - 6, 3, [], []]])
+    vm, source = publish([('ret',)], [('ret',)], old_more=(one,), new_more=(two,))
+    assert {d.cls for d in facts_of(vm, 'split').deltas} == {'block-added', 'cfg', 'unknown'}
+    channel = source(vm, row_named(vm, 'split')).disassembly
+    assert channel.pair.hunks == () and channel.unmarked == pair_text.NO_MARKS
+    assert channel.notes == (pair_text.NOT_SHOWN_EQUAL,)
+
+
+def test_a_change_that_the_facts_pair_with_another_line_marks_no_equal_pair(publish, monkeypatch):
+    """In a cut function the pane pairs by position. A delta between two other lines is about neither of its rows."""
+    same = [('mov_ri', 'EAX', 1), ('push', 'RSI'), ('mov_ri', 'EAX', 2), ('pop', 'RSI'), ('ret',)]
+    monkeypatch.setattr(pair_text, 'MAX_LINES', 4)
+    vm, source = publish(same, [*same[:-1], ('nop',), ('ret',)])
+    row = row_named(vm, 'stay')
+    record = records_for(vm, [row])[row.row_id]
+    delta = Delta(cls='constant', channel='C2', older_rva=0x1900, newer_rva=0x1906, old='MOV EAX,0x1', new='MOV EAX,0x2')
+    other = SimpleNamespace(match=record.match, facts=record.facts.model_copy(update={'verdict': 'review', 'deltas': (delta,)}))
+    monkeypatch.setattr(pair_text, 'records_for', lambda _vm, _rows: {row.row_id: other})
+    assert [h for h in marked(source(vm, row).disassembly.pair) if any('MOV' in line for pair in h for line in pair)] == []
+
+
 @pytest.mark.parametrize('lines', [3, 4000])
 def test_the_instructions_of_a_side_are_decoded_once_and_only_the_shown_ones(publish, monkeypatch, lines):
     """Decoding is what opening a long function costs."""
@@ -339,6 +396,23 @@ def test_the_instructions_of_a_side_are_decoded_once_and_only_the_shown_ones(pub
     channel = source(vm, row_named(vm, 'stay')).disassembly
     assert len(channel.pair.hunks) == 1
     assert built == {'decode_instructions': [min(lines, 4)] * 2, 'decode_text': [4, 4]}
+
+
+def test_a_long_function_marks_the_changed_line_and_not_the_whole_text(publish, monkeypatch):
+    monkeypatch.setattr(pair_text, 'MAX_LINES', 9)
+    vm, source = publish(cases(1, 2, 3, 4), cases(1, 7, 3, 4))
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [[('MOV EAX,0x2', 'MOV EAX,0x7')]] and channel.notes == (pair_text.NOT_ALIGNED,)
+    assert rows_of(channel.pair.older)[-1] == rows_of(channel.pair.newer)[-1] == '... 4 more instructions not shown'
+
+
+def test_a_long_function_pairs_the_equal_start_before_an_insertion_and_nothing_behind_it(publish, monkeypatch):
+    """Without an alignment nothing says which later line belongs to which, also when a text occurs on both sides."""
+    monkeypatch.setattr(pair_text, 'MAX_LINES', 9)
+    old = cases(1, 2, 3, 4)
+    vm, source = publish(old, [*old[:5], ('push', 'RSI'), *old[5:]])
+    (hunk,) = source(vm, row_named(vm, 'stay')).disassembly.pair.hunks
+    assert (hunk.start, hunk.operation) == (4, 'replace')               # `PUSH RSI` moved the branch in front of it too
 
 
 def test_a_one_sided_row_shows_its_code_against_an_honest_message(world):
@@ -392,7 +466,7 @@ def test_a_long_function_is_cut_and_the_pair_is_not_aligned(world, monkeypatch):
     channel = source(vm, row_named(vm, 'get_version')).disassembly
     older = rows_of(channel.pair.older)
     assert older[-1].startswith('... ') and len(older) == 4
-    assert channel.notes == (pair_text.NOT_ALIGNED,) and [h.length for h in channel.pair.hunks] == [4]
+    assert channel.notes == (pair_text.NOT_ALIGNED,) and [h.length for h in channel.pair.hunks] == [1]
 
 
 def test_readers_are_cached_per_ir_key_and_closed(world):

@@ -5,9 +5,10 @@ Two channels per row, each an aligned `PairText` with one provenance line per si
 - `decompiled`: the C text of the on-demand decompile (S3b), when the result carries the part `decomp.jsonl.gz`;
   lines are `{side, rva, status, code}`, the part is checked against its manifest digest before any line is used.
 - `disassembly`: the Ghidra-produced instruction text (`ins.txt`) of the stored ProgramIR, one line per instruction with
-  its RVA; the gaps come from the stored-IR alignment of `facts/align.py`, not from a text diff. A pair of lines is
-  marked when its text differs or the change facts of the row list a change there; two strings (or two targets) that the
-  instruction text cannot tell apart are named behind it, in the words of the facts.
+  its RVA; the gaps come from the stored-IR alignment of `facts/align.py`, not from a text diff (a function that is too
+  long to align is paired by position). A pair of lines is marked when its text differs or the change facts of the row
+  list a change there; two strings (or two targets) that the instruction text cannot tell apart are named behind it, in
+  the words of the facts.
 
 Nothing is fabricated: a side without a function, a function the IR does not hold, a sidecar without text, a failed
 decompile and a result without decompiled text each say so. The readers are opened lazily, kept per IR key until
@@ -30,7 +31,7 @@ from .contracts import ChangeFacts, Delta, IrRef, SideRef, strip_unsafe
 from .facts.align import align
 from .facts.fnview import FnView, view_of
 from .facts.operands import NOTE, short, string_notes, string_row
-from .ir.features import F_CALL, F_NOP, is_direct_branch
+from .ir.features import F_CALL, F_JUMP, F_NOP, is_direct_branch
 from .ir.place import ir_dir
 from .ir.reader import IrReader
 from .limits import UnifiedError
@@ -56,7 +57,9 @@ NOT_ALIGNED = 'not aligned: a function is over 4,000 instructions or the IR has 
 NO_CHANGES, NO_MARKS = 'No changes', 'No marked changes'
 NOT_SHOWN_EQUAL = 'no line is marked, but the change facts do not show this row as unchanged'
 SAME_TEXT = 'lines marked although both sides read the same, because the change facts list a change there: {count}'
-OMITTED = 'changes of this row that are not stored, so a line that reads the same can be unmarked: {count}'
+OMITTED = 'entries of the change facts that are not stored, so a line that reads the same can be unmarked: {count}'
+FACTS_CAPPED = ('the change facts were not aligned in full (align-cap), so what they list as added or removed can be '
+                'unchanged')
 _DECOMP_KEYS = frozenset({'side', 'rva', 'status', 'code'})
 
 
@@ -188,40 +191,71 @@ def ir_opcodes(old: Sequence[str], new: Sequence[str], anchors: Sequence[tuple[i
     return ops
 
 
-def _line_of(view: FnView, delta: Delta, rva: int, text: str | None) -> int | None:
-    """The instruction that a delta at `rva` calls changed. A delta of the block graph lies at the start of its block
-    and quotes the branch that ends it. For a block that ends without one it quotes the first instruction, which
-    stands for the block and did not change: only a reference to code can be what a `cfg` delta is about."""
-    index = view.index_of.get(rva)
-    if index is None:
-        return None
+def _by_position(old: Sequence[str], new: Sequence[str]) -> list[tuple[int, int]]:
+    """Line k with line k, for instructions without an alignment: all of them when both sides have the same opcode at
+    every line, else the equal ones at the start and, when both sides have as many, at the end."""
+    size, even = min(len(old), len(new)), len(old) == len(new)
+    if even and all(a.partition(' ')[0] == b.partition(' ')[0] for a, b in zip(old, new, strict=True)):
+        return [(k, k) for k in range(size)]
+    start, end = next((k for k in range(size) if old[k] != new[k]), size), size
+    while even and end > start and old[end - 1] == new[end - 1]:
+        end -= 1
+    return [(k, k) for k in (*range(start), *range(end, size))]
+
+
+def _line_of(view: FnView, delta: Delta, rva: int | None, text: str | None) -> int | None:
+    """The shown instruction that one side of a C2 delta quotes. A delta of the block graph lies at the start of its
+    block and quotes the branch that ends it, or the first instruction of a block without one."""
+    index = None if rva is None else view.index_of.get(rva)
+    if index is None or delta.cls not in ('cfg', 'condition'):
+        return index
     block = view.block_of[index]
     end = view.terminator(block)
     if end is not None and view.blocks[block].rva == rva and text == short(view.text(end)):
-        index = end
+        return end
+    return index if text is not None and text.startswith(short(view.text(index))) else None     # else below the cut
+
+
+def _leads_somewhere(view: FnView, index: int) -> bool:
+    """A branch, or an instruction that refers to code: what a `cfg` delta can be about. The first instruction of a block
+    that ends without a branch only stands for its block."""
     insn = view.insns[index]
-    if delta.cls == 'cfg' and not is_direct_branch(insn.flow) and (insn.flags & F_CALL or not any(
-            row.kind == 'code' for opi in range(len(insn.ops)) for row in view.refs.get((index, opi), ()))):
-        return None
-    return index
+    return is_direct_branch(insn.flow) or bool(insn.flags & F_JUMP) or (not insn.flags & F_CALL and any(
+        row.kind == 'code' for opi in range(len(insn.ops)) for row in view.refs.get((index, opi), ())))
 
 
-def _listed(view: FnView, deltas: Iterable[Delta]) -> tuple[dict[int, str], set[int]]:
-    """What the deltas say about the instructions of one side: each instruction that C2 calls changed with the note
-    behind its text (or an empty string), and the instructions at which a string changed. C4 deltas lie at the entry of
-    the function and C5 constants at the first use of a value: neither names an instruction that changed."""
-    changed, strings = {}, set()
+def _lines_of(views: tuple[FnView, FnView], delta: Delta) -> tuple[int | None, ...]:
+    """The older and the newer line that a C2 delta is about, None where it has none or the line is not shown."""
+    lines = tuple(_line_of(view, delta, rva, text) for view, rva, text in zip(
+        views, (delta.older_rva, delta.newer_rva), (delta.old, delta.new), strict=True))
+    if delta.cls == 'cfg' and not any(k is not None and _leads_somewhere(v, k) for v, k in zip(views, lines, strict=True)):
+        return None, None
+    return lines
+
+
+def _listed(views: tuple[FnView, FnView], deltas: Iterable[Delta],
+            anchors: Iterable[tuple[int, int]]) -> tuple[tuple[dict[int, str], ...], tuple[set[int], ...]]:
+    """What the deltas say about the lines, per side: each line that C2 calls changed with the note behind its text (or
+    an empty string), and the lines at which a string changed. Two lines that stand side by side are changed when one
+    delta is about both. A line with a partner was neither added nor removed, whatever a delta about it alone says:
+    facts that could not pair a block (L-27) list it as added and removed. C4 deltas lie at the entry of the function
+    and C5 constants at the first use of a value: neither names an instruction that changed."""
+    said: tuple[dict[int, str], ...] = ({}, {})
+    strings: tuple[set[int], ...] = (set(), set())
+    partner = dict(anchors)
+    paired = partner.keys(), set(partner.values())
     for delta in deltas:
-        rva, text = (delta.older_rva, delta.old) if view.side == 'older' else (delta.newer_rva, delta.new)
-        index = None if rva is None else _line_of(view, delta, rva, text)
-        if index is None:
-            continue
-        if delta.cls == 'string':
-            strings.add(index)
-        if delta.channel == 'C2':
-            plain = short(view.text(index)) + NOTE
-            changed[index] = text[len(plain):] if text and text.startswith(plain) else changed.get(index, '')
-    return changed, strings
+        lines = _lines_of(views, delta)
+        together = None not in lines and partner.get(lines[0]) == lines[1]
+        for side, (view, index, text) in enumerate(zip(views, lines, (delta.old, delta.new), strict=True)):
+            if index is None:
+                continue
+            if delta.cls == 'string':
+                strings[side].add(index)
+            if delta.channel == 'C2' and (together or index not in paired[side]):
+                plain = short(view.text(index)) + NOTE
+                said[side][index] = text[len(plain):] if text and text.startswith(plain) else said[side].get(index, '')
+    return said, strings
 
 
 def _string_names(old: FnView, new: FnView, pairs: Iterable[tuple[int, int]],
@@ -481,37 +515,36 @@ class RowCodeSource:
     def _marked_pair(cls, older: _Side, newer: _Side, old: FnView | None, new: FnView | None,
                      facts: ChangeFacts | None, notes: list[str]) -> PairText:
         """Both functions side by side: the lines that differ and the lines at which the facts list a change."""
-        anchors = cls._anchors(None if older.cut else old, None if newer.cut else new, notes)
-        if anchors is None:
-            if older.keys[:older.count] != newer.keys[:newer.count]:
-                return align_pair(older.lines, newer.lines, [('replace', 0, len(older.lines), 0, len(newer.lines))])
-            anchors = [(k, k) for k in range(min(len(older.keys), len(newer.keys)))]
+        parts = older.keys[:older.count], newer.keys[:newer.count]
+        aligned = old is not None and new is not None and not older.cut and not newer.cut
+        if not aligned:
+            notes.append(NOT_ALIGNED)
+        # lines that all read the same belong together, also when the builds split them into other blocks
+        anchors = cls._anchors(old, new, notes) if aligned and parts[0] != parts[1] else _by_position(*parts)
+        pairs = [*anchors, (older.count, newer.count)] if older.cut and newer.cut else anchors
         if old is None or new is None:
-            return joined(align_pair(older.lines, newer.lines, ir_opcodes(older.keys, newer.keys, anchors)))
-        said, strings = zip(*(_listed(view, facts.deltas if facts is not None else ()) for view in (old, new)),
-                            strict=True)
-        names = _string_names(old, new, (pair for pair in anchors if pair[0] < older.count and pair[1] < newer.count), strings)
-        shown, changed, padding = [], [], []
-        for side, view, table, own in zip((older, newer), (old, new), said, names, strict=True):
-            here = {k: note for k, note in {**table, **own}.items() if k < side.count}      # the rest is not shown
-            shown.append(side.named({k: note for k, note in here.items() if note}))
-            changed.append(here.keys())
-            padding.append({k for k, insn in enumerate(view.insns[:side.count]) if insn.flags & F_NOP})
+            return joined(align_pair(older.lines, newer.lines, ir_opcodes(older.keys, newer.keys, pairs)))
+        views, deltas = (old, new), facts.deltas if facts is not None else ()
+        said, strings = _listed(views, deltas, anchors)
+        names = _string_names(old, new, anchors, strings)
+        shown = [side.named({k: note for k, note in {**table, **own}.items() if note})
+                 for side, table, own in zip((older, newer), said, names, strict=True)]
+        changed = tuple(table.keys() | own.keys() for table, own in zip(said, names, strict=True))
+        padding = tuple({k for k, insn in enumerate(view.insns) if insn.flags & F_NOP} for view in views)
+        opcodes = ir_opcodes(shown[0].keys, shown[1].keys, pairs, changed, padding)
         silent = sum(1 for i, j in anchors if (i in changed[0] or j in changed[1]) and shown[0].keys[i] == shown[1].keys[j])
         if silent:
             notes.append(SAME_TEXT.format(count=silent))
+        if facts is not None and 'align-cap' in facts.limits_hit:
+            notes.append(FACTS_CAPPED)
         if facts is not None and facts.deltas_omitted:
             notes.append(OMITTED.format(count=facts.deltas_omitted))
-        return joined(align_pair(shown[0].lines, shown[1].lines,
-                                 ir_opcodes(shown[0].keys, shown[1].keys, anchors, tuple(changed), tuple(padding))))
+        return joined(align_pair(shown[0].lines, shown[1].lines, opcodes))
 
     @staticmethod
-    def _anchors(old: FnView | None, new: FnView | None, notes: list[str]) -> list[tuple[int, int]] | None:
-        """Instruction pairs of the stored-IR alignment as increasing (older index, newer index), None when it cannot
-        be had. The alignment keeps the branches that end its blocks apart from the other instructions."""
-        if old is None or new is None:
-            notes.append(NOT_ALIGNED)
-            return None
+    def _anchors(old: FnView, new: FnView, notes: list[str]) -> list[tuple[int, int]]:
+        """Instruction pairs of the stored-IR alignment as increasing (older index, newer index). The alignment keeps the
+        branches that end its blocks apart from the other instructions."""
         alignment = align(old, new)
         if alignment.capped:
             notes.append('alignment capped (L-27): instructions beyond the cap are shown unmatched')
