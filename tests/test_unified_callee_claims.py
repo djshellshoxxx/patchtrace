@@ -137,6 +137,37 @@ def test_an_open_callee_does_not_hide_a_changed_one(tmp_path):
     assert judged(tmp_path, old, new, [loose(CALLEE, 'tentative')]) == CLAIMED
 
 
+def added(tmp_path, new_caller, second, *, rows=()):
+    """(C4, what is said, its newer address) when `f` calls `second` as well in the newer build only."""
+    old, new = side(OLD, BODY), side(NEW, BODY, caller=new_caller, second=second)
+    facts = run_facts(tmp_path, old, new, rows=[decided(*F), *rows]).facts('f')
+    delta, = (d for d in facts.deltas if d.cls in ('callee', 'call-added', 'call-removed'))
+    return dict(facts.channels)['C4'], (delta.cls, delta.channel), delta.newer_rva
+
+
+def test_an_added_call_that_only_c4_sees_has_the_address_of_the_call(tmp_path):
+    """The alignment lays the new call beside the call of `callee`, of which nothing says whether it is the same
+    function, and leaves the call behind it unmatched. Which call is new is known all the same."""
+    mov, *_ = CALLER
+    first = [mov, ('call', 'second'), ('call', 'callee'), ('ret',)]
+    other = [('mov_ri', 'ECX', 9), ('ret',)]
+    loosely = [loose(CALLEE, 'tentative')]
+    said = 'differs', ('call-added', 'C4')
+    assert added(tmp_path, first, other, rows=loosely) == (*said, 0x1005)
+    twice = [*first[:3], ('call', 'second'), ('ret',)]
+    facts = run_facts(tmp_path, side(OLD, BODY), side(NEW, BODY, caller=twice, second=other),
+                      rows=[decided(*F), *loosely]).facts('f')
+    places = [d.newer_rva for d in facts.deltas if (d.cls, d.channel) == said[1]]
+    assert 0x1000 in places and 0x1005 not in places         # one of two calls: which one is not known
+
+
+def test_an_added_call_of_one_of_several_look_alikes_has_the_address_of_the_function(tmp_path):
+    """`second` has the code of `callee`, so the call that is listed may as well be the one that was there."""
+    first = [CALLER[0], ('call', 'second'), ('call', 'callee'), ('ret',)]
+    c4, said, at = added(tmp_path, first, BODY)
+    assert (c4, said) == ('differs', ('call-added', 'C4')) and at == 0x1000
+
+
 def test_a_callee_that_a_row_proves_is_equal_beside_any_look_alikes(tmp_path):
     """Every call has its proven counterpart, so the look-alikes among the callees leave nothing open."""
     old, new = (side(sym, BODY, caller=BOTH, second=BODY) for sym in (OLD, NEW))

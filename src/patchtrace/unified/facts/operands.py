@@ -22,7 +22,7 @@ from ..ir.operands import VK_ADDRESS, VK_MEMORY, VK_REGISTER, VK_SCALAR, VK_STAC
 from ..ir.records import MAX_TEXT
 from .align import Alignment, family
 from .datamap import CONFLICT, MAPPED, STRING, UNMAPPED, TargetMap, Voter, string_sha
-from .fnview import FnView
+from .fnview import Call, FnView
 
 TEXT_LIMIT = 120
 NON_WRITING = frozenset({'CMP', 'TEST', 'BT', 'PUSH', 'JMP', 'CALL', 'NOP', 'LEA', 'UCOMISS', 'UCOMISD', 'COMISS',
@@ -99,14 +99,15 @@ def holds_effect(view: FnView, block: int) -> bool:
     return any(view.insns[i].flags & F_CALL or is_store(view.insns[i]) for i in view.block_kept[block])
 
 
+def callee_of(call: Call) -> CallTarget:
+    if call.rva is not None:
+        return CallTarget('fn', call.rva)
+    return CallTarget('imp', call.key) if call.key is not None else CallTarget('ind', None)
+
+
 def call_target(view: FnView, index: int) -> CallTarget | None:
     rows = view.calls_at.get(view.insns[index].rva, ())
-    if not rows:
-        return None
-    first = rows[0]
-    if first.rva is not None:
-        return CallTarget('fn', first.rva)
-    return CallTarget('imp', first.key) if first.key is not None else CallTarget('ind', None)
+    return callee_of(rows[0]) if rows else None
 
 
 def landing(view: FnView, rva: int) -> int | None:

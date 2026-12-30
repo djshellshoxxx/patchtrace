@@ -199,7 +199,7 @@ def test_function_pointers_in_blocks_that_changed_places_say_the_same_in_both_di
            *guarded(3, ('push', 'RBX'), call(OPEN), ('pop', 'RBX')), RET]
     *_verdict, c4, calls = judge(old, new)
     assert c4 == 'differs'
-    assert [call for call in calls if call[1] == 'C4'] == [('call-added', 'C4', None, 0x0),
+    assert [call for call in calls if call[1] == 'C4'] == [('call-added', 'C4', None, 0x2f),
                                                            ('callee', 'C4', 0x0, 0x0)]
 
 

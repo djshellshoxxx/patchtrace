@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import Counter, deque
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 
 from ..contracts import Delta
@@ -24,7 +24,7 @@ from .datamap import MAPPED, UNMAPPED, Section, TargetMap, Voter
 from .eh import eh_state, uncovered_state
 from .fnview import FnView, load_view
 from .layout import compare_cfg, positional_cfg_equal
-from .operands import CallTarget, Consistency, DeltaInfo, call_target, operand_deltas, short
+from .operands import CallTarget, Consistency, DeltaInfo, call_target, callee_of, operand_deltas, short
 from .trace import trace_arg_only
 
 CHANNELS_IR = ('C0', 'C1', 'C2', 'C3', 'C4', 'C5')
@@ -83,15 +83,7 @@ def _call_key(target: CallTarget) -> tuple:
 
 
 def _targets_of(view: FnView) -> list[CallTarget]:
-    out = []
-    for call in view.calls:
-        if call.rva is not None:
-            out.append(CallTarget('fn', call.rva))
-        elif call.key is not None:
-            out.append(CallTarget('imp', call.key))
-        else:
-            out.append(CallTarget('ind', None))
-    return sorted(out, key=_call_key)
+    return sorted(map(callee_of, view.calls), key=_call_key)
 
 
 Loose = Mapping[Voter, Voter | None]        # rows that map nothing -> the one pair they rest on (`channels.loose_pairs`)
@@ -139,6 +131,7 @@ class _Matched:
     only_old: list[CallTarget]
     only_new: list[CallTarget]
     is_open: bool                                            # of some pair it is not known whether it is one callee
+    unsure: tuple[Set[CallTarget], Set[CallTarget]] = (frozenset(), frozenset())   # callees that could be in one
 
 
 def _match_calls(calls_old: list[CallTarget], calls_new: list[CallTarget], targets: TargetMap, voter: Voter | None,
@@ -172,7 +165,8 @@ def _match_calls(calls_old: list[CallTarget], calls_new: list[CallTarget], targe
                 unsure.append((relation, i, k))
     is_open = any([take(i, k) for _relation_, i, k in sorted(unsure)])
     return _Matched(tuple(pairs), [a for (a, _), n in zip(olds, left, strict=True) for _ in range(n)],
-                    [b for (b, _), n in zip(news, right, strict=True) for _ in range(n)], is_open)
+                    [b for (b, _), n in zip(news, right, strict=True) for _ in range(n)], is_open,
+                    ({olds[i][0] for _, i, _k in unsure}, {news[k][0] for _, _i, k in unsure}))
 
 
 def callee_leftovers(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None, budget: Budget | None = None,
@@ -306,18 +300,28 @@ def _text_of(target: CallTarget) -> str:
     return 'indirect call' if target.kind == 'ind' else (f'0x{target.value:x}' if target.kind == 'fn' else str(target.value))
 
 
-def _call_deltas(old: FnView, new: FnView, only_old: Sequence[CallTarget], only_new: Sequence[CallTarget]) -> Deltas:
-    """C4 deltas for the callees that no C2 delta names (replacements pair up in order)."""
+def _call_deltas(old: FnView, new: FnView, only_old: Sequence[CallTarget], only_new: Sequence[CallTarget],
+                 unsure: tuple[Set[CallTarget], Set[CallTarget]]) -> Deltas:
+    """C4 deltas for the callees that no C2 delta names (replacements pair up in order). A removed or added call has
+    the address of its instruction when the function calls that callee only there and it is not one of the `unsure`
+    ones, for which another look-alike may be the right one. Every other delta has the address of the function."""
+    def places(view: FnView, targets: Sequence[CallTarget], doubtful: Set[CallTarget]) -> list[int]:
+        sites: dict[CallTarget, list[int]] = {}
+        for call in view.calls if targets else ():
+            sites.setdefault(callee_of(call), []).append(call.site)
+        return [sites[target][0] if len(sites.get(target, ())) == 1 and target not in doubtful else view.rva
+                for target in targets]
+    gone, came = only_old[len(only_new):], only_new[len(only_old):]
     out: Deltas = []
     for before, after in zip(only_old, only_new, strict=False):
         out.append((Delta(cls='callee', channel='C4', older_rva=old.rva, newer_rva=new.rva, old=short(_text_of(before)),
                           new=short(_text_of(after))), DeltaInfo(tokens=(before, after))))
-    for before in only_old[len(only_new):]:
-        out.append((Delta(cls='call-removed', channel='C4', older_rva=old.rva, newer_rva=None, old=short(_text_of(before))),
-                    DeltaInfo(tokens=(before, None))))
-    for after in only_new[len(only_old):]:
-        out.append((Delta(cls='call-added', channel='C4', older_rva=None, newer_rva=new.rva, new=short(_text_of(after))),
-                    DeltaInfo(tokens=(None, after))))
+    for before, at in zip(gone, places(old, gone, unsure[0]), strict=True):
+        out.append((Delta(cls='call-removed', channel='C4', older_rva=at, newer_rva=None,
+                          old=short(_text_of(before))), DeltaInfo(tokens=(before, None))))
+    for after, at in zip(came, places(new, came, unsure[1]), strict=True):
+        out.append((Delta(cls='call-added', channel='C4', older_rva=None, newer_rva=at,
+                          new=short(_text_of(after))), DeltaInfo(tokens=(None, after))))
     return out
 
 
@@ -483,7 +487,7 @@ class IrFacts:
         deltas, gone, came = _settle_calls([*operands.deltas, *cfg.deltas], old, new, only_old, only_new, match)
         states['C4'] = 'differs' if only_old or only_new else \
             'unavailable' if callees.is_open or _undecided(old, new, self.targets, voter) else 'equal'
-        deltas += _call_deltas(old, new, gone, came)
+        deltas += _call_deltas(old, new, gone, came, callees.unsure)
         residue = _constant_residue(old, new, deltas)
         deltas += residue
         states['C2'] = 'differs' if any(d.channel == 'C2' for d, _ in deltas) else 'equal'
