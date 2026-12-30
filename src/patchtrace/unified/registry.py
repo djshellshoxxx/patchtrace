@@ -186,7 +186,7 @@ PASSES: tuple[PassSpec, ...] = (
 # `switch` are compared in table order, and nothing is proved while they are not known. Only the set of the
 # targets was compared, so two swapped cases were proved `unchanged`. The proof versions one below these
 # belong to a change that was made at the same time. C2 5 also names a direct jump or call that only changed
-# its length, class `layout-only` (COMP-6).
+# its length, class `layout-only` (COMP-6); one at the end of a block only when nothing else explains the row.
 CHANNEL_VERSIONS: tuple[tuple[str, int], ...] = (
     ('C0', 1), ('C1', 2), ('C2', 5), ('C3', 1), ('C4', 2), ('C4n', 1), ('C5', 1), ('C5t', 1), ('C6', 1),
     ('C8', 1),

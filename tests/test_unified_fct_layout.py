@@ -80,3 +80,48 @@ def test_an_unchanged_conditional_tail_call_keeps_its_proofs(tmp_path):
     new = [('cmp_ri', 'ECX', 6), ('jcc', 'Z', 'helper'), ('cmp_ri', 'ECX', 1), ('jcc', 'NZ', 'else'), ('mov_ri', 'EAX', 3),
            ('jmp', 'end'), ('label', 'else'), ('mov_ri', 'EAX', 2), ('label', 'end'), ('ret',)]
     assert run_facts(tmp_path, tail_called(old), tail_called(new)).verdict('f') == ('cosmetic', 'COS-LAYOUT/1')
+
+
+# --- a jump that only changed its length (COMP-6) -----------------------------------------------------------
+
+def twins(jump='jmp', branch='jcc', *, value=1, last=1):
+    """Two blocks have the same body, so the blocks are paired by place and nothing proves the layout."""
+    return [('cmp_ri', 'ECX', 6), (branch, 'Z', 'two'), ('mov_ri', 'EAX', value), ('jmp', 'out'),
+            ('label', 'two'), ('mov_ri', 'EAX', last), (jump, 'out'), ('mov_ri', 'EDX', 9), ('label', 'out'),
+            ('ret',)]
+
+
+@pytest.mark.parametrize('flip', [False, True], ids=['longer', 'shorter'])
+@pytest.mark.parametrize('change,lengths', [({'jump': 'jmp_near'}, (2, 5)), ({'branch': 'jcc_near'}, (2, 6))],
+                         ids=['jmp', 'jcc'])
+def test_a_jump_inside_the_function_with_another_encoding_names_its_reason(tmp_path, change, lengths, flip):
+    """The target moved out of reach of the 2-byte form. The row was `review` with no change class at all."""
+    builds, step = [image(twins()), image(twins(**change))], -1 if flip else 1
+    judged = run_facts(tmp_path, *builds[::step])['f']
+    facts, (delta,) = judged.facts, judged.facts.deltas
+    assert (facts.verdict, facts.proof, judged.classes) == ('review', None, ('layout-only',))
+    assert [text.rpartition(' (')[2] for text in (delta.old, delta.new)] == [
+        f'{n} bytes)' for n in lengths[::step]]
+    states = dict(facts.channels)
+    assert delta.channel == 'C1' and states['C1'] == 'differs' and states['C2'] == 'equal'
+
+
+def test_a_conditional_tail_call_with_another_encoding_names_its_reason(tmp_path):
+    def body(branch):
+        return [('cmp_ri', 'ECX', 6), (branch, 'Z', 'helper'), *twins()[1:]]
+    judged = run_facts(tmp_path, tail_called(body('jcc')), tail_called(body('jcc_near')))['f']
+    assert (judged.facts.verdict, judged.classes) == ('review', ('layout-only',))
+    assert [(d.old[-9:], d.new[-9:]) for d in judged.facts.deltas] == [('(2 bytes)', '(6 bytes)')]
+
+
+def test_a_jump_with_another_encoding_keeps_the_layout_proof(tmp_path):
+    """Every block has a body of its own, so the pairing is certain, and the row has no delta."""
+    builds = image(twins(last=2)), image(twins('jmp_near', 'jcc_near', last=2))
+    facts = run_facts(tmp_path, *builds).facts('f')
+    assert (facts.verdict, facts.proof, facts.deltas) == ('cosmetic', 'COS-LAYOUT/1', ())
+
+
+def test_a_change_that_counts_is_not_mixed_with_the_length_of_a_jump(tmp_path):
+    builds = image(twins()), image(twins('jmp_near', value=3))
+    facts = run_facts(tmp_path, *builds).facts('f')
+    assert facts.verdict in SAFE and 'layout-only' not in {d.cls for d in facts.deltas} and facts.deltas

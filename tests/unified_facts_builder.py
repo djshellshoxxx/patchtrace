@@ -153,7 +153,8 @@ def e_ret(rva, r):
 
 def _branch_op(target: int, flow: str, length: int) -> list:
     ref = [[flow, f'rva:{target}']]
-    return [[OPT_ADDR_CODE, '00' * (length - 1) + 'ff' if length == 2 else '00ffffffff', [['addr', target]], ref]]
+    field = 1 if length == 2 else 4
+    return [[OPT_ADDR_CODE, '00' * (length - field) + 'ff' * field, [['addr', target]], ref]]
 
 
 def e_jcc(rva, r, cc, label):
@@ -166,6 +167,21 @@ def e_jmp(rva, r, label):
     target = r(label)
     raw = bytes((0xEB, (target - (rva + 2)) & 0xFF))
     return _insn(raw, 'ff00', _branch_op(target, UNCOND, 2), 'JMP', UNCOND, f'JMP {_va(target)}', branch=target)
+
+
+def e_jmp_near(rva, r, label):
+    """JMP rel32 inside the function: what a compiler writes when the target is more than 127 bytes away."""
+    target = r(label)
+    raw = b'\xe9' + _rel32(target, rva + 5)
+    return _insn(raw, 'ff00000000', _branch_op(target, UNCOND, 5), 'JMP', UNCOND, f'JMP {_va(target)}',
+                 branch=target)
+
+
+def e_jcc_near(rva, r, cc, label):
+    target = r(label)
+    raw = bytes((0x0F, 0x80 + CC[cc])) + _rel32(target, rva + 6)
+    return _insn(raw, 'ffff00000000', _branch_op(target, COND, 6), f'J{cc}', COND, f'J{cc} {_va(target)}',
+                 branch=target)
 
 
 def e_call(rva, r, name):
@@ -368,7 +384,8 @@ def e_lea_m(rva, r, reg, base, disp):
 ENCODERS = {
     'mov_rr': e_mov_rr, 'mov_ri': e_mov_ri, 'cmp_ri': e_cmp_ri, 'add_ri': e_add_ri, 'sub_ri': e_sub_ri,
     'sub_rsp': e_sub_rsp, 'add_rsp': e_add_rsp, 'test_rr': e_test_rr, 'xor_rr': e_xor_rr, 'nop': e_nop,
-    'int3': e_int3, 'ret': e_ret, 'jcc': e_jcc, 'jmp': e_jmp, 'call': e_call, 'tail_call': e_tail_call,
+    'int3': e_int3, 'ret': e_ret, 'jcc': e_jcc, 'jcc_near': e_jcc_near, 'jmp': e_jmp, 'jmp_near': e_jmp_near,
+    'call': e_call, 'tail_call': e_tail_call,
     'call_iat': e_call_iat, 'jmp_iat': e_jmp_iat, 'call_reg': e_call_reg, 'switch_jmp': e_switch_jmp,
     'load_g': e_load_g, 'store_g': e_store_g, 'lea_g': e_lea_g, 'load_m': e_load_m, 'store_m': e_store_m,
     'load_s': e_load_s, 'store_s': e_store_s, 'load_s64': e_load_s64, 'store_s64': e_store_s64, 'load_tab': e_load_tab, 'setcc': e_setcc, 'cmov': e_cmov,

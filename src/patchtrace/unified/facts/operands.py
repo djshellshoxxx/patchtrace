@@ -190,9 +190,15 @@ def _compare_operands(old: FnView, new: FnView, i: int, j: int, align: Alignment
             out.deltas.append(_delta('unknown', old, new, i, j))
             return
     if len(x.raw) != len(y.raw) and _is_direct(x) and _is_direct(y) and out.cons.mapped > mapped:
-        out.deltas.append((Delta(cls='layout-only', channel='C1', older_rva=x.rva, newer_rva=y.rva, **{
-            side: f'{short(view.text(k), TEXT_LIMIT - 16)} ({len(view.insns[k].raw)} bytes)'
-            for side, view, k in (('old', old, i), ('new', new, j))}), DeltaInfo()))
+        out.deltas.append(length_delta(old, new, i, j))
+
+
+def length_delta(old: FnView, new: FnView, i: int, j: int) -> tuple[Delta, DeltaInfo]:
+    """A direct jump or call to the same target in an encoding of another length."""
+    texts = [f'{short(view.text(k), TEXT_LIMIT - 16)} ({len(view.insns[k].raw)} bytes)'
+             for view, k in ((old, i), (new, j))]
+    return Delta(cls='layout-only', channel='C1', older_rva=old.insns[i].rva, newer_rva=new.insns[j].rva,
+                 old=texts[0], new=texts[1]), DeltaInfo()
 
 
 def _is_direct(insn: Insn) -> bool:

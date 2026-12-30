@@ -357,6 +357,8 @@ class IrFacts:
         deltas += _call_deltas(old, new, only_old, only_new, _explained_calls(deltas))
         residue = _constant_residue(old, new, deltas)
         deltas += residue
+        if not deltas and not cfg.layout_ok:        # else the row says nothing about why the code differs
+            deltas += cfg.resized[:self.limits.l28_deltas_per_pair]
         states['C2'] = 'differs' if any(d.channel == 'C2' for d, _ in deltas) else 'equal'
         states['C3'] = _cfg_filter(old, new, table_old, table_new, fo, fn)
         states['C5'] = _constants_equal(old, new)

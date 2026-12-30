@@ -22,7 +22,7 @@ from ..ir.features import F_COMPUTED, F_JUMP, is_conditional_branch
 from .align import Alignment
 from .datamap import CONFLICT, MAPPED, UNMAPPED, TargetMap, Voter
 from .fnview import FnView, positional_cfg_equal
-from .operands import CallTarget, Consistency, DeltaInfo, holds_effect, short
+from .operands import CallTarget, Consistency, DeltaInfo, holds_effect, length_delta, short
 
 __all__ = ['CfgResult', 'INVERSE', 'compare_cfg', 'condition_code', 'inverted', 'positional_cfg_equal']
 
@@ -52,6 +52,8 @@ class CfgResult:
     cons: Consistency = field(default_factory=Consistency)
     layout_ok: bool = True       # every block paired by key, every terminator and edge polarity-preserving
     switches_ok: bool = True     # False: the cases of a jump could not all be compared, so nothing is proved
+    # Deltas for jumps that differ in length alone. They say why a function without a layout proof differs.
+    resized: list[tuple[Delta, DeltaInfo]] = field(default_factory=list)
 
 
 def _edge(edges, kind: str) -> int | None:
@@ -86,10 +88,10 @@ def _target(view: FnView, index: int) -> int | None:
 
 
 def _check_external(old: FnView, new: FnView, to: int, tn: int, targets: TargetMap, voter: Voter | None,
-                    out: CfgResult) -> None:
-    """A direct jump that leaves the function (a tail call) is a function target, not an edge. A retargeted one is
-    the same callee change as a retargeted call: it carries both call identities, so C4 anchors it and does not
-    report it a second time (05 s2.5)."""
+                    out: CfgResult) -> str:
+    """The state of a direct jump that leaves the function (a tail call): a function target, not an edge. A
+    retargeted one is the same callee change as a retargeted call: it carries both call identities, so C4
+    anchors it and does not report it a second time (05 s2.5)."""
     target_old, target_new = _target(old, to), _target(new, tn)
     state = targets.function_state(target_old, target_new, voter)
     out.cons.add(state)
@@ -98,6 +100,7 @@ def _check_external(old: FnView, new: FnView, to: int, tn: int, targets: TargetM
     if state == CONFLICT:
         out.deltas.append(_block_delta('callee', old, new, None, None, to, tn, DeltaInfo(
             tokens=(CallTarget('fn', target_old), CallTarget('fn', target_new)))))
+    return state
 
 
 def _fall_through_jump_ok(old: FnView, new: FnView, bo: int, bn: int, to: int | None, tn: int | None,
@@ -203,7 +206,7 @@ def _check_block(old: FnView, new: FnView, bo: int, bn: int, to: int | None, tn:
             out.layout_ok = False
             out.deltas.append(mismatch)
             return
-        _check_external(old, new, to, tn, targets, voter, out)
+        state = _check_external(old, new, to, tn, targets, voter, out)
         # A conditional tail call keeps its polarity and its fall-through edge: the taken edge leaves the function,
         # so no successor swap can compensate an inverted condition.
         if x.mnem != y.mnem:
@@ -214,12 +217,16 @@ def _check_block(old: FnView, new: FnView, bo: int, bn: int, to: int | None, tn:
         elif not same:
             out.layout_ok = False
             out.deltas.append(mismatch)
+        elif len(x.raw) != len(y.raw) and state == MAPPED:
+            out.resized.append(length_delta(old, new, to, tn))
         return
     if x.mnem == y.mnem:
         out.cons.add(MAPPED if same else (UNMAPPED if unpaired else CONFLICT))
         if not same:
             out.layout_ok = False
             out.deltas.append(mismatch)
+        elif len(x.raw) != len(y.raw):
+            out.resized.append(length_delta(old, new, to, tn))
         return
     cond_old, fall_old, cond_new, fall_new = (_edge(edges_old, 'cond'), _edge(edges_old, 'fall'),
                                               _edge(edges_new, 'cond'), _edge(edges_new, 'fall'))
