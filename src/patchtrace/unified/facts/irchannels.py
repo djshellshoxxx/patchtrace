@@ -21,7 +21,7 @@ from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
 from . import SWITCH_NOT_COMPARED, severity
 from .align import align
 from .datamap import MAPPED, UNMAPPED, Section, TargetMap, Voter
-from .eh import eh_state, uncovered_state
+from .eh import eh_state, uncovered_spans, uncovered_state
 from .fnview import FnView, load_view
 from .layout import compare_cfg, positional_cfg_equal
 from .operands import CallTarget, Consistency, DeltaInfo, operand_deltas, short
@@ -305,8 +305,13 @@ class IrFacts:
         index = bisect_right(spans, offset, key=lambda span: span[0]) - 1
         return index >= 0 and offset < spans[index][1]
 
-    def _destination(self, t: int, u: int, voter: Voter) -> str:
-        """The state (05 s2.7) of two places outside the functions, which need not be function entries."""
+    def _destination(self, t: int, u: int, voter: Voter, equal: Sequence[tuple[int, int]] = ()) -> str:
+        """The state (05 s2.7) of two places outside the functions, which need not be function entries.
+        `equal`: the (offset, its end) of the bytes that both functions hold outside their bodies, when these
+        are proved equal."""
+        offset = t - voter[0]
+        if offset == u - voter[1] and any(low <= offset < high for low, high in equal):
+            return MAPPED
         state = self.targets.function_state(t, u, voter)
         return MAPPED if state == UNMAPPED and self._same_destination(t, u, voter) else state
 
@@ -347,8 +352,9 @@ class IrFacts:
         self.budget.tick(len(old.insns) + len(new.insns))
         alignment = align(old, new, limits=self.limits, budget=self.budget)
         operands = operand_deltas(old, new, alignment, self.targets, voter)
+        equal = uncovered_spans(table_old.eh[fo]) if uncovered == 'equal' else ()
         cfg = compare_cfg(old, new, alignment, self.targets, voter,
-                          lambda t, u: self._destination(t, u, voter))
+                          lambda t, u: self._destination(t, u, voter, equal))
         cons = Consistency(*(a + b for a, b in zip(operands.cons.as_tuple(), cfg.cons.as_tuple(), strict=True)))
         deltas = [*operands.deltas, *cfg.deltas]
         only_old, only_new = callee_leftovers(old, new, self.targets, voter, self.budget)

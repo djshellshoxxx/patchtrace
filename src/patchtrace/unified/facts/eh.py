@@ -45,6 +45,12 @@ class _Uncovered(NamedTuple):
     # (offset in the function, target RVA) of the calls and jumps out of it. None: the bytes may use another
     # outside address, or ingest did not look.
     calls: tuple[tuple[int, int], ...] | None = None
+    spans: tuple[tuple[int, int], ...] = ()     # (offset in the function, its end), kept for a jump table
+
+
+def _pairs(value: object) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(pair, list) and [type(item) for item in pair] == [int, int] for pair in value)
 
 
 def _uncovered(text: str | None) -> _Uncovered:
@@ -52,14 +58,21 @@ def _uncovered(text: str | None) -> _Uncovered:
     if 'uncovered' not in document:
         return _Uncovered()
     found, calls = document['uncovered'], document.get('uncovered_calls')
+    spans = document.get('uncovered_spans', [])
     raw, imports, at = (document.get(f'uncovered_{name}') for name in ('raw', 'imports', 'at'))
     if not (isinstance(found, list) and len(found) == 2 and type(found[0]) is int and found[0] > 0
             and all(value is None or isinstance(value, str) for value in (found[1], raw, imports, at))
-            and (calls is None or isinstance(calls, list) and all(
-                isinstance(call, list) and [type(value) for value in call] == [int, int] for call in calls))):
+            and (calls is None or _pairs(calls)) and _pairs(spans)):
         raise _corrupt()
     return _Uncovered(found[0], found[1], raw, imports, at,
-                      None if calls is None else tuple((offset, target) for offset, target in calls))
+                      None if calls is None else tuple((offset, target) for offset, target in calls),
+                      tuple((low, high) for low, high in spans))
+
+
+def uncovered_spans(text: str | None) -> tuple[tuple[int, int], ...]:
+    """(offset from the function entry, its end) of the .pdata bytes that the body of a function with a jump
+    table leaves out."""
+    return _uncovered(text).spans
 
 
 def _same_reach(a: _Uncovered, b: _Uncovered, same_callee: Callable[[int, int], bool]) -> bool:

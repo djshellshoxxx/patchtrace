@@ -16,9 +16,11 @@ from test_unified_switch_ends import PROVED, outcome
 from test_unified_switch_start import BYTES, CHECK, SELECT, TAIL
 from test_unified_switch_tables import NAMES, READERS, assert_not_compared, entries
 from test_unified_uncovered_code import DATA_RVA, TEXT, Side, compare
-from unified_facts_builder import BASE, assemble
+from unified_facts_builder import BASE, assemble, function
 
+from patchtrace.unified.facts.eh import uncovered_spans
 from patchtrace.unified.ir.switches import SIGHT, room
+from patchtrace.unified.limits import UnifiedError
 
 LOAD = [('lea_g', 'RBX', DATA_RVA), ('label', 'again')]
 FRONTS = {'check': [('cmp_ri', 'ECX', 7), ('jcc', 'A', 'other')], 'mask': [('and_ri', 'ECX', 7)], 'none': []}
@@ -249,6 +251,63 @@ def test_empty_entries_between_two_arrays_belong_to_neither(tmp_path):
     old, new = [*OPS, 0, 0, 0, 0, *OPS], [*OPS, 0, 0, 0, 0, *SWAPPED[1::-1], *OPS[2:]]
     assert [names for names, _sure in stored(side(tmp_path, 'first', body, old, stamp=9))] == [list(OPS)] * 2
     check(tmp_path, body, old, new, CHANGED, '(entry 0 of its jump table: ')
+
+
+# --- cases that Ghidra missed -------------------------------------------------------------------------------
+
+EXTRA = bytes.fromhex('b805000000c3b806000000c3')  # MOV EAX,5; RET; MOV EAX,6; RET
+
+
+def missed(
+    tmp_path, label: str, places: tuple, *, begin: int = TEXT, stamp: int = 0, rest: bytes = EXTRA
+) -> Side:
+    """Behind an empty entry two cases lead to code in the .pdata range that is no part of the body."""
+    body = labels('check')
+    behind = begin + len(function(begin, body, sym={})['raw']) // 2
+    table = [*NAMES, 0, *(BASE + behind + place for place in places), 'zero', 'one', 'two']
+    order = assemble(begin, body, {})[1]
+    data = b''.join(
+        struct.pack('<Q', BASE + order[item] if isinstance(item, str) else item) for item in table
+    )
+    return Side(tmp_path, label, body, rest, begin=begin, stamp=stamp, data=data, others=READERS)
+
+
+@pytest.mark.parametrize('moved', [0, 0x40], ids=['in-place', 'moved'])
+def test_a_case_in_equal_uncovered_code_keeps_the_proof(tmp_path, moved):
+    """The bytes that the body leaves out are equal and lie at the same place, so the same place in them is
+    the same case. The proof was there as long as the table ended at the empty entry."""
+    old = missed(tmp_path, 'old', (0, 6))
+    r = compare(tmp_path, old, missed(tmp_path, 'new', (0, 6), begin=TEXT + moved, stamp=1))
+    assert (r.facts.verdict, r.facts.proof) == (
+        ('cosmetic', 'COS-ADDR/1') if moved else ('unchanged', 'UNCH/1')
+    )
+    assert r.facts.limits_hit == ('uncovered-older-12', 'uncovered-newer-12', 'uncovered-equal')
+
+
+@pytest.mark.parametrize(
+    ('places', 'rest'),
+    [((6, 0), EXTRA), ((0, 5), EXTRA), ((0, 12), EXTRA), ((0, 6), EXTRA[:-5] + b'\7' + EXTRA[-4:])],
+    ids=['swapped', 'middle', 'behind', 'other-code'],
+)
+def test_another_place_in_uncovered_code_is_not_the_same_case(tmp_path, places, rest):
+    r = compare(
+        tmp_path, missed(tmp_path, 'old', (0, 6)), missed(tmp_path, 'new', places, stamp=1, rest=rest)
+    )
+    assert (r.facts.verdict, r.facts.proof) == ('review', None)
+    assert 'switch-not-compared' in r.facts.limits_hit
+
+
+def test_the_place_of_uncovered_code_is_kept_for_a_switch_only(tmp_path):
+    old = missed(tmp_path, 'old', (0, 6))
+    assert old.eh['uncovered_spans'] == [[old.size, old.size + 12]]
+    assert 'uncovered_spans' not in Side(tmp_path, 'plain', [('ret',)], EXTRA).eh
+
+
+@pytest.mark.parametrize('value', ['5', '[5]', '[[1]]', '[[1,true]]', '[["1",2]]', '{}'])
+def test_a_malformed_place_of_uncovered_code_is_refused(value):
+    with pytest.raises(UnifiedError) as caught:
+        uncovered_spans('{"v":1,"uncovered":[3,"aa"],"uncovered_spans":' + value + '}')
+    assert caught.value.reason == 'ir-corrupt'
 
 
 # --- a target that the table does not reach -----------------------------------------------------------------

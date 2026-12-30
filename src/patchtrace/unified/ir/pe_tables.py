@@ -88,13 +88,15 @@ class Uncovered:
     `imports` is the digest of the imports whose slots the bytes refer to, None when they refer to none that
     is known. `at` is the digest of where in the function the bytes lie. `calls` are the (offset from the
     function entry, target RVA) of the direct calls and jumps out of the function, None when the bytes may use
-    another address outside it."""
+    another address outside it. `spans` are the (offset from the function entry, its end) of the bytes in a
+    function with a jump table, whose cases can lead there: None in another one, or for too many."""
     size: int
     digest: str | None      # None: the bytes could not be read
     raw: str | None = None
     imports: str | None = None
     at: str | None = None
     calls: list[tuple[int, int]] | None = None
+    spans: list[tuple[int, int]] | None = None
 
 
 def _coalesce(pairs: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -300,6 +302,7 @@ class PeTables:
         size, readable, has_entries, raw, relative = 0, True, False, hashlib.sha256(), hashlib.sha256()
         imports, places, has_imports = hashlib.sha256(), hashlib.sha256(), False
         calls: list[tuple[int, int]] | None = []
+        spans: list[tuple[int, int]] = []
         for number, ((low, high, data), entries) in enumerate(zip(gaps, tables, strict=True)):
             if entries is None:
                 continue                    # filler
@@ -309,6 +312,7 @@ class PeTables:
                 continue
             has_entries = has_entries or bool(entries)
             places.update(struct.pack('<q', low - entry))
+            spans.append((low - entry, high - entry))
             for start, stop in _between(entries, data):
                 code, rva = data[start:stop], low + start               # no instruction reaches into a table
                 for offset, name in _slot_references(code, rva, self.import_slots()):
@@ -324,9 +328,10 @@ class PeTables:
             return Uncovered(size, None) if size else None
         plain = raw.hexdigest()[:32]
         used, at = imports.hexdigest()[:32] if has_imports else None, places.hexdigest()[:32]
+        kept = spans if jump_targets and len(spans) <= MAX_OUTWARD_CALLS else None
         if has_entries:
-            return Uncovered(size, relative.hexdigest()[:32], plain, used, at, calls)
-        return Uncovered(size, plain, None, used, at, calls)
+            return Uncovered(size, relative.hexdigest()[:32], plain, used, at, calls, kept)
+        return Uncovered(size, plain, None, used, at, calls, kept)
 
     def _tables_of(self, primary: Primary, gaps: Sequence[tuple[int, int, bytes | None]],
                    table_reads: frozenset[int], jump_targets: frozenset[int]) -> list[list[int] | None]:
