@@ -273,6 +273,7 @@ def test_addresses_and_prose_stay(text):
     ('in C:\\\u201cQcase\u201d Qacme\\x.dll now', f'in {MARKER} now'), ('/c,Qcase/x', MARKER),
     ('f=%2Fhome%2FQmary%2Fx&y=1', f'f={MARKER}'), ('see %5C%5CQsrv%5CQshare ok', f'see {MARKER} ok'),
     ('/c;Qacme', MARKER), ('cl /fo:Qcase a.c', f'cl {MARKER} a.c'),
+    (r'see C:Qann Qmary\x now', f'see {MARKER} now'), (r'see C:Qann Qmary\\x now', f'see {MARKER} now'),
     (r'built in C:\Qcase\ and moved', f'built in {MARKER} and moved'),
     # Stated: a quote, `<`, `>`, `|` or the next address ends the search for the last separator.
     ('/home/Qann "Qacme" Qsmith/x.dll now', f'{MARKER} "Qacme" Qsmith/x.dll now'),

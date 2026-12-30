@@ -124,7 +124,7 @@ _FORMS = {
     'unc': ('', rf'(?:\\{{2,8}}(?:[?.]\\{{1,4}})?|\\\?\?\\)(?:{_DRIVE}\\{{1,4}})?{_NEAR}'),
     'drive': (r'(?:(?<![a-z])|(?<=(?-i:[a-z0-9_]))(?=(?-i:[A-Z])))', rf'{_DRIVE}\\{{1,8}}{_NEAR_DRIVE}'),
     'slashed': (r'(?<![a-z])', rf'{_DRIVE}/{{1,4}}{_NEAR_DRIVE}'),
-    'relative': (r'(?<![\w.\\/])', rf'{_DRIVE}(?=[\w.$~-][\w.$~ -]{{0,64}}\\[\w.$~-])'),
+    'relative': (r'(?<![\w.\\/])', rf'{_DRIVE}(?=[\w.$~-][\w.$~ -]{{0,64}}\\{{1,8}}[\w.$~-])'),
     'glued': (r'(?<=[a-z]{2}:)', rf'\\{_NEAR}'),  # `error:\Users\x`
     'shared': (r'(?<![/\w])', rf'/{{2,8}}{_NAME}'),  # also what follows the colon of any other scheme
     'rooted': (r'(?<![\w\\/.%)\]}])', r'\\(?=(?:Users|home)\\'
@@ -145,7 +145,7 @@ _FORMS = {
 _ROOTS = {name: before + form for name, (before, form) in _FORMS.items()}
 # The same with up to 8 backslashes for a separator, for a key and for text that was escaped, see `_VIEW`.
 _DEEP = _FORMS | {name: (_FORMS[name][0], _FORMS[name][1].replace(once, more)) for name, once, more in (
-    ('unc', '{2,8}', '{2,16}'), ('relative', r'\\[', r'\\{1,8}['), ('dots', r'}[\\/]', r'}[\\/]{1,8}'))}
+    ('unc', '{2,8}', '{2,16}'), ('dots', r'}[\\/]', r'}[\\/]{1,8}'))}
 # A path that is joined to a registry key or an object name: `...\Run\x=C:\y`, `...\Layers\C:\y`. A backslash is
 # the separator of the key itself, so a root that starts with one counts only behind other punctuation.
 _JOINTS = "=:,;([{'"
