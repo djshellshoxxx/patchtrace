@@ -19,7 +19,7 @@ from ...artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
 from ...pe_overview import inspect_pe
 from ...pe_overview import tables as pe_image
 from ..limits import UnifiedError
-from .cxxeh import CxxTables, Unread
+from .cxxeh import CxxTables, Unread, span_at
 from .lsda import ExceptionTables
 
 RUNTIME_FUNCTION_SIZE = 12
@@ -134,12 +134,14 @@ def _table_entries(data: bytes, low: int, table_reads: Sequence[int], jump_targe
                    landings: Sequence[int]) -> list[int]:
     """Offsets of the jump table entries in `data` (the bytes at RVA `low`): the values that follow each other from an
     address the code reads as a table (`table_reads`, sorted), up to the first one that no computed jump leads to. Any
-    other value may be a constant, also when it equals the RVA of a block. A handler ends a table."""
+    other value may be a constant, also when it equals the RVA of a block. A handler ends a table (`landings`,
+    sorted)."""
     out, end, high = [], low, low + len(data)
     for start in table_reads[bisect_left(table_reads, low):bisect_left(table_reads, high)]:
         if start < end:
             continue                        # inside the table before it
-        stop = min((rva for rva in landings if start <= rva < high), default=high)
+        landing = bisect_left(landings, start)
+        stop = min(landings[landing], high) if landing < len(landings) else high
         end = start
         while end + 4 <= stop and struct.unpack_from('<I', data, end - low)[0] in jump_targets:
             out.append(end - low)
@@ -170,12 +172,6 @@ def _any_in(rvas: Sequence[int], low: int, high: int) -> bool:
     """Whether one of the sorted `rvas` lies in [low, high)."""
     index = bisect_left(rvas, low)
     return index < len(rvas) and rvas[index] < high
-
-
-def _holds(spans: Sequence[tuple[int, int]], rva: int) -> bool:
-    """Whether one of the coalesced `spans` contains `rva`."""
-    index = bisect_right(spans, rva, key=lambda span: span[0]) - 1
-    return index >= 0 and rva < spans[index][1]
 
 
 def _values(data: bytes, low: int, high: int, before: bytes = b'', after: bytes = b'') -> Iterator[tuple[re.Match, int]]:
@@ -263,20 +259,20 @@ class PeTables:
             return 0
         wanted = _coalesce([(primary.begin, primary.end), *primary.chunks])
         got = _coalesce([(start, start + length) for start, length in ranges])
-        remaining = list(got)
+        used = 0
         for begin, end in wanted:
-            inside = [item for item in got if begin <= item[0] and item[1] <= end]
-            if not inside or inside[0][0] != begin:
+            index = bisect_left(got, (begin,))
+            if index == len(got) or got[index][0] != begin:
                 return 2
             cursor = begin
-            for start, stop in inside:
+            while index < len(got) and got[index][1] <= end:
+                start, stop = got[index]
                 if start - cursor > PAD_TOLERANCE:
                     return 2
-                cursor = stop
-                remaining.remove((start, stop))
+                cursor, index, used = stop, index + 1, used + 1
             if end - cursor > PAD_TOLERANCE:
                 return 2
-        return 1 if not remaining else 2
+        return 1 if used == len(got) else 2
 
     def uncovered(self, entry: int, ranges: Sequence[Sequence[int]],
                   table_reads: frozenset[int] = frozenset(),
@@ -348,12 +344,12 @@ class PeTables:
         jumps: set[int] = set()
         for low, data in (*code, *(handlers or ())):
             for _site, target in _branches(data, low, operands=True):
-                if _holds(traps, target):
+                if span_at(traps, target):
                     jumps.add(target)
                     if len(jumps) > MAX_JUMPS:
                         break
         if handlers is None or len(jumps) > MAX_JUMPS:          # cannot tell: every trap counts as code
-            return [[] if _holds(traps, gap[0]) else entries for gap, entries in both]
+            return [[] if span_at(traps, gap[0]) else entries for gap, entries in both]
         found = sorted(jumps)
         return [[] if entries is None and not _idle(data, low, found) else entries
                 for (low, _high, data), entries in both]
@@ -367,7 +363,7 @@ class PeTables:
             return None
         found: list[tuple[int, int]] = []
         for site, target in _branches(data, low):
-            if 0 <= target < self.size_of_image and not _holds(own, target):
+            if 0 <= target < self.size_of_image and not span_at(own, target):
                 found.append((site, target))
                 if len(found) > MAX_OUTWARD_CALLS:
                     return None
@@ -384,10 +380,10 @@ class PeTables:
             target = low + match.start() + 5 + struct.unpack('<i', match[1])[0]
             # An immediate of up to 4 bytes can follow the displacement and moves the real target up.
             if (target not in slots and -4 <= target < self.size_of_image
-                    and not (_holds(own, target) and _holds(own, target + 4))):
+                    and not (span_at(own, target) and span_at(own, target + 4))):
                 return True
         first = self._starts[0] if self._starts else 0
-        return any(not _holds(own, target)
+        return any(not span_at(own, target)
                    and (match[1] != b'\x24' or _MAY_BE_R12.search(data, max(match.start() - 5, 0), match.start()))
                    for match, target in _values(data, first, self.size_of_image - 1, before=_BASED))
 
@@ -747,11 +743,10 @@ class _Handlers:
 
 def _plausible_scopes(table: bytes, count: int, primary: Primary) -> bool:
     """C scope-table shape: every record lies inside the function's extent (primary plus chunks)."""
-    extent = _coalesce([(primary.begin, primary.end), *primary.chunks])
+    extent = _spans(primary)
     for begin, end, _filter, target in struct.iter_unpack('<IIII', table):
-        if not (begin < end and any(low <= begin and end <= high for low, high in extent)):
-            return False
-        if target and not any(low <= target < high for low, high in extent):
+        span = span_at(extent, begin)
+        if span is None or not begin < end <= span[1] or target and span_at(extent, target) is None:
             return False
     return True
 

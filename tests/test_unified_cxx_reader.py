@@ -20,13 +20,13 @@ INFO, FUNCTION = 0x20000, 0x1000
 class Memory:
     """The bytes of an image without a file. Code can lie below `data`."""
 
-    def __init__(self, parts: dict[int, bytes], data: int = INFO) -> None:
-        self.parts, self.most = parts, 0
+    def __init__(self, parts: dict[int, bytes], data: int = INFO, top: int = 1 << 24) -> None:
+        self.parts, self.most, self.count = parts, 0, 0
         self.tables = CxxTables(self.read, self.read_prefix,
-                                lambda rva: rva < data if 0 <= rva < 1 << 24 else None, dict)
+                                lambda rva: rva < data if 0 <= rva < top else None, dict)
 
     def read_prefix(self, rva: int, length: int) -> bytes:
-        self.most = max(self.most, length)
+        self.most, self.count = max(self.most, length), self.count + 1
         held = ((rva - at, data) for at, data in self.parts.items() if at <= rva < at + len(data))
         return next((data[offset:offset + length] for offset, data in held), b'')
 
@@ -147,8 +147,8 @@ def many_states(form: int) -> bytes:
 @pytest.mark.parametrize('make', [shared_handlers, many_states], ids=['handlers', 'states'])
 def test_a_hostile_table_takes_bounded_time(form, make, monkeypatch):
     """20,000 functions have a FuncInfo each, and all of these lead to the same table. The time follows the
-    limit for one image, which is an eighth here to save time."""
-    assert cxxeh.MAX_WORK == 1 << 22
+    limit for one image, which is a sixteenth here to save time."""
+    assert cxxeh.MAX_WORK == 1 << 23
     monkeypatch.setattr(cxxeh, 'MAX_WORK', 1 << 19)
     data = make(form)
     heads = {0x800000 + 64 * n: data[:40 if form == 3 else 24] for n in range(20000)}
@@ -163,3 +163,57 @@ def test_a_hostile_table_takes_bounded_time(form, make, monkeypatch):
     assert seen['limit'] > 19900 and perf_counter() - start < 10
 
 
+
+
+@FORMS
+def test_the_parts_of_a_function_are_not_searched_one_by_one(form):
+    """A function can have a million chained parts. The places in its tables were looked for in each."""
+    parts, ranges = 200_000, MAX_ENTRIES - 1
+    spans = [(FUNCTION + 0x40 * n, FUNCTION + 0x40 * n + 8) for n in range(parts)]
+    table = Table(ranges=[(FUNCTION + 0x40 * 12 * n + 4, 0) for n in range(ranges)], tries=[
+        (0, 0, 0, [Catch(0x3000, resumes=(0x40 * 250,) if form == 4 else ())] * 10_000)],
+        actions=[(-1, 0)])
+    data = 1 << 24
+    content = form3(data, table) if form == 3 else form4(data, table, FUNCTION)
+    memory = Memory({data: content}, data=data, top=1 << 26)
+    start = perf_counter()
+    found, _parts = memory.tables.describe(data, spans, FUNCTION)
+    assert found['targets'] == [0x3000] and perf_counter() - start < 5
+
+
+def test_every_cleanup_that_is_looked_at_counts(monkeypatch):
+    """Eight unwind maps with 16,383 cleanups each are more than are remembered. Looking at the code of one
+    takes about as long as reading ten entries."""
+    monkeypatch.setattr(cxxeh, 'MAX_WORK', 1 << 19)
+    states, data = MAX_ENTRIES - 1, 1 << 23
+    maps = b''.join(struct.pack('<iI', -1, 0x3000 + 4 * n) for n in range(8 * states))
+    heads = b''.join(struct.pack('<7IiII', MAGIC, states, data + 8 * states * (n % 8), 0, 0, 0, 0, 0, 0, 1)
+                     for n in range(1000))
+    memory, seen = Memory({data: maps, data + len(maps): heads}, data=data), Counter()
+    for n in range(1000):
+        with pytest.raises(Unread) as error:
+            memory.describe(data + len(maps) + 40 * n)          # more targets than a document lists
+        seen[error.value.reason] += 1
+    assert seen == {'limit': 1000} and memory.count < cxxeh.MAX_WORK // 8
+
+
+def answers(ask) -> int:
+    """How often `ask` gets an answer before the limit of the image, at most 1,000 times."""
+    for count in range(1000):
+        try:
+            ask()
+        except Unread as error:
+            assert error.reason == 'limit'
+            return count
+    return 1000
+
+
+def test_functions_that_share_a_table_count_for_what_they_take_from_it(monkeypatch):
+    """A form 3 table is read once, and each of its functions gets the list of all handlers or targets."""
+    monkeypatch.setattr(cxxeh, 'MAX_WORK', 1 << 19)
+    handlers = Table(actions=[(-1, 0)], tries=[(0, 0, 0, [Catch(0x3000)] * 16_000)] * 4, ranges=[(FUNCTION, 0)])
+    memory = Memory({INFO: form3(INFO, handlers)})
+    assert 1 <= answers(lambda: memory.tables.catches(INFO, [(FUNCTION, FUNCTION + 8)], FUNCTION)) < 10
+    cleanups = Table(actions=[(-1, 0x3000 + 4 * n) for n in range(cxxeh.MAX_LISTED)], ranges=[(FUNCTION, 0)])
+    memory = Memory({INFO: form3(INFO, cleanups)})
+    assert 400 < answers(memory.describe) < 600

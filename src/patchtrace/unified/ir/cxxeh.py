@@ -17,7 +17,7 @@ import hashlib
 import re
 import struct
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
 from typing import NamedTuple
 
@@ -26,8 +26,9 @@ from .lsda import MAX_TYPE_NAME, name_key
 MAX_ENTRIES = 1 << 14         # states, `try` blocks, handlers of one of them, or IP ranges in one table
 MAX_LISTED = 1 << 10          # targets, types or static objects of one table: more do not fit into a document
 MAX_TABLE = 1 << 16           # entries of all parts of one table
-MAX_WORK = 1 << 22            # entries read for one image
-TYPE_WORK = 64                # what looking up one type name counts
+MAX_WORK = 1 << 23            # entries read for one image, or taken from a table that was read
+FOLLOW_WORK = 8               # what looking at the code of one cleanup counts
+TYPE_WORK = 64                # ... and at the name of one type
 MAGIC_NUMBERS = (0x19930520, 0x19930521, 0x19930522)
 FORM_4 = 4
 IS_CATCH, HAS_UNWIND, HAS_TRY = 0x01, 0x08, 0x10            # header of a form 4 FuncInfo
@@ -100,6 +101,12 @@ def _address(data: bytes, at: int) -> tuple[int, int]:
     return struct.unpack_from('<I', data, at)[0], at + 4
 
 
+def span_at(spans: Sequence[tuple[int, int]], rva: int) -> tuple[int, int] | None:
+    """The one of the sorted and disjoint `spans` that contains `rva`."""
+    index = bisect_right(spans, rva, key=lambda span: span[0]) - 1
+    return spans[index] if index >= 0 and rva < spans[index][1] else None
+
+
 def _digest(values: object) -> str:
     return hashlib.sha256(repr(values).encode()).hexdigest()[:32]
 
@@ -140,8 +147,10 @@ class CxxTables:
         and `data` RVAs to be mapped. `Unread` otherwise. The states of code in other functions are left out:
         a handler that is a function has a document too."""
         info, shape = self._info(rva, spans, entry)
-        if max(map(len, (shape.targets, shape.types, shape.data))) > MAX_LISTED:
+        listed = [len(each) for each in (shape.targets, shape.types, shape.data)]
+        if max(listed) > MAX_LISTED:
             raise Unread('limit')
+        self._spend(sum(listed))
         places = _digest([shape.places, self._own_states(info.states, spans, entry)])
         return {'form': info.form, 'tables': shape.tables, 'places': places, 'targets': list(shape.targets),
                 'types': list(shape.types), 'data': list(shape.data)}, info.parts
@@ -150,8 +159,9 @@ class CxxTables:
                 entry: int) -> set[tuple[int, tuple[int, ...]]]:
         """(its RVA, where the function goes on behind it relative to the entry of the function) of every
         handler. There are no places when the handler returns the address."""
-        return {(catch.code, catch.resumes) for block in self._info(rva, spans, entry)[0].tries
-                for catch in block.catches}
+        blocks = self._info(rva, spans, entry)[0].tries
+        self._spend(sum(len(block.catches) for block in blocks))
+        return {(catch.code, catch.resumes) for block in blocks for catch in block.catches}
 
     def _shape(self, info: _Info) -> _Shape:
         targets, types, data = _Numbers(), _Numbers(), _Numbers()
@@ -180,15 +190,20 @@ class CxxTables:
             first = bisect_right(states, low, key=lambda item: item[0])
             out.append((low - entry, states[first - 1][1] if first else None))
             last = bisect_left(states, high, lo=first, key=lambda item: item[0])
-            self._table = MAX_TABLE
             self._spend(last - first)
             out.extend((place - entry, state) for place, state in states[first:last])
         return out
 
     def _spend(self, work: int) -> None:
         self._left -= work
-        self._table -= work
-        if min(self._left, self._table) < 0:
+        if self._left < 0:
+            raise Unread('limit')
+
+    def _count(self, entries: int) -> None:
+        """Entries of the table that is being read."""
+        self._table -= entries
+        self._spend(entries)
+        if self._table < 0:
             raise Unread('limit')
 
     def _info(self, rva: int, spans: Sequence[tuple[int, int]], entry: int) -> tuple[_Info, _Shape]:
@@ -214,7 +229,7 @@ class CxxTables:
             return []
         if not 0 < count <= MAX_ENTRIES:
             raise Unread('limit')
-        self._spend(count)
+        self._count(count)
         data = self._read(rva, count * struct.calcsize(layout))
         if data is None:
             raise Unread('damaged')
@@ -268,7 +283,7 @@ class CxxTables:
         if self._executable(rva) is not False:
             raise Unread('unknown')
         count, at = _number(self._read_prefix(rva, 2), 0)
-        self._spend(count)
+        self._count(count)
         return count, self._read_prefix(rva, at + count * widest), at
 
     def _read_form4(self, rva: int, spans: Sequence[tuple[int, int]], entry: int) -> _Info:
@@ -288,7 +303,7 @@ class CxxTables:
                      self._tries(tries, spans, entry, parts) if header & HAS_TRY else [],
                      self._ranges(states, entry), tuple(sorted(parts)))
         starts = [rva for rva, _state in info.states]
-        if not (starts or info.actions) or not all(_inside(spans, rva) for rva in starts) \
+        if not (starts or info.actions) or not all(span_at(spans, rva) for rva in starts) \
                 or not all(low < high for low, high in zip(starts, starts[1:], strict=False)):
             raise Unread('unknown')
         return self._checked(info, 'unknown')
@@ -343,7 +358,7 @@ class CxxTables:
             for _ in range(header >> 4 & 3):
                 offset, at = _number(data, at)
                 resumes.append(offset)
-            if not all(_inside(spans, entry + offset) for offset in resumes):
+            if not all(span_at(spans, entry + offset) for offset in resumes):
                 raise Unread('unknown')
             out.append(_Catch(adjectives, kind, place, code, 0, tuple(resumes)))
         return out
@@ -363,6 +378,7 @@ class CxxTables:
     def _follow(self, code: int) -> tuple[int | str, str, int | None]:
         """(target, how it is reached, static object) of an action. A jump behind the address of an object
         stands for the destructor to which it leads: its negative RVA, or `i` and the digest of an import."""
+        self._spend(FOLLOW_WORK)
         stub = _STUB.match(self._read_prefix(code, _STUB_BYTES))
         if stub is None:
             return code, '', None
@@ -391,7 +407,3 @@ class CxxTables:
         name = data[:data.index(b'\0')]
         plain, count = _ANONYMOUS.subn(b'?A0x@', name)
         return known if not count else f'a{_digest(plain)}{_digest(name)}'
-
-
-def _inside(spans: Iterable[tuple[int, int]], rva: int) -> bool:
-    return any(low <= rva < high for low, high in spans)
