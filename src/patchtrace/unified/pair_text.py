@@ -24,6 +24,7 @@ from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence, Set
 from dataclasses import dataclass, replace
+from itertools import product
 from pathlib import Path
 from typing import NamedTuple
 
@@ -453,13 +454,38 @@ class _Marked:
         return self.at(rva)
 
 
-def _not_at_a_line(older: _Marked, newer: _Marked, deltas: Iterable[Delta]) -> tuple[Counter[str], Counter[str]]:
+_Callees = tuple[tuple[str, ...], tuple[str, ...]]      # of the older and of the newer call of a pair
+
+
+def _calls_not_shown(older: _Marked, newer: _Marked, deltas: Iterable[Delta],
+                     unmarked: Iterable[_Callees]) -> list[Delta]:
+    """The C4 deltas that no marked line shows. Either no such line has a callee that they name, or it is another call
+    of that callee: the facts list both callees of each `unmarked` pair, so one delta stands for the pair. That is one
+    that is not shown anyway, else one that names both callees, else one that names one of them."""
+    calls = [delta for delta in deltas if delta.channel == 'C4']
+    missing = {k for k, delta in enumerate(calls) if not older.shows(delta, delta.older_rva, delta.old)
+               and not newer.shows(delta, delta.newer_rva, delta.new)}
+    left, free = Counter(unmarked), dict(enumerate(map(listed_callees, calls)))
+    for shown, fits in product((False, True), (all, any)):
+        for k, callees in list(free.items()):
+            pair = None if shown == (k in missing) else next((pair for pair, count in left.items() if count and fits(
+                callee in found for callee, found in zip(callees, pair, strict=True))), None)
+            if pair is not None:
+                left[pair] -= 1
+                del free[k]
+    return [delta for k, delta in enumerate(calls) if k in missing or k not in free]
+
+
+def _not_at_a_line(older: _Marked, newer: _Marked, deltas: Iterable[Delta],
+                   unmarked: Iterable[_Callees]) -> tuple[Counter[str], Counter[str]]:
     """The listed changes that no marked line shows, by class: what the facts list as added or removed and the pane shows
     beside equal lines, and the others. A value in a marked line counts as shown, also when that line is marked for
-    another reason, and a block with any of its lines."""
+    another reason, and a block with any of its lines. For the callees and `unmarked` see `_calls_not_shown`."""
     same: Counter[str] = Counter()
-    other: Counter[str] = Counter()
+    other = Counter(delta.cls for delta in _calls_not_shown(older, newer, deltas, unmarked))
     for delta in deltas:
+        if delta.channel == 'C4':
+            continue
         if delta.channel != 'C2':
             shown = older.shows(delta, delta.older_rva, delta.old) or newer.shows(delta, delta.newer_rva, delta.new)
             other[delta.cls] += not shown
@@ -769,7 +795,9 @@ class RowCodeSource:
         ranges = [change for operation, *change in opcodes if operation != 'equal']
         marked = (_Marked(old, {k for a, b, _, _ in ranges for k in range(a, b)}, older.cut),
                   _Marked(new, {k for _, _, c, d in ranges for k in range(c, d)}, newer.cut))
-        for note, missing in zip((READS_THE_SAME, NOT_AT_A_LINE), _not_at_a_line(*marked, deltas), strict=True):
+        unmarked = [found for (i, _), found in calls.pairs.items() if i not in marked[0].lines]
+        missed = _not_at_a_line(*marked, deltas, unmarked)
+        for note, missing in zip((READS_THE_SAME, NOT_AT_A_LINE), missed, strict=True):
             if ranges and missing:
                 notes.append(note.format(classes=', '.join(f'{n} {cls}' for cls, n in sorted(missing.items()))))
         if facts is not None and 'align-cap' in facts.limits_hit:

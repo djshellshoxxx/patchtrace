@@ -923,6 +923,37 @@ def test_a_listed_callee_without_a_marked_call_is_counted_beside_other_changes(p
     assert channel.notes == (pair_text.NOT_AT_A_LINE.format(classes='1 callee'),)
 
 
+@pytest.mark.parametrize('callers', ['twice', 'crossed'])
+def test_a_listed_callee_is_counted_when_only_another_call_of_that_address_is_marked(publish, callers):
+    """Nothing tells the two functions at one address apart, so their call is not marked, and the marked line of the
+    other call shows the same address."""
+    if callers == 'crossed':
+        code, more = crossed(nameless(legacy, 0x1a10), nameless(signed, 0x1a10))
+        rows = [MOVED_CALL]
+    else:
+        log = function(0x1a20, [('mov_ri', 'EDX', 0x77), ('ret',)], name='log_it')
+        old = [('call', 0x1a00), ('push', 'RSI'), ('call', 0x1a00), ('pop', 'RSI'), ('ret',)]
+        code, rows = (old, [*old[:2], ('call', 0x1a20), *old[3:]]), [MOVED_CALL]
+        more = {'old_more': (nameless(legacy), log), 'new_more': (nameless(signed), log)}
+    channel = pane_of(publish, *code, **more)
+    assert marked(channel.pair) == rows
+    assert channel.notes == (pair_text.NOT_AT_A_LINE.format(classes='1 callee'),)
+
+
+def test_one_unmarked_call_is_counted_as_one_listed_change(publish):
+    """The facts list the older callee of the unmarked call beside the function that the inserted call reaches, and the
+    newer one alone. The marked line shows the first of these changes."""
+    head, end = [('call', 0x1a10), ('cmp_ri', 'EAX', 5)], [('pop', 'RSI'), ('pop', 'RDI'), ('ret',)]
+    block = [('jcc', 'Z', 'end'), ('call', 0x1a00), ('push', 'RSI'), ('label', 'end')]
+    fresh = function(0x1a00, [('mov_ri', 'EDX', 0x77), ('ret',)], name='FUN_180001a00', name_src='DEFAULT')
+    vm, source = publish([*head, *end], [*head, *block, *end],
+                         old_more=(nameless(legacy, 0x1a10),), new_more=(nameless(signed, 0x1a10), fresh))
+    assert callees_of(vm) == [('0x1a10', '0x1a00'), (None, '0x1a10')]
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [[('', 'JZ 0x180001910'), ('', 'CALL 0x180001a00'), ('', 'PUSH RSI')]]
+    assert channel.notes[-1] == pair_text.NOT_AT_A_LINE.format(classes='1 call-added')
+
+
 @pytest.mark.parametrize(('old', 'new'), [
     # the value stands at an unmarked line first, where the C5 delta lies, and at the inserted one
     ([('mov_ri', 'EAX', 7), ('ret',)], [('mov_ri', 'EAX', 7), ('push', 'RSI'), ('mov_ri', 'EDX', 7), ('ret',)]),
