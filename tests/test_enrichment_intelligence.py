@@ -464,3 +464,16 @@ def test_malformed_redirect_location_is_typed_and_batch_survives():
                                    clock=clock, sleep=clock.sleep)
     assert set(results[CVE]) == {'nvd'}
     assert errors[(CVE, 'msrc')].code == 'PT-ENRICH-NETWORK' and '[x' not in str(errors[(CVE, 'msrc')])
+
+
+def test_a_cut_response_is_one_network_failure_and_the_batch_survives():
+    plan = it.plan_requests([CVE], ('msrc', 'nvd'))
+    clock = Clock()
+    cut = Resp(body=BODY[:5], headers={'Content-Length': str(len(BODY))})
+    chunked = Resp(headers={'Content-Length': '5', 'Transfer-Encoding': 'chunked'})
+    results, errors = it.fetch_all(plan, it.FetchConsent.for_plan(plan), opener=Opener(cut, chunked),
+                                   clock=clock, sleep=clock.sleep)
+    assert set(results[CVE]) == {'nvd'} and results[CVE]['nvd'].body == BODY
+    failure = errors[(CVE, 'msrc')]
+    assert failure.code == 'PT-ENRICH-NETWORK' and failure.recoverable
+    assert f'5 of {len(BODY)} bytes' in failure.message

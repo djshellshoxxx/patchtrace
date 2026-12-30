@@ -397,8 +397,8 @@ def test_explain_cancellation_exits_5(project, monkeypatch, capsys):
 # ---------------------------------------------------------------------------------------------- fetch (FAKE opener)
 
 class Response:
-    def __init__(self, status, body=b''):
-        self.status, self._body, self.headers = status, body, {}
+    def __init__(self, status, body=b'', headers=None):
+        self.status, self._body, self.headers = status, body, headers or {}
 
     def read(self, size):
         piece, self._body = self._body[:size], self._body[size:]
@@ -433,10 +433,10 @@ def fake_net(monkeypatch):
             calls.append((url, dict(headers)))
             if on_open is not None:
                 on_open(state['cancel'])
-            status, body = table.get(url, (404, b''))
+            status, *answer = table.get(url, (404, b''))
             if isinstance(status, Exception):
                 raise status
-            return Response(status, body)
+            return Response(status, *answer)
 
         def factory(consent, *, cancel, cache, offline, announce):
             state['cancel'] = cancel
@@ -584,6 +584,21 @@ def test_provider_and_network_failures_are_runtime_errors(failure, project, fake
     code, out, err = fetch(project, capsys, *CONSENT)
     assert code == 3 and 'Traceback' not in err and one_doc(out)['status'] == 'failed'
     assert 'PT-INTEL-PROVIDER' in err or 'PT-INTEL-NETWORK' in err
+
+
+def test_an_index_that_was_cut_on_the_way_is_no_result_and_is_not_cached(project, fake_net, tmp_path, capsys):
+    """http.client gives a short body as a clean end of file; the lines that arrived look like a whole index."""
+    index, cache = f'{BASE}/advisories/index.txt', tmp_path / 'cache'
+    whole = (FIXTURES / 'discovery' / 'index-advisories.txt').read_bytes()
+    older = whole[whole.index(b'2098/older'):]
+    announced = {'Content-Length': str(len(older + whole))}
+    fake_net(routes(**{index: (200, older, announced), f'{BASE}/vex/index.txt': (200, b'')}))
+    code, out, err = fetch(project, capsys, *CONSENT, '--cache-dir', cache)
+    assert code == 3 and one_doc(out)['status'] == 'failed' and 'PT-INTEL-NETWORK' in err
+    assert f'{len(older)} of {len(older + whole)} bytes arrived' in err
+    assert tr.OfflineCache(cache).get(index) is None and stored(project) == ([], [])
+    fake_net(routes(**{index: (200, older + whole, announced), f'{BASE}/vex/index.txt': (200, b'')}))
+    assert fetch(project, capsys, *CONSENT, '--cache-dir', cache)[0] == 0
 
 
 def test_a_provider_that_offers_only_rolie_feeds_is_unsupported(project, fake_net, capsys):
