@@ -13,10 +13,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_unified_look_alike_table as table  # noqa: E402
 import unified_wire_support as wire  # noqa: E402
 from test_unified_look_alike_table import DATA, call, hidden, read, write  # noqa: E402
-from unified_facts_builder import BASE, OPT_ADDR_DATA  # noqa: E402
+from unified_facts_builder import (  # noqa: E402
+    BASE,
+    NEW_SHA,
+    OLD_SHA,
+    OPT_ADDR_DATA,
+    build_reader,
+    function,
+)
 from unified_s0_fixtures import make_project  # noqa: E402
 
 from patchtrace.unified import pipeline, store  # noqa: E402
+from patchtrace.unified.facts.datamap import MAPPED, UNMAPPED, TargetMap  # noqa: E402
 from patchtrace.unified.ir.pe_tables import PeTables, Section  # noqa: E402
 from patchtrace.unified.pipeline import UnifiedOptions  # noqa: E402
 
@@ -151,3 +159,50 @@ def test_nor_does_anything_else_that_is_not_known(judged, unknown, kind):
     rows = judged(old, new)
     assert rows[f'{kind}_B'][0] == f'{kind}_A'
     assert len(users(rows)) == 2 and not any(map(hidden, users(rows)))
+
+
+def dispatcher(order, *, moved=0):
+    """`JMP [table + n * 8]` in front of two cases, too small for a row of its own. `via` calls it, and `user` calls
+    `via`. `order` are the cases in the table (None: the file does not hold it)."""
+    small, at, via = 0x1000 + moved, DATA + moved, 0x1200 + moved          # equal bytes, also when all moved
+    unnamed = [{'name': f'FUN_{BASE + rva:x}', 'name_src': 'DEFAULT'} for rva in (small, via)]
+    functions = [
+        function(small, [('lea_g', 'RDX', at), ('switch_mem', 'RDX', 'RCX', ['one', 'two']), ('label', 'one'),
+                         ('mov_ri', 'EAX', 1), ('label', 'two'), ('ret',)], **unnamed[0]),
+        function(via, [('call', small), ('ret',)], **unnamed[1]),
+        function(0x1400, [('mov_ri', 'EAX', 100), ('add_ri', 'EAX', 5), ('mov_ri', 'ECX', 7), ('call', via),
+                          ('xor_rr', 'EBX', 'EBX'), ('add_ri', 'EAX', 3), ('ret',)], name='user')]
+    cases = sorted({to for block in functions[0]['blocks'] for to, edge in zip(block[3], block[4], strict=True)
+                    if edge == 'switch'})
+    entries = struct.pack(f'<{len(order or ())}Q', *(BASE + cases[case] for case in order or ()))
+    names = dict(zip((made['rva'] for made in functions), ('small', 'via', 'user'), strict=True))
+    return functions, names, {at + place: byte for place, byte in enumerate(entries)}
+
+
+@pytest.mark.parametrize('new,same', [((0, 1, 0, 1), True), ((1, 0, 0, 1), False), ((0, 1, 0), False), (None, False)],
+                         ids=['same', 'other-order', 'shorter', 'unread'])
+def test_equal_bytes_in_front_of_another_table_are_no_proof_for_a_caller(judged, new, same):
+    """Nothing pairs the two dispatchers, so no other row could show that the cases changed."""
+    rows = judged(dispatcher((0, 1, 0, 1)), dispatcher(new))
+    assert rows.keys() == {'via', 'user'} and hidden(rows['via']) is same
+    assert not rows['via'][2].deltas                                       # nor is it said that the callee changed
+
+
+@pytest.mark.parametrize('new,known', [((1, 2, 1), True), ((2, 1, 1), False)], ids=['same', 'other-order'])
+def test_callers_that_agree_do_not_hide_another_function_two_calls_away(tmp_path, monkeypatch, new, known):
+    """Two callers switched together from one wrapper to another. The dispatchers behind these have no row, and the
+    same cases lead to other places in them."""
+    body = [('lea_g', 'RAX', 0x200), ('switch_jmp', 'RAX', ['one', 'two']), ('label', 'one'), ('mov_ri', 'EAX', 1),
+            ('ret',), ('label', 'two'), ('mov_ri', 'EAX', 2), ('ret',)]
+    wrappers, users = (0x1000, 0x1040), ((0x1300, 0x1340), (0x1380, 0x13c0))       # all moved equally far
+    readers = [build_reader(tmp_path, label, [
+        *(function(at, [('call', to), ('ret',)]) for at, to in zip(wrappers, (0x1100, 0x1180), strict=True)),
+        function(0x1100, body), function(0x1180, body),
+        *(function(user[side], [('mov_ri', 'EAX', user[0]), ('call', wrappers[side]), ('ret',)]) for user in users)],
+        sha=sha) for side, (label, sha) in enumerate((('old', OLD_SHA), ('new', NEW_SHA)))]
+    for reader, orders in zip(readers, ({2: (1, 2, 1)}, {2: (1, 2, 1), 3: new}), strict=True):
+        monkeypatch.setattr(reader, 'blocks', lambda fid, read=reader.blocks, orders=orders: [
+            block._replace(tables=(orders.get(fid, (1, 2, 1)),) if block.ord == 0 and fid in (2, 3) else None)
+            for block in read(fid)])
+    targets = TargetMap(*readers, [wrappers, *users], call_pairs={wrappers: None})
+    assert targets.function_state(*wrappers, users[0]) == (MAPPED if known else UNMAPPED)

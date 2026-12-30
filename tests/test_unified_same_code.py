@@ -268,6 +268,27 @@ def test_a_function_with_unknown_cases_costs_as_much_work_as_any_other(tmp_path,
     assert work[200, True] - work[200, False] <= 100        # the entries, and what is kept of a proof
 
 
+@pytest.mark.parametrize('place', [0x1000, 0x1100, 0x1200], ids=['itself', 'wrapper', 'wrapper-of-it'])
+@pytest.mark.parametrize('new,state', [
+    (((1, 2, 1, -0x1300, -0x1340),), MAPPED), (((2, 1, 1, -0x1300, -0x1340),), UNMAPPED),
+    (((1, 2, 1, -0x1340, -0x1300),), UNMAPPED), (((1, 2, 1, -0x1300),), UNMAPPED), ((), UNMAPPED)],
+    ids=['same', 'other-order', 'other-functions', 'shorter', 'unread'])
+def test_equal_bytes_at_one_address_with_other_cases_are_not_known_to_be_one_function(tmp_path, monkeypatch, new,
+                                                                                     state, place):
+    """Rule 5(iv), for functions that nothing pairs. It is not said either that a caller now calls another one."""
+    body = [('lea_g', 'RAX', 0x200), ('switch_jmp', 'RAX', ['one', 'two']), ('label', 'one'), ('mov_ri', 'EAX', 1),
+            ('ret',), ('label', 'two'), ('mov_ri', 'EAX', 2), ('ret',)]
+    build = [function(0x1000, body), *(function(at + 0x100, [('call', at), ('ret',)]) for at in (0x1000, 0x1100)),
+             function(0x1300, FREE), function(0x1340, OTHER)]
+    targets = rule(tmp_path, build, build).targets
+    for reader, tables in ((targets.older, ((1, 2, 1, -0x1300, -0x1340),)), (targets.newer, new)):
+        monkeypatch.setattr(reader, 'blocks', lambda fid, read=reader.blocks, tables=tables: [
+            block._replace(tables=tables if fid == block.ord == 0 else None) for block in read(fid)])
+    assert targets.function_state(place, place) == state
+    assert targets.undecided(place, place, None) is targets.any_undecided({place}, {place}, None) is (
+        state == UNMAPPED)
+
+
 @DEPTHS
 def test_other_data_behind_a_jump_table_is_no_change(tmp_path, length):
     """The check allows four cases, but the table has two. What follows leads to a function, in the newer build

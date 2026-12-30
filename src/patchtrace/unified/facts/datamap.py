@@ -11,8 +11,8 @@ no evidence for the row under judgment, see `undecided`), (ii) two imports with 
 (iii) thunks that lead to mapped targets: a thunk stands for its target, and rule (iv) never answers for it
 what the matched rows of the targets leave open, (iv) two bodies with equal `h0` that sit at the same RVA or
 are the consensus of the call operands of other matched pairs, unless a look-alike pair of one of them is not
-known to be right or the two refer to different functions or data (`_refer_to_others`). Data targets are
-mapped by (a) two defined strings with equal SHA-256, unique per side, (b) the bidirectional consensus of the
+known to be right or the two refer to different functions or data, or not every case of a `switch` is known to
+lead to the same place (`_refer_to_others`). Data targets are mapped by (a) two defined strings with equal SHA-256, unique per side, (b) the bidirectional consensus of the
 data operands of OTHER matched pairs with equal `h1`, unless what the look-alikes that are not known to be
 right say contradicts it (`_contradicted`), (c) a region shift: a
 single-use datum between neighbours that moved by the same displacement within one section, (d) the PE header
@@ -319,6 +319,7 @@ class TargetMap:
         self._uncalled: Set[Voter] = frozenset()                # only other look-alikes call them
         self._claims: set[Voter] = set()                        # what callers call instead of one of them
         self._same_code_cache: dict[Voter, bool] = {}
+        self._cases_cache: dict[Voter, tuple[frozenset[Voter], str]] = {}
         self._leads_cache: dict[tuple[str, int], tuple[Leads, Places]] = {}
         self._followers: dict[Voter, set[Voter]] = {}           # look-alike pair -> its matched callers
         self._names_cache: dict[tuple[str, int], dict[tuple[int, int], str]] = {}
@@ -353,6 +354,7 @@ class TargetMap:
         self._filtered_cache: dict[tuple, tuple[int, frozenset[int]]] = {}
         self._own_index: dict[Voter, dict[tuple, Counter[int]]] = {}
         self._others_cache: dict[tuple, bool] = {}
+        self._open_cache: dict[tuple, bool] = {}
         self._confirmed: tuple[list[tuple[int, int]], list[int], list[tuple[int, int]], list[int]] | None = None
         if everybody is not None:
             self._all = copy(self)
@@ -573,7 +575,7 @@ class TargetMap:
     def _calls_without_row(self) -> tuple[dict[Voter, set[Voter]], set[Voter]]:
         """The calls that the look-alike pairs that are not proven make through pairs of functions without a
         matched row: the callers of each pair that is reached, and the pairs without a row that read or call
-        two different things. Each pair is looked at once."""
+        two different things, or whose cases lead to two different places. Each pair is looked at once."""
         callers: dict[Voter, set[Voter]] = defaultdict(set)
         others: set[Voter] = set()
         level = sorted(self._derived.keys() - self._proven)
@@ -581,6 +583,8 @@ class TargetMap:
         for _ in range(MAX_THUNK_DEPTH + 1):
             found = set()
             for pair in level:
+                if pair not in self._derived and self._cases(*pair)[1] == CONFLICT:
+                    others.add(pair)
                 for kind, t, u in self._shared_references(*pair):
                     rows = self._rows(t, u) if kind == 'code' else set()
                     if kind == 'code' and not rows and self._same_h1(t, u):
@@ -598,11 +602,12 @@ class TargetMap:
         return callers, others
 
     def _shared_references(self, t: int, u: int) -> list[tuple[str, int, int]]:
-        """The data and the functions, other than themselves, that two functions refer to at the same
-        place."""
+        """The data and the functions, other than themselves, that two functions refer to at the same place, or
+        in the same entry of a jump table."""
         refs = self.older.refs(self._function('older', t)), self.newer.refs(self._function('newer', u))
         self.budget.tick(1 + sum(map(len, refs)))
-        return sorted({(a.kind, a.target, b.target) for a, b in zip(*refs, strict=False)
+        return sorted({('code', *pair) for pair in self._cases(t, u)[0]} | {
+                       (a.kind, a.target, b.target) for a, b in zip(*refs, strict=False)
                        if a.kind == b.kind and None not in (a.target, b.target) and (
                            a.kind == 'data' or a.kind == 'code' and (a.target, b.target) != (t, u)
                            and self.is_entry('older', a.target) and self.is_entry('newer', b.target))})
@@ -754,8 +759,10 @@ class TargetMap:
     def undecided(self, t: int, u: int, voter: Voter | None) -> bool:
         """Whether t became u is unknown to `voter`, neither equal nor changed: their matched pair is no
         evidence for it, or they are look-alikes and the pair of one of them says nothing about others
-        (`_no_rival`); and no other rule decides."""
-        return self._leaves_open(t, u, voter) and self.function_state(t, u, voter) == UNMAPPED
+        (`_no_rival`), or no more is known than that their bytes are equal (`_cases_open`); and no other rule
+        decides."""
+        return ((self._leaves_open(t, u, voter) or self._cases_open(t, u))
+                and self.function_state(t, u, voter) == UNMAPPED)
 
     def _leaves_open(self, t: int, u: int, voter: Voter | None, checking: bool = False) -> bool:
         """The rows of the two, or of the functions that they jump to, do not say whether t became u."""
@@ -770,10 +777,18 @@ class TargetMap:
         return {row for row in rows if None not in row}
 
     def any_undecided(self, olds: Set[int], news: Set[int], voter: Voter | None) -> bool:
-        """Some function of `olds` is `undecided` against one of `news`; only the few look-alikes are compared."""
+        """Some function of `olds` is `undecided` against one of `news`; only the few look-alikes, and functions
+        with the same bytes and no matched row, are compared."""
+        if self.identical:
+            return False
         left, right = olds & self._doubtful[0], news & self._doubtful[1]
+        bodies = defaultdict(list)
+        for u in sorted(news - self.pair_new.keys()):
+            bodies[self._h0('newer', u)].append(u)
         return any(self.undecided(t, u, voter) for some_old, some_new in ((left, news), (olds, right))
-                   for t in sorted(some_old) for u in sorted(some_new))
+                   for t in sorted(some_old) for u in sorted(some_new)) or any(
+            self.undecided(t, u, voter) for t in sorted(olds - self.pair_old.keys())
+            for u in bodies.get(self._h0('older', t), ()))
 
     def _same_h1(self, t: int, u: int) -> bool:
         fo, fn = self._function('older', t), self._function('newer', u)
@@ -1095,17 +1110,52 @@ class TargetMap:
     def _refer_to_others(self, t: int, u: int, depth: int, checking: bool) -> bool:
         """Two functions with the same bytes and no matched row are not known to be the same function when
         they read or call two different things, or look-alikes of which it is not known whether they are the
-        same. Computed once per depth and state of the votes, so many callers of large functions cost no
-        more."""
+        same, or when a case of a `switch` is not known to lead to the same place. Computed once per depth and
+        state of the votes, so many callers of large functions cost no more."""
         if depth >= MAX_THUNK_DEPTH:
             return False
         key = (t, u, depth, checking)
         if key not in self._others_cache:
-            self._others_cache[key] = any(
+            self._others_cache[key] = self._cases(t, u)[1] != MAPPED or any(
                 self.data_state(x, y) == CONFLICT if kind == 'data'
                 else self._calls_others(x, y, depth + 1, checking)
                 for kind, x, y in self._shared_references(t, u))
         return self._others_cache[key]
+
+    def _cases(self, t: int, u: int) -> tuple[frozenset[Voter], str]:
+        """The functions that the same entries of the jump tables of two functions lead to, and what the other
+        entries say: that the two are not the same (`conflict`), or that this is not known (05 s2.5)."""
+        if (t, u) not in self._cases_cache:
+            sides = (self.older, 'older', t), (self.newer, 'newer', u)
+            if all((reader.functions.get('n_edge', self._function(side, rva)) or 0)
+                   + (reader.functions.get('n_call', self._function(side, rva)) or 0) < 2 for reader, side, rva in sides):
+                return frozenset(), MAPPED                       # no jump that has several targets
+            (old, at_old), (new, at_new) = (self._leads(side, rva) for _, side, rva in sides)
+            places, whole = paired_cases(old, new)
+            self.budget.tick(1 + len(places))
+            led = frozenset((x, y) for x, y in places if (x, y) != (t, u)
+                            and self.is_entry('older', x) and self.is_entry('newer', y))
+            same = all(pair in led or self.same_place(at_old, at_new, *pair) for pair in places)
+            self._cases_cache[t, u] = led, CONFLICT if not same else MAPPED if whole else UNMAPPED
+            if (t, u) not in self._derived:
+                for _, side, rva in sides:                       # read for this only, and as long as the code
+                    del self._leads_cache[side, rva]
+        return self._cases_cache[t, u]
+
+    def _cases_open(self, t: int, u: int, depth: int = 0) -> bool:
+        """Two functions with the same bytes and no matched row: a case leads to another place, or is not known to
+        lead to the same one, in these two or in two such functions that they call."""
+        h0 = self._h0('older', t)
+        if depth >= MAX_THUNK_DEPTH or h0 is None or h0 != self._h0('newer', u) or self._rows(t, u):
+            return False
+        key = (t, u, depth)
+        if key not in self._open_cache:
+            led, state = self._cases(t, u)
+            self._open_cache[key] = (
+                state != MAPPED or any(self.function_state(x, y) != MAPPED for x, y in sorted(led))
+                or any(kind == 'code' and self._cases_open(x, y, depth + 1)
+                       for kind, x, y in self._shared_references(t, u)))
+        return self._open_cache[key]
 
     def _calls_others(self, t: int, u: int, depth: int, checking: bool) -> bool:
         state = self.function_state(t, u, None, depth, checking)
