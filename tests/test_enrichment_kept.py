@@ -1,5 +1,5 @@
-"""Reading the stored ranking again after an edit costs what the edit changed, and answers what a fresh read answers
-(SPEC-07 section 10, "Between two edits"). Synthetic data."""
+"""Reading the stored ranking again after an edit costs what the edit changed, and answers what a fresh read
+answers (SPEC-07 section 10, "Between two edits"). Synthetic data."""
 from __future__ import annotations
 
 import json
@@ -17,7 +17,8 @@ from patchtrace.service import ProjectService
 
 PAIRS = 60
 NAMES = ['FUN_1', 'caf\u00e9', 'cafe\u0301', 'na\u00efve\n', 'x' * 90]
-CODE = [None, '', 'int f(void) {\n  return 0;\n}', 'int f(int n) {\r\n  if (n > 4) return 1;\n  memcpy(a, b, n);\n}',
+CODE = [None, '', 'int f(void) {\n  return 0;\n}',
+        'int f(int n) {\r\n  if (n > 4) return 1;\n  memcpy(a, b, n);\n}',
         'caf\u00e9();\u2028ok();']
 
 
@@ -28,11 +29,13 @@ def grow(service: ProjectService, pairs: int = PAIRS) -> None:
     sides = {a.side: a.id for a in project.artifacts}
 
     def function(side: str, number: int) -> FunctionRecord:
-        return FunctionRecord(artifact_id=sides[side], run_id=run.id, name=NAMES[number % len(NAMES)] + str(number),
+        return FunctionRecord(artifact_id=sides[side], run_id=run.id,
+                              name=NAMES[number % len(NAMES)] + str(number),
                               address=None if number % 11 == 3 else f'{0x140001000 + number * 64:x}',
                               code=CODE[(number + (side == 'newer')) % len(CODE)])
     matches = [FunctionMatch(run_id=run.id, category='modified', quality='q',
-                             older=[function('older', n)], newer=[function('newer', n)]) for n in range(pairs)]
+                             older=[function('older', n)], newer=[function('newer', n)])
+               for n in range(pairs)]
     service._commit(project.model_copy(update={'matches': matches, 'interpretations': [], 'annotations': []}))
 
 
@@ -50,7 +53,8 @@ def rank(service: ProjectService) -> EnrichmentStore:
 
 
 def correct(service: ProjectService, first, second) -> None:
-    service.correct_match(first.id, [f.id for f in first.older], [f.id for f in second.newer], 'modified', 'authored')
+    service.correct_match(first.id, [f.id for f in first.older], [f.id for f in second.newer], 'modified',
+                          'authored')
 
 
 def undo(service: ProjectService) -> None:
@@ -84,7 +88,8 @@ def edit(service: ProjectService, rnd: random.Random) -> str:
         side = 'older' if match.older else 'newer'
         function = getattr(match, side)[0]
         field = rnd.choice(['code', 'name', 'address', 'quality', 'id'])
-        value = {'code': rnd.choice(CODE), 'name': rnd.choice(NAMES), 'address': rnd.choice([None, '10', 'zz'])}
+        value = {'code': rnd.choice(CODE), 'name': rnd.choice(NAMES),
+                 'address': rnd.choice([None, '10', 'zz'])}
         if field in value:
             changed = match.model_copy(update={side: [function.model_copy(update={field: value[field]}),
                                                       *getattr(match, side)[1:]]})
@@ -113,7 +118,8 @@ def test_input_digest_is_the_identity_of_the_whole_payload(service):
     """Stored rows carry this digest: another way to compute it must give the same bytes."""
     view = views.build_views(service.project)
     pairings = [{'pairing_id': m.pairing_id, 'match_id': m.match_id, 'quality': m.quality,
-                 'code': [None if f.code is None else identity.excerpt_sha256(f.code) for f in m.older + m.newer]}
+                 'code': [None if f.code is None else identity.excerpt_sha256(f.code)
+                          for f in m.older + m.newer]}
                 for m in view.matches]
     pairings.sort(key=lambda item: (item['pairing_id'], item['match_id']))
     expected = identity.domain_id('enrichment-input', 1, {'diff_id': view.diff_id, 'pairings': pairings})
@@ -168,7 +174,8 @@ def test_a_replaced_or_damaged_row_is_not_answered_from_memory(service):
     db = service.store.connection
     row_id, body = db.execute("SELECT id, body FROM enrichment_entries WHERE kind='signals'").fetchone()
     with db:
-        db.execute('UPDATE enrichment_entries SET body=? WHERE id=?', (body.replace('complete', 'partial'), row_id))
+        db.execute('UPDATE enrichment_entries SET body=? WHERE id=?',
+                   (body.replace('complete', 'partial'), row_id))
     with pytest.raises(EnrichmentError, match='integrity'):
         pipeline.load_default(store, service.project)
     items = json.loads(body)

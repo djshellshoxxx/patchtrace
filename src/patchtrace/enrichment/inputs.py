@@ -1,9 +1,9 @@
-"""What a ranking was computed from (SPEC-07 section 10): the input digest, the guard of a stored row, and the parts of
-the digest that a reader of an open project keeps between two edits. Pure; no Qt, no database.
+"""What a ranking was computed from (SPEC-07 section 10): the input digest, the guard of a stored row, and the
+parts of the digest that a reader of an open project keeps between two edits. Pure; no Qt, no database.
 
-The digest covers the code of every function of the run. An edit changes a few matches, so `KeptInputs` works out the
-parts of those only. It compares each input with the one it holds, never a revision or an object identity: whatever
-changed a match, its part is made again."""
+The digest covers the code of every function of the run. An edit changes a few matches, so `KeptInputs` works
+out the parts of those only. It compares each input with the one it holds, never a revision or an object
+identity: whatever changed a match, its part is made again."""
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -18,11 +18,12 @@ _Part = tuple[str, str, bytes]  # pairing ID, match ID, canonical JSON of the pa
 def _part(view: views.MatchView) -> _Part:
     return view.pairing_id, view.match_id, identity.canonical_json(
         {'pairing_id': view.pairing_id, 'match_id': view.match_id, 'quality': view.quality,
-         'code': [identity.excerpt_sha256(f.code) if f.code is not None else None for f in view.older + view.newer]})
+         'code': [identity.excerpt_sha256(f.code) if f.code is not None else None
+                  for f in view.older + view.newer]})
 
 
 def _digest(diff_id: str, parts: Iterable[_Part]) -> str:
-    """`domain_id('enrichment-input', 1, {'diff_id': ..., 'pairings': [...]})`, put together from encoded pairings."""
+    """`domain_id('enrichment-input', 1, {'diff_id': ..., 'pairings': [...]})`, from encoded pairings."""
     ordered = sorted(parts, key=lambda part: part[:2])
     return identity.domain_id_of_json('enrichment-input', 1, b'{"diff_id":%s,"pairings":[%s]}' % (
         identity.canonical_json(diff_id), b','.join(part[2] for part in ordered)))
