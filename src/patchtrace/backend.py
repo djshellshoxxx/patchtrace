@@ -441,6 +441,8 @@ def diagnose(config: BackendConfig) -> list[str]:
                 f'Ghidra installation: root verified; version {ghidra_version}']
     if config.bundle:
         statuses.append(_bundle_line(config))
+        if statuses[-1].startswith('PT-'):
+            return [*statuses, 'The bundled runtime was not started, so its Python, ghidriff and Java were not checked']
     if _symbol_mode(config) == 'local':
         statuses.append(f'Ghidriff symbol-server lookup: local PDB folders only, no servers '
                         f'({len(config.symbol_pdb_dirs)} folder(s) configured)')

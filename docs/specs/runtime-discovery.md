@@ -38,6 +38,7 @@ No automatic network, auto-install, or executable launch should occur as a side 
 
 - The required Java is JDK 21 or newer: `tools/backend_pin.json` `jdk_decision.selected` is `21` (25 is the recorded fallback and is what the live backend workflow runs). `tools/` is not shipped, so the app holds the same number as a constant and a test keeps them equal.
 - Diagnose runs `java -version` as an argument array with the same restricted child environment as a comparison, bounded output, 15 s and one retry of 30 s for a timeout. Legacy `1.x` version strings count as major `x`.
+- When the fast check of a bundled runtime fails, Diagnose shows the `PT-BUNDLE-*` line, starts neither the bundled Python nor its Java, and says that they were not checked (2026-12-30).
 - Outcomes are distinct: version accepted; too old (`PT-BACKEND`); timed out (`PT-BACKEND`, says timed out); the command failed or printed no recognizable version (`PT-BACKEND`); Java not found (unchanged).
 - The Python dependency probe reports a timeout as a timeout, not as a bad interpreter.
 - Tests use fake scripts and synthetic bundles only; no real Java, Ghidra or target binary is run.

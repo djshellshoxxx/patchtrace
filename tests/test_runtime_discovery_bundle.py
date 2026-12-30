@@ -314,6 +314,22 @@ def test_diagnose_reports_pt_bundle_problem(exe, tmp_path, probed):
     assert not any(line.endswith('fast check ok') for line in lines)
 
 
+def test_diagnose_starts_nothing_of_a_bundle_that_fails_the_check(exe, tmp_path, monkeypatch):
+    config = bundle_cfg(exe, tmp_path)
+    find_bundled_runtime(exe, host=HOST).python.chmod(0o755)
+    (exe / 'backend' / 'payload' / 'ghidra' / 'docs' / 'a.txt').write_bytes(b'cut')
+    started = []
+
+    def start(argv, **_):
+        started.append(argv[0])
+        raise OSError('no process in this test')
+    monkeypatch.setattr(backend, 'run_process', start)
+    lines = diagnose(config)
+    assert not started
+    assert 'PT-BUNDLE-SIZE: ghidra/docs/a.txt - extract the complete ZIP again' in lines
+    assert lines[-1] == 'The bundled runtime was not started, so its Python, ghidriff and Java were not checked'
+
+
 def test_diagnose_without_bundle_flag_has_no_bundle_line(exe, tmp_path, probed):
     config = dataclasses.replace(bundle_cfg(exe, tmp_path), bundle=False)
     find_bundled_runtime(exe, host=HOST).python.chmod(0o755)
