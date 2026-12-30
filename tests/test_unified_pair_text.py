@@ -929,6 +929,20 @@ def test_a_thunk_stands_for_the_function_that_it_leads_to(publish, item, code):
     assert not any(note.startswith((pair_text.NOT_KNOWN[:80], pair_text.NOT_CONFIRMED[:60])) for note in channel.notes)
 
 
+def test_a_thunk_that_a_row_pairs_shows_its_changed_jump_in_its_own_row_only(publish):
+    """An exported `do_work` hands over to another function now. A caller still calls, and passes on, `do_work`."""
+    def jump(to):
+        return function(0x1a00, [('tail_call', to)], name='do_work', kind='thunk', thunk_target=to)
+    workers = legacy(0x1a40), signed(0x1a20)
+    old, new = ([('call', 0x1a00), *takes(added(value))] for value in (1, 2))
+    vm, source = publish(old, new, old_more=(jump(0x1a40), *workers, HANDLER), new_more=(jump(0x1a20), *workers, HANDLER))
+    assert {at: at for at in (0x1a00, 0x1a20, 0x1a40)}.items() <= vm.function_pairs.newer_of.items()
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [EDIT] and channel.notes == ()
+    assert marked(source(vm, row_named(vm, 'do_work')).disassembly.pair) == [
+        [('JMP 0x180001a40 ; check_legacy', 'JMP 0x180001a20 ; check_signature')]]
+
+
 @pytest.mark.parametrize('called', [False, True], ids=['address', 'call'])
 def test_a_thunk_that_leads_nowhere_can_be_the_stub_of_the_import_that_stood_there(publish, called):
     thunk = function(0x1a00, [('call_reg', 'RAX'), ('ret',)], name='FUN_180001a00', name_src='DEFAULT', kind='thunk')
