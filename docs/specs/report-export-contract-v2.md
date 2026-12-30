@@ -326,6 +326,12 @@ backslashes than the key itself has between two names, so a key that was escaped
 Twice as many directly behind a name are a separator and the first backslash of a `\name`, so they stay as well
 (`SERIALCOMM\\Device\Serial0`, in JSON `SERIALCOMM\\\\Device\\Serial0`).
 
+In JSON or in a string literal a line break is an escape, and no word starts between `\n` and `HKLM`. A key, an object name, an
+account name or a web address directly behind an escape inside a key match stays nevertheless (2026-12-30): one for each line
+(`HKLM\\A\nHKLM\\B\r\nhttps://h/x`), also when the first one ends with a separator (`HKLM\\A\\\nHKLM\\B`) or in a text that was
+escaped twice. Other words behind such an escape stay as well (`HKLM\\A\\\nthe and/or check`). A path that is joined to the last
+key goes.
+
 **Limits, stated instead of hidden:**
 
 - `local`, unquoted: a `\` or `/` later in the sentence reads as a part of the path, so the words up to it are lost
@@ -341,8 +347,13 @@ Twice as many directly behind a name are a separator and the first backslash of 
 - In both profiles a path behind a switch can read as a part of the key it is joined to: `HKCU\...\Run\x=-I/srv/Ann Lee/x`
   stays, `...\x=--out=/srv/Ann Lee/x` does not.
 - A registry key or an object name can read as a path, and then goes, when something in front of it changes its start: the
-  `-` of a removed line of a diff (`-HKLM\Software\x` leaves `-HKLM`), a `~`, `$`, `/` or `.`, a web address without a space
+  `-` of a removed line of a diff (`-HKLM\Software\Foo` leaves `-HKLM`), a `~`, `$`, `/` or `.`, a web address without a space
   (`https://h/x,HKLM:\Software\y` leaves `HKLM:`), or a second backslash (`\\Registry\\Machine\\x` in escaped text).
+- An escape directly in front of the first key of a text, or of a web address or a path with no key before it, is glued to it. A
+  key goes (`see\nHKLM:\\Software\\x` leaves `\nHKLM:`), a web address goes when a `:` stands before the escape, and a `/` path other
+  than `/home/` and `/Users/` stays, in both profiles (`\n/srv/Ann Lee/x`).
+- `local`, in escaped text: the escaped quote behind a sentence reads as a separator, so the words up to it are lost
+  (`\"see C:\\a.dll is gone\"` leaves nothing of `is gone`). Quotes around the path keep the sentence.
 - Quotes around the first part of a path hide its start: `"$HOME"/"Contoso Ltd"/x` and `"%APPDATA%"\Contoso Ltd\x` stay in both
   profiles, because the same `/` stands between two quoted words. An escaped quote directly behind the `/` that starts a path
   (`/\"Contoso Ltd\"/x`) hides it too. A letter directly behind a name in quotes

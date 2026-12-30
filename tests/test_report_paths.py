@@ -135,6 +135,17 @@ KEPT = [
     r'{"m":"HKLM\\HARDWARE\\DEVICEMAP\\SERIALCOMM\\\\Device\\Serial0 is new"} and more',
     r'{"m":"HKLM\\SYSTEM\\MountedDevices\\\\DosDevices\\C: is new"} and more',
     r'reads HKLM\Software\Qx,HKLM\\\\Software\\\\Qy and returns',
+    # One key or address for each line, in JSON or a string literal: no word starts between `\n` and `HKLM`.
+    r'{"message": "reads HKLM:\\Software\\Qx\nHKLM:\\Software\\Qy now it works"}',
+    r'printf("HKLM:\\Software\\Qx\nHKLM:\\Software\\Qy\n"); returns',
+    r'{"m":"reads HKLM\\Software\\Qx\nhttps://example.com/a/b\r\nftp://example.com/x and returns"}',
+    r'{"m":"reads HKLM\\Software\\Qx\\\nexample.com/home/a\tHKCU:\\Software\\Qy and returns"}',
+    # Prose behind the escape: a key that ends in a separator, a quoted one in text that was escaped twice.
+    r'{"m":"reads HKLM\\Software\\Qx\\\nthe and/or check of \"HKCU\\Qy\\\"\r\nit fails"}',
+    r'{"m":"reads \"HKLM\\Software\\Qx\" and \'HKCU\\Qy\'.\nerror 5, HKLM:\\{0A-1B}.\r\n- it fails"}',
+    r'{\"m\":\"cannot read \'HKLM:\\\\Software\\\\Qx\'\\nand/or \'HKLM\\\\Qy\\\\\'\\r\\n- it fails\"}',
+    r'{"m":"reads HKLM\\Software\\Qx.\r\nHKCU\\Software\\Qy.\n\\Driver\\Qz and returns"}',
+    r'reads HKLM:\Software\Qx=\x0d\x0aHKLM:\Software\Qy\000HKLM:\Software\Qz and returns',
     # Formats with an escaped quote behind `x:`, also escaped again. No name stands behind a separator here.
     *(f'the format {before}:{quote}%s{quote}{after} is new and the and/or check fails'
       for before in ('"%s', '"error %d', '"I/O')
@@ -432,6 +443,34 @@ def test_two_joined_keys_stay_and_a_path_behind_the_second_one_goes():
                 assert shown(written) <= shown('' if strict else may_stay(path)), (joined, path, written)
 
 
+ESCAPES = ('\\n', '\\r\\n', '\\t', '\\0', '\\000', '\\x0a', '\\x0d\\x0a', '\\u0000', '\\n\\n\\t')
+
+
+@pytest.mark.parametrize('number', [1, 2, 4], ids=['plain', 'escaped-once', 'escaped-twice'])
+def test_keys_and_addresses_that_an_escape_joins_stay_and_a_path_behind_them_goes(number):
+    """`HKLM:\\a\nHKLM:\\b` of JSON: an escape in front of a key or an address is no part of its name."""
+    rng, made = random.Random(number), itertools.count()
+    keys = [*KEYS.values(), r'HKU:\S-1-5-18\Qx', r'\Device\Serial0\Qx', r'BUILTIN\Users']
+    keys = [key.replace('\\', '\\' * number) for key in keys if r'\\' not in key]
+    webs = ['https://example.com/a/b', 'hxxps://bad.example/x', 'ftp://example.com/x', 'wss://example.com/x',
+            'www.example.com/a/home/b', 'example.com/home/a']
+    for first, second in itertools.product([key for key in keys if key[0] in 'HR'], keys + webs):
+        for escape in ESCAPES:
+            # Doubled by each escaping but the one that wrote it.
+            between = escape.replace('\\', '\\' * max(number // 2, 1))
+            for end in ('', '\\' * number, '='):
+                joined = f'reads {first}{end}{between}{second}'
+                for strict in (False, True):
+                    written = redact_paths(joined + ' and returns', strict=strict)
+                    assert written == joined + ' and returns', (joined, written)
+                    path = generated(rng, lambda: f'Qw{next(made)}z', rng.choice(BACKSLASH + SLASH))
+                    for text in ([f'{joined}={path} now'] if second not in webs else []) + [
+                            f'{joined}{between}{first}={path} now']:
+                        written = redact_paths(text, strict=strict)
+                        assert written.startswith(joined) and MARKER in written, (text, written)
+                        assert shown(written) <= shown('' if strict else may_stay(path)), (text, written)
+
+
 @pytest.mark.parametrize('text, expected', [
     (r'HKLM\Qx=\Device\HarddiskVolume3\Qann Qmary\x now', rf'HKLM\Qx={MARKER} now'),
     (r'HKLM\Qx,\\Registry\Qann Qmary\x now', rf'HKLM\Qx,{MARKER} now'),  # a server: the key has one backslash
@@ -692,6 +731,9 @@ HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a
            'key-twice': ('', 'HKLM\\\\\\\\a'), 'keys': ('', 'HKLM:\\a,'),
            'key-object': ('HKLM\\a', '=\\Driver'), 'key-web': ('', 'HKLM:\\a=https://h/,'),
            'quoted-escaped': ('', 'C:\\\\\\"b*\\"'), 'quoted-format': ('"', '%s:\\"%s\\"\\n'),
+           'key-line': ('', 'HKLM:\\\\a\\n'), 'key-lines': ('HKLM\\a', '=\\nHKLM\\b'),
+           'key-stop': ('HKLM\\\\a', "'.\\n-"), 'key-odd': ('HKLM\\\\a', '=\\\\\\n'),
+           'encoded': ('', '%5C%5Ca '),
            'space-path': ('', 'C:\\a  '), 'parenthesis': ('', "('a"), 'lines': ('', 'C:\\a b\n')}
 
 

@@ -57,9 +57,10 @@ _SPACED_KEYS = (r'(?:Windows[ ](?:NT|Defender|Script[ ]Host|Error[ ]Reporting)|(
 _HIVE = r'\b(?:HK(?:LM|CU|CR|U|CC|EY_[A-Z_]{4,24})|Registry::[A-Z_]{4,24}):?'
 _OBJECT = (r'(?:Registry|BaseNamedObjects|KernelObjects|ObjectTypes|Driver|FileSystem|Callback|Sessions'
            r'|RPC[ ]Control|Device(?!\\+(?:Harddisk|Mup|LanmanRedirector|CdRom|Floppy)))')
+_ACCOUNT = r'(?:NT[ ]AUTHORITY|NT[ ]SERVICE|BUILTIN|Window[ ]Manager)'
 _REGISTRY = (rf'{_HIVE}(?:\\(?:{_SPACED_KEYS}(?=[\\\s]|$)|[^\s\\<>"|`]{{0,256}})){{1,64}}'
              rf'|(?<![\w\\])\\{_OBJECT}\\[^\s<>"|`]{{0,1024}}'
-             r'|\b(?:NT[ ]AUTHORITY|NT[ ]SERVICE|BUILTIN|Window[ ]Manager)\\\w{1,64}')
+             rf'|\b{_ACCOUNT}\\\w{{1,64}}')
 _KEY_HEADS = ''.join(rf'(?<!{head})' for head in (
     'HKLM', 'HKCU', 'HKCR', 'HKCC', 'HKU', 'HKEY_LOCAL_MACHINE', 'HKEY_CURRENT_USER', 'HKEY_CLASSES_ROOT',
     'HKEY_USERS', 'HKEY_CURRENT_CONFIG', 'NT[ ]AUTHORITY', 'NT[ ]SERVICE', 'BUILTIN', 'Window[ ]Manager'))
@@ -120,16 +121,36 @@ _JOINTS = "=:,;([{'"
 _JOINT = f'(?<=[{re.escape(_JOINTS)}])'
 # The `d:` of `\Driver\e1d:\Device\x` or of `HKLM\x=%d:HKLM\y` ends a name or a format and is no drive.
 _NO_DRIVE = (rf'(?!(?<=[0-9%])[a-z]:(?:\\+{_OBJECT}\\|{_ESCAPES_IN_KEY}'
-             rf'|(?:{_HIVE}|BUILTIN|NT[ ](?:AUTHORITY|SERVICE)|Window[ ]Manager)\\))')
+             rf'|(?:{_HIVE}|{_ACCOUNT})\\))')
+# Directly behind an escape a word can start: `HKLM\\a\nHKLM\\b`, `HKLM\\a=\x0d\x0ahttps://h/x`.
+_CODES = ('(?-i:[abefnrtv])', '[0-7]', '[0-7]{2}', '[0-7]{3}', '(?-i:x)[0-9a-f]{2}', '(?-i:u)[0-9a-f]{4}',
+          '(?-i:U)[0-9a-f]{8}')
+_BEHIND_CODE, _CODE = '|'.join(rf'(?<=\\{code})' for code in _CODES), f'(?:{"|".join(reversed(_CODES))})'
+
+
+def _behind_codes(pattern: str) -> str:
+    """`pattern` of a key or an address, which can start there as well."""
+    for start in (r'\b', '(?<![a-z])', r'(?<![\w.@\\/%-])'):
+        pattern = pattern.replace(start, f'(?:{start}|{_BEHIND_CODE})', 1)
+    return pattern
+
+
+_WEB_IN_KEY, _HIVE_IN_KEY = f'{_behind_codes(_WEB)}|{_behind_codes(_HOST)}', _behind_codes(_HIVE)
+_CODES_BEFORE = (rf'(?:\\{{1,8}}{_CODE}){{1,16}}'
+                 rf'(?=(?:{_HIVE_IN_KEY}|\\+{_OBJECT}|{_ACCOUNT})\\|{_WEB_IN_KEY})')
 _IN_KEY = re.compile('(?i)' + '|'.join([
-    f'(?P<web>{_WEB}|{_HOST})', rf'\\\?\?\\{_NEAR}', rf'(?<!\\)(?P<server>\\{{3,}}+){_NEAR}',
+    f'(?P<codes>(?:(?<![=:,;([{{])[.])?{_CODES_BEFORE})',  # `HKLM\\a.\nHKLM\\b`: the end of a sentence
+    f'(?P<web>{_WEB_IN_KEY})', rf'\\\?\?\\{_NEAR}', rf'(?<!\\)(?P<server>\\{{3,}}+){_NEAR}',
     rf"(?<=\\)(?:{_FORMS['env'][1]}|{_FORMS['home'][1]})", rf'{_JOINT}(?P<escape>{_ESCAPES_IN_KEY})',
     *((_JOINT if name in ('unc', 'rooted') else _NO_DRIVE * (name in ('drive', 'relative')) + before) + form
       for name, (before, form) in _FORMS.items() if name not in ('glued', 'tag'))]))
 _KEY_HEAD = re.compile(r'[^\\]*(\\+)')
 # The root of a key that is joined to another one: `HKLM:\a,HKLM:\b`, `\Registry\a;\Registry\b`.
-_NEXT_KEY = re.compile(rf'(?i)(?:{_HIVE}|(?<!\\)(?P<before>\\+){_OBJECT})(?P<between>\\+)')
-_MAY_START = re.compile(r'(?<![A-Za-z])|(?=\W)|(?=[A-Z]:)')  # where a root of `_IN_KEY` can be, to try only there
+_NEXT_KEY = re.compile(rf'(?i)(?:{_HIVE_IN_KEY}|(?<!\\)(?P<before>\\+){_OBJECT})(?P<between>\\+)')
+# Where a root of `_IN_KEY` can be, to try only there.
+_MAY_START = re.compile(rf'(?<![A-Za-z])|(?=\W)|(?=[A-Z]:)|(?i:{_BEHIND_CODE})')
+# Behind the backslashes of `a\\\nb`. With one more separator (`\\nas01\share`) it is a server after all.
+_ENDS_IN_ESCAPE = re.compile(rf'(?i)(?:{_CODE}\\{{1,8}}){{0,16}}{_CODE}[\w.$-]{{0,64}}+(?!\\(?!["\']))')
 # `-I/home/x`, `--sysroot~/x`: the switch stays, the path starts behind it. `/IC:\x` is a word that starts
 # with a slash. `--limit/--offset` are two switches. The `s:/` of `-https://x`, a removed line of a diff, is no drive.
 _FLAG = (r'(?<![\w-])-{1,2}(?=[a-z])(?:(?!(?:h(?:tt|xx)ps?|ftps?|wss?|git)://)[\w-]){1,41}?'
@@ -201,6 +222,7 @@ _POSITION = re.compile(r'(?::[0-9]{1,7}){1,3}\Z')
 _CLOSERS = {'"': '"', '`': '`', '<': '>', '\u201c': '\u201d', '\u00ab': '\u00bb',
             "'": "['\u2019](?!\\w)", '\u2018': "['\u2019](?!\\w)"}
 _PAIRS = {')': '(', ']': '[', '}': '{'}
+_RUN = re.compile(r'\\{0,64}')
 
 
 class _Ahead:
@@ -291,7 +313,14 @@ def _local_end(text: str, begin: int, body: int, line: _Line) -> int:
 def _is_server(text: str, at: int, backslashes: str, between: int) -> bool:
     """`\\\\server` in a key that has `between` backslashes between two names. Twice as many behind a name are
     the separator of the key and the first one of a `\\name`: `SERIALCOMM\\\\Device\\Serial0`."""
-    return len(backslashes) > between and (len(backslashes) != 2 * between or text[at - 1] in _JOINTS)
+    count = len(backslashes)
+    return count > between and (count != 2 * between or text[at - 1] in _JOINTS)
+
+
+def _is_escape(text: str, at: int, between: int) -> bool:
+    """In escaped text an escape has half of the backslashes of a separator: `Foo\\\\\\nbar` has both."""
+    count = _RUN.match(text, at).end() - at
+    return 2 * (count % between) == between and _ENDS_IN_ESCAPE.match(text, at + count) is not None
 
 
 def _joined(text: str, begin: int, end: int) -> re.Match | None:
@@ -306,16 +335,19 @@ def _joined(text: str, begin: int, end: int) -> re.Match | None:
         key, found = _NEXT_KEY.match(text, start), None
         if not key or _is_server(text, start, key['before'] or '', between):
             found = _IN_KEY.match(text, start)
-            # `https://h/x,HKLM:\y`: the root of a key inside that of a path is no part of a path
-            key = found and _NEXT_KEY.search(text, start, found.end() + 1)
+            # `https://h/x,HKLM:\y`: the root of a key inside that of a path or in what an escape run holds
+            # (`\x0d\x0aHKLM:\y`) is no part of it
+            key = found and _NEXT_KEY.search(text, start, found.end() + 2)
         web = found and found.lastgroup == 'web'
         if web and _LOCAL_IN_WEB.search(text, start, key.start() if key else found.end() + 1):
             return found
         if key:
             key = _NEXT_KEY.match(text, key.start())
             at, between = key.end(), len(key['between'])
-        elif web or found and found.lastgroup == 'escape':
+        elif web or found and found.lastgroup in ('codes', 'escape'):
             at = found.end()
+        elif _is_escape(text, start + (text[start] == '.' and text[start - 1] not in '=:,;([{'), between):
+            continue  # `'HKLM\\\\\\\\a'\\\\nbar`, and behind a full stop: `'HKLM\\\\a'.\nbar`
         elif found and (found.lastgroup != 'server' or _is_server(text, start, found['server'], between)):
             return found
     return None
