@@ -328,7 +328,7 @@ suffix), a registry key, an NT object or account name, a run of byte or characte
 root with its closing quote directly behind it (`` `C:\` ``). Inside a web address a drive path is removed, a home directory behind `=`, `,`, `;`, `(` or `)`, and
 `~/` or `file:` behind `=`, also percent-encoded; in `local` the address before it stays, and of an encoded one also the next
 parameters. A path that is joined to a registry key or an object name is removed and the key stays
-(`HKCU\...\Run\Updater=C:\Users\...`, `...\Layers\C:\Users\...`): behind a backslash of the key a drive, `\\server`, `\??\`, `~/`
+(`HKCU\...\Run\Updater=C:\Users\...`, `...\Layers\C:\Users\...`): behind a backslash of the key a drive with a separator, `\\server`, `\??\`, `~/`
 or an environment form, behind one of `= : , ; ( [ { '` each of the starts above. An escape run in that place stays
 (`HKLM\Software\Qx=\x41\x42`), and so does a second key or object name, with the path that is joined to it removed (2026-12-30:
 `HKLM:\Software\A,HKLM:\Software\B=C:\x`, `\Registry\Machine\A;\Registry\User\B`), also when an escape run or a web address
@@ -349,8 +349,8 @@ separator and each `\n`, `\r` or `\t` a line break. Where a path ends, the text 
 - what stands behind the root of a registry key, an object name or an account name, up to the end of the key match, in both
   profiles. The key can be escaped more often than the text around it (`'HKLM\\\\A'\n/srv/Ann Lee/x`: `repr` wrote the key, JSON the text);
 - a web address that held a credential, up to its end, in both profiles;
-- in `local`, in the search that reads the credential values too, the line behind an escape that would be the start of a path. The
-  backslashes of that escape tell how often.
+- in `local`, in the search that reads the credential values too, the line behind an escape that would be the start of a path, alone
+  or behind a `/` that ends the value (`Set-Cookie: a=b; path=/\r\nLocation: x`). The backslashes of that escape tell how often.
 
 So a line break alone starts no path there, and what stands behind it reads as at the start of a line. `HKLM\\A\\\nthe and/or check`,
 `HKLM\\A\n$items\nThe read/write check`, `HKLM\\A\n/GS\nThe read/write check` and `HKLM\\A\nHKLM\\B\r\nhttps://h/x` stay, and
@@ -386,14 +386,15 @@ at every hit, breaks this rule.
   (`see tests\\test_x.py` and `NT AUTHORITY\\SYSTEM` lose the second name), and `share` takes the rest of
   `No module named 'foo'\nThe next line`.
 - **Paths that can stay visible**, in both profiles where nothing else is said. By class, with examples:
-  - *Directly behind an escape*, where none of the places above reaches: a path that starts with `/`, `//`, `~user/` or a percent
-    code, and in `local` also `$HOME/` or a switch (`\n/srv/Ann Lee/x`, `HKLM\\Foo now\n/srv/Ann Lee/x`, in `share` also
-    `password='x'\n/srv/Ann Lee/x`). Behind a key or a value some stay as well (`HKLM\\A\x0a/srv/Ann Lee/x`,
+  - *Directly behind an escape*, where none of the places above reaches: a path that starts with `/`, `//`, `~user/`, a percent code,
+    `$HOME/`, a switch or a drive without a separator (`\n/srv/Ann Lee/x`, `HKLM\\Foo now\n/srv/Ann Lee/x`, `\nC:Ann Lee\\x`, in
+    `share` also `password='x'\n/srv/Ann Lee/x`). `share` removes the last three when a word stands directly in front of the escape,
+    and both profiles do behind a colon. The folders `/home/` and `/Users/` count there in both. Behind a key or a value some stay as well (`HKLM\\A\x0a/srv/Ann Lee/x`,
     `HKLM\A\n-I/srv/Ann Lee/x`, in `local` `password='x'\n$HOME/Ann Lee/x`).
   - *Names that read as escapes*: each folder of the path starts with the letter of one (`HKLM\\Foo=%TEMP%\new\net.txt`, in `local`
     also `password='x'\new\net.txt`), or the path is joined to a run of byte escapes (`\x41\x42/srv/Ann Lee/x`).
   - *Parts of a key*: what stands directly behind a separator of a key and is none of the roots that count there
-    (`HKLM\-I/srv/Ann Lee/x`, `HKLM\..\Ann Lee\x`), or directly behind a name of it (`HKLM\A/srv/Ann Lee/x`), a switch that is joined to
+    (`HKLM\-I/srv/Ann Lee/x`, `HKLM\..\Ann Lee\x`, `HKLM\C:Ann Lee\x`), or directly behind a name of it (`HKLM\A/srv/Ann Lee/x`), a switch that is joined to
     a key (`HKCU\...\Run\x=-I/srv/Ann Lee/x`, but not `...\x=--out=/srv/Ann Lee/x`), and in `share` a relative path that is joined to
     one (`HKCU\...\Run\x=Contoso\y.dll`).
   - *Behind a web address that held a credential*: the address is one word, so a path in it or joined to it can lose only its
