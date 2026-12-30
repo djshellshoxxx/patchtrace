@@ -72,6 +72,7 @@ from .exchange import (
 )
 from .extract.decomp import DecompRecord, part_lines
 from .extract.runner import DecompileJob, ExtractProgress, decompile_side
+from .ir.ingest import is_current
 from .ir.pe_tables import read_pe_tables
 from .ir.place import list_ir
 from .limits import DEFAULT_LIMITS, ERROR_CODES, Budget, BudgetExhausted, UnifiedError, UnifiedLimits
@@ -101,6 +102,8 @@ WORKER_GRACE_S = 30   # the child's own deadline precedes the parent's kill by t
 RUN_STATUS = {'PT-UNIFIED-CANCEL': 'cancelled', 'PT-UNIFIED-TIMEOUT': 'timeout', 'PT-UNIFIED-UNSUPPORTED': 'unsupported'}
 IR_ASYMMETRIC = ('The ProgramIR of the two sides was produced differently (producer, mode, options or symbols), so '
                  'the result uses stored engine outputs only.')
+IR_OUTDATED = ('The stored ProgramIR was built with other ingest rules or limits than this version uses, so the result '
+               'uses stored engine outputs only.')
 
 
 @dataclass(frozen=True)
@@ -360,12 +363,12 @@ def _producer(manifest: ProgramIrManifest) -> tuple:
     return p.kind, p.mode, p.ghidra, p.analysis_options_digest, p.symbols
 
 
-def _find_ir(root: Path, run_id: str, older: tuple[str, PeLayout],
-             newer: tuple[str, PeLayout]) -> tuple[tuple[PlacedIr, PlacedIr] | None, str | None]:
-    """The placed sidecars of this run for this pair: of the right artifact and image layout, produced the same way on
-    both sides (F1); the newest pair wins (ties: the smaller key), so the choice is a function of what is stored.
-    Returns `(pair, None)`, `(None, None)` when a side has none, or `(None, note)` when both have some but never the
-    same way (the run then stays in S0 mode and the report says why)."""
+def _find_ir(root: Path, run_id: str, older: tuple[str, PeLayout], newer: tuple[str, PeLayout],
+             limits: UnifiedLimits) -> tuple[tuple[PlacedIr, PlacedIr] | None, str | None]:
+    """The placed sidecars of this run for this pair: of the right artifact and image layout, built by the present
+    ingest rules, produced the same way on both sides (F1); the newest pair wins (ties: the smaller key), so the choice
+    is a function of what is stored. Returns `(pair, None)`, `(None, None)` when a side has none, or `(None, note)` when
+    both have some but none that fit (the run then stays in S0 mode and the report says why)."""
     def candidates(sha256: str, layout: PeLayout):
         usable = [(d, m) for d, m in list_ir(root, run_id)
                   if m.artifact_sha256 == sha256 and (m.image_base, m.size_of_image) == (layout.image_base,
@@ -374,6 +377,9 @@ def _find_ir(root: Path, run_id: str, older: tuple[str, PeLayout],
     first, second = candidates(*older), candidates(*newer)
     if not first or not second:
         return None, None
+    first, second = ([(d, m) for d, m in side if is_current(m, limits)] for side in (first, second))
+    if not first or not second:
+        return None, IR_OUTDATED
     for a in first:
         for b in second:
             if _producer(a[1]) == _producer(b[1]):
@@ -395,8 +401,8 @@ def capture_plan(service, sources: Iterable[str] = ALL_SOURCES, *, limits: Unifi
     sides = {a.side: a.sha256 for a in project.artifacts}
     secondary = _stored_sets(service, chosen, (sides['older'], sides['newer']) if {'older', 'newer'} <= sides.keys() else None)
     diaphora, unused = _stored_diaphora(service, chosen)
-    placed, note = (_find_ir(service.root, run.id, (sides['older'], older), (sides['newer'], newer)) if use_ir
-                    else (None, None))
+    placed, note = (_find_ir(service.root, run.id, (sides['older'], older), (sides['newer'], newer), limits)
+                    if use_ir else (None, None))
     return Plan(project_id=project.id, revision=project.revision, run_id=run.id, raw_sha256=run.raw_sha256,
                 raw_path=raw_path, raw_status=raw_status, backend_version=str(run.backend_version)[:64],
                 older_sha256=sides['older'], newer_sha256=sides['newer'], older_layout=older, newer_layout=newer,

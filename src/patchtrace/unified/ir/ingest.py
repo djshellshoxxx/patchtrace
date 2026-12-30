@@ -112,6 +112,12 @@ def ir_key_inputs(header, limits: UnifiedLimits = DEFAULT_LIMITS) -> IrKeyInputs
                        ingest_limits_digest=ingest_identity_digest(limits))
 
 
+def is_current(manifest: ProgramIrManifest, limits: UnifiedLimits = DEFAULT_LIMITS) -> bool:
+    """Whether this ingest, with these limits, would store the same extraction under the key of `manifest`. When not,
+    the content can hold what a later `INGEST_REVISION` corrected."""
+    return manifest.producer.kind == 'ghidra' and manifest.ir_key == keys.ir_key(ir_key_inputs(manifest, limits))
+
+
 def _lines(path: Path, limits: UnifiedLimits) -> Iterator[bytes]:
     try:
         info = path.lstat()

@@ -13,6 +13,7 @@ from unified_wire_support import new_functions, old_functions, place, place_pair
 
 from patchtrace.unified import compute, exchange, pipeline, store
 from patchtrace.unified.contracts import ProgramIrManifest
+from patchtrace.unified.ir import schema
 from patchtrace.unified.ir.place import list_ir
 from patchtrace.unified.ir.reader import IrReader
 from patchtrace.unified.limits import UnifiedError
@@ -91,6 +92,24 @@ def test_the_newest_symmetric_pair_wins_and_a_producer_mismatch_never_pairs(proj
     plan = pipeline.make_plan(project)
     assert [p.directory for p in plan.ir] == list(newest) and odd_one not in [p.directory for p in plan.ir]
     assert len(list_ir(project.root, project.project.runs[-1].id)) == 5
+
+
+def test_sidecars_of_an_earlier_ingest_revision_are_not_used(project, tmp_path, monkeypatch):
+    """Their content can hold what the revision corrected, so a result from them is not current any more."""
+    with monkeypatch.context() as earlier:
+        earlier.setattr(schema, 'INGEST_REVISION', schema.INGEST_REVISION - 1)
+        place_pair(project, scratch=tmp_path, created='2026-10-14T12:00:00+00:00')
+        assert pipeline.run_unified(project, inproc()).mode == 'ir'
+        assert pipeline.load_current(project, pipeline.make_plan(project)).state == 'current'
+    plan = pipeline.make_plan(project)
+    assert plan.ir is None and plan.mode == 's0' and plan.ir_note == pipeline.IR_OUTDATED
+    assert pipeline.load_current(project, plan).state == 'stale'
+    place(project, 'older', old_functions(), scratch=tmp_path, created='2026-10-14T10:00:00+00:00')
+    assert pipeline.make_plan(project).ir_note == pipeline.IR_OUTDATED                       # one side is still old
+    place(project, 'newer', new_functions(), scratch=tmp_path, created='2026-10-14T10:00:00+00:00')
+    plan = pipeline.make_plan(project)
+    assert plan.mode == 'ir' and plan.ir_note is None and pipeline.run_unified(project, inproc()).mode == 'ir'
+    assert {manifest_of(p.directory).created_utc for p in plan.ir} == {'2026-10-14T10:00:00+00:00'}
 
 
 def test_a_damaged_directory_is_not_listed_and_never_crashes_a_plan(project, tmp_path):
