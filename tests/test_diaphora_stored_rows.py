@@ -197,3 +197,14 @@ def test_a_row_that_is_written_again_belongs_to_the_run_that_wrote_it(project): 
     [entry] = rows.entries(KIND, second)
     assert (entry.guard, entry.stale, entry.body['n']) == (second, False, 2)
     assert rows.entries(KIND, first)[0].stale
+
+
+@pytest.mark.parametrize('column', ['id', 'project_id', 'run_id', 'created', 'project_revision'])
+def test_a_bad_byte_in_any_column_is_a_damaged_row(pair, tmp_path, capsys, column):  # noqa: F811
+    imported(pair, tmp_path, capsys)
+    with ProjectService.open(pair) as service:
+        service.store.connection.execute(
+            f"UPDATE enrichment_entries SET {column}=CAST(X'41FF42' AS TEXT) WHERE kind=?", (KIND,))
+        service.store.connection.commit()
+    code, out, err = run(['diaphora', 'show', pair], capsys)
+    assert code == 3 and 'is damaged' in err and 'OperationalError' not in err and NOTHING not in out

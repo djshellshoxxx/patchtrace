@@ -18,8 +18,8 @@ import hashlib
 import json
 import logging
 import sqlite3
-from collections.abc import Callable, Collection, Iterable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterable, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -75,17 +75,6 @@ _ENTRY_COUNT = 'SELECT COUNT(*) FROM enrichment_entries'
 _BACKUP_COMPARE = {RETENTION_LABEL: (_ENTRY_COUNT,)}
 
 
-def _readable_body(data: bytes, digest: bytes, is_text: int) -> tuple[str, object]:
-    """The text of a stored body and what it holds."""
-    if not is_text or hashlib.sha256(data).hexdigest().encode() != digest:
-        raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row failed its integrity hash')
-    try:
-        text = data.decode()
-        return text, json.loads(text)
-    except (ValueError, RecursionError) as exc:  # no UTF-8, no JSON, a number or a nesting past the parser's limits
-        raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row is not readable JSON') from exc
-
-
 @dataclass(frozen=True)
 class Guard:
     """What a derived result was computed from; all must still hold at publication."""
@@ -108,6 +97,37 @@ class Entry:
     # Immutable bytes already checked by entries(); body remains mutable for legacy consumers.
     body_json: str | None = field(default=None, compare=False, repr=False)
     body_sha256: str | None = field(default=None, compare=False, repr=False)
+
+
+# One row for `_read_row`. Text comes as bytes, and a value of another storage class as NULL: SQLite fails the whole
+# query for one text that is no UTF-8.
+_ROW = ','.join(
+    f"CASE WHEN typeof({name})='integer' THEN {name} END" if name in ('project_revision', 'stale')
+    else f"CASE WHEN typeof({name})='text' THEN CAST({name} AS BLOB) END"
+    for name in ('id', 'kind', 'project_id', 'project_revision', 'run_id', 'raw_sha256', 'input_digest', 'status',
+                 'stale', 'created', 'body', 'body_sha256'))
+
+
+def _read_row(row: Sequence[bytes | int | None], *, strict: bool) -> Entry:
+    """The entry of one `_ROW`; a row that does not hold one raises. `strict` refuses JSON that `json.loads` accepts."""
+    *columns, data, digest = row
+    if data is None or hashlib.sha256(data).hexdigest().encode() != digest:
+        raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row failed its integrity hash')
+    try:
+        entry_id, kind, project_id, revision, run_id, raw_sha256, input_digest, status, stale, created = (
+            value.decode() if isinstance(value, bytes) else value for value in columns)
+    except ValueError as exc:
+        raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row has a damaged column') from exc
+    if None in columns:
+        raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row has a damaged column')
+    try:
+        text = data.decode()
+        body = strict_json(text) if strict else json.loads(text)
+    except (ValueError, RecursionError) as exc:  # no UTF-8, no JSON, a number or a nesting past the parser's limits
+        raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row is not '
+                              f'{"strict" if strict else "readable"} JSON') from exc
+    return Entry(entry_id, kind, Guard(project_id, run_id, raw_sha256, input_digest), revision, status, bool(stale),
+                 created, body, text, digest.decode())
 
 
 def _snapshot_sha(db: sqlite3.Connection):
@@ -284,27 +304,22 @@ class EnrichmentStore:
     def entries(self, kind: str, current: Guard | None = None,
                 on_corrupt: Callable[[str], None] | None = None) -> list[Entry]:
         """All rows of a kind, newest first; staleness is evaluated against `current` when given.
-        A row failing its integrity hash, or whose body is no JSON text, raises, unless `on_corrupt` is given: it is
-        then skipped and reported by id so one bad row cannot hide the others."""
+        A row failing its integrity hash, whose body is no JSON text or with a damaged column raises, unless
+        `on_corrupt` is given: it is then skipped and reported by id so one bad row cannot hide the others."""
         if 'enrichment_entries' not in self._tables():
             return []
-        # Body and hash come as bytes: SQLite fails the whole query for one text that is no UTF-8.
-        rows = self._db.execute(
-            'SELECT id,kind,project_id,project_revision,run_id,raw_sha256,input_digest,status,stale,created,'
-            "CAST(body AS BLOB),CAST(body_sha256 AS BLOB),typeof(body)='text' AND typeof(body_sha256)='text' "
-            'FROM enrichment_entries WHERE kind=? ORDER BY created DESC, id', (kind,)).fetchall()
+        rows = self._db.execute(f'SELECT CAST(id AS BLOB),{_ROW} FROM enrichment_entries WHERE kind=? '
+                                'ORDER BY created DESC, id', (kind,)).fetchall()
         out = []
-        for row in rows:
+        for row_id, *row in rows:
             try:
-                text, body = _readable_body(*row[10:])
+                entry = _read_row(row, strict=False)
             except EnrichmentError:
                 if on_corrupt is None:
                     raise
-                on_corrupt(row[0])
+                on_corrupt('(no id)' if row_id is None else row_id.decode('utf-8', 'backslashreplace'))
                 continue
-            guard = Guard(row[2], row[4], row[5], row[6])
-            stale = bool(row[8]) or (current is not None and guard != current)
-            out.append(Entry(row[0], row[1], guard, row[3], row[7], stale, row[9], body, text, row[11].decode()))
+            out.append(replace(entry, stale=entry.stale or (current is not None and entry.guard != current)))
         return out
 
     def entry(self, kind: str, entry_id: str, *, max_bytes: int = MAX_ROW) -> Entry | None:
@@ -325,22 +340,14 @@ class EnrichmentStore:
             return None
         if type(size[0]) is not int or not 0 <= size[0] <= max_bytes:
             raise EnrichmentError('PT-ENRICH-LIMIT', 'stored enrichment row exceeds its byte limit')
-        row = self._db.execute(
-            'SELECT id,kind,project_id,project_revision,run_id,raw_sha256,input_digest,status,stale,created,body,'
-            'body_sha256 FROM enrichment_entries WHERE id=? AND LENGTH(CAST(body AS BLOB)) <= ?',
-            (entry_id, max_bytes)).fetchone()
+        row = self._db.execute(f'SELECT {_ROW} FROM enrichment_entries WHERE id=? AND LENGTH(CAST(body AS BLOB)) <= ?',
+                               (entry_id, max_bytes)).fetchone()
         if row is None:
             raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row changed during bounded read')
-        if (row[1] != kind or type(row[10]) is not str or type(row[11]) is not str
-                or len(row[10].encode('utf-8')) > max_bytes
-                or hashlib.sha256(row[10].encode()).hexdigest() != row[11]):
-            raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row identity or integrity is invalid')
-        try:
-            body = strict_json(row[10])
-        except ValueError as exc:
-            raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row is not strict JSON') from exc
-        guard = Guard(row[2], row[4], row[5], row[6])
-        return Entry(row[0], row[1], guard, row[3], row[7], bool(row[8]), row[9], body, row[10], row[11])
+        entry = _read_row(row, strict=True)
+        if entry.kind != kind:
+            raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row belongs to another kind')
+        return entry
 
     def current(self, kind: str, guard: Guard) -> Entry | None:
         return next((e for e in self.entries(kind, guard) if not e.stale), None)

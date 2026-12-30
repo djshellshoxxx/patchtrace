@@ -48,6 +48,7 @@ ORPHAN_STAGING_S = 3600  # staging writes files only, so a staging directory thi
 MANIFEST_MAX_BYTES = 1024 * 1024
 _STAGING = re.compile(r'tmp-[0-9a-f]{16}')
 _RESULT_DIR = re.compile(r'[0-9a-f]{16}')
+_RESULT_ROW = re.compile(re.escape(keys.POINTER_PREFIX) + '[0-9a-f]{64}')
 _PILOT_ROWS = "SELECT id, body_sha256 FROM enrichment_entries WHERE kind='patch-intent' ORDER BY id"
 _CHUNK = 400  # ids per SQL statement (SQLite's variable limit)
 FreshnessCheck = Callable[[PilotAssessment], tuple[str, ...]]
@@ -269,8 +270,8 @@ def _require_owned(enrichment: EnrichmentStore, assessment: PilotAssessment) -> 
         raise _mismatch('The result compares files that are not the project artifacts', 'artifact-foreign')
 
 
-def _pointers(enrichment: EnrichmentStore) -> tuple[list[tuple[Entry, PilotResultPointer]], list[str]]:
-    """Valid pointer rows, newest first, and the ids of the pointer rows that are corrupt or not this contract."""
+def _read_pointers(enrichment: EnrichmentStore) -> tuple[list[tuple[Entry, PilotResultPointer]], list[str]]:
+    """Valid pointer rows, newest first, and the ids of all other rows of the kind that cannot be used."""
     skipped: list[str] = []
     found = []
     for entry in enrichment.entries(KIND, on_corrupt=skipped.append):
@@ -284,6 +285,12 @@ def _pointers(enrichment: EnrichmentStore) -> tuple[list[tuple[Entry, PilotResul
             skipped.append(entry.id)
             continue
         found.append((entry, pointer))
+    return found, skipped
+
+
+def _pointers(enrichment: EnrichmentStore) -> tuple[list[tuple[Entry, PilotResultPointer]], list[str]]:
+    """Valid pointer rows, newest first, and the ids of the pointer rows that are corrupt or not this contract."""
+    found, skipped = _read_pointers(enrichment)
     return found, sorted(i for i in set(skipped) if i.startswith(keys.POINTER_PREFIX))
 
 
@@ -496,18 +503,20 @@ def apply_retention(enrichment: EnrichmentStore, *, protect: Iterable[str] = ())
 
 def sweep_orphans(enrichment: EnrichmentStore) -> int:
     """Remove what a crash left beside the results: a result directory without a row once it is 5 minutes old, and a
-    staging directory abandoned for an hour. A directory a damaged row names is never swept. Returns the number removed."""
+    staging directory abandoned for an hour. A directory a damaged row names is never swept, and no result directory is
+    while the id of such a row is damaged and could name it. Returns the number removed."""
     _owner(enrichment)
     parent = _safe(enrichment.store.root, keys.RELATIVE_ROOT)
     if not parent.is_dir() or parent.is_symlink():
         return 0
-    rows, skipped = _pointers(enrichment)
+    rows, skipped = _read_pointers(enrichment)
+    unnamed = any(not i.startswith(keys.REVIEW_PREFIX) and _RESULT_ROW.fullmatch(i) is None for i in skipped)
     named = {pointer.relative_dir.rsplit('/', 1)[1] for _entry, pointer in rows}
     named |= {row_id.removeprefix(keys.POINTER_PREFIX)[:16] for row_id in skipped}
     now, removed = time.time(), 0
     for child in sorted(parent.iterdir()):
         staging = _STAGING.fullmatch(child.name) is not None
-        if not staging and (_RESULT_DIR.fullmatch(child.name) is None or child.name in named):
+        if not staging and (_RESULT_DIR.fullmatch(child.name) is None or unnamed or child.name in named):
             continue
         try:
             age = now - child.stat().st_mtime

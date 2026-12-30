@@ -649,17 +649,15 @@ def _pointers(enrichment: EnrichmentStore, current: Guard | None = None):
     skipped: list[str] = []
     newer: list[str] = []
     out = []
-    # `EnrichmentStore.entries` keeps the last of two equal keys, so the raw row text is checked here as well
-    raw = dict(enrichment.store.connection.execute('SELECT id, body FROM enrichment_entries WHERE kind=?',
-                                                   (RESULT_KIND,)).fetchall())
     for entry in enrichment.entries(RESULT_KIND, current, on_corrupt=skipped.append):
         try:
-            json.loads(raw[entry.id], object_pairs_hook=_no_duplicate_keys)
+            # `EnrichmentStore.entries` keeps the last of two equal keys, so the row text is checked here as well
+            json.loads(entry.body_json or '', object_pairs_hook=_no_duplicate_keys)
             out.append((entry, parse_pointer(entry.body)))
         except UnifiedError:  # a higher /N
             newer.append(entry.id)
             skipped.append(entry.id)
-        except (ValidationError, ValueError, RecursionError, KeyError):
+        except (ValidationError, ValueError, RecursionError):
             skipped.append(entry.id)
     return out, skipped, newer
 
@@ -905,13 +903,15 @@ def apply_unified_retention(enrichment: EnrichmentStore, *, protect: Iterable[st
 def sweep_orphans(enrichment: EnrichmentStore, run_id: str) -> int:
     """Remove what a crash left beside the results of one run (02 s4): a result directory without a pointer row
     once it is 5 minutes old, and a `tmp-*` staging directory older than any worker may live (L-34 maximum). A
-    directory named by a corrupt or invalid row is never swept. Returns the number removed."""
+    directory named by a corrupt or invalid row is never swept, and no result directory is while the id of such a row
+    is damaged and could name it. Returns the number removed."""
     _require_owner(enrichment)
     parent = safe_path(enrichment.store.root, result_relative_dir(run_id, '0' * 64).rsplit('/', 1)[0])
     if not parent.is_dir() or parent.is_symlink():
         return 0
     rows, skipped, _newer = _pointers(enrichment)
     stored = {p.relative_dir.rsplit('/', 1)[1] for _e, p in rows} | {i[:16] for i in skipped}
+    unnamed = not all(_RESULT_ID.fullmatch(i) for i in skipped)
     preserved = {_previous_path(Path(p.relative_dir), p.manifest_sha256).name for _e, p in rows}
     now, removed = time.time(), 0
     for child in sorted(parent.iterdir()):
@@ -919,7 +919,8 @@ def sweep_orphans(enrichment: EnrichmentStore, run_id: str) -> int:
         previous = _PREVIOUS_DIR.fullmatch(child.name) is not None
         if previous and (skipped or child.name in preserved):
             continue
-        if not staging and not previous and (not _RESULT_DIR.fullmatch(child.name) or child.name in stored):
+        if not staging and not previous and (not _RESULT_DIR.fullmatch(child.name) or unnamed
+                                             or child.name in stored):
             continue
         try:
             age = now - child.stat().st_mtime

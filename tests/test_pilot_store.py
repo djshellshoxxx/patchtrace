@@ -540,6 +540,23 @@ def test_orphan_directories_are_swept_but_never_a_fresh_one_or_one_a_bad_row_nam
                                                                junk_named.name, staging_fresh.name])
 
 
+@pytest.mark.parametrize('value', ["CAST(X'41FF42' AS TEXT)", "X'41FF42'", 'NULL', "''"])
+def test_no_result_directory_is_swept_while_a_damaged_row_id_could_name_it(service, enrichment, value):
+    """The id of a pointer row that cannot be read is all that ties its directory to the project."""
+    published = put(service, enrichment)
+    review.append(enrichment, project_id=service.project.id, revision=1, candidate_key=sha('k'), cve=None, action='pin')
+    staging = published.directory.parent / ('tmp-' + 'c' * 16)
+    staging.mkdir()
+    long_ago = time.time() - 3 * 3600
+    for directory in (published.directory, staging):
+        os.utime(directory, (long_ago, long_ago))
+    db = service.store.connection
+    db.execute(f"UPDATE enrichment_entries SET id={value}, body_sha256='00' WHERE id LIKE 'pilot-result:%'")
+    db.commit()
+    assert store.sweep_orphans(enrichment) == 1
+    assert published.directory.is_dir() and not staging.exists()
+
+
 def test_a_stray_file_beside_the_results_is_left_alone(service, enrichment):
     published = put(service, enrichment)
     note = published.directory.parent / 'README.txt'
