@@ -134,14 +134,16 @@ migrates: builder version 2, raw reader 3, PE inputs 2, tool inputs 2, advisory 
 (whether the code was cut is part of the inputs) give new file names, and an older release keeps using its own
 files. `search/1` is unchanged: the status `truncated` and the reason exist since the first version.
 
-## Words after tabs and written escapes (2026-12-30, builder version 3)
+## Words after tabs, control characters and written escapes (2026-12-30, builder version 4)
 
-A tab or a carriage return was indexed as its two-character escape, so `<TAB>Show` was the word `tShow` and `Show`
-was reported as absent. In the full-text tables only, a tab, a carriage return and a written escape are now one
-control character that separates words. Real tabs and returns are replaced in place. A written `\n`, `\t` or `\r`
-before a letter or digit (FLOSS display values, string literals in decompiled code) stays as it is, and a copy of
-such lines with separators is indexed beside it, because a path such as `C:\new` is written the same way. Titles
-and snippets show the escaped form.
+A control or format character was indexed as its escape, so `<TAB>Show` was the word `tShow` and `Show` was reported
+as absent. In the full-text tables only, such a character (a newline kept in multi-line text excepted) is now a run of
+control characters that holds its code point: it separates words, and titles and snippets get the escaped form back.
+Names and signatures keep the escape. A written `\n`, `\t`, `\r`, `\xNN`, `\uNNNN` or `\UNNNNNNNN` (FLOSS display
+values, string literals in decompiled code) stays as it is, and a copy of such lines with separators is indexed beside
+it, because a path such as `C:\new` is written the same way. In the query, a word or phrase that holds such an escape
+is also tried with a gap in its place, so text copied from a result finds the result again; `search-query/1` is
+unchanged.
 
 ## Addresses of digits only (2026-12-30)
 

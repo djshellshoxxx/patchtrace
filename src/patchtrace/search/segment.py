@@ -37,7 +37,7 @@ from patchtrace.search.normalize import escaped_word_copy, sanitize_bounded, san
 
 # 2: a segment records which text was cut or not read (`gaps`). 3: a word after a tab, a carriage return or a written
 # escape of one is indexed as a word
-BUILDER_VERSION = 3
+BUILDER_VERSION = 4
 NORM_VERSION = 1
 CODE_CHARS = 2 * MIB  # decompiled body cap per function (section 7 'Index sources')
 SUBJECT_CHARS, DISPLAY_CHARS, EXTRA_CHARS, GAP_CHARS = 64, 200, 4096, 160
@@ -159,11 +159,12 @@ def _clean(text: str, limit: int) -> str:
     return sanitize_text(text, limit, multiline=True)
 
 
-def _clean_field(text: str, limit: int) -> tuple[str, bool]:
-    """Text of a searchable field, and whether it was cut."""
+def _clean_field(text: str, limit: int, *, separators: bool = True) -> tuple[str, bool]:
+    """Text of a searchable field, and whether it was cut. `separators` is off where the field is compared as text
+    (names, signatures)."""
     if len(text) <= limit and _PLAIN_ASCII.fullmatch(text):
         return text, False
-    return sanitize_bounded(text, limit, multiline=True, separators=True)
+    return sanitize_bounded(text, limit, multiline=True, separators=separators)
 
 
 def _with_word_copy(body: tuple[str, bool], *also: str) -> tuple[str, bool]:
@@ -196,13 +197,13 @@ def _rows(chunk: tuple[SegmentDoc, ...], first_id: int, sets: tuple[str, ...],
 
     for doc_id, doc in enumerate(chunk, first_id):
         _valid(doc)
-        extra, lost = _clean_field(doc.extra, EXTRA_CHARS)
+        extra, lost = _clean_field(doc.extra, EXTRA_CHARS, separators=False)
         lost = lost or doc.cut
         rows['doc'].append((doc_id, doc.kind, doc.side, _clean(doc.subject, SUBJECT_CHARS),
                             _clean(doc.display, DISPLAY_CHARS), extra, doc.ref, doc.rva, doc.flags,
                             doc.value_sha))
         if doc.name_raw is not None:
-            raw = _clean_field(doc.name_raw, field)
+            raw = _clean_field(doc.name_raw, field, separators=False)
             lost |= add('fts_name', doc_id, raw, _clean_field(doc.name_words, field))
             add('tri_name', doc_id, raw)
         if doc.code_body is not None:

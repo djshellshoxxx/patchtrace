@@ -13,12 +13,15 @@ from patchtrace.search.errors import SearchError
 
 _INVISIBLE = frozenset({'Cc', 'Cf', 'Cs', 'Co', 'Cn', 'Zl', 'Zp'})
 _ESCAPES = {'\n': '\\n', '\t': '\\t', '\r': '\\r'}
-# In the full-text tables only, a tab, a carriage return or a newline written as two characters is one control
-# character, which the tokenizer takes as a gap between words: `\tShow` would otherwise be the word `tShow`. Sanitised
-# text never holds these characters, so `restore_separators` gets the escaped form back for display.
-_SEPARATORS = {'\\n': '\x1c', '\\t': '\x1d', '\\r': '\x1e'}
-_RESTORE = str.maketrans({mark: escape for escape, mark in _SEPARATORS.items()})
-_WRITTEN = re.compile(r'\\[ntr](?=[^\W_])')
+# In the full-text tables only, a control or format character is written as a run of control characters that hold its
+# code point. The tokenizer takes the run as a gap between words (`<tab>Show` would otherwise be the word `tShow`),
+# and `restore_separators` gets the escaped form back for display. Sanitised text holds no control characters, so the
+# run is unambiguous. A newline kept by `multiline` stays itself.
+_MARK = '\x1f'
+_DIGIT = 0x0e  # the hex digits 0..15 of a code point are the characters 0x0e..0x1d
+_MARKED = re.compile('\x1f([\x0e-\x1d]+)\x1f')
+# An escape that is written as such in the text (FLOSS display values, string literals in decompiled code).
+_WRITTEN = re.compile(r'\\(?:[ntr]|x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})')
 _AUTO_NAME = re.compile(r'(?:thunk_)?(?:FUN|LAB|DAT|PTR|SUB|sub|loc|off|unk)_[0-9a-fA-F]{4,}')
 
 
@@ -45,15 +48,13 @@ def sanitize_text(value: str, limit: int, *, multiline: bool = False) -> str:
 
 def sanitize_bounded(value: str, limit: int, *, multiline: bool = False,
                      separators: bool = False) -> tuple[str, bool]:
-    """`sanitize_text`, and whether the cap cut the text. `separators` (index text) writes a tab and a carriage
-    return as word separators, see `restore_separators`."""
+    """`sanitize_text`, and whether the cap cut the text. `separators` (index text) writes what would be escaped as
+    a word separator, see `restore_separators`; the cap counts the escaped form, so it cuts at the same place."""
     out: list[str] = []
     size = 0
     for char in value:
         if char == ' ' or unicodedata.category(char) not in _INVISIBLE or (multiline and char == '\n'):
             piece = char
-        elif separators and char in '\t\r':
-            piece = _SEPARATORS[_ESCAPES[char]]
         elif char in _ESCAPES:
             piece = _ESCAPES[char]
         elif ord(char) < 0x100:
@@ -65,23 +66,38 @@ def sanitize_bounded(value: str, limit: int, *, multiline: bool = False,
         if size + len(piece) > limit - 3:
             out.append('...')
             return ''.join(out), True
-        out.append(piece)
+        out.append(_mark(ord(char)) if separators and piece != char else piece)
         size += len(piece)
     return ''.join(out), False
 
 
+def _mark(code: int) -> str:
+    return _MARK + ''.join(chr(_DIGIT + int(digit, 16)) for digit in f'{code:x}') + _MARK
+
+
+def _unmark(match: re.Match[str]) -> str:
+    code = int(''.join(f'{ord(char) - _DIGIT:x}' for char in match[1]), 16)
+    return sanitize_text(chr(code), 16) if code <= 0x10FFFF else match[0]
+
+
 def restore_separators(text: str) -> str:
-    return text.translate(_RESTORE)
+    return _MARKED.sub(_unmark, text)
+
+
+def _written_mark(match: re.Match[str]) -> str:
+    written = match[0]
+    code = ord({'n': '\n', 't': '\t', 'r': '\r'}[written[1]]) if len(written) == 2 else int(written[2:], 16)
+    # Only where the mark is restored to the same text: `\x41` is written out, not an escape of this index.
+    return _mark(code) if code <= 0x10FFFF and sanitize_text(chr(code), 16) == written else written
 
 
 def escaped_word_copy(text: str) -> str:
-    """The lines of sanitised `text` in which a written `\\n`, `\\t` or `\\r` stands before a letter or digit, with
-    each such escape as a separator; '' when there is none. It is indexed beside the text, never instead of it: a path
-    like `C:\\new` is written the same way."""
+    '''The lines of sanitised `text` that hold a written escape, with each such escape as a separator; '' when there
+    is none. It is indexed beside the text, never instead of it: a path like `C:\new` is written the same way.'''
     if '\\' not in text:
         return ''
-    return '\n'.join(_WRITTEN.sub(lambda m: _SEPARATORS[m[0]], line)
-                     for line in text.split('\n') if _WRITTEN.search(line))
+    copies = ((line, _WRITTEN.sub(_written_mark, line)) for line in text.split('\n'))
+    return '\n'.join(copy for line, copy in copies if copy != line)
 
 
 def query_error(message: str) -> SearchError:
