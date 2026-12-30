@@ -38,6 +38,7 @@ MatchCategory = Literal['modified', 'added', 'removed', 'unmatched', 'ambiguous'
 Review = Literal['unreviewed', 'accepted', 'rejected', 'needs-review']
 
 _L = DEFAULT_LIMITS
+NOT_SEARCHED = 'Not searched: '  # starts a warning that names text the mode did not run the query over
 _Sha256 = Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
 _Digest16 = Annotated[str, Field(pattern=r'^[0-9a-f]{16}$')]
 _Utc = Annotated[str, Field(pattern=r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(\+00:00|Z)$')]

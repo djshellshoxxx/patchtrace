@@ -149,6 +149,17 @@ An unprefixed word of 5 to 16 digits is both a bare hex address, the form PatchT
 number. Both readings are address identities and word alternates, and `interpreted_as` names both. A `0x` word and a
 word with a letter have one reading. `search-query/1` may now carry 16 identities.
 
+## Modes that do not read everything (2026-12-30)
+
+`no-results` is only given when the mode ran the query over every document of the requested groups that passes the
+filters. `exact` and `substring` compare names: when such a document has text outside the name tables, or the query
+cannot be run over names (substring: a word under 3 characters; exact: more than one word or phrase, or `*`), a
+search without hits is `partial` and each gap is a warning that starts with `Not searched: `. Name-only requests
+(`in:name`, or kinds whose documents have no other text) can still end as `no-results`. In substring mode a quoted
+phrase is one literal fragment; in exact mode it is compared with the whole folded name. `similar` now compares words
+of names like `auto`, so a name that equals the query is a result. The planned `instr()` scan of other text is not
+built.
+
 ## Saved and recent workflow amendment (2026-11-18)
 
 `search/saved_actions.py` supplies shared query preparation and existing-store

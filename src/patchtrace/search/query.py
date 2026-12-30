@@ -222,10 +222,12 @@ def match_words(plan: QueryPlan, table: str, columns: tuple[str, ...] | None = N
 
 def match_substring(plan: QueryPlan) -> str | None:
     """FTS5 expression for `tri_name` (literal substring phrases, >= 3 characters each); None when the plan has
-    a phrase, an alternate spelling or a fragment the trigram tokenizer cannot index."""
+    a phrase outside substring mode or a fragment the trigram tokenizer cannot index."""
     fragments = [term.fold for term in plan.terms]
+    if plan.mode == 'substring':  # asked for by name: a phrase is one literal fragment
+        fragments += [fold(p) for p in plan.phrases]
     excluded = [fold(e) for e in plan.excludes]
-    if not fragments or plan.phrases or any(len(f) < 3 for f in (*fragments, *excluded)):
+    if not fragments or (plan.phrases and plan.mode != 'substring') or any(len(f) < 3 for f in (*fragments, *excluded)):
         return None
     expression = ' AND '.join(_quoted(f) for f in fragments)
     if excluded:

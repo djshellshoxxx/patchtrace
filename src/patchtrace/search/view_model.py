@@ -9,7 +9,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from patchtrace.search.contracts import Evidence, Locator, NameSuggestion, Presence, SearchHit, SearchResult
+from patchtrace.search.contracts import (
+    NOT_SEARCHED,
+    Evidence,
+    Locator,
+    NameSuggestion,
+    Presence,
+    SearchHit,
+    SearchResult,
+)
 from patchtrace.search.limits import DEFAULT_LIMITS
 from patchtrace.search.normalize import sanitize_text
 
@@ -132,6 +140,13 @@ def _result_state(result: SearchResult, query: str, shown: int, stale_what: str,
                           ('Update index',))
     if result.hits:
         return PanelState('Q4', f"{_count(result)} leads for '{query}' in {scope}. Showing {shown or len(result.hits)}.")
+    skipped = ' '.join(sanitize_text(w, 200) for w in result.warnings if w.startswith(NOT_SEARCHED))
+    if status == 'partial' and skipped:
+        lacking = missing_text(result)
+        lacking = cut_text(result) if lacking == NOTHING_MISSING else lacking
+        also = f' The index is also incomplete: {lacking}.' if lacking else ''
+        return PanelState('Q6', f"No results for '{query}'. {skipped}{also} This does not show the text is absent "
+                          'from the binary.')
     if status == 'partial' and missing_text(result) == NOTHING_MISSING and cut_text(result):
         return PanelState('Q6', f"No results for '{query}', but the index is incomplete: {cut_text(result)}. "
                           'This does not show the text is absent from the binary.')

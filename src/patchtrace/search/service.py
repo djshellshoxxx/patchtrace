@@ -23,6 +23,7 @@ from patchtrace.search import build as builds
 from patchtrace.search import expand, fuzzy, paths, rank
 from patchtrace.search.capability import SearchCapability, probe_capability, require_search
 from patchtrace.search.contracts import (
+    NOT_SEARCHED,
     Attention,
     CounterpartHint,
     CoverageEntry,
@@ -50,6 +51,10 @@ PENDING = ('missing', 'building', 'failed', 'truncated')
 FUNCTION_LINKED = ('fn', 'ir', 'tool')
 NAME_KINDS = ('function', 'import', 'export')
 MAX_EVIDENCE = 6
+TEXT_SKIPPED = NOT_SEARCHED + 'strings, notes, code and other text ({mode} mode compares names only).'
+NAMES_SKIPPED = {
+    'substring': NOT_SEARCHED + 'names (substring mode needs at least 3 characters in each word).',
+    'exact': NOT_SEARCHED + 'names (exact mode compares a whole name with one word or one quoted phrase, without *).'}
 SNIPPET_CHARS = 300
 BROAD_PAGE = 200
 SQLITE_INT_LIMIT = 1 << 63      # one past the largest SQLite INTEGER
@@ -93,6 +98,7 @@ class _Reader:
         self.filters, self.params = (lambda k, s: (k[0] + s[0], k[1] + s[1]))(
             _in('d.kind', plan.kinds), _in('d.side', plan.sides))
         self.found: dict[int, Candidate] = {}
+        self.skipped: set[str] = set()  # warnings for documents the mode did not run the query over
 
     def candidates(self) -> list[Candidate]:
         plan, tables = self.plan, set(self.segment.info.tables)
@@ -111,6 +117,7 @@ class _Reader:
                     self._words('fts_text', 3, 'text-words', 'text')
                 if 'signature' in plan.in_:
                     self._signatures()
+                self._note_skipped(tables & wanted)
             self._identities()
         except sqlite3.OperationalError as exc:
             interrupted = 'interrupt' in str(exc).lower()
@@ -120,6 +127,29 @@ class _Reader:
         finally:
             timer.cancel()
         return list(self.found.values())
+
+    def _note_skipped(self, tables: set[str]) -> None:
+        """Say what exact and substring mode left unread, when the segment holds such documents under the filters."""
+        mode = self.plan.mode
+        if mode not in ('exact', 'substring'):
+            return
+        for table, fts in (('code', 'fts_code'), ('text', 'fts_text')):
+            if table in tables and self._holds(fts):
+                self.skipped.add(TEXT_SKIPPED.format(mode=mode))
+        unread = match_substring(self.plan) is None if mode == 'substring' else self._exact_name() is None
+        if unread and 'name' in tables and self._holds('fts_name'):
+            self.skipped.add(NAMES_SKIPPED[mode])
+
+    def _holds(self, table: str) -> bool:
+        return self.segment.conn.execute(f'SELECT 1 FROM {table} JOIN doc d ON d.id = {table}.rowid '
+                                         f'WHERE 1 = 1{self.filters} LIMIT 1', self.params).fetchone() is not None
+
+    def _exact_name(self) -> str | None:
+        """The folded whole name exact mode compares: one word without `*`, or one quoted phrase."""
+        plan = self.plan
+        if len(plan.terms) == 1 and not plan.phrases and not plan.terms[0].prefix:
+            return plan.terms[0].fold
+        return fold(plan.phrases[0]) if len(plan.phrases) == 1 and not plan.terms else None
 
     def _candidate(self, row: tuple, table: str, tier: int, reason: str, field_: str, detail: str = '',
                    snippet: str = '') -> Candidate:
@@ -148,11 +178,13 @@ class _Reader:
 
     def _names(self) -> None:
         plan, mode = self.plan, self.plan.mode
-        if mode in ('auto', 'words', 'exact', 'prefix'):
+        if mode in ('auto', 'words', 'exact', 'prefix', 'similar'):
             strict = _strict(_prefixed(plan) if mode == 'prefix' else plan)
             explicit = any(t.prefix for t in plan.terms) or mode == 'prefix'
             expression = None if explicit else match_words(strict, 'fts_name')
             single = plan.terms[0].fold if len(plan.terms) == 1 and not plan.phrases else None
+            if mode == 'exact':
+                single = self._exact_name()
             for row in self._fetch('fts_name', expression, False) if expression else ():
                 exact = single is not None and fold(row[4]) == single
                 if mode == 'exact' and not exact:
@@ -408,7 +440,9 @@ class SearchService:
         run = self._run(plan_request, run_id)
         warnings: list[str] = []
         try:
-            leads, broad = self._leads(run, request, [g for g in wanted if state[g] in ('indexed', 'truncated')], cancel)
+            skipped: set[str] = set()
+            searched = [g for g in wanted if state[g] in ('indexed', 'truncated')]
+            leads, broad = self._leads(run, request, searched, cancel, skipped)
             suggestions = self._suggestions(run, request, leads, warnings)
             hints = self.counterpart_hints(run_id) if plan.mode == 'similar' and request.expand else ()
             ordered = leads if broad else rank.order(leads, request.sort)
@@ -420,7 +454,8 @@ class SearchService:
             warnings.append(BROAD_WARNING.format(n=len(ordered)))
         statuses = [state[s.group] for s in plan_request.specs
                     if _relevant(s, plan) and (s.buildable or plan.kinds or s.group in self._required_groups)]
-        status = self._status(plan, len(ordered), broad, statuses, suggestions or hints, warnings)
+        status = self._status(plan, len(ordered), broad, statuses, suggestions or hints, skipped)
+        warnings += sorted(skipped)
         return SearchResult(
             status=status, coverage=coverage, hits=hits,
             total=None if broad else len(ordered), total_capped=broad,
@@ -440,7 +475,8 @@ class SearchService:
         return _Run(plan_request, builds.segment_directory(plan_request, self.cache_root), index, ranks,
                     len(ranks), result is not None, note, self._comparable)
 
-    def _leads(self, run: _Run, request: SearchRequest, groups: list[str], cancel) -> tuple[list[Lead], bool]:
+    def _leads(self, run: _Run, request: SearchRequest, groups: list[str], cancel,
+               skipped: set[str]) -> tuple[list[Lead], bool]:
         found: list[Candidate] = []
         broad = False
         for group in sorted(groups):
@@ -449,8 +485,10 @@ class SearchService:
             segment = run.segment(group)
             if segment is None:
                 continue
+            reader = _Reader(segment, request.plan, run.index, self.limits)
             try:
-                found += _Reader(segment, request.plan, run.index, self.limits).candidates()
+                found += reader.candidates()
+                skipped |= reader.skipped
             except _TooBroad as exc:
                 found, broad = exc.first, True
                 break
@@ -507,7 +545,7 @@ class SearchService:
         return tuple(NameSuggestion(name=candidates[i].display, edits=edits, locator=_locator(run, candidates[i]))
                      for i, edits in picks)
 
-    def _status(self, plan, total, broad, states, extras, warnings) -> str:
+    def _status(self, plan, total, broad, states, extras, skipped) -> str:
         if plan.mode == 'similar' and not fuzzy.available():
             return 'unsupported'
         if broad:
@@ -519,7 +557,7 @@ class SearchService:
             return 'partial' if incomplete else 'ok'
         if incomplete:
             return 'indexing' if not any(s in ('indexed', 'truncated') for s in states) else 'partial'
-        return 'no-results'
+        return 'partial' if skipped else 'no-results'  # what was not searched is not shown to be absent
 
     def _cursor(self, plan_request, request: SearchRequest, offset: int) -> str:
         body = {'k': plan_request.index_key, 'q': request.plan.digest(), 's': request.sort, 'o': offset}
