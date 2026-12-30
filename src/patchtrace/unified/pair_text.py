@@ -8,7 +8,7 @@ Two channels per row, each an aligned `PairText` with one provenance line per si
   its RVA; the gaps come from the stored-IR alignment of `facts/align.py`, not from a text diff (a function that is too
   long to align is paired by position). A pair of lines is marked when its text differs or the change facts of the row
   list a change there; two strings (or two targets) that the instruction text cannot tell apart are named behind it, in
-  the words of the facts.
+  the words of the facts. The notes count the listed changes that no marked line shows.
 
 Nothing is fabricated: a side without a function, a function the IR does not hold, a sidecar without text, a failed
 decompile and a result without decompiled text each say so. The readers are opened lazily, kept per IR key until
@@ -20,6 +20,7 @@ import hashlib
 import json
 import threading
 from bisect import bisect_left
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence, Set
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -29,7 +30,7 @@ from ..gui.pair_text import PairHunk, PairText, align_pair
 from . import store
 from .contracts import ChangeFacts, Delta, IrRef, SideRef, strip_unsafe
 from .facts.align import align
-from .facts.fnview import FnView, view_of
+from .facts.fnview import Call, FnView, view_of
 from .facts.operands import NOTE, short, string_notes, string_row
 from .ir.features import F_CALL, F_JUMP, F_NOP, is_direct_branch
 from .ir.place import ir_dir
@@ -58,6 +59,7 @@ NO_CHANGES, NO_MARKS = 'No changes', 'No marked changes'
 NOT_SHOWN_EQUAL = 'no line is marked, but the change facts do not show this row as unchanged'
 SAME_TEXT = 'lines marked although both sides read the same, because the change facts list a change there: {count}'
 OMITTED = 'entries of the change facts that are not stored, so a line that reads the same can be unmarked: {count}'
+NOT_AT_A_LINE = 'listed in the change facts, but at no marked line: {classes}'
 FACTS_CAPPED = ('the change facts were not aligned in full (align-cap), so what they list as added or removed can be '
                 'unchanged')
 _DECOMP_KEYS = frozenset({'side', 'rva', 'status', 'code'})
@@ -224,10 +226,15 @@ def _leads_somewhere(view: FnView, index: int) -> bool:
         row.kind == 'code' for opi in range(len(insn.ops)) for row in view.refs.get((index, opi), ())))
 
 
-def _lines_of(views: tuple[FnView, FnView], delta: Delta) -> tuple[int | None, ...]:
-    """The older and the newer line that a C2 delta is about, None where it has none or the line is not shown."""
-    lines = tuple(_line_of(view, delta, rva, text) for view, rva, text in zip(
+def _quoted(views: tuple[FnView, FnView], delta: Delta) -> tuple[int | None, ...]:
+    """The older and the newer line that a C2 delta quotes, None where it quotes none or the line is not shown."""
+    return tuple(_line_of(view, delta, rva, text) for view, rva, text in zip(
         views, (delta.older_rva, delta.newer_rva), (delta.old, delta.new), strict=True))
+
+
+def _lines_of(views: tuple[FnView, FnView], delta: Delta) -> tuple[int | None, ...]:
+    """The quoted lines when the delta is about them, and not about two blocks that end without a branch."""
+    lines = _quoted(views, delta)
     if delta.cls == 'cfg' and not any(k is not None and _leads_somewhere(v, k) for v, k in zip(views, lines, strict=True)):
         return None, None
     return lines
@@ -256,6 +263,55 @@ def _listed(views: tuple[FnView, FnView], deltas: Iterable[Delta],
                 plain = short(view.text(index)) + NOTE
                 said[side][index] = text[len(plain):] if text and text.startswith(plain) else said[side].get(index, '')
     return said, strings
+
+
+def _callee_text(call: Call) -> str:
+    """The callee of one call in the words of a C4 delta."""
+    if call.rva is not None:
+        return f'0x{call.rva:x}'
+    return 'indirect call' if call.key is None else short(call.key)
+
+
+class _Marked:
+    """The marked lines of one side and what stands in them: the callees and constants in the words of the C4 and C5
+    deltas, and the strings by digest."""
+
+    def __init__(self, view: FnView, lines: Set[int]) -> None:
+        self.view, self.lines = view, lines
+        self.callees = {_callee_text(call) for call in view.calls if self.at(call.site)}
+        self.constants = {f'0x{row.value:x}' if row.value >= 0 else f'-0x{-row.value:x}'
+                          for row in view.consts if self.at(row.site)}
+        self.strings = {row.sha for site, rows in view.strings.items() if self.at(site) for row in rows}
+
+    def at(self, rva: int | None) -> bool:
+        return self.view.index_of.get(rva) in self.lines
+
+    def shows(self, delta: Delta, rva: int | None, text: str | None) -> bool:
+        """Whether a marked line has what one side of a C4 or C5 delta names. The delta itself lies at the entry of the
+        function or at the first use of the value, which need not be the use that changed."""
+        if rva is None or text is None:
+            return False
+        if delta.channel == 'C4':
+            return text in self.callees or text.split(NOTE)[0] in self.callees
+        if delta.channel == 'C5' and delta.cls == 'constant':
+            return text in self.constants
+        if delta.channel == 'C5' and delta.cls == 'string':
+            return any(row.sha in self.strings for row in self.view.strings.get(rva, ()))
+        return self.at(rva)
+
+
+def _not_at_a_line(older: _Marked, newer: _Marked, deltas: Iterable[Delta]) -> Counter[str]:
+    """The listed changes that no marked line shows, by class. A value in a marked line counts as shown, also when that
+    line is marked for another reason."""
+    out: Counter[str] = Counter()
+    for delta in deltas:
+        if delta.channel == 'C2':
+            lines = _quoted((older.view, newer.view), delta)
+            shown = lines[0] in older.lines or lines[1] in newer.lines
+        else:
+            shown = older.shows(delta, delta.older_rva, delta.old) or newer.shows(delta, delta.newer_rva, delta.new)
+        out[delta.cls] += not shown
+    return +out
 
 
 def _string_names(old: FnView, new: FnView, pairs: Iterable[tuple[int, int]],
@@ -535,6 +591,11 @@ class RowCodeSource:
         silent = sum(1 for i, j in anchors if (i in changed[0] or j in changed[1]) and shown[0].keys[i] == shown[1].keys[j])
         if silent:
             notes.append(SAME_TEXT.format(count=silent))
+        ranges = [change for operation, *change in opcodes if operation != 'equal']
+        marked = (_Marked(old, {k for a, b, _, _ in ranges for k in range(a, b)}),
+                  _Marked(new, {k for _, _, c, d in ranges for k in range(c, d)}))
+        if ranges and (missing := _not_at_a_line(*marked, deltas)):
+            notes.append(NOT_AT_A_LINE.format(classes=', '.join(f'{n} {cls}' for cls, n in sorted(missing.items()))))
         if facts is not None and 'align-cap' in facts.limits_hit:
             notes.append(FACTS_CAPPED)
         if facts is not None and facts.deltas_omitted:

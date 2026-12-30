@@ -181,7 +181,9 @@ def test_a_string_replaced_at_the_same_address_is_one_hunk_that_names_both(publi
     assert marked(channel.pair) == [[('LEA RCX,[0x180000f00] ; "value too long"', 'LEA RCX,[0x180000f00] ; "value rejected"')]]
     delta = next(d for d in facts_of(vm, 'stay').deltas if d.cls == 'string')
     assert (delta.old, delta.new) == marked(channel.pair)[0][0]                 # search and export find the same text
-    assert len(channel.pair.older_map) == len(channel.pair.newer_map) == 4 and channel.notes == ()
+    assert len(channel.pair.older_map) == len(channel.pair.newer_map) == 4
+    # only the older build has a function at 0x1300: the facts list the callee (C4), and the text of the call is equal
+    assert channel.notes == (pair_text.NOT_AT_A_LINE.format(classes='1 callee'),)
 
 
 def test_a_replaced_string_is_marked_without_a_stored_delta(publish, monkeypatch):
@@ -413,6 +415,61 @@ def test_a_long_function_pairs_the_equal_start_before_an_insertion_and_nothing_b
     vm, source = publish(old, [*old[:5], ('push', 'RSI'), *old[5:]])
     (hunk,) = source(vm, row_named(vm, 'stay')).disassembly.pair.hunks
     assert (hunk.start, hunk.operation) == (4, 'replace')               # `PUSH RSI` moved the branch in front of it too
+
+
+# ---- listed changes that no line shows ------------------------------------------------------------------------------
+
+
+def test_a_listed_callee_without_a_marked_call_is_counted_beside_other_changes(publish):
+    """The call reads the same and no matched row says what it reaches now, but another line is marked."""
+    lone = function(0x1a00, [('mov_ri', 'EDX', 0x52), ('ret',)], name='FUN_180001a00', name_src='DEFAULT')
+    other = function(0x1a00, [('xor_rr', 'ESI', 'ESI'), ('push', 'RSI'), ('pop', 'RDI'), ('ret',)], name='FUN_180001a00',
+                     name_src='DEFAULT')
+    vm, source = publish([('mov_ri', 'EAX', 1), ('call', 0x1a00), ('ret',)], [('mov_ri', 'EAX', 2), ('call', 0x1a00), ('ret',)],
+                         old_more=(lone,), new_more=(other,))
+    assert [(d.cls, d.channel) for d in facts_of(vm, 'stay').deltas] == [('callee', 'C4'), ('constant', 'C2')]
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [[('MOV EAX,0x1', 'MOV EAX,0x2')]]
+    assert channel.notes == (pair_text.NOT_AT_A_LINE.format(classes='1 callee'),)
+
+
+@pytest.mark.parametrize(('old', 'new'), [
+    # the value stands at an unmarked line first, where the C5 delta lies, and at the inserted one
+    ([('mov_ri', 'EAX', 7), ('ret',)], [('mov_ri', 'EAX', 7), ('push', 'RSI'), ('mov_ri', 'EDX', 7), ('ret',)]),
+    ([('lea_g', 'RCX', 0xf00, 'text'), ('ret',)],
+     [('lea_g', 'RCX', 0xf00, 'text'), ('push', 'RSI'), ('lea_g', 'RDX', 0xf00, 'text'), ('ret',)]),
+    # a call to a function that no row pairs, at another address: the text of the call differs
+    ([('call', 0x1a00), ('ret',)], [('call', 0x1b00), ('ret',)]),
+], ids=['constant', 'string', 'callee'])
+def test_a_listed_change_that_a_marked_line_shows_is_not_counted(publish, old, new):
+    lone = function(0x1a00, [('mov_ri', 'EDX', 0x52), ('ret',)], name='FUN_180001a00', name_src='DEFAULT')
+    other = function(0x1b00, [('xor_rr', 'ESI', 'ESI'), ('push', 'RSI'), ('pop', 'RDI'), ('ret',)], name='FUN_180001b00',
+                     name_src='DEFAULT')
+    vm, source = publish(old, new, old_more=(lone,), new_more=(other,))
+    assert any(d.channel in ('C4', 'C5') for d in facts_of(vm, 'stay').deltas)
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert len(channel.pair.hunks) == 1 and channel.notes == ()
+
+
+def test_a_block_that_goes_elsewhere_is_not_counted_when_the_line_that_stands_for_it_is_marked(publish):
+    """Neither block ends with a branch, so the facts quote the first instruction of both."""
+    def split(value, parts):
+        items = [('mov_ri', 'EAX', value), ('push', 'RSI'), ('mov_ri', 'EDX', 1), ('pop', 'RSI'), ('ret',)]
+        size = function(0x1a00, items)['ranges'][0][1]
+        blocks = [[0x1a00, 6, 2, [0x1a06], ['fall']], [0x1a06, size - 6, 3, [], []]]
+        return function(0x1a00, items, name='split', **({'blocks': blocks} if parts == 2 else {}))
+    vm, source = publish([('ret',)], [('ret',)], old_more=(split(1, 1),), new_more=(split(2, 2),))
+    assert ('cfg', 'MOV EAX,0x1', 'MOV EAX,0x2') in {(d.cls, d.old, d.new) for d in facts_of(vm, 'split').deltas}
+    channel = source(vm, row_named(vm, 'split')).disassembly
+    assert ('MOV EAX,0x1', 'MOV EAX,0x2') in marked(channel.pair)[0] and not any('cfg' in note for note in channel.notes)
+
+
+def test_a_listed_change_below_the_cut_is_counted(publish, monkeypatch):
+    monkeypatch.setattr(pair_text, 'MAX_LINES', 9)
+    vm, source = publish(cases(1, 2, 3, 4), cases(1, 7, 3, 5))
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [[('MOV EAX,0x2', 'MOV EAX,0x7')]]
+    assert channel.notes == (pair_text.NOT_ALIGNED, pair_text.NOT_AT_A_LINE.format(classes='1 constant'))
 
 
 def test_a_one_sided_row_shows_its_code_against_an_honest_message(world):
