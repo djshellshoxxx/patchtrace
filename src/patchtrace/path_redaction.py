@@ -14,8 +14,8 @@ In both, quotes that a shell needs around one folder name (`C:\\"Contoso Ltd"\\x
 Web addresses, registry keys, object manager names and runs of byte or character escapes are not paths. A path
 inside or joined to one of the first three is.
 
-Linear on any input: repeats are bounded or possessive, two alternatives of a repeated group never match the same
-text, and what is searched ahead is remembered (`_Ahead`), so no search starts again at each path."""
+Linear on any input: repeats are bounded or possessive, two alternatives of a repeated group never match the
+same text, and what is searched ahead is remembered (`_Ahead`), so no search starts again at each path."""
 from __future__ import annotations
 
 import re
@@ -54,10 +54,12 @@ _NEAR_DRIVE = rf'(?:{_NEAR}|(?={_QUOTED}))'  # not behind `\\` alone: `\\"word\\
 # quote directly behind it (`a`/`b`).
 _NAME = r'(?![`\u2018\u2019\u201c\u201d\u00ab\u00bb])(?=[^\s\w<>"\']{0,8}\w)'
 _WEB_START = r'(?:h(?:tt|xx)ps?|(?<![a-z])(?:ftps?|wss?|git))(?:\[:\]|:)//'
-_HOST_START = (r'(?<![\w.@\\/%-])(?:[a-z0-9-]{1,63}\.){1,8}(?:com|org|net|io|gov|mil|edu|int|dev|app|info|eu|uk|de|fr|nl|ch|at|us|ca|au|jp|cn|ru'
-               r'|in|br|it|es|pl|se|no|example|invalid|test)(?::[0-9]{1,5})?/(?!/)')
+_HOST_START = (r'(?<![\w.@\\/%-])(?:[a-z0-9-]{1,63}\.){1,8}(?:com|org|net|io|gov|mil|edu|int|dev|app|info'
+               r'|eu|uk|de|fr|nl|ch|at|us|ca|au|jp|cn|ru|in|br|it|es|pl|se|no|example|invalid|test)'
+               r'(?::[0-9]{1,5})?/(?!/)')
 _LONGEST = 8192  # characters of an address behind its start
-_WEB, _HOST = (start + rf'''[^\s<>"'`|\\\u201c\u201d]{{0,{_LONGEST}}}''' for start in (_WEB_START, _HOST_START))
+_WEB, _HOST = (start + rf'''[^\s<>"'`|\\\u201c\u201d]{{0,{_LONGEST}}}'''
+               for start in (_WEB_START, _HOST_START))
 _SPACED_KEYS = (r'(?:Windows[ ](?:NT|Defender|Script[ ]Host|Error[ ]Reporting)|(?:User[ ])?Shell[ ]Folders|Control[ ]Panel|Session[ ]Manager'
                 r'|Internet[ ](?:Settings|Explorer)|Image[ ]File[ ]Execution[ ]Options|Memory[ ]Management|Microsoft[ ]SDKs)')
 _HIVE = r'\b(?:HK(?:LM|CU|CR|U|CC|EY_[A-Z_]{4,24})|Registry::[A-Z_]{4,24}):?'
@@ -183,7 +185,8 @@ def _compile(first: dict[str, str], roots: dict[str, str]) -> re.Pattern:
 
 _ADDRESS = re.compile(f'(?i){_WEB}|{_HOST}')
 # Of an address only the start: `_Line` finds its end, once for all paths in it.
-_FIRST = {'login': _LOGIN, 'web': f'{_WEB_START}|{_HOST_START}', 'registry': _REGISTRY, 'escape': _ESCAPES, 'flag': _FLAG}
+_FIRST = {'login': _LOGIN, 'web': f'{_WEB_START}|{_HOST_START}', 'registry': _REGISTRY, 'escape': _ESCAPES,
+          'flag': _FLAG}
 _START = {False: _compile(_FIRST, _ROOTS), True: _compile(_FIRST, {**_ROOTS, **_SHARE_ROOTS})}
 # `\d` of `C:\"a b"\d` starts nothing.
 _NOT_IN_NAMES = r'''(?<![\w.)!&+-]["'\u2019])(?<![\w.)!&+-]\\["'])(?<![\w.)!&+-]\\{3}["'])'''
@@ -229,9 +232,10 @@ _SPACES = re.compile(r'[ \t]+(?![\\/](?:[ \t]|\Z))(?=[^\s<>"\\/]*+[\\/])')
 _GLUED = re.compile(r'''[ \t]+[^\s<>"'\\/]*\w(?=[^\s\w<>"'\\/]*\Z)''')
 _LAST = re.compile(r'(?s).*(?:(?<![ \t])[\\/]|[\\/](?![ \t]|\Z))')  # not one that stands alone, as in `1 / 2`
 _COUNTS = re.compile(rf'(?<![ \t])[\\/]|[\\/](?![ \t]|{_STOP.pattern}|\Z)')  # a separator that `_LAST` finds
-# `password='x'.\nCheck it` of JSON: a full stop, a line break and a word that is no root. With a single backslash
-# that starts no escape on the same line, as in `.\notes\Ann`, the text is not escaped and `.\` is a root.
-_SENTENCE_END = re.compile(r'\.(?:\\r)?\\[nr](?:\\[nrt]|[-*]?[ ]|\(|\\?["\'])*+(?=[^\W_])'
+# `password='x'.\nCheck it` of JSON: a full stop, a line break and a word that is no root, also behind a
+# bracket or a list mark. With a single backslash that starts no escape on the same line, as in `.\notes\Ann`,
+# the text is not escaped and `.\` is a root.
+_SENTENCE_END = re.compile(r'\.(?:\\r)?\\[nr](?:\\[nrt"\']|-++[ ]|[^\w\\/~$%.!-])*+(?=\w)'
                            rf"(?i:(?!{_FORMS['encoded'][1]}|{_DRIVE}[\w.$~-]))")
 _NO_ESCAPE = re.compile(rf'(?i)(?<!\\)(?:\\\\)*+\\(?!{_CODE}|["\'/\\])')
 _POSITION = re.compile(r'(?::[0-9]{1,7}){1,3}\Z')
@@ -436,8 +440,8 @@ def _joined(text: str, begin: int, end: int) -> re.Match | None:
 
 def _spans(text: str, strict: bool, wide: bool,
            ends: frozenset[int] = frozenset()) -> Iterator[tuple[int, int, int, str]]:
-    """Begin, end of the root, end and kind of each path in one reading (see `_reading`). At one of `ends` a full
-    stop can end a sentence."""
+    """Begin, end of the root, end and kind of each path in one reading (see `_reading`). At one of `ends` a
+    full stop can end a sentence."""
     if '\\' not in text and '/' not in text and '%' not in text:
         return
     start, line = _reading(wide, _START[strict]), _Line(text, wide)
@@ -521,7 +525,7 @@ def _behind_values(source: str, left: Pieces, known: list[Path], strict: bool, m
         """What stands for the known path that begins up to `at` and holds `place`."""
         index = bisect_right(begins, at) - 1
         return known[index][2] if index >= 0 and known[index][1] > place else ''
-    ends = frozenset() if strict else frozenset(origins) - {0}  # behind each value; `share` takes the line anyway
+    ends = frozenset() if strict else frozenset(origins) - {0}  # behind each value; `share` takes the line
     for begin, root, end, kind in _spans(source, strict, _AMBIGUOUS.search(source) is not None, ends):
         place, origin = find(begin)
         separator, behind = find(root - 1)

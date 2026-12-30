@@ -389,7 +389,7 @@ def test_hostile_text_is_redacted_in_linear_time(style):
                        ('"', 'password=x '),
                        ('password=', 'a(b)'), ('', 'bearer bearer '), ('', 'token => L"a" '),
                        ('// ', 'password: x (y) '),
-                       # Formats that two parts of the pattern of a format can share. The second one would not end.
+                       # Two parts of the pattern of a format can match these. The second one would not end.
                        ('', 'password=' + '%0000d' * 6 + 'x '), ('password=', '--a=%0000d')]:
         text = (head + unit * (MEGABYTE // 4 // len(unit) + 1))[:MEGABYTE // 4]
         began = time.perf_counter()

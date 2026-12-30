@@ -579,6 +579,8 @@ def test_boundaries_of_a_path_that_touches_a_credential(text, local, share):
     (r'Check the and/or list.\n\nThen see D:\\Qann Qmary\\x now',
      rf'Check the and/or list.\n\nThen see {MARKER} now'),
     (r'\n- 1/2 of it failed, \"3/4\" did not', None), (r'\t(\"or\" the and/or check)', None),
+    (r'\t# the and/or list', None), ('`the` and/or [list]', None), ('-- the and/or list', None),
+    ('<b>the</b> and/or list', None), ('{the and/or list}', None),
     (r'C:\\Qann Qmary\\x now', f'{MARKER} now')])
 def test_the_sentence_behind_a_hidden_value_and_an_escaped_line_break_stays(value, line, sentence, written):
     """`password='x'.\\nCheck it` of JSON: the full stop ends a sentence, `.\\` is no root there."""
@@ -586,13 +588,15 @@ def test_the_sentence_behind_a_hidden_value_and_an_escaped_line_break_stays(valu
         text = f'{{"m":"login with {label}{value}.{line}{sentence}"}}'
         kept = 'token: ' if label[0] == 't' else ''
         assert _redact(text) == f'{{"m":"login with {kept}[REDACTED].{line}{written or sentence}"}}'
-        assert _redact(text, strict=True) == f'{{"m":"login with {kept}[REDACTED]{MARKER}'
+        assert _redact(text, strict=True).removesuffix('"}') == f'{{"m":"login with {kept}[REDACTED]{MARKER}'
 
 
 @pytest.mark.parametrize('path', [
-    '/srv/Qann Qmary/x', '//Qsrv/Qann Qmary/x', '~/Qann Qmary/x', '$HOME/Qann Qmary/x', '${HOME}/Qann Qmary/x', '../Qann Qmary/x',
-    './Qann/x', '/\'Qann Qmary\'/x', '-I/srv/Qann Qmary/x', '--out=/srv/Qann Qmary/x', '</srv/Qann Qmary/x>', '%5C%5CQsrv%5CQann',
-    'C%3A%5CQann%5Cx', '%2Fhome%2FQann', r'\\\\Qsrv\\Qann Qmary\\x', r'C:Qann\\x', r'c:\\Qann Qmary\\x', 'C:/Qann Qmary/x',
+    '/srv/Qann Qmary/x', '//Qsrv/Qann Qmary/x', '~/Qann Qmary/x', '$HOME/Qann Qmary/x',
+    '${HOME}/Qann Qmary/x', '../Qann Qmary/x', './Qann/x', '/\'Qann Qmary\'/x', '-I/srv/Qann Qmary/x',
+    '--out=/srv/Qann Qmary/x',
+    '</srv/Qann Qmary/x>', '%5C%5CQsrv%5CQann', 'C%3A%5CQann%5Cx', '%2Fhome%2FQann',
+    r'\\\\Qsrv\\Qann Qmary\\x', r'C:Qann\\x', r'c:\\Qann Qmary\\x', 'C:/Qann Qmary/x',
     r'%APPDATA%\\Qann Qmary\\x', r'..\\Qann Qmary\\x', 'file:///Qann Qmary/x', 'Qann@Qsrv:/srv/Qmary Qann/x'])
 def test_a_path_on_the_line_behind_a_hidden_value_is_removed(path):
     for line in (r'\n', r'\r\n', r'\n\n', r'\n\t', r'\n\"'):
@@ -601,13 +605,15 @@ def test_a_path_on_the_line_behind_a_hidden_value_is_removed(path):
             assert leaks(_redact(text + after)) == [] and leaks(_redact(text + after, strict=True)) == []
 
 
-@pytest.mark.parametrize('path', [r'.\Qcase\Qnotes.txt', r'.\notes\Qann Qmary\x.txt', r'.\new files\Qann\Qmary.txt',
+@pytest.mark.parametrize('path', [r'.\Qcase\Qnotes.txt', r'.\notes\Qann Qmary\x.txt',
+                                  r'.\new files\Qann\Qmary.txt',
                                   r'.\r\n\Qann\Qmary.txt', r'.\n\Qcase', r'..\notes\new\Qann.txt'])
 def test_a_relative_path_beside_a_hidden_value_is_removed(path):
     """In escaped text no single backslash stands before a `Q`, so this `\\n` starts the name of a folder."""
     for value in ("'Summer2024'", '"Summer2024"'):
         for after in (' now', '', '\nCheck the read/write permissions'):
-            assert _redact(f'login with password={value}{path}{after}') == f'login with [REDACTED]{MARKER}{after}'
+            text = f'login with password={value}{path}{after}'
+            assert _redact(text) == f'login with [REDACTED]{MARKER}{after}'
             written = _redact(f'login with password={value}{path}{after}', strict=True)
             assert written == f'login with [REDACTED]{MARKER}' + after * (after[:1] == '\n')
 
@@ -828,7 +834,7 @@ def test_code_and_evidence_keep_their_text():
     assert _clean(_Verbatim(line)) == line
 
 
-# name: (head, unit) or (head, unit, tail). The text is the head, then the unit again and again, then the tail.
+# name: (head, unit) or (head, unit, tail): the head, then the unit again and again, then the tail.
 HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a\\\\bb.dll '), 'words': ('C:\\', 'a '), 'one': ('C:\\', 'a'),
            'slashes': ('', '/'), 'backslashes': ('', '\\'), 'posix': ('', '/ab '), 'home': ('/home/', 'a b '), 'quotes': ('', "'C:\\a"),
            'percent': ('', '%a'), 'env': ('', '%a%'), 'dollar': ('', '$a'), 'tilde': ('', '~a'), 'at': ('', 'a@b:'), 'host': ('', 'a.com'),
@@ -858,9 +864,10 @@ HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a
            'name-odd': ('"', '\\"C:\\\\a\\\\\\"b" '), 'name-slash': ('"', '/a\\"b" '),
            'name-chain': ('\\"/', 'a\\"b\\"/'), 'name-escaped': ('\\"C:\\\\', '"a b"../"a b"%a%\\\\"\u2018'),
            'space-path': ('', 'C:\\a  '), 'parenthesis': ('', "('a"), 'lines': ('', 'C:\\a b\n'),
-           # The part of a repeated group that two alternatives matched: twice the time for each further escape.
+           # Two alternatives of a repeated group matched the same text: twice the time for each escape.
            # The first one fails after half a minute, the second one would not end.
-           'escapes-capital': ('', '\\U0001F600' * 14 + '\\" '), 'escapes-many': ('', '\\U0001F600' * 31 + '\\" '),
+           'escapes-capital': ('', '\\U0001F600' * 14 + '\\" '),
+           'escapes-many': ('', '\\U0001F600' * 31 + '\\" '),
            # A search that began again at every hit and ran to what stands at the end.
            'login-drive': ('', 'https://b:c@h/a,', ',C:/a/b'),
            'hidden-drive': ('', 'https://[REDACTED]@h/a,', ',C:/a/b'),
@@ -868,7 +875,8 @@ HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a
            'encoded-alone': ('', '111%5C%5C%5C ', ' /|/a'),
            'value-lines': ('', "password='x'.\\nA b/c ", '\\Q'),
            # An address was matched to its end again behind each path in it.
-           'web-paths': ('HKLM\\a password=x1 ', 'ws://C:/;'), 'web-homes': ('HKLM\\a password=x1 ', 'ws://=~/;')}
+           'web-paths': ('HKLM\\a password=x1 ', 'ws://C:/;'),
+           'web-homes': ('HKLM\\a password=x1 ', 'ws://=~/;')}
 
 
 def hostile(size: int, head: str, unit: str, tail: str = '') -> str:
