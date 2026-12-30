@@ -34,6 +34,7 @@ from patchtrace.artifact_bytes import VerifiedArtifactReader
 from patchtrace.unified.facts.datamap import TargetMap
 from patchtrace.unified.facts.eh import eh_state
 from patchtrace.unified.facts.fnview import load_view
+from patchtrace.unified.ir.cxxeh import Unread
 from patchtrace.unified.ir.pe_tables import read_pe_tables
 from patchtrace.unified.limits import UnifiedError
 from patchtrace.unified.read_model import is_collapsed
@@ -502,10 +503,63 @@ def test_a_trap_to_which_a_form_4_handler_returns_is_code(tmp_path):
 
 def test_a_trap_to_which_a_form_3_handler_returns_is_code(tmp_path):
     """Form 3 does not list these places: the handler returns the address."""
-    extra = {'catch': [('sub_rsp', 0x28), ('lea_g', 'RAX', 'goes_on'), ('add_rsp', 0x28), ('ret',)]}
-    r = pair(tmp_path, parse_with(), parse_with(), extra=extra, older={'after': {'parse': b'\xcc'}},
-             newer={'after': {'parse': b'\x90'}})
+    r = pair(tmp_path, parse_with(), parse_with(), extra={'catch': GOES_ON},
+             older={'after': {'parse': b'\xcc'}}, newer={'after': {'parse': b'\x90'}})
     assert r.facts.proof is None and any(slug.startswith('uncovered') for slug in r.facts.limits_hit)
+
+
+GOES_ON = [('sub_rsp', 0x28), ('lea_g', 'RAX', 'goes_on'), ('add_rsp', 0x28), ('ret',)]
+
+
+@pytest.fixture
+def with_handler(tmp_path):
+    """The tables of an image with a trap behind `parse` to which its form 3 handler returns, and what reads
+    the handlers."""
+    image = Image(tmp_path, 'k', parse_with(), extra={'catch': GOES_ON}, after={'parse': b'\xcc'})
+    with VerifiedArtifactReader.open_path(image.path) as reader:
+        tables = read_pe_tables(reader)
+        yield image.at, tables, tables.handler_loader.__self__
+
+
+@pytest.mark.parametrize('cut', [0, 4, 8], ids=['one-part', 'address-behind', 'inside-the-address'])
+def test_every_part_of_a_handler_is_searched(with_handler, cut):
+    """The code that returns the address can lie in a chained part of the handler."""
+    at, tables, _handlers = with_handler
+    handler, body = tables.primaries[at['catch']], [(at['parse'], END)]
+    if cut:
+        handler.chunks.append((handler.begin + cut, handler.end))
+        handler.end = handler.begin + cut
+    assert tables.uncovered(at['parse'], body).size == 1
+    if cut == 4:
+        handler.chunks.clear()                                  # that part of the file is of nobody
+        assert tables.uncovered(at['parse'], body) is None
+
+
+def test_handlers_that_are_not_searched_make_every_trap_code(with_handler, monkeypatch):
+    at, tables, handlers = with_handler
+    primary, read = tables.primaries[at['parse']], []
+    assert handlers.returning_code(primary) == [(at['catch'], tables.code_loader(at['catch'], 16))]
+    left, load = handlers._left, handlers._read
+    monkeypatch.setattr('patchtrace.unified.ir.pe_tables.MAX_HANDLER_CODE', 15)
+    monkeypatch.setattr(handlers, '_read', lambda rva, length: read.append(rva) or load(rva, length))
+    assert handlers.returning_code(primary) is None
+    assert at['catch'] not in read and handlers._left < left    # nothing is read for it, and it counts
+    monkeypatch.undo()
+    handlers._left = 15
+    assert handlers.returning_code(primary) is None
+
+
+@pytest.mark.parametrize('reason,known', [('limit', False), ('damaged', False), ('unknown', True)])
+def test_a_table_that_could_not_be_read_again_makes_every_trap_code(with_handler, monkeypatch, reason, known):
+    """The limit of the image can end between the document and the search. Data of another form name no
+    handler."""
+    at, tables, handlers = with_handler
+
+    def fail(*_args):
+        raise Unread(reason)
+    assert tables.eh_for(at['parse']) and tables.uncovered(at['parse'], [(at['parse'], END)]).size == 1
+    monkeypatch.setattr(handlers._cxx, 'catches', fail)
+    assert (handlers.returning_code(tables.primaries[at['parse']]) is None) is not known
 
 
 # --- hostile input ------------------------------------------------------------------------------------------

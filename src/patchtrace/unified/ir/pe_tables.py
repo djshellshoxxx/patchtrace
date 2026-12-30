@@ -14,6 +14,7 @@ from array import array
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import chain
 
 from ...artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
 from ...pe_overview import inspect_pe
@@ -33,6 +34,7 @@ MAX_LANDINGS = 256            # places in one run of filler to which something l
 MAX_LANDING_RUN = 4096        # bytes of filler behind such a place; with more it is code
 MAX_HANDLER_CODE = 64 * 1024  # bytes of a function's C++ handlers that are searched for the way back to it
 MAX_HANDLER_BYTES = 16 * 1024 * 1024    # ... of an image; beyond either limit it is not known
+MIN_HANDLER_PART = 64         # what a shorter part of a handler counts
 MAX_PADDING = 16              # zeros behind handler data that can be padding
 COOKIE_SEARCH = 256           # bytes at the start of a function in which it sets up its stack cookie
 MAX_JUMPS = 4096              # places in the filler of a function to which its other uncovered code leads
@@ -613,8 +615,9 @@ class _Handlers:
         rva = self._data(primary)
         if rva is None:
             return ()
-        catches = self._catches(primary, rva)
-        if catches is None:
+        try:
+            catches = self._catches(primary, rva)
+        except Unread:
             table = self._exceptions.at(rva) if self._is_gcc_table(rva) else None
             return table.pads if table else ()
         return tuple(sorted({place for _code, resumes in catches for place in resumes}))
@@ -623,21 +626,23 @@ class _Handlers:
         """(RVA, bytes) of the Microsoft C++ handlers that return the address at which the function goes on:
         no table lists these places. None when the handlers are not all known, or too much to search."""
         rva = self._data(primary)
-        catches = None if rva is None else self._catches(primary, rva)
-        out, size = [], 0
-        for begin in sorted({code for code, resumes in catches or () if not resumes}):
+        try:
+            catches = () if rva is None else self._catches(primary, rva)
+        except Unread as error:
+            return [] if error.reason == 'unknown' else None    # no C++ tables, so nothing names a handler
+        parts, size = [], 0
+        for begin in sorted({code for code, resumes in catches if not resumes}):
             handler = self._tables.primaries.get(begin)
             if handler is None:
                 return None
-            size += handler.end - begin
-            if size > min(MAX_HANDLER_CODE, self._left):
-                return None
-            code = self._read(begin, handler.end - begin)
-            if code is None:
-                return None
-            out.append((begin, code))
-        self._left -= size
-        return out
+            for low, high in chain([(begin, handler.end)], handler.chunks):
+                work = max(high - low, MIN_HANDLER_PART)
+                size, self._left = size + work, self._left - work
+                if size > MAX_HANDLER_CODE or self._left < 0:
+                    return None
+                parts.append((low, high))
+        out = [(low, self._read(low, high - low)) for low, high in _coalesce(parts)]
+        return None if any(code is None for _low, code in out) else out
 
     def _data(self, primary: Primary) -> int | None:
         """RVA of the data of the function's handler."""
@@ -655,11 +660,8 @@ class _Handlers:
         pads have no base."""
         return self._read(rva, 1) == b'\xff'
 
-    def _catches(self, primary: Primary, rva: int) -> set[tuple[int, tuple[int, ...]]] | None:
-        try:
-            return self._cxx.catches(self._dword(rva) or 0, _spans(primary), primary.begin)
-        except Unread:
-            return None
+    def _catches(self, primary: Primary, rva: int) -> set[tuple[int, tuple[int, ...]]]:
+        return self._cxx.catches(self._dword(rva) or 0, _spans(primary), primary.begin)
 
     def _document(self, primary: Primary, rva: int, frame: int) -> dict | None:
         """What the handler data at `rva` hold, with `data` when that is not all of them. None: they cannot be
