@@ -37,7 +37,7 @@ from .gui.qt.table import RowTable
 from .gui.registry import PanelContext
 from .tooltips import apply_tooltip, template, tooltip
 from .unified import pipeline, read_model
-from .unified.limits import Budget, UnifiedError
+from .unified.limits import Budget, BudgetExhausted, UnifiedError
 from .unified.pair_text import CHANNELS, DECOMPILED, DISASSEMBLY, RowCode, RowCodeSource
 from .unified.read_model import (
     Cancelled,
@@ -859,24 +859,32 @@ class UnifiedController(ControllerBase):
         key = self.port.key()
         configured = self._extraction_configured()
         try:
-            captured = read_model.capture_candidates(service)
+            captured = read_model.capture_candidates(service, read_files=False)
         except UnifiedError:
             captured = None  # retained results remain stale when no current plan can be captured
         except Exception as error:  # noqa: BLE001 - never leave the panel on "Loading" because a capture raised
             self.dirty = False
-            self.panel.show_text_state('U5', f'The unified result could not be produced: PT-UNIFIED-INTERNAL: '
-                                             f'{type(error).__name__}. Earlier results and the primary Ghidriff '
-                                             'results are unchanged.')
+            self._capture_failed(type(error).__name__)
             return
         self.loaded_key, self.dirty = key, False
         self.panel.show_text_state('load', read_model.progress_text('loading', 0, None))
         previous = self._resolved_plan
 
         def resolve(token, _report):
+            """The plan, None when there is nothing to compare with, or the class name of an unexpected failure."""
             if captured is None:
                 return None
+            budget = Budget(cancel=token)
             with gc_paused():
-                return read_model.resolve_best(captured, budget=Budget(cancel=token), previous=previous)
+                try:
+                    read = read_model.read_capture(captured, budget=budget)   # the input files and the raw output
+                except BudgetExhausted:
+                    raise
+                except UnifiedError:
+                    return None
+                except Exception as error:  # noqa: BLE001 - shown as a failed capture, class name only
+                    return type(error).__name__
+                return read_model.resolve_best(read, budget=budget, previous=previous)
 
         self.tasks.submit(
             LOAD_CHANNEL, resolve,
@@ -885,10 +893,17 @@ class UnifiedController(ControllerBase):
     def _plan_loaded(self, service, key, generation, configured, plan) -> None:
         if (self.window.service is not service or key != self.port.key() or generation != self._load_generation):
             return
+        if isinstance(plan, str):
+            self._capture_failed(plan)
+            return
         self._resolved_plan = plan
         request = read_model.request_from_plan(service, plan, extraction_configured=configured)
         self.tasks.submit(LOAD_CHANNEL, lambda token, report: self._load(request, token),
                           on_result=partial(self._loaded, key), on_error=self._load_failed)
+
+    def _capture_failed(self, name: str) -> None:
+        self.panel.show_text_state('U5', f'The unified result could not be produced: PT-UNIFIED-INTERNAL: {name}. '
+                                         'Earlier results and the primary Ghidriff results are unchanged.')
 
     def _loaded(self, key, vm: UnifiedViewModel) -> None:
         if key != self.port.key():

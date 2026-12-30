@@ -94,6 +94,8 @@ resolved request. Synchronous `make_plan` / `prepare` compose the same steps for
 may reuse only an internally completed manual digest after checking every exact immutable manual snapshot;
 source selection without manual evidence must never supply an empty digest for a nonempty manual snapshot.
 
+Amended 2026-12-30: a load of the Unified panel captures without opening a file (`capture_plan(..., read_files=False)` returns `CapturedInputs`); task work reads and verifies the inputs, the raw output and the ProgramIR manifests (`read_plan`) before it resolves the identity (07, § on loads).
+
 ```python
 def execute(req: UnifiedRequest, cancel: Event, emit: Callable[[StageEvent], None]) -> WorkerOutput:   # UnifiedRunThread
     budget = Budget(req.deadline, cancel)

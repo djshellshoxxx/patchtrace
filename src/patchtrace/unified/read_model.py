@@ -959,7 +959,7 @@ class PlanCandidates:
 @dataclass(frozen=True)
 class StoredCapture:
     """What the owner thread reads for `PlanCandidates`; `candidates` opens the stored result, on any thread."""
-    base: Any                                   # the plan of the default options
+    base: Any                                   # the plan of the default options (until `read_capture`: its inputs)
     stored: store.StoredResults | None          # None: the stored rows could not be read
     guard: Guard                                # of no plan: the newest result that verifies answers
     runs: tuple[UnifiedRun, ...] = ()
@@ -983,16 +983,23 @@ def _stored_flag(runs: Sequence[UnifiedRun], manifest: UnifiedResultManifest, ke
     return (seen == {'yes'}) if len(seen) == 1 else None
 
 
-def capture_candidates(service: ProjectService) -> StoredCapture:
-    """OWNER thread only: the default plan and the rows of the stored results and runs. No file of a result is read."""
+def capture_candidates(service: ProjectService, *, read_files: bool = True) -> StoredCapture:
+    """OWNER thread only: the default plan and the rows of the stored results and runs. No file of a result is read.
+    With `read_files=False` no input file and no raw output is read either: `read_capture` does it, on any thread."""
     from . import pipeline
-    base = pipeline.capture_plan(service)
+    base = pipeline.capture_plan(service, read_files=read_files)
     try:
         stored = pipeline.capture_results(service)
     except UnifiedError:
         stored = None
     runs = tuple(pipeline.recent_runs(service, 50)) if stored is not None and stored.rows else ()
     return StoredCapture(base, stored, pipeline.result_guard(service, None), runs)
+
+
+def read_capture(capture: StoredCapture, *, budget=None) -> StoredCapture:
+    """Any thread: the files of a capture made with `read_files=False`, verified and laid out into its default plan."""
+    from . import pipeline
+    return replace(capture, base=pipeline.read_plan(capture.base, budget=budget))
 
 
 def candidates(capture: StoredCapture) -> PlanCandidates:

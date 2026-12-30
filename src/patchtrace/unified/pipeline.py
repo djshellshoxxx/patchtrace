@@ -47,6 +47,7 @@ from ..enrichment.contracts import EnrichmentError
 from ..enrichment.storage import EnrichmentStore, Guard
 from ..ingestion import safe_path
 from ..jobs import run_process
+from ..models import AnalysisRun, Artifact
 from ..secondary.binexport_run import (  # C3's OOM rule and spawn recipe
     _out_of_memory,
     worker_argv,
@@ -91,9 +92,9 @@ from .sources.diaphora import write_loaded as write_diaphora
 from .sources.ghidriff import MAX_RAW_BYTES, load_raw
 from .sources.secondary import write_loaded
 
-__all__ = ['ALL_SOURCES', 'PlacedIr', 'Plan', 'RunReport', 'StageEvent', 'UnifiedOptions', 'UnifiedRequest',
+__all__ = ['ALL_SOURCES', 'CapturedInputs', 'PlacedIr', 'Plan', 'RunReport', 'StageEvent', 'UnifiedOptions', 'UnifiedRequest',
            'WorkerOutput', 'cached', 'capture_plan', 'capture_request', 'capture_results', 'execute', 'load_current',
-           'make_plan', 'prepare', 'publish', 'recent_runs', 'resolve_plan', 'resolve_request', 'result_guard',
+           'make_plan', 'prepare', 'publish', 'read_plan', 'recent_runs', 'resolve_plan', 'resolve_request', 'result_guard',
            'run_unified', 'total_ram_bytes', 'with_sources']
 
 SECONDARY_ENGINES = ('bindiff', 'rz-diff')
@@ -290,7 +291,7 @@ def _current_guard(project, result_id: str) -> Guard:
     return Guard(project.id, run.id if run else '', run.raw_sha256 if run else '', result_id)
 
 
-def _raw_state(root: Path, run) -> tuple[Path | None, str]:
+def _raw_state(root: Path, run, budget: Budget | None = None) -> tuple[Path | None, str]:
     """Existence, size and SHA-256 of the preserved raw output; the (heavy) parse is the worker's job."""
     if not run.raw_path or not run.raw_sha256:
         return None, 'missing'
@@ -303,18 +304,23 @@ def _raw_state(root: Path, run) -> tuple[Path | None, str]:
         digest = hashlib.sha256()
         with open(path, 'rb') as handle:
             for chunk in iter(lambda: handle.read(1 << 20), b''):
+                if budget is not None:
+                    budget.check()
                 digest.update(chunk)
     except (OSError, ValueError):
         return None, 'missing'
     return path, 'ok' if digest.hexdigest() == run.raw_sha256 else 'hash-mismatch'
 
 
-def _layouts(service) -> tuple[PeLayout, PeLayout]:
+def _layouts(artifacts, root: Path, budget: Budget | None = None) -> tuple[PeLayout, PeLayout]:
     found: dict[str, PeLayout] = {}
-    for artifact in service.project.artifacts:
+    cancel = None if budget is None or budget.cancel is None else budget.cancel.is_set
+    for artifact in artifacts:
         try:
-            reader = VerifiedArtifactReader.open_artifact(artifact, service.root)
+            reader = VerifiedArtifactReader.open_artifact(artifact, root, cancel)
         except ArtifactBytesError:
+            if budget is not None:
+                budget.check()      # a cancelled read is a cancellation, never an unreadable file
             raise fail('PT-UNIFIED-INPUT', 'artifact-unreadable') from None
         try:
             found[artifact.side] = layout_from_reader(reader)
@@ -388,27 +394,78 @@ def _find_ir(root: Path, run_id: str, older: tuple[str, PeLayout], newer: tuple[
     return None, IR_ASYMMETRIC
 
 
+@dataclass(frozen=True)
+class CapturedInputs:
+    """What a plan takes from the service and its store, read on the owner thread. It holds no layout, no state of the
+    raw output and no placed ProgramIR: `read_plan` reads those from the files, on any thread."""
+    root: Path
+    artifacts: tuple[Artifact, ...]     # copies: what the files are verified against
+    run: AnalysisRun                    # a copy of the completed run
+    project_id: str
+    revision: int
+    sources: tuple[str, ...]
+    secondary: tuple[LoadedSecondary, ...]
+    manual: tuple[SnapshotMatch, ...]
+    diaphora: tuple[LoadedDiaphora, ...]
+    diaphora_unused: tuple[SkippedRow, ...]
+    use_ir: bool
+    residual: bool
+    limits: UnifiedLimits
+
+
+@dataclass(frozen=True)
+class _ReadFiles:
+    older: PeLayout
+    newer: PeLayout
+    raw_path: Path | None
+    raw_status: str
+
+
+def _read_files(root: Path, artifacts, run, budget: Budget | None = None) -> _ReadFiles:
+    older, newer = _layouts(artifacts, root, budget)
+    raw_path, raw_status = _raw_state(root, run, budget)
+    return _ReadFiles(older, newer, raw_path, raw_status)
+
+
 def capture_plan(service, sources: Iterable[str] = ALL_SOURCES, *, limits: UnifiedLimits = DEFAULT_LIMITS,
-                 use_ir: bool = True, residual: bool = True) -> Plan:
-    """Owner-thread snapshot only. The returned capture has no result identity until `resolve_plan`."""
+                 use_ir: bool = True, residual: bool = True, read_files: bool = True) -> Plan | CapturedInputs:
+    """Owner-thread snapshot only. The returned capture has no result identity until `resolve_plan`. With
+    `read_files=False` no input file and no raw output is opened: the returned `CapturedInputs` go to `read_plan`."""
     chosen = _validate_sources(sources)
     project = service.project
     run = _completed_run(project)
     if run is None:
         raise fail('PT-UNIFIED-INPUT', 'no-completed-run')
-    older, newer = _layouts(service)
-    raw_path, raw_status = _raw_state(service.root, run)
+    artifacts = tuple(a.model_copy() for a in project.artifacts)
+    files = _read_files(service.root, artifacts, run) if read_files else None
     manual = snapshot_from_project(project, run.id, limits, manual_only=True)
-    sides = {a.side: a.sha256 for a in project.artifacts}
+    sides = {a.side: a.sha256 for a in artifacts}
     secondary = _stored_sets(service, chosen, (sides['older'], sides['newer']) if {'older', 'newer'} <= sides.keys() else None)
     diaphora, unused = _stored_diaphora(service, chosen)
-    placed, note = (_find_ir(service.root, run.id, (sides['older'], older), (sides['newer'], newer), limits)
-                    if use_ir else (None, None))
-    return Plan(project_id=project.id, revision=project.revision, run_id=run.id, raw_sha256=run.raw_sha256,
-                raw_path=raw_path, raw_status=raw_status, backend_version=str(run.backend_version)[:64],
-                older_sha256=sides['older'], newer_sha256=sides['newer'], older_layout=older, newer_layout=newer,
-                sources=chosen, secondary=secondary, manual=manual, ir=placed, ir_note=note, residual=residual,
-                diaphora=diaphora, diaphora_unused=unused, use_ir=use_ir)
+    captured = CapturedInputs(root=service.root, artifacts=artifacts, run=run.model_copy(), project_id=project.id,
+                              revision=project.revision, sources=chosen, secondary=secondary, manual=manual,
+                              diaphora=diaphora, diaphora_unused=unused, use_ir=use_ir, residual=residual,
+                              limits=limits)
+    return captured if files is None else _plan(captured, files)
+
+
+def read_plan(captured: CapturedInputs, *, budget: Budget | None = None) -> Plan:
+    """Read, verify and lay out the files of `captured`, and find the placed ProgramIR: no SQLite, any thread. Every
+    file is verified against the captured records, with the refusals of `capture_plan`; a spent `budget` stops
+    between two chunks."""
+    return _plan(captured, _read_files(captured.root, captured.artifacts, captured.run, budget))
+
+
+def _plan(captured: CapturedInputs, files: _ReadFiles) -> Plan:
+    run, sides = captured.run, {a.side: a.sha256 for a in captured.artifacts}
+    placed, note = (_find_ir(captured.root, run.id, (sides['older'], files.older), (sides['newer'], files.newer),
+                             captured.limits) if captured.use_ir else (None, None))
+    return Plan(project_id=captured.project_id, revision=captured.revision, run_id=run.id, raw_sha256=run.raw_sha256,
+                raw_path=files.raw_path, raw_status=files.raw_status, backend_version=str(run.backend_version)[:64],
+                older_sha256=sides['older'], newer_sha256=sides['newer'], older_layout=files.older,
+                newer_layout=files.newer, sources=captured.sources, secondary=captured.secondary,
+                manual=captured.manual, ir=placed, ir_note=note, residual=captured.residual,
+                diaphora=captured.diaphora, diaphora_unused=captured.diaphora_unused, use_ir=captured.use_ir)
 
 
 def with_sources(plan: Plan, sources: Iterable[str]) -> Plan:
