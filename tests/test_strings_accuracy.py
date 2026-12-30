@@ -202,7 +202,8 @@ def test_wide_text_behind_a_changed_ascii_string_is_not_added_and_removed():
 def test_a_wide_string_that_really_differs_is_left_alone():
     older, newer, count = align_wide_overlaps(after_ascii('older', 'level_a', 'first wide text'),
                                               after_ascii('newer', 'level_b', 'other words'))
-    assert count == 0 and {'afirst wide text', 'bother words'} <= {r.display for t in (older, newer) for r in t}
+    # the ASCII row ends on the first letter, so the letter is not part of the text even when neither build shares it
+    assert count == 2 and {'first wide text', 'other words'} <= {r.display for t in (older, newer) for r in t}
 
 
 def test_wide_text_behind_an_ascii_string_still_links_to_its_literal():
@@ -307,10 +308,12 @@ def test_a_wide_literal_settles_the_first_letter_and_links_it():
     fns = {side: [record(side, 'report', 'void f(void) { g(L"Service ended"); }')] for side in ('older', 'newer')}
     _, pairing, functions = project(fns['older'], fns['newer'])
     tables = {'older': behind_short_text('older', 'dService ended'), 'newer': behind_short_text('newer', 'uService ended')}
-    links = link_strings(tables, pairing=pairing, functions=functions, ghidra_group=GROUP)
+    after = {'older': {0x602}, 'newer': {0x602}}  # the bytes: a printable byte before each row
+    links = link_strings(tables, pairing=pairing, functions=functions, ghidra_group=GROUP, after_text=after)
     assert links.links[('newer', sha('uService ended'))][0].join == 'contains'
-    held = {side: holds.held for side, holds in links.code.items()}
-    older, newer, count = align_wide_overlaps(tables['older'], tables['newer'], held)
+    assert not link_strings(tables, pairing=pairing, functions=functions, ghidra_group=GROUP).links
+    after = {'older': {0x602}, 'newer': {0x602}}  # the bytes: a printable byte before each row
+    older, newer, count = align_wide_overlaps(tables['older'], tables['newer'], after)
     assert count == 2 and compute_delta(older, newer, pairing=pairing).changes == ()
 
 
@@ -404,3 +407,131 @@ def test_a_resource_string_keeps_its_first_letter():
                            pairing=project([], [])[1], sections={'older': sections, 'newer': sections})
     assert sorted(c.status for c in result.changes) != ['indeterminate', 'indeterminate']
     assert not any('first-letter' in c.reasons for c in result.changes)
+
+
+# ---- only the bytes can place a first letter (review 2) --------------------------------------------------------
+
+def wide(*texts) -> bytes:
+    """Wide strings stored one after another, each after the NUL of the one before it."""
+    return b''.join((text + '\0').encode('utf-16-le') for text in texts)
+
+
+def cli_with_code(tmp_path, capsys, monkeypatch, older: bytes, newer: bytes, older_code, newer_code, *argv):
+    """The real CLI and real bytes; the stored analysis is replaced by the given decompiled functions."""
+    fns = {side: [record(side, name, 'void f(void) { ' + ' '.join(f'g(L"{t}");' for t in texts) + ' }',
+                         rva=0x1000 + 16 * i) for i, (name, texts) in enumerate(found.items())]
+           for side, found in (('older', older_code), ('newer', newer_code))}
+    _, pairing, functions = project(fns['older'], fns['newer'])
+
+    def links(_root, _project, tables, _images, _notes, **kwargs):
+        return LinkOutcome(pairing, link_strings(tables, pairing=pairing, functions=functions, ghidra_group=GROUP,
+                                                 **kwargs))
+    monkeypatch.setattr('patchtrace.strings.pairing.project_links', links)
+    pad = b'\0' * 16
+    root = built_project(tmp_path, pad + older + pad, pad + newer + pad)
+    exit_code = cli.main(['strings', 'delta', str(root), '--source', 'builtin', *argv, '--json'])
+    assert exit_code in (0, 4)  # 4: no change to list
+    result = json.loads(capsys.readouterr().out)['result']
+    return {c['display']: c for c in result['changes']}, result
+
+
+def _mkdir(path):
+    path.mkdir()
+    return path
+
+
+def functions_of(change) -> set:
+    return {link['function']['name'] for link in change['links']}
+
+
+@pytest.mark.parametrize('options', [['-help', '/force'], ['-no-verify', '/no-verify']])
+def test_an_option_table_entry_is_not_read_as_a_misplaced_first_letter(tmp_path, capsys, monkeypatch, options):
+    words = [option[1:] for option in options]
+    changes, _ = cli_with_code(tmp_path, capsys, monkeypatch, wide('--verbose', *words),
+                               wide('--verbose', *words, *options), {'usage': words}, {'usage': words})
+    assert {changes[option]['status'] for option in options} == {'only-newer'}
+
+
+def test_a_replaced_option_is_listed_on_both_sides(tmp_path, capsys, monkeypatch):
+    changes, _ = cli_with_code(tmp_path, capsys, monkeypatch, wide('-no-verify', 'no-verify'),
+                               wide('/no-verify', 'no-verify'), {'set': ['no-verify']}, {'set': ['no-verify']})
+    assert changes['-no-verify']['status'] == 'only-older' and changes['/no-verify']['status'] == 'only-newer'
+
+
+def test_a_merged_wide_tail_links_no_function_to_the_longer_string(tmp_path, capsys, monkeypatch):
+    # the linker keeps L"quiet" inside L"-quiet": the function uses the tail, not the option
+    code_ = {'set_mode': ['quiet']}
+    changes, result = cli_with_code(tmp_path, capsys, monkeypatch, wide('-quiet', '/quiet'),
+                                    wide('-quiet', '/quiet', '/purge'), {**code_, 'wipe': []},
+                                    {**code_, 'wipe': ['purge']})
+    assert not any(functions_of(change) for change in changes.values())
+    assert changes['/purge']['status'] == 'only-newer'
+
+
+@pytest.mark.parametrize('letters', [b'ab', b'xyz'])
+def test_a_text_too_short_for_a_row_is_shown_by_the_byte_before_the_wide_row(tmp_path, capsys, monkeypatch,
+                                                                          letters):
+    def image(last: bytes) -> bytes:
+        return letters[:-1] + last + b'\0' + wide('Service ended')
+    code_ = {'report': ['Service ended']}
+    changes, _ = cli_with_code(tmp_path, capsys, monkeypatch, image(b'd'), image(b'u'), code_, code_)
+    assert changes == {}, changes
+    # the other build stores the text with nothing before it: the same string, moved
+    moved, _ = cli_with_code(_mkdir(tmp_path / 'other'), capsys, monkeypatch, image(b'd'), wide('Service ended'),
+                             code_, code_)
+    assert {text: change['status'] for text, change in moved.items()} == {'Service ended': 'both'}
+
+
+def test_a_literal_with_its_own_row_is_not_linked_to_the_longer_one(tmp_path, capsys, monkeypatch):
+    data = b'ab\0' + wide('ervice ended') + wide('ervice ended')
+    code_ = {'report': ['ervice ended']}
+    changes, _ = cli_with_code(tmp_path, capsys, monkeypatch, wide('nothing'), data, code_, code_)
+    assert functions_of(changes['ervice ended']) == {'report'}
+    assert functions_of(changes['bervice ended']) == set()
+
+
+def test_a_changed_wide_string_behind_an_ascii_string_is_shown_without_the_letter():
+    older, newer, count = align_wide_overlaps(after_ascii('older', 'level_a', 'the access denied'),
+                                              after_ascii('newer', 'level_a', 'the access denied now'))
+    assert count == 2 and {r.display for t in (older, newer) for r in t} == {
+        'level_a', 'the access denied', 'the access denied now'}
+
+
+def test_a_copy_of_the_long_text_on_its_own_is_not_shortened():
+    seen = after_ascii('newer', 'level_a', 'wide text')
+    own = StringRow(sha('awide text'), 0, 1, len('awide text'), offset=0x900, rva=0x2900, display='awide text')
+    newer = with_basis([*seen, own], basis('newer'))
+    _, newer, _ = align_wide_overlaps(after_ascii('older', 'level_a', 'other'), newer)
+    assert sorted((r.display, r.offset) for r in newer if r.encoding == 1) == [
+        ('awide text', 0x900), ('wide text', 0x608)]
+
+
+def test_a_long_text_the_other_build_holds_on_its_own_is_not_shortened():
+    own = StringRow(sha('awide text'), 0, 1, len('awide text'), offset=0x900, rva=0x2900, display='awide text')
+    older = with_basis([own], basis('older'))
+    _, newer, count = align_wide_overlaps(older, after_ascii('newer', 'level_a', 'wide text'))
+    assert count == 0 and 'awide text' in {r.display for r in newer}
+
+
+def test_a_reading_below_the_minimum_length_does_not_drop_the_row():
+    _, newer, count = align_wide_overlaps(table('older', []), after_ascii('newer', 'level_a', 'abc'))
+    assert count == 0 and 'aabc' in {r.display for r in newer}
+
+
+# ---- a tail claim needs complete code (review 2) ---------------------------------------------------------------
+
+@pytest.mark.parametrize('how', ['cut', 'capped'])
+def test_a_tail_stays_unclaimed_when_the_other_builds_code_is_not_complete(monkeypatch, how):
+    text, longer = 'access denied for this account', 'login: access denied for this account'
+    if how == 'cut':  # the decompiler cut a literal that the text starts with
+        older_code = f'void f(void) {{ g("access denied for ..." /* TRUNCATED STRING LITERAL */); g("{longer}"); }}'
+    else:  # the literal scan stopped before the end of the function
+        monkeypatch.setattr('patchtrace.strings.clit.MAX_LITERALS_PER_FUNCTION', 1)
+        older_code = f'void f(void) {{ g("{longer}"); g("another"); }}'
+    older_fn = [record('older', 'f', older_code)]
+    newer_fn = [record('newer', 'f', code(text))]
+    _, pairing, functions = project(older_fn, newer_fn)
+    both = {'older': table('older', [longer]), 'newer': table('newer', [text])}
+    links = link_strings(both, pairing=pairing, functions=functions, ghidra_group=GROUP)
+    change = only(compute_delta(both['older'], both['newer'], pairing=pairing, links=links), text)
+    assert change.status == 'indeterminate'

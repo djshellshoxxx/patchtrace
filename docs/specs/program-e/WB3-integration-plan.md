@@ -372,13 +372,18 @@ Native Windows screen-reader acceptance remains separate.
   never paired, look-alike or not. `%%` is not a format specifier.
 - **Wide string behind an ASCII string.** The last letter and NUL of an ASCII string also read as the first
   wide character of a directly following UTF-16LE string (FLOSS and GNU strings read it so, and the scan keeps
-  that parity). For one comparison such a row is read without that character when only that reading is in the
-  other build and either an ASCII row ends there or the build's code holds the wide literal without the letter
-  and not with it; a note counts them, and a literal equal to that reading links with join `contains`. A text
-  of 1 to 3 letters has no row, so where the two builds agree only without the first letter and no literal
-  settles it, the rows are `indeterminate` with reason `first-letter` and are not paired as an edit (resource
-  strings are stored with a length, so they are never read this way). Stored
-  evidence and `strings scan` are unchanged.
+  that parity). For one comparison such a row is read without that character only when the bytes show the
+  overlap: an ASCII row ends on that letter, or (a text of 1 to 3 letters has no row) the byte before the wide
+  row is printable and the other build has the shorter text. The ASCII row is proof on its own, so a changed
+  wide string is shown without the letter too (unless the shorter text is below the minimum length). A literal
+  in the decompiled code never removes or replaces a row: code that uses a text does not show that a longer
+  row is not a string of its own (option tables). Only the overlapped occurrence is read so; a count of the
+  strings is noted. A function links to the reading without the letter (join `contains`) only on the same
+  byte evidence, never on the literal alone (a linker can store one wide string as the tail of another).
+  Where the two builds agree only without the first letter, the rows are `indeterminate` with reason
+  `first-letter` and are not paired as an edit, unless no printable byte is before the row and its build also
+  holds the shorter text on a row of its own (resource strings are stored with a length, so they are never
+  read this way). Stored evidence and `strings scan` are unchanged.
 - **Anchors.** Each build's own text is matched (the older text of an edited row too), `presence_older` and
   `presence_newer` say which matched, and only links of those builds are carried. Only listed (changed or
   linked) strings are searched, and the result notes say that unchanged ones are not.

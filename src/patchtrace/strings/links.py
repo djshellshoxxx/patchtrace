@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from ..enrichment.identity import parse_address
@@ -185,7 +185,8 @@ class SideFunctions:
 
 def link_strings(tables: Mapping[str, StringTable], *, pairing: FunctionPairing,
                  functions: Mapping[str, SideFunctions], ghidra_group: str,
-                 ghidriff: GhidriffStrings | None = None) -> LinkResult:
+                 ghidriff: GhidriffStrings | None = None,
+                 after_text: Mapping[str, Collection[int]] | None = None) -> LinkResult:
     """Links per (side, value hash), strongest tier first, at most `MAX_CHANGE_LINKS` each.
 
     `ghidra_group` is the lineage group of the Ghidra run behind L1 and L4: both read that one run, so downstream
@@ -201,7 +202,8 @@ def link_strings(tables: Mapping[str, StringTable], *, pairing: FunctionPairing,
         if ghidriff is not None and side_functions is not None:
             notes += _link_xrefs(side, table, side_functions, pairing, ghidriff, ghidra_group, found)
         if side_functions is not None:
-            stopped, code[side] = _link_literals(side, table, side_functions, pairing, ghidra_group, found)
+            stopped, code[side] = _link_literals(side, table, side_functions, pairing, ghidra_group, found,
+                                                 (after_text or {}).get(side, ()))
             notes += stopped
             _link_frames(side, table, side_functions, pairing, found)
     capped = sum(1 for items in found.values() if len(set(items)) > MAX_CHANGE_LINKS)
@@ -368,7 +370,8 @@ class _Hit:
 
 
 def _link_literals(side: Side, table: StringTable, functions: SideFunctions, pairing: FunctionPairing, group: str,
-                   found: dict[LinkKey, list[StringLink]]) -> tuple[list[str], SideCode]:
+                   found: dict[LinkKey, list[StringLink]], after_text: Collection[int]
+                   ) -> tuple[list[str], SideCode]:
     complete: set[str] = set()
     partial: set[str] = set()
     exact: dict[tuple[bool, bytes], list[_Hit]] = {}
@@ -396,10 +399,10 @@ def _link_literals(side: Side, table: StringTable, functions: SideFunctions, pai
         values = {row.value_sha256 for row in table}
         for row in table:
             hits = [(hit, 'exact') for hit in exact.get((row.encoding == _WIDE, row.value_sha256), ())]
-            if row.encoding == _WIDE and row.value_sha256 in trimmed:  # the literal is the value after that letter
-                hits += [(hit, 'contains') for hit in exact.get((True, trimmed[row.value_sha256].value_sha256), ())]
-            elif row.encoding == _WIDE and not hits and row.type in _STATIC_TYPES:
-                short = shortened(row)  # no row for a text before it: the literal alone places the first letter
+            if row.encoding == _WIDE and row.offset in trimmed:  # the literal is the value after that letter
+                hits += [(hit, 'contains') for hit in exact.get((True, trimmed[row.offset].value_sha256), ())]
+            elif row.encoding == _WIDE and not hits and row.type in _STATIC_TYPES and row.offset in after_text:
+                short = shortened(row)  # a text too short for a row can end on that letter
                 if short is not None and short.value_sha256 not in values:
                     hits = [(hit, 'contains') for hit in exact.get((True, short.value_sha256), ())]
             for hit, join in hits:

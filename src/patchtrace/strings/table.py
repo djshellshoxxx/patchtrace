@@ -245,56 +245,63 @@ def shortened(row: StringRow) -> StringRow | None:
         rva=row.rva if row.rva == NONE_U32 else row.rva + 2)
 
 
-def wide_overlaps(table: StringTable) -> dict[bytes, StringRow]:
-    """value hash -> the row without its first letter, for each wide static row that starts on the last letter and NUL
+def _wide_static(table: StringTable) -> Iterator[StringRow]:
+    static, wide = TYPES.index('static'), ENCODINGS.index('UTF-16LE')
+    return (row for row in table if row.type == static and row.encoding == wide and row.offset != NONE_U32)
+
+
+def _read_shorter(rows: Iterable[StringRow]) -> dict[int, StringRow]:
+    found = ((row.offset, shortened(row)) for row in rows)
+    return {offset: short for offset, short in found if short is not None}
+
+
+def wide_overlaps(table: StringTable) -> dict[int, StringRow]:
+    """offset -> the row without its first letter, for each wide static row that starts on the last letter and NUL
     of an ASCII static row. The scan (like FLOSS and GNU strings) reads those two bytes as one more wide character.
-    A shorter ASCII text has no row, so this cannot see it."""
+    A shorter ASCII text has no row; `after_text_overlaps` covers it from the bytes."""
     ends: dict[int, str] = {}
-    wide: list[StringRow] = []
     static = TYPES.index('static')
     for row in table:
-        if row.type != static or row.offset == NONE_U32 or not row.display:
-            continue
-        if ENCODINGS[row.encoding] == 'ASCII':
-            if len(row.display) >= row.length:  # a cut display has lost its last letter
-                ends[row.offset + row.length - 1] = row.display[-1]
-        elif ENCODINGS[row.encoding] == 'UTF-16LE':
-            wide.append(row)
-    found = ((row, shortened(row)) for row in wide if ends.get(row.offset) == row.display[0])
-    return {row.value_sha256: short for row, short in found if short is not None}
+        if (row.type == static and ENCODINGS[row.encoding] == 'ASCII' and row.offset != NONE_U32 and row.display
+                and len(row.display) >= row.length):  # a cut display has lost its last letter
+            ends[row.offset + row.length - 1] = row.display[-1]
+    return _read_shorter(row for row in _wide_static(table) if row.display and ends.get(row.offset) == row.display[0])
 
 
-def _literal_overlaps(table: StringTable, held: Collection[tuple[bool, bytes]]) -> dict[bytes, StringRow]:
-    """value hash -> the shortened row where the build's own code holds the wide text without the first letter and
-    not with it."""
-    out = {}
-    for row in table:
-        short = shortened(row) if row.type == TYPES.index('static') else None
-        if short is not None and (True, short.value_sha256) in held and (True, row.value_sha256) not in held:
-            out[row.value_sha256] = short
-    return out
+def after_text_overlaps(table: StringTable, after_text: Collection[int]) -> dict[int, StringRow]:
+    """The same for the wide static rows at the offsets in `after_text`: the byte before the row is printable, so the
+    row's first letter and NUL can be the end of a text that starts there (too short for a row of its own)."""
+    return _read_shorter(row for row in _wide_static(table) if row.offset in after_text)
 
 
 def align_wide_overlaps(older: StringTable, newer: StringTable,
-                        held: Mapping[str, Collection[tuple[bool, bytes]]] | None = None
+                        after_text: Mapping[str, Collection[int]] | None = None
                         ) -> tuple[StringTable, StringTable, int]:
-    """The two tables for one comparison: an overlapped wide row is read without its first letter when only that
-    reading is also in the other build. The overlap is shown by the ASCII row before it, or by `held`: per side,
-    the (wide, value hash) literals of its code. The third value counts the rows read that way; stored evidence is
-    untouched."""
+    """The two tables for one comparison: an overlapped wide row is read without its first letter. The bytes must
+    show the overlap, never the code: an ASCII row ends on that letter, or (`after_text`, per side) the byte before
+    the row is printable and the other build has the shorter text. The third value counts the strings read that way;
+    stored evidence is untouched."""
     tables = older, newer
-    found = [wide_overlaps(table) for table in tables]
-    if held:
-        for side, name in enumerate(('older', 'newer')):
-            found[side] |= _literal_overlaps(tables[side], held.get(name, ()))
     wide = ENCODINGS.index('UTF-16LE')
+    minimum = max(table.basis.min_length for table in tables)  # a shorter reading would drop out of the comparison
+    proven = [wide_overlaps(table) for table in tables]
+    found = [{**after_text_overlaps(table, (after_text or {}).get(name, ())), **proven[side]}
+             for side, (name, table) in enumerate(zip(('older', 'newer'), tables, strict=True))]
     values = [{row.value_sha256 for row in table if row.encoding == wide} for table in tables]
+    sure = [{row.value_sha256 for row in table if row.encoding == wide and row.offset in proven[side]}
+            for side, table in enumerate(tables)]
     out, count = [], 0
     for side, table in enumerate(tables):
         other = 1 - side
         there = values[other] | {row.value_sha256 for row in found[other].values()}
-        swap = {sha: row for sha, row in found[side].items() if sha not in values[other] and row.value_sha256 in there}
-        rows = [swap.get(row.value_sha256, row) if row.encoding == wide else row for row in table] if swap else None
-        count += len(swap)
-        out.append(StringTable.from_rows(table.basis, rows) if swap else table)
+        rows, read = [], set()
+        for row in table:
+            short = found[side].get(row.offset) if row.encoding == wide else None
+            if short is not None and (row.value_sha256 in sure[other] or row.value_sha256 not in values[other]) and (
+                    short.value_sha256 in there or (row.offset in proven[side] and short.length >= minimum)):
+                read.add(row.value_sha256)
+                row = short
+            rows.append(row)
+        count += len(read)
+        out.append(StringTable.from_rows(table.basis, rows) if read else table)
     return out[0], out[1], count

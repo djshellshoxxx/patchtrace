@@ -8,7 +8,7 @@ from `links.py` and are attached, never inferred here; ranking is `rank.py`; edi
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from ..enrichment.identity import domain_id
@@ -31,7 +31,7 @@ from .edits import Candidate, EditPair, pair_edits
 from .limits import MAX_CHANGE_LINKS, MAX_CHANGE_OFFSETS, MAX_DELTA_ROWS, NONE_U32
 from .links import LinkResult, display_links
 from .regions import REGION_RESOURCE, region_for_rva
-from .table import ENCODINGS, FLAG_SECRET, TYPES, StringRow, StringTable, shortened
+from .table import CONFIDENCE, ENCODINGS, FLAG_SECRET, TYPES, StringRow, StringTable, shortened
 
 EMULATION_NOTE = 'Found by emulation only: emulation can miss strings, so absence is not evidence.'
 _EMULATION = frozenset(TYPES.index(t) for t in EMULATION_TYPES)
@@ -177,25 +177,30 @@ def _mark_tails(entries: Sequence[_Entry], groups: Mapping[str, Groups], links: 
 
 
 def _mark_first_letters(entries: Sequence[_Entry], groups: Mapping[str, Groups], links: LinkResult,
-                        region_of: Callable[[Side, int], str | None]) -> None:
+                        region_of: Callable[[Side, int], str | None],
+                        after_text: Mapping[str, Collection[int]]) -> None:
     """A wide string whose first letter can be the end of a text too short to have a row. When the two builds agree
     without that letter, and the code does not show that the letter belongs to the string, neither side is claimed.
-    Resource strings are stored with a length, not after other text, so they keep their first letter."""
+    Resource strings are stored with a length, not after other text, so they keep their first letter. So does a row
+    with no printable byte before it (`after_text`) whose build also holds the shorter text on a row of its own."""
     plain: dict[str, set[bytes]] = {'older': set(), 'newer': set()}
     short: dict[str, set[bytes]] = {'older': set(), 'newer': set()}
     own: dict[tuple[str, bytes], bytes] = {}
     for side, found in groups.items():
         code = (links.code or {}).get(side)
-        for sha, rows in found.items():
-            for row in rows:
-                if (row.encoding != _WIDE or row.type not in _STATIC
-                        or (row.rva != NONE_U32 and region_of(side, row.rva) == REGION_RESOURCE)):
-                    continue
-                plain[side].add(sha)
-                cut = shortened(row)
-                if cut is not None and not (code is not None and code.holds(True, sha)):
-                    short[side].add(cut.value_sha256)
-                    own[side, sha] = cut.value_sha256
+        behind = after_text.get(side)
+        rows_of = [(sha, row) for sha, rows in found.items() for row in rows
+                   if row.encoding == _WIDE and row.type in _STATIC
+                   and not (row.rva != NONE_U32 and region_of(side, row.rva) == REGION_RESOURCE)]
+        plain[side] = {sha for sha, _ in rows_of}
+        for sha, row in rows_of:
+            cut = shortened(row)
+            if cut is None or (code is not None and code.holds(True, sha)):
+                continue
+            apart = behind is not None and CONFIDENCE[row.confidence] == 'verified-bytes' and row.offset not in behind
+            if not (apart and cut.value_sha256 in plain[side]):
+                short[side].add(cut.value_sha256)
+                own[side, sha] = cut.value_sha256
     for entry in entries:
         if entry.status not in _OTHER:
             continue
@@ -254,9 +259,11 @@ def _change(entry: _Entry, links: LinkResult, contexts: Mapping[Side, CueContext
 
 def compute_delta(older: StringTable, newer: StringTable, *, pairing: FunctionPairing,
                   links: LinkResult | None = None, contexts: Mapping[Side, CueContext] | None = None,
-                  sections: Mapping[Side, Sequence[SectionInfo]] | None = None) -> StringsDelta:
+                  sections: Mapping[Side, Sequence[SectionInfo]] | None = None,
+                  after_text: Mapping[str, Collection[int]] | None = None) -> StringsDelta:
     """`older` and `newer` must be tables of those sides (`PT-STR-STALE` otherwise). `contexts` carry each build's
-    imports and the project's anchors for the cues; `sections` give the region of a string's RVA."""
+    imports and the project's anchors for the cues; `sections` give the region of a string's RVA; `after_text` the
+    offsets per side with a printable byte before them (a side without an entry is unknown)."""
     verdict = compare_bases(older.basis, newer.basis)
     digests = {'older_basis_digest': older.basis.digest(), 'newer_basis_digest': newer.basis.digest()}
     link_map = links or LinkResult({})
@@ -272,7 +279,7 @@ def compute_delta(older: StringTable, newer: StringTable, *, pairing: FunctionPa
     _mark_tails(entries, groups, link_map)  # before pairing: an unchanged string must not become half of an edit
     def region_of(side: Side, rva: int) -> str | None:
         return region_for_rva(rva, sections[side]) if sections and side in sections else None
-    _mark_first_letters(entries, groups, link_map, region_of)
+    _mark_first_letters(entries, groups, link_map, region_of, after_text or {})
     merged, edit_notes = _pair_edits(entries, link_map)
     final = [e for e in entries if e.sha not in merged]
     final += {id(e): e for e in merged.values()}.values()
