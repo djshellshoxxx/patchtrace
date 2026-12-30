@@ -11,6 +11,8 @@ patchtrace unified status <project> ...   # current result, staleness, sources a
 
 Useful `run` options: `--no-extract` (the only mode in this build), `--no-residual`, `--no-decompile` (skip the on-demand decompile of review pairs), `--python` and `--ghidra-dir` (both needed for that decompile), `--sources` (default `ghidriff,bindiff,rz-diff,manual`), `--timeout` (60 to 86400 seconds), `--refresh`, and `--fail-on-none`.
 
+If `--python` or `--ghidra-dir` belongs to the bundled runtime and that runtime is damaged, it is not started: a run that needs the decompile stores its result without it, and a warning names the problem. After you extract the complete ZIP again, run with `--refresh`.
+
 Exit codes: 0 ok; 2 invalid argument, environment, or nothing runnable; 3 runtime failure or partial result; 4 for `show` with no row listed (and `run --fail-on-none`); 5 cancelled. With `--json`, stdout carries one `enrichment-cli/1` document, including on failure.
 
 Desktop equivalent: the [Unified panel](22-unified-panel.md) (`Ctrl+Shift+U`, run with **Run unified**).

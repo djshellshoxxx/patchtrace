@@ -19,8 +19,10 @@ from pathlib import Path
 import pytest
 from test_jobs import fake_runtime, write_backend  # noqa: F401  (fixture reuse: never real Ghidra)
 from test_nway_series import FAKE_GHIDRIFF
+from unified_wire_support import DAMAGE, bundle_next_to, damage_bundle
 
-from patchtrace import backend, cli
+from patchtrace import backend, cli, jobs, runtime_discovery
+from patchtrace.backend_bundle import BundleCancelled
 from patchtrace.cli_commands import discover
 from patchtrace.sample import synthetic_pe
 from patchtrace.service import ProjectService
@@ -720,3 +722,105 @@ def test_series_pair_runs_keep_their_reason_when_the_project_cannot_be_saved(fai
         assert all(reason in w and 'could not be recorded' in w for w in shown)
         for root in pairs:
             assert [p.name.startswith('quarantine-') for p in (root / 'runs').iterdir()] == [True]
+
+
+# --- the bundled runtime next to PatchTrace, given by its own paths -----------------------------------------
+
+@pytest.fixture
+def bundled(tmp_path, monkeypatch):
+    """The bundle, the flags that name it, and what was started with which Java (nothing really starts)."""
+    ref = bundle_next_to(tmp_path / 'app')
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(tmp_path / 'app'))
+    started = []
+
+    def popen(argv, **kwargs):
+        started.append((argv[0], kwargs['env'].get('JAVA_HOME_OVERRIDE')))
+        raise OSError('no process in this test')
+    monkeypatch.setattr(jobs.subprocess, 'Popen', popen)
+    return ref, ['--python', ref.python, '--ghidra-dir', ref.ghidra], started
+
+
+def series_run(tmp_path, flags, capsys):
+    builds = []
+    for index in range(3):
+        builds.append(tmp_path / f'b{index}.dll')
+        builds[-1].write_bytes(synthetic_pe(index + 2))
+    code, out, err = run(['series', 'create', '--builds', *builds, '--root', tmp_path / 'series', '--run',
+                          *flags, '--json'], capsys)
+    pairs = [p for p in (tmp_path / 'series').iterdir() if p.is_dir()]
+    return code, json.loads(out) if out else None, err, pairs
+
+
+GONE = {**DAMAGE, 'no-python': 'PT-BUNDLE-MISSING', 'no-folder': 'PT-BUNDLE-MISSING'}
+WAY_OUT = 'extract the complete ZIP again'
+
+
+def damage_or_remove(ref, damage, aside: Path) -> None:
+    if damage == 'no-python':
+        ref.python.unlink()
+    elif damage == 'no-folder':
+        ref.root.rename(aside)
+    else:
+        damage_bundle(ref, damage)
+
+
+@pytest.mark.parametrize('damage', GONE)
+def test_a_damaged_bundled_runtime_is_refused_and_named(bundled, tmp_path, capsys, damage):
+    ref, flags, started = bundled
+    root = new_project(tmp_path)
+    before = tree(root)
+    damage_or_remove(ref, damage, tmp_path / 'aside')
+    code, doc, err = jrun(['compare', root, *flags], capsys)
+    assert not started and code == 2 and doc['status'] == 'failed'
+    assert doc['error'].startswith(GONE[damage] + ':') and doc['error'].endswith(WAY_OUT)
+    assert GONE[damage] in err and tree(root) == before and not runs_of(root).runs
+
+
+@pytest.mark.parametrize('damage', GONE)
+def test_a_series_run_names_a_damaged_bundle_for_every_pair(bundled, tmp_path, capsys, damage):
+    ref, flags, started = bundled
+    damage_or_remove(ref, damage, tmp_path / 'aside')
+    code, doc, _, pairs = series_run(tmp_path, flags, capsys)
+    assert not started and code == 3 and doc['status'] == 'partial' and len(pairs) == 2
+    said = [w for w in doc['warnings'] if f': {GONE[damage]}: ' in w and w.endswith(WAY_OUT)]
+    assert len(said) == 2 and not any(runs_of(pair).runs for pair in pairs)
+
+
+def test_an_intact_bundled_runtime_is_started_in_its_own_mode(bundled, tmp_path, capsys):
+    ref, flags, started = bundled
+    code, doc, _ = jrun(['compare', new_project(tmp_path), *flags], capsys)
+    assert code == 3 and doc['result']['status'] == 'failed'      # the stand-in for a start raised
+    assert started and set(started) == {(str(ref.python), str(ref.java_home))}
+    started.clear()
+    assert series_run(tmp_path, flags, capsys)[0] == 3
+    assert len(started) == 2 and set(started) == {(str(ref.python), str(ref.java_home))}
+
+
+def test_a_damaged_bundle_is_no_matter_when_nothing_would_run(runtime, tmp_path, monkeypatch, capsys):
+    root, _, flags = runtime
+    assert run(['compare', root, *flags], capsys)[0] == 0
+    ref = bundle_next_to(tmp_path / 'app')
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(tmp_path / 'app'))
+    damage_bundle(ref, 'cut-jar')
+    code, doc, _ = jrun(['compare', root, '--python', ref.python, '--ghidra-dir', ref.ghidra], capsys)
+    assert code == 0 and doc['result']['ran'] is False
+    code, doc, _ = jrun(['compare', root, '--force', *flags], capsys)       # another runtime than the bundle
+    assert code == 0 and doc['result']['ran'] is True
+
+
+@pytest.mark.parametrize('verb', ['compare', 'series'])
+def test_a_cancel_during_the_bundle_check_records_nothing(bundled, tmp_path, monkeypatch, capsys, verb):
+    ref, flags, started = bundled
+    root = new_project(tmp_path)
+
+    def interrupted(*args, cancel, **kwargs):
+        cancel.set()
+        raise BundleCancelled()
+    monkeypatch.setattr(runtime_discovery, 'check_bundle', interrupted)
+    if verb == 'compare':
+        code, doc, _ = jrun(['compare', root, *flags], capsys)
+        pairs = [root]
+    else:
+        code, doc, _, pairs = series_run(tmp_path, flags, capsys)
+    assert code == 5 and doc['status'] == 'cancelled' and not started
+    assert not any(runs_of(pair).runs for pair in pairs)

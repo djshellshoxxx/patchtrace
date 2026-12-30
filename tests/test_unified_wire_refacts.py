@@ -21,6 +21,7 @@ from unified_wire_support import (
     place_pair,
 )
 
+from patchtrace import cli, jobs
 from patchtrace.backend import BackendConfig
 from patchtrace.runtime_discovery import bundle_config
 from patchtrace.unified import exchange, pipeline, store
@@ -31,6 +32,7 @@ from patchtrace.unified.sources.ghidriff import GhidriffAdapter
 from patchtrace.unified.sources.manual import ManualAdapter
 from patchtrace.unified.sources.secondary import SecondaryAdapter
 
+POPEN = jobs.subprocess.Popen
 KEEP_SAME = {'older': 0x1300, 'newer': 0x1380}
 SHOWN = {'older': keep_same_text('0x77'), 'newer': keep_same_text('0x78')}
 
@@ -293,16 +295,61 @@ def test_a_runtime_check_that_fails_itself_costs_the_decompile_only(project, tmp
     assert report.status == 'ok' and '/private/path' not in repr(report)
 
 
-def test_the_command_line_names_the_runtime_that_was_not_started(project, tmp_path, bundled, monkeypatch, capsys):
-    from patchtrace import backend, cli
+@pytest.fixture
+def command_line(project, tmp_path, monkeypatch, capsys):
+    """The real `unified run` with the bundle's own paths as flags. A start is recorded, nothing starts."""
     place_gzfs(project)
-    config = bundled('cut-jar')
-    monkeypatch.setattr(backend, 'BackendConfig', lambda **_: config)    # `--python` alone never means bundle mode
+    ref = bundle_next_to(tmp_path / 'app')
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(tmp_path / 'app'))
     project.close()
-    code = cli.main(['unified', 'run', str(project.root), '--in-process', '--python', 'p', '--ghidra-dir', 'g'])
-    out, err = capsys.readouterr()
-    assert code == 0 and 'decompile-skipped:pt-bundle-size' in out
-    assert 'PT-BUNDLE-SIZE: ghidra/Ghidra/lib.jar - extract the complete ZIP again' in err
+    started = []
+
+    def popen(argv, **kwargs):
+        started.append((argv[0], kwargs['env'].get('JAVA_HOME_OVERRIDE')))
+        raise OSError('no process in this test')
+
+    def run(*flags, python=ref.python, ghidra=ref.ghidra, popen=popen):
+        started.clear()
+        monkeypatch.setattr(jobs.subprocess, 'Popen', popen)
+        code = cli.main(['unified', 'run', str(project.root), '--in-process', '--python', str(python),
+                         '--ghidra-dir', str(ghidra), *flags])
+        return code, *capsys.readouterr()
+    return ref, run, started
+
+
+@pytest.mark.parametrize('damage', DAMAGE)
+def test_the_command_line_starts_nothing_of_a_damaged_bundle_and_names_it(command_line, damage):
+    ref, run, started = command_line
+    damage_bundle(ref, damage)
+    code, out, err = run()
+    assert not started and code == 0 and f'decompile-skipped:{DAMAGE[damage].lower()}' in out
+    [said] = [line for line in err.splitlines() if 'PT-BUNDLE' in line]
+    assert f'{DAMAGE[damage]}: ' in said and 'was not started' in said
+    assert 'extract the complete ZIP again' in said
+
+
+def test_the_command_line_starts_an_intact_bundle_in_its_own_mode(command_line):
+    ref, run, started = command_line
+    code, _, err = run()
+    assert started == [(str(ref.python), str(ref.java_home))] and code == 0 and 'BUNDLE' not in err
+
+
+def test_the_command_line_says_how_to_decompile_after_the_bundle_was_repaired(command_line, tmp_path):
+    ref, run, started = command_line
+    library = ref.root / 'payload' / 'ghidra' / 'Ghidra' / 'lib.jar'
+    whole = library.read_bytes()
+    damage_bundle(ref, 'cut-jar')
+    run()
+    library.write_bytes(whole)
+    works = fake_backend(tmp_path, {s: {KEEP_SAME[s]: t} for s, t in SHOWN.items()})
+    real = {'python': works.python_executable, 'ghidra': works.ghidra_dir, 'popen': POPEN}
+    code, out, err = run(**real)
+    assert code == 0 and 'stored result reused' in out and '--refresh' in err and 'pt-bundle-size' in err
+    assert '--refresh' not in run('--no-decompile', **real)[2]
+    code, out, err = run('--refresh', **real)
+    assert code == 0 and 'decompile' not in out and '--refresh' not in err
+    code, out, err = run(**real)
+    assert code == 0 and 'stored result reused' in out and '--refresh' not in err
 
 
 def test_disabling_the_decompile_is_silent_and_final(project, tmp_path):

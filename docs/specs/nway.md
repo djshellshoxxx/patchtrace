@@ -32,7 +32,7 @@ Ghidriff is pairwise: with >2 inputs it diffs adjacent pairs independently (plus
 
 ## 4. Surfaces and limits
 
-CLI `PatchTrace series create --builds F1 F2 F3 … --root DIR [--labels …]` (creates/reuses pair projects; runs comparisons only on explicit `--run`), `series chains SERIES_JSON [--function NAME|--address HEX] [--json]`. GUI: Series window (read-only table of chains with per-hop links). Limits: ≤ 8 builds, ≤ 100,000 nodes per series view, chain extraction O(edges).
+CLI `PatchTrace series create --builds F1 F2 F3 … --root DIR [--labels …]` (creates/reuses pair projects; runs comparisons only on explicit `--run`; a damaged bundled runtime is not started and its `PT-BUNDLE-*` line is the warning of each pair, runtime-discovery.md), `series chains SERIES_JSON [--function NAME|--address HEX] [--json]`. GUI: Series window (read-only table of chains with per-hop links). Limits: ≤ 8 builds, ≤ 100,000 nodes per series view, chain extraction O(edges).
 
 ## 5. Acceptance
 

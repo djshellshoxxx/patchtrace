@@ -5,8 +5,9 @@ for `series create --run` and the desktop runs for F5: `backend.run_comparison`,
 `apply_import`; a result the service rejects is quarantined; a failed, cancelled or identical run is recorded.
 `_run_pair` itself cannot force a new run and returns neither the run nor a cancellation, so the flow is repeated
 here and tests/test_compare_cli.py pins that both record the same project. Exit codes: 0 compared or already
-compared, 2 invalid runtime flags (checked before the project is opened), 3 failed run or locked project,
-5 cancelled. The target binaries are analysed statically by the external runtime and never executed.
+compared, 2 invalid runtime flags (checked before the project is opened) or a damaged bundled runtime (checked
+right before it would start), 3 failed run or locked project, 5 cancelled. The target binaries are analysed
+statically by the external runtime and never executed.
 """
 from __future__ import annotations
 
@@ -57,17 +58,36 @@ def register(sub: _SubParsersAction, common, handlers: dict) -> ArgumentParser:
     return parser
 
 
+def _refuse_damaged_bundle(config, cancel: threading.Event | None = None) -> None:
+    """The window's check before a run: a damaged bundled runtime is not started and no run is recorded."""
+    from .backend_bundle import BundleCancelled
+    from .runtime_discovery import require_bundle_ok
+    try:
+        require_bundle_ok(config, cancel)
+    except BundleCancelled:
+        raise CliError(CANCELLED, 'cancelled before the analysis started') from None
+    except ValueError as exc:
+        raise CliError(ENVIRONMENT, str(exc)) from None
+
+
 def backend_config(args: Namespace):
-    """`BackendConfig` from the runtime flags, built as `series create --run` builds it, then fully checked."""
+    """`BackendConfig` from the runtime flags, built as `series create --run` builds it, then fully checked.
+    The bundle's own paths give the isolated bundle mode, as in the window."""
     from . import backend
+    from .runtime_discovery import bundle_config
     from .symbols import cli_args as symbol_args
     if not TIMEOUT_RANGE[0] <= args.timeout <= TIMEOUT_RANGE[1]:
         raise CliError(ENVIRONMENT, f'--timeout must be between {TIMEOUT_RANGE[0]} and {TIMEOUT_RANGE[1]} seconds')
     config = backend.BackendConfig(python_executable=args.python, ghidra_dir=args.ghidra_dir,
                                    timeout_seconds=args.timeout, **symbol_args.backend_kwargs(args),
                                    cache_dir=str(args.cache_dir.resolve()) if args.cache_dir else '')
+    given = bool(args.python and args.ghidra_dir)  # an empty flag is a mistake, not a choice of the bundle
+    if given:
+        config = bundle_config(config)
     errors = backend._config_errors(config)  # run_comparison would record a failed run for these; refuse earlier
     if errors:
+        if given:
+            _refuse_damaged_bundle(config)  # its line has the way out, "select a Python" would not
         raise CliError(ENVIRONMENT, '; '.join(errors))
     return config
 
@@ -206,6 +226,7 @@ def dispatch(args: Namespace, cancel: threading.Event) -> int:
             return _reused(args, service.project, existing)
         noted = service.note_places()
         with _first_ctrl_c_cancels(cancel):
+            _refuse_damaged_bundle(config, cancel)
             run, saved, note = _run(service, config, cancel)
         base = {'ran': True, 'forced': existing is not None, 'run_id': run.id, 'status': run.status}
         if run.status in DONE and not note:
