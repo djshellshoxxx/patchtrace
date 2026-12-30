@@ -9,22 +9,28 @@ tables of a Microsoft C++ handler (`__CxxFrameHandler3` and 4) equal, with the s
 destructors and handlers that correspond. Offsets in the function say the same only when both bodies hold the
 same code at the same places. States: `absent`, `equal`, `differs`, `unavailable` (a truncated or unreadable
 signature, handler data that nothing read, another GCC/LLVM table, a type entry of which nothing shows what
-it names, or a handler that cannot be mapped: never `equal` by absence of evidence). EH-EQ says nothing about
-the handler blocks themselves: `uncovered_state` compares the code of the .pdata range that is no part of the
-analysed body."""
+it names, or a handler that cannot be mapped: never `equal` by absence of evidence; `REASONS` says why). EH-EQ
+says nothing about the handler blocks themselves: `uncovered_state` compares the code of the .pdata range that
+is no part of the analysed body."""
 from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from functools import partial
 from typing import NamedTuple
 
 from .datamap import CONFLICT, MAPPED, UNMAPPED, TargetMap, Voter
 from .fnview import FnView, corrupt
+from .samecode import SameCode, Side, Unwinding, same_place
 
 PLAIN_FILTERS = (0, 1)        # 0 = __finally, 1 = EXCEPTION_EXECUTE_HANDLER: not RVAs
 VERSIONS = (1, 2)             # of the document; 1 does not tell when the data of a handler were not read
 UNWIND_KEYS = ('ver', 'fl', 'prolog', 'frame', 'codes', 'hlen')
+# Why nothing shows whether the exception data are equal: limit slugs, which `read_text` turns into sentences.
+IMAGE, DAMAGED, UNREAD, HANDLER, FILTER, LSDA, TYPE, FORM, KIND, PLACES, TARGET, OBJECT = REASONS = tuple(
+    f'eh-{reason}' for reason in ('image', 'damaged', 'unread', 'handler', 'filter', 'lsda', 'type', 'form', 'kind',
+                                  'places', 'target', 'object'))
 
 
 def _parse(text: str) -> dict | None:
@@ -94,21 +100,20 @@ def uncovered_state(old: str | None, new: str | None, *, identical: bool = False
     return state, (f'uncovered-older-{a.size}', f'uncovered-newer-{b.size}', f'uncovered-{found}')
 
 
-def _same_place(old: FnView, new: FnView, a: int, b: int) -> bool:
-    return old.places.at(a) == new.places.at(b)
-
-
-def _filter_state(old: FnView, new: FnView, a: int, b: int, targets: TargetMap, voter: Voter | None) -> str | None:
-    """None = equal, else 'differs' or 'unavailable'."""
+def _filter_state(old: Side, new: Side, a: int, b: int, targets: TargetMap, voter: Voter | None) -> str | None:
+    """None = equal, else 'differs' or the reason why that is unknown."""
     if a in PLAIN_FILTERS or b in PLAIN_FILTERS:
         return None if a == b else 'differs'
     if old.places.inside(a) and new.places.inside(b):
-        return None if _same_place(old, new, a, b) else 'differs'
-    state = targets.function_state(a, b, voter)
-    return None if state == MAPPED else ('differs' if state == CONFLICT else 'unavailable')
+        return None if same_place(old, new, a, b) else 'differs'
+    return _mapped(targets.function_state(a, b, voter), FILTER)
 
 
-def _scopes_state(old: FnView, new: FnView, scopes_old: list, scopes_new: list, targets: TargetMap,
+def _mapped(state: str, reason: str) -> str | None:
+    return None if state == MAPPED else 'differs' if state == CONFLICT else reason
+
+
+def _scopes_state(old: Side, new: Side, scopes_old: list, scopes_new: list, targets: TargetMap,
                   voter: Voter | None) -> str | None:
     if any(not isinstance(scope, list) or [type(value) for value in scope] != [int] * 4
            for scope in (*scopes_old, *scopes_new)):
@@ -120,7 +125,7 @@ def _scopes_state(old: FnView, new: FnView, scopes_old: list, scopes_new: list, 
                                                                                            strict=True):
         # A record ends behind its last byte: the next address can belong to another part of the function.
         places = (begin_a, begin_b), (end_a - 1, end_b - 1), (target_a, target_b)
-        if bool(target_a) != bool(target_b) or any(not _same_place(old, new, old.rva + x, new.rva + y)
+        if bool(target_a) != bool(target_b) or any(not same_place(old, new, old.rva + x, new.rva + y)
                                                    for x, y in places):
             return 'differs'
         state = _filter_state(old, new, filter_a, filter_b, targets, voter)
@@ -139,15 +144,15 @@ def _catch_types(document: dict) -> list[str]:
 
 
 def _exception_table_state(old: dict, new: dict, identical: bool) -> str | None:
-    """None = equal, else 'differs' or 'unavailable'. Another table is no proof of a change by itself. With an
-    equal one another type is, unless one build imports the type and the other one holds it: that can be the
-    same type."""
+    """None = equal, else 'differs' or the reason why that is unknown. Another table is no proof of a change by
+    itself. With an equal one another type is, unless one build imports the type and the other one holds it:
+    that can be the same type."""
     a, b = _catch_types(old), _catch_types(new)
     if old.get('lsda') != new.get('lsda') or len(a) != len(b):
-        return 'unavailable'
+        return LSDA
     if any(x != y and '?' not in x + y and {x[:1], y[:1]} != {'i', 't'} for x, y in zip(a, b, strict=True)):
         return 'differs'
-    return None if a == b and (identical or '?' not in ''.join(a)) else 'unavailable'
+    return None if a == b and (identical or '?' not in ''.join(a)) else TYPE
 
 
 class _Cxx(NamedTuple):
@@ -188,153 +193,139 @@ def _unread(document: dict) -> bool:
         or document.get('scopes') is None and not document.keys() & {'lsda', 'cxx', 'word'})
 
 
-def _merged(*states: str | None) -> str | None:
-    """None = equal, else 'differs' or 'unavailable': one change shows, whatever else is unknown."""
-    return 'differs' if 'differs' in states else 'unavailable' if 'unavailable' in states else None
-
-
 def _type_state(a: str, b: str, identical: bool) -> str | None:
     if '?' in a[:1] + b[:1]:
-        return None if identical and a == b else 'unavailable'      # an address, or nothing known
+        return None if identical and a == b else TYPE               # an address, or nothing known
     if a == b:
         return None
     # The number of an unnamed namespace can change with a rebuild, and two namespaces can hold one name.
-    return 'unavailable' if a[:1] == b[:1] == 'a' and a[:33] == b[:33] else 'differs'
+    return TYPE if a[:1] == b[:1] == 'a' and a[:33] == b[:33] else 'differs'
 
 
-class _Tables:
-    """Compares the C++ tables of a pair of functions."""
+def _table_states(old: _Cxx, new: _Cxx, same_body: bool, identical: bool) -> Iterator[str | None]:
+    """Of the tables without the addresses in them. Another place says that something changed only in a body
+    that is the same."""
+    if old.form != new.form:
+        yield FORM                      # the two forms say the same in other words
+    elif not _alike(old, new):
+        yield 'differs'
+    else:
+        yield None if old.places == new.places else 'differs' if same_body else PLACES
+        yield from (_type_state(a, b, identical) for a, b in zip(old.types, new.types, strict=True))
 
-    def __init__(self, old: FnView, new: FnView, targets: TargetMap, voter: Voter | None,
-                 same_body: bool) -> None:
-        self.targets, self.voter, self.same_body = targets, voter, same_body
-        self.home = self._same_place if same_body else None
-        self.old, self.new = old, new
-        self.names = ''                 # digest of the addresses in the tables under judgment
 
-    def state(self, old: _Cxx, new: _Cxx) -> str | None:
-        """Another place says that something changed only in a body that is the same."""
-        self.targets.budget.tick(len(old.targets) + len(new.targets) + len(old.types) + len(new.types))
-        if old.form != new.form:
-            return 'unavailable'        # the two forms say the same in other words
-        if (old.tables, len(old.targets), len(old.types)) != (new.tables, len(new.targets), len(new.types)):
-            return 'differs'
-        places = None if old.places == new.places else 'differs' if self.same_body else 'unavailable'
-        types = [_type_state(a, b, self.targets.identical) for a, b in zip(old.types, new.types, strict=True)]
-        return _merged(places, *types, *(self._target_state(a, b, old, new)
-                                         for a, b in zip(old.targets, new.targets, strict=True)),
-                       None if self._same_data(old, new) else 'unavailable')
+def _alike(old: _Cxx, new: _Cxx) -> bool:
+    return (old.form, old.tables, len(old.targets), len(old.types)) == (
+        new.form, new.tables, len(new.targets), len(new.types))
 
-    def _same_data(self, old: _Cxx, new: _Cxx) -> bool:
-        """Whether the static objects that the tables destroy correspond."""
-        return len(old.data) == len(new.data) and all(
-            self.targets.data_state(a, b, self.voter) == MAPPED
-            for a, b in zip(old.data, new.data, strict=True))
 
-    def _target_state(self, a: int | str, b: int | str, old: _Cxx, new: _Cxx) -> str | None:
+def _named_states(old: _Cxx, new: _Cxx, same_code: SameCode,
+                  voter: Voter | None) -> Iterator[tuple[str, str | Voter]]:
+    """Of the addresses in tables that are `_alike`: a reason, and a state of the target map, or the two
+    functions that have to be compared."""
+    targets = same_code.targets
+    targets.budget.tick(len(old.targets) + len(old.data))
+    for a, b in zip(old.targets, new.targets, strict=True):
         if isinstance(a, str) and isinstance(b, str):
-            return None if a == b else 'differs'
-        if isinstance(a, str) or isinstance(b, str) or (a < 0) != (b < 0):
-            return 'unavailable'
-        t, u = abs(a), abs(b)
-        found = self.targets.function_state(t, u, self.voter)
-        if found == MAPPED:
-            return None
-        # Handlers look alike, so the matcher can leave them unpaired or pair them crosswise.
-        code = self.targets.same_code(t, u, self.home)
-        if code == MAPPED:
-            self.names = self.names or _names(old, new)
-            return None if self._same_unwind(t, u) else 'unavailable'
-        if code == CONFLICT:
-            return 'differs'
-        return 'differs' if found == CONFLICT and not self._look_alike(t, u) else 'unavailable'
+            yield TARGET, MAPPED if a == b else CONFLICT
+        elif isinstance(a, str) or isinstance(b, str) or (a < 0) != (b < 0):
+            yield TARGET, UNMAPPED
+        else:
+            yield TARGET, same_code.judge(abs(a), abs(b), voter)
+    # the static objects that the tables destroy
+    yield OBJECT, MAPPED if len(old.data) == len(new.data) and all(
+        targets.data_state(a, b, voter) == MAPPED for a, b in zip(old.data, new.data, strict=True)) else UNMAPPED
 
-    def _same_place(self, a: int, b: int) -> bool:
-        return self.old.places.inside(a) and _same_place(self.old, self.new, a, b)
 
-    def _look_alike(self, t: int, u: int) -> bool:
-        hashes = [reader.functions.get('h1', fid) for reader, fid in self._functions(t, u)]
-        return len(hashes) < 2 or hashes[0] is None or hashes[0] == hashes[1]
+def _same_code(targets: TargetMap) -> SameCode:
+    """The one of the run."""
+    if targets.same_code is None:
+        targets.same_code = SameCode(targets, partial(_unwinding, targets))
+    return targets.same_code
 
-    def _functions(self, t: int, u: int) -> list[tuple]:
-        found = [(reader, reader.functions.rva_to_fid.get(rva))
-                 for reader, rva in ((self.targets.older, t), (self.targets.newer, u))]
-        return [(reader, fid) for reader, fid in found if fid is not None]
 
-    def _same_unwind(self, t: int, u: int) -> bool:
-        """Whether two handlers with the same code are unwound in the same way. Their data are the tables
-        under judgment (form 3), or name nothing at all."""
-        known = self.targets.unwinding
-        if (t, u) not in known:
-            known[t, u] = self._unwinding(t, u)
-        found = known[t, u]
-        if found is None:
-            return False
-        handlers, names = found
-        return names in ('', self.names) and (
-            handlers is None or self.targets.function_state(*handlers, self.voter) == MAPPED)
-
-    def _unwinding(self, t: int, u: int) -> tuple[tuple[int, int] | None, str] | None:
-        """The handlers of two functions that have the same unwind data, and the digest of the addresses in
-        their tables, '' for none. None when the data are not the same, or not known to be."""
-        texts = [reader.functions.eh[fid] for reader, fid in self._functions(t, u)]
-        if len(texts) < 2 or None in texts:
-            return (None, '') if texts == [None, None] else None
-        documents = [_parse(text) for text in texts]
-        if None in documents or any(each.get('trunc') or 'uncovered' in each for each in documents):
-            return None
-        a, b = documents
-        if any(a.get(key) != b.get(key) for key in (*UNWIND_KEYS, 'word')) or _unread(a) or _unread(b):
-            return None
-        if a.get('handler') is None or b.get('handler') is None:
-            return (None, '') if a.get('handler') is b.get('handler') else None
-        if a.get('scopes') is not None or b.get('scopes') is not None or 'lsda' in a or 'lsda' in b:
-            return None
-        handlers, one, other = (a['handler'], b['handler']), _cxx(a), _cxx(b)
-        if one is None or other is None:
-            return (handlers, '') if one is other else None
-        if '?' in ''.join(one.types) \
-                or one._replace(targets=[], data=[]) != other._replace(targets=[], data=[]):
-            return None
-        return handlers, _names(one, other)
+def _unwinding(targets: TargetMap, old: Side, new: Side) -> Unwinding | None:
+    """How two functions with the same code are unwound: EH-EQ but for the addresses in the C++ tables. None when
+    the exception data differ, or nothing shows whether they do."""
+    if old.eh is None and new.eh is None:
+        return Unwinding()
+    documents, voter = _documents(old, new), (old.rva, new.rva)
+    if documents is None or any('uncovered' in each for each in documents) \
+            or any(_record_states(old, new, *documents, targets, voter, True)):
+        return None
+    tables = [_cxx(each) for each in documents]
+    if None in tables:
+        return Unwinding()
+    return Unwinding(_names(*tables), lambda: (
+        state for _reason, state in _named_states(*tables, _same_code(targets), voter)))
 
 
 def eh_state(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None = None, *,
              unreadable: bool = False, same_body: bool = True) -> str:
-    """`equal` | `differs` | `absent` | `unavailable` for the pair. `same_body`: both hold the same code at
-    the same places (`Places`). Without it equal places in the tables are no evidence: `COS-LAYOUT/1` allows
-    blocks to trade places."""
-    if unreadable:
-        return 'unavailable'
-    if old.eh is None and new.eh is None:
-        return 'absent'
+    """The state alone of `eh_evidence`."""
+    return eh_evidence(old, new, targets, voter, unreadable=unreadable, same_body=same_body)[0]
+
+
+def eh_evidence(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None = None, *,
+                unreadable: bool = False, same_body: bool = True) -> tuple[str, tuple[str, ...]]:
+    """(`equal` | `differs` | `absent` | `unavailable`, the `REASONS` for `unavailable`) of the pair.
+    `same_body`: both hold the same code at the same places (`Places`). Without it equal places in the tables
+    are no evidence: `COS-LAYOUT/1` allows blocks to trade places."""
+    if not unreadable and old.eh is None and new.eh is None:
+        return 'absent', ()
+    found = {IMAGE} if unreadable else set(_states(old, new, targets, voter, same_body)) - {None}
+    if 'differs' in found:
+        return 'differs', ()            # one change shows, whatever else is unknown
+    return ('unavailable', tuple(reason for reason in REASONS if reason in found)) if found else ('equal', ())
+
+
+def _documents(old: Side, new: Side) -> tuple[dict, dict] | None:
+    found = [None if side.eh is None else _parse(side.eh) for side in (old, new)]
+    return None if any(each is None or each.get('trunc') for each in found) else (found[0], found[1])
+
+
+def _states(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None,
+            same_body: bool) -> Iterator[str | None]:
+    """Of every part of the exception data: None = equal, `differs`, or the reason why that is unknown."""
     if old.eh is None or new.eh is None:
-        return 'differs'
-    doc_old, doc_new = _parse(old.eh), _parse(new.eh)
-    if doc_old is None or doc_new is None or doc_old.get('trunc') or doc_new.get('trunc'):
-        return 'unavailable'
-    if any(doc_old.get(key) != doc_new.get(key) for key in UNWIND_KEYS):
-        return 'differs'
+        yield 'differs'
+        return
+    documents = _documents(old, new)
+    if documents is None:
+        yield DAMAGED
+        return
+    yield from _record_states(old, new, *documents, targets, voter, same_body)
+    tables = [_cxx(each) for each in documents]
+    if None in tables or not _alike(*tables):
+        return
+    same_code, names = _same_code(targets), _names(*tables)
+    for reason, found in _named_states(*tables, same_code, voter):
+        # Handlers look alike, so the matcher can leave them unpaired or pair them crosswise.
+        yield _mapped(found if isinstance(found, str)
+                      else same_code.compare(found, old, new, names), reason)
+
+
+def _record_states(old: Side, new: Side, doc_old: dict, doc_new: dict, targets: TargetMap, voter: Voter | None,
+                   same_body: bool) -> Iterator[str | None]:
+    """The same without the addresses in the C++ tables."""
     handler_old, handler_new = doc_old.get('handler'), doc_new.get('handler')
-    if (handler_old is None) != (handler_new is None):
-        return 'differs'
-    states = [_exception_table_state(doc_old, doc_new, targets.identical)]
-    if handler_old is not None:
-        found = targets.function_state(handler_old, handler_new, voter)
-        states.append({MAPPED: None, CONFLICT: 'differs', UNMAPPED: 'unavailable'}[found])
     scopes_old, scopes_new = doc_old.get('scopes'), doc_new.get('scopes')
-    if (scopes_old is None) != (scopes_new is None):
-        return 'differs'
+    if any(doc_old.get(key) != doc_new.get(key) for key in UNWIND_KEYS) \
+            or (handler_old is None) != (handler_new is None) or (scopes_old is None) != (scopes_new is None):
+        yield 'differs'
+        return
+    yield _exception_table_state(doc_old, doc_new, targets.identical)
+    if handler_old is not None:
+        yield _mapped(targets.function_state(handler_old, handler_new, voter), HANDLER)
     if scopes_old is not None:
-        states.append(_scopes_state(old, new, scopes_old, scopes_new, targets, voter))
+        yield _scopes_state(old, new, scopes_old, scopes_new, targets, voter)
     cxx_old, cxx_new = _cxx(doc_old), _cxx(doc_new)
     if cxx_old is not None and cxx_new is not None:
-        states.append(_Tables(old, new, targets, voter, same_body).state(cxx_old, cxx_new))
-    if (cxx_old is None) != (cxx_new is None) or doc_old.get('word') != doc_new.get('word'):
-        states.append('unavailable')
+        yield from _table_states(cxx_old, cxx_new, same_body, targets.identical)
     same = targets.identical and (old.rva, old.eh) == (new.rva, new.eh)
     if not same and (_unread(doc_old) or _unread(doc_new)):
-        states.append('unavailable')
+        yield UNREAD
+    elif (cxx_old is None) != (cxx_new is None) or doc_old.get('word') != doc_new.get('word'):
+        yield KIND
     if not same_body and (scopes_old or cxx_old is not None or 'lsda' in doc_old):
-        states.append('unavailable')
-    return _merged(*states) or 'equal'
+        yield PLACES

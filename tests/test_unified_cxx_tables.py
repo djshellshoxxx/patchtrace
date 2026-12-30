@@ -622,7 +622,7 @@ def test_a_document_of_revision_7_is_no_proof(tmp_path):
 def test_the_versions_moved_so_that_stored_results_are_computed_again():
     from patchtrace.unified.extract import INGEST_REVISION
     from patchtrace.unified.registry import CHANNEL_VERSIONS, PROOF_VERSIONS
-    assert INGEST_REVISION >= 8 and dict(CHANNEL_VERSIONS)['eh-eq'] == 2
+    assert INGEST_REVISION >= 8 and dict(CHANNEL_VERSIONS)['eh-eq'] == 3
     assert dict(PROOF_VERSIONS) == {'COS-ADDR/1': 4, 'COS-LAYOUT/1': 5, 'COS-PSEUDO/1': 5, 'UNCH/1': 4}
 
 

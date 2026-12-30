@@ -126,10 +126,12 @@ def compare(tmp_path, old: Side, new: Side) -> SimpleNamespace:
     sections = [tuple((s.start, s.end) for s in side.tables.sections) for side in (old, new)]
     manifest = compute_result(inputs, AddressMap(*layout), result_dir=out, created_utc='2026-01-01T00:00:00+00:00',
                               ir=IrInputs(old.reader, new.reader, *sections))
-    row = next(r for r in read_rows(out, manifest) if r.older and r.newer and r.older[0].rva == old.begin)
-    facts = next(f for f in read_facts(out, manifest) if f.row_id == row.row_id)
+    rows, every = list(read_rows(out, manifest)), {f.row_id: f for f in read_facts(out, manifest)}
+    row = next(r for r in rows if r.older and r.newer and r.older[0].rva == old.begin)
+    facts = every[row.row_id]
     record = SidecarRecords(out, manifest).get([row.row_id])[row.row_id]
-    return SimpleNamespace(row=row, facts=facts, detail=detail_text(manifest, record), record=record,
+    pairs = {(r.older[0].rva, r.newer[0].rva): (r, every[r.row_id]) for r in rows if r.older and r.newer}
+    return SimpleNamespace(row=row, facts=facts, pairs=pairs, detail=detail_text(manifest, record), record=record,
                            copied=provenance_block(manifest, [record]),
                            limits=limitations(detail_text(manifest, record)))
 

@@ -25,7 +25,7 @@ MODULES = (
     'addressing', 'cli', 'compute', 'contracts', 'exchange', 'extract', 'extract.decomp', 'extract.retain',
     'extract.runner', 'facts', 'facts.align', 'facts.anchors', 'facts.channels', 'facts.datamap', 'facts.eh',
     'facts.fnview', 'facts.irchannels', 'facts.layout', 'facts.operands', 'facts.pseudo', 'facts.refacts',
-    'facts.trace', 'facts.verdict', 'fusion', 'fusion.arbiter', 'fusion.components', 'ir', 'ir.cfg',
+    'facts.samecode', 'facts.trace', 'facts.verdict', 'fusion', 'fusion.arbiter', 'fusion.components', 'ir', 'ir.cfg',
     'ir.cxxeh', 'ir.features', 'ir.ingest', 'ir.ins', 'ir.ladder_port', 'ir.lsda', 'ir.mdindex',
     'ir.operands', 'ir.pe_tables', 'ir.place', 'ir.reader', 'ir.records', 'ir.schema', 'keys', 'ladder',
     'ladder.assign', 'ladder.blocking', 'ladder.engine',

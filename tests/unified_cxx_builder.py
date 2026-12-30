@@ -215,7 +215,8 @@ class Image:
     and `hidden` functions are missing from the IR. `directories` adds data directories by number.
     `parts` names bodies that are a further part of another function, with a chained .pdata entry. `ahead`
     puts bytes in front of a body, so everything from there on moves. `goes_on` is an offset in `parse`.
-    `frames` gives functions another frame: the bytes of the unwind record from the prolog size on."""
+    `frames` gives functions another frame: the bytes of the unwind record from the prolog size on.
+    `unnamed` functions have the name that Ghidra gives one without a symbol, and `bare` ones no .pdata entry."""
 
     def __init__(self, tmp_path, label: str, tables: Callable[[Place], Mapping[str, Table | bytes]], *,
                  form: int = 3, types: Mapping[str, bytes] | None = None, shift: int = 0, data_shift: int = 0,
@@ -225,7 +226,8 @@ class Image:
                  hidden: tuple[str, ...] = (),
                  directories: Mapping[int, tuple[int, int]] | None = None,
                  parts: Mapping[str, str] | None = None, ahead: Mapping[str, int] | None = None,
-                 goes_on: int = END, frames: Mapping[str, bytes] | None = None) -> None:
+                 goes_on: int = END, frames: Mapping[str, bytes] | None = None,
+                 unnamed: tuple[str, ...] = (), bare: tuple[str, ...] = ()) -> None:
         types = {'int': b'.H'} if types is None else dict(types)
         bodies, parts, ahead = {**BODIES, **(extra or {})}, parts or {}, ahead or {}
         self.at: dict[str, int] = {'handler': TEXT + 0x7f0, 'cookie': DATA_RVA + data_shift,
@@ -244,6 +246,8 @@ class Image:
             data_at += 0x20 + len(text) // 16 * 16
         records = {name: function(self.at[name], items, name=name, sym=self.at)
                    for name, items in bodies.items()}
+        for name in unnamed:
+            records[name] |= {'name': f'FUN_{BASE + self.at[name]:x}', 'name_src': 'DEFAULT'}
         text = bytearray(b'\xcc' * 0x1000)
         pieces = {name: bytes.fromhex(record['raw']) + (after or {}).get(name, b'')
                   for name, record in records.items()}
@@ -257,7 +261,7 @@ class Image:
         text[0x7f0:0x7f0 + len(handler['raw']) // 2] = bytes.fromhex(handler['raw'])
         found, xdata, pdata, written = tables(self.at), b'', {}, {}
         data_at = DATA_RVA + 0x800 + data_shift
-        for name in sorted((n for n in bodies if n not in LEAVES), key=self.at.__getitem__):
+        for name in sorted((n for n in bodies if n not in {*LEAVES, *bare}), key=self.at.__getitem__):
             table = found.get(name)
             if isinstance(table, Table):
                 content = form3(data_at, table) if form == 3 else form4(data_at, table, self.at[name])
