@@ -582,14 +582,14 @@ def test_an_accessor_of_a_refuted_pair_that_uses_the_same_address_makes_no_data_
     assert not claims(rows, ['set_B', *kept])
 
 
-def swapped(order, old, new, *, stay=()):
+def swapped(order, old, new, *, stay=(), moved=0):
     """Two images in which the accessors `<kind>_A` and `<kind>_B` of `order` changed places with each other,
-    except those of the kinds `stay`, and so did the objects A and B."""
+    except those of the kinds `stay`, and so did the objects A and B. Everything moved by `moved`."""
     kinds = {name.split('_')[0] for name in old if name.split('_')[0] in (*KINDS, *SMALL)} | {'set'}
     other = [name[:-1] + 'BA'['AB'.index(name[-1])] if name.split('_')[0] in kinds - {*stay} else name
              for name in order.split()]
     return (image(FILL | old, table='AB', order=order.split()),
-            image(FILL | new, table='BA', order=other))
+            image(FILL | new, table='BA', order=other, code=moved, data=moved))
 
 
 def test_an_accessor_that_nobody_calls_any_more_is_not_proven_by_two_changed_readers(judged):
@@ -782,6 +782,87 @@ def test_a_call_of_a_thunk_to_another_copy_of_the_same_function_is_no_changed_ca
     assert not hidden(rows['imp_B']) and not claims(rows, ['uses_jump'])
 
 
+@pytest.mark.parametrize('moved', [0, SLOT])
+@pytest.mark.parametrize('links', ['wrap', 'wrap outer', 'jump', 'wrap jump'])
+@pytest.mark.parametrize('switch', [1, 2, 3])
+def test_a_wrapper_of_functions_that_changed_places_proves_no_call(judged, switch, links, moved):
+    """`set_A`, `set_B` and all that leads to them changed places, and so did the objects. The victims call
+    the last link for `A` instead of the one for `B`, which is the same address as before. Nobody else calls
+    these links, but the unchanged callers and readers say that other functions stand there now."""
+    accessors, top = linked('AB', links)
+    kept = {**{f'uses_{obj}{i}': [call(obj)] for obj in 'AB' for i in range(2)},
+            **{f'reads_{obj}': [read(obj)] for obj in 'AB'}}
+    old, new = ({**accessors, **kept, **{f'fun_victim{i}': [call(obj, top)] for i in range(switch)}}
+                for obj in 'BA')
+    victims = [name for name in old if 'victim' in name]
+    kinds = ['set', *links.split()]
+    order = ['low', *(f'{kind}_A' for kind in kinds), 'mid', *(f'{kind}_B' for kind in kinds), 'high',
+             *victims, *kept]
+    rows = judged(*swapped(' '.join(order), old, new, moved=moved))
+    assert not [name for name in victims if hidden(rows[name])]
+    assert not claims(rows, kept)
+
+
+@pytest.mark.parametrize('moved', [0, SLOT])
+@pytest.mark.parametrize('links', ['wrap outer', 'wrap outer twice', 'tiny wrap', 'jump tiny wrap outer',
+                                   'jump wrap hop outer'])
+@pytest.mark.parametrize('stays', [False, True])
+def test_a_wrapper_proves_no_call_when_the_ones_below_it_were_switched_too(judged, links, moved, stays):
+    """As before, and two victims call each link below the last one, so no link is called by look-alikes
+    only."""
+    accessors, top = linked('AB', links)
+    kinds = ['set', *links.split()]
+    kept = {**{f'uses_{obj}{i}': [call(obj)] for obj in 'AB' for i in range(2)},
+            **{f'reads_{obj}': [read(obj)] for obj in 'AB'}, **({'stays': [call('B', top)]} if stays else {})}
+    old, new = ({**accessors, **kept, **{f'victim_{kind}{i}': [call(obj, kind)]
+                                         for kind in kinds[1:] for i in range(2)}} for obj in 'BA')
+    victims = [name for name in old if name.startswith('victim')]
+    order = ['low', *(f'{kind}_A' for kind in kinds), 'mid', *(f'{kind}_B' for kind in kinds), 'high',
+             *victims, *kept]
+    rows = judged(*swapped(' '.join(order), old, new, moved=moved))
+    assert not [name for name in victims if hidden(rows[name])]
+    assert not claims(rows, kept)
+
+
+@pytest.mark.parametrize('moved', [0, SLOT])
+@pytest.mark.parametrize('links', ['tiny', 'wrap', 'tiny wrap', 'jump tiny wrap', 'tiny wrap outer'])
+@pytest.mark.parametrize('switch', [1, 2])
+def test_a_wrapper_of_two_functions_with_names_proves_no_call(judged, switch, links, moved):
+    """The functions that changed places have symbols, so that they are two different ones is known. The
+    functions in between may be too small for a matched row."""
+    accessors, top = linked('AB', links)
+    kept = {f'reads_{obj}': [read(obj)] for obj in 'AB'}
+    old, new = ({**accessors, **kept, **{f'victim{i}': [call(obj, top)] for i in range(switch)}}
+                for obj in 'BA')
+    victims = [name for name in old if name.startswith('victim')]
+    kinds = ['set', *links.split()]
+    order = ['low', *(f'{kind}_A' for kind in kinds), 'mid', *(f'{kind}_B' for kind in kinds), 'high',
+             *victims, *kept]
+    sides = swapped(' '.join(order), old, new, moved=moved)
+    for rows, names in sides:
+        for row in rows:
+            if names[row['rva']].startswith('set'):
+                row |= {'name': f'store_{names[row["rva"]][-1]}', 'name_src': 'USER_DEFINED'}
+    rows = judged(*sides)
+    assert not [name for name in victims if hidden(rows[name])]
+    assert not claims(rows, kept)
+
+
+@pytest.mark.parametrize('links', ['wrap', 'wrap outer'])
+def test_the_caller_that_stayed_with_a_wrapper_that_changed_places_is_not_called_changed(judged, links):
+    """As before, and `stays` did not switch: it calls another address now. The two that switched are more,
+    but what the wrapper calls is not known, so they are no evidence against it."""
+    accessors, top = linked('AB', links)
+    kept = {**{f'uses_{obj}{i}': [call(obj)] for obj in 'AB' for i in range(2)}, 'stays': [call('B', top)]}
+    old, new = ({**accessors, **kept, **{f'victim{i}': [call(obj, top)] for i in range(2)}} for obj in 'BA')
+    kinds = ['set', *links.split()]
+    order = ['low', *(f'{kind}_A' for kind in kinds), 'mid', *(f'{kind}_B' for kind in kinds), 'high',
+             'victim0', 'victim1', *kept]
+    rows = judged(*swapped(' '.join(order), old, new))
+    assert not hidden(rows['victim0']) and not hidden(rows['victim1'])
+    assert not claims(rows, kept)
+
+
 @pytest.mark.parametrize('links', ['jump', 'jump hop'])
 def test_callers_that_contradict_two_thunks_contradict_their_targets(judged, links):
     """`set_A` and `set_B`, their thunks and the objects changed places. Only the thunks have callers: one for
@@ -794,4 +875,20 @@ def test_callers_that_contradict_two_thunks_contradict_their_targets(judged, lin
              'victim', *kept]
     rows = judged(*swapped(' '.join(order), old, new))
     assert not hidden(rows['victim'])
+    assert not claims(rows, kept)
+
+
+@pytest.mark.parametrize('links', ['tiny', 'wrap jump'])
+def test_a_pair_that_rests_on_one_call_claims_nothing_about_other_callers(judged, links):
+    """`set_A`, `set_B`, what leads to them and the objects changed places. The victims switched on the way,
+    in both directions, so they call the same addresses as before. `stays` calls `set_B` itself, at another
+    address now, and nobody else calls the two but by what leads to them."""
+    accessors, top = linked('AB', links)
+    kept = {'stays': [call('B')]}
+    old, new = ({**accessors, **kept, 'victim0': [call(x, top)], 'victim1': [call(x, top)],
+                 'back': [call(y, top)]} for x, y in ('AB', 'BA'))
+    kinds = ['set', *links.split()]
+    order = ['low', *(f'{kind}_A' for kind in kinds), *(f'{kind}_B' for kind in kinds), 'high',
+             'victim0', 'victim1', 'back', *kept]
+    rows = judged(*swapped(' '.join(order), old, new))
     assert not claims(rows, kept)

@@ -220,6 +220,7 @@ class TargetMap:
         self._disputed: set[Voter] = set()                      # a caller or the layout contradicts them
         self._borne: set[Voter] = set()                         # most callers and the layout agree with them
         self._denied: set[Voter] = set()                        # a reader of the same data contradicts them
+        self._leaning: set[Voter] = set()                       # they call a pair that is not known
         self._unsupported: Set[Voter] = frozenset()             # no votes prove them (`_check_look_alikes`)
         self._uncalled: Set[Voter] = frozenset()                # only other look-alikes call them
         self._claims: set[Voter] = set()                        # what callers call instead of one of them
@@ -241,7 +242,8 @@ class TargetMap:
             self._check_look_alikes()
             if self._all is not None and self._all._votes.capped:      # the votes of the claims came on top
                 self.limits_hit.add('datamap-cap')
-        doubtful = self._refuted | self._resting.keys() | self._denied | self._disputed - self._proven
+        doubtful = (self._refuted | self._resting.keys() | self._denied | self._leaning
+                    | self._disputed - self._proven)
         self._doubtful = tuple(self._with_thunks(side, {pair[i] for pair in doubtful})
                                for i, side in enumerate(('older', 'newer')))
 
@@ -368,8 +370,8 @@ class TargetMap:
         judge may be the changed function: a vote that is taken away can take a proof away and never gives
         one. And one judge is enough to deny a pair when no other one confirms it: it is not known, but keeps
         its vote. If only look-alikes call the pair (`_uncalled`), one judge is always enough, and then the
-        pair is refuted. So is one that calls a pair that is refuted or denied, and one that two different
-        functions call."""
+        pair is refuted. So is one that two different functions call. At last the pairs that call one that is
+        not known are doubted too (`_spread_doubt`)."""
         everything, judges, everybody, muted, proven = self._votes, None, None, frozenset(), self._proven
         rejected = self._unsupported = self._disputed - self._borne
         self._uncalled = {pair for pair in self._derived if self._callers_of(pair) <= self._derived.keys()}
@@ -413,12 +415,7 @@ class TargetMap:
         self._refuted = self._different | (rejected | denied & self._uncalled | misled) - proven
         self._unsupported = frozenset()
         self._denied = denied - self._refuted - proven
-        check = [*self._refuted, *self._denied]
-        while check:
-            unsure = self._callers_of(check.pop()) & self._uncalled - proven - self._refuted
-            self._refuted |= unsure
-            check += unsure
-        self._find_support()
+        self._spread_doubt()
         self._hang_on(self._derived.keys() - proven - self._refuted)
         claimed = []
         for t, u in sorted(self._claims):
@@ -433,24 +430,76 @@ class TargetMap:
             everything.add(*vote)
         self._use(votes, self._refuted, everything)
 
-    def _find_support(self) -> None:
-        """What is left to support a pair that the ladder read off one call: that row and the other matched
-        callers, but no look-alike pair that is not known to be right. With nothing left the pair is refuted;
-        a last row is no evidence for itself (`_no_evidence`)."""
+    def _spread_doubt(self) -> None:
+        """What hangs on a pair that is not known.
+        * A look-alike pair that is not proven and calls a refuted or denied pair is not known either
+          (`_leaning`): its bytes say nothing about the functions that it calls, and those that call it may
+          have changed. It is refuted if only look-alikes call it or if it is disputed. The same holds for the
+          pairs that call this one, and when functions without a matched row stand in between, or call two
+          different functions (`_calls_without_row`).
+        * What supports a pair that the ladder read off one call is that row and the other matched callers,
+          but no look-alike pair that is not known. With nothing left the pair is refuted; a last row is no
+          evidence for itself (`_no_evidence`)."""
         read = {pair: {anchor, *(row for row in self._callers_of(pair) if row not in self._derived)}
                 for pair, anchor in self._derived.items() if anchor is not None and pair not in self._proven}
-        self.budget.tick(sum(map(len, read.values())))
+        self.budget.tick(sum(map(len, read.values())) + sum(map(len, self._followers.values())))
         resting_on: dict[Voter, list[Voter]] = {}
         for pair in read:
             resting_on.setdefault(self._derived[pair], []).append(pair)
-        check = list(read)
-        while check:
-            pair = check.pop()
-            if pair not in self._refuted and all(map(self._not_known, read[pair])):
-                self._refuted.add(pair)
-                check += resting_on.get(pair, ())
+        callers, between = self._calls_without_row()
+        check, doubted = list(read), [*filter(self._not_known, self._derived), *between]
+        while check or doubted:
+            if check:
+                pair = check.pop()
+                if pair not in self._refuted and all(map(self._not_known, read[pair])):
+                    self._refuted.add(pair)
+                    doubted.append(pair)
+                continue
+            pair = doubted.pop()
+            check += resting_on.get(pair, ())
+            if not (self._says_nothing(pair) or pair in self._leaning or pair in between):
+                continue
+            for row in callers.get(pair, set()) | self._callers_of(pair) & self._derived.keys():
+                if row in self._proven or row in self._refuted or row in self._leaning or row in between:
+                    continue
+                if row not in self._derived:
+                    between.add(row)
+                elif row in self._uncalled or row in self._disputed:
+                    self._refuted.add(row)
+                elif row not in self._denied:
+                    self._leaning.add(row)
+                else:
+                    continue
+                doubted.append(row)
         left = {pair: {row for row in rows if not self._not_known(row)} for pair, rows in read.items()}
         self._resting = {pair: min(rows) for pair, rows in left.items() if len(rows) == 1}
+
+    def _calls_without_row(self) -> tuple[dict[Voter, set[Voter]], set[Voter]]:
+        """The calls that the look-alike pairs that are not proven make through pairs of functions without a
+        matched row: the callers of each pair that is reached, and the pairs without a row that read or call
+        two different things. Each pair is looked at once."""
+        callers: dict[Voter, set[Voter]] = defaultdict(set)
+        others: set[Voter] = set()
+        level = sorted(self._derived.keys() - self._proven)
+        seen = set(level)
+        for _ in range(MAX_THUNK_DEPTH + 1):
+            found = set()
+            for pair in level:
+                for kind, t, u in self._shared_references(*pair):
+                    rows = self._rows(t, u) if kind == 'code' else set()
+                    if kind == 'code' and not rows and self._same_h1(t, u):
+                        callers[(t, u)].add(pair)
+                        found.add((t, u))
+                    elif pair in self._derived:
+                        continue                                 # `_reference_states` looked at it
+                    elif (self.data_state(t, u) == CONFLICT if kind == 'data'
+                          else not all(row == (t, u) or self._not_known(row, True) for row in rows)):
+                        others.add(pair)
+                    for row in rows:
+                        callers[row].add(pair)
+            level = sorted(found - seen)
+            seen |= found
+        return callers, others
 
     def _shared_references(self, t: int, u: int) -> list[tuple[str, int, int]]:
         """The data and the functions, other than themselves, that two functions refer to at the same
@@ -589,13 +638,13 @@ class TargetMap:
     def undecided(self, t: int, u: int, voter: Voter | None) -> bool:
         """Whether t became u is unknown to `voter`, neither equal nor changed: their matched pair is no
         evidence for it, or they are look-alikes and the pair of one of them says nothing about others
-        (`_says_nothing`); and no other rule decides."""
+        (`_no_rival`); and no other rule decides."""
         return self._leaves_open(t, u, voter) and self.function_state(t, u, voter) == UNMAPPED
 
     def _leaves_open(self, t: int, u: int, voter: Voter | None, checking: bool = False) -> bool:
         """The rows of the two, or of the functions that they jump to, do not say whether t became u."""
         return any(self._no_evidence((x, y), voter, checking) or self._same_h1(x, y) and any(
-                       self._not_known(row, True) if checking else self._says_nothing(row)
+                       self._not_known(row, True) if checking else self._no_rival(row)
                        for row in self._rows(x, y))
                    for x, y in [(t, u), *self._jump_to(t, u)])
 
@@ -627,11 +676,17 @@ class TargetMap:
         it. While look-alike pairs are being checked (`checking`), every one that is not proven yet."""
         if checking:
             return pair in self._derived and pair not in self._proven
-        return self._says_nothing(pair) or pair in self._disputed and pair not in self._proven
+        return (self._says_nothing(pair) or pair in self._leaning
+                or pair in self._disputed and pair not in self._proven)
 
     def _says_nothing(self, pair: Voter) -> bool:
         """Not known, and a call of only one of the two is not known to be a change either."""
         return pair in self._refuted or pair in self._denied
+
+    def _no_rival(self, pair: Voter) -> bool:
+        """A call of only one of the two is not known to be a change: nothing is known about the pair, or it
+        was read off one call and nothing else supports it."""
+        return self._says_nothing(pair) or pair in self._resting and pair not in self._proven
 
     # --- votes -----------------------------------------------------------------------------------------------------------
 
@@ -882,7 +937,7 @@ class TargetMap:
                 # not say it: only a row that does not rest on their look says that these are two others.
                 return UNMAPPED if all(self._not_known(pair, True) for pair in rivals) else CONFLICT
         known = {pair for pair in rivals
-                 if not (self._not_known(pair, True) if checking else self._says_nothing(pair))}
+                 if not (self._not_known(pair, True) if checking else self._no_rival(pair))}
         if known and (known == rivals or not known <= self._uncalled - self._proven):
             if not checking and self._same_code(t, u):
                 return UNMAPPED                                  # another copy of the same function
