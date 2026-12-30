@@ -113,6 +113,7 @@ The window thread was not the main cause. The panel workers held the interpreter
 - Unified: the stored result is verified again on every load, now on the worker. Its rows are built again only when the stored result, the ranking, the registry of evidence sources or a limit changed. When the rows are the same, the table is not touched.
 - Evidence: a stored engine result is validated once per content.
 - The function shown by the Calls panel, the row of the evidence panel and the function of the unified panel stay after an edit. The host tells a panel the current match right after the edit. A match that the panel was told before does not move it off a row that the analyst chose there. The Calls panel used to show no function until another match was selected.
+- A row that the program chooses is the only one chosen, also while the analyst still holds Ctrl or Shift, as after Ctrl+Z. Qt reads the keyboard there and would drop the row or add others. A click with Ctrl or Shift works as before.
 - The workers pause the garbage collector and give way to the window more often.
 
 Longest time without an answer and time until every panel is done, 10,000 function pairs, all four panels open, old and new code in turn, three runs each on a shared 4-core Linux machine (load 3 to 7):

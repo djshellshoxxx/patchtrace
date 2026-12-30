@@ -10,10 +10,17 @@ synthetic or self-made inputs unless a line says otherwise.
   3.9 s at a load of 10 on 4 cores); they now measure processor time and growth. The fifth,
   `test_dry_run_with_fake_bundle_proves_denial_and_equal_digest`, needs a refused connection that this container does
   not give; it fails on `main` here too.
+- **First hosted run of this change** (`98db48a5`): four faults, all fixed. Two were in the program: with
+  Ctrl or Shift held, as in the middle of Ctrl+Z, a panel that chose its row again lost it or chose several (Qt reads the
+  keyboard in `selectRow`; the Qt repeats showed it 20 of 20 times because an earlier test had left Ctrl down); a project that
+  nests deeper than pydantic can write (99 levels on Windows, 255 on Linux) was refused with "Circular reference detected".
+  Two tests used a file name and a delete that Windows does not allow.
 - **Shared reports:** random texts in plain, escaped and twice escaped form, both profiles, were compared with the step before
   in every review (about 1.2 million results in the largest). What came back belongs to classes that A-7 and A-8
-  of `report-export-contract-v2.md` name. 128 KiB of hostile text took at most 2.4 s of processor time per
-  profile on a loaded machine, and the time grows linearly. In escaped text harmless words can be lost next to a hidden value or a key; A-8 says when. The set of
+  of `report-export-contract-v2.md` name. The rules for a line break in escaped text are one general rule now (A-8); its last
+  review read 37,908 combinations, about 102,000 random texts and 82 ordinary messages of common tools in five forms and
+  found no name that the step before hides, and one harmless loss (a cookie with `path=/`), which is fixed. 7,400 random
+  hostile shapes of up to 128 KiB took at most 0.9 s of processor time per profile, and the time grows linearly. In escaped text harmless words can be lost next to a hidden value or a key; A-8 says when. The set of
   rules is a closed list, not a proof that free text holds no private word.
 - **Matching proofs:** 2,800 synthetic worlds of look-alike functions, wrappers and jump thunks with seeds that were not used
   before, `main` against this change: hidden changed functions 1,430 to 111, false material claims 893 to 1, no world hides
