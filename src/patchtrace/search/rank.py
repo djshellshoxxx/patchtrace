@@ -18,6 +18,8 @@ TIER_TEXT = {0: 'tier 0: exact identity (full name, address, id or hash)',
              2: 'tier 2: the query is a name prefix or lies inside the name',
              3: 'tier 3: query words match text (strings, notes, advisories)',
              4: 'tier 4: query words match decompiled code only'}
+BROWSE_TEXT = 'listed by filter; no words searched'  # in place of the tier: nothing was matched
+SIGNATURE_TEXT = 'tier 3: query words match the signature'
 CHANGE_TEXT = {0: 'change class 0: changed pairing or added/removed string',
                1: 'change class 1: changed pairing without an attention row',
                2: 'change class 2: unchanged or unknown',
@@ -134,7 +136,12 @@ def order(leads: list[Lead], sort: SortKey) -> list[Lead]:
 
 
 def rank_reasons(lead: Lead, attention_note: str) -> tuple[str, ...]:
-    reasons = [TIER_TEXT[lead.tier], CHANGE_TEXT[lead.change_class]]
+    tier = TIER_TEXT[lead.tier]
+    if lead.best.reason == 'browse':
+        tier = BROWSE_TEXT
+    elif lead.tier == 3 and lead.best.field == 'signature':
+        tier = SIGNATURE_TEXT
+    reasons = [tier, CHANGE_TEXT[lead.change_class]]
     if lead.match is not None:
         reasons.append(f'pairing is {lead.match.category}')
     origins = lead.origins

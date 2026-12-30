@@ -565,3 +565,8 @@ Windows pitfalls (roadmap checklist plus search-specific): CRLF in goldens (`.gi
 8. Group leads by pairing by default? Default yes; `--no-group` and a toggle show raw evidence rows.
 9. Strings beyond 256 chars (tool evidence stores only `display_value`)? Default: search the stored prefix and flag `truncated` (done 2026-12-24, see the amendment above).
 10. Search for N-way series projects? Default: per pair project only; chain position appears in `PairExpansion.series` when `series.json` is present.
+
+## Reasons of listed rows (2026-12-30)
+
+A search of filters only keeps tier 3 for the order, but its reason is `listed by filter; no words searched` (additive
+reason code `browse`); a signature match says that the signature matched.

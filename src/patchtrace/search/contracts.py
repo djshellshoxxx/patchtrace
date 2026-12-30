@@ -27,7 +27,7 @@ InField = Literal['name', 'code', 'signature', 'text']
 IsValue = Literal['modified', 'added', 'removed', 'unchanged']
 IdentityKind = Literal['cve', 'kb', 'cwe', 'address', 'sha256', 'guid', 'module']
 ReasonCode = Literal['exact-id', 'name-words', 'name-prefix', 'name-substring', 'text-words', 'code-words', 'typo',
-                     'delta', 'corroborated']
+                     'delta', 'corroborated', 'browse']
 LocatorScheme = Literal['function', 'string', 'import', 'export', 'pe-field', 'capability', 'rule', 'advisory',
                         'cve', 'note', 'finding']
 PresenceState = Literal['present', 'absent', 'unknown']

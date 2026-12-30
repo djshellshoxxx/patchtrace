@@ -231,7 +231,7 @@ class _Reader:
         if len(found) > self.limits.candidate_cap:
             raise _TooBroad([self._candidate(r, 'doc', 3, '', '') for r in found[:BROAD_PAGE]])
         for row in found:
-            self._keep(self._candidate(row, 'doc', 3, '', ''))
+            self._keep(self._candidate(row, 'doc', 3, 'browse', ''))
 
     def _identities(self) -> None:
         for term in self.plan.identity:
