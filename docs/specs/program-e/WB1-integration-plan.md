@@ -163,7 +163,7 @@ built.
 ## Addresses of function results (2026-12-30)
 
 A function, code and counterpart reference carries the RVA, computed from the image base of its side as the index
-builder does; a string keeps its own location. When no image base can be read, `Locator.address` and
+builder does; a function result whose record has no address takes the RVA of the indexed document. When no image base can be read, `Locator.address` and
 `FunctionRef.address` (additive, optional) hold the recorded virtual address and every form shows it as
 `address 0x...`, never as an RVA. The CLI text shows the location of each hit.
 

@@ -617,8 +617,8 @@ def _locator(run: _Run, c: Candidate) -> Locator:
     head = c.group.partition(':')[0]
     linked = expand.function_locator(run.index, c.subject) if head in FUNCTION_LINKED else None
     if linked is not None:
-        if c.rva is not None:  # the builder's own, from the same image base; for a string, where the string is
-            linked = linked.model_copy(update={'rva': c.rva, 'address': None})
+        if linked.rva is None and linked.address is None and c.rva is not None:  # the builder's own
+            linked = linked.model_copy(update={'rva': c.rva})
         return linked.model_copy(update={'scheme': SCHEME[c.kind] if c.kind in ('string', 'capability', 'rule') else 'function'})
     return Locator(scheme=SCHEME[c.kind], side=c.side, rva=c.rva, source_ref=f'{c.group}#{c.ref}')
 
