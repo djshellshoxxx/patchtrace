@@ -273,6 +273,26 @@ def test_backend_config_unchanged_without_bundle(window, monkeypatch):
     assert not config.bundle and config.python_executable == '' and config.ghidra_dir == ''
 
 
+@pytest.mark.parametrize(('damage', 'code'), [('cut', 'PT-BUNDLE-MANIFEST'), ('missing', 'PT-BUNDLE-MISSING'),
+                                              ('no-bundle', '')])
+def test_compare_without_a_path_names_the_bundle_that_cannot_be_used(window, exe, monkeypatch, damage, code):
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    manifest = exe / 'backend' / 'manifest.json'
+    if damage == 'cut':
+        manifest.write_text('{', encoding='utf-8')
+    elif damage == 'missing':
+        manifest.unlink()
+    else:
+        (exe / 'backend').rename(exe / 'aside')
+    errors = []
+    monkeypatch.setattr(window, 'setup', lambda: None)           # closed without a path
+    monkeypatch.setattr(window, 'show_error', errors.append)
+    window.run_analysis()
+    (error,) = errors
+    assert error.startswith(code or 'Configure the external Python') and (
+        'extract the complete ZIP again' in error) is bool(code)
+
+
 def test_run_is_blocked_by_a_failing_fast_check(qtbot, window, exe, monkeypatch):
     monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
     (exe / 'backend' / 'payload' / 'surprise.txt').write_bytes(b'x')

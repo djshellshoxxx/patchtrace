@@ -13,6 +13,7 @@ from unified_wire_support import DAMAGE, bundle_next_to, bundled_java, damage_bu
 
 from patchtrace import cli
 from patchtrace.intelligence.tools import cli as tools_cli
+from patchtrace.intelligence.tools.runner import ToolManifest, _status_for_unavailable
 from patchtrace.service import ProjectService
 
 
@@ -151,6 +152,21 @@ def test_capa_is_not_given_the_ghidra_and_java_of_a_damaged_bundle(ghidra_capa, 
         {'no-java': bundled_java(ref), 'no-ghidra': ref.ghidra, 'no-folder': ref.root}[damage].rename(tmp_path / 'aside')
     code, document, given = start()
     assert not given and code == 2 and refused(document, DAMAGE.get(damage, 'PT-BUNDLE-MISSING')), document
+
+
+def test_a_bundle_that_is_complete_again_is_used_at_once(ghidra_capa, tmp_path):
+    """The refusal is not remembered, and a file name in it does not make the tool look absent."""
+    ref, start = ghidra_capa
+    java, aside = bundled_java(ref), tmp_path / 'aside'
+    java.rename(aside)
+    code, document, given = start()
+    assert not given and code == 2 and refused(document, 'PT-BUNDLE-MISSING')
+    aside.rename(java)
+    code, _document, given = start()
+    assert code == 0 and len(given) == 2
+    manifest = ToolManifest(engine='capa', license='Apache-2.0', supported=False, cli_path='/capa',
+                            reason='PT-BUNDLE-EXTRA: python/missing.txt - extract the complete ZIP again')
+    assert _status_for_unavailable(manifest) == ('unsupported', 'PT-TOOL-UNSUPPORTED')
 
 
 @pytest.mark.parametrize('own', ['ghidra', 'java'])

@@ -192,6 +192,16 @@ def bundle_config(config, environ: Mapping[str, str] | None = None, work_dir: Pa
     return dataclasses.replace(config, **kwargs)
 
 
+def missing_runtime_text(default: str) -> str:
+    """Why no runtime is configured: the bundle next to the executable that cannot be used, else ``default``.
+    Reads the manifest only."""
+    try:
+        find_bundled_runtime()
+    except BundleError as exc:
+        return f'{exc} - {EXTRACT_AGAIN}'
+    return default
+
+
 def exclude_bundle(found: RuntimeCandidates) -> RuntimeCandidates:
     """``found`` without candidates inside a bundle root (an unusable bundle must not be offered)."""
     import dataclasses
@@ -226,8 +236,8 @@ def check_configured_bundle(config, cancel=None) -> BundleStatus | None:
         code, _, problem = error.removesuffix(f' - {EXTRACT_AGAIN}').partition(': ')
         return BundleStatus(None, (BundleProblem(code, problem),))
     if getattr(config, 'bundle', False):
-        try:  # config.ghidra_dir is <exe dir>/backend/payload/ghidra
-            exe_dir = Path(config.ghidra_dir).resolve().parents[2]
+        try:  # config.ghidra_dir is <exe dir>/backend/payload/ghidra, as written: a link can lead to another bundle
+            exe_dir = Path(os.path.abspath(config.ghidra_dir)).parents[2]
         except (OSError, RuntimeError, IndexError):
             return _NO_BUNDLE
         return check_bundle(exe_dir, cancel=cancel) or _NO_BUNDLE

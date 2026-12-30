@@ -339,6 +339,29 @@ def test_require_names_the_unusable_bundle_when_no_path_is_saved(exe, tmp_path, 
         require_bundle_ok(config)
 
 
+@pytest.mark.parametrize('damage', ['python', 'java', 'extra', 'none'])
+def test_a_link_to_another_intact_bundle_does_not_answer_for_this_one(exe, tmp_path, monkeypatch, damage):
+    """Two extracted packages that share one Ghidra folder: the Python and Java that start are this bundle's."""
+    other = tmp_path / 'other'
+    other.mkdir()
+    make_bundle(other, HOST)
+    ref = find_bundled_runtime(exe, host=HOST)
+    ref.python.chmod(0o755)
+    if damage == 'extra':
+        (ref.python.parent / 'surprise.py').write_bytes(b'x')
+    elif damage != 'none':
+        {'python': ref.python, 'java': ref.java_home / 'bin' / JAVA}[damage].write_bytes(b'cut')
+    ref.ghidra.rename(tmp_path / 'aside')
+    symlink_or_skip(ref.ghidra, find_bundled_runtime(other, host=HOST).ghidra)
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    monkeypatch.setattr(backend, 'run_process', lambda *a, **k: pytest.fail('a process was started'))
+    for config in (bundle_cfg(exe, tmp_path), bundle_config(saved_bundle_paths(exe), work_dir=tmp_path / 'work')):
+        assert config.bundle
+        with pytest.raises(ValueError, match=r'^PT-BUNDLE-LINK: ghidra - extract the complete ZIP again$'):
+            require_bundle_ok(config)
+        assert any(line.startswith('PT-BUNDLE-LINK: ghidra') for line in diagnose(config))
+
+
 # ---- the Java that a run takes from the environment ------------------------------------------
 
 JAVA = 'java.exe' if os.name == 'nt' else 'java'

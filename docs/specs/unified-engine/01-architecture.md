@@ -50,7 +50,7 @@ Without E1 (no Ghidra configured, or extraction failed) the pipeline still runs 
 | `ir/pe_tables.py` | `.pdata` RUNTIME_FUNCTION and base-relocation parsing via `VerifiedArtifactReader` | `artifact_bytes`, `pe_overview` | S1 |
 | `ir/reader.py` | `IrReader`: columnar `FunctionTable`, CSR adjacency, on-demand blocks/instructions | ir.schema | S1 |
 | `extract/ghidra_script.py` | runs INSIDE the external Python; stdlib + pyghidra/Ghidra only; never imports `patchtrace`; modes `gzf`, `analyze`, `decompile` (S3b) | stdlib, pyghidra (external) | S1 (decompile mode S3) |
-| `extract/runner.py` | private dirs, script copy, argv/env, `jobs.run_process`, progress file, output guard, ingest call, S3b session | `jobs`, `backend` (env builders), ir.ingest | S1 |
+| `extract/runner.py` | private dirs, script copy, argv/env, `jobs.run_process`, progress file, output guard, ingest call, S3b session | `jobs`, `backend` (env builders), `backend_bundle` and `runtime_discovery` (fast check of a bundled runtime, 2026-12-30), ir.ingest | S1 |
 | `ladder/passes.py` | pass table P01..P19 (key fn, gate, tier, tags) | ir.reader, registry | S2 |
 | `ladder/engine.py` | ladder driver to fixpoint, uniqueness gates, provenance | passes, propagate, groups | S2 |
 | `ladder/propagate.py` | neighbour cascade, call-site implied matches with votes/conflicts, thunk-target | ir.reader | S2 |
