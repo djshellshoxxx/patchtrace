@@ -133,6 +133,7 @@ def test_injected_name_is_plain_text_including_tooltips(qtbot):
     assert dialog.older_label.textFormat() == Qt.TextFormat.PlainText
     assert dialog.older_label.text().startswith(EVIL)
     assert EVIL not in dialog.older_label.toolTip()
+    assert dialog.older_label.accessibleDescription() == f'{EVIL} {SHA_O}'  # never the markup of the tooltip
 
 
 def test_explicit_selection_and_swap(qtbot):

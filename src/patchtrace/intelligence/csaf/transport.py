@@ -25,7 +25,15 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
-from ...netutil import Cancelled, CapExceeded, DeadlineExceeded, TooManyAbandoned, interruptible, read_bounded
+from ...netutil import (
+    Cancelled,
+    CapExceeded,
+    DeadlineExceeded,
+    TooManyAbandoned,
+    declared_length,
+    interruptible,
+    read_bounded,
+)
 from ..contracts import IntelError
 
 CONSENTABLE_HOSTS = frozenset({'msrc.microsoft.com'})
@@ -115,6 +123,8 @@ def urllib_open(url: str, headers: Mapping[str, str], timeout: float):
         return _Response(build_director().open(request, timeout=timeout))
     except urllib.error.HTTPError as exc:
         return _Response(exc)
+    except (ValueError, http.client.HTTPException):  # UnicodeEncodeError, InvalidURL: it echoes the URL
+        raise ConnectionError('invalid request') from None
     except urllib.error.URLError as exc:
         if isinstance(exc.reason, TimeoutError):
             raise TimeoutError('timed out') from None
@@ -378,12 +388,11 @@ class CsafTransport:
         raise IntelError('PT-INTEL-NETWORK', f'more than {MAX_REDIRECTS} redirects refused')
 
     def _read(self, response, cap: int, kind: str, deadline: float) -> bytes:
-        length = response.headers.get('Content-Length')
-        digits = length.strip() if length is not None else ''
-        if digits.isascii() and digits.isdigit() and (len(digits) > 12 or int(digits) > cap):
+        declared = declared_length(response.headers)
+        if declared is not None and declared > cap:
             raise IntelError('PT-INTEL-LIMIT', f'{kind} exceeds its {cap}-byte cap')
         try:
-            return read_bounded(response, cap, deadline=deadline, clock=self.clock, cancel=self.cancel,
+            body = read_bounded(response, cap, deadline=deadline, clock=self.clock, cancel=self.cancel,
                                 chunk=_CHUNK)
         except Cancelled:
             raise IntelError('PT-INTEL-CANCEL', 'CSAF fetch cancelled', recoverable=True) from None
@@ -397,3 +406,7 @@ class CsafTransport:
             raise _Retry(None) from None
         except (OSError, http.client.HTTPException):
             raise IntelError('PT-INTEL-NETWORK', 'connection failed while reading', recoverable=True) from None
+        if declared is not None and len(body) != declared:  # half an index reads like one without the CVE
+            raise IntelError('PT-INTEL-NETWORK', f'{kind} does not have the size the server announced: '
+                             f'{len(body)} of {declared} bytes arrived', recoverable=True)
+        return body

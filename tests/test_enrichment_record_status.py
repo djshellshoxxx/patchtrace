@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import random
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from test_enrichment_cve import CVE_ID, MSRC, NEW, NVD, OLD, WHEN, edited, names, pid, scenario, snap
@@ -509,3 +511,92 @@ def test_a_cancelled_normalization_still_cancels(correlate, monkeypatch):
     monkeypatch.setattr(cve, 'normalize', cancelled)
     code, doc = correlate(*fetch('nvd'))
     assert (code, doc['status']) == (5, 'cancelled')
+
+
+# --- correlate --save-snapshot ------------------------------------------------------------------------------
+
+def both(tmp_path) -> Path:
+    """A saved file of two CVEs, as an earlier run with two `--cve` left it."""
+    other = NVD.replace(CVE_ID.encode(), OTHER.encode())
+    return Path(saved(tmp_path / 'all.json', cve.normalize(CVE_ID, {'nvd': NVD}, now()),
+                      cve.normalize(OTHER, {'nvd': other}, now())))
+
+
+def saved_ids(path) -> list[str]:
+    return [s.cve_id for s in cve.parse_snapshots(path.read_bytes())]
+
+
+def listing(folder) -> list[str]:
+    return sorted(p.name for p in folder.iterdir() if p.is_file())
+
+
+def test_saving_never_replaces_a_file_with_other_content_by_itself(correlate, tmp_path):
+    path = both(tmp_path)
+    before = path.read_bytes()
+    code, doc = correlate('--snapshot', str(path), '--save-snapshot', str(path))  # one CVE of two
+    assert (code, doc['status']) == (2, 'failed') and path.read_bytes() == before
+    assert str(path) in doc['error'] and '--overwrite' in doc['error']
+    new = tmp_path / 'one.json'
+    stamps = []
+    for _again in range(2):  # the same content once more is no conflict and no write
+        assert correlate('--snapshot', str(path), '--save-snapshot', str(new))[0] == 0
+        assert saved_ids(new) == [CVE_ID] and saved_ids(path) == [CVE_ID, OTHER]
+        assert listing(tmp_path) == ['all.json', 'one.json']
+        stamps.append((new.stat().st_ino, new.stat().st_mtime_ns))
+    assert stamps[0] == stamps[1]
+    assert b'\r' not in new.read_bytes()
+
+
+def test_overwrite_replaces_the_file_whole(correlate, tmp_path, monkeypatch):
+    path = both(tmp_path)
+    before = path.read_bytes()
+
+    def full(*_args, **_kwargs):
+        raise OSError(28, 'No space left on device')
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'fsync', full)
+        code, doc = correlate('--snapshot', str(path), '--save-snapshot', str(path), '--overwrite')
+        assert code == 3 and 'No space left' in doc['error'] and path.read_bytes() == before
+    assert listing(tmp_path) == ['all.json']
+    assert correlate('--snapshot', str(path), '--save-snapshot', str(path), '--overwrite')[0] == 0
+    assert saved_ids(path) == [CVE_ID] and listing(tmp_path) == ['all.json']
+
+
+def test_a_refused_target_costs_no_request(correlate, monkeypatch, tmp_path):
+    def asked(*_args, **_kwargs):
+        raise AssertionError('a provider was asked')
+    fetch = fetching(monkeypatch, {(CVE_ID, 'nvd'): NVD})
+    real = intelligence.fetch_all
+    monkeypatch.setattr(intelligence, 'fetch_all', asked)
+    path = both(tmp_path)
+    before = path.read_bytes()
+    for target, words in ((path, 'exists'), (tmp_path, 'not a file'), (tmp_path / 'no' / 'x.json', 'folder')):
+        code, doc = correlate(*fetch('nvd'), '--save-snapshot', str(target))
+        assert (code, doc['status']) == (2, 'failed')
+        assert words in doc['error'] and str(target) in doc['error']
+    code, doc = correlate(*fetch('nvd'), '--save-snapshot', str(tmp_path), '--overwrite')
+    assert code == 2 and 'not a file' in doc['error'] and path.read_bytes() == before
+    monkeypatch.setattr(intelligence, 'fetch_all', real)
+    assert correlate(*fetch('nvd'), '--save-snapshot', str(path), '--overwrite')[0] == 0
+    assert saved_ids(path) == [CVE_ID]
+
+
+@pytest.mark.parametrize('links', [True, False], ids=['hard-links', 'no-hard-links'])
+def test_a_file_that_appears_while_saving_is_kept(correlate, tmp_path, monkeypatch, links):
+    source, target, link = both(tmp_path), tmp_path / 'new.json', os.link
+
+    def compete(source, destination):
+        target.write_bytes(b'foreign')
+        return link(source, destination) if links else unsupported()
+
+    def unsupported(*_args):
+        raise OSError(95, 'Operation not supported')
+    monkeypatch.setattr(os, 'link', compete)
+    code, doc = correlate('--snapshot', str(source), '--save-snapshot', str(target))
+    assert code == 2 and 'exists' in doc['error'] and target.read_bytes() == b'foreign'
+    if not links:  # FAT and some network shares: the file is still created, and never over another one
+        target.unlink()
+        monkeypatch.setattr(os, 'link', unsupported)
+        assert correlate('--snapshot', str(source), '--save-snapshot', str(target))[0] == 0
+        assert saved_ids(target) == [CVE_ID]
+    assert listing(tmp_path) == ['all.json', 'new.json']

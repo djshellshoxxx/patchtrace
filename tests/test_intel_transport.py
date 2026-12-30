@@ -115,6 +115,24 @@ def test_size_caps_by_header_and_by_stream():
     assert info.value.code == 'PT-INTEL-LIMIT'
 
 
+@pytest.mark.parametrize('kind', sorted(tr.CAPS))
+def test_a_body_that_does_not_match_its_announced_size_is_refused_and_not_cached(tmp_path, kind):
+    cache = tr.OfflineCache(tmp_path / 'cache')
+    client, server = transport({DOC: (200, b'x' * 100, {'Content-Length': '1000'})}, cache=cache)
+    with pytest.raises(IntelError, match='100 of 1000 bytes') as info:
+        client.get(DOC, kind)
+    assert info.value.code == 'PT-INTEL-NETWORK' and info.value.recoverable and cache.get(DOC) is None
+    assert len(server.calls) == 1
+
+
+@pytest.mark.parametrize('headers', [{'Content-Length': '100'}, {}, {'Content-Length': 'abc'},
+                                     {'Transfer-Encoding': 'chunked', 'Content-Length': '1000'}],
+                         ids=['exact', 'no-header', 'not-a-number', 'chunked'])
+def test_a_body_without_a_usable_announced_size_passes(headers):
+    client, _ = transport({DOC: (200, b'x' * 100, headers)})  # with chunks http.client ignores the header
+    assert client.get(DOC, 'document').body == b'x' * 100
+
+
 def test_retries_with_bounded_retry_after():
     waits = []
     client, server = transport({DOC: [(503, b'', {'Retry-After': '2'}), (200, b'ok')]},

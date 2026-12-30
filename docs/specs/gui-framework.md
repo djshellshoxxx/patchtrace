@@ -72,6 +72,8 @@ A built panel that emits an anchor kind no built panel handles is a warning, not
 
 4.2 `ClaimsProfile(banned_stems, banned_words, allowed_phrases)`: stems match word starts, words match whole words, case-insensitive, after sanctioned negations are removed. Presets: `CLAIMS_PAIRING` (bans probab-, likelihood, vulnerab-, exploit and the words "confidence %", safe, secure, fixed, verified, proven, certain; allows "not a vulnerability assessment", "not vulnerabilities", "not a probability") for function-pairing panels, and `CLAIMS_NEUTRAL` (the default). Panels with advisory vocabulary (KB, KEV) define their own profile.
 
+4.3 Text of an analysed file, a project, an import, a provider or a model is never rendered as rich text: not in a label, header, status text, message box, what's-this or tooltip. Qt guesses rich text for tooltips, what's-this and labels, so a tag in a string of the binary would forge a heading or make the program open the path that an `<img>` names. The rule is in `gui/tips.py`. `escaped_tip(text)` is the tooltip of text that is data (no text gives no tooltip). `literal_tip(text)` escapes only when Qt could find markup. `safe_tip(tip)` is what every item model returns for `ToolTipRole` when a function made the tooltip: the paragraph and line breaks of `escaped_tip` pass, any other markup is shown as text. `apply_text_tip(widget, text)` is the one way to give a widget a tooltip that has no registry entry: it also sets the plain accessible description, because Qt reads out the tooltip of a widget without one, markup included (accessibility-baseline.md R-N5). The default cell tooltip of a `VirtualTable` is the escaped cell text. `tests/test_ui_untrusted_markup.py` walks every registered column set, every view of the window and the dialogs with hostile markup, and refuses a `setToolTip`, `setTabToolTip`, `setWhatsThis` or `ToolTipRole` in the source that takes a bare string, and a `setToolTip` on a widget that leaves the description to Qt.
+
 ## 5. Theme and contrast
 
 5.1 Colours are `#rrggbb` strings; `contrast_ratio` is the WCAG relative-luminance ratio (1.0 to 21.0, symmetric). Thresholds: `TEXT_CONTRAST = 4.5` (text) and `NON_TEXT_CONTRAST = 3.0` (borders, focus ring, chip outlines). `ensure_contrast(color, background, fallback)` is the runtime guard: it returns the colour only when it reaches the minimum, else the fallback.
@@ -84,7 +86,7 @@ A built panel that emits an anchor kind no built panel handles is a warning, not
 
 6.2 Dynamic values pass `clean_value`: control characters removed, capped at 200 characters plus an ellipsis, and the final text HTML-escaped once.
 
-6.3 `apply_tooltip(target, id, name=None, **values)` sets tooltip and what's-this; on actions also the status tip; on widgets also the accessible description (the plain text on one line); and sets the objectName to `name` or the id only when it is still empty.
+6.3 `apply_tooltip(target, id, name=None, **values)` sets tooltip and what's-this; on actions also the status tip; on widgets also the accessible description (the What line); and sets the objectName to `name` or the id only when it is still empty.
 
 6.4 Every control of a panel is keyed by a stable tip id under the panel's prefix. Docks and View-menu actions are required to have tips (rule `tip-required`).
 
@@ -97,7 +99,7 @@ the empty string. `VirtualTableModel.headerData` serves its escaped registered
 tooltip for `ToolTipRole`; an empty or unknown id falls back to the column title
 and unit. Display and accessible header text retain the title and unit. This
 recovers the header-help portion of `4a9e32bb490e4b3c000808554988103b4e50aa61`.
-It does not change cell tooltips, table sorting, or shortcut ownership.
+The fallback text goes through `literal_tip` (4.3). It does not change cell tooltips, table sorting, or shortcut ownership.
 
 6.7 `EvidenceController` passes its existing shell port into `EvidencePanel`,
 which supplies that announcer to the matches `StateView`. Standalone panels

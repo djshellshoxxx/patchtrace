@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import http.client
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import partial
 
 MAX_ABANDONED = 4
@@ -107,6 +107,21 @@ def _shorten_http_socket_timeout(response, remaining: float) -> bool:
         raw.settimeout(timeout)
         return True
     return current >= remaining
+
+
+def declared_length(headers: Mapping[str, str]) -> int | None:
+    """The announced body size; ``None`` if the header is absent, no plain number or overridden by chunking.
+
+    ``read1`` reports a body that the server cut short as a clean end of file, so a caller that keeps a body
+    or draws a conclusion from it compares this number with what arrived.
+    """
+    if headers.get('Transfer-Encoding'):  # the chunks carry the length; http.client ignores the header
+        return None
+    value = headers.get('Content-Length')
+    digits = value.strip() if isinstance(value, str) else ''
+    if not (digits.isascii() and digits.isdigit()):
+        return None
+    return int(digits) if len(digits) <= 12 else 10 ** 12  # above every cap it is compared with
 
 
 def read_bounded(response, cap: int, *, deadline: float, clock: Callable[[], float],

@@ -115,7 +115,8 @@ One table per verb. `--json` is on every leaf and is not repeated. Defaults are 
 | - | `--consent-providers LIST` | string, `''` | must equal `--providers`; ignored without `--fetch` (`cli.py:91, 407-408`) |
 | - | `--providers LIST` | string, profile or `nvd,msrc` | providers to query (`cli.py:92, 385-386`) |
 | - | `--api-key-env VAR` | string, `''` | environment variable holding the NVD key (`cli.py:93, 174, 416`) |
-| - | `--save-snapshot FILE` | path, none | write normalized snapshots as JSON (`cli.py:94, 455-457`) |
+| - | `--save-snapshot FILE` | path, none | write the normalized snapshots of the `--cve` arguments as JSON to a new file; an existing file with other content is exit 2 (`output_file.py`, 2026-12-30) |
+| - | `--overwrite` | flag, off | let `--save-snapshot` replace an existing file as a whole (2026-12-30) |
 
 ### 5.4 cache (owner: `enrichment.md` section 9 and 11)
 
@@ -252,7 +253,7 @@ The owner check searched each owner spec for the literal flag; "not named" means
 | 2 | rank, flags, correlate | `--run` | `enrichment.md`: not named (`nway.md` names it for `series create`) | new |
 | 3 | rank, flags, correlate | `--cache-dir` | `enrichment.md:139` names it for `cache` only; the others reach it through the profile (sections 12-13) | new, partial |
 | 4 | cache | `--target-bytes` | `enrichment.md`: not named | audit |
-| 5 | correlate | `--providers`, `--api-key-env`, `--save-snapshot` | `enrichment.md`: not named | audit |
+| 5 | correlate | `--providers`, `--api-key-env` | `enrichment.md`: not named | audit |
 | 6 | acquire fetch | `--project-name` | `acquisition.md`: not named | audit |
 | 7 | series create | `--direct`, `--python`, `--timeout`, `--cache-dir` | `nway.md`: not named; `windows-acceptance-and-milestone-builds.md:89` uses `--python` in a planned step | audit |
 | 8 | series create | `--ghidra-dir` | `nway.md`: not named; `windows-acceptance-and-milestone-builds.md:89` uses it in a planned step | audit |

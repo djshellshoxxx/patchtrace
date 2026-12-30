@@ -23,6 +23,7 @@ from patchtrace.gui.anchors import AnchorRef
 from patchtrace.gui.projection import ProjectKey
 from patchtrace.gui.qt.tasks import TaskRunner
 from patchtrace.gui.registry import PanelContext
+from patchtrace.gui.tips import escaped_tip
 from patchtrace.panel_manifest import MANIFEST
 from patchtrace.strings import copy
 from patchtrace.strings.panel import PANEL
@@ -298,7 +299,7 @@ def test_column_help_escapes_registry_text_and_does_not_replace_cell_content(qtb
     assert model.headerData(1, horizontal, Qt.ItemDataRole.DisplayRole) == 'String'
     assert model.headerData(1, horizontal, Qt.ItemDataRole.AccessibleTextRole) == 'String'
     assert model.index(0, 1).data(Qt.ItemDataRole.DisplayRole) == before
-    assert model.index(0, 1).data(Qt.ItemDataRole.ToolTipRole) == before
+    assert model.index(0, 1).data(Qt.ItemDataRole.ToolTipRole) == escaped_tip(before)
     monkeypatch.delitem(tooltips.REGISTRY, 'strings.col.string')
     assert model.headerData(1, horizontal, Qt.ItemDataRole.ToolTipRole) == 'String'
 

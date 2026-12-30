@@ -346,6 +346,7 @@ class PanelHost(QObject):
         """End of `MainWindow.__init__`: menus, toolbar and workspace exist, so the layout can be restored."""
         window = self.window
         layout.name_window_parts(window)
+        layout.describe_toolbar_buttons(window)
         self._wrap_central()
         self.view_menu, self._toggles = install_view_menu(window, self)
         self.theme_controller = ThemeController(window, window.settings, parent=self)

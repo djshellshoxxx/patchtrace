@@ -108,7 +108,10 @@ def _parser(argv=()) -> argparse.ArgumentParser:
     corr.add_argument('--consent-providers', default='', help='comma list, e.g. nvd,msrc; must match --providers')
     corr.add_argument('--providers', default=None, help='comma list (default: profile cve_providers, else nvd,msrc)')
     corr.add_argument('--api-key-env', default='', help='environment variable holding an NVD API key')
-    corr.add_argument('--save-snapshot', type=Path, help='write normalized snapshots to this JSON file')
+    corr.add_argument('--save-snapshot', type=Path, metavar='FILE',
+                      help='write the snapshots of the --cve arguments, and no others, to this new JSON file')
+    corr.add_argument('--overwrite', action='store_true',
+                      help='let --save-snapshot replace an existing file; all that it holds is lost')
     corr.add_argument('--run')
     corr.add_argument('--dry-run', action='store_true')
 
@@ -413,7 +416,7 @@ def _normalize_available(cve, cve_id: str, bodies: dict, now: str, warnings: lis
 
 
 def cmd_correlate(args, cancel) -> int:
-
+    from . import output_file
     from .enrichment import cve
     from .enrichment.contracts import CveSnapshot, EnrichmentError
     from .enrichment.pipeline import PipelineOptions
@@ -446,7 +449,9 @@ def cmd_correlate(args, cancel) -> int:
             raise CliError(ENVIRONMENT, '--fetch requires --consent-providers naming exactly the providers used')
         try:
             plan = intelligence.plan_requests(sorted(requested), providers)
-        except EnrichmentError as exc:
+            if args.save_snapshot:  # a refusal after the fetch would waste the requests
+                output_file.check_target(args.save_snapshot, overwrite=args.overwrite)
+        except (EnrichmentError, output_file.OutputRefused) as exc:
             raise CliError(ENVIRONMENT, str(exc)) from None
         previewed_urls = []
         for request in plan:
@@ -497,8 +502,14 @@ def cmd_correlate(args, cancel) -> int:
     missing = requested - {s.cve_id for s in snapshots}
     warnings += [f'{c}: no snapshot available; base ranking retained' for c in sorted(missing)]
     if args.save_snapshot and snapshots:
-        args.save_snapshot.write_text(json.dumps([s.model_dump(mode='json') for s in snapshots], indent=2),
-                                      encoding='utf-8')
+        document = json.dumps([s.model_dump(mode='json') for s in snapshots], indent=2)
+        try:
+            output_file.write_file(args.save_snapshot, document.encode('utf-8'), overwrite=args.overwrite)
+        except output_file.OutputRefused as exc:
+            raise CliError(ENVIRONMENT, str(exc)) from None
+        except OSError as exc:
+            reason = exc.strerror or type(exc).__name__
+            raise CliError(RUNTIME, f'cannot write {args.save_snapshot}: {reason}') from None
     options = PipelineOptions(run_id=args.run, snapshots=tuple(snapshots)) if profile is None else PipelineOptions(
         config=profile.ranking_config(), feature_ids=profile.feature_filter(), run_id=args.run,
         snapshots=tuple(snapshots), max_age_days=profile.snapshot_max_age_days)

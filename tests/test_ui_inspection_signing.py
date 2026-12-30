@@ -119,6 +119,7 @@ def test_names_and_object_ids(qtbot):
     for widget in (tab.table, tab.manifest, tab.tree):
         assert widget.accessibleName() and 'pe.' not in widget.accessibleName()
         assert widget.toolTip() or widget.accessibleDescription()
+    assert tab.note.accessibleDescription() == 'Whether the signer certificate chains to a trusted root.'
     assert tab.focusProxy() is tab.table
 
 

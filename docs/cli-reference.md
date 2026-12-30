@@ -73,7 +73,8 @@ Example: `patchtrace flags <project>`
 | `--consent-providers CONSENT_PROVIDERS` | no | comma list, e.g. nvd,msrc; must match --providers (default ) |
 | `--providers PROVIDERS` | no | comma list (default: profile cve_providers, else nvd,msrc) |
 | `--api-key-env API_KEY_ENV` | no | environment variable holding an NVD API key (default ) |
-| `--save-snapshot SAVE_SNAPSHOT` | no | write normalized snapshots to this JSON file |
+| `--save-snapshot FILE` | no | write the snapshots of the --cve arguments, and no others, to this new JSON file |
+| `--overwrite` | no | let --save-snapshot replace an existing file; all that it holds is lost |
 | `--run RUN` | no |  |
 | `--dry-run` | no |  |
 

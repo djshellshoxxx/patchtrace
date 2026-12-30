@@ -10,6 +10,8 @@ Read all three preview sections:
 | `Exact system prompt` | Instructions accompanying that context |
 | `Omitted / unavailable` | Material excluded by budget or availability |
 
+Names and code come from the analysed files and can hold characters that no text view draws, for example a hidden instruction to the model. The preview shows each such character as an escape such as `\u202e` or `\U000e0049`, and a line above the sections says how many there are. The model receives the original characters. When you see them, read what they spell before you send the context, or leave that function out of the selection.
+
 Check the match count, context digest, and approximate token estimate. The estimate does not guarantee that the request fits a particular model’s context window.
 
 Choose the provider kind, endpoint, and exact model name. The documented transports support loopback Ollama and HTTPS OpenAI-compatible Chat Completions. The `openai` label identifies the protocol; it does not establish compatibility with every service.

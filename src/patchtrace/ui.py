@@ -1,7 +1,6 @@
 """Qt desktop. Workers produce values; project mutations stay on the GUI thread."""
 from __future__ import annotations
 
-import html
 import json
 import os
 import threading
@@ -52,6 +51,9 @@ from .gui.qt.codediff import clear_selections, compose_selections, hunk_selectio
 from .gui.qt.host import PanelHost
 from .gui.qt.list_rows import ListRows, restore_rows
 from .gui.qt.project_adoption import adopt_project, project_path_hint, recent_projects
+from .gui.tips import apply_text_tip
+from .gui.tips import escaped_tip as plain_tip
+from .hostile_text import exact_text
 from .input_readers import InputReadError
 from .interpretation import interpret, system_prompt
 from .match_rows import MatchFilter, first_choice, match_rows
@@ -155,11 +157,6 @@ class ArtifactPathEdit(QLineEdit):
         if len(urls) == 1 and urls[0].isLocalFile():
             self.setText(urls[0].toLocalFile())
             event.acceptProposedAction()
-
-
-def plain_tip(text):
-    """Tooltips auto-detect rich text (Qt::mightBeRichText); escape untrusted text so it renders literally."""
-    return '<p style="white-space:pre-wrap">' + html.escape(text).replace('\n', '<br>') + '</p>'
 
 
 def setting_int(settings, key: str, default: int, low: int, high: int) -> int:
@@ -606,7 +603,7 @@ class AcquisitionDialog(QDialog):
         for candidate, label in ((self.older, self.older_label), (self.newer, self.newer_label)):
             label.setText('—' if candidate is None else
                           f'{candidate.version or "?"} · {candidate.sha256[:16]}…')
-            label.setToolTip('' if candidate is None else plain_tip(f'{candidate.version or "?"}\n{candidate.sha256}'))
+            apply_text_tip(label, f'{candidate.version or "?"}\n{candidate.sha256}' if candidate else '', wrap=True)
         self.update_controls()
 
     def browse(self):
@@ -1274,16 +1271,18 @@ class ContextDialog(QDialog):
         self.setWindowTitle('Preview exact interpretation context')
         self.resize(900, 720)
         layout = QVBoxLayout(self)
+        payload, note = exact_text(context.payload)
         info = PlainLabel(f'{len(context.match_ids)} matches · {len(context.evidence)} evidence records · '
                       f'about {context.token_estimate:,} tokens\nDigest: {context.digest}\n'
-                      'Context is sent only after you select Send context. Model output is an unverified hypothesis.')
+                      'Context is sent only after you select Send context. '
+                      'Model output is an unverified hypothesis.' + (note and f'\nExact context: {note}'))
         info.setWordWrap(True)
         layout.addWidget(info)
         tabs = QTabWidget()
         for view, title, tip_id in [
-                (plain_view(context.payload), 'Exact context', 'context.exact_context'),
+                (plain_view(payload), 'Exact context', 'context.exact_context'),
                 (plain_view(system_prompt()), 'Exact system prompt', 'context.system_prompt'),
-                (plain_view('\n'.join(context.omitted) or 'No omitted records.'),
+                (plain_view(exact_text('\n'.join(context.omitted))[0] or 'No omitted records.'),
                  'Omitted / unavailable', 'context.omitted')]:
             apply_tooltip(view, tip_id)
             tabs.addTab(view, title)
@@ -1992,7 +1991,7 @@ class MainWindow(QMainWindow):
             for side in ['older', 'newer']:
                 artifact = next(a for a in project.artifacts if a.side == side)
                 self.side_labels[side].setText(f'{side.upper()} · {artifact.name}\nSHA-256 {artifact.sha256[:16]}…')
-                self.side_labels[side].setToolTip(plain_tip(f'{artifact.name}\nSHA-256 {artifact.sha256}\n{artifact.size:,} bytes'))
+                apply_text_tip(self.side_labels[side], f'{artifact.name}\nSHA-256 {artifact.sha256}\n{artifact.size:,} bytes', wrap=True)
         else:
             self.project_label.setText('Open a project or load the synthetic sample to begin.')
         self._load_enrichment()
@@ -2080,7 +2079,7 @@ class MainWindow(QMainWindow):
         old_lines = texts['older'].splitlines()
         new_lines = texts['newer'].splitlines()
         strategy = alignment_strategy(texts['older'], texts['newer'])
-        self.match_label.setToolTip(strategy)
+        apply_text_tip(self.match_label, strategy)
         if strategy != 'exact SequenceMatcher':
             self.match_label.setText(self.match_label.text() + ' · ' + strategy)
         self._line_maps = {'older': {}, 'newer': {}}

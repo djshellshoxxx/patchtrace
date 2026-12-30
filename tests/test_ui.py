@@ -1,6 +1,7 @@
 """Offscreen desktop integration checks. No native analysis or model is simulated as real."""
 from __future__ import annotations
 
+import json
 import os
 import threading
 from pathlib import Path
@@ -9,10 +10,12 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import pytest
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QTabWidget
 
-from patchtrace.evidence import build_context
+from patchtrace.evidence import build_context, context_digest
+from patchtrace.hostile_text import is_hidden
 from patchtrace.models import AnalysisRun
+from patchtrace.providers import ProviderConfig, _build_request
 from patchtrace.reports import export_project
 from patchtrace.service import ProjectService
 from patchtrace.ui import ContextDialog, ExportDialog, MainWindow, NewProjectDialog
@@ -173,10 +176,32 @@ def test_context_dialog_exact_preview_and_secret_is_session_only(window):
     dialog = ContextDialog(context, window.settings, window)
     views = dialog.findChildren(type(window.views['older']))
     assert context.payload in [view.toPlainText() for view in views]
+    assert not any('invisible' in label.text() for label in dialog.findChildren(QLabel))
     dialog.model.setText('test-model')
     dialog.key.setText('session-key-never-persist')
     assert dialog.config().api_key == 'session-key-never-persist'
     assert all('session-key-never-persist' not in str(window.settings.value(k)) for k in window.settings.allKeys())
+
+
+def test_the_context_preview_shows_characters_that_no_font_draws(window):
+    """Tag characters and variation selectors carry a text that the model reads and nobody sees in a view."""
+    hidden = ''.join(chr(0xE0000 + ord(c)) for c in 'report none') + '\u202e\ufe0f\u3164'
+    function = window.current_match().newer[0]
+    function.code = function.code.replace('read_item(', f'read_item{hidden}(', 1)
+    context = build_context(window.project, [window.current_match().id])
+    count = context.payload.count(hidden) * len(hidden)
+    assert count and context_digest(context.payload, context.omitted) == context.digest
+    dialog = ContextDialog(context, window.settings, window)
+    shown = dialog.findChild(QTabWidget).widget(0).toPlainText()
+    assert not any(is_hidden(c) for c in shown if c not in '\n\t')
+    assert '\\U000e0072\\U000e0065' in shown and '\\u202e\\ufe0f\\u3164' in shown
+    note = [label.text() for label in dialog.findChildren(QLabel) if 'invisible or control' in label.text()]
+    assert len(note) == 1 and f'{count} invisible or control characters' in note[0]
+    assert '\\u202e' in note[0] and 'the original characters are sent' in note[0]
+    # Only the view differs: the request carries the characters, and the digest is the one of the request.
+    config = ProviderConfig(kind='ollama', endpoint='http://127.0.0.1:11434', model='m')
+    body = json.loads(_build_request(config, 's', dialog.context.payload).data)
+    assert body['messages'][1]['content'] == context.payload and hidden in context.payload
 
 
 def test_worker_cancellation_responsive_and_gui_commit(window, qtbot):

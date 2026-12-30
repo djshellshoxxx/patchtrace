@@ -33,7 +33,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 
-from ..netutil import Cancelled, CapExceeded, DeadlineExceeded, TooManyAbandoned, interruptible, read_bounded
+from ..netutil import (
+    Cancelled,
+    CapExceeded,
+    DeadlineExceeded,
+    TooManyAbandoned,
+    declared_length,
+    interruptible,
+    read_bounded,
+)
 from .contracts import EnrichmentError
 
 CVE_PATTERN = re.compile(r'CVE-\d{4}-\d{4,19}', re.ASCII)  # ASCII digits only: \d alone also matches Unicode digits
@@ -74,7 +82,8 @@ def _check_url(url: str) -> None:
     except ValueError:
         raise EnrichmentError('PT-ENRICH-NETWORK', 'redirect to an invalid URL refused') from None
     if (parts.scheme != 'https' or parts.hostname not in ALLOWED_HOSTS or parts.port not in (None, 443)
-            or parts.username is not None or parts.password is not None):
+            or parts.username is not None or parts.password is not None
+            or any(ord(c) < 33 or ord(c) > 126 for c in url)):  # http.client cannot send any other character
         raise EnrichmentError('PT-ENRICH-NETWORK', 'URL outside the HTTPS provider allowlist refused')
 
 
@@ -170,6 +179,8 @@ def urllib_open(url: str, headers: Mapping[str, str], timeout: float):
         return _UrllibResponse(build_urllib_opener().open(request, timeout=timeout))
     except urllib.error.HTTPError as exc:
         return _UrllibResponse(exc)
+    except (ValueError, http.client.HTTPException):  # UnicodeEncodeError, InvalidURL: it echoes the URL
+        raise ConnectionError('invalid request') from None
     except urllib.error.URLError as exc:
         if isinstance(exc.reason, TimeoutError):
             raise TimeoutError('timed out') from None
@@ -433,13 +444,12 @@ def _attempt(url, headers, opener, cancel, clock, deadline, now) -> tuple[bytes,
                 raise _Retry(_retry_after(response.headers.get('Retry-After'), now()), 403)
             if status != 200:
                 raise EnrichmentError('PT-ENRICH-PROVIDER', f'provider returned HTTP {status}')
-            length = response.headers.get('Content-Length')
-            digits = length.strip() if length is not None else ''
-            if digits.isascii() and digits.isdigit() and (len(digits) > 12 or int(digits) > MAX_RESPONSE_BYTES):
+            declared = declared_length(response.headers)
+            if declared is not None and declared > MAX_RESPONSE_BYTES:
                 raise EnrichmentError('PT-ENRICH-LIMIT', 'provider response exceeds 4 MiB')
             try:
-                return read_bounded(response, MAX_RESPONSE_BYTES, deadline=deadline, clock=clock, cancel=cancel,
-                                    chunk=_CHUNK), url
+                body = read_bounded(response, MAX_RESPONSE_BYTES, deadline=deadline, clock=clock,
+                                    cancel=cancel, chunk=_CHUNK)
             except Cancelled:
                 raise EnrichmentError('PT-ENRICH-CANCEL', 'CVE fetch cancelled', recoverable=True) from None
             except DeadlineExceeded:
@@ -454,6 +464,10 @@ def _attempt(url, headers, opener, cancel, clock, deadline, now) -> tuple[bytes,
             except (OSError, http.client.HTTPException):
                 raise EnrichmentError('PT-ENRICH-NETWORK', 'connection failed while reading',
                                       recoverable=True) from None
+            if declared is not None and len(body) != declared:  # a failed transfer, not a malformed record
+                raise EnrichmentError('PT-ENRICH-NETWORK', 'the response does not have the size the server '
+                                      f'announced: {len(body)} of {declared} bytes arrived', recoverable=True)
+            return body, url
         finally:
             response.close()
     raise EnrichmentError('PT-ENRICH-NETWORK', 'too many redirects')

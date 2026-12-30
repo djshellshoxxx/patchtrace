@@ -181,6 +181,27 @@ def test_redirect_off_allowlist_refused(location):
     assert code(exc) == 'PT-ENRICH-NETWORK' and len(opener.calls) == 1
 
 
+@pytest.mark.parametrize('path', ['/r\u00e9sum\u00e9', '/a b', '/x\x7f', '/x\u202ey'],
+                         ids=['accent', 'space', 'delete', 'direction-override'])
+def test_a_redirect_to_an_address_outside_printable_ascii_is_one_typed_failure(path, monkeypatch):
+    """The production opener cannot encode such a URL: its UnicodeEncodeError lost all other answers."""
+    monkeypatch.setattr('socket.create_connection', lambda *_a, **_k: pytest.fail('a socket was opened'))
+    ids = ['CVE-2099-10001', 'CVE-2099-10002', 'CVE-2099-10003']
+    calls = []
+
+    def opener(url, headers, timeout):
+        calls.append(url)
+        if not url.isprintable() or not url.isascii() or ' ' in url:
+            return it.urllib_open(url, headers, timeout)
+        return Resp(302, headers={'Location': path}) if url.endswith(ids[1]) else Resp()
+    plan = it.plan_requests(ids, ('msrc',))
+    results, errors = it.fetch_all(plan, it.FetchConsent.for_plan(plan), opener=opener)
+    assert sorted(results) == [ids[0], ids[2]] and set(errors) == {(ids[1], 'msrc')}
+    failure = errors[(ids[1], 'msrc')]
+    assert failure.code == 'PT-ENRICH-NETWORK' and path not in str(failure)
+    assert len(calls) == 3  # refused before a request for the new address
+
+
 def test_redirect_limit():
     hop = {'Location': 'https://services.nvd.nist.gov/again'}
     opener = Opener(*[Resp(status=307, headers=hop) for _ in range(4)])
@@ -464,3 +485,16 @@ def test_malformed_redirect_location_is_typed_and_batch_survives():
                                    clock=clock, sleep=clock.sleep)
     assert set(results[CVE]) == {'nvd'}
     assert errors[(CVE, 'msrc')].code == 'PT-ENRICH-NETWORK' and '[x' not in str(errors[(CVE, 'msrc')])
+
+
+def test_a_cut_response_is_one_network_failure_and_the_batch_survives():
+    plan = it.plan_requests([CVE], ('msrc', 'nvd'))
+    clock = Clock()
+    cut = Resp(body=BODY[:5], headers={'Content-Length': str(len(BODY))})
+    chunked = Resp(headers={'Content-Length': '5', 'Transfer-Encoding': 'chunked'})
+    results, errors = it.fetch_all(plan, it.FetchConsent.for_plan(plan), opener=Opener(cut, chunked),
+                                   clock=clock, sleep=clock.sleep)
+    assert set(results[CVE]) == {'nvd'} and results[CVE]['nvd'].body == BODY
+    failure = errors[(CVE, 'msrc')]
+    assert failure.code == 'PT-ENRICH-NETWORK' and failure.recoverable
+    assert f'5 of {len(BODY)} bytes' in failure.message
