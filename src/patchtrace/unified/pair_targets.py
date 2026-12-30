@@ -122,9 +122,9 @@ class Functions:
         """Whether two references lead to one import or function, None when nothing shows it. They do not when
         both are known and differ, when something else stands in place of the one that is known, or when both
         functions have a real name and the names differ. A name that one build does not have says nothing, and
-        neither does one that both have: it is stored without its class and namespace, so several functions can
-        have it. The same code at both places is no difference in itself, whatever its names, unless the facts
-        have it `listed` as two callees."""
+        neither does one that both have: it is stored without its class and namespace, so several functions
+        can have it. The same code at both places is no difference in itself, whatever its names, unless the
+        facts have it `listed` as two callees."""
         if old is None or new is None:
             return None
         found = self.target('older', old), self.target('newer', new)
@@ -191,20 +191,21 @@ def is_call(view: FnView, index: int) -> bool:
 
 
 def is_place(view: FnView, index: int, value: Value) -> bool:
-    """Whether an address of a line is a place in the function itself. Its entry stands for the function, unless a
-    branch goes there."""
+    """Whether an address of a line is a place in the function itself. Its entry stands for the function,
+    unless a branch goes there."""
     return value in view.index_of and (value != view.rva or is_direct_branch(view.insns[index].flow))
 
 
 def callees(view: FnView, index: int) -> tuple[Value, ...]:
-    """The callees of a call, by key or address. None is an unknown one: the text of an indirect call does not say
-    what it reaches, and no function starts where a direct one leads."""
-    return tuple(call.rva if call.key is None else call.key for call in view.calls_at.get(view.insns[index].rva, ()))
+    """The callees of a call, by key or address. None is an unknown one: the text of an indirect call does not
+    say what it reaches, and no function starts where a direct one leads."""
+    calls = view.calls_at.get(view.insns[index].rva, ())
+    return tuple(call.rva if call.key is None else call.key for call in calls)
 
 
 def line_values(view: FnView, index: int) -> tuple[Value, ...]:
-    """The import keys and the addresses that one line refers to, None for a place in the function itself. For a call
-    that is its callee. Empty for a site with several callees, of which none is meant alone."""
+    """The import keys and the addresses that one line refers to, None for a place in the function itself. For
+    a call that is its callee. Empty for a site with several callees, of which none is meant alone."""
     if is_call(view, index):
         found = callees(view, index)
         return found if len(found) == 1 else ()
@@ -285,9 +286,9 @@ class References:
 
     `names`: a note by line, for each side. A line without a partner has one too when it refers to an address
     that both functions refer to and that stands for two things. `calls`: the pairs of calls with a callee that
-    C4 lists as gone and one that it lists as new, in the words of `callee_text`. `unknown`: the other pairs without
-    a name that read the same and of which a line refers to a function, while nothing says that both lines refer to
-    the same one."""
+    C4 lists as gone and one that it lists as new, in the words of `callee_text`. `unknown`: the other pairs
+    that read the same and have no name, while one of their lines refers to a function and nothing says that
+    both refer to the same one."""
 
     def __init__(self, views: tuple[FnView, FnView], pairs: Iterable[tuple[int, int]], deltas: Iterable[Delta],
                  functions: Functions) -> None:
@@ -342,11 +343,12 @@ class References:
 
     def _is_open(self, views: tuple[FnView, FnView], lines: tuple[int, int],
                  values: tuple[tuple[Value, ...], tuple[Value, ...]]) -> bool:
-        """Whether one of two lines refers to a function while nothing says that both refer to the same one."""
+        """Whether one of two lines refers to a function, and nothing says that both refer to the same one."""
         calls = [is_call(view, index) for view, index in zip(views, lines, strict=True)]
         if not any(calls):
-            return any(any(map(self._functions.is_entry, _SIDES, pair)) and self._functions.same(*pair) is not True
-                       for pair in zip(*values, strict=False))
+            functions = [pair for pair in zip(*values, strict=False)
+                         if any(map(self._functions.is_entry, _SIDES, pair))]
+            return any(self._functions.same(*pair) is not True for pair in functions)
         olds, news = (callees(view, index) if call else own
                       for view, index, call, own in zip(views, lines, calls, values, strict=True))
         return (any(isinstance(value, str) or self._functions.is_entry(side, value)
