@@ -7,12 +7,13 @@ Identity is the value hash alone; offsets, RVAs and labels never take part in co
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import struct
 import sys
 from array import array
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import get_args
 
 from .contracts import Encoding, StringBasis, StringsError, StringType
@@ -229,3 +230,48 @@ def _check_row(row: StringRow) -> None:
     for value in (row.length, row.offset, row.rva, row.fn_rva, row.site):
         if not 0 <= value <= NONE_U32:
             raise _fail('value does not fit 32 bits')
+
+
+def wide_overlaps(table: StringTable) -> dict[bytes, StringRow]:
+    """value hash -> the row without its first letter, for each wide static row that starts on the last letter and NUL
+    of an ASCII static row. The scan (like FLOSS and GNU strings) reads those two bytes as one more wide character."""
+    ends: dict[int, str] = {}
+    wide: list[StringRow] = []
+    static = TYPES.index('static')
+    for row in table:
+        if row.type != static or row.offset == NONE_U32 or not row.display:
+            continue
+        if ENCODINGS[row.encoding] == 'ASCII':
+            if len(row.display) >= row.length:  # a cut display has lost its last letter
+                ends[row.offset + row.length - 1] = row.display[-1]
+        elif ENCODINGS[row.encoding] == 'UTF-16LE':
+            wide.append(row)
+    out = {}
+    for row in wide:
+        if ends.get(row.offset) != row.display[0] or len(row.display) != row.length:
+            continue
+        if hashlib.sha256(row.display.encode('utf-8', 'surrogatepass')).digest() != row.value_sha256:
+            continue
+        text = row.display[1:]
+        out[row.value_sha256] = replace(
+            row, value_sha256=hashlib.sha256(text.encode('utf-8', 'surrogatepass')).digest(), display=text,
+            length=row.length - 1, offset=row.offset + 2, rva=row.rva if row.rva == NONE_U32 else row.rva + 2)
+    return out
+
+
+def align_wide_overlaps(older: StringTable, newer: StringTable) -> tuple[StringTable, StringTable, int]:
+    """The two tables for one comparison: an overlapped wide row is read without its first letter when only that
+    reading is also in the other build. The third value counts the rows read that way; stored evidence is untouched."""
+    tables = older, newer
+    found = [wide_overlaps(table) for table in tables]
+    wide = ENCODINGS.index('UTF-16LE')
+    values = [{row.value_sha256 for row in table if row.encoding == wide} for table in tables]
+    out, count = [], 0
+    for side, table in enumerate(tables):
+        other = 1 - side
+        there = values[other] | {row.value_sha256 for row in found[other].values()}
+        swap = {sha: row for sha, row in found[side].items() if sha not in values[other] and row.value_sha256 in there}
+        rows = [swap.get(row.value_sha256, row) if row.encoding == wide else row for row in table] if swap else None
+        count += len(swap)
+        out.append(StringTable.from_rows(table.basis, rows) if swap else table)
+    return out[0], out[1], count

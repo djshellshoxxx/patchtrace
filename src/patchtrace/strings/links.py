@@ -20,7 +20,7 @@ from ..normalization import raw_orientation
 from . import clit
 from .contracts import FunctionRef, Side, StringLink, StringsError
 from .limits import MAX_CHANGE_LINKS, MAX_GHIDRIFF_STRINGS, NONE_U32
-from .table import ENCODINGS, TYPES, StringRow, StringTable
+from .table import ENCODINGS, TYPES, StringRow, StringTable, wide_overlaps
 
 MAX_RAW_BYTES = 100 * 1024 * 1024  # same bound as the Ghidriff raw loader
 MAX_CALLING = 64
@@ -363,10 +363,14 @@ def _link_literals(side: Side, table: StringTable, functions: SideFunctions, pai
                     digest = hashlib.sha256(segment.text.encode('utf-8', 'surrogatepass')).digest()
                     exact.setdefault((literal.wide, digest), []).append(_Hit(record, literal.line, False))
     if exact:
+        trimmed = wide_overlaps(table)
         for row in table:
-            for hit in exact.get((row.encoding == _WIDE, row.value_sha256), ()):
-                found.setdefault(_row_key(side, row), []).append(_literal_link(side, hit, 'exact', functions,
-                                                                               pairing, group))
+            hits = [(hit, 'exact') for hit in exact.get((row.encoding == _WIDE, row.value_sha256), ())]
+            if row.encoding == _WIDE and row.value_sha256 in trimmed:  # the literal is the value after that letter
+                hits += [(hit, 'contains') for hit in exact.get((True, trimmed[row.value_sha256].value_sha256), ())]
+            for hit, join in hits:
+                found.setdefault(_row_key(side, row), []).append(_literal_link(side, hit, join, functions, pairing,
+                                                                               group))
     if prefixes:
         _link_prefixes(side, table, prefixes, functions, pairing, group, found)
     return [f'literal scan of {name} stopped at its limit' for name in capped]

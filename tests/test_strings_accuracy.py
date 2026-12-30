@@ -1,12 +1,17 @@
 """Accuracy of string changes: complete function sets, honest one-sided claims and edit pairs (WB3 s7)."""
 from __future__ import annotations
 
-from test_strings_delta import sha, table
+import pytest
+from test_strings_basis import basis
+from test_strings_delta import sha, table, with_basis
 from test_strings_links import GROUP, project, record
 
+from patchtrace.intelligence.contracts import Anchor, AnchorSet
+from patchtrace.strings.anchors import attach_anchors
 from patchtrace.strings.delta import compute_delta
 from patchtrace.strings.edits import Candidate, pair_edits
 from patchtrace.strings.links import link_strings
+from patchtrace.strings.table import StringRow, align_wide_overlaps
 from patchtrace.strings.view_model import StringsFilter, apply_filter, build_rows
 
 
@@ -161,3 +166,50 @@ def test_an_escaped_percent_sign_is_not_a_specifier():
 def test_a_name_that_ends_a_longer_name_keeps_its_one_sided_claim():
     result = compute_delta(table('older', ['GetValue']), table('newer', ['TlsGetValue']), pairing=project([], [])[1])
     assert only(result, 'GetValue').status == 'only-older'
+
+
+# ---- a wide string read with the last letter of the ASCII string before it -------------------------------------
+
+def after_ascii(side, ascii_text, wide_text):
+    """The layout of `struct {char a[8]; wchar_t w[...]}`: the ASCII string's last letter and NUL read as one unit."""
+    start = 0x600
+    seen = ascii_text[-1] + wide_text
+    return with_basis([StringRow(sha(ascii_text), 0, 0, len(ascii_text), offset=start, rva=0x2000, display=ascii_text),
+                       StringRow(sha(seen), 0, 1, len(seen), offset=start + len(ascii_text) - 1,
+                                 rva=0x2000 + len(ascii_text) - 1, display=seen)], basis(side))
+
+
+def test_wide_text_behind_a_changed_ascii_string_is_not_added_and_removed():
+    older, newer, count = align_wide_overlaps(after_ascii('older', 'level_a', 'Unchanged wide text'),
+                                              after_ascii('newer', 'level_b', 'Unchanged wide text'))
+    result = compute_delta(older, newer, pairing=project([], [])[1])
+    assert count == 2 and {c.display for c in result.changes} == {'level_a', 'level_b'}
+
+
+def test_a_wide_string_that_really_differs_is_left_alone():
+    older, newer, count = align_wide_overlaps(after_ascii('older', 'level_a', 'first wide text'),
+                                              after_ascii('newer', 'level_b', 'other words'))
+    assert count == 0 and {'afirst wide text', 'bother words'} <= {r.display for t in (older, newer) for r in t}
+
+
+def test_wide_text_behind_an_ascii_string_still_links_to_its_literal():
+    table_ = after_ascii('newer', 'level_b', 'Unchanged wide text')
+    fn = [record('newer', 'f', 'void f(void) { g(L"Unchanged wide text"); }')]
+    _, pairing, functions = project([record('older', 'f')], fn)
+    result = link_strings({'newer': table_}, pairing=pairing, functions=functions, ghidra_group=GROUP)
+    assert result.links[('newer', sha('bUnchanged wide text'))][0].join == 'contains'
+
+
+# ---- advisory anchors read each build's own text ---------------------------------------------------------------
+
+@pytest.mark.parametrize('phrase, presence', [('rejected by policy', (False, True)), ('request rejected', (True, True)),
+                                              ('old wording only', (True, False))])
+def test_anchor_presence_is_read_from_each_builds_own_text(phrase, presence):
+    before = 'request rejected, old wording only' if phrase == 'old wording only' else 'request rejected'
+    result, _ = linked_delta([before], ['request rejected by policy'], {'f': [before]},
+                             {'f': ['request rejected by policy']})
+    anchor = Anchor(anchor_id='a' * 64, kind='string', value=phrase, source='csaf-note', quality='explicit', label=phrase)
+    (hit,) = attach_anchors(result, AnchorSet(cve='CVE-2026-0001', anchors=(anchor,)),
+                            older_texts={result.changes[0].edit.of: before}).anchors.hits
+    assert (hit.presence_older, hit.presence_newer) == presence
+    assert {link.function.side for link in hit.links} == {s for s, on in zip(('older', 'newer'), presence, strict=True) if on}

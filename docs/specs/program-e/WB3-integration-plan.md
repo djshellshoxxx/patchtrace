@@ -363,6 +363,14 @@ Native Windows screen-reader acceptance remains separate.
 - **Look-alikes and edits.** A difference of letter case alone is not a look-alike; it is an ordinary edit and
   pairs only inside a matched function. Two values that are both linked and share no matched function are
   never paired, look-alike or not. `%%` is not a format specifier.
+- **Wide string behind an ASCII string.** The last letter and NUL of an ASCII string also read as the first
+  wide character of a directly following UTF-16LE string (FLOSS and GNU strings read it so, and the scan keeps
+  that parity). For one comparison such a row is read without that character when only that reading is in the
+  other build, with a note that counts them; a code literal equal to that reading links with join `contains`.
+  Stored evidence and `strings scan` are unchanged.
+- **Anchors.** Each build's own text is matched (the older text of an edited row too), `presence_older` and
+  `presence_newer` say which matched, and only links of those builds are carried. Only listed (changed or
+  linked) strings are searched, and the result notes say that unchanged ones are not.
 - Deltas are recomputed and never stored; `DELTA_VERSION` is 2.
 
 ## 9. Slice plan (each merges alone; exclusive files; no Opus: no demonstrated hard blocker, and the security-sensitive process code already exists)
