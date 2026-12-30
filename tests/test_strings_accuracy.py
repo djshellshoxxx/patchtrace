@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -652,8 +653,29 @@ def first_letters(older, newer, after=None, **kwargs):
 
 def test_a_case_change_of_the_first_letter_keeps_its_claim():
     shown, result = first_letters(alone('older', 'settings'), alone('newer', 'Settings'))
-    assert not any('first-letter' in c.reasons or c.notes for c in result.changes)
-    assert 'indeterminate' not in shown.values() and shown
+    assert shown == {'settings': 'only-older', 'Settings': 'only-newer'}
+    notes = {c.display: c.notes for c in result.changes}
+    for text, other in (('settings', 'newer'), ('Settings', 'older')):
+        assert notes[text] == (f'Only the case of the first letter differs from a wide string in the {other} build. '
+                               'That letter can also be a one-letter text stored before the rest of the string.',)
+    assert all('first-letter' in c.reasons for c in result.changes)
+
+
+def test_an_edited_case_change_still_says_the_letter_may_not_belong_to_it():
+    older = alone('older', 'details of job')
+    newer = alone('newer', 'Details of job')
+    fns = {side: [record(side, 'f', f'void f(void) {{ g(L"{text}"); }}')]
+           for side, text in (('older', 'details of job'), ('newer', 'Details of job'))}
+    _, pairing, functions = project(fns['older'], fns['newer'])
+    links = link_strings({'older': older, 'newer': newer}, pairing=pairing, functions=functions, ghidra_group=GROUP)
+    links = replace(links, code=None)  # as for a link from a reference: the code does not show where the text starts
+    result = compute_delta(older, newer, pairing=pairing, links=links, after_text={'older': set(), 'newer': set()})
+    (change,) = result.changes
+    assert change.status == 'edited' and 'first-letter' in change.reasons
+    assert change.notes == tuple(
+        f'The {half} text of this edit differs from a wide string in the {other} build only in the case of its '
+        'first letter. That letter can also be a one-letter text stored before the rest of the string.'
+        for half, other in (('older', 'newer'), ('newer', 'older')))
 
 
 @pytest.mark.parametrize('how', ['other letter', 'printable before older', 'printable before newer', 'unknown bytes',
@@ -677,8 +699,16 @@ def test_a_first_letter_stays_unclaimed_without_that_evidence(how):
         assert shown[newer[0]] == 'indeterminate'
 
 
-def test_a_case_change_stays_unclaimed_when_code_uses_the_shorter_text():
-    fns = {side: [record(side, 'f', 'void f(void) { g(L"ettings"); }')] for side in ('older', 'newer')}
+def test_a_case_change_stays_unclaimed_when_the_other_letter_row_has_text_before_it():
+    newer = alone('newer', 'Settings', 'xettings')
+    shown, _ = first_letters(alone('older', 'settings'), newer, {'older': set(), 'newer': {0x642}})
+    assert shown['settings'] == 'indeterminate'
+
+
+@pytest.mark.parametrize('holder', ['older', 'newer'])
+def test_a_case_change_stays_unclaimed_when_code_uses_the_shorter_text(holder):
+    fns = {side: [record(side, 'f', 'void f(void) { g(L"ettings"); }' if side == holder else 'void f(void) { }')]
+           for side in ('older', 'newer')}
     _, pairing, functions = project(fns['older'], fns['newer'])
     both = {'older': alone('older', 'settings'), 'newer': alone('newer', 'Settings')}
     links = link_strings(both, pairing=pairing, functions=functions, ghidra_group=GROUP)

@@ -56,6 +56,7 @@ class _Entry:
     elsewhere: str | None = None  # `inside-longer` or `first-letter`: the other build may hold the text
     in_word: bool = False  # `inside-longer`, and every longer text found only ends a longer name with it
     held: tuple[tuple[Side, bool], ...] = ()  # edited rows: (half that the other build holds, in_word)
+    recased: tuple[Side, ...] = ()  # claimed, but the other build's wide string differs in the first letter's case
 
 
 def _group(table: StringTable, verdict: BasisVerdict) -> tuple[Groups, int]:
@@ -106,7 +107,7 @@ def _pair_edits(entries: Sequence[_Entry], links: LinkResult) -> tuple[dict[byte
         halves: tuple[tuple[Side, _Entry], ...] = (('older', old), ('newer', new))
         held = tuple((side, half.in_word) for side, half in halves if half.elsewhere)
         merged[pair.older] = merged[pair.newer] = _Entry(
-            pair.newer, old.older, new.newer, 'edited', edit_of=pair, held=held,
+            pair.newer, old.older, new.newer, 'edited', edit_of=pair, held=held, recased=old.recased + new.recased,
             elsewhere='inside-longer' if held else None)
     return merged, result.notes
 
@@ -208,7 +209,7 @@ def _mark_first_letters(entries: Sequence[_Entry], groups: Mapping[str, Groups],
     Resource strings are stored with a length, not after other text, so they keep their first letter. So does a row
     with no printable byte before it (`after_text`) whose build also holds the shorter text on a row of its own.
     A change of the first letter's case keeps its claims when neither build has a printable byte before the row,
-    and the shorter text has no row of its own there and is in neither build's code."""
+    and the shorter text has no row of its own there and is in neither build's code; the rows are noted."""
     plain: dict[str, set[bytes]] = {'older': set(), 'newer': set()}
     short: dict[str, set[bytes]] = {'older': set(), 'newer': set()}
     own: dict[tuple[str, bytes], tuple[bytes, str]] = {}  # (shorter value, first letter)
@@ -250,10 +251,23 @@ def _mark_first_letters(entries: Sequence[_Entry], groups: Mapping[str, Groups],
         if code is not None and code.holds(True, entry.sha):
             continue
         cut_value, letter = own.get((side, entry.sha), (None, ''))
-        if (cut_value is not None and (cut_value in plain[other] or cut_value in short[other])
-                and not case_change(side, other, cut_value, letter)
-                or entry.sha in plain[side] and entry.sha in short[other]):
+        partly = cut_value is not None and (cut_value in plain[other] or cut_value in short[other])
+        recased = partly and case_change(side, other, cut_value, letter)
+        if partly and not recased or entry.sha in plain[side] and entry.sha in short[other]:
             entry.status, entry.elsewhere = 'indeterminate', 'first-letter'
+        elif recased:
+            entry.recased = (side,)
+
+
+def _recased_notes(entry: _Entry) -> list[str]:
+    notes = []
+    for half in entry.recased:
+        other = 'newer' if half == 'older' else 'older'
+        said = (f'The {half} text of this edit differs from a wide string in the {other} build only in the case of '
+                'its first letter.' if entry.edit_of else
+                f'Only the case of the first letter differs from a wide string in the {other} build.')
+        notes.append(f'{said} That letter can also be a one-letter text stored before the rest of the string.')
+    return notes
 
 
 def _notes(entry: _Entry) -> list[str]:
@@ -293,8 +307,9 @@ def _change(entry: _Entry, links: LinkResult, contexts: Mapping[Side, CueContext
     listed, unlisted = display_links(before, after)
     emulation = any(r.type in _EMULATION for r in rows) and entry.status != 'both'
     tier, reasons = rank.review_tier(entry.status, cues, found, emulation=emulation, lookalike=lookalike,
-                                     format_spec=bool(pair and pair.format_spec), elsewhere=entry.elsewhere)
-    notes = [*([EMULATION_NOTE] if emulation else []), *_notes(entry)]
+                                     format_spec=bool(pair and pair.format_spec), elsewhere=entry.elsewhere,
+                                     recased=bool(entry.recased))
+    notes = [*([EMULATION_NOTE] if emulation else []), *_notes(entry), *_recased_notes(entry)]
     edit = EditRef(of=pair.older.hex(), kind=pair.kind) if pair else None
     ident = domain_id('strings.change', 1, {'value': entry.sha.hex(), 'of': pair.older.hex() if pair else None})
     return StringChange(

@@ -392,7 +392,10 @@ Native Windows screen-reader acceptance remains separate.
   holds the shorter text on a row of its own (resource strings are stored with a length, so they are never
   read this way). A change of the first letter's case alone (`settings` to `Settings`) keeps its claims when
   neither build has a printable byte before the row (checked bytes), the other build has no row of its own for
-  the shorter text, and no build's code holds it. Stored evidence and `strings scan` are unchanged.
+  the shorter text, and no build's code holds it. Such a row has reason `first-letter` and a note that only the
+  case of the first letter differs, because that letter can also be a one-letter text stored before the rest
+  (an edited row says which text). Limit: where it is one (a changed key before an unchanged label), the
+  one-sided claim is wrong. Stored evidence and `strings scan` are unchanged.
 - **Anchors.** Each build's own text is matched (the older text of an edited row too), `presence_older` and
   `presence_newer` say which matched, and only links of those builds are carried. Only listed (changed or
   linked) strings are searched, and the result notes say that unchanged ones are not.

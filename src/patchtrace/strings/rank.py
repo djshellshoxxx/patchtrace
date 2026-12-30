@@ -21,12 +21,15 @@ _OLDER_TEXT = frozenset({'message', 'format', 'path', 'registry'})
 
 def review_tier(status: str, cues: Collection[Cue], links: Sequence[StringLink], *, emulation: bool = False,
                 lookalike: bool = False, format_spec: bool = False,
-                elsewhere: str | None = None) -> tuple[int, tuple[str, ...]]:
+                elsewhere: str | None = None, recased: bool = False) -> tuple[int, tuple[str, ...]]:
     """`(tier, reasons)` for a change that is not an unchanged string. Reasons are ids from `REASONS`. `elsewhere`
-    (`inside-longer` or `first-letter`) says why the other build may hold the text; it is a reason at every tier."""
+    (`inside-longer` or `first-letter`) says why the other build may hold the text; it is a reason at every tier.
+    `recased` adds `first-letter` to a row whose claim stands (only the first letter's case differs)."""
     tier, reasons = _tier(status, cues, links, emulation, lookalike, format_spec)
     if elsewhere and status != 'both':
         reasons = (elsewhere, *(r for r in reasons if r != 'not-established'))
+    if recased:
+        reasons = ('first-letter', *reasons)
     return tier, reasons
 
 
