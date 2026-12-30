@@ -21,6 +21,11 @@ def _safe_key(text: str) -> str:
     return text.encode('utf-8', 'backslashreplace').decode('utf-8')
 
 
+def node_label(label: str) -> str:
+    """The text by which a graph knows a raw name."""
+    return sanitize(_safe_key(label))
+
+
 @dataclass(frozen=True)
 class _Hit:
     kind: NodeKind
@@ -133,7 +138,7 @@ class Resolver:
         entry = hit.entry
         return GraphNode(
             id=domain_id('callgraph-node', 1, identity), side=self._side, kind=hit.kind,
-            label=sanitize(_safe_key(label)), via=hit.via, tier=hit.tier,
+            label=node_label(label), via=hit.via, tier=hit.tier,
             function_id=entry.function_id if entry else None, match_id=entry.match_id if entry else None,
             address=hit.address, flags=hit.flags,
             candidates=tuple(sanitize(_safe_key(c), 128) for c in hit.candidates), reason=hit.reason)

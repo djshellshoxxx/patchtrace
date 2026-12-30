@@ -12,6 +12,7 @@ from .contracts_delta import MAX_CHANGES, ApiHintPort, CallDelta, CalleeChange, 
 from .limits import CANCEL_CLAIM_INTERVAL, CancelCheck, GraphError
 from .noise import DEFAULT_HUBS, HubRegistry, hub_flags
 from .project_input import SHARED_NAME, Entry
+from .resolver import node_label
 from .snapshot import CallSnapshot
 from .text import sanitize
 
@@ -56,7 +57,7 @@ def lookup(snap: CallSnapshot, side: Side, label: str, caller: str | None = None
     several functions can have may have two nodes: the one of its record, or the other one when `caller` is not tied
     to the record."""
     graph = snap.side(side)
-    positions = graph.by_label.get(sanitize(label.encode('utf-8', 'backslashreplace').decode('utf-8')), ())
+    positions = graph.by_label.get(node_label(label), ())
     if len(positions) > 1 and snap.pairs.names.has(side, label):
         tied = caller is None or snap.pairs.names.ties_callee(side, label, caller)
         positions = tuple(p for p in positions if (graph.nodes[p].kind != 'ambiguous') == tied)

@@ -190,7 +190,7 @@ def test_status_keeps_hostile_error_text_plain_and_bounded():
 def test_footer_and_state_copy_exact():
     assert vm.STATE_TEXT['E0'] == 'Open a project to explore calls.'
     assert vm.FOOTER.endswith('Missing is unknown, not removed.')
-    assert set(vm.STATE_TEXT) == {f'E{i}' for i in range(20)} - {'E3'}  # the card defines no E3 text
+    assert set(vm.STATE_TEXT) == {f'E{i}' for i in range(22)} - {'E3'}  # the card defines no E3 text
 
 
 def test_entry_and_call_site_text():

@@ -50,6 +50,8 @@ STATE_TEXT: dict[str, str] = {
     'E18': 'Showing {n} of {m} changed functions; the Changes table is capped.',
     'E19': ('Call-list entries that name this function for the chosen Direction were not read: the call graph stops at '
             f'{MAX_CLAIMS:,} entries, older side first, and this project has more.'),
+    'E20': 'The selected entry has a function in the newer build only. Set Side to Newer to see its stored calls.',
+    'E21': 'The selected entry has a function in the older build only. Set Side to Older to see its stored calls.',
 }
 NARROW_ADVICE = 'Narrow the depth or choose another focus.'
 PROJECT_CAP_TEXT = f'The call graph stops at {MAX_CLAIMS:,} call-list entries, and this project has more.'
@@ -72,7 +74,7 @@ DELTA_STATE_TEXT = {'compared': 'Compared', 'one-sided': 'Listed on one side onl
 ADDED, REMOVED = frozenset({'added-call', 'call-to-new-function'}), frozenset({'removed-call', 'callee-deleted'})
 
 PanelFlag = Literal['no-project', 'no-comparison', 'loading', 'cancelled', 'failed', 'stale', 'not-in-set',
-                    'no-lists', 'all-hidden', 'no-callers', 'no-callees', 'not-tied', 'not-read', 'too-large',
+                    'newer-only', 'older-only', 'no-lists', 'all-hidden', 'no-callers', 'no-callees', 'not-tied', 'not-read', 'too-large',
                     'capped', 'raw-missing', 'raw-absent', 'no-instruction-data']
 # Why a finished query has no neighbour to show; at most one is set.
 EMPTY_FLAGS: frozenset[PanelFlag] = frozenset(
@@ -98,7 +100,8 @@ class PanelState:
 # First flag present wins as the headline; the rest are appended as notes in this order.
 _HEADLINES: tuple[tuple[PanelFlag, str], ...] = (
     ('no-project', 'E0'), ('no-comparison', 'E1'), ('loading', 'E2'), ('cancelled', 'E8'), ('failed', 'E9'),
-    ('stale', 'E10'), ('not-in-set', 'E4'), ('no-lists', 'E5'), ('all-hidden', 'E14'), ('no-callers', 'E15'),
+    ('stale', 'E10'), ('not-in-set', 'E4'), ('newer-only', 'E20'),
+    ('older-only', 'E21'), ('no-lists', 'E5'), ('all-hidden', 'E14'), ('no-callers', 'E15'),
     ('no-callees', 'E16'), ('not-tied', 'E17'), ('not-read', 'E19'), ('too-large', 'E11'), ('capped', 'E7'))
 _NOTES: tuple[tuple[PanelFlag, str], ...] = (('raw-missing', 'E6'), ('raw-absent', 'E13'),
                                               ('no-instruction-data', 'E12'))

@@ -7,6 +7,7 @@ from ..enrichment.identity import domain_id
 from .contracts import GraphEdge, GraphNode, GraphView, MoreMarker, Pairing, Side
 from .limits import CANCEL_POP_INTERVAL, CancelCheck, GraphError
 from .project_input import Entry
+from .resolver import node_label
 from .snapshot import CallSnapshot, SideGraph
 from .text import sanitize
 
@@ -22,7 +23,7 @@ QueryDirection = Literal['out', 'in', 'both']
 def find_node(snap: CallSnapshot, side: Side, label: str) -> GraphNode:
     """Exact label lookup; never a fuzzy or first-wins fallback."""
     graph = snap.side(side)
-    positions = graph.by_label.get(sanitize(label), ())
+    positions = graph.by_label.get(node_label(label), ())
     if not positions:
         raise GraphError('PT-GRAPH-INPUT', f'no {side} function labelled {sanitize(label, 80)!r} in the call graph')
     if len(positions) > 1:
@@ -35,7 +36,7 @@ def named_nodes(snap: CallSnapshot, side: Side, label: str) -> list[GraphNode]:
     """Every node of an exact label: the one of its record first, then the one of calls that could not be tied to that
     record (`SharedNames`). Any other shared label is an error, as in `find_node`."""
     graph = snap.side(side)
-    nodes = [graph.nodes[p] for p in graph.by_label.get(sanitize(label), ())]
+    nodes = [graph.nodes[p] for p in graph.by_label.get(node_label(label), ())]
     if len(nodes) == 2 and snap.pairs.names.has(side, label):
         return sorted(nodes, key=lambda n: n.kind == 'ambiguous')
     return [find_node(snap, side, label)]
