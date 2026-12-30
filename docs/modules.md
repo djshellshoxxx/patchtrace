@@ -8,6 +8,12 @@
 - `unified/facts/samecode.py` (new, pure): `SameCode` compares two functions that no row pairs, with everything that they lead to
   (`Side`, `Unwinding`; at most `MAX_NESTED` steps deep, `MAX_WORK` per run, `MAX_HELD` characters of documents).
   `05-fusion-and-noise.md` s2.5; `tests/test_unified_same_code.py`.
+- `unified/ir/switches.py` (new, pure): the jump tables of computed jumps, read from the image with evidence from the analysed code
+  (`Switch.tables`, `Switch.sure`, `settle`); `unified/ir/index_bound.py` (new, pure): how many cases the code in front of the jump
+  allows (`Walk`). `BlockRow.tables` and `BlockRow.sure` hold them, and `facts/layout.py` compares them entry by entry.
+  `03-extraction.md` s12.10; ingest revision 9. `tests/test_unified_switch_*.py`.
+- `datamap.references` lists the entries of the jump tables too, so two look-alike functions that differ only in the order of their
+  cases are not taken for the same code (`05-fusion-and-noise.md` s2.5, s2.7).
 - `unified/facts/eh.py`: EH-EQ 3 compares these tables and the filters of scope records; `eh_evidence` gives the reason (`REASONS`,
   sentences in `read_text.EH_REASON_TEXT`) why it is unknown. `tests/test_unified_eh_reasons.py`, `tests/test_unified_layout_eh.py`.
 - `unified/facts/fnview.py`: `Places` and `spans`, where an address lies in a function of several parts; datamap 6 uses them, and

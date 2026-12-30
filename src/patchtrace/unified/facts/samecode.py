@@ -4,8 +4,8 @@ Cleanups, handlers, filters and the destructors that they call look alike, so th
 unpaired or pairs them crosswise, above all in an image without symbols. `SameCode` compares two such
 functions themselves, also when they are equal to the last byte. No other row shows a change behind them, so
 the comparison is as strict as COS-ADDR/1: the same code (`h1`) with every instruction at the same place, the
-same edges, the same entry, the same strings, everything that it refers to corresponds, and EH-EQ holds. What
-it calls, and what its own exception data name, corresponds when the matched rows say so, or when it passes
+same edges, the same entry, the same strings, everything that it refers to corresponds, case by case in the
+tables of a `switch`, and EH-EQ holds. What it calls, and what its own exception data name, corresponds when the matched rows say so, or when it passes
 this same comparison, at most `MAX_NESTED` steps below the function that is asked about: a longer chain, or a
 cycle, is no proof."""
 from __future__ import annotations
@@ -16,7 +16,17 @@ from typing import NamedTuple
 from ..ir import schema
 from ..ir.ins import Insn
 from ..ir.reader import IrReader, RefRow
-from .datamap import CONFLICT, MAPPED, MAX_THUNK_DEPTH, UNMAPPED, TargetMap, Voter, references
+from .datamap import (
+    CASE,
+    CONFLICT,
+    MAPPED,
+    MAX_THUNK_DEPTH,
+    NO_ADDRESS,
+    UNMAPPED,
+    TargetMap,
+    Voter,
+    references,
+)
 from .fnview import Places, spans
 
 MAX_NESTED = 4
@@ -215,8 +225,8 @@ class SameCode:
             return _Function(UNMAPPED)
         states, inside, calls = {MAPPED if one.strings == other.strings else CONFLICT}, set(), set()
         for a, b in zip(one.refs, other.refs, strict=True):
-            if a.kind == 'stack':
-                continue                        # no address: the masked body compares it
+            if a.kind in NO_ADDRESS:
+                continue
             if a.kind == 'import':
                 known = a.import_key is not None and b.import_key is not None
                 states.add(UNMAPPED if not known else MAPPED if a.import_key == b.import_key else CONFLICT)
@@ -230,6 +240,8 @@ class SameCode:
                 inside.add((a.target, b.target))
             else:
                 judged = self.judge(a.target, b.target, (t, u))
+                if judged == CONFLICT and a.opi <= CASE:
+                    judged = UNMAPPED           # what follows the certain cases of a table can be other data
                 states.add(judged) if isinstance(judged, str) else calls.add(judged)
         state = _joined(states)
         unwinding = self._unwound(one.side, other.side) if state == MAPPED else None
@@ -243,12 +255,15 @@ class SameCode:
         return reader, reader.functions.rva_to_fid[rva]
 
     def _body(self, name: str, rva: int) -> _Body | None:
-        """None when ingest did not find every address of the function in its bytes: `h1` does not leave them out."""
+        """None when ingest did not find every address of the function in its bytes, because `h1` does not leave
+        them out, or when the cases of a jump are not known."""
         reader, fid = self._row(name, rva)
         if (reader.functions.get('flags', fid) or 0) & schema.FN_FLAGS['mask-unlocated']:
             return None
         insns, blocks, strings = reader.instructions(fid), reader.blocks(fid), reader.strings(fid)
-        refs = references(reader, fid, insns)
+        refs = references(reader, fid, insns, blocks)
+        if refs is None:
+            return None
         self._spend(len(insns) + sum(1 + len(block.succ) for block in blocks) + len(strings) + len(refs))
         side = self._side(name, rva, insns)
         at = side.places.at

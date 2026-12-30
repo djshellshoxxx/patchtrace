@@ -216,7 +216,7 @@ class StubReader:
     def strings(self, fid):
         return []
 
-    instructions = calls = strings
+    instructions = calls = blocks = strings
 
 
 OLD_DATA = (0x3000, 0x3040, 0x3080, 0x30c0)

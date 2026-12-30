@@ -54,15 +54,18 @@ from collections.abc import Iterable, Mapping, Sequence, Set
 from copy import copy
 
 from ..ir import schema
+from ..ir.features import F_COMPUTED, F_JUMP
 from ..ir.ins import Insn
 from ..ir.operands import VK_ADDRESS
-from ..ir.reader import IrReader, RefRow
+from ..ir.reader import BlockRow, IrReader, RefRow
 from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
 from .fnview import FnView, Places, spans
 
 MAPPED, UNMAPPED, CONFLICT, STRING = 'mapped', 'unmapped', 'conflict', 'string'
 DENIED = 'denied'            # while look-alike pairs are checked: more readers of the datum say otherwise
 KIND_THUNK = 1
+NO_ADDRESS = frozenset({'stack', 'gap'})    # kinds of `references` that the masked body or the kind itself compares
+CASE = -2                                   # `opi` of a case in the first table of a jump, one less in each further one
 MAX_THUNK_DEPTH = 4
 MAX_SAME_CODE_ROUNDS = 8     # look-alike pairs proven through look-alike callees, one call level per round
 
@@ -84,10 +87,31 @@ def string_sha(view: FnView, index: int) -> str | None:
     return None
 
 
-def references(reader: IrReader, fid: int, insns: Sequence[Insn]) -> list[RefRow]:
-    """Where the code of a function leads: its `ref` rows, and one more for every address that has none. That is an
-    operand that Ghidra knows to be an address, but made no reference for (03 s6; `h1` leaves it out), and a
-    callee that only the `call` row names, because the call is computed."""
+def _cases(insns: Sequence[Insn], blocks: Sequence[BlockRow], outward: Mapping[int, int]) -> list[RefRow] | None:
+    """Where each entry of the jump tables leads, in their order (03 s12.10); a `gap` is an entry without code.
+    `outward` counts the calls by site. None when a jump has several targets and nothing says which case leads
+    where: another function with the same edges can use them for other cases."""
+    jumps = {number for number, insn in enumerate(insns) if insn.flags & F_COMPUTED and insn.flags & F_JUMP}
+    ends = {insn.rva + len(insn.raw): number for number, insn in enumerate(insns)}
+    rows = []
+    for block in blocks:
+        number = ends.get(block.rva + block.size, -1)
+        if block.tables == () or block.tables is None and number in jumps and outward.get(
+                insns[number].rva, 0) + sum(kind == 'switch' for _, kind in block.succ) > 1:
+            return None
+        jumps.discard(number)
+        for place, table in enumerate(block.tables or ()):
+            rows += [RefRow(number, CASE - place, 'gap', None, None) if case is None else
+                     RefRow(number, CASE - place, 'code', -case if case < 0 else blocks[case].rva, None)
+                     for case in table]
+    return None if jumps else rows
+
+
+def references(reader: IrReader, fid: int, insns: Sequence[Insn], blocks: Sequence[BlockRow]) -> list[RefRow] | None:
+    """Where the code of a function leads: its `ref` rows, one more for every address that has none, and the cases
+    of its jump tables. An address without a row is an operand that Ghidra knows to be one, but made no
+    reference for (03 s6; `h1` leaves it out), or a callee that only the `call` row names, because the call is
+    computed. None when the cases of a jump are not known."""
     rows = reader.refs(fid)
     named = {(row.ord, row.opi, row.target if row.import_key is None else row.import_key)
              for row in rows if row.kind != 'stack'}
@@ -97,14 +121,16 @@ def references(reader: IrReader, fid: int, insns: Sequence[Insn]) -> list[RefRow
                 rows.append(RefRow(number, opi, 'code', op.value if isinstance(op.value, int) else None, None))
     led = {(row.ord, row.target if row.import_key is None else row.import_key) for row in rows if row.kind != 'stack'}
     numbers = {insn.rva: number for number, insn in enumerate(insns)}
-    for call in reader.calls(fid):
+    calls = reader.calls(fid)
+    for call in calls:
         number = numbers.get(call.site, -1)
         callee = None if call.callee is None else reader.functions.get('rva', call.callee)
         if callee is not None and (number, callee) not in led:
             rows.append(RefRow(number, -1, 'code', callee, None))
         elif callee is None and call.import_key is not None and (number, call.import_key) not in led:
             rows.append(RefRow(number, -1, 'import', None, call.import_key))
-    return rows
+    cases = _cases(insns, blocks, Counter(call.site for call in calls))
+    return None if cases is None else rows + cases
 
 
 class _Votes:
@@ -565,15 +591,17 @@ class TargetMap:
 
     def _leads(self, side: str, rva: int) -> tuple[list[RefRow], Places] | None:
         """Where the code of a function leads, and what its places are. Read once per function, and only for
-        look-alikes. None when ingest did not find every address in its bytes: `h1` does not leave them out."""
+        look-alikes. None when ingest did not find every address in its bytes, because `h1` does not leave them
+        out, or when the cases of a jump are not known."""
         if (side, rva) not in self._leads_cache:
             reader, fid = self.older if side == 'older' else self.newer, self._function(side, rva)
             found = None
             if not (reader.functions.get('flags', fid) or 0) & schema.FN_FLAGS['mask-unlocated']:
-                insns = reader.instructions(fid)
-                rows = references(reader, fid, insns)
-                self.budget.tick(len(insns) + len(rows))
-                found = rows, Places(rva, spans(rva, insns), reader.functions.eh[fid])
+                insns, blocks = reader.instructions(fid), reader.blocks(fid)
+                rows = references(reader, fid, insns, blocks)
+                self.budget.tick(len(insns) + len(blocks) + len(rows or ()))
+                if rows is not None:
+                    found = rows, Places(rva, spans(rva, insns), reader.functions.eh[fid])
             self._leads_cache[side, rva] = found
         return self._leads_cache[side, rva]
 
@@ -593,8 +621,8 @@ class TargetMap:
 
     def _reference_state(self, old: Places, new: Places, a: RefRow, b: RefRow) -> str:
         t, u = old.entry, new.entry
-        if a.kind == 'stack':
-            return MAPPED                                        # no address: the masked body compares it
+        if a.kind in NO_ADDRESS:
+            return MAPPED
         if a.kind == 'import':
             return MAPPED if a.import_key is not None and a.import_key == b.import_key else UNMAPPED
         if a.target is None or b.target is None:

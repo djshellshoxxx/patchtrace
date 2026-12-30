@@ -34,6 +34,7 @@ from patchtrace.unified.facts.fnview import Places
 from patchtrace.unified.facts.samecode import MAX_NESTED, SameCode, Side, Unwinding, inside_both
 from patchtrace.unified.ir.pe_tables import MAX_EH_BYTES
 from patchtrace.unified.ir.reader import IrReader
+from patchtrace.unified.ir.switches import JUMP_FLOWS
 
 FREE = [('mov_ri', 'EAX', 5), ('mov_ri', 'ECX', 5), ('ret',)]
 
@@ -101,21 +102,41 @@ def test_equal_destructors_behind_equal_cleanups_keep_the_proof(tmp_path, form, 
 
 # --- another behaviour, at every depth ----------------------------------------------------------------------
 
-def switch(*order: str) -> list:
-    return [('lea_g', 'RAX', 'cookie'), ('switch_jmp', 'RAX', list(order)), ('label', 'one'), ('mov_ri', 'EAX', 1),
+def switch(table: str, targets: tuple[str, ...]) -> list:
+    """`switch (n)` with four cases as clang and GCC write it, and nothing for a larger number."""
+    return [('cmp_ri', 'ECX', 3), ('jcc', 'A', 'two'), ('lea_g', 'RDX', table), ('load_rel', 'RAX', 'RDX', 'RCX'),
+            ('add_rr64', 'RAX', 'RDX'), ('switch_jmp', 'RAX', targets), ('label', 'one'), ('mov_ri', 'EAX', 1),
             ('ret',), ('label', 'two'), ('mov_ri', 'EAX', 2), ('ret',)]
 
 
-# Three functions that say where the datum of the switch and the string lies in both builds.
-USERS = {f'user_{number}': [('mov_ri', 'ECX', number), ('load_g', 'EAX', 'cookie'), ('add_ri', 'EAX', number),
-                            ('ret',)] for number in (101, 102, 103)}
+def users(first: int, datum: str) -> dict:
+    """Three functions that say where the datum lies in both builds."""
+    return {f'user_{number}': [('mov_ri', 'ECX', number), ('load_g', 'EAX', datum), ('add_ri', 'EAX', number),
+                               ('ret',)] for number in range(first, first + 3)}
+
+
+USERS = users(101, 'cookie')
+CASES = {'targets': (('one', 'two', 'one', 'two'), ('two',) * 4),
+         'order': (('one', 'two', 'one', 'two'), ('two', 'one', 'one', 'two'))}
 SWAPS = {
     'code': (FREE, OTHER),
     'import': ([('call_iat', SLOTS, 'a.dll!close'), ('ret',)], [('call_iat', SLOTS, 'a.dll!abort'), ('ret',)]),
     'string': ([('lea_g', 'RAX', 'cookie', 'one'), ('ret',)], [('lea_g', 'RAX', 'cookie', 'two'), ('ret',)]),
-    'switch': (switch('one', 'two'), switch('two')),
+    **CASES,
 }
 DEPTHS = pytest.mark.parametrize('length', range(MAX_NESTED + 1))
+
+
+def build(kind: str, number: int, length: int, order_of: str = 'ab') -> dict:
+    """What the `Image` of the older or newer build (`number`) needs for `SWAPS[kind]` at the end of both chains.
+    The first of `order_of` uses the first jump table: `ba` where the build has the functions crosswise."""
+    if kind not in CASES:
+        return {'extra': {**chain(length, SWAPS[kind][number]), **USERS}, 'cases': {}}
+    order = CASES[kind][number]
+    owners = dict(zip(('cases_a', 'cases_b'), order_of, strict=True))
+    ends = {f'{side}{length}': switch(table, tuple(sorted(set(order)))) for table, side in owners.items()}
+    return {'extra': {**chain(length, FREE), **ends, **users(111, 'cases_a'), **users(121, 'cases_b')},
+            'cases': {table: (f'{side}{length}', order) for table, side in owners.items()}}
 
 
 def assert_seen(r, begins: set[int]) -> bool:
@@ -132,8 +153,9 @@ def assert_seen(r, begins: set[int]) -> bool:
 @DEPTHS
 @pytest.mark.parametrize('kind', SWAPS)
 def test_a_string_an_import_and_a_switch_that_did_not_change_keep_the_proof(tmp_path, kind, length):
-    code = {**chain(length, SWAPS[kind][0]), **USERS}
-    assert_proved(behind(tmp_path, code, code))
+    old, new = build(kind, 0, length), build(kind, 0, length, 'ba')
+    assert_proved(behind(tmp_path, old['extra'], new['extra'], older={'cases': old['cases']},
+                         newer={'cases': new['cases']}))
 
 
 @DEPTHS
@@ -143,11 +165,56 @@ def test_a_string_an_import_and_a_switch_that_did_not_change_keep_the_proof(tmp_
 @pytest.mark.parametrize('kind', SWAPS)
 def test_another_function_at_the_end_of_the_chain_is_seen(tmp_path, kind, named, form, moved, length):
     """Everything in front of the last function is equal but for addresses, or, in place, to the last byte."""
-    old, new = ({**chain(length, last), **USERS} for last in SWAPS[kind])
-    r = behind(tmp_path, old, new, named=named, form=form, **moved)
+    old, new = build(kind, 0, length), build(kind, 1, length, 'ab' if moved is STILL else 'ba')
+    r = behind(tmp_path, old['extra'], new['extra'], named=named, form=form, older={'cases': old['cases']},
+               **moved | {'newer': {**moved.get('newer', {}), 'cases': new['cases']}})
     begins = {rva for rva, name in r.names.items() if name in (f'a{length}', f'b{length}')}
     if assert_seen(r, begins) and kind in ('import', 'string'):     # what the equal code uses is known
         assert_changed(r)
+
+
+def tabled(tmp_path, monkeypatch, old, new, *, flow: str = 'COMPUTED_JUMP', **sections) -> SameCode:
+    """Two functions with the same edges that end in a computed jump, with the tables that ingest would have read
+    (`BlockRow.tables`), each followed by two more functions."""
+    def switch(at):
+        out = function(at, code)
+        out['insns'][1][5] = flow
+        return out
+    code = [('lea_g', 'RAX', 0x200), ('switch_jmp', 'RAX', ['one', 'two']), ('label', 'one'), ('mov_ri', 'EAX', 1),
+            ('ret',), ('label', 'two'), ('mov_ri', 'EAX', 2), ('ret',)]
+    same = rule(tmp_path, *([switch(at), function(at + 0x40, FREE), function(at + 0x80, OTHER)]
+                            for at in (0x1000, 0x1100)), **sections)
+    for reader, tables in ((same.targets.older, old), (same.targets.newer, new)):
+        def blocks(fid, read=reader.blocks, tables=tables):
+            return [block._replace(tables=tables) if block.ord == fid == 0 else block for block in read(fid)]
+        monkeypatch.setattr(reader, 'blocks', blocks)
+    return same
+
+
+@pytest.mark.parametrize('new,state', [
+    (((1, 2, 1),), MAPPED), (((2, 1, 1),), UNMAPPED), (((1, 2),), UNMAPPED), (((1, 2, None),), UNMAPPED),
+    (((1, 2), (1,)), UNMAPPED), ((), UNMAPPED), (None, UNMAPPED)],
+    ids=['same', 'swapped', 'shorter', 'gap', 'two-tables', 'unread', 'nothing'])
+@pytest.mark.parametrize('flow', JUMP_FLOWS)
+def test_every_entry_of_a_jump_table_counts(tmp_path, monkeypatch, new, state, flow):
+    """For the exception tables, and for a call that went from one of two look-alikes to the other (05 s2.7)."""
+    same = tabled(tmp_path, monkeypatch, ((1, 2, 1),), new, flow=flow)
+    assert ask(same, 0x1000, 0x1100) == state
+    assert same.targets._same_code(0x1000, 0x1100) is (state == MAPPED)
+
+
+def test_an_entry_without_code_is_the_same_in_both(tmp_path, monkeypatch):
+    same = tabled(tmp_path, monkeypatch, ((1, None, 2),), ((1, None, 2),))
+    assert ask(same, 0x1000, 0x1100) == MAPPED and same.targets._same_code(0x1000, 0x1100)
+
+
+@pytest.mark.parametrize('to,state', [(0x1140, MAPPED), (0x1180, UNMAPPED)], ids=['same', 'other'])
+def test_a_case_that_leaves_the_function_leads_to_the_counterpart(tmp_path, monkeypatch, to, state):
+    """The rows pair the two functions behind it crosswise with `other`: no proof, but no claim either, because
+    the end of a table can be other data."""
+    same = tabled(tmp_path, monkeypatch, ((1, 2, -0x1040),), ((1, 2, -to),),
+                  pairs=[(0x1040, 0x1140), (0x1080, 0x1180)])
+    assert ask(same, 0x1000, 0x1100) == state
 
 
 # Two functions that the matcher pairs by their code.
@@ -323,11 +390,14 @@ def test_a_block_that_begins_at_another_instruction_is_other_code(tmp_path):
     assert judged(tmp_path / 'same', old, old) == MAPPED
 
 
-@pytest.mark.parametrize('jump', [[('jcc', 'Z', 'out')],
-                                  [('lea_g', 'RAX', 0x200), ('switch_jmp', 'RAX', ['in', 'out']), ('label', 'in')]],
-                         ids=['branch', 'switch'])
-def test_a_jump_to_another_of_two_equal_instructions_is_other_code(tmp_path, jump):
-    """The code key leaves out where the jump goes, and that of a `switch` is in its table alone."""
+@pytest.mark.parametrize('jump,same', [
+    ([('jcc', 'Z', 'out')], MAPPED),
+    ([('lea_g', 'RAX', 0x200), ('switch_jmp', 'RAX', ['out'])], MAPPED),
+    ([('lea_g', 'RAX', 0x200), ('switch_jmp', 'RAX', ['in', 'out']), ('label', 'in')], UNMAPPED)],
+    ids=['branch', 'computed', 'switch'])
+def test_a_jump_to_another_of_two_equal_instructions_is_other_code(tmp_path, jump, same):
+    """The code key leaves out where the jump goes. Nothing says which case of this `switch` leads where, so even
+    two equal ones are no proof."""
     def code(first, second):
         return [('cmp_ri', 'ECX', 1), *jump, ('add_ri', 'EAX', 1), *first, ('add_ri', 'EAX', 1), *second,
                 ('add_ri', 'EAX', 1), ('ret',)]
@@ -335,7 +405,7 @@ def test_a_jump_to_another_of_two_equal_instructions_is_other_code(tmp_path, jum
     old, new = code(label, []), code([], label)
     readers = [build_reader(tmp_path, str(k), [function(0x1000, items)], sha=OLD_SHA) for k, items in enumerate((old, new))]
     assert readers[0].functions.get('h1', 0) == readers[1].functions.get('h1', 0)
-    assert judged(tmp_path, old, new) == UNMAPPED and judged(tmp_path, old, old) == MAPPED
+    assert judged(tmp_path, old, new) == UNMAPPED and judged(tmp_path, old, old) == same
 
 
 def test_padding_of_another_length_is_other_code(tmp_path, monkeypatch):
