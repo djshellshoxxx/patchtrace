@@ -18,6 +18,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import TypeVar
 
+from ..models import shared_copy
 from . import text
 from .inputs import SectionInputs, SectionNote
 from .sections import collect
@@ -130,7 +131,8 @@ def _pair(project) -> tuple[str, str] | None:
     return (sides['older'], sides['newer']) if {'older', 'newer'} <= sides.keys() else None
 
 
-def _evidence(service, unknowns: _Unknowns) -> _EvidencePort | None:
+def _evidence(service) -> Callable[[_Unknowns], _EvidencePort] | None:
+    """Owner thread: the stored match sets. The returned function reconciles them, on any thread."""
     from ..enrichment.storage import EnrichmentStore
     from ..secondary import load_secondary
     from ..secondary.evidence import assess_reports
@@ -141,11 +143,16 @@ def _evidence(service, unknowns: _Unknowns) -> _EvidencePort | None:
     if not chosen:
         return None
     sets = [match_set for _, match_set in chosen]
-    assessment = assess_reports(tuple(reconcile(project.matches, s) for s in sets))
-    stored = {s.engine for s in sets}
-    unknowns.about('engine_evidence', *(f'engine_evidence: {engine} has no stored match set; unknown, not a negative '
-                                        'result' for engine in KNOWN_ENGINES if engine not in stored))
-    return _EvidencePort(assessment, any((s.older_sha256, s.newer_sha256) != pair for s in sets))
+    matches = tuple(shared_copy(project).matches)
+
+    def finish(unknowns: _Unknowns) -> _EvidencePort:
+        assessment = assess_reports(tuple(reconcile(matches, s) for s in sets))
+        stored = {s.engine for s in sets}
+        unknowns.about('engine_evidence', *(f'engine_evidence: {engine} has no stored match set; unknown, not a '
+                                            'negative result' for engine in KNOWN_ENGINES if engine not in stored))
+        return _EvidencePort(assessment, any((s.older_sha256, s.newer_sha256) != pair for s in sets))
+
+    return finish
 
 
 def _advisory_text(advisory, vulnerability) -> str:
@@ -155,12 +162,21 @@ def _advisory_text(advisory, vulnerability) -> str:
     return f'{title}{facts.title} (tracking id {facts.tracking_id}, revision {facts.revision}{note})'
 
 
-def _advisories(service, unknowns: _Unknowns) -> _Rows | None:
+def _advisories(service, read_files: bool) -> Callable[[_Unknowns], _Rows | None]:
+    """Owner thread: the store rows. The returned function reads the advisory files, on any thread; with
+    `read_files` they are read here."""
     from ..enrichment.storage import EnrichmentStore
     from ..intelligence.storage import AdvisoryStore
     project = service.project
-    stored, warnings = AdvisoryStore(service.root, EnrichmentStore(service.store), project.id,
-                                     project.revision).advisories()
+    store = AdvisoryStore(service.root, EnrichmentStore(service.store), project.id, project.revision)
+    if read_files:
+        read = store.advisories()
+        return lambda unknowns: _advisory_records(*read, unknowns)
+    load = store.capture()
+    return lambda unknowns: _advisory_records(*load(), unknowns)
+
+
+def _advisory_records(stored, warnings, unknowns: _Unknowns) -> _Rows | None:
     unknowns.about('advisories', *(f'advisories: {w}' for w in warnings[:MAX_UNKNOWN_WARNINGS]))
     records: list[AdvisoryRecord] = []
     for advisory in stored:
@@ -269,15 +285,22 @@ def _has_enrichment(service) -> bool:
     return row is not None
 
 
-def _leads(service, unknowns: _Unknowns) -> _Rows | None:
+def _leads(service) -> Callable[[_Unknowns], _Rows | None] | None:
+    """Owner thread: the store rows. The returned function reads the result files and those that decide whether
+    the result is current, on any thread."""
     from ..enrichment.storage import EnrichmentStore
     from ..pilot import current_inputs, store
-    from ..pilot.read_model import changed_words
-    from ..pilot.why import disputed_copy
     if not _has_enrichment(service):
         return None
     enrichment = EnrichmentStore(service.store)
-    loaded = store.load(enrichment, check_current=current_inputs.capture(service, enrichment).changed)
+    current = current_inputs.capture_deferred(service, enrichment)
+    load = store.capture_load(enrichment)
+    return lambda unknowns: _lead_rows(load(current().changed), unknowns)
+
+
+def _lead_rows(loaded, unknowns: _Unknowns) -> _Rows | None:
+    from ..pilot.read_model import changed_words
+    from ..pilot.why import disputed_copy
     if loaded.state == 'none':
         return None
     if loaded.state != 'current':
@@ -294,28 +317,42 @@ def _leads(service, unknowns: _Unknowns) -> _Rows | None:
 
 
 def capture_from_service(service, *, read_files: bool = False) -> Callable[..., SectionInputs]:
-    """Owner thread: run the producers that read the project store. The returned function reads the files (the build
-    facts of both inputs, the stored unified result) and assembles the sections; it opens no database, so it runs on
-    any thread. `token`, when given, is the cancel token of its task: it stops the reads between two chunks, and what
+    """Owner thread: run what needs the project store. The returned function reads the files (advisory facts, the
+    stored pilot result, the build facts of both inputs, the stored unified result), reconciles the engine sets and
+    assembles the sections; it opens no database, so it runs on any thread. `token`, when given, is the cancel
+    token of its task: it stops between two producers and the file reads of the inputs between two chunks, and what
     it returns after that is for nobody. With `read_files=True` the function runs on the owner thread only."""
-    before, facts_notes, after = _Unknowns(), _Unknowns(), _Unknowns()   # joined in the order of the sections
-    evidence = before.attempt('engine_evidence', lambda: _evidence(service, before))
-    advisories = before.attempt('advisories', lambda: _advisories(service, before), 'its CSAF-store records are omitted')
-    advisories = _with_kb_context(advisories, before.attempt(
-        'advisories (KB context)', lambda: _kb_context(service, before), 'its kb and cve records are omitted'))
+    # one list of notes per producer, joined in the order of the sections
+    evidence_notes, advisory_notes, kb_notes = _Unknowns(), _Unknowns(), _Unknowns()
+    facts_notes, lead_notes, unified_notes = _Unknowns(), _Unknowns(), _Unknowns()
+    evidence_rest = evidence_notes.attempt('engine_evidence', lambda: _evidence(service))
+    advisory_rest = advisory_notes.attempt('advisories', lambda: _advisories(service, read_files),
+                                           'its CSAF-store records are omitted')
+    kb_rows = kb_notes.attempt('advisories (KB context)', lambda: _kb_context(service, kb_notes),
+                               'its kb and cve records are omitted')
     artifacts, root = tuple(a.model_copy() for a in service.project.artifacts), service.root
-    leads = after.attempt('leads', lambda: _leads(service, after))
+    lead_rest = lead_notes.attempt('leads', lambda: _leads(service))
     port = UnifiedReferencePort(service)
-    load = (lambda _token=None: port.load()) if read_files else after.attempt('unified_result', port.capture)
-    unified_notes = _Unknowns()
+    load = (lambda _token=None: port.load()) if read_files else unified_notes.attempt('unified_result', port.capture)
 
     def finish(token=None) -> SectionInputs:
         cancel = None if token is None else token.checkpoint
+        step = cancel or (lambda: None)
+        step()
+        evidence = None if evidence_rest is None else evidence_notes.attempt(
+            'engine_evidence', lambda: evidence_rest(evidence_notes))
+        step()
+        advisories = None if advisory_rest is None else advisory_notes.attempt(
+            'advisories', lambda: advisory_rest(advisory_notes), 'its CSAF-store records are omitted')
+        advisories = _with_kb_context(advisories, kb_rows)
+        step()
+        leads = None if lead_rest is None else lead_notes.attempt('leads', lambda: lead_rest(lead_notes))
         facts = facts_notes.attempt('build_facts', lambda: _build_facts(artifacts, root, facts_notes, cancel))
         unified = None if load is None else unified_notes.attempt('unified_result', lambda: load(token))
         sections = collect(evidence=evidence, unified=_Loaded(unified), build_facts=facts,
                            advisories=advisories, leads=leads)
-        return _with_unknowns(sections, _Unknowns((*before, *facts_notes, *after, *unified_notes)))
+        return _with_unknowns(sections, _Unknowns(
+            (*evidence_notes, *advisory_notes, *kb_notes, *facts_notes, *lead_notes, *unified_notes)))
 
     return finish
 

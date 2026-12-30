@@ -3,12 +3,15 @@
 A real MainWindow over an authored project with a published unified result, offscreen."""
 from __future__ import annotations
 
+import os
+import sys
 import threading
 
 import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QDialog, QDialogButtonBox
 from qt_support import join_gui_threads  # noqa: F401
+from test_pilot_logic_staleness import prepare, unified_service  # noqa: F401
 from unified_s0_fixtures import make_project
 
 from patchtrace import ui, ui_export_v2
@@ -164,3 +167,50 @@ def test_the_arrival_of_the_sections_keeps_the_warning_on_screen(qtbot, monkeypa
         assert dialog.hint.text() == export_vm.LOCAL_WARNING
 
     export(monkeypatch, window, inside)
+
+
+_WATCH: list | None = None
+
+
+def _audit(event, args) -> None:
+    if _WATCH is not None and event == 'open' and threading.current_thread() is threading.main_thread():
+        _WATCH.append(args[0])
+
+
+sys.addaudithook(_audit)   # a hook cannot be removed; it records only while `_WATCH` is a list
+
+
+def project_opens(service, seen) -> list[str]:
+    """What of the project was opened: a path under it, or a name relative to a directory descriptor, which is how
+    the advisory sidecars are read."""
+    root = str(service.root)
+    return [name for name in (os.fsdecode(n) for n in seen if not isinstance(n, int))
+            if name.startswith(root) or not os.path.isabs(name)]
+
+
+def test_with_stored_leads_and_advisories_the_window_thread_opens_no_project_file(
+        qtbot, monkeypatch, tmp_path, unified_service):  # noqa: F811
+    prepare(unified_service)
+    view = ui.MainWindow(unified_service, QSettings(str(tmp_path / 'ui.ini'), QSettings.Format.IniFormat),
+                         tmp_path / 'profiles')
+    qtbot.addWidget(view)
+    view.show()
+    qtbot.wait(300)
+    qtbot.waitUntil(lambda: not view.panels.tasks.busy())
+    whole = expected_labels(view, adapters.collect_from_service(view.service))
+    assert any(label.startswith('Leads (') for label in whole)
+    assert any(label.startswith('Advisories (') for label in whole)
+    seen: list = []
+
+    def inside(dialog):
+        dialog.contract.setCurrentIndex(1)
+        qtbot.waitUntil(lambda: dialog.preview_state.settled)
+        assert labels(dialog) == whole
+
+    monkeypatch.setattr(sys.modules[__name__], '_WATCH', seen)
+    try:
+        export(monkeypatch, view, inside)
+    finally:
+        monkeypatch.undo()
+        view.close()
+    assert project_opens(unified_service, seen) == []

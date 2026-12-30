@@ -142,7 +142,7 @@ The longest time without an answer is the save, as before. 10,000 function pairs
 
 ### Export dialog (2026-12-30)
 
-Opening the dialog took about 2.7 s at 10,000 pairs. It collected the report v2 sections on the window thread: both input files were read and parsed for the build facts, and hashed again to find the plan of the stored unified result, which was then resolved. Report v1, the default, uses none of it. The window thread now reads only the project store, and a worker reads the files when Report v2 is chosen ([SPEC-50](report-export-contract-v2.md), amendment A-16).
+Opening the dialog took about 2.7 s at 10,000 pairs. It collected the report v2 sections on the window thread: both input files were read and parsed for the build facts, and hashed again to find the plan of the stored unified result, which was then resolved. Report v1, the default, uses none of it. The window thread now reads only the project store, and a worker reads the files when Report v2 is chosen: also the advisory facts and the stored pilot result, and it reconciles the stored engine sets ([SPEC-50](report-export-contract-v2.md), amendment A-16).
 
 10,000 function pairs with a stored unified result, from the Export action until the dialog is painted, on the same machine (load about 5), old and new code:
 
@@ -150,6 +150,8 @@ Opening the dialog took about 2.7 s at 10,000 pairs. It collected the report v2 
 |---|---|---|---|
 | two files of 60 MB | 2.3 to 2.9 s | 0.45 s | 0.04 s |
 | two files of 1 KB | 1.3 s first, then 0.4 s | 0.4 s | 0.05 s |
+
+The table is for a project without engine sets and without a stored pilot result. With one BinDiff and one rz-diff set of 10,000 rows, reconciling them took 0.8 to 0.9 s on the window thread; the window thread now loads the sets in about 0.1 s (0.5 s the first time) and the worker does the rest. All of the window thread's share for such a project was 0.3 s (0.95 s the first time) on a loaded machine (about 11). The reading of a stored pilot result was not measured at this size.
 
 What it costs: choosing Report v2 used to show the sections at once. It now says that it is reading for 0.3 to 0.4 s (1 KB files) or 2.5 s (60 MB files), with the window answering (longest gap under 0.1 s), and then builds the preview, which takes about 5 s at this size as before. The preview of Report v1 is ready after 7 to 8 s, against 8 to 10 s before. Not measured on Windows.
 
