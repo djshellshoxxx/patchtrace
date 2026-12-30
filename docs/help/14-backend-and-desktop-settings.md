@@ -6,11 +6,11 @@ The documented numeric settings are:
 
 | Setting | Documented range | Meaning |
 | --- | --- | --- |
-| Comparison timeout | 10–86,400 seconds | Maximum permitted comparison duration |
+| Comparison timeout | Automatic, or 10–86,400 seconds | Maximum permitted comparison duration |
 | Code font size | 8–28 points | Text size in the code panes |
 | Interpretation context budget | 512–200,000 characters | Bound used when selecting interpretation context |
 
-The README records defaults of 3,600 seconds, 11 points, and 24,000 characters. A character budget is different from a provider’s token limit.
+The README records defaults of 3,600 seconds, 11 points, and 24,000 characters. **Automatic** uses the limit that comes with a bundled analysis runtime, or 3,600 seconds without one. Once you save a number, that number applies until you choose **Automatic** again. A character budget is different from a provider’s token limit.
 
 `Synchronize code scrolling` stores the preferred paired-pane scrolling behavior.
 

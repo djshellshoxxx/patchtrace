@@ -8,9 +8,7 @@ status degrades to `partial`. Missing evidence is `unavailable`, never an empty 
 """
 from __future__ import annotations
 
-import contextlib
 import functools
-import gc
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -18,6 +16,7 @@ from datetime import UTC, datetime
 
 from pydantic import TypeAdapter
 
+from ..gc_pause import gc_paused
 from ..models import ComparisonProject
 from . import identity, ranking, signals, wil
 from .contracts import (
@@ -43,31 +42,6 @@ CANCEL_EVERY = 256
 _DIGEST_EXCLUDE = frozenset({'CANCEL_EVERY'})
 OLDER_ALGORITHM_NOTE = ('Stored ranking is stale (computed by an older PatchTrace version). '
                         'Rank changes again.')
-
-
-_GC_LOCK = threading.Lock()
-_GC_STATE = {'depth': 0, 'was_enabled': False}
-
-
-@contextlib.contextmanager
-def _gc_paused():
-    """Pause the cyclic garbage collector while a run allocates its many small records (tens of thousands
-    of frozen models at 10,000 pairings): repeated full collections made validation and view building
-    superlinear. Reference counting still frees everything at once; the collector runs again (and
-    catches up) as soon as the outermost pause ends. Re-entrant and thread-safe: the first entrant
-    records whether collection was enabled and the last one to leave restores exactly that."""
-    with _GC_LOCK:
-        if _GC_STATE['depth'] == 0:
-            _GC_STATE['was_enabled'] = gc.isenabled()
-            gc.disable()
-        _GC_STATE['depth'] += 1
-    try:
-        yield
-    finally:
-        with _GC_LOCK:
-            _GC_STATE['depth'] -= 1
-            if _GC_STATE['depth'] == 0 and _GC_STATE['was_enabled']:
-                gc.enable()
 
 
 def algorithm_digests() -> dict[str, str]:
@@ -242,7 +216,9 @@ def _merge(signal_set: SignalSet, extra: tuple[ChangeSignal, ...], outcome: Dete
 
 def run(project: ComparisonProject, options: PipelineOptions | None = None,
         cancel: threading.Event | None = None, progress: Callable[[str], None] | None = None) -> PipelineResult:
-    with _gc_paused():
+    # A run allocates tens of thousands of frozen models at 10,000 pairings: repeated full collections made
+    # validation and view building superlinear.
+    with gc_paused():
         return _run(project, options, cancel, progress)
 
 

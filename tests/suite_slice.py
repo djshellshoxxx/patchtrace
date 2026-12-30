@@ -45,7 +45,7 @@ def not_listed(arguments: list[str], files: list[str], folder: Path) -> frozense
 
 def left_out(config) -> frozenset[Path]:
     names: frozenset[str] = frozenset()
-    if spec := config.getoption('--suite-slice'):
+    if (spec := config.getoption('--suite-slice')) is not None:  # an empty value is a mistake, not "all files"
         names |= other_slices(spec, test_files())
     if config.getoption('--listed-files-only'):
         names |= not_listed(config.args, test_files(), config.invocation_params.dir)

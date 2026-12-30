@@ -53,8 +53,9 @@ def test_pytest_obeys_the_options():
     assert code == code_fast == 0 and fast == plain and len({line.split('::')[0] for line in plain}) == 2
     code, only, _ = collect('--suite-slice', f'{mine}/{len(files)}')  # of the whole suite
     assert code == 0 and only and {line.split('::')[0] for line in only} == {'tests/test_suite_slice.py'}
-    code, _, error = collect('--suite-slice', '4/3')
-    assert code == pytest.ExitCode.USAGE_ERROR and '1 <= K <= N' in error
+    for wrong, text in (('4/3', '1 <= K <= N'), ('', "must look like K/N, got ''")):  # empty: an unset variable in CI
+        code, _, error = collect('--suite-slice', wrong)
+        assert code == pytest.ExitCode.USAGE_ERROR and text in error
 
 
 def test_the_workflow_runs_all_windows_slices_and_the_release_waits_for_them():

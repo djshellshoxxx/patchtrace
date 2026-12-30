@@ -226,3 +226,9 @@ These amendments describe candidate implementation, not acceptance on main. Cite
 | File | Proposed canonical alias | Owner | Candidate scope and acceptance boundary |
 |---|---|---|---|
 | `docs/specs/bundle-licence-verifier.md` | SPEC-BUNDLE-LICENCE-VERIFY-01 (proposed; cite by path) | `tools/check_bundle_licences.py` | Offline presence and integrity check of licence files and the component inventory in an extracted backend bundle. Not a legal review. Real release artifacts and workflow wiring remain open. |
+
+## Local package source inspection registration (2026-12-25)
+
+| File | Contract basis | Owner | Candidate scope and acceptance boundary |
+|---|---|---|---|
+| `docs/specs/local-package-intake.md` | PW-02 under `docs/specs/kb-cve/31-D-acquisition-packages.md` (KBC-D, SPEC-34) | `acquisition/package_*` | Built: pure records, names, budget, worker accounting and read-only `package-source` inspection. Not built: extraction, staging, project import (sections 5 and 5.3) and their native acceptance. |

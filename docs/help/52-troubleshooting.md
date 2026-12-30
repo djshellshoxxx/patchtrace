@@ -82,7 +82,7 @@ If a check fails, do not edit the files in the bundle. Obtain a complete copy an
 The timeout message begins **PT-BACKEND: analysis timed out; configured limit … seconds** and includes the elapsed time and last observed stage. Follow its recovery path:
 
 1. Open **Analysis → Setup → Backend and desktop → Comparison timeout (seconds)**.
-2. Choose a limit appropriate for another attempt, then **Save setup**. The default is 3,600 seconds; the allowed range is 10–86,400 seconds. This changes the next run, not an attempt already running.
+2. Choose a limit appropriate for another attempt, then **Save setup**. **Automatic**, the default, is 3,600 seconds or the limit of a bundled runtime; the allowed range is 10–86,400 seconds. This changes the next run, not an attempt already running.
 3. Start a new **Run comparison**. Earlier committed results remain available if the attempt failed.
 4. Inspect the diagnostic directory named in the message, `runs/quarantine-<run-id>/` under the project. It can contain `analysis.log`, `failure.txt`, and `backend-execution.json` when available. Keep the configured limit and last observed stage with any bug report.
 
