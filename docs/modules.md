@@ -14,6 +14,12 @@
   `03-extraction.md` s12.10; ingest revision 9. `tests/test_unified_switch_*.py`.
 - `datamap.references` lists the entries of the jump tables too, so two look-alike functions that differ only in the order of their
   cases are not taken for the same code (`05-fusion-and-noise.md` s2.5, s2.7).
+- `unified/pair_targets.py` (new, pure): what the addresses in the disassembly of a pair stand for (`Functions.target`, `same`, `names`;
+  `line_values`, `line_targets`; `References` with `names`, `calls`, `unknown`). `unified/pair_text.py` marks a line pair that reads the
+  same and refers to different things, and the status line counts what nothing confirms (`NOT_CONFIRMED`). `facts/operands.py`
+  `with_note`, `string_notes`, `name_notes`, `target_notes`: a delta names the strings and functions behind equal instruction texts
+  (C2 5, C4 3, C5 2). `07-ui-and-cli.md` s13, `05-fusion-and-noise.md` s2.2; `tests/test_unified_pair_text.py`,
+  `tests/test_unified_operands.py`, `tests/test_ui_unified_code.py`.
 - `unified/facts/eh.py`: EH-EQ 3 compares these tables and the filters of scope records; `eh_evidence` gives the reason (`REASONS`,
   sentences in `read_text.EH_REASON_TEXT`) why it is unknown. `tests/test_unified_eh_reasons.py`, `tests/test_unified_layout_eh.py`.
 - `unified/facts/fnview.py`: `Places` and `spans`, where an address lies in a function of several parts; datamap 6 uses them, and
