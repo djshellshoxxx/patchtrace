@@ -356,7 +356,7 @@ class IrFacts:
         states['C3'] = _cfg_filter(old, new, table_old, table_new, fo, fn)
         states['C5'] = _constants_equal(old, new)
         deltas.sort(key=lambda item: severity(item[0]))
-        eh = eh_state(old, new, self.targets, voter, unreadable=any(self.unreadable))
+        eh = eh_state(old, new, self.targets, voter, unreadable=any(self.unreadable), same_body=same_body)
         limits_hit = (*(('align-cap',) if alignment.capped else ()), *sorted(self.targets.limits_hit),
                       *uncovered_slugs)
         counts_differ = any(table_old.get(c, fo) != table_new.get(c, fn) for c in ('n_bb', 'n_edge'))

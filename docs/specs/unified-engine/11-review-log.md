@@ -84,7 +84,7 @@ Reviewer: independent research-hardening pass over the SPEC-31 set (README, 00-1
 | MSVC-built binaries behave differently from clang/nasm probes (operand typing, switch patterns, FID) | S1 owner; first live run on the MSVC CI fixture and Tier W |
 | DATA-MAP rule (c) maps a renamed single-use global in the same slot (a data-content change) | S3 owner; G-U2 `swap-to-existing-global` must stay non-cosmetic; U-12 / B-21 |
 | COS-PSEUDO depends on Ghidra's decompiler (listed, never hidden) | S3 owner; cross-tier check G-U4 |
-| EH-EQ covers `__C_specific_handler` scopes only; C++ EH (FH3/FH4) data compared by length and handler | S3 owner; flag `eh` when unsure (review, never cosmetic) |
+| EH-EQ covers `__C_specific_handler` scopes only; C++ EH (FH3/FH4) data compared by length and handler | closed 2026-12-30: the tables are read (03 s12.6, 05 s2.5); open: separated code of form 4, aligned frames with a cookie (both block a proof) |
 | Narrowed A-IND-1 | S6 owner; G-U7 per class pair |
 | Ghidriff `match_types` naming drift across versions | S0b owner; unknown names map to tier C / E-UNKNOWN |
 | Large-GZF import time on kernel-size images [unv] | S1 owner; `bench_extract` in G-U5 |

@@ -82,7 +82,7 @@ Fully: `secondary-engine.md` (SPEC-11), `multi-engine-orchestration.md` and `mul
 ## 5. Weakest points after the review (strongest doubt first; the author's W1-W8 and how each was resolved are in [11](11-review-log.md) s4)
 1. MSVC-built binaries were not available: operand typing, RVA-form switch handling and FID tagging were verified on clang/nasm PEs only (11 M3); the first S1 live run on an MSVC fixture is the check.
 2. Narrowed independence assumption A-IND-1 (05 s1.1) and the borrowed thresholds (02 s6.1) remain hypotheses until G-U7 and G-U3 run on Tier R.
-3. COS-PSEUDO/1 is decompiler-relative (listed, never hidden); EH-EQ compares C++ EH data only by handler and length.
+3. COS-PSEUDO/1 is decompiler-relative (listed, never hidden); EH-EQ reads scope tables, GCC/LLVM and Microsoft C++ exception tables; other handler data block every proof (03 s12.6).
 4. DATA-MAP rule (c) region shift has a documented residual (U-12); B-21 removes it.
 5. The BinDiff port still needs the patent/NOTICE review (U-01) and the `v8` commit SHA for PROVENANCE (09 s3).
 Also open: sidecars under `runs/` are copied by project backups (IR up to L-07 per side; GZFs only while transient, 03 s8).

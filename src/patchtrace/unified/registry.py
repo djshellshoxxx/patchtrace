@@ -176,14 +176,18 @@ PASSES: tuple[PassSpec, ...] = (
 # `ladder-group:<kind>`, not `one-sided-by:pt-ladder`: the ladder saw possible partners or a possible host.
 # UNCH/1 3 / COS-ADDR/1 3 / COS-LAYOUT/1 4 / COS-PSEUDO/1 4 (2026-12-30, XIR-1): no proof while code in the .pdata range
 # of a function that is no part of its body (an `__except` block) differs or could not be read.
+# eh-eq 2 / UNCH/1 4 / COS-ADDR/1 4 / COS-LAYOUT/1 5 / COS-PSEUDO/1 5 (2026-12-30): the tables of Microsoft
+# C++ handlers take part, and no proof stands on handler data that nothing read. Another `catch` type was
+# proved `unchanged`. Offsets in scope and exception tables count as equal only over the same code at the same
+# places.
 # C2 4 (2026-12-30, XIR-2): a displacement from RBP is a frame offset only where RBP is the frame register.
 CHANNEL_VERSIONS: tuple[tuple[str, int], ...] = (
     ('C0', 1), ('C1', 2), ('C2', 4), ('C3', 1), ('C4', 2), ('C4n', 1), ('C5', 1), ('C5t', 1), ('C6', 1),
     ('C8', 1),
-    ('align', 2), ('arbiter', 4), ('canon', 2), ('datamap', 4), ('eh-eq', 1),
+    ('align', 2), ('arbiter', 4), ('canon', 2), ('datamap', 4), ('eh-eq', 2),
     ('ghidriff-adapter', 3))
 PROOF_VERSIONS: tuple[tuple[str, int], ...] = (
-    ('COS-ADDR/1', 3), ('COS-LAYOUT/1', 4), ('COS-PSEUDO/1', 4), ('UNCH/1', 3))
+    ('COS-ADDR/1', 4), ('COS-LAYOUT/1', 5), ('COS-PSEUDO/1', 5), ('UNCH/1', 4))
 RZDIFF_META: tuple[str, Tier, EvidenceClass] = ('levenshtein-bytes', 'W', 'E-BODY')
 
 _FAMILY_BY_KIND = {'manual': 'F-MANUAL', 'pe': 'F-PT-PE', 'names': 'F-PT-NAMES'}

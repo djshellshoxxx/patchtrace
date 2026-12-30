@@ -146,6 +146,7 @@ class TargetMap:
         self._blocked_cache: dict[tuple, bool] = {}
         self._filtered_cache: dict[tuple, tuple[int, frozenset[int]]] = {}
         self._own_index: dict[Voter, dict[tuple, tuple[int, ...]]] = {}
+        self._same_code: dict[Voter, tuple[str, tuple[Voter, ...]]] = {}
         self.work: Counter[str] = Counter()                     # per-datum table builds (bounded-work tests)
         self._confirmed: tuple[list[tuple[int, int]], list[int], list[tuple[int, int]], list[int]] | None = None
         self._strings: dict[str, dict[str, set[int]]] | None = None
@@ -207,21 +208,53 @@ class TargetMap:
             proven |= same
         self._resting = {pair: anchor for pair, anchor in self._resting.items() if pair not in proven}
 
-    def _reference_states(self, t: int, u: int, proven: Set[Voter]) -> set[str]:
+    def same_code(self, t: int, u: int, home: Voter | None = None) -> str:
+        """`mapped` when two functions hold the same code (`h1`) and everything that it refers to corresponds:
+        running the one or the other is no change, whatever pairs they are in. `conflict` when the code is the
+        same and one of its references goes elsewhere. `home` is a pair of functions with the same code at the
+        same places, into which both may lead at one offset: the function of which they handle the
+        exceptions."""
+        if (t, u) not in self._same_code:
+            left: list[Voter] = []
+            known = self._function('older', t) is not None and self._function('newer', u) is not None
+            states = self._reference_states(t, u, None, left) if known else {UNMAPPED}
+            state = CONFLICT if CONFLICT in states else UNMAPPED if states - {MAPPED} else MAPPED
+            self._same_code[t, u] = state, tuple(left)
+        state, inside = self._same_code[t, u]
+        if state != MAPPED or not inside:
+            return state
+        size = 0 if home is None else self.older.functions.get('size', self._function('older', home[0])) or 0
+        return MAPPED if home is not None and all(
+            0 <= a - home[0] < size and a - home[0] == b - home[1] for a, b in inside) else UNMAPPED
+
+    def _reference_states(self, t: int, u: int, proven: Set[Voter] | None,
+                          inside: list[Voter] | None = None) -> set[str]:
+        """The states of the references of two functions with the same code. With `inside`, those into the
+        middle of another function are listed there and have no state."""
         old, new = self.older.functions, self.newer.functions
         fo, fn = self._function('older', t), self._function('newer', u)
+        if old.get('h1', fo) is None or old.get('h1', fo) != new.get('h1', fn):
+            return {UNMAPPED}
         refs_old, refs_new = self.older.refs(fo), self.newer.refs(fn)
         self.budget.tick(len(refs_old) + len(refs_new))
         flags = (old.get('flags', fo) or 0) | (new.get('flags', fn) or 0)
         if (flags & schema.FN_FLAGS['mask-unlocated']
-                or old.get('h1', fo) is None or old.get('h1', fo) != new.get('h1', fn)
                 or [(a.ord, a.opi, a.kind) for a in refs_old] != [(b.ord, b.opi, b.kind) for b in refs_new]):
             return {UNMAPPED}
         size = old.get('size', fo) or 0
-        pairs = zip(refs_old, refs_new, strict=True)
-        return {self._reference_state(t, u, size, a, b, proven) for a, b in pairs}
+        states = set()
+        for a, b in zip(refs_old, refs_new, strict=True):
+            state = self._reference_state(t, u, size, a, b, proven)
+            if inside is not None and state == UNMAPPED and a.kind == 'code' and a.target is not None \
+                    and b.target is not None and not self.is_entry('older', a.target) \
+                    and not self.is_entry('newer', b.target):
+                inside.append((a.target, b.target))
+            else:
+                states.add(state)
+        return states
 
-    def _reference_state(self, t: int, u: int, size: int, a: RefRow, b: RefRow, proven: Set[Voter]) -> str:
+    def _reference_state(self, t: int, u: int, size: int, a: RefRow, b: RefRow,
+                         proven: Set[Voter] | None) -> str:
         if a.kind == 'stack':
             return MAPPED                                        # no address: the masked body compares it
         if a.kind == 'import':

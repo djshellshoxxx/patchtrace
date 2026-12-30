@@ -80,5 +80,5 @@ def test_a_function_that_starts_below_its_entry_on_both_sides_is_still_unchanged
 
 def test_the_new_entry_rule_moves_the_result_key():
     from patchtrace.unified.registry import PROOF_VERSIONS
-    # one more each on 2026-12-30: uncovered code blocks every proof (XIR-1)
-    assert dict(PROOF_VERSIONS) == {'COS-ADDR/1': 3, 'COS-LAYOUT/1': 4, 'COS-PSEUDO/1': 4, 'UNCH/1': 3}
+    # two more each on 2026-12-30: uncovered code (XIR-1) and unread handler data block every proof
+    assert dict(PROOF_VERSIONS) == {'COS-ADDR/1': 4, 'COS-LAYOUT/1': 5, 'COS-PSEUDO/1': 5, 'UNCH/1': 4}

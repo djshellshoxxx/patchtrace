@@ -867,4 +867,4 @@ def test_a_damaged_list_of_calls_is_a_named_error(field):
 
 def test_the_rule_versions_moved_so_that_stored_verdicts_are_computed_again():
     from patchtrace.unified.registry import PROOF_VERSIONS
-    assert dict(PROOF_VERSIONS)['UNCH/1'] == 3 and schema.INGEST_REVISION >= 7
+    assert dict(PROOF_VERSIONS)['UNCH/1'] == 4 and schema.INGEST_REVISION >= 7

@@ -58,5 +58,5 @@ def test_the_rule_versions_changed_by_the_fct_audit_move_the_result_key():
     # 2026-12-24: C2 3, datamap 4; 2026-12-30: C2 4 (RBP is not always a frame register)
     assert (channels['C1'], channels['C2'], channels['datamap'], channels['align']) == (2, 4, 4, 2)
     # R8 / R3-PC01 (2026-11-18, ported from PR #144): canon 2 keeps literal types; COS-PSEUDO/1 3 also needs EH-EQ;
-    # 2026-12-30: uncovered code blocks every proof (4, 4)
-    assert (proofs['COS-LAYOUT/1'], proofs['COS-PSEUDO/1'], channels['canon']) == (4, 4, 2)
+    # 2026-12-30: uncovered code blocks every proof (4, 4), and so do handler data that nothing read (5, 5)
+    assert (proofs['COS-LAYOUT/1'], proofs['COS-PSEUDO/1'], channels['canon']) == (5, 5, 2)

@@ -1,0 +1,444 @@
+"""The exception tables of Microsoft C++ functions take part in EH-EQ (SPEC-31 03 s12.6, 05 s2.5).
+
+`__CxxFrameHandler3` and `__CxxFrameHandler4` get the address of a FuncInfo. EH-EQ compared only the handler,
+so another `catch` type, another `try` range or another destructor in an unwind map was proved `unchanged`:
+clang 18 (x86_64-pc-windows-msvc, -O2) made such pairs of the first two kinds. The images here are hand-built
+(`unified_cxx_builder`)."""
+from __future__ import annotations
+
+import dataclasses
+import json
+import random
+import struct
+from collections import Counter
+
+import pytest
+from test_unified_uncovered_code import compare
+from unified_cxx_builder import (
+    AFTER_RISKY,
+    AFTER_SAFE,
+    BODIES,
+    DATA_RVA,
+    END,
+    MAGIC,
+    Catch,
+    Image,
+    Table,
+)
+from unified_facts_builder import assemble
+
+from patchtrace.artifact_bytes import VerifiedArtifactReader
+from patchtrace.unified.facts.datamap import TargetMap
+from patchtrace.unified.facts.eh import eh_state
+from patchtrace.unified.facts.fnview import load_view
+from patchtrace.unified.ir.pe_tables import read_pe_tables
+from patchtrace.unified.limits import UnifiedError
+from patchtrace.unified.read_model import is_collapsed
+
+FORMS = pytest.mark.parametrize('form', [3, 4])
+
+
+def guarded(at, *, code: str = 'catch', kind: str | None = 'int', clean: str = 'clean',
+            first: int = AFTER_SAFE, **changes) -> Table:
+    """`A a; safe(); try { risky(); } catch (int) { return -5; } return 1;`: state 0 has the object, 1 is the
+    `try` block and 2 its handler."""
+    handler = Catch(at[code], at[kind] if kind else 0, 0 if kind else 0x40)
+    begin = at['parse']
+    return Table(**{'actions': [(-1, at[clean]), (0, 0), (0, 0)], 'tries': [(1, 1, 2, [handler])],
+                    'ranges': [(begin, -1), (begin + first, 1), (begin + AFTER_RISKY, 0)], **changes})
+
+
+def parse_with(**changes):
+    return lambda at: {'parse': guarded(at, **changes)}
+
+
+def assert_proved(r) -> None:
+    assert (r.facts.eh, r.facts.verdict, r.facts.proof) in (('equal', 'unchanged', 'UNCH/1'),
+                                                            ('equal', 'cosmetic', 'COS-ADDR/1'))
+
+
+def assert_changed(r) -> None:
+    assert (r.facts.eh, r.facts.verdict, r.facts.proof) == ('differs', 'review', None)
+    assert 'eh' in r.row.change_classes
+    assert not is_collapsed(r.row.decision, r.row.materiality, r.facts.proof)
+
+
+def assert_open(r) -> None:
+    """No proof, and no claim that the exception data changed."""
+    assert (r.facts.eh, r.facts.proof) == ('unavailable', None) and 'eh' not in r.row.change_classes
+    assert not is_collapsed(r.row.decision, r.row.materiality, r.facts.proof)
+
+
+def pair(tmp_path, old, new, *, older: dict | None = None, newer: dict | None = None, **both):
+    return compare(tmp_path, Image(tmp_path, 'old', old, **both, **(older or {})),
+                   Image(tmp_path, 'new', new, stamp=1, **both, **(newer or {})))
+
+
+@FORMS
+@pytest.mark.parametrize('moved', [{}, {'shift': 0x100}, {'data_shift': 0x40},
+                                   {'shift': 0x80, 'data_shift': 0x60}], ids=['same', 'code', 'data', 'both'])
+def test_an_equal_table_that_moved_keeps_the_proof(tmp_path, form, moved):
+    assert_proved(pair(tmp_path, parse_with(), parse_with(), form=form, newer=moved))
+
+
+@FORMS
+def test_another_catch_type_is_a_change(tmp_path, form):
+    """`catch (int)` became `catch (unsigned)`. The descriptor lies at the same address."""
+    assert_changed(pair(tmp_path, parse_with(), parse_with(), form=form, newer={'types': {'int': b'.I'}}))
+
+
+@FORMS
+def test_a_try_block_that_covers_another_call_is_a_change(tmp_path, form):
+    """`safe(); try { risky(); } ..` became `try { safe(); risky(); } ..`. The code is the same."""
+    assert_changed(pair(tmp_path, parse_with(), parse_with(first=4), form=form))
+
+
+@FORMS
+def test_another_cleanup_is_a_change(tmp_path, form):
+    """The object on the stack got another destructor, which the function itself never calls."""
+    assert_changed(pair(tmp_path, parse_with(), parse_with(clean='clean_2'), form=form))
+
+
+@FORMS
+def test_another_handler_block_is_a_change(tmp_path, form):
+    assert_changed(pair(tmp_path, parse_with(), parse_with(code='catch_2'), form=form))
+
+
+# --- every field --------------------------------------------------------------------------------------------
+
+def two_types(at, *kinds: str, **changes) -> Table:
+    """One `try` block with a handler per type."""
+    return guarded(at, tries=[(1, 1, 2, [Catch(at[code], at[kind]) for code, kind in
+                                         zip(('catch', 'catch_2'), kinds, strict=True)])], **changes)
+
+
+CHANGES = {
+    'noexcept': lambda at, form: guarded(at, flags=5, header=0x60),
+    'by-reference': lambda at, form: guarded(at, tries=[(1, 1, 2, [Catch(at['catch'], at['int'], 8)])]),
+    'catch-all': lambda at, form: guarded(at, kind=None),
+    'two-handlers': lambda at, form: two_types(at, 'int', 'long'),
+    'place-of-the-object': lambda at, form: guarded(
+        at, tries=[(1, 1, 2, [Catch(at['catch'], at['int'], place=0x24)])]),
+    'no-cleanup': lambda at, form: guarded(at, actions=[(-1, 0), (0, 0), (0, 0)]),
+    'order-of-states': lambda at, form: guarded(at, actions=[(-1, at['clean']), (-1, 0), (0, 0)]),
+    'states-in-the-try-block': lambda at, form: guarded(
+        at, tries=[(0, 1, 2, [Catch(at['catch'], at['int'])])]),
+    'a-range-more': lambda at, form: guarded(at, ranges=[
+        (at['parse'] + offset, state)
+        for offset, state in ((0, -1), (4, 0), (AFTER_SAFE, 1), (AFTER_RISKY, 0))]),
+    'frame': lambda at, form: guarded(at, frame=0x28, header=0x21 if form == 4 else 0x20),
+    'where-to-go-on': lambda at, form: guarded(at, tries=[(1, 1, 2, [Catch(
+        at['catch'], at['int'], resumes=(0x13,), frame=0x38 if form == 4 else 0x40)])]),
+    'a-destructor-with-its-object': lambda at, form: guarded(
+        at, actions=[(-1, at['clean'], 1, 0x20) if form == 4 else (0, at['clean']), (0, 0), (0, 0)]),
+}
+
+
+@FORMS
+@pytest.mark.parametrize('name', CHANGES)
+def test_every_field_of_the_tables_takes_part(tmp_path, form, name):
+    types = {'int': b'.H', 'long': b'.J'}
+    assert_changed(pair(tmp_path, parse_with(), lambda at: {'parse': CHANGES[name](at, form)}, form=form,
+                        types=types))
+
+
+@FORMS
+def test_the_order_of_two_handlers_is_part_of_the_table(tmp_path, form):
+    """The first handler that fits runs. Both images name the same types and handlers."""
+    types = {'int': b'.H', 'base': b'.?AVBase@@'}
+    assert_changed(pair(tmp_path, lambda at: {'parse': two_types(at, 'int', 'base')},
+                        lambda at: {'parse': two_types(at, 'base', 'int')}, form=form, types=types))
+
+
+@FORMS
+def test_a_type_that_nothing_names_blocks_the_proof(tmp_path, form):
+    """No descriptor lies there, so nothing shows that both builds mean the same type."""
+    assert_open(pair(tmp_path, parse_with(kind='nowhere'), parse_with(kind='nowhere'), form=form))
+
+
+@FORMS
+def test_the_number_of_an_unnamed_namespace_is_no_change_and_no_proof(tmp_path, form):
+    old, new, other = b'.?AVErr@?A0x1cfc6c1c@@', b'.?AVErr@?A0x2b00aa01@@', b'.?AVBad@?A0x1cfc6c1c@@'
+    for label, name, check in (('same', old, assert_proved), ('number', new, assert_open),
+                               ('name', other, assert_changed)):
+        (tmp_path / label).mkdir()
+        check(pair(tmp_path / label, parse_with(), parse_with(), form=form, older={'types': {'int': old}},
+                   newer={'types': {'int': name}}))
+
+
+@FORMS
+def test_a_handler_that_is_in_no_ir_blocks_the_proof(tmp_path, form):
+    """A small destructor has no .pdata entry, so the analysis can miss it. Nothing compared its code."""
+    table = parse_with(clean='free_a')
+    assert_open(pair(tmp_path, table, table, form=form, hidden=('free_a',)))
+
+
+# --- cleanups that are only a jump --------------------------------------------------------------------------
+
+def stub(at, place: bytes, target: str, *, extra: str = 'stub') -> bytes:
+    return place + b'\xe9' + (at[target] - at[extra] - len(place) - 5).to_bytes(4, 'little', signed=True)
+
+
+STUB = b'\x48\x8b\x8a\x40\x00\x00\x00\x48\x83\xc1\x10'          # mov rcx,[rdx+40h]; add rcx,10h
+
+
+def with_stub(place: bytes = STUB, target: str = 'free_a', **options) -> dict:
+    return {'code': {'stub': lambda at: stub(at, place, target)}, **options}
+
+
+@FORMS
+@pytest.mark.parametrize('change,check', [
+    ({}, assert_proved), ({'shift': 0x100}, assert_proved), ({'target': 'free_b'}, assert_changed),
+    ({'place': STUB[:-1] + b'\x18'}, assert_changed)],
+    ids=['same', 'moved', 'other-destructor', 'other-object'])
+def test_a_cleanup_that_jumps_to_the_destructor_stands_for_it(tmp_path, form, change, check):
+    """MSVC makes such code without a .pdata entry: it computes the address of the object and jumps."""
+    check(pair(tmp_path, parse_with(clean='stub'), parse_with(clean='stub'), form=form, older=with_stub(),
+               newer=with_stub(**change)))
+
+
+@FORMS
+def test_the_destructor_of_a_static_object(tmp_path, form):
+    """`lea rcx,[object]; jmp destructor`. Nothing else refers to the object, so nothing shows what it is."""
+    def static(at):
+        return b'\x48\x8d\x0d' + (at['cookie'] - at['stub'] - 7).to_bytes(4, 'little', signed=True)
+    code = {'code': {'stub': lambda at: stub(at, static(at), 'free_a')}}
+    r = pair(tmp_path, parse_with(clean='stub'), parse_with(clean='stub'), form=form, older=code,
+             newer={**code, 'data_shift': 0x40})
+    assert_open(r)
+
+
+# --- code that changed, handlers that look alike ------------------------------------------------------------
+
+@FORMS
+def test_the_places_of_another_body_say_nothing(tmp_path, form):
+    """The offsets in the tables follow the code. A row with changed code claims no changed exception data."""
+    items = [*BODIES['parse'][:3], ('mov_ri', 'EAX', 2), *BODIES['parse'][4:]]
+    r = pair(tmp_path, parse_with(), parse_with(), form=form, newer={'extra': {'parse': items}})
+    assert (r.facts.eh, r.facts.proof) == ('unavailable', None) and 'eh' not in r.row.change_classes
+    assert 'constant' in r.row.change_classes
+
+
+TWINS = {'clean': BODIES['clean'], 'twin': BODIES['clean'],
+         'late': BODIES['clean_2'], 'later': BODIES['clean_2']}
+
+
+@FORMS
+@pytest.mark.parametrize('second,check', [('twin', assert_proved), ('late', assert_changed)],
+                         ids=['twin', 'other'])
+def test_cleanups_that_look_alike_are_judged_by_their_code(tmp_path, form, second, check):
+    """Nothing tells which of two equal cleanups is which. Running the one or the other is the same."""
+    def table(name):
+        return lambda at: {'parse': guarded(at, actions=[(-1, at['clean']), (0, at[name]), (0, 0)])}
+    check(pair(tmp_path, table('twin'), table(second), form=form, extra=TWINS, newer={'shift': 0x40}))
+
+
+# --- the data of other handlers -----------------------------------------------------------------------------
+
+COOKIE = [('sub_rsp', 0x28), ('load_cookie', 'cookie'), ('xor_rsp',), *BODIES['parse'][1:]]
+GS = {'extra': {'parse': COOKIE}}
+
+
+def word(value: int, size: int = 4) -> bytes:
+    return value.to_bytes(4, 'little').ljust(size, b'\0')
+
+
+def raw(data: bytes):
+    return lambda at: {'parse': data}
+
+
+def test_the_place_of_the_stack_cookie_is_read(tmp_path):
+    """`__GSHandlerCheck`: the data are one dword."""
+    image = Image(tmp_path, 'k', raw(word(0x20)), **GS)
+    assert json.loads(image.eh())['word'] == 0x20
+    r = pair(tmp_path, raw(word(0x20)), raw(word(0x20)), newer={'shift': 0x40}, **GS)
+    assert r.facts.eh == 'equal'            # no proof: one function alone uses the cookie, which nothing maps
+
+
+@FORMS
+@pytest.mark.parametrize('tail,held', [
+    (word(0x23), 0x23), (word(0x21), 0x21), (word(0x20), None), (word(0x101), None)],
+    ids=['both', 'exceptions', 'no-flag', 'outside-the-frame'])
+def test_the_cookie_behind_the_tables(tmp_path, form, tail, held):
+    """`__GSHandlerCheck_EH` and `__GSHandlerCheck_EH4`: the address of the tables, then the cookie."""
+    def table(at):
+        begin = at['parse'] + 10                    # the code that sets up the cookie
+        return {'parse': guarded(at, ranges=[(begin - 10, -1), (begin + AFTER_SAFE, 1),
+                                             (begin + AFTER_RISKY, 0)])}
+    image = Image(tmp_path, 'k', table, form=form, tail={'parse': tail}, **GS)
+    found = json.loads(image.eh())
+    assert found.get('word') == held and found['cxx']['form'] == (MAGIC if form == 3 else 4)
+    same = pair(tmp_path, table, table, form=form, tail={'parse': tail}, **GS)
+    assert same.facts.eh == 'equal'
+    (tmp_path / 'other').mkdir()
+    r = pair(tmp_path / 'other', table, table, form=form, older={'tail': {'parse': tail}},
+             newer={'tail': {'parse': word(0x13)}}, **GS)
+    assert_open(r)
+
+
+def test_a_cookie_of_an_aligned_frame_is_not_read(tmp_path):
+    """More data follow then, in a form that no file at hand shows."""
+    image = Image(tmp_path, 'k', raw(word(0x24, 12)), **GS)
+    assert json.loads(image.eh())['data'] == 'unknown'
+    assert_open(pair(tmp_path, raw(word(0x24, 12)), raw(word(0x24, 12)), **GS))
+
+
+@pytest.mark.parametrize('data', [
+    b'My own handler data', word(DATA_RVA + 0x900), word(1 << 30), word(0x40) + word(7)],
+    ids=['text', 'address', 'outside', 'two-words'])
+def test_data_of_an_unknown_handler_block_the_proof(tmp_path, data):
+    """Equal bytes are no evidence: they can hold addresses, or lead to data that differ."""
+    image = Image(tmp_path, 'k', raw(data))
+    assert json.loads(image.eh())['data'] == 'unknown'
+    assert_open(pair(tmp_path, raw(data), raw(data)))
+
+
+def test_one_artifact_on_both_sides_needs_no_known_data(tmp_path):
+    image = Image(tmp_path, 'k', raw(b'My own handler data'))
+    assert compare(tmp_path, image, image).facts.proof == 'UNCH/1'
+
+
+def test_a_handler_without_data_or_with_a_lone_number(tmp_path):
+    for label, data, held in (('none', b'', None), ('zero', word(0), 0), ('number', word(0x40, 8), 0x40)):
+        (tmp_path / label).mkdir()
+        assert json.loads(Image(tmp_path / label, 'k', raw(data)).eh())['word'] == held
+        assert_proved(pair(tmp_path / label, raw(data), raw(data), newer={'shift': 0x40}))
+
+
+def test_a_document_of_revision_7_is_no_proof(tmp_path):
+    """It held only the address of the handler, whatever the data were."""
+    image = Image(tmp_path, 'k', parse_with())
+    view = load_view(image.reader, 'older', image.reader.functions.rva_to_fid[image.at['parse']])
+    old = {key: value for key, value in json.loads(image.eh()).items() if key != 'cxx'} | {'v': 1}
+    view = dataclasses.replace(view, eh=json.dumps(old))
+    targets = TargetMap(image.reader, image.reader, [(rva, rva) for rva in image.reader.functions.rva])
+    assert eh_state(view, view, targets) == 'unavailable'
+
+
+def test_the_versions_moved_so_that_stored_results_are_computed_again():
+    from patchtrace.unified.extract import INGEST_REVISION
+    from patchtrace.unified.registry import CHANNEL_VERSIONS, PROOF_VERSIONS
+    assert INGEST_REVISION >= 8 and dict(CHANNEL_VERSIONS)['eh-eq'] == 2
+    assert dict(PROOF_VERSIONS) == {'COS-ADDR/1': 4, 'COS-LAYOUT/1': 5, 'COS-PSEUDO/1': 5, 'UNCH/1': 4}
+
+
+@pytest.mark.parametrize('header,readable', [(0x20, True), (0x22, False), (0x24, False), (0xa0, False)],
+                         ids=['known', 'separated', 'blocks', 'reserved'])
+def test_a_form_4_header_that_was_never_seen_is_unknown(tmp_path, header, readable):
+    """No compiler output at hand has these bits, so nothing says how the rest of such a table reads."""
+    table = parse_with(header=header)
+    image = Image(tmp_path, 'k', table, form=4)
+    assert ('cxx' in json.loads(image.eh())) is readable
+    (assert_proved if readable else assert_open)(pair(tmp_path, table, table, form=4))
+
+
+@pytest.mark.parametrize('changes', [
+    {'magic': MAGIC | 1 << 29}, {'specification': DATA_RVA}, {'magic': MAGIC + 1}],
+    ids=['flags-in-the-magic', 'exception-specification', 'later-magic'])
+def test_a_form_3_table_that_was_never_seen_is_unknown(tmp_path, changes):
+    table = parse_with(**changes)
+    assert json.loads(Image(tmp_path, 'k', table).eh())['data'] == 'unknown'
+    assert_open(pair(tmp_path, table, table))
+
+
+@pytest.mark.parametrize('magic,size', [(MAGIC - 2, 0), (MAGIC - 1, 4), (MAGIC, 8)], ids=['20', '21', '22'])
+def test_what_an_older_form_3_table_does_not_hold(tmp_path, magic, size):
+    """Only the later ones have a list of exception types and flags. Other data can follow a short one."""
+    image = Image(tmp_path, 'k', parse_with(magic=magic, flags=5 if size == 8 else 0x7777,
+                                            specification=0 if size else 0x7777))
+    assert json.loads(image.eh())['cxx']['form'] == magic
+
+
+# --- how handlers go on, and blocks that trade places -------------------------------------------------------
+
+SAFE, RISKY = [('mov_ri', 'ECX', 2), ('call', 'safe')], [('mov_ri', 'ECX', 3), ('call', 'risky')]
+
+
+def branches(condition: str, first: list, second: list) -> list:
+    return [('sub_rsp', 0x28), ('cmp_ri', 'ECX', 1), ('jcc', condition, 'second'), *first, ('jmp', 'end'),
+            ('label', 'second'), *second, ('label', 'end'), ('add_rsp', 0x28), ('ret',)]
+
+
+def labels(items: list) -> list[tuple[str, int]]:
+    return sorted(assemble(0, items, {'safe': 0, 'risky': 0})[1].items())
+
+
+@pytest.mark.parametrize('form', [3, 4, 'scopes'])
+def test_blocks_that_trade_places_under_the_same_table(tmp_path, form):
+    """`safe()` lay outside the `try` block and `risky()` in it. Now it is the other way round: the same
+    offsets."""
+    old, new = branches('Z', SAFE, RISKY), branches('NZ', RISKY, SAFE)
+    second = dict(labels(old))['second']
+    end = second + 10
+
+    def table(at):
+        begin = at['parse']
+        if form == 'scopes':
+            return {'parse': struct.pack('<5I', 1, begin + second, begin + end, 1, begin + end)}
+        return {'parse': guarded(at, ranges=[(begin, 0), (begin + second, 1), (begin + end, 0)])}
+    r = pair(tmp_path, table, table, form=3 if form == 'scopes' else form, older={'extra': {'parse': old}},
+             newer={'extra': {'parse': new}})
+    assert labels(old) == labels(new) and r.facts.deltas == () and dict(r.facts.channels)['C1'] == 'differs'
+    assert_open(r)
+
+
+def test_a_trap_to_which_a_form_4_handler_returns_is_code(tmp_path):
+    """`catch (int) { }` in front of a `__debugbreak()` that became a NOP. Nothing else leads there."""
+    def table(at):
+        return {'parse': guarded(at, tries=[(1, 1, 2, [Catch(at['catch'], at['int'], resumes=(END,))])])}
+    r = pair(tmp_path, table, table, form=4, older={'after': {'parse': b'\xcc'}},
+             newer={'after': {'parse': b'\x90'}})
+    assert r.facts.proof is None and any(slug.startswith('uncovered') for slug in r.facts.limits_hit)
+
+
+def test_a_trap_to_which_a_form_3_handler_returns_is_code(tmp_path):
+    """Form 3 does not list these places: the handler returns the address."""
+    extra = {'catch': [('sub_rsp', 0x28), ('lea_g', 'RAX', 'goes_on'), ('add_rsp', 0x28), ('ret',)]}
+    r = pair(tmp_path, parse_with(), parse_with(), extra=extra, older={'after': {'parse': b'\xcc'}},
+             newer={'after': {'parse': b'\x90'}})
+    assert r.facts.proof is None and any(slug.startswith('uncovered') for slug in r.facts.limits_hit)
+
+
+# --- hostile input ------------------------------------------------------------------------------------------
+
+CORRUPT = {'cxx': 5, 'form': '3', 'tables': 7, 'places': None, 'targets': [None], 'types': 't', 'data': ['0']}
+
+
+@pytest.mark.parametrize('field', [*CORRUPT, 'missing', 'more'])
+def test_a_damaged_document_is_a_named_error(tmp_path, field):
+    image = Image(tmp_path, 'k', parse_with())
+    view = load_view(image.reader, 'older', image.reader.functions.rva_to_fid[image.at['parse']])
+    document = json.loads(image.eh())
+    if field == 'cxx':
+        document['cxx'] = CORRUPT[field]
+    elif field == 'missing':
+        del document['cxx']['places']
+    else:
+        document['cxx'][field] = CORRUPT.get(field, 0)
+    targets = TargetMap(image.reader, image.reader, [(rva, rva) for rva in image.reader.functions.rva])
+    assert eh_state(view, view, targets) == 'equal'
+    with pytest.raises(UnifiedError) as error:
+        eh_state(dataclasses.replace(view, eh=json.dumps(document)), view, targets)
+    assert (error.value.code, error.value.reason) == ('PT-UNIFIED-STORE', 'ir-corrupt')
+
+
+def test_damaged_unwind_records_never_stop_the_ingest(tmp_path):
+    """The records, the handler data and the tables of a whole file, one to three bytes changed in each."""
+    image = Image(tmp_path, 'k', lambda at: {'parse': guarded(at), 'catch': guarded(at),
+                                             'catch_2': word(0x23)}, tail={'parse': word(0x23)}, **GS)
+    good, picks, target = image.path.read_bytes(), random.Random(5), tmp_path / 'damaged.dll'
+    parts = [(good.index(b'\x19\x04\x01\x00'), 0x90), (good.index(struct.pack('<I', MAGIC)), 0xa0)]
+    seen = Counter()
+    for _ in range(300):
+        data = bytearray(good)
+        for _ in range(picks.randrange(1, 4)):
+            at, size = picks.choice(parts)
+            data[at + picks.randrange(size)] = picks.choice((0, 1, 0x20, 0x7f, 0xff, picks.randrange(256)))
+        target.write_bytes(data)
+        with VerifiedArtifactReader.open_path(target) as reader:
+            tables = read_pe_tables(reader)
+            for entry in tables.primaries:
+                document = json.loads(tables.eh_for(entry))
+                seen.update(document.keys() & {'cxx', 'word', 'data', 'trunc'})
+                tables.uncovered(entry, [(entry, 4)])
+    assert min(seen[key] for key in ('cxx', 'word', 'data')) > 20

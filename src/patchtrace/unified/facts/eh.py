@@ -4,13 +4,14 @@ SEH scope tables and other `.pdata` unwind data are invisible to bytes and to th
 proof needs EH-EQ: both functions without unwind data, or equal normalised UNWIND_INFO (version, flags, prolog size,
 frame register and offset, unwind codes), the same handler (mapped, or the same import) and the same handler-data
 length; `__C_specific_handler` scope records equal after the function start was subtracted (done by the PE tables) and
-the filters were mapped; a GCC/LLVM exception table equal, and its type entries naming the same types. The
-data of any other handler (the FuncInfo of `__CxxFrameHandler3`) are not compared. States: `absent`, `equal`,
-`differs`, `unavailable` (a truncated or unreadable signature, another GCC/LLVM table, a type entry of which
-nothing shows what it names, or a handler that cannot be mapped: never `equal` by absence of evidence). EH-EQ
-says nothing about the handler blocks themselves: `uncovered_state` compares the code of the .pdata range that
-is no part of the analysed body.
-"""
+the filters were mapped; a GCC/LLVM exception table equal, and its type entries naming the same types; the
+tables of a Microsoft C++ handler (`__CxxFrameHandler3` and 4) equal, with the same types, and with
+destructors and handlers that correspond. Offsets in the function say the same only when both bodies hold the
+same code at the same places. States: `absent`, `equal`, `differs`, `unavailable` (a truncated or unreadable
+signature, handler data of an unknown form, another GCC/LLVM table, a type entry of which nothing shows what
+it names, or a handler that cannot be mapped: never `equal` by absence of evidence). EH-EQ says nothing about
+the handler blocks themselves: `uncovered_state` compares the code of the .pdata range that is no part of the
+analysed body."""
 from __future__ import annotations
 
 import json
@@ -18,10 +19,12 @@ from collections.abc import Callable
 from typing import NamedTuple
 
 from ..limits import UnifiedError
-from .datamap import CONFLICT, MAPPED, TargetMap, Voter
+from .datamap import CONFLICT, MAPPED, UNMAPPED, TargetMap, Voter
 from .fnview import FnView
 
 PLAIN_FILTERS = (0, 1)        # 0 = __finally, 1 = EXCEPTION_EXECUTE_HANDLER: not RVAs
+VERSIONS = (1, 2)             # of the document; 1 does not tell when the data of a handler were not read
+UNWIND_KEYS = ('ver', 'fl', 'prolog', 'frame', 'codes', 'hlen')
 
 
 def _parse(text: str) -> dict | None:
@@ -29,7 +32,7 @@ def _parse(text: str) -> dict | None:
         document = json.loads(text)
     except ValueError:
         return None
-    return document if isinstance(document, dict) and document.get('v') == 1 else None
+    return document if isinstance(document, dict) and document.get('v') in VERSIONS else None
 
 
 def _corrupt() -> UnifiedError:
@@ -145,9 +148,137 @@ def _exception_table_state(old: dict, new: dict, identical: bool) -> str | None:
     return None if a == b and (identical or '?' not in ''.join(a)) else 'unavailable'
 
 
+class _Cxx(NamedTuple):
+    """The tables of a Microsoft C++ handler, as the document of the function holds them (03 s12.6)."""
+    form: int
+    tables: str
+    places: str
+    targets: list[int | str]        # RVA, negative: the destructor behind a jump; `i` and digest: an import
+    types: list[str]
+    data: list[int]
+
+
+def _cxx(document: dict) -> _Cxx | None:
+    if 'cxx' not in document:
+        return None
+    found = document['cxx']
+    if not isinstance(found, dict) or found.keys() != set(_Cxx._fields):
+        raise _corrupt()
+    table = _Cxx(**found)
+    if not (type(table.form) is int and isinstance(table.tables, str) and isinstance(table.places, str)
+            and isinstance(table.targets, list) and all(type(item) in (int, str) for item in table.targets)
+            and isinstance(table.types, list) and all(isinstance(item, str) for item in table.types)
+            and isinstance(table.data, list) and all(type(item) is int for item in table.data)):
+        raise _corrupt()
+    return table
+
+
+def _unread(document: dict) -> bool:
+    """Whether the handler has data that nothing read: said by the document, or not said by an old one."""
+    return document.get('handler') is not None and (
+        'data' in document
+        or document.get('scopes') is None and not document.keys() & {'lsda', 'cxx', 'word'})
+
+
+def _merged(*states: str | None) -> str | None:
+    """None = equal, else 'differs' or 'unavailable': one change shows, whatever else is unknown."""
+    return 'differs' if 'differs' in states else 'unavailable' if 'unavailable' in states else None
+
+
+def _type_state(a: str, b: str, identical: bool) -> str | None:
+    if '?' in a[:1] + b[:1]:
+        return None if identical and a == b else 'unavailable'      # an address, or nothing known
+    if a == b:
+        return None
+    # The number of an unnamed namespace can change with a rebuild, and two namespaces can hold one name.
+    return 'unavailable' if a[:1] == b[:1] == 'a' and a[:33] == b[:33] else 'differs'
+
+
+class _Tables:
+    """Compares the C++ tables of a pair of functions."""
+
+    def __init__(self, old: FnView, new: FnView, targets: TargetMap, voter: Voter | None,
+                 same_body: bool) -> None:
+        self.targets, self.voter, self.same_body = targets, voter, same_body
+        self.home = (old.rva, new.rva)
+
+    def state(self, old: _Cxx, new: _Cxx) -> str | None:
+        """Another place says that something changed only in a body that is the same."""
+        if old.form != new.form:
+            return 'unavailable'        # the two forms say the same in other words
+        if (old.tables, len(old.targets), len(old.types)) != (new.tables, len(new.targets), len(new.types)):
+            return 'differs'
+        places = None if old.places == new.places else 'differs' if self.same_body else 'unavailable'
+        types = [_type_state(a, b, self.targets.identical) for a, b in zip(old.types, new.types, strict=True)]
+        return _merged(places, *types, *(self._target_state(a, b, old, new)
+                                         for a, b in zip(old.targets, new.targets, strict=True)),
+                       None if self._same_data(old, new) else 'unavailable')
+
+    def _same_data(self, old: _Cxx, new: _Cxx) -> bool:
+        """Whether the static objects that the tables destroy correspond."""
+        return len(old.data) == len(new.data) and all(
+            self.targets.data_state(a, b, self.voter) == MAPPED
+            for a, b in zip(old.data, new.data, strict=True))
+
+    def _target_state(self, a: int | str, b: int | str, old: _Cxx, new: _Cxx) -> str | None:
+        if isinstance(a, str) and isinstance(b, str):
+            return None if a == b else 'differs'
+        if isinstance(a, str) or isinstance(b, str) or (a < 0) != (b < 0):
+            return 'unavailable'
+        t, u = abs(a), abs(b)
+        found = self.targets.function_state(t, u, self.voter)
+        if found == MAPPED:
+            return None
+        # Handlers look alike, so the matcher can leave them unpaired or pair them crosswise.
+        code = self.targets.same_code(t, u, self.home if self.same_body else None)
+        if code == MAPPED:
+            return None if self._same_unwind(t, u, old, new) else 'unavailable'
+        if code == CONFLICT:
+            return 'differs'
+        return 'differs' if found == CONFLICT and not self._look_alike(t, u) else 'unavailable'
+
+    def _look_alike(self, t: int, u: int) -> bool:
+        hashes = [reader.functions.get('h1', fid) for reader, fid in self._functions(t, u)]
+        return len(hashes) < 2 or hashes[0] is None or hashes[0] == hashes[1]
+
+    def _functions(self, t: int, u: int) -> list[tuple]:
+        found = [(reader, reader.functions.rva_to_fid.get(rva))
+                 for reader, rva in ((self.targets.older, t), (self.targets.newer, u))]
+        return [(reader, fid) for reader, fid in found if fid is not None]
+
+    def _same_unwind(self, t: int, u: int, old: _Cxx, new: _Cxx) -> bool:
+        """Whether two handlers with the same code are unwound in the same way. Their data are the tables
+        under judgment (form 3), or name nothing at all."""
+        texts = [reader.functions.eh[fid] for reader, fid in self._functions(t, u)]
+        if len(texts) < 2 or None in texts:
+            return texts == [None, None]
+        documents = [_parse(text) for text in texts]
+        if None in documents or any(each.get('trunc') or 'uncovered' in each for each in documents):
+            return False
+        a, b = documents
+        if any(a.get(key) != b.get(key) for key in (*UNWIND_KEYS, 'word')) or _unread(a) or _unread(b):
+            return False
+        if a.get('handler') is None or b.get('handler') is None:
+            return a.get('handler') is b.get('handler')
+        if self.targets.function_state(a['handler'], b['handler'], self.voter) != MAPPED:
+            return False
+        if a.get('scopes') is not None or b.get('scopes') is not None or 'lsda' in a or 'lsda' in b:
+            return False
+        one, other = _cxx(a), _cxx(b)
+        if one is None or other is None:
+            return one is other
+        if '?' in ''.join(one.types) \
+                or one._replace(targets=[], data=[]) != other._replace(targets=[], data=[]):
+            return False
+        named = one.targets, one.data, other.targets, other.data
+        return named == (old.targets, old.data, new.targets, new.data) or not any(named)
+
+
 def eh_state(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None = None, *,
-             unreadable: bool = False) -> str:
-    """`equal` | `differs` | `absent` | `unavailable` for the pair."""
+             unreadable: bool = False, same_body: bool = True) -> str:
+    """`equal` | `differs` | `absent` | `unavailable` for the pair. `same_body`: both hold the same code at
+    the same places. Without it equal offsets in the tables are no evidence: `COS-LAYOUT/1` allows blocks to
+    trade places."""
     if unreadable:
         return 'unavailable'
     if old.eh is None and new.eh is None:
@@ -157,27 +288,28 @@ def eh_state(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None =
     doc_old, doc_new = _parse(old.eh), _parse(new.eh)
     if doc_old is None or doc_new is None or doc_old.get('trunc') or doc_new.get('trunc'):
         return 'unavailable'
-    for key in ('ver', 'fl', 'prolog', 'frame', 'codes', 'hlen'):
-        if doc_old.get(key) != doc_new.get(key):
-            return 'differs'
-    pending = _exception_table_state(doc_old, doc_new, targets.identical)
-    if pending == 'differs':
+    if any(doc_old.get(key) != doc_new.get(key) for key in UNWIND_KEYS):
         return 'differs'
     handler_old, handler_new = doc_old.get('handler'), doc_new.get('handler')
     if (handler_old is None) != (handler_new is None):
         return 'differs'
+    states = [_exception_table_state(doc_old, doc_new, targets.identical)]
     if handler_old is not None:
-        state = targets.function_state(handler_old, handler_new, voter)
-        if state == CONFLICT:
-            return 'differs'
-        if state != MAPPED:
-            pending = 'unavailable'
+        found = targets.function_state(handler_old, handler_new, voter)
+        states.append({MAPPED: None, CONFLICT: 'differs', UNMAPPED: 'unavailable'}[found])
     scopes_old, scopes_new = doc_old.get('scopes'), doc_new.get('scopes')
     if (scopes_old is None) != (scopes_new is None):
         return 'differs'
     if scopes_old is not None:
-        state = _scopes_state(old, new, scopes_old, scopes_new, targets, voter)
-        if state == 'differs':
-            return 'differs'
-        pending = pending or state
-    return pending or 'equal'
+        states.append(_scopes_state(old, new, scopes_old, scopes_new, targets, voter))
+    cxx_old, cxx_new = _cxx(doc_old), _cxx(doc_new)
+    if cxx_old is not None and cxx_new is not None:
+        states.append(_Tables(old, new, targets, voter, same_body).state(cxx_old, cxx_new))
+    if (cxx_old is None) != (cxx_new is None) or doc_old.get('word') != doc_new.get('word'):
+        states.append('unavailable')
+    same = targets.identical and (old.rva, old.eh) == (new.rva, new.eh)
+    if not same and (_unread(doc_old) or _unread(doc_new)):
+        states.append('unavailable')
+    if not same_body and (scopes_old or cxx_old is not None or 'lsda' in doc_old):
+        states.append('unavailable')
+    return _merged(*states) or 'equal'
