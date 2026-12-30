@@ -33,7 +33,8 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from ..limits import BudgetExhausted
-from .passes import FAMILY_STRUCT, MAX_CALL_SITES
+from .lookalikes import calls_fit_another
+from .passes import FAMILY_STRUCT, MAX_CALL_SITES, P15_MAX_WAVES, rehash_wave
 from .state import SoftCand, State
 
 _RANK = {'A': 3, 'B': 2, 'C': 1}
@@ -81,12 +82,33 @@ def _initial_wave(st: State) -> list[tuple[int, int]]:
     for pair in st.new_pairs():
         wave.add((pair.older_fid, pair.newer_fid))
         wave |= dirty_anchors(st, pair.older_fid, pair.newer_fid)
+    if wave:
+        wave |= _anchors_of_refused(st)
     return sorted(wave)
+
+
+def _anchors_of_refused(st: State) -> set[tuple[int, int]]:
+    """The anchors that proposed a refused pair of look-alikes which is still open: the look-alike that fitted
+    better may be paired by now, and then the pair stands again."""
+    st.refused = {pair: anchors for pair, anchors in st.refused.items()
+                  if st.mate_a[pair[0]] < 0 and st.mate_b[pair[1]] < 0}
+    return {anchor for anchors in st.refused.values() for anchor in anchors}
 
 
 # ---- entry point -----------------------------------------------------------------------------------------------------------
 
-def propagate_to_fixpoint(st: State, rnd: int) -> None:
+def propagate_to_fixpoint(st: State, rnd: int, *, rehash: bool = False) -> None:
+    """Waves until nothing new is paired. `rehash`: look-alikes that call different things are paired by what they
+    call first (P15), because no caller and no neighbour key may decide between them then (04 s5)."""
+    for _wave in range(P15_MAX_WAVES if rehash else 0):       # the cap is no loss: the next round goes on
+        mark = st.begin()
+        try:
+            paired = rehash_wave(st, rnd, told_apart=True)
+        except BudgetExhausted:
+            st.rollback(mark)
+            raise
+        if not paired:
+            break
     wave = _initial_wave(st)
     st.mark_propagated()
     while wave:
@@ -101,6 +123,8 @@ def propagate_to_fixpoint(st: State, rnd: int) -> None:
         for x, y in accepted:
             nxt.add((x, y))
             nxt |= dirty_anchors(st, x, y)
+        if accepted:
+            nxt |= _anchors_of_refused(st)
         st.mark_propagated()
         wave = sorted(p for p in nxt if st.mate_a[p[0]] == p[1])
 
@@ -118,6 +142,12 @@ def _process_wave(st: State, wave: list[tuple[int, int]], rnd: int) -> list[tupl
         if st.mate_a[a] == b:
             _thunk_candidate(st, a, b, cands)
     _vote_candidates(st, cands)
+    for x, y in [pair for pair in sorted(cands) if calls_fit_another(st, *pair)]:
+        st.bump('calls-fit-another')
+        cand = cands.pop((x, y))
+        st.refused.setdefault((x, y), set()).update(cand.anchors)
+        if cand.votes:
+            st.votes.touched.add((x, y))
     for x, y in _exact_bytes_disagree(st, cands):
         st.bump('exact-partner-elsewhere')
         if cands.pop((x, y)).votes:
@@ -137,7 +167,7 @@ def _exact_bytes_disagree(st: State, cands: dict[tuple[int, int], Cand]) -> list
     for x, y in sorted(cands):
         table_moved = moves[_move(st, x, y)] >= 2
         if any(st.whole_family(*pair) or st.in_place(*pair) and not table_moved
-               for pair in st.exact_partners_elsewhere(x, y)):
+               for pair in st.exact_partners_elsewhere(x, y) if not calls_fit_another(st, *pair)):
             dropped.append((x, y))
     return dropped
 

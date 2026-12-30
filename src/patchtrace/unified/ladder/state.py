@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from ..limits import Budget, UnifiedLimits
 from .passspec import PassSpec
@@ -100,6 +101,9 @@ class State:
         self.limits_hit: Counter[str] = Counter()
         self.stats: Counter[str] = Counter()
         self.pass_start_seq = 0           # pairs with seq below this existed before the current pass began
+        self.pass_cache: dict[str, Any] = {}    # what a rule derived from those pairs; empty when a pass begins
+        # refused look-alike pair -> the anchors of the relation that proposed it, looked at again in a later wave
+        self.refused: dict[tuple[int, int], set[tuple[int, int]]] = {}
         self._pass_data: dict[str, PassData] = {}
         # exact key -> how many open functions carry it and the sum of their fids, per side
         self._open_exact: tuple[tuple[Counter, Counter], tuple[Counter, Counter]] | None = None
@@ -125,6 +129,7 @@ class State:
     def begin(self) -> int:
         """Journal mark: everything accepted after it can be rolled back."""
         self.pass_start_seq = self.seq + 1
+        self.pass_cache = {}
         return len(self.pairs)
 
     def rollback(self, mark: int) -> None:

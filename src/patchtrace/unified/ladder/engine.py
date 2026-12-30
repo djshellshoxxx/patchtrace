@@ -22,6 +22,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from ..limits import DEFAULT_LIMITS, Budget, BudgetExhausted, UnifiedError, UnifiedLimits
 from .groups import build_groups
+from .lookalikes import calls_fit_another
 from .passes import FAMILY_STRUCT, P00, PASSES, PassSpec, accept_global
 from .ports import IrSide
 from .propagate import propagate_to_fixpoint
@@ -49,7 +50,6 @@ def run_ladder_data(a: SideData, b: SideData, *, anchors: Iterable[CorrPair] = (
     st = State(a, b, limits, budget, passes)
     status, stop = 'complete', None
     completed: list[str] = []
-    final_round = 1
     try:
         _apply_anchors(st, anchors)
         completed.append('P00')
@@ -67,19 +67,23 @@ def run_ladder_data(a: SideData, b: SideData, *, anchors: Iterable[CorrPair] = (
                     st.rollback(mark)
                     raise
                 completed.append(spec.id)
-            propagate_to_fixpoint(st, rnd)
+            propagate_to_fixpoint(st, rnd, rehash=_rehash_first(st, completed))
             completed.append(f'prop:{rnd}')
-        final_round = rnd + 1
+        finalize_soft(st, rnd + 1)
     except BudgetExhausted as exc:
         status, stop = 'partial', ('cancelled' if exc.code == 'PT-UNIFIED-CANCEL' else 'deadline')
-    if status == 'complete':
-        finalize_soft(st, final_round)
     try:
         groups, left_a, left_b = build_groups(st, partial=status == 'partial')
     except BudgetExhausted as exc:                           # the budget ended inside the group stage
         status, stop = 'partial', ('cancelled' if exc.code == 'PT-UNIFIED-CANCEL' else 'deadline')
         groups, left_a, left_b = build_groups(st, partial=True)
     return _correspondence(st, status, stop, completed, groups, left_a, left_b)
+
+
+def _rehash_first(st: State, completed: Sequence[str]) -> bool:
+    """P15 also runs before each propagation, once the exact passes had their turn: a function whose own bytes
+    identify it is paired by them (class E-BODY), not by what it calls."""
+    return 'P15' in st.pass_by_id and ('P05' in completed or 'P05' not in st.pass_by_id)
 
 
 def stage_groups(passes: Sequence[PassSpec]) -> list[tuple[PassSpec, ...]]:
@@ -175,14 +179,19 @@ def finalize_soft(st: State, rnd: int) -> None:
     """Tier-C candidates become pairs only now, if both endpoints are still unmatched and no other candidate shares
     an endpoint (two weak opinions about one function cancel each other: precision first). Conflict-free implied-match
     votes below the L-19 bar (04 s5.1: exactly one vote at the default) are derived here from the persistent vote
-    table."""
+    table. Look-alikes whose calls fit another open one are no candidates (04 s5). The budget can only end before the
+    first candidate is accepted."""
+    st.begin()
     cands = dict(st.soft)
     need = st.limits.l19_implied_min_votes
     for (x, y), anchors in sorted(st.votes.anchors.items()):
         if 0 < len(anchors) < need and (x, y) not in cands and not st.votes.conflicts(x, y):
             cands[(x, y)] = SoftCand(x, y, 'PV', 'PV-implied-match', FAMILY_STRUCT, 'E-CALL', rnd, (),
                                      tuple(sorted(anchors))[:4], (), len(anchors))
-    live = [cands[k] for k in sorted(cands) if st.mate_a[k[0]] < 0 and st.mate_b[k[1]] < 0]
+    still_open = [cands[k] for k in sorted(cands) if st.mate_a[k[0]] < 0 and st.mate_b[k[1]] < 0]
+    live = [c for c in still_open if not calls_fit_another(st, c.older_fid, c.newer_fid)]
+    if len(live) < len(still_open):
+        st.bump('calls-fit-another:soft', len(still_open) - len(live))
     count_x = Counter(c.older_fid for c in live)
     count_y = Counter(c.newer_fid for c in live)
     for cand in live:

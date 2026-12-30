@@ -23,14 +23,16 @@ from collections.abc import Sequence
 
 from ...enrichment.identity import domain_id
 from ..limits import UnifiedLimits
+from .lookalikes import calls_fit_another, calls_tell_apart
 from .passspec import PassSpec, Verdict
 from .side import K_EXTERNAL, SideData
 from .state import SoftCand, State
 from .types import FAMILY_BYTES, TIER_RANK, weaker
 
 # 6: uniqueness on uncut neighbour lists, exact partners first, the only anchor of a pair in `ref`, group
-# members listed; 7: exact bytes at a moved address do not outvote the callers of look-alikes
-LADDER_VERSION = 'ladder/7'
+# members listed; 7: exact bytes at a moved address do not outvote the callers of look-alikes; 8: look-alikes are
+# told apart by what they call before anything else pairs them (P15 also before propagation, `lookalikes.py`)
+LADDER_VERSION = 'ladder/8'
 FAMILY_STRUCT = 'F-PT-STRUCT'
 P15_MAX_WAVES = 8
 MAX_CALL_SITES = 512                 # 04 s5.1: a call-site sequence longer than this casts no implied-match votes
@@ -232,7 +234,11 @@ def _guard_set(st: State, a: int, b: int, key: object) -> Verdict | None:
 
 def accept_global(st: State, spec: PassSpec, x: int, y: int, key: object, rnd: int, cap: str,
                   chain: tuple[PassSpec, ...]) -> None:
-    """Guard, tier and family of a pair whose key was unique on both sides, then accept it (tier C: soft candidate)."""
+    """Guard, tier and family of a pair whose key was unique on both sides, then accept it (tier C: soft candidate).
+    After the name passes, a pair of look-alikes whose calls fit another one of them is refused (04 s5)."""
+    if spec.stage > P00.stage and calls_fit_another(st, x, y):
+        st.bump(f'calls-fit-another:{spec.id}')
+        return
     tier = weaker(cap, spec.tier)
     hints: tuple[str, ...] = ()
     if spec.guard is not None:
@@ -299,6 +305,7 @@ def _rehash_keys(st: State, side_letter: str):
         sites = side.sites[f]
         if not sites:
             continue
+        st.budget.tick()
         tokens = []
         floor = TIER_RANK['M']
         for callee, ikey, jump in sites:
@@ -329,27 +336,35 @@ def rehash_exact(st: State, rnd: int) -> None:
     """P15 (R04 s4.14): `h1` re-keyed with the matched pair id (or import key) of every call target, so shape-identical
     wrappers that differ only in WHICH matched callee they call become unique. A needs every substituted pair to be
     tier A/M, otherwise B. Iterates (a newly matched callee enables its callers) up to P15_MAX_WAVES waves."""
-    spec = PASS_BY_ID['P15']
     for _wave in range(P15_MAX_WAVES):
-        st.budget.tick()
-        a_by, floors_a = _rehash_keys(st, 'a')
-        b_by, floors_b = _rehash_keys(st, 'b')
-        accepted = 0
-        for key in sorted(a_by.keys() & b_by.keys(), key=repr):
-            st.budget.tick()
-            if len(a_by[key]) != 1 or len(b_by[key]) != 1:
-                st.bump('ambiguous:P15')
-                continue
-            x, y = a_by[key][0], b_by[key][0]
-            floor = min(floors_a[x], floors_b[y])
-            tier = 'A' if floor >= TIER_RANK['A'] else 'B'
-            family, cls = classify_pair(spec, (), False)
-            st.accept(x, y, pass_id=spec.id, step=spec.step, tier=tier, family=family, cls=cls, rnd=rnd)
-            accepted += 1
-        if not accepted:
+        if not rehash_wave(st, rnd):
             break
     else:
         st.limit_hit('rehash-wave-cap')
+
+
+def rehash_wave(st: State, rnd: int, *, told_apart: bool = False) -> int:
+    """One wave of P15: how many pairs it accepted. `told_apart`: only the look-alikes of which another open one
+    calls something else (`lookalikes.py`); every other function is left to the passes and to propagation."""
+    spec = PASS_BY_ID['P15']
+    st.budget.tick()
+    a_by, floors_a = _rehash_keys(st, 'a')
+    b_by, floors_b = _rehash_keys(st, 'b')
+    accepted = 0
+    for key in sorted(a_by.keys() & b_by.keys(), key=repr):
+        st.budget.tick()
+        if len(a_by[key]) != 1 or len(b_by[key]) != 1:
+            st.bump('ambiguous:P15')
+            continue
+        x, y = a_by[key][0], b_by[key][0]
+        if told_apart and not calls_tell_apart(st, x, y):
+            continue
+        floor = min(floors_a[x], floors_b[y])
+        tier = 'A' if floor >= TIER_RANK['A'] else 'B'
+        family, cls = classify_pair(spec, (), False)
+        st.accept(x, y, pass_id=spec.id, step=spec.step, tier=tier, family=family, cls=cls, rnd=rnd)
+        accepted += 1
+    return accepted
 
 
 # ---- the table ----------------------------------------------------------------------------------------------------------------
@@ -401,4 +416,5 @@ def pass_table_digest(passes: Sequence[PassSpec] = PASSES) -> str:
 
 PASS_TABLE_DIGEST = pass_table_digest()
 __all__ = ['FAMILY_STRUCT', 'LADDER_VERSION', 'MAX_CALL_SITES', 'NEIGHBOUR_PASSES', 'P00', 'PASSES', 'PASS_BY_ID', 'PASS_TABLE_DIGEST',
-           'PassSpec', 'Verdict', 'accept_global', 'classify_pair', 'pass_table_digest', 'ratio_ok', 'name_exact', 'rehash_exact']
+           'PassSpec', 'Verdict', 'accept_global', 'classify_pair', 'pass_table_digest', 'ratio_ok', 'name_exact', 'rehash_exact',
+           'rehash_wave']
