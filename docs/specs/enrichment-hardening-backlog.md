@@ -289,6 +289,13 @@ row, one part of a copy or one deletion, and in one case for the rest of a copy 
   answers to the identity queries; if a save came in between, the copy is made again. A second connection deletes, one row
   per transaction, oldest first. It waits up to 5 seconds for a transaction of the owner to end. For a long reader it
   waits a tenth of a second, tries again for a few seconds, then leaves the rows to the next save.
+- **A long reader does not shut out the owner** (2026-12-30). While SQLite waits for the readers of a project to end it
+  lets nobody else in, so a deletion does that only at its commit and only for that tenth of a second. An SQLite that
+  overwrites what it deletes (`secure_delete`, a build option) also did it in the middle of the DELETE, as soon as the
+  row was larger than its page cache of 2 MB, and there with the wait of 5 seconds. So the thread keeps the pages of
+  the one row in memory until the commit (`cache_spill=OFF`), and the owner can read until then. After an attempt that
+  failed SQLite lets others in when it has undone the deletion: about 0.02 s later for a row of 17 MiB, 0.2 s for one of
+  240 MiB.
 - **On the disk before anything is deleted, but not under the lock** (2026-12-30). SQLite ends a copy with the flush of
   the whole file and lets go of the project only after that. On a slow disk a save in that time waited for seconds, or
   was refused after its 5 seconds. So SQLite flushes nothing here (`synchronous=OFF` for the connection that writes the

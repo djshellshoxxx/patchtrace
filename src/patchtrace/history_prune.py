@@ -31,7 +31,7 @@ LABEL = 'history-prune'
 STATS = 'SELECT COUNT(*), MAX(sequence) FROM history'
 READ_WAIT = 5     # seconds the thread waits for a lock before it looks whether the project is closing
 WRITE_WAIT = 5    # seconds the thread waits until the owner has committed
-COMMIT_WAIT = 0.1  # seconds it waits for readers to end; meanwhile the owner can neither write nor read
+COMMIT_WAIT = 0.1  # seconds a deletion waits for readers to end; meanwhile the owner can neither write nor read
 OWNER_TURN = 0.15  # seconds without a lock after a deletion; SQLite looks every 0.1 s at most whether one is free
 OVERTAKEN = 3     # saves that may start one copy again
 LOOK_EVERY = 0.25  # seconds between two looks of a waiting save at what other programs do
@@ -216,6 +216,9 @@ class HistoryPruner:
         hashed = _observed(backup)
         database = project_database_uri(safe_path(self._root, 'project.sqlite3'))
         with closing(sqlite3.connect(f'{database}?mode=rw', uri=True)) as writer:
+            # The pages of a large row stay in memory until the commit. SQLite would write some of them in the middle
+            # of the DELETE, and from then on nobody could read.
+            writer.execute('PRAGMA cache_spill=OFF')
             for sequence in delete:
                 self._step()
                 if hashed is None or _observed(backup) != hashed:
@@ -224,8 +227,8 @@ class HistoryPruner:
                 writer.execute(f'PRAGMA busy_timeout={WRITE_WAIT * 1000}')
                 writer.execute('BEGIN IMMEDIATE')
                 with writer:
-                    writer.execute('DELETE FROM history WHERE sequence=?', (sequence,))
                     writer.execute(f'PRAGMA busy_timeout={COMMIT_WAIT * 1000:.0f}')
+                    writer.execute('DELETE FROM history WHERE sequence=?', (sequence,))
                 self._known.pop(sequence, None)
                 self._stopping.wait(OWNER_TURN)
 

@@ -463,22 +463,86 @@ def _backlog(service, rows):
                    'FROM n, (SELECT * FROM history ORDER BY sequence LIMIT 1)', (rows,))
 
 
+def _on_delete(monkeypatch, then, *, overwrite=False):
+    """`then` runs in every deletion of the thread, between the statement and its commit. `overwrite` is what an
+    SQLite built with SECURE_DELETE does by itself: it writes every page of the row, not only the free list."""
+    class Watched(sqlite3.Connection):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            if overwrite:
+                super().execute('PRAGMA secure_delete=ON')
+
+        def execute(self, sql, *args):
+            cursor = super().execute(sql, *args)
+            if sql.startswith('DELETE'):
+                then()
+            return cursor
+    module = types.SimpleNamespace(**vars(sqlite3))
+    module.connect = functools.partial(sqlite3.connect, factory=Watched)
+    monkeypatch.setattr(history_prune, 'sqlite3', module)
+
+
 def _slow_deletes(monkeypatch, seconds):
     """Every deletion of the thread holds the lock this long, as one of a large snapshot does. Returns an event that
     is set in the middle of the first one."""
     deleting = threading.Event()
 
-    class Slow(sqlite3.Connection):
-        def execute(self, sql, *args):
-            cursor = super().execute(sql, *args)
-            if sql.startswith('DELETE'):
-                deleting.set()
-                time.sleep(seconds)
-            return cursor
-    module = types.SimpleNamespace(**vars(sqlite3))
-    module.connect = functools.partial(sqlite3.connect, factory=Slow)
-    monkeypatch.setattr(history_prune, 'sqlite3', module)
+    def slowly():
+        deleting.set()
+        time.sleep(seconds)
+    _on_delete(monkeypatch, slowly)
     return deleting
+
+
+def _large_rows(service, count):
+    """Rows that do not fit into SQLite's page cache of 2 MB, as every row of a real project."""
+    with service.store.connection as db:
+        db.execute('DELETE FROM history')
+        db.executemany("INSERT INTO history(revision,created,payload,sha256) VALUES(0,'x',?,?)",
+                       (('x' * (8 << 20), f'{number:064d}') for number in range(count)))
+
+
+def test_a_long_reader_blocks_no_read_of_the_owner_when_a_row_is_larger_than_the_cache(service, monkeypatch):
+    """SQLite wrote pages to the file in the middle of the DELETE. It waits for readers then, and lets nobody else in:
+    a read of the owner was refused after its 5 seconds."""
+    _large_rows(service, 6)
+    monkeypatch.setattr(history_prune, 'RETRY_AFTER', 0.05)
+    deletions = []
+    _on_delete(monkeypatch, lambda: deletions.append(1), overwrite=True)
+    entered, release, _ = _hold(monkeypatch)
+    _save(service, 'starts the thread')
+    assert entered.wait(WAIT)
+    longest, thread = 0, service.store._pruner._thread
+    with closing(sqlite3.connect(service.root / 'project.sqlite3')) as reader:
+        reader.execute('BEGIN')
+        reader.execute('SELECT COUNT(*) FROM history').fetchone()
+        release.set()
+        while thread.is_alive():
+            started = time.monotonic()
+            assert len(service.store.history()) == 7
+            longest = max(longest, time.monotonic() - started)
+            time.sleep(0.02)
+    assert len(deletions) == history_prune.RETRIES and longest < 2
+    assert not service.store._pruner.blocked
+    _save(service, 'after the reader')
+    _settled(service)
+    assert len(service.store.history()) == 3
+
+
+def test_the_owner_can_read_until_a_deletion_is_committed(service, monkeypatch):
+    _large_rows(service, 4)
+    answers = []
+
+    def read():
+        try:
+            with closing(sqlite3.connect(service.root / 'project.sqlite3', timeout=0)) as other:
+                answers.append(other.execute('SELECT COUNT(*) FROM history').fetchone()[0])
+        except sqlite3.OperationalError as exc:
+            answers.append(str(exc))
+    _on_delete(monkeypatch, read, overwrite=True)
+    _save(service, 'starts the thread')
+    _settled(service)
+    assert answers == [5, 4]
 
 
 @pytest.mark.parametrize('write', ['a note', 'an enrichment row'])
