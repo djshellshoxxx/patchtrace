@@ -5,7 +5,7 @@ Compares the strings of the two builds. The built-in scan reads the bytes of bot
 ```
 patchtrace strings list ...      # changed strings in review order
 patchtrace strings delta ...     # the whole strings-delta/1 document
-patchtrace strings explain ...   # links, reasons and provenance of one changed string
+patchtrace strings explain ...   # links, reasons, notes and unlisted functions of one changed string
 patchtrace strings scan ...      # built-in scan of both artifacts (no FLOSS)
 patchtrace strings export ...    # write the delta to a JSON or CSV file (redacted by default)
 ```

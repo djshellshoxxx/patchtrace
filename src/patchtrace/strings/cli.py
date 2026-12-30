@@ -194,9 +194,18 @@ def _explain(args, service, cancel) -> int:
     hits = [h.model_dump(mode='json') for h in computed.delta.anchors.hits if h.string_id == found.value_sha256]
     result = {'change': _dump(found, reveal), 'provenance': provenance, 'anchor_hits': hits, **_summary(computed)}
     _emit(args, 'strings explain', 'complete', result, computed.notes,
-          '\n'.join([_line(result['change']), *(f'reason: {r}' for r in found.reasons),
-                     *(f'link {k.tier} {k.pair_status} {k.function.name or k.function.rva}' for k in found.links)]))
+          '\n'.join(_explain_lines(result['change'], found)))
     return 0
+
+
+def _explain_lines(row: dict, change) -> list[str]:
+    lines = [_line(row), *(f'reason: {r}' for r in change.reasons), *(f'note: {n}' for n in change.notes),
+             *(f'link {k.function.side} {k.tier} {k.pair_status} {k.function.name or k.function.rva}'
+               for k in change.links)]
+    if change.unlisted_functions:
+        lines.append(f'{len(change.unlisted_functions)} more functions use this string without a listed link:')
+        lines += [f'function {f.side} {f.name or f.rva}' for f in change.unlisted_functions]
+    return lines
 
 
 def _scan(args, service, cancel) -> int:
