@@ -192,6 +192,24 @@ def test_an_unchanged_function_has_nothing_to_walk(code, world):
     assert code.view.current_hunk == -1
 
 
+def test_the_label_says_no_changes_only_when_the_source_vouches_for_it(code):
+    """No hunk is no proof: the text can be equal, missing, or cut before the first change."""
+    same, equal = ['CALL 0x1000'], [('equal', 0, 1, 0, 1)]
+    code.show_code(shown(same, same, equal, unmarked=pair_text.NO_MARKS, notes=(pair_text.NOT_SHOWN_EQUAL,)))
+    assert code.hunk_label.full_text() == 'No marked changes' and not code.next_hunk.isEnabled()
+    assert code.status.full_text().endswith(pair_text.NOT_SHOWN_EQUAL)
+    code.show_code(shown(same, same, equal))
+    assert code.hunk_label.full_text() == 'No changes'
+    code.show_code(RowCode(unavailable(pair_text.DECOMPILED, 'no text'), unavailable(pair_text.DISASSEMBLY, 'no ir')))
+    assert code.hunk_label.full_text() == 'No code to compare'
+    lines = [f'line {n:06d}' for n in range(40_000)]
+    code.show_code(shown(lines, [*lines[:-1], 'changed'], [('equal', 0, 39_999, 0, 39_999),
+                                                             ('replace', 39_999, 40_000, 39_999, 40_000)]))
+    assert not code.view.hunks and code.hunk_label.full_text() == 'Changes only below the cut'
+    code.show_message(CODE_LOADING)
+    assert code.hunk_label.full_text() == 'No changes'
+
+
 # ---- provenance and copy ---------------------------------------------------------------------------------------------
 
 

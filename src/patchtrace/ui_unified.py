@@ -38,7 +38,7 @@ from .gui.registry import PanelContext
 from .tooltips import apply_tooltip, template, tooltip
 from .unified import pipeline, read_model
 from .unified.limits import Budget, UnifiedError
-from .unified.pair_text import CHANNELS, DECOMPILED, DISASSEMBLY, RowCode, RowCodeSource
+from .unified.pair_text import CHANNELS, DECOMPILED, DISASSEMBLY, NO_CHANGES, RowCode, RowCodeSource
 from .unified.read_model import (
     Cancelled,
     UnifiedLoadRequest,
@@ -58,6 +58,7 @@ FLAG_OFF_REASON = 'Select Enable unified analysis to turn on the unified/enabled
 CODE_HINT = 'Select a row and press Enter to show its code here.'
 CODE_LOADING = 'Loading code...'
 CODE_IN_MAIN = "This row maps to a Ghidriff match; its code is shown in the main window's code panes."
+CODE_NOTHING, CODE_PAST_CUT = 'No code to compare', 'Changes only below the cut'
 CODE_MODES = {DECOMPILED: 'Decompiled C', DISASSEMBLY: 'Disassembly'}
 LOAD_CHANNEL, RUN_CHANNEL, DETAIL_CHANNEL, CODE_CHANNEL = 'unified-load', 'unified-run', 'unified-detail', 'unified-code'
 ACTION_CHANNEL = 'unified-action'   # copy provenance / explain: sidecar reads, newest request wins
@@ -290,6 +291,7 @@ class UnifiedCodeView(QWidget):
         super().__init__(parent)
         self._code: RowCode | None = None
         self._preferred = DECOMPILED
+        self._unmarked = NO_CHANGES
         self.view = CodeDiffView()
         self.view.setObjectName('unified.code_view')
         self.mode = QComboBox()
@@ -329,7 +331,7 @@ class UnifiedCodeView(QWidget):
 
     def show_message(self, text: str) -> None:
         """No code: one message in both panes, no hunks."""
-        self._code = None
+        self._code, self._unmarked = None, NO_CHANGES
         self.view.set_message(text)
         self.status.setText(text)
         self._refresh_modes()
@@ -353,6 +355,8 @@ class UnifiedCodeView(QWidget):
         channel = code.channel(mode)
         self._refresh_modes()
         self.mode.setCurrentIndex(CHANNELS.index(mode))
+        # what the label says when the view has no change to walk to
+        self._unmarked = CODE_NOTHING if channel.pair is None else CODE_PAST_CUT if channel.pair.hunks else channel.unmarked
         if channel.pair is None:
             self.view.set_message(f'{channel.label} is unavailable: {channel.reason}')
             self.status.setText(f'{channel.label}: unavailable. {channel.reason}')
@@ -382,7 +386,7 @@ class UnifiedCodeView(QWidget):
         count = len(self.view.hunks)
         self.previous_hunk.setEnabled(count > 0)
         self.next_hunk.setEnabled(count > 0)
-        self.hunk_label.setText('No changes' if not count else f'{count} changes' if index < 0
+        self.hunk_label.setText(self._unmarked if not count else f'{count} changes' if index < 0
                                 else f'Change {index + 1} of {count}')
 
 
