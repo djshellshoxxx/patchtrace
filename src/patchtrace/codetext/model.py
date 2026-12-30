@@ -29,7 +29,7 @@ from typing import NamedTuple
 
 from .intraline import diff_row, long_line_sentence
 from .marks import FormatSpan, Mark, RowMarks, Side, StyleKey
-from .operands import Operand, OperandSource, TextOperandSource
+from .operands import Operand, OperandSource, TextOperandSource, rbp_is_frame
 from .oracle import NullOracle, NullRenameOracle, RenameOracle, TargetOracle
 from .palette import ROLE_BY_KIND
 from .tokens import MAX_LINE_CHARS, Language, Token, open_comment_lines, tokenize_line
@@ -40,6 +40,7 @@ LRU_LINES = 4_096
 _ASTRAL = re.compile('[\U00010000-\U0010ffff]')  # a code point Qt stores as a surrogate pair
 _LANGUAGES = ('c', 'asm')
 _TEXT_SOURCE = TextOperandSource()
+_FRAME_SOURCE = TextOperandSource(rbp_frame=True)
 
 
 class Refresh(NamedTuple):
@@ -167,12 +168,19 @@ class CodeTextModel:
         self._paired = tuple(sorted({self._checked(row) for row in paired} - self._chrome))
         self._paired_set = frozenset(self._paired)
         self._colors, self._marks = colors, marks
-        self._source = source or _TEXT_SOURCE
+        self._source = source or self._text_source()
         self._targets = targets or NullOracle()
         self._renames = renames or NullRenameOracle()
         self._open_comments: dict[Side, frozenset[int]] = {}
         self._syntax = _Lru(LRU_LINES)
         self._pairs = _Lru(LRU_LINES)
+
+    def _text_source(self) -> OperandSource:
+        """RBP is a frame register only when every pane that has text makes it one; else its offsets are field offsets."""
+        if self.language != 'asm':
+            return _TEXT_SOURCE
+        panes = [lines for lines in self._lines.values() if any(lines)]
+        return _FRAME_SOURCE if panes and all(rbp_is_frame(lines) for lines in panes) else _TEXT_SOURCE
 
     @classmethod
     def from_aligned(cls, aligned: Iterable[tuple[str | None, str | None, str]], language: Language,

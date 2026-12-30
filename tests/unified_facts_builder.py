@@ -259,6 +259,21 @@ def e_store_s(rva, r, disp, reg):
                  FALL, f'MOV dword ptr [RSP + 0x{disp:x}],{reg}')
 
 
+def e_load_s64(rva, r, reg, disp):
+    """MOV reg64, qword ptr [RSP + disp8] without a stack reference."""
+    raw = bytes((0x48, 0x8B, 0x44 | R64[reg] << 3, 0x24)) + struct.pack('<b', disp)
+    return _insn(raw, 'f8ffc73800', [[OPT_REG, '0000380000', [['reg', reg]], []],
+                                     [OPT_DYN, '00000007ff', [['reg', 'RSP'], ['scalar', disp]], []]], 'MOV', FALL,
+                 f'MOV {reg},qword ptr [RSP + 0x{disp:x}]')
+
+
+def e_store_s64(rva, r, disp, reg):
+    raw = bytes((0x48, 0x89, 0x44 | R64[reg] << 3, 0x24)) + struct.pack('<b', disp)
+    return _insn(raw, 'f8ffc73800', [[OPT_DYN, '00000007ff', [['reg', 'RSP'], ['scalar', disp]], []],
+                                     [OPT_REG, '0000380000', [['reg', reg]], []]], 'MOV', FALL,
+                 f'MOV qword ptr [RSP + 0x{disp:x}],{reg}')
+
+
 def e_load_tab(rva, r, reg, base, index, table):
     """MOV reg32, dword ptr [base64 + index64*4 + table_rva]: an RVA-form table operand (SIB + disp32 = table RVA)."""
     target = r(table)
@@ -321,7 +336,7 @@ ENCODERS = {
     'int3': e_int3, 'ret': e_ret, 'jcc': e_jcc, 'jmp': e_jmp, 'call': e_call, 'tail_call': e_tail_call,
     'call_iat': e_call_iat, 'jmp_iat': e_jmp_iat, 'call_reg': e_call_reg, 'switch_jmp': e_switch_jmp,
     'load_g': e_load_g, 'store_g': e_store_g, 'lea_g': e_lea_g, 'load_m': e_load_m, 'store_m': e_store_m,
-    'load_s': e_load_s, 'store_s': e_store_s, 'load_tab': e_load_tab, 'setcc': e_setcc, 'cmov': e_cmov,
+    'load_s': e_load_s, 'store_s': e_store_s, 'load_s64': e_load_s64, 'store_s64': e_store_s64, 'load_tab': e_load_tab, 'setcc': e_setcc, 'cmov': e_cmov,
     'push': e_push, 'pop': e_pop, 'inc': e_inc, 'mov_rr64': e_mov_rr64, 'lea_rsp': e_lea_rsp, 'lea_m': e_lea_m,
 }
 

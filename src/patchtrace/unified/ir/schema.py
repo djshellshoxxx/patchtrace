@@ -22,7 +22,8 @@ NORM_VERSION = 'norm/1'
 # `extract.INGEST_REVISION` (the runner predicts the key without importing `ir`).
 # 3 (2026-11-04): a C scope table longer than MAX_SCOPES ingests as EH unavailable, no longer handler-only.
 # 4 (2026-11-07): ... but only when plausible scope records follow; a GS cookie offset stays handler-only.
-# 5 (2026-12-30): code inside the .pdata range that the body leaves out is an extent conflict and is stored (XIR-1).
+# 5 (2026-12-30): code inside the .pdata range that the body leaves out is an extent conflict and is stored (XIR-1);
+#    an operand based on RBP is `stack` only in a function that uses RBP as its frame register (XIR-2).
 INGEST_REVISION = 5
 INS_VERSION = 'ins/1'
 DB_NAME = 'ir.sqlite3'

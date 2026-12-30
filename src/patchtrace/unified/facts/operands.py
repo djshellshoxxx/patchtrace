@@ -4,7 +4,8 @@ Every operand of every ALIGNED instruction pair is compared, also when the maske
 bytes say nothing about where an address operand points). Address operands go through `TargetMap`: `mapped` is silent,
 `unmapped` is not a delta but blocks every proof, `conflict` (the target maps elsewhere) and `string` (two defined
 strings with different content) are semantic deltas. Scalar differences are `constant` (`frame` for `sub/add rsp`),
-stack differences are `frame` (R-14), other memory differences `struct-offset`, register differences `register-only`;
+stack differences are `frame` (R-14), other memory differences `struct-offset` (also when only one build uses the base
+register RBP as its frame register), register differences `register-only`;
 unmatched instructions are `call-added`/`call-removed` for calls and `unknown` otherwise. Direct branches are the
 CFG logic's (`layout.py`).
 """
@@ -194,7 +195,16 @@ def _compare_operand_values(old: FnView, new: FnView, i: int, j: int, align: Ali
         out.deltas.append(_delta('unknown', old, new, i, j))
         return
     for opi, (ox, oy) in enumerate(zip(x.ops, y.ops, strict=True)):
-        if ox.vkind != oy.vkind:
+        if {ox.vkind, oy.vkind} == {VK_STACK, VK_MEMORY} and ox.regs == oy.regs:
+            # The builds disagree about the role of one base register (RBP), not about where the operand points: the
+            # encoded displacements are comparable, a Ghidra stack offset is not.
+            values = _displacement(x, ox), _displacement(y, oy)
+            if None in values:
+                if x.raw != y.raw:
+                    out.deltas.append(_delta('unknown', old, new, i, j))
+            elif values[0] != values[1]:
+                out.deltas.append(_delta('struct-offset', old, new, i, j, DeltaInfo(values=_ints(*values))))
+        elif ox.vkind != oy.vkind:
             out.deltas.append(_delta('unknown', old, new, i, j))
         elif ox.vkind == VK_ADDRESS:
             state, context = address_state(old, new, i, j, opi, ox, oy, align, targets, voter)
@@ -213,6 +223,13 @@ def _compare_operand_values(old: FnView, new: FnView, i: int, j: int, align: Ali
                 out.deltas.append(_delta('register-only', old, new, i, j))
         elif ox.vkind == VK_REGISTER and ox.value != oy.value:
             out.deltas.append(_delta('register-only', old, new, i, j))
+
+
+def _displacement(insn: Insn, op: Op) -> int | None:
+    """The encoded displacement of a memory operand; 0 without one, None when the field was not located."""
+    if op.offset is not None and op.length is not None:
+        return int.from_bytes(insn.raw[op.offset:op.offset + op.length], 'little', signed=True)
+    return 0 if op.value is None else None
 
 
 def _ints(a: object, b: object) -> tuple[int | None, int | None]:

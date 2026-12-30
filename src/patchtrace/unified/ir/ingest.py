@@ -43,6 +43,7 @@ from .operands import (
     VK_REGISTER,
     VK_SCALAR,
     apply_instruction_mask,
+    base_pointer_is_frame,
     classify_operand,
     mask_instruction,
 )
@@ -203,7 +204,7 @@ def _process(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, tables:
         tables.limits_hit.add('fn-truncated' if record.truncated else 'fn-oversize')
     else:
         h0, h1, h2, h3, hm, hms, n_bb, n_edge, loops, md_td, md_bu, flags = _keys_and_rows(
-            record, fid, pe, limits, tables, flags)
+            record, fid, pe, limits, tables, flags, base_pointer_is_frame(pe.eh_for(record.rva), record.insns))
     for site, target, key, kind in record.calls:
         tables.calls.append((fid, site, target, key, schema.CALL_KIND_CODES[kind]))
     for site, sha, length, prefix in record.strings:
@@ -234,7 +235,8 @@ def _process(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, tables:
     tables.rva_to_fid[record.rva] = fid
 
 
-def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, tables: _Tables, flags: int):
+def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, tables: _Tables, flags: int,
+                   rbp_frame: bool):
     raw = record.raw
     rvas = check_instruction_layout(record)
     mnemonics = [insn.mnem for insn in record.insns]
@@ -251,7 +253,7 @@ def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, t
         facts = []
         for opi, op in enumerate(insn.ops):
             fact = classify_operand(rvas[index], insn.length, chunk, insn.imask, op.optype, op.mask, op.objs, op.refs,
-                                    pe)
+                                    pe, rbp_frame=rbp_frame)
             facts.append(fact)
             if fact.vkind != VK_REGISTER and op.mask is None:
                 mask_missing = True

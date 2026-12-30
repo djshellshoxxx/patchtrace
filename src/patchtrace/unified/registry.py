@@ -176,8 +176,9 @@ PASSES: tuple[PassSpec, ...] = (
 # `ladder-group:<kind>`, not `one-sided-by:pt-ladder`: the ladder saw possible partners or a possible host.
 # UNCH/1 3 / COS-ADDR/1 3 / COS-LAYOUT/1 4 / COS-PSEUDO/1 4 (2026-12-30, XIR-1): no proof while code in the .pdata range
 # of a function that is no part of its body (an `__except` block) differs or could not be read.
+# C2 4 (2026-12-30, XIR-2): a displacement from RBP is a frame offset only where RBP is the frame register.
 CHANNEL_VERSIONS: tuple[tuple[str, int], ...] = (
-    ('C0', 1), ('C1', 2), ('C2', 3), ('C3', 1), ('C4', 2), ('C4n', 1), ('C5', 1), ('C5t', 1), ('C6', 1),
+    ('C0', 1), ('C1', 2), ('C2', 4), ('C3', 1), ('C4', 2), ('C4n', 1), ('C5', 1), ('C5t', 1), ('C6', 1),
     ('C8', 1),
     ('align', 2), ('arbiter', 4), ('canon', 2), ('datamap', 4), ('eh-eq', 1),
     ('ghidriff-adapter', 3))
