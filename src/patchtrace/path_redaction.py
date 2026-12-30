@@ -248,11 +248,23 @@ _SPACES = re.compile(r'[ \t]+(?![\\/](?:[ \t]|\Z))(?=[^\s<>"\\/]*+[\\/])')
 _GLUED = re.compile(r'''[ \t]+[^\s<>"'\\/]*\w(?=[^\s\w<>"'\\/]*\Z)''')
 _LAST = re.compile(r'(?s).*(?:(?<![ \t])[\\/]|[\\/](?![ \t]|\Z))')  # not one that stands alone, as in `1 / 2`
 _COUNTS = re.compile(rf'(?<![ \t])[\\/]|[\\/](?![ \t]|{_STOP.pattern}|\Z)')  # a separator that `_LAST` finds
+
+
+def _sentence_end(escape: str) -> str:
+    # Behind a dash or two a letter can be a switch: `-I/srv/x`, `--out=/srv/x`.
+    mark = (rf'{escape}[nrt]|{escape}{_MARK_CODE}|\\(?:\\\\)?["\']|-++(?![a-z/~$%.!])'
+            r'|-{3,}+(?=[a-z][\w-]{0,64}+(?![/=:~$%.!]))|[^\w\\/~$%.!-]')
+    return (rf'\.(?:{escape}r)?{escape}(?-i:[nr]|t(?![a-z0-9_.-]))(?:{mark})*+'
+            rf'(?=\w|{escape}{_LETTER_CODE}|\Z)'
+            rf"(?!{_FORMS['encoded'][1]}|{_FORMS['scp'][1]}|{_DRIVE}[\w.$~-])")
+
+
 # `password='x'.\nCheck it` of JSON: a full stop, a line break and a word that is no root, also behind a
-# bracket or a list mark. With a single backslash that starts no escape on the same line, as in `.\notes\Ann`,
-# the text is not escaped and `.\` is a root.
-_SENTENCE_END = re.compile(r'\.(?:\\r)?\\[nr](?:\\[nrt"\']|-++[ ]|[^\w\\/~$%.!-])*+(?=\w)'
-                           rf"(?i:(?!{_FORMS['encoded'][1]}|{_DRIVE}[\w.$~-]))")
+# bracket, a list mark or a row of dashes; or nothing more. A tab counts only without a small letter behind it
+# (`.\temp`). With a single backslash that starts no escape on the same line, as in `.\notes\Ann`, the text is
+# not escaped and `.\` is a root. Without a full stop only a registry key counts: `password='x'\nHKLM\\a`.
+_SENTENCE_END = re.compile(rf"(?i){_sentence_end(r'\\')}|{_sentence_end(r'\\\\')}"
+                           rf'|\\[nrt](?=(?:{_HIVE_IN_KEY})\\)')
 _NO_ESCAPE, _NO_ESCAPE_TWICE = (  # in text that was escaped once, twice
     re.compile(rf'(?i)(?<!\\)(?:\\{{{2 * count}}})*+\\{{{count}}}(?!{_CODE}|["\'/\\])') for count in (1, 2))
 _POSITION = re.compile(r'(?::[0-9]{1,7}){1,3}\Z')

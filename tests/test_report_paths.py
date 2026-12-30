@@ -679,6 +679,52 @@ def test_the_sentence_behind_a_hidden_value_and_an_escaped_line_break_stays(valu
         assert _redact(text, strict=True).removesuffix('"}') == f'{{"m":"login with {kept}[REDACTED]{MARKER}'
 
 
+@pytest.mark.parametrize('sentence', [
+    # A row of dashes, a number, a mark behind a dash.
+    '---\nCheck the read/write access', '---', '-', '-----------\n| a | the and/or b |',
+    '|---|---|\n| the | and/or |',
+    '---PROMPT---\nthe and/or list', '-1 is the read/write result', '-1.5 and/or more',
+    ') -> None: the and/or check', '-> the and/or check',
+    '-(the) and/or more', '-"the" and/or more', '--- a\n+++ b\nand/or more', '-\t the and/or',
+    # Letters and marks that ASCII JSON writes as codes.
+    '\u00dcberpr\u00fcfe den read/write Zugriff', '\u5bc6\u7801 and/or', '\u8bf7\u68c0\u67e5\u3002',
+    '\u2022 the and/or list',
+    '\u201cthe\u201d and/or more', '\u2013 \u00e9t\u00e9 and/or', '-\u00e9t\u00e9 and/or',
+    # Nothing behind it.
+    '', '\n', '"', '}'])
+def test_more_sentences_behind_a_hidden_value_and_an_escaped_line_break_stay(sentence):
+    for line in ('.\n', '.\r\n', '.\n\n'):
+        text = escaped(f"login with password='Summer2024'{line}{sentence}", 1)
+        assert _redact(text) == text.replace("password='Summer2024'", '[REDACTED]')
+
+
+@pytest.mark.parametrize('sentence', [
+    '(see the read/write access)', '# the and/or list', '* the and/or list', '`the` and/or list',
+    ' the and/or list', '\n(see the and/or list)', '\u00dcber read/write', '\u2022 the and/or',
+    '|---|---|\n(the and/or)'])
+def test_a_sentence_that_a_mark_opens_stays_in_text_that_was_escaped_twice(sentence):
+    for line in ('.\n', '.\r\n', '.\n\n'):
+        text = escaped(f"login with password='Summer2024'{line}{sentence}", 2)
+        assert _redact(text) == redact_paths(redact_credentials(text, '[REDACTED]', style='prose')), text
+        if sentence[0] not in ' \u00dc':
+            assert _redact(text) == text.replace("password='Summer2024'", '[REDACTED]')
+
+
+@pytest.mark.parametrize('sentence', ['Check the read/write access', '(see the read/write access)',
+                                      '\u00dcber the and/or'])
+def test_a_sentence_behind_a_hidden_value_and_an_escaped_tab_stays(sentence):
+    text = escaped(f"login with password='Summer2024'.\t{sentence}", 1)
+    assert _redact(text) == text.replace("password='Summer2024'", '[REDACTED]')
+    text = r"login with password='Summer2024'.\temp\readme.txt now"
+    assert _redact(text) == f'login with [REDACTED]{MARKER} now'
+
+
+def test_a_key_on_the_line_behind_a_hidden_value_keeps_its_start():
+    text = escaped("uses password='Summer2024'\nHKLM\\Software\\Qx and more", 1)
+    assert _redact(text) == redact_paths(redact_credentials(text, '[REDACTED]', style='prose'))
+    assert _redact(text).startswith('{"m": "uses [REDACTED]\\nHKLM')
+
+
 @pytest.mark.parametrize('path', [
     '/srv/Qann Qmary/x', '//Qsrv/Qann Qmary/x', '~/Qann Qmary/x', '$HOME/Qann Qmary/x',
     '${HOME}/Qann Qmary/x', '../Qann Qmary/x', './Qann/x', '/\'Qann Qmary\'/x', '-I/srv/Qann Qmary/x',
@@ -687,7 +733,8 @@ def test_the_sentence_behind_a_hidden_value_and_an_escaped_line_break_stays(valu
     r'\\\\Qsrv\\Qann Qmary\\x', r'C:Qann\\x', r'c:\\Qann Qmary\\x', 'C:/Qann Qmary/x',
     r'%APPDATA%\\Qann Qmary\\x', r'..\\Qann Qmary\\x', 'file:///Qann Qmary/x', 'Qann@Qsrv:/srv/Qmary Qann/x'])
 def test_a_path_on_the_line_behind_a_hidden_value_is_removed(path):
-    for line in (r'\n', r'\r\n', r'\n\n', r'\n\t', r'\n\"'):
+    for line in (r'\n', r'\r\n', r'\n\n', r'\n\t', r'\n\"', r'\t', r'\n---\n', r'\n- ', r'\n-(',
+                 r'\n\u2022 ', r'\n\u201c', r'\n---'):
         text = f'{{"m":"login with password=\'Summer2024\'.{line}{path}'
         for after in (' now"}', '"}', r'\nCheck the disk"}'):
             assert leaks(_redact(text + after)) == [] and leaks(_redact(text + after, strict=True)) == []
@@ -970,12 +1017,17 @@ HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a
            # An address was matched to its end again behind each path in it.
            'web-paths': ('HKLM\\a password=x1 ', 'ws://C:/;'),
            'web-homes': ('HKLM\\a password=x1 ', 'ws://=~/;'),
-           # What stands on the line behind a key.
+           # What stands on the line behind a key, and what opens a sentence behind a value.
            'line-alone': ('HKLM\\\\a', '\\n$a'), 'line-equals': ('HKLM\\\\a', '=$a\\nb', '\\Q'),
            'line-keys': ('', 'HKLM\\\\a=%a%\\nb ', '\\Q'), 'line-dots': ('HKLM\\\\a\\n', '..\\\\'),
            'line-servers': ('HKLM\\\\a', '\\n\\\\\\\\a'), 'line-run': ('HKLM\\\\a\\n', '\\'),
            'line-letters': ('HKLM\\\\a', '\\\\\\u00fcb'), 'line-encoded': ('HKLM\\\\a\\n', '%5C%5C\\n'),
-           'line-stop': ('HKLM\\\\\\\\a', "'.\\\\nb\\\\nc=$a\\\\n", '\\Q x')}
+           'line-stop': ('HKLM\\\\\\\\a', "'.\\\\nb\\\\nc=$a\\\\n", '\\Q x'),
+           'value-dashes': ("password='x'.\\n", '-'), 'value-marks': ("password='x'.\\n", '\\u2022'),
+           'value-items': ('', "password='x'.\\n-"), 'value-rows': ('', "password='x'.\\n--\\n(\\n", '\\Q'),
+           'value-host': ('', "password='x'.\\na-a-a@"), 'value-words': ('', "password='x'.\\n---a-a-a"),
+           'value-drive': ('', "password='x'.\\na:b b b "),
+           'value-keys': ('', "HKLM\\\\a=$a\\npassword='x'.\\n", '\\Q')}
 
 
 def hostile(size: int, head: str, unit: str, tail: str = '') -> str:

@@ -310,11 +310,17 @@ the text without the values ends it, and a `/` in a hidden value does not length
 - a value inside a path belongs to the path (`\work\password=x Ann Lee\y.dll`);
 - a full stop behind a value in quotes, with an escaped line break (`\n`, `\r\n`) and a word behind it, ends a sentence in `local`
   (2026-12-30): in JSON `password='x'.\nCheck the read/write access` leaves `[REDACTED].\nCheck the read/write access`. Before, `.\`
-  was read as the root of a path there and the sentence was lost. A space, a list mark, a bracket or a quote can stand before
-  the word. With one of `/ \ ~ $ % . !` or a switch there, `.\` is still a root (`.\n/srv/x`), and also when a single backslash
+  was read as the root of a path there and the sentence was lost. A space, a list mark, a row of dashes, a minus, a bracket or
+  a quote can stand before the word, its first letter or the mark can be a code (`.\n\u00dcber`, `.\n\u2022 the`), and the text
+  can end there. An escaped tab counts as the line break does only when no small letter, digit, `_`, `.` or `-` stands behind
+  it, because `.\temp\x` is a path. With one of `/ \ ~ $ % . !`, a switch or a letter and a colon (`N:M`) before the word, `.\` is
+  still a root (`.\n/srv/x`), behind a second full stop too (`password='x'..\nCheck`), and also when a single backslash
   before the next path or the end of the line starts no escape, because the text is not escaped then
   (`password='x'.\notes\Ann Lee\x`). In `password='x'.\new files\net.txt` nothing tells, and it stays. `share` removes the rest of
-  the line in each case;
+  the line in each case. In text that was escaped twice (`.\\n`) a sentence behind a mark or a code stays, and one that starts
+  with a plain letter, a digit or a dash can go, as before;
+- without that full stop the root of a registry key behind the line break stays in `local`: `password='x'\nHKLM\\Software` leaves
+  `[REDACTED]\nHKLM[PATH REDACTED]`, as `see\nHKLM\\Software` leaves `see\nHKLM[PATH REDACTED]` (the limits below say why the rest goes);
 - a value without quotes holds that full stop, so a path starts in the value: `password=Summer2024!.\nCheck the read/write access`
   leaves `[REDACTED] access` in `local`.
 
@@ -394,6 +400,12 @@ at every hit, breaks this rule.
   than `/home/` and `/Users/` stays, in both profiles (`\n/srv/Ann Lee/x`).
 - `local`, in escaped text: the escaped quote behind a sentence reads as a separator, so the words up to it are lost
   (`\"see C:\\a.dll is gone\"` leaves nothing of `is gone`). Quotes around the path keep the sentence.
+- In escaped text a relative path with `\` takes the escape in front of it, and what that escape is glued to, when it stands
+  behind a hidden value (`password='x'\nContoso\\case` leaves nothing of `\nContoso`), behind a `:`, a `,` or
+  the last separator of a registry key (`HKLM\\Foo,\nContoso\\case` leaves `HKLM\\Foo,`), or starts with a code behind a `=`
+  (`HKLM\\Foo=\u00e9name\\case`).
+- In escaped text a word in front of the label of a hidden value, directly or on the line before, can go with the value when an
+  escape starts it: `\u5bc6\u7801password=\"x\"` leaves the marker of a path and nothing of `\u5bc6\u7801`.
 - Quotes around the first part of a path hide its start: `"$HOME"/"Contoso Ltd"/x` and `"%APPDATA%"\Contoso Ltd\x` stay in both
   profiles, because the same `/` stands between two quoted words. An escaped quote directly behind the `/` that starts a path
   (`/\"Contoso Ltd\"/x`) hides it too. A letter directly behind a name in quotes
