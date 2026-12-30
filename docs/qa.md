@@ -14,13 +14,15 @@ synthetic or self-made inputs unless a line says otherwise.
   Ctrl or Shift held, as in the middle of Ctrl+Z, a panel that chose its row again lost it or chose several (Qt reads the
   keyboard in `selectRow`; the Qt repeats showed it 20 of 20 times because an earlier test had left Ctrl down); a project that
   nests deeper than pydantic can write (99 levels on Windows, 255 on Linux) was refused with "Circular reference detected".
-  Two tests used a file name and a delete that Windows does not allow.
+  Two tests used a file name and a delete that Windows does not allow. The review of the fixes found that the first one took a
+  selection of several rows away in the Calls panel; that is fixed too, with a test for Shift+click, Ctrl+click and Shift+Down.
 - **Shared reports:** random texts in plain, escaped and twice escaped form, both profiles, were compared with the step before
   in every review (about 1.2 million results in the largest). What came back belongs to classes that A-7 and A-8
   of `report-export-contract-v2.md` name. The rules for a line break in escaped text are one general rule now (A-8); its last
   review read 37,908 combinations, about 102,000 random texts and 82 ordinary messages of common tools in five forms and
-  found no name that the step before hides, and one harmless loss (a cookie with `path=/`), which is fixed. 7,400 random
-  hostile shapes of up to 128 KiB took at most 0.9 s of processor time per profile, and the time grows linearly. In escaped text harmless words can be lost next to a hidden value or a key; A-8 says when. The set of
+  found no name that the step before hides, and one harmless loss (a cookie with `path=/`). Its fix shows again what
+  `local` keeps in front of a real line break, such as an account name; no path with a root came back in 226,800 generated
+  and 17,248 raw texts of the review. 7,400 random hostile shapes of up to 128 KiB took at most 0.9 s of processor time per profile, and the time grows linearly. In escaped text harmless words can be lost next to a hidden value or a key; A-8 says when. The set of
   rules is a closed list, not a proof that free text holds no private word.
 - **Matching proofs:** 2,800 synthetic worlds of look-alike functions, wrappers and jump thunks with seeds that were not used
   before, `main` against this change: hidden changed functions 1,430 to 111, false material claims 893 to 1, no world hides

@@ -535,13 +535,14 @@ class CallsController(ControllerBase):
         return pd.QuerySpec(match_id, panel.side.currentData(), panel.direction.currentData(), panel.depth.value(),
                             panel.flags['show_unresolved'].isChecked())
 
-    def _set_seed(self, match_id: str, *, remember: bool) -> None:
+    def _set_seed(self, match_id: str, *, remember: bool, mark: bool = True) -> None:
         if match_id == self.seed:
             return
         if remember and self.seed is not None:
             self.history = [*self.history, self.seed][-HISTORY_LIMIT:]
         self.seed = match_id
-        self._mark_seed()
+        if mark:
+            self._mark_seed()
         self._show_change_detail()
         self._query()
 
@@ -697,8 +698,8 @@ class CallsController(ControllerBase):
 
     def _changes_selected(self) -> None:
         row = self.current_change()
-        if row is not None:
-            self._set_seed(row.match_id, remember=True)
+        if row is not None:  # Qt still selects by the click or key that came here; to mark the row now would undo that
+            self._set_seed(row.match_id, remember=True, mark=False)
         self._enable()
 
     def _show_change_detail(self) -> None:

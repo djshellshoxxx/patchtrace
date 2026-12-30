@@ -936,10 +936,11 @@ def test_words_around_a_hidden_value_in_escaped_text_stay(text, times):
     '</srv/Qann Qmary/x>', '%5C%5CQsrv%5CQann', 'C%3A%5CQann%5Cx', '%2Fhome%2FQann',
     r'\\\\Qsrv\\Qann Qmary\\x', r'C:Qann\\x', r'c:\\Qann Qmary\\x', 'C:/Qann Qmary/x',
     r'%APPDATA%\\Qann Qmary\\x', r'..\\Qann Qmary\\x', 'file:///Qann Qmary/x', 'Qann@Qsrv:/srv/Qmary Qann/x'])
-def test_a_path_on_the_line_behind_a_hidden_value_is_removed(path):
+@pytest.mark.parametrize('value', ["login with password='Summer2024'.", 'Set-Cookie: sid=Summer2024; path=/'], ids=['password', 'cookie'])
+def test_a_path_on_the_line_behind_a_hidden_value_is_removed(value, path):
     for line in (r'\n', r'\r\n', r'\n\n', r'\n\t', r'\n\"', r'\t', r'\n---\n', r'\n- ', r'\n-(',
                  r'\n\u2022 ', r'\n\u201c', r'\n---'):
-        text = f'{{"m":"login with password=\'Summer2024\'.{line}{path}'
+        text = f'{{"m":"{value}{line}{path}'
         for after in (' now"}', '"}', r'\nCheck the disk"}'):
             assert leaks(_redact(text + after)) == [] and leaks(_redact(text + after, strict=True)) == []
 

@@ -224,6 +224,17 @@ def test_a_project_that_would_not_open_is_refused_and_the_stored_one_stays(tmp_p
         assert service.store.load() == stored and service.store.history() == history
 
 
+def test_a_stored_project_that_nests_too_deep_for_this_system_is_named_so(tmp_path, monkeypatch):
+    """A project of 110 levels is written on Linux; pydantic on Windows ends at 99 and says these words."""
+    ProjectService.sample(tmp_path / 'case').close()
+
+    def model_dump(self, **options):
+        raise ValueError('Circular reference detected (depth exceeded)')
+    monkeypatch.setattr(ComparisonProject, 'model_dump', model_dump)
+    with pytest.raises(ValueError, match='^PT-SCHEMA: stored project snapshot nests deeper than this system can check$'):
+        ProjectService.open(tmp_path / 'case')
+
+
 def test_an_ordinary_save_does_not_parse_the_snapshot_again(tmp_path, monkeypatch):
     with ProjectService.sample(tmp_path / 'case') as service:
         candidate = service.project.model_copy(deep=True)

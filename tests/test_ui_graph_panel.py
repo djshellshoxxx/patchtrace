@@ -12,8 +12,10 @@ import pytest
 from callgraph_cli_support import make_project
 from callgraph_fixtures import build_fixture
 from callgraph_graph_support import project_and_raw, reader_for
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from qt_support import HOSTILE_PARAMS, a11y_audit, join_gui_threads  # noqa: F401
+from qt_support import HOSTILE_PARAMS, a11y_audit, held, join_gui_threads  # noqa: F401
 
 from patchtrace.callgraph import panel_data as pd
 from patchtrace.callgraph import view_model as vm
@@ -160,6 +162,36 @@ def test_seed_fills_neighbours_tree_and_diagram(qtbot):
     assert controller.panel.tree.topLevelItemCount() == 1
     assert controller.panel.canvas.node_count == len(controller.found.view.nodes)
     assert 'Identity' in controller.panel.detail.toPlainText()
+
+
+def test_the_analyst_can_choose_several_changes(qtbot):
+    """The row chosen last becomes the shown function while Qt still selects; to select that row again would undo it."""
+    controller, *_ = start(qtbot)
+    table = controller.panel.changes
+    keys = [table.table_model.key_at(row) for row in range(3)]
+    none, shift, ctrl = (Qt.KeyboardModifier[f'{name}Modifier'] for name in ('No', 'Shift', 'Control'))
+
+    def click(row: int, modifier=none) -> None:
+        place = table.visualRect(table.table_model.index(row, 0)).center()
+        QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, modifier, place)
+
+    click(0)
+    with held(table, shift):
+        click(2, shift)
+    assert table.selected_keys() == keys and controller.seed == keys[2]
+    click(0)
+    with held(table, ctrl):
+        click(1, ctrl)
+    assert table.selected_keys() == keys[:2] and controller.seed == keys[1]
+    click(0)
+    with held(table, shift):
+        for _ in range(2):
+            QTest.keyClick(table, Qt.Key.Key_Down, shift)
+    assert table.selected_keys() == keys and controller.seed == keys[2] and table.copy_selection() == (3, False)
+    settle(qtbot, controller)
+    assert table.selected_keys() == keys
+    click(1)
+    assert table.selected_keys() == [keys[1]] and controller.seed == keys[1]
 
 
 def test_missing_raw_output_is_partial_with_the_e6_copy(qtbot):

@@ -350,7 +350,9 @@ separator and each `\n`, `\r` or `\t` a line break. Where a path ends, the text 
   profiles. The key can be escaped more often than the text around it (`'HKLM\\\\A'\n/srv/Ann Lee/x`: `repr` wrote the key, JSON the text);
 - a web address that held a credential, up to its end, in both profiles;
 - in `local`, in the search that reads the credential values too, the line behind an escape that would be the start of a path, alone
-  or behind a `/` that ends the value (`Set-Cookie: a=b; path=/\r\nLocation: x`). The backslashes of that escape tell how often.
+  or behind a `/` that is the whole path (`Set-Cookie: a=b; path=/\r\nLocation: x`). The backslashes of that escape tell how often.
+  Behind a longer path (`path=/app/\r\nLocation: x`) the words after the line break can still be taken for a part of it and go.
+  What `local` keeps at the start of a line can stay there too, whole or in part: a relative path, an account name, `bob@nas:Ann Lee/x`.
 
 So a line break alone starts no path there, and what stands behind it reads as at the start of a line. `HKLM\\A\\\nthe and/or check`,
 `HKLM\\A\n$items\nThe read/write check`, `HKLM\\A\n/GS\nThe read/write check` and `HKLM\\A\nHKLM\\B\r\nhttps://h/x` stay, and

@@ -214,7 +214,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One pass of the GUI files takes about 5 minutes on a runner, so 20 repeats of all of them overrun any sane
+        # One pass of the GUI files takes about 11 minutes on a runner, so 20 repeats of all of them overrun any sane
         # timeout; the repeat counts stay 20 and 5, but the files are dealt over six Linux and two Windows legs.
         include:
           - os: ubuntu-latest

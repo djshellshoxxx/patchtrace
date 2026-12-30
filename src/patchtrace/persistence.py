@@ -115,15 +115,18 @@ def strict_json(text: str) -> dict:
         raise ValueError('PT-SCHEMA: JSON nesting limit exceeded') from exc
 
 
+_TOO_DEEP_TO_WRITE = 'JSON nesting exceeds what this system can write; prior snapshot retained'
+
+
 @contextmanager
-def _writable():
+def _nesting(problem: str):
     """pydantic writes 255 levels, on Windows 99, and calls anything deeper a circular reference. Say what it is."""
     try:
         yield
     except ValueError as exc:
         if isinstance(exc, ValidationError) or 'Circular reference' not in str(exc):
             raise
-        raise ValueError('PT-SCHEMA: JSON nesting exceeds what this system can write; prior snapshot retained') from None
+        raise ValueError(f'PT-SCHEMA: {problem}') from None
 
 
 def validate_project(project: ComparisonProject) -> ComparisonProject:
@@ -522,7 +525,8 @@ def _read_snapshot(connection: sqlite3.Connection) -> tuple[ComparisonProject, s
     if hashlib.sha256(data).hexdigest() != sha:
         raise ValueError('PT-STORAGE: project snapshot hash failed')
     try:
-        with gc_paused():  # it builds every record; a full collection meanwhile stops every thread
+        # Paused: it builds every record; a full collection meanwhile stops every thread.
+        with gc_paused(), _nesting('stored project snapshot nests deeper than this system can check'):
             return validate_project(ComparisonProject.model_validate(strict_json(payload))), sha
     except ValidationError as exc:
         raise ValueError('PT-SCHEMA: stored project snapshot violates the v1 contract '
@@ -706,13 +710,13 @@ class ProjectStore:
 
     def save(self, project: ComparisonProject, *, checkpoint: ReadCheckpoint | None = None) -> ComparisonProject:
         self._check_open()
-        with gc_paused(), _writable():  # it builds every record anew; half of the time went into full collections
+        with gc_paused(), _nesting(_TOO_DEEP_TO_WRITE):  # it builds every record anew; half of the time went into full collections
             validated = validate_project(project)
         options = {} if checkpoint is None else {'checkpoint': checkpoint}
         if checkpoint is not None:
             checkpoint(0)
         self._verify_files(validated, **options)
-        with _writable():
+        with _nesting(_TOO_DEEP_TO_WRITE):
             payload = validated.model_dump_json()
         if len(payload.encode()) > MAX_SNAPSHOT_BYTES:
             raise ValueError('PT-STORAGE: project snapshot exceeds 256 MiB')
