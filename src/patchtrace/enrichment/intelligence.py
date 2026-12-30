@@ -82,7 +82,8 @@ def _check_url(url: str) -> None:
     except ValueError:
         raise EnrichmentError('PT-ENRICH-NETWORK', 'redirect to an invalid URL refused') from None
     if (parts.scheme != 'https' or parts.hostname not in ALLOWED_HOSTS or parts.port not in (None, 443)
-            or parts.username is not None or parts.password is not None):
+            or parts.username is not None or parts.password is not None
+            or any(ord(c) < 33 or ord(c) > 126 for c in url)):  # http.client cannot send any other character
         raise EnrichmentError('PT-ENRICH-NETWORK', 'URL outside the HTTPS provider allowlist refused')
 
 
@@ -178,6 +179,8 @@ def urllib_open(url: str, headers: Mapping[str, str], timeout: float):
         return _UrllibResponse(build_urllib_opener().open(request, timeout=timeout))
     except urllib.error.HTTPError as exc:
         return _UrllibResponse(exc)
+    except (ValueError, http.client.HTTPException):  # UnicodeEncodeError, InvalidURL: it echoes the URL
+        raise ConnectionError('invalid request') from None
     except urllib.error.URLError as exc:
         if isinstance(exc.reason, TimeoutError):
             raise TimeoutError('timed out') from None

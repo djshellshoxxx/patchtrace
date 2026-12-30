@@ -110,7 +110,7 @@ def _shorten_http_socket_timeout(response, remaining: float) -> bool:
 
 
 def declared_length(headers: Mapping[str, str]) -> int | None:
-    """The announced body size; ``None`` if the header is absent, not a plain number or overridden by chunking.
+    """The announced body size; ``None`` if the header is absent, no plain number or overridden by chunking.
 
     ``read1`` reports a body that the server cut short as a clean end of file, so a caller that keeps a body
     or draws a conclusion from it compares this number with what arrived.

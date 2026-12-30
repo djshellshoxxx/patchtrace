@@ -587,7 +587,7 @@ def test_provider_and_network_failures_are_runtime_errors(failure, project, fake
 
 
 def test_an_index_that_was_cut_on_the_way_is_no_result_and_is_not_cached(project, fake_net, tmp_path, capsys):
-    """http.client gives a short body as a clean end of file; the lines that arrived look like a whole index."""
+    """http.client gives a short body as a clean end of file; the lines of it look like a whole index."""
     index, cache = f'{BASE}/advisories/index.txt', tmp_path / 'cache'
     whole = (FIXTURES / 'discovery' / 'index-advisories.txt').read_bytes()
     older = whole[whole.index(b'2098/older'):]

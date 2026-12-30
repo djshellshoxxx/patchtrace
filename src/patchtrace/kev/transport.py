@@ -103,6 +103,8 @@ def urllib_open(url: str, headers: Mapping[str, str], timeout: float) -> Respons
         return Response(build_director().open(request, timeout=timeout))
     except urllib.error.HTTPError as exc:
         return Response(exc)
+    except (ValueError, http.client.HTTPException):  # UnicodeEncodeError, InvalidURL: it echoes the URL
+        raise ConnectionError('invalid request') from None
     except urllib.error.URLError as exc:
         if isinstance(exc.reason, TimeoutError):
             raise TimeoutError('timed out') from None
