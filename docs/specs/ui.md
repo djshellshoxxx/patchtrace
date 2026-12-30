@@ -109,8 +109,8 @@ What remains is the save (0.7 to 0.9 s of each edit) and, for a correction, one 
 The window thread was not the main cause. The panel workers held the interpreter lock for long, together with full garbage collections over all their new records, and they read everything again that an edit had not changed.
 
 - Only shown panels do anything, once per edit, as before ([gui-framework.md](gui-framework.md), 1.3). A hidden panel is marked and catches up when it is shown.
-- Graph: the raw output and its call relations are read once per file and hash and used again. The callers of all graph leads are counted in one walk. One such walk per lead had been the largest part of the time.
-- Unified: the stored result is verified again on every load, now on the worker. Its rows are built again only when the stored result, the ranking, the manual registry or a limit changed. When the rows are the same, the table is not touched.
+- Graph: the function pairs of the raw output are parsed again only when the file or a side changed. Every load still checks the hash of the file, and a read that failed is repeated at the next load. The callers of all graph leads are counted together. One walk per lead had been the largest part of the time.
+- Unified: the stored result is verified again on every load, now on the worker. Its rows are built again only when the stored result, the ranking, the registry of evidence sources or a limit changed. When the rows are the same, the table is not touched.
 - Evidence: a stored engine result is validated once per content.
 - The function shown by the Calls panel, the row of the evidence panel and the function of the unified panel stay after an edit. The host tells a panel the current match right after the edit. A match that the panel was told before does not move it off a row that the analyst chose there. The Calls panel used to show no function until another match was selected.
 - The workers pause the garbage collector and give way to the window more often.
@@ -123,6 +123,8 @@ Longest time without an answer and time until every panel is done, 10,000 functi
 | Undo a correction | 7.3 to 10.2 s | 1.4 to 1.8 s | 42 to more than 60 s | 7 to 8 s |
 | Review a match | 0.8 to 0.9 s | 0.7 to 0.9 s | 1 s | 1 s |
 | Show the Calls panel | 1.1 to 1.3 s | 0.3 to 0.4 s | 32 to 41 s | 6 to 7 s |
+
+The two input files of this project have 1 KB each. The Unified panel hashes both input files on the window thread at each load, so also at each edit while it is shown: 0.2 to 0.35 s for two files of 60 MB, which the table does not contain.
 
 The longest gap of an edit is now its save and the refresh of the match list. What the panels add after it was 0.2 to 0.3 s at a time in two separate runs. The same day, the loads of the project for Export Write and for a backup went to the worker of the job ([SPEC-01](architecture.md), project backup and project-backed report writes): Write 2.1 to 2.5 s before and 0.2 s now, backup 2.2 to 2.5 s before and 0.3 s now, two runs each. Not measured on Windows.
 
