@@ -1084,7 +1084,7 @@ class EvidenceController(ControllerBase):
             return  # stale generation or a panel deleted under a running task: dropped
         self.load_token = None
         self.panel.set_view_model(vm, prepared)
-        if self._told is not None and self.panel.current_row() is None:  # the edit gave the match a new id
+        if self._told is not None and self.panel.current_row() is None:  # no row yet, or the edit removed its match
             self.panel.select_match(self._told)
         self._refresh_engine_rows()
         self.update_controls()

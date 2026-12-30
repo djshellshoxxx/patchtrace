@@ -434,6 +434,30 @@ def test_the_evidence_panel_keeps_a_row_of_its_own_after_an_edit(qtbot, unified_
     assert evidence.panel.current_row().match_id == other.id
 
 
+def test_an_evidence_row_whose_match_the_edit_removed_gives_way_to_the_selected_match(qtbot, unified_window, evidence,
+                                                                                    monkeypatch):
+    """The corrected match keeps its id. A match that loses functions to it does not: what is left of that one comes
+    back under new ids, and the undo takes those away again."""
+    from test_ui_edit_refresh import Answer
+    window = unified_window
+    first = select(qtbot, window, 'read_item')
+    second = next(m for m in window.project.matches if m.older and m.newer and m.id != first.id)
+    evidence.panel.select_match(second.id)
+    monkeypatch.setattr(Answer, 'pair', (first, second))  # the newer function of the second match
+    before = {m.id for m in window.project.matches}
+    correct(qtbot, window)
+    after = {m.id for m in window.project.matches}
+    assert window.current_match().id == first.id and window.current_match().manual and before - after == {second.id}
+    assert evidence.panel.current_row().match_id == first.id
+    assert evidence_text(evidence) == fresh_evidence(qtbot, window)
+    rest = next(m for m in window.project.matches if m.id not in before and m.older[:1] == second.older[:1])
+    evidence.panel.select_match(rest.id)
+    assert evidence.panel.current_row().match_id == rest.id
+    undo(qtbot, window)
+    assert {m.id for m in window.project.matches} == before and evidence.panel.current_row().match_id == first.id
+    assert evidence_text(evidence) == fresh_evidence(qtbot, window)
+
+
 def test_an_edit_reads_the_stored_engine_sets_once(qtbot, unified_window, monkeypatch):
     """Both panels need them, each edit, and validating 13,000 records takes 0.1 s of the window thread."""
     parsed, real = [], SecondaryMatchSet.model_validate_json
