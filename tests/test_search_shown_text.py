@@ -232,6 +232,38 @@ def test_a_text_that_holds_the_word_comes_before_one_that_only_shows_it(tmp_path
         assert titles(result)[0].startswith(r'SOFTWARE\Windows NT') and result.total == 61, query
 
 
+# --- a path part that starts like an escape, beside texts that only show the escape ----------------------
+
+NOTE = 'Reviewed on Windows.\nThe return value changed.\n\tEmployee names are checked.'
+
+
+@pytest.mark.parametrize('query, title', [(r'\nt', PATHS[2]), (r'\NT', PATHS[2]), (r'Windows \nt', PATHS[2]),
+                                          (r'\temp', PATHS[1]), (r'\Temp', PATHS[1]),
+                                          ('\\nt\\', PATHS[2]), (r'\\nt', PATHS[2]), (r'..\temp', PATHS[1])])
+def test_a_typed_path_part_does_not_bring_the_texts_that_show_a_line_break_or_a_tab(tmp_path, query, title):
+    service = raw_service(tmp_path, *PATHS, 'Failed.\nThis file is locked', 'size\tEmphasis')
+    service.project.annotations.append(AnalystAnnotation(target_id='m-mod', kind='note', text=NOTE))
+    result, _ = ask(service, tmp_path, query)
+    assert [e.title for hit in result.hits for e in hit.evidence] == [title]
+
+
+def test_a_star_the_whole_word_or_four_letters_find_the_text_after_a_shown_line_break(tmp_path):
+    locked = 'Failed.\nThis file is locked'
+    service = raw_service(tmp_path, *PATHS, locked, 'Name:\tValue', '\tHead:\tTail', '\r\nTrail',
+                          '\tExport Table')
+    service.project.annotations.append(AnalystAnnotation(target_id='m-mod', kind='note', text=NOTE))
+    result, _ = ask(service, tmp_path, r'\nth')
+    assert (result.status, result.hits) == ('no-results', ())
+    assert (r'also matches as a prefix; in text where \n is shown for a real line break, only "\nth*" does'
+            in result.interpreted_as)
+    for query, title in ((r'\nThis', sanitize_text(locked, 200)), (r'\nth*', sanitize_text(locked, 200)),
+                         (r'Name:\tVal', r'Name:\tValue'), (r'\tHead:\tTa', r'\tHead:\tTail'),
+                         (r'\r\nTra', r'\r\nTrail'), (r'\tExpo', r'\tExport Table')):
+        result, _ = ask(service, tmp_path, query)
+        assert titles(result) == [title] and 'is shown for' not in result.interpreted_as, query
+    assert 'note' in [e.kind for h in ask(service, tmp_path, r'\nth*')[0].hits for e in h.evidence]
+
+
 # --- a path part beside a shown escape --------------------------------------------------------------------
 
 MIXED = ('Policy:\tSystem\\uac\\level', 'Profile:\tC:\\Users\\Public', 'Root:\t%SystemRoot%\\xcopy.exe',
@@ -240,11 +272,13 @@ MIXED = ('Policy:\tSystem\\uac\\level', 'Profile:\tC:\\Users\\Public', 'Root:\t%
 
 
 @pytest.mark.parametrize('query, mode, row', [
-    (r'Policy:\tSystem\u', 'auto', 0), (r'Policy:\tSystem\uac', 'auto', 0), (r'Policy:\tSystem\uac', 'words', 0),
-    (r'Policy:\tSystem\uac', 'prefix', 0), (r'"Policy:\tSystem\uac"', 'auto', 0), (r'Policy:\tSYSTEM\UAC', 'auto', 0),
+    (r'Policy:\tSystem\u', 'auto', 0), (r'Policy:\tSystem\uac', 'auto', 0),
+    (r'Policy:\tSystem\uac', 'words', 0), (r'Policy:\tSystem\uac', 'prefix', 0),
+    (r'"Policy:\tSystem\uac"', 'auto', 0), (r'Policy:\tSYSTEM\UAC', 'auto', 0),
     (r'Profile:\tC:\U', 'auto', 1), (r'profile:\tc:\users\public', 'auto', 1),
     (r'Root:\t%SystemRoot%\xc', 'auto', 2), (r'"Drive:\tD:\u"', 'auto', 4), (r'"Drive:\tD:\u"', 'words', 4),
-    (r'key:\tsystem\setup\upgrade\netdriver', 'auto', 3), (r'"key:\tsystem\setup\upgrade\netdriver"', 'words', 3),
+    (r'key:\tsystem\setup\upgrade\netdriver', 'auto', 3),
+    (r'"key:\tsystem\setup\upgrade\netdriver"', 'words', 3),
     (r'KEY:\TSYSTEM\SETUP\UPGRADE\NETDRIVER', 'auto', 3), (r'\tc:\NEW\temp', 'auto', 5),
     (r'"C:\New\temp\Run.log"', 'auto', 5), (r'List:\r\n\tC:\new\Temp\run.log', 'auto', 5),
     (r'reset\x', 'auto', 6), (r'reset\x1', 'auto', 6), (r'reset\x1b[0', 'auto', 6), ('X1B', 'auto', 6),

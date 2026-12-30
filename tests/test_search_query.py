@@ -19,7 +19,8 @@ HOSTILE = json.loads((FIXTURES / 'hostile.json').read_text(encoding='utf-8'))
 ANY_TEXT = st.text(alphabet=st.characters(exclude_categories=()), max_size=300)
 FRAGMENTS = ['a', 'ab', 'copy', 'mem*', '-x', '-', '*', '"', '"p q"', 'kind:string', 'kind:', 'side:newer', 'is:added',
              'in:code', 'scope:changed', 'CVE-2024-1234', '0x140001a40', '1400', 'NEAR(', 'OR', 'AND', 'NOT', '(', ')',
-             '^', '{', '}', ':', 'raw:x', "'", '%', '\\', '\\nop', '-\\temp', 'a\\x0', 'k:\\tS\\Nd\\u', 'x1b', 'std::v', 'é', '中', '\ud800', '\x00', 'é']
+             '^', '{', '}', ':', 'raw:x', "'", '%', '\\', '\\nop', '-\\temp', 'a\\x0',
+             'k:\\tS\\Nd\\u', 'x1b', 'std::v', 'é', '中', '\ud800', '\x00', 'é']
 GRAMMAR_TEXT = st.lists(st.sampled_from(FRAGMENTS), max_size=12).map(' '.join)
 _DB: dict[str, sqlite3.Connection] = {}
 

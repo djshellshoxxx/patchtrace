@@ -169,8 +169,14 @@ an escape and of a path part that begins like one matters. An `\x`, `\u` or `\U`
 may be an escape typed in part or a path part (`\uac`); both are looked up.
 Any piece of a title or a snippet that holds a word, has no `"` and is not cut inside a word or an escape finds its
 result again when it is pasted in quotes. One limit: in code without control characters, a piece that starts directly
-after an escape and holds another one must lie in one line. A text that only shows the word (a line break before `The`
-for `\nt`) comes after the texts that hold it: `shown` has no weight in bm25. `search-query/1` is unchanged.
+after an escape and holds another one must lie in one line. `search-query/1` is unchanged.
+
+Mode `auto` completes the last word, but in `shown` not when it is one path part with one to three characters after its
+n, t or r (2026-12-30). `\nt` would find every text with a line break before a word with t, and those can come first:
+`shown` has no weight in bm25, but the ordering key compares bm25 only after the change class, the attention rank and
+the table. `interpreted_as` says so and names the way out: `\nt*` (or mode `prefix`) does complete it, and those texts
+then stand where the ordering key puts them. A longer part (`\tExpo`) is completed: with four characters after the
+letter, a path part is hardly ever the start of a word that follows a line break or a tab.
 
 A filter on kind or side is applied to the documents that match the words. Before, SQLite could walk every document of
 the kind and ask the full-text table about each, and `Name* kind:function` timed out at 10,000 functions.

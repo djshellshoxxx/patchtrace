@@ -29,6 +29,7 @@ _TYPED = re.compile(r'\\(?:U[0-9a-f]{8}|(?i:[ntr]|x[0-9a-f]{2}|u[0-9a-f]{4}))')
 _CUT = re.compile(r'\\(?:U[0-9a-f]{0,7}|(?i:x[0-9a-f]?|u[0-9a-f]{0,3}))$')  # the last one, typed in part
 _TYPED_CUT = re.compile(f'{_CUT.pattern}|{_TYPED.pattern}')
 _READ_ALL_WAYS = 4  # escapes in one word or phrase: 15 spellings
+_PATH_START = re.compile(r'[\W_]*\\([ntrNTR])[^\\]{1,3}\\*')
 _CODE = re.compile(r'\b(?i:x[0-9a-f]{2}|u[0-9a-f]{4}|u[0-9a-f]{8})\b')
 _ESCAPE_WORD = '\ue001'  # stands for the backslash of an escape in `shown_copy`; no other text holds this character
 # Between two copies of one text (`text_copies`, `shown_copy`): a token of a private-use character.
@@ -151,10 +152,11 @@ def _escape_word(match: re.Match[str]) -> str:
 
 
 def typed_as_shown(text: str, *, prefix: bool = False) -> list[str]:
-    r"""Query text for the column of `shown_copy`: every way to read it with one or more escapes. Empty when it
-    holds nothing that a result writes for a control character: an escape or, without any, the code alone (`x1b`).
-    In `Key:\tSystem\netdriver` the tab is an escape and `\n` begins a path part, so each may also be plain text;
-    with more than `_READ_ALL_WAYS` it is read as a result writes it. `prefix`: the last may be typed in part."""
+    r"""Query text for the column of `shown_copy`: every way to read it with one or more escapes. Empty when
+    it holds nothing that a result writes for a control character: an escape or, without any, the code alone
+    (`x1b`). In `Key:\tSystem\netdriver` the tab is an escape and `\n` begins a path part, so each may also be
+    plain text; with more than `_READ_ALL_WAYS` it is read as a result writes it. `prefix`: the last may be
+    typed in part."""
     pattern = _CODE if '\\' not in text else _TYPED_CUT if prefix else _TYPED
     count = len(pattern.findall(text))
     if count > _READ_ALL_WAYS:
@@ -166,6 +168,14 @@ def typed_as_shown(text: str, *, prefix: bool = False) -> list[str]:
         bits = iter([chosen >> i & 1 for i in range(count)])
         readings.append(pattern.sub(lambda m, bits=bits: _escape_word(m) if next(bits) else m[0], text))
     return readings
+
+
+def path_start_letter(text: str) -> str:
+    r"""The n, t or r of one short path part such as `\nt` or `..\temp\`, or ''. Typed without `*` it is not
+    completed after a shown `\n`, `\t` or `\r`: `\nt` would bring every text with a line break before a word
+    with t. With four characters after the letter hardly any word begins so: `\tExpo` is a shown text."""
+    part = _PATH_START.fullmatch(text)
+    return part[1].lower() if part else ''
 
 
 def hit_part(snippet: str) -> str:

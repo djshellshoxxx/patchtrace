@@ -39,7 +39,7 @@ from patchtrace.search.contracts import (
 )
 from patchtrace.search.errors import SearchError
 from patchtrace.search.limits import DEFAULT_LIMITS, SearchLimits
-from patchtrace.search.normalize import fold, hit_part, restore_separators, sanitize_text
+from patchtrace.search.normalize import fold, hit_part, path_start_letter, restore_separators, sanitize_text
 from patchtrace.search.query import TABLE_COLUMNS, address_readings, match_substring, match_words
 from patchtrace.search.rank import Candidate, Lead
 from patchtrace.search.segment import Flag, Segment, try_open
@@ -173,7 +173,8 @@ class _Reader:
         # CROSS JOIN: the matches first, then their documents. With a kind filter SQLite would walk every document of
         # the kind and ask the full-text table about each.
         base = f'FROM {table} CROSS JOIN doc d ON d.id = {table}.rowid WHERE {table} MATCH ?{self.filters}'
-        # A text that only shows the word, as `last\nThis` shows `\nt`, comes after those that hold it.
+        # `shown` weighs nothing: of leads that are equal in all that `rank.sort_key` compares before bm25,
+        # one that only shows the word, as `a\nT b` shows `\nt`, comes last.
         rank = f'bm25({table}, {", ".join("0" if c == "shown" else "1" for c in TABLE_COLUMNS[table])})'
         params = [expression, *self.params]
         conn, cap = self.segment.conn, self.limits.candidate_cap
@@ -621,12 +622,20 @@ def _admits(lead: Lead, plan: QueryPlan) -> bool:
     return not (plan.scope == 'changed' and lead.change_class > 1)
 
 
+def _only_whole(word: str) -> str:
+    """Where the last word is not completed, see `normalize.path_start_letter`."""
+    letter = path_start_letter(word)
+    name = {'n': 'line break', 't': 'tab', 'r': 'carriage return'}.get(letter)
+    return f'; in text where \\{letter} is shown for a real {name}, only "{word}*" does' if name else ''
+
+
 def _interpreted(plan: QueryPlan) -> str:
     parts = []
     words = [t.nfc + ('*' if t.prefix else '') for t in plan.terms]
     if words:
-        last = f' (the last word "{plan.terms[-1].nfc}" also matches as a prefix)' if plan.last_prefix else ''
-        parts.append('all of: ' + ', '.join(words) + last)
+        parts.append('all of: ' + ', '.join(words))
+        if plan.last_prefix:
+            parts[0] += f' (the last word "{words[-1]}" also matches as a prefix{_only_whole(words[-1])})'
     parts += [f'phrase "{p}"' for p in plan.phrases]
     if plan.excludes:
         parts.append('without: ' + ', '.join(plan.excludes))

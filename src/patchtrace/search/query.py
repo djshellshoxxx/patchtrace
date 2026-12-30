@@ -23,7 +23,7 @@ from patchtrace.search.contracts import (
     Term,
 )
 from patchtrace.search.limits import DEFAULT_LIMITS, SearchLimits
-from patchtrace.search.normalize import clean_query_text, fold, query_error, typed_as_shown
+from patchtrace.search.normalize import clean_query_text, fold, path_start_letter, query_error, typed_as_shown
 
 TABLE_COLUMNS = {'fts_name': ('raw', 'words'), 'tri_name': ('name',),
                  'fts_code': ('body', 'copies', 'shown', 'idents'), 'fts_text': ('title', 'body', 'copies', 'shown')}
@@ -196,11 +196,12 @@ def _quoted(text: str) -> str:
     return '"' + text.replace('"', '""') + '"'
 
 
-def _lookup(table: str, text: str, *, prefix: bool = False, alt: tuple[str, ...] = (),
-            excluded: bool = False) -> str:
+def _lookup(table: str, text: str, *, prefix: bool = False, typed_star: bool = False,
+            alt: tuple[str, ...] = (), excluded: bool = False) -> str:
     """One word or phrase as an FTS5 expression over the columns it is compared with. The column `shown` writes
-    each escape as a word that only `typed_as_shown` makes. `copies` reads the path `C:\\table` as `C:` and `able`
-    too: that finds more, but it excludes nothing."""
+    each escape as a word that only `typed_as_shown` makes; a short path part is completed there only when
+    the `*` was typed. `copies` reads the path `C:\\table` as `C:` and `able` too: that finds more, but it
+    excludes nothing."""
     star = ' *' if prefix else ''
     base = _quoted(text) + star
     if alt:
@@ -209,6 +210,8 @@ def _lookup(table: str, text: str, *, prefix: bool = False, alt: tuple[str, ...]
         return base
     columns = [c for c in TABLE_COLUMNS[table] if c != 'shown' and not (excluded and c == 'copies')]
     found = '{' + ' '.join(columns) + '} : ' + base
+    if not typed_star and path_start_letter(text):
+        prefix, star = False, ''
     shown = ' OR '.join(_quoted(t) + star for t in typed_as_shown(text, prefix=prefix))
     return f'({found} OR {{shown}} : ({shown}))' if shown else found
 
@@ -219,7 +222,7 @@ def match_words(plan: QueryPlan, table: str, columns: tuple[str, ...] | None = N
     if table not in TABLE_COLUMNS or table == 'tri_name':
         raise ValueError(f'not a word table: {table!r}')
     folded = table == 'fts_name'
-    parts = [_lookup(table, term.fold if folded else term.nfc, alt=term.alt,
+    parts = [_lookup(table, term.fold if folded else term.nfc, alt=term.alt, typed_star=term.prefix,
                      prefix=term.prefix or (plan.last_prefix and i == len(plan.terms) - 1))
              for i, term in enumerate(plan.terms)]
     parts += [_lookup(table, fold(p) if folded else p) for p in plan.phrases]
