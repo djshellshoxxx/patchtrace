@@ -15,8 +15,9 @@ Web addresses, registry keys, object manager names and runs of byte or character
 inside or joined to one of the first three is.
 
 In JSON or in a string literal a line break is `\\n`, and its backslash is no separator. Behind the root of a
-registry key and in or behind a hidden value, roots are searched in a copy of the text with its escapes
-resolved, when every backslash there reads as in such a text (`_Line.view`). Else each can be a separator.
+registry key, in or behind a hidden value and behind an address that held one, roots are searched in a copy of
+the text with its escapes resolved, when every backslash there reads as in such a text (`_Line.view`). Else each
+can be a separator or start a line break.
 
 Linear on any input: repeats are bounded or possessive, two alternatives of a repeated group never match the
 same text, and what is searched ahead is remembered (`_Ahead`), so no search starts again at each path."""
@@ -148,8 +149,9 @@ _DEEP = _FORMS | {name: (_FORMS[name][0], _FORMS[name][1].replace(once, more)) f
     ('unc', '{2,8}', '{2,16}'), ('dots', r'}[\\/]', r'}[\\/]{1,8}'))}
 # A path that is joined to a registry key or an object name: `...\Run\x=C:\y`, `...\Layers\C:\y`. A backslash is
 # the separator of the key itself, so a root that starts with one counts only behind other punctuation.
-_JOINTS = "=:,;([{'"
-_JOINT = f'(?<=[{re.escape(_JOINTS)}])'
+_JOINT = r"(?<=[=:,;(\[{'])"
+# A `\\n` that the copy of `_Line.view` still holds, or in a key that has no copy, can be a line break.
+_BEHIND_BREAK = r'(?<=\\(?-i:[nrt]))'
 _WEB_IN_KEY = f'{_behind_codes(_WEB)}|{_behind_codes(_HOST)}'
 _CODES_BEFORE = (rf'(?:\\{{1,8}}{_CODE}){{1,16}}'
                  rf'(?=(?:{_HIVE_IN_KEY}|\\+{_OBJECT}|{_ACCOUNT})\\|{_WEB_IN_KEY})')
@@ -162,8 +164,10 @@ _IN_KEY = re.compile('(?i)' + '|'.join([
     f'(?P<codes>{_CODES_BEFORE})', f'(?P<web>{_WEB_IN_KEY})',
     rf'\\\?\?\\{_NEAR}', rf'(?<!\\)(?P<server>\\{{3,}}+){_NEAR}',
     rf"(?<=\\)(?:{_FORMS['env'][1]}|{_FORMS['home'][1]})", rf'{_JOINT}(?P<escape>{_ESCAPES_IN_KEY})',
-    *((_JOINT if name in ('unc', 'rooted') else _NO_DRIVE * (name in ('drive', 'relative')) + before) + form
+    *(f"(?:{_JOINT if name in ('unc', 'rooted') else before}|{_BEHIND_BREAK})"
+      + _NO_DRIVE * (name in ('drive', 'relative')) + form
       for name, (before, form) in _DEEP.items() if name not in ('glued', 'tag'))]))
+_AT_SERVER = re.compile(f'(?i){_JOINT}|{_BEHIND_BREAK}')
 _KEY_HEAD = re.compile(r'[^\\]*(\\+)')
 # The root of a key that is joined to another one: `HKLM:\a,HKLM:\b`, `\Registry\a;\Registry\b`.
 _NEXT_KEY = re.compile(rf'(?i)(?:{_HIVE_IN_KEY}|(?<!\\)(?P<before>\\+){_OBJECT})(?P<between>\\+)')
@@ -194,11 +198,13 @@ def _compile(first: dict[str, str], roots: dict[str, str]) -> re.Pattern:
 
 
 @cache
-def _start_escaped(strict: bool) -> re.Pattern:
+def _start_escaped(strict: bool, count: int) -> re.Pattern:
     """`_START` for a text with its escapes resolved, see `_VIEW`."""
     roots = {**{name: before + form for name, (before, form) in _DEEP.items()}, **(_SHARE_ROOTS if strict else {})}
     for name in ('unc', 'chain')[:1 + strict]:  # `..\\..` leads nowhere
         roots[name] += r'(?!\.{1,2}(?:[\s\\/]|\Z))'
+    if not strict:  # one separator starts a path only where `\` does: `src\\x.c` is a relative one
+        roots['unc'] = rf'(?:{_FORMS["rooted"][0]}|(?=\\{{{2 * count + 1}}}))' + roots['unc']
     return _compile({**_FIRST, 'registry': _KEYS[True]}, roots)
 
 
@@ -272,7 +278,7 @@ _ODD = {count: re.compile(rf'(?i)(?<!\\)(?:\\{{{2 * count}}})*+(?:' + '|'.join([
     for count in _VIEW}
 # A root that begins with an escape: `.\nThe`, `\\nThe`, `\u00fc`. A small letter behind a tab can name a
 # folder (`.\temp`), and a `/` behind the word a server (`\\nas01/x`).
-_AT_ESCAPE = re.compile(r'(?i)\.{0,2}+(\\{1,4})(?:(?-i:u)[0-9a-f]{4}|(?-i:[nr]|t(?![a-z0-9_.-]))'
+_AT_ESCAPE = re.compile(r'(?i)\.{0,2}+(\\{1,2}|\\{4})(?:(?-i:u)[0-9a-f]{4}|(?-i:[nr]|t(?![a-z0-9_.-]))'
                         r'(?!(?<=\\\\.)[\w$.~-]{0,64}+/))')
 _POSITION = re.compile(r'(?::[0-9]{1,7}){1,3}\Z')
 _CLOSERS = {'"': '"', '`': '`', '<': '>', '\u201c': '\u201d', '\u00ab': '\u00bb',
@@ -311,7 +317,7 @@ class _Line:
         self.cut, self.file = _Ahead(_reading(wide, _CUT), text), _Ahead(_FILE, text)
         self.web, self.login = _Ahead(_WEB_END, text), _Ahead(_LOGIN_END, text)
         self.odd = {count: _Ahead(pattern, text) for count, pattern in _ODD.items()}
-        self.views: dict[int, _Ahead] = {}
+        self.views: dict[int, tuple[_Ahead, _Ahead]] = {}
         self.local, self.counts = _Ahead(_LOCAL_IN_WEB, text), _Ahead(_COUNTS, text)
         self.closers = {opener: _Ahead(re.compile(closer), text) for opener, closer in _CLOSERS.items()}
         self.behind_names: dict[tuple[int, int, int], int] = {}
@@ -331,28 +337,26 @@ class _Line:
         before = self.text[max(at - 8, 0):at]
         return len(before) - len(before.rstrip('\\'))
 
-    def view(self, kind: str | None, begin: int, body: int, values: bool) -> tuple[_Ahead, int, int]:
-        """The search for roots in the text with its escapes resolved, the place up to which it counts (0 for
-        none) and the backslashes of a separator. For a key, whose root tells how often the text was escaped,
-        up to the end of the key, and with `values` for a root from `begin` to `body` that begins with an
-        escape, up to the end of the line or the next start of something else."""
-        text, counts, until = self.text, [], body
-        if kind == 'registry' and self.wide:
-            head = _KEY_HEAD.match(text, begin)
-            count, behind = len(head[1]), text[head.end():head.end() + 1]
-            counts = [n for n in _VIEW if count == 2 * n or behind in ('"', "'") and n // 2 <= count < 2 * n
-                      or behind in ('n', 'r', 't') and count % (2 * n) == n
-                      or behind == 'u' and 0 < count % (2 * n) <= n]
-        elif values and (found := _AT_ESCAPE.match(text, begin)):
-            counts = [n for n in _VIEW if n == len(found[1])]
-            until = min(self.end(body), self.cut(body + 1))
+    def view(self, kind: str | None, begin: int, body: int, values: bool) -> tuple[_Ahead, _Ahead, int, int]:
+        """The searches for roots and for the end of an address in the text with its escapes resolved, the place
+        up to which they count (0 for none) and the backslashes of a separator there. A key or an address that
+        held a credential counts up to its end, in the most escaped reading that fits. With `values`, a root from
+        `begin` to `body` that begins with an escape counts up to the end of the line or the next start."""
+        text, counts, until = self.text, tuple(_VIEW), body
+        if kind == 'login':
+            until = self.login(body)
+        elif kind != 'registry' or not self.wide:
+            if not (values and (found := _AT_ESCAPE.match(text, begin))):
+                return self.end, self.login, 0, 0
+            counts, until = (len(found[1]),), min(self.end(body), self.cut(body + 1))
         for count in counts:
             if self.odd[count](begin) >= until:
                 if count not in self.views:
-                    self.views[count] = _Ahead(_reading(self.wide, _start_escaped(self.strict)),
-                                               _VIEW[count].sub(_resolved, text))
-                return self.views[count], until, 2 * count
-        return self.end, 0, 0
+                    copy = _VIEW[count].sub(_resolved, text)
+                    self.views[count] = (_Ahead(_reading(self.wide, _start_escaped(self.strict, count)), copy),
+                                         _Ahead(_LOGIN_END, copy))
+                return *self.views[count], until, 2 * count
+        return self.end, self.login, 0, 0
 
     def level(self, at: int) -> int:
         """How often the text was escaped, as the last separator before the quote at `at` tells. A `/` does
@@ -465,14 +469,14 @@ def _is_server(text: str, at: int, backslashes: str, between: int) -> bool:
     """`\\\\server` in a key that has `between` backslashes between two names. Twice as many behind a name are
     the separator of the key and the first one of a `\\name`: `SERIALCOMM\\\\Device\\Serial0`."""
     count = len(backslashes)
-    return count > between and (count != 2 * between or text[at - 1] in _JOINTS)
+    return count > between and (count != 2 * between or _AT_SERVER.match(text, at) is not None)
 
 
 def _joined(text: str, begin: int, end: int, escaped: int) -> re.Match | None:
     """The first path in the registry key or object name at `begin` or in a key that is joined to it, or the
     first web address there that has a path in it."""
     head = _KEY_HEAD.match(text, begin)
-    at, between = head.end(), escaped or len(head[1])
+    at, between = head.end(), max(escaped, len(head[1]))
     for place in _MAY_START.finditer(text, at, end):
         start = place.start()
         if not at <= start < end:
@@ -488,10 +492,10 @@ def _joined(text: str, begin: int, end: int, escaped: int) -> re.Match | None:
             return found
         if key:
             key = _NEXT_KEY.match(text, key.start())
-            at, between = key.end(), escaped or len(key['between'])
+            at, between = key.end(), max(escaped, len(key['between']))
         elif web or found and found.lastgroup in ('codes', 'escape'):
             at = found.end()
-        elif found and (found.lastgroup != 'server' or text[start - 1] in _JOINTS
+        elif found and (found.lastgroup != 'server' or _AT_SERVER.match(text, start)
                         or _is_server(text, start, found['server'], between)):
             return found
     return None
@@ -503,7 +507,7 @@ def _spans(text: str, strict: bool, wide: bool, values: bool = False) -> Iterato
     if '\\' not in text and '/' not in text and '%' not in text:
         return
     start, line = _reading(wide, _START[strict]), _Line(text, wide, strict)
-    ahead, until, between = line.end, 0, 0
+    ahead, until = line.end, 0
     at = 0
     while True:
         inside = at < until
@@ -519,13 +523,13 @@ def _spans(text: str, strict: bool, wide: bool, values: bool = False) -> Iterato
         begin, body = match.span()
         kind = match.lastgroup
         if not inside:
-            ahead, until, between = line.view(kind, begin, body, values)
+            ahead, ends, until, between = line.view(kind, begin, body, values)
             if until:
                 at = begin
                 continue
         if kind == 'login':
-            if _IS_WEB.match(text, begin) and line.local(body) >= line.login(body):
-                at = max(_trimmed(text, body, line.login(body)), body)
+            if _IS_WEB.match(text, begin) and line.local(body) >= ends(body):
+                at = max(_trimmed(text, body, ends(body)), body)
                 yield begin, body, at, kind
                 continue
         elif kind == 'web':
