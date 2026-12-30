@@ -14,7 +14,8 @@ In both, quotes that a shell needs around one folder name (`C:\\"Contoso Ltd"\\x
 Web addresses, registry keys, object manager names and runs of byte or character escapes are not paths. A path
 inside or joined to one of the first three is.
 
-Linear on any input: repeats are bounded or possessive, and what is searched ahead is remembered."""
+Linear on any input: repeats are bounded or possessive, two alternatives of a repeated group never match the same
+text, and what is searched ahead is remembered (`_Ahead`), so no search starts again at each path."""
 from __future__ import annotations
 
 import re
@@ -52,9 +53,11 @@ _NEAR_DRIVE = rf'(?:{_NEAR}|(?={_QUOTED}))'  # not behind `\\` alone: `\\"word\\
 # After a slash, which prose uses too: a letter or a digit before the next space, not `n /= 2`, `../..`, and no
 # quote directly behind it (`a`/`b`).
 _NAME = r'(?![`\u2018\u2019\u201c\u201d\u00ab\u00bb])(?=[^\s\w<>"\']{0,8}\w)'
-_WEB = r'''(?:h(?:tt|xx)ps?|(?<![a-z])(?:ftps?|wss?|git))(?:\[:\]|:)//[^\s<>"'`|\\\u201c\u201d]{0,8192}'''
-_HOST = (r'(?<![\w.@\\/%-])(?:[a-z0-9-]{1,63}\.){1,8}(?:com|org|net|io|gov|mil|edu|int|dev|app|info|eu|uk|de|fr|nl|ch|at|us|ca|au|jp|cn|ru'
-         r'''|in|br|it|es|pl|se|no|example|invalid|test)(?::[0-9]{1,5})?/(?!/)[^\s<>"'`|\\\u201c\u201d]{0,8192}''')
+_WEB_START = r'(?:h(?:tt|xx)ps?|(?<![a-z])(?:ftps?|wss?|git))(?:\[:\]|:)//'
+_HOST_START = (r'(?<![\w.@\\/%-])(?:[a-z0-9-]{1,63}\.){1,8}(?:com|org|net|io|gov|mil|edu|int|dev|app|info|eu|uk|de|fr|nl|ch|at|us|ca|au|jp|cn|ru'
+               r'|in|br|it|es|pl|se|no|example|invalid|test)(?::[0-9]{1,5})?/(?!/)')
+_LONGEST = 8192  # characters of an address behind its start
+_WEB, _HOST = (start + rf'''[^\s<>"'`|\\\u201c\u201d]{{0,{_LONGEST}}}''' for start in (_WEB_START, _HOST_START))
 _SPACED_KEYS = (r'(?:Windows[ ](?:NT|Defender|Script[ ]Host|Error[ ]Reporting)|(?:User[ ])?Shell[ ]Folders|Control[ ]Panel|Session[ ]Manager'
                 r'|Internet[ ](?:Settings|Explorer)|Image[ ]File[ ]Execution[ ]Options|Memory[ ]Management|Microsoft[ ]SDKs)')
 _HIVE = r'\b(?:HK(?:LM|CU|CR|U|CC|EY_[A-Z_]{4,24})|Registry::[A-Z_]{4,24}):?'
@@ -68,8 +71,8 @@ _KEY_HEADS = ''.join(rf'(?<!{head})' for head in (
     'HKLM', 'HKCU', 'HKCR', 'HKCC', 'HKU', 'HKEY_LOCAL_MACHINE', 'HKEY_CURRENT_USER', 'HKEY_CLASSES_ROOT',
     'HKEY_USERS', 'HKEY_CURRENT_CONFIG', 'NT[ ]AUTHORITY', 'NT[ ]SERVICE', 'BUILTIN', 'Window[ ]Manager'))
 # `\x41\x42`, `\u0041`, `\0\0`, `\r\n`: every backslash of the word starts an escape. One alone counts with
-# nothing glued to it. `\\10.0.0.5\x` and `\\a-server` are no escapes.
-_CODED = r'(?:x[0-9a-f]{2}|u[0-9a-f]{4}|(?-i:U)[0-9a-f]{8})'
+# nothing glued to it. `\\10.0.0.5\x` and `\\a-server` are no escapes. Only one alternative can match a code.
+_CODED = r'(?:x[0-9a-f]{2}|(?-i:u)[0-9a-f]{4}|(?-i:U)[0-9a-f]{8})'
 _SHORT = r'(?:[0-7]{1,3}|[abefnrtv])(?![\w$-]|\.\w)'
 _BEHIND_ESCAPE = r'[^\s\\/]{0,64}+'
 _ESCAPE = rf'\\{{1,2}}(?:{_CODED}|{_SHORT}){_BEHIND_ESCAPE}'
@@ -179,7 +182,8 @@ def _compile(first: dict[str, str], roots: dict[str, str]) -> re.Pattern:
 
 
 _ADDRESS = re.compile(f'(?i){_WEB}|{_HOST}')
-_FIRST = {'login': _LOGIN, 'web': f'{_WEB}|{_HOST}', 'registry': _REGISTRY, 'escape': _ESCAPES, 'flag': _FLAG}
+# Of an address only the start: `_Line` finds its end, once for all paths in it.
+_FIRST = {'login': _LOGIN, 'web': f'{_WEB_START}|{_HOST_START}', 'registry': _REGISTRY, 'escape': _ESCAPES, 'flag': _FLAG}
 _START = {False: _compile(_FIRST, _ROOTS), True: _compile(_FIRST, {**_ROOTS, **_SHARE_ROOTS})}
 # `\d` of `C:\"a b"\d` starts nothing.
 _NOT_IN_NAMES = r'''(?<![\w.)!&+-]["'\u2019])(?<![\w.)!&+-]\\["'])(?<![\w.)!&+-]\\{3}["'])'''
@@ -187,10 +191,11 @@ _NOT_IN_NAMES = r'''(?<![\w.)!&+-]["'\u2019])(?<![\w.)!&+-]\\["'])(?<![\w.)!&+-]
 # does not count, because `Contoso Acme.com/x` is a folder name as well.
 _CUT = re.compile(r'(?i)(?<![^\s"\'`(\[{<>=:,;|\u2018\u2019\u201c\u201d\u00ab\u00bb])'
                   r'(?<![\\/][a-z]:)' + _NOT_IN_NAMES + '(?:'
-                  + '|'.join([_LOGIN, _WEB, r'www\.', _REGISTRY, _ESCAPES,
+                  + '|'.join([_LOGIN, _WEB_START, r'www\.', _REGISTRY, _ESCAPES,
                               *(rf'(?<!:){form}' if name == 'rooted' else form
                                 for name, form in _ROOTS.items() if name != 'glued')]) + ')')
-_WHOLE_WEB = re.compile(r'(?i)(?:h(?:tt|xx)ps?|ftps?|wss?|git)://[^\s<>"\']*')
+_IS_WEB = re.compile(r'(?i)(?:h(?:tt|xx)ps?|ftps?|wss?|git)://')
+_WEB_END, _LOGIN_END = re.compile(r'''[\s<>"'`|\\\u201c\u201d]'''), re.compile(r'[\s<>"\']')
 _LOCAL_IN_WEB = re.compile(r'(?i)(?<![a-z])[a-z](?::|%3A)(?:[\\/]|%5C|%2F)'
                            r'|(?<==)(?:~|%7E|file(?::|%3A))(?:/|%2F)'
                            r'|(?<=[=,;()])(?:/|%2F)(?:home|Users)(?:/|%2F)')
@@ -223,6 +228,7 @@ _SPACES = re.compile(r'[ \t]+(?![\\/](?:[ \t]|\Z))(?=[^\s<>"\\/]*+[\\/])')
 # The word right before the next path or address: ` Lee` of `C:\Users\Ann Lee;D:\x`.
 _GLUED = re.compile(r'''[ \t]+[^\s<>"'\\/]*\w(?=[^\s\w<>"'\\/]*\Z)''')
 _LAST = re.compile(r'(?s).*(?:(?<![ \t])[\\/]|[\\/](?![ \t]|\Z))')  # not one that stands alone, as in `1 / 2`
+_COUNTS = re.compile(rf'(?<![ \t])[\\/]|[\\/](?![ \t]|{_STOP.pattern}|\Z)')  # a separator that `_LAST` finds
 _POSITION = re.compile(r'(?::[0-9]{1,7}){1,3}\Z')
 _CLOSERS = {'"': '"', '`': '`', '<': '>', '\u201c': '\u201d', '\u00ab': '\u00bb',
             "'": "['\u2019](?!\\w)", '\u2018': "['\u2019](?!\\w)"}
@@ -252,6 +258,8 @@ class _Line:
         self.text, self.wide, self.begin, self.escaped = text, wide, 0, 0
         self.end, self.stop = _Ahead(_END_OF_LINE, text), _Ahead(_STOP, text)
         self.cut, self.file = _Ahead(_reading(wide, _CUT), text), _Ahead(_FILE, text)
+        self.web, self.login = _Ahead(_WEB_END, text), _Ahead(_LOGIN_END, text)
+        self.local, self.counts = _Ahead(_LOCAL_IN_WEB, text), _Ahead(_COUNTS, text)
         self.closers = {opener: _Ahead(re.compile(closer), text) for opener, closer in _CLOSERS.items()}
         self.behind_names: dict[tuple[int, int, int], int] = {}
         self.last_name = -1, 0  # its end and its level
@@ -362,7 +370,7 @@ def _local_end(text: str, begin: int, body: int, line: _Line) -> int:
     word = _SLASH_WORD if '/' in text[begin:body] else _WORD
     end, name = line.word(word, _LEAD.match(text, body).end(), cut)
     at = end
-    while last := _LAST.match(text, at, min(line.stop(at), cut)):
+    while line.counts(at) < (stop := min(line.stop(at), cut)) and (last := _LAST.match(text, at, stop)):
         end, name = line.word(word, last.end(), cut)
         if name < 0:
             break
@@ -430,16 +438,16 @@ def _spans(text: str, strict: bool, wide: bool) -> Iterator[tuple[int, int, int,
         begin, body = match.span()
         kind = match.lastgroup
         if kind == 'login':
-            address = _WHOLE_WEB.match(text, begin)
-            if address and not _LOCAL_IN_WEB.search(text, body, address.end()):
-                at = max(_trimmed(text, body, address.end()), body)
+            if _IS_WEB.match(text, begin) and line.local(body) >= line.login(body):
+                at = max(_trimmed(text, body, line.login(body)), body)
                 yield begin, body, at, kind
                 continue
         elif kind == 'web':
-            local = _LOCAL_IN_WEB.search(text, begin, body + 1)  # the address ends before a backslash
-            if not local:
-                at = body
+            end = min(line.web(body), body + _LONGEST)
+            if line.local(begin) >= end:
+                at = end
                 continue
+            local = _LOCAL_IN_WEB.match(text, line.local(begin))
             begin, body = local.span()
             if '%' in local.group() and not strict:  # an encoded path is one parameter of the address
                 at = _PARAMETER.match(text, body).end()

@@ -320,7 +320,7 @@ is a path, `-https://host/x` a web address).
 
 **Not a path, so it stays:** a web address (`http`, `https`, `hxxp`, `ftp`, `ws`, `git`, or a host name with a public
 suffix), a registry key, an NT object or account name, a run of byte or character escapes (`\x41\x42`, `\u0041`, `\0\0`,
-`\r\n`), a one-letter switch or one of a closed list of Microsoft tool switches (`/GS`, `/O2`, `/guard:cf`), `</b>`,
+`\r\n`; a capital `\U` needs eight digits, as in C and Python), a one-letter switch or one of a closed list of Microsoft tool switches (`/GS`, `/O2`, `/guard:cf`), `</b>`,
 `n /= 2`, `and/or`, a `/` between two quoted words (`` `a`/`b` ``) or between a closing bracket and a quoted word, any other
 root with its closing quote directly behind it (`` `C:\` ``). Inside a web address a drive path is removed, a home directory behind `=`, `,`, `;`, `(` or `)`, and
 `~/` or `file:` behind `=`, also percent-encoded; in `local` the address before it stays, and of an encoded one also the next
@@ -340,6 +340,11 @@ account name or a web address directly behind an escape inside a key match stays
 (`HKLM\\A\nHKLM\\B\r\nhttps://h/x`), also when the first one ends with a separator (`HKLM\\A\\\nHKLM\\B`) or in a text that was
 escaped twice. Other words behind such an escape stay as well (`HKLM\\A\\\nthe and/or check`). A path that is joined to the last
 key goes.
+
+**Time** (2026-12-30). The rules of A-7 and A-8 take time in proportion to the length of a text, whatever it holds. The hostile
+texts of `tests/test_report_paths.py` and `tests/test_report_credentials.py` check it: at most 3 s for 128 KiB with credentials
+and paths, in each profile. A pattern in which two parts can match the same characters, or a search that starts again
+at every hit, breaks this rule.
 
 **Limits, stated instead of hidden:**
 

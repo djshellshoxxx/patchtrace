@@ -779,6 +779,7 @@ def test_code_and_evidence_keep_their_text():
     assert _clean(_Verbatim(line)) == line
 
 
+# name: (head, unit) or (head, unit, tail). The text is the head, then the unit again and again, then the tail.
 HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a\\\\bb.dll '), 'words': ('C:\\', 'a '), 'one': ('C:\\', 'a'),
            'slashes': ('', '/'), 'backslashes': ('', '\\'), 'posix': ('', '/ab '), 'home': ('/home/', 'a b '), 'quotes': ('', "'C:\\a"),
            'percent': ('', '%a'), 'env': ('', '%a%'), 'dollar': ('', '$a'), 'tilde': ('', '~a'), 'at': ('', 'a@b:'), 'host': ('', 'a.com'),
@@ -807,17 +808,31 @@ HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a
            'encoded': ('', '%5C%5Ca '), 'name-twice': ("'C:/", "a'\\\\'b'"),
            'name-odd': ('"', '\\"C:\\\\a\\\\\\"b" '), 'name-slash': ('"', '/a\\"b" '),
            'name-chain': ('\\"/', 'a\\"b\\"/'), 'name-escaped': ('\\"C:\\\\', '"a b"../"a b"%a%\\\\"\u2018'),
-           'space-path': ('', 'C:\\a  '), 'parenthesis': ('', "('a"), 'lines': ('', 'C:\\a b\n')}
+           'space-path': ('', 'C:\\a  '), 'parenthesis': ('', "('a"), 'lines': ('', 'C:\\a b\n'),
+           # The part of a repeated group that two alternatives matched: twice the time for each further escape.
+           # The first one fails after half a minute, the second one would not end.
+           'escapes-capital': ('', '\\U0001F600' * 14 + '\\" '), 'escapes-many': ('', '\\U0001F600' * 31 + '\\" '),
+           # A search that began again at every hit and ran to what stands at the end.
+           'login-drive': ('', 'https://b:c@h/a,', ',C:/a/b'),
+           'hidden-drive': ('', 'https://[REDACTED]@h/a,', ',C:/a/b'),
+           'encoded-digits': ('', '111%5C%5C%5C '), 'encoded-stop': ('', '111%5C%5C%5C ', '|/a'),
+           'encoded-alone': ('', '111%5C%5C%5C ', ' /|/a'),
+           # An address was matched to its end again behind each path in it.
+           'web-paths': ('HKLM\\a password=x1 ', 'ws://C:/;'), 'web-homes': ('HKLM\\a password=x1 ', 'ws://=~/;')}
+
+
+def hostile(size: int, head: str, unit: str, tail: str = '') -> str:
+    return (head + unit * (size // len(unit) + 1))[:size - len(tail)] + tail
 
 
 @pytest.mark.parametrize('strict', [False, True])
 def test_hostile_text_is_scanned_in_linear_time(strict):
     rng = random.Random(11)
     size = 1 << 18
-    units = [unit for _, unit in HOSTILE.values()]
+    units = [case[1] for case in HOSTILE.values()]
     mixed = ''.join(rng.choice(units) for _ in range(size // 2))
-    for name, (head, unit) in {**HOSTILE, 'mixed': ('', mixed)}.items():
-        text = (head + unit * (size // len(unit) + 1))[:size]
+    for name, case in {**HOSTILE, 'mixed': ('', mixed)}.items():
+        text = hostile(size, *case)
         began = time.perf_counter()
         redact_paths(text, strict=strict)
         assert time.perf_counter() - began < 3.0, name
@@ -829,12 +844,10 @@ def test_hostile_text_with_credentials_is_redacted_in_linear_time(strict):
     hits = ('https://bob:x1y2@h/ Authorization: Basic x1y2 Cookie: a=x1y2 --token x1y2 ?sig=x1y2 sk-x1y2x1y2 '
             'eyJa.eyJb.c password=x1y2 bearer x1y2z3w4 ')
     size = 1 << 17
-    for name, (head, unit) in HOSTILE.items():
-        labelled = 'token: ' + unit
-        for text in (hits + head + unit * (size // len(unit) + 1),
-                     head + labelled * (size // len(labelled) + 1)):
+    for name, (head, unit, *tail) in HOSTILE.items():
+        for text in (hostile(size, hits + head, unit, *tail), hostile(size, head, 'token: ' + unit, *tail)):
             began = time.perf_counter()
-            _redact(text[:size], strict=strict)
+            _redact(text, strict=strict)
             assert time.perf_counter() - began < 3.0, (name, text[len(hits):][:40])
 
 

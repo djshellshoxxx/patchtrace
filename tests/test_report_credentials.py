@@ -388,7 +388,9 @@ def test_hostile_text_is_redacted_in_linear_time(style):
                        ('password=', '%s&a='), ('', 'token=a_('), ('', 'secret = a' + ' + b' * 40),
                        ('"', 'password=x '),
                        ('password=', 'a(b)'), ('', 'bearer bearer '), ('', 'token => L"a" '),
-                       ('// ', 'password: x (y) ')]:
+                       ('// ', 'password: x (y) '),
+                       # Formats that two parts of the pattern of a format can share. The second one would not end.
+                       ('', 'password=' + '%0000d' * 6 + 'x '), ('password=', '--a=%0000d')]:
         text = (head + unit * (MEGABYTE // 4 // len(unit) + 1))[:MEGABYTE // 4]
         began = time.perf_counter()
         redact_credentials(text, '[REDACTED]', style=style)

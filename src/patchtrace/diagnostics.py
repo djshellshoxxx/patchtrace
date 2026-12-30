@@ -55,10 +55,11 @@ _RUN = r'''[^\s,;"']++(?:[,;][^\s,;"']++)*+'''
 _OPEN = r'''(?![\s,;)+\]}]|\Z)'''  # behind a quote: it opens a value and does not close `"Cookie: sid="`
 _QUOTED = rf'''(?:\\{{1,3}}"[^"\r\n]*"|\\{{1,3}}'[^'\r\n]*'|"{_OPEN}[^"\r\n]*"|'{_OPEN}[^'\r\n]*')'''
 # Conversions only: `%s`, `sid=%s`, `%s&token=%s\n`. Evidence, not a secret. `%Summer2024!` and `%2F` are not.
-_CONVERSION = (r'%[-+ #0]{0,4}[0-9*]{0,4}(?:\.[0-9*]{0,4})?(?:I64|I32|hh|ll|[hlwjzt])?'
-               r'(?-i:[diouxXcCsSpnZeEfgG])')
+# Atomic: `0` is a flag and a width, `-` a separator and a name, and a repeat would try each split of `--a=%00d`.
+_CONVERSION = (r'(?>%[-+ #0]{0,4}[0-9*]{0,4}(?:\.[0-9*]{0,4})?(?:I64|I32|hh|ll|[hlwjzt])?'
+               r'(?-i:[diouxXcCsSpnZeEfgG]))')
 _PLACEHOLDER = re.compile(rf'''[\s"'\\]*(?:(?:basic|bearer|token|api-?key)\s{{1,16}})?
-    (?:[\w.-]{{1,64}}=[\\"']{{0,4}})?{_CONVERSION}(?:[\\"']{{0,4}}[&|:;,/. -]{{0,2}}
+    (?:[\w.-]{{1,64}}=[\\"']{{0,4}})?{_CONVERSION}(?>[\\"']{{0,4}}[&|:;,/. -]{{0,2}}
     (?:[\w.-]{{1,64}}=[\\"']{{0,4}})?{_CONVERSION}){{0,8}}(?:\\[nrt0]|[\s"'`\\.,;:!)@&]){{0,8}}\Z''',
     re.X | re.I)
 # Words after a scheme that make a sentence of it: "bearer tokens are checked", not `bearer token-0a1b2c`.
