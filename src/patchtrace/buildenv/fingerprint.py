@@ -67,13 +67,20 @@ def _managed_fact(pe: PeBuildFacts) -> list[BuildFact]:
     return [_fact('managed', value, 'clr-header', 'exact-field', version=pe.clr.metadata_version or '')]
 
 
+def _aslr_text(pe: PeBuildFacts) -> str:
+    if 'DYNAMIC_BASE' not in pe.dll_characteristics:
+        return 'off'
+    return 'flag set, no relocation data' if pe.no_relocations else 'on'
+
+
 def _option_facts(pe: PeBuildFacts) -> list[BuildFact]:
     guard = pe.guard_flags
     cfg_on = 'GUARD_CF' in pe.dll_characteristics or (guard is not None and 'CF_INSTRUMENTED' in guard)
     facts = [_fact('cfg', 'on' if cfg_on else 'off', 'load-config' if guard is not None else 'pe-header',
                    'exact-field'),
-             _fact('aslr', 'on' if 'DYNAMIC_BASE' in pe.dll_characteristics else 'off', 'pe-header', 'exact-field'),
-             _fact('repro', 'yes' if pe.repro else 'no', 'debug-directory', 'exact-field')]
+             _fact('aslr', _aslr_text(pe), 'pe-header', 'exact-field')]
+    if pe.repro or pe.debug_entry_types:  # without a debug directory nothing says how reproducible the build is
+        facts.append(_fact('repro', 'yes' if pe.repro else 'no REPRO entry', 'debug-directory', 'exact-field'))
     if pe.security_cookie_set is not None:
         facts.append(_fact('gs_cookie', 'set' if pe.security_cookie_set else 'unset', 'load-config', 'exact-field'))
     if pe.debug_entry_types:

@@ -13,7 +13,7 @@ DISCLAIMER = 'Names come from signatures and header fields; they are not proof o
 STATES = {
     'B0': 'Open a project to see the build environment.',
     'B1': 'Reading build environment: {side} ({done} of {total})...',
-    'B2': ('Detect It Easy is not set up. Showing the checks PatchTrace makes itself (headers, Rich header, '
+    'B2': ('There is no Detect It Easy result for these files. Showing the checks PatchTrace makes itself (headers, Rich header, '
            'sections, imports). Names of compilers, packers and protectors need Detect It Easy.'),
     'B3': ('No toolchain change detected between OLDER and NEWER. Compiler options such as the optimization level '
            'cannot be read from a file, so code can still differ without source edits.'),
@@ -48,6 +48,9 @@ NOTICES = {
     'toolchain': ('the toolchain differs between OLDER and NEWER ({name}).',
                   'Some code differences may come from the build, not from source edits.'),
     'tool-unavailable': ("Detect It Easy is not set up, so only PatchTrace's own checks ran.", ''),
+    'tool-not-run': ("there is no stored Detect It Easy result for these files, so only PatchTrace's own checks ran.",
+                     ''),
+    'tool-no-result': ("Detect It Easy gave no result ({name}), so only PatchTrace's own checks ran.", ''),
     'heuristic-only': ('{n} weak hints on {SIDE} were found and are not used as evidence.', ''),
     'stale-evidence': ('Detect It Easy results for OLDER and NEWER come from different tool setups and are not '
                        'compared.', ''),
@@ -67,7 +70,7 @@ TIMELINE_TOOLS_DIFFER = 'tool versions differ'
 SUMMARY_TEXT = '{n} of {total} review rows are of kinds a toolchain change can produce'
 
 REASONS = {
-    'die-not-run': 'Detect It Easy has not run on both files',
+    'die-not-run': 'there is no Detect It Easy result for either file',
     'die-one-side': 'Detect It Easy results exist for one file only',
     'die-versions-differ': 'Detect It Easy results come from different tool setups',
     'headers-unreadable': "a file's headers could not be read",

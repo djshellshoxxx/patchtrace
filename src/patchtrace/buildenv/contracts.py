@@ -106,6 +106,7 @@ class PeBuildFacts(_Strict):
     overlay_entropy: float | None = Field(ge=0, le=8)
     sampled: bool
     anomalies: tuple[Slug, ...] = Field(max_length=MAX_ANOMALIES)
+    no_relocations: bool = False  # absent in rows stored before 2026-12-30
 
 
 class BuildFact(_Strict):
