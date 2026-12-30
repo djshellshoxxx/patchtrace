@@ -21,3 +21,20 @@ def test_an_address_of_digits_only_finds_its_function_as_shown(tmp_path):
 def test_eight_addresses_of_digits_are_one_query():
     plan = parse_query(' '.join(f'14000{n}000' for n in range(8)))
     assert len(plan.identity) == 16
+
+
+def test_what_was_asked_is_said_in_full_with_eight_addresses_and_every_filter(tmp_path):
+    words = [f'14000{n}040' for n in range(8)]
+    query = ' '.join((*words, 'kind:function', 'side:newer', 'is:modified', 'in:name', '-foo'))
+    result, _ = ask(make_service(tmp_path / 'project'), tmp_path, query)
+    said = result.interpreted_as
+    for part in ('without: foo', 'kind: function', 'side: newer', 'is: modified', 'in: name',
+                 'scope: indexed', *(f'{w} as address 0x{w} (hex) or 0x{int(w):x} (decimal)' for w in words)):
+        assert part in said, part
+    assert said.index('kind: function') < said.index(' as address ')
+
+
+def test_a_query_of_the_greatest_length_does_not_push_its_filters_out(tmp_path):
+    query = 'a' * 220 + ' kind:function side:newer'
+    result, _ = ask(make_service(tmp_path / 'project'), tmp_path, query)
+    assert 'kind: function' in result.interpreted_as and 'side: newer' in result.interpreted_as

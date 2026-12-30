@@ -623,7 +623,6 @@ def _interpreted(plan: QueryPlan) -> str:
     if words:
         last = f' (the last word "{plan.terms[-1].nfc}" also matches as a prefix)' if plan.last_prefix else ''
         parts.append('all of: ' + ', '.join(words) + last)
-        parts += [read for t in plan.terms if not t.prefix and (read := address_readings(t.nfc))]
     parts += [f'phrase "{p}"' for p in plan.phrases]
     if plan.excludes:
         parts.append('without: ' + ', '.join(plan.excludes))
@@ -631,7 +630,8 @@ def _interpreted(plan: QueryPlan) -> str:
         if values:
             parts.append(f'{label}: {", ".join(values)}')
     parts.append(f'scope: {plan.scope}')
-    return '; '.join(parts)[:300]
+    parts += [read for t in plan.terms if not t.prefix and (read := address_readings(t.nfc))]
+    return '; '.join(parts)
 
 
 def _locator(run: _Run, c: Candidate) -> Locator:

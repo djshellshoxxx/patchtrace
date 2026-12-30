@@ -258,7 +258,7 @@ class SearchResult(_Strict):
     total: _Count | None = None
     total_capped: bool = False
     cursor: str | None = Field(default=None, max_length=512)
-    interpreted_as: _sanitized(300) = ''
+    interpreted_as: _sanitized(2000) = ''  # longer than any text that a query can make: nothing of it is cut
     suggestions: tuple[NameSuggestion, ...] = Field(default=(), max_length=_L.suggestions)
     counterpart_hints: tuple[CounterpartHint, ...] = Field(default=(), max_length=_L.page_max)
     warnings: tuple[_sanitized(200), ...] = Field(default=(), max_length=16)

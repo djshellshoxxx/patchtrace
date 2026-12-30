@@ -160,7 +160,8 @@ found when it starts directly after an escape and holds another one. `search-que
 ## Addresses of digits only (2026-12-30)
 
 An unprefixed word of 5 to 16 digits is both a bare hex address, the form PatchTrace stores and shows, and a decimal
-number. Both readings are address identities and word alternates, and `interpreted_as` names both. A `0x` word and a
+number. Both readings are address identities and word alternates, and `interpreted_as` names both, after the filters
+and exclusions. It is never cut: its limit (2,000 characters) is above anything a query of 256 can make. A `0x` word and a
 word with a letter have one reading. `search-query/1` may now carry 16 identities and three word alternates (a number
 with a leading zero has three spellings besides its own).
 
@@ -409,7 +410,7 @@ PairExpansion (resolved live per page, never stored): category; counterparts (Fu
 SearchHit (a lead): hit_id; tier; change_class; components; evidence<=6 + evidence_total; presence; expansion; rank_reasons (str..)
 CoverageEntry: group; kinds; side; status in {indexed,building,missing,unavailable,failed,truncated,not-applicable}; docs; reason<=200; digest16; built_utc
 SearchResult 'search/1': status in {ok,partial,no-results,too-broad,indexing,unsupported,stale,cancelled,error}; coverage; hits; total|None; total_capped; cursor;
-          interpreted_as<=300; suggestions (NameSuggestion: name, edits, locator); counterpart_hints (older, newer, edits, shared_words); warnings; index_key; timings_ms
+          interpreted_as<=2000; suggestions (NameSuggestion: name, edits, locator); counterpart_hints (older, newer, edits, shared_words); warnings; index_key; timings_ms
 SavedSearch 'search-saved/1' (enrichment kind, append-only rows): saved_id; op create|delete; name<=64; plan|None; of|None; created
 ```
 **Ordering key** (ascending; categorical or ordinal fields only, nothing is added or averaged): `(tier, change_class, -components, attention_rank|inf, table_id, bm25_native, casefold(title), side, rva, doc_id)`. Tier 0 exact identity (full folded name, address/RVA, CVE/KB/CWE/hash/GUID); 1 all terms are whole name words; 2 name prefix or substring; 3 non-name text (string, note, finding, advisory, cve, cwe, kb, build); 4 code text; suggestions are a separate list. Name-like kinds (function, import, export, capability and rule names) live in `fts_name` + `tri_name` and can reach tiers 0-2; `code` in `fts_code`; every other kind in `fts_text`. Change class 0: the pairing is not `unchanged`, or a string/capability delta is added/removed with comparable runs; 1: representation/location changed or changed without an attention row; 2: unchanged or unknown; 3: not function-related. `sort=change` swaps tier and change class. Leads group by pairing (`group=True`), so the two sides of a name hit are one row; bm25 is compared only inside one `table_id`.
