@@ -116,7 +116,7 @@ def test_a_stack_slot_against_a_field_through_another_register_stays_unknown(tmp
 def test_the_versions_moved_so_that_stored_results_are_computed_again():
     from patchtrace.unified.ir import schema
     from patchtrace.unified.registry import CHANNEL_VERSIONS
-    assert dict(CHANNEL_VERSIONS)['C2'] == 4 and schema.INGEST_REVISION == 7
+    assert dict(CHANNEL_VERSIONS)['C2'] == 4 and schema.INGEST_REVISION == 10
 
 
 

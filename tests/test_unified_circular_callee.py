@@ -31,13 +31,14 @@ def caller(rva: int, name: str, target: str, sym: dict, limit: int = 6) -> dict:
                           ('label', 'd'), ('mov_rr', 'EDX', 'EAX'), ('ret',)], name=name, sym=sym)
 
 
-def image(target: str, *, shift: int = 0, others: tuple[str, ...] = (), users: bool = True) -> list[dict]:
+def image(target: str, *, shift: int = 0, others: tuple[str, ...] = (), users: bool = True,
+          read: str = 'load_g') -> list[dict]:
     """`dispatch` calls `target`; `get_a` and `get_b` are unnamed and differ only in the global they read;
     with `users` two more functions write each global (votes of the data map)."""
     sym = {'get_a': 0x1200, 'get_b': 0x1280, 'g_a': DATA + shift, 'g_b': DATA + 0x40 + shift}
     out = [caller(0x1000, 'dispatch', target, sym)]
     for name, datum in (('get_a', 'g_a'), ('get_b', 'g_b')):
-        out.append(function(sym[name], [*PAD, ('load_g', 'EAX', datum), ('ret',)], sym=sym,
+        out.append(function(sym[name], [*PAD, (read, 'EAX', datum), ('ret',)], sym=sym,
                             name=f'FUN_{BASE + sym[name]:x}', name_src='DEFAULT'))
     out += [caller(0x1300 + 0x40 * i, f'other{i}', t, sym, limit=20 + i) for i, t in enumerate(others)]
     writers = (('g_a', 'ECX'), ('g_a', 'EDX'), ('g_b', 'ECX'), ('g_b', 'EDX')) if users else ()
@@ -92,6 +93,13 @@ def test_a_callee_pair_that_rests_on_one_call_does_not_prove_that_call(judged, u
     assert facts.deltas == () and dict(facts.channels)['C4'] == 'unavailable'     # and no claim
 
 
+def test_a_datum_without_a_reference_does_not_make_two_look_alikes_the_same_code(judged):
+    """The operand of the load is an address, but Ghidra made no reference for it."""
+    rows = judged(image('get_b', read='load_g_bare'), image('get_a', shift=0x20, read='load_g_bare'))
+    assert rows[0x1280][0].newer[0].rva == 0x1200                       # derived from the call of `dispatch`
+    assert not hidden(*rows[0x1000]) and rows[0x1000][1].deltas == ()
+
+
 def test_an_unprovable_caller_is_not_called_changed(judged):
     row, facts = judged(image('get_b', users=False), image('get_b', shift=0x20, users=False))[0x1000]
     assert (facts.verdict, facts.proof, facts.deltas) == ('review', None, ())
@@ -126,7 +134,7 @@ def test_a_caller_that_disagrees_leaves_the_pair_unproven(judged):
 
 
 def test_the_data_map_version_moved():
-    assert dict(CHANNEL_VERSIONS)['datamap'] == 5
+    assert dict(CHANNEL_VERSIONS)['datamap'] == 6
 
 
 def test_the_only_anchor_survives_the_store(judged):

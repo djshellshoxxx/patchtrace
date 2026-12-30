@@ -8,20 +8,81 @@ pair is `unavailable` (never `cosmetic` by absence, 05 s5).
 """
 from __future__ import annotations
 
+import json
 from bisect import bisect_right
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Literal, NamedTuple
 
 from ..ir import schema
+from ..ir.cxxeh import part_place, span_at
 from ..ir.features import F_CALL, F_NOP, is_direct_branch
 from ..ir.ins import Insn
 from ..ir.reader import BlockRow, ConstRow, IrReader, RefRow, StringRow
+from ..limits import UnifiedError
 
 Side = Literal['older', 'newer']
 FLAG_TINY, FLAG_THUNK, FLAG_IMPORT = (schema.FN_FLAGS[n] for n in ('tiny', 'thunk', 'import'))
 FLAG_OVERSIZE, FLAG_TRUNCATED = schema.FN_FLAGS['oversize'], schema.FN_FLAGS['truncated']
 FLAG_UNLOCATED, FLAG_MASK_MISSING = schema.FN_FLAGS['mask-unlocated'], schema.FN_FLAGS['mask-missing']
+
+
+def corrupt() -> UnifiedError:
+    return UnifiedError('PT-UNIFIED-STORE', 'The IR database holds a malformed row', reason='ir-corrupt')
+
+
+def _parts(eh: str | None) -> list[tuple[int, int]]:
+    """The `parts` of an `eh` document (03 s12.6): (begin, end) of each, as offsets from the entry, ascending."""
+    if eh is None or '"parts"' not in eh:
+        return []
+    try:
+        document = json.loads(eh)
+    except ValueError:
+        return []                   # EH-EQ names the damage
+    found = document.get('parts', []) if isinstance(document, dict) else []
+    if not (isinstance(found, list) and all(isinstance(part, list) and [type(value) for value in part] == [int, int]
+                                            for part in found)
+            and all(a[0] < b[0] for a, b in zip(found, found[1:], strict=False))
+            and (not found or 0 in (begin for begin, _size in found))):
+        raise corrupt()
+    return [(begin, begin + size) for begin, size in found]
+
+
+def spans(entry: int, insns: Iterable[Insn]) -> Iterator[tuple[int, int]]:
+    """(begin, end) of each piece of an analysed body, as offsets from the entry, ascending. Another function can
+    lie between two of them."""
+    begin = end = None
+    for insn in insns:
+        if insn.rva != end:
+            if end is not None:
+                yield begin - entry, end - entry
+            begin = insn.rva
+        end = insn.rva + len(insn.raw)
+    if end is not None:
+        yield begin - entry, end - entry
+
+
+class Places:
+    """Where an address lies in a function: in which part of its .pdata range, and at which offset in that part
+    (`cxxeh.part_place`, 03 s12.6). `sizes` of the parts in the order of their numbers, none for a single one.
+    A handler can go on in code that the analysis did not see, so the analysed `body` (`spans`) is read only for
+    a function without a .pdata entry that was read, and is the extent of that."""
+
+    def __init__(self, entry: int, body: Iterable[tuple[int, int]], eh: str | None) -> None:
+        parts = _parts(eh)
+        self.entry = entry
+        self._spans = parts or list(body) or [(0, 1)]
+        self.begins = [begin for begin, _end in parts] or [0]
+        self._own = self.begins.index(0)
+        own, *others = sorted(parts, key=lambda part: part[0] != 0) or [(0, 1)]
+        self.sizes = [end - begin for begin, end in (own, *others)] if others else []
+
+    def at(self, rva: int) -> tuple[int, int]:
+        return part_place(self.begins, self._own, rva - self.entry)
+
+    def inside(self, rva: int) -> bool:
+        return span_at(self._spans, rva - self.entry) is not None
 
 
 class Call(NamedTuple):
@@ -52,6 +113,10 @@ class FnView:
     consts: tuple[ConstRow, ...]
     eh: str | None
     h1: bytes | None = None                     # address-masked body key of the whole function (C1)
+
+    @cached_property
+    def places(self) -> Places:
+        return Places(self.rva, spans(self.rva, self.insns), self.eh)
 
     @cached_property
     def calls_at(self) -> dict[int, tuple[Call, ...]]:

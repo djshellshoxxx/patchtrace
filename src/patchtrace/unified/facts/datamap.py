@@ -54,10 +54,11 @@ from collections.abc import Iterable, Mapping, Sequence, Set
 from copy import copy
 
 from ..ir import schema
+from ..ir.ins import Insn
 from ..ir.operands import VK_ADDRESS
 from ..ir.reader import IrReader, RefRow
 from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
-from .fnview import FnView
+from .fnview import FnView, Places, spans
 
 MAPPED, UNMAPPED, CONFLICT, STRING = 'mapped', 'unmapped', 'conflict', 'string'
 DENIED = 'denied'            # while look-alike pairs are checked: more readers of the datum say otherwise
@@ -81,6 +82,29 @@ def string_sha(view: FnView, index: int) -> str | None:
     if len(rows) == 1 and data_target(view.insns[index]) is not None:
         return rows[0].sha
     return None
+
+
+def references(reader: IrReader, fid: int, insns: Sequence[Insn]) -> list[RefRow]:
+    """Where the code of a function leads: its `ref` rows, and one more for every address that has none. That is an
+    operand that Ghidra knows to be an address, but made no reference for (03 s6; `h1` leaves it out), and a
+    callee that only the `call` row names, because the call is computed."""
+    rows = reader.refs(fid)
+    named = {(row.ord, row.opi, row.target if row.import_key is None else row.import_key)
+             for row in rows if row.kind != 'stack'}
+    for number, insn in enumerate(insns):
+        for opi, op in enumerate(insn.ops):
+            if op.vkind == VK_ADDRESS and (number, opi, op.value) not in named:
+                rows.append(RefRow(number, opi, 'code', op.value if isinstance(op.value, int) else None, None))
+    led = {(row.ord, row.target if row.import_key is None else row.import_key) for row in rows if row.kind != 'stack'}
+    numbers = {insn.rva: number for number, insn in enumerate(insns)}
+    for call in reader.calls(fid):
+        number = numbers.get(call.site, -1)
+        callee = None if call.callee is None else reader.functions.get('rva', call.callee)
+        if callee is not None and (number, callee) not in led:
+            rows.append(RefRow(number, -1, 'code', callee, None))
+        elif callee is None and call.import_key is not None and (number, call.import_key) not in led:
+            rows.append(RefRow(number, -1, 'import', None, call.import_key))
+    return rows
 
 
 class _Votes:
@@ -225,6 +249,7 @@ class TargetMap:
         self._uncalled: Set[Voter] = frozenset()                # only other look-alikes call them
         self._claims: set[Voter] = set()                        # what callers call instead of one of them
         self._same_code_cache: dict[Voter, bool] = {}
+        self._leads_cache: dict[tuple[str, int], tuple[list[RefRow], Places] | None] = {}
         self._followers: dict[Voter, set[Voter]] = {}           # look-alike pair -> its matched callers
         self._names_cache: dict[tuple[str, int], dict[tuple[int, int], str]] = {}
         self._bodies: dict[str, dict[int, list[int]]] = {}
@@ -232,6 +257,7 @@ class TargetMap:
         self._derived = {} if identical else self._look_alikes(call_pairs or {})
         self._resting = {pair: anchor for pair, anchor in self._derived.items() if anchor is not None}
         self._use(_Votes(limits.l40_data_pairs, limits.l40_votes_kept))
+        self.same_code: object | None = None                    # of `eh`, which compares look-alikes once per run
         self.work: Counter[str] = Counter()                     # per-datum table builds (bounded-work tests)
         self._strings: dict[str, dict[str, set[int]]] | None = None
         if not identical:
@@ -537,23 +563,36 @@ class TargetMap:
         for pair, row in top.items():
             self._hanging.setdefault(row, []).append(pair)
 
-    def _reference_states(self, t: int, u: int) -> set[str]:
-        old, new = self.older.functions, self.newer.functions
-        fo, fn = self._function('older', t), self._function('newer', u)
-        refs_old, refs_new = self.older.refs(fo), self.newer.refs(fn)
-        self.budget.tick(len(refs_old) + len(refs_new))
-        flags = (old.get('flags', fo) or 0) | (new.get('flags', fn) or 0)
-        if (flags & schema.FN_FLAGS['mask-unlocated']
-                or old.get('h1', fo) is None or old.get('h1', fo) != new.get('h1', fn)
-                or [(a.ord, a.opi, a.kind) for a in refs_old] != [(b.ord, b.opi, b.kind) for b in refs_new]):
-            return {UNMAPPED}
-        if self._names_say_others(fo, fn):
-            return {CONFLICT}
-        size = old.get('size', fo) or 0
-        pairs = zip(refs_old, refs_new, strict=True)
-        return {self._reference_state(t, u, size, a, b) for a, b in pairs}
+    def _leads(self, side: str, rva: int) -> tuple[list[RefRow], Places] | None:
+        """Where the code of a function leads, and what its places are. Read once per function, and only for
+        look-alikes. None when ingest did not find every address in its bytes: `h1` does not leave them out."""
+        if (side, rva) not in self._leads_cache:
+            reader, fid = self.older if side == 'older' else self.newer, self._function(side, rva)
+            found = None
+            if not (reader.functions.get('flags', fid) or 0) & schema.FN_FLAGS['mask-unlocated']:
+                insns = reader.instructions(fid)
+                rows = references(reader, fid, insns)
+                self.budget.tick(len(insns) + len(rows))
+                found = rows, Places(rva, spans(rva, insns), reader.functions.eh[fid])
+            self._leads_cache[side, rva] = found
+        return self._leads_cache[side, rva]
 
-    def _reference_state(self, t: int, u: int, size: int, a: RefRow, b: RefRow) -> str:
+    def _reference_states(self, t: int, u: int) -> set[str]:
+        if not self._same_h1(t, u):
+            return {UNMAPPED}
+        old, new = self._leads('older', t), self._leads('newer', u)
+        if old is None or new is None:
+            return {UNMAPPED}
+        (refs_old, at_old), (refs_new, at_new) = old, new
+        self.budget.tick(len(refs_old) + len(refs_new))
+        if [(a.ord, a.opi, a.kind) for a in refs_old] != [(b.ord, b.opi, b.kind) for b in refs_new]:
+            return {UNMAPPED}
+        if self._names_say_others(self._function('older', t), self._function('newer', u)):
+            return {CONFLICT}
+        return {self._reference_state(at_old, at_new, a, b) for a, b in zip(refs_old, refs_new, strict=True)}
+
+    def _reference_state(self, old: Places, new: Places, a: RefRow, b: RefRow) -> str:
+        t, u = old.entry, new.entry
         if a.kind == 'stack':
             return MAPPED                                        # no address: the masked body compares it
         if a.kind == 'import':
@@ -570,11 +609,18 @@ class TargetMap:
                     and self._denied_by_readers(a.target, b.target, 1 if uncalled else 2)):
                 return DENIED
             return UNMAPPED if state == STRING else state        # two texts, or one that was edited
-        if 0 <= a.target - t < size and a.target - t == b.target - u:
-            return MAPPED                                        # the same place inside both functions
+        if old.sizes == new.sizes and self.same_place(old, new, a.target, b.target):
+            return MAPPED
         if (a.target, b.target) in self._different:
             return CONFLICT                                      # they call two different functions
         return self.function_state(a.target, b.target, (t, u), checking=True)
+
+    def same_place(self, old: Places, new: Places, a: int, b: int) -> bool:
+        """Whether two addresses are one place in two functions with the same code. The entry of another function
+        is none, wherever that lies: nothing compared its code."""
+        if self.is_entry('older', a) or self.is_entry('newer', b):
+            return (a, b) == (old.entry, new.entry)
+        return old.inside(a) and new.inside(b) and old.at(a) == new.at(b)
 
     # What a look-alike calls or prints by name says which one it is, without any address or vote.
 

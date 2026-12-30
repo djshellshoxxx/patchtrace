@@ -21,7 +21,7 @@ from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
 from . import severity
 from .align import align
 from .datamap import MAPPED, Section, TargetMap, Voter
-from .eh import eh_state, uncovered_state
+from .eh import eh_evidence, uncovered_state
 from .fnview import FnView, load_view
 from .layout import compare_cfg, positional_cfg_equal
 from .operands import CallTarget, Consistency, DeltaInfo, operand_deltas, short
@@ -252,9 +252,9 @@ def _string_residue(old: FnView, new: FnView, deltas: Iterable[tuple[Delta, Delt
 
 
 def _same_places(old: FnView, new: FnView) -> bool:
-    """Every instruction, padding included, lies at the same offset from the entry in both functions."""
-    return ([(insn.rva - old.rva, insn.mnem) for insn in old.insns]
-            == [(insn.rva - new.rva, insn.mnem) for insn in new.insns])
+    """Every instruction, padding included, lies at the same place in both functions (`fnview.Places`)."""
+    return ([(old.places.at(insn.rva), insn.mnem) for insn in old.insns]
+            == [(new.places.at(insn.rva), insn.mnem) for insn in new.insns])
 
 
 def _constants_equal(old: FnView, new: FnView) -> str:
@@ -333,8 +333,10 @@ class IrFacts:
                          or (table_new.get('flags', fn) or 0) & schema.FN_FLAGS['mask-unlocated'])
         old, new = load_view(older, 'older', fo), load_view(newer, 'newer', fn)
         same_body = old is not None and new is not None and states['C1'] == 'equal' and _same_places(old, new)
+        # The bytes that the bodies leave out are not decoded, and a jump in them can lead to another part.
         uncovered, uncovered_slugs = uncovered_state(
-            table_old.eh[fo], table_new.eh[fn], identical=self.sides.identical, same_body=same_body,
+            table_old.eh[fo], table_new.eh[fn], identical=self.sides.identical,
+            same_body=same_body and old.places.begins == new.places.begins,
             same_callee=lambda t, u: self._same_destination(t, u, voter))
         if old is None or new is None:
             return IrPair(states, (), (0, 0, 0), 'unavailable', False, False, unlocated, ((), ()), uncovered_slugs,
@@ -355,9 +357,10 @@ class IrFacts:
         states['C3'] = _cfg_filter(old, new, table_old, table_new, fo, fn)
         states['C5'] = _constants_equal(old, new)
         deltas.sort(key=lambda item: severity(item[0]))
-        eh = eh_state(old, new, self.targets, voter, unreadable=any(self.unreadable))
+        eh, eh_reasons = eh_evidence(old, new, self.targets, voter, unreadable=any(self.unreadable),
+                                     same_body=same_body)
         limits_hit = (*(('align-cap',) if alignment.capped else ()), *sorted(self.targets.limits_hit),
-                      *uncovered_slugs)
+                      *uncovered_slugs, *eh_reasons)
         counts_differ = any(table_old.get(c, fo) != table_new.get(c, fn) for c in ('n_bb', 'n_edge'))
         return IrPair(states, tuple(deltas), cons.as_tuple(), eh, positional_cfg_equal(old, new), cfg.layout_ok,
                       unlocated, (tuple(only_old), tuple(only_new)), limits_hit, flags, counts_differ,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import struct
+import time
 
 import pytest
 from pe_builder import CODE, RDATA, PeSpec, SectionSpec, build_pe
@@ -234,3 +235,72 @@ def test_gs_handler_data_is_not_read_as_an_over_cap_scope_count(tmp_path):
     assert eh != pt.EH_UNAVAILABLE
     document = json.loads(eh)
     assert document['scopes'] is None and document['hlen'] is None and document['handler'] == TEXT + 0x7f0
+
+
+def test_scope_records_are_not_looked_up_in_every_part_of_a_function(tmp_path):
+    """A function can have a million chained parts and a scope table 4,095 records."""
+    parts, count, section = 40_000, 4095, 0x40000
+    records = b''.join(struct.pack('<IIII', TEXT + 4 * (parts - 1 - n), TEXT + 4 * (parts - 1 - n) + 2, 1,
+                                   TEXT + 4 * (parts - 1)) for n in range(count))
+    first = unwind(flags=1, handler=TEXT, data=struct.pack('<I', count) + records)
+    chunk = unwind(flags=4, chain=(TEXT, TEXT + 2, TEXT + section))
+    pdata = b''.join(struct.pack('<III', TEXT + 4 * n, TEXT + 4 * n + 2,
+                                 TEXT + section + (len(first) if n else 0)) for n in range(parts))
+    path = tmp_path / 'parts.dll'
+    path.write_bytes(build_pe(PeSpec(kind='dll', image_base=BASE, sections=[
+        SectionSpec('.text', b'\xc3' * 4 * parts, CODE, virtual_size=section),
+        SectionSpec('.rdata', first + chunk + pdata, RDATA)],
+        extra_directories={3: (TEXT + section + len(first) + len(chunk), len(pdata))})))
+    with VerifiedArtifactReader.open_path(path) as reader:
+        tables = pt.read_pe_tables(reader)
+        assert len(tables.primaries[TEXT].chunks) == parts - 1
+        start = time.process_time()
+        assert tables.eh_for(TEXT) == pt.EH_UNAVAILABLE             # more records than are compared
+        assert time.process_time() - start < 2
+
+
+def test_the_parts_of_a_function_and_its_ranges_are_compared_in_one_pass():
+    parts = 30_000
+    tables = pt.PeTables(image_base=BASE, size_of_image=1 << 24)
+    tables.primaries[TEXT] = pt.Primary(TEXT, TEXT + 8, XDATA, [
+        (TEXT + 0x40 * n, TEXT + 0x40 * n + 8) for n in range(1, parts)])
+    ranges = [(TEXT + 0x40 * n, 8) for n in range(parts)]
+    start = time.process_time()
+    assert tables.extent(TEXT, ranges) == 1 and tables.extent(TEXT, ranges[:-1]) == 2
+    assert tables.extent(TEXT, [*ranges, (TEXT + 0x40 * parts, 8)]) == 2
+    assert tables.extent(TEXT, [*ranges[:-1], (ranges[-1][0], 9)]) == 2
+    assert tables.extent(TEXT, [(TEXT, 3), (TEXT + 4, 4), *ranges[1:]]) == 1
+    assert time.process_time() - start < 2
+
+
+def test_many_jump_tables_beside_many_landing_pads():
+    """Where a table ends was looked for in all landing pads, for each of the tables."""
+    count = 20_000
+    code = b'\x01\0\0\0' * count + b'\xc3' * count
+    tables = pt.PeTables(image_base=BASE, size_of_image=1 << 24, code_loader=lambda rva, length:
+                         code[rva - TEXT:rva - TEXT + length],
+                         pad_loader=lambda primary: range(4 * count, 5 * count))
+    tables.primaries[TEXT] = pt.Primary(TEXT, TEXT + len(code), XDATA)
+    start = time.process_time()
+    found = tables.uncovered(TEXT, [(TEXT + 5 * count - 1, 1)], frozenset(range(TEXT, TEXT + 4 * count, 4)),
+                             frozenset({0}))
+    assert found.size == 5 * count - 1 and time.process_time() - start < 2
+
+
+def test_the_document_has_room_for_as_many_cleanups_as_are_listed(tmp_path):
+    """A function with 700 of them had no document, and an unchanged one lost its proof when it moved."""
+    from patchtrace.unified.ir.cxxeh import MAX_LISTED
+    size, codes = 0x1000000, b'\x04\x02' * 254
+    head = 12 + len(codes)                                      # the FuncInfo lies right behind the record
+    record = unwind(flags=3, codes=codes, handler=TEXT, data=struct.pack('<I', TEXT + size + head))
+    actions = b''.join(struct.pack('<iI', n - 1, TEXT + size - MAX_LISTED + n) for n in range(MAX_LISTED))
+    info = struct.pack('<7IiII', 0x19930522, MAX_LISTED, TEXT + size + head + 40, 0, 0, 0, 0, 0x20, 0, 1)
+    data = record + info + actions
+    path = tmp_path / 'many.dll'
+    path.write_bytes(build_pe(PeSpec(kind='dll', image_base=BASE, sections=[
+        SectionSpec('.text', b'\xc3' * 0x40, CODE, virtual_size=size),
+        SectionSpec('.rdata', data + struct.pack('<III', TEXT, TEXT + 0x40, TEXT + size), RDATA)],
+        extra_directories={3: (TEXT + size + len(data), 12)})))
+    with VerifiedArtifactReader.open_path(path) as reader:
+        document = json.loads(pt.read_pe_tables(reader).eh_for(TEXT))
+    assert 'data' not in document and len(document['cxx']['targets']) == MAX_LISTED

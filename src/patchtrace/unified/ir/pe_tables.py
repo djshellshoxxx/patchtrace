@@ -14,22 +14,29 @@ from array import array
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import chain
 
 from ...artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
 from ...pe_overview import inspect_pe
 from ...pe_overview import tables as pe_image
 from ..limits import UnifiedError
-from .lsda import ExceptionTables
+from .cxxeh import CxxTables, Unread, span_at
+from .lsda import ExceptionTable, ExceptionTables
 
 RUNTIME_FUNCTION_SIZE = 12
 MAX_RUNTIME_FUNCTIONS = 1_000_000
 MAX_RELOCATIONS = 4_000_000
-MAX_EH_BYTES = 4096
+MAX_EH_BYTES = 16 * 1024      # of an `eh` document: 1,024 targets of a C++ table fit
 MAX_SCOPES = 64
 MAX_CHAIN_HOPS = 16
 MAX_OUTWARD_CALLS = 64        # calls and jumps out of a function that are stored for its uncovered code
 MAX_LANDINGS = 256            # places in one run of filler to which something leads; with more it is code
 MAX_LANDING_RUN = 4096        # bytes of filler behind such a place; with more it is code
+MAX_HANDLER_CODE = 64 * 1024  # bytes of a function's C++ handlers that are searched for the way back to it
+MAX_HANDLER_BYTES = 16 * 1024 * 1024    # ... of an image; beyond either limit it is not known
+MIN_HANDLER_PART = 64         # what a shorter part of a handler counts
+MAX_PADDING = 16              # zeros behind handler data that can be padding
+COOKIE_SEARCH = 256           # bytes at the start of a function in which it sets up its stack cookie
 MAX_JUMPS = 4096              # places in the filler of a function to which its other uncovered code leads
 PAD_TOLERANCE = 15            # alignment padding between/after Ghidra's ranges that .pdata still covers
 MAX_RELOC_DIRECTORY = 32 * 1024 * 1024
@@ -38,6 +45,7 @@ SCN_CNT_CODE = 0x20
 UNW_FLAG_EHANDLER, UNW_FLAG_UHANDLER, UNW_FLAG_CHAININFO = 1, 2, 4
 RELOC_ABSOLUTE, RELOC_DIR64 = 0, 10
 EH_UNAVAILABLE = '{"trunc":true,"v":1}'
+EH_VERSION = 2                # of the `eh` document; 2 (2026-12-30) says what the data of every handler are
 # What compilers put where nothing runs: NOP forms (alignment), and INT3 or UD2 (between functions and behind a call
 # that does not return). Possessive repeats: a run of any length is matched without backtracking state.
 _NOP = (rb'[\x66\x2e]{0,12}(?:\x90|\x0f\x1f(?:[\xc0-\xc7]|[\x00-\x03\x06\x07]|\x04\x00|\x44..|\x84.{5}'
@@ -49,6 +57,9 @@ _FILLER = re.compile(rb'(?:\xcc|\x0f\x0b|' + _NOP + rb')*+', re.DOTALL)
 _RIP_FIELD = re.compile(rb'[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](?=(.{4}))', re.DOTALL)
 _BRANCH = re.compile(rb'(?:[\xe8\xe9]|\x0f[\x80-\x8f]|\xc7\xf8)(?=(.{4}))', re.DOTALL)
 _SHORT_BRANCH = re.compile(rb'[\xeb\x70-\x7f\xe0-\xe3](?=(.))', re.DOTALL)
+# mov rax,[cookie]; xor rax,rsp, or rax,rbp in a function that has its frame there (`_alloca`)
+_COOKIE_SETUP = re.compile(rb'\x48\x8b\x05.{4}\x48\x33(?:\xc4|(?P<rbp>\xc5))', re.DOTALL)
+RBP = 5                       # number of the register in an unwind record
 
 
 def _any_byte(matches: Callable[[int], bool]) -> bytes:
@@ -127,12 +138,14 @@ def _table_entries(data: bytes, low: int, table_reads: Sequence[int], jump_targe
                    landings: Sequence[int]) -> list[int]:
     """Offsets of the jump table entries in `data` (the bytes at RVA `low`): the values that follow each other from an
     address the code reads as a table (`table_reads`, sorted), up to the first one that no computed jump leads to. Any
-    other value may be a constant, also when it equals the RVA of a block. A handler ends a table."""
+    other value may be a constant, also when it equals the RVA of a block. A handler ends a table (`landings`,
+    sorted)."""
     out, end, high = [], low, low + len(data)
     for start in table_reads[bisect_left(table_reads, low):bisect_left(table_reads, high)]:
         if start < end:
             continue                        # inside the table before it
-        stop = min((rva for rva in landings if start <= rva < high), default=high)
+        landing = bisect_left(landings, start)
+        stop = min(landings[landing], high) if landing < len(landings) else high
         end = start
         while end + 4 <= stop and struct.unpack_from('<I', data, end - low)[0] in jump_targets:
             out.append(end - low)
@@ -163,12 +176,6 @@ def _any_in(rvas: Sequence[int], low: int, high: int) -> bool:
     """Whether one of the sorted `rvas` lies in [low, high)."""
     index = bisect_left(rvas, low)
     return index < len(rvas) and rvas[index] < high
-
-
-def _holds(spans: Sequence[tuple[int, int]], rva: int) -> bool:
-    """Whether one of the coalesced `spans` contains `rva`."""
-    index = bisect_right(spans, rva, key=lambda span: span[0]) - 1
-    return index >= 0 and rva < spans[index][1]
 
 
 def _values(data: bytes, low: int, high: int, before: bytes = b'', after: bytes = b'') -> Iterator[tuple[re.Match, int]]:
@@ -216,7 +223,8 @@ class PeTables:
     eh_loader: Callable[[Primary], str | None] | None = None
     code_loader: Callable[[int, int], bytes | None] | None = None      # (rva, length) -> the bytes of the file
     slot_loader: Callable[[], Mapping[int, str]] | None = None      # RVA of an import slot -> `<dll>!<name>`
-    pad_loader: Callable[[Primary], Sequence[int]] | None = None    # the landing pads of a GCC/LLVM function
+    pad_loader: Callable[[Primary], Sequence[int]] | None = None    # where the tables of a function lead
+    handler_loader: Callable[[Primary], Sequence[tuple[int, bytes]] | None] | None = None  # code that returns
     _slots: Mapping[int, str] | None = field(default=None, init=False, repr=False)
     _starts: list[int] = field(default_factory=list, init=False, repr=False)
 
@@ -234,6 +242,11 @@ class PeTables:
         section = self.section_of(rva)
         return bool(section and section.executable)
 
+    def may_run(self, rva: int) -> bool | None:
+        """Whether code can lie at `rva`, None when no section holds it."""
+        section = self.section_of(rva)
+        return None if section is None else section.executable
+
     def reloc_in(self, low: int, high: int) -> bool:
         return _any_in(self.relocs, low, high)
 
@@ -250,20 +263,20 @@ class PeTables:
             return 0
         wanted = _coalesce([(primary.begin, primary.end), *primary.chunks])
         got = _coalesce([(start, start + length) for start, length in ranges])
-        remaining = list(got)
+        used = 0
         for begin, end in wanted:
-            inside = [item for item in got if begin <= item[0] and item[1] <= end]
-            if not inside or inside[0][0] != begin:
+            index = bisect_left(got, (begin,))
+            if index == len(got) or got[index][0] != begin:
                 return 2
             cursor = begin
-            for start, stop in inside:
+            while index < len(got) and got[index][1] <= end:
+                start, stop = got[index]
                 if start - cursor > PAD_TOLERANCE:
                     return 2
-                cursor = stop
-                remaining.remove((start, stop))
+                cursor, index, used = stop, index + 1, used + 1
             if end - cursor > PAD_TOLERANCE:
                 return 2
-        return 1 if not remaining else 2
+        return 1 if used == len(got) else 2
 
     def uncovered(self, entry: int, ranges: Sequence[Sequence[int]],
                   table_reads: frozenset[int] = frozenset(),
@@ -272,11 +285,11 @@ class PeTables:
         (03 s12.6). A body follows flow, so a block that only a scope table names is missing from it.
 
         Filler is NOP, INT3 and UD2. Filler that stops counts as code where a scope record or a landing pad of
-        the function, or a jump in its other uncovered code, lands on it: an `__except` block may be a single
-        trap. `table_reads` are the RVAs that a load of 4-byte elements by index names and `jump_targets` the
-        blocks that a computed jump of the function reaches: the entries of a jump table enter `digest`
-        relative to the function entry, because they move with the function. The same bytes can reach another
-        import, function or datum, so what they refer to is stored beside them."""
+        the function, or a jump in its other uncovered code or its handlers, lands on it: an `__except` block
+        may be a single trap. `table_reads` are the RVAs that a load of 4-byte elements by index names and
+        `jump_targets` the blocks that a computed jump of the function reaches: the entries of a jump table
+        enter `digest` relative to the function entry, because they move with the function. The same bytes can
+        reach another import, function or datum, so what they refer to is stored beside them."""
         primary = self.primaries.get(entry)
         if primary is None or self.code_loader is None:
             return None
@@ -328,15 +341,19 @@ class PeTables:
         traps = [(low, high) for (low, high, data), entries in both
                  if entries is None and not _NOPS.fullmatch(data)]
         if not traps:
-            return tables                   # nothing that the other gaps could lead to
+            return tables                   # nothing that other code could lead to
+        code = [(low + start, data[start:stop]) for (low, _high, data), entries in both
+                if entries is not None and data for start, stop in _between(entries, data)]
+        handlers = [] if self.handler_loader is None else self.handler_loader(primary)
         jumps: set[int] = set()
-        for (low, _high, data), entries in both:
-            for start, stop in _between(entries, data) if entries is not None and data else ():
-                for _site, target in _branches(data[start:stop], low + start, operands=True):
-                    if _holds(traps, target):
-                        jumps.add(target)
-                        if len(jumps) > MAX_JUMPS:              # cannot tell: every trap counts as code
-                            return [[] if _holds(traps, gap[0]) else entries for gap, entries in both]
+        for low, data in (*code, *(handlers or ())):
+            for _site, target in _branches(data, low, operands=True):
+                if span_at(traps, target):
+                    jumps.add(target)
+                    if len(jumps) > MAX_JUMPS:
+                        break
+        if handlers is None or len(jumps) > MAX_JUMPS:          # cannot tell: every trap counts as code
+            return [[] if span_at(traps, gap[0]) else entries for gap, entries in both]
         found = sorted(jumps)
         return [[] if entries is None and not _idle(data, low, found) else entries
                 for (low, _high, data), entries in both]
@@ -350,7 +367,7 @@ class PeTables:
             return None
         found: list[tuple[int, int]] = []
         for site, target in _branches(data, low):
-            if 0 <= target < self.size_of_image and not _holds(own, target):
+            if 0 <= target < self.size_of_image and not span_at(own, target):
                 found.append((site, target))
                 if len(found) > MAX_OUTWARD_CALLS:
                     return None
@@ -367,10 +384,10 @@ class PeTables:
             target = low + match.start() + 5 + struct.unpack('<i', match[1])[0]
             # An immediate of up to 4 bytes can follow the displacement and moves the real target up.
             if (target not in slots and -4 <= target < self.size_of_image
-                    and not (_holds(own, target) and _holds(own, target + 4))):
+                    and not (span_at(own, target) and span_at(own, target + 4))):
                 return True
         first = self._starts[0] if self._starts else 0
-        return any(not _holds(own, target)
+        return any(not span_at(own, target)
                    and (match[1] != b'\x24' or _MAY_BE_R12.search(data, max(match.start() - 5, 0), match.start()))
                    for match, target in _values(data, first, self.size_of_image - 1, before=_BASED))
 
@@ -496,6 +513,11 @@ def _unwind_header(rva_reader: _Rva, unwind: int) -> tuple[int, int, int, int, i
     return first & 7, first >> 3, prolog, codes, frame
 
 
+def _frame_register(rva_reader: _Rva, primary: Primary) -> int:
+    header = _unwind_header(rva_reader, primary.unwind)
+    return 0 if header is None else header[4] & 15
+
+
 def _resolve_chains(rva_reader: _Rva, entries: list[tuple[int, int, int]], tables: PeTables) -> None:
     by_begin = {begin: (begin, end, unwind) for begin, end, unwind in entries}
     parent_of: dict[int, int] = {}
@@ -532,72 +554,224 @@ def _handler_field(unwind: int, codes: int) -> int:
     return unwind + 4 + ((codes + 1) & ~1) * 2
 
 
-def _exception_data(rva_reader: _Rva, primary: Primary) -> int | None:
-    """RVA of the exception table of GCC or LLVM, whose first byte says: no base for its landing pads."""
-    header = _unwind_header(rva_reader, primary.unwind)
-    if header is None or not header[1] & (UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER):
-        return None
-    rva = _handler_field(primary.unwind, header[3]) + 4
-    return rva if rva_reader.read(rva, 1) == b'\xff' else None
+def _spans(primary: Primary) -> list[tuple[int, int]]:
+    return _coalesce(_parts(primary))
 
 
-def _landing_pads(rva_reader: _Rva, primary: Primary, exceptions: ExceptionTables) -> tuple[int, ...]:
-    rva = _exception_data(rva_reader, primary)
-    table = None if rva is None else exceptions.at(rva)
-    return table.pads if table else ()
+def _parts(primary: Primary) -> list[tuple[int, int]]:
+    """The .pdata entries of a function, sorted. Two that touch in one build can lie apart in the next one."""
+    return sorted([(primary.begin, primary.end), *primary.chunks])
 
 
-def _eh_signature(rva_reader: _Rva, primary: Primary, exceptions: ExceptionTables) -> str | None:
-    """Normalised UNWIND_INFO of a primary entry (03 s12.6); scope begin/end/target are function-relative."""
-    header = _unwind_header(rva_reader, primary.unwind)
-    if header is None:
-        return EH_UNAVAILABLE
-    version, flags, prolog, codes, frame = header
-    codes_bytes = rva_reader.read(primary.unwind + 4, codes * 2) if codes else b''
-    if codes_bytes is None:
-        return EH_UNAVAILABLE
-    document: dict = {'v': 1, 'ver': version, 'fl': flags, 'prolog': prolog, 'frame': [frame & 15, frame >> 4],
-                      'codes': codes_bytes.hex(), 'handler': None, 'hlen': None, 'scopes': None}
-    tail = _handler_field(primary.unwind, codes)
-    if flags & (UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER):
-        handler = rva_reader.read(tail, 4)
-        if handler is None:
+def _anchored(table: ExceptionTable, primary: Primary) -> str:
+    """The digest of a GCC/LLVM table for this function. The table counts from the entry, so what it says behind
+    the first part depends on where the other parts lie."""
+    if not primary.chunks or table.reach <= primary.end - primary.begin:
+        return table.digest
+    places = [low - primary.begin for low, _high in _parts(primary)]
+    return hashlib.sha256(repr((table.digest, places)).encode()).hexdigest()[:32]
+
+
+def _frame_size(codes: bytes, version: int) -> int:
+    """Bytes of the stack that the unwind codes give to the frame; 0 for codes that are not known."""
+    slots, at, size = struct.unpack(f'<{len(codes) // 2}H', codes), 0, 0
+    lengths = {0: 1, 1: 2, 2: 1, 3: 1, 4: 2, 5: 3, 6: 1 if version == 2 else 2, 8: 2, 9: 3, 10: 1}
+    while at < len(slots):
+        kind, info = slots[at] >> 8 & 15, slots[at] >> 12
+        length = lengths.get(kind, 0) + (kind == 1 and info > 0)
+        if not length or at + length > len(slots):
+            return 0
+        if kind == 0:
+            size += 8
+        elif kind == 1:
+            size += slots[at + 1] | slots[at + 2] << 16 if info else slots[at + 1] * 8
+        elif kind == 2:
+            size += info * 8 + 8
+        at += length
+    return size
+
+
+class _Handlers:
+    """Reads the unwind records of an image and the data of their handlers (03 s12.6). A handler is often an
+    import stub or a static copy without a name, so the data alone say what they are."""
+
+    def __init__(self, rva_reader: _Rva, tables: PeTables, exceptions: ExceptionTables,
+                 starts: Sequence[int]) -> None:
+        """`starts` are the sorted RVAs at which something else than handler data begins, or a section
+        ends."""
+        self._read, self._tables, self._exceptions, self._starts = rva_reader.read, tables, exceptions, starts
+        self._rva_reader = rva_reader
+        self._cxx = CxxTables(rva_reader.read, rva_reader.read_prefix, tables.may_run, tables.import_slots)
+        self._left = MAX_HANDLER_BYTES
+
+    def signature(self, primary: Primary) -> str | None:
+        """Normalised UNWIND_INFO of a primary entry; scope begin/end/target are function-relative."""
+        header = _unwind_header(self._rva_reader, primary.unwind)
+        if header is None:
             return EH_UNAVAILABLE
-        document['handler'] = struct.unpack('<I', handler)[0]
-        count_bytes = rva_reader.read(tail + 4, 4)
-        if count_bytes is not None:
-            count = struct.unpack('<I', count_bytes)[0]
-            if MAX_SCOPES < count < 0x1000:
-                # A C scope table longer than the cap cannot be compared record by record, and handler-only would let
-                # two different tables look EH-equal (FCT-10). The same dword is a GS cookie offset for
-                # __GSHandlerCheck, so only records that really look like scopes make the signature unavailable;
-                # anything else stays opaque handler data. Counts >= 0x1000 are not scope counts (a FuncInfo RVA).
-                table = rva_reader.read(tail + 8, count * 16)
-                if table is not None and _plausible_scopes(table, count, primary):
-                    return EH_UNAVAILABLE
-            elif 0 < count <= MAX_SCOPES:
-                table = rva_reader.read(tail + 8, count * 16)
-                if table is not None and _plausible_scopes(table, count, primary):
-                    document['hlen'] = 4 + 16 * count
-                    document['scopes'] = [[begin - primary.begin, end - primary.begin, filt,
-                                           target - primary.begin if target else 0]
-                                          for begin, end, filt, target in struct.iter_unpack('<IIII', table)]
-        if document['scopes'] is None and _exception_data(rva_reader, primary) is not None:
-            table = exceptions.at(tail + 4)
-            if table is None:
+        version, flags, prolog, codes, frame = header
+        codes_bytes = self._read(primary.unwind + 4, codes * 2) if codes else b''
+        if codes_bytes is None:
+            return EH_UNAVAILABLE
+        document: dict = {'v': EH_VERSION, 'ver': version, 'fl': flags, 'prolog': prolog,
+                          'frame': [frame & 15, frame >> 4], 'codes': codes_bytes.hex(), 'handler': None,
+                          'hlen': None, 'scopes': None,
+                          'parts': [[low - primary.begin, high - low] for low, high in _parts(primary)]}
+        tail = _handler_field(primary.unwind, codes)
+        if flags & (UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER):
+            handler = self._read(tail, 4)
+            if handler is None:
                 return EH_UNAVAILABLE
-            document['lsda'], document['types'] = table.digest, table.types
-    text = json.dumps(document, sort_keys=True, separators=(',', ':'))
-    return text if len(text) <= MAX_EH_BYTES else EH_UNAVAILABLE
+            document['handler'] = struct.unpack('<I', handler)[0]
+            found = self._document(primary, tail + 4, _frame_size(codes_bytes, version))
+            if found is None:
+                return EH_UNAVAILABLE
+            document.update(found)
+        text = json.dumps(document, sort_keys=True, separators=(',', ':'))
+        return text if len(text) <= MAX_EH_BYTES else EH_UNAVAILABLE
+
+    def landing_pads(self, primary: Primary) -> tuple[int, ...]:
+        """The places in the function, relative to its entry, at which its exception tables say that it goes
+        on: the landing pads of GCC and LLVM, and what form 4 of the Microsoft C++ tables lists for a
+        handler."""
+        rva = self._data(primary)
+        if rva is None:
+            return ()
+        try:
+            catches = self._catches(primary, rva)
+        except Unread:
+            table = self._exceptions.at(rva) if self._is_gcc_table(rva) else None
+            return table.pads if table else ()
+        return tuple(sorted({place for _code, resumes in catches for place in resumes}))
+
+    def returning_code(self, primary: Primary) -> list[tuple[int, bytes]] | None:
+        """(RVA, bytes) of the Microsoft C++ handlers that return the address at which the function goes on:
+        no table lists these places. None when the handlers are not all known, or too much to search."""
+        rva = self._data(primary)
+        try:
+            catches = () if rva is None else self._catches(primary, rva)
+        except Unread as error:
+            return [] if error.reason == 'unknown' else None    # no C++ tables, so nothing names a handler
+        parts, size = [], 0
+        for begin in sorted({code for code, resumes in catches if not resumes}):
+            handler = self._tables.primaries.get(begin)
+            if handler is None:
+                return None
+            for low, high in chain([(begin, handler.end)], handler.chunks):
+                work = max(high - low, MIN_HANDLER_PART)
+                size, self._left = size + work, self._left - work
+                if size > MAX_HANDLER_CODE or self._left < 0:
+                    return None
+                parts.append((low, high))
+        out = [(low, self._read(low, high - low)) for low, high in _coalesce(parts)]
+        return None if any(code is None for _low, code in out) else out
+
+    def _data(self, primary: Primary) -> int | None:
+        """RVA of the data of the function's handler."""
+        header = _unwind_header(self._rva_reader, primary.unwind)
+        if header is None or not header[1] & (UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER):
+            return None
+        return _handler_field(primary.unwind, header[3]) + 4
+
+    def _dword(self, rva: int) -> int | None:
+        field = self._read(rva, 4)
+        return None if field is None else struct.unpack('<I', field)[0]
+
+    def _is_gcc_table(self, rva: int) -> bool:
+        """Whether an exception table of GCC or LLVM begins at `rva`: its first byte says that its landing
+        pads have no base."""
+        return self._read(rva, 1) == b'\xff'
+
+    def _catches(self, primary: Primary, rva: int) -> set[tuple[int, tuple[int, ...]]]:
+        return self._cxx.catches(self._dword(rva) or 0, _parts(primary), primary.begin)
+
+    def _document(self, primary: Primary, rva: int, frame: int) -> dict | None:
+        """What the handler data at `rva` hold, with `data` when that is not all of them. None: they cannot be
+        compared at all."""
+        first, found, parts = self._dword(rva) or 0, {}, ()
+        if 0 < first < 0x1000:
+            table = self._read(rva + 4, first * 16)
+            if table is not None and _plausible_scopes(table, first, primary):
+                # A C scope table longer than the cap cannot be compared record by record, and handler-only
+                # would let two different tables look EH-equal (FCT-10). The same dword is a GS cookie offset
+                # for __GSHandlerCheck, so only records that really look like scopes make the signature
+                # unavailable. Counts >= 0x1000 are not scope counts (a FuncInfo RVA).
+                if first > MAX_SCOPES:
+                    return None
+                entry = primary.begin
+                found = {'hlen': 4 + 16 * first,
+                         'scopes': [[begin - entry, end - entry, filt, target - entry if target else 0]
+                                    for begin, end, filt, target in struct.iter_unpack('<IIII', table)]}
+        try:
+            if not found:
+                try:
+                    table, parts = self._cxx.describe(first, _parts(primary), primary.begin)
+                    found = {'cxx': table}
+                except Unread as error:
+                    if error.reason != 'unknown':
+                        raise
+                    if self._is_gcc_table(rva):
+                        table = self._exceptions.at(rva)
+                        return None if table is None else {'lsda': _anchored(table, primary),
+                                                           'types': table.types}
+                    return {'word': self._only_word(primary, frame, rva)}
+            behind = rva + found.get('hlen', 4)
+            word = self._cookie(primary, frame, behind, parts)
+            if not self._all_read(behind + 4 * (word is not None), parts):
+                raise Unread('unknown')
+            return found if word is None else {**found, 'word': word}
+        except Unread as error:
+            return {**found, 'data': error.reason}
+
+    def _cookie(self, primary: Primary, frame: int, rva: int,
+                parts: Sequence[int] | None = None) -> int | None:
+        """The dword that tells `__GSHandlerCheck` and its relatives where the function keeps its stack
+        cookie, None when none is at `rva`. The data of these handlers begin with it (`parts` is None), or
+        have it behind the table of the handler that they go on to, of which the `parts` are no cookie; its
+        lowest two bits, which are set only there, say when they do. The handler has no name here, so the
+        function itself has to set up a cookie, and the place must be in its frame."""
+        code = self._read(primary.begin, min(primary.end - primary.begin, COOKIE_SEARCH))
+        value, setup = self._dword(rva), _COOKIE_SETUP.search(code or b'')
+        if value is None or setup is None or setup['rbp'] and _frame_register(self._rva_reader, primary) != RBP:
+            return None
+        if _any_in(self._starts, rva, rva + 4) or _any_in(parts or (), rva, rva + 4):
+            return None                     # something else begins there
+        if value & ~7 >= frame or bool(value & 3) is (parts is None):
+            return None
+        if value & 4:
+            raise Unread('unknown')         # an aligned frame: more data follow, in a form not checked here
+        return value
+
+    def _all_read(self, rva: int, parts: Sequence[int] = ()) -> bool:
+        """Whether the handler data end at `rva`: nothing but a few zeros lies in front of the next thing that
+        is known. That is an unwind record, a data directory, the end of the section or one of the `parts`
+        of the tables to which the data lead."""
+        found = ((rvas, bisect_left(rvas, rva)) for rvas in (self._starts, parts))
+        places = [rvas[index] for rvas, index in found if index < len(rvas)]
+        length = min(places, default=rva + MAX_PADDING + 1) - rva
+        data = self._read(rva, length) if 0 < length <= MAX_PADDING else None
+        return not length or data is not None and not data.strip(b'\0')
+
+    def _only_word(self, primary: Primary, frame: int, rva: int) -> int | None:
+        """The dword that is all the data at `rva`: the place of a stack cookie, or a number that names no
+        place in a section. None when there are no data at all."""
+        nothing = _any_in(self._starts, rva, rva + 4)
+        value = None if nothing else self._cookie(primary, frame, rva)
+        if value is None and not nothing:
+            value = self._dword(rva)
+            if value is None or value >= self._tables.sections[0].start:
+                raise Unread('unknown')
+        if not self._all_read(rva if nothing else rva + 4):
+            raise Unread('unknown')
+        return value
 
 
 def _plausible_scopes(table: bytes, count: int, primary: Primary) -> bool:
     """C scope-table shape: every record lies inside the function's extent (primary plus chunks)."""
-    extent = _coalesce([(primary.begin, primary.end), *primary.chunks])
+    extent = _spans(primary)
     for begin, end, _filter, target in struct.iter_unpack('<IIII', table):
-        if not (begin < end and any(low <= begin and end <= high for low, high in extent)):
-            return False
-        if target and not any(low <= target < high for low, high in extent):
+        span = span_at(extent, begin)
+        if span is None or not begin < end <= span[1] or target and span_at(extent, target) is None:
             return False
     return True
 
@@ -663,12 +837,15 @@ def read_pe_tables(reader: VerifiedArtifactReader) -> PeTables:
     entries = _read_runtime_functions(rva_reader, overview.directory('Exception'), sections, tables)
     if entries:
         _resolve_chains(rva_reader, entries, tables)
-        ends = sorted({unwind for _begin, _end, unwind in entries} | {section.end for section in sections})
+        ends = {unwind for _begin, _end, unwind in entries} | {section.end for section in sections}
+        directories = {item.rva for item in overview.data_directories or ()
+                       if item.present and item.name != 'Security'}        # that one has a file offset
         tables.code_loader = rva_reader.read
         tables.slot_loader = lambda: _import_slots(reader, overview)
-        exceptions = ExceptionTables(rva_reader.read, rva_reader.read_prefix, overview.image_base, ends,
-                                     tables.import_slots)
-        tables.eh_loader = lambda primary: _eh_signature(rva_reader, primary, exceptions)
-        tables.pad_loader = lambda primary: _landing_pads(rva_reader, primary, exceptions)
+        exceptions = ExceptionTables(rva_reader.read, rva_reader.read_prefix, overview.image_base,
+                                     sorted(ends), tables.import_slots)
+        handlers = _Handlers(rva_reader, tables, exceptions, sorted(ends | directories))
+        tables.eh_loader, tables.pad_loader = handlers.signature, handlers.landing_pads
+        tables.handler_loader = handlers.returning_code
     _read_relocations(rva_reader, overview.directory('BaseReloc'), overview.size_of_image, tables)
     return tables

@@ -186,8 +186,9 @@ S1_ALLOWED = {
                        'patchtrace.unified.ir.schema', 'patchtrace.unified.ladder.ports',
                        'patchtrace.unified.limits'},                        # S3/S5: the IrReader as the ladder's IrSide
     'ir/lsda': set(),
-    'ir/pe_tables': {'patchtrace.artifact_bytes', 'patchtrace.pe_overview', 'patchtrace.unified.ir.lsda',
-                     'patchtrace.unified.limits'},
+    'ir/cxxeh': {'patchtrace.unified.ir.lsda'},
+    'ir/pe_tables': {'patchtrace.artifact_bytes', 'patchtrace.pe_overview', 'patchtrace.unified.ir.cxxeh',
+                     'patchtrace.unified.ir.lsda', 'patchtrace.unified.limits'},
     'ir/place': {'patchtrace.ingestion', 'patchtrace.unified.contracts', 'patchtrace.unified.ir',
                  'patchtrace.unified.ir.reader', 'patchtrace.unified.limits'},
     'ir/reader': {'patchtrace.unified.contracts', 'patchtrace.unified.ir', 'patchtrace.unified.ir.features',
