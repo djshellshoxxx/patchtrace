@@ -502,7 +502,9 @@ def test_exact_count_limit_at_end_is_complete_and_unseen_tail_is_not_claimed_par
     assert partial.raw_sha256 == hashlib.sha256(raw + b'"malformed unseen tail').hexdigest()
 
 
-def test_default_entry_and_logical_record_caps_are_enforced():
+def test_default_entry_and_logical_record_caps_are_enforced(monkeypatch):
+    # the 10 s budget has its own test; here a busy machine reached it before the caps
+    monkeypatch.setattr(inventory_csv, 'time', SimpleNamespace(monotonic=lambda: 0.0))
     raw = (HEADER + ''.join(f'a{index}.dll,1.2.3.4\n' for index in range(MAX_ENTRIES + 1))).encode()
     result = parse_inventory(raw, AMD64)
     assert result.accepted_count == MAX_ENTRIES and result.truncated
