@@ -146,6 +146,11 @@ KEPT = [
     r'{\"m\":\"cannot read \'HKLM:\\\\Software\\\\Qx\'\\nand/or \'HKLM\\\\Qy\\\\\'\\r\\n- it fails\"}',
     r'{"m":"reads HKLM\\Software\\Qx.\r\nHKCU\\Software\\Qy.\n\\Driver\\Qz and returns"}',
     r'reads HKLM:\Software\Qx=\x0d\x0aHKLM:\Software\Qy\000HKLM:\Software\Qz and returns',
+    # A letter and a colon at the end of a line end a name and are no drive. A switch and a comment stay.
+    r'{"m": "reads HKCU\\Q\\n:\nHKCU\\Qx\\Windows NT\\new"} and returns',
+    r'{"m": "reads HKCU\\Q_n:\r\nHKLM\\Qy, HKCU\\QnDriveD:\nhttps://example.com/a/b and returns"}',
+    r'{"m":"built HKLM\\Qx\n/GS and/or /O2, HKLM\\Qx\n// the and/or check"}',
+    r'{"m":"built HKLM\\Qx\n\\\\Device\\Serial0 is new"}',
     # A quote that JSON escaped closes the quotes around a root. The next one ends the string.
     r'{"m":"cannot open \"C:\\\". The disk is full."}', r'{"m":"cannot open \"~/\". It is gone."} and more',
     r'{\"m\":\"cannot open \\\"C:\\\\\\\". The disk is full.\"}',
@@ -480,10 +485,27 @@ def test_keys_and_addresses_that_an_escape_joins_stay_and_a_path_behind_them_goe
     (r'HKLM\\Qx,\\\\Registry\\Qann Qmary\\x now', rf'HKLM\\Qx,{MARKER} now'),
     (r'HKLM:\Qx,HKLM:\C:\Qann Qmary\x now', rf'HKLM:\Qx,HKLM:\{MARKER} now'),
     (r'HKLM:\Qx=https://a.org/C:/Qmary/x,HKLM:\Qy now',
-     rf'HKLM:\Qx=https://a.org/{MARKER},HKLM:\Qy now')])
+     rf'HKLM:\Qx=https://a.org/{MARKER},HKLM:\Qy now'),
+    (r'HKLM\Qx=C:\a\Driver\Qann Qmary\x now', rf'HKLM\Qx={MARKER} now'),
+    (r'HKLM\\Qx=C:\\a\\Driver\\Qann Qmary\\x now', rf'HKLM\\Qx={MARKER} now')])
 def test_a_path_that_looks_like_a_second_key_is_removed(text, expected):
     assert redact_paths(text) == expected
     assert leaks(redact_paths(text, strict=True)) == []
+
+
+@pytest.mark.parametrize('path', ['/srv/Qann Qmary/x', '//Qsrv/Qann Qmary/x', '~/Qann Qmary/x',
+                                  '~Qmary/Qcase Qann/x', '$HOME/Qann Qmary/x', '${HOME}/Qann Qmary/x',
+                                  '../Qann Qmary/x', './Qann Qmary/x',
+                                  '%5C%5CQsrv/Qann Qmary/x', r'\\\\Qsrv\\Qann Qmary\\x',
+                                  r'\\\\10.0.0.5\\Qann Qmary\\x', r'C:\\Qann Qmary\\x',
+                                  r'%HOME%\\Qann Qmary\\x', r'..\\Qann Qmary\\x', r'\\Users\\Qann Qmary\\x'])
+@pytest.mark.parametrize('line', [r'\n', r'\r\n', r'\n\n'])
+def test_a_path_on_the_line_behind_a_key_is_removed(path, line):
+    for key in (r'HKLM\\Qx', r'reads HKCU\\Software\\Windows NT\\Qx', r'HKLM\\Qa\n\\Registry\\Machine\\Qx',
+                r'HKLM\\Qa\r\nHKCU\\Qx'):
+        text = f'{{"m":"{key}{line}{path} now"}}'
+        assert redact_paths(text) == f'{{"m":"{key}{line}{MARKER} now"}}'
+        assert redact_paths(text, strict=True) == f'{{"m":"{key}{line}{MARKER}'
 
 
 @pytest.mark.parametrize('label', ['token: ', 'token=', 'token = "', "token='", 'api_key=', 'password: ', 'secret = ', '--token ', 'bearer ',
@@ -690,6 +712,11 @@ def test_a_quoted_folder_name_inside_a_path_is_a_part_of_it(strict):
 
 @pytest.mark.parametrize('text, expected', [
     ('copy /"Qcase Qacme" now', f'copy {MARKER} now'),
+    *((f'the file {before}{path}{after} now', f'the file {before}{MARKER}{after} now')
+      for before, after in ('``', '\u201c\u201d', '\u2018\u2019', '\u00ab\u00bb')
+      for path in ('C:/"Qann, Qmary"', '~/Qx/"Qann Qmary"', 'C:\\"Qann Qmary"')),
+    ("copy 'C:/\"Qann, Qmary\"' now", f"copy '{MARKER}' now"),
+    ("sh -c \"cat ~/'Qann Qmary'\" now", f'sh -c "cat {MARKER}" now'),
     ('see \u2018/"Qann Qmary"/x now', f'see \u2018{MARKER} now'),
     (r'{"m":"cd C:\\Qx\\\"Qann Qmary\""}', f'{{"m":"cd {MARKER}"}}'),
     (r'cd C:\\Qx\\\"Qann Qmary\" now', f'cd {MARKER} now'),

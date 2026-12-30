@@ -258,7 +258,8 @@ The next path starts at one of the starts below behind a space, a quote or one o
 Quotes that a shell needs around one name directly behind a separator belong to the path (2026-12-25):
 `C:\"Contoso Ltd"\x.dll` and `~/'Contoso Ltd'/x` go whole, in both profiles. The name starts with a letter, a digit or `_`, or with
 up to four of `. $ ~ % (` and then one of those. Behind its closing quote stands a separator, a space, the end, or one of
-`, ; : . ) ] } & | < >`.
+`, ; : . ) ] } & | < >`, the other plain quote, a backtick or a typographic closing quote (2026-12-30: `` `C:/"Contoso Ltd"` ``,
+`sh -c "cat ~/'Ann Lee'"`). With any other mark there the path stays (`**C:/"Contoso Ltd"**`, `C:/"Contoso Ltd"!`).
 
 **Quotes in escaped text** (2026-12-30). JSON, C and Python write a quote as `\"`, and once more escaped as `\\\"`. So the backslashes
 before both quotes of a name count. Behind a `\` these pairs (opening, closing) can be a name: 1 and 0, 2 and 0 or 1, 3 and 1, 4 and
@@ -339,7 +340,9 @@ or an environment form, behind one of `= : , ; ( [ { '` each of the starts above
 (`HKLM\Software\Qx=\x41\x42`), and so does a second key or object name, with the path that is joined to it removed (2026-12-30:
 `HKLM:\Software\A,HKLM:\Software\B=C:\x`, `\Registry\Machine\A;\Registry\User\B`), also when an escape run or a web address
 stands between the two (`HKLM:\A=\x41\x42,HKLM:\B`, `HKLM:\A=https://h/x,HKLM:\B`) or a letter and a colon end a name or a
-format (`\Driver\e1d:\Device\X`, `HKLM\A=%d:HKLM\B`; `HKLM\A=d:BUILTIN\B` still reads as a drive). `\\server` counts in a key only with more
+format (`\Driver\e1d:\Device\X`, `HKLM\A=%d:HKLM\B`) or a line in front of the next key or address (`HKLM\\n:\nHKLM\\B`);
+`HKLM\A=d:BUILTIN\B` still reads as a drive, and so does a letter and a colon in front of a line break and an object name or any
+other word (`\Driver\\d:\n\\Device\\X`). `\\server` counts in a key only with more
 backslashes than the key itself has between two names, so a key that was escaped twice stays (`HKLM\\\\Software\\\\Qx`).
 Twice as many directly behind a name are a separator and the first backslash of a `\name`, so they stay as well
 (`SERIALCOMM\\Device\Serial0`, in JSON `SERIALCOMM\\\\Device\\Serial0`).
@@ -348,7 +351,8 @@ In JSON or in a string literal a line break is an escape, and no word starts bet
 account name or a web address directly behind an escape inside a key match stays nevertheless (2026-12-30): one for each line
 (`HKLM\\A\nHKLM\\B\r\nhttps://h/x`), also when the first one ends with a separator (`HKLM\\A\\\nHKLM\\B`) or in a text that was
 escaped twice. Other words behind such an escape stay as well (`HKLM\\A\\\nthe and/or check`). A path that is joined to the last
-key goes.
+key goes, and so does a path that starts directly behind the escape of a line break or a tab (`HKLM\\A\n/srv/Ann Lee/x`,
+`HKLM\\A\n\\\\nas01\\Ann Lee\\x`).
 
 **Time** (2026-12-30). The rules of A-7 and A-8 take time in proportion to the length of a text, whatever it holds. The hostile
 texts of `tests/test_report_paths.py` and `tests/test_report_credentials.py` check it: at most 3 s for 128 KiB with credentials

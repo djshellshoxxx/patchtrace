@@ -37,12 +37,12 @@ _PAIRS = ((1, 0), (2, 0), (2, 1), (3, 1), (4, 0), (4, 3), (5, 1), (7, 3))
 
 
 def _quoted() -> Iterator[str]:
-    for quote in '"\'':
+    for quote, other in ('"', "'"), ("'", '"'):
         for before, closing in [*((rf'/\\{{{count}}}', count) for count in (0, 1, 3)),
                                 *((rf'[^\\/]\\{{{opening}}}', closing) for opening, closing in _PAIRS)]:
             yield (rf'(?<={before}){quote}(?=[.$~%(]{{0,4}}\w)[^{quote}{_LINE}]{{1,255}}+'
                    rf'(?<=[^\\]\\{{{closing}}}){quote}'
-                   rf'(?=[\s,;:.)\]}}&|<>\\/{'"' * (closing > 0)}]|\Z)')
+                   rf'(?=[\s,;:.)\]}}&|<>\\/`\u2019\u201d\u00bb{other}{'"' * (closing > 0)}]|\Z)')
 
 
 _QUOTED = '(?:' + '|'.join(_quoted()) + ')'  # what a name can look like; whether it is one says `_Line.name`
@@ -127,9 +127,6 @@ _ROOTS = {name: before + form for name, (before, form) in _FORMS.items()}
 # the separator of the key itself, so a root that starts with one counts only behind other punctuation.
 _JOINTS = "=:,;([{'"
 _JOINT = f'(?<=[{re.escape(_JOINTS)}])'
-# The `d:` of `\Driver\e1d:\Device\x` or of `HKLM\x=%d:HKLM\y` ends a name or a format and is no drive.
-_NO_DRIVE = (rf'(?!(?<=[0-9%])[a-z]:(?:\\+{_OBJECT}\\|{_ESCAPES_IN_KEY}'
-             rf'|(?:{_HIVE}|{_ACCOUNT})\\))')
 # Directly behind an escape a word can start: `HKLM\\a\nHKLM\\b`, `HKLM\\a=\x0d\x0ahttps://h/x`.
 _CODES = ('(?-i:[abefnrtv])', '[0-7]', '[0-7]{2}', '[0-7]{3}', '(?-i:x)[0-9a-f]{2}', '(?-i:u)[0-9a-f]{4}',
           '(?-i:U)[0-9a-f]{8}')
@@ -146,9 +143,19 @@ def _behind_codes(pattern: str) -> str:
 _WEB_IN_KEY, _HIVE_IN_KEY = f'{_behind_codes(_WEB)}|{_behind_codes(_HOST)}', _behind_codes(_HIVE)
 _CODES_BEFORE = (rf'(?:\\{{1,8}}{_CODE}){{1,16}}'
                  rf'(?=(?:{_HIVE_IN_KEY}|\\+{_OBJECT}|{_ACCOUNT})\\|{_WEB_IN_KEY})')
+# The `d:` of `\Driver\e1d:\Device\x` or of `HKLM\x=%d:HKLM\y` ends a name or a format and is no drive, and so
+# does any letter with a colon at the end of a line, before the next key: `HKLM\\n:\nHKLM\\b`.
+_NO_DRIVE = (rf'(?!(?<=[0-9%])[a-z]:(?:\\+{_OBJECT}\\|{_ESCAPES_IN_KEY}'
+             rf'|(?:{_HIVE}|{_ACCOUNT})\\)'
+             rf'|[a-z]:(?:\\{{1,8}}{_CODE}){{1,16}}(?:(?:{_HIVE_IN_KEY}|{_ACCOUNT})\\|{_WEB_IN_KEY}))')
 _IN_KEY = re.compile('(?i)' + '|'.join([
     f'(?P<codes>(?:(?<![=:,;([{{])[.])?{_CODES_BEFORE})',  # `HKLM\\a.\nHKLM\\b`: the end of a sentence
-    f'(?P<web>{_WEB_IN_KEY})', rf'\\\?\?\\{_NEAR}', rf'(?<!\\)(?P<server>\\{{3,}}+){_NEAR}',
+    f'(?P<web>{_WEB_IN_KEY})', rf'\\\?\?\\{_NEAR}',
+    # Behind the escape of a line break or a tab: `HKLM\\a\n/srv/x`, `HKLM\\a\n\\\\nas01\\x`; not `\n/* x`.
+    *(rf'(?<=\\[nrt])(?!/++[^\w.$~%-]){_FORMS[name][1]}'
+      for name in ('encoded', 'shared', 'variable', 'home', 'dots', 'posix')),
+    rf'(?<=(?<!\\)\\[nrt])(?:\\{{4}}|\\\\(?=(?:Users|home)\\)){_NEAR}',
+    rf'(?<!\\)(?P<server>\\{{3,}}+){_NEAR}',
     rf"(?<=\\)(?:{_FORMS['env'][1]}|{_FORMS['home'][1]})", rf'{_JOINT}(?P<escape>{_ESCAPES_IN_KEY})',
     *((_JOINT if name in ('unc', 'rooted') else _NO_DRIVE * (name in ('drive', 'relative')) + before) + form
       for name, (before, form) in _FORMS.items() if name not in ('glued', 'tag'))]))
