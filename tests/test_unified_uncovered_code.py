@@ -29,6 +29,7 @@ from patchtrace.unified.store import read_facts, read_rows
 
 TEXT, XDATA, PDATA, DATA_RVA = 0x1000, 0x2000, 0x3000, 0x4000
 HANDLER, SLOT = 0x17f0, 0x4800
+IAT = 0x5028                                            # the first import slot of a `Side` with `imports`
 RISKY, SEH_HANDLER = 'risk.dll!risky', 'vcruntime140.dll!__C_specific_handler'
 
 
@@ -47,7 +48,7 @@ class Side:
     """One image: `body` are the instructions flow reaches, `rest` the bytes behind them inside the .pdata range."""
 
     def __init__(self, tmp_path, label: str, body: list, rest: bytes, *, scopes=None, end: int | None = None,
-                 begin: int = TEXT, pad: bytes = b'', stamp: int = 1):
+                 begin: int = TEXT, pad: bytes = b'', stamp: int = 1, imports: dict | None = None):
         code_size = len(function(begin, body, sym={'slot': SLOT, 'table': 0})['raw']) // 2
         record = function(begin, body, name='parse', sym={'slot': SLOT, 'table': begin + code_size})
         handler = function(HANDLER, [('jmp_iat', SLOT + 8, SEH_HANDLER)], name='__C_specific_handler', kind='thunk',
@@ -59,7 +60,7 @@ class Side:
         unwind = (scope_unwind(begin, scopes, CODES) if scopes is not None
                   else bytes([1, 4, 1, 0]) + b'\x04\x42\0\0')
         path = tmp_path / f'{label}.dll'
-        path.write_bytes(build_pe(PeSpec(kind='dll', image_base=BASE, timestamp=stamp, sections=[
+        path.write_bytes(build_pe(PeSpec(kind='dll', image_base=BASE, timestamp=stamp, imports=imports or {}, sections=[
             SectionSpec('.text', text.ljust(HANDLER - TEXT, b'\xcc') + bytes.fromhex(handler['raw']), CODE,
                         virtual_size=0x1000),
             SectionSpec('.xdata', unwind, RDATA),
@@ -184,6 +185,32 @@ def test_equal_bytes_stay_equal_when_the_function_moves(tmp_path):
     r = compare(tmp_path, old, new)
     assert r.facts.proof is not None and 'uncovered-equal' in r.facts.limits_hit
     assert '14 bytes' in r.limits and 'Compared as bytes they show no difference' in r.limits
+
+
+def except_calls(tmp_path, label: str, imports: dict, *, begin: int = TEXT, stamp: int = 0) -> Side:
+    """`__except (1) { r = IMPORT(); } return r;`: `CALL [rip + slot]; RET`, 7 bytes behind the return."""
+    rest = b'\xff\x15' + struct.pack('<i', IAT - (begin + 6 + 6)) + b'\xc3'
+    return Side(tmp_path, label, [('mov_ri', 'EAX', 1), ('ret',)], rest, scopes=[(0, 5, 1, 6)], begin=begin, stamp=stamp,
+                imports=imports)
+
+
+@pytest.mark.parametrize('after', [{'risk.dll': ['bravo', 'other']}, {'riot.dll': ['alpha', 'other']},
+                                   {'risk.dll': [7, 'other']}], ids=['name', 'dll', 'ordinal'])
+def test_a_handler_that_calls_another_import_through_the_same_slot_is_not_equal(tmp_path, after):
+    """The linker gave the slot of the older import to the newer one, so the CALL has the same bytes."""
+    old = except_calls(tmp_path, 'old', {'risk.dll': ['alpha', 'other']})
+    r = compare(tmp_path, old, except_calls(tmp_path, 'new', after, stamp=1))
+    assert (r.facts.verdict, r.facts.proof) == ('review', None) and 'uncovered-imports' in r.facts.limits_hit
+    assert not is_collapsed(r.row.decision, r.row.materiality, r.facts.proof)
+    assert '7 bytes' in r.limits and 'could not be shown that they use the same imports' in r.limits
+    assert 'not checked' not in r.limits
+
+
+def test_a_handler_that_calls_the_same_import_keeps_the_proof(tmp_path):
+    """An import that the handler does not use may change, and the case of a DLL name means nothing."""
+    old = except_calls(tmp_path, 'old', {'risk.dll': ['alpha', 'other']})
+    r = compare(tmp_path, old, except_calls(tmp_path, 'new', {'RISK.dll': ['alpha', 'another']}, stamp=1))
+    assert (r.facts.verdict, r.facts.proof) == ('unchanged', 'UNCH/1') and 'uncovered-equal' in r.facts.limits_hit
 
 
 # --- what counts as filler, and what the bytes are compared by --------------------------------------------------------------

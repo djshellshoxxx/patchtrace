@@ -202,6 +202,8 @@ _UNCOVERED_TEXT = {
     'uncovered-equal': 'Compared as bytes they show no difference; what they call or reference was not checked.',
     'uncovered-moved': 'They differ only in jump table entries, which moved with the function; what they call or '
                        'reference was not checked.',
+    'uncovered-imports': 'Compared as bytes they show no difference, but it could not be shown that they use the same '
+                         'imports.',
     'uncovered-differs': 'They differ between the builds.',
     'uncovered-unread': 'They could not be read in full, so they were not compared.'}
 

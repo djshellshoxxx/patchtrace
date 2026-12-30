@@ -25,7 +25,8 @@ NORM_VERSION = 'norm/1'
 # 5 (2026-12-30): code inside the .pdata range that the body leaves out is an extent conflict and is stored (XIR-1);
 #    an operand based on RBP is `stack` only in a function that uses RBP as its frame register (XIR-2).
 # 6 (2026-12-30): in that code only the entries of a jump table are stored relative to the function, no longer every
-#    value that equals the RVA of a block; the digest of the bytes as they stand is kept beside them.
+#    value that equals the RVA of a block; the digest of the bytes as they stand is kept beside them, and one of the imports
+#    whose slots that code refers to.
 INGEST_REVISION = 6
 INS_VERSION = 'ins/1'
 DB_NAME = 'ir.sqlite3'

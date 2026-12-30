@@ -12,11 +12,12 @@ import re
 import struct
 from array import array
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from ...artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
 from ...pe_overview import inspect_pe
+from ...pe_overview import tables as pe_image
 from ..limits import UnifiedError
 
 RUNTIME_FUNCTION_SIZE = 12
@@ -38,6 +39,7 @@ _NOP = (rb'[\x66\x2e]{0,12}(?:\x90|\x0f\x1f(?:[\xc0-\xc7]|[\x00-\x03\x06\x07]|\x
         rb'|[\x40-\x43\x45-\x47].|[\x05\x80-\x83\x85-\x87].{4}))')
 _NOPS = re.compile(rb'(?:' + _NOP + rb')*+', re.DOTALL)
 _FILLER = re.compile(rb'(?:\xcc|\x0f\x0b|' + _NOP + rb')*+', re.DOTALL)
+_RIP_FIELD = re.compile(rb'[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](?=(.{4}))', re.DOTALL)     # ModRM of [rip + disp32], and disp32
 
 
 @dataclass(frozen=True)
@@ -59,10 +61,12 @@ class Primary:
 @dataclass(frozen=True)
 class Uncovered:
     """Bytes inside a function's .pdata range that its body leaves out and that are no filler. `raw` is the digest of
-    the bytes as the file holds them; it is kept only when `digest` is another one (jump table entries)."""
+    the bytes as the file holds them; it is kept only when `digest` is another one (jump table entries). `imports` is
+    the digest of the imports whose slots the bytes refer to, None when they refer to none that is known."""
     size: int
     digest: str | None      # None: the bytes could not be read
     raw: str | None = None
+    imports: str | None = None
 
 
 def _coalesce(pairs: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -109,6 +113,14 @@ def _table_entries(data: bytes, low: int, table_reads: Sequence[int], jump_targe
     return out
 
 
+def _slot_references(data: bytes, low: int, slots: Mapping[int, str]) -> list[tuple[int, str]]:
+    """(offset, import) of what reads like a RIP-relative reference to an import slot in `data` (the bytes at RVA
+    `low`). The bytes are not decoded, so a constant can read like one as well."""
+    found = ((match.start(), low + match.start() + 5 + struct.unpack('<i', match[1])[0])
+             for match in _RIP_FIELD.finditer(data))
+    return [(offset, slots[target]) for offset, target in found if target in slots]
+
+
 def _relative_entries(data: bytes, entries: Sequence[int], entry: int) -> bytes:
     """`data` with the image-relative addresses at `entries` made relative to the function entry, and where they are:
     without the offsets a rewritten value could equal another value that the file really holds."""
@@ -130,6 +142,8 @@ class PeTables:
     eh: dict[int, str | None] = field(default_factory=dict)
     eh_loader: Callable[[Primary], str | None] | None = None
     code_loader: Callable[[int, int], bytes | None] | None = None      # (rva, length) -> the bytes of the file
+    slot_loader: Callable[[], Mapping[int, str]] | None = None      # RVA of an import slot -> `<dll>!<name>`
+    _slots: Mapping[int, str] | None = field(default=None, init=False, repr=False)
     _starts: list[int] = field(default_factory=list, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -187,7 +201,8 @@ class PeTables:
         Filler is NOP, INT3 and UD2. Filler that stops counts as code where a scope record of the function lands on
         it: an `__except` block may be a single trap. `table_reads` are the RVAs that a load of 4-byte elements by
         index names and `jump_targets` the blocks that a computed jump of the function reaches: the entries of a jump
-        table enter `digest` relative to the function entry, because they move with the function."""
+        table enter `digest` relative to the function entry, because they move with the function. The same call can
+        reach another import when the linker reuses the slot, so the imports have a digest of their own."""
         primary = self.primaries.get(entry)
         if primary is None or self.code_loader is None:
             return None
@@ -197,7 +212,8 @@ class PeTables:
         landings = self._scope_landings(primary) if gaps else []
         reads = sorted(table_reads) if gaps else []
         size, readable, has_entries, raw, relative = 0, True, False, hashlib.sha256(), hashlib.sha256()
-        for low, high in gaps:
+        imports: list[tuple[int, int, str]] = []
+        for number, (low, high) in enumerate(gaps):
             data = self.code_loader(low, high - low)
             if data is not None and _FILLER.fullmatch(data) and all(
                     _NOPS.fullmatch(data, rva - low) for rva in landings if low <= rva < high):
@@ -208,13 +224,20 @@ class PeTables:
                 continue
             entries = _table_entries(data, low, reads, jump_targets, landings)
             has_entries = has_entries or bool(entries)
+            imports += [(number, *reference) for reference in _slot_references(data, low, self._import_slots())]
             for digest, content in ((raw, data), (relative, _relative_entries(data, entries, entry))):
                 digest.update(struct.pack('<I', len(data)))
                 digest.update(content)
         if not size or not readable:
             return Uncovered(size, None) if size else None
         plain = raw.hexdigest()[:32]
-        return Uncovered(size, relative.hexdigest()[:32], plain) if has_entries else Uncovered(size, plain)
+        used = hashlib.sha256(json.dumps(imports).encode()).hexdigest()[:32] if imports else None
+        return Uncovered(size, relative.hexdigest()[:32], plain, used) if has_entries else Uncovered(size, plain, None, used)
+
+    def _import_slots(self) -> Mapping[int, str]:
+        if self._slots is None:
+            self._slots = self.slot_loader() if self.slot_loader is not None else {}
+        return self._slots
 
     def _scope_landings(self, primary: Primary) -> list[int]:
         scopes = json.loads(self.eh_for(primary.begin) or '{}').get('scopes') or ()
@@ -434,6 +457,15 @@ def _read_relocations(rva_reader: _Rva, directory, size_of_image: int, tables: P
     tables.relocs = array('I', sorted(found))
 
 
+def _import_slots(reader: VerifiedArtifactReader, overview) -> dict[int, str]:
+    """RVA of an import slot -> `<dll lower case>!<name>`; empty when the import table cannot be read in full."""
+    try:
+        slots = pe_image.PeTables(reader, overview).import_slots()
+    except pe_image.PeTableError:
+        return {}
+    return {rva: f'{dll.lower()}!{name}' for rva, (dll, name) in slots.items()}
+
+
 def read_pe_tables(reader: VerifiedArtifactReader) -> PeTables:
     """Parse the tables of a verified PE32+ artifact (the same reader that verified its SHA-256)."""
     overview = inspect_pe(reader)
@@ -448,5 +480,6 @@ def read_pe_tables(reader: VerifiedArtifactReader) -> PeTables:
         _resolve_chains(rva_reader, entries, tables)
         tables.eh_loader = lambda primary: _eh_signature(rva_reader, primary)
         tables.code_loader = rva_reader.read
+        tables.slot_loader = lambda: _import_slots(reader, overview)
     _read_relocations(rva_reader, overview.directory('BaseReloc'), overview.size_of_image, tables)
     return tables

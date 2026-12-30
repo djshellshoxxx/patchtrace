@@ -55,4 +55,4 @@ class Evidence:
     limits_hit: tuple[str, ...]
     ir: IrEvidence | None = None
     row_flags: tuple[str, ...] = ()     # IR facts about the two functions (tiny, thunk, ..., ir-missing)
-    uncovered: str = ''                 # .pdata bytes that no channel read: '' (none) | equal | differs | unread
+    uncovered: str = ''                 # .pdata bytes no channel read: '' (none) | equal | differs | unread (cannot be told)

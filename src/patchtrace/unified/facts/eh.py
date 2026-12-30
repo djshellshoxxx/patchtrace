@@ -11,6 +11,7 @@ themselves: `uncovered_state` compares the code of the .pdata range that is no p
 from __future__ import annotations
 
 import json
+from typing import NamedTuple
 
 from ..limits import UnifiedError
 from .datamap import CONFLICT, MAPPED, TargetMap, Voter
@@ -27,34 +28,41 @@ def _parse(text: str) -> dict | None:
     return document if isinstance(document, dict) and document.get('v') == 1 else None
 
 
-def _uncovered(text: str | None) -> tuple[int, str | None, str | None]:
-    """(bytes, digest with the jump table entries relative to the function, digest of the bytes as they stand when that
-    is another one)."""
+class _Uncovered(NamedTuple):
+    size: int = 0
+    digest: str | None = None       # with the jump table entries relative to the function; None: not read in full
+    raw: str | None = None          # of the bytes as they stand, when that is another one
+    imports: str | None = None      # of the imports whose slots the bytes refer to
+
+
+def _uncovered(text: str | None) -> _Uncovered:
     document = (_parse(text) or {}) if text else {}
     if 'uncovered' not in document:
-        return 0, None, None
-    found, raw = document['uncovered'], document.get('uncovered_raw')
+        return _Uncovered()
+    found, raw, imports = document['uncovered'], document.get('uncovered_raw'), document.get('uncovered_imports')
     if not (isinstance(found, list) and len(found) == 2 and type(found[0]) is int and found[0] > 0
-            and all(value is None or isinstance(value, str) for value in (found[1], raw))):
+            and all(value is None or isinstance(value, str) for value in (found[1], raw, imports))):
         raise UnifiedError('PT-UNIFIED-STORE', 'The IR database holds a malformed row', reason='ir-corrupt')
-    return found[0], found[1], raw
+    return _Uncovered(found[0], found[1], raw, imports)
 
 
 def uncovered_state(old: str | None, new: str | None) -> tuple[str, tuple[str, ...]]:
     """('' | `equal` | `differs` | `unread`, limit slugs) of the .pdata bytes that the bodies of two functions leave
     out, from their `eh` documents (03 s12.6). `equal` compares bytes: where they call or point is not known. Bytes
-    that differ only in the entries of a jump table that moved with the function are `equal` too (slug `moved`)."""
-    (size_old, digest_old, raw_old), (size_new, digest_new, raw_new) = _uncovered(old), _uncovered(new)
-    if not size_old and not size_new:
+    that differ only in the entries of a jump table that moved with the function are `equal` too (slug `moved`).
+    Equal bytes that refer to import slots with other imports in them are `unread` (slug `imports`)."""
+    a, b = _uncovered(old), _uncovered(new)
+    if not a.size and not b.size:
         return '', ()
+    same_imports = a.imports == b.imports
     state = found = 'differs'
-    if (size_old and digest_old is None) or (size_new and digest_new is None):
+    if (a.size and a.digest is None) or (b.size and b.digest is None):
         state = found = 'unread'
-    elif (size_old, raw_old or digest_old) == (size_new, raw_new or digest_new):
-        state = found = 'equal'
-    elif raw_old and raw_new and (size_old, digest_old) == (size_new, digest_new):
+    elif (a.size, a.raw or a.digest) == (b.size, b.raw or b.digest):
+        state, found = ('equal', 'equal') if same_imports else ('unread', 'imports')
+    elif a.raw and b.raw and (a.size, a.digest) == (b.size, b.digest) and same_imports:
         state, found = 'equal', 'moved'
-    return state, (f'uncovered-older-{size_old}', f'uncovered-newer-{size_new}', f'uncovered-{found}')
+    return state, (f'uncovered-older-{a.size}', f'uncovered-newer-{b.size}', f'uncovered-{found}')
 
 
 def _within(view: FnView, rva: int) -> bool:
