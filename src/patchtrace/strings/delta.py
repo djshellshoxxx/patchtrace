@@ -161,15 +161,18 @@ def _tails(needles: Mapping[str, Collection[int]], texts: set[tuple[str, int]]) 
         # a typed backslash can look like an escape; only when the lengths add up is every one of them real
         sure = sum(end - start - 1 for start, end in spans) == extra
         inside = {i for start, end in spans for i in range(start + 1, end)} if sure else set()
+        own = 0  # what the escapes of the tail add; the tails get longer, so each span is added once
         for length in ordered.get(text[-1:], ()):
             if length >= len(text):
                 break
             start = len(text) - length
+            while spans and spans[-1][0] >= start:
+                begin, end = spans.pop()
+                own += end - begin - 1
             tail = text[start:]
             if tail not in needles or start in inside:
                 continue
             boundary = ' ' in tail or start in edges or not text[start - 1].isalnum()
-            own = sum(end - begin - 1 for begin, end in spans if begin >= start)  # what the escapes of the tail add
             for wanted in needles[tail]:
                 if wanted == own or not sure:
                     out[tail, wanted] = out.get((tail, wanted), False) or boundary

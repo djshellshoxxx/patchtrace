@@ -682,6 +682,30 @@ def test_a_changed_first_letter_alone_is_not_claimed(newer_text):
     assert all(c.reasons == ('first-letter',) and 'not established' in c.notes[0] for c in result.changes)
 
 
+def test_a_row_with_a_shorter_text_beside_it_is_claimed_only_when_nothing_is_known_to_stand_before_it():
+    older, newer = alone('older', 'settings', 'ettings'), alone('newer', 'ettings')
+    for after, expected in (({'older': set(), 'newer': set()}, 'only-older'),
+                            ({}, 'indeterminate'),                       # the bytes before the rows are not known
+                            ({'older': {0x602, 0x642}, 'newer': set()}, 'indeterminate')):
+        assert first_letters(older, newer, after)[0]['settings'] == expected
+
+
+def test_a_shorter_text_is_not_claimed_when_the_other_build_may_hold_it_behind_a_letter():
+    shown, _ = first_letters(alone('older', 'ettings'), alone('newer', 'settings'))
+    assert shown == {'ettings': 'indeterminate', 'settings': 'indeterminate'}
+
+
+def test_code_that_holds_the_longer_text_settles_the_shorter_one_of_the_other_build():
+    fns = {'older': [record('older', 'f', 'void f(void) { g(L"settings"); }')],
+           'newer': [record('newer', 'f', 'void f(void) { }')]}
+    _, pairing, functions = project(fns['older'], fns['newer'])
+    both = {'older': alone('older', 'settings'), 'newer': alone('newer', 'ettings')}
+    links = link_strings(both, pairing=pairing, functions=functions, ghidra_group=GROUP)
+    result = compute_delta(both['older'], both['newer'], pairing=pairing, links=links,
+                           after_text={'older': set(), 'newer': set()})
+    assert only(result, 'ettings').status == 'only-newer'
+
+
 # ---- conditions the third review found no test for ------------------------------------------------------------
 
 def test_code_that_was_never_read_completely_shows_no_use_for_nobody():
