@@ -48,7 +48,7 @@ from .kev.view_model import (
     detail_text,
     error_text,
     kept_text,
-    mirror_older_text,
+    not_used_text,
     status_line,
 )
 
@@ -470,6 +470,7 @@ class KevController(ControllerBase):
     def _installed(self, epoch: int, result) -> None:
         if epoch != self.epoch or self._closed:
             return
+        origin = 'imported' if self.operation == 'import' else 'downloaded'
         self.operation = ''
         if isinstance(result, KevError):
             if result.code == 'PT-KEV-CANCEL':
@@ -478,7 +479,7 @@ class KevController(ControllerBase):
                 self._set_error(*pm.failure_reason(result))
             return self._render()
         if result.in_use.snapshot_id != result.meta.snapshot_id:
-            self.partial = mirror_older_text(result.meta.catalog_version, result.in_use.catalog_version)
+            self.partial = not_used_text(origin, result.meta, result.in_use, self.service().now())
         self.reload()
 
     def _set_error(self, reason: str, values: dict) -> None:
