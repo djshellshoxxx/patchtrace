@@ -350,11 +350,22 @@ Twice as many directly behind a name are a separator and the first backslash of 
 In JSON or in a string literal a line break is an escape, and no word starts between `\n` and `HKLM`. A key, an object name, an
 account name or a web address directly behind an escape inside a key match stays nevertheless (2026-12-30): one for each line
 (`HKLM\\A\nHKLM\\B\r\nhttps://h/x`), also when the first one ends with a separator (`HKLM\\A\\\nHKLM\\B`) or in a text that was
-escaped twice. Other words behind such an escape stay as well (`HKLM\\A\\\nthe and/or check`). A path that is joined to the last
-key goes, and so does a path that starts directly behind the escape of a line break or a tab (`HKLM\\A\n/srv/Ann Lee/x`,
-`HKLM\\A\n\\\\nas01\\Ann Lee\\x`). There, a path behind a switch or another code stays (`\n-I/srv/Ann Lee/x`, `\x0a/srv/Ann Lee/x`),
-and the first names of a rooted path or of a path on a drive without a separator stay (`\n\\Clients\\Ann Lee\\x`,
-`\nC:Ann Lee\\x`), because they look like the names of a key or of an object.
+escaped twice. A line behind such an escape that holds no path stays as well (`HKLM\\A\\\nthe and/or check`), also when it is only a
+root (`HKLM\\A\n$items\nThe next line checks the read/write access`, and so `%PATH%`, `~`, `~adm`, `..`, `./`, `../..`): the backslash
+behind it starts the next escape. A drive alone there (`\nC:\nThe next`) still reads as a path that goes on behind the line break, and
+so does `..\\..` behind a key that ends with a separator (`HKLM\\A\\\n..\\..`). A path that is joined to the last key goes. In text
+that was escaped once or twice, a path that
+starts directly behind the escape of a line break or a tab goes too, when it starts with one of these:
+
+- a drive with a separator, a server, also `\\?\`, `\Users\` or `\home\` (`HKLM\\A\n\\\\nas01\\Ann Lee\\x`, in text escaped twice
+  `HKLM\\\\A\\n\\\\\\\\nas01\\\\Ann Lee\\\\x`);
+- `/name`, also with a first letter that is a code (`HKLM\\A\n/\u00f1andu/Ann Lee/x`), `~/`, `~user/`, `./`, `../`, `..\`;
+- an environment form, or a percent-encoded server.
+
+There a path behind a switch or another code stays (`\n-I/srv/Ann Lee/x`, `\x0a/srv/Ann Lee/x`), and so does a `/` path whose first
+name starts with a space, a quote or another mark (`\n/@scope/Ann Lee/x`). The first names of any other rooted path or of a path on a
+drive without a separator stay (`\n\\Clients\\Ann Lee\\x`, `\n\\Device\\HarddiskVolume3\\Ann Lee\\x`, `\nC:Ann Lee\\x`), because they
+look like the names of a key or of an object. In text that was escaped more than twice not each of these starts is found.
 
 **Time** (2026-12-30). The rules of A-7 and A-8 take time in proportion to the length of a text, whatever it holds. The hostile
 texts of `tests/test_report_paths.py` and `tests/test_report_credentials.py` check it: at most 3 s for 128 KiB with credentials

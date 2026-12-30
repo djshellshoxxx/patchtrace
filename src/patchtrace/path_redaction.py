@@ -133,6 +133,11 @@ _CODES = ('(?-i:[abefnrtv])', '[0-7]', '[0-7]{2}', '[0-7]{3}', '(?-i:x)[0-9a-f]{
 _BEHIND_CODE, _CODE = '|'.join(rf'(?<=\\{code})' for code in _CODES), f'(?:{"|".join(reversed(_CODES))})'
 
 
+# How ASCII JSON writes what is not ASCII: `\u2022`, a mark, and `\u00fc`, a letter.
+_MARK_CODE = r'(?-i:u)(?:00[0-9ab][0-9a-f]|2[0-9a-f]{3}|30[0-2][0-9a-f]|f[ef][0-9a-f]{2})'
+_LETTER_CODE = rf'(?!{_MARK_CODE})(?-i:u)[0-9a-f]{{4}}'
+
+
 def _behind_codes(pattern: str) -> str:
     """`pattern` of a key or an address, which can start there as well."""
     for start in (r'\b', '(?<![a-z])', r'(?<![\w.@\\/%-])'):
@@ -152,9 +157,10 @@ _IN_KEY = re.compile('(?i)' + '|'.join([
     f'(?P<codes>(?:(?<![=:,;([{{])[.])?{_CODES_BEFORE})',  # `HKLM\\a.\nHKLM\\b`: the end of a sentence
     f'(?P<web>{_WEB_IN_KEY})', rf'\\\?\?\\{_NEAR}',
     # Behind the escape of a line break or a tab: `HKLM\\a\n/srv/x`, `HKLM\\a\n\\\\nas01\\x`; not `\n/* x`.
-    *(rf'(?<=\\[nrt])(?!/++[^\w.$~%-]){_FORMS[name][1]}'
+    *(rf'(?<=\\[nrt])(?!/++(?!\\{{1,4}}{_LETTER_CODE})[^\w.$~%-]){_FORMS[name][1]}'
       for name in ('encoded', 'shared', 'variable', 'home', 'dots', 'posix')),
-    rf'(?<=(?<!\\)\\[nrt])(?:\\{{4}}|\\\\(?=(?:Users|home)\\)){_NEAR}',
+    rf'(?<=\\[nrt])\.{{1,2}}(?:\\{{2,4}}\.{{1,2}}){{1,32}}\\{{2,4}}{_NEAR}',
+    rf'(?<=[nrt])(?P<line>\\{{2,}}+){_NEAR}',
     rf'(?<!\\)(?P<server>\\{{3,}}+){_NEAR}',
     rf"(?<=\\)(?:{_FORMS['env'][1]}|{_FORMS['home'][1]})", rf'{_JOINT}(?P<escape>{_ESCAPES_IN_KEY})',
     *((_JOINT if name in ('unc', 'rooted') else _NO_DRIVE * (name in ('drive', 'relative')) + before) + form
@@ -164,8 +170,11 @@ _KEY_HEAD = re.compile(r'[^\\]*(\\+)')
 _NEXT_KEY = re.compile(rf'(?i)(?:{_HIVE_IN_KEY}|(?<!\\)(?P<before>\\+){_OBJECT})(?P<between>\\+)')
 # Where a root of `_IN_KEY` can be, to try only there.
 _MAY_START = re.compile(rf'(?<![A-Za-z])|(?=\W)|(?=[A-Z]:)|(?i:{_BEHIND_CODE})')
-# Behind the backslashes of `a\\\nb`. With one more separator (`\\nas01\share`) it is a server after all.
-_ENDS_IN_ESCAPE = re.compile(rf'(?i)(?:{_CODE}\\{{1,8}}){{0,16}}{_CODE}[\w.$-]{{0,64}}+(?!\\(?!["\']))')
+# The `nb` of `a\\\nb`.
+_ESCAPED_WORD = re.compile(rf'(?i)(?:{_CODE}\\{{1,8}}){{0,16}}{_CODE}[\w.$-]{{0,64}}+')
+_HOME = re.compile(r'(?i)(?:Users|home)\\')
+# A root without a name, up to the escape of the next line break or tab: `$items\n`, `..\\..\n`, `~/\r`.
+_ALONE = re.compile(r'[^\s\\/]{0,300}+(?:[\\/]{1,8}+\.{1,2}(?=[\\/])){0,32}+/*+(?P<run>\\++)[nrt]')
 # `-I/home/x`, `--sysroot~/x`: the switch stays, the path starts behind it. `/IC:\x` is a word that starts
 # with a slash. `--limit/--offset` are two switches. The `s:/` of `-https://x`, a removed line of a diff, is no drive.
 _FLAG = (r'(?<![\w-])-{1,2}(?=[a-z])(?:(?!(?:h(?:tt|xx)ps?|ftps?|wss?|git)://)[\w-]){1,41}?'
@@ -244,7 +253,8 @@ _COUNTS = re.compile(rf'(?<![ \t])[\\/]|[\\/](?![ \t]|{_STOP.pattern}|\Z)')  # a
 # the text is not escaped and `.\` is a root.
 _SENTENCE_END = re.compile(r'\.(?:\\r)?\\[nr](?:\\[nrt"\']|-++[ ]|[^\w\\/~$%.!-])*+(?=\w)'
                            rf"(?i:(?!{_FORMS['encoded'][1]}|{_DRIVE}[\w.$~-]))")
-_NO_ESCAPE = re.compile(rf'(?i)(?<!\\)(?:\\\\)*+\\(?!{_CODE}|["\'/\\])')
+_NO_ESCAPE, _NO_ESCAPE_TWICE = (  # in text that was escaped once, twice
+    re.compile(rf'(?i)(?<!\\)(?:\\{{{2 * count}}})*+\\{{{count}}}(?!{_CODE}|["\'/\\])') for count in (1, 2))
 _POSITION = re.compile(r'(?::[0-9]{1,7}){1,3}\Z')
 _CLOSERS = {'"': '"', '`': '`', '<': '>', '\u201c': '\u201d', '\u00ab': '\u00bb',
             "'": "['\u2019](?!\\w)", '\u2018': "['\u2019](?!\\w)"}
@@ -275,7 +285,7 @@ class _Line:
         self.end, self.stop = _Ahead(_END_OF_LINE, text), _Ahead(_STOP, text)
         self.cut, self.file = _Ahead(_reading(wide, _CUT), text), _Ahead(_FILE, text)
         self.web, self.login = _Ahead(_WEB_END, text), _Ahead(_LOGIN_END, text)
-        self.no_escape = _Ahead(_NO_ESCAPE, text)
+        self.no_escape, self.no_escape_twice = _Ahead(_NO_ESCAPE, text), _Ahead(_NO_ESCAPE_TWICE, text)
         self.local, self.counts = _Ahead(_LOCAL_IN_WEB, text), _Ahead(_COUNTS, text)
         self.closers = {opener: _Ahead(re.compile(closer), text) for opener, closer in _CLOSERS.items()}
         self.behind_names: dict[tuple[int, int, int], int] = {}
@@ -294,6 +304,18 @@ class _Line:
         """How many stand before `at`, up to 8."""
         before = self.text[max(at - 8, 0):at]
         return len(before) - len(before.rstrip('\\'))
+
+    def break_before(self, at: int) -> int:
+        """The backslashes of the escape of a line break or a tab that ends at `at`, else 0. In front of them
+        can stand the separator that ends a key: `HKLM\\\\a\\\\\\n`."""
+        count = self.backslashes(at - 1) if self.text[at - 1:at] in ('n', 'r', 't') else 0
+        return {1: 1, 2: 2, 3: 1, 4: 4, 6: 2}.get(count, 0)
+
+    def is_escaped(self, at: int, between: int) -> bool:
+        """Whether the text was escaped once or twice: a key has two or four backslashes `between` two names,
+        and on the rest of the line half as many always start an escape."""
+        ahead = {2: self.no_escape, 4: self.no_escape_twice}.get(between)
+        return ahead is not None and ahead(at) >= self.end(at)
 
     def level(self, at: int) -> int:
         """How often the text was escaped, as the last separator before the quote at `at` tells. A `/` does
@@ -402,6 +424,13 @@ def _local_end(text: str, begin: int, body: int, line: _Line) -> int:
     return position.start() if position else end
 
 
+def _between(backslashes: str) -> int:
+    """How many separate two names, from those behind the root of a key. An escape adds half as many:
+    `HKLM\\\\\\u00dcber`."""
+    count = len(backslashes)
+    return {3: 2, 6: 4}.get(count, count)
+
+
 def _is_server(text: str, at: int, backslashes: str, between: int) -> bool:
     """`\\\\server` in a key that has `between` backslashes between two names. Twice as many behind a name are
     the separator of the key and the first one of a `\\name`: `SERIALCOMM\\\\Device\\Serial0`."""
@@ -409,17 +438,44 @@ def _is_server(text: str, at: int, backslashes: str, between: int) -> bool:
     return count > between and (count != 2 * between or text[at - 1] in _JOINTS)
 
 
-def _is_escape(text: str, at: int, between: int) -> bool:
-    """In escaped text an escape has half of the backslashes of a separator: `Foo\\\\\\nbar` has both."""
+def _is_escape(text: str, at: int, between: int, escaped: bool) -> bool:
+    """In `escaped` text an escape has half of the backslashes of a separator: `Foo\\\\\\nbar` has both. With
+    a separator behind the word it is a path after all (`\\\\nas01\\share`), with a line break it is none."""
     count = _RUN.match(text, at).end() - at
-    return 2 * (count % between) == between and _ENDS_IN_ESCAPE.match(text, at + count) is not None
+    word = _ESCAPED_WORD.match(text, at + count)
+    if 2 * (count % between) != between or not word:
+        return False
+    if count > between and text[at + count] in 'uUx':  # a letter: `HKLM\\\\Software\\\\\\u00dcber`
+        return True
+    behind = _RUN.match(text, word.end()).end()
+    more, last = behind - word.end(), text[behind:behind + 1]
+    return (not more or more in (1, between - 1) and last in ('"', "'")
+            or last in ('n', 'r', 't') and (count > between and 2 * (more % between) == between
+                                            or 2 * more == between and escaped))
 
 
-def _joined(text: str, begin: int, end: int) -> re.Match | None:
+def _starts_line(text: str, at: int, end: int, line: _Line) -> bool:
+    """`\\\\server` or `\\Users\\` directly behind the escape of a line break or a tab, escaped as often."""
+    escape, count = line.break_before(at), end - at
+    return escape > 0 and (count == 4 * escape or count == 2 * escape and _HOME.match(text, end) is not None)
+
+
+def _stands_alone(text: str, found: re.Match, between: int, escaped: bool, line: _Line) -> int:
+    """The end of the escape of a line break or a tab directly behind a root without a name, else 0:
+    `HKLM\\\\a\\n$items\\nThe`, `HKLM\\\\a=%TEMP%\\nThe`."""
+    alone = _ALONE.match(text, found.start()) if text[found.start()] in '$~.%!/' else None
+    if (not alone or text[found.end():alone.start('run')].strip('\\/.')
+            or 2 * (len(alone['run']) % between) != between):
+        return 0
+    return alone.end() if escaped or line.break_before(found.start()) else 0
+
+
+def _joined(text: str, begin: int, end: int, line: _Line) -> re.Match | None:
     """The first path in the registry key or object name at `begin` or in a key that is joined to it, or the
     first web address there that has a path in it."""
     head = _KEY_HEAD.match(text, begin)
-    at, between = head.end(), len(head[1])
+    at, between = head.end(), _between(head[1])
+    escaped = line.is_escaped(begin, between)
     for place in _MAY_START.finditer(text, at, end):
         start = place.start()
         if not at <= start < end:
@@ -435,12 +491,18 @@ def _joined(text: str, begin: int, end: int) -> re.Match | None:
             return found
         if key:
             key = _NEXT_KEY.match(text, key.start())
-            at, between = key.end(), len(key['between'])
+            at, between = key.end(), _between(key['between'])
+            escaped = line.is_escaped(begin, between)
         elif web or found and found.lastgroup in ('codes', 'escape'):
             at = found.end()
-        elif _is_escape(text, start + (text[start] == '.' and text[start - 1] not in '=:,;([{'), between):
+        elif _is_escape(text, start + (text[start] == '.' and text[start - 1] not in '=:,;([{'),
+                        between, escaped):
             continue  # `'HKLM\\\\\\\\a'\\\\nbar`, and behind a full stop: `'HKLM\\\\a'.\nbar`
-        elif found and (found.lastgroup != 'server' or _is_server(text, start, found['server'], between)):
+        elif found and (alone := _stands_alone(text, found, between, escaped, line)):
+            at = alone
+        elif found and (found.lastgroup not in ('line', 'server')
+                        or _is_server(text, start, found[found.lastgroup], between)
+                        or found.lastgroup == 'line' and _starts_line(text, start, found.end(), line)):
             return found
     return None
 
@@ -473,7 +535,7 @@ def _spans(text: str, strict: bool, wide: bool,
                 yield begin, body, at, kind
                 continue
         elif kind == 'registry':
-            found = _joined(text, begin, body) if wide else None
+            found = _joined(text, begin, body, line) if wide else None
             if not found or found.lastgroup == 'web':  # the address has its own rule
                 at = found.start() if found else body
                 continue

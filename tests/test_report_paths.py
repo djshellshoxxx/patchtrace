@@ -493,19 +493,85 @@ def test_a_path_that_looks_like_a_second_key_is_removed(text, expected):
     assert leaks(redact_paths(text, strict=True)) == []
 
 
-@pytest.mark.parametrize('path', ['/srv/Qann Qmary/x', '//Qsrv/Qann Qmary/x', '~/Qann Qmary/x',
-                                  '~Qmary/Qcase Qann/x', '$HOME/Qann Qmary/x', '${HOME}/Qann Qmary/x',
-                                  '../Qann Qmary/x', './Qann Qmary/x',
-                                  '%5C%5CQsrv/Qann Qmary/x', r'\\\\Qsrv\\Qann Qmary\\x',
-                                  r'\\\\10.0.0.5\\Qann Qmary\\x', r'C:\\Qann Qmary\\x',
-                                  r'%HOME%\\Qann Qmary\\x', r'..\\Qann Qmary\\x', r'\\Users\\Qann Qmary\\x'])
-@pytest.mark.parametrize('line', [r'\n', r'\r\n', r'\n\n'])
-def test_a_path_on_the_line_behind_a_key_is_removed(path, line):
-    for key in (r'HKLM\\Qx', r'reads HKCU\\Software\\Windows NT\\Qx', r'HKLM\\Qa\n\\Registry\\Machine\\Qx',
-                r'HKLM\\Qa\r\nHKCU\\Qx'):
-        text = f'{{"m":"{key}{line}{path} now"}}'
-        assert redact_paths(text) == f'{{"m":"{key}{line}{MARKER} now"}}'
-        assert redact_paths(text, strict=True) == f'{{"m":"{key}{line}{MARKER}'
+def escaped(text: str, times: int) -> str:
+    """`text` as a log holds it that wrote it as JSON, `times` times."""
+    for _ in range(times):
+        text = json.dumps({'m': text})
+    return text
+
+
+@pytest.mark.parametrize('path', [
+    '/srv/Qann Qmary/x', '//Qsrv/Qann Qmary/x', '~/Qann Qmary/x', '~Qmary/Qcase Qann/x', '$HOME/Qann Qmary/x',
+    '${HOME}/Qann Qmary/x', '../Qann Qmary/x', './Qann Qmary/x', '%5C%5CQsrv/Qann Qmary/x',
+    r'\\Qsrv\Qann Qmary\x', r'\\10.0.0.5\Qann Qmary\x', r'\\?\UNC\Qsrv\Qann Qmary\x', r'C:\Qann Qmary\x',
+    r'%HOME%\Qann Qmary\x', '$HOME\\Qann Qmary\\x', r'..\Qann Qmary\x', r'..\..\Qann Qmary\x',
+    r'\Users\Qann Qmary\x', r'\home\Qann Qmary\x', '/\u00f1Qann/Qann Qmary/x',
+    '//\u00f1Qsrv/Qann Qmary/x', '../\u00f1Qann/Qann Qmary/x', r'..\new\Qann Qmary\x',
+    r'$HOME\temp\Qann Qmary\x', '~/temp/Qann Qmary/x', r'..\..\..\..\..\Qann Qmary\x'])
+@pytest.mark.parametrize('times', [1, 2], ids=['escaped-once', 'escaped-twice'])
+def test_a_path_on_the_line_behind_a_key_is_removed(path, times):
+    for key in (r'HKLM\Qx', r'reads HKCU\Software\Windows NT\Qx', 'HKLM\\Qa\n\\Registry\\Machine\\Qx',
+                'HKLM\\Qa\r\nHKCU\\Qx'):
+        for line in ('\n', '\r\n', '\n\n', '\t', '\n\t', '.\n'):
+            begin, end = escaped(f'{key}{line}QEND', times).split('QEND')
+            text = escaped(f'{key}{line}{path} now', times)
+            # Stated: the backslash of an escaped quote is the last separator of the text.
+            assert redact_paths(text) == begin + MARKER + (f' now{end}' if times == 1 else '"}"}')
+            assert redact_paths(text, strict=True) == begin + MARKER
+            text = escaped(f'{key}\\{line}{path} now', times)  # the path can start at the end of the key
+            assert leaks(redact_paths(text)) == leaks(redact_paths(text, strict=True)) == leaks(begin)
+
+
+@pytest.mark.parametrize('times', [1, 2], ids=['escaped-once', 'escaped-twice'])
+@pytest.mark.parametrize('word', [
+    '$items', '$_', '${items}', '$(items)', '$env:TEMP', '%PATH%', '%PATH%%TEMP%', '!items!', '~', '~adm',
+    '..', './', '../', '~/', '$items/', '%PATH%/', '..\\', '$items\\', '%PATH%\\', '../..', '..\\..',
+    'word', '-', '---', '...'])
+def test_a_root_or_a_word_alone_on_the_line_behind_a_key_stays(word, times):
+    """`$items\\nThe` of JSON: this backslash starts the next line break and separates no folder. Stated:
+    behind a key that ends in a separator `..\\..` reads as the start of a path."""
+    for key in ('HKLM\\Software\\Qx', 'HKLM\\Qx\\', 'HKLM\\Qa\n\\Registry\\Machine\\Qx'):
+        for line in ('\n', '\r\n'):
+            for after in ('The next line checks the read/write access', 'the and/or check',
+                          '\ttemp and/or new',
+                          'HKCU\\Software\\Qy is new and/or old', ''):
+                text = escaped(f'uses {key}{line}{word}{line}{after}', times)
+                for strict in (False, True) if (key[-1], word) != ('\\', '..\\..') else ():
+                    assert redact_paths(text, strict=strict) == text
+
+
+@pytest.mark.parametrize('text', [
+    '%TEMP%\nThe next line and/or more', '$HOME\nthe next line and/or more',
+    '%TEMP%\\\nThe and/or check',
+    'x,\nword\nthe and/or check', 'sum:\nword\n\nThe and/or check', '[a-z]/\nthe and/or check',
+    'Qx\\\u00fcber\\Qy and/or more', 'C:/\nThe and/or check'])
+def test_what_a_key_holds_at_the_end_of_an_escaped_line_stays(text):
+    for times in (1, 2):
+        written = escaped(f'sets HKLM\\Qx={text}', times)
+        assert redact_paths(written) == written and redact_paths(written, strict=True) == written
+
+
+@pytest.mark.parametrize('text', [
+    'reads HKLM\\Software\\\u00dcber\\Qx and/or more', 'reads HKLM\\\u00dcber\\Version and/or more',
+    'reads HKLM\\\u00dcber:\nword\nthe and/or more', 'reads HKLM\\Software\\\u5bc6\u7801 and/or more',
+    'reads HKLM\\Software\\Qx\\\n"the" and/or more', "reads 'HKLM\\Software\\Qx'.\nword\nthe and/or more"])
+def test_a_letter_that_is_not_ascii_starts_no_path_in_a_key(text):
+    """ASCII JSON writes it as `\\u00dc`, behind the separator of the key: `Software\\\\\\u00dcber`."""
+    for times in (1, 2):
+        written = escaped(text, times)
+        assert redact_paths(written) == written and redact_paths(written, strict=True) == written
+
+
+@pytest.mark.parametrize('text, expected', [
+    (r'HKLM\\Qx=\new\Qann Qmary\x now', rf'HKLM\\Qx={MARKER} now'),
+    (r'HKLM\\Qx=%TEMP%\new\Qann Qmary\x now', rf'HKLM\\Qx={MARKER} now'),
+    (r'HKLM\\\\Qx=%TEMP%\\new\\Qann Qmary\\x now', rf'HKLM\\\\Qx={MARKER} now'),
+    (r'HKLM\\\\Qx=\\nas01\\temp\\Qann Qmary\\x now', rf'HKLM\\\\Qx={MARKER} now'),
+    (r'HKLM\\Qx=\nas01\temp\Qann Qmary\x now', rf'HKLM\\Qx={MARKER} now')])
+def test_a_path_with_fewer_backslashes_than_its_key_is_removed(text, expected):
+    """Its `\\n` and `\\t` start folder names. The number of backslashes tells, or one that starts no escape."""
+    assert redact_paths(text) == expected
+    assert redact_paths(text, strict=True) == expected.removesuffix(' now')
 
 
 @pytest.mark.parametrize('label', ['token: ', 'token=', 'token = "', "token='", 'api_key=', 'password: ', 'secret = ', '--token ', 'bearer ',
@@ -903,7 +969,13 @@ HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a
            'value-lines': ('', "password='x'.\\nA b/c ", '\\Q'),
            # An address was matched to its end again behind each path in it.
            'web-paths': ('HKLM\\a password=x1 ', 'ws://C:/;'),
-           'web-homes': ('HKLM\\a password=x1 ', 'ws://=~/;')}
+           'web-homes': ('HKLM\\a password=x1 ', 'ws://=~/;'),
+           # What stands on the line behind a key.
+           'line-alone': ('HKLM\\\\a', '\\n$a'), 'line-equals': ('HKLM\\\\a', '=$a\\nb', '\\Q'),
+           'line-keys': ('', 'HKLM\\\\a=%a%\\nb ', '\\Q'), 'line-dots': ('HKLM\\\\a\\n', '..\\\\'),
+           'line-servers': ('HKLM\\\\a', '\\n\\\\\\\\a'), 'line-run': ('HKLM\\\\a\\n', '\\'),
+           'line-letters': ('HKLM\\\\a', '\\\\\\u00fcb'), 'line-encoded': ('HKLM\\\\a\\n', '%5C%5C\\n'),
+           'line-stop': ('HKLM\\\\\\\\a', "'.\\\\nb\\\\nc=$a\\\\n", '\\Q x')}
 
 
 def hostile(size: int, head: str, unit: str, tail: str = '') -> str:
