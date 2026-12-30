@@ -678,7 +678,7 @@ def test_many_jumps_over_a_long_table_stay_cheap(tmp_path):
         7,
         'JMP',
         None,
-        (RawOp(0, None, (('reg', 'RAX'), ('scalar', 8), ('scalar', 0)), (('DATA', f'rva:{DATA_RVA}'),)),),
+        (RawOp(0, None, (('reg', 'RAX'), ('scalar', 8), ('scalar', BASE + DATA_RVA)), ()),),
         'COMPUTED_JUMP',
     )
     rvas = [TEXT + 7 * i for i in range(1000)]

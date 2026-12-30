@@ -294,26 +294,33 @@ def e_store_s64(rva, r, disp, reg):
                  f'MOV qword ptr [RSP + 0x{disp:x}],{reg}')
 
 
-def e_load_tab(rva, r, reg, base, index, table):
+def _refs(refs: tuple) -> list:
+    """((kind, rva), ...) as the references of an operand."""
+    return [[kind, f'rva:{rva}'] for kind, rva in refs]
+
+
+def e_load_tab(rva, r, reg, base, index, table, refs=None):
     """MOV reg32, dword ptr [base64 + index64*4 + table_rva]: an RVA-form table operand (SIB + disp32 = table RVA)."""
     target = r(table)
+    refs = (('DATA', target),) if refs is None else refs
     raw = bytes((0x8B, 0x84 | R32[reg] << 3, 0x80 | R64[index] << 3 | R64[base])) + _dword(target)
     return _insn(raw, 'ffc70000000000', [[OPT_REG, '00380000000000', [['reg', reg]], []],
-                                         [OPT_ADDR_DYN, '0000ffffffffff', [['reg', base], ['reg', index], ['scalar', 4]],
-                                          [['DATA', f'rva:{target}']]]],
+                                         [OPT_ADDR_DYN, '0000ffffffffff',
+                                          [['reg', base], ['reg', index], ['scalar', 4], ['scalar', target]],
+                                          _refs(refs)]],
                  'MOV', FALL, f'MOV {reg},dword ptr [{base} + {index}*0x4 + {_va(target)}]', data=target)
 
 
-def e_load_rel(rva, r, reg, base, index, scale=4):
+def e_load_rel(rva, r, reg, base, index, scale=4, refs=()):
     """MOVSXD reg64, dword ptr [base64 + index64*4]: the offset of a case from its table (GCC, LLVM)."""
     raw = bytes((0x48, 0x63, 0x04 | R64[reg] << 3, scale.bit_length() - 1 << 6 | R64[index] << 3 | R64[base]))
     return _insn(raw, 'f8ffc700', [
         [OPT_REG, '00003800', [['reg', reg]], []],
-        [OPT_DYN, '000000ff', [['reg', base], ['reg', index], ['scalar', scale]], []]],
+        [OPT_DYN, '000000ff', [['reg', base], ['reg', index], ['scalar', scale]], _refs(refs)]],
                  'MOVSXD', FALL, f'MOVSXD {reg},dword ptr [{base} + {index}*0x{scale:x}]')
 
 
-def e_load_byte_tab(rva, r, reg, base, index, table):
+def e_load_byte_tab(rva, r, reg, base, index, table, refs=()):
     """MOVZX reg32, byte ptr [base64 + index64 + table_rva]: the byte table of a two-level switch (MSVC),
     without a reference."""
     target = r(table)
@@ -321,8 +328,14 @@ def e_load_byte_tab(rva, r, reg, base, index, table):
     return _insn(raw, 'ffffc70000000000', [
         [OPT_REG, '0000380000000000', [['reg', reg]], []],
         [OPT_DYN, '000000ffffffffff', [['reg', base], ['reg', index], ['scalar', 1], ['scalar', target]],
-         []]],
+         _refs(refs)]],
         'MOVZX', FALL, f'MOVZX {reg},byte ptr [{base} + {index}*0x1 + 0x{target:x}]')
+
+
+def e_cmov64(rva, r, cc, dst, src):
+    raw = bytes((0x48, 0x0F, 0x40 + CC[cc], 0xC0 | R64[dst] << 3 | R64[src]))
+    return _insn(raw, 'f8ffffc0', [[OPT_REG, '00000038', [['reg', dst]], []], [OPT_REG, '00000007', [['reg', src]], []]],
+                 f'CMOV{cc}', FALL, f'CMOV{cc} {dst},{src}')
 
 
 def e_add_rr64(rva, r, dst, src):
@@ -331,10 +344,11 @@ def e_add_rr64(rva, r, dst, src):
                                  [OPT_REG, '000038', [['reg', src]], []]], 'ADD', FALL, f'ADD {dst},{src}')
 
 
-def e_switch_mem(rva, r, base, index, labels):
-    """JMP qword ptr [base64 + index64*8]: a table of absolute addresses."""
-    raw = bytes((0xFF, 0x24, 0xC0 | R64[index] << 3 | R64[base]))
-    return _insn(raw, 'ffff00', [[OPT_DYN, '0000ff', [['reg', base], ['reg', index], ['scalar', 8]], []]],
+def e_switch_mem(rva, r, base, index, labels, refs=(), disp=0):
+    """JMP qword ptr [base64 + index64*8 + disp8]: a table of absolute addresses."""
+    raw = bytes((0xFF, 0x64 if disp else 0x24, 0xC0 | R64[index] << 3 | R64[base])) + (struct.pack('<b', disp) if disp else b'')
+    objs = [['reg', base], ['reg', index], ['scalar', 8], *([['scalar', disp]] if disp else [])]
+    return _insn(raw, 'ffff0000' if disp else 'ffff00', [[OPT_DYN, '0000ffff' if disp else '0000ff', objs, _refs(refs)]],
                  'JMP', COMPUTED_JUMP, f'JMP qword ptr [{base} + {index}*0x8]',
                  switch=[r(label) for label in labels], terminal=True)
 
@@ -395,7 +409,7 @@ ENCODERS = {
     'load_g': e_load_g, 'store_g': e_store_g, 'lea_g': e_lea_g, 'load_m': e_load_m, 'store_m': e_store_m,
     'load_s': e_load_s, 'store_s': e_store_s, 'load_s64': e_load_s64, 'store_s64': e_store_s64, 'load_tab': e_load_tab, 'setcc': e_setcc, 'cmov': e_cmov,
     'push': e_push, 'pop': e_pop, 'inc': e_inc, 'mov_rr64': e_mov_rr64, 'lea_rsp': e_lea_rsp, 'lea_m': e_lea_m,
-    'load_rel': e_load_rel, 'load_byte_tab': e_load_byte_tab, 'add_rr64': e_add_rr64,
+    'load_rel': e_load_rel, 'load_byte_tab': e_load_byte_tab, 'add_rr64': e_add_rr64, 'cmov64': e_cmov64,
     'switch_mem': e_switch_mem,
 }
 

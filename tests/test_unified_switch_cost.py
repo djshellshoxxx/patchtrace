@@ -1,7 +1,7 @@
 """What it costs to read the jump tables of a function that was made to be expensive (SPEC-31 03 s12.10, Bounds).
 
-Every loop over jumps, tables and blocks counts against one limit. Each shape here once had a loop that did not, and
-took time in proportion to the square of its size: from 8 s to more than a minute."""
+Every loop over jumps, tables and blocks counts against one limit. The first six shapes here once had a loop that did
+not, and took time in proportion to the square of its size: from 8 s to more than a minute."""
 
 from __future__ import annotations
 
@@ -99,11 +99,13 @@ def shared_tables(tables: int, jumps: int, entries: int) -> Code:
     """Jumps through a register, whose tables nothing tells apart. Each table has `entries` entries of 8 bytes and
     one that leads nowhere."""
     head = 7 * tables
-    targets = (TEXT + head, TEXT + head + 2)
+    targets = (TEXT + head, TEXT + head + 5)
+    target = insn(3, 'MOV', register('RAX'), RawOp(0x400000, None, (('reg', 'R9'),), ()))
     blocks = [Block(TEXT, head, tables, targets[:1], ('fall',))]
-    blocks += [Block(TEXT + head + 2 * at, 2, 1, targets, ('switch', 'switch')) for at in range(jumps)]
+    blocks += [Block(TEXT + head + 5 * at, 5, 2, targets, ('switch', 'switch')) for at in range(jumps)]
     table = addresses(*targets) * (entries // 2) + bytes(8)
-    return [load(DATA + at * len(table)) for at in range(tables)] + [JUMP_RAX] * jumps, blocks, table * tables
+    loads = [load(DATA + at * len(table)) for at in range(tables)]
+    return loads + [target, JUMP_RAX] * jumps, blocks, table * tables
 
 
 def many_ways(count: int) -> Code:
@@ -118,15 +120,30 @@ def many_ways(count: int) -> Code:
 
 def many_checks(count: int) -> Code:
     """`count` switches behind one chain of 40 comparisons of other places. The walk remembers each of them."""
-    insns, blocks, chain = [], [], 40
-    jumps = [TEXT + 9 * chain + 3 * at for at in range(count)]
+    insns, blocks, chain = [load(DATA)], [Block(TEXT, 7, 1, (TEXT + 7,), ('fall',))], 40
+    first = TEXT + 7
+    jumps = [first + 9 * chain + 3 * at for at in range(count)]
     for at in range(chain):
-        start, slot = TEXT + 9 * at, RawOp(0x400000, None, (('reg', 'RSP'), ('scalar', 8 * at)), ())
+        start, slot = first + 9 * at, RawOp(0x400000, None, (('reg', 'RSP'), ('scalar', 8 * at)), ())
         insns += [insn(4, 'CMP', slot, number(5)), insn(5, 'JA', flow='CONDITIONAL_JUMP')]
         after = (start + 9,) if at + 1 < chain else tuple(jumps)
         blocks.append(Block(start, 9, 2, after, ('fall',) * len(after)))
+    blocks += [Block(rva, 3, 1, (first, first + 9), ('switch', 'switch')) for rva in jumps]
+    return insns + [jump(('DATA', f'rva:{DATA}'))] * count, blocks, addresses(first, first + 9) + bytes(8)
+
+
+def many_values(count: int) -> Code:
+    """`count` branches, each around a load of another table, and four jumps that can use all of them. Every load
+    can be the last one in front of every block behind it."""
+    insns, blocks, jumps = [], [], [TEXT + 9 * count + 3 * at for at in range(4)]
+    for at in range(count):
+        start = TEXT + 9 * at
+        after = (start + 9,) if at + 1 < count else tuple(jumps)
+        insns += [insn(2, 'JZ', flow='CONDITIONAL_JUMP'), load(DATA + 24 * at)]
+        blocks.append(Block(start, 2, 1, (start + 2, *after), ('fall', *['cond'] * len(after))))
+        blocks.append(Block(start + 2, 7, 1, after, ('fall',) * len(after)))
     blocks += [Block(rva, 3, 1, (TEXT, TEXT + 9), ('switch', 'switch')) for rva in jumps]
-    return insns + [jump(('DATA', f'rva:{DATA}'))] * count, blocks, addresses(TEXT, TEXT + 9) + bytes(8)
+    return insns + [jump()] * 4, blocks, (addresses(TEXT, TEXT + 9) + bytes(8)) * count
 
 
 SHAPES = {
@@ -136,6 +153,7 @@ SHAPES = {
     'jumps-over-long-tables': lambda size: shared_tables(20, 4000 * size, 4000),
     'jumps-behind-many-blocks': lambda size: many_ways(2000 * size),
     'many-checks': lambda size: many_checks(1000 * size),
+    'many-values': lambda size: many_values(2000 * size),
 }
 
 
