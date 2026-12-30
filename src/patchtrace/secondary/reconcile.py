@@ -17,6 +17,12 @@ from ..normalization import is_abstention
 from .contracts import AlternativeMatch, SecondaryMatch, SecondaryMatchSet
 
 Status = Literal['agreement', 'disagreement', 'absent', 'not-comparable']
+# One number for the rules that turn stored engine rows into a statement about a pair: `reconcile` here,
+# `evidence.assess_reports`, and their use for leads in `pilot.sources.code.IDENTITY_OF_VERDICT`. Leads record
+# it (`PilotInputs.secondary_rules_version`), so raise it when one of them gives another verdict for the same
+# stored rows: earlier leads then read as stale. 1 (never recorded): a row with one side counted against a
+# pair. 2: such a row says that the engine found no counterpart.
+RECONCILE_VERSION = 2
 
 
 @dataclass(frozen=True)

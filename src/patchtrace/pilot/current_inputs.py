@@ -24,6 +24,7 @@ from ..intelligence.lexicon import lexicon_digest
 from ..intelligence.storage import SOURCE_KIND, AdvisoryStore
 from ..kev import store as kev_store
 from ..kev.contracts import KevError
+from ..secondary.reconcile import RECONCILE_VERSION
 from . import store
 from .contracts import PilotAssessment
 from .limits import DEFAULT_LIMITS, PilotError
@@ -74,6 +75,9 @@ class CurrentInputs:
             changed.append('kev_snapshot_id')
         if unified := self._unified_change(assessment):
             changed.append(unified)
+        inputs = assessment.inputs  # leads that used no second engine claim nothing about its rules
+        if inputs.secondary_set_ids and inputs.secondary_rules_version != RECONCILE_VERSION:
+            changed.append('secondary_rules_version')
         return tuple(dict.fromkeys(changed))
 
     def _unified_change(self, assessment: PilotAssessment) -> str | None:

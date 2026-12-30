@@ -23,7 +23,7 @@ from ...enrichment.signals import NOT_APPLICABLE as B1_NOT_APPLICABLE
 from ...models import FunctionMatch, FunctionRecord
 from ...secondary.contracts import SecondaryMatchSet
 from ...secondary.evidence import assess_reports
-from ...secondary.reconcile import reconcile
+from ...secondary.reconcile import RECONCILE_VERSION, reconcile
 from ...unified.addressing import AddressMap, parse_va_text
 from ..contracts import (
     MAX_SIDE_FUNCTIONS,
@@ -44,6 +44,7 @@ MAX_PER_CANDIDATE = 64  # per adapter: four adapters stay inside P-02 (256 obser
 TEXT_ONLY_REASON = 'text evidence only: no typed ChangeFacts, so decompiler-text heuristics are the ceiling'
 DEFAULT_REGISTRY = DefaultOriginRegistry()
 # s7 identity map, secondary half (the unified half is `unified.IDENTITY_OF_DECISION`): never both sources at once.
+# Another map gives stored leads another identity: raise RECONCILE_VERSION with it.
 IDENTITY_OF_VERDICT: Mapping[str, str] = MappingProxyType({
     'corroborated': 'corroborated', 'contested': 'contested', 'single-engine': 'unassessed',
     'insufficient': 'unassessed'})
@@ -240,6 +241,7 @@ class GhidriffPairing:
             raise PilotError('PT-PILOT-INPUT', 'Two secondary sets of one engine were supplied',
                              reason='secondary-sets')
         self._used = tuple(used)
+        self.secondary_rules_version = RECONCILE_VERSION if used else None
         identity = self._identities(used)
         self._candidates = tuple(sorted((
             Candidate(candidate_key=row.candidate_key, older=row.refs('older'), newer=row.refs('newer'),

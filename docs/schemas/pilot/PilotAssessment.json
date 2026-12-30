@@ -925,7 +925,7 @@
     },
     "PilotInputs": {
       "additionalProperties": false,
-      "description": "The `result_id` payload (s7), stored verbatim so the UI can name a changed input. Reviews, timestamps and\npaths are never part of it. `advisory_gate_version` and `unified_manifest_sha256` are left out of every dump\nwhen they are absent: results of builds that did not record them have ids and digests made without them.\nA unified result id binds the inputs of that result; the manifest digest binds the rows the leads used.",
+      "description": "The `result_id` payload (s7), stored verbatim so the UI can name a changed input. Reviews, timestamps and\npaths are never part of it. `advisory_gate_version`, `unified_manifest_sha256` and\n`secondary_rules_version` are left out of every dump when they are absent: results of builds that did not\nrecord them have ids and digests made without them. A unified result id binds the inputs of that result;\nthe manifest digest binds the rows the leads used. The rules version is recorded only with a secondary\nset.",
       "properties": {
         "advisory_facts_ids": {
           "default": [],
@@ -1037,6 +1037,19 @@
           "pattern": "^[0-9a-f]{64}$",
           "title": "Rules Digest",
           "type": "string"
+        },
+        "secondary_rules_version": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Secondary Rules Version"
         },
         "secondary_set_ids": {
           "default": [],
