@@ -280,6 +280,14 @@ def test_require_blocks_with_pt_bundle_line(exe, tmp_path):
         require_bundle_ok(config)
 
 
+def test_require_names_the_way_out_of_a_refused_runtime_policy(exe, tmp_path):
+    (exe / 'backend' / 'payload' / 'config').mkdir()
+    (exe / 'backend' / 'payload' / 'config' / 'runtime-policy.json').write_text('{}', encoding='utf-8')
+    line = r'^PT-BUNDLE-MANIFEST: runtime-policy.json .* - extract the complete ZIP again$'
+    with pytest.raises(ValueError, match=line):
+        require_bundle_ok(bundle_cfg(exe, tmp_path))
+
+
 @pytest.mark.parametrize('ghidra', ['/ghidra', '/a/ghidra', '/a/payload/ghidra'])
 def test_require_names_the_missing_bundle_for_a_path_without_a_bundle_above_it(ghidra):
     """A path with fewer than three folders above it has no bundle root to look at."""

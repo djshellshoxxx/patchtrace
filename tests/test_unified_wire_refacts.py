@@ -246,6 +246,15 @@ def test_a_damaged_bundled_runtime_is_not_started_and_the_result_names_it(projec
     assert DAMAGE[damage] in said and 'extract the complete ZIP again' in said and 'was not started' in said
 
 
+@pytest.mark.parametrize('path', ['a.txt', 'ghidra/' + 'd' * 200 + '/' + 'e' * 200, '\u202e' * 400])
+def test_the_notice_keeps_the_code_and_the_way_out_however_long_the_path_is(path):
+    line = f'PT-BUNDLE-EXTRA: {path} - extract the complete ZIP again'
+    text = pipeline.refusal_text(pipeline.WorkerOutput(None, None, None, refused=line))
+    assert '(PT-BUNDLE-EXTRA: ' in text and text.endswith(' - extract the complete ZIP again)')
+    assert len(text) < 450 and text.isprintable()
+    assert pipeline.refusal_text(pipeline.WorkerOutput(None, None, None)) == ''
+
+
 @pytest.mark.parametrize('why', ['no-gzf', 'no-decompile', 'nothing-to-decompile'])
 def test_a_run_that_starts_nothing_says_nothing_about_a_damaged_bundle(project, tmp_path, bundled, why):
     if why != 'no-gzf':

@@ -169,7 +169,7 @@ def require_bundle_ok(config, cancel=None) -> None:
     the bundle: call it in a worker thread.
     """
     if error := getattr(config, 'bundle_policy_error', ''):
-        raise ValueError(error)
+        raise ValueError(error if error.endswith(EXTRACT_AGAIN) else f'{error} - {EXTRACT_AGAIN}')
     if getattr(config, 'bundle', False):
         try:  # config.ghidra_dir is <exe dir>/backend/payload/ghidra
             exe_dir = Path(config.ghidra_dir).resolve().parents[2]

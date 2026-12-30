@@ -48,7 +48,7 @@ from ..enrichment.contracts import EnrichmentError
 from ..enrichment.storage import EnrichmentStore, Guard
 from ..ingestion import safe_path
 from ..jobs import run_process
-from ..runtime_discovery import require_bundle_ok
+from ..runtime_discovery import EXTRACT_AGAIN, require_bundle_ok
 from ..secondary.binexport_run import (  # C3's OOM rule and spawn recipe
     _out_of_memory,
     worker_argv,
@@ -259,9 +259,13 @@ class RunReport:
 
 
 def refusal_text(output: WorkerOutput) -> str:
-    """What a run says about a bundled runtime that failed the check before the decompile, or ''."""
-    return output.refused and (
-        f'This run decompiled nothing: the bundled runtime was not started ({clean(output.refused, 300)})')
+    """What a run says about a bundled runtime that failed the check before the decompile, or ''. A long path
+    is cut, the way out after it is not."""
+    if not output.refused:
+        return ''
+    problem, way_out, _ = output.refused.rpartition(f' - {EXTRACT_AGAIN}')
+    return ('This run decompiled nothing: the bundled runtime was not started '
+            f'({clean(problem or output.refused, 300)}{way_out})')
 
 
 def total_ram_bytes() -> int | None:
