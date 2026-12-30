@@ -43,7 +43,9 @@ def _focus(snap: CallSnapshot, match_id: str, side: Side) -> str | None:
 
 
 def _back(snap: CallSnapshot, newer: GraphNode, older: GraphNode) -> bool:
-    """Whether the record node of a name that several functions can have pairs with `older`, not with another one."""
+    """Whether the node is one function and, when several functions can have its name, pairs with `older`."""
+    if newer.kind == 'ambiguous':
+        return False
     if newer.kind != 'function' or not snap.pairs.names.has('newer', snap.newer.raw_labels[snap.newer.index[newer.id]]):
         return True
     return [sanitize(name) for name in partner(snap, 'newer', newer.id).partners] == [older.label]

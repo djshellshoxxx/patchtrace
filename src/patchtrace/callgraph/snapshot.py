@@ -15,7 +15,9 @@ from .resolver import Resolver
 from .text import sanitize
 
 MAX_CLAIMS = 250_000  # GL-01
-ALGO = 'callgraph/2'  # 2: a name that several functions can have is tied to a record only by its own lists
+# 2: a name that several functions can have is tied to a record only by its own lists
+# 3: a caller whose own name is shared ties no such name; a call change needs a pair that both ends agree on
+ALGO = 'callgraph/3'
 SIDES: tuple[Side, ...] = ('older', 'newer')
 
 
@@ -108,9 +110,12 @@ class _Builder:
 
     def add(self, claim: Claim) -> None:
         names = self.resolver.names
+        tied = names.ties_callee(self.side, claim.callee, claim.caller)
         caller = self.node(claim.caller, names.ties_caller(self.side, claim.caller, claim.callee))
-        callee = self.node(claim.callee, names.ties_callee(self.side, claim.callee, claim.caller))
-        if self.nodes[caller].kind == 'ambiguous':  # which function of that name called it is unknowable
+        callee = self.node(claim.callee, tied)
+        # Which function of that name called it is unknowable. A callers list that holds a shared name says no
+        # more than that; the call from the record of the shared name comes from its own list.
+        if self.nodes[caller].kind == 'ambiguous' or (claim.support == 'calling' and not tied):
             self.dropped += 1
             return
         self.edges.setdefault((caller, callee), set()).add(claim.support)
@@ -162,7 +167,8 @@ def _limitations(data: ProjectInput, source: CallSource, graphs: dict[Side, Side
                      'a missing edge is unknown, not removed.')
     if data.raw.status != 'ok':
         notes.append('Raw Ghidriff matches are not available: unchanged functions are not paired and '
-                     'equal non-default labels are inferred.')
+                     'equal non-default labels are inferred. A listed name can also mean an unchanged '
+                     'function that has no record.')
     notes.extend(data.raw.notes)
     if truncated:
         notes.append(f'Call claims were capped at {MAX_CLAIMS:,}; the graph is incomplete.')

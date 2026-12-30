@@ -20,6 +20,7 @@ _ORDER: dict[str, int] = {c: i for i, c in enumerate(
     ('call-to-new-function', 'added-call', 'removed-call', 'callee-deleted', 'cannot-determine', 'same-link'))}
 _NEW_CLASSES = frozenset({'added-call', 'call-to-new-function'})
 _NOTE = 'only distinct callees are compared: call counts, order and call sites are not known'
+_SHARED_NOTE = 'a listed name can mean several functions; a call to another one of them would not show'
 
 
 @dataclass(frozen=True)
@@ -96,24 +97,19 @@ def _change(pair: _Pair, cls: ChangeClass, older: str | None, newer: str | None,
         pairing=pairing, flags=(*flags, 'api-hint') if hits else flags, api=hits, reason=sanitize(reason, 200))
 
 
-def _undetermined(pair: _Pair, side: Side, label: str, pairing: Pairing) -> CalleeChange:
+def _doubt(pair: _Pair, side: Side, label: str, pairing: Pairing) -> str:
+    """Why the function that a call list names `label` has no counterpart that can be named."""
     names = pair.snap.pairs.names
-    if names.has(side, label) and not names.ties_callee(side, label, pair.caller(side)):
-        why = SHARED_NAME
-    else:
-        why = {'many': 'the callee pairs with several functions', 'contested': 'engines disagree on the pairing',
-               }.get(pairing.kind, 'no pairing was found for this callee')
-    return _change(pair, 'cannot-determine', *((label, None) if side == 'older' else (None, label)), pairing, why)
+    told = {'many': 'the callee pairs with several functions', 'contested': 'engines disagree on the pairing'}
+    if names.several(side, label) and not (pairing.kind in told and names.has(side, label)
+                                           and names.ties_callee(side, label, pair.caller(side))):
+        return SHARED_NAME
+    return told.get(pairing.kind, 'no pairing was found for this callee')
 
 
-def _same_function(pair: _Pair, older: str, newer: str) -> bool:
-    """Whether the paired label `newer` in the newer call list is the counterpart of `older`, and not another function
-    of that name. Only a name that several functions can have needs the look back."""
-    pairs = pair.snap.pairs
-    if not pairs.names.has('newer', newer):
-        return True
-    back = pairs.callee('newer', pair.newer.label, newer)
-    return back.kind == 'one' and back.partners == (older,)
+def _undetermined(pair: _Pair, side: Side, label: str, pairing: Pairing) -> CalleeChange:
+    labels = (label, None) if side == 'older' else (None, label)
+    return _change(pair, 'cannot-determine', *labels, pairing, _doubt(pair, side, label, pairing))
 
 
 def _old_changes(pair: _Pair, old: list[str], new: set[str], covered: set[str]) -> list[CalleeChange]:
@@ -126,10 +122,14 @@ def _old_changes(pair: _Pair, old: list[str], new: set[str], covered: set[str]) 
             partner = pairing.partners[0]
             if partner not in new:
                 out.append(_change(pair, 'removed-call', label, None, pairing))
-            elif _same_function(pair, label, partner):
+                continue
+            # The newer list can name another function that way: a link is a pair that both ends agree on.
+            back = pair.snap.pairs.callee('newer', pair.newer.label, partner)
+            if back.kind == 'one' and back.partners == (label,):
                 out.append(_change(pair, 'same-link', label, partner, pairing))
             else:
-                out.append(_change(pair, 'cannot-determine', label, partner, pairing, SHARED_NAME))
+                why = _doubt(pair, 'newer', partner, back)
+                out.append(_change(pair, 'cannot-determine', label, partner, pairing, why))
         elif pairing.kind == 'removed':
             out.append(_change(pair, 'callee-deleted', label, None, pairing))
         else:
@@ -138,15 +138,16 @@ def _old_changes(pair: _Pair, old: list[str], new: set[str], covered: set[str]) 
 
 
 def _new_changes(pair: _Pair, old: set[str], new: list[str], covered: set[str]) -> list[CalleeChange]:
-    out, names = [], pair.snap.pairs.names
+    out, pairs = [], pair.snap.pairs
     for label in new:
         if label in covered:
             continue
-        pairing = pair.snap.pairs.callee('newer', pair.newer.label, label)
+        pairing = pairs.callee('newer', pair.newer.label, label)
         if pairing.kind == 'one':
             partner = pairing.partners[0]
-            if partner in old and names.has('older', partner):  # the older list may name this very function
-                out.append(_change(pair, 'cannot-determine', partner, label, pairing, SHARED_NAME))
+            if partner in old:  # the older list may name this very function
+                why = _doubt(pair, 'older', partner, pairs.callee('older', pair.older.label, partner))
+                out.append(_change(pair, 'cannot-determine', partner, label, pairing, why))
             else:
                 out.append(_change(pair, 'added-call', partner, label, pairing))
         elif pairing.kind == 'added':
@@ -156,6 +157,14 @@ def _new_changes(pair: _Pair, old: set[str], new: list[str], covered: set[str]) 
         else:
             out.append(_undetermined(pair, 'newer', label, pairing))
     return out
+
+
+def _shares_names(pair: _Pair) -> bool:
+    """Whether a compared name can mean several functions. A list holds such a name once, however many of them
+    are called, so nothing says that the calls are the same or that only some of them changed."""
+    names = pair.snap.pairs.names
+    return (any(names.several('older', label) for label in pair.older.callees)
+            or any(names.several('newer', label) for label in pair.newer.callees))
 
 
 def _downgrade(changes: list[CalleeChange], diff_types: tuple[str, ...]) -> Downgrade:
@@ -187,10 +196,12 @@ def _delta(snap: CallSnapshot, ctx: DeltaContext, match_id: str, older: list[Ent
     old_set, new_set, pair = set(old.callees), set(new.callees), _Pair(snap, ctx, old, new)
     changes = _old_changes(pair, sorted(old_set), new_set, covered)
     changes += _new_changes(pair, old_set, sorted(new_set), covered)
+    shared = _shares_names(pair)
+    downgrade = 'none' if shared else _downgrade(changes, types)
     ordered = sorted(changes, key=lambda c: (_ORDER[c.cls], c.newer_label or '', c.older_label or ''))
     return CallDelta(
-        state='compared', downgrade=_downgrade(changes, types), changes=tuple(ordered[:MAX_CHANGES]),
-        omitted=max(0, len(ordered) - MAX_CHANGES), limitations=(_NOTE,),
+        state='compared', downgrade=downgrade, changes=tuple(ordered[:MAX_CHANGES]),
+        omitted=max(0, len(ordered) - MAX_CHANGES), limitations=(_NOTE, _SHARED_NOTE) if shared else (_NOTE,),
         callers_listed_older=len(set(old.callers)), callers_listed_newer=len(set(new.callers)), **base)
 
 

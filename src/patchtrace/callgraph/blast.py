@@ -16,10 +16,14 @@ def _position(graph: SideGraph, side: Side, node_id: str) -> int:
     return position
 
 
-def blast(snap: CallSnapshot, side: Side, node_id: str, cancel: CancelCheck = None) -> Blast:
+def blast(snap: CallSnapshot, side: Side, node_id: str, cancel: CancelCheck = None,
+          listed: int | None = None) -> Blast:
+    """`listed` is the length of the record's own callers list when it is known. Without it the edges are
+    counted, which lack the callers whose name several functions can have."""
     graph = snap.side(side)
     position = _position(graph, side, node_id)
-    direct = sum('calling' in graph.support[(caller, position)] for caller in graph.graph.predecessors(position))
+    direct = listed if listed is not None else sum(
+        'calling' in graph.support[(caller, position)] for caller in graph.graph.predecessors(position))
     callers = ancestors(graph.graph, position, cancel)
     return Blast(direct_callers=direct, observed_callers=len(callers),
                  unknown_frontier=sum(c not in graph.listed for c in callers))
@@ -35,7 +39,7 @@ def entry_distance(snap: CallSnapshot, side: Side, node_id: str, entries: EntryP
     present = False
     for label in sorted(entries.entries(side)) if entries is not None else ():
         positions = graph.by_label.get(sanitize(label), ())
-        if len(positions) != 1 or snap.pairs.names.has(side, label):  # the entry can be another function of that name
+        if len(positions) != 1 or snap.pairs.names.several(side, label):  # it can be another of that name
             continue
         present = True
         hops = shortest_distance(graph.graph, positions[0], target, cancel)

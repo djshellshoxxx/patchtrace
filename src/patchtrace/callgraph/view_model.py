@@ -223,7 +223,9 @@ def _changes_row(delta: CallDelta, lead: GraphLead | None) -> ChangesRow:
     removed = sum(c.cls in REMOVED for c in delta.changes)
     apis = tuple(sorted({one_line(hit.api, 80) for c in delta.changes for hit in c.api}))
     meaning = one_line(lead.signals[0].meaning, 200) if lead and lead.signals else ''
-    callers = lead.blast.direct_callers if lead and lead.blast else None
+    callers = None if lead is None else delta.callers_listed_newer
+    if lead and lead.blast:
+        callers = lead.blast.direct_callers
     says = tuple(one_line(t, 60) for t in delta.ghidriff_diff_types)
     state = DELTA_STATE_TEXT[delta.state]
     parts = [name, meaning or 'no lead', f'added {added}', f'removed {removed}', state]
@@ -469,8 +471,8 @@ GRAPH_TIPS: dict[str, TipEntry] = {
                     'Deeper views show more context but get large quickly.', 'Reloads the neighbours.'),
     'graph.show_unresolved': ('Include names that could not be tied to a function record.',
                               'Imports and unnamed targets are real calls even without a record.', _VIEW_ONLY),
-    'graph.changed_only': ('Hide pairs whose stored calls did not change.',
-                           'Focuses the table on pairs with added or removed calls.', _VIEW_ONLY),
+    'graph.changed_only': ('Show only pairs with an added or a removed call.',
+                           'Pairs whose call change cannot be determined are hidden too.', _VIEW_ONLY),
     'graph.hide_noise': ('Hide pairs where only renumbered names or common helper calls changed.',
                          'Those changes rarely explain a behaviour change.', _VIEW_ONLY),
     'graph.follow': ('Follow the function selected in the main window.', 'Keeps this panel in step with your reading.',

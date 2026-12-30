@@ -234,7 +234,8 @@ def _paths(args, cancel) -> int:
         return _name(graph.nodes[graph.index[node_id]])
     for result in results:
         lines += [f'  {" -> ".join(names(n) for n in path)}' for path in result.paths]
-        lines.append(f'  {result.note}')
+        if result.paths or result.truncated or not count:  # else another target was reached
+            lines.append(f'  {result.note}')
     return _finish(args, partial, {'results': _dump(results)}, [NOTE], '\n'.join(lines), empty=count == 0)
 
 
