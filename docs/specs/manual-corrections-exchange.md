@@ -106,12 +106,17 @@ the project unchanged.
      relation review that an analyst set (the `needs-review` that normalization puts on the relations of an
      abstention group is no analyst state, section 9), a finding review other than `unreviewed`, or a stored
      analyst conclusion. A relation that an analyst accepted and that a correction of the document replaces is a
-     conflict too. `PT-CORR-CONFLICT` refuses the whole document and names each relation and finding with the
+     conflict too, also when the correction is about the same functions. `PT-CORR-CONFLICT` refuses the whole document and names each relation and finding with the
      stored and the document's value (the first 20, then a count): the earlier rule replaced the later decision of
      the analyst and only counted it.
    - `--replace-reviews` lets the document win, for a deliberate restore. A stored conclusion is still kept when the
      document's conclusion is empty, and a warning names it: an empty field erases nothing.
-   - The other way to import is a copy of the document without the conflicting entries of `review`.
+   - The other way to import is a copy of the document without the conflicting entries: those of `review`, or the
+     one of `corrections` when a correction replaces an accepted relation. The message says which.
+   - The same `needs-review` in the document is no statement of an analyst either. `corrections export
+     --include-review` writes states as they stand (section 9), so it cannot be told from a mark that nobody set.
+     For an abstention row of this project that an analyst accepted or rejected it changes nothing, also with
+     `--replace-reviews`; it is no conflict and counts as already present, and a warning names the relation.
    - The end of a review as rejected or needs-review on a relation that a correction replaces is no conflict,
      because correcting such a relation is what the review asks for. It is listed with the other changes. When the
      document also names a state for the corrected relation, the rule above compares the two states.

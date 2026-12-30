@@ -15,6 +15,10 @@ Exports never replace existing different files; choose a new filename. Identical
 - Keep what the project has: remove the named entries of `review` from a copy of the document and import the copy.
 - Restore what the document has: add `--replace-reviews`. Look at it with `--dry-run` first; the output lists every review with the old and the new value. A written conclusion stays when the document has none, and a warning says so.
 
+A relationship that you accepted is also refused when a correction of the document replaces it, even when the correction is about the same two functions. The message then says that a correction replaces it. The entry to remove is the one in `corrections`; with `--replace-reviews` the correction is applied and your acceptance ends.
+
+When the engine matches one function to several, PatchTrace marks each relationship needs-review itself. If you accepted or rejected such a relationship, needs-review in a document does not replace that, not even with `--replace-reviews`: a warning names the relationship. To set it back, use `patchtrace review match`.
+
 Finding reviews require the original stored identity and unchanged claim/evidence; independent analyses can share corrections but cannot inherit finding approval by similar text.
 
 Dry runs validate the whole document without saving or repairing interrupted jobs. Imports apply one transaction; repeated imports make no change. Documents and source/candidate snapshots are limited to 16MiB, with 64MiB cumulative planning work. Larger operations refuse without partial application. Cancellation before commit preserves the prior state; interruption after commit may leave the complete imported state. Undo restores the latest active manual correction or the record selected with `--annotation ID`.

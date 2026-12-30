@@ -877,6 +877,7 @@ def test_a_correction_that_takes_an_accepted_relation_apart_is_a_conflict(projec
     assert code == 2 and 'PT-CORR-CONFLICT' in err and tree(copy) == before
     assert ("relation read_item -> read_item: 'accepted' in this project, but a correction of the document "
             'replaces it') in err
+    assert 'the entry to remove is the one in `corrections`' in err  # the document has no `review` at all
     restore = 'corrections', 'import', copy, tmp_path / 'a.json', '--replace-reviews'
     code, envelope, _ = result(capsys, *restore)
     assert code == 0 and manual(copy) == manual(project)
@@ -913,6 +914,7 @@ def test_a_correction_of_the_same_functions(project, copy, tmp_path, capsys, sto
         assert (f'review of relation read_item -> read_item: {stored} -> unreviewed, a correction replaces '
                 'the relation') in out
     assert reviews(copy)[0] == (stored if refusal or in_document else 'unreviewed')
+    assert ('the one in `corrections`' in err) == (refusal.endswith('replaces it'))
 
 
 def test_many_conflicts_are_named_up_to_a_bound(project, copy, monkeypatch, tmp_path, capsys):

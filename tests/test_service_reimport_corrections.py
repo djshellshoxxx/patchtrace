@@ -545,3 +545,30 @@ def test_a_mark_of_normalization_is_not_a_conflict(abstained):
     service.review_match(group.id, 'needs-review')  # as normalization leaves it
     plan = exchange.plan_import(service, document)
     assert plan.matches.new == 1 and [c['replaces'] for c in plan.review_changes] == [False]
+
+
+@pytest.mark.parametrize('replace', [False, True])
+@pytest.mark.parametrize('decision', ['accepted', 'rejected'])
+def test_a_mark_of_normalization_in_the_document_is_no_statement_of_an_analyst(abstained, decision, replace):
+    service, _ = abstained
+    document = exchange.build_document(service.project, include_review=True)  # nobody has reviewed anything
+    assert {entry.status for entry in document.review.matches} == {'needs-review'}
+    group = next(m for m in service.project.matches if m.category == 'ambiguous')
+    service.review_match(group.id, decision)
+    plan = exchange.plan_import(service, document, replace_reviews=replace)
+    assert not plan.writes and plan.review_changes == []
+    kept = next(m for m in plan.candidate.matches if m.id == group.id)
+    [warning] = plan.warnings
+    name = (group.older + group.newer)[0].name
+    assert kept.review == decision and name in warning and f'{decision!r} was kept' in warning
+    assert not exchange.commit(service, plan)
+
+
+def test_a_decision_in_the_document_still_differs_from_another_decision_on_such_a_row(abstained):
+    service, _ = abstained
+    group = next(m for m in service.project.matches if m.category == 'ambiguous')
+    service.review_match(group.id, 'rejected')
+    document = exchange.build_document(service.project, include_review=True)
+    service.review_match(group.id, 'accepted')
+    with pytest.raises(exchange.ExchangeError, match='PT-CORR-CONFLICT'):
+        exchange.plan_import(service, document)

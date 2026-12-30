@@ -397,10 +397,13 @@ def _functions(match: FunctionMatch) -> tuple[frozenset[str], frozenset[str]]:
     return frozenset(f.id for f in match.older), frozenset(f.id for f in match.newer)
 
 
-def _apply_match_reviews(scratch, entries: list[ReviewedMatch], resolved, cancelled) -> Counts:
+def _apply_match_reviews(scratch, entries: list[ReviewedMatch], resolved, cancelled) -> tuple[Counts, list[str]]:
+    """The counts and a warning for each decision that stays because the document may hold only the mark of the
+    engine. An export writes states as they stand, so nobody can tell that mark from an analyst's."""
     relations = {_functions(match): match for match in scratch.project.matches}
     state = {match.id: match.review for match in scratch.project.matches}
     new = 0
+    kept = []
     seen = set()
     for number, (entry, (older, newer)) in enumerate(zip(entries, resolved, strict=True), 1):
         if cancelled():
@@ -413,11 +416,14 @@ def _apply_match_reviews(scratch, entries: list[ReviewedMatch], resolved, cancel
         if match is None:
             raise ExchangeError('PT-CORR-REVIEW', f'review of relation {number}: this project has no relation with '
                                 'exactly these functions')
-        if state[match.id] != entry.status:
+        if entry.status == 'needs-review' and is_abstention(match) and analyst_reviewed(match):
+            kept.append(f'relation {_relation_name(_relation_change(match, None, None))}: {match.review!r} was kept; '
+                        "the document has 'needs-review', which PatchTrace also sets itself on such a relation")
+        elif state[match.id] != entry.status:
             scratch.review_match(match.id, entry.status)
             state[match.id] = entry.status
             new += 1
-    return Counts(len(entries), new)
+    return Counts(len(entries), new), kept
 
 
 def _relation_changes(before: ComparisonProject, after: ComparisonProject) -> list[dict]:
@@ -507,10 +513,12 @@ def _refuse_conflicts(changes: list[dict]) -> None:
     named = '; '.join(_conflict_text(change) for change in conflicts[:MAX_NAMED_CONFLICTS])
     if len(conflicts) > MAX_NAMED_CONFLICTS:
         named += f'; and {len(conflicts) - MAX_NAMED_CONFLICTS} more'
+    where = (' (where a correction replaces the relation, the entry to remove is the one in `corrections`)'
+             if any(change.get('correction') for change in conflicts) else '')
     raise ExchangeError(
         'PT-CORR-CONFLICT', f'{len(conflicts)} review(s) of this project differ from the document: {named}. '
         'An import never replaces a review or a conclusion by itself, so nothing was imported: remove these '
-        'entries from a copy of the document, or import it with --replace-reviews')
+        f'entries from a copy of the document{where}, or import it with --replace-reviews')
 
 
 def _capacity(snapshot_bytes: int) -> int:
@@ -558,7 +566,10 @@ def plan_import(service, document: CorrectionsExchange, cancelled: Callable[[], 
     plan = ImportPlan(candidate=project, revision_before=project.revision, source_sha256=hashlib.sha256(source).hexdigest(), changes=changes, warnings=warnings,
                       corrections=Counts(len(changes), sum(change['action'] == 'apply' for change in changes)))
     if review is not None:
-        plan.matches = _apply_match_reviews(scratch, review.matches, reviewed, cancelled)
+        plan.matches, kept = _apply_match_reviews(scratch, review.matches, reviewed, cancelled)
+        plan.warnings += kept[:MAX_WARNINGS]
+        if len(kept) > MAX_WARNINGS:
+            plan.warnings.append(f'{len(kept) - MAX_WARNINGS} more reviews were kept in the same way')
         plan.findings, plan.review_changes = _apply_finding_reviews(scratch, review.findings, cancelled)
     plan.review_changes = _relation_changes(project, scratch.project) + plan.review_changes
     if not replace_reviews:
