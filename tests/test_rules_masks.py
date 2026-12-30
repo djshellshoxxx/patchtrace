@@ -229,8 +229,9 @@ def test_a_name_that_runs_out_of_its_section_is_no_plain_name(tmp_path):
     with VerifiedArtifactReader.open_path(tmp_path / 'cut.dll') as cut:
         tables = pt.PeTables.open(cut)
         assert [dll.name for dll in tables.overview.imports.dlls] == ['A.dll']
-        (slot,) = tables.import_slots().values()
-    assert not writable_import(*slot)
+        assert tables.import_slots() == {}                                 # the overview says that it was cut
+        (dll,) = tables.exact_imports().dlls
+    assert not writable_import(dll.name, *dll.functions)
 
 
 def test_import_slots_for_two_dlls_ordinals_and_the_unreadable(tmp_path):
