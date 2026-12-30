@@ -133,7 +133,9 @@ def compare(sources: Mapping[str, tuple[object, str]], images: Mapping[str, Imag
     from .anchors import attach_anchors, terms
     from .cues import CueContext
     from .delta import compute_delta
-    from .pairing import project_links
+    from .limits import NONE_U32
+    from .pairing import offsets_after_text, project_links
+    from .table import CONFIDENCE, ENCODINGS, TYPES, align_wide_overlaps
     tables, labels, notes = {}, {}, []
     for n, side in enumerate(('older', 'newer'), 1):
         check_cancelled(cancel)
@@ -142,7 +144,23 @@ def compare(sources: Mapping[str, tuple[object, str]], images: Mapping[str, Imag
         source, labels[side] = sources[side]
         tables[side] = table_from_source(source.load())
         check_cancelled(cancel)
-    found = project_links(root, project, tables, images, notes)
+    after_text = {}
+    for side, table in tables.items():
+        found_after = offsets_after_text(images[side], (
+            row.offset for row in table
+            if row.type == TYPES.index('static') and ENCODINGS[row.encoding] == 'UTF-16LE' and row.offset != NONE_U32
+            and CONFIDENCE[row.confidence] == 'verified-bytes'))
+        if found_after is not None:
+            after_text[side] = found_after
+        check_cancelled(cancel)
+    tables['older'], tables['newer'], trimmed = align_wide_overlaps(tables['older'], tables['newer'], after_text)
+    linking: list[str] = []
+    found = project_links(root, project, tables, images, linking, after_text=after_text)
+    if trimmed:
+        notes.append(f'{trimmed} wide strings were compared without their first letter, which is read as the end of '
+                     'the text stored before them: an ASCII string ends on that letter, or printable text is before '
+                     'it and the other build has the shorter string')
+    notes += linking
     check_cancelled(cancel)
     hints = terms(anchors)
     contexts = {}
@@ -154,8 +172,13 @@ def compare(sources: Mapping[str, tuple[object, str]], images: Mapping[str, Imag
                 if image.overview and image.overview.sections}
     check_cancelled(cancel)
     delta = compute_delta(tables['older'], tables['newer'], pairing=found.pairing, links=found.linked,
-                          contexts=contexts, sections=sections)
+                          contexts=contexts, sections=sections, after_text=after_text)
     check_cancelled(cancel)
-    delta = attach_anchors(delta, anchors)
+    edited = {change.edit.of for change in delta.changes if change.edit}
+    delta = attach_anchors(delta, anchors, older_texts={row.value_sha256.hex(): row.display for row in tables['older']
+                                                        if row.value_sha256.hex() in edited})
+    if anchors is not None:
+        notes.append('anchors are matched against the listed (changed or linked) strings only; other unchanged '
+                     'strings are not searched')
     check_cancelled(cancel)
     return Computed(delta, tables, labels, notes, found.reason)

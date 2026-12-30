@@ -270,6 +270,11 @@
       ],
       "title": "Linker Field"
     },
+    "no_relocations": {
+      "default": false,
+      "title": "No Relocations",
+      "type": "boolean"
+    },
     "os_field": {
       "anyOf": [
         {

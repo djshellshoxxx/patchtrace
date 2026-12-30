@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -780,3 +781,18 @@ def test_no_kev_network_file_hides_a_control_or_invisible_character():
         text = (ROOT / name).read_text(encoding='utf-8')
         odd = sorted({hex(ord(char)) for char in text if ord(char) > 126 or (ord(char) < 32 and char != '\n')})
         assert odd == [], (name, odd)
+
+
+def test_a_catalog_refused_for_a_future_release_time_is_not_called_older(world):
+    """Computer clock behind the catalog: the newer release is stored, not used, and the clock is named."""
+    today = world.now.date()
+    current, later = world.tmp_path / 'current.json', world.tmp_path / 'later.json'
+    for path, moment, version in ((current, world.now - timedelta(days=1), 'A'), (later, world.now + timedelta(days=30), 'B')):
+        path.write_bytes(render(document([entry(n) for n in range(1, 11)], catalogVersion=version,
+                                         dateReleased=moment.strftime('%Y-%m-%dT%H:%M:%SZ'))))
+    assert world.run('import', str(current)).code == 0
+    run = world.run('import', str(later))
+    assert run.result['outcome'] == 'kept-newer'
+    (warning,) = run.doc['warnings']
+    assert 'older' not in warning and 'newer one' not in warning
+    assert 'in the future' in warning and today.isoformat() in warning and 'clock' in warning

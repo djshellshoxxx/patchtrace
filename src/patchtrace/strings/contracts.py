@@ -165,6 +165,8 @@ class StringChange(_Strict):
     review_tier: int = Field(ge=1, le=7)
     reasons: tuple[Short, ...] = ()
     notes: tuple[Short, ...] = ()
+    # linked functions that `links` has no room for; `links` plus these is the complete set of both builds
+    unlisted_functions: tuple[FunctionRef, ...] = ()
     edit: EditRef | None = None
     lookalike_of: Sha256 | None = None
 

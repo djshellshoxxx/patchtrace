@@ -187,3 +187,18 @@ def test_a_project_without_both_artifacts_is_a_typed_input_error():
     with pytest.raises(StringsError) as raised:
         strings_cli._artifacts(Service)
     assert raised.value.code == 'PT-STR-INPUT'
+
+
+def test_list_text_says_how_many_rows_were_left_out(root, capsys):
+    code, out, _ = invoke(capsys, 'list', str(root), '--source', 'builtin', '--limit', '1')
+    total = document(invoke(capsys, 'list', str(root), '--source', 'builtin', '--limit', '1', '--json')[1])
+    total = total['result']['total']
+    assert code == 0 and total > 1
+    assert out.rstrip().splitlines()[-1] == f'Showing 1 of {total} changed strings; use --limit N for more.'
+    everything = invoke(capsys, 'list', str(root), '--source', 'builtin', '--limit', str(total))[1]
+    assert 'Showing' not in everything
+    try:
+        cli.main(['strings', 'list', '--help'])
+    except SystemExit:
+        pass
+    assert 'default 200' in capsys.readouterr().out

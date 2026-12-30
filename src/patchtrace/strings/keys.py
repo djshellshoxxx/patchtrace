@@ -4,7 +4,7 @@ from __future__ import annotations
 from ..enrichment.identity import domain_id
 
 TABLE_VERSION = 1
-DELTA_VERSION = 1
+DELTA_VERSION = 2
 TABLE_STAGE = 'strings-table'
 DELTA_STAGE = 'strings-delta'
 

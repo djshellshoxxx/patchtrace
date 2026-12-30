@@ -45,6 +45,8 @@ class StringRowVM:
     pair: str = ''                                      # how the first linked function is paired, in words
     function_cell: str = ''                             # the Function column: a name, or unknown with its reason
     open_target: tuple[str, Side] | None = None         # (function id, side) when exactly one function is meant
+    unlisted: int = 0                                   # linked functions that no listed link names
+    unlisted_note: str = ''
 
     @property
     def key(self) -> tuple[str, str]:
@@ -92,8 +94,24 @@ def _place(change: StringChange, side: Side) -> str:
     return _hex(observation.offsets or observation.rvas)
 
 
+def _refs(change: StringChange) -> list:
+    """Every linked function: those of the listed links, then those the listing has no room for."""
+    return [link.function for link in change.links] + list(change.unlisted_functions)
+
+
+def _named_link(change: StringChange):
+    """The link the sentence names: for an edit, a function that both builds' texts are linked to when there is one."""
+    named = [link for link in change.links if link.function.name or link.function.rva is not None]
+    if change.status == 'edited':
+        sides = {side: {r.match_id for r in _refs(change) if r.side == side and r.match_id} for side in ('older', 'newer')}
+        for link in named:
+            if link.function.match_id in sides['older'] & sides['newer']:
+                return link
+    return next(iter(named), None)
+
+
 def _function_name(change: StringChange) -> str:
-    for link in change.links:
+    for link in filter(None, (_named_link(change),)):
         function = link.function
         if function.name or function.rva is not None:
             label = display_text(function.name, 80) if function.name else f'0x{function.rva:X}'
@@ -102,7 +120,7 @@ def _function_name(change: StringChange) -> str:
 
 
 def _function_ids(change: StringChange) -> tuple[str, ...]:
-    ids = (i for link in change.links for i in (link.function.match_id, link.function.project_function_id) if i)
+    ids = (i for function in _refs(change) for i in (function.match_id, function.project_function_id) if i)
     return tuple(dict.fromkeys(ids))
 
 
@@ -110,17 +128,13 @@ PAIR_CELL = {**copy.PAIR_LABELS, 'unknown': 'pairing unknown'}
 NO_LINK = 'No supported function link'
 
 
-def _first_link(change: StringChange):
-    return next((link for link in change.links if link.function.name or link.function.rva is not None), None)
-
-
 def _function_cell(change: StringChange, function: str, unknown_reason: str | None) -> tuple[str, str]:
     """(pair words, Function column). A function that is linked keeps its name; otherwise the cell says unknown (no pairing
     could be built, with the reason) or that no supported link exists. Nothing here infers a function."""
-    link = _first_link(change)
+    link = _named_link(change)
     if link is None:
         return '', (f'Unknown: {display_text(unknown_reason, 120)}' if unknown_reason else NO_LINK)
-    more = len({_ref_key(item) for item in change.links}) - 1   # the two records of one match are one function
+    more = len({_ref_key(item) for item in _refs(change)}) - 1   # the two records of one match are one function
     tail = f' +{more} more' if more > 0 else ''
     if link.function.ambiguous:
         return 'ambiguous', function + tail
@@ -128,18 +142,26 @@ def _function_cell(change: StringChange, function: str, unknown_reason: str | No
     return pair, f'{function} ({pair}){tail}'
 
 
-def _ref_key(link) -> tuple:
-    function = link.function
+def _unlisted(change: StringChange) -> tuple[int, str]:
+    listed = {_ref_key(link.function) for link in change.links}
+    count = len({_ref_key(function) for function in change.unlisted_functions} - listed)
+    if not count:
+        return 0, ''
+    words = '1 more function is' if count == 1 else f'{count} more functions are'
+    return count, f'{words} linked to this string and not listed here; the function filter includes them.'
+
+
+def _ref_key(function) -> tuple:
     return function.match_id or function.project_function_id or function.name or function.rva
 
 
 def _open_target(change: StringChange, preferred: Side) -> tuple[str, Side] | None:
     """The one function a click may open: every link names an id, none is ambiguous, and they agree on one match (or on
     one function). Links that disagree open nothing; the first is never taken for the others."""
-    if not change.links or any(link.function.ambiguous for link in change.links):
+    functions = _refs(change)
+    if not functions or any(function.ambiguous for function in functions):
         return None
-    refs = [(link.function.project_function_id or link.function.match_id, link.function.side, link.function.match_id)
-            for link in change.links]
+    refs = [(f.project_function_id or f.match_id, f.side, f.match_id) for f in functions]
     if any(ref[0] is None for ref in refs):
         return None
     matches = {ref[2] for ref in refs}
@@ -156,9 +178,11 @@ def _types(change: StringChange) -> tuple[str, ...]:
 def _sentence(change: StringChange, function: str, kind: str) -> str:
     parts = [copy.CHANGE_LABELS[change.status][2:] + '.', f'{copy.TYPE_NOUNS[kind]}, {change.length} characters.']
     if function:
-        pair = next((copy.PAIR_LABELS[link.pair_status] for link in change.links if link.pair_status != 'unknown'),
-                    None)
-        parts.append(f'Function {function}' + (f', {pair}.' if pair else '.'))
+        link = _named_link(change)
+        pair = copy.PAIR_LABELS[link.pair_status] if link and link.pair_status != 'unknown' else None
+        only_side = {ref.side for ref in _refs(change)} if change.status == 'edited' else set()
+        use = f', linked to the {only_side.pop()} text only' if len(only_side) == 1 else ''
+        parts.append(f'Function {function}' + (f', {pair}' if pair else '') + use + '.')
     if change.cues:
         parts.append(f'{copy.CUE_LABELS[change.cues[0]]}' + (' with ' + copy.CUE_LABELS[change.cues[1]].lower()
                                                             if len(change.cues) > 1 else '') + '.')
@@ -190,6 +214,7 @@ def row_for(change: StringChange, source_of: dict[Side, str] | None = None, *,
     sides = tuple(s for s, o in (('older', change.older), ('newer', change.newer)) if o is not None) \
         or ('newer',)
     pair, function_cell = _function_cell(change, function, unknown_reason)
+    unlisted, note = _unlisted(change)
     return StringRowVM(
         id=change.id, value_sha256=change.value_sha256, status=change.status,
         change=copy.CHANGE_LABELS[change.status], text=text, length=change.length, type=', '.join(copy.TYPE_LABELS[t] for t in types), types=types,
@@ -198,7 +223,7 @@ def row_for(change: StringChange, source_of: dict[Side, str] | None = None, *,
         cue_text=', '.join(copy.CUE_LABELS[c] for c in change.cues), source=_source(change, source_of or {}),
         tier=change.review_tier, sentence=sentence, description=_description(change),
         tooltip=(sentence + ' ' + text)[:TOOLTIP_CHARS], sides=sides, pair=pair, function_cell=function_cell,
-        open_target=_open_target(change, sides[0]))
+        open_target=_open_target(change, sides[0]), unlisted=unlisted, unlisted_note=note)
 
 
 def build_rows(delta: StringsDelta, source_of: dict[Side, str] | None = None, *,

@@ -52,6 +52,17 @@ class SideResult:
     cancelled: bool = False
 
 
+def stored_die(tools, side: str, sha256: str):
+    """The newest produced Detect It Easy run of one side with its evidence; else the newest attempt on this file
+    that gave no result (failed, timed out and so on), so that it is not reported as never tried."""
+    found = tools.latest('diec', side)
+    if found:
+        return found
+    attempt = next((run for run in tools.runs('diec') if run.side == side and run.input_artifact_hash == sha256
+                    and run.status not in ('ok', 'none-found')), None)
+    return None if attempt is None else (attempt, None)
+
+
 def _fingerprint(artifact, root: Path, tools, cancel: threading.Event) -> SideResult:
     from ..artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
     from ..pe_overview import inspect_pe
@@ -74,9 +85,10 @@ def _fingerprint(artifact, root: Path, tools, cancel: threading.Event) -> SideRe
         result.cancelled = cancel.is_set()
         result.error = None if result.cancelled else 'PT-BUILD-INPUT'
         return result
-    found = tools.latest('diec', artifact.side)
+    found = stored_die(tools, artifact.side, artifact.sha256)
     run, evidence = found if found else (None, None)
-    if run is not None and (run.input_artifact_hash != artifact.sha256 or evidence is None):
+    if run is not None and (run.input_artifact_hash != artifact.sha256
+                            or evidence is None and run.status in ('ok', 'none-found')):
         run, evidence, result.stale = None, None, True
     try:
         result.fingerprint = build_fingerprint(artifact.sha256, artifact.side, pe=pe, hints=overview.packer_hints,

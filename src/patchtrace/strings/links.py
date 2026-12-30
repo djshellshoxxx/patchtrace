@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import hashlib
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from ..enrichment.identity import parse_address
 from ..intelligence.tools.common import ToolError, display_text, load_json_strict
@@ -20,7 +21,7 @@ from ..normalization import raw_orientation
 from . import clit
 from .contracts import FunctionRef, Side, StringLink, StringsError
 from .limits import MAX_CHANGE_LINKS, MAX_GHIDRIFF_STRINGS, NONE_U32
-from .table import ENCODINGS, TYPES, StringRow, StringTable
+from .table import ENCODINGS, TYPES, StringRow, StringTable, shortened, wide_overlaps
 
 MAX_RAW_BYTES = 100 * 1024 * 1024  # same bound as the Ghidriff raw loader
 MAX_CALLING = 64
@@ -31,6 +32,7 @@ _TIER_ORDER = {'L1': 1, 'L2': 2, 'L3': 3, 'L4': 4, 'L5': 5, 'L6': 6}
 _STATIC_TYPES = frozenset(TYPES.index(t) for t in ('static', 'language'))
 _FRAME_TYPES = frozenset(TYPES.index(t) for t in ('stack', 'tight'))
 _WIDE = ENCODINGS.index('UTF-16LE')
+_INTEREST = {'added': 0, 'removed': 0, 'modified': 1}
 
 LinkKey = tuple[str, bytes]  # (side, value sha256)
 
@@ -54,9 +56,46 @@ class GhidriffStrings:
 
 
 @dataclass(frozen=True)
+class SideCode:
+    """What one build's decompiled code holds: what a claim about the other build can be checked against."""
+    held: frozenset[tuple[bool, bytes]]  # (wide, value sha256) of every complete literal segment
+    prefixes: tuple[tuple[bool, str], ...]  # (wide, display text) where the decompiler cut a literal short
+    complete: frozenset[str]  # match ids whose records of this build all have code that was read completely
+    matched: frozenset[str]  # match ids that have a record in this build
+
+    def holds(self, wide: bool, value_sha256: bytes) -> bool:
+        return (wide, value_sha256) in self.held
+
+    def shows_no_use(self, match_ids: Iterable[str | None], wide: bool, display: str) -> bool:
+        """True when the code can say that the functions behind `match_ids` do not use `display` here: every one
+        is read completely, or has no counterpart in a build whose code was read. A cut literal that the text
+        starts with leaves it open."""
+        ids = set(match_ids)
+        if not ids or None in ids or self._cut_short(wide, display):
+            return False
+        return all(m in self.complete or (m not in self.matched and self.complete) for m in ids)
+
+    @cached_property
+    def _cuts(self) -> dict[bool, tuple[frozenset[str], tuple[int, ...]]]:
+        by_width = {wide: frozenset(p for w, p in self.prefixes if w == wide) for wide in (False, True)}
+        return {wide: (found, tuple(sorted({len(p) for p in found}))) for wide, found in by_width.items()}
+
+    def _cut_short(self, wide: bool, display: str) -> bool:
+        """True when `display` starts with a cut literal: one set lookup per distinct length, not one per literal."""
+        found, lengths = self._cuts[wide]
+        return any(display[:length] in found for length in lengths if length <= len(display))
+
+
+@dataclass(frozen=True)
 class LinkResult:
-    links: dict[LinkKey, tuple[StringLink, ...]]
+    links: dict[LinkKey, tuple[StringLink, ...]]  # at most `MAX_CHANGE_LINKS` each, for listing
     notes: tuple[str, ...] = ()
+    every: dict[LinkKey, tuple[StringLink, ...]] | None = None  # uncapped (None: `links` is complete)
+    code: dict[str, SideCode] | None = None  # by side; a side without function records is absent
+
+    def complete(self, key: LinkKey) -> tuple[StringLink, ...]:
+        """All links of one string: what pairing, ranking and filters read."""
+        return (self.links if self.every is None else self.every).get(key, ())
 
 
 def ghidriff_strings(raw: bytes, *, expected_raw_sha256: str, image_bases: Mapping[str, int],
@@ -157,7 +196,8 @@ class SideFunctions:
 
 def link_strings(tables: Mapping[str, StringTable], *, pairing: FunctionPairing,
                  functions: Mapping[str, SideFunctions], ghidra_group: str,
-                 ghidriff: GhidriffStrings | None = None) -> LinkResult:
+                 ghidriff: GhidriffStrings | None = None,
+                 after_text: Mapping[str, Collection[int]] | None = None) -> LinkResult:
     """Links per (side, value hash), strongest tier first, at most `MAX_CHANGE_LINKS` each.
 
     `ghidra_group` is the lineage group of the Ghidra run behind L1 and L4: both read that one run, so downstream
@@ -167,23 +207,59 @@ def link_strings(tables: Mapping[str, StringTable], *, pairing: FunctionPairing,
             raise StringsError('PT-STR-LINK', f'the {side} string table describes the {table.basis.side} build')
     found: dict[LinkKey, list[StringLink]] = {}
     notes: list[str] = list(ghidriff.notes) if ghidriff else []
+    code: dict[str, SideCode] = {}
     for side, table in tables.items():
         side_functions = functions.get(side)
         if ghidriff is not None and side_functions is not None:
             notes += _link_xrefs(side, table, side_functions, pairing, ghidriff, ghidra_group, found)
         if side_functions is not None:
-            notes += _link_literals(side, table, side_functions, pairing, ghidra_group, found)
+            stopped, code[side] = _link_literals(side, table, side_functions, pairing, ghidra_group, found,
+                                                 (after_text or {}).get(side, ()))
+            notes += stopped
             _link_frames(side, table, side_functions, pairing, found)
     capped = sum(1 for items in found.values() if len(set(items)) > MAX_CHANGE_LINKS)
     if capped:
-        notes.append(f'{capped} strings have more than {MAX_CHANGE_LINKS} links; the strongest are kept')
-    links = {key: tuple(sorted(set(items), key=_order)[:MAX_CHANGE_LINKS]) for key, items in found.items()}
-    return LinkResult(links, tuple(notes))
+        notes.append(f'{capped} strings have more than {MAX_CHANGE_LINKS} links; the strongest are listed')
+    every = {key: tuple(sorted(set(items), key=_order)) for key, items in found.items()}
+    links = {key: items[:MAX_CHANGE_LINKS] for key, items in every.items()}
+    return LinkResult(links, tuple(notes), every, code)
 
 
 def _order(link: StringLink) -> tuple:
     fn = link.function
     return (_TIER_ORDER[link.tier], fn.rva is None, fn.rva or 0, fn.name or '', link.line or 0, link.evidence_ref)
+
+
+def _side_function(ref: FunctionRef) -> tuple:
+    return ref.project_function_id or ref.name, ref.rva
+
+
+def display_links(older: Iterable[StringLink], newer: Iterable[StringLink],
+                  limit: int = MAX_CHANGE_LINKS) -> tuple[tuple[StringLink, ...], tuple[FunctionRef, ...]]:
+    """`(links to list, functions with no listed link)` of one change. One link per function comes first, both builds
+    share the room, and added or removed functions go before modified ones; further lines fill what is left."""
+    sides = [tuple(dict.fromkeys(items)) for items in (older, newer)]
+    if len(sides[0]) + len(sides[1]) <= limit:
+        return (*sides[0], *sides[1]), ()
+    firsts, extras = [], []
+    for items in sides:
+        best: dict[tuple, StringLink] = {}
+        for link in sorted(items, key=_order):
+            best.setdefault(_side_function(link.function), link)
+        chosen = {id(link) for link in best.values()}
+        firsts.append(sorted(best.values(), key=lambda link: (_INTEREST.get(link.pair_status, 2), _order(link))))
+        extras.append([link for link in items if id(link) not in chosen])
+    room = [min(len(found), limit // 2) for found in firsts]
+    for side in (0, 1):
+        room[side] += min(len(firsts[side]) - room[side], limit - sum(room))
+    spare = limit - sum(room)
+    shown: list[StringLink] = []
+    for side in (0, 1):
+        more = extras[side][:spare]
+        spare -= len(more)
+        shown += sorted([*firsts[side][:room[side]], *more], key=_order)
+    unlisted = tuple(link.function for side in (0, 1) for link in firsts[side][room[side]:])
+    return tuple(shown), unlisted
 
 
 def _ref(side: Side, record: FunctionRecord, functions: SideFunctions) -> FunctionRef:
@@ -305,14 +381,20 @@ class _Hit:
 
 
 def _link_literals(side: Side, table: StringTable, functions: SideFunctions, pairing: FunctionPairing, group: str,
-                   found: dict[LinkKey, list[StringLink]]) -> list[str]:
+                   found: dict[LinkKey, list[StringLink]], after_text: Collection[int]
+                   ) -> tuple[list[str], SideCode]:
+    complete: set[str] = set()
+    partial: set[str] = set()
     exact: dict[tuple[bool, bytes], list[_Hit]] = {}
     prefixes: list[tuple[bool, str, _Hit]] = []
     capped = []
     for record in functions.records:
+        match_id = functions.match_of.get(record.id)
         if not record.code:
+            partial.add(match_id)
             continue
         scan = clit.extract_literals(record.code)
+        (partial if scan.capped else complete).add(match_id)
         if scan.capped:
             capped.append(record.name[:MAX_NAME])
         for literal in scan.literals:
@@ -324,13 +406,26 @@ def _link_literals(side: Side, table: StringTable, functions: SideFunctions, pai
                     digest = hashlib.sha256(segment.text.encode('utf-8', 'surrogatepass')).digest()
                     exact.setdefault((literal.wide, digest), []).append(_Hit(record, literal.line, False))
     if exact:
+        trimmed = wide_overlaps(table)
+        values = {row.value_sha256 for row in table}
         for row in table:
-            for hit in exact.get((row.encoding == _WIDE, row.value_sha256), ()):
-                found.setdefault(_row_key(side, row), []).append(_literal_link(side, hit, 'exact', functions,
-                                                                               pairing, group))
+            hits = [(hit, 'exact') for hit in exact.get((row.encoding == _WIDE, row.value_sha256), ())]
+            if row.encoding == _WIDE and row.offset in trimmed:  # the literal is the value after that letter
+                hits += [(hit, 'contains') for hit in exact.get((True, trimmed[row.offset].value_sha256), ())]
+            elif row.encoding == _WIDE and not hits and row.type in _STATIC_TYPES and row.offset in after_text:
+                short = shortened(row)  # a text too short for a row can end on that letter
+                if short is not None and short.value_sha256 not in values:
+                    hits = [(hit, 'contains') for hit in exact.get((True, short.value_sha256), ())]
+            for hit, join in hits:
+                found.setdefault(_row_key(side, row), []).append(_literal_link(side, hit, join, functions, pairing,
+                                                                               group))
     if prefixes:
         _link_prefixes(side, table, prefixes, functions, pairing, group, found)
-    return [f'literal scan of {name} stopped at its limit' for name in capped]
+    holds = SideCode(
+        held=frozenset(exact),
+        prefixes=tuple((wide, display_text(text, limit=len(text) * 10 + 4)) for wide, text, _ in prefixes),
+        complete=frozenset(complete - partial - {None}), matched=frozenset((complete | partial) - {None}))
+    return [f'literal scan of {name} stopped at its limit' for name in capped], holds
 
 
 def _link_prefixes(side: Side, table: StringTable, prefixes: list, functions: SideFunctions,
@@ -381,4 +476,5 @@ def _link_frames(side: Side, table: StringTable, functions: SideFunctions, pairi
             evidence_ref=f'fn:0x{row.fn_rva:x}'))
 
 
-__all__ = ['GhidriffString', 'GhidriffStrings', 'LinkResult', 'SideFunctions', 'ghidriff_strings', 'link_strings']
+__all__ = ['GhidriffString', 'GhidriffStrings', 'LinkResult', 'SideCode', 'SideFunctions', 'display_links', 'ghidriff_strings',
+           'link_strings']

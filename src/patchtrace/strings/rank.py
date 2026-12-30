@@ -12,15 +12,26 @@ from collections.abc import Collection, Sequence
 from .contracts import Cue, StringChange, StringLink
 
 REASONS = ('pair-modified', 'pair-added', 'pair-removed', 'relocated', 'representation', 'lookalike', 'format-spec',
-           'emulation', 'noise', 'resource', 'api', 'not-established', 'other-difference')
+           'emulation', 'noise', 'resource', 'api', 'not-established', 'other-difference', 'inside-longer',
+           'first-letter')
 _WORDING = frozenset({'message', 'format', 'advisory-text'})
 _API_LIKE = frozenset({'api-name', 'dynamic-api', 'path', 'registry', 'url', 'guid', 'dll-name', 'advisory-api'})
 _OLDER_TEXT = frozenset({'message', 'format', 'path', 'registry'})
 
 
 def review_tier(status: str, cues: Collection[Cue], links: Sequence[StringLink], *, emulation: bool = False,
-                lookalike: bool = False, format_spec: bool = False) -> tuple[int, tuple[str, ...]]:
-    """`(tier, reasons)` for a change that is not an unchanged string. Reasons are ids from `REASONS`."""
+                lookalike: bool = False, format_spec: bool = False,
+                elsewhere: str | None = None) -> tuple[int, tuple[str, ...]]:
+    """`(tier, reasons)` for a change that is not an unchanged string. Reasons are ids from `REASONS`. `elsewhere`
+    (`inside-longer` or `first-letter`) says why the other build may hold the text; it is a reason at every tier."""
+    tier, reasons = _tier(status, cues, links, emulation, lookalike, format_spec)
+    if elsewhere and status != 'both':
+        reasons = (elsewhere, *(r for r in reasons if r != 'not-established'))
+    return tier, reasons
+
+
+def _tier(status: str, cues: Collection[Cue], links: Sequence[StringLink], emulation: bool, lookalike: bool,
+          format_spec: bool) -> tuple[int, tuple[str, ...]]:
     if status == 'both':
         return 7, ('relocated',)  # a moved string carries no reading priority; it is listed for its links
     pairs = {link.pair_status for link in links}
@@ -52,5 +63,6 @@ def review_tier(status: str, cues: Collection[Cue], links: Sequence[StringLink],
 
 def sort_key(change: StringChange) -> tuple:
     """Tier, then known function RVA first, then casefolded text, then id."""
-    rvas = [link.function.rva for link in change.links if link.function.rva is not None]
+    functions = [link.function for link in change.links] + list(change.unlisted_functions)
+    rvas = [function.rva for function in functions if function.rva is not None]
     return (change.review_tier, not rvas, min(rvas, default=0), change.display.casefold(), change.id)

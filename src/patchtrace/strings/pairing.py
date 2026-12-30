@@ -8,7 +8,7 @@ target is executed; nothing is fetched.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,9 +20,11 @@ NO_IMAGE = 'a build could not be parsed as a PE image'
 
 @dataclass
 class Image:
-    """One verified artifact: its PE layout (None when unparsable) and its overview."""
+    """One verified artifact: its PE layout (None when unparsable), its overview, and where its bytes are."""
     pe: object | None = None
     overview: object | None = None
+    path: Path | None = None
+    sha256: str = ''
 
 
 @dataclass(frozen=True)
@@ -46,14 +48,40 @@ def inspect_image(path: Path, sha256: str) -> Image:
     try:
         overview = inspect_pe(reader)
         try:
-            return Image(PeMap.from_reader(reader), overview)
+            return Image(PeMap.from_reader(reader), overview, path, sha256)
         except ToolError:
-            return Image(None, overview)
+            return Image(None, overview, path, sha256)
     finally:
         reader.close()
 
 
-def project_links(root: Path, project, tables: Mapping, images: Mapping[str, Image], notes: list[str]) -> LinkOutcome:
+def offsets_after_text(image: Image, offsets: Iterable[int]) -> frozenset[int] | None:
+    """The `offsets` whose preceding byte is printable (a string character of the scan); None when the image's bytes
+    are not available. Data reads only."""
+    from ..artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
+    if image.path is None:
+        return None
+    found, block, start = set(), b'', 0
+    try:
+        reader = VerifiedArtifactReader.open_path(image.path, image.sha256)
+        try:
+            for offset in sorted(set(offsets)):
+                before = offset - 1
+                if not 0 <= before < reader.size:
+                    continue
+                if not start <= before < start + len(block):
+                    block, start = reader.read(before, 1 << 20), before
+                if block[before - start] == 9 or 0x20 <= block[before - start] <= 0x7E:
+                    found.add(offset)
+        finally:
+            reader.close()
+    except ArtifactBytesError as exc:
+        raise StringsError('PT-STR-INPUT', f'the artifact cannot be read ({exc.code})') from None
+    return frozenset(found)
+
+
+def project_links(root: Path, project, tables: Mapping, images: Mapping[str, Image], notes: list[str],
+                  after_text: Mapping | None = None) -> LinkOutcome:
     """Pairing and function links when `project` has a completed analysis and both images parse, else none with the reason."""
     from ..intelligence.tools.normalize import FunctionPairing
     from ..nway.contracts import NwayError
@@ -78,7 +106,7 @@ def project_links(root: Path, project, tables: Mapping, images: Mapping[str, Ima
                                                   pes[side].size_of_image) for side in tables}
     try:
         return LinkOutcome(pairing, link_strings(tables, pairing=pairing, functions=functions,
-                                                 ghidra_group=f'ghidra:{run_id}'))
+                                                 ghidra_group=f'ghidra:{run_id}', after_text=after_text))
     except StringsError as exc:
         notes.append(f'function links unavailable: {exc.message}')
         return LinkOutcome(pairing, None, 'the function links could not be built')

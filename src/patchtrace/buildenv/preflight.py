@@ -129,12 +129,21 @@ def _one_sided_packing(older: BuildFingerprint, newer: BuildFingerprint,
     return []
 
 
+def _no_tool_result(older: BuildFingerprint, newer: BuildFingerprint) -> PreflightWarning:
+    """Why neither file has a Detect It Easy result: an attempt that gave none, a tool that is absent, or nothing
+    stored."""
+    states = {fp.side: fp.die.status for fp in (older, newer) if fp.die}
+    tried = ', '.join(f'{side} {status}' for side, status in states.items() if status not in ('absent', 'not-run'))
+    variant = 'tool-no-result' if tried else 'tool-unavailable' if 'absent' in states.values() else 'tool-not-run'
+    return _warning('tool-unavailable', 'both', 'notice', variant, ('diec',), 'build.tool_missing', name=tried)
+
+
 def _pair_warnings(older: BuildFingerprint, newer: BuildFingerprint, toolchain: ToolchainVerdict,
                    reasons: tuple[str, ...], toolchain_text: str,
                    basis: tuple[FactSource, ...]) -> list[PreflightWarning]:
     out: list[PreflightWarning] = []
     if not (older.die and older.die.produced()) and not (newer.die and newer.die.produced()):
-        out.append(_warning('tool-unavailable', 'both', 'notice', 'tool-unavailable', ('diec',), 'build.tool_missing'))
+        out.append(_no_tool_result(older, newer))
     if 'die-versions-differ' in reasons:
         out.append(_warning('stale-evidence', 'both', 'notice', 'stale-evidence', ('diec',), None))
     if 'sources-disagree' in reasons:

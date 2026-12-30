@@ -55,7 +55,8 @@ def register(sub, common, handlers: dict | None = None) -> None:
     ls.add_argument('--type', nargs='+', choices=TYPES, default=None, dest='types')
     ls.add_argument('--function', metavar='ID', help='a project function id, match id or function name')
     ls.add_argument('--cue', nargs='+', default=None, metavar='K')
-    ls.add_argument('--limit', type=_bounded(1, 50_000), default=DEFAULT_LIMIT, metavar='N')
+    ls.add_argument('--limit', type=_bounded(1, 50_000), default=DEFAULT_LIMIT, metavar='N',
+                    help=f'rows to print, in review order (default {DEFAULT_LIMIT})')
     delta = common(act.add_parser('delta', help='the whole strings-delta/1 document'))
     _project_options(delta)
     explain = common(act.add_parser('explain', help='links, reasons and provenance of one changed string'))
@@ -119,8 +120,8 @@ def _dump(change, reveal: dict[str, str] | None) -> dict:
 
 
 def _functions(change) -> set[str]:
-    return {x for link in change.links for x in (link.function.project_function_id, link.function.match_id,
-                                                 link.function.name) if x}
+    functions = [link.function for link in change.links] + list(change.unlisted_functions)
+    return {x for f in functions for x in (f.project_function_id, f.match_id, f.name) if x}
 
 
 def _keep(change, args) -> bool:
@@ -159,8 +160,11 @@ def _list(args, service, cancel) -> int:
     rows = [_dump(c, reveal) for c in computed.delta.changes if _keep(c, args)]
     result = {**_summary(computed), 'counts': computed.delta.counts, 'total': len(rows), 'changes': rows[:args.limit]}
     code, status = _exit(computed.delta, results=bool(rows))
-    _emit(args, 'strings list', status, result, computed.notes,
-          '\n'.join([*computed.delta.basis_notes, *(_line(r) for r in result['changes'])]))
+    lines = [*computed.delta.basis_notes, *(_line(r) for r in result['changes'])]
+    if len(result['changes']) < len(rows):
+        what = 'changed strings' if args.change == 'changed' else 'matching strings'
+        lines.append(f'Showing {len(result["changes"])} of {len(rows)} {what}; use --limit N for more.')
+    _emit(args, 'strings list', status, result, computed.notes, '\n'.join(lines))
     return code
 
 
@@ -190,9 +194,18 @@ def _explain(args, service, cancel) -> int:
     hits = [h.model_dump(mode='json') for h in computed.delta.anchors.hits if h.string_id == found.value_sha256]
     result = {'change': _dump(found, reveal), 'provenance': provenance, 'anchor_hits': hits, **_summary(computed)}
     _emit(args, 'strings explain', 'complete', result, computed.notes,
-          '\n'.join([_line(result['change']), *(f'reason: {r}' for r in found.reasons),
-                     *(f'link {k.tier} {k.pair_status} {k.function.name or k.function.rva}' for k in found.links)]))
+          '\n'.join(_explain_lines(result['change'], found)))
     return 0
+
+
+def _explain_lines(row: dict, change) -> list[str]:
+    lines = [_line(row), *(f'reason: {r}' for r in change.reasons), *(f'note: {n}' for n in change.notes),
+             *(f'link {k.function.side} {k.tier} {k.pair_status} {k.function.name or k.function.rva}'
+               for k in change.links)]
+    if change.unlisted_functions:
+        lines.append(f'{len(change.unlisted_functions)} more functions use this string without a listed link:')
+        lines += [f'function {f.side} {f.name or f.rva}' for f in change.unlisted_functions]
+    return lines
 
 
 def _scan(args, service, cancel) -> int:

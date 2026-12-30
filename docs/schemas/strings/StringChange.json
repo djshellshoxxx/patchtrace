@@ -395,6 +395,14 @@
       "title": "Status",
       "type": "string"
     },
+    "unlisted_functions": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/FunctionRef"
+      },
+      "title": "Unlisted Functions",
+      "type": "array"
+    },
     "value_sha256": {
       "pattern": "^[0-9a-f]{64}$",
       "title": "Value Sha256",

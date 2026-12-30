@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -170,9 +170,11 @@ class CallsPanel(QWidget):
 
     option_changed = Signal()
     action_requested = Signal(str)  # open, focus, back, copy, callsite, export_dot
+    escape_pressed = Signal()
 
     def __init__(self, announcer=None) -> None:
         super().__init__()
+        self.escape_cancels: Callable[[], bool] = lambda: False  # true while Escape has something to stop here
         self.setObjectName('graph.panel')
         self.side = self._combo('Side of the call view', 'graph.side', SIDES)
         self.direction = self._combo('Direction of calls', 'graph.direction', DIRECTIONS)
@@ -286,6 +288,23 @@ class CallsPanel(QWidget):
         root.addWidget(self.state, 1)
         self.setFocusProxy(self.changes)
 
+    def _takes_escape(self, event: QEvent) -> bool:
+        return event.key() == Qt.Key.Key_Escape and self.escape_cancels()
+
+    def event(self, event: QEvent) -> bool:
+        # A second Escape shortcut beside the window's "Cancel job" would be ambiguous and do nothing. Accepting
+        # the override only while a layout runs keeps the key here then, and leaves it to the job otherwise.
+        if event.type() == QEvent.Type.ShortcutOverride and self._takes_escape(event):
+            event.accept()
+            return True
+        return super().event(event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        if self._takes_escape(event):
+            self.escape_pressed.emit()
+        else:
+            super().keyPressEvent(event)
+
     def _combo(self, name: str, tip: str, items) -> QComboBox:
         combo = QComboBox()
         combo.setAccessibleName(name)
@@ -339,8 +358,8 @@ class CallsController(ControllerBase):
     def _wire(self) -> None:
         panel = self.panel
         panel.option_changed.connect(self._options_changed)
-        QShortcut(QKeySequence('Escape'), panel, activated=self.cancel).setContext(
-            Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        panel.escape_cancels = lambda: self.loading
+        panel.escape_pressed.connect(self.cancel)
         panel.action_requested.connect(self._action)
         panel.state.retry_requested.connect(self.reload)
         panel.state.refresh_requested.connect(self.reload)

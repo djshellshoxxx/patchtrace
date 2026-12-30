@@ -371,9 +371,20 @@ def downloading_text(host: str, received_mb: float, expected_mb: float) -> str:
     return f'Downloading from {host}... {received_mb:.1f} of about {expected_mb:.1f} MB'
 
 
-def mirror_older_text(downloaded_version: str, in_use_version: str) -> str:
-    return (f'The downloaded catalog ({downloaded_version}) is older than the one in use ({in_use_version}); the newer '
+def mirror_older_text(downloaded_version: str, in_use_version: str, origin: str = 'downloaded') -> str:
+    return (f'The {origin} catalog ({downloaded_version}) is older than the one in use ({in_use_version}); the newer '
             'one was kept.')
+
+
+def not_used_text(origin: str, meta: KevCatalogMeta, in_use: KevCatalogMeta, now: datetime) -> str:
+    """Why a stored catalog did not replace the one in use (``origin`` is downloaded or imported). The store keeps a
+    later release out only when its release time is more than a day after this computer's clock, so a later date
+    that lost is reported as that, never as older."""
+    if meta.date_released <= in_use.date_released:
+        return mirror_older_text(meta.catalog_version, in_use.catalog_version, origin)
+    return (f'The {origin} catalog ({meta.catalog_version}) has a release time ({meta.date_released[:10]}) that is in '
+            f"the future by this computer's clock ({now.date().isoformat()}), so the one in use "
+            f'({in_use.catalog_version}) was kept. Check the computer clock.')
 
 
 def kept_text(version: str | None, date_text: str | None) -> str:

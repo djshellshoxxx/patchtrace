@@ -87,10 +87,11 @@ def _cell(value: object) -> str:
 
 def _csv_row(record: dict) -> list[str]:
     links = record['links']
+    functions = [link['function'] for link in links] + record['unlisted_functions']
     values = (record['id'], record['status'], record['review_tier'], record['display'], record['length'],
               ' '.join(record['cues']), ' '.join(f'0x{o:x}' for o in (record['older'] or {}).get('offsets', ())),
               ' '.join(f'0x{o:x}' for o in (record['newer'] or {}).get('offsets', ())),
-              ' '.join(dict.fromkeys(f['function']['name'] for f in links if f['function']['name'])),
+              ' '.join(dict.fromkeys(f['name'] for f in functions if f['name'])),
               ' '.join(dict.fromkeys(f['lineage_group'] for f in links)), ' '.join(record['reasons']))
     return [_cell(v) for v in values]
 

@@ -400,3 +400,55 @@ def test_no_top_level_window_is_created(qtbot):
     select_change(qtbot, controller, 'DriverEntry')
     extra = [w for w in QApplication.topLevelWidgets() if w.isVisible() and w is not controller.panel]
     assert extra == []
+
+
+@pytest.mark.parametrize(('layout', 'job'), [(True, False), (False, True), (True, True)],
+                         ids=['layout', 'job', 'both'])
+def test_escape_in_the_calls_view_of_the_main_window(qtbot, tmp_path, layout, job):
+    """Real key events: Escape cancels a running layout first (WB2 section 8), else the running job."""
+    from PySide6.QtCore import QSettings, Qt
+    from PySide6.QtWidgets import QWidget
+
+    from patchtrace.ui import MainWindow
+
+    window = MainWindow(ProjectService.sample(tmp_path / 'sample'),
+                        QSettings(str(tmp_path / 'ui.ini'), QSettings.Format.IniFormat))
+    qtbot.addWidget(window)
+    window.show()
+    window.activateWindow()
+    controller = window.panels.show_panel('graph').controller
+    qtbot.waitUntil(lambda: not controller.loading, timeout=10000)
+    release = threading.Event()
+
+    def slow(*_args):
+        release.wait(10)
+        raise RuntimeError('released')
+
+    controller.loader = slow
+    try:
+        if layout:
+            controller.reload()
+        if job:
+            window.start_job('probe', lambda cancel, _event: cancel.wait(10), lambda _value: None)
+        focusable = [w for w in controller.panel.findChildren(QWidget) if w.isVisible() and w.isEnabled()
+                     and w.focusPolicy() & Qt.FocusPolicy.TabFocus]
+        target = focusable[0]
+        target.setFocus()
+        qtbot.waitUntil(target.hasFocus)
+
+        def cancelled() -> bool:
+            return window.worker is None or window.worker.cancel.is_set()
+
+        qtbot.keyClick(target, Qt.Key.Key_Escape)
+        assert not controller.loading
+        if job:
+            assert cancelled() is not layout
+        if layout and job:
+            qtbot.keyClick(target, Qt.Key.Key_Escape)
+            assert cancelled()
+    finally:
+        release.set()
+        if window.worker:
+            window.cancel_job()
+            qtbot.waitUntil(lambda: window.worker is None, timeout=5000)
+        window.close()

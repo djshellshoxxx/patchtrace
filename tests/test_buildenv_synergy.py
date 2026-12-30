@@ -92,7 +92,7 @@ def test_die_not_configured_tags_nothing_and_says_so(tmp_path):
     older, newer = pair_fingerprints(tmp_path, 'diec-toolchain')
     delta = compute_delta(older, newer)
     view = build_view(older, newer, delta)
-    assert view.state == 'B2' and 'not set up' in view.state_text
+    assert view.state == 'B2' and 'no Detect It Easy result' in view.state_text
     assert any(w.code == 'tool-unavailable' for w in delta.preflight)
     assert tag_rows(load_rows(), delta.toolchain) == {}
 

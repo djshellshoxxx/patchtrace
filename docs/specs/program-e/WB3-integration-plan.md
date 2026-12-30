@@ -346,6 +346,57 @@ Native Windows screen-reader acceptance remains separate.
 **Offscreen tests**: `QT_QPA_PLATFORM=offscreen`, the pytest-qt MainWindow fixture of `test_ui_engine_setup.py`; every state above; hostile strings; 100k-row `data()` call counters and a `tracemalloc` peak; thread join on dock close; tooltip audit; contrast test for any fill; 20 repeats in one session without abort.
 **Navigation**: Open function = `WindowPort.select_match(match_id)` plus a line reveal for L4; Open in hex needs `MainWindow.show_raw_offset(side, offset)` (A5). The raw view shares one page for both panes, so the caption says "Offset {offset} is in the {side} file; the other pane shows the same offset of its own file, which is a different place."
 
+### Accuracy of string claims (amendment, 2026-12-30)
+
+- **Complete function sets.** Edit pairing, review tier, reasons, sort order, the function filter (dock and
+  `--function`), search rows, the CSV `functions` column and Open function read every link of both builds.
+  Only the listing is capped: `StringChange.links` holds at most 8, one per function before further lines,
+  shared between the builds, added and removed functions first. The additive field `unlisted_functions`
+  (default empty) holds the functions that have no listed link, and the row and the delta notes say so.
+- **A string at the end of a longer one.** A linker may store a string as the tail of a longer one (lld-link
+  does by default), and the scan then finds no string of its own. This is decided before edit pairing, for a
+  static or language value that is otherwise only-older or only-newer and ends a longer string of the same
+  encoding in the other build. The decompiled literals of that other build decide where they can:
+  - its code holds the value (with or without a word boundary): `indeterminate`, and the row is never half of
+    an edit;
+  - its code is read completely for every function that uses the value here (or those functions have no
+    counterpart there), none holds it, and no cut literal leaves it open: the one-sided claim, its tier and
+    edit pairing stand;
+  - otherwise a tail with a space, or starting at a non-alphanumeric boundary, is `indeterminate`, and a tail
+    that only ends a longer name (`GetValue` in `TlsGetValue`) keeps its one-sided claim.
+  Boundaries are those of the characters, not of the escaped display: a tail just after or starting with an
+  escaped TAB or other escaped character (`Enabled` after a TAB) starts at a boundary, and the letters of an
+  escape are not text a tail can start in. A TAB and a typed backslash with a `t` are different texts. In a text
+  that has both, a typed backslash that looks like an escape cannot always be told apart: the text then counts
+  as either, and as a boundary.
+  A boundary tail, a held value or a tail of a longer name has reason `inside-longer` and a note at every tier,
+  the noise and resource tiers included. The note of a tail of a longer name says "the end of a longer word", and
+  anchors do not count such a row for the other build; they count both builds for the other two. An edited row
+  keeps the reason of either half and says which text ("the older text of this edit" or "the newer") the other
+  build holds; anchors match each build's own text there. A function the analysis lists no record for (an
+  unchanged one) cannot be checked. A longer string beyond the 256-character display is not seen.
+- **Look-alikes and edits.** A difference of letter case alone is not a look-alike; it is an ordinary edit and
+  pairs only inside a matched function. Two values that are both linked and share no matched function are
+  never paired, look-alike or not. `%%` is not a format specifier.
+- **Wide string behind an ASCII string.** The last letter and NUL of an ASCII string also read as the first
+  wide character of a directly following UTF-16LE string (FLOSS and GNU strings read it so, and the scan keeps
+  that parity). For one comparison such a row is read without that character only when the bytes show the
+  overlap: an ASCII row ends on that letter, or (a text of 1 to 3 letters has no row) the byte before the wide
+  row is printable and the other build has the shorter text. The ASCII row is proof on its own, so a changed
+  wide string is shown without the letter too (unless the shorter text is below the minimum length). A literal
+  in the decompiled code never removes or replaces a row: code that uses a text does not show that a longer
+  row is not a string of its own (option tables). Only the overlapped occurrence is read so; a count of the
+  strings is noted. A function links to the reading without the letter (join `contains`) only on the same
+  byte evidence, never on the literal alone (a linker can store one wide string as the tail of another).
+  Where the two builds agree only without the first letter, the rows are `indeterminate` with reason
+  `first-letter` and are not paired as an edit, unless no printable byte is before the row and its build also
+  holds the shorter text on a row of its own (resource strings are stored with a length, so they are never
+  read this way). Stored evidence and `strings scan` are unchanged.
+- **Anchors.** Each build's own text is matched (the older text of an edited row too), `presence_older` and
+  `presence_newer` say which matched, and only links of those builds are carried. Only listed (changed or
+  linked) strings are searched, and the result notes say that unchanged ones are not.
+- Deltas are recomputed and never stored; `DELTA_VERSION` is 2.
+
 ## 9. Slice plan (each merges alone; exclusive files; no Opus: no demonstrated hard blocker, and the security-sensitive process code already exists)
 | slice | scope and exclusive files | needs | tier and why | size | gate | fallback |
 |---|---|---|---|---|---|---|
