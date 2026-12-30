@@ -202,6 +202,8 @@ def _changed_places(switched: Mapping[Voter, Set[Voter]]) -> set[int]:
 
 class _Told(NamedTuple):
     """The look-alikes of one masked body, told apart by what they refer to (`TargetMap._refers_to`)."""
+    olds: Set[frozenset]                    # what they refer to in the older image
+    news: Set[frozenset]
     pairs: dict[frozenset, Voter]           # the identified ones: exactly one in each image refers to this
     in_order: bool                          # those stand in the same order in both images
 
@@ -654,11 +656,15 @@ class TargetMap:
 
     def names_tell_apart(self, t: int, u: int, voter: Voter | None) -> bool:
         """Whether what two look-alikes refer to says that a call that went from t to u reaches another
-        function now. Both must be identified: exactly one look-alike of each image refers to what it does.
-        But the images are the same when nobody touched the call and the look-alikes were edited instead. This
-        therefore decides only when the identified look-alikes stand in the same order in both images, and t
-        and u not at the same place among their look-alikes, or when more of the other callers agree with
-        this than went from t to u like this call."""
+        function now. One of them at least must be identified: exactly one look-alike of each image refers to
+        what it does. So must the other one, unless it was added or removed: no look-alike of the opposite
+        image refers to what it does. But the images are the same when nobody touched the call and the
+        look-alikes were edited instead. This therefore decides only
+        * when the identified look-alikes stand in the same order in both images, and t and u not at the same
+          place among their look-alikes; where one of the two was added or removed, the other callers must not
+          say otherwise;
+        * or, when both are identified, when the other callers say so.
+        They say so when more of them agree with what is identified than went from t to u like this call."""
         if not self._same_h1(t, u):
             return False
         fo, fn = self._function('older', t), self._function('newer', u)
@@ -670,9 +676,11 @@ class TargetMap:
         moved = told.in_order and (bisect_left(self._look_alikes_of('older', h1), fo)
                                    != bisect_left(self._look_alikes_of('newer', h1), fn))
         kept, came = told.pairs.get(old), told.pairs.get(new)          # what t became, and what u was
-        if not kept or not came:
+        if kept and came:
+            return moved or self._more_went({kept, came}, {(t, u), (came[0], kept[1])}, voter) > 0
+        if not moved or not kept and (not came or old in told.news) or not came and new in told.olds:
             return False
-        return moved or self._more_went({kept, came}, {(t, u), (came[0], kept[1])}, voter) > 0
+        return self._more_went({kept or came}, {(t, u)}, voter) >= 0
 
     def _remember_call(self, t: int, u: int, caller: Voter) -> None:
         if caller not in self._derived:
@@ -730,7 +738,7 @@ class TargetMap:
             pairs = {key: (rvas[0], news[key][0]) for key, rvas in olds.items()
                      if key and len(rvas) == 1 and len(news.get(key, ())) == 1}
             moved = [u for _t, u in sorted(pairs.values())]
-            self._told[h1] = _Told(pairs, moved == sorted(moved))
+            self._told[h1] = _Told(olds.keys(), news.keys(), pairs, moved == sorted(moved))
         return self._told[h1]
 
     def _names_of_look_alikes(self, side: str, h1: int | None) -> dict[frozenset, list[int]]:

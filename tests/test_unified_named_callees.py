@@ -68,17 +68,22 @@ def wrapper(rva, key, sym, by='import'):
                     name=f'FUN_{BASE + rva:x}', name_src='DEFAULT', sym=sym)
 
 
-def image(callers, wrappers, code=0, by='import'):
+def image(callers, wrappers, code=0, by='import', jumps=False):
     """`callers`: what each of them calls, by the name of the wrapper; `wrappers`: (name, what it names) in
-    address order. Two more functions use the global."""
+    address order. Two more functions use the global. `jumps`: every wrapper is called through a jump, as in a
+    debug build."""
     called, named = helpers(by, code)
-    sym = {name: CODE + code + STEP * i for i, (name, _key) in enumerate(wrappers)}
+    sym = bodies = {name: CODE + code + STEP * i for i, (name, _key) in enumerate(wrappers)}
+    if jumps:
+        sym = {name: 0x1b00 + code + 0x10 * i for i, name in enumerate(bodies)}
+        called += [function(sym[name], [('tail_call', at)], name=f'FUN_{BASE + sym[name]:x}',
+                            name_src='DEFAULT', kind='thunk', thunk_target=at) for name, at in bodies.items()]
     out = [function(0x1000 + STEP * i, [
         ('mov_ri', 'EAX', 1), ('cmp_ri', 'ECX', 6 + i), ('jcc', 'A', 'd'), *(('call', name) for name in names),
         ('label', 'd'), ('mov_rr', 'EDX', 'EAX'), ('ret',)], name=f'load_{i}', sym=sym) for i, names in enumerate(callers)]
     for i, items in enumerate(([('store_g', 'ready', 'ECX')], [('load_g', 'EDX', 'ready'), ('inc', 'EDX')])):
         out.append(function(0x1500 + STEP * i, [*items, ('ret',)], name=f'uses_{i}', sym=named))
-    return [*out, *(wrapper(sym[name], key, named, by) for name, key in wrappers), *called], sym
+    return [*out, *(wrapper(bodies[name], key, named, by) for name, key in wrappers), *called], sym
 
 
 @pytest.fixture
@@ -146,6 +151,34 @@ def test_a_call_that_was_switched_to_the_other_wrapper_is_shown(said, case, code
     crosswise = {'text': 'name', 'name': 'text'}
     assert pairs == {'text': 'text', 'name': 'name'} or by in LOOSE and pairs == crosswise
     assert found == [[('callee', 'text', 'name')] if i in switched else [] for i in range(len(callers))]
+
+
+@pytest.mark.parametrize('by, code, jumps', [
+    ('import', 0, False), ('import', MOVED, True), ('string', MOVED, False), ('function', MOVED, False)])
+@pytest.mark.parametrize('callers, after, wrappers, shown', [
+    (['text', 'text', 'name'], ['text', 'copy', 'name'], [*TWO, FOUR[2]], [1]),
+    (['text', 'text', 'name'], ['text', 'copy', 'name'], [TWO[0], FOUR[2], TWO[1]], [1]),
+    (['text', 'name'], ['copy', 'name'], [*TWO, FOUR[2]], [0]),
+    (['text', 'text', 'text', 'name'], ['copy', 'copy', 'text', 'name'], [*TWO, FOUR[2]], [0, 1]),
+    (['text', 'text', 'name'], ['text', 'copy', 'name'], [FOUR[2], *TWO], []),
+], ids=['behind-all', 'between', 'the-only-caller', 'two-of-three', 'at-the-place-of-the-other'])
+def test_a_call_that_was_switched_to_an_added_wrapper_is_shown(
+        said, callers, after, wrappers, shown, code, by, jumps):
+    """The mirrored comparison is the call that left a wrapper which was then removed. When the added wrapper
+    stands where the other one stood, that one may as well be the edited one."""
+    found, _pairs = said(image([[name] for name in callers], TWO, by=by, jumps=jumps),
+                         image([[name] for name in after], wrappers, code, by, jumps))
+    assert found == [[('callee', 'text', 'copy')] if i in shown else [] for i in range(len(callers))]
+
+
+@pytest.mark.parametrize('by, code', KINDS)
+def test_the_callers_say_nothing_when_an_added_wrapper_took_over_what_theirs_named(said, code, by):
+    """Nobody touched the callers: `text` was edited, and a new wrapper in front of it names now what it
+    named. That all its callers would have been switched in the same way speaks against a switched call."""
+    callers = [['text'], ['text'], ['name']]
+    wrappers = [('added', 'Text'), ('text', 'Copy'), TWO[1]]
+    found, _pairs = said(image(callers, TWO, by=by), image(callers, wrappers, code, by))
+    assert found == [[], [], []]
 
 
 @pytest.mark.parametrize('code', [0, MOVED])
@@ -239,6 +272,40 @@ def named(rva, *names):
 def calling(rva, *targets, h1=None, **more):
     return {'rva': rva, 'h1': h1 or rva, 'h0': rva, 'kind': 0, **more,
             'refs': [RefRow(i, 0, 'code', target, None) for i, target in enumerate(targets)]}
+
+
+@pytest.mark.parametrize('jump', [False, True])
+@pytest.mark.parametrize('others, apart', [
+    ([], True), (['went'], False), (['went', 'stayed'], True), (['went', 'went', 'stayed'], False)])
+def test_the_other_callers_can_contradict_an_added_look_alike_also_through_jumps(others, apart, jump):
+    """What the look-alike at 0x5000 named, the one at 0x5040 names now, and nothing named before what the one
+    at 0x5080 does. Callers that all went from the first one to the last one could all be untouched: it was
+    edited then."""
+    before, went, stayed = (0x4000, 0x4010, 0x4020) if jump else (0x5000, 0x5080, 0x5040)
+    jumps = [[(0x4000, 0x5000)], [(0x4010, 0x5080), (0x4020, 0x5040)]] if jump else [[], []]
+    rows = [[named(0x5000, 'a'), named(0x5040, 'b')],
+            [named(0x5000, 'x'), named(0x5040, 'a'), named(0x5080, 'c')]]
+    callers = [0x1000 + 0x40 * i for i in range(1 + len(others))]
+    for side, leads in zip(rows, jumps, strict=True):
+        side += [calling(at, target, h1=9, kind=1, thunk_target=target) for at, target in leads]
+    for at, how in zip(callers, ['went', *others], strict=True):
+        rows[0].append(calling(at, before))
+        rows[1].append(calling(at, went if how == 'went' else stayed))
+    targets = TargetMap(*map(reader, rows), [(at, at) for at in callers])
+    assert targets.names_tell_apart(0x5000, 0x5080, (callers[0], callers[0])) == apart
+
+
+@pytest.mark.parametrize('alike', [False, True])
+def test_a_caller_that_is_a_look_alike_itself_does_not_speak_for_a_switched_call(alike):
+    """Its own pair is not certain. The world is the one above: one other caller went and one stayed."""
+    rows = [[named(0x5000, 'a'), named(0x5040, 'b')],
+            [named(0x5000, 'x'), named(0x5040, 'a'), named(0x5080, 'c')]]
+    for side, went, stayed in zip(rows, (0x5000, 0x5080), (0x5000, 0x5040), strict=True):
+        side += [calling(0x1000, went), calling(0x1040, went), calling(0x1080, stayed, h1=50),
+                 calling(0x10c0, h1=50 if alike else 51)]
+    targets = TargetMap(*map(reader, rows), [(at, at) for at in (0x1000, 0x1040, 0x1080)],
+                        call_pairs={(0x1080, 0x1080): None} if alike else {})
+    assert targets.names_tell_apart(0x5000, 0x5080, (0x1000, 0x1000)) != alike
 
 
 @pytest.mark.parametrize('called, apart', [
