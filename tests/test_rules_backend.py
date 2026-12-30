@@ -223,7 +223,9 @@ def test_a_build_that_is_not_the_recorded_file_is_stale_for_both_directions(worl
 def test_a_missing_build_is_stale_also_when_a_unified_result_is_stored(world):
     world.accept('log')
     run_unified(world.service, UnifiedOptions(isolate=False))
-    (world.root / world.project.artifacts[0].relative_path).unlink()
+    path = world.root / world.project.artifacts[0].relative_path
+    os.chmod(path, 0o600)  # Windows refuses to delete a read-only file
+    path.unlink()
     assert refusal(live.LiveBackend().load, world.service, world.ids['log']) == ('PT-RULE-STALE', 'build-missing')
 
 

@@ -22,7 +22,7 @@ import tempfile
 import unicodedata
 import weakref
 from collections.abc import Callable
-from contextlib import AbstractContextManager, closing, nullcontext
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -113,6 +113,17 @@ def strict_json(text: str) -> dict:
         raise ValueError('PT-SCHEMA: JSON contains an unpaired surrogate escape') from exc
     except RecursionError as exc:
         raise ValueError('PT-SCHEMA: JSON nesting limit exceeded') from exc
+
+
+@contextmanager
+def _writable():
+    """pydantic writes 255 levels, on Windows 99, and calls anything deeper a circular reference. Say what it is."""
+    try:
+        yield
+    except ValueError as exc:
+        if isinstance(exc, ValidationError) or 'Circular reference' not in str(exc):
+            raise
+        raise ValueError('PT-SCHEMA: JSON nesting exceeds what this system can write; prior snapshot retained') from None
 
 
 def validate_project(project: ComparisonProject) -> ComparisonProject:
@@ -695,13 +706,14 @@ class ProjectStore:
 
     def save(self, project: ComparisonProject, *, checkpoint: ReadCheckpoint | None = None) -> ComparisonProject:
         self._check_open()
-        with gc_paused():  # it builds every record anew; half of the time went into full collections
+        with gc_paused(), _writable():  # it builds every record anew; half of the time went into full collections
             validated = validate_project(project)
         options = {} if checkpoint is None else {'checkpoint': checkpoint}
         if checkpoint is not None:
             checkpoint(0)
         self._verify_files(validated, **options)
-        payload = validated.model_dump_json()
+        with _writable():
+            payload = validated.model_dump_json()
         if len(payload.encode()) > MAX_SNAPSHOT_BYTES:
             raise ValueError('PT-STORAGE: project snapshot exceeds 256 MiB')
         self._assert_reloadable(payload, validated)

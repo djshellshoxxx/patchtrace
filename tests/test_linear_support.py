@@ -26,3 +26,11 @@ def test_only_linear_work_passes_above_the_limit(monkeypatch, seconds, fine):
     else:
         with pytest.raises(AssertionError, match='case'):
             assert_linear(run, 'x'.__mul__, 1000, 3.0, 'case')
+
+
+@pytest.mark.parametrize(('seconds', 'lengths'), [(0.1, [250]), (0.2, [250, 1000])])
+def test_the_long_run_is_left_out_only_when_quadratic_work_would_pass_too(monkeypatch, seconds, lengths):
+    ran = []
+    run = costs(monkeypatch, lambda n: ran.append(n) or seconds)
+    assert_linear(run, 'x'.__mul__, 1000, 3.0, 'case')
+    assert ran == lengths

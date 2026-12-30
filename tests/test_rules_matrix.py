@@ -364,8 +364,11 @@ def test_what_a_folder_holds_beside_files_is_counted_and_an_empty_one_is_said(wo
     assert matrix.gather(world.pair, world.anchors, clean_dir=tree) == (chosen.entries, chosen.notes)
 
 
-def test_a_file_that_ends_the_run_is_named_without_its_folder(world, tmp_path):
-    big = world.clean / 'bi\x1bg.dll'
+@pytest.mark.parametrize('hostile', ['\x1b', '\u202e'])
+def test_a_file_that_ends_the_run_is_named_without_its_folder(world, tmp_path, hostile):
+    if os.name == 'nt' and hostile < ' ':
+        pytest.skip('Windows has no file names with control characters')
+    big = world.clean / f'bi{hostile}g.dll'
     big.write_bytes(b'x' * 5000)
     for kw, reason, name in (({'clean_dir': world.clean, 'limits': RuleLimits(file_bytes=4096)}, 'too-large',
                               None),
@@ -376,8 +379,8 @@ def test_a_file_that_ends_the_run_is_named_without_its_folder(world, tmp_path):
         with pytest.raises(RuleError) as caught:
             matrix.gather(world.pair, {}, **kw)
         assert (caught.value.code, caught.value.reason) == ('PT-RULE-INPUT', reason)
-        assert str(tmp_path) not in str(caught.value) and '\x1b' not in str(caught.value)
-        assert '/' not in caught.value.message
+        assert str(tmp_path) not in str(caught.value) and hostile not in str(caught.value)
+        assert not {'/', '\\'} & set(caught.value.message)
         assert name is None or caught.value.message.endswith(f': {name}')
 
 

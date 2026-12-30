@@ -60,7 +60,18 @@ def _collect_qt_garbage(request):
     collected while a later test's worker thread ran). Collect at each Qt test's end, when no worker is live."""
     yield
     if 'qtbot' in request.fixturenames:
+        _let_go_of_held_keys()
         gc.collect()
+
+
+def _let_go_of_held_keys():
+    """`QTest.keyClick(widget, key, Ctrl)` leaves Ctrl down for every later test of the process, and Qt reads it."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWidget
+    if QGuiApplication.keyboardModifiers() != Qt.KeyboardModifier.NoModifier:
+        QTest.keyRelease(QWidget(), Qt.Key.Key_Control)
 
 
 def pytest_collection_finish():

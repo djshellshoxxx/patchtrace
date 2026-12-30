@@ -274,6 +274,7 @@ def test_addresses_and_prose_stay(text):
     ('in C:\\\u201cQcase\u201d Qacme\\x.dll now', f'in {MARKER} now'), ('/c,Qcase/x', MARKER),
     ('f=%2Fhome%2FQmary%2Fx&y=1', f'f={MARKER}'), ('see %5C%5CQsrv%5CQshare ok', f'see {MARKER} ok'),
     ('/c;Qacme', MARKER), ('cl /fo:Qcase a.c', f'cl {MARKER} a.c'),
+    (r'see C:Qann Qmary\x now', f'see {MARKER} now'), (r'see C:Qann Qmary\\x now', f'see {MARKER} now'),
     (r'built in C:\Qcase\ and moved', f'built in {MARKER} and moved'),
     # Stated: a quote, `<`, `>`, `|` or the next address ends the search for the last separator.
     ('/home/Qann "Qacme" Qsmith/x.dll now', f'{MARKER} "Qacme" Qsmith/x.dll now'),
@@ -514,7 +515,8 @@ def escaped(text: str, times: int) -> str:
 @pytest.mark.parametrize('times', [1, 2, 3], ids=['escaped-once', 'escaped-twice', 'escaped-three-times'])
 def test_a_path_on_the_line_behind_a_key_is_removed(path, times):
     for key in (r'HKLM\Qx', r'reads HKCU\Software\Windows NT\Qx', 'HKLM\\Qa\n\\Registry\\Machine\\Qx',
-                'HKLM\\Qa\r\nHKCU\\Qx', 'cd HKLM', 'HKCU:\nx', 'HKLM\\Qa\nHKCU:'):
+                'HKLM\\Qa\r\nHKCU\\Qx', 'cd HKLM', 'HKCU:\nx', 'HKLM\\Qa\nHKCU:',
+                "'HKLM\\\\Qx'", "'HKLM\\\\\\\\Qx'", "'HKLM\\\\Qa'\nHKCU\\Qx"):  # as `repr` writes it
         # Stated: `HKLM.` is no key.
         for line in ('\n', '\r\n', '\n\n', '\t', '\n\t', '.\n')[:5 if key[-4:] in ('HKLM', 'KCU:') else 6]:
             begin, end = escaped(f'{key}{line}QEND', times).split('QEND')
@@ -526,6 +528,23 @@ def test_a_path_on_the_line_behind_a_key_is_removed(path, times):
             assert leaks(redact_paths(text)) == leaks(redact_paths(text, strict=True)) == leaks(begin)
 
 
+@pytest.mark.parametrize('path', [
+    '/srv/Qann Qmary/x', '//Qsrv/Qann Qmary/x', '~/Qann Qmary/x', '~Qmary/Qann Qmary/x', '$HOME/Qann Qmary/x',
+    '$env:TEMP\\Qann Qmary\\x', '../Qann Qmary/x', '..\\Qann Qmary\\x', '..\\Qa\\Qann Qmary\\x', '.\\Qann Qmary\\x',
+    '\\\\Qsrv\\Qann Qmary\\x', '\\Users\\Qann Qmary\\x', 'C:\\Qann Qmary\\x', '%TEMP%\\Qann Qmary\\x'])
+def test_a_path_behind_a_line_break_goes_however_often_key_break_and_path_were_escaped(path):
+    """`HKLM\\Software\\n/srv/x`: this key does not tell what `\\n` is, so it can be a line break."""
+    def literal(text: str, times: int) -> str:
+        return text if times == 0 else literal(json.dumps(text)[1:-1], times - 1)
+    for key, line, times in itertools.product(range(4), (1, 2), range(3)):
+        for name in ('HKLM\\Software\\Qx', "'HKLM\\Software\\Qx'", 'HKLM\\Qx.', '\\Registry\\Machine\\Qx'):
+            begin = f'reads {literal(name, key)}'
+            text = begin + literal('\n', line) + literal(f'{path} now', times)
+            for strict in (False, True):
+                written = redact_paths(text, strict=strict)
+                assert leaks(written) == [] and (written.startswith(begin) or name[0] == '\\'), (text, written)
+
+
 @pytest.mark.parametrize('times', [1, 2], ids=['escaped-once', 'escaped-twice'])
 @pytest.mark.parametrize('word', [
     '$items', '$_', '${items}', '$(items)', '$env:TEMP', '%PATH%', '%PATH%%TEMP%', '!items!', '~', '~adm',
@@ -535,13 +554,27 @@ def test_a_path_on_the_line_behind_a_key_is_removed(path, times):
 def test_a_root_or_a_word_alone_on_the_line_behind_a_key_stays(word, times):
     """`$items\\nThe` of JSON: this backslash starts the next line break and separates no folder."""
     for key in ('HKLM\\Software\\Qx', 'HKLM\\Qx\\', 'HKLM\\Qa\n\\Registry\\Machine\\Qx', 'HKLM', 'HKCU:',
-                'HKLM\\Qa\nHKEY_USERS'):
+                'HKLM\\Qa\nHKEY_USERS', "'HKLM\\\\Software\\\\Qx'"):
         for line in ('\n', '\r\n'):
             for after in ('The next line checks the read/write access', 'the and/or check',
                           '\ttemp and/or new',
                           'HKCU\\Software\\Qy is new and/or old', ''):
                 text = escaped(f'uses {key}{line}{word}{line}{after}', times)
                 assert redact_paths(text) == text and redact_paths(text, strict=True) == text
+
+
+@pytest.mark.parametrize('times', [1, 2], ids=['escaped-once', 'escaped-twice'])
+@pytest.mark.parametrize('name', [
+    'tests\\test_reg.py:5: RuntimeError', 'CONTOSO\\bob has no rights.', 'src\\main.c(3): error C2065:',
+    '(src\\main.c)', '%1\\main.c', '[a]\\main.c', 'x_\\main.c', '\u00fc\\main.c', 'a\\new\\main.c', '.a\\main.c'])
+def test_a_relative_name_on_the_line_behind_a_key_stays_in_a_local_report(name, times):
+    """The key and the line break tell that `\\\\` is one separator, so `tests\\\\test_reg.py` names no server."""
+    name = name.split()[0] if times == 2 else name  # stated: behind a space `\\\\nCheck` can name a server
+    for key in ('HKLM\\Software\\Qx', "'HKLM\\\\Software\\\\Qx'", 'HKLM\\Qa\nHKCU\\Qx', 'cd HKLM'):
+        for line in ('\n', '\r\n', '\n\n'):
+            text = escaped(f'cannot open {key}{line}{name}\nCheck the read/write list', times)
+            assert redact_paths(text) == text
+            assert MARKER in redact_paths(text, strict=True)
 
 
 @pytest.mark.parametrize('text', [
@@ -729,6 +762,32 @@ def test_the_sentence_behind_a_hidden_value_and_an_escaped_line_break_stays(valu
         assert _redact(text, strict=True).removesuffix('"}') == f'{{"m":"login with {kept}[REDACTED]{MARKER}'
 
 
+@pytest.mark.parametrize('times', [1, 2], ids=['escaped-once', 'escaped-twice'])
+@pytest.mark.parametrize('path', [
+    '/srv/Qann Qmary/x', '//Qsrv/Qann Qmary/x', '~Qmary/Qann Qmary/x', '../Qann Qmary/x', r'$env:TEMP\Qann Qmary\x',
+    r'\\Qsrv\Qann Qmary\x', r'C:\Qann Qmary\x', r'..\Qann Qmary\x', r'\Users\Qann Qmary\x'])
+def test_an_address_that_held_a_credential_ends_at_an_escaped_line_break(path, times):
+    for key in ('', 'HKLM\\Qx\n', "'HKLM\\\\Qx'\n"):
+        for line in ('\n', '\r\n', '\n\n\t'):
+            begin, end = escaped(f'sees {key}https://bob:x1y2@h/x?a=b{line}QEND', times).split('QEND')
+            text = escaped(f'sees {key}https://bob:x1y2@h/x?a=b{line}{path} now', times)
+            begin = begin.replace('https://bob:x1y2@h/x?a=b', '[CREDENTIAL URL REDACTED]')
+            assert _redact(text) == begin + MARKER + (f' now{end}' if times == 1 else end.lstrip('\\'))
+            assert leaks(_redact(text, strict=True)) == leaks(begin)
+            text = escaped(f'sees {key}https://bob:x1y2@h/x?a=b{line}Check the read/write access', times)
+            assert _redact(text) == begin + f'Check the read/write access{end}'
+
+
+@pytest.mark.parametrize('times', [0, 1, 2], ids=['plain', 'escaped-once', 'escaped-twice'])
+@pytest.mark.parametrize('key', [r'HKLM\Qx', r'BUILTIN\Qx', r'\Driver\Qx', r'\Registry\Machine\Qx', r'\BaseNamedObjects\Qx'])
+def test_a_path_that_is_joined_to_a_key_behind_a_value_goes_as_a_whole(key, times):
+    for line in ('\n', '.\n', ';'):
+        for path in (r'C:\Qann Qmary\x', r'%TEMP%\Qann Qmary\x', r'\\Qsrv\Qann Qmary\x'):
+            for strict in (False, True):
+                shown = _redact(escaped(f'password=x1{line}{key}={path} now', times), strict=strict)
+                assert not leaks(shown), shown
+
+
 @pytest.mark.parametrize('sentence', [
     # A row of dashes, a number, a mark behind a dash.
     '---\nCheck the read/write access', '---', '-', '-----------\n| a | the and/or b |',
@@ -856,7 +915,11 @@ def test_a_key_on_the_line_behind_a_hidden_value_keeps_its_start():
     ('token=QUJDRA==\nretry\nfailed to start and/or stop', 1),
     ('password=x1\nError:\nThe service did not start.\nCheck the log', 1),
     ('password=x1\nHKLM\\Software\\Qx is new.\nCheck the log', 1),
-    ("password='x1'..\nCheck the and/or list", 1), ('password=x1\nThe next line and more', 3)])
+    ("password='x1'..\nCheck the and/or list", 1), ('password=x1\nThe next line and more', 3),
+    # A value that ends in a `/`, as each cookie for a whole site does.
+    ('HTTP/1.1 302 Found\r\nSet-Cookie: PHPSESSID=abc123; path=/\r\nLocation: login.php\r\nContent-Length: 0\r\n\r\n'
+     'The scan service asked for a login. Check the account.\r\n', 1),
+    ('Set-Cookie: sid=abc123; Path=/\nThe scan ended', 2)])
 def test_words_around_a_hidden_value_in_escaped_text_stay(text, times):
     """Whatever stands at the line break: its backslash starts no path, so the text keeps what it keeps
     without the search for paths in hidden values."""
@@ -1186,7 +1249,12 @@ HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a
            'view-run': ('HKLM\\n', '\\' * 6), 'view-quotes': ("'", 'HKLM\'\\\\n"'),
            'view-env': ('', 'HKLM\\n%A%' + '\\' * 8), 'view-values': ('', 'password=x1\\\\\\\\nThe '),
            'view-dots': ('password=x1', '.\\n'), 'view-hives': ('', '\\nHKLM\\\\'),
-           'view-mixed': ('', '\\nHKLM\\\\A\\nb=\\\\nas01/x\\u00fc')}
+           'view-mixed': ('', '\\nHKLM\\\\A\\nb=\\\\nas01/x\\u00fc'),
+           # A key that was escaped more often or less often than the text, and the end of an address.
+           'view-names': ('HKLM\\\\A\\n', 'b\\\\c'), 'view-repr': ('', "'HKLM\\\\\\\\A'\\nb\\\\c "),
+           'break-home': ('HKLM\\S\\Q', '\\n~a'), 'break-servers': ('HKLM\\S\\Q', '\\n\\\\\\\\a'),
+           'login-lines': ('', 'https://[REDACTED]@h/x\\n'), 'login-line': ('https://[REDACTED]@h/x', '\\na', '\\Q'),
+           'login-keys': ('', 'https://[REDACTED]@h/x\\nHKLM\\\\a\\n')}
 
 
 def hostile(size: int, head: str, unit: str, tail: str = '') -> str:
