@@ -6,6 +6,7 @@ and `keep_same` only move, `debug_dump` is deleted and `report_invalid_index` is
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 from pathlib import Path
 
@@ -136,3 +137,31 @@ def place_gzfs(service, content: bytes = b'gzf') -> dict[str, Path]:
     for side, path in paths.items():
         path.write_bytes(content + side.encode())
     return paths
+
+
+# --- a bundled runtime that is damaged after its paths were saved ---------------------------------------------------------
+
+LIBRARY = 'ghidra/Ghidra/lib.jar'
+DAMAGE = {'cut-jar': 'PT-BUNDLE-SIZE', 'cut-manifest': 'PT-BUNDLE-MANIFEST', 'extra-file': 'PT-BUNDLE-EXTRA'}
+
+
+def bundle_next_to(app: Path):
+    """A synthetic bundle in `app/backend` (placeholder files, nothing in it runs) and its reference."""
+    from test_backend_bundle import PLATFORMS, make_bundle
+
+    from patchtrace.backend_bundle import find_bundled_runtime
+    host = 'windows' if os.name == 'nt' else 'linux'
+    app.mkdir()
+    make_bundle(app, host, files={**PLATFORMS[host][1], LIBRARY: b'x' * 4096})
+    ref = find_bundled_runtime(app, host=host)
+    ref.python.chmod(0o755)
+    return ref
+
+
+def damage_bundle(ref, damage: str) -> None:
+    if damage == 'cut-jar':
+        (ref.root / 'payload' / LIBRARY).write_bytes(b'x')
+    elif damage == 'cut-manifest':
+        ref.manifest_path.write_text('{', encoding='utf-8')
+    else:
+        (ref.root / 'surprise.txt').write_bytes(b'x')

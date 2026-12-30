@@ -243,18 +243,14 @@ def test_sidecars_given_in_the_wrong_order_are_an_orientation_error(project, tmp
 
 
 @pytest.mark.parametrize('decompile', [True, False])
-def test_an_unusable_bundled_runtime_blocks_the_run_before_it_is_started(project, tmp_path, decompile):
-    """The run starts the bundled Python and Ghidra to decompile, so it needs the check Compare makes."""
+def test_an_unusable_bundled_runtime_is_not_started_and_a_run_that_needs_none_of_it_ends_well(project, tmp_path, decompile):
+    """No pair of this project asks for a decompile, so nothing of the bundle would be started. The runs that would
+    start it are in test_unified_wire_refacts.py."""
     backend = fake_backend(tmp_path, {})
     broken = dataclasses.replace(backend, bundle=True, bundle_policy_error=(
         'PT-BUNDLE-SIZE: ghidra/Ghidra/lib.jar - extract the complete ZIP again'))
     started = []
     options = inproc(backend=broken, decompile=decompile, runner=lambda *a, **k: started.append(a))
-    if not decompile:   # nothing of the bundle is started
-        pipeline.run_unified(project, options)
-    else:
-        with pytest.raises(UnifiedError) as refused:
-            pipeline.run_unified(project, options)
-        assert refused.value.code == 'PT-UNIFIED-UNSUPPORTED' and refused.value.reason == 'bundle'
-        assert refused.value.message.startswith('PT-BUNDLE-SIZE: ghidra/Ghidra/lib.jar')
+    report = pipeline.run_unified(project, options)
+    assert report.status == 'ok' and report.counts.materiality.material
     assert not started
