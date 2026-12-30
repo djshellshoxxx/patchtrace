@@ -239,9 +239,12 @@ class ProjectService:
         try:
             self.project = self._reloaded(recover_interrupted=False)
         except BaseException:
-            self._commit_uncertain = True
-            add_cleanup_note(failure, 'PT-STORAGE: committed snapshot could not be reloaded; '
-                             'reopen the project before editing')
+            self._uncertain(failure)
+
+    def _uncertain(self, failure: BaseException) -> None:
+        self._commit_uncertain = True
+        add_cleanup_note(failure, 'PT-STORAGE: committed snapshot could not be reloaded; '
+                         'reopen the project before editing')
 
     def _commit(self, candidate: ComparisonProject) -> None:
         self._check_reconciled()
@@ -278,15 +281,34 @@ class ProjectService:
             raise
 
     def prepare_backup(self, destination: Path):
-        """`backup` for a worker: the owner-thread half. Returns `write(checkpoint)`; see `ProjectStore`."""
+        """`backup` for a worker: the owner-thread half. Returns `write(checkpoint)`; see `ProjectStore`. The worker
+        loads the project first, unless the open one is not provably the committed one: then the owner does it here."""
         self._check_reconciled()
         try:
-            committed, write = self.store.prepare_backup(destination)
+            opened = self.project if self.store.is_committed(self.project) else None
+            read, expected = self.store.committed_reader(), self.store.snapshot_sha256()
+            committed, write = self.store.prepare_backup(destination, opened)
             self.project = self._with_records(committed)
         except BaseException as failure:
             self._reconcile_save_failure(failure)
             raise
-        return write
+        if opened is None:
+            return write
+
+        def checked(checkpoint=None) -> Path:
+            try:
+                _, sha256 = read()
+            except BaseException as failure:
+                try:  # as `_reconcile_save_failure`; the job ends, and with it the lock on edits, after this
+                    read()
+                except BaseException:
+                    self._uncertain(failure)
+                raise
+            if sha256 != expected:
+                raise ValueError('PT-STORAGE: the project changed during the backup; nothing was published')
+            return write(checkpoint)
+
+        return checked
 
     def _candidate(self) -> ComparisonProject:
         """The open project for one edit: its own lists of the same records. An edit puts a changed copy in the place
