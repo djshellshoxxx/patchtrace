@@ -28,7 +28,7 @@ from ..gui.pair_text import PairHunk, PairText, align_pair
 from . import store
 from .contracts import ChangeFacts, Delta, IrRef, SideRef, strip_unsafe
 from .facts.align import align
-from .facts.fnview import FnView, load_view
+from .facts.fnview import FnView, view_of
 from .facts.operands import NOTE, short, string_notes, string_row
 from .ir.features import F_CALL, F_NOP, is_direct_branch
 from .ir.place import ir_dir
@@ -440,15 +440,18 @@ class RowCodeSource:
         fid = reader.functions.rva_to_fid.get(refs[0].rva)
         if fid is None:
             return _Side(message=NOT_IN_IR), None
-        instructions, texts = reader.instructions(fid), reader.texts(fid)
-        if not texts or len(texts) != len(instructions):
+        texts = reader.texts(fid)                   # ingest stores one text for each instruction
+        shown, more = reader.instructions(fid, first=MAX_LINES) if texts else [], len(texts) - MAX_LINES
+        texts = texts[:MAX_LINES]
+        if not texts or len(texts) != len(shown):
             return _Side(message=NOT_STORED), None
-        keys = [clean(text, 240) for text in texts[:MAX_LINES]]
-        lines, count = [f'{ins.rva:08x}  {key}' for ins, key in zip(instructions, keys, strict=False)], len(keys)
-        if len(instructions) > MAX_LINES:
-            lines.append(f'... {len(instructions) - MAX_LINES} more instructions not shown')
+        keys = [clean(text, 240) for text in texts]
+        lines = [f'{ins.rva:08x}  {key}' for ins, key in zip(shown, keys, strict=True)]
+        if more > 0:
+            lines.append(f'... {more} more instructions not shown')
             keys.append(lines[-1])
-        return (_Side(tuple(lines), keys=tuple(keys), count=count, cut=len(lines) > count), load_view(reader, side, fid))
+        return (_Side(tuple(lines), keys=tuple(keys), count=len(shown), cut=more > 0),
+                view_of(reader, side, fid, shown, texts))
 
     def _disassembly(self, vm, record: RowRecord, producer: str) -> CodeChannel:
         older_refs, newer_refs = record.match.older, record.match.newer

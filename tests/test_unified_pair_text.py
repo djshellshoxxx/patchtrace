@@ -22,6 +22,7 @@ from unified_wire_support import new_functions, old_functions, place, place_pair
 from patchtrace.gui.pair_text import align_pair
 from patchtrace.unified import pair_text, pipeline, store
 from patchtrace.unified.contracts import SideRef
+from patchtrace.unified.ir import reader as ir_reader
 from patchtrace.unified.pair_text import DECOMPILED, DISASSEMBLY, RowCodeSource
 from patchtrace.unified.pipeline import UnifiedOptions
 from patchtrace.unified.read_model import load_unified, records_for, request_from_service
@@ -323,6 +324,21 @@ def test_a_string_that_only_one_build_refers_to_is_named_on_that_side(publish):
     vm, source = publish(old, new)
     pair = source(vm, row_named(vm, 'stay')).disassembly.pair
     assert marked(pair) == [[('LEA RCX,[0x180001f00]', 'LEA RCX,[0x180001f00] ; "only here"')]]
+
+
+@pytest.mark.parametrize('lines', [3, 4000])
+def test_the_instructions_of_a_side_are_decoded_once_and_only_the_shown_ones(publish, monkeypatch, lines):
+    """Decoding is what opening a long function costs."""
+    vm, source = publish(*text_change('old text', 'new text'))
+    monkeypatch.setattr(pair_text, 'MAX_LINES', lines)
+    built = {'decode_instructions': [], 'decode_text': []}
+    for name, sizes in built.items():
+        real = getattr(ir_reader, name)
+        monkeypatch.setattr(ir_reader, name, lambda *args, real=real, sizes=sizes, **kw: sizes.append(
+            len(found := real(*args, **kw))) or found)
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert len(channel.pair.hunks) == 1
+    assert built == {'decode_instructions': [min(lines, 4)] * 2, 'decode_text': [4, 4]}
 
 
 def test_a_one_sided_row_shows_its_code_against_an_honest_message(world):

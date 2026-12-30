@@ -232,11 +232,11 @@ class IrReader:
                 'SELECT ord, opi, kind, target, import_key FROM ref WHERE fid=? ORDER BY ord, opi, kind, target, '
                 'import_key', (fid,))]
 
-    def instructions(self, fid: int) -> list[Insn]:
+    def instructions(self, fid: int, *, first: int | None = None) -> list[Insn]:
         self._require_db()
         with _corruption_is_store():
             row = self._db.execute('SELECT blob FROM ins WHERE fid=?', (fid,)).fetchone()
-        return decode_instructions(row[0]) if row else []
+        return decode_instructions(row[0], first=first) if row else []
 
     def texts(self, fid: int) -> list[str]:
         self._require_db()

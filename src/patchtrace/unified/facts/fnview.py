@@ -9,6 +9,7 @@ pair is `unavailable` (never `cosmetic` by absence, 05 s5).
 from __future__ import annotations
 
 from bisect import bisect_right
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Literal, NamedTuple
@@ -122,12 +123,18 @@ class FnView:
 
 def load_view(reader: IrReader, side: Side, fid: int) -> FnView | None:
     """The view of one function, or None when the IR has no instruction data for it."""
-    functions = reader.functions
-    flags = functions.get('flags', fid) or 0
-    if flags & (FLAG_OVERSIZE | FLAG_TRUNCATED):
+    if (reader.functions.get('flags', fid) or 0) & (FLAG_OVERSIZE | FLAG_TRUNCATED):
         return None
     insns = reader.instructions(fid)
-    if not insns:
+    return view_of(reader, side, fid, insns, reader.texts(fid)) if insns else None
+
+
+def view_of(reader: IrReader, side: Side, fid: int, insns: Sequence[Insn], texts: Sequence[str]) -> FnView | None:
+    """The view over instructions that the caller has decoded: all of them, or the first ones of a long function. A
+    view of the first ones is there to look things up; nothing may be aligned or proved with it."""
+    functions = reader.functions
+    flags = functions.get('flags', fid) or 0
+    if flags & (FLAG_OVERSIZE | FLAG_TRUNCATED) or not insns:
         return None
     rva = functions.get('rva', fid)
     blocks = tuple(reader.blocks(fid)) or (BlockRow(0, insns[0].rva, 1, len(insns), None, None, ()),)
@@ -145,7 +152,7 @@ def load_view(reader: IrReader, side: Side, fid: int) -> FnView | None:
         strings.setdefault(row.site, []).append(row)
     return FnView(
         side=side, fid=fid, rva=rva, size=functions.get('size', fid) or 0, flags=flags, insns=tuple(insns),
-        texts=tuple(reader.texts(fid)), kept=kept, blocks=blocks, block_of=block_of,
+        texts=tuple(texts), kept=kept, blocks=blocks, block_of=block_of,
         block_kept=tuple(tuple(b) for b in per_block), index_of={insn.rva: i for i, insn in enumerate(insns)},
         refs={key: tuple(value) for key, value in refs.items()},
         calls=tuple(Call(row.site, None if row.callee is None else functions.get('rva', row.callee), row.import_key,
