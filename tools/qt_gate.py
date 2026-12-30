@@ -2,7 +2,7 @@
 
     python tools/qt_gate.py --repeat 20                    # Linux PR job and nightly (Windows PR job: 5)
     python tools/qt_gate.py --repeat 5 tests/test_gui_tasks.py
-    python tools/qt_gate.py --repeat 20 --shard 2/4        # the 2nd of 4 slices of equal work (CI matrix)
+    python tools/qt_gate.py --repeat 20 --shard 2/6        # the 2nd of 6 slices of equal work (CI matrix)
 
 The files are listed ``--repeat`` times with ``--keep-duplicates`` (the method behind the ``docs/qa.md`` Qt abort
 rows) and ``PYTHONFAULTHANDLER=1``, so a SIGABRT from a destroyed running QThread prints every thread's stack.
@@ -20,15 +20,21 @@ DEFAULT_PATTERNS = ('test_gui_*.py', 'test_ui_*.py', 'test_evidence_ui.py', 'tes
 # Seconds of one pass of the slow files (measured 2026-12-30), only to deal them evenly; every other file counts as
 # OTHER_SECONDS. A stale number makes a CI leg longer, it never leaves a file out.
 SLOW_SECONDS = {
-    'test_ui_callgraph_empty_truth': 38, 'test_ui_unified': 20, 'test_ui_superseded': 16,
-    'test_ui_raw_alignment': 16, 'test_evidence_ui': 15, 'test_ui_codetext': 14, 'test_ui_bundle_setup': 13,
-    'test_ui_dialog_access_names': 13, 'test_ui_export_accessibility': 12, 'test_ui_engine_setup': 11,
-    'test_gui_project_adoption': 11, 'test_ui_related_panel': 11, 'test_ui_timeout': 11, 'test_ui_drafts': 11,
-    'test_ui_unified_pipeline': 10, 'test_tooltips': 9, 'test_gui_tasks': 9, 'test_ui_engine_setup_service': 8,
-    'test_ui_notes': 8, 'test_ui_export_v2': 8, 'test_ui_leads': 8, 'test_ui_backend_progress': 8,
-    'test_gui_table': 8, 'test_ui_rules_panel': 7, 'test_ui_navigator_typing': 7, 'test_ui_strings_panel': 7,
-    'test_ui_setup_dialog': 7, 'test_ui_strings_composition': 6}
-OTHER_SECONDS = 2
+    'test_ui_edit_refresh': 46, 'test_ui_callgraph_empty_truth': 44, 'test_ui_panels_after_edit': 24,
+    'test_ui_unified': 18, 'test_evidence_ui': 16, 'test_ui_raw_alignment': 16,
+    'test_ui_export_accessibility': 15, 'test_gui_project_adoption': 14, 'test_ui_superseded': 14,
+    'test_ui_codetext': 13, 'test_ui_drafts': 12, 'test_ui_engine_setup': 11, 'test_tooltips': 10,
+    'test_ui_bundle_setup': 10, 'test_ui_dialog_access_names': 10, 'test_ui_export_v2': 10,
+    'test_ui_notes': 9, 'test_gui_table': 8, 'test_ui_backend_progress': 8,
+    'test_ui_engine_setup_service': 8, 'test_ui_leads': 8, 'test_ui_m3_docks': 8,
+    'test_ui_navigator_typing': 8, 'test_ui_hunk_navigation': 7, 'test_ui_related_panel': 7,
+    'test_ui_unified_pipeline': 7, 'test_gui_tasks': 6, 'test_ui_project_creation_cancellation': 6,
+    'test_ui_timeout': 6, 'test_ui_graph_panel': 5, 'test_ui_navigator_selection': 5, 'test_ui_profiles': 5,
+    'test_ui_series': 5, 'test_ui_setup_dialog': 5, 'test_gui_host': 4, 'test_gui_host_seam': 4,
+    'test_gui_state_view': 4, 'test_ui_hunk_theme': 4, 'test_ui_kb_investigation': 4,
+    'test_ui_kev_panel': 4, 'test_ui_leads_display_ownership': 4, 'test_ui_raw_paging': 4,
+    'test_ui_rules_panel': 4, 'test_ui_search_saved': 4}
+OTHER_SECONDS = 1
 
 
 def default_files(root: Path = ROOT) -> list[str]:

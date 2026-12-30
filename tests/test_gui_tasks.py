@@ -704,7 +704,7 @@ def test_qt_gate_shards_cover_every_file_exactly_once_and_reject_bad_specs():
             gate.shard_files(files, bad)
 
 
-@pytest.mark.parametrize('count', [2, 4])
+@pytest.mark.parametrize('count', [2, 6])
 def test_qt_gate_deals_the_slow_files_evenly_and_loses_none(count):
     gate = _qt_gate()
     files = gate.default_files()
