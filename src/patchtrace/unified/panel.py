@@ -73,7 +73,8 @@ _BASE: dict[str, TooltipEntry] = {
     'unified.table': _tip(
         'One row per function pairing, with each engine in its own column.',
         'Native values are engine-specific: they carry their own units and are never combined.',
-        'Select a row to see its details; Enter shows it in the code panes.', availability=_NEEDS_RESULT),
+        'Select a row to see its details; Enter shows it in the code panes. Alt+Shift+Down or Up sorts by the '
+        'current column and Alt+Shift+Backspace restores the order.', availability=_NEEDS_RESULT),
     'unified.tab': _tip(
         'The unified comparison of this project.', 'Review pairings and change classes in one place.',
         'Read-only.', availability=_NEEDS_PROJECT),

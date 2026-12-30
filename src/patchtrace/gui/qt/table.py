@@ -247,8 +247,9 @@ def _header_tip(tip_id: str) -> str:
 
 
 class RowTable(QTableView):
-    """A table of rows in which the program can choose one while a key is held. Qt's own `selectRow` and
-    `setCurrentIndex` read the keyboard, so during Ctrl+Z they took away the row that they were asked for."""
+    """A table of rows that its header sorts, also from the keyboard, and in which the program can choose a row while
+    a key is held. Qt's own `selectRow` and `setCurrentIndex` read the keyboard, so during Ctrl+Z they took away the
+    row that they were asked for."""
 
     _program_chooses = False
 
@@ -271,6 +272,24 @@ class RowTable(QTableView):
             flags = QItemSelectionModel.SelectionFlag
             return flags.ClearAndSelect | flags.Rows
         return super().selectionCommand(index, event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        if event.modifiers() == _SORT_MODIFIERS and event.key() in _SORT_KEYS:
+            self.sort_current_column(event.key())
+        else:
+            super().keyPressEvent(event)
+
+    def sort_current_column(self, key: int) -> None:
+        """Keyboard path for the header sort of the current column: Down ascending, Up descending, Backspace the
+        default order."""
+        header = self.horizontalHeader()
+        if key == Qt.Key.Key_Backspace:
+            header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+            return
+        column = self.currentIndex().column()
+        if 0 <= column < self.model().columnCount():
+            order = Qt.SortOrder.AscendingOrder if key == Qt.Key.Key_Down else Qt.SortOrder.DescendingOrder
+            header.setSortIndicator(column, order)
 
 
 class VirtualTable(RowTable):
@@ -409,22 +428,8 @@ class VirtualTable(RowTable):
             key = self.current_key()
             if key is not None:
                 self.detail_requested.emit(key)
-        elif event.modifiers() == _SORT_MODIFIERS and event.key() in _SORT_KEYS:
-            self.sort_current_column(event.key())
         else:
             super().keyPressEvent(event)
-
-    def sort_current_column(self, key: int) -> None:
-        """Keyboard path for the header sort of the current column: Down ascending, Up descending, Backspace the
-        default order."""
-        header = self.horizontalHeader()
-        if key == Qt.Key.Key_Backspace:
-            header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
-            return
-        column = self.currentIndex().column()
-        if 0 <= column < self.table_model.columnCount():
-            order = Qt.SortOrder.AscendingOrder if key == Qt.Key.Key_Down else Qt.SortOrder.DescendingOrder
-            header.setSortIndicator(column, order)
 
     def _activate_index(self, index: QModelIndex) -> None:
         key = self.table_model.key_at(index.row()) if index.isValid() else None

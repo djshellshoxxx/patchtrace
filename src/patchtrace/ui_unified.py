@@ -203,7 +203,7 @@ class UnifiedTableModel(QAbstractTableModel):
 
 
 class UnifiedTable(RowTable):
-    """Keyboard: Enter shows the row in the code panes, Ctrl+C copies provenance."""
+    """Keyboard: Enter shows the row in the code panes, Ctrl+C copies provenance, and `RowTable` sorts."""
     activated_row = Signal()
     copy_requested = Signal()
 
