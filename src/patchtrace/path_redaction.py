@@ -30,14 +30,18 @@ Pieces = list[tuple[int, int, int]]  # see `diagnostics.hide_credentials`
 _LINE = '\\n\\r\\x0b\\x0c\\x1c-\\x1e\\x85\\u2028\\u2029'
 _OPEN = r'(?![`\u2018\u2019\u201c\u201d\u00ab\u00bb](?!\w))'  # `C:\` in quotes has no name behind it
 # Quotes around one name of a path, directly behind a separator: `"Contoso Ltd"` of `C:\"Contoso Ltd"\x`. A
-# closing quote behind a backslash can be an escaped quote of the text (`(\"word\")`). So there a separator
-# has to follow, or both quotes are escaped once and the first one stands behind a separator
-# (`C:\\Users\\\"Ann Lee\"`).
-_BEHIND_NAME = r'(?=[\s,;:.)\]}&|<>]|\Z)'
-_QUOTED = '(?:' + '|'.join(rf'{q}[\w.$~%(][^{q}{_LINE}]{{0,254}}{q}(?:(?=[\\/])|(?<!\\{q}){_BEHIND_NAME})'
-                           rf'|(?:(?<=\\\\\\)|(?<=/\\)){q}[\w.$~%(][^{q}{_LINE}]{{0,254}}(?<!\\\\)(?<=\\){q}'
-                           rf'(?:{_BEHIND_NAME}|(?="))'
-                           for q in '"\'') + ')'
+# closing quote with backslashes before it can be an escaped quote of the text (`(\"word\")`, `%s:\"%s\"\n`).
+# Then those before the opening quote belong to it as well, and a separator needs at least one more of them,
+# or a `/` before them: `C:\\Users\\\"Ann Lee\"`, `/home/\"Ann Lee\"`.
+def _quoted(quote: str) -> Iterator[str]:
+    name = rf'{quote}[\w.$~%(][^{quote}{_LINE}]{{0,254}}'
+    yield rf'{name}(?<!\\){quote}(?=[\s,;:.)\]}}&|<>\\/]|\Z)'
+    for count, more in ((1, 2), (3, 4)):  # escaped once, twice
+        yield (rf'(?:(?<=\\{{{more}}})|(?<=/\\{{{count}}})){name}(?<=\\{{{count}}})(?<!\\{{{more}}}){quote}'
+               r'(?=[\s,;:.)\]}&|<>\\/"]|\Z)')
+
+
+_QUOTED = '(?:' + '|'.join((*_quoted('"'), *_quoted("'"))) + ')'
 # A root counts only when a name follows it: `C:\ is the drive` stays.
 _NEXT = rf'(?:{_OPEN}(?=[^\s<>"\'\\/])|(?={_QUOTED}))'
 _NEAR = rf'{_OPEN}(?=[^\s<>"\'\\/]|[ \t]{{1,4}}[^\s<>"\'\\/]{{1,255}}[\\/])'  # `C:\ Contoso\x`
@@ -50,10 +54,11 @@ _HOST = (r'(?<![\w.@\\/%-])(?:[a-z0-9-]{1,63}\.){1,8}(?:com|org|net|io|gov|mil|e
          r'''|in|br|it|es|pl|se|no|example|invalid|test)(?::[0-9]{1,5})?/(?!/)[^\s<>"'`|\\\u201c\u201d]{0,8192}''')
 _SPACED_KEYS = (r'(?:Windows[ ](?:NT|Defender|Script[ ]Host|Error[ ]Reporting)|(?:User[ ])?Shell[ ]Folders|Control[ ]Panel|Session[ ]Manager'
                 r'|Internet[ ](?:Settings|Explorer)|Image[ ]File[ ]Execution[ ]Options|Memory[ ]Management|Microsoft[ ]SDKs)')
-_REGISTRY = (rf'\b(?:HK(?:LM|CU|CR|U|CC|EY_[A-Z_]{{4,24}})|Registry::[A-Z_]{{4,24}}):?'
-             rf'(?:\\(?:{_SPACED_KEYS}(?=[\\\s]|$)|[^\s\\<>"|`]{{0,256}})){{1,64}}'
-             r'|(?<![\w\\])\\(?:Registry|BaseNamedObjects|KernelObjects|ObjectTypes|Driver|FileSystem|Callback|Sessions|RPC[ ]Control'
-             r'|Device(?!\\+(?:Harddisk|Mup|LanmanRedirector|CdRom|Floppy)))\\[^\s<>"|`]{0,1024}'
+_HIVE = r'\b(?:HK(?:LM|CU|CR|U|CC|EY_[A-Z_]{4,24})|Registry::[A-Z_]{4,24}):?'
+_OBJECT = (r'(?:Registry|BaseNamedObjects|KernelObjects|ObjectTypes|Driver|FileSystem|Callback|Sessions'
+           r'|RPC[ ]Control|Device(?!\\+(?:Harddisk|Mup|LanmanRedirector|CdRom|Floppy)))')
+_REGISTRY = (rf'{_HIVE}(?:\\(?:{_SPACED_KEYS}(?=[\\\s]|$)|[^\s\\<>"|`]{{0,256}})){{1,64}}'
+             rf'|(?<![\w\\])\\{_OBJECT}\\[^\s<>"|`]{{0,1024}}'
              r'|\b(?:NT[ ]AUTHORITY|NT[ ]SERVICE|BUILTIN|Window[ ]Manager)\\\w{1,64}')
 _KEY_HEADS = ''.join(rf'(?<!{head})' for head in (
     'HKLM', 'HKCU', 'HKCR', 'HKCC', 'HKU', 'HKEY_LOCAL_MACHINE', 'HKEY_CURRENT_USER', 'HKEY_CLASSES_ROOT',
@@ -108,12 +113,18 @@ _FORMS = {
 _ROOTS = {name: before + form for name, (before, form) in _FORMS.items()}
 # A path that is joined to a registry key or an object name: `...\Run\x=C:\y`, `...\Layers\C:\y`. A backslash is
 # the separator of the key itself, so a root that starts with one counts only behind other punctuation.
+_JOINTS = "=:,;([{'"
+_JOINT = f'(?<=[{re.escape(_JOINTS)}])'
 _IN_KEY = re.compile('(?i)' + '|'.join([
     f'(?P<web>{_WEB}|{_HOST})', rf'\\\?\?\\{_NEAR}', rf'(?<!\\)(?P<server>\\{{3,}}+){_NEAR}',
-    rf"(?<=\\)(?:{_FORMS['env'][1]}|{_FORMS['home'][1]})", rf"(?<=[=:,;(\[{{'])(?P<escape>{_ESCAPES_QUOTED})",
-    *(r"(?<=[=:,;(\[{'])" + form if name in ('unc', 'rooted') else before + form
-      for name, (before, form) in _FORMS.items() if name not in ('glued', 'tag'))]))
+    rf"(?<=\\)(?:{_FORMS['env'][1]}|{_FORMS['home'][1]})", rf'{_JOINT}(?P<escape>{_ESCAPES_QUOTED})',
+    # The `d:` of `\Driver\e1d:\Device\x` is the end of a name and no drive.
+    rf"(?!(?<=[0-9])[a-z]:(?:\\+{_OBJECT}\\|{_ESCAPES_QUOTED})){''.join(_FORMS['drive'])}",
+    *(_JOINT + form if name in ('unc', 'rooted') else before + form
+      for name, (before, form) in _FORMS.items() if name not in ('drive', 'glued', 'tag'))]))
 _KEY_HEAD = re.compile(r'[^\\]*(\\+)')
+# The root of a key that is joined to another one: `HKLM:\a,HKLM:\b`, `\Registry\a;\Registry\b`.
+_NEXT_KEY = re.compile(rf'(?i)(?:{_HIVE}|(?<!\\)(?P<before>\\+){_OBJECT})(?P<between>\\+)')
 _MAY_START = re.compile(r'(?<![A-Za-z])|(?=\W)|(?=[A-Z]:)')  # where a root of `_IN_KEY` can be, to try only there
 # `-I/home/x`, `--sysroot~/x`: the switch stays, the path starts behind it. `/IC:\x` is a word that starts
 # with a slash. `--limit/--offset` are two switches. The `s:/` of `-https://x`, a removed line of a diff, is no drive.
@@ -273,16 +284,35 @@ def _local_end(text: str, begin: int, body: int, line: _Line) -> int:
     return position.start() if position else end
 
 
+def _is_server(text: str, at: int, backslashes: str, between: int) -> bool:
+    """`\\\\server` in a key that has `between` backslashes between two names. Twice as many behind a name are
+    the separator of the key and the first one of a `\\name`: `SERIALCOMM\\\\Device\\Serial0`."""
+    return len(backslashes) > between and (len(backslashes) != 2 * between or text[at - 1] in _JOINTS)
+
+
 def _joined(text: str, begin: int, end: int) -> re.Match | None:
-    """The first path or web address in the registry key or object name at `begin`."""
+    """The first path in the registry key or object name at `begin` or in a key that is joined to it, or a web
+    address there."""
     head = _KEY_HEAD.match(text, begin)
-    at = head.end()
+    at, between = head.end(), len(head[1])
     for place in _MAY_START.finditer(text, at, end):
-        if at <= place.start() < end and (found := _IN_KEY.match(text, place.start())):
-            if found.lastgroup == 'escape':
-                at = found.end()
-            elif found.lastgroup != 'server' or len(found['server']) > len(head[1]):
-                return found  # else the key was escaped twice
+        start = place.start()
+        if not at <= start < end:
+            continue
+        key, found = _NEXT_KEY.match(text, start), None
+        if not key or _is_server(text, start, key['before'] or '', between):
+            found = _IN_KEY.match(text, start)
+            # `https://h/x,HKLM:\y`: the root of a key inside that of a path is no part of a path
+            key = found and _NEXT_KEY.search(text, start, found.end() + 1)
+        if found and found.lastgroup == 'web' and key and _LOCAL_IN_WEB.search(text, start, key.start()):
+            return found
+        if key:
+            key = _NEXT_KEY.match(text, key.start())
+            at, between = key.end(), len(key['between'])
+        elif found and found.lastgroup == 'escape':
+            at = found.end()
+        elif found and (found.lastgroup != 'server' or _is_server(text, start, found['server'], between)):
+            return found
     return None
 
 

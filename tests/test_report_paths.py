@@ -120,6 +120,19 @@ KEPT = [
     r'{"m":"HKLM:\\Run=\\x41\\x42\"x"} and more', r'reads HKLM:\Run=\x41\" and more',
     r'{\"key\": \"HKCU\\\\Software\\\\Windows NT\\\\x=1\"} and more',
     'the pattern ' + 'HKLM' + '\\' * 8 + 'Software' + '\\' * 8 + 'Qx and more',
+    # The root of the second key reads as the end of a web address, of `svn+ssh:`, of a drive or of a server.
+    r'reads HKLM:\Software\Qx=https://example.com/a,HKLM:\Software\Qy and returns',
+    r'compares \Registry\User\Qx+HKLM:\Software\Qy and returns',
+    r'opens \Driver\Q1d:\Device\Qx or \Driver\Q1d:\x41\x42 and returns',
+    r'reads HKLM\HARDWARE\DEVICEMAP\SERIALCOMM\\Device\Serial0=COM1 and returns',
+    r'{"m":"HKLM\\HARDWARE\\DEVICEMAP\\SERIALCOMM\\\\Device\\Serial0 is new"} and more',
+    r'{"m":"HKLM\\SYSTEM\\MountedDevices\\\\DosDevices\\C: is new"} and more',
+    r'reads HKLM\Software\Qx,HKLM\\\\Software\\\\Qy and returns',
+    # Formats with an escaped quote behind `x:`, also escaped again. No name stands behind a separator here.
+    *(f'the format {before}:{quote}%s{quote}{after} is new and the and/or check fails'
+      for before in ('"%s', '"error %d', '"I/O') for quote, line in ((r'\"', r'\n'), (r"\'", r'\r\n'), (r'\\\"', r'\\n'))
+      for after in (line + '"', line * 2, line + '%d more"' if line[1] != '\\' else r'\\t\\0', '\\0')),
+    'the format "%s:\\"%s\\"\\nmore: %d" is new and the and/or check fails',
 ]
 
 
@@ -389,6 +402,39 @@ def test_a_path_joined_to_a_registry_key_or_object_name_is_removed_and_the_key_s
         assert re.fullmatch(re.escape(f'sets {key}') + r'\\?' + re.escape(MARKER) + ('' if strict else ' to 1'), written), written
 
 
+def test_two_joined_keys_stay_and_a_path_behind_the_second_one_goes():
+    """The root of the second key reads as a path of its own when it stands behind `:` or a comma."""
+    rng, made = random.Random(20261230), itertools.count()
+    keys = [*KEYS.values(), r'\Device\Serial0\Qx', r'\Driver\Qx', r'\Sessions\1\Qx', r'HKU:\S-1-5-18\Qx']
+    texts = [(first, second) for first in keys for second in keys
+             if first[0] != '\\' or ' ' not in second]  # an object name ends at a space
+    for number in (2, 4):  # escaped once and twice
+        texts += [(first.replace('\\', '\\' * number), second.replace('\\', '\\' * number))
+                  for first, second in texts if first.startswith('HK') and r'\\' not in first + second]
+    joins = ('=', ':', ',', ';', '(', '[', '{', "'", ',(', "=('", "','", '=@{')
+    for (first, second), join in itertools.product(texts, joins):
+        for middle in ('', join + first) if r'\\\\' not in first else ('',):  # a key has 64 separators at most
+            joined = f'reads {first}{middle}{join}{second}'
+            for strict in (False, True):
+                assert redact_paths(joined + ' and returns', strict=strict) == joined + ' and returns'
+                path = generated(rng, lambda: f'Qw{next(made)}z', rng.choice(BACKSLASH + SLASH))
+                written = redact_paths(f'{joined}={path} now', strict=strict)
+                assert written.startswith(f'{joined}={MARKER}'), (joined, path, written)
+                assert shown(written) <= shown('' if strict else may_stay(path)), (joined, path, written)
+
+
+@pytest.mark.parametrize('text, expected', [
+    (r'HKLM\Qx=\Device\HarddiskVolume3\Qann Qmary\x now', rf'HKLM\Qx={MARKER} now'),
+    (r'HKLM\Qx,\\Registry\Qann Qmary\x now', rf'HKLM\Qx,{MARKER} now'),  # a server: the key has one backslash
+    (r'HKLM\\Qx,\\\\Registry\\Qann Qmary\\x now', rf'HKLM\\Qx,{MARKER} now'),
+    (r'HKLM:\Qx,HKLM:\C:\Qann Qmary\x now', rf'HKLM:\Qx,HKLM:\{MARKER} now'),
+    (r'HKLM:\Qx=https://a.org/C:/Qmary/x,HKLM:\Qy now',
+     rf'HKLM:\Qx=https://a.org/{MARKER},HKLM:\Qy now')])
+def test_a_path_that_looks_like_a_second_key_is_removed(text, expected):
+    assert redact_paths(text) == expected
+    assert leaks(redact_paths(text, strict=True)) == []
+
+
 @pytest.mark.parametrize('label', ['token: ', 'token=', 'token = "', "token='", 'api_key=', 'password: ', 'secret = ', '--token ', 'bearer ',
                                    'authorization: ', 'Authorization: Bearer ', 'Cookie: a=', 'Cookie: a=b; c=', 'password=x;token: '])
 @pytest.mark.parametrize('strict', [False, True], ids=['local', 'share'])
@@ -540,6 +586,8 @@ def test_a_quoted_folder_name_inside_a_path_is_a_part_of_it(strict):
     (r'{"m":"cd C:\\Qx\\\"Qann Qmary\""}', f'{{"m":"cd {MARKER}"}}'),
     (r'cd C:\\Qx\\\"Qann Qmary\" now', f'cd {MARKER} now'),
     (r'{"m":"cd /home/\"Qann Qmary\""}', f'{{"m":"cd {MARKER}"}}'),
+    (r'cd C:\\\\Qx\\\\\\\"Qann Qmary\\\" now', f'cd {MARKER} now'),
+    (r'cd /home/\\\"Qann Qmary\\\" now', f'cd {MARKER} now'),
     ('cl -I/"Qcase Qacme"/x a.c', f'cl -I{MARKER} a.c'),
     (r'see C:\\a\\x.dll (\"word\") now', f'see {MARKER}"word\\") now'),
     ("copy 'Qcase Qacme'\\Qann Qmary\\x.dll now", f"copy 'Qcase Qacme'{MARKER} now")])
@@ -630,7 +678,9 @@ HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a
            'chain-single': ("'", "/a/'b '"), 'chain-word': ('', "C:\\'b' "),
            'chain-both': ('\u2018', "/a/'b*'\"c\""), 'quoted-name': ('C:\\', '"a b"\\'),
            'key-join': ('HKLM\\a', '=b'), 'key-escapes': ('HKLM\\a', '=\\x41\\x42'),
-           'key-twice': ('', 'HKLM\\\\\\\\a'),
+           'key-twice': ('', 'HKLM\\\\\\\\a'), 'keys': ('', 'HKLM:\\a,'),
+           'key-object': ('HKLM\\a', '=\\Driver'), 'key-web': ('', 'HKLM:\\a=https://h/,'),
+           'quoted-escaped': ('', 'C:\\\\\\"b*\\"'), 'quoted-format': ('"', '%s:\\"%s\\"\\n'),
            'space-path': ('', 'C:\\a  '), 'parenthesis': ('', "('a"), 'lines': ('', 'C:\\a b\n')}
 
 

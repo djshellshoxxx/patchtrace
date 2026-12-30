@@ -253,9 +253,11 @@ The next path starts at one of the starts below behind a space, a quote or one o
 
 Quotes that a shell needs around one name directly behind a separator belong to the path (2026-12-25):
 `C:\"Contoso Ltd"\x.dll` and `~/'Contoso Ltd'/x` go whole, in both profiles. The name starts with a letter, a digit or one of
-`_ . $ ~ % (`, and behind its closing quote stands a separator, a space, the end, or one of `, ; : . ) ] } & | < >`. Behind a
-closing quote that has a backslash before it only a separator counts, because that can be an escaped quote (`(\"word\")`),
-unless both quotes are escaped once and the first one stands behind a separator (`C:\\Users\\\"Ann Lee\"`, `/home/\"Ann Lee\"`).
+`_ . $ ~ % (`, and behind its closing quote stands a separator, a space, the end, or one of `, ; : . ) ] } & | < >`.
+A closing quote with one or three backslashes before it can be an escaped quote of the text (`(\"word\")`,
+`"%s:\"%s\"\n"`). Such a pair counts only with a separator in front of it (2026-12-30): the opening quote has more backslashes
+before it than the closing one (`C:\\Users\\\"Ann Lee\"`), or as many and a `/` before them (`/home/\"Ann Lee\"`). A pair whose
+closing quote has another number of them before it never counts.
 A name in quotes also makes a root of a single `/` (`/"Contoso Ltd"/x`), but only where a word starts: at the start, or behind a
 space, an opening typographic quote or one of `= : , ; ( [ { | & @`. So `` `null`/"empty" ``, `(a)/'b'` and `**a**/"b"` stay.
 
@@ -311,9 +313,12 @@ root with its closing quote directly behind it (`` `C:\` ``). Inside a web addre
 `~/` or `file:` behind `=`, also percent-encoded; in `local` the address before it stays, and of an encoded one also the next
 parameters. A path that is joined to a registry key or an object name is removed and the key stays
 (`HKCU\...\Run\Updater=C:\Users\...`, `...\Layers\C:\Users\...`): behind a backslash of the key a drive, `\\server`, `\??\`, `~/`
-or an environment form, behind other punctuation each of the starts above. An escape run in that place stays
-(`HKLM\Software\Qx=\x41\x42`), and `\\server` counts in a key only with more backslashes than the key itself has between two names, so a
-key that was escaped twice stays (`HKLM\\\\Software\\\\Qx`).
+or an environment form, behind one of `= : , ; ( [ { '` each of the starts above. An escape run in that place stays
+(`HKLM\Software\Qx=\x41\x42`), and so does a second key or object name, with the path that is joined to it removed (2026-12-30:
+`HKLM:\Software\A,HKLM:\Software\B=C:\x`, `\Registry\Machine\A;\Registry\User\B`). `\\server` counts in a key only with more
+backslashes than the key itself has between two names, so a key that was escaped twice stays (`HKLM\\\\Software\\\\Qx`).
+Twice as many directly behind a name are a separator and the first backslash of a `\name`, so they stay as well
+(`SERIALCOMM\\Device\Serial0`, in JSON `SERIALCOMM\\\\Device\\Serial0`).
 
 **Limits, stated instead of hidden:**
 
@@ -327,8 +332,14 @@ key that was escaped twice stays (`HKLM\\\\Software\\\\Qx`).
   an extension follows on the line. Lower-case words directly before an unquoted relative path can stay (`see contoso
   legal\case x` leaves `contoso`), and so does a relative `/` path without an extension.
 - In `share` a relative path that is joined to a registry key (`HKCU\...\Run\x=Contoso\y.dll`) reads as a part of the key.
+- In both profiles a path behind a switch can read as a part of the key it is joined to: `HKCU\...\Run\x=-I/srv/Ann Lee/x`
+  stays, `...\x=--out=/srv/Ann Lee/x` does not.
+- A registry key or an object name can read as a path, and then goes, when something in front of it changes its start: the
+  `-` of a removed line of a diff (`-HKLM\Software\x` leaves `-HKLM`), a `~`, `$`, `/` or `.`, a web address without a space
+  (`https://h/x,HKLM:\Software\y` leaves `HKLM:`), or a second backslash (`\\Registry\\Machine\\x` in escaped text).
 - Quotes around the first part of a path hide its start: `"$HOME"/"Contoso Ltd"/x` and `"%APPDATA%"\Contoso Ltd\x` stay in both
-  profiles, because the same `/` stands between two quoted words. A letter directly behind a name in quotes
+  profiles, because the same `/` stands between two quoted words. An escaped quote directly behind the `/` that starts a path
+  (`/\"Contoso Ltd\"/x`) hides it too. A letter directly behind a name in quotes
   (`C:\"Contoso Ltd"foo\x.exe`) is not covered either: `local` keeps such a path, `share` keeps its start.
 - A lone or odd quote moves the end of a path. Then words that stand between two quotes can go or stay with it.
 - `share`: a credential value that reads as the start of a relative path (`token=private\nCompleted 72`) takes the rest of its line.
