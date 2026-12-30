@@ -78,7 +78,8 @@ def parse_raw_matches(raw: Mapping) -> RawMatches:
 
 class KeptRaw:
     """The raw relations of the output that was read last. An edit does not change them, and reading them again takes 2 s
-    for 30,000 functions. `key` names what the answer of the reader depends on, checked now; None: read it."""
+    for 30,000 functions. `key` names what the answer of the reader depends on, checked now; None: read it. A failure is
+    not kept: it can be about that one read (a file that another program holds, no memory) and not about the output."""
 
     def __init__(self) -> None:
         self._last: tuple[object, RawMatchesResult] | None = None
@@ -88,7 +89,7 @@ class KeptRaw:
         if last is not None and key is not None and last[0] == key:
             return last[1]
         result = load_raw_matches(reader, root, project)
-        self._last = None if key is None else (key, result)
+        self._last = None if key is None or result.status == 'degraded' else (key, result)
         return result
 
 

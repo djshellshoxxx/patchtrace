@@ -145,4 +145,5 @@ match that was selected while the panel read the project was not shown either.
 What the worker does after an edit: it reads the project (the window thread copies the lists only, not the records:
 `models.shared_copy`), builds the graph and the call changes again and counts the callers. It does not parse the raw
 output again when the file still has the recorded hash and the sides are the same (`raw_matches.KeptRaw`); a file that
-changed is read, and reported, as before.
+changed is read, and reported, as before. A read that failed is not kept, so the next edit or Refresh reads the file
+again.

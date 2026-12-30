@@ -22,6 +22,7 @@ from patchtrace.secondary.contracts import SecondaryMatchSet
 from patchtrace.secondary.store import publish_engine_set
 from patchtrace.service import ProjectService
 from patchtrace.unified import pipeline, store
+from patchtrace.unified.limits import UnifiedError
 
 
 @pytest.fixture
@@ -194,6 +195,28 @@ def test_the_raw_output_of_a_run_is_parsed_once(qtbot, window, monkeypatch):
     assert shown(graph) == fresh(qtbot, window)
 
 
+@pytest.mark.parametrize('failure', [PermissionError(13, 'another program uses the file'), MemoryError()],
+                         ids=['held', 'memory'])
+def test_a_raw_output_that_could_not_be_read_is_read_again(qtbot, window, monkeypatch, failure):
+    """The file is as it was recorded, so nothing but the next read can tell that it is readable again."""
+    calls, real = [], series.strict_json
+
+    def once(text):
+        calls.append(text)
+        if len(calls) == 1:
+            raise failure
+        return real(text)
+    monkeypatch.setattr(series, 'strict_json', once)
+    graph = opened(qtbot, window, 'graph')
+    select(qtbot, window, 'DriverEntry')
+    assert graph.data.raw_missing and len(calls) == 1
+    correct(qtbot, window)
+    assert not graph.data.raw_missing and 'raw-missing' not in graph.flags and len(calls) == 2
+    assert shown(graph) == fresh(qtbot, window)
+    undo(qtbot, window)
+    assert not graph.data.raw_missing and len(calls) == 3  # the second panel read it once, the edits did not
+
+
 def test_a_raw_output_that_changed_on_disk_is_not_answered_from_memory(qtbot, window, graph):
     select(qtbot, window, 'DriverEntry')
     assert not graph.data.raw_missing
@@ -340,6 +363,22 @@ def test_a_stored_result_that_was_damaged_is_not_answered_from_memory(qtbot, uni
     part.write_bytes(part.read_bytes()[:-9])
     correct(qtbot, unified_window)
     assert unified.vm.state == 'U5' and not unified.vm.rows and unified.panel.model.rowCount() == 0
+
+
+def test_a_stored_result_that_could_not_be_read_is_read_again(qtbot, unified_window, monkeypatch):
+    calls, real = [], store.read_rows
+
+    def once(*args, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            raise UnifiedError('PT-UNIFIED-STORE', 'authored', reason='part-unreadable')
+        return real(*args, **kw)
+    monkeypatch.setattr(store, 'read_rows', once)
+    unified = opened(qtbot, unified_window, 'unified')
+    select(qtbot, unified_window, 'read_item')
+    assert unified.vm.state == 'U5'
+    correct(qtbot, unified_window)
+    assert unified.vm.state == 'U6' and unified_text(unified) == fresh_unified(qtbot, unified_window)
 
 
 # ---- the evidence panel ----------------------------------------------------------------------------------------------
