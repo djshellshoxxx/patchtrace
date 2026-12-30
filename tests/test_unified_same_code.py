@@ -6,17 +6,32 @@ behind such a pair, so every kind of change must block the proof, at every depth
 (`unified_cxx_builder`)."""
 from __future__ import annotations
 
+import gc
+import json
+import tracemalloc
+from itertools import product
+
 import pytest
 from test_unified_cxx_tables import assert_changed, assert_open, assert_proved, guarded, pair, word
 from test_unified_uncovered_code import compare
 from unified_cxx_builder import FRAME, SLOTS, Image
-from unified_facts_builder import ENCODERS, NEW_SHA, OLD_SHA, _blocks, assemble, build_reader, function
+from unified_facts_builder import (
+    ENCODERS,
+    NEW_SHA,
+    OLD_SHA,
+    _blocks,
+    assemble,
+    build_reader,
+    eh_json,
+    function,
+)
 
 from patchtrace.unified.facts import samecode
 from patchtrace.unified.facts.datamap import CONFLICT, MAPPED, UNMAPPED, TargetMap
-from patchtrace.unified.facts.eh import _Cxx, _names
+from patchtrace.unified.facts.eh import _Cxx, _names, _same_code
 from patchtrace.unified.facts.fnview import Places
 from patchtrace.unified.facts.samecode import MAX_NESTED, SameCode, Side, Unwinding, inside_both
+from patchtrace.unified.ir.pe_tables import MAX_EH_BYTES
 from patchtrace.unified.ir.reader import IrReader
 
 FREE = [('mov_ri', 'EAX', 5), ('mov_ri', 'ECX', 5), ('ret',)]
@@ -412,6 +427,50 @@ def test_two_tables_are_one_when_they_name_the_same_addresses():
     assert _names(tables([], []), tables([], [])) == ''
     assert len({_names(one, moved), _names(tables([0x1000], [0x4010]), moved), _names(one, tables([0x1100], [])),
                 _names(tables([0x1010], [0x4000]), moved), _names(one, tables([0x1110], [0x4100]))}) == 5
+
+
+WIDE = {'parts': {'parts': [[0, 0x10], *([0x10000 + 16 * number, 8] for number in range(1500))]},
+        'types': {'cxx': {'form': 3, 'tables': 'a' * 32, 'places': 'b' * 32, 'targets': [], 'data': [],
+                          'types': ['t' + 'c' * 32] * 400}}}
+
+
+def wide(tmp_path, kind: str, count: int) -> tuple[SameCode, list[tuple[int, int]]]:
+    """Leaf functions that all look alike, each with an `eh` document that is almost as long as it may be."""
+    document = json.dumps(json.loads(eh_json()) | {'v': 2} | WIDE[kind], separators=(',', ':'))
+    assert MAX_EH_BYTES - 0x1000 < len(document) <= MAX_EH_BYTES
+    places = [[base + 0x10 * number for number in range(count)] for base in (0x1000, 0x1004)]
+    readers = [build_reader(tmp_path, label, [function(at, [('mov_ri', 'EAX', 5), ('ret',)]) for at in image],
+                            sha=sha, eh=dict.fromkeys(image, document))
+               for label, image, sha in zip(('old', 'new'), places, (OLD_SHA, NEW_SHA), strict=True)]
+    return _same_code(TargetMap(*readers, ())), list(product(*places))
+
+
+@pytest.mark.parametrize('kind', WIDE)
+def test_what_is_kept_of_a_pair_does_not_grow_with_its_exception_data(tmp_path, kind):
+    """2.3 MB of an image that was made for it took more than 4 GB."""
+    same, pairs = wide(tmp_path, kind, 12)
+    same.targets.function_state(*pairs[0])
+    tracemalloc.start()
+    try:
+        assert {ask(same, *pair) for pair in pairs} == {MAPPED}
+        gc.collect()
+        kept = tracemalloc.get_traced_memory()[0]
+    finally:
+        tracemalloc.stop()
+    assert kept < 24 * 300_000 + len(pairs) * 2000       # the parts of 24 functions, and the answers
+
+
+@pytest.mark.parametrize('kind', WIDE)
+def test_the_exception_data_count_as_work(tmp_path, monkeypatch, kind):
+    """Behind the limit nothing is read and nothing is kept."""
+    monkeypatch.setattr(samecode, 'MAX_WORK', 5000)
+    same, pairs = wide(tmp_path, kind, 12)
+    found = [ask(same, *pair) for pair in pairs]
+    assert found == sorted(found) and 0 < found.count(MAPPED) < 20
+    kept, read = len(same._functions), []
+    monkeypatch.setattr(IrReader, 'instructions', lambda self, fid: read.append(fid) or [])
+    assert ask(same, *pairs[0]) == MAPPED and ask(same, *pairs[-1]) == UNMAPPED
+    assert not read and len(same._functions) == kept < 20
 
 
 def test_each_pair_is_compared_once_at_every_depth(tmp_path, monkeypatch):

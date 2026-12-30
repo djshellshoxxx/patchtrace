@@ -232,9 +232,10 @@ def _named_states(old: _Cxx, new: _Cxx, same_code: SameCode,
             yield TARGET, UNMAPPED
         else:
             yield TARGET, same_code.judge(abs(a), abs(b), voter)
-    # the static objects that the tables destroy
-    yield OBJECT, MAPPED if len(old.data) == len(new.data) and all(
-        targets.data_state(a, b, voter) == MAPPED for a, b in zip(old.data, new.data, strict=True)) else UNMAPPED
+    # the static objects that the tables destroy: another one is no known change
+    yield OBJECT, MAPPED if len(old.data) == len(new.data) else UNMAPPED
+    for a, b in zip(old.data, new.data, strict=False):
+        yield OBJECT, MAPPED if targets.data_state(a, b, voter) == MAPPED else UNMAPPED
 
 
 def _same_code(targets: TargetMap) -> SameCode:
