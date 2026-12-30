@@ -26,6 +26,7 @@ _SETS_FLAGS = frozenset(
 )
 _KEEPS_FLAGS = _COPIES | {'LEA', 'NOP', 'NOT', 'CDQE', 'PUSH'}
 _WRITES_NOTHING = frozenset({'CMP', 'TEST', 'BT', 'NOP'})
+_VECTORS = ('XMM', 'YMM', 'ZMM', 'MM')
 _VOLATILE = frozenset({'RAX', 'RCX', 'RDX', 'R8', 'R9', 'R10', 'R11'})  # a call can change them
 _BRANCHES = ('CONDITIONAL_JUMP', 'UNCONDITIONAL_JUMP')
 # (jump, edge that leads on) -> what is added to the number that was compared to get the number of values
@@ -39,11 +40,13 @@ _LIMITS = {
     )
     for mnemonic in names.split()
 }
-_REGISTERS: dict[str, tuple[str, int]] = {}  # name -> (64-bit name, width)
+# name -> (64-bit name, width); the width is 0 for the second byte (AH), which no value here can stand in
+_REGISTERS: dict[str, tuple[str, int]] = {}
 for _name in ('AX', 'BX', 'CX', 'DX', 'SI', 'DI', 'BP', 'SP'):
     _low = f'{_name[0]}L' if _name[1] == 'X' else f'{_name}L'
     _names = ((f'R{_name}', 64), (f'E{_name}', 32), (_name, 16), (_low, 8))
     _REGISTERS |= {_text: (f'R{_name}', _bits) for _text, _bits in _names}
+_REGISTERS |= {f'{_letter}H': (f'R{_letter}X', 0) for _letter in 'ABCD'}
 for _name in (f'R{_number}' for _number in range(8, 16)):
     _REGISTERS |= {_name + _end: (_name, _bits) for _end, _bits in (('', 64), ('D', 32), ('W', 16), ('B', 8))}
 
@@ -88,7 +91,7 @@ def destination(insn: RawInsn) -> tuple[str, int] | None:
 
 
 def _is_vector(op: RawOp) -> bool:
-    return bool(op.optype & OPTYPE_REGISTER) and _register(op) is None
+    return bool(op.optype & OPTYPE_REGISTER and op.objs) and str(op.objs[0][1]).startswith(_VECTORS)
 
 
 def _keeps_flags(insn: RawInsn) -> bool:
@@ -112,7 +115,9 @@ def _written(insn: RawInsn) -> str | None:
     if not (_keeps_flags(insn) or insn.mnem in _SETS_FLAGS or insn.mnem == 'IMUL' and len(insn.ops) > 1):
         return None
     found = destination(insn)
-    return 'memory' if found is None else found[0]
+    if found is None:
+        return None if insn.ops[0].optype & OPTYPE_REGISTER and insn.mnem != 'PUSH' else 'memory'
+    return found[0]
 
 
 def _changes(written: str, where: object) -> bool:
@@ -126,7 +131,7 @@ def _changes(written: str, where: object) -> bool:
 def _place(op: RawOp) -> Place | None:
     if op.optype & OPTYPE_REGISTER:
         found = _register(op)
-        return None if found is None else Place(*found)
+        return Place(*found) if found and found[1] else None
     return Place(op.objs, 32) if op.objs and op.objs[0][0] in ('reg', 'addr') else None
 
 

@@ -109,6 +109,14 @@ def test_the_table_can_stand_where_the_branch_leads(jump, count):
         (['CMP ECX,5', 'JA'], ['ADD ECX,1', *READ]),
         (['CMP CL,5', 'JA'], READ),  # what stands above the byte is not compared
         (['CMP ECX,5', 'JA'], ['MOV CL,BL', *READ]),
+        (['CMP ECX,5', 'JA'], ['MOV CH,BL', *READ]),  # the second byte of ECX
+        (['CMP ECX,5', 'JA'], ['ADD CH,1', *READ]),
+        (['CMP ECX,5', 'JA'], ['OR CH,BL', *READ]),
+        (['CMP ECX,5', 'JA'], ['SETZ CH', *READ]),
+        (['CMP CL,5', 'JA'], ['MOV CH,BL', 'MOVZX ECX,CL', *READ]),
+        (['CMP CL,5', 'JA'], ['MOVZX ECX,CH', *READ]),
+        (['CMP CH,5', 'JA'], ['MOVZX ECX,CH', *READ]),
+        (['CMP ECX,5', 'JA'], ['MOV CR3,RBX', *READ]),  # what this changes is not known here
         (['CMP ECX,5', 'JA'], ['XCHG RCX,RBX', *READ]),
         (['CMP EDI,5', 'JA'], ['CALL', 'MOV ECX,EDI', *READ]),
         (['CMP [R10 + 32],7', 'JA'], ['MOV [R11],EBX', 'MOV ECX,[R10 + 32]', *READ]),
