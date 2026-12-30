@@ -346,6 +346,32 @@ def _has_predecessor(pair: _Pair, key: Key) -> bool:
         pair.successor(_key(relations[0].older[0])) is relations[0]
 
 
+def _reverts(start: int, stored: list[str | None], edges: Sequence[PairEdge]) -> list[ChainEvent]:
+    """Hops that bring back the code of an earlier build after it was different in between.
+
+    An unchanged hop keeps the code, so a build without stored code has that of its unchanged neighbour. Only a hop
+    that is itself a change can bring code back.
+    """
+    kept = [edge.category == 'unchanged' for edge in edges]
+    codes = list(stored)
+    for j in range(1, len(codes)):
+        if codes[j] is None and kept[j - 1]:
+            codes[j] = codes[j - 1]
+    for j in range(len(codes) - 2, -1, -1):
+        if codes[j] is None and kept[j]:
+            codes[j] = codes[j + 1]
+    events = []
+    for j in range(2, len(codes)):
+        if kept[j - 1] or codes[j] is None or codes[j] == codes[j - 1]:
+            continue
+        earlier = [i for i in range(j - 1) if codes[i] == codes[j]]
+        if earlier:
+            named = [i for i in earlier if stored[i] is not None] or earlier  # prefer a build that stores the text
+            events.append(ChainEvent(kind='reverted', ordinal=start + j,
+                                     detail=f'code text equals build {start + named[-1]}'))
+    return events
+
+
 def _build_chain(sid: str, start: int, path: list[Key], matches: list[FunctionMatch], indexed: list[_Pair],
                  direct: _Pair | None, n: int) -> Chain:
     records = [_describe(indexed, start + i, key) for i, key in enumerate(path)]
@@ -362,14 +388,7 @@ def _build_chain(sid: str, start: int, path: list[Key], matches: list[FunctionMa
             gaps.append(start - 1)
         else:
             events.append(ChainEvent(kind=kind, ordinal=start, detail=f'relation from build {start - 1}'))
-    codes = [None if r is None else r.code for r in records]
-    for j in range(2, len(codes)):
-        if codes[j] is None or codes[j] == codes[j - 1]:
-            continue
-        earlier = [i for i in range(j - 1) if codes[i] == codes[j]]
-        if earlier:
-            events.append(ChainEvent(kind='reverted', ordinal=start + j,
-                                     detail=f'code text equals build {start + earlier[-1]}'))
+    events += _reverts(start, [None if r is None else r.code for r in records], edges)
     if end < n - 1:
         kind = _shape_event(indexed[end].older.get(path[-1], []))
         if kind is None:
