@@ -3,6 +3,7 @@ unmatched instructions, the consistency counters, the C4/C5 bookkeeping and the 
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 
 import pytest
 from test_unified_ir_facts import image
@@ -80,6 +81,16 @@ def test_two_imports_with_the_same_long_start_are_told_apart_by_their_digests(tm
     assert channel == 'C2' and before != after and max(len(before), len(after)) <= 120
     for text in (before, after):
         assert text.startswith('CALL qword ptr [0x180002000] ; msvcp140.dll!??0?$basic') and ' sha256 ' in text
+
+
+def test_two_functions_with_the_same_long_start_are_told_apart_by_their_digests(tmp_path):
+    """The one function took the place of the other, and their mangled names differ behind the length of a note."""
+    names = [f'?parse@?$reader@{"D" * 80}@@{end}' for end in 'AB']
+    old, new = (image([('mov_ri', 'EAX', 1), ('call', 0x1500), ('ret',)]) + [
+        function(0x1500, items, name=name)] for name, items in zip(names, SWAPPED, strict=True))
+    ((channel, *notes),) = texts(run_facts(tmp_path, old, new).facts('f'), 'callee')
+    assert channel == 'C4' and notes == [
+        f'0x1500 ; {name[:57]} sha256 {hashlib.sha256(name.encode()).hexdigest()[:12]}' for name in names]
 
 
 def test_a_data_delta_names_the_counterpart_that_the_other_functions_know(tmp_path):

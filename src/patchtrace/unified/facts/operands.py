@@ -29,6 +29,7 @@ from .fnview import FnView
 TEXT_LIMIT = 120
 NOTE = ' ; '                        # between an instruction text and what its operand stands for
 NOTE_LIMIT = 77                     # leaves 40 characters of `TEXT_LIMIT` to the instruction
+NO_COUNTERPART = 'no confirmed counterpart'
 NON_WRITING = frozenset({'CMP', 'TEST', 'BT', 'PUSH', 'JMP', 'CALL', 'NOP', 'LEA', 'UCOMISS', 'UCOMISD', 'COMISS',
                          'COMISD', 'CMPPS', 'CMPPD', 'PREFETCHT0', 'PREFETCHT1', 'PREFETCHT2', 'PREFETCHNTA'})
 FRAME_REGISTERS = frozenset({'RSP', 'ESP'})
@@ -123,19 +124,24 @@ def string_notes(old: StringRow | None, new: StringRow | None) -> tuple[str | No
     return notes
 
 
+def name_notes(old: str | None, new: str | None) -> tuple[str | None, str | None]:
+    """Two import keys or symbols as notes. Two different ones that read the same up to the limit carry their
+    digests, as two strings do. The names are untrusted text."""
+    notes = tuple(strip_unsafe(name, replacement='?')[:NOTE_LIMIT] if name else None for name in (old, new))
+    if notes[0] is None or notes[0] != notes[1] or old == new:
+        return notes
+    digests = [f' sha256 {hashlib.sha256(name.encode()).hexdigest()[:12]}' for name in (old, new)]
+    return tuple(note[:NOTE_LIMIT - len(digest)] + digest for note, digest in zip(notes, digests, strict=True))
+
+
 def target_notes(targets: TargetMap, cls: str, x: object, y: object) -> tuple[str, str]:
     """What tells two targets apart when the instructions read the same: their symbols, or the known
-    counterpart of each one. `cls` is `fn` or `data`. The keys of two imports that read the same up to the
-    limit carry their digests, as two strings do."""
-    names = [strip_unsafe(name, replacement='?')[:NOTE_LIMIT] if name else None
-             for name in (targets.target_name(side, cls, value) for side, value in (('older', x), ('newer', y)))]
+    counterpart of each one. `cls` is `fn` or `data`."""
+    names = name_notes(*(targets.target_name(side, cls, value) for side, value in (('older', x), ('newer', y))))
     if names[0] == names[1]:
-        if isinstance(x, str) and isinstance(y, str) and x != y:
-            digests = [f' sha256 {hashlib.sha256(key.encode()).hexdigest()[:12]}' for key in (x, y)]
-            return tuple(name[:NOTE_LIMIT - len(end)] + end for name, end in zip(names, digests, strict=True))
-        names = [None, None]
+        names = None, None
     found = [targets.counterpart(side, cls, value) for side, value in (('older', x), ('newer', y))]
-    return tuple(name or ('no confirmed counterpart' if other is None else f'{build} counterpart at RVA 0x{other:x}')
+    return tuple(name or (NO_COUNTERPART if other is None else f'{build} counterpart at RVA 0x{other:x}')
                  for name, other, build in zip(names, found, ('newer', 'older'), strict=True))
 
 
