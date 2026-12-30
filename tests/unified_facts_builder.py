@@ -201,9 +201,19 @@ def e_jmp_iat(rva, r, slot, key):
                  COMPUTED_JUMP, f'JMP qword ptr [{_va(slot)}]', call=(None, key, 'jump'), terminal=True)
 
 
-def e_call_reg(rva, r, reg):
+def e_call_reg(rva, r, reg, key=None):
+    """`key`: the import that the register holds, when Ghidra could tell."""
     return _insn(bytes((0xFF, 0xD0 | R64[reg])), 'fff8', [[OPT_REG, '0007', [['reg', reg]], []]], 'CALL',
-                 COMPUTED_CALL, f'CALL {reg}', call=(None, None, 'call'))
+                 COMPUTED_CALL, f'CALL {reg}', call=(None, key, 'call'))
+
+
+def e_load_iat(rva, r, reg, slot, key):
+    """MOV reg64, qword ptr [import slot]: the address of an import, which nothing calls here."""
+    slot = r(slot)
+    raw = bytes((0x48, 0x8B, 0x05 | R64[reg] << 3)) + _rel32(slot, rva + 7)
+    return _insn(raw, 'f8ffc700000000', [[OPT_REG, '00003800000000', [['reg', reg]], []],
+                                         [OPT_ADDR_DATA, '000000ffffffff', [['addr', slot]], [['READ', 'ext:' + key]]]],
+                 'MOV', FALL, f'MOV {reg},qword ptr [{_va(slot)}]')
 
 
 def e_switch_jmp(rva, r, reg, labels):
@@ -342,7 +352,7 @@ ENCODERS = {
     'sub_rsp': e_sub_rsp, 'add_rsp': e_add_rsp, 'test_rr': e_test_rr, 'xor_rr': e_xor_rr, 'nop': e_nop,
     'int3': e_int3, 'ret': e_ret, 'jcc': e_jcc, 'jmp': e_jmp, 'call': e_call, 'call_thunk': e_call_thunk,
     'tail_call': e_tail_call,
-    'call_iat': e_call_iat, 'jmp_iat': e_jmp_iat, 'call_reg': e_call_reg, 'switch_jmp': e_switch_jmp,
+    'call_iat': e_call_iat, 'load_iat': e_load_iat, 'jmp_iat': e_jmp_iat, 'call_reg': e_call_reg, 'switch_jmp': e_switch_jmp,
     'load_g': e_load_g, 'store_g': e_store_g, 'lea_g': e_lea_g, 'load_m': e_load_m, 'store_m': e_store_m,
     'load_s': e_load_s, 'store_s': e_store_s, 'load_s64': e_load_s64, 'store_s64': e_store_s64, 'load_tab': e_load_tab, 'setcc': e_setcc, 'cmov': e_cmov,
     'push': e_push, 'pop': e_pop, 'inc': e_inc, 'mov_rr64': e_mov_rr64, 'lea_rsp': e_lea_rsp, 'lea_m': e_lea_m,

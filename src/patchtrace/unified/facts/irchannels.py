@@ -24,7 +24,7 @@ from .datamap import MAPPED, UNMAPPED, Section, TargetMap, Voter
 from .eh import eh_state, uncovered_state
 from .fnview import FnView, load_view
 from .layout import compare_cfg, positional_cfg_equal
-from .operands import CallTarget, Consistency, DeltaInfo, operand_deltas, short
+from .operands import CallTarget, Consistency, DeltaInfo, call_target, operand_deltas, short
 from .trace import trace_arg_only
 
 CHANNELS_IR = ('C0', 'C1', 'C2', 'C3', 'C4', 'C5')
@@ -181,46 +181,97 @@ def callee_leftovers(old: FnView, new: FnView, targets: TargetMap, voter: Voter 
 Deltas = list[tuple[Delta, DeltaInfo]]
 
 
-def _calls_still_made(deltas: Deltas, only_old: Sequence[CallTarget], only_new: Sequence[CallTarget],
-                      match: Callable[[list[CallTarget], list[CallTarget]], _Matched]) -> Deltas:
-    """The alignment also leaves a call unmatched when only its place changed. Such a call is `call-removed` or
-    `call-added` only as often as C4 has its callee left over, after the changed callees took theirs. The others are
-    still made: `unknown`, which claims nothing and blocks every proof, one delta for both places of a moved call."""
-    left = {'old': Counter(only_old), 'new': Counter(only_new)}
+def _called_at(view: FnView, rva: int | None) -> CallTarget | None:
+    """The callee of the call at that address as C4 counts it; None where nothing is called (a function pointer)."""
+    index = None if rva is None else view.index_of.get(rva)
+    return None if index is None else call_target(view, index)
 
-    def uses_up(side: str, target: CallTarget | None) -> bool:
-        found = target is not None and left[side][target] > 0
+
+def _call_delta(cls: str, older: Delta | None, newer: Delta | None, info: DeltaInfo | None = None) -> tuple[Delta, DeltaInfo]:
+    """A C2 delta of the older call of one delta and the newer call of another one."""
+    return (Delta(cls=cls, channel='C2', older_rva=None if older is None else older.older_rva,
+                  newer_rva=None if newer is None else newer.newer_rva, old=None if older is None else older.old,
+                  new=None if newer is None else newer.new), info or DeltaInfo())
+
+
+Calls = tuple[dict[int, CallTarget], dict[int, CallTarget]]       # older and newer calls: index of the delta -> callee
+Match = Callable[[list[CallTarget], list[CallTarget]], _Matched]
+
+
+def _settle_calls(deltas: Deltas, old: FnView, new: FnView, only_old: Sequence[CallTarget],
+                  only_new: Sequence[CallTarget], match: Match) -> tuple[Deltas, list[CallTarget], list[CallTarget]]:
+    """What the C2 deltas may say about calls, and the callees that C4 has left over and that they do not name
+    (05 s7, *Calls*). The alignment knows places, C4 knows how often each callee is called.
+
+    A `callee` delta stands when both its callees are left over. One call more or less in a run of calls that look
+    alike shifts the others against each other: the alignment then has a `callee` delta for each of them and one
+    unmatched call at the end, and none of these is what changed. Such a delta is taken apart into its two calls.
+    Calls that only changed places with each other keep their `callee` deltas. So does an instruction that loads
+    another function without calling it; it names what no call has named, a call through that pointer."""
+    left = Counter(only_old), Counter(only_new)
+    calls: Calls = ({}, {})
+    loads: list[tuple[CallTarget, CallTarget]] = []
+
+    def replaces(before: CallTarget, after: CallTarget) -> bool:
+        found = left[0][before] > 0 and left[1][after] > 0
         if found:
-            left[side][target] -= 1
+            left[0][before] -= 1
+            left[1][after] -= 1
         return found
-    for delta, info in deltas:
-        if delta.cls == 'callee':
-            uses_up('old', info.tokens[0])
-            uses_up('new', info.tokens[1])
-    made: dict[str, dict[CallTarget, deque[int]]] = {'old': {}, 'new': {}}       # where in `deltas`, in order
-    for at, (delta, info) in enumerate(deltas):
-        if delta.cls in ('call-removed', 'call-added'):
-            side, target = ('old', info.tokens[0]) if delta.cls == 'call-removed' else ('new', info.tokens[1])
-            if not uses_up(side, target):
-                made[side].setdefault(target, deque()).append(at)
-    if not (made['old'] or made['new']):
-        return deltas
+    aligned = [at for at, (delta, _info) in enumerate(deltas) if delta.cls == 'callee']
+    for at in sorted(aligned, key=lambda at: (deltas[at][0].older_rva or 0) + (deltas[at][0].newer_rva or 0)):
+        delta, info = deltas[at]
+        older, newer = _called_at(old, delta.older_rva), _called_at(new, delta.newer_rva)
+        if older is None or newer is None:
+            if info.tokens[0] is not None and info.tokens[1] is not None:
+                loads.append((info.tokens[0], info.tokens[1]))
+        elif not replaces(older, newer):
+            calls[0][at], calls[1][at] = older, newer
+    turned = match(*(sorted(side.values(), key=_call_key) for side in calls))
+    unmatched = [(side, at, info.tokens[side]) for at, (delta, info) in enumerate(deltas)
+                 for side, cls in enumerate(('call-removed', 'call-added')) if delta.cls == cls]
+    if unmatched or turned.only_old or turned.only_new:
+        for side, at, target in unmatched:
+            if target is not None:
+                calls[side][at] = target
+        deltas = _tell_calls(deltas, calls, left, match)
+    for before, after in loads:
+        replaces(before, after)
+    gone, came = (sorted(side.elements(), key=_call_key) for side in left)
+    return deltas, gone, came
+
+
+def _tell_calls(deltas: Deltas, calls: Calls, left: tuple[Counter, Counter], match: Match) -> Deltas:
+    """Each of the `calls` is `call-removed` or `call-added` as long as its callee is `left` over, the first place
+    first; it uses that up. The others are still made: `unknown`, which claims nothing and blocks every proof, one
+    delta for both places of a moved call."""
+    said: tuple[set[int], set[int]] = (set(), set())
+    still: tuple[dict[CallTarget, deque[int]], dict[CallTarget, deque[int]]] = ({}, {})
+    for side, place in enumerate(('older_rva', 'newer_rva')):
+        for at in sorted(calls[side], key=lambda at: getattr(deltas[at][0], place) or 0):
+            target = calls[side][at]
+            if left[side][target]:
+                left[side][target] -= 1
+                said[side].add(at)
+            else:
+                still[side].setdefault(target, deque()).append(at)
     moved: dict[int, int] = {}
-    calls = [sorted((t for t, places in made[side].items() for _ in places), key=_call_key) for side in ('old', 'new')]
-    for before, after, count in match(*calls).pairs:
+    for before, after, count in match(*(sorted((target for target, places in side.items() for _ in places),
+                                               key=_call_key) for side in still)).pairs:
         for _ in range(count):
-            moved[made['old'][before].popleft()] = made['new'][after].popleft()
-    gone, single = set(moved.values()), {at for side in made.values() for places in side.values() for at in places}
-    out: Deltas = []
-    for at, (delta, info) in enumerate(deltas):
+            moved[still[0][before].popleft()] = still[1][after].popleft()
+    alone = [{at for places in side.values() for at in places} for side in still]
+    out = [item for at, item in enumerate(deltas) if at not in calls[0] and at not in calls[1]]
+    for at in sorted({*calls[0], *calls[1]}):
+        delta = deltas[at][0]
+        if at in said[0]:
+            out.append(_call_delta('call-removed', delta, None, DeltaInfo(tokens=(calls[0][at], None))))
+        if at in said[1]:
+            out.append(_call_delta('call-added', None, delta, DeltaInfo(tokens=(None, calls[1][at]))))
         if at in moved:
-            other = deltas[moved[at]][0]
-            out.append((Delta(cls='unknown', channel='C2', older_rva=delta.older_rva, newer_rva=other.newer_rva,
-                              old=delta.old, new=other.new), DeltaInfo()))
-        elif at in single:
-            out.append((delta.model_copy(update={'cls': 'unknown'}), DeltaInfo()))
-        elif at not in gone:
-            out.append((delta, info))
+            out.append(_call_delta('unknown', delta, deltas[moved[at]][0]))
+        if at in alone[0] or at in alone[1]:
+            out.append(_call_delta('unknown', delta if at in alone[0] else None, delta if at in alone[1] else None))
     return out
 
 
@@ -235,41 +286,19 @@ def _text_of(target: CallTarget) -> str:
     return 'indirect call' if target.kind == 'ind' else (f'0x{target.value:x}' if target.kind == 'fn' else str(target.value))
 
 
-def _call_deltas(old: FnView, new: FnView, only_old: Sequence[CallTarget], only_new: Sequence[CallTarget],
-                 explained: Counter) -> list[tuple[Delta, DeltaInfo]]:
-    """C4 deltas for the callees the aligned C2 deltas did not already describe (replacements pair up in order)."""
-    def unexplained(side: str, targets: Sequence[CallTarget]) -> list[CallTarget]:
-        out = []
-        for target in targets:
-            if explained.get((side, target), 0) > 0:
-                explained[(side, target)] -= 1
-            else:
-                out.append(target)
-        return out
-    left_old, left_new = unexplained('old', only_old), unexplained('new', only_new)
-    out: list[tuple[Delta, DeltaInfo]] = []
-    for before, after in zip(left_old, left_new, strict=False):
+def _call_deltas(old: FnView, new: FnView, only_old: Sequence[CallTarget], only_new: Sequence[CallTarget]) -> Deltas:
+    """C4 deltas for the callees that no C2 delta names (replacements pair up in order)."""
+    out: Deltas = []
+    for before, after in zip(only_old, only_new, strict=False):
         out.append((Delta(cls='callee', channel='C4', older_rva=old.rva, newer_rva=new.rva, old=short(_text_of(before)),
                           new=short(_text_of(after))), DeltaInfo(tokens=(before, after))))
-    for before in left_old[len(left_new):]:
+    for before in only_old[len(only_new):]:
         out.append((Delta(cls='call-removed', channel='C4', older_rva=old.rva, newer_rva=None, old=short(_text_of(before))),
                     DeltaInfo(tokens=(before, None))))
-    for after in left_new[len(left_old):]:
+    for after in only_new[len(only_old):]:
         out.append((Delta(cls='call-added', channel='C4', older_rva=None, newer_rva=new.rva, new=short(_text_of(after))),
                     DeltaInfo(tokens=(None, after))))
     return out
-
-
-def _explained_calls(deltas: Iterable[tuple[Delta, DeltaInfo]]) -> Counter:
-    explained: Counter = Counter()
-    for delta, info in deltas:
-        if delta.cls in ('callee', 'call-added', 'call-removed'):
-            before, after = info.tokens
-            if before is not None:
-                explained[('old', before)] += 1
-            if after is not None:
-                explained[('new', after)] += 1
-    return explained
 
 
 def _constant_residue(old: FnView, new: FnView, deltas: Iterable[tuple[Delta, DeltaInfo]]) -> list[tuple[Delta, DeltaInfo]]:
@@ -431,10 +460,10 @@ class IrFacts:
             return _match_calls(calls_old, calls_new, self.targets, voter, self.budget, self.loose)
         callees = match(_targets_of(old), _targets_of(new))
         only_old, only_new = callees.only_old, callees.only_new
-        deltas = _calls_still_made([*operands.deltas, *cfg.deltas], only_old, only_new, match)
+        deltas, gone, came = _settle_calls([*operands.deltas, *cfg.deltas], old, new, only_old, only_new, match)
         states['C4'] = 'differs' if only_old or only_new else \
             'unavailable' if callees.is_open or _undecided(old, new, self.targets, voter) else 'equal'
-        deltas += _call_deltas(old, new, only_old, only_new, _explained_calls(deltas))
+        deltas += _call_deltas(old, new, gone, came)
         residue = _constant_residue(old, new, deltas)
         deltas += residue
         states['C2'] = 'differs' if any(d.channel == 'C2' for d, _ in deltas) else 'equal'

@@ -5,17 +5,23 @@ same callee for C2 and C4, so a changed one is listed once and C4 anchors it.
 Hand-assembled x86-64 through the real ingest; synthetic, never live evidence."""
 from __future__ import annotations
 
+import random
+from collections import Counter
+
 import pytest
-from unified_facts_builder import function, run_facts
+from unified_facts_builder import BASE, function, run_facts
 
 from patchtrace.unified.registry import CHANNEL_VERSIONS
 
 SYM = {'one': 0x1200, 'two': 0x1240, 'three': 0x1280, 'sleep': 0x1300, 'beep': 0x1320, 'i_sleep': 0x2100,
        'i_beep': 0x2108}
 SLEEP, BEEP = 'kernel32.dll!Sleep', 'kernel32.dll!Beep'
+THUNK = {'sleep': ('call_thunk', 'sleep', SLEEP), 'beep': ('call_thunk', 'beep', BEEP)}
+SLOT = {'sleep': ('call_iat', 'i_sleep', SLEEP), 'beep': ('call_iat', 'i_beep', BEEP)}
 ONE, TWO, THREE = (('call', name) for name in ('one', 'two', 'three'))
 CHECK = [('cmp_ri', 'ECX', 6), ('jcc', 'A', 'skip'), ('mov_ri', 'EDX', 1), ('label', 'skip')]
 TAIL = [('mov_rr', 'ECX', 'EAX'), ('ret',)]
+RET = ('ret',)
 
 
 def image(items):
@@ -31,7 +37,8 @@ def image(items):
 def judge(tmp_path):
     """`judge(old, new)` -> (verdict, second channel, C4, calls); a call is (class, channel, older RVA, newer RVA) in
     offsets from `f`. The swapped comparison must say the same with the sides exchanged."""
-    mirror = {'call-removed': 'call-added', 'call-added': 'call-removed'}
+    mirror = {'call-removed': 'call-added', 'call-added': 'call-removed', 'block-removed': 'block-added',
+              'block-added': 'block-removed'}
 
     def one_way(old, new):
         facts = run_facts(tmp_path, image(old), image(new)).facts('f')
@@ -77,11 +84,118 @@ def test_a_retargeted_call_explains_the_callee_that_is_left_over(judge):
     assert calls == [('callee', 'C2', 0xa, 0x5), ('unknown', 'C2', 0x0, 0xa)]
 
 
-def test_a_call_that_the_alignment_took_for_another_one_is_not_called_removed(judge):
-    """The remaining call of `two` stands where `one` was called: two calls, one of them gone, and it is not `two`."""
-    verdict, _second, c4, calls = judge([ONE, TWO, ('ret',)], [TWO, ('ret',)])
-    assert (verdict, c4) == ('review', 'differs')
-    assert calls == [('callee', 'C2', 0x0, 0x0), ('unknown', 'C2', 0x5, None)]
+def test_a_call_that_the_alignment_took_for_another_one_is_not_the_removed_one(judge):
+    """The remaining call of `two` stands where `one` was called: `one` is gone, `two` moved up, and no callee changed."""
+    verdict, second, c4, calls = judge([ONE, TWO, ('ret',)], [TWO, ('ret',)])
+    assert (verdict, second, c4) == ('material', 'C4', 'differs')
+    assert calls == [('call-removed', 'C2', 0x0, None), ('unknown', 'C2', 0x5, 0x0)]
+
+
+@pytest.mark.parametrize('old, new, expected', [
+    ([ONE, TWO, THREE, RET], [THREE, ONE, TWO, THREE, RET],
+     [('call-added', 'C2', None, 0x0), ('unknown', 'C2', 0x0, 0x5), ('unknown', 'C2', 0x5, 0xa), ('unknown', 'C2', 0xa, 0xf)]),
+    ([ONE, TWO, THREE, RET], [ONE, THREE, TWO, THREE, RET],
+     [('call-added', 'C2', None, 0x5), ('unknown', 'C2', 0x5, 0xa), ('unknown', 'C2', 0xa, 0xf)]),
+    ([ONE, TWO, THREE, TWO, RET], [ONE, THREE, TWO, RET],
+     [('call-removed', 'C2', 0x5, None), ('unknown', 'C2', 0xa, 0x5), ('unknown', 'C2', 0xf, 0xa)]),
+    ([ONE, TWO, RET], [TWO, THREE, RET],
+     [('call-added', 'C2', None, 0x5), ('call-removed', 'C2', 0x0, None), ('unknown', 'C2', 0x5, 0x0)]),
+], ids=['added-in-front', 'added-in-between', 'one-of-two-removed', 'removed-in-front-added-at-the-end'])
+def test_one_call_more_or_less_in_a_run_of_calls_is_the_only_changed_call(judge, old, new, expected):
+    """Calls that get the same arguments look alike, so the alignment shifts them against each other: each call stands
+    where the next one was. The calls behind the added or removed one only moved."""
+    verdict, second, c4, calls = judge(old, new)
+    assert (verdict, second, c4) == ('material', 'C4', 'differs')
+    assert calls == sorted(expected, key=repr)
+
+
+NAMES = ('one', 'two', 'three')
+
+
+@pytest.mark.parametrize('seed', range(40))
+def test_what_is_said_about_calls_adds_up_to_what_changed(tmp_path, seed):
+    """Random runs of calls, some behind a check, edited at random: the removed, added and replaced calls of a row are
+    together exactly the change in the number of calls, and no call stands in two deltas."""
+    rng = random.Random(f'calls:{seed}')
+    run = [rng.choice(NAMES) for _ in range(rng.randint(1, 6))]
+    after = list(run)
+    for _ in range(rng.randint(1, 3)):
+        kind, at = rng.choice(('add', 'remove', 'replace', 'move')), rng.randrange(len(after) + 1)
+        if kind == 'add':
+            after.insert(at, rng.choice(NAMES))
+        elif after and kind == 'remove':
+            after.pop(at % len(after))
+        elif after and kind == 'replace':
+            after[at % len(after)] = rng.choice(NAMES)
+        elif after:
+            after.insert(at, after.pop(rng.randrange(len(after))))
+
+    def body(names, label):
+        out = [item for name in names for item in ([('call', name)] if rng.random() < 0.7 else [
+            ('mov_rr', 'ECX', 'EAX'), ('call', name)])]
+        cut = rng.randrange(len(out) + 1) if rng.random() < 0.5 else None
+        return [*(out if cut is None else [*out[:cut], ('cmp_ri', 'ECX', 6), ('jcc', 'A', label), *out[cut:]]),
+                ('label', label), RET]
+    facts = run_facts(tmp_path, image(body(run, 'end')), image(body(after, 'end'))).facts('f')
+    target = {f'CALL 0x{BASE + SYM[name]:x}': name for name in NAMES} | {f'0x{SYM[name]:x}': name for name in NAMES}
+    net, olds, news = Counter(), [], []
+    for delta in facts.deltas:
+        before, after_ = target.get(delta.old or ''), target.get(delta.new or '')
+        if delta.cls in ('callee', 'call-removed', 'call-added'):
+            net[before] -= 1
+            net[after_] += 1
+        if delta.channel == 'C2' and delta.cls in ('callee', 'call-removed', 'call-added', 'unknown'):
+            olds += [delta.older_rva] if before else []
+            news += [delta.newer_rva] if after_ else []
+    del net[None]
+    truth = Counter(after)
+    truth.subtract(run)
+    assert {name: n for name, n in net.items() if n} == {name: n for name, n in truth.items() if n}
+    assert len(set(olds)) == len(olds) and len(set(news)) == len(news)
+
+
+def test_calls_that_changed_places_with_each_other_are_changed_callees(judge):
+    """No call is added, removed or unmatched: at each place another function is called now."""
+    verdict, second, c4, calls = judge([ONE, TWO, RET], [TWO, ONE, RET])
+    assert (verdict, second, c4) == ('review', None, 'equal')
+    assert calls == [('callee', 'C2', 0x0, 0x0), ('callee', 'C2', 0x5, 0x5)]
+
+
+def test_calls_that_changed_places_do_not_hide_a_call_that_is_gone(judge):
+    """The removed call of `one` stood in a block that is gone. `one` also changed places with `two`, which is no
+    explanation for it."""
+    gone = [('cmp_ri', 'ECX', 6), ('jcc', 'A', 'end'), ONE, ('mov_ri', 'EDX', 7), ('label', 'end')]
+    verdict, _second, c4, calls = judge([ONE, TWO, ('nop',), *gone, RET], [TWO, ONE, ('nop',), RET])
+    assert (verdict, c4) == ('material', 'differs')
+    assert calls.count(('call-removed', 'C4', 0x0, None)) == 1
+    assert [call for call in calls if call[0] in ('callee', 'call-added', 'call-removed') and call[1] == 'C2'] == [
+        ('callee', 'C2', 0x0, 0x0), ('callee', 'C2', 0x5, 0x5)]
+
+
+def test_a_changed_function_pointer_does_not_use_up_a_removed_call(judge):
+    """`Beep` is loaded instead of `Sleep`, and one call of `Sleep` is gone. The load calls nothing."""
+    old = [('load_iat', 'RSI', 'i_sleep', SLEEP), ONE, SLOT['sleep'], ('mov_ri', 'EDX', 7), TWO, RET]
+    new = [('load_iat', 'RSI', 'i_beep', BEEP), ONE, ('mov_ri', 'EDX', 7), TWO, RET]
+    verdict, second, c4, calls = judge(old, new)
+    assert (verdict, second, c4) == ('material', 'C4', 'differs')
+    assert ('call-removed', 'C2', 0xc, None) in calls
+
+
+def test_a_changed_function_pointer_does_not_stand_for_calls_elsewhere(judge):
+    """The same load, and behind it one call of `Sleep` is gone and one of `Beep` is new: both are listed there."""
+    old = [('load_iat', 'RSI', 'i_sleep', SLEEP), ONE, SLOT['sleep'], ('mov_ri', 'EDX', 7), RET]
+    new = [('load_iat', 'RSI', 'i_beep', BEEP), ONE, ('mov_ri', 'EDX', 7), SLOT['beep'], RET]
+    _verdict, _second, _c4, calls = judge(old, new)
+    assert calls == [('call-added', 'C2', None, 0x11), ('call-removed', 'C2', 0xc, None)]
+
+
+def test_a_call_through_a_changed_pointer_is_listed_once(judge):
+    """The import is loaded into a register and called there: the load names both callees, so C4 adds nothing."""
+    old = [('load_iat', 'RSI', 'i_sleep', SLEEP), ONE, ('call_reg', 'RSI', SLEEP), RET]
+    new = [('load_iat', 'RSI', 'i_beep', BEEP), ONE, ('call_reg', 'RSI', BEEP), RET]
+    verdict, second, c4, calls = judge(old, new)
+    assert (verdict, second, c4) == ('material', 'C4', 'differs')
+    assert not [call for call in calls if call[1] == 'C4']
 
 
 def test_a_call_that_became_a_jump_is_not_a_removed_call(judge):
@@ -97,9 +211,6 @@ def test_a_call_that_is_gone_stays_removed(judge):
 
 
 # --- calls through import thunks -------------------------------------------------------------------------------------------
-
-THUNK = {'sleep': ('call_thunk', 'sleep', SLEEP), 'beep': ('call_thunk', 'beep', BEEP)}
-SLOT = {'sleep': ('call_iat', 'i_sleep', SLEEP), 'beep': ('call_iat', 'i_beep', BEEP)}
 
 
 @pytest.mark.parametrize('new', [THUNK, SLOT], ids=['to-thunk', 'to-slot'])
