@@ -56,7 +56,6 @@ class _Entry:
     elsewhere: str | None = None  # `inside-longer` or `first-letter`: the other build may hold the text
     in_word: bool = False  # `inside-longer`, and every longer text found only ends a longer name with it
     held: tuple[tuple[Side, bool], ...] = ()  # edited rows: (half that the other build holds, in_word)
-    recased: tuple[Side, ...] = ()  # claimed, but the other build's wide string differs in the first letter's case
 
 
 def _group(table: StringTable, verdict: BasisVerdict) -> tuple[Groups, int]:
@@ -107,7 +106,7 @@ def _pair_edits(entries: Sequence[_Entry], links: LinkResult) -> tuple[dict[byte
         halves: tuple[tuple[Side, _Entry], ...] = (('older', old), ('newer', new))
         held = tuple((side, half.in_word) for side, half in halves if half.elsewhere)
         merged[pair.older] = merged[pair.newer] = _Entry(
-            pair.newer, old.older, new.newer, 'edited', edit_of=pair, held=held, recased=old.recased + new.recased,
+            pair.newer, old.older, new.newer, 'edited', edit_of=pair, held=held,
             elsewhere='inside-longer' if held else None)
     return merged, result.notes
 
@@ -145,30 +144,35 @@ def _whole(row: StringRow) -> bool:
     return row.type in _STATIC and len(row.display) >= row.length  # a cut display has lost its end
 
 
-def _tails(needles: set[str], texts: set[tuple[str, int]]) -> dict[str, bool]:
-    """needle -> True when some longer text ends in it at a word boundary, or it has a space; False when it only
-    ends longer names. Needles that end no text are absent. Linear: each text is cut once per needle length.
-    A text comes with how much longer its display is than its row's length, which only escapes make it: the
-    character before a tail may be an escaped one, which ends a word, and the spelling of an escape is not a tail."""
+def _tails(needles: Mapping[str, Collection[int]], texts: set[tuple[str, int]]) -> dict[tuple[str, int], bool]:
+    """(needle, extra) -> True when some longer text ends in it at a word boundary, or it has a space; False when it
+    only ends longer names. Needles that end no text are absent. Linear: each text is cut once per needle length.
+    `extra` is how much longer a display is than its row's length, which only escapes make it: the character before
+    a tail may be an escaped one, which ends a word; the spelling of an escape is not a tail; and a typed
+    backslash-t is not a TAB."""
     lengths: dict[str, set[int]] = defaultdict(set)
     for needle in needles:
         lengths[needle[-1:]].add(len(needle))
     ordered = {last: sorted(found) for last, found in lengths.items()}
-    out: dict[str, bool] = {}
+    out: dict[tuple[str, int], bool] = {}
     for text, extra in texts:
         spans = [match.span() for match in _ESCAPE.finditer(text)] if extra else []
         edges = {edge for span in spans for edge in span}  # an escaped character ends a word before and after it
         # a typed backslash can look like an escape; only when the lengths add up is every one of them real
-        inside: set[int] = set()
-        if spans and sum(end - start - 1 for start, end in spans) == extra:
-            inside = {i for start, end in spans for i in range(start + 1, end)}
+        sure = sum(end - start - 1 for start, end in spans) == extra
+        inside = {i for start, end in spans for i in range(start + 1, end)} if sure else set()
         for length in ordered.get(text[-1:], ()):
             if length >= len(text):
                 break
             start = len(text) - length
             tail = text[start:]
-            if tail in needles and start not in inside:
-                out[tail] = out.get(tail, False) or ' ' in tail or start in edges or not text[start - 1].isalnum()
+            if tail not in needles or start in inside:
+                continue
+            boundary = ' ' in tail or start in edges or not text[start - 1].isalnum()
+            own = sum(end - begin - 1 for begin, end in spans if begin >= start)  # what the escapes of the tail add
+            for wanted in needles[tail]:
+                if wanted == own or not sure:
+                    out[tail, wanted] = out.get((tail, wanted), False) or boundary
     return out
 
 
@@ -178,17 +182,18 @@ def _mark_tails(entries: Sequence[_Entry], groups: Mapping[str, Groups], links: 
     holds the text (not one-sided), or the functions that use it do not (the claim stands, and is noted). Without
     that, a tail at a word boundary is not claimed for one side; one that only ends a longer name keeps its claim,
     and is noted too."""
-    needles: dict[tuple[str, int], dict[str, list[_Entry]]] = defaultdict(lambda: defaultdict(list))
+    needles: dict[tuple[str, int], dict[str, dict[int, list[_Entry]]]] = defaultdict(lambda: defaultdict(dict))
     for entry in entries:
         if entry.status in _OTHER:
-            for encoding, text in sorted({(r.encoding, r.display) for r in entry.older or entry.newer if _whole(r)}):
-                needles[_OTHER[entry.status], encoding][text].append(entry)
+            for encoding, text, extra in sorted({(r.encoding, r.display, len(r.display) - r.length)
+                                                 for r in entry.older or entry.newer if _whole(r)}):
+                needles[_OTHER[entry.status], encoding][text].setdefault(extra, []).append(entry)
     for (other, encoding), wanted in needles.items():
         texts = {(r.display, len(r.display) - r.length) for found in groups[other].values() for r in found
                  if r.encoding == encoding and _whole(r)}
         code = (links.code or {}).get(other)
-        for text, boundary in _tails(set(wanted), texts).items():
-            for entry in wanted[text]:
+        for (text, extra), boundary in _tails(wanted, texts).items():
+            for entry in wanted[text][extra]:
                 side: Side = 'older' if entry.older else 'newer'
                 users = (link.function.match_id for link in links.complete((side, entry.sha)))
                 if code is not None and code.holds(encoding == _WIDE, entry.sha):
@@ -207,15 +212,10 @@ def _mark_first_letters(entries: Sequence[_Entry], groups: Mapping[str, Groups],
     """A wide string whose first letter can be the end of a text too short to have a row. When the two builds agree
     without that letter, and the code does not show that the letter belongs to the string, neither side is claimed.
     Resource strings are stored with a length, not after other text, so they keep their first letter. So does a row
-    with no printable byte before it (`after_text`) whose build also holds the shorter text on a row of its own.
-    A change of the first letter's case keeps its claims when neither build has a printable byte before the row,
-    and the shorter text has no row of its own there and is in neither build's code; the rows are noted."""
+    with no printable byte before it (`after_text`) whose build also holds the shorter text on a row of its own."""
     plain: dict[str, set[bytes]] = {'older': set(), 'newer': set()}
     short: dict[str, set[bytes]] = {'older': set(), 'newer': set()}
-    own: dict[tuple[str, bytes], tuple[bytes, str]] = {}  # (shorter value, first letter)
-    # by shorter value, the first letters of the rows with nothing printable before them; and the other rows
-    letters: dict[str, dict[bytes, set[str]]] = {'older': defaultdict(set), 'newer': defaultdict(set)}
-    loose: dict[str, set[bytes]] = {'older': set(), 'newer': set()}
+    own: dict[tuple[str, bytes], bytes] = {}
     for side, found in groups.items():
         code = (links.code or {}).get(side)
         behind = after_text.get(side)
@@ -228,20 +228,9 @@ def _mark_first_letters(entries: Sequence[_Entry], groups: Mapping[str, Groups],
             if cut is None or (code is not None and code.holds(True, sha)):
                 continue
             apart = behind is not None and CONFIDENCE[row.confidence] == 'verified-bytes' and row.offset not in behind
-            if apart:
-                letters[side][cut.value_sha256].add(row.display[0])
-            else:
-                loose[side].add(cut.value_sha256)
             if not (apart and cut.value_sha256 in plain[side]):
                 short[side].add(cut.value_sha256)
-                own[side, sha] = cut.value_sha256, row.display[0]
-    codes = tuple((links.code or {}).values())
-
-    def case_change(side: str, other: str, value: bytes, letter: str) -> bool:
-        partners = letters[other].get(value, ())
-        return (bool(partners) and all(p != letter and p.swapcase() == letter for p in partners)
-                and value not in loose[side] and value not in loose[other] and value not in plain[other]
-                and not any(found.holds(True, value) for found in codes))
+                own[side, sha] = cut.value_sha256
     for entry in entries:
         if entry.status not in _OTHER:
             continue
@@ -250,24 +239,10 @@ def _mark_first_letters(entries: Sequence[_Entry], groups: Mapping[str, Groups],
         code = (links.code or {}).get(side)
         if code is not None and code.holds(True, entry.sha):
             continue
-        cut_value, letter = own.get((side, entry.sha), (None, ''))
-        partly = cut_value is not None and (cut_value in plain[other] or cut_value in short[other])
-        recased = partly and case_change(side, other, cut_value, letter)
-        if partly and not recased or entry.sha in plain[side] and entry.sha in short[other]:
+        cut_value = own.get((side, entry.sha))
+        if (cut_value is not None and (cut_value in plain[other] or cut_value in short[other])
+                or entry.sha in plain[side] and entry.sha in short[other]):
             entry.status, entry.elsewhere = 'indeterminate', 'first-letter'
-        elif recased:
-            entry.recased = (side,)
-
-
-def _recased_notes(entry: _Entry) -> list[str]:
-    notes = []
-    for half in entry.recased:
-        other = 'newer' if half == 'older' else 'older'
-        said = (f'The {half} text of this edit differs from a wide string in the {other} build only in the case of '
-                'its first letter.' if entry.edit_of else
-                f'Only the case of the first letter differs from a wide string in the {other} build.')
-        notes.append(f'{said} That letter can also be a one-letter text stored before the rest of the string.')
-    return notes
 
 
 def _notes(entry: _Entry) -> list[str]:
@@ -307,9 +282,8 @@ def _change(entry: _Entry, links: LinkResult, contexts: Mapping[Side, CueContext
     listed, unlisted = display_links(before, after)
     emulation = any(r.type in _EMULATION for r in rows) and entry.status != 'both'
     tier, reasons = rank.review_tier(entry.status, cues, found, emulation=emulation, lookalike=lookalike,
-                                     format_spec=bool(pair and pair.format_spec), elsewhere=entry.elsewhere,
-                                     recased=bool(entry.recased))
-    notes = [*([EMULATION_NOTE] if emulation else []), *_notes(entry), *_recased_notes(entry)]
+                                     format_spec=bool(pair and pair.format_spec), elsewhere=entry.elsewhere)
+    notes = [*([EMULATION_NOTE] if emulation else []), *_notes(entry)]
     edit = EditRef(of=pair.older.hex(), kind=pair.kind) if pair else None
     ident = domain_id('strings.change', 1, {'value': entry.sha.hex(), 'of': pair.older.hex() if pair else None})
     return StringChange(

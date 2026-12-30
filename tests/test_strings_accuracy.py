@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -592,7 +591,8 @@ def escaped(side, display, length):
 
 @pytest.mark.parametrize('display, length, tail', [
     (r'\tEnabled', 8, 'Enabled'), (r'\nEnabled', 8, 'Enabled'), (r'\x1bEnabled', 8, 'Enabled'),
-    (r'\u200bEnabled', 8, 'Enabled'), (r'Open\tCtrl+O', 11, 'Ctrl+O'), (r'\nC:\tEnabled', 12, 'Enabled')])
+    (r'\u200bEnabled', 8, 'Enabled'), (r'\U000e0001Enabled', 8, 'Enabled'), (r'Open\tCtrl+O', 11, 'Ctrl+O'),
+    (r'\nC:\tEnabled', 12, 'Enabled')])
 def test_a_tail_behind_an_escaped_character_does_not_end_a_longer_word(display, length, tail):
     result = compute_delta(escaped('older', display, length), table('newer', [tail]), pairing=project([], [])[1])
     change = only(result, tail)
@@ -618,11 +618,34 @@ def test_the_spelling_of_an_escape_is_not_text_of_the_other_build(display, lengt
 
 @pytest.mark.parametrize('display, length, tail, tail_length', [
     (r'Menu\tOpen', 9, r'\tOpen', 5),  # the tail starts with the escaped character
-    (r'\nC:\tEnabled', 12, 'tEnabled', 8)])  # a typed backslash-t next to a real escape: the text may be there
+    (r'\nC:\tEnabled', 12, 'tEnabled', 8),  # a typed backslash-t next to a real escape: the text may be there
+    (r'\nC:\tEnabled', 12, r'\tEnabled', 9), (r'\nC:\tEnabled', 12, r'\tEnabled', 8)])
 def test_a_tail_at_an_escape_is_found_and_not_called_part_of_a_word(display, length, tail, tail_length):
     newer = escaped('newer', tail, tail_length)
     result = compute_delta(escaped('older', display, length), newer, pairing=project([], [])[1])
     change = only(result, tail)
+    assert change.status == 'indeterminate' and 'end of a longer string' in change.notes[0]
+
+
+@pytest.mark.parametrize('held, held_length, text, length', [
+    (r'/export/home\troot', 18, r'\troot', 5),  # typed in the older build, a TAB in the newer
+    (r'Name\tOwner', 10, r'\tOwner', 7)])  # a TAB in the older build, typed in the newer
+def test_a_tab_and_a_typed_backslash_t_are_different_texts(held, held_length, text, length):
+    result = compute_delta(escaped('older', held, held_length), escaped('newer', text, length),
+                           pairing=project([], [])[1])
+    change = only(result, text)
+    assert change.status == 'only-newer' and 'inside-longer' not in change.reasons and change.notes == ()
+
+
+def test_code_that_holds_the_text_in_the_second_encoding_outweighs_a_word_tail_in_the_first():
+    def rows(side, *texts):
+        return with_basis([StringRow(sha(text), 0, encoding, len(text), offset=0x600 + 64 * i, display=text)
+                           for i, (encoding, text) in enumerate(texts)], basis(side))
+    both = {'older': rows('older', (0, 'xaccess'), (1, 'yaccess')), 'newer': rows('newer', (0, 'access'), (1, 'access'))}
+    fns = {side: [record(side, 'f', 'void f(void) { g(L"access"); }')] for side in ('older', 'newer')}
+    _, pairing, functions = project(fns['older'], fns['newer'])
+    links = link_strings(both, pairing=pairing, functions=functions, ghidra_group=GROUP)
+    change = only(compute_delta(both['older'], both['newer'], pairing=pairing, links=links), 'access')
     assert change.status == 'indeterminate' and 'end of a longer string' in change.notes[0]
 
 
@@ -637,7 +660,7 @@ def test_a_boundary_tail_in_either_encoding_outweighs_a_word_tail(word_encoding)
     assert change.status == 'indeterminate' and 'longer string' in change.notes[0]
 
 
-# ---- a case change of the first letter with nothing printable before it (review 3) -----------------------------
+# ---- the first letter of a wide string with nothing printable before it -------------------------------------
 
 def alone(side, *seen):
     """Wide rows 64 bytes apart, each on its own."""
@@ -651,70 +674,12 @@ def first_letters(older, newer, after=None, **kwargs):
     return {c.display: c.status for c in result.changes}, result
 
 
-def test_a_case_change_of_the_first_letter_keeps_its_claim():
-    shown, result = first_letters(alone('older', 'settings'), alone('newer', 'Settings'))
-    assert shown == {'settings': 'only-older', 'Settings': 'only-newer'}
-    notes = {c.display: c.notes for c in result.changes}
-    for text, other in (('settings', 'newer'), ('Settings', 'older')):
-        assert notes[text] == (f'Only the case of the first letter differs from a wide string in the {other} build. '
-                               'That letter can also be a one-letter text stored before the rest of the string.',)
-    assert all('first-letter' in c.reasons for c in result.changes)
-
-
-def test_an_edited_case_change_still_says_the_letter_may_not_belong_to_it():
-    older = alone('older', 'details of job')
-    newer = alone('newer', 'Details of job')
-    fns = {side: [record(side, 'f', f'void f(void) {{ g(L"{text}"); }}')]
-           for side, text in (('older', 'details of job'), ('newer', 'Details of job'))}
-    _, pairing, functions = project(fns['older'], fns['newer'])
-    links = link_strings({'older': older, 'newer': newer}, pairing=pairing, functions=functions, ghidra_group=GROUP)
-    links = replace(links, code=None)  # as for a link from a reference: the code does not show where the text starts
-    result = compute_delta(older, newer, pairing=pairing, links=links, after_text={'older': set(), 'newer': set()})
-    (change,) = result.changes
-    assert change.status == 'edited' and 'first-letter' in change.reasons
-    assert change.notes == tuple(
-        f'The {half} text of this edit differs from a wide string in the {other} build only in the case of its '
-        'first letter. That letter can also be a one-letter text stored before the rest of the string.'
-        for half, other in (('older', 'newer'), ('newer', 'older')))
-
-
-@pytest.mark.parametrize('how', ['other letter', 'printable before older', 'printable before newer', 'unknown bytes',
-                                 'another letter too', 'shorter text on its own row'])
-def test_a_first_letter_stays_unclaimed_without_that_evidence(how):
-    older, newer = ['settings'], ['Settings']
-    after = {'older': set(), 'newer': set()}
-    if how == 'other letter':
-        newer = ['dettings']
-    elif how.startswith('printable'):
-        after[how.split()[-1]] = {0x602}
-    elif how == 'unknown bytes':
-        after = {}
-    elif how == 'another letter too':
-        newer = ['Settings', 'xettings']
-    else:
-        newer = ['Settings', 'ettings']
-    shown, _ = first_letters(alone('older', *older), alone('newer', *newer), after)
-    assert shown['settings'] == 'indeterminate'
-    if how not in ('another letter too', 'shorter text on its own row'):
-        assert shown[newer[0]] == 'indeterminate'
-
-
-def test_a_case_change_stays_unclaimed_when_the_other_letter_row_has_text_before_it():
-    newer = alone('newer', 'Settings', 'xettings')
-    shown, _ = first_letters(alone('older', 'settings'), newer, {'older': set(), 'newer': {0x642}})
-    assert shown['settings'] == 'indeterminate'
-
-
-@pytest.mark.parametrize('holder', ['older', 'newer'])
-def test_a_case_change_stays_unclaimed_when_code_uses_the_shorter_text(holder):
-    fns = {side: [record(side, 'f', 'void f(void) { g(L"ettings"); }' if side == holder else 'void f(void) { }')]
-           for side in ('older', 'newer')}
-    _, pairing, functions = project(fns['older'], fns['newer'])
-    both = {'older': alone('older', 'settings'), 'newer': alone('newer', 'Settings')}
-    links = link_strings(both, pairing=pairing, functions=functions, ghidra_group=GROUP)
-    result = compute_delta(both['older'], both['newer'], pairing=pairing, links=links,
-                           after_text={'older': set(), 'newer': set()})
-    assert {c.status for c in result.changes} == {'indeterminate'}
+@pytest.mark.parametrize('newer_text', ['Settings', 'dettings'])
+def test_a_changed_first_letter_alone_is_not_claimed(newer_text):
+    """The letter can be a text of its own: a table of keys and labels where only the key `s` became `S`."""
+    shown, result = first_letters(alone('older', 'settings'), alone('newer', newer_text))
+    assert shown == {'settings': 'indeterminate', newer_text: 'indeterminate'}
+    assert all(c.reasons == ('first-letter',) and 'not established' in c.notes[0] for c in result.changes)
 
 
 # ---- conditions the third review found no test for ------------------------------------------------------------

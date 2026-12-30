@@ -366,8 +366,9 @@ Native Windows screen-reader acceptance remains separate.
     that only ends a longer name (`GetValue` in `TlsGetValue`) keeps its one-sided claim.
   Boundaries are those of the characters, not of the escaped display: a tail just after or starting with an
   escaped TAB or other escaped character (`Enabled` after a TAB) starts at a boundary, and the letters of an
-  escape are not text a tail can start in. A typed backslash that only looks like an escape cannot always be
-  told apart, and is then read as a boundary.
+  escape are not text a tail can start in. A TAB and a typed backslash with a `t` are different texts. In a text
+  that has both, a typed backslash that looks like an escape cannot always be told apart: the text then counts
+  as either, and as a boundary.
   A boundary tail, a held value or a tail of a longer name has reason `inside-longer` and a note at every tier,
   the noise and resource tiers included. The note of a tail of a longer name says "the end of a longer word", and
   anchors do not count such a row for the other build; they count both builds for the other two. An edited row
@@ -390,12 +391,7 @@ Native Windows screen-reader acceptance remains separate.
   Where the two builds agree only without the first letter, the rows are `indeterminate` with reason
   `first-letter` and are not paired as an edit, unless no printable byte is before the row and its build also
   holds the shorter text on a row of its own (resource strings are stored with a length, so they are never
-  read this way). A change of the first letter's case alone (`settings` to `Settings`) keeps its claims when
-  neither build has a printable byte before the row (checked bytes), the other build has no row of its own for
-  the shorter text, and no build's code holds it. Such a row has reason `first-letter` and a note that only the
-  case of the first letter differs, because that letter can also be a one-letter text stored before the rest
-  (an edited row says which text). Limit: where it is one (a changed key before an unchanged label), the
-  one-sided claim is wrong. Stored evidence and `strings scan` are unchanged.
+  read this way). Stored evidence and `strings scan` are unchanged.
 - **Anchors.** Each build's own text is matched (the older text of an edited row too), `presence_older` and
   `presence_newer` say which matched, and only links of those builds are carried. Only listed (changed or
   linked) strings are searched, and the result notes say that unchanged ones are not.
