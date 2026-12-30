@@ -20,6 +20,8 @@ The backend runs Python in isolated mode. Install Ghidriff and its dependencies 
 
 When using system Java, restart PatchTrace after changing environment variables. A configured private Java home applies to backend child processes without requiring a global Java change.
 
+When the paths are those of the bundled runtime and a part of it is missing or damaged, Diagnose does not start it and shows a line that starts with `PT-BUNDLE-`. Extract the complete ZIP again ([codes](52-troubleshooting.md#bundle-verification-errors)).
+
 If diagnosis fails, correct the reported dependency first. Repeatedly starting a comparison does not repair a missing interpreter, incompatible JDK, or incorrect Ghidra directory.
 
 > UNVERIFIED: compatibility of another tool combination requires a native comparison check.

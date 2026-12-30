@@ -426,19 +426,23 @@ def _launcher_line(ghidriff_version: object) -> str:
 
 def diagnose(config: BackendConfig) -> list[str]:
     """Actionable, credential-free configuration and dependency summaries."""
-    errors = _config_errors(config)
-    if errors:
-        return errors
+    line = _bundle_line(config)
+    whose = ', so its' if config.bundle else ';'  # another configuration can name parts outside the bundle too
+    refused = [line, f'The bundled runtime was not started{whose} Python, ghidriff and Java were not checked'
+               ] if line.startswith('PT-') else []
+    if errors := _config_errors(config):
+        return refused or errors  # a missing part of the bundle is no reason to select an external one
     try:
         ghidra_version = _ghidra_version(config)
     except OSError:
-        return ['PT-BACKEND: Ghidra application.properties is unreadable; correct installation permissions']
+        return refused or [
+            'PT-BACKEND: Ghidra application.properties is unreadable; correct installation permissions']
     statuses = ['Python executable: configured external interpreter',
                 f'Ghidra installation: root verified; version {ghidra_version}']
-    if line := _bundle_line(config):
+    if refused:
+        return [*statuses, *refused]
+    if line:
         statuses.append(line)
-        if line.startswith('PT-'):
-            return [*statuses, 'The bundled runtime was not started, so its Python, ghidriff and Java were not checked']
     if _symbol_mode(config) == 'local':
         statuses.append(f'Ghidriff symbol-server lookup: local PDB folders only, no servers '
                         f'({len(config.symbol_pdb_dirs)} folder(s) configured)')

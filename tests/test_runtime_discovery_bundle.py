@@ -516,6 +516,75 @@ def test_diagnose_starts_no_single_part_of_a_damaged_bundle(exe, tmp_path, monke
     assert lines[-1].startswith('The bundled runtime was not started')
 
 
+@pytest.fixture
+def no_start(monkeypatch):
+    """What diagnose tried to start; nothing starts."""
+    started = []
+
+    def start(argv, **_):
+        started.append(argv[0])
+        raise OSError('no process in this test')
+    monkeypatch.setattr(backend, 'run_process', start)
+    return started
+
+
+INCOMPLETE = {'no-python': 'PT-BUNDLE-MISSING: python/', 'no-ghidra': 'PT-BUNDLE-MISSING: ghidra/',
+              'no-java': 'PT-BUNDLE-MISSING: jdk/bin/java', 'no-folder': 'PT-BUNDLE-MISSING: ',
+              'no-manifest': 'PT-BUNDLE-MISSING: ', 'cut-manifest': 'PT-BUNDLE-MANIFEST: '}
+
+
+def make_incomplete(exe, tmp_path, damage):
+    ref = find_bundled_runtime(exe, host=HOST)
+    ref.python.chmod(0o755)
+    if damage in ('no-ghidra', 'no-folder'):
+        (ref.ghidra if damage == 'no-ghidra' else ref.root).rename(tmp_path / 'aside')
+    elif damage == 'cut-manifest':
+        ref.manifest_path.write_text('{', encoding='utf-8')
+    else:
+        {'no-python': ref.python, 'no-java': ref.java_home / 'bin' / JAVA,
+         'no-manifest': ref.manifest_path}[damage].unlink()
+
+
+@pytest.mark.parametrize('damage', INCOMPLETE)
+@pytest.mark.parametrize('saved', ['all', 'python'])
+def test_diagnose_names_an_incomplete_bundle_and_not_a_missing_setup(exe, tmp_path, monkeypatch, no_start, damage,
+                                                                     saved):
+    """To select an external Python is no help when the bundle's own is gone."""
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    paths = saved_bundle_paths(exe)
+    if saved == 'python':
+        paths = dataclasses.replace(paths, ghidra_dir=str(tmp_path / 'not-there'), java_home='')
+    make_incomplete(exe, tmp_path, damage)
+    lines = diagnose(bundle_config(paths, work_dir=tmp_path / 'work'))
+    assert not no_start and len(lines) == 2
+    assert lines[0].startswith(INCOMPLETE[damage]) and lines[0].endswith('extract the complete ZIP again')
+    assert lines[1].startswith('The bundled runtime was not started') and 'not checked' in lines[1]
+
+
+def test_diagnose_keeps_the_plain_errors_when_no_bundle_is_the_reason(exe, tmp_path, monkeypatch, no_start):
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    mixed = dataclasses.replace(saved_bundle_paths(exe), ghidra_dir=str(tmp_path / 'not-there'))
+    Path(mixed.python_executable).chmod(0o755)
+    assert diagnose(mixed) == ['PT-BACKEND: select an absolute path to the extracted Ghidra installation']
+    cut_file(exe)
+    outside = BackendConfig(str(tmp_path / 'not-there'), str(make_ghidra(tmp_path / 'own')))
+    assert diagnose(outside) == ['PT-BACKEND: select the absolute path to an installed external Python executable']
+    assert not no_start
+
+
+@pytest.mark.parametrize('how', FROM_ENVIRONMENT)
+def test_diagnose_starts_no_java_of_a_damaged_bundle_that_the_environment_names(exe, tmp_path, monkeypatch, no_start,
+                                                                               how):
+    config = own_runtime(tmp_path, monkeypatch)
+    name = java_of_the_bundle(exe, tmp_path, monkeypatch, how)
+    assert not any('bundle' in line.lower() for line in diagnose(config)) and len(no_start) >= 1
+    no_start.clear()
+    cut_file(exe)
+    lines = diagnose(config)
+    assert not no_start and any(line.startswith('PT-BUNDLE-SIZE: ') and f'({name} leads to' in line for line in lines)
+    assert lines[-1] == 'The bundled runtime was not started; Python, ghidriff and Java were not checked'
+
+
 def test_diagnose_without_bundle_flag_has_no_bundle_line(exe, tmp_path, probed):
     config = dataclasses.replace(bundle_cfg(exe, tmp_path), bundle=False)
     find_bundled_runtime(exe, host=HOST).python.chmod(0o755)
