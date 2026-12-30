@@ -160,7 +160,8 @@ def test_a_row_whose_body_is_no_json_text_is_reported_like_a_failed_hash(service
 BAD_BYTE = "CAST(X'41FF42' AS TEXT)"  # stored as text, but no UTF-8: SQLite refuses to return it
 TEXT_COLUMNS = ('id', 'project_id', 'run_id', 'raw_sha256', 'input_digest', 'status', 'created')
 DAMAGE = [(column, value) for column in TEXT_COLUMNS for value in (BAD_BYTE, "X'41FF42'")] + [
-    ('id', 'NULL'), ('project_revision', BAD_BYTE), ('project_revision', "'seven'"), ('project_revision', '1.5')]
+    ('id', 'NULL'), ('id', "''"), ('project_revision', BAD_BYTE), ('project_revision', "'seven'"),
+    ('project_revision', '1.5')]
 
 
 def two_rows(service, column, value):
@@ -178,7 +179,7 @@ def test_a_damaged_column_hides_only_its_own_row(service, column, value):
     seen = []
     [good] = store.entries('signals', on_corrupt=seen.append)
     assert (good.id, good.body, good.guard, good.project_revision) == ('good', {'n': 'good'}, guard_for(service), 1)
-    names = {'NULL': '(no id)'}
+    names = {'NULL': '(no id)', "''": '(no id)'}
     assert seen == [names.get(value, 'A\\xffB') if column == 'id' else 'bad']
     with pytest.raises(EnrichmentError) as error:
         store.entries('signals')

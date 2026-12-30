@@ -178,6 +178,16 @@ def test_the_unified_run_names_a_damaged_set_and_uses_the_other_sources(project)
     assert 'diaphora-row-skipped:1' in report.limitations and any('is damaged' in w for w in report.warnings)
 
 
+def test_a_set_without_an_id_does_not_stop_the_unified_run(project):  # noqa: F811
+    store_set(project, matches=[dm(0, 0x1000, 0x1080, older_name='read_item', newer_name='read_item')])
+    project.store.connection.execute("UPDATE enrichment_entries SET id='' WHERE kind=?", (KIND,))
+    project.store.connection.commit()
+    report = pipeline.run_unified(project, inproc())
+    assert report.status == 'ok' and 'ghidriff' in report.sources and 'diaphora' not in report.sources
+    assert 'diaphora-row-skipped:1' in report.limitations
+    assert any('(no id)' in w and 'is damaged' in w for w in report.warnings)
+
+
 def test_a_reused_result_still_names_the_unused_row(project):  # noqa: F811
     """The rows that a run could not use are no input of the result, so a result from before the row is reused."""
     first = pipeline.run_unified(project, inproc())

@@ -118,7 +118,7 @@ def _read_row(row: Sequence[bytes | int | None], *, strict: bool) -> Entry:
             value.decode() if isinstance(value, bytes) else value for value in columns)
     except ValueError as exc:
         raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row has a damaged column') from exc
-    if None in columns:
+    if None in columns or not entry_id:         # an empty id names no row
         raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row has a damaged column')
     try:
         text = data.decode()
@@ -317,7 +317,7 @@ class EnrichmentStore:
             except EnrichmentError:
                 if on_corrupt is None:
                     raise
-                on_corrupt('(no id)' if row_id is None else row_id.decode('utf-8', 'backslashreplace'))
+                on_corrupt(row_id.decode('utf-8', 'backslashreplace') if row_id else '(no id)')
                 continue
             out.append(replace(entry, stale=entry.stale or (current is not None and entry.guard != current)))
         return out
