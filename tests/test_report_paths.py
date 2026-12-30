@@ -667,8 +667,13 @@ def test_a_path_directly_behind_the_path_in_a_credential_value_is_removed(join):
      'see [PATH REDACTED]'),
     (r'C:\Qcase\a.dll drops the token: ab/cd now', '[PATH REDACTED] drops the token: [REDACTED] now',
      '[PATH REDACTED]'),
-    # Stated: a value without quotes holds the full stop, and `.\\n` in a value is the root of a path.
-    (r'password=Summer2024!.\nCheck the read/write access', '[REDACTED] access', '[REDACTED]'),
+    # The value takes the word behind the line break as well. Stated: `share` reads a folder `.\\nCheck`, and
+    # a drive alone on that line is the root of a path.
+    (r'password=Summer2024!.\nCheck the read/write access', '[REDACTED] the read/write access', '[REDACTED]'),
+    (r'password=Summer2024!\nretry\nCheck the read/write access', '[REDACTED] the read/write access',
+     '[REDACTED]'),
+    (r'password=Summer2024\nC:\nCheck the read/write access', '[REDACTED] access', '[REDACTED]'),
+    (r'password=Summer2024\n%PATH%\nCheck the read/write access', '[REDACTED] access', '[REDACTED]'),
 ])
 def test_boundaries_of_a_path_that_touches_a_credential(text, local, share):
     assert _redact(text) == local and _redact(text, strict=True) == (share or local)
@@ -732,6 +737,71 @@ def test_a_sentence_behind_a_hidden_value_and_an_escaped_tab_stays(sentence):
     assert _redact(text) == text.replace("password='Summer2024'", '[REDACTED]')
     text = r"login with password='Summer2024'.\temp\readme.txt now"
     assert _redact(text) == f'login with [REDACTED]{MARKER} now'
+
+
+@pytest.mark.parametrize('sentence', [
+    'retry\nfailed to start and/or stop', 'ok\n\nThe next and/or line', '404\r\nthe and/or line',
+    '---\nThe and/or line', '--flag\nthe and/or line', '-v\t1/2', '$items\n1/2', '$_\n~/',
+    'a.b-c\tthe\tand/or', 'f\u00fcr den read/write Zugriff', 'Pr\u00fcfe den read/write Zugriff',
+    'x\u2013y and/or', 'n\nthe and/or', 'a\tb\tthe and/or', 'retry\nsee "the" 1/2'])
+def test_a_word_alone_on_the_line_behind_a_hidden_value_stays(sentence):
+    """`password='x'\\nretry\\nfailed` of JSON is no path `\\nretry\\nfailed`."""
+    for value in ("password='Summer2024'", 'token: "Summer2024"', "api_key = 'Summer2024'"):
+        for line in ('\n', '\r\n', '\n\n'):
+            for text in (escaped(f'login with {value}{line}{sentence}', 1),
+                         f'log("{escaped(f"login with {value}{line}{sentence}", 1)[7:-2]}");'):
+                assert _redact(text) == redact_paths(redact_credentials(text, '[REDACTED]', style='prose'))
+                assert 'REDACTED]\\' in _redact(text) and MARKER not in _redact(text)
+    text = escaped("login with password='Summer2024'\nretry\nfailed to start and/or stop", 1)
+    assert _redact(text, strict=True) == '{"m": "login with [REDACTED]'  # stated: `share` takes the line
+
+
+@pytest.mark.parametrize('times, line', [
+    (1, '.\n'), (1, '.\r\n'), (1, '!.\n\n'), (2, '\n'), (2, '\r\n'), (2, '\n\n'), (2, '.\n'), (2, ',\r\n'),
+    (2, '!\n')])
+@pytest.mark.parametrize('sentence', [
+    'The next line checks the read/write access', '(see the read/write access)', '# the and/or list',
+    'The\nnext and/or line', '\u00dcber den read/write Zugriff', '- 1/2 of it', '--- the and/or list'])
+def test_the_line_behind_a_value_without_quotes_stays(sentence, times, line):
+    """The value takes the word behind the line break as well. `.\\n` and, in text escaped twice, `\\\\n` in
+    it are the end of a sentence or a line and not the root of a path."""
+    for label in ('password=', 'token: ', '--token ', 'api_key = '):
+        for value in ('x1', 'Summer2024'):
+            text = escaped(f'login with {label}{value}{line}{sentence}', times)
+            written = _redact(text)
+            assert written == redact_paths(redact_credentials(text, '[REDACTED]', style='prose')), text
+            assert written.endswith(sentence[-8:] + ('"}' if times == 1 else '\\"}"}')), text
+    if times == 2:
+        for word in ('retry', '$items', '--flag', '-v', '..', '/GS', 'Pr\u00fcfe', 'Gr\u00f6\u00dfe'):
+            text = escaped(f'login with password=x1{line}{word}\n{sentence}', 2)
+            assert _redact(text) == redact_paths(redact_credentials(text, '[REDACTED]', style='prose')), text
+    if sentence[0] != '-':  # stated: a tab and a dash can start the name of a folder
+        text = escaped(f'login with password=x1\t{sentence}', 2)
+        assert _redact(text) == redact_paths(redact_credentials(text, '[REDACTED]', style='prose')), text
+
+
+@pytest.mark.parametrize('text', [
+    r'password=x1\\nas01\Qann Qmary\x', r'token: \\nas01\temp\Qann Qmary\x', r'token: .\notes\Qann Qmary\x',
+    r'{"m": "token: \\nas01\\Qann Qmary\\x"}', r'{"m": "token: \\\\nas01\\temp files\\Qann\\x"}',
+    r'token: \\nas01\new files\Qann', r'token: .\new files\net\Qann', r'{"m": "token: .\\new files\\Qann"}',
+    r'password=x1!.\notes\Qann Qmary\x', r'password=x1!.\n/srv/Qann Qmary/x', r'password=x1\\nas01\new\Qann',
+    r'password=x1\\nas01/new/Qann Qmary/x', r'password=x1.\\nas01/new/Qann Qmary/x',
+    r'password=x1\\nC:\\\\Qann Qmary\\\\x', r'password=x1\\n~/Qann Qmary/x',
+    r'password=x1.\nC:\\Qann Qmary\\x'])
+def test_a_path_in_a_value_without_quotes_or_behind_its_line_goes(text):
+    for after in ('', ' now', r'\"}"}'):
+        assert leaks(_redact(text + after)) == [] and leaks(_redact(text + after, strict=True)) == []
+
+
+def test_a_word_behind_a_hidden_value_and_an_escaped_tab_stays_unless_it_can_be_a_folder():
+    text = escaped("login with password='Summer2024'\tRetry\tthe and/or line", 1)
+    assert _redact(text) == text.replace("password='Summer2024'", '[REDACTED]')
+    for path in (r'\temp\new\Qann.txt', r'\temp\readme.txt', r'\t1\new\net.txt', r'\notes\Qann Qmary\x',
+                 r'\new\Qann\x', r'\Users\Qann Qmary\x', r'\nas01\temp\Qann\x'):
+        text = f"login with password='Summer2024'{path} now"
+        assert _redact(text) == f'login with [REDACTED]{MARKER} now'
+    text = r"password='Summer2024'\new\net.txt now"
+    assert _redact(text) == r'[REDACTED]\new\net.txt now'  # stated: nothing tells it from a line of its own
 
 
 def test_a_key_on_the_line_behind_a_hidden_value_keeps_its_start():
@@ -1043,10 +1113,16 @@ HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a
            'value-host': ('', "password='x'.\\na-a-a@"), 'value-words': ('', "password='x'.\\n---a-a-a"),
            'value-drive': ('', "password='x'.\\na:b b b "),
            'value-keys': ('', "HKLM\\\\a=$a\\npassword='x'.\\n", '\\Q'),
-           # A switch alone on its line, a root without a name.
+           # A switch alone on its line, a root without a name, and line breaks in a value without quotes.
            'line-switch': ('HKLM\\\\a', '\\n/GS'), 'line-switches': ('HKLM', '\\n/guard:a,a.'),
            'line-hive': ('', 'HKLM\\n$a\\n'), 'line-hives': ('', "HKLM\\\\n$a\\\\n'", '\\Q'),
-           'line-quoted': ('', "\\'HKLM\\'\\n=\\na")}
+           'line-quoted': ('', "\\'HKLM\\'\\n=\\na"),
+           'value-word': ('', "password='x'\\nb\\nc "), 'value-breaks': ('password=x', '\\\\n', 'a b/c'),
+           'value-break': ('password=x', '\\\\n-' + '(' * 70, 'a b/c'),
+           'value-stops': ('password=x', '!.\\n(', 'a b/c'),
+           'value-rooted': ('password=x', '\\\\n', '/a b/c'),
+           'value-marked': ('password=x', '!\\na\\nb', '\\Q a'),
+           'value-tabs': ('', 'password=x\\\\n\\\\t- ')}
 
 
 def hostile(size: int, head: str, unit: str, tail: str = '') -> str:

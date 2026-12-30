@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from functools import cache
 
 MARKER = '[PATH REDACTED]'
@@ -253,21 +253,34 @@ _LAST = re.compile(r'(?s).*(?:(?<![ \t])[\\/]|[\\/](?![ \t]|\Z))')  # not one th
 _COUNTS = re.compile(rf'(?<![ \t])[\\/]|[\\/](?![ \t]|{_STOP.pattern}|\Z)')  # a separator that `_LAST` finds
 
 
-def _sentence_end(escape: str) -> str:
+def _sentence_end(escape: str, stop: str = r'\.') -> str:
     # Behind a dash or two a letter can be a switch: `-I/srv/x`, `--out=/srv/x`.
     mark = (rf'{escape}[nrt]|{escape}{_MARK_CODE}|\\(?:\\\\)?["\']|-++(?![a-z/~$%.!])'
             r'|-{3,}+(?=[a-z][\w-]{0,64}+(?![/=:~$%.!]))|[^\w\\/~$%.!-]')
-    return (rf'\.(?:{escape}r)?{escape}(?-i:[nr]|t(?![a-z0-9_.-]))(?:{mark})*+'
+    return (rf'{stop}(?:{escape}r)?{escape}(?-i:[nr]|t(?![a-z0-9_.-]))(?:{mark})*+'
             rf'(?=\w|{escape}{_LETTER_CODE}|\Z)'
-            rf"(?!{_FORMS['encoded'][1]}|{_FORMS['scp'][1]}|{_DRIVE}[\w.$~-])")
+            rf"(?!{_FORMS['encoded'][1]}|{_FORMS['scp'][1]}|{_DRIVE}[\w.$~-])(?:{escape}{_LETTER_CODE})?")
+
+
+def _word_alone(escape: str) -> str:
+    return (rf'(?:{escape}(?-i:[nr])(?=\\)){{0,8}}+{escape}(?-i:[nr]|t(?![a-z0-9_.-]))'
+            rf'[\w$.~-]{{1,64}}+(?:(?={escape}(?-i:[nrt]))|(?:{escape}{_CODED}\w{{0,64}}+){{1,16}}+)')
 
 
 # `password='x'.\nCheck it` of JSON: a full stop, a line break and a word that is no root, also behind a
 # bracket, a list mark or a row of dashes; or nothing more. A tab counts only without a small letter behind it
 # (`.\temp`). With a single backslash that starts no escape on the same line, as in `.\notes\Ann`, the text is
-# not escaped and `.\` is a root. Without a full stop only a registry key counts: `password='x'\nHKLM\\a`.
+# not escaped and `.\` is a root. Without a full stop a registry key counts, `password='x'\nHKLM\\a`, and a
+# word up to the next escape, which is no folder of a rooted path: `password='x'\nretry\nfailed`,
+# `\nPr\u00fcfe`. Escaped twice, `\\nas01/x` is a server.
 _SENTENCE_END = re.compile(rf"(?i){_sentence_end(r'\\')}|{_sentence_end(r'\\\\')}"
-                           rf'|\\[nrt](?=(?:{_HIVE_IN_KEY})\\)')
+                           rf'|\\[nrt](?=(?:{_HIVE_IN_KEY})\\)'
+                           rf"|{_word_alone(r'\\')}"
+                           rf"|(?P<twice>(?<![\"'])(?!\.?\\\\[\w$.~-]{{1,64}}+/)"
+                           rf"(?:{_word_alone(r'\\\\')}|{_sentence_end(r'\\\\', '')}))")
+# The same in a value without quotes, which takes the next word as well: `password=x1!.\nThe`,
+# `password=x1\\nThe`. Not at its start, where a path can be the value: `token: \\nas01\x`.
+_BREAK_IN_VALUE = re.compile(r'(?<=[^\s=:\\])(\.?)\\{1,2}[nrt]')
 _NO_ESCAPE, _NO_ESCAPE_TWICE = (  # in text that was escaped once, twice
     re.compile(rf'(?i)(?<!\\)(?:\\{{{2 * count}}})*+\\{{{count}}}(?!{_CODE}|["\'/\\])') for count in (1, 2))
 _ONCE = re.compile(r'(?<!\\)(?:\\\\)*+\\(?!["\'\\])')  # an escape that no text holds that was escaped twice
@@ -333,6 +346,14 @@ class _Line:
         and on the rest of the line half as many always start an escape."""
         ahead = {2: self.no_escape, 4: self.no_escape_twice}.get(between)
         return ahead is not None and ahead(at) >= self.end(at)
+
+    def goes_on(self, begin: int, body: int) -> int:
+        """Where the text goes on behind a hidden value or a line break in one at `begin`, when the root there
+        up to `body` is none, else 0."""
+        found, stop = _SENTENCE_END.match(self.text, begin), min(self.end(body), self.cut(body + 1))
+        return found.end() if found and self.no_escape(begin) >= stop and (
+            not found['twice'] or self.once(begin) >= stop) else 0
+
     def levels(self, begin: int, at: int, backslashes: str) -> list[tuple[int, bool]]:
         """How many backslashes separate two names of the key on this line whose root ends in `backslashes` at
         `at`, and whether that text was escaped. Behind a root alone they can escape a line break or a quote
@@ -538,9 +559,9 @@ def _joined(text: str, begin: int, end: int, line: _Line) -> re.Match | None:
 
 
 def _spans(text: str, strict: bool, wide: bool,
-           ends: frozenset[int] = frozenset()) -> Iterator[tuple[int, int, int, str]]:
+           ends: Collection[int] = frozenset()) -> Iterator[tuple[int, int, int, str]]:
     """Begin, end of the root, end and kind of each path in one reading (see `_reading`). At one of `ends` a
-    full stop can end a sentence."""
+    sentence or a line can end, see `_SENTENCE_END`."""
     if '\\' not in text and '/' not in text and '%' not in text:
         return
     start, line = _reading(wide, _START[strict]), _Line(text, wide)
@@ -578,9 +599,8 @@ def _spans(text: str, strict: bool, wide: bool,
         elif kind == 'slashes' and line.file(begin) >= line.end(begin):
             at = begin + 1  # not behind it: a root can start inside, as in `($HOME/x`
             continue
-        elif begin in ends and _SENTENCE_END.match(text, begin) and line.no_escape(begin) >= min(
-                line.end(body), line.cut(body + 1)):
-            at = begin + 1
+        elif begin in ends and (behind := line.goes_on(begin, body)):
+            at = behind
             continue
         line.start(begin)
         if text[body:body + 1] in ('"', "'") and wide and line.name(body) < 0:
@@ -624,7 +644,11 @@ def _behind_values(source: str, left: Pieces, known: list[Path], strict: bool, m
         """What stands for the known path that begins up to `at` and holds `place`."""
         index = bisect_right(begins, at) - 1
         return known[index][2] if index >= 0 and known[index][1] > place else ''
-    ends = frozenset() if strict else frozenset(origins) - {0}  # behind each value; `share` takes the line
+    ends = set()  # behind each value and in one; `share` takes the line
+    if not strict:
+        ends.update(origins, *(found.span(1) for found in _BREAK_IN_VALUE.finditer(source)
+                               if find(found.start())[1] > found.start()))
+        ends.discard(0)
     for begin, root, end, kind in _spans(source, strict, _AMBIGUOUS.search(source) is not None, ends):
         place, origin = find(begin)
         separator, behind = find(root - 1)

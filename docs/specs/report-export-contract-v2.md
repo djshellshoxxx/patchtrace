@@ -321,8 +321,16 @@ the text without the values ends it, and a `/` in a hidden value does not length
   with a plain letter, a digit or a dash can go, as before;
 - without that full stop the root of a registry key behind the line break stays in `local`: `password='x'\nHKLM\\Software` leaves
   `[REDACTED]\nHKLM[PATH REDACTED]`, as `see\nHKLM\\Software` leaves `see\nHKLM[PATH REDACTED]` (the limits below say why the rest goes);
-- a value without quotes holds that full stop, so a path starts in the value: `password=Summer2024!.\nCheck the read/write access`
-  leaves `[REDACTED] access` in `local`.
+- one word between that line break and the next escape stays in `local` too: `password='x'\nretry\nfailed to start and/or stop`
+  and `password='x'\nPr\u00fcfe den read/write Zugriff` lose only the value. Behind an escaped tab it stays only when it starts
+  with no small letter, digit, `_`, `.` or `-`. A single backslash that starts no escape makes it a path again
+  (`password='x'\notes\Ann Lee\x`). In `password='x'\new\net.txt` nothing tells, and it stays. `share` still reads a path there;
+- a value without quotes takes the word behind the line break as well, and in `local` the text behind that word stays by the same
+  rules: `password=Summer2024!.\nCheck the read/write access` leaves `[REDACTED] the read/write access`, and so does
+  `password=x1\\nCheck the read/write access`, in text that was escaped twice, without the full stop. A drive or `%PATH%` alone on
+  that line is still a root (`password=x1\nC:\nCheck the read/write access` leaves `[REDACTED] access`), and in text that was
+  escaped twice so is a word with a `/` directly behind it, as in `\\nas01/x` (`password=x1\\nread/write and/or more` leaves
+  `[REDACTED] more`).
 
 **Starts.** Drive (`C:\`, `C:/`, `C:x\y`), UNC (`\\server`, `//server/share`), `\\?\`, `\??\`, `\Users\...`,
 `\Device\HarddiskVolumeN\...` and any other `\Name\name`, any `/name`, `~/`, `~user/`, `./`, `../`, environment forms
