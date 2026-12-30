@@ -160,8 +160,13 @@ A token that no text and no query can hold stands between two copies. So no phra
 cut there: it is one run of the text in its own order. A result shows a line break in code as a space and in other
 text as `\n`.
 
-The query has one reading: an escape in it is the characters that were typed. `\temp` looks for the word `temp` and for
+The query has one meaning: an escape in it is the characters that were typed. `\temp` looks for the word `temp` and for
 a shown `\temp`, never for the word `emp`. An exclusion removes a text that holds, or is shown with, what was typed.
+Letter case does not matter, also where a path part stands beside a shown escape (2026-12-30): `key:\tsystem\netdriver`
+finds the tab and `\NetDriver`. For this, each escape in a word or phrase is looked up both as an escape and as plain
+text. A word or phrase with more than four of them is looked up only as a result writes it, so there the letter case of
+an escape and of a path part that begins like one matters. An `\x`, `\u` or `\U` at the end of a word that is completed
+may be an escape typed in part or a path part (`\uac`); both are looked up.
 Any piece of a title or a snippet that holds a word, has no `"` and is not cut inside a word or an escape finds its
 result again when it is pasted in quotes. One limit: in code without control characters, a piece that starts directly
 after an escape and holds another one must lie in one line. A text that only shows the word (a line break before `The`

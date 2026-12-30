@@ -196,7 +196,8 @@ def _quoted(text: str) -> str:
     return '"' + text.replace('"', '""') + '"'
 
 
-def _lookup(table: str, text: str, *, prefix: bool = False, alt: tuple[str, ...] = (), excluded: bool = False) -> str:
+def _lookup(table: str, text: str, *, prefix: bool = False, alt: tuple[str, ...] = (),
+            excluded: bool = False) -> str:
     """One word or phrase as an FTS5 expression over the columns it is compared with. The column `shown` writes
     each escape as a word that only `typed_as_shown` makes. `copies` reads the path `C:\\table` as `C:` and `able`
     too: that finds more, but it excludes nothing."""
@@ -207,8 +208,9 @@ def _lookup(table: str, text: str, *, prefix: bool = False, alt: tuple[str, ...]
     if table == 'fts_name':
         return base
     columns = [c for c in TABLE_COLUMNS[table] if c != 'shown' and not (excluded and c == 'copies')]
-    found, typed = '{' + ' '.join(columns) + '} : ' + base, typed_as_shown(text)
-    return found if typed is None else f'({found} OR {{shown}} : {_quoted(typed)}{star})'
+    found = '{' + ' '.join(columns) + '} : ' + base
+    shown = ' OR '.join(_quoted(t) + star for t in typed_as_shown(text, prefix=prefix))
+    return f'({found} OR {{shown}} : ({shown}))' if shown else found
 
 
 def match_words(plan: QueryPlan, table: str, columns: tuple[str, ...] | None = None) -> str | None:

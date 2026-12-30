@@ -24,8 +24,12 @@ _MARKED = re.compile('\x1f([\x0e-\x1d]*)\x1f')
 _GAP = _MARK * 2  # a run without digits: a gap between words that a result does not show
 # An escape that is written as such in the text (FLOSS display values, string literals in decompiled code).
 _WRITTEN = re.compile(r'\\(?:[ntr]|x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})')
-_TYPED = re.compile(_WRITTEN.pattern + r'|\\[xuU][0-9a-f]*$')  # the last one may be typed in part
-_CODE = re.compile(r'\b(?:x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})\b')
+# In a query: in any letter case, because `\netdriver` is typed for `\NetDriver` and the other way round.
+_TYPED = re.compile(r'\\(?:U[0-9a-f]{8}|(?i:[ntr]|x[0-9a-f]{2}|u[0-9a-f]{4}))')
+_CUT = re.compile(r'\\(?:U[0-9a-f]{0,7}|(?i:x[0-9a-f]?|u[0-9a-f]{0,3}))$')  # the last one, typed in part
+_TYPED_CUT = re.compile(f'{_CUT.pattern}|{_TYPED.pattern}')
+_READ_ALL_WAYS = 4  # escapes in one word or phrase: 15 spellings
+_CODE = re.compile(r'\b(?i:x[0-9a-f]{2}|u[0-9a-f]{4}|u[0-9a-f]{8})\b')
 _ESCAPE_WORD = '\ue001'  # stands for the backslash of an escape in `shown_copy`; no other text holds this character
 # Between two copies of one text (`text_copies`, `shown_copy`): a token of a private-use character.
 # Indexed text and queries never hold one, so no phrase crosses it, and `hit_part` cuts a snippet there.
@@ -146,11 +150,22 @@ def _escape_word(match: re.Match[str]) -> str:
     return _GAP + _ESCAPE_WORD + match[0].removeprefix('\\') + _GAP
 
 
-def typed_as_shown(text: str) -> str | None:
-    """Query text for the column of `shown_copy`; None when it holds nothing that a result writes for a control
-    character: an escape or, without any, the code alone (`x1b`)."""
-    typed = (_TYPED if '\\' in text else _CODE).sub(_escape_word, text)
-    return typed if typed != text else None
+def typed_as_shown(text: str, *, prefix: bool = False) -> list[str]:
+    r"""Query text for the column of `shown_copy`: every way to read it with one or more escapes. Empty when it
+    holds nothing that a result writes for a control character: an escape or, without any, the code alone (`x1b`).
+    In `Key:\tSystem\netdriver` the tab is an escape and `\n` begins a path part, so each may also be plain text;
+    with more than `_READ_ALL_WAYS` it is read as a result writes it. `prefix`: the last may be typed in part."""
+    pattern = _CODE if '\\' not in text else _TYPED_CUT if prefix else _TYPED
+    count = len(pattern.findall(text))
+    if count > _READ_ALL_WAYS:
+        exact = _WRITTEN if '\\' in text else _CODE
+        starts = [text, _CUT.sub(_escape_word, text)] if prefix else [text]
+        return [t for t in dict.fromkeys(exact.sub(_escape_word, start) for start in starts) if t != text]
+    readings = []
+    for chosen in range((1 << count) - 1, 0, -1):
+        bits = iter([chosen >> i & 1 for i in range(count)])
+        readings.append(pattern.sub(lambda m, bits=bits: _escape_word(m) if next(bits) else m[0], text))
+    return readings
 
 
 def hit_part(snippet: str) -> str:

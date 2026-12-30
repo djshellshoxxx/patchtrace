@@ -12,6 +12,7 @@ from patchtrace.models import AnalystAnnotation, FunctionMatch, FunctionRecord
 from patchtrace.search import expand
 from patchtrace.search import service as service_module
 from patchtrace.search.contracts import SearchRequest
+from patchtrace.search.normalize import sanitize_text
 from patchtrace.search.query import parse_query
 from patchtrace.search.service import SearchService
 from patchtrace.search.view_model import row_view
@@ -224,12 +225,41 @@ def test_an_exclusion_does_not_read_a_path_part_as_an_escape(tmp_path, query, ti
 
 
 def test_a_text_that_holds_the_word_comes_before_one_that_only_shows_it(tmp_path):
-    lines = [f'line {n}\nThis one' for n in range(60)]
+    lines = [f'line {n}\nT one' for n in range(60)]
     service = raw_service(tmp_path, *lines, r'SOFTWARE\Windows NT\Now and a long text after the path that was typed')
-    result, _ = ask(service, tmp_path, r'\nt')
-    assert titles(result)[0].startswith(r'SOFTWARE\Windows NT') and result.total == 61
-    result, _ = ask(service, tmp_path, r'\NT')      # in capitals it is no escape
-    assert result.total == 1
+    for query in (r'\nt', r'\NT'):
+        result, _ = ask(service, tmp_path, query)
+        assert titles(result)[0].startswith(r'SOFTWARE\Windows NT') and result.total == 61, query
+
+
+# --- a path part beside a shown escape --------------------------------------------------------------------
+
+MIXED = ('Policy:\tSystem\\uac\\level', 'Profile:\tC:\\Users\\Public', 'Root:\t%SystemRoot%\\xcopy.exe',
+         'Key:\tSYSTEM\\Setup\\Upgrade\\NetDriver', 'Drive:\tD:\\u', 'List:\r\n\tC:\\new\\Temp\\run.log',
+         'reset\x1b[0m now')
+
+
+@pytest.mark.parametrize('query, mode, row', [
+    (r'Policy:\tSystem\u', 'auto', 0), (r'Policy:\tSystem\uac', 'auto', 0), (r'Policy:\tSystem\uac', 'words', 0),
+    (r'Policy:\tSystem\uac', 'prefix', 0), (r'"Policy:\tSystem\uac"', 'auto', 0), (r'Policy:\tSYSTEM\UAC', 'auto', 0),
+    (r'Profile:\tC:\U', 'auto', 1), (r'profile:\tc:\users\public', 'auto', 1),
+    (r'Root:\t%SystemRoot%\xc', 'auto', 2), (r'"Drive:\tD:\u"', 'auto', 4), (r'"Drive:\tD:\u"', 'words', 4),
+    (r'key:\tsystem\setup\upgrade\netdriver', 'auto', 3), (r'"key:\tsystem\setup\upgrade\netdriver"', 'words', 3),
+    (r'KEY:\TSYSTEM\SETUP\UPGRADE\NETDRIVER', 'auto', 3), (r'\tc:\NEW\temp', 'auto', 5),
+    (r'"C:\New\temp\Run.log"', 'auto', 5), (r'List:\r\n\tC:\new\Temp\run.log', 'auto', 5),
+    (r'reset\x', 'auto', 6), (r'reset\x1', 'auto', 6), (r'reset\x1b[0', 'auto', 6), ('X1B', 'auto', 6),
+])
+def test_a_path_part_beside_a_shown_escape_is_found_as_typed(tmp_path, query, mode, row):
+    service = raw_service(tmp_path, *MIXED)
+    plan = parse_query(query, mode=mode)
+    result = SearchService(service, tmp_path / 'cache').search(SearchRequest(plan=plan))
+    assert titles(result) == [sanitize_text(MIXED[row], 200)]
+
+
+def test_an_exclusion_removes_a_path_part_beside_a_shown_escape_in_any_letter_case(tmp_path):
+    service = raw_service(tmp_path, *MIXED)
+    assert len(titles(ask(service, tmp_path, 'Key')[0])) == 1
+    assert not titles(ask(service, tmp_path, r'Key -key:\tsystem\setup\upgrade\netdriver')[0])
 
 
 def test_a_filter_on_the_kind_does_not_make_the_search_walk_all_documents(tmp_path):
