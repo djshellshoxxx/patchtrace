@@ -15,9 +15,10 @@ _STATE = {'depth': 0, 'was_enabled': False, 'size': 0}  # size: of the program w
 
 
 def _grown() -> bool:
-    """Whether the program is twice as large as when this was last true, or as at the end of its first pause. A smaller
-    step would stop ordinary edits: when a save ends, the earlier project is still there beside the new one. It counts
-    the memory blocks in use, which takes 1 ms; to count the objects would take a walk over them."""
+    """Whether the program is twice as large as when this was last true, or as at the end of its first
+    pause. A smaller step would stop ordinary edits: when a save ends, the earlier project is still there
+    beside the new one. It counts the memory blocks in use, which takes 1 ms; to count the objects would
+    take a walk over them."""
     size, last = sys.getallocatedblocks(), _STATE['size']
     if last and size <= last * 2:
         return False
@@ -27,13 +28,14 @@ def _grown() -> bool:
 
 @contextlib.contextmanager
 def gc_paused():
-    """Reference counting still frees everything at once; the collector runs again as soon as the outermost pause ends.
-    What the work left behind joins the oldest objects then, without being looked at: the collector would otherwise walk
-    all of it up to three times in a row, on the next thread that makes an object. It does not count what joins them in
-    this way, and its counts start again from zero, so it may not walk the oldest objects for a whole session. Therefore
-    the pause itself ends with a full collection when the program has doubled: cycles that such work leaves do not pile
-    up without end. Re-entrant and thread-safe: the first entrant records whether collection was enabled and the last
-    one to leave restores exactly that. Also usable as a decorator, `@gc_paused()`."""
+    """Reference counting still frees everything at once; the collector runs again as soon as the outermost
+    pause ends. What the work left behind joins the oldest objects then, without being looked at: the
+    collector would otherwise walk all of it up to three times in a row, on the next thread that makes an
+    object. It does not count what joins them in this way, and its counts start again from zero, so it may
+    not walk the oldest objects for a whole session. Therefore the pause itself ends with a full collection
+    when the program has doubled: cycles that such work leaves do not pile up without end. Re-entrant and
+    thread-safe: the first entrant records whether collection was enabled and the last one to leave restores
+    exactly that. Also usable as a decorator, `@gc_paused()`."""
     with _LOCK:
         if _STATE['depth'] == 0:
             _STATE['was_enabled'] = gc.isenabled()

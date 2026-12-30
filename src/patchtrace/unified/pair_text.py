@@ -186,7 +186,8 @@ class RowCodeSource:
         self._lock = threading.RLock()
         self._closed = False
         self._readers: dict[Path, IrReader] = {}
-        self._decomp: dict[Path, tuple[tuple[str, int, int] | None, dict[tuple[str, int], tuple[str, str | None]]]] = {}
+        self._decomp: dict[Path, tuple[tuple[str, int, int] | None,
+                                       dict[tuple[str, int], tuple[str, str | None]]]] = {}
 
     def close(self) -> None:
         """Final: a load that starts (or is still running) after this call opens no reader that outlives it."""

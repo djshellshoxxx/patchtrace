@@ -434,10 +434,10 @@ def test_the_evidence_panel_keeps_a_row_of_its_own_after_an_edit(qtbot, unified_
     assert evidence.panel.current_row().match_id == other.id
 
 
-def test_an_evidence_row_whose_match_the_edit_removed_gives_way_to_the_selected_match(qtbot, unified_window, evidence,
-                                                                                    monkeypatch):
-    """The corrected match keeps its id. A match that loses functions to it does not: what is left of that one comes
-    back under new ids, and the undo takes those away again."""
+def test_an_evidence_row_whose_match_the_edit_removed_gives_way_to_the_selected_match(
+        qtbot, unified_window, evidence, monkeypatch):
+    """The corrected match keeps its id. A match that loses functions to it does not: what is left of that one
+    comes back under new ids, and the undo takes those away again."""
     from test_ui_edit_refresh import Answer
     window = unified_window
     first = select(qtbot, window, 'read_item')
@@ -447,14 +447,16 @@ def test_an_evidence_row_whose_match_the_edit_removed_gives_way_to_the_selected_
     before = {m.id for m in window.project.matches}
     correct(qtbot, window)
     after = {m.id for m in window.project.matches}
-    assert window.current_match().id == first.id and window.current_match().manual and before - after == {second.id}
+    assert window.current_match().id == first.id and window.current_match().manual
+    assert before - after == {second.id}
     assert evidence.panel.current_row().match_id == first.id
     assert evidence_text(evidence) == fresh_evidence(qtbot, window)
     rest = next(m for m in window.project.matches if m.id not in before and m.older[:1] == second.older[:1])
     evidence.panel.select_match(rest.id)
     assert evidence.panel.current_row().match_id == rest.id
     undo(qtbot, window)
-    assert {m.id for m in window.project.matches} == before and evidence.panel.current_row().match_id == first.id
+    assert {m.id for m in window.project.matches} == before
+    assert evidence.panel.current_row().match_id == first.id
     assert evidence_text(evidence) == fresh_evidence(qtbot, window)
 
 
