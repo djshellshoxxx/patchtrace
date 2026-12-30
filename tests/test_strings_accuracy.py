@@ -1,25 +1,29 @@
 """Accuracy of string changes: complete function sets, honest one-sided claims and edit pairs (WB3 s7)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 from test_intel_tools_pe import KERNEL32, MSVC_RICH, _image
 from test_strings_basis import basis
 from test_strings_delta import sha, table, with_basis
-from test_strings_links import GROUP, project, record
+from test_strings_links import GROUP, IMAGE_BASE, project, record
 
 from patchtrace import cli
 from patchtrace.intelligence.contracts import Anchor, AnchorSet
+from patchtrace.intelligence.tools.normalize import FunctionPairing
+from patchtrace.models import FunctionMatch
 from patchtrace.pe_overview.models import SectionInfo
 from patchtrace.service import ProjectService
 from patchtrace.strings.anchors import attach_anchors
 from patchtrace.strings.delta import compute_delta
 from patchtrace.strings.edits import Candidate, pair_edits
-from patchtrace.strings.links import link_strings
-from patchtrace.strings.pairing import LinkOutcome
-from patchtrace.strings.table import StringRow, align_wide_overlaps
+from patchtrace.strings.links import SideCode, SideFunctions, link_strings
+from patchtrace.strings.pairing import LinkOutcome, offsets_after_text
+from patchtrace.strings.table import CONFIDENCE, StringRow, align_wide_overlaps, wide_overlaps
 from patchtrace.strings.view_model import StringsFilter, apply_filter, build_rows
 
 
@@ -628,3 +632,69 @@ def test_a_case_change_stays_unclaimed_when_code_uses_the_shorter_text():
     result = compute_delta(both['older'], both['newer'], pairing=pairing, links=links,
                            after_text={'older': set(), 'newer': set()})
     assert {c.status for c in result.changes} == {'indeterminate'}
+
+
+# ---- conditions the third review found no test for ------------------------------------------------------------
+
+def test_code_that_was_never_read_completely_shows_no_use_for_nobody():
+    assert not SideCode(frozenset(), (), frozenset(), frozenset()).shows_no_use(['m'], False, 'text')
+    assert SideCode(frozenset(), (), frozenset({'other'}), frozenset({'other'})).shows_no_use(['m'], False, 'text')
+
+
+def test_a_match_with_one_unread_record_is_not_read_completely():
+    older, read, unread = record('older', 'f', code('a')), record('newer', 'f', code('a')), record('newer', 'g', rva=0x1010)
+    matches = [FunctionMatch(run_id='r', category='modified', older=[older], newer=[read, unread])]
+    pairing = FunctionPairing.from_project(matches, None, older_base=IMAGE_BASE, newer_base=IMAGE_BASE)
+    functions = {side: SideFunctions.from_matches(matches, side, IMAGE_BASE) for side in ('older', 'newer')}
+    links = link_strings({'older': table('older', ['a']), 'newer': table('newer', ['a'])}, pairing=pairing,
+                         functions=functions, ghidra_group=GROUP)
+    assert links.code['newer'].matched == {matches[0].id} and not links.code['newer'].complete
+    assert links.code['older'].complete == {matches[0].id}
+
+
+def test_a_row_whose_bytes_were_not_verified_is_not_proof_that_nothing_is_before_it():
+    rows = [StringRow(sha(text), 0, 1, len(text), offset=0x602 + 64 * i, rva=0x2002 + 64 * i, display=text,
+                      confidence=CONFIDENCE.index('tool-reported'))
+            for i, text in enumerate(('dService ended', 'Service ended'))]
+    older = with_basis(rows, basis('older'))
+    shown, _ = first_letters(older, alone('newer', 'Service ended'))
+    assert shown['dService ended'] == 'indeterminate'
+
+
+def test_a_wide_row_with_nothing_before_it_is_unclaimed_when_only_the_other_build_has_the_shorter_text():
+    shown, _ = first_letters(alone('older', 'dService ended'), alone('newer', 'Service ended'))
+    assert shown == {'dService ended': 'indeterminate', 'Service ended': 'indeterminate'}
+
+
+def test_the_code_of_its_own_build_keeps_a_shorter_text_claimed():
+    older = alone('older', 'service ended')
+    newer = alone('newer', 'ervice ended')
+    fns = {'older': [record('older', 'f', 'void f(void) { }')],
+           'newer': [record('newer', 'f', 'void f(void) { g(L"ervice ended"); }')]}
+    _, pairing, functions = project(fns['older'], fns['newer'])
+    links = link_strings({'older': older, 'newer': newer}, pairing=pairing, functions=functions, ghidra_group=GROUP)
+    result = compute_delta(older, newer, pairing=pairing, links=links, after_text={'older': {0x602}, 'newer': set()})
+    assert only(result, 'ervice ended').status == 'only-newer'
+
+
+def test_the_ascii_row_must_end_on_the_wide_rows_first_letter():
+    rows = [StringRow(sha('level_a'), 0, 0, 7, offset=0x600, display='level_a'),
+            StringRow(sha('zwide text'), 0, 1, 10, offset=0x606, display='zwide text')]
+    assert wide_overlaps(with_basis(rows, basis('newer'))) == {}
+
+
+def test_a_cut_ascii_row_says_nothing_about_its_last_letter():
+    rows = [StringRow(sha('a longer ascii text'), 0, 0, 19, offset=0x600, display='a cut t'),
+            StringRow(sha('twide text'), 0, 1, 10, offset=0x612, display='twide text')]
+    assert wide_overlaps(with_basis(rows, basis('newer'))) == {}
+
+
+def test_a_tab_and_a_block_edge_before_a_wide_row(tmp_path):
+    block = 1 << 20
+    data = bytearray(block + 64)
+    first, second = 8, 8 + block  # the byte before `second` is the first one past the block read for `first`
+    data[first - 1], data[second - 1] = 9, ord('a')
+    path = tmp_path / 'image.bin'
+    path.write_bytes(bytes(data))
+    image = SimpleNamespace(path=path, sha256=hashlib.sha256(bytes(data)).hexdigest())
+    assert offsets_after_text(image, [first, second, 40]) == {first, second}
