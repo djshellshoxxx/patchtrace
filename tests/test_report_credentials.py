@@ -6,6 +6,7 @@ own subject: decompiled code (`token = OpenProcessToken(...)`, `if (secret == 0)
 Every secret is synthetic. Hermetic."""
 from __future__ import annotations
 
+import itertools
 import json
 import random
 import re
@@ -209,6 +210,38 @@ def generated(rng: random.Random) -> tuple[str, str, str, bool, str]:
     return before, label + separator + secret + closing, remark + after, code, secret
 
 
+@pytest.mark.parametrize('text, expected', [
+    ('Seen in lsass: secret=bearer the, token=q1w2e3 now', 'Seen in lsass: secret=bearer the, token=[X] now'),
+    ('Seen in lsass: secret= bearer, password=hunter2 now', 'Seen in lsass: secret= bearer, [X] now'),
+    # Behind an earlier value too, whatever kind it has.
+    ('password=hunter2 fails.\nThe reader now checks the length.\nThe secret: bearer auth is new.',
+     '[X] fails.\nThe reader now checks the length.\nThe secret: bearer auth is new.'),
+    ('password=hunter2 is used in the lookup, secret=bearer the, token=q1w2 now',
+     '[X] is used in the lookup, secret=bearer the, token=[X] now'),
+    ('api_key: "a1b2" goes first and it sends "Authorization: Bearer" to the host',
+     '[X] goes first and it sends "Authorization: Bearer" to the host'),
+    ('token=q1w2 then password = bearer', 'token=[X] then password = bearer'),
+    ('password=a1;secret=bearer the', '[X]bearer the'),  # one value: the second label lies in it
+])
+def test_text_before_a_label_that_only_names_a_bearer_stays(text, expected):
+    """It went without a marker, so a reader could not see that the report left something out."""
+    assert redact_credentials(text, '[X]', style='prose') == expected
+
+
+@pytest.mark.parametrize('style', ['prose', 'code'])
+@pytest.mark.parametrize('before', ['', 'password=x1; ', 'see api_key: "a1b2"\n', 'Authorization: Basic x1y2, '])
+def test_a_bearer_behind_a_label_that_has_only_a_bearer_is_hidden(before, style):
+    """The first `bearer` takes the next label as its value. The second one still counts."""
+    labels = ('password=', '"token": ', 'token=', 'token = ', 'secret: ', 'access_token=')
+    for first, space, second, scheme in itertools.product(labels, (' ', '\n', '\n ', '\r\n    '), labels,
+                                                          ('bearer ', 'Bearer ', 'bearer bearer ')):
+        text = f'{before}{first}bearer{space}{second}{scheme}S1760795qz0123456789 now'
+        written = redact_credentials(text, '[X]', style=style)
+        assert 'S1760795' not in written and '[X]' in written and written.endswith(' now'), (text, written)
+        text = f'{before}{first}bearer{space}' + f'{second}{scheme.strip()}{space}' * 3 + 'S1760795qz0123456789 now'
+        assert 'S1760795' not in redact_credentials(text, '[X]', style=style), text
+
+
 def test_no_generated_credential_stays_and_the_text_around_it_does():
     """Every secret has a digit. The rule: nothing of it stays, whatever follows it, in prose and in code,
     unless code outside a literal and a comment reads as a C statement."""
@@ -355,7 +388,9 @@ def test_hostile_text_is_redacted_in_linear_time(style):
                        ('password=', '%s&a='), ('', 'token=a_('), ('', 'secret = a' + ' + b' * 40),
                        ('"', 'password=x '),
                        ('password=', 'a(b)'), ('', 'bearer bearer '), ('', 'token => L"a" '),
-                       ('// ', 'password: x (y) ')]:
+                       ('// ', 'password: x (y) '),
+                       # Two parts of the pattern of a format can match these. The second one would not end.
+                       ('', 'password=' + '%0000d' * 6 + 'x '), ('password=', '--a=%0000d')]:
         text = (head + unit * (MEGABYTE // 4 // len(unit) + 1))[:MEGABYTE // 4]
         began = time.perf_counter()
         redact_credentials(text, '[REDACTED]', style=style)

@@ -2,11 +2,7 @@
 from __future__ import annotations
 
 import re
-from bisect import bisect_left
-from collections.abc import Callable, Iterable
-from functools import lru_cache, partial
-
-PathSpans = Callable[[str], Iterable[tuple[int, int, bool]]]  # `path_redaction.path_spans`
+from functools import lru_cache
 
 # `passwd` counts behind `-`, `_` or a marker only, because `/etc/passwd: x` is a file.
 _ASSIGNMENT = re.compile(
@@ -59,10 +55,11 @@ _RUN = r'''[^\s,;"']++(?:[,;][^\s,;"']++)*+'''
 _OPEN = r'''(?![\s,;)+\]}]|\Z)'''  # behind a quote: it opens a value and does not close `"Cookie: sid="`
 _QUOTED = rf'''(?:\\{{1,3}}"[^"\r\n]*"|\\{{1,3}}'[^'\r\n]*'|"{_OPEN}[^"\r\n]*"|'{_OPEN}[^'\r\n]*')'''
 # Conversions only: `%s`, `sid=%s`, `%s&token=%s\n`. Evidence, not a secret. `%Summer2024!` and `%2F` are not.
-_CONVERSION = (r'%[-+ #0]{0,4}[0-9*]{0,4}(?:\.[0-9*]{0,4})?(?:I64|I32|hh|ll|[hlwjzt])?'
-               r'(?-i:[diouxXcCsSpnZeEfgG])')
+# Atomic: `0` is a flag and a width, `-` a separator and a name; a repeat would try each split of `--a=%00d`.
+_CONVERSION = (r'(?>%[-+ #0]{0,4}[0-9*]{0,4}(?:\.[0-9*]{0,4})?(?:I64|I32|hh|ll|[hlwjzt])?'
+               r'(?-i:[diouxXcCsSpnZeEfgG]))')
 _PLACEHOLDER = re.compile(rf'''[\s"'\\]*(?:(?:basic|bearer|token|api-?key)\s{{1,16}})?
-    (?:[\w.-]{{1,64}}=[\\"']{{0,4}})?{_CONVERSION}(?:[\\"']{{0,4}}[&|:;,/. -]{{0,2}}
+    (?:[\w.-]{{1,64}}=[\\"']{{0,4}})?{_CONVERSION}(?>[\\"']{{0,4}}[&|:;,/. -]{{0,2}}
     (?:[\w.-]{{1,64}}=[\\"']{{0,4}})?{_CONVERSION}){{0,8}}(?:\\[nrt0]|[\s"'`\\.,;:!)@&]){{0,8}}\Z''',
     re.X | re.I)
 # Words after a scheme that make a sentence of it: "bearer tokens are checked", not `bearer token-0a1b2c`.
@@ -102,10 +99,6 @@ _LABEL = re.compile(
 _ENDS_IN_LABEL = re.compile(rf'(?i)(?:(?P<flag>(?<=[,;])--)?{_KEY}["\']?(?P<sign>[:=]{{1,2}})?'
                             r'|(?P<bearer>\bbearer))\Z')
 _FLAG_BEFORE = re.compile(r'(?i)(?<![\w-])--[a-z0-9_-]{0,24}\Z')  # `--db-` of `--db-password`
-# Where another value begins: `C:\\x\\Cookie: a=b`, `C:\\x --token y`, `C:\\x\\token: y`, `C:\\x bearer y`.
-_NEW_VALUE = re.compile(rf'''(?ix)(?:cookie["']?[ \t]{{0,8}}:|(?<![\w-]){_SECRET_FLAG}[ \t,]
-    |{_KEY}(?:\\{{0,3}}["'])?\s{{0,16}}[:=]|\bbearer\s)''')
-_OPENS_VALUE = re.compile(rf'(?i)(?:(?<![\w-]){_SECRET_FLAG}|cookie["\']?:)\Z')
 _SIGN = re.compile(r'''["']?\s{0,16}[:=]''')
 _ASSIGNED = re.compile(rf'''
     (?P<quoted>(?:L|u8|u)?(?:"(?:[^"\\\r\n]|\\[^\r\n])*+"|"[^"\r\n]*"|'[^'\r\n]*'|{_QUOTED}))
@@ -191,50 +184,10 @@ def _next_label(text: str, first: int, end: int) -> re.Match | None:
     return label if label and (label['flag'] or label['sign'] or label['bearer'] or _SIGN.match(text, end)) else None
 
 
-def _value_end(text: str, label: re.Match) -> int:
-    """Where the value behind a label of `_NEW_VALUE` ends, or a label that ends this value begins."""
-    ends = [found.end() for rule in (_COOKIE_PAIRS, _ARGV_SECRET, _BEARER_VALUE, _AUTH_VALUE)
-            if (found := rule.match(text, label.start()))]
-    assigned = _LABEL.match(text, label.start())
-    if assigned and (found := _ASSIGNED.match(text, assigned.end())):
-        ends.append(found.end())
-    end = max(ends, default=label.end())
-    following = _next_label(text, label.end(), end) or _OPENS_VALUE.search(text, max(end - 48, label.end()), end)
-    return following.start() if following else end
-
-
-class _Paths:
-    """The paths in one text, found when a value is hidden. A rule takes one word as the value, which is only the start
-    of `C:\\Users\\Ann Lee\\x`; without its start nothing would recognise the rest as a path."""
-
-    def __init__(self, text: str, find: PathSpans | None):
-        self._text, self._find, self._spans = text, find, None
-
-    def end(self, start: int, end: int, at: int) -> int:
-        """`end` of what is hidden from `start` on, or the end of a path that starts there and goes on. The value of a
-        label inside such a path, from `at` on, is hidden with it, also where it ends behind the path. A path that
-        starts before `start` keeps its root, so the path rules see it."""
-        if self._find is None:
-            return end
-        if self._spans is None:
-            self._spans = [span[:2] for span in self._find(self._text)]
-        while (before := bisect_left(self._spans, (end,)) - 1) >= 0:
-            first, last = self._spans[before]
-            if first < start or last <= end:
-                break
-            end = last
-            while (label := _NEW_VALUE.search(self._text, at, end + 64)) and label.start() < end:  # 64: ends behind it
-                at = max(_value_end(self._text, label), label.start() + 1)
-                end = max(end, at)
-            at = max(at, end)
-        return end
-
-
-def _hide_assigned(text: str, marker: str, style: str, find: PathSpans | None) -> str:
+def _assigned_values(text: str, marker: str, style: str) -> list[tuple[int, int]]:
     """The values of `password=...`, `token: ...` and the like."""
-    out: list[str] = []
-    paths = _Paths(text, find)
-    done = at = run = 0  # `run` is the end of the last value without quotes: the labels inside share it
+    hidden: list[tuple[int, int]] = []
+    at = run = 0  # `run` is the end of the last value without quotes: the labels inside share it
     while label := _LABEL.search(text, at):
         at = label.end()
         scheme = _SCHEME.match(text, at)
@@ -268,21 +221,39 @@ def _hide_assigned(text: str, marker: str, style: str, find: PathSpans | None) -
             end = _without_closers(text, first, end)
         start = at if label['key'].lower() == 'token' else label.start()
         next_label = _next_label(text, first, end)
-        path_end = paths.end(start, end, next_label.start() if next_label else end)
-        if path_end > end:
-            next_label, end = None, path_end
-        elif next_label and next_label['bearer']:
+        if next_label and next_label['bearer']:
             end = next_label.start()  # `_BEARER_VALUE` hides what follows
-        if start >= done and end > first:
-            out += text[done:start], marker
-        done, at = end, next_label.start() if next_label and not next_label['bearer'] else max(end, at)
-    return ''.join(out) + text[done:] if out else text
+        if hidden and start < hidden[-1][1]:  # the label lies in the value before it
+            hidden[-1] = hidden[-1][0], max(end, hidden[-1][1])
+        elif end > first:  # else only `bearer` follows it
+            hidden.append((start, end))
+        at = next_label.start() if next_label and not next_label['bearer'] else max(end, at)
+    return hidden
+
+
+def _shaped_values(pattern: re.Pattern, template: str, text: str, style: str) -> list[tuple[int, int]]:
+    """The values that one pattern finds."""
+    hidden: list[tuple[int, int]] = []
+    at = 0
+    while match := pattern.search(text, at):
+        at = match.end()
+        label = next((g for g in match.groups() if g is not None), '')
+        first = match.start() + len(label)
+        value = text[first:match.end()]
+        if _PLACEHOLDER.match(value) or (style == 'code' and _CLOSING_QUOTE.match(value)):
+            continue
+        next_label = _next_label(text, first, at)
+        end = next_label.start() if next_label else at - template.endswith('@')  # it must stay in force
+        if next_label and next_label['bearer']:
+            at = max(end, match.start() + 1)  # for this pattern too: `bearer\ntoken=bearer x`
+        hidden.append((first if template.startswith('\\1') else match.start(), end))
+    return hidden
 
 
 # One list per kind of text, in the order the rules run; `\1` keeps the label.
 _SHAPES = ((_ARGV_SECRET, r'\1{}'), (_SAS_SIGNATURE, r'\1{}'), (_BARE_TOKENS, '{}'), (_JWT, '{}'))
 _REPORT = ((_URL_AUTH, r'\1{}@'), (_AUTH_VALUE, '{}'), (_COOKIE_PAIRS, r'\1{}'), *_SHAPES,
-           (_hide_assigned, ''),
+           (None, ''),  # `_assigned_values`
            (_BEARER_VALUE, '{}'))
 _RULES = {
     'log': ((_URL_AUTH, r'\1{}@'), (_AUTH_HEADER, r'\1{}'), (_COOKIE_HEADER, r'\1{}'), (_ASSIGNMENT, r'\1{}'),
@@ -294,51 +265,50 @@ _CLOSING_QUOTE = re.compile(r'''["'](?:[\s,;)+]|\Z)''')  # code only: the quote 
 
 @lru_cache(maxsize=8)
 def _replacements(marker: str, style: str) -> tuple:
-    if style == 'log':
-        return tuple((pattern, template.format(marker)) for pattern, template in _RULES[style])
-    return tuple(partial(rule, marker=marker, style=style) if callable(rule) else
-                 partial(_hide_shape, rule, template.format(marker), style) for rule, template in _RULES[style])
+    return tuple((pattern, template.format(marker)) for pattern, template in _RULES[style])
 
 
-def _hide_shape(pattern: re.Pattern, replacement: str, style: str, text: str, *, find: PathSpans | None) -> str:
-    """The values that one pattern finds."""
-    out: list[str] = []
-    paths = _Paths(text, None if pattern is _URL_AUTH else find)  # the path rules know an address with a login
-    done = at = 0
-    while match := pattern.search(text, at):
-        shown, label = _hide(replacement, style, match)
-        at = match.end()
-        if shown != match.group():
-            path_end = paths.end(match.start(), at, label.start() if label else at)
-            out += text[done:match.start()], shown, label.group() if label and path_end == at else ''
-            done = at = path_end
-    return ''.join(out) + text[done:] if out else text
+def hide_credentials(text: str, marker: str = '[redacted]', *,
+                     style: str = 'prose') -> tuple[str, list[tuple[int, int, int]]]:
+    """`redact_credentials` of report text, and what it left of `text`: pieces of (place in the result, place
+    in `text`, length), in order. Between two of them stands a marker. The last one is empty, at the end of
+    both."""
+    source, left = text, [(0, 0, len(text))]
+    for pattern, template in _RULES[style]:
+        hidden = (_shaped_values(pattern, template, text, style) if pattern else
+                  _assigned_values(text, marker, style))
+        if not hidden:
+            continue
+        out, pieces, index, done, place = [], [], 0, 0, 0
+        for begin, end in [*hidden, (len(text), len(text))]:
+            while index < len(left) and left[index][0] < begin:  # what stays between `done` and `begin`
+                start, origin, size = left[index]
+                first, last = max(start, done), min(start + size, begin)
+                if first < last:
+                    pieces.append((place + first - done, origin + first - start, last - first))
+                if start + size > begin:
+                    break
+                index += 1
+            out += text[done:begin], marker
+            place += begin - done + len(marker)
+            done = end
+        text, left = ''.join(out[:-1]), pieces
+    return text, [*left, (len(text), len(source), 0)]
 
 
-def _hide(replacement: str, style: str, match: re.Match) -> tuple[str, re.Match | None]:
-    """What stands for the match, and the label at its end that must stay in force."""
-    label = next((g for g in match.groups() if g is not None), '')
-    value = match.group()[len(label):]
-    keep = _PLACEHOLDER.match(value) or (style == 'code' and _CLOSING_QUOTE.match(value))
-    if keep:
-        return match.group(), None
-    label = _next_label(match.string, match.end() - len(value), match.end())
-    return match.expand(replacement), label
-
-
-def redact_credentials(text: str, marker: str = '[redacted]', *, style: str = 'log',
-                       paths: PathSpans | None = None) -> str:
+def redact_credentials(text: str, marker: str = '[redacted]', *, style: str = 'log') -> str:
     """The one credential rule set, for `analysis.log`, terminal errors and exported reports.
 
     `style` names the kind of text. 'log' hides whole header values. 'prose' (report text) and 'code'
     (decompiled code and evidence) hide the value alone and keep a closed list of forms that only name a
     credential: a printf placeholder, a call, a comparison, a sentence, and in code a C statement. The bare
     shapes (URL userinfo, `--password x`, SAS signatures, GitHub, AWS, `sk-`, Slack, JWT) are the same for all
-    three. With `paths`, a function that finds the paths of a text, a value that starts a path ends with the
-    path ('prose' and 'code' only). Linear on any input: each pattern has a literal or lookbehind anchor and bounded or
+    three. Linear on any input: each pattern has a literal or lookbehind anchor and bounded or
     possessive repeats, which tests/test_redaction_coverage.py and tests/test_report_credentials.py check."""
-    for rule in _replacements(marker, style):
-        text = rule[0].sub(rule[1], text) if style == 'log' else rule(text, find=paths)
+    if style != 'log':
+        return hide_credentials(text, marker, style=style)[0]
+    for pattern, replacement in _replacements(marker, style):
+        text = pattern.sub(replacement, text)
     return text
 
 
