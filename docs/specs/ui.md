@@ -4,7 +4,7 @@ Default dark neutral palette, cyan accent, monospace 11-point code, text labels 
 
 Start controls: New (Ctrl+N) opens explicit older/newer/name/destination wizard; Open (Ctrl+O) validates database; Sample opens synthetic persisted project; Import opens Ghidriff JSON picker for current artifact pair; Setup displays backend configuration. Recent projects show up to eight distinct paths in most-recent-first order. Invalid stored entries are ignored. A missing or invalid last path opens the directory chooser at its default location. Cancel wizard performs no analysis. New validates paths then creates immutable copies. Swap before creation reverses selected inputs; after creation requires service invalidation. Drag/drop files into explicit older/newer controls if supported, never infer chronological order.
 
-Workspace controls: Run requires pair plus valid backend and idle job. Import requires current project and idle job, preserves raw data and normalizes on background worker. Cancel enabled for active job, transitions to cancelling then cancelled. Search filters names/addresses. Typing in it rebuilds the list once, 150 ms after the last edit, because one rebuild takes about 0.4 s at 10,000 matches (`ui_search_box.py`); Enter, the clear button, another filter, and text set or cleared by the program apply at once. Until then the list, the selection and the drafts stay as shown, and a pending rebuild is dropped when the window closes and when another project's list is built. Category filter distinguishes modified/added/removed/ambiguous/split/merged/unmatched. Review filter separate. Filtering, sorting and refresh rebuild the match and finding lists; the current row and every selected row that is still listed are restored in one selection change, so the number of selection changes per rebuild does not grow with the number of rows. The time does: Qt handles each separate block of selected rows on its own, so a selection of many scattered rows costs more than a contiguous one. Selection displays older/newer headers, code, assembly or metadata tabs. Missing code is labeled. Unified diff hunk list gives next/previous controls; paired text alignment inserts explicit gaps. Synchronized scrolling optional. Copy includes artifact/hash/run/function provenance. Correct Match dialog chooses exact existing function records, relationship and required reason; persists provenance and marks findings stale.
+Workspace controls: Run requires pair plus valid backend and idle job. Import requires current project and idle job, preserves raw data and normalizes on background worker. Cancel enabled for active job, transitions to cancelling then cancelled. Search filters names/addresses. Typing in it rebuilds the list once, 150 ms after the last edit, because one rebuild takes about 0.4 s at 10,000 matches (`ui_search_box.py`); Enter, the clear button, another filter, and text set or cleared by the program apply at once. Until then the list, the selection and the drafts stay as shown, and a pending rebuild is dropped when the window closes and when another project's list is built. Category filter distinguishes modified/added/removed/ambiguous/split/merged/unmatched. Review filter separate. A new project, filter or order rebuilds the match list, and every refresh rebuilds the finding list; a refresh under the same filters changes only the match rows that changed ("Rows after an edit" below). The current row and every selected row that is still listed are restored in one selection change, so the number of selection changes per rebuild does not grow with the number of rows. The time does: Qt handles each separate block of selected rows on its own, so a selection of many scattered rows costs more than a contiguous one. Selection displays older/newer headers, code, assembly or metadata tabs. Missing code is labeled. Unified diff hunk list gives next/previous controls; paired text alignment inserts explicit gaps. Synchronized scrolling optional. Copy includes artifact/hash/run/function provenance. Correct Match dialog chooses exact existing function records, relationship and required reason; persists provenance and marks findings stale.
 
 Findings panel: structured summaries/support/counterevidence/unknowns/alternatives; evidence IDs are selectable links to correct side and line. Stale evidence displays stale notice and raw immutable context, does not jump into current code. Review status selector and analyst note Save persist separately from model content. Bookmark selected evidence attaches analyst annotation. Findings table allows selection/navigation and inclusion in export. Job pane shows indeterminate progress when backend lacks counts, elapsed time and sanitized log tail. Errors are actionable dialogs plus persistent status; retry starts new run.
 
@@ -73,7 +73,34 @@ The copy and the deletions behind it take about 5 s, then about 1 s per edit, on
 
 A slow disk (2026-12-30, 17 MiB snapshot, full history of 511 MiB, reviews one second apart, writes of the process limited to 100 MB/s by the kernel, same machine): the reviews took 1.3 to 3.2 s while the copy was made, flushed and checked and old rows were deleted. Before the flush was taken out of the copy, two of ten took 6.6 and 9.0 s. Not measured on Windows, where the copy is flushed in one go ([SPEC-07h](enrichment-hardening-backlog.md), "H2 beside the window").
 
-What remains is the validation and the write of the whole project and, for a match review and a correction, the rebuilt match table.
+What remained then was the validation and the write of the whole project and, for a match review, a correction and an undo, the refresh of the window. The next section is about the refresh.
+
+### Rows after an edit (2026-12-30)
+
+A refresh used to build all rows of the match list again and to read the stored ranking again, also when one match had changed.
+
+- The match list (`gui/qt/list_rows.py`, rows from `match_rows.py`) is built again for another project, filter or order. Otherwise only the rows that differ are changed, put in, taken out or moved. When that takes more than 64 removals and insertions (a moved row counts as both), the list is built again.
+- Rows, texts, tips, order, current row, selection, widths and heights are those of a list built again. One thing differs: the list stays where the analyst scrolled it as long as the current row is in view. A rebuild put that row at the lower edge.
+- The view lays out all rows again only when a row comes, goes, moves or takes another size, or when more than 16 rows change their text or tip.
+- When the last listed match leaves the list and no finding is selected, the annotations of that match go too. They used to stay until the next selection.
+- What is kept of the stored ranking between two edits: [SPEC-07](enrichment.md), section 10.
+
+Longest time without an answer, 10,000 function pairs (21 MiB snapshot), old and new code in turn on the same shared 4-core Linux machine, which was busy with other work (load about 8). Range of the runs, median in brackets:
+
+| Edit | Before | Now |
+|---|---|---|
+| Review a match, no ranking | 1.3 to 2.0 s (1.5) | 1.0 to 2.1 s (1.2) |
+| Review a match, ranked project | 1.5 to 2.6 s (1.7) | 0.9 to 1.9 s (1.2) |
+| Correct a match, no ranking | 2.0 to 2.6 s (2.5) | 1.2 to 2.7 s (1.6) |
+| Correct a match, stored ranking current until then | 2.1 to 2.9 s (2.4) | 1.7 to 3.1 s (2.3) |
+| Correct a match, stored ranking already outdated | 1.9 to 4.2 s (2.8) | 1.2 to 2.2 s (1.7) |
+| Undo a correction, no ranking | 1.7 to 2.3 s (2.3) | 1.5 to 1.9 s (1.8) |
+| Undo a correction, stored ranking stays outdated | 2.0 to 2.8 s (2.6) | 1.2 to 1.5 s (1.3) |
+| Undo that makes the stored ranking current again | 3.4 to 5.8 s (4.8) | 1.8 to 3.3 s (2.3) |
+
+The correction that makes a current ranking outdated gains the least: every row loses its score, so every text changes and the list is laid out again. In processor time it went from 1.8 to 1.5 s (medians). A note, a finding review and another filter or order cost as much as before; a filter or order change takes about 0.5 s of processor time.
+
+What remains is the save (0.7 to 0.9 s of each edit) and, for a correction, one layout of all rows (0.2 to 0.3 s). The rest is spread over small parts and a full garbage collection of about 0.25 s that meets some edits. Not measured on Windows. Open panels add to these times: with evidence, unified, search and graph open together, a correction took 4.9 to 8.9 s before this change, which does not touch their readers.
 
 ### Cancel desktop project creation
 

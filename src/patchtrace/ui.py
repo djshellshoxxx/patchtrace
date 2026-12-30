@@ -50,10 +50,11 @@ from .backend import BackendConfig, diagnose, parse_env_passthrough, quarantine_
 from .evidence import build_context, resolve_evidence
 from .gui.qt.codediff import clear_selections, compose_selections, hunk_selection, no_hunks_note, view_text
 from .gui.qt.host import PanelHost
-from .gui.qt.list_rows import restore_rows
+from .gui.qt.list_rows import ListRows, restore_rows
 from .gui.qt.project_adoption import adopt_project, project_path_hint, recent_projects
 from .input_readers import InputReadError
 from .interpretation import interpret, system_prompt
+from .match_rows import MatchFilter, first_choice, match_rows
 from .offline_bundle import inspect_offline_bundle, install_offline_bundle
 from .persistence import creation_directory_available
 from .providers import ProviderConfig
@@ -1653,6 +1654,7 @@ class MainWindow(QMainWindow):
         self.match_count.setObjectName('muted')
         layout.addWidget(self.match_count)
         self.navigator = QListWidget()
+        self.navigator_rows = ListRows(self.navigator, plain_tip, first_choice)
         self.navigator.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.navigator.setAccessibleName('Function matches; select multiple for interpretation')
         self.navigator.currentItemChanged.connect(self.select_match)
@@ -2004,57 +2006,14 @@ class MainWindow(QMainWindow):
 
     def filter_matches(self, *_):
         self.search.settle()
-        previous = self.navigator.currentItem()
-        selected_id = previous.data(Qt.ItemDataRole.UserRole) if previous else None
-        selected_ids = {item.data(Qt.ItemDataRole.UserRole) for item in self.navigator.selectedItems()}
-        self.navigator.blockSignals(True)
-        self.navigator.clearSelection()  # clear() alone deselects row by row
-        self.navigator.clear()
-        query = self.search.text().lower().strip()
-        total = len(self.project.matches) if self.project else 0
-        findings_matches = {mid for run in self.project.interpretations for finding in run.findings
-                            for mid in finding.match_ids} if self.project else set()
-        matches = list(self.project.matches) if self.project else []
-        run_settings = {r.id: r.settings for r in self.project.runs} if self.project else {}
-        if self.order.currentIndex() == 1 and self._ranking:
-            # Unranked matches (other runs) keep project order after ranked ones.
-            matches.sort(key=lambda m: self._ranking[m.id].rank if m.id in self._ranking else 10**9)
-        for match in matches:
-            if self.manual_filter.isChecked() and not match.manual:
-                continue
-            if self.finding_match_filter.isChecked() and match.id not in findings_matches:
-                continue
-            if self.category_filter.currentIndex() and match.category != self.category_filter.currentText():
-                continue
-            if self.review_filter.currentIndex() and match.review != self.review_filter.currentText():
-                continue
-            funcs = match.older + match.newer
-            if query and not any(query in (f.name + ' ' + (f.address or '')).lower() for f in funcs):
-                continue
-            old = ', '.join(f.name for f in match.older) or '—'
-            new = ', '.join(f.name for f in match.newer) or '—'
-            entry = self._ranking.get(match.id)
-            score = f'[{entry.score:>3}] ' if entry and entry.evidence != 'unavailable' else (
-                '[ — ] ' if entry else '')
-            item = QListWidgetItem(f'{score}{old} → {new}\n{match.category} · {match.review}')
-            item.setData(Qt.ItemDataRole.UserRole, match.id)
-            tip = f'Run {match.run_id}\nMatch quality: {match.quality} (not vulnerability confidence)'
-            origin = (run_settings.get(match.run_id) or {}).get('cache_origin')
-            if isinstance(origin, dict):
-                tip += (f"\nRaw output reused from cache (entry {str(origin.get('key', ''))[:12]}, "
-                        f"created {origin.get('created', 'unknown')}); validated like a fresh run")
-            if entry:
-                tip += (f'\nAttention {entry.score}/100 (raw {entry.raw}/80, rank {entry.rank}, '
-                        f'{len(entry.groups)} edit group(s), evidence {entry.evidence})')
-            item.setToolTip(plain_tip(tip))
-            self.navigator.addItem(item)
-        restore_rows(self.navigator, selected_id, selected_ids)
-        if self.navigator.currentRow() < 0 and self.navigator.count():
-            first_modified = next((index for index in range(self.navigator.count())
-                                   if self.navigator.item(index).text().split('\n')[-1].startswith('modified')), 0)
-            self.navigator.setCurrentRow(first_modified)
-        self.navigator.blockSignals(False)
-        self.match_count.setText(f'{self.navigator.count()} / {total} matches')
+        project = self.project
+        category, review = (box.currentText() if box.currentIndex() else None
+                            for box in (self.category_filter, self.review_filter))
+        chosen = MatchFilter(self.search.text(), category, review, self.manual_filter.isChecked(),
+                             self.finding_match_filter.isChecked(), self.order.currentIndex() == 1)
+        rows = match_rows(project, self._ranking, chosen)
+        self.navigator_rows.show(rows, (project.id if project else None, chosen))
+        self.match_count.setText(f'{len(rows)} / {len(project.matches) if project else 0} matches')
         self.render_match()
         self.update_controls()
 
@@ -2081,6 +2040,8 @@ class MainWindow(QMainWindow):
                 view.setPlainText('No matching function selected.')
             self.match_label.setText('Select a function match to inspect changes.')
             self.hunk_list.blockSignals(False)
+            if not self._finding:
+                self.show_match_annotations()  # those shown are of a match that is not listed any more
             self.update_controls()
             return
         self.match_label.setText(f'{match.category.title()} · quality: {match.quality} · '
