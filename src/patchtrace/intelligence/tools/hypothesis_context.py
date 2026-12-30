@@ -3,6 +3,7 @@ pair rows through ``capa_hints``. No Qt. A hypothesis is unproven search guidanc
 context only, so it never changes the rows, their order or the exit code, and an empty one is not a negative result."""
 from __future__ import annotations
 
+import sqlite3
 import threading
 
 from ...enrichment.storage import EnrichmentStore
@@ -34,6 +35,9 @@ def context_block(service, cve: str, rows, cancel: threading.Event) -> tuple[dic
         if exc.code != 'PT-INTEL-CANCEL':
             warnings = [*warnings, f'no hypothesis context for {cve}: {exc.code}: {exc.message}']
         return block, warnings
+    except sqlite3.Error as exc:  # the message of a database error can quote stored text
+        return block, [*warnings, f'no hypothesis context for {cve}: the stored advisory rows could not be read '
+                       f'({type(exc).__name__})']
     superseded = [text for text in report.limitations if 'superseded' in text]
     block.update(available=True,
                  hypotheses=[h.rule_id for h in report.hypotheses.hypotheses],

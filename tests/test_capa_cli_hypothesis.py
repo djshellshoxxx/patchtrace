@@ -4,6 +4,7 @@ output captured on SYNTHETIC PE pairs; the advisory is the synthetic CSAF fixtur
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from test_capa_cli import CHANGED, pairs, stored_project
 from test_intel_tools_cli import clean_env, invoke  # noqa: F401  (clean_env is a fixture)
 
 from patchtrace import cli
+from patchtrace.intelligence.storage import AdvisoryStore
 from patchtrace.intelligence.tools import capa_hints
 
 CSAF = Path(__file__).resolve().parent / 'fixtures' / 'csaf' / 'synthetic-advisory-rev1.json'
@@ -75,6 +77,41 @@ def test_context_never_changes_a_no_results_exit(tmp_path, capsys):
     root = imported(tmp_path, capsys, pair='capa-control', matches=(('main', 'unchanged', [0x1000], [0x1000]),))
     code, document, _err = pairs(capsys, root, '--hypothesis', CVE)
     assert code == 4 and document['result']['changes'] == [] and document['result']['hypothesis']['contexts'] == []
+
+
+def alter(root, statement):
+    db = sqlite3.connect(root / 'project.sqlite3')
+    with db:
+        db.execute(statement)
+    db.close()
+
+
+@pytest.mark.parametrize('kind', ['advisory-source', 'advisory-facts'])
+def test_a_stored_advisory_row_that_is_not_utf8_is_a_warning_not_a_lost_result(tmp_path, capsys, kind):
+    root = imported(tmp_path, capsys)
+    plain_code, plain, _err = pairs(capsys, root)
+    alter(root, "UPDATE enrichment_entries SET body = CAST(substr(CAST(body AS BLOB), 1, 40) || X'80' || "
+                f"substr(CAST(body AS BLOB), 42) AS TEXT) WHERE kind='{kind}'")
+    code, document, _err = pairs(capsys, root, '--hypothesis', CVE)
+    assert code == plain_code and without_hypothesis(document['result']) == plain['result']
+    # Damaged facts are derived again from the retained raw document; without its source row there is none.
+    assert document['result']['hypothesis']['available'] is (kind == 'advisory-facts')
+    assert any('skipped' in warning or 'ignored' in warning for warning in document['warnings'])
+
+
+def test_a_database_error_of_the_advisory_read_is_a_warning_too(tmp_path, capsys, monkeypatch):
+    root = imported(tmp_path, capsys)
+    plain_code, plain, _err = pairs(capsys, root)
+
+    def unreadable(self):
+        raise sqlite3.OperationalError('disk I/O error near STORED-TEXT')
+
+    monkeypatch.setattr(AdvisoryStore, 'advisories', unreadable)
+    code, document, _err = pairs(capsys, root, '--hypothesis', CVE)
+    assert code == plain_code and without_hypothesis(document['result']) == plain['result']
+    assert document['result']['hypothesis']['available'] is False
+    assert document['warnings'] == [f'no hypothesis context for {CVE}: the stored advisory rows could not be read '
+                                    '(OperationalError)']
 
 
 @pytest.mark.parametrize('value', ['CVE-99-1', 'not-a-cve', 'CVE-2099-' + '1' * 30], ids=['short', 'junk', 'long'])

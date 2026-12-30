@@ -99,6 +99,15 @@ class Entry:
     body_sha256: str | None = field(default=None, compare=False, repr=False)
 
 
+def _stored_text(raw: bytes) -> str | bytes:
+    """``text_factory`` of a row read: text that is not UTF-8 stays ``bytes``, so it fails its own row's check
+    instead of the whole query."""
+    try:
+        return raw.decode('utf-8')
+    except UnicodeDecodeError:
+        return raw
+
+
 def _snapshot_sha(db: sqlite3.Connection):
     return db.execute('SELECT sha256 FROM current_snapshot WHERE singleton=1').fetchone()
 
@@ -175,6 +184,15 @@ class EnrichmentStore:
             db.execute('ROLLBACK')
             raise
         db.execute('COMMIT')
+
+    def _fetch_rows(self, sql: str, args: tuple) -> list[tuple]:
+        """``fetchall`` of stored rows, with damaged text returned as ``bytes`` (see ``_stored_text``)."""
+        db = self._db
+        previous, db.text_factory = db.text_factory, _stored_text
+        try:
+            return db.execute(sql, args).fetchall()
+        finally:
+            db.text_factory = previous
 
     def _tables(self) -> set[str]:
         return {row[0] for row in self._db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -261,6 +279,8 @@ class EnrichmentStore:
             self._db.execute(
                 'INSERT INTO enrichment_entries(id,kind,project_id,project_revision,run_id,raw_sha256,input_digest,'
                 'status,stale,created,body,body_sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET '
+                'kind=excluded.kind,project_id=excluded.project_id,run_id=excluded.run_id,'
+                'raw_sha256=excluded.raw_sha256,input_digest=excluded.input_digest,'
                 'project_revision=excluded.project_revision,status=excluded.status,stale=excluded.stale,'
                 'created=excluded.created,body=excluded.body,body_sha256=excluded.body_sha256',
                 (entry_id, kind, guard.project_id, revision, guard.run_id, guard.raw_sha256, guard.input_digest,
@@ -270,18 +290,19 @@ class EnrichmentStore:
     def entries(self, kind: str, current: Guard | None = None,
                 on_corrupt: Callable[[str], None] | None = None) -> list[Entry]:
         """All rows of a kind, newest first; staleness is evaluated against `current` when given.
-        A row failing its integrity hash raises, unless `on_corrupt` is given: it is then skipped and
+        A row failing its integrity hash, or holding text that is not UTF-8, raises, unless `on_corrupt` is given: it is then skipped and
         reported by id so one bad row cannot hide the others."""
         if 'enrichment_entries' not in self._tables():
             return []
-        rows = self._db.execute(
+        rows = self._fetch_rows(
             'SELECT id,kind,project_id,project_revision,run_id,raw_sha256,input_digest,status,stale,created,body,'
-            'body_sha256 FROM enrichment_entries WHERE kind=? ORDER BY created DESC, id', (kind,)).fetchall()
+            'body_sha256 FROM enrichment_entries WHERE kind=? ORDER BY created DESC, id', (kind,))
         out = []
         for row in rows:
-            if hashlib.sha256(row[10].encode()).hexdigest() != row[11]:
+            if (any(isinstance(value, bytes) for value in row)
+                    or hashlib.sha256(row[10].encode()).hexdigest() != row[11]):
                 if on_corrupt is not None:
-                    on_corrupt(row[0])
+                    on_corrupt(row[0] if isinstance(row[0], str) else row[0].decode('utf-8', 'replace'))
                     continue
                 raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row failed its integrity hash')
             guard = Guard(row[2], row[4], row[5], row[6])
@@ -307,13 +328,13 @@ class EnrichmentStore:
             return None
         if type(size[0]) is not int or not 0 <= size[0] <= max_bytes:
             raise EnrichmentError('PT-ENRICH-LIMIT', 'stored enrichment row exceeds its byte limit')
-        row = self._db.execute(
+        row = next(iter(self._fetch_rows(
             'SELECT id,kind,project_id,project_revision,run_id,raw_sha256,input_digest,status,stale,created,body,'
             'body_sha256 FROM enrichment_entries WHERE id=? AND LENGTH(CAST(body AS BLOB)) <= ?',
-            (entry_id, max_bytes)).fetchone()
+            (entry_id, max_bytes))), None)
         if row is None:
             raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row changed during bounded read')
-        if (row[1] != kind or type(row[10]) is not str or type(row[11]) is not str
+        if (any(isinstance(value, bytes) for value in row) or row[1] != kind or type(row[10]) is not str or type(row[11]) is not str
                 or len(row[10].encode('utf-8')) > max_bytes
                 or hashlib.sha256(row[10].encode()).hexdigest() != row[11]):
             raise EnrichmentError('PT-ENRICH-INPUT', 'stored enrichment row identity or integrity is invalid')
