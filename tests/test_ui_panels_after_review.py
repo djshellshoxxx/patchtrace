@@ -325,9 +325,71 @@ def test_escape_after_the_data_arrived_leaves_no_rows_of_the_earlier_review(  # 
     graph.cancel()
     gate.set()
     settle(qtbot, window)
+    # the shown function is still the one of the earlier review, and the panel says so
+    assert 'match review changed after the call lists of the shown function were read' in status(graph)
+    assert graph.panel.state.action_button('refresh').isVisible()
     select(qtbot, window, OTHER)
-    assert chosen.id not in lead_ids(graph)
+    assert chosen.id not in lead_ids(graph) and 'match review' not in status(graph)
     assert apart_from_detail(shown(graph)) == apart_from_detail(fresh(qtbot, window))
+
+
+def stopped_before_the_query(qtbot, monkeypatch, window, graph, new_status: str) -> None:  # noqa: F811
+    """A review whose data have arrived, with the query of the shown function stopped by Escape."""
+    gate, seen, query = threading.Event(), [], pd.query
+    with monkeypatch.context() as patch:
+        patch.setattr(panel_qt.pd, 'query', lambda *args: (seen.append(1), gate.wait(10), query(*args))[2])
+        window.match_review.setCurrentText(new_status)
+        qtbot.waitUntil(lambda: bool(seen))
+        graph.cancel()
+        gate.set()
+        settle(qtbot, window)
+
+
+@pytest.mark.parametrize('then', ['refresh', 'another status', 'taken back'])
+def test_the_shown_function_follows_after_escape_stopped_its_query(  # noqa: F811
+        qtbot, monkeypatch, window, graph, then):  # noqa: F811
+    select(qtbot, window, SEED)
+    before = shown(graph)
+    stopped_before_the_query(qtbot, monkeypatch, window, graph, 'rejected')
+    assert shown(graph)[5] == before[5], 'an Escape changes nothing that is shown'
+    if then == 'refresh':
+        graph.reload()
+        settle(qtbot, window)
+    else:
+        review(qtbot, window, 'accepted' if then == 'another status' else 'unreviewed')
+    assert not graph.behind and 'match review' not in status(graph)
+    assert apart_from_detail(shown(graph)) == apart_from_detail(fresh(qtbot, window))
+
+
+def test_a_second_review_taken_back_does_not_bring_back_the_view_before_the_first(  # noqa: F811
+        qtbot, monkeypatch, window, graph):  # noqa: F811
+    """The data are of the first review, the shown function is older, and the read of the second was stopped."""
+    select(qtbot, window, SEED)
+    stopped_before_the_query(qtbot, monkeypatch, window, graph, 'rejected')
+    other, gate = pair(window, OTHER), held(graph)
+    for new_status in ('rejected', 'unreviewed'):
+        window.service.review_match(other.id, new_status)
+        graph.match_reviewed()
+        if new_status == 'rejected':
+            assert graph.reading
+            graph.cancel()
+            gate.set()
+        settle(qtbot, window)
+    graph.loader = None
+    assert not graph.behind
+    assert apart_from_detail(shown(graph)) == apart_from_detail(fresh(qtbot, window))
+
+
+def test_escape_without_a_review_names_none(qtbot, monkeypatch, window, graph):  # noqa: F811
+    select(qtbot, window, SEED)
+    gate, seen, query = threading.Event(), [], pd.query
+    monkeypatch.setattr(panel_qt.pd, 'query', lambda *args: (seen.append(1), gate.wait(10), query(*args))[2])
+    graph.reload()
+    qtbot.waitUntil(lambda: bool(seen))
+    graph.cancel()
+    gate.set()
+    settle(qtbot, window)
+    assert status(graph) == STATE_TEXT['E8'] and not graph.behind
 
 
 def test_a_review_taken_back_shows_the_function_that_was_chosen_last(qtbot, monkeypatch, window, graph):  # noqa: F811
@@ -347,6 +409,33 @@ def test_a_review_taken_back_shows_the_function_that_was_chosen_last(qtbot, monk
     assert graph.found.spec.match_id != graph.seed == other
     review(qtbot, window, 'unreviewed')
     assert graph.found.spec.match_id == graph.seed == other and not graph.behind
+
+
+@pytest.mark.parametrize('dropped', ['depth', 'rows'])
+def test_a_review_taken_back_applies_an_option_whose_work_the_review_dropped(  # noqa: F811
+        qtbot, monkeypatch, window, graph, dropped):  # noqa: F811
+    select(qtbot, window, SEED)
+    gate, reading = threading.Event(), held(graph)
+    name, module = ('query', panel_qt.pd) if dropped == 'depth' else ('changes_view', panel_qt)
+    real = getattr(module, name)
+    monkeypatch.setattr(module, name, lambda *args, **kwargs: (gate.wait(10), real(*args, **kwargs))[1])
+    if dropped == 'depth':
+        graph.panel.depth.setValue(graph.panel.depth.value() + 1)
+    else:
+        graph.panel.flags['changed_only'].toggle()
+    window.match_review.setCurrentText('rejected')
+    qtbot.waitUntil(lambda: graph.reading)
+    graph.cancel()
+    gate.set()
+    reading.set()
+    settle(qtbot, window)
+    graph.loader = None
+    review(qtbot, window, 'unreviewed')
+    assert not graph.behind and graph.found.spec == graph._spec(graph.seed)
+    found = shown(graph)
+    graph._options_changed()   # as a new choice of the same options
+    settle(qtbot, window)
+    assert apart_from_detail(found) == apart_from_detail(shown(graph))
 
 
 def test_the_error_of_a_failed_read_goes_when_the_review_is_taken_back(qtbot, window, graph):  # noqa: F811

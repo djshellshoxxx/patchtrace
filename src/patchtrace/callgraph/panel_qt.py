@@ -363,7 +363,9 @@ class CallsController(ControllerBase):
         self.loading = False
         self.reading = False  # a read of the stored data is in flight
         self.read_reviews: dict | None = None  # the match reviews that `data` was read with
-        self.behind = False  # a read for a later review was cancelled or failed: `data` is of an earlier one
+        self.asked_reviews: dict | None = None  # those of the data that the last query was asked of
+        self.found_reviews: dict | None = None  # and those of the data that `found` was made from
+        self.behind = ''  # why what is shown is of an earlier review, when a read or query for a later one stopped
         self.too_large = False  # the diagram on screen was refused for its size
         self._wire()
         self._diagram_metrics = MetricsWatcher(panel.canvas)
@@ -405,7 +407,7 @@ class CallsController(ControllerBase):
         self.wanted = (self.seed or self.wanted) if same else None
         if not same:
             self.told, self.history, self.kept_raw = None, [], KeptRaw()
-        self.reading, self.read_reviews, self.behind = False, None, False
+        self.reading, self.read_reviews, self.behind = False, None, ''
         self.epoch += 1
         for channel in CHANNELS:
             self.tasks.cancel(channel)
@@ -430,10 +432,13 @@ class CallsController(ControllerBase):
         self.project_copy = shared_copy(project)
         if now == last:
             if self.behind:  # the later review was taken back: what was read holds again
-                self.behind, self.error = False, ('', '')
+                self.behind, self.error = '', ('', '')
                 self.flags.discard('cancelled')
-                if self.seed is not None and (self.found is None or self.found.spec.match_id != self.seed):
-                    self._query()  # the read dropped the query of the function that was chosen last
+                # the read dropped what was asked before it: the rows, and the query of the last function and options
+                self._refresh_rows()
+                if self.seed is not None and (self.found is None or self.found.spec != self._spec(self.seed)
+                                              or self.found_reviews != self.read_reviews):
+                    self._query()
                 self._render()
             return
         if self.data is None:  # the first read is in flight or failed, with the earlier review
@@ -465,14 +470,20 @@ class CallsController(ControllerBase):
             self.tasks.cancel(channel)
         self.loading = False
         self.flags.add('cancelled')
-        if self.reading:
-            self._read_stopped()
+        self._read_stopped()
         self._render()
 
     def _read_stopped(self) -> None:
-        """A read ended without data: say so for as long as what is shown is of an earlier match review."""
+        """A read or query ended without a result: say so for as long as what is shown is of an earlier review."""
         self.reading = False
-        self.behind = self.data is not None and _graph_reviews(self.project_copy) != self.read_reviews
+        self.behind = self._why_behind()
+
+    def _why_behind(self) -> str:
+        if self.data is not None and _graph_reviews(self.project_copy) != self.read_reviews:
+            return 'a match review changed after the call lists were read'
+        if self.found is not None and self.found_reviews != self.read_reviews:
+            return 'a match review changed after the call lists of the shown function were read'
+        return ''
 
     def shutdown(self) -> None:
         self.epoch += 1
@@ -498,7 +509,7 @@ class CallsController(ControllerBase):
         root = Path(service.root) if service is not None and getattr(service, 'root', None) is not None else None
         copy, epoch, loader, key = shared_copy(project), self.epoch, self.loader or self._load, self.key
         self.project_copy = copy
-        self.reading, self.behind = True, False
+        self.reading, self.behind = True, ''
         self.loading, self.error, self.stale_reason = True, ('', ''), ''
         self.flags.discard('cancelled')
         self._render()
@@ -617,7 +628,7 @@ class CallsController(ControllerBase):
         data, seed, epoch = self.data, self.seed, self.epoch
         if data is None or seed is None:
             return
-        spec = self._spec(seed)
+        spec, self.asked_reviews = self._spec(seed), self.read_reviews
         self.flags -= {'newer-only', 'older-only', 'too-large', 'cancelled', *EMPTY_FLAGS, *REFUSED_FLAGS}
         self.loading = True
         self._render()
@@ -635,7 +646,7 @@ class CallsController(ControllerBase):
             self.flags.add('cancelled')
             return self._render()
         shown = self.found  # what the views hold now
-        self.found, self.error = None, ('', '')
+        self.found, self.found_reviews, self.error = None, self.asked_reviews, ('', '')
         if isinstance(result, pd.Failure):
             self.error = (result.code, result.message)
         elif result is None or isinstance(result, str):
@@ -650,6 +661,8 @@ class CallsController(ControllerBase):
                 self.flags.add(result.empty)
         if self.found is None:
             self._clear_views(keep_changes=True)
+        if self.behind:  # the shown function can have been all that was
+            self.behind = self._why_behind()
         self._update_capped()
         self._render()
 
@@ -1080,8 +1093,7 @@ class CallsController(ControllerBase):
             lines = status_lines(PanelState(frozenset({'stale'}), reason=self.stale_reason))
             return StateModel('stale', lines[0], '', ('refresh',))
         if self.behind and not self.loading:
-            reason = 'a match review changed after the call lists were read'
-            lines = status_lines(PanelState(frozenset({'stale'}), reason=reason))
+            lines = status_lines(PanelState(frozenset({'stale'}), reason=self.behind))
             return StateModel('stale', lines[0], '', ('refresh',))
         if 'cancelled' in self.flags:
             return StateModel('cancelled', STATE_TEXT['E8'])
