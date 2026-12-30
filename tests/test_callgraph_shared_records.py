@@ -19,7 +19,7 @@ from patchtrace.callgraph.delta import DeltaContext, compute_deltas, diff_types_
 from patchtrace.callgraph.export_json import build_export
 from patchtrace.callgraph.leads import build_leads
 from patchtrace.callgraph.pairing import ExtraOpinion, PairMap
-from patchtrace.callgraph.panel_data import load_from_input
+from patchtrace.callgraph.panel_data import QuerySpec, load_from_input, query
 from patchtrace.callgraph.project_input import (
     SHARED_NAME,
     EmittedPair,
@@ -27,6 +27,7 @@ from patchtrace.callgraph.project_input import (
     ProjectInput,
     read_project_input,
 )
+from patchtrace.callgraph.query import SHARED_CENTRE_NOTE
 from patchtrace.callgraph.raw_matches import RawMatchesResult, parse_raw_matches
 from patchtrace.callgraph.snapshot import build_snapshot
 from patchtrace.callgraph.view_model import changes_view
@@ -139,6 +140,22 @@ def test_the_direct_callers_of_a_lead_are_those_of_its_own_record():
     assert len(leads) == 2 and all(lead.blast is None and lead.entry is None for lead in leads)
     rows = [row for row in changes_view(loaded.deltas, loaded.leads).rows if row.name == 'validate']
     assert [row.direct_callers for row in rows] == [1, 1]
+
+
+def test_a_view_centred_on_a_name_with_two_records_says_that_its_calls_are_mixed():
+    """The callers of both functions meet in one node, also when the view starts at the match of one."""
+    both = [pair('validate', V1, calling=['HandleA']), pair('validate', V2, calling=['HandleB'])]
+    raw = document([*handlers(), *both], validate=VALIDATE * 2)
+    project, data = project_input(raw)
+    loaded = load_from_input(data, project, lambda: False)
+    ids = {name: next(m.id for m in project.matches if m.newer[0].name == name)
+           for name in ('validate', 'HandleA')}
+    found = {name: query(loaded, QuerySpec(match, 'newer', 'both', 1, True), lambda: False)
+             for name, match in ids.items()}
+    assert [r.name for r in found['validate'].rows] == ['HandleA', 'HandleB']
+    assert SHARED_CENTRE_NOTE in found['validate'].view.limitations
+    assert SHARED_CENTRE_NOTE in build_export(loaded.snapshot, ids['validate']).limitations
+    assert SHARED_CENTRE_NOTE not in found['HandleA'].view.limitations
 
 
 def test_an_entry_name_with_several_records_starts_no_path():

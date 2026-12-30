@@ -16,6 +16,7 @@ DEFAULT_NODES, MAX_NODES = 100, 500
 DEFAULT_EDGES, MAX_EDGES = 250, 2_000
 NEIGHBOURS_PER_NODE = 64
 CAPPED_VIEW_NOTE = 'The view is capped; some nodes or edges may be omitted.'
+SHARED_CENTRE_NOTE = 'The name at the centre can mean several functions; a listed call can belong to any one.'
 
 QueryDirection = Literal['out', 'in', 'both']
 
@@ -120,12 +121,13 @@ def neighbourhood(snap: CallSnapshot, side: Side, focus: list[str], direction: Q
                         truncated = True
                     else:
                         edges[pair] = None
-    return _view(snap, side, graph, list(seen), list(edges), more, truncated)
+    notes = [SHARED_CENTRE_NOTE] if any(graph.nodes[p].kind == 'ambiguous' for p in roots) else []
+    return _view(snap, side, graph, list(seen), list(edges), more, truncated, notes)
 
 
 def _view(snap: CallSnapshot, side: Side, graph: SideGraph, nodes: list[int], edges: list[tuple[int, int]],
-          more: list[MoreMarker], truncated: bool) -> GraphView:
-    limitations = list(snap.limitations)
+          more: list[MoreMarker], truncated: bool, notes: list[str]) -> GraphView:
+    limitations = [*snap.limitations, *notes]
     if truncated or snap.truncated:
         limitations.append(CAPPED_VIEW_NOTE)
     shown = sorted((graph.nodes[p] for p in nodes), key=lambda n: (n.label, n.id))
