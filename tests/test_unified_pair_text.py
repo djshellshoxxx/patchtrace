@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 import gzip
+import re
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -13,8 +14,10 @@ from types import SimpleNamespace
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from test_unified_gu_mutants import recorded
+from unified_facts_builder import function
 from unified_s0_fixtures import make_project
-from unified_wire_support import place_pair
+from unified_wire_support import new_functions, old_functions, place, place_pair
 
 from patchtrace.unified import pair_text, pipeline, store
 from patchtrace.unified.contracts import SideRef
@@ -35,8 +38,40 @@ def world(tmp_path):
     service.close()
 
 
+@pytest.fixture
+def publish(tmp_path):
+    """`(older items, newer items) -> (view model, source)`: one more function, `stay`, that both builds hold at 0x1900."""
+    opened = []
+
+    def build(old_items, new_items, *, old_more=(), new_more=()):
+        service = make_project(tmp_path / f'project-{len(opened)}')
+        for side, functions, items, more in (('older', old_functions(), old_items, old_more),
+                                             ('newer', new_functions(), new_items, new_more)):
+            place(service, side, sorted([*functions, function(0x1900, items, name='stay'), *more],
+                                        key=lambda fn: fn['rva']), scratch=tmp_path)
+        pipeline.run_unified(service, UnifiedOptions(isolate=False))
+        source = RowCodeSource()
+        opened.append((source, service))
+        return load_unified(request_from_service(service, extraction_configured=True)), source
+    yield build
+    for source, service in opened:
+        source.close()
+        service.close()
+
+
 def row_named(vm, name):
     return next(r for r in vm.rows if name in r.function_label)
+
+
+def facts_of(vm, name):
+    row = row_named(vm, name)
+    return records_for(vm, [row])[row.row_id].facts
+
+
+def marked(pair):
+    """The rows of every hunk as (older line, newer line) without the addresses."""
+    older, newer = rows_of(pair.older), rows_of(pair.newer)
+    return [[(older[k][10:], newer[k][10:]) for k in range(h.start, h.start + h.length)] for h in pair.hunks]
 
 
 def with_decomp(vm, records):
@@ -88,6 +123,174 @@ def test_one_changed_instruction_is_one_single_row_hunk(world):
     pair = source(vm, row_named(vm, 'get_version')).disassembly.pair
     assert [(h.start, h.length) for h in pair.hunks] == [(0, 1)]
     assert 'MOV EAX,0x1' in rows_of(pair.older)[0] and 'MOV EAX,0x2' in rows_of(pair.newer)[0]
+
+
+@pytest.mark.parametrize('stem', ['probe_old', 'mingw_old'])
+def test_a_function_against_itself_has_no_hunk(world, tmp_path, monkeypatch, stem):
+    """Real Ghidra 12 instructions (recorded): branches, padding, switches and look-alike blocks included."""
+    vm, source = world
+    reader = recorded(tmp_path, stem)[0]
+    monkeypatch.setattr(source, '_reader', lambda *_: reader)
+    found = {}
+    for fid, rva in enumerate(reader.functions.rva):
+        ref = SideRef(rva=rva, kind='function')
+        record = SimpleNamespace(match=SimpleNamespace(older=(ref,), newer=(ref,)), facts=None)
+        monkeypatch.setattr(pair_text, 'records_for', lambda _vm, rows, record=record: {rows[0].row_id: record})
+        pair = source(vm, vm.rows[0]).disassembly.pair
+        if pair is not None:
+            assert pair.older == pair.newer
+            found[reader.functions.name[fid]] = pair.hunks
+    assert len(found) >= 6 and {name for name, hunks in found.items() if hunks} == set()
+    reader.close()
+
+
+BRANCHES = [('cmp_ri', 'ECX', 6), ('jcc', 'A', 'done'), ('mov_ri', 'EAX', 1), ('cmp_ri', 'EDX', 9), ('jcc', 'Z', 'done'),
+            ('add_ri', 'EAX', 3), ('nop',), ('label', 'done'), ('mov_rr', 'EDX', 'EAX'), ('ret',)]
+
+
+def test_only_the_changed_branch_between_equal_blocks_is_marked(publish):
+    changed = [('jcc', 'NC', 'done') if item[:2] == ('jcc', 'A') else item for item in BRANCHES]
+    vm, source = publish(BRANCHES, changed)
+    pair = source(vm, row_named(vm, 'stay')).disassembly.pair
+    assert marked(pair) == [[('JA 0x180001913', 'JNC 0x180001913')]]
+
+
+def test_padding_beside_an_inserted_call_is_not_part_of_the_change(publish):
+    old = [('mov_ri', 'EAX', 1), ('nop',), ('nop',), ('ret',)]
+    new = [('mov_ri', 'EAX', 1), ('nop',), ('call', 0x1800), ('nop',), ('ret',)]
+    vm, source = publish(old, new)
+    pair = source(vm, row_named(vm, 'stay')).disassembly.pair
+    assert marked(pair) == [[('', 'CALL 0x180001800')]]
+
+
+# ---- what the change facts say and the instruction text does not ----------------------------------------------------
+
+
+def text_change(old_text, new_text):
+    """The same instructions and addresses in both builds; only the string at 0xf00 is another one."""
+    return [[('mov_ri', 'EAX', 1), ('lea_g', 'RCX', 0xf00, text), ('call', 0x1300), ('ret',)] for text in (old_text, new_text)]
+
+
+def test_a_string_replaced_at_the_same_address_is_one_hunk_that_names_both(publish):
+    vm, source = publish(*text_change('value too long', 'value rejected'))
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [[('LEA RCX,[0x180000f00] ; "value too long"', 'LEA RCX,[0x180000f00] ; "value rejected"')]]
+    delta = next(d for d in facts_of(vm, 'stay').deltas if d.cls == 'string')
+    assert (delta.old, delta.new) == marked(channel.pair)[0][0]                 # search and export find the same text
+    assert len(channel.pair.older_map) == len(channel.pair.newer_map) == 4 and channel.notes == ()
+
+
+def test_a_replaced_string_is_marked_without_a_stored_delta(publish, monkeypatch):
+    """The facts keep 64 changes of a row, and an older result has no string in its text: the stored strings decide."""
+    vm, source = publish(*text_change('value too long', 'value rejected'))
+    row = row_named(vm, 'stay')
+    record = records_for(vm, [row])[row.row_id]
+    bare = SimpleNamespace(match=record.match, facts=record.facts.model_copy(update={'deltas': (), 'deltas_omitted': 3}))
+    monkeypatch.setattr(pair_text, 'records_for', lambda _vm, _rows: {row.row_id: bare})
+    channel = source(vm, row).disassembly
+    assert marked(channel.pair) == [[('LEA RCX,[0x180000f00] ; "value too long"', 'LEA RCX,[0x180000f00] ; "value rejected"')]]
+    assert channel.notes == (pair_text.OMITTED.format(count=3),)
+
+
+HOSTILE_STRINGS = {
+    'arrow': ('a" -> "b', 'a" -> "c'), 'backslash': ('C:\\temp\\', 'C:\\temp\\"'), 'lines': ('one\ntwo\r', 'one\u2028two'),
+    'bidi': ('\u202eabc\u200b', 'abc\u2066\x1b'), 'markup': ('<b>%s</b>{0}', '<i>%n</i>{1}'), 'empty': ('', ' '),
+    'same-start': ('A' * 64 + 'x', 'A' * 64 + 'y'), 'long-escaped': ('"' * 90, '"' * 91), 'replaced': ('a\x01b', 'a\x02b')}
+
+
+@pytest.mark.parametrize(('old_text', 'new_text'), HOSTILE_STRINGS.values(), ids=HOSTILE_STRINGS)
+def test_a_hostile_string_is_one_quoted_literal_on_its_own_line(publish, old_text, new_text):
+    vm, source = publish(*text_change(old_text, new_text))
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    (((older, newer),),) = marked(channel.pair)
+    assert older != newer and len(rows_of(channel.pair.older)) == len(rows_of(channel.pair.newer)) == 4
+    for line in (older, newer):
+        assert line.startswith('LEA RCX,[0x180000f00] ; "') and line.isprintable() and len(line) <= 120
+        literal = line.split(' ; ', 1)[1].removeprefix('"')
+        body, rest = re.fullmatch(r'((?:[^"\\]|\\.)*)"(.*)', literal).groups()      # the literal ends at its own quote
+        assert rest in ('', '...') or re.fullmatch(r'(\.\.\.)? sha256 [0-9a-f]{12}', rest)
+    delta = next(d for d in facts_of(vm, 'stay').deltas if d.cls == 'string')
+    assert (delta.old, delta.new) == (older, newer)
+
+
+def test_a_call_that_reaches_another_function_at_the_same_address_is_marked(publish):
+    """`swap_a` and `swap_b` changed places: the call text is equal, and the facts call it a changed callee."""
+    a, b = [('mov_ri', 'EAX', 0x31), ('add_ri', 'EAX', 7), ('ret',)], [('mov_ri', 'EDX', 0x52), ('sub_ri', 'EDX', 8), ('ret',)]
+    at = lambda one, two: (function(0x1a00, a, name=one), function(0x1a40, b, name=two))  # noqa: E731
+    vm, source = publish([('mov_ri', 'EAX', 1), ('call', 0x1a00), ('ret',)], [('mov_ri', 'EAX', 1), ('call', 0x1a00), ('ret',)],
+                         old_more=at('swap_a', 'swap_b'),
+                         new_more=(function(0x1a00, b, name='swap_b'), function(0x1a40, a, name='swap_a')))
+    assert [d.cls for d in facts_of(vm, 'stay').deltas] == ['callee']
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [[('CALL 0x180001a00 ; swap_a', 'CALL 0x180001a00 ; swap_b')]] and channel.notes == ()
+
+
+def test_a_branch_that_reaches_other_code_at_the_same_address_is_marked_and_explained(publish):
+    """The text cannot show the change, and the facts have no more words for it: the pane says where it comes from."""
+    start = [('cmp_ri', 'ECX', 6), ('jcc', 'A', 'far'), ('mov_ri', 'EAX', 1), ('ret',), ('label', 'far')]
+    body = [('mov_ri', 'EDX', 5), ('xor_rr', 'EAX', 'EAX'), ('test_rr', 'EAX', 'EDX'), ('ret',)]
+    vm, source = publish([*start, *body], [*start, ('mov_ri', 'EAX', 0x44), ('push', 'RSI'), ('ret',), *body])
+    assert ('cfg', 'JA 0x18000190b', 'JA 0x18000190b') in {(d.cls, d.old, d.new) for d in facts_of(vm, 'stay').deltas}
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair)[0] == [('JA 0x18000190b', 'JA 0x18000190b')]
+    assert channel.notes == (pair_text.SAME_TEXT.format(count=1),)
+
+
+def test_the_first_instruction_of_a_block_that_ends_differently_is_not_marked(publish):
+    """The facts quote it for a block without a branch: `cfg PUSH RBX -> JA ...`. Only the branch is new."""
+    head, tail = [('push', 'RBX'), ('mov_ri', 'EAX', 1)], [('label', 'out'), ('add_ri', 'EAX', 3), ('jmp', 'out')]
+    check = [('cmp_ri', 'EDX', 9), ('jcc', 'A', 'done')]
+    vm, source = publish([*head, *tail], [*head, *check, *tail, ('label', 'done'), ('mov_ri', 'EAX', 0x55), ('ret',)])
+    assert any(d.cls == 'cfg' and d.old == 'PUSH RBX' for d in facts_of(vm, 'stay').deltas)
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair)[0] == [('', 'CMP EDX,0x9'), ('', 'JA 0x180001910')] and channel.notes == ()
+
+
+def test_a_row_without_a_marked_line_is_called_unchanged_only_with_a_proof(publish):
+    """`lone` has no matched row, so the facts cannot tell what `stay` calls now; the text of the call is the same."""
+    call = [('mov_ri', 'EAX', 1), ('call', 0x1a00), ('ret',)]
+    lone = function(0x1a00, [('mov_ri', 'EDX', 0x52), ('ret',)], name='FUN_180001a00', name_src='DEFAULT')
+    other = function(0x1a00, [('xor_rr', 'ESI', 'ESI'), ('push', 'RSI'), ('pop', 'RDI'), ('ret',)], name='FUN_180001a00',
+                     name_src='DEFAULT')
+    vm, source = publish(call, call, old_more=(lone,), new_more=(other,))
+    assert facts_of(vm, 'stay').verdict == 'review'
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert channel.pair.hunks == () and channel.unmarked == pair_text.NO_MARKS
+    assert channel.notes == (pair_text.NOT_SHOWN_EQUAL,)
+    proven = source(vm, row_named(vm, 'keep_same')).disassembly
+    assert proven.unmarked == pair_text.NO_CHANGES and proven.notes == ()
+
+
+def test_equal_lines_of_a_function_that_is_too_long_to_align_are_not_marked(publish, monkeypatch):
+    same = [('mov_ri', 'EAX', 1), ('lea_g', 'RCX', 0xf00, 'kept'), ('call', 0x1300), ('ret',)]
+    monkeypatch.setattr(pair_text, 'MAX_LINES', 3)
+    vm, source = publish(same, same)
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert channel.pair.hunks == () and pair_text.NOT_ALIGNED in channel.notes and len(rows_of(channel.pair.older)) == 4
+    vm, source = publish(*text_change('old text', 'new text'))
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [[('LEA RCX,[0x180000f00] ; "old text"', 'LEA RCX,[0x180000f00] ; "new text"')]]
+
+
+@pytest.mark.parametrize('longer', ['older', 'newer'])
+def test_a_function_that_only_one_build_cuts_keeps_every_line(publish, monkeypatch, longer):
+    monkeypatch.setattr(pair_text, 'MAX_LINES', 3)
+    short, long = [('mov_ri', 'EAX', 1), ('nop',), ('nop',)], [('mov_ri', 'EAX', 1), ('nop',), ('nop',), ('nop',), ('ret',)]
+    vm, source = publish(*((long, short) if longer == 'older' else (short, long)))
+    pair = source(vm, row_named(vm, 'stay')).disassembly.pair
+    assert (len(pair.older_map), len(pair.newer_map)) == ((4, 3) if longer == 'older' else (3, 4))
+    (hunk,) = pair.hunks
+    assert (hunk.start, hunk.length, hunk.operation) == (3, 1, 'delete' if longer == 'older' else 'insert')
+    assert rows_of(getattr(pair, longer))[3] == '... 2 more instructions not shown'
+
+
+def test_a_string_that_only_one_build_refers_to_is_named_on_that_side(publish):
+    """A code address (0x1f00) is no data for the operand rules: only the string list (C5) of the facts shows it."""
+    old = [('mov_ri', 'EAX', 1), ('lea_g', 'RCX', 0x1f00), ('ret',)]
+    new = [('mov_ri', 'EAX', 1), ('lea_g', 'RCX', 0x1f00, 'only here'), ('ret',)]
+    vm, source = publish(old, new)
+    pair = source(vm, row_named(vm, 'stay')).disassembly.pair
+    assert marked(pair) == [[('LEA RCX,[0x180001f00]', 'LEA RCX,[0x180001f00] ; "only here"')]]
 
 
 def test_a_one_sided_row_shows_its_code_against_an_honest_message(world):
@@ -294,6 +497,27 @@ def test_opcodes_cover_both_sides_exactly_once():
     assert ops == [('equal', 0, 1, 0, 1), ('equal', 1, 2, 1, 2), ('replace', 2, 3, 2, 4), ('equal', 3, 4, 4, 5)]
     assert pair_text.ir_opcodes(['a'], [], []) == [('delete', 0, 1, 0, 0)]
     assert pair_text.ir_opcodes([], ['a'], []) == [('insert', 0, 0, 0, 1)]
+    # an equal text on both sides of a real insertion is no pair, unless it is padding
+    assert pair_text.ir_opcodes(['x'], ['y', 'x'], []) == [('replace', 0, 1, 0, 2)]
+    assert pair_text.ir_opcodes(['x'], ['y', 'x'], [], padding=({0}, {1})) == [('insert', 0, 0, 0, 1), ('equal', 0, 1, 1, 2)]
+
+
+@given(st.data())
+def test_every_line_is_in_one_opcode_and_only_equal_lines_are_unmarked(data):
+    lines = st.lists(st.sampled_from('abn'), max_size=12)
+    old, new = data.draw(lines), data.draw(lines)
+    pairs = data.draw(st.lists(st.tuples(st.integers(0, 11), st.integers(0, 11)), unique_by=lambda p: p[0], max_size=8))
+    anchors = pair_text.increasing_chain(sorted((i, j) for i, j in pairs if i < len(old) and j < len(new)))
+    changed = data.draw(st.sets(st.integers(0, 11))), data.draw(st.sets(st.integers(0, 11)))
+    padding = tuple({k for k, text in enumerate(side) if text == 'n'} for side in (old, new))
+    ops = pair_text.ir_opcodes(old, new, anchors, changed, padding)
+    assert [k for _, a, b, _, _ in ops for k in range(a, b)] == list(range(len(old)))
+    assert [k for _, _, _, c, d in ops for k in range(c, d)] == list(range(len(new)))
+    kept = {(a + k, c + k) for name, a, b, c, _ in ops if name == 'equal' for k in range(b - a)}
+    assert all(old[i] == new[j] for i, j in kept)
+    assert kept >= {(i, j) for i, j in anchors if old[i] == new[j] and i not in changed[0] and j not in changed[1]}
+    assert not {(i, j) for i, j in kept & set(anchors) if i in changed[0] or j in changed[1]}
+
 
 def test_code_source_cache_reloads_after_same_result_id_gains_a_decompile_part(world):
     vm, source = world
