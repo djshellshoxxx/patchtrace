@@ -192,7 +192,8 @@ PASSES: tuple[PassSpec, ...] = (
 # datamap 6 (2026-12-30): a reference into the function itself is compared by the .pdata part and the place in it, not by
 # the distance from the entry, which changes with what lies between the parts; and a function extends over its .pdata
 # range, not only over its analysed body. Two look-alikes with an address that has no reference, or with a
-# function in a gap of their bodies, are compared there too.
+# function in a gap of their bodies, are compared there too. So are the cases of a `switch`;
+# cases that are not known prove nothing, and hide no other difference.
 # C2 4 (2026-12-30, XIR-2): a displacement from RBP is a frame offset only where RBP is the frame register.
 # C2 5 / UNCH/1 5 / COS-ADDR/1 5 / COS-LAYOUT/1 6 / COS-PSEUDO/1 6 (2026-12-30, RM4-1): the cases of a
 # `switch` are compared in table order, and nothing is proved while they are not known. Only the set of the

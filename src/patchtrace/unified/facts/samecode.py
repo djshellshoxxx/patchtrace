@@ -5,26 +5,26 @@ unpaired or pairs them crosswise, above all in an image without symbols. `SameCo
 functions themselves, also when they are equal to the last byte. No other row shows a change behind them, so
 the comparison is as strict as COS-ADDR/1: the same code (`h1`) with every instruction at the same place, the
 same edges, the same entry, the same strings, everything that it refers to corresponds, case by case in the
-tables of a `switch`, and EH-EQ holds. What it calls, and what its own exception data name, corresponds when the matched rows say so, or when it passes
-this same comparison, at most `MAX_NESTED` steps below the function that is asked about: a longer chain, or a
-cycle, is no proof."""
+tables of a `switch`, and EH-EQ holds. What it calls, and what its own exception data name, corresponds when
+the matched rows say so, or when it passes this same comparison, at most `MAX_NESTED` steps below the function
+that is asked about: a longer chain, or a cycle, is no proof."""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from typing import NamedTuple
 
-from ..ir import schema
 from ..ir.ins import Insn
-from ..ir.reader import IrReader, RefRow
+from ..ir.reader import IrReader
 from .datamap import (
-    CASE,
     CONFLICT,
     MAPPED,
     MAX_THUNK_DEPTH,
-    NO_ADDRESS,
     UNMAPPED,
+    Leads,
     TargetMap,
     Voter,
+    paired_cases,
+    paired_rows,
     references,
 )
 from .fnview import Places, spans
@@ -62,11 +62,16 @@ class Unwinding(NamedTuple):
 class _Function(NamedTuple):
     """The comparison of two functions alone. `names` of their `Unwinding`. `inside`: the addresses in the middle
     of another function, which must be the one that leads to them. `calls`: what they call, as far as it has to
-    be compared. It is kept for every pair, so it holds nothing as long as a function or its tables."""
+    be compared. `cases`: the same for what only an entry of a jump table leads to. Another function there takes
+    the proof away and is no known change, because what follows the certain entries can be other data. `whole`:
+    all other entries lead to the same place. It is kept for every pair, so it holds nothing as long as a
+    function or its tables."""
     state: str
     names: str = ''
     inside: frozenset[Voter] = frozenset()
     calls: frozenset[Voter] = frozenset()
+    cases: frozenset[Voter] = frozenset()
+    whole: bool = True
 
 
 class _Spent(Exception):
@@ -78,7 +83,7 @@ class _Body(NamedTuple):
     side: Side
     shape: tuple
     strings: list[str]
-    refs: list[RefRow]
+    leads: Leads
 
 
 def _joined(states: Iterable[str]) -> str:
@@ -146,6 +151,8 @@ class SameCode:
     def _below(self, pair: Voter, old: Side, new: Side, names: str, nested: int) -> str:
         function = self._function(pair)
         state = self._chain(pair, nested, function.names in ('', names))
+        if state == MAPPED and not function.whole:
+            return UNMAPPED                     # what is below was compared: it can be a known change
         if state != MAPPED or not function.inside:
             return state
         self._spend(len(function.inside))
@@ -155,7 +162,7 @@ class SameCode:
         """The functions themselves and everything below them, `nested` steps deep. `shared`: their tables name
         nothing, or are those of the function that leads to them (form 3), which is being judged itself."""
         function = self._function(pair)
-        if function.state != MAPPED or shared and not function.calls:
+        if function.state != MAPPED or shared and not (function.calls or function.cases):
             return function.state
         key = pair, nested, shared
         if key not in self._chains:
@@ -166,14 +173,19 @@ class SameCode:
 
     def _follow(self, pair: Voter, function: _Function, nested: int, shared: bool) -> str:
         state, named = (MAPPED, frozenset()) if shared else self._targets(pair)
-        if state != MAPPED or not (function.calls or named):
+        known = function.calls | named
+        if state != MAPPED or not (known or function.cases):
             return state
         if not nested:
             return UNMAPPED
-        below = sorted(function.calls | named)
+        below = sorted(known | function.cases)
         self._spend(len(below))
         old, new = self._sides_of(pair)
-        return _joined(self._below(each, old, new, function.names, nested - 1) for each in below)
+        states = set()
+        for each in below:
+            found = self._below(each, old, new, function.names, nested - 1)
+            states.add(UNMAPPED if found == CONFLICT and each not in known else found)
+        return _joined(states)
 
     def _targets(self, pair: Voter) -> tuple[str, frozenset[Voter]]:
         """What the tables of two functions name: the state of what is known, and what has to be compared."""
@@ -220,13 +232,25 @@ class SameCode:
         """Two functions with equal `h1`, without the functions that they lead to."""
         self._spend(_PAIR_WORK)
         one, other = self._body('older', t), self._body('newer', u)
-        if one is None or other is None or one.shape != other.shape \
-                or [(a.ord, a.opi, a.kind) for a in one.refs] != [(b.ord, b.opi, b.kind) for b in other.refs]:
+        if one.shape != other.shape:
             return _Function(UNMAPPED)
-        states, inside, calls = {MAPPED if one.strings == other.strings else CONFLICT}, set(), set()
-        for a, b in zip(one.refs, other.refs, strict=True):
-            if a.kind in NO_ADDRESS:
-                continue
+        rows, all_rows = paired_rows(one.leads, other.leads)
+        places, whole = paired_cases(one.leads, other.leads)
+        states = {MAPPED if one.strings == other.strings else CONFLICT, MAPPED if all_rows else UNMAPPED}
+        inside, calls, cases = set(), set(), set()
+
+        def lead(a: int, b: int) -> str | Voter:
+            """The state of two places in code, or the functions there that have to be compared."""
+            if self.targets.same_place(one.side.places, other.side.places, a, b):
+                return MAPPED
+            if self.targets.is_entry('older', a) or self.targets.is_entry('newer', b):
+                return self.judge(a, b, (t, u))
+            inside.add((a, b))
+            return MAPPED
+
+        for a, b in rows:
+            if a.kind == 'stack':
+                continue                        # no address: the masked body compares it
             if a.kind == 'import':
                 known = a.import_key is not None and b.import_key is not None
                 states.add(UNMAPPED if not known else MAPPED if a.import_key == b.import_key else CONFLICT)
@@ -234,39 +258,34 @@ class SameCode:
                 states.add(UNMAPPED)
             elif a.kind == 'data':
                 states.add(self.targets.data_state(a.target, b.target, (t, u)))
-            elif self.targets.same_place(one.side.places, other.side.places, a.target, b.target):
-                continue
-            elif not (self.targets.is_entry('older', a.target) or self.targets.is_entry('newer', b.target)):
-                inside.add((a.target, b.target))
             else:
-                judged = self.judge(a.target, b.target, (t, u))
-                if judged == CONFLICT and a.opi <= CASE:
-                    judged = UNMAPPED           # what follows the certain cases of a table can be other data
-                states.add(judged) if isinstance(judged, str) else calls.add(judged)
+                found = lead(a.target, b.target)
+                states.add(found) if isinstance(found, str) else calls.add(found)
+        for place in places:
+            found = lead(*place)
+            if isinstance(found, str):
+                whole &= found == MAPPED
+            else:
+                cases.add(found)
         state = _joined(states)
         unwinding = self._unwound(one.side, other.side) if state == MAPPED else None
         if unwinding is None:
             return _Function(CONFLICT if state == CONFLICT else UNMAPPED)
-        self._spend(_KEPT_WORK * (len(inside) + len(calls)))
-        return _Function(MAPPED, unwinding.names, frozenset(inside), frozenset(calls))
+        cases -= calls
+        self._spend(_KEPT_WORK * (len(inside) + len(calls) + len(cases)))
+        return _Function(MAPPED, unwinding.names, frozenset(inside), frozenset(calls), frozenset(cases), whole)
 
     def _row(self, name: str, rva: int) -> tuple[IrReader, int]:
         reader = self.targets.older if name == 'older' else self.targets.newer
         return reader, reader.functions.rva_to_fid[rva]
 
-    def _body(self, name: str, rva: int) -> _Body | None:
-        """None when ingest did not find every address of the function in its bytes, because `h1` does not leave
-        them out, or when the cases of a jump are not known."""
+    def _body(self, name: str, rva: int) -> _Body:
         reader, fid = self._row(name, rva)
-        if (reader.functions.get('flags', fid) or 0) & schema.FN_FLAGS['mask-unlocated']:
-            return None
         insns, blocks, strings = reader.instructions(fid), reader.blocks(fid), reader.strings(fid)
-        refs = references(reader, fid, insns, blocks)
-        if refs is None:
-            return None
-        self._spend(len(insns) + sum(1 + len(block.succ) for block in blocks) + len(strings) + len(refs))
+        leads = references(reader, fid, insns, blocks)
+        self._spend(len(insns) + sum(1 + len(block.succ) for block in blocks) + len(strings) + leads.size)
         side = self._side(name, rva, insns)
         at = side.places.at
         return _Body(side, ([(at(insn.rva), insn.mnem) for insn in insns],
                             [(at(block.rva), block.succ) for block in blocks],
-                            [at(row.site) for row in strings]), [row.sha for row in strings], refs)
+                            [at(row.site) for row in strings]), [row.sha for row in strings], leads)
