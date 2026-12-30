@@ -133,6 +133,8 @@ def probe_engine(engine: str, config, cancel: threading.Event, runner: Callable,
 
 
 def _status_for_unavailable(manifest: ToolManifest) -> tuple[str, str]:
+    if (manifest.reason or '').startswith('PT-BUNDLE-'):  # a part of the runtime is missing, not the tool
+        return 'unsupported', 'PT-TOOL-UNSUPPORTED'
     absent = not manifest.cli_path or 'missing' in (manifest.reason or '') or 'not configured' in (
         manifest.reason or '')
     return ('absent', 'PT-TOOL-ABSENT') if absent else ('unsupported', 'PT-TOOL-UNSUPPORTED')
@@ -167,6 +169,8 @@ def run_job(engine: str, artifact: ArtifactRef, manifest: ToolManifest, request:
             diec.prepare(config, exe, scratch, manifest)
             argv = diec.build_argv(config, str(exe), scratch, copy.path)
         env = process.tool_env(exe, scratch, extra=_extra_env(engine, config))
+        if engine == 'capa':
+            capa.require_runtime(config, env, cancel)
         memory = request.memory_limit_bytes if request.memory_limit_bytes is not None else (
             config.effective_memory_limit())
         limits = DEFAULT_LIMITS[engine]
