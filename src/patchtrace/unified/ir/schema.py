@@ -27,7 +27,9 @@ NORM_VERSION = 'norm/1'
 # 6 (2026-12-30): in that code only the entries of a jump table are stored relative to the function, no longer every
 #    value that equals the RVA of a block; the digest of the bytes as they stand is kept beside them, and so
 #    are the imports whose slots that code refers to, where in the function it lies and what it calls.
-# 7 (2026-12-30): jumps with an 8-bit displacement count among what that code calls.
+# 7 (2026-12-30): jumps with an 8-bit displacement count among what that code calls. Nothing is stored about its
+#    calls when it may hold an absolute address, found by value and by relocations of any type, or an RVA added to a
+#    register.
 INGEST_REVISION = 7
 INS_VERSION = 'ins/1'
 DB_NAME = 'ir.sqlite3'

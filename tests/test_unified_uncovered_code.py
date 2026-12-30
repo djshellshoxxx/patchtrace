@@ -370,8 +370,12 @@ def rel(target: int, end: int) -> bytes:
     b'\xe8' + rel(FREE, 5) + b'\xc3', b'\xe9' + rel(FREE, 5), b'\x0f\x85' + rel(FREE, 6) + b'\xc3',
     b'\x8b\x05' + rel(DATA_RVA, 6) + b'\xc3',
     b'\x83\x3d' + rel(DATA_RVA, 7) + b'\x05\xc3', b'\x48\x8d\x15' + rel(0, 7) + b'\xc3',
-    b'\x66\x81\x3d' + rel(0, 9) + b'MZ\xc3', b'\x8b\x84\x8a' + struct.pack('<I', DATA_RVA + 0x10) + b'\xc3'],
-    ids=['call', 'jmp', 'jcc', 'load', 'compare', 'image-base', 'image-header', 'image-relative'])
+    b'\x66\x81\x3d' + rel(0, 9) + b'MZ\xc3', b'\x8b\x84\x8a' + struct.pack('<I', DATA_RVA + 0x10) + b'\xc3',
+    b'\x48\xb8' + struct.pack('<Q', BASE + FREE) + b'\xff\xd0\xc3',
+    b'\x48\x8d\x8f' + struct.pack('<I', DATA_RVA) + b'\xc3', b'\x49\x8d\x8c\x24' + struct.pack('<I', DATA_RVA) + b'\xc3',
+    b'\x8b\x04\x15' + struct.pack('<I', DATA_RVA) + b'\xc3'],
+    ids=['call', 'jmp', 'jcc', 'load', 'compare', 'image-base', 'image-header', 'image-relative', 'absolute',
+         'image-relative-rdi', 'image-relative-r12', 'image-relative-index'])
 def test_an_address_outside_the_function_that_nothing_maps_blocks_the_proof(tmp_path, rest):
     old, new = (Side(tmp_path, name, RET, rest, stamp=stamp) for name, stamp in (('old', 0), ('new', 1)))
     assert_not_shown_equal(compare(tmp_path, old, new), len(rest))
@@ -397,13 +401,38 @@ def test_the_same_artifact_on_both_sides_is_equal_whatever_its_handlers_use(tmp_
     assert pair.uncovered == 'equal' and 'uncovered-equal' in pair.limits_hit
 
 
-def test_an_absolute_address_in_the_bytes_is_not_followed(tmp_path):
-    Side(tmp_path, 'k', RET, b'\x48\xb8' + struct.pack('<Q', BASE + FREE) + b'\xc3')
+@pytest.mark.parametrize(('base', 'rest', 'known'), [
+    (0x180000000, '48b80010008001000000c3', False), (0x180000000, 'a1ff40008001000000c3', False),
+    (0x180000000, '48b80050008001000000c3', True), (0x180000000, 'b800100080c3', True),
+    (0x10000000, '48c70600100010c3', False), (0x10000000, '8b048500400010c3', False),
+    (0x10000000, 'b800500010c3', True), (0xffffffff90000000, 'b800100090c3', False)],
+    ids=['imm64', 'moffs64', 'behind-the-image', 'imm32-far-image', 'imm32', 'table', 'imm32-behind-the-image',
+         'sign-extended'])
+def test_an_absolute_address_is_seen_without_a_relocation(tmp_path, base, rest, known):
+    """An image that is linked at a fixed address has no relocations, and one below 2 GiB can use 32-bit addresses."""
+    Side(tmp_path, 'k', RET, bytes.fromhex(rest))
     with VerifiedArtifactReader.open_path(tmp_path / 'k.dll') as reader:
         tables = read_pe_tables(reader)
-        assert tables.uncovered(TEXT, [(TEXT, 6)]).calls == []
-        tables.relocs.append(GAP + 2)
-        assert tables.uncovered(TEXT, [(TEXT, 6)]).calls is None
+        assert tables.size_of_image == 0x5000 and not tables.relocs
+        tables.image_base = base
+        assert tables.uncovered(TEXT, [(TEXT, 6)]).calls == ([] if known else None)
+
+
+@pytest.mark.parametrize(('relocs', 'known'), [
+    (b'', True), (struct.pack('<IIHH', TEXT, 12, 10 << 12 | 8, 0), False),
+    (struct.pack('<IIHH', TEXT, 12, 3 << 12 | 8, 0), False), (struct.pack('<IIHH', TEXT, 12, 3 << 12 | 0x30, 0), True),
+    (struct.pack('<IIHH', TEXT, 400, 0, 0), False)], ids=['none', 'dir64', 'highlow', 'elsewhere', 'damaged'])
+def test_a_relocation_of_any_type_in_the_bytes_is_an_absolute_address(tmp_path, relocs, known):
+    """The value need not lie in the image: `table - 0x1000000` with an index that makes up for it."""
+    code = bytes.fromhex('b801000000c3') + bytes.fromhex('48b80000007f01000000c3')
+    path = tmp_path / 'r.dll'
+    path.write_bytes(build_pe(PeSpec(kind='dll', image_base=BASE, sections=[
+        SectionSpec('.text', code.ljust(0x200, b'\xcc'), CODE), SectionSpec('.xdata', bytes([1, 0, 0, 0]), RDATA),
+        SectionSpec('.pdata', struct.pack('<III', TEXT, TEXT + len(code), XDATA), RDATA),
+        SectionSpec('.reloc', relocs or bytes(8), RDATA)],
+        extra_directories={3: (PDATA, 12), 5: (DATA_RVA, len(relocs))})))
+    with VerifiedArtifactReader.open_path(path) as reader:
+        assert read_pe_tables(reader).uncovered(TEXT, [(TEXT, 6)]).calls == ([] if known else None)
 
 
 def test_more_calls_than_are_listed_block_the_proof(tmp_path):

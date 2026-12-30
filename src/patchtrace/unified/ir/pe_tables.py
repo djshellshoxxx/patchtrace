@@ -41,12 +41,23 @@ _NOP = (rb'[\x66\x2e]{0,12}(?:\x90|\x0f\x1f(?:[\xc0-\xc7]|[\x00-\x03\x06\x07]|\x
 _NOPS = re.compile(rb'(?:' + _NOP + rb')*+', re.DOTALL)
 _FILLER = re.compile(rb'(?:\xcc|\x0f\x0b|' + _NOP + rb')*+', re.DOTALL)
 # What can name an address outside a function. The bytes are not decoded, so a constant can read like one too:
-# the ModRM of [rip + disp32]; CALL, JMP, Jcc, XBEGIN with rel32; JMP, Jcc, LOOP, JRCXZ with rel8;
-# [base + index*n + disp32], but not [rsp + disp32].
+# the ModRM of [rip + disp32]; CALL, JMP, Jcc, XBEGIN with rel32; JMP, Jcc, LOOP, JRCXZ with rel8.
 _RIP_FIELD = re.compile(rb'[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](?=(.{4}))', re.DOTALL)
 _BRANCH = re.compile(rb'(?:[\xe8\xe9]|\x0f[\x80-\x8f]|\xc7\xf8)(?=(.{4}))', re.DOTALL)
 _SHORT_BRANCH = re.compile(rb'[\xeb\x70-\x7f\xe0-\xe3](?=(.))', re.DOTALL)
-_INDEXED = re.compile(rb'(?=[\x84\x8c\x94\x9c\xa4\xac\xb4\xbc][^\x24](.{4}))', re.DOTALL)
+
+
+def _any_byte(matches: Callable[[int], bool]) -> bytes:
+    """The character class of the byte values that `matches` accepts."""
+    return b'[' + b''.join(re.escape(bytes([value])) for value in range(256) if matches(value)) + b']'
+
+
+# In front of a disp32 that is added to a register: a ModRM, a ModRM and a SIB (group 1), or a ModRM and a SIB without
+# a base. The SIB 24h is RSP, or R12 after one of the prefixes that can say so (REX.B, VEX, EVEX, XOP, REX2).
+_BASED = b'|'.join((_any_byte(lambda value: value >> 6 == 2 and value & 7 != 4),
+                    _any_byte(lambda value: value >> 6 == 2 and value & 7 == 4) + rb'(.)',
+                    _any_byte(lambda value: value >> 6 == 0 and value & 7 == 4) + _any_byte(lambda value: value & 7 == 5)))
+_MAY_BE_R12 = re.compile(rb'[\x41\x43\x45\x47\x49\x4b\x4d\x4f\x62\x8f\xc4\xd5]')
 
 
 @dataclass(frozen=True)
@@ -125,10 +136,25 @@ def _table_entries(data: bytes, low: int, table_reads: Sequence[int], jump_targe
     return out
 
 
+def _any_in(rvas: Sequence[int], low: int, high: int) -> bool:
+    """Whether one of the sorted `rvas` lies in [low, high)."""
+    index = bisect_left(rvas, low)
+    return index < len(rvas) and rvas[index] < high
+
+
 def _holds(spans: Sequence[tuple[int, int]], rva: int) -> bool:
     """Whether one of the coalesced `spans` contains `rva`."""
     index = bisect_right(spans, rva, key=lambda span: span[0]) - 1
     return index >= 0 and rva < spans[index][1]
+
+
+def _values(data: bytes, low: int, high: int, before: bytes = b'', after: bytes = b'') -> Iterator[tuple[re.Match, int]]:
+    """The 32-bit values from `low` to `high` at any offset of `data`, between what the patterns match."""
+    if low > high:
+        return iter(())
+    top = re.escape(bytes([low >> 24])) + b'-' + re.escape(bytes([high >> 24]))
+    found = re.finditer(b'(?=(?:' + before + b')(?P<value>.{3}[' + top + b'])' + after + b')', data, re.DOTALL)
+    return ((match, value) for match in found if low <= (value := struct.unpack('<I', match['value'])[0]) <= high)
 
 
 def _slot_references(data: bytes, low: int, slots: Mapping[int, str]) -> Iterator[tuple[int, str]]:
@@ -155,7 +181,8 @@ class PeTables:
     size_of_image: int
     sections: tuple[Section, ...] = ()
     primaries: dict[int, Primary] = field(default_factory=dict)
-    relocs: array = field(default_factory=lambda: array('I'))
+    relocs: array = field(default_factory=lambda: array('I'))          # DIR64
+    other_relocs: array = field(default_factory=lambda: array('I'))    # any other type, for `uncovered` only
     warnings: list[str] = field(default_factory=list)
     eh: dict[int, str | None] = field(default_factory=dict)
     eh_loader: Callable[[Primary], str | None] | None = None
@@ -179,8 +206,7 @@ class PeTables:
         return bool(section and section.executable)
 
     def reloc_in(self, low: int, high: int) -> bool:
-        index = bisect_left(self.relocs, low)
-        return index < len(self.relocs) and self.relocs[index] < high
+        return _any_in(self.relocs, low, high)
 
     def extent(self, entry: int, ranges: Sequence[Sequence[int]]) -> int:
         """`fn.extent_src` from the ranges alone: 1 pdata-confirmed, 2 conflict, 0 unknown (03 s12.6). Ingest also
@@ -266,23 +292,10 @@ class PeTables:
     def _outward_calls(self, data: bytes, low: int,
                        own: Sequence[tuple[int, int]]) -> list[tuple[int, int]] | None:
         """(RVA, target RVA) of what reads like a relative call or jump out of the spans `own` in `data` (the
-        bytes at RVA `low`). None when the bytes may use an outside address in a way that no function target
-        shows: a RIP-relative operand other than an import slot, the image-relative address of a table, or an
-        absolute address. What lies there in the other build cannot be told from here. None also for too many
-        calls."""
-        if self.reloc_in(low - 7, low + len(data)):
+        bytes at RVA `low`). None for too many of them, and when the bytes may use an outside address in a way that
+        no function target shows. What lies there in the other build cannot be told from here."""
+        if self._uses_other_address(data, low, own):
             return None
-        slots, first = self._import_slots(), self._starts[0] if self._starts else 0
-        for match in _RIP_FIELD.finditer(data):
-            target = low + match.start() + 5 + struct.unpack('<i', match[1])[0]
-            # An immediate of up to 4 bytes can follow the displacement and moves the real target up.
-            if (target not in slots and -4 <= target < self.size_of_image
-                    and not (_holds(own, target) and _holds(own, target + 4))):
-                return None
-        for match in _INDEXED.finditer(data):
-            target = struct.unpack('<I', match[1])[0]
-            if first <= target < self.size_of_image and not _holds(own, target):
-                return None
         found: list[tuple[int, int]] = []
         for pattern, form in ((_BRANCH, '<i'), (_SHORT_BRANCH, '<b')):
             for match in pattern.finditer(data):
@@ -292,6 +305,35 @@ class PeTables:
                     if len(found) > MAX_OUTWARD_CALLS:
                         return None
         return found
+
+    def _uses_other_address(self, data: bytes, low: int, own: Sequence[tuple[int, int]]) -> bool:
+        """Whether something in the bytes reads like an absolute address, a RIP-relative operand other than an import
+        slot, or the RVA of an outside place that is added to a register."""
+        if self._absolute_in(data) or 'reloc-unreadable' in self.warnings or any(
+                _any_in(relocs, low - 7, low + len(data)) for relocs in (self.relocs, self.other_relocs)):
+            return True
+        slots = self._import_slots()
+        for match in _RIP_FIELD.finditer(data):
+            target = low + match.start() + 5 + struct.unpack('<i', match[1])[0]
+            # An immediate of up to 4 bytes can follow the displacement and moves the real target up.
+            if (target not in slots and -4 <= target < self.size_of_image
+                    and not (_holds(own, target) and _holds(own, target + 4))):
+                return True
+        first = self._starts[0] if self._starts else 0
+        return any(not _holds(own, target)
+                   and (match[1] != b'\x24' or _MAY_BE_R12.search(data, max(match.start() - 5, 0), match.start()))
+                   for match, target in _values(data, first, self.size_of_image - 1, before=_BASED))
+
+    def _absolute_in(self, data: bytes) -> bool:
+        """Whether 8 bytes at any offset read like an address of the image as linked. 4 bytes do where an instruction
+        can extend them to one: in an image in the lowest 4 GiB or the highest."""
+        first, last = self.image_base, min(self.image_base + self.size_of_image, 1 << 64) - 1
+        for upper in {first >> 32, last >> 32}:
+            low, high = max(first, upper << 32) & 0xFFFFFFFF, min(last, upper << 32 | 0xFFFFFFFF) & 0xFFFFFFFF
+            after = b'' if upper in (0, 0xFFFFFFFF) else re.escape(struct.pack('<I', upper))
+            if next(_values(data, low, high, after=after), None):
+                return True
+        return False
 
     def _import_slots(self) -> Mapping[int, str]:
         if self._slots is None:
@@ -487,6 +529,7 @@ def _read_relocations(rva_reader: _Rva, directory, size_of_image: int, tables: P
         tables.warnings.append('reloc-unreadable')
         return
     found: list[int] = []
+    others: list[int] = []
     seen_types: set[int] = set()
     position = 0
     while position + 8 <= len(data):
@@ -504,16 +547,16 @@ def _read_relocations(rva_reader: _Rva, directory, size_of_image: int, tables: P
                 if kind not in seen_types:
                     seen_types.add(kind)
                     tables.warnings.append(f'reloc-type-{kind}')
-                continue
-            if page + offset >= size_of_image:
-                if 'reloc-out-of-image' not in tables.warnings:
-                    tables.warnings.append('reloc-out-of-image')
-                continue
-            found.append(page + offset)
-            if len(found) > MAX_RELOCATIONS:
+                if page + offset < size_of_image:
+                    others.append(page + offset)
+            elif page + offset < size_of_image:
+                found.append(page + offset)
+            elif 'reloc-out-of-image' not in tables.warnings:
+                tables.warnings.append('reloc-out-of-image')
+            if len(found) + len(others) > MAX_RELOCATIONS:
                 raise _limit('The image holds more base relocations than the cap', 'reloc-cap')
         position += size
-    tables.relocs = array('I', sorted(found))
+    tables.relocs, tables.other_relocs = array('I', sorted(found)), array('I', sorted(others))
 
 
 def _import_slots(reader: VerifiedArtifactReader, overview) -> dict[int, str]:
