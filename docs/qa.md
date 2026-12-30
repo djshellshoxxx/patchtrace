@@ -39,6 +39,10 @@ synthetic or self-made inputs unless a line says otherwise.
 - **Hostile signatures:** 20 signatures with 6 dense timestamp tokens each (4.8 MB) took 11.2 s and take 0.2 s.
 - **Window freezes at 10,000 pairs** (real `MainWindow`, offscreen, longest gap): opening Export 20.3 s to 1.4 s, one
   option change 10.7 s to 0.7 s, Write 10.7 s to 0.2 s, backup 9.0 s to 0.3 s (the job loads the project itself).
+- **Hosted time:** the whole suite in one Linux job took 43 minutes for #393 and more than 96 of its 120 for `98db48a5`, so it
+  is dealt over three jobs as on Windows (`qa`, `qa-linux-suite`); the Linux package and the release wait for all of them.
+  The Qt repeats took 45 to 76 minutes on four Linux legs and are dealt over six by measured time. Every test file and all
+  repeats still run.
 - **Test runs that got slower with every repeat:** the hosted Qt repeats of `cc921caa` took 157 s for the first and
   302 s for the twentieth pass of the same files (Windows: 833 s to 1386 s over five passes). A full garbage collection
   follows every Qt test and walked the whole collected suite. With 31,800 tests collected (880,000 objects) one

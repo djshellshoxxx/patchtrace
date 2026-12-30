@@ -1,4 +1,4 @@
-"""tests/suite_slice.py: CI deals the Windows suite over several jobs, and no test file may be left out of all of them."""
+"""tests/suite_slice.py: CI deals the suite over several jobs, and no test file may be left out of all of them."""
 from __future__ import annotations
 
 import gc
@@ -58,25 +58,29 @@ def test_pytest_obeys_the_options():
         assert code == pytest.ExitCode.USAGE_ERROR and text in error
 
 
-def test_the_workflow_runs_all_windows_slices_and_the_release_waits_for_them():
+@pytest.mark.parametrize(('job', 'runner', 'system', 'variable'), [
+    ('qa-windows-suite', 'windows-latest', 'Windows', 'SUITE_RESULT'),
+    ('qa-linux-suite', 'ubuntu-latest', 'Linux', 'LINUX_SUITE_RESULT')])
+def test_the_workflow_runs_all_slices_on_both_systems_and_the_release_waits_for_them(job, runner, system, variable):
     jobs = yaml.safe_load(WORKFLOW.read_text(encoding='utf-8'))['jobs']
-    qa, suite = jobs['qa'], jobs['qa-windows-suite']
-    # Linux still runs the whole suite in one session.
-    assert SUITE.format("${{ runner.os == 'Windows' && '1/3' || '1/1' }}") in [step.get('run') for step in qa['steps']]
-    assert suite['runs-on'] == 'windows-latest' and suite['strategy'] == {
-        'fail-fast': False, 'matrix': {'slice': ['2/3', '3/3']}}
+    qa, suite = jobs['qa'], jobs[job]
+    assert runner in qa['strategy']['matrix']['os']
+    [first] = [step for step in qa['steps'] if '--suite-slice' in step.get('run', '')]
+    assert first == {'run': SUITE.format('1/3')}
+    assert suite['runs-on'] == runner and suite['strategy'] == {'fail-fast': False, 'matrix': {'slice': ['2/3', '3/3']}}
     assert 'if' not in suite and 'continue-on-error' not in suite and 'needs' not in suite
     [rest] = [step for step in suite['steps'] if '--suite-slice' in step.get('run', '')]
     assert rest == {'run': SUITE.format('${{ matrix.slice }}')}
-    installs = [[s['run'] for s in job['steps'] if 'pip install' in s.get('run', '')] for job in (qa, suite)]
+    installs = [[s['run'] for s in each['steps'] if 'pip install' in s.get('run', '')] for each in (qa, suite)]
     assert installs[0] == installs[1]
-    assert 'qa-windows-suite' in jobs['release']['needs']
+    assert job in jobs['release']['needs']
     notes = next(step for step in jobs['release']['steps'] if step.get('name') == 'Generate release notes')
-    assert notes['env']['SUITE_RESULT'] == '${{ needs.qa-windows-suite.result }}'
+    assert notes['env'][variable] == f'${{{{ needs.{job}.result }}}}'
+    assert f'if [ "${variable}" != success ]; then QA_{system.upper()}=${variable}; fi' in notes['run']
     [upload] = [step['with']['name'] for step in suite['steps'] if 'upload-artifact' in step.get('uses', '')]
-    assert upload == 'qa-Windows-suite-${{ strategy.job-index }}'
+    assert upload == f'qa-{system}-suite-${{{{ strategy.job-index }}}}'
     for index in (0, 1):
-        assert f'--junit windows=qa-results/qa-Windows-suite-{index}/qa-results.xml' in notes['run']
+        assert f'--junit {system.lower()}=qa-results/qa-{system}-suite-{index}/qa-results.xml' in notes['run']
 
 
 def test_the_collected_suite_is_out_of_the_garbage_collectors_sight():
