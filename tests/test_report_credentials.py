@@ -6,6 +6,7 @@ own subject: decompiled code (`token = OpenProcessToken(...)`, `if (secret == 0)
 Every secret is synthetic. Hermetic."""
 from __future__ import annotations
 
+import itertools
 import json
 import random
 import re
@@ -225,6 +226,20 @@ def generated(rng: random.Random) -> tuple[str, str, str, bool, str]:
 def test_text_before_a_label_that_only_names_a_bearer_stays(text, expected):
     """It went without a marker, so a reader could not see that the report left something out."""
     assert redact_credentials(text, '[X]', style='prose') == expected
+
+
+@pytest.mark.parametrize('style', ['prose', 'code'])
+@pytest.mark.parametrize('before', ['', 'password=x1; ', 'see api_key: "a1b2"\n', 'Authorization: Basic x1y2, '])
+def test_a_bearer_behind_a_label_that_has_only_a_bearer_is_hidden(before, style):
+    """The first `bearer` takes the next label as its value. The second one still counts."""
+    labels = ('password=', '"token": ', 'token=', 'token = ', 'secret: ', 'access_token=')
+    for first, space, second, scheme in itertools.product(labels, (' ', '\n', '\n ', '\r\n    '), labels,
+                                                          ('bearer ', 'Bearer ', 'bearer bearer ')):
+        text = f'{before}{first}bearer{space}{second}{scheme}S1760795qz0123456789 now'
+        written = redact_credentials(text, '[X]', style=style)
+        assert 'S1760795' not in written and '[X]' in written and written.endswith(' now'), (text, written)
+        text = f'{before}{first}bearer{space}' + f'{second}{scheme.strip()}{space}' * 3 + 'S1760795qz0123456789 now'
+        assert 'S1760795' not in redact_credentials(text, '[X]', style=style), text
 
 
 def test_no_generated_credential_stays_and_the_text_around_it_does():

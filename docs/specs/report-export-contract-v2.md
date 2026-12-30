@@ -232,7 +232,11 @@ A path in or beside such a value is the business of A-8, "A path in a credential
 value is only the word `bearer` names no value, so the text in front of it stays: `Seen in x: secret=bearer the, token=q1`
 lost `Seen in x: secret=` without a marker (2026-12-25). It stays behind an earlier value too (2026-12-30):
 `password=x1 fails. The secret: bearer auth is new.` lost everything from `password` up to `bearer`, across lines as well.
-A label that is a part of an earlier value goes with it (`password=x1;secret=bearer` leaves `bearer`).
+In prose a label that is a part of an earlier value goes with it (`password=x1;secret=bearer` leaves `bearer`); in code
+the value ends in front of that label (`[REDACTED];secret=bearer`).
+A `bearer` that ends such a value is still followed by its own value (2026-12-30): of `token: bearer`, a line break and
+`password=bearer x1` nothing of `x1` stays. A limit: a flag without a space in front of it, directly behind the value of
+another flag, is no flag, and the word behind it stays (`--password x1;--token x2` leaves `x2`).
 
 ### A-8: the start of a path is a pattern, its end is a rule (2026-12-24)
 

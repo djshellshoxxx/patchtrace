@@ -232,16 +232,20 @@ def _assigned_values(text: str, marker: str, style: str) -> list[tuple[int, int]
 
 def _shaped_values(pattern: re.Pattern, template: str, text: str, style: str) -> list[tuple[int, int]]:
     """The values that one pattern finds."""
-    hidden = []
-    for match in pattern.finditer(text):
+    hidden: list[tuple[int, int]] = []
+    at = 0
+    while match := pattern.search(text, at):
+        at = match.end()
         label = next((g for g in match.groups() if g is not None), '')
         first = match.start() + len(label)
         value = text[first:match.end()]
         if _PLACEHOLDER.match(value) or (style == 'code' and _CLOSING_QUOTE.match(value)):
             continue
-        next_label = _next_label(text, first, match.end())  # it must stay in force
-        hidden.append((first if template.startswith('\\1') else match.start(),
-                       next_label.start() if next_label else match.end() - template.endswith('@')))
+        next_label = _next_label(text, first, at)
+        end = next_label.start() if next_label else at - template.endswith('@')  # it must stay in force
+        if next_label and next_label['bearer']:
+            at = max(end, match.start() + 1)  # for this pattern too: `bearer\ntoken=bearer x`
+        hidden.append((first if template.startswith('\\1') else match.start(), end))
     return hidden
 
 
