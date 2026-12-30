@@ -49,17 +49,37 @@ def data_unwind(data: bytes) -> bytes:
 CODES = bytes.fromhex('0a03053201500000')
 
 
+def with_hole(record: dict, hole: bytes) -> tuple[dict, bytes]:
+    """The record without its NOPs, which stand for bytes that flow does not reach, and the code with `hole`
+    there."""
+    rva, raw = record['rva'], bytes.fromhex(record['raw'])
+    skipped = [insn[2] == 'NOP' for insn in record['insns']]
+    first, size = record['insns'][skipped.index(True)][0], len(hole)
+    assert skipped.count(True) == size
+    insns = [[insn[0] - size * (insn[0] > first), *insn[1:]]
+             for insn, out in zip(record['insns'], skipped, strict=True) if not out]
+    return {**record, 'raw': (raw[:first] + raw[first + size:]).hex(), 'insns': insns,
+            'ranges': [[rva, first], [rva + first + size, len(raw) - first - size]],
+            'blocks': [block for block in record['blocks'] if block[0] != rva + first],
+            'text': [text for text, out in zip(record['text'], skipped, strict=True) if not out]
+            }, raw[:first] + hole + raw[first + size:]
+
+
 class Side:
-    """One image: `body` are the instructions flow reaches, `rest` the bytes behind them inside the .pdata range."""
+    """One image: `body` are the instructions flow reaches, `rest` the bytes behind them inside the .pdata
+    range. The NOPs of the body stand for `hole`, if any."""
 
     def __init__(self, tmp_path, label: str, body: list, rest: bytes, *, scopes=None, end: int | None = None,
                  begin: int = TEXT, pad: bytes = b'', stamp: int = 1, imports: dict | None = None,
-                 others: tuple = (), data: bytes = b'', virtual: int = 0, unwind: bytes = b''):
+                 others: tuple = (), data: bytes = b'', virtual: int = 0, unwind: bytes = b'',
+                 hole: bytes = b''):
         code_size = len(function(begin, body, sym={'slot': SLOT, 'table': 0})['raw']) // 2
         record = function(begin, body, name='parse', sym={'slot': SLOT, 'table': begin + code_size})
         handler = function(HANDLER, [('jmp_iat', SLOT + 8, SEH_HANDLER)], name='__C_specific_handler', kind='thunk',
                            imp={'dll': 'vcruntime140.dll', 'name': '__C_specific_handler', 'ordinal': None})
         code = bytes.fromhex(record['raw'])
+        if hole:
+            record, code = with_hole(record, hole)
         self.size, self.begin = len(code), begin
         end = begin + len(code) + len(rest) if end is None else end
         text = b'\xcc' * (begin - TEXT) + code + rest + pad
@@ -525,6 +545,63 @@ def test_a_trap_behind_a_landing_nop_differs_from_no_trap(tmp_path):
     new = Side(tmp_path, 'new', RET, b'\x90\x90', scopes=[(0, 5, 1, 6)], stamp=1)
     r = compare(tmp_path, old, new)
     assert r.facts.verdict == 'review' and '2 bytes (older) and 0 bytes (newer)' in r.limits
+
+
+TWO_PARTS = [('test_rr', 'ECX', 'ECX'), ('jcc', 'Z', 'b'), ('inc', 'EAX'), ('ret',)]     # and a hole at 7
+LAST_PART = [('label', 'b'), ('xor_rr', 'EAX', 'EAX'), ('ret',)]
+
+
+def handler_beside_a_hole(tmp_path, label: str, hole: str, jump: bytes, *, stamp: int = 0) -> Side:
+    """`__except (1) { if (code == STATUS_ACCESS_VIOLATION) __debugbreak(); .. }`, the trap in a gap of its
+    own between two parts of the body. `jump` stands behind `CMP EAX,0C0000005h` and in front of `RET`."""
+    code = bytes.fromhex(hole)
+    body = [*TWO_PARTS, *[('nop',)] * len(code), *LAST_PART]
+    return Side(tmp_path, label, body, bytes.fromhex('3d050000c0') + jump + b'\xc3', hole=code, stamp=stamp,
+                scopes=[(0, 2, 1, 10 + len(code))])
+
+
+def jumps_to_the_hole(size: int) -> list[bytes]:
+    """`JZ` and `JMP` with 8 bits, `JNZ` and `JMP` with 32 bits, and `LEA RAX,[rip + ..]`; `JMP RAX`."""
+    at = 10 + size + 5                                       # of the jump, from the function entry
+    return [b'\x74' + struct.pack('<b', 7 - at - 2), b'\xeb' + struct.pack('<b', 7 - at - 2),
+            b'\x0f\x85' + struct.pack('<i', 7 - at - 6), b'\xe9' + struct.pack('<i', 7 - at - 5),
+            b'\x48\x8d\x05' + struct.pack('<i', 7 - at - 7) + b'\xff\xe0']
+
+
+@pytest.mark.parametrize(('before', 'after'), [('cc', '90'), ('90', 'cc'), ('0f0b', '6690'),
+                                               ('cc90', '6690')])
+@pytest.mark.parametrize('form', range(5), ids=['jz', 'jmp', 'jnz-near', 'jmp-near', 'lea'])
+def test_a_trap_that_only_unread_code_jumps_to_is_code(tmp_path, before, after, form):
+    """With a NOP in its place the handler runs on into the next block of the function."""
+    jump = jumps_to_the_hole(len(before) // 2)[form]
+    old, new = (handler_beside_a_hole(tmp_path, label, hole, jump, stamp=stamp)
+                for label, hole, stamp in (('old', before, 0), ('new', after, 1)))
+    count, sizes = 6 + len(jump), (old.eh['uncovered'][0], new.eh['uncovered'][0])
+    assert sorted(sizes) == [count, count + len(before) // 2]
+    r = compare(tmp_path, old, new)
+    assert dict(r.facts.channels)['C0'] == 'equal' and r.facts.deltas == ()
+    assert (r.facts.verdict, r.facts.proof) == ('review', None) and 'uncovered-differs' in r.facts.limits_hit
+    assert not is_collapsed(r.row.decision, r.row.materiality, r.facts.proof)
+    assert f'{sizes[0]} bytes (older) and {sizes[1]} bytes (newer)' in r.limits
+
+
+@pytest.mark.parametrize('hole', ['cc', '0f0b'])
+def test_a_trap_that_unread_code_jumps_to_in_both_builds_keeps_the_proof(tmp_path, hole):
+    jump = jumps_to_the_hole(len(hole) // 2)[0]
+    old, new = (handler_beside_a_hole(tmp_path, label, hole, jump, stamp=stamp)
+                for label, stamp in (('old', 0), ('new', 1)))
+    assert old.eh['uncovered'][0] == 8 + len(hole) // 2
+    assert compare(tmp_path, old, new).facts.proof == 'UNCH/1'
+
+
+def test_a_trap_that_nothing_leads_to_is_filler(tmp_path):
+    """Compilers fill gaps as they like. A jump to a NOP in front of the next block meets no trap either."""
+    old, new = (handler_beside_a_hole(tmp_path, label, hole, b'\xeb\xf4', stamp=stamp)
+                for label, hole, stamp in (('old', 'cc', 0), ('new', '90', 1)))
+    assert old.eh['uncovered'][0] == new.eh['uncovered'][0] == 8
+    assert compare(tmp_path, old, new).facts.proof == 'UNCH/1'
+    jump = jumps_to_the_hole(2)[0]
+    assert handler_beside_a_hole(tmp_path, 'nop', '6690', jump).eh['uncovered'][0] == 8
 
 
 def switch_function(tmp_path, label: str, begin: int, order: tuple[int, ...], stamp: int, *, load='load_tab',

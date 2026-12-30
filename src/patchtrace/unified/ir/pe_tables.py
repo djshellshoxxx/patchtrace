@@ -28,6 +28,7 @@ MAX_EH_BYTES = 4096
 MAX_SCOPES = 64
 MAX_CHAIN_HOPS = 16
 MAX_OUTWARD_CALLS = 64        # calls and jumps out of a function that are stored for its uncovered code
+MAX_LANDINGS = 256            # places in one run of filler to which something leads; with more it is code
 PAD_TOLERANCE = 15            # alignment padding between/after Ghidra's ranges that .pdata still covers
 MAX_RELOC_DIRECTORY = 32 * 1024 * 1024
 SCN_MEM_EXECUTE = 0x20000000
@@ -137,6 +138,23 @@ def _table_entries(data: bytes, low: int, table_reads: Sequence[int], jump_targe
     return out
 
 
+def _idle(data: bytes, low: int, landings: Sequence[int]) -> bool:
+    """Whether the bytes at the RVA `low` are filler, and execution that starts at one of the sorted
+    `landings` finds only NOPs in them."""
+    if not _FILLER.fullmatch(data):
+        return False
+    inside = landings[bisect_left(landings, low):bisect_left(landings, low + len(data))]
+    return len(inside) <= MAX_LANDINGS and all(_NOPS.fullmatch(data, rva - low) for rva in inside)
+
+
+def _branches(data: bytes, low: int, *, operands: bool = False) -> Iterator[tuple[int, int]]:
+    """(RVA, target RVA) of what reads like a relative call or jump in `data` (the bytes at RVA `low`); with
+    `operands` also of the RIP-relative operands."""
+    forms = ((_BRANCH, '<i'), (_SHORT_BRANCH, '<b'), *(((_RIP_FIELD, '<i'),) if operands else ()))
+    return ((low + match.start(), low + match.end(1) + struct.unpack(form, match[1])[0])
+            for pattern, form in forms for match in pattern.finditer(data))
+
+
 def _any_in(rvas: Sequence[int], low: int, high: int) -> bool:
     """Whether one of the sorted `rvas` lies in [low, high)."""
     index = bisect_left(rvas, low)
@@ -164,6 +182,11 @@ def _slot_references(data: bytes, low: int, slots: Mapping[int, str]) -> Iterato
     found = ((match.start(), low + match.start() + 5 + struct.unpack('<i', match[1])[0])
              for match in _RIP_FIELD.finditer(data))
     return ((offset, slots[target]) for offset, target in found if target in slots)
+
+
+def _between(entries: Sequence[int], data: bytes) -> list[tuple[int, int]]:
+    """The parts of `data` that hold no table entry."""
+    return _gaps([(0, len(data))], [(offset, offset + 4) for offset in entries])
 
 
 def _relative_entries(data: bytes, entries: Sequence[int], entry: int) -> bytes:
@@ -244,35 +267,32 @@ class PeTables:
         """The bytes of the function's .pdata components that `ranges` leave out, or None when all of them are filler
         (03 s12.6). A body follows flow, so a block that only a scope table names is missing from it.
 
-        Filler is NOP, INT3 and UD2. Filler that stops counts as code where a scope record of the function lands on
-        it: an `__except` block may be a single trap. `table_reads` are the RVAs that a load of 4-byte elements by
-        index names and `jump_targets` the blocks that a computed jump of the function reaches: the entries of a jump
-        table enter `digest` relative to the function entry, because they move with the function. The same
-        bytes can reach another import, function or datum, so what they refer to is stored beside them."""
+        Filler is NOP, INT3 and UD2. Filler that stops counts as code where a scope record or a landing pad of
+        the function, or a jump in its other uncovered code, lands on it: an `__except` block may be a single
+        trap. `table_reads` are the RVAs that a load of 4-byte elements by index names and `jump_targets` the
+        blocks that a computed jump of the function reaches: the entries of a jump table enter `digest`
+        relative to the function entry, because they move with the function. The same bytes can reach another
+        import, function or datum, so what they refer to is stored beside them."""
         primary = self.primaries.get(entry)
         if primary is None or self.code_loader is None:
             return None
         wanted = _coalesce([(primary.begin, primary.end), *primary.chunks])
         got = _coalesce([(start, start + length) for start, length in ranges])
-        gaps = _gaps(wanted, got)
-        landings = self._scope_landings(primary) if gaps else []
-        reads = sorted(table_reads) if gaps else []
+        gaps = [(low, high, self.code_loader(low, high - low)) for low, high in _gaps(wanted, got)]
+        tables = self._tables_of(primary, gaps, table_reads, jump_targets)
         size, readable, has_entries, raw, relative = 0, True, False, hashlib.sha256(), hashlib.sha256()
         imports, places, has_imports = hashlib.sha256(), hashlib.sha256(), False
         calls: list[tuple[int, int]] | None = []
-        for number, (low, high) in enumerate(gaps):
-            data = self.code_loader(low, high - low)
-            if data is not None and _FILLER.fullmatch(data) and all(
-                    _NOPS.fullmatch(data, rva - low) for rva in landings if low <= rva < high):
-                continue
+        for number, ((low, high, data), entries) in enumerate(zip(gaps, tables, strict=True)):
+            if entries is None:
+                continue                    # filler
             size += high - low
             if data is None:
                 readable = False
                 continue
-            entries = _table_entries(data, low, reads, jump_targets, landings)
             has_entries = has_entries or bool(entries)
             places.update(struct.pack('<q', low - entry))
-            for start, stop in _gaps([(0, len(data))], [(offset, offset + 4) for offset in entries]):
+            for start, stop in _between(entries, data):
                 code, rva = data[start:stop], low + start               # no instruction reaches into a table
                 for offset, name in _slot_references(code, rva, self.import_slots()):
                     imports.update(f'{number} {start + offset} {name!a}\n'.encode())
@@ -291,6 +311,24 @@ class PeTables:
             return Uncovered(size, relative.hexdigest()[:32], plain, used, at, calls)
         return Uncovered(size, plain, None, used, at, calls)
 
+    def _tables_of(self, primary: Primary, gaps: Sequence[tuple[int, int, bytes | None]],
+                   table_reads: frozenset[int], jump_targets: frozenset[int]) -> list[list[int] | None]:
+        """Per gap, (RVA, its end, bytes), the offsets of its jump table entries, or None for filler."""
+        if not gaps:
+            return []
+        landings, reads = self._landings(primary), sorted(table_reads)
+        tables = [None if data is not None and _idle(data, low, landings) else
+                  _table_entries(data or b'', low, reads, jump_targets, landings)
+                  for low, _high, data in gaps]
+        both = list(zip(gaps, tables, strict=True))
+        if not any(entries is None and not _NOPS.fullmatch(data) for (_low, _high, data), entries in both):
+            return tables                   # no trap that the other gaps could lead to
+        jumps = sorted({target for (low, _high, data), entries in both if entries is not None and data
+                        for start, stop in _between(entries, data)
+                        for _site, target in _branches(data[start:stop], low + start, operands=True)})
+        return [[] if entries is None and not _idle(data, low, jumps) else entries
+                for (low, _high, data), entries in both]
+
     def _outward_calls(self, data: bytes, low: int,
                        own: Sequence[tuple[int, int]]) -> list[tuple[int, int]] | None:
         """(RVA, target RVA) of what reads like a relative call or jump out of the spans `own` in `data` (the
@@ -299,13 +337,11 @@ class PeTables:
         if self._uses_other_address(data, low, own):
             return None
         found: list[tuple[int, int]] = []
-        for pattern, form in ((_BRANCH, '<i'), (_SHORT_BRANCH, '<b')):
-            for match in pattern.finditer(data):
-                target = low + match.end(1) + struct.unpack(form, match[1])[0]
-                if 0 <= target < self.size_of_image and not _holds(own, target):
-                    found.append((low + match.start(), target))
-                    if len(found) > MAX_OUTWARD_CALLS:
-                        return None
+        for site, target in _branches(data, low):
+            if 0 <= target < self.size_of_image and not _holds(own, target):
+                found.append((site, target))
+                if len(found) > MAX_OUTWARD_CALLS:
+                    return None
         return found
 
     def _uses_other_address(self, data: bytes, low: int, own: Sequence[tuple[int, int]]) -> bool:
@@ -342,9 +378,12 @@ class PeTables:
             self._slots = self.slot_loader() if self.slot_loader is not None else {}
         return self._slots
 
-    def _scope_landings(self, primary: Primary) -> list[int]:
+    def _landings(self, primary: Primary) -> list[int]:
+        """The sorted RVAs at which an exception handler of the function starts."""
         scopes = json.loads(self.eh_for(primary.begin) or '{}').get('scopes') or ()
-        return [primary.begin + target for _begin, _end, _filter, target in scopes if target]
+        pads = self.pad_loader(primary) if self.pad_loader is not None else ()
+        blocks = [target for _begin, _end, _filter, target in scopes if target]
+        return sorted({primary.begin + place for place in (*blocks, *pads)})
 
     def eh_for(self, entry: int) -> str | None:
         if entry in self.eh:

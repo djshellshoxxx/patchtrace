@@ -17,8 +17,10 @@ from test_unified_uncovered_code import (
     BASE,
     DATA_RVA,
     IAT,
+    LAST_PART,
     RET,
     TEXT,
+    TWO_PARTS,
     XDATA,
     Side,
     compare,
@@ -203,6 +205,22 @@ def test_a_type_that_cannot_be_resolved_is_equal_only_in_the_same_artifact(tmp_p
     assert_open(compare(tmp_path, old, new))
     (tmp_path / 'same').mkdir()
     assert_proved(compare(tmp_path / 'same', old, old))
+
+
+@pytest.mark.parametrize(('before', 'after'), [('cc', '90'), ('6690', '0f0b')])
+def test_a_trap_that_only_a_landing_pad_reaches_is_code(tmp_path, before, after):
+    """The whole handler is the trap. With a NOP in its place it runs on into the next block of the body."""
+    def side(label, hole, stamp):
+        code = bytes.fromhex(hole)
+        body = [*TWO_PARTS, *[('nop',)] * len(code), *LAST_PART]
+        return Side(tmp_path, label, body, b'', hole=code, stamp=stamp,
+                    unwind=data_unwind(table(None, sites=bytes([0, 5, 7, 1]))))
+    old, new = side('old', before, 0), side('new', after, 1)
+    assert [('uncovered' in one.eh) for one in (old, new)] == [before == 'cc', before != 'cc']
+    r = compare(tmp_path, old, new)
+    assert (r.facts.eh, r.facts.verdict, r.facts.proof) == ('equal', 'review', None)
+    assert 'uncovered-differs' in r.facts.limits_hit
+    assert not is_collapsed(r.row.decision, r.row.materiality, r.facts.proof)
 
 
 class Memory:
