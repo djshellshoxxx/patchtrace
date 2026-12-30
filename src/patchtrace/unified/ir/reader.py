@@ -41,7 +41,7 @@ class BlockRow(NamedTuple):
     succ: tuple[tuple[int, str], ...]
     # The jump tables of the computed jump that ends the block (`switches.Switch`, `tables` and `sure`): ()
     # when ingest could not read them, None when it recorded nothing about them.
-    tables: tuple[tuple[int, ...], ...] | None = None
+    tables: tuple[tuple[int | None, ...], ...] | None = None
     sure: tuple[int | None, ...] = ()
 
 
@@ -215,8 +215,8 @@ class IrReader:
                 out.append(BlockRow(ord_, rva, size, n_insn, h1, hms,
                                     tuple((target, EDGE_KIND_NAMES[kind]) for target, kind in edges), tables,
                                     sure))
-            if any(type(case) is not int or case >= len(out) for block in out for table in block.tables or ()
-                   for case in table):
+            if any(case is not None and (type(case) is not int or case >= len(out)) for block in out
+                   for table in block.tables or () for case in table):
                 raise ValueError('jump table')
         return out
 

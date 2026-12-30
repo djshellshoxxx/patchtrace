@@ -215,10 +215,18 @@ def test_a_byte_table_that_selects_nothing_is_not_read(tmp_path):
 
 
 def test_a_byte_that_is_loaded_through_another_register_is_no_part_of_the_table(tmp_path):
-    """`switch (kind[c])`: the bytes are data of the program, and other data are not compared (D-35)."""
-    body = [*FRONT, ('load_byte_tab', 'EAX', 'RBX', 'RAX', DATA_RVA + 16), *dispatch('rvas'), *TAIL]
+    """`switch (object->kind[c])`: the bytes are data of the program, and other data are not compared
+    (D-35)."""
+    body = [*FRONT, ('load_byte_tab', 'EAX', 'RBX', 'RAX', 16), *dispatch('rvas'), *TAIL]
     side = Side(tmp_path, 'old', body, b'', data=entries('rvas', NAMES, body, TEXT) + bytes((2, 1, 0xCC)))
     assert cases(side) == [[list(NAMES)]]
+
+
+def test_a_byte_at_the_address_of_a_table_through_an_unknown_register_is_not_read(tmp_path):
+    """The register can hold the image base (a copy of it, or a reload). Then the byte selects the entry."""
+    body = [*FRONT, ('load_byte_tab', 'EAX', 'RBX', 'RAX', DATA_RVA + 16), *dispatch('rvas'), *TAIL]
+    side = Side(tmp_path, 'old', body, b'', data=entries('rvas', NAMES, body, TEXT) + bytes((2, 1, 0xCC)))
+    assert cases(side) == [[]]
 
 
 def test_two_switches_over_the_same_blocks_have_a_table_each(tmp_path):

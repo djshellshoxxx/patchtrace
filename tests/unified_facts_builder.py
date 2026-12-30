@@ -344,12 +344,59 @@ def e_add_rr64(rva, r, dst, src):
                                  [OPT_REG, '000038', [['reg', src]], []]], 'ADD', FALL, f'ADD {dst},{src}')
 
 
-def e_switch_mem(rva, r, base, index, labels, refs=(), disp=0):
-    """JMP qword ptr [base64 + index64*8 + disp8]: a table of absolute addresses."""
-    raw = bytes((0xFF, 0x64 if disp else 0x24, 0xC0 | R64[index] << 3 | R64[base])) + (struct.pack('<b', disp) if disp else b'')
-    objs = [['reg', base], ['reg', index], ['scalar', 8], *([['scalar', disp]] if disp else [])]
+def e_sub_rr64(rva, r, dst, src):
+    raw = bytes((0x48, 0x29, 0xC0 | R64[src] << 3 | R64[dst]))
+    return _insn(raw, 'f8ffc0', [[OPT_REG, '000007', [['reg', dst]], []],
+                                 [OPT_REG, '000038', [['reg', src]], []]], 'SUB', FALL, f'SUB {dst},{src}')
+
+
+def e_add_ri64(rva, r, reg, value):
+    raw = bytes((0x48, 0x83, 0xC0 | R64[reg])) + struct.pack('<b', value)
+    return _insn(raw, 'f8fff800', [[OPT_REG, '00000700', [['reg', reg]], []],
+                                   [OPT_SCALAR, '000000ff', [['scalar', value]], []]], 'ADD', FALL,
+                 f'ADD {reg},0x{value:x}')
+
+
+def e_shl_ri64(rva, r, reg, count):
+    return _insn(bytes((0x48, 0xC1, 0xE0 | R64[reg], count)), 'f8fff800',
+                 [[OPT_REG, '00000700', [['reg', reg]], []],
+                  [OPT_SCALAR, '000000ff', [['scalar', count]], []]],
+                 'SHL', FALL, f'SHL {reg},0x{count:x}')
+
+
+def e_lea_x(rva, r, reg, base, index, scale):
+    """LEA reg64, [base64 + index64*scale]"""
+    raw = bytes((0x48, 0x8D, 0x04 | R64[reg] << 3, scale.bit_length() - 1 << 6 | R64[index] << 3 | R64[base]))
+    return _insn(raw, 'f8ffc700', [
+        [OPT_REG, '00003800', [['reg', reg]], []],
+        [OPT_DYN, '000000ff', [['reg', base], ['reg', index], ['scalar', scale]], []]],
+                 'LEA', FALL, f'LEA {reg},[{base} + {index}*0x{scale:x}]')
+
+
+def e_load_m64(rva, r, reg, base, disp):
+    """MOV reg64, qword ptr [base64 + disp8]"""
+    raw = bytes((0x48, 0x8B, 0x40 | R64[reg] << 3 | R64[base])) + struct.pack('<b', disp)
+    return _insn(raw, 'f8ffc000', [[OPT_REG, '00003800', [['reg', reg]], []],
+                                   [OPT_DYN, '000007ff', [['reg', base], ['scalar', disp]], []]], 'MOV', FALL,
+                 f'MOV {reg},qword ptr [{base} + 0x{disp:x}]')
+
+
+def e_switch_ptr(rva, r, base, labels, disp=0):
+    """JMP qword ptr [base64 + disp8]: the code computed the address of the entry before."""
+    raw = bytes((0xFF, (0x60 if disp else 0x20) | R64[base])) + (struct.pack('<b', disp) if disp else b'')
+    objs = [['reg', base], *([['scalar', disp]] if disp else [])]
+    return _insn(raw, 'fff800' if disp else 'fff8', [[OPT_DYN, '0007ff' if disp else '0007', objs, []]],
+                 'JMP', COMPUTED_JUMP, f'JMP qword ptr [{base}]', switch=[r(label) for label in labels],
+                 terminal=True)
+
+
+def e_switch_mem(rva, r, base, index, labels, refs=(), disp=0, scale=8):
+    """JMP qword ptr [base64 + index64*scale + disp8]: a table of absolute addresses."""
+    sib = scale.bit_length() - 1 << 6 | R64[index] << 3 | R64[base]
+    raw = bytes((0xFF, 0x64 if disp else 0x24, sib)) + (struct.pack('<b', disp) if disp else b'')
+    objs = [['reg', base], ['reg', index], ['scalar', scale], *([['scalar', disp]] if disp else [])]
     return _insn(raw, 'ffff0000' if disp else 'ffff00', [[OPT_DYN, '0000ffff' if disp else '0000ff', objs, _refs(refs)]],
-                 'JMP', COMPUTED_JUMP, f'JMP qword ptr [{base} + {index}*0x8]',
+                 'JMP', COMPUTED_JUMP, f'JMP qword ptr [{base} + {index}*0x{scale:x}]',
                  switch=[r(label) for label in labels], terminal=True)
 
 
@@ -410,7 +457,8 @@ ENCODERS = {
     'load_s': e_load_s, 'store_s': e_store_s, 'load_s64': e_load_s64, 'store_s64': e_store_s64, 'load_tab': e_load_tab, 'setcc': e_setcc, 'cmov': e_cmov,
     'push': e_push, 'pop': e_pop, 'inc': e_inc, 'mov_rr64': e_mov_rr64, 'lea_rsp': e_lea_rsp, 'lea_m': e_lea_m,
     'load_rel': e_load_rel, 'load_byte_tab': e_load_byte_tab, 'add_rr64': e_add_rr64, 'cmov64': e_cmov64,
-    'switch_mem': e_switch_mem,
+    'switch_mem': e_switch_mem, 'switch_ptr': e_switch_ptr, 'shl_ri64': e_shl_ri64, 'lea_x': e_lea_x,
+    'load_m64': e_load_m64, 'sub_rr64': e_sub_rr64, 'add_ri64': e_add_ri64,
 }
 
 

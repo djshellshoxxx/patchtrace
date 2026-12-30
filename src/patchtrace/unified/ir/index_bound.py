@@ -14,11 +14,12 @@ from functools import cached_property
 from itertools import islice
 from typing import NamedTuple
 
-from .operands import OPTYPE_REGISTER
+from .operands import OPTYPE_DYNAMIC, OPTYPE_REGISTER
 from .records import FnRec, RawInsn, RawOp
 
 MAX_STEPS = 128  # instructions looked at for one index, over all ways
 MAX_WRITERS = 8  # instructions that can give a register its value; with more it counts as not known
+MAX_FACTORS = 8  # instructions in a row that multiply the number of a case or copy it
 MOVZX_BYTE = b'\x0f\xb6'
 
 _COPIES = frozenset({'MOV', 'MOVZX', 'MOVSX', 'MOVSXD'})
@@ -77,14 +78,22 @@ class Place(NamedTuple):
 
 
 class TableRead(NamedTuple):
-    at: int  # the instruction that reads the entry
-    op: RawOp
+    at: int  # the instruction that reads the entry, or that computes its address
+    op: RawOp | None  # None: it computes the address in a way that names no table and no index
 
 
 class ByteRead(NamedTuple):
     at: int
     op: RawOp
-    index: str
+
+
+class Number(NamedTuple):
+    """The number of a case, in `register` where instruction `at` reads it. The entries of two numbers that
+    follow each other lie `step` bytes apart."""
+
+    step: int
+    at: int
+    register: str
 
 
 def scale(op: RawOp) -> int:
@@ -97,7 +106,7 @@ def scale(op: RawOp) -> int:
     return 0
 
 
-def _registers(op: RawOp) -> list[str]:
+def registers(op: RawOp) -> list[str]:
     return [_REGISTERS.get(value, (value, 0))[0] for kind, value in op.objs if kind == 'reg']
 
 
@@ -128,6 +137,52 @@ def displacement(op: RawOp) -> int:
     if op.objs[-2][0] == op.objs[-1][0] == 'scalar':
         return op.objs[-1][1]
     return op.objs[0][1] if op.objs[0][0] == 'scalar' else 0
+
+
+def _pointer(op: RawOp) -> tuple[str, int] | None:
+    """(register, displacement) of a memory operand with one register and no index, such as `[RCX + 8]`."""
+    if op.optype & OPTYPE_REGISTER or [kind for kind, _value in op.objs] not in (['reg'], ['reg', 'scalar']):
+        return None
+    found = _REGISTERS.get(op.objs[0][1])
+    return (found[0], sum(value for _kind, value in op.objs[1:])) if found and found[1] == 64 else None
+
+
+def _indexed(names: list, factor: int, shift: int) -> RawOp:
+    """The operand `[base + index*factor + shift]`."""
+    objs = *(('reg', name) for name in names), ('scalar', factor), ('scalar', shift)
+    return RawOp(OPTYPE_DYNAMIC, None, objs, ())
+
+
+def _has_base(code: bytes) -> bool:
+    """Whether a `LEA` adds a base register. `[RAX*8]` and `[RAX + 8]` have the same objects."""
+    code = code.lstrip(bytes(range(0x40, 0x50)))
+    return code[:1] == b'\x8d' and not (len(code) > 2 and code[1] & 0xC7 == 4 and code[2] & 7 == 5)
+
+
+def _multiplied(insn: RawInsn, code: bytes) -> tuple[int, str] | None:
+    """(factor, register) when an instruction gives its register a multiple of a register: `SHL r,4`,
+    `ADD r,r`, `LEA r,[x + x*2]`, `IMUL r,x,24`. The factor is 1 for a copy that keeps the lower 32 bits."""
+    if not insn.ops or (written := _register(insn.ops[0])) is None or written[1] < 32:
+        return None
+    sources = insn.ops[1:]
+    source = _register(sources[0]) if sources else None
+    number = [op.objs[0][1] for op in sources if len(op.objs) == 1 and op.objs[0][0] == 'scalar']
+    if insn.mnem in _COPIES and source and source[1] >= 32:
+        return 1, source[0]
+    if insn.mnem == 'SHL' and number and 0 < number[0] < 16:
+        return 1 << number[0], written[0]
+    if insn.mnem == 'IMUL' and number and number[0] > 0:
+        return number[0], source[0] if source else written[0]
+    if insn.mnem == 'ADD' and source == written:
+        return 2, written[0]
+    if insn.mnem != 'LEA':
+        return None
+    if scale(sources[0]):
+        names = registers(sources[0])
+        same = len(set(names)) == 1 and not displacement(sources[0])
+        return (scale(sources[0]) + len(names) - 1, names[0]) if same else None
+    found = _pointer(sources[0])
+    return found[::-1] if found and found[1] in (2, 4, 8) and not _has_base(code) else None
 
 
 def _is_vector(op: RawOp) -> bool:
@@ -381,11 +436,12 @@ class Walk:
 
     def table_reads(self, jump: int) -> tuple[list[TableRead], bool]:
         """The operands with an index register through which the computed jump gets its target, and whether
-        all ways to the jump were looked at. Several ways can have a read each."""
+        all ways to the jump were looked at. Several ways can have a read each. The address of the entry can
+        be computed first (`LEA RCX,[R15 + RDX*8]; JMP [RCX]`); that is the same read."""
         op = next(iter(self.record.insns[jump].ops), None)
         target = None if op is None or scale(op) else _register(op)
         if target is None:
-            return [TableRead(jump, op)] if op is not None and scale(op) else [], True
+            return [TableRead(jump, op)] if op is not None and scale(op) else self._computed(jump, op), True
         out, steps = [], 0
         start = (self.block_of[jump], jump, frozenset(target[:1]))
         todo, seen = [start], {start}
@@ -410,11 +466,11 @@ class Walk:
                     continue
                 source = insn.ops[1] if len(insn.ops) == 2 else None
                 either = insn.mnem.startswith('CMOV')  # what the register held before, or the source
-                if source is not None and (either or insn.mnem in _COPIES) and scale(source):
-                    out.append(TableRead(at, source))
-                    if either:
-                        continue
-                    break
+                if source is not None and (either or insn.mnem in _COPIES) and not _register(source):
+                    found = [TableRead(at, source)] if scale(source) else self._computed(at, source)
+                    out += found
+                    if found and not either:
+                        break
                 found = None if source is None else _register(source)
                 if either or insn.mnem == 'ADD':  # the start of the table and the offset, in either order
                     wanted |= {found[0]} if found else set()
@@ -424,18 +480,53 @@ class Walk:
                         wanted |= {found[0]}
         return sorted(set(out)), steps < MAX_STEPS
 
+    def _code(self, insn: RawInsn) -> bytes:
+        return self.record.raw[insn.off : insn.off + insn.length]
+
+    def _computed(self, at: int, op: RawOp | None) -> list[TableRead]:
+        """The read of a memory operand without an index, when its register holds the sum of a base and an
+        index. What it got from memory, from a call or from the caller is a pointer like any other."""
+        found = None if op is None else _pointer(op)
+        out, seen, todo = [], set(), [] if found is None else [(at, *found)]
+        while todo:
+            at, register, shift = todo.pop()
+            for writer in sorted(self.writers(at, register) - {OUTSIDE}):
+                self.spend(1)
+                insn = self.record.insns[writer]
+                source = insn.ops[1] if len(insn.ops) == 2 else None
+                kinds = [kind for kind, _value in source.objs] if source else []
+                number = source.objs[0][1] if source and kinds == ['scalar'] else None
+                if writer in seen:  # a pointer that a loop moves over the table
+                    out.append(TableRead(writer, None))
+                    continue
+                seen.add(writer)
+                if copied := register_copy(insn):
+                    todo += [(writer, name, shift) for name in copied]
+                elif source is None or _register(insn.ops[0]) != (register, 64):
+                    continue
+                elif insn.mnem == 'LEA' and scale(source):
+                    shift += displacement(source)
+                    out.append(TableRead(writer, _indexed(registers(source), scale(source), shift)))
+                elif insn.mnem == 'LEA' and (pointer := _pointer(source)) and _has_base(self._code(insn)):
+                    todo.append((writer, pointer[0], pointer[1] + shift))
+                elif insn.mnem == 'ADD' and number is not None:
+                    todo.append((writer, register, shift + number))
+                elif insn.mnem == 'ADD' and (added := _register(source)) and added[0] != register:
+                    out.append(TableRead(writer, _indexed([register, added[0]], 1, shift)))
+                elif insn.mnem in ('ADD', 'SUB'):
+                    out.append(TableRead(writer, None))
+        return out
+
     def bases(self, op: RawOp) -> list[str]:
         """The registers of an operand with an index that can hold the address of the table."""
-        names = _registers(op)
+        names = registers(op)
         return names if scale(op) == 1 else names[:-1]
 
     def byte_read(self, read: TableRead) -> ByteRead | None:
-        """The `MOVZX r, byte ptr [base + index + n]` that gives the index of the table read, with the same
-        address in the same base register. MSVC reads the table of bytes of a two-level `switch` like this.
-        `switch (text[i])` is no such read: the address of the table replaces that of the text. The two registers
-        can stand in either order, because neither is scaled."""
-        names = _registers(read.op)
-        wanted, bases = names[-1:], set(names[:-1])
+        """The `MOVZX r, byte ptr [base + index + n]` that gives the index of the table read. MSVC reads the
+        table of bytes of a two-level `switch` like this, and `switch (text[i])` looks the same. The two
+        registers can stand in either order, because neither is scaled."""
+        wanted = registers(read.op)[-1:]
         for at in self.straight(read.at):
             insn = self.record.insns[at]
             written = destination(insn)
@@ -447,34 +538,39 @@ class Walk:
             if found := _register(source):
                 wanted = [found[0]]
                 continue
-            code = self.record.raw[insn.off : insn.off + insn.length].lstrip(bytes(range(0x40, 0x50)))
-            pair = _registers(source)
-            if (
-                not code.startswith(MOVZX_BYTE)
-                or scale(source) != 1
-                or len(pair) != 2
-                or not (bases := {name for name in bases & set(pair) if self.keeps(name, at, read.at)})
-            ):
-                return None
-            return ByteRead(at, source, pair[1] if pair[0] in bases else pair[0])
+            code = self._code(insn).lstrip(bytes(range(0x40, 0x50)))
+            found = code.startswith(MOVZX_BYTE) and scale(source) == 1 and len(registers(source)) == 2
+            return ByteRead(at, source) if found else None
         return None
 
-    def cases(self, read: TableRead, width: int) -> int | None:
-        """The number of cases that the code allows for a table with entries of `width` bytes."""
-        names = _registers(read.op)
-        if scale(read.op) == width:
-            return self.bound(read.at, names[-1])
-        # GCC without optimization scales the index before: `LEA RDX,[RAX*4]`, then `[RDX + RCX*1]`.
-        for name in names if scale(read.op) == 1 else ():
-            writers = self.writers(read.at, name)
-            at = min(writers) if len(writers) == 1 else OUTSIDE
-            insn = None if at == OUTSIDE else self.record.insns[at]
-            if insn is None or insn.mnem != 'LEA' or len(insn.ops) != 2:
-                continue
-            source = _registers(insn.ops[1])
-            if len(source) == 1 and insn.ops[1].objs[1:] in (
-                (('scalar', width),),
-                (('scalar', width), ('scalar', 0)),
-            ):
-                return self.bound(at, source[0])
-        return None
+    def numbers(self, read: TableRead) -> Iterator[Number]:
+        """The registers that hold the number of a case, or a multiple of it, from the operand of the read
+        backwards. GCC and clang multiply it before the read when the operand cannot (`SHL RAX,4`)."""
+        names, width = registers(read.op), scale(read.op)
+        yield Number(width, read.at, names[-1])
+        ways = [self._factors(Number(width, read.at, name)) for name in (names if width == 1 else names[-1:])]
+        found = [way for way in ways if way]
+        if len(found) == 1:
+            yield from found[0]
+
+    def _factors(self, number: Number) -> list[Number]:
+        out = []
+        for _step in range(MAX_FACTORS):
+            writers = self.writers(number.at, number.register)
+            if len(writers) != 1 or OUTSIDE in writers:
+                break
+            (at,) = writers
+            self.spend(1)
+            insn = self.record.insns[at]
+            found = _multiplied(insn, self._code(insn))
+            if found is None:
+                break
+            number = Number(number.step * found[0], at, found[1])
+            if found[0] > 1:
+                out.append(number)
+        return out
+
+    def cases(self, read: TableRead, step: int) -> int | None:
+        """The number of cases that the code allows for a table whose entries lie `step` bytes apart."""
+        number = next((number for number in self.numbers(read) if number.step >= step), None)
+        return self.bound(number.at, number.register) if number and number.step == step else None

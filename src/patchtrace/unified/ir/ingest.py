@@ -58,7 +58,7 @@ from .records import (
     parse_header,
     parse_json_line,
 )
-from .switches import End, Lead, Read, Switch, Work, settle, switches
+from .switches import End, Lead, Read, Switch, Work, settle, switches, trimmed
 
 FLUSH_EVERY = 500
 MAX_WARNINGS = 64
@@ -545,8 +545,11 @@ def _finish(connection, db_path: Path, header, expect: ExpectedSide, tables: _Ta
     tables.flush()
     for *place, settled in _settled_tables(tables):
         *edges, found = _successors(connection, place)
-        cases = [table[:length] for table, (length, _sure) in zip(found['tables'], settled, strict=True)]
-        _store_tables(connection, place, edges, cases, [sure for _length, sure in settled])
+        cases, sure = [], []
+        for table, (length, count) in zip(found['tables'], settled, strict=True):
+            cases.append(trimmed(table[:length]))
+            sure.append(count if len(cases[-1]) == length else min(count or 0, len(cases[-1])))
+        _store_tables(connection, place, edges, cases, sure)
     for place in _unrecovered_switches(tables, expect.pe):
         _store_tables(connection, place, _successors(connection, place), [], [])
     resolved = []

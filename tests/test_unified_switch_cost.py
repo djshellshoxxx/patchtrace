@@ -146,6 +146,28 @@ def many_values(count: int) -> Code:
     return insns + [jump()] * 4, blocks, (addresses(TEXT, TEXT + 9) + bytes(8)) * count
 
 
+def open_tables(count: int, cases: int = 0) -> Code:
+    """`goto *labels[i]` with `count` tables of two labels, an empty entry and another label. Only null
+    pointers follow, and there is no check of `i`, or one that allows `cases`."""
+    insns, blocks, data = [], [], []
+    for at in range(count):
+        start, size = TEXT + 18 * at, 8 * (cases or 512)
+        after = start + 18 if at + 1 < count else TEXT
+        branch = insn(5, 'JA', RawOp(0x2040, None, (('addr', after),), ()), flow='CONDITIONAL_JUMP')
+        check = insn(3, 'CMP', register('ECX'), number(cases - 1)) if cases else insn(3, 'NOP')
+        insns += [load(DATA + size * at), check, branch, jump()]
+        blocks.append(Block(start, 15, 3, (after, start + 15), ('cond', 'fall')))
+        blocks.append(Block(start + 15, 3, 1, tuple(sorted((after, start))), ('switch', 'switch')))
+        data.append((addresses(after, start) + bytes(8) + addresses(start)).ljust(size, b'\0'))
+    return insns, blocks, b''.join(data)
+
+
+def one_empty_array(count: int) -> Code:
+    """`count` addresses in one array of null pointers, and as many jumps."""
+    insns, blocks, _data = plain_switches(count)
+    return insns, blocks, bytes(8 * (2 * count + 4096))
+
+
 SHAPES = {
     'far-loads': lambda size: far_loads(4000 * size),
     'plain-switches': lambda size: plain_switches(3000 * size),
@@ -154,6 +176,9 @@ SHAPES = {
     'jumps-behind-many-blocks': lambda size: many_ways(2000 * size),
     'many-checks': lambda size: many_checks(1000 * size),
     'many-values': lambda size: many_values(2000 * size),
+    'open-tables': lambda size: open_tables(150 * size),
+    'tables-with-few-cases': lambda size: open_tables(30 * size, 2000),
+    'empty-array': lambda size: one_empty_array(400 * size),
 }
 
 

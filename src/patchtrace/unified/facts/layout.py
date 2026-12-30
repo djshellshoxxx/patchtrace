@@ -117,7 +117,7 @@ def _fall_through_jump_ok(old: FnView, new: FnView, bo: int, bn: int, to: int | 
     return {k_old, k_new} == kinds and k_old != k_new and mapping.get(t_old) == t_new
 
 
-def _tables(view: FnView, number: int) -> tuple[tuple[tuple[int, ...], int | None], ...] | None:
+def _tables(view: FnView, number: int) -> tuple[tuple[tuple[int | None, ...], int | None], ...] | None:
     """The jump tables of the computed jump that ends the block, each with its number of certain cases (None:
     the cases are complete); () when they are not known, None when the jump goes to no more than one known
     place, or when the block has none."""
@@ -150,8 +150,9 @@ def _case_delta(old: FnView, new: FnView, bo: int, bn: int, mapping: dict[int, i
 def _check_switch(old: FnView, new: FnView, bo: int, bn: int, mapping: dict[int, int],
                   destination: Callable[[int, int], str], out: CfgResult) -> None:
     """Every case of a `switch` leads to the paired block (03 s12.10). What follows the certain cases of a
-    table can be other data: a difference there is neither a change nor a sign that there is none. Two
-    complete tables of different length have different bounds in the code, which is a delta of its own."""
+    table can be other data: a difference there is neither a change nor a sign that there is none. The same
+    holds for an entry that leads to no code in one build only. Two complete tables of different length have
+    different bounds in the code, which is a delta of its own."""
     tables_old, tables_new = _tables(old, bo), _tables(new, bn)
     if tables_old is None and tables_new is None:
         return
@@ -165,7 +166,9 @@ def _check_switch(old: FnView, new: FnView, bo: int, bn: int, mapping: dict[int,
             out.layout_ok = False
             out.switches_ok &= sure_old is None and sure_new is None
         for place, (before, after) in enumerate(zip(table_old, table_new, strict=False)):
-            if before < 0 and after < 0:
+            if before is None or after is None:
+                state = MAPPED if before is after else UNMAPPED
+            elif before < 0 and after < 0:
                 state = destination(-before, -after)
             else:
                 state = MAPPED if mapping.get(before) == after else CONFLICT
