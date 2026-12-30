@@ -158,6 +158,44 @@ def test_a_damaged_bundle_costs_the_decompile_and_the_panel_says_why(real, bundl
     assert controller.panel.status.full_text() == 'The result is stale.'    # a new run is needed anyway
 
 
+def forget_saved_paths(window) -> None:
+    for name in ('python', 'ghidra', 'java_home'):
+        window.settings.remove(f'backend/{name}')
+
+
+@ONE_TO_DECOMPILE
+@pytest.mark.parametrize('damage', ['cut-jar', 'cut-manifest', 'no-manifest', 'linked-folder'])
+def test_the_panel_names_the_damaged_bundle_also_when_no_path_was_ever_saved(real, bundle, damage):
+    """The full package needs no Setup, so empty paths are its normal state."""
+    window, controller, service = real
+    place_gzfs(service)
+    forget_saved_paths(window)
+    damage_bundle(bundle, damage)
+    run_to_result(controller)
+    assert controller.vm.state == 'U3' and controller.vm.rows and controller.last_error == ''
+    assert f'decompile-skipped:{DAMAGE[damage].lower()}' in controller.vm.warnings
+    said = controller.panel.status.full_text()
+    assert f'{DAMAGE[damage]}: ' in said and 'was not started' in said
+    assert 'extract the complete ZIP again' in said
+
+
+@ONE_TO_DECOMPILE
+@pytest.mark.parametrize('saved', [True, False])
+def test_a_bundle_folder_that_is_gone_is_named_only_when_its_paths_were_saved(real, bundle, tmp_path, saved):
+    window, controller, service = real
+    place_gzfs(service)
+    if not saved:
+        forget_saved_paths(window)
+    bundle.root.rename(tmp_path / 'aside')
+    run_to_result(controller)
+    said = controller.panel.status.full_text()
+    if saved:
+        assert 'decompile-skipped:pt-bundle-missing' in controller.vm.warnings
+        assert 'PT-BUNDLE-MISSING: ' in said
+    else:       # the same as a package without a bundle
+        assert 'decompile-skipped:no-backend' in controller.vm.warnings and said == ''
+
+
 @ONE_TO_DECOMPILE
 def test_a_damaged_bundle_is_no_matter_for_a_run_without_retained_programs(real, bundle):
     _window, controller, _service = real

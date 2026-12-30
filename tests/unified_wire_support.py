@@ -142,7 +142,8 @@ def place_gzfs(service, content: bytes = b'gzf') -> dict[str, Path]:
 # --- a bundled runtime that is damaged after its paths were saved ---------------------------------------------------------
 
 LIBRARY = 'ghidra/Ghidra/lib.jar'
-DAMAGE = {'cut-jar': 'PT-BUNDLE-SIZE', 'cut-manifest': 'PT-BUNDLE-MANIFEST', 'extra-file': 'PT-BUNDLE-EXTRA'}
+DAMAGE = {'cut-jar': 'PT-BUNDLE-SIZE', 'cut-manifest': 'PT-BUNDLE-MANIFEST', 'extra-file': 'PT-BUNDLE-EXTRA',
+          'no-manifest': 'PT-BUNDLE-MISSING', 'linked-folder': 'PT-BUNDLE-LINK'}
 
 
 def bundle_next_to(app: Path):
@@ -163,5 +164,11 @@ def damage_bundle(ref, damage: str) -> None:
         (ref.root / 'payload' / LIBRARY).write_bytes(b'x')
     elif damage == 'cut-manifest':
         ref.manifest_path.write_text('{', encoding='utf-8')
+    elif damage == 'no-manifest':
+        ref.manifest_path.unlink()
+    elif damage == 'linked-folder':
+        from test_backend_bundle import symlink_or_skip
+        ref.root.rename(ref.root.parent / 'moved')
+        symlink_or_skip(ref.root, ref.root.parent / 'moved', directory=True)
     else:
         (ref.root / 'surprise.txt').write_bytes(b'x')

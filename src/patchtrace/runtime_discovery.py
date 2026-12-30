@@ -96,22 +96,22 @@ def _same_path(left: str, right: Path) -> bool:
         return False
 
 
-def _saved_paths_are_in_backend(paths: Sequence[str], environ: Mapping[str, str]) -> bool:
-    """True when at least one path is saved and every saved one lies in ``<exe dir>/backend``, as written or
-    resolved (a linked ``backend`` matches only as written)."""
+def _in_backend(path: str, environ: Mapping[str, str]) -> bool:
+    """Whether ``path`` lies in ``<exe dir>/backend``, as written or resolved (a linked ``backend`` matches
+    only as written)."""
     base = _default_exe_dir(environ)
-    given = [path for path in paths if path]
-    if base is None or not given:
+    if base is None or not path:
         return False
+    for spell in (os.path.abspath, os.path.realpath):
+        root = os.path.normcase(spell(os.path.join(base, 'backend')))
+        if os.path.normcase(spell(path)).startswith(root + os.sep):
+            return True
+    return False
 
-    def inside(path: str) -> bool:
-        for spell in (os.path.abspath, os.path.realpath):
-            root = os.path.normcase(spell(os.path.join(base, 'backend')))
-            if os.path.normcase(spell(path)).startswith(root + os.sep):
-                return True
-        return False
 
-    return all(map(inside, given))
+def _runtime_paths(config) -> tuple[str, ...]:
+    """The runtime paths that ``config`` names; empty ones are left out."""
+    return tuple(filter(None, (config.python_executable, config.ghidra_dir, config.java_home)))
 
 
 def bundle_config(config, environ: Mapping[str, str] | None = None, work_dir: Path | None = None):
@@ -139,7 +139,8 @@ def bundle_config(config, environ: Mapping[str, str] | None = None, work_dir: Pa
             return config
         kwargs = bundle_backend_kwargs(ref, work_dir or bundle_work_dir(environ))
     except BundleError as exc:
-        if not _saved_paths_are_in_backend(given, env):
+        saved = _runtime_paths(config)
+        if not saved or not all(_in_backend(path, env) for path in saved):
             return config
         return dataclasses.replace(config, bundle=True, restrict_env=True,
                                    bundle_policy_error=f'{exc} - {EXTRACT_AGAIN}')
@@ -161,17 +162,28 @@ def exclude_bundle(found: RuntimeCandidates) -> RuntimeCandidates:
 
 
 def require_bundle_ok(config, cancel=None) -> None:
-    """Raise ValueError with the PT-BUNDLE line when a bundle config fails the fast check (worker thread)."""
-    if not getattr(config, 'bundle', False):
-        return
+    """Raise ValueError with the PT-BUNDLE line when the run would start a bundle that fails the fast check.
+
+    That is a bundle config and any other config with a path inside ``<exe dir>/backend``. A config without
+    any path can start nothing; it is refused too, because the damaged bundle is the reason it has none. Walks
+    the bundle: call it in a worker thread.
+    """
     if error := getattr(config, 'bundle_policy_error', ''):
         raise ValueError(error)
-    try:
-        exe_dir = Path(config.ghidra_dir).resolve().parents[2]   # config.ghidra_dir is <exe dir>/backend/payload/ghidra
-    except (OSError, RuntimeError, IndexError):
-        status = None
+    if getattr(config, 'bundle', False):
+        try:  # config.ghidra_dir is <exe dir>/backend/payload/ghidra
+            exe_dir = Path(config.ghidra_dir).resolve().parents[2]
+        except (OSError, RuntimeError, IndexError):
+            status = None
+        else:
+            status = check_bundle(exe_dir, cancel=cancel)
     else:
-        status = check_bundle(exe_dir, cancel=cancel)
+        paths = _runtime_paths(config)
+        if paths and not any(_in_backend(path, os.environ) for path in paths):
+            return
+        status = check_bundle(cancel=cancel)
+        if status is None and not paths:
+            return
     if status is None or not status.ok:
         raise ValueError(status.line() if status else f'PT-BUNDLE-MISSING: no bundled runtime - {EXTRACT_AGAIN}')
 
