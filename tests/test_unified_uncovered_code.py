@@ -49,7 +49,7 @@ class Side:
 
     def __init__(self, tmp_path, label: str, body: list, rest: bytes, *, scopes=None, end: int | None = None,
                  begin: int = TEXT, pad: bytes = b'', stamp: int = 1, imports: dict | None = None,
-                 others: tuple = (), data: bytes = b''):
+                 others: tuple = (), data: bytes = b'', virtual: int = 0):
         code_size = len(function(begin, body, sym={'slot': SLOT, 'table': 0})['raw']) // 2
         record = function(begin, body, name='parse', sym={'slot': SLOT, 'table': begin + code_size})
         handler = function(HANDLER, [('jmp_iat', SLOT + 8, SEH_HANDLER)], name='__C_specific_handler', kind='thunk',
@@ -68,7 +68,7 @@ class Side:
                         virtual_size=0x1000),
             SectionSpec('.xdata', unwind, RDATA),
             SectionSpec('.pdata', struct.pack('<III', begin, end, XDATA), RDATA),
-            SectionSpec('.data', data.ljust(0x900, b'\0'), DATA)], extra_directories={3: (PDATA, 12)})))
+            SectionSpec('.data', data.ljust(0x900, b'\0'), DATA, virtual_size=virtual or None)], extra_directories={3: (PDATA, 12)})))
         work = tmp_path / label
         (work / 'ir').mkdir(parents=True)
         with VerifiedArtifactReader.open_path(path) as reader:
@@ -415,14 +415,15 @@ def test_a_trap_behind_a_landing_nop_differs_from_no_trap(tmp_path):
 
 
 def switch_function(tmp_path, label: str, begin: int, order: tuple[int, ...], stamp: int, *, load='load_tab',
-                    jump: tuple = ('switch_jmp', 'RCX', ('zero', 'one', 'two')), tail: bytes = b'') -> Side:
+                    jump: tuple = ('switch_jmp', 'RCX', ('zero', 'one', 'two')), tail: bytes = b'',
+                    last: tuple = ('test_rr', 'EAX', 'EAX'), virtual: int = 0) -> Side:
     """`switch (n) { .. }` as MSVC lays it out: a table of image-relative block addresses behind the code, inside the
     .pdata range. Offsets 0x00 to 0x14, blocks of the cases at 0x09, 0x0c and 0x0f."""
     read = (load, 'ECX', 'RDX', 'RAX', 'table') if load == 'load_tab' else (load, 'ECX', 'RDX', 4)
     body = [read, jump, ('label', 'zero'), ('xor_rr', 'EAX', 'EAX'), ('ret',), ('label', 'one'), ('inc', 'EAX'),
-            ('ret',), ('label', 'two'), ('inc', 'EAX'), ('test_rr', 'EAX', 'EAX'), ('ret',)]
+            ('ret',), ('label', 'two'), ('inc', 'EAX'), last, ('ret',)]
     return Side(tmp_path, label, body, struct.pack(f'<{len(order)}I', *(begin + block for block in order)) + tail,
-                begin=begin, stamp=stamp)
+                begin=begin, stamp=stamp, virtual=virtual)
 
 
 CASES = (0x09, 0x0c, 0x0f)
@@ -440,6 +441,26 @@ def test_the_table_entries_of_a_moved_function_compare_equal(tmp_path):
     assert 'uncovered-moved' in r.facts.limits_hit and 'unknown' not in r.row.change_classes
     assert '12 bytes' in r.limits and 'They differ only in jump table entries, which moved with the function' in r.limits
     assert 'no difference' not in r.limits and 'not checked' in r.limits                    # as bytes they do differ
+
+
+@pytest.mark.parametrize('shape', ['changed-body', 'index-table', 'both'])
+def test_a_moved_table_that_cannot_be_proved_equal_is_no_change(tmp_path, shape):
+    """Only the entries differ and they moved with the function. The proof can still fail: an instruction of the body
+    changed, or the index table of a two-level switch, `05 05 05 05 00`, reads like the operand of a load from
+    another place of a large image."""
+    index, changed = shape != 'changed-body', shape != 'index-table'
+    old, new = (switch_function(tmp_path, name, begin, CASES, stamp, last=last, virtual=0x80000 * index,
+                                tail=bytes.fromhex('05050505050001020304') if index else b'')
+                for name, begin, stamp, last in (
+                    ('old', TEXT, 0, ('add_ri', 'EAX', 16)), ('new', TEXT + 0x10, 1, ('add_ri', 'EAX', 16 + 16 * changed))))
+    assert old.eh['uncovered'] == new.eh['uncovered'] and old.eh['uncovered_raw'] != new.eh['uncovered_raw']
+    assert ('uncovered_calls' in old.eh) is not index
+    r = compare(tmp_path, old, new)
+    assert (r.facts.verdict, r.facts.proof) == ('review', None) and 'uncovered-moved-targets' in r.facts.limits_hit
+    assert 'unknown' not in r.row.change_classes and ('constant' in r.row.change_classes) is changed
+    assert ('They differ only in jump table entries, which moved with the function, but it could not be shown that '
+            'they use the same code and data in both builds.') in r.limits
+    assert 'They differ between' not in r.limits and 'no difference' not in r.limits
 
 
 def test_the_bytes_of_a_table_entry_are_not_read_as_an_operand(tmp_path):

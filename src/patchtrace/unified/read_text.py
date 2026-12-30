@@ -203,6 +203,8 @@ _UNCOVERED_TEXT = {
                        'do was not checked.',
     'uncovered-moved': 'They differ only in jump table entries, which moved with the function. They were not '
                        'disassembled, so what they do was not checked.',
+    'uncovered-moved-targets': 'They differ only in jump table entries, which moved with the function, but it could '
+                               'not be shown that they use the same code and data in both builds.',
     'uncovered-imports': 'Compared as bytes they show no difference, but it could not be shown that they use the same '
                          'imports.',
     'uncovered-targets': 'Compared as bytes they show no difference, but it could not be shown that they use '

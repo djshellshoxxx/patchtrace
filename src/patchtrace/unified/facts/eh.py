@@ -71,8 +71,8 @@ def uncovered_state(old: str | None, new: str | None, *, identical: bool = False
     lead elsewhere: both bodies hold the same code at the same offsets (`same_body`), because the bytes can
     jump back into them, the bytes use the same imports, and every function they call is the counterpart
     (`same_callee`). Otherwise they are `unread` (slug `imports` or `targets`): no known change, and no proof.
-    `identical`: one artifact on both sides. Bytes that differ only in the entries of a jump table that moved
-    with the function are `equal` too (slug `moved`)."""
+    `identical`: one artifact on both sides. The same holds for bytes that differ only in the entries of a jump
+    table that moved with the function (slugs `moved` and `moved-targets`): that is no change either."""
     a, b = _uncovered(old), _uncovered(new)
     if not a.size and not b.size:
         return '', ()
@@ -83,8 +83,8 @@ def uncovered_state(old: str | None, new: str | None, *, identical: bool = False
     elif (a.size, a.raw or a.digest) == (b.size, b.raw or b.digest):
         state = 'equal' if same else 'unread'
         found = 'equal' if same else 'targets' if a.imports == b.imports else 'imports'
-    elif a.raw and b.raw and (a.size, a.digest) == (b.size, b.digest) and same:
-        state, found = 'equal', 'moved'
+    elif a.raw and b.raw and (a.size, a.digest) == (b.size, b.digest):
+        state, found = ('equal', 'moved') if same else ('unread', 'moved-targets')
     return state, (f'uncovered-older-{a.size}', f'uncovered-newer-{b.size}', f'uncovered-{found}')
 
 
