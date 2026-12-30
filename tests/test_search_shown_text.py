@@ -2,6 +2,8 @@
 section 6, 7). Invented text."""
 from __future__ import annotations
 
+import re
+
 import pytest
 from search_builders import RUN, make_service
 from test_search_cut_text import ask, raw_service
@@ -32,6 +34,38 @@ def test_each_shown_title_and_snippet_finds_its_row_again(tmp_path):
                 assert hit.hit_id in [h.hit_id for h in result.hits], (query, result.status)
                 checked += 1
     assert checked > 2 * len(RAW)
+
+
+UNIT = re.compile(r'\\(?:[ntr]|x[0-9a-f]{2}|u[0-9a-f]{4})|[^\W_]+|.')
+
+
+def pieces(shown):
+    """The parts of a shown text that hold an escape and are not cut inside a word or an escape."""
+    units = UNIT.findall(shown)
+    parts = {''.join(units[a:b]) for a in range(len(units)) for b in range(a + 1, min(a + 6, len(units)) + 1)}
+    return sorted(p for p in parts if re.search(r'\\[ntrxu]', p))
+
+
+def test_each_piece_of_a_shown_text_that_holds_an_escape_finds_it(tmp_path):
+    """Also a piece that starts directly after an escape."""
+    lines = ('one\nName:\tValue', 'a\tb x41\tc\r\nd', r'-q\tQuiet x1b\r\nTrail\ner', 'C:\\new\\t\x1b[0m\tend', '\u200b\x0cGap\nend')
+    service = raw_service(tmp_path, *lines)
+    service.project.matches[0].newer[0].code = (
+        'int FormatLine(int v) {\n    puts("\\nOddWord\\tdone\\n");\n    return PlainWord(v);\n}')
+    search = SearchService(service, tmp_path / 'cache')
+    shown = [h for h in search.search(SearchRequest(plan=parse_query('kind:string'))).hits
+             if '\\' in h.evidence[0].title and 'Contoso' not in h.evidence[0].title]
+    assert len(shown) == len(lines)
+    checked = 0
+    for title, hit in [(h.evidence[0].title, h.hit_id) for h in shown]:
+        for piece in pieces(title):
+            result = search.search(SearchRequest(plan=parse_query(f'"{piece}"')))
+            assert hit in [h.hit_id for h in result.hits], (title, piece)
+            checked += 1
+    for piece in pieces(r'puts(\nOddWord\tdone\n);'):
+        assert 'code' in [e.kind for h in search.search(SearchRequest(plan=parse_query(f'"{piece}"'))).hits
+                          for e in h.evidence], piece
+    assert checked > 100
 
 
 @pytest.mark.parametrize('query, title', [
@@ -103,3 +137,94 @@ def test_both_texts_that_are_shown_alike_are_found(tmp_path):
     """A real tab and a written one look the same in a result, so the text is both of them."""
     result, _ = ask(raw_service(tmp_path, 'Name:\tValue', r'Name:\tValue'), tmp_path, r'Name:\tValue')
     assert [e.title for hit in result.hits for e in hit.evidence] == [r'Name:\tValue'] * 2
+
+
+# --- a word without a backslash is a word of the text, not of the way a result writes it ----------------
+
+LINES = ('Usage:\nopen the device first', 'Info:\nevery entry was read', 'list\nat offset 5', 'Failed.\nThis file is locked',
+         'a table\nas text', 'size\there', 'left\rever')
+
+
+def titles(result, kind='string'):
+    return [e.title for hit in result.hits for e in hit.evidence if e.kind == kind]
+
+
+@pytest.mark.parametrize('query', ['nop', 'nopen', 'never', 'nat', 'nt', 'nas', 'nthis', 'ther', 'rever', '"nThis file"',
+                                   'usage nop'])
+def test_the_letter_of_an_escape_does_not_join_the_next_word(tmp_path, query):
+    result, _ = ask(raw_service(tmp_path, *LINES), tmp_path, query)
+    assert (result.status, result.hits) == ('no-results', ())
+
+
+@pytest.mark.parametrize('query, title', [
+    ('offset -nat', r'list\nat offset 5'), ('device -nopen', r'Usage:\nopen the device first'),
+    ('entry -nevery', r'Info:\nevery entry was read'), ('locked -nthis', r'Failed.\nThis file is locked'),
+    ('size -there', r'size\there'),
+])
+def test_an_exclusion_keeps_a_text_without_the_word(tmp_path, query, title):
+    result, _ = ask(raw_service(tmp_path, *LINES), tmp_path, query)
+    assert titles(result) == [title]
+
+
+def test_words_of_notes_findings_and_code_are_those_of_the_text(tmp_path):
+    service = make_service(tmp_path / 'project')
+    service.project.annotations.append(AnalystAnnotation(
+        target_id='m-mod', kind='note', text='Overflow in the parser.\nOrder of the checks changed.\nAnd a length test.'))
+    service.project.interpretations[0].findings[0].summary = 'Bounds check\nUpper limit is new'
+    service.project.matches[0].newer[0].code = 'int FormatLine(int v) {\n\tif (v) {\n\t\treturn OddWord(v);\n\t}\n}'
+    for query in ('nor', 'norder', 'nand', 'nupper', 'tif', 'treturn', 'tret'):
+        assert ask(service, tmp_path, query)[0].status == 'no-results', query
+    for word, joined in (('overflow', 'norder'), ('upper', 'nupper'), ('OddWord', 'treturn')):
+        found, kept = (ask(service, tmp_path, query)[0].total for query in (word, f'{word} -{joined}'))
+        assert found == kept > 0, joined
+
+
+def test_every_joined_word_over_real_separators_has_only_true_results(tmp_path):
+    """Each pair of words with each real separator: a query finds a string only when a word of it starts so."""
+    words = ('open', 'every', 'at', 'This', 'use', 'eturn')
+    rows = {f'{a}{gap}{b}{n}': (a, f'{b}{n}') for n, gap in enumerate(('\n', '\t', '\r', '\r\n', '\n\n', ' '))
+            for a in words for b in words}
+    search = SearchService(raw_service(tmp_path, *rows), tmp_path / 'cache')
+    for query in [letter + word[:size] for letter in ('n', 't', 'r', 'rn', 'nn') for word in words for size in (1, 2, 9)]:
+        if len(query) < 2:
+            continue
+        result = search.search(SearchRequest(plan=parse_query(f'{query} kind:string'), limit=200))
+        true = sum(any(w.casefold().startswith(query.casefold()) for w in held) for held in rows.values())
+        assert len([t for t in titles(result) if t[0] in 'oeaTu']) == true, query
+
+
+@pytest.mark.parametrize('mode', ['auto', 'words', 'prefix'])
+def test_the_code_of_a_control_character_that_a_result_shows_is_a_word(tmp_path, mode):
+    service = raw_service(tmp_path, '\x1b[0m reset', 'esc\x1bTitle', 'zero\u200bWidth', 'plain Title')
+    service.project.matches[0].newer[0].code = 'int FormatLine(int v) {\n    puts("a\x1bTone");\n}'
+    search = SearchService(service, tmp_path / 'cache')
+
+    def run(query):
+        return search.search(SearchRequest(plan=parse_query(query, mode=mode)))
+
+    for query in ('x1b', r'\x1b'):
+        assert sorted(titles(run(query))) == [r'\x1b[0m reset', r'esc\x1bTitle'], query
+        [code] = [e for hit in run(query).hits for e in hit.evidence if e.kind == 'code']
+        assert r'puts("a\x1bTone")' in code.snippet and not set(code.snippet) & set('\x1f\ue000\ue001')
+        assert {code.snippet[a:b] for a, b in code.spans} <= {r'\x1b', r'\x1bTone'}, query
+    assert titles(run('u200b')) == [r'zero\u200bWidth']
+    assert titles(run('x1b[0m')) == [r'\x1b[0m reset']
+    assert titles(run('Title -x1b')) == titles(run(r'Title -\x1b')) == ['plain Title']
+
+
+@pytest.mark.parametrize('query, title', [
+    ('one -able', r'\\server\new\table one'), ('server -ew', r'\\server\new\table one'),
+    ('native -able', r'C:\table\native'), ('done -Alert', r'red\x1bAlert done'),
+])
+def test_an_exclusion_does_not_read_a_path_part_as_an_escape(tmp_path, query, title):
+    service = raw_service(tmp_path, r'\\server\new\table one', r'C:\table\native', r'red\x1bAlert done')
+    assert titles(ask(service, tmp_path, query)[0]) == [title]
+
+
+def test_a_text_that_holds_the_word_comes_before_one_that_only_shows_it(tmp_path):
+    lines = [f'line {n}\nThis one' for n in range(60)]
+    service = raw_service(tmp_path, *lines, r'SOFTWARE\Windows NT\Now and a long text after the path that was typed')
+    result, _ = ask(service, tmp_path, r'\nt')
+    assert titles(result)[0].startswith(r'SOFTWARE\Windows NT') and result.total == 61
+    result, _ = ask(service, tmp_path, r'\NT')      # in capitals it is no escape
+    assert result.total == 1

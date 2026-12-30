@@ -40,7 +40,7 @@ from patchtrace.search.contracts import (
 from patchtrace.search.errors import SearchError
 from patchtrace.search.limits import DEFAULT_LIMITS, SearchLimits
 from patchtrace.search.normalize import fold, hit_part, restore_separators, sanitize_text
-from patchtrace.search.query import address_readings, match_substring, match_words
+from patchtrace.search.query import TABLE_COLUMNS, address_readings, match_substring, match_words
 from patchtrace.search.rank import Candidate, Lead
 from patchtrace.search.segment import Flag, Segment, try_open
 from patchtrace.search.sources.base import SourceSpec
@@ -171,6 +171,8 @@ class _Reader:
 
     def _fetch(self, table: str, expression: str, snippet: bool) -> list[tuple]:
         base = f'FROM {table} JOIN doc d ON d.id = {table}.rowid WHERE {table} MATCH ?{self.filters}'
+        # A text that only shows the word, as `last\nThis` shows `\nt`, comes after those that hold it.
+        rank = f'bm25({table}, {", ".join("0" if c == "shown" else "1" for c in TABLE_COLUMNS[table])})'
         params = [expression, *self.params]
         conn, cap = self.segment.conn, self.limits.candidate_cap
         count = conn.execute(f'SELECT count(*) FROM (SELECT 1 {base} LIMIT ?)', (*params, cap + 1)).fetchone()[0]
@@ -179,7 +181,7 @@ class _Reader:
             first = conn.execute(f'SELECT {DOC_COLUMNS}, 0.0{snip} {base} ORDER BY d.id LIMIT ?',
                                  (*params, BROAD_PAGE)).fetchall()
             raise _TooBroad([self._candidate(r[:10], table, 3, '', '', snippet=r[11]) for r in first])
-        return conn.execute(f'SELECT {DOC_COLUMNS}, bm25({table}){snip} {base} ORDER BY bm25({table}), d.id',
+        return conn.execute(f'SELECT {DOC_COLUMNS}, {rank}{snip} {base} ORDER BY {rank}, d.id',
                             params).fetchall()
 
     def _names(self) -> None:

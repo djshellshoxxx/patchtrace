@@ -12,7 +12,7 @@ from patchtrace.search import paths, segment
 from patchtrace.search.errors import SearchError
 from patchtrace.search.limits import APPLICATION_ID, DEFAULT_LIMITS, SearchLimits
 from patchtrace.search.normalize import fold
-from patchtrace.search.query import match_substring, match_words, parse_query
+from patchtrace.search.query import TABLE_COLUMNS, match_substring, match_words, parse_query
 from patchtrace.search.segment import SegmentDoc, build_segment, open_segment, try_open
 from patchtrace.search.tokenize import code_idents, name_words
 
@@ -91,6 +91,13 @@ def test_queries_run_against_every_table_and_rowid_is_doc_id(published):
         found = db.execute("SELECT snippet(fts_code, 0, char(2), char(3), '...', 8), bm25(fts_code) FROM fts_code "
                            "WHERE fts_code MATCH '\"rtlcopymemory\"'").fetchall()
         assert found and '\x02RtlCopyMemory\x03' in found[0][0] and found[0][1] < 0
+
+
+def test_the_query_builder_names_the_columns_that_the_tables_have(published):
+    with sqlite3.connect(published) as raw:
+        for table, columns in TABLE_COLUMNS.items():
+            assert tuple(row[1] for row in raw.execute(f'PRAGMA table_info({table})')) == columns
+    raw.close()
 
 
 def test_only_the_requested_table_sets_exist(directory):

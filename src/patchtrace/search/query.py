@@ -23,10 +23,10 @@ from patchtrace.search.contracts import (
     Term,
 )
 from patchtrace.search.limits import DEFAULT_LIMITS, SearchLimits
-from patchtrace.search.normalize import clean_query_text, fold, query_error
+from patchtrace.search.normalize import clean_query_text, fold, query_error, typed_as_shown
 
-TABLE_COLUMNS = {'fts_name': ('raw', 'words'), 'tri_name': ('name',), 'fts_code': ('body', 'idents'),
-                 'fts_text': ('title', 'body')}
+TABLE_COLUMNS = {'fts_name': ('raw', 'words'), 'tri_name': ('name',),
+                 'fts_code': ('body', 'copies', 'shown', 'idents'), 'fts_text': ('title', 'body', 'copies', 'shown')}
 _FILTERS: dict[str, tuple[str, ...]] = {
     'kind': get_args(SearchKind), 'side': get_args(Side), 'in': get_args(InField),
     'scope': get_args(Scope), 'is': get_args(IsValue)}
@@ -196,11 +196,19 @@ def _quoted(text: str) -> str:
     return '"' + text.replace('"', '""') + '"'
 
 
-def _term_expression(term: Term, *, folded: bool, prefix: bool) -> str:
-    base = _quoted(term.fold if folded else term.nfc) + (' *' if prefix else '')
-    if not term.alt:
+def _lookup(table: str, text: str, *, prefix: bool = False, alt: tuple[str, ...] = (), excluded: bool = False) -> str:
+    """One word or phrase as an FTS5 expression over the columns it is compared with. The column `shown` writes
+    each escape as a word that only `typed_as_shown` makes. `copies` reads the path `C:\\table` as `C:` and `able`
+    too: that finds more, but it excludes nothing."""
+    star = ' *' if prefix else ''
+    base = _quoted(text) + star
+    if alt:
+        base = '(' + ' OR '.join([base, *(_quoted(a) for a in alt)]) + ')'
+    if table == 'fts_name':
         return base
-    return '(' + ' OR '.join([base, *(_quoted(alt) for alt in term.alt)]) + ')'
+    columns = [c for c in TABLE_COLUMNS[table] if c != 'shown' and not (excluded and c == 'copies')]
+    found, typed = '{' + ' '.join(columns) + '} : ' + base, typed_as_shown(text)
+    return found if typed is None else f'({found} OR {{shown}} : {_quoted(typed)}{star})'
 
 
 def match_words(plan: QueryPlan, table: str, columns: tuple[str, ...] | None = None) -> str | None:
@@ -209,14 +217,16 @@ def match_words(plan: QueryPlan, table: str, columns: tuple[str, ...] | None = N
     if table not in TABLE_COLUMNS or table == 'tri_name':
         raise ValueError(f'not a word table: {table!r}')
     folded = table == 'fts_name'
-    parts = [_term_expression(term, folded=folded, prefix=term.prefix or (plan.last_prefix and i == len(plan.terms) - 1))
+    parts = [_lookup(table, term.fold if folded else term.nfc, alt=term.alt,
+                     prefix=term.prefix or (plan.last_prefix and i == len(plan.terms) - 1))
              for i, term in enumerate(plan.terms)]
-    parts += [_quoted(fold(p) if folded else p) for p in plan.phrases]
+    parts += [_lookup(table, fold(p) if folded else p) for p in plan.phrases]
     if not parts:
         return None
     expression = ' AND '.join(parts)  # juxtaposition cannot precede a parenthesised group
     if plan.excludes:
-        expression = f'({expression}) NOT ({" OR ".join(_quoted(fold(e) if folded else e) for e in plan.excludes)})'
+        excluded = [_lookup(table, fold(e) if folded else e, excluded=True) for e in plan.excludes]
+        expression = f'({expression}) NOT ({" OR ".join(excluded)})'
     return _restrict(expression, table, columns)
 
 

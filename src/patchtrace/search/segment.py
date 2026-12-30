@@ -38,13 +38,16 @@ from patchtrace.search.normalize import (
     code_copies,
     sanitize_bounded,
     sanitize_text,
+    shown_code,
+    shown_copy,
     text_copies,
 )
+from patchtrace.search.query import TABLE_COLUMNS
 
 # 2: a segment records which text was cut or not read (`gaps`). 3: a word after a tab, a carriage return or a
 # written escape of one is indexed as a word. 4: and after any other control character. 5: other readings of a
-# text have a column of their own
-BUILDER_VERSION = 5
+# text have a column of their own. 6: and so has the text as a result shows it
+BUILDER_VERSION = 6
 NORM_VERSION = 1
 CODE_CHARS = 2 * MIB  # decompiled body cap per function (section 7 'Index sources')
 SUBJECT_CHARS, DISPLAY_CHARS, EXTRA_CHARS, GAP_CHARS = 64, 200, 4096, 160
@@ -59,9 +62,9 @@ _DDL = {
     'doc_value_sha': 'CREATE INDEX doc_value_sha ON doc(value_sha)',
     'fts_name': "CREATE VIRTUAL TABLE fts_name USING fts5(raw, words, tokenize='unicode61 remove_diacritics 2')",
     'tri_name': "CREATE VIRTUAL TABLE tri_name USING fts5(name, tokenize='trigram', detail=full)",
-    'fts_code': ("CREATE VIRTUAL TABLE fts_code USING fts5(body, copies, idents, "
+    'fts_code': ("CREATE VIRTUAL TABLE fts_code USING fts5(body, copies, shown, idents, "
                  "tokenize='unicode61', detail=full)"),
-    'fts_text': ("CREATE VIRTUAL TABLE fts_text USING fts5(title, body, copies, "
+    'fts_text': ("CREATE VIRTUAL TABLE fts_text USING fts5(title, body, copies, shown, "
                  "tokenize='unicode61', detail=full)"),
 }
 _FTS_TABLES = ('fts_name', 'tri_name', 'fts_code', 'fts_text')
@@ -216,11 +219,12 @@ def _rows(chunk: tuple[SegmentDoc, ...], first_id: int, sets: tuple[str, ...],
         if doc.code_body is not None:
             body = _clean_field(doc.code_body, CODE_CHARS)
             lost |= add('fts_code', doc_id, body, _copies(code_copies(body[0])),
-                        _clean_field(doc.code_idents, field))
+                        _copies(shown_code(body[0])), _clean_field(doc.code_idents, field))
         if doc.text_title is not None:
             title, body = _clean_field(doc.text_title, field), _clean_field(doc.text_body, field)
             lost |= add('fts_text', doc_id, title, body,
-                        _copies([*text_copies(title[0]), *text_copies(body[0])]))
+                        _copies([*text_copies(title[0]), *text_copies(body[0])]),
+                        _copies([*shown_copy(title[0]), *shown_copy(body[0])]))
         cut += lost
     return rows, cut
 
@@ -248,12 +252,10 @@ def _create_schema(db: sqlite3.Connection, table_sets: tuple[str, ...]) -> None:
 def _insert(db: sqlite3.Connection, rows: dict[str, list]) -> None:
     db.executemany('INSERT INTO doc(id, kind, side, subject, display, extra, ref, rva, flags, value_sha) '
                    'VALUES (?,?,?,?,?,?,?,?,?,?)', rows['doc'])
-    columns = {'fts_name': 'raw, words', 'tri_name': 'name', 'fts_code': 'body, copies, idents',
-               'fts_text': 'title, body, copies'}
     for table, values in rows.items():
         if table != 'doc' and values:
             marks = ','.join('?' * (len(values[0]) - 1))
-            db.executemany(f'INSERT INTO {table}(rowid, {columns[table]}) VALUES (?,{marks})', values)
+            db.executemany(f'INSERT INTO {table}(rowid, {", ".join(TABLE_COLUMNS[table])}) VALUES (?,{marks})', values)
 
 
 def _write_meta(db: sqlite3.Connection, info: dict[str, str]) -> None:

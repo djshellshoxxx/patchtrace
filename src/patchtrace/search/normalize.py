@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 
 from patchtrace.search.errors import SearchError
 
@@ -19,11 +20,15 @@ _ESCAPES = {'\n': '\\n', '\t': '\\t', '\r': '\\r'}
 # run is unambiguous. A newline kept by `multiline` stays itself.
 _MARK = '\x1f'
 _DIGIT = 0x0e  # the hex digits 0..15 of a code point are the characters 0x0e..0x1d
-_MARKED = re.compile('\x1f([\x0e-\x1d]+)\x1f')
+_MARKED = re.compile('\x1f([\x0e-\x1d]*)\x1f')
+_GAP = _MARK * 2  # a run without digits: a gap between words that a result does not show
 # An escape that is written as such in the text (FLOSS display values, string literals in decompiled code).
 _WRITTEN = re.compile(r'\\(?:[ntr]|x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})')
-# Between two copies of one text (`text_copies`, `code_copies`): a token of a private-use character. Indexed
-# text and queries never hold one, so no phrase crosses it, and `hit_part` cuts a snippet there.
+_TYPED = re.compile(_WRITTEN.pattern + r'|\\[xuU][0-9a-f]*$')  # the last one may be typed in part
+_CODE = re.compile(r'\b(?:x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})\b')
+_ESCAPE_WORD = '\ue001'  # stands for the backslash of an escape in `shown_copy`; no other text holds this character
+# Between two copies of one text (`text_copies`, `shown_copy`): a token of a private-use character.
+# Indexed text and queries never hold one, so no phrase crosses it, and `hit_part` cuts a snippet there.
 COPY_BREAK = '\x1e\ue000\x1e'
 _BREAK = re.compile('[\x1e\ue000]+')
 _AUTO_NAME = re.compile(r'(?:thunk_)?(?:FUN|LAB|DAT|PTR|SUB|sub|loc|off|unk)_[0-9a-fA-F]{4,}')
@@ -80,12 +85,14 @@ def _mark(code: int) -> str:
 
 
 def _unmark(match: re.Match[str]) -> str:
+    if not match[1]:
+        return ''
     code = int(''.join(f'{ord(char) - _DIGIT:x}' for char in match[1]), 16)
     return sanitize_text(chr(code), 16) if code <= 0x10FFFF else match[0]
 
 
 def restore_separators(text: str) -> str:
-    return _MARKED.sub(_unmark, text)
+    return _MARKED.sub(_unmark, text).replace(_ESCAPE_WORD, '\\')
 
 
 def _written_mark(match: re.Match[str]) -> str:
@@ -99,23 +106,51 @@ def _as_words(text: str) -> str:
     return _WRITTEN.sub(_written_mark, text) if '\\' in text else text
 
 
+def _by_line(text: str, readings: Callable[[str], list[str]]) -> list[str]:
+    """Copies of only the lines that a reading changes, marked as cut from more text: code is long."""
+    lines = text.split('\n') if '\\' in text else []
+    return [('…' if i else '') + copy.strip(' ') + ('…' if i < len(lines) - 1 else '')
+            for i, line in enumerate(lines) for copy in readings(line)]
+
+
 def text_copies(text: str) -> list[str]:
-    '''Other readings of a sanitised string or note, each a whole copy where it differs from `text`: as a
-    result shows it, so that shown text is found as it stands, and with each written escape as a separator, so
-    that the word after it is found. They stand beside the text, never in place of it: `C:\new` is a path.'''
-    shown = restore_separators(text).replace('\n', '\\n')
-    return [copy for copy in (shown, _as_words(text)) if copy != text]
+    r'''A sanitised string or note with each written escape as a separator, where that differs, so that the word
+    after one is found. The copy stands beside the text, never in place of it: `C:\new` is a path.'''
+    copy = _as_words(text)
+    return [copy] if copy != text else []
 
 
 def code_copies(text: str) -> list[str]:
-    '''`text_copies` for code, which is long: only the lines that hold a written escape are copied for their
-    words, marked as cut from more text. A line break stays itself: a result shows it as a space.'''
-    shown, lines = restore_separators(text), text.split('\n') if '\\' in text else []
-    copies = [shown] if shown != text else []
-    for i, line in enumerate(lines):
-        if (copy := _as_words(line)) != line:
-            copies.append(('…' if i else '') + copy.strip(' ') + ('…' if i < len(lines) - 1 else ''))
-    return copies
+    return _by_line(text, text_copies)
+
+
+def _as_shown(text: str) -> list[str]:
+    shown = restore_separators(text)
+    copy = _WRITTEN.sub(_escape_word, shown)
+    return [copy] if copy != shown else []
+
+
+def shown_copy(text: str) -> list[str]:
+    r'''A string or note as a result shows it, where that holds an escape, so that what is copied from a result is
+    found. Each escape is a word of its own that only `typed_as_shown` makes: `\nopen` does not hold `nopen`.'''
+    return _as_shown(text.replace('\n', '\\n'))
+
+
+def shown_code(text: str) -> list[str]:
+    """`shown_copy` for code, where a result shows a line break as a space: only the lines with an escape are
+    copied, unless the code holds a control character itself."""
+    return _as_shown(text) if _MARK in text else _by_line(text, _as_shown)
+
+
+def _escape_word(match: re.Match[str]) -> str:
+    return _GAP + _ESCAPE_WORD + match[0].removeprefix('\\') + _GAP
+
+
+def typed_as_shown(text: str) -> str | None:
+    """Query text for the column of `shown_copy`; None when it holds nothing that a result writes for a control
+    character: an escape or, without any, the code alone (`x1b`)."""
+    typed = (_TYPED if '\\' in text else _CODE).sub(_escape_word, text)
+    return typed if typed != text else None
 
 
 def hit_part(snippet: str) -> str:
