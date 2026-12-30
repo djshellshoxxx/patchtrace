@@ -8,11 +8,12 @@ from functools import cached_property
 from pathlib import Path
 
 from ..models import ComparisonProject
-from .contracts import GraphView, Pairing, Side
+from .contracts import GraphNode, GraphView, Pairing, Side
 from .contracts_delta import CallDelta, GraphLead
 from .delta import DeltaContext, compute_deltas, diff_types_by_match
 from .dot import render_dot
 from .export_json import GraphExport, default_name
+from .labels import split_count_suffix
 from .layout import Layout, layout_view
 from .leads import build_leads
 from .limits import GraphError
@@ -43,6 +44,11 @@ class GraphData:
         for entry in self.snapshot.data.entries:
             found.setdefault((entry.side, entry.match_id), entry)
         return found
+
+    @cached_property
+    def recorded(self) -> frozenset[tuple[Side, str]]:
+        """(side, name) of every stored record, with the name as a node shows it."""
+        return frozenset((entry.side, node_label(entry.label)) for entry in self.snapshot.data.entries)
 
 
 @dataclass(frozen=True)
@@ -99,6 +105,16 @@ def seed_entry(data: GraphData, match_id: str | None, side: Side) -> Entry | Non
 
 def in_change_set(data: GraphData, match_id: str | None) -> bool:
     return seed_entry(data, match_id, 'newer') is not None or seed_entry(data, match_id, 'older') is not None
+
+
+def why_no_focus(data: GraphData, node: GraphNode) -> PanelFlag | None:
+    """Why the view cannot be centred on a node; None when the node has a stored record of its own. The node of a name
+    that several functions have holds no record, also when some of them changed."""
+    if in_change_set(data, node.match_id):
+        return None
+    split = split_count_suffix(node.label)
+    names = {node.label, split[0]} if split else {node.label}
+    return 'shared-name' if any((node.side, name) in data.recorded for name in names) else 'not-in-set'
 
 
 def _no_entry(data: GraphData, spec: QuerySpec) -> PanelFlag:

@@ -63,6 +63,7 @@ from .view_model import (
     FOOTER,
     NEIGHBOUR_COLUMNS,
     NO_EDGE_TEXT,
+    REFUSED_FLAGS,
     ChangesRow,
     ChangesView,
     NeighbourRow,
@@ -504,7 +505,7 @@ class CallsController(ControllerBase):
         if data is None or seed is None:
             return
         spec = self._spec(seed)
-        self.flags -= {'not-in-set', 'newer-only', 'older-only', 'too-large', 'cancelled', *EMPTY_FLAGS}
+        self.flags -= {'newer-only', 'older-only', 'too-large', 'cancelled', *EMPTY_FLAGS, *REFUSED_FLAGS}
         self.loading = True
         self._render()
         self.tasks.submit('graph-query', lambda token, _report: pd.query(data, spec, token),
@@ -657,6 +658,13 @@ class CallsController(ControllerBase):
         if row is not None and found is not None:
             self._show_node_detail(row.node_id)
             self._refresh_edges(row.node_id)
+        self._selection_moved()
+
+    def _selection_moved(self) -> None:
+        """An answer of Focus here was about the neighbour that was selected before."""
+        if self.found is not None and self.flags & REFUSED_FLAGS:
+            self.flags -= REFUSED_FLAGS
+            self._render()
         self._enable()
 
     def _show_node_detail(self, node_id: str) -> None:
@@ -667,12 +675,13 @@ class CallsController(ControllerBase):
             self.panel.detail.setPlainText(copy_text(node_detail(node, partner_, found.view)))
 
     def _tree_selected(self) -> None:
-        self._enable()
+        self._selection_moved()
 
     def _canvas_focused(self, node_id: str) -> None:
         row = self.panel.neighbours.table_model.view_row_of(node_id)
         if row >= 0:
             self.panel.neighbours.selectRow(row)
+        self._selection_moved()  # the centre has no row
 
     def _selected_node_id(self) -> str | None:
         tabs = self.panel.tabs.currentIndex()
@@ -735,8 +744,12 @@ class CallsController(ControllerBase):
         """Re-seed on the selected neighbour when it has a stored record; otherwise say why not."""
         found, node_id = self.found, self._selected_node_id()
         node = next((n for n in found.view.nodes if n.id == node_id), None) if found else None
-        if node is None or self.data is None or not pd.in_change_set(self.data, node.match_id):
-            self.flags.add('not-in-set')
+        if node is None or self.data is None:
+            return
+        self.flags -= REFUSED_FLAGS
+        if (refused := pd.why_no_focus(self.data, node)) is not None:
+            self.flags.add(refused)
+        if refused is not None or node.match_id == self.seed:
             return self._render()
         self._set_seed(node.match_id, remember=True)
 

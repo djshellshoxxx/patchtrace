@@ -52,6 +52,8 @@ STATE_TEXT: dict[str, str] = {
             f'{MAX_CLAIMS:,} entries, older side first, and this project has more.'),
     'E20': 'The selected entry has a function in the newer build only. Set Side to Newer to see its stored calls.',
     'E21': 'The selected entry has a function in the older build only. Set Side to Older to see its stored calls.',
+    'E22': ('Several functions can have this name, and the stored call lists do not say which one is meant, so it '
+            'cannot be the centre of the view. Select one of them in the main window instead.'),
 }
 NARROW_ADVICE = 'Narrow the depth or choose another focus.'
 PROJECT_CAP_TEXT = f'The call graph stops at {MAX_CLAIMS:,} call-list entries, and this project has more.'
@@ -74,11 +76,13 @@ DELTA_STATE_TEXT = {'compared': 'Compared', 'one-sided': 'Listed on one side onl
 ADDED, REMOVED = frozenset({'added-call', 'call-to-new-function'}), frozenset({'removed-call', 'callee-deleted'})
 
 PanelFlag = Literal['no-project', 'no-comparison', 'loading', 'cancelled', 'failed', 'stale', 'not-in-set',
-                    'newer-only', 'older-only', 'no-lists', 'all-hidden', 'no-callers', 'no-callees', 'not-tied', 'not-read', 'too-large',
+                    'shared-name', 'newer-only', 'older-only', 'no-lists', 'all-hidden', 'no-callers', 'no-callees', 'not-tied', 'not-read', 'too-large',
                     'capped', 'raw-missing', 'raw-absent', 'no-instruction-data']
 # Why a finished query has no neighbour to show; at most one is set.
 EMPTY_FLAGS: frozenset[PanelFlag] = frozenset(
     {'no-lists', 'all-hidden', 'no-callers', 'no-callees', 'not-tied', 'not-read'})
+# Why the view was not centred on the selected neighbour; the answer is about that neighbour only.
+REFUSED_FLAGS: frozenset[PanelFlag] = frozenset({'not-in-set', 'shared-name'})
 
 
 @dataclass(frozen=True)
@@ -100,7 +104,7 @@ class PanelState:
 # First flag present wins as the headline; the rest are appended as notes in this order.
 _HEADLINES: tuple[tuple[PanelFlag, str], ...] = (
     ('no-project', 'E0'), ('no-comparison', 'E1'), ('loading', 'E2'), ('cancelled', 'E8'), ('failed', 'E9'),
-    ('stale', 'E10'), ('not-in-set', 'E4'), ('newer-only', 'E20'),
+    ('stale', 'E10'), ('not-in-set', 'E4'), ('shared-name', 'E22'), ('newer-only', 'E20'),
     ('older-only', 'E21'), ('no-lists', 'E5'), ('all-hidden', 'E14'), ('no-callers', 'E15'),
     ('no-callees', 'E16'), ('not-tied', 'E17'), ('not-read', 'E19'), ('too-large', 'E11'), ('capped', 'E7'))
 _NOTES: tuple[tuple[PanelFlag, str], ...] = (('raw-missing', 'E6'), ('raw-absent', 'E13'),
