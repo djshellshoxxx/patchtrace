@@ -27,6 +27,7 @@ from patchtrace.unified.contracts import Delta, SideRef
 from patchtrace.unified.facts import irchannels
 from patchtrace.unified.ir import reader as ir_reader
 from patchtrace.unified.limits import DEFAULT_LIMITS
+from patchtrace.unified.pair_targets import Functions
 from patchtrace.unified.pair_text import DECOMPILED, DISASSEMBLY, RowCodeSource
 from patchtrace.unified.pipeline import UnifiedOptions
 from patchtrace.unified.read_model import (
@@ -1071,6 +1072,39 @@ def test_a_site_with_several_callees_is_counted_when_one_is_not_confirmed(publis
     channel = source(vm, row).disassembly
     assert marked(channel.pair) == [EDIT]
     assert channel.notes == (pair_text.NOT_CONFIRMED.format(count=1),) * count
+
+
+@pytest.mark.parametrize('call', ['call', 'tail_call'])
+@pytest.mark.parametrize(('second', 'count'), [((None, 'k.dll!Close'), 0), ((0x1a40, None), 1)],
+                         ids=['import', 'no-function'])
+def test_a_site_with_a_function_and_a_callee_of_another_kind_is_shown(publish, call, second, count):
+    """The two callees have no order of their own: one has no address, or its address no function."""
+    sides = []
+    for value in (1, 2):
+        site = function(0x1b00, [added(value), ('push', 'RSI'), (call, 0x1a00), ('ret',)], name='twice')
+        (at, target, key, kind), = site['calls']
+        sides.append({**site, 'calls': [[at, target, key, kind], [at, *second, kind]]})
+    vm, source = publish([('ret',)], [('ret',)], old_more=(legacy(), sides[0]), new_more=(legacy(), sides[1]))
+    channel = source(vm, row_named(vm, 'twice')).disassembly
+    assert marked(channel.pair) == [EDIT] and channel.notes == (pair_text.NOT_CONFIRMED.format(count=1),) * count
+
+
+def test_many_callees_at_many_sites_are_compared_in_time(publish, monkeypatch):
+    """Those that are known to be the same in both builds need no comparison with each other."""
+    places = [0x1a00 + 0x10 * number for number in range(40)]
+    more = [function(at, [('mov_ri', 'EAX', 0x100 + number), ('push', 'RBX'), ('pop', 'RBX'), ('ret',)],
+                     name=f'handler_{number}') for number, at in enumerate(places)]
+    sides = []
+    for value in (1, 2):
+        site = function(0x1d00, [added(value), ('push', 'RSI'), ('call', places[0]), ('ret',)], name='twice')
+        (at, _, key, kind), = site['calls']
+        sides.append({**site, 'calls': [[at, place, key, kind] for place in places]})
+    vm, source = publish([('ret',)], [('ret',)], old_more=(*more, sides[0]), new_more=(*more, sides[1]))
+    asked = []
+    same = Functions.same
+    monkeypatch.setattr(Functions, 'same', lambda *args, **more: asked.append(args) or same(*args, **more))
+    channel = source(vm, row_named(vm, 'twice')).disassembly
+    assert marked(channel.pair) == [EDIT] and channel.notes == () and len(asked) <= len(places)
 
 
 def test_a_call_of_nothing_known_is_not_counted_as_one_of_a_function(publish):

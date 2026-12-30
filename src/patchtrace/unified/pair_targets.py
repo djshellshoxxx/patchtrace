@@ -146,8 +146,12 @@ class Functions:
 
     def all_same(self, olds: Sequence[Value], news: Sequence[Value]) -> bool:
         """Whether each callee of one site, which can have several, is the same as one of the other site."""
-        return (all(any(self.same(old, new) for new in news) for old in olds)
-                and all(any(self.same(old, new) for old in olds) for new in news))
+        known = [{value: self.target(side, value) for value in values}
+                 for side, values in zip(_SIDES, (olds, news), strict=True)]
+        shared = {*known[0].values()} & {*known[1].values()} - {None}
+        rest = [[value for value, target in found.items() if target not in shared] for found in known]
+        return (all(any(self.same(old, new) for new in news) for old in rest[0])
+                and all(any(self.same(old, new) for old in olds) for new in rest[1]))
 
     def _is_replaced(self, target: Target | None, own: Value, side: str, other: Value) -> bool:
         """Whether `other` is something else than the `target` of `own` in the other build, although no row and

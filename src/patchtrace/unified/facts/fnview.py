@@ -60,7 +60,9 @@ class FnView:
         out: dict[int, list[Call]] = {}
         for call in self.calls:
             out.setdefault(call.site, []).append(call)
-        return {site: tuple(sorted(rows)) for site, rows in out.items()}
+        # Each callee has an address or an import key, and one site can have callees of both kinds.
+        return {site: tuple(sorted(rows, key=lambda call: (call.rva is None, call.rva or 0, call.key or '', call.kind)))
+                for site, rows in out.items()}
 
     @cached_property
     def _next_calls(self) -> dict[int, int | None]:
