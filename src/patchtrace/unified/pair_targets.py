@@ -121,9 +121,10 @@ class Functions:
     def same(self, old: Value, new: Value, *, listed: bool = False) -> bool | None:
         """Whether two references lead to one import or function, None when nothing shows it. They do not when
         both are known and differ, when something else stands in place of the one that is known, or when both
-        functions have a real name and the names differ. A name that one build does not have says nothing. The
-        same code at both places is no difference in itself, whatever its names, unless the facts have it
-        `listed` as two callees."""
+        functions have a real name and the names differ. A name that one build does not have says nothing, and
+        neither does one that both have: it is stored without its class and namespace, so several functions can
+        have it. The same code at both places is no difference in itself, whatever its names, unless the facts
+        have it `listed` as two callees."""
         if old is None or new is None:
             return None
         found = self.target('older', old), self.target('newer', new)
@@ -139,9 +140,9 @@ class Functions:
         names = [self.target_name(side, 'fn', end) for side, end in zip(_SIDES, ends, strict=True)]
         body = self._get('older', 'h0', ends[0])
         alike = body is not None and body == self._get('newer', 'h0', ends[1])
-        if None not in names and names[0] != names[1] and (listed or not alike):
-            return False
-        return True if not listed and (alike or None not in names and names[0] == names[1]) else None
+        if alike and not listed:
+            return True
+        return False if None not in names and names[0] != names[1] else None
 
     def _is_replaced(self, target: Target | None, own: Value, side: str, other: Value) -> bool:
         """Whether `other` is something else than the `target` of `own` in the other build, although no row and

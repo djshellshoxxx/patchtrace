@@ -847,6 +847,26 @@ def test_the_address_of_a_function_that_nothing_tells_apart_is_counted(publish, 
     assert channel.pair.hunks == () and channel.notes == (pair_text.NOT_CONFIRMED.format(count=1), pair_text.NOT_SHOWN_EQUAL)
 
 
+def named_run(build, at=0x1a00):
+    """A function with the short name that several functions have: the ProgramIR stores no class and no namespace."""
+    return build(at, 'run')
+
+
+@pytest.mark.parametrize('called', [False, True], ids=['address', 'address-and-call'])
+@pytest.mark.parametrize('second', [True, False], ids=['twice-in-each-build', 'twice-in-one-build'])
+def test_a_name_that_several_functions_have_does_not_make_two_of_them_the_same(publish, second, called):
+    """`Weak::run` gave way to `Strict::run` at its address. Another `run` keeps the name from pairing the two."""
+    other = function(0x1a40, [('mov_ri', 'EDX', 0x52), ('sub_ri', 'EDX', 8), ('ret',)], name='run')
+    old, new = ([*[('call', 0x1a00)] * called, *takes(added(value))] for value in (1, 2))
+    vm, source = publish(old, new, old_more=(named_run(legacy), other, HANDLER),
+                         new_more=(named_run(signed), *[named_run(legacy, 0x1a60)] * second, HANDLER))
+    assert 0x1a00 not in {*vm.function_pairs.newer_of, *vm.function_pairs.older_of}
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [EDIT]
+    assert channel.notes == (pair_text.NOT_CONFIRMED.format(count=1),
+                             *[pair_text.NOT_AT_A_LINE.format(classes='1 callee')] * called)
+
+
 def test_the_address_of_a_place_where_one_build_has_no_function_is_counted(publish):
     channel = pane_of(publish, takes(added(1)), takes(added(2)), old_more=(legacy(), HANDLER), new_more=(HANDLER,))
     assert marked(channel.pair) == [EDIT] and channel.notes == (pair_text.NOT_CONFIRMED.format(count=1),)
