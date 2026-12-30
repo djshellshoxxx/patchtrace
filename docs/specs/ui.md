@@ -142,7 +142,7 @@ The longest time without an answer is the save, as before. 10,000 function pairs
 
 ### Export dialog (2026-12-30)
 
-Opening the dialog took about 2.7 s at 10,000 pairs. It collected the report v2 sections on the window thread: both input files were read and parsed for the build facts, and hashed again to find the plan of the stored unified result, which was then resolved. Report v1, the default, uses none of it. Opening the dialog now reads nothing. When Report v2 is chosen, the window thread reads the rows of the project store and a worker reads the files: also the advisory facts and the stored pilot result, and it reconciles the stored engine sets ([SPEC-50](report-export-contract-v2.md), amendment A-16).
+Opening the dialog took about 2.7 s at 10,000 pairs. It collected the report v2 sections on the window thread: both input files were read and parsed for the build facts, and hashed again to find the plan of the stored unified result, which was then resolved. Report v1, the default, uses none of it. Opening the dialog now reads nothing for the sections. When Report v2 is chosen, the window thread reads the rows of the project store and a worker reads the files: also the advisory facts and the stored pilot result, and it reconciles the stored engine sets ([SPEC-50](report-export-contract-v2.md), amendment A-16).
 
 10,000 function pairs with a stored unified result, from the Export action until the dialog is painted, on the same machine (load about 5), old and new code:
 
