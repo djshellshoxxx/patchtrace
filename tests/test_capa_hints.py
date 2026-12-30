@@ -199,3 +199,11 @@ def test_rules_dir_inventory_is_complete_and_cli_exit_codes(tmp_path, capsys):
     empty.mkdir()
     assert inventory_tool.main(['--rules-dir', str(empty), '--capa-version', '9.4.0']) == 3
     assert inventory_tool.main(['--from-results', str(tmp_path / 'missing.json'), '--capa-version', '9.4.0']) == 2
+
+
+def test_more_joined_capabilities_than_a_context_holds_are_cut_and_said_so(api_changes):
+    log = next(c for c in api_changes if c.rule_id == 'write file on Windows')
+    rows = [log.model_copy(update={'rule_id': f'custom file rule {i:02}'}) for i in range(65)]
+    (context,) = capability_context(hypotheses_of('CWE-73'), rows)
+    assert [o.rule_id for o in context.observations] == [f'custom file rule {i:02}' for i in range(64)]
+    assert any('first 64 of 65' in text for text in context.limitations)

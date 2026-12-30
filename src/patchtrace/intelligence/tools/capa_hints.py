@@ -27,6 +27,7 @@ LIMITATIONS = ('Context only: capa rules describe behaviours, not weaknesses, an
                'The capability-to-weakness hint table is unvalidated.',
                'A missing capability change says nothing about the hypothesis.')
 DEFAULT_LINEAGE = ('D_capa_rules',)
+MAX_OBSERVATIONS = 64
 _JOINABLE = ('gained', 'lost')
 
 
@@ -66,7 +67,7 @@ class MechanismContext(_Strict):
     hypothesis_id: str = Field(min_length=64, max_length=64)
     rule_id: str = Field(pattern=r'^R-[A-Z0-9-]{1,40}$')   # the hypothesis rule, not a capa rule
     group_id: str = Field(max_length=160)
-    observations: tuple[ContextObservation, ...] = Field(min_length=1, max_length=64)
+    observations: tuple[ContextObservation, ...] = Field(min_length=1, max_length=MAX_OBSERVATIONS)
     api_hint_hits: tuple[str, ...] = Field(default=(), max_length=64)
     hint_ids: tuple[str, ...] = Field(default=(), max_length=16)
     support: Literal['context'] = 'context'
@@ -117,12 +118,18 @@ def capability_context(hypotheses: HypothesisSet, observations: Iterable[PairCha
                 grouped.setdefault(row.group_id, []).append((row, hits, ids))
         for group_id, found in grouped.items():
             found.sort(key=lambda item: (item[0].namespace or '', item[0].rule_id, item[0].scope, item[0].change))
+            limitations = LIMITATIONS
+            if len(found) > MAX_OBSERVATIONS:
+                limitations += (f'Only the first {MAX_OBSERVATIONS} of {len(found)} joined capability changes of this '
+                                'pair are listed.',)
+                found = found[:MAX_OBSERVATIONS]
             contexts.append(MechanismContext(
                 hypothesis_id=hypothesis.hypothesis_id, rule_id=hypothesis.rule_id, group_id=group_id,
                 observations=tuple(ContextObservation(
                     observation_key=row.observation_key, rule_id=row.rule_id, namespace=row.namespace,
                     scope=row.scope, change=row.change) for row, _, _ in found),
                 api_hint_hits=tuple(sorted({hit for _, hits, _ in found for hit in hits})),
-                hint_ids=tuple(sorted({hint for _, _, ids in found for hint in ids})), lineage=lineage))
+                hint_ids=tuple(sorted({hint for _, _, ids in found for hint in ids})), lineage=lineage,
+                limitations=limitations))
     contexts.sort(key=lambda c: (c.rule_id, c.group_id, c.hypothesis_id))
     return tuple(contexts)
