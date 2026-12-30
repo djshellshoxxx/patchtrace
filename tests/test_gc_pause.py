@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import gc
+import weakref
 
 import pytest
 
-from patchtrace import persistence
+from patchtrace import gc_pause, persistence
+from patchtrace.gc_pause import gc_paused
 from patchtrace.service import ProjectService
 
 
@@ -37,3 +39,59 @@ def test_a_save_pauses_the_collector_and_leaves_it_as_it_was(tmp_path, monkeypat
                 with pytest.raises(failure):
                     service.store.save(service.project)
         assert seen == [False] and gc.isenabled() is collector
+
+
+# ---- what the work leaves behind ------------------------------------------------------------------------------------
+
+class Node:
+    """A tracked object that can be part of a cycle."""
+
+
+@pytest.fixture
+def thawed(monkeypatch):
+    """The objects of the collected suite are frozen (conftest), and the pause leaves frozen objects alone."""
+    monkeypatch.setattr(gc_pause, 'IMMORTAL', gc.get_freeze_count() + 100_000)
+    before = gc.isenabled()
+    gc.enable()
+    yield
+    gc.collect()
+    gc.freeze()
+    (gc.enable if before else gc.disable)()
+
+
+def test_the_objects_of_the_work_are_not_walked_when_it_ends(thawed):
+    """300,000 records set off three collections in a row, 1 to 2 s in a window with a project of 10,000 pairs."""
+    walked = []
+
+    def note(phase, info):
+        if phase == 'stop':
+            walked.append(info['generation'])
+    gc.callbacks.append(note)
+    try:
+        with gc_paused():
+            held = [Node() for _ in range(50_000)]
+        after = [Node() for _ in range(gc.get_threshold()[0] - 100)]
+    finally:
+        gc.callbacks.remove(note)
+    assert walked == [] and len(held) == 50_000 and after
+    oldest = {id(item) for item in gc.get_objects(generation=2) if type(item) is Node}
+    assert {id(item) for item in held} <= oldest
+
+
+def test_a_cycle_that_the_work_left_is_collected_later(thawed):
+    with gc_paused():
+        first, second = Node(), Node()
+        first.other, second.other = second, first
+        gone = weakref.ref(first)
+        del first, second
+    assert gone() is not None
+    gc.collect()
+    assert gone() is None
+
+
+def test_objects_that_somebody_froze_stay_frozen():
+    assert gc.get_freeze_count() > gc_pause.IMMORTAL  # the suite's own
+    before = gc.get_freeze_count()
+    with gc_paused():
+        pass
+    assert gc.get_freeze_count() == before
