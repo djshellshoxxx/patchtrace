@@ -15,6 +15,8 @@ Read the direction of each edge: a caller calls the function, and a callee is ca
 
 Call lists hold names, not addresses. When several functions can have one name and the lists do not say which one is called, the output marks the name with `(ambiguous name)`, and `graph delta` reports the call as `cannot-determine`.
 
+`graph paths` lists the shortest observed paths first: at most 5 (`--max-paths` sets a smaller number), and none of more than 12 calls. When more paths exist, the first line says `more exist`. When the shortest observed path has more than 12 calls, the answer gives its length, lists no path and is partial (exit 3). `Not found` is not proof that no path exists.
+
 Desktop equivalent: the [Calls panel](24-call-graph-panel.md).
 
 Sources: `src/patchtrace/callgraph/cli.py`, `src/patchtrace/cli_commands/graph.py`, top-level `patchtrace --help`.

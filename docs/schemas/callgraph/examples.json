@@ -782,7 +782,8 @@
           "n-callee": "ntoskrnl.exe::ProbeForRead",
           "n-caller": "FUN_140001640"
         },
-        "note": "Observed path of at most 1 calls; calls outside the stored lists are not seen.",
+        "more_paths": false,
+        "note": "The shortest observed path has 1 call; calls outside the stored lists are not seen.",
         "paths": [
           [
             "n-caller",

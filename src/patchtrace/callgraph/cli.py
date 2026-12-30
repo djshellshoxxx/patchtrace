@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
-from .limits import GraphError
+from .limits import MAX_PATH_LENGTH, MAX_PATHS, GraphError
 from .text import one_line
 
 VERBS = ('neighbours', 'delta', 'leads', 'paths', 'export', 'series')
@@ -55,12 +55,15 @@ def register(sub, common, handlers) -> None:
     leads = common(actions.add_parser('leads', help='ordinal graph signals per changed function'))
     leads.add_argument('project', type=Path)
     leads.add_argument('--limit', type=_int_range(1, 100_000), default=50)
-    paths = common(actions.add_parser('paths', help='observed call paths over the stored call lists'))
+    paths = common(actions.add_parser('paths', help='observed call paths over the stored call lists', description=(
+        f'Observed call paths over the stored call lists, shortest first. A path of more than {MAX_PATH_LENGTH} calls is '
+        'not listed. When the shortest path is longer than that, the answer is partial (exit 3) and names its length.')))
     paths.add_argument('project', type=Path)
     paths.add_argument('--from', dest='source', required=True, metavar='FUNCTION')
     paths.add_argument('--to', dest='target', required=True, metavar='API|FUNCTION')
     paths.add_argument('--side', choices=('older', 'newer'), default='newer')
-    paths.add_argument('--max-paths', type=_int_range(1, 5), default=5)
+    paths.add_argument('--max-paths', type=_int_range(1, MAX_PATHS), default=MAX_PATHS, metavar='N',
+                       help=f'list at most N paths, 1 to {MAX_PATHS} (default {MAX_PATHS}); the answer says when more exist')
     export = common(actions.add_parser('export', help='write one match neighbourhood as DOT or JSON'))
     export.add_argument('project', type=Path)
     export.add_argument('--match', required=True, metavar='ID')
@@ -216,20 +219,23 @@ def _paths(args, cancel) -> int:
     if not targets:
         raise GraphError('PT-GRAPH-INPUT', 'function-not-indexed: no function or import has that name in the '
                          'stored call lists')
-    results = []
-    for target in targets:
-        found = find_paths(analysis.snapshot, args.side, source, target, cancel.is_set)
-        results.append(found.model_copy(update={'paths': found.paths[:args.max_paths]}))
-    count = sum(len(r.paths) for r in results)
-    lines, graph = [f'{count} observed paths'], analysis.snapshot.side(args.side)
+    results = [find_paths(analysis.snapshot, args.side, source, target, cancel.is_set, max_paths=args.max_paths)
+               for target in targets]
+    count, cut, partial = (sum(len(r.paths) for r in results), any(r.more_paths for r in results),
+                           any(r.truncated for r in results))
+    title = f'{count} observed path' + ('' if count == 1 else 's')
+    if cut:
+        title = f'{"First " if len(results) == 1 else ""}{title}; more exist'
+    elif partial and not count:
+        title = 'No path listed'
+    lines, graph = [title], analysis.snapshot.side(args.side)
 
     def names(node_id: str) -> str:
         return _name(graph.nodes[graph.index[node_id]])
     for result in results:
         lines += [f'  {" -> ".join(names(n) for n in path)}' for path in result.paths]
         lines.append(f'  {result.note}')
-    return _finish(args, any(r.truncated for r in results), {'results': _dump(results)}, [NOTE], '\n'.join(lines),
-                 empty=count == 0)
+    return _finish(args, partial, {'results': _dump(results)}, [NOTE], '\n'.join(lines), empty=count == 0)
 
 
 def _export(args, cancel) -> int:

@@ -24,6 +24,11 @@
       "title": "Labels",
       "type": "object"
     },
+    "more_paths": {
+      "default": false,
+      "title": "More Paths",
+      "type": "boolean"
+    },
     "note": {
       "title": "Note",
       "type": "string"

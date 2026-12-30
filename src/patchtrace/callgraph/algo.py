@@ -25,6 +25,8 @@ class Reach(NamedTuple):
 class PathsResult(NamedTuple):
     paths: tuple[tuple[int, ...], ...]
     truncated: bool  # visit budget exhausted: more paths may exist
+    shortest: int | None = None  # calls on a shortest path, also when it is longer than `max_length`
+    more_paths: bool = False  # at least one path more than `max_paths` was found
 
 
 class _Traversal(Protocol):
@@ -253,21 +255,23 @@ def simple_paths(
     allowed: Set[int] | None = None,
 ) -> PathsResult:
     """Up to `max_paths` simple forward paths, shortest first (ties in ascending node order),
-    each of at most `max_length` edges. All three phases share `budget` adjacency examinations.
+    each of at most `max_length` edges. All three phases share `budget` adjacency examinations. The search continues to
+    one path more than `max_paths`, so that a cut list is known to be cut.
     `allowed` restricts intermediate nodes; endpoints remain eligible. No graph or row is copied."""
     walk = _PathGraph(g, src, dst, budget, allowed, cancel)
     found: list[tuple[int, ...]] = []
     witness: list[tuple[int, ...]] = []
+    shortest: int | None = None
     _tick(0, cancel)
     try:
-        if _shortest(walk, src, dst, witness=witness, max_length=max_length) < 0:
-            return PathsResult((), False)
+        distance = _shortest(walk, src, dst, witness=witness, max_length=max_length)
+        shortest = distance if distance >= 0 else None
         if src == dst:
-            return PathsResult(((src,),), False)
+            return PathsResult(((src,),), False, shortest)
+        if shortest is None or shortest > max_length:
+            return PathsResult((), False, shortest)
         to_dst = reach(walk, [dst], 'in', max_depth=max_length).distances
-        if src not in to_dst:
-            return PathsResult((), False)
-        for length in range(to_dst[src], max_length + 1):
+        for length in range(shortest, max_length + 1):
             path = [src]
             on_path = {src}
             iters = [walk.successors(src)]
@@ -279,9 +283,9 @@ def simple_paths(
                     if w == dst:
                         if depth != length:
                             continue
-                        found.append((*path, w))
                         if len(found) >= max_paths:
-                            return PathsResult(tuple(found), False)
+                            return PathsResult(tuple(found), False, shortest, True)
+                        found.append((*path, w))
                         continue
                     if to_dst.get(w, length + 1) <= length - depth:
                         path.append(w)
@@ -292,5 +296,5 @@ def simple_paths(
                     iters.pop()
                     on_path.discard(path.pop())
     except _PathBudgetExhausted:
-        return PathsResult(tuple(found or witness), True)
-    return PathsResult(tuple(found), False)
+        return PathsResult(tuple(found or witness), True, shortest)
+    return PathsResult(tuple(found), False, shortest)
