@@ -729,6 +729,16 @@ def test_the_sentence_behind_a_hidden_value_and_an_escaped_line_break_stays(valu
         assert _redact(text, strict=True).removesuffix('"}') == f'{{"m":"login with {kept}[REDACTED]{MARKER}'
 
 
+@pytest.mark.parametrize('times', [0, 1, 2], ids=['plain', 'escaped-once', 'escaped-twice'])
+@pytest.mark.parametrize('key', [r'HKLM\Qx', r'BUILTIN\Qx', r'\Driver\Qx', r'\Registry\Machine\Qx', r'\BaseNamedObjects\Qx'])
+def test_a_path_that_is_joined_to_a_key_behind_a_value_goes_as_a_whole(key, times):
+    for line in ('\n', '.\n', ';'):
+        for path in (r'C:\Qann Qmary\x', r'%TEMP%\Qann Qmary\x', r'\\Qsrv\Qann Qmary\x'):
+            for strict in (False, True):
+                shown = _redact(escaped(f'password=x1{line}{key}={path} now', times), strict=strict)
+                assert not leaks(shown), shown
+
+
 @pytest.mark.parametrize('sentence', [
     # A row of dashes, a number, a mark behind a dash.
     '---\nCheck the read/write access', '---', '-', '-----------\n| a | the and/or b |',

@@ -231,7 +231,7 @@ _SPACE, _GOES_ON = re.compile(r'\s'), re.compile(r'[\w\\/~]|\.{1,2}[\\/]')  # be
 _WORD = re.compile(rf'''(?:[^ \t<>"'{_LINE}]|(?<![\\/])')*+''')
 _SLASH_WORD = re.compile(rf'''(?:\\[ ](?=\S)|[^ \t<>"'{_LINE}]|(?<![\\/])')*+''')
 _NAME_IN_QUOTES = re.compile(_QUOTED)
-_AMBIGUOUS = re.compile(rf'(?i){_REGISTRY}|(?<=[\\/]){_QUOTED}')
+_AMBIGUOUS = re.compile(rf'(?i){_REGISTRY}|\\{_OBJECT}\\|(?<=[\\/]){_QUOTED}')
 
 
 @cache
