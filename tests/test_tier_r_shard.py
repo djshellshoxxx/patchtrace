@@ -484,6 +484,24 @@ def test_workflow_bounds_the_shard_by_the_job_time_that_is_left():
         assert 0 <= (cap - reserve) * 60 - 600 - int(elapsed) <= 5
 
 
+def test_the_two_nightly_runs_do_not_cancel_each_other():
+    """Scheduled runs start late and wait for runners, so the smoke run may still be at work when the noise run
+    comes. A newer run may cancel only one of the same schedule."""
+    yaml = pytest.importorskip('yaml')
+    doc = yaml.safe_load(WORKFLOW.read_text(encoding='utf-8'))
+    crons = [entry['cron'] for entry in doc[True]['schedule']]
+
+    def group(event, schedule, ref):
+        values = {'github.workflow': doc['name'], 'github.event_name': event, 'github.event.schedule': schedule,
+                  'github.ref': ref}
+        return re.sub(r'\$\{\{ (\S+) \}\}', lambda name: values[name[1]], doc['concurrency']['group'])
+
+    main = 'refs/heads/main'
+    assert len({group('schedule', cron, main) for cron in crons}) == len(crons) == 2
+    assert group('push', '', main) not in {group('schedule', cron, main) for cron in crons}
+    assert group('pull_request', '', 'refs/pull/1/merge') != group('pull_request', '', 'refs/pull/2/merge')
+
+
 def test_cli_merge_missing_shard_exit_code(tree, tmp_path):
     plan, out = shard_dir(tree, tmp_path)
     next(iter(sorted(out.glob('shard-*.json')))).unlink()
