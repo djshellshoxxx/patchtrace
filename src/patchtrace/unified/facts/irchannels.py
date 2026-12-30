@@ -21,7 +21,7 @@ from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
 from . import severity
 from .align import align
 from .datamap import MAPPED, Section, TargetMap, Voter
-from .eh import eh_state, uncovered_state
+from .eh import eh_evidence, uncovered_state
 from .fnview import FnView, load_view
 from .layout import compare_cfg, positional_cfg_equal
 from .operands import CallTarget, Consistency, DeltaInfo, operand_deltas, short
@@ -358,9 +358,10 @@ class IrFacts:
         states['C3'] = _cfg_filter(old, new, table_old, table_new, fo, fn)
         states['C5'] = _constants_equal(old, new)
         deltas.sort(key=lambda item: severity(item[0]))
-        eh = eh_state(old, new, self.targets, voter, unreadable=any(self.unreadable), same_body=same_body)
+        eh, eh_reasons = eh_evidence(old, new, self.targets, voter, unreadable=any(self.unreadable),
+                                     same_body=same_body)
         limits_hit = (*(('align-cap',) if alignment.capped else ()), *sorted(self.targets.limits_hit),
-                      *uncovered_slugs)
+                      *uncovered_slugs, *eh_reasons)
         counts_differ = any(table_old.get(c, fo) != table_new.get(c, fn) for c in ('n_bb', 'n_edge'))
         return IrPair(states, tuple(deltas), cons.as_tuple(), eh, positional_cfg_equal(old, new), cfg.layout_ok,
                       unlocated, (tuple(only_old), tuple(only_new)), limits_hit, flags, counts_differ,

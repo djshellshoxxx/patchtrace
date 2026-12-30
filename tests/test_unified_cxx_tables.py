@@ -41,6 +41,7 @@ from patchtrace.unified.ir.cxxeh import Unread
 from patchtrace.unified.ir.pe_tables import read_pe_tables
 from patchtrace.unified.limits import UnifiedError
 from patchtrace.unified.read_model import is_collapsed
+from patchtrace.unified.read_text import EH_REASON_TEXT
 
 FORMS = pytest.mark.parametrize('form', [3, 4])
 
@@ -71,9 +72,11 @@ def assert_changed(r) -> None:
 
 
 def assert_open(r) -> None:
-    """No proof, and no claim that the exception data changed."""
+    """No proof, and no claim that the exception data changed. The row says why."""
     assert (r.facts.eh, r.facts.proof) == ('unavailable', None) and 'eh' not in r.row.change_classes
     assert not is_collapsed(r.row.decision, r.row.materiality, r.facts.proof)
+    reasons = [text for slug, text in EH_REASON_TEXT.items() if slug in r.facts.limits_hit]
+    assert reasons and all(text in r.limits for text in ('It is not known whether the exception', *reasons))
 
 
 def pair(tmp_path, old, new, *, older: dict | None = None, newer: dict | None = None, **both):
