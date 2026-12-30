@@ -118,14 +118,16 @@ def test_the_calls_of_other_wrappers_beside_the_switched_one_are_not_called_chan
     assert found == [[('callee', 'text', 'name')], [], [], [], []]
 
 
-def test_a_wrapper_that_is_still_called_is_not_called_removed(said):
+@pytest.mark.parametrize('kept', [True, False], ids=['kept', 'dropped'])
+def test_a_wrapper_that_is_still_called_is_not_called_removed(said, kept):
     """`plain` has other code, so nothing is open about it: the wrapper that it replaced is the one that is gone. The
-    row of `real` maps nothing here, because the compiler put it behind `copy`."""
+    row of `real` maps nothing here, because the compiler put it behind `copy`, but it is a better sign than none:
+    also when the newer build has no wrapper any more that names what `text` did."""
     users = [['name'], ['copy'], ['copy'], ['real'], ['real']]
-    order = [FOUR[0], FOUR[2], FOUR[1], FOUR[3], PLAIN]
+    order = [*([FOUR[0]] if kept else ()), FOUR[2], FOUR[1], FOUR[3], PLAIN]
     found, pairs = said(image([['text', 'real'], *users], [*FOUR[:2], FOUR[3], FOUR[2], PLAIN]),
                         image([['plain', 'real'], *users], order, MOVED))
-    assert pairs == {name: name for name in ('text', 'name', 'copy', 'real', 'plain')}
+    assert pairs == {name: name for name in ('text', 'name', 'copy', 'real', 'plain') if kept or name != 'text'}
     assert found == [[('callee', 'text', 'plain')], [], [], [], [], []]
 
 

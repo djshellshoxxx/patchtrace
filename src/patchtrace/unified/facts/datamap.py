@@ -706,6 +706,10 @@ class TargetMap:
                        for row in self._rows(x, y))
                    for x, y in self.stands_for(t, u))
 
+    def has_row(self, t: int, u: int, voter: Voter | None) -> bool:
+        """A matched row pairs the two, whatever it is worth, and it does not rest on a call of `voter` alone."""
+        return self.pair_old.get(t) == u and (voter is None or self._resting.get((t, u)) != voter)
+
     def _rows(self, t: int, u: int) -> set[Voter]:
         """The matched pairs of the two functions: one when they are a pair, none when neither has a row."""
         rows = {(t, self.pair_old.get(t)), (self.pair_new.get(u), u)}
