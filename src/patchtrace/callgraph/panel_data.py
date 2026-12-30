@@ -1,5 +1,5 @@
 """Qt-free worker side of the Calls panel: build the snapshot, deltas and leads from an immutable project copy,
-query a neighbourhood and lay it out. Workers get a deep copy of the project, never the live service."""
+query a neighbourhood and lay it out. Workers get `models.shared_copy` of the project, never the live service."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
+from ..gc_pause import gc_paused
 from ..models import ComparisonProject
 from .contracts import GraphNode, GraphView, Pairing, Side
 from .contracts_delta import CallDelta, GraphLead
@@ -19,6 +20,7 @@ from .leads import build_leads
 from .limits import GraphError
 from .project_input import Entry, ProjectInput, read_project_input
 from .query import QueryDirection, entry_node, neighbourhood, partner
+from .raw_matches import KeptRaw
 from .resolver import node_label
 from .snapshot import CallSnapshot, GhidriffListSource, build_snapshot
 from .view_model import NeighbourRow, PanelFlag, neighbour_rows
@@ -78,11 +80,15 @@ class Neighbourhood:
     query_capped: bool = False  # the query reached its own limit; the project cap also sets `view.truncated`
 
 
-def load_graph_data(project: ComparisonProject, root: Path | None, cancel: Cancel) -> GraphData | Failure:
+@gc_paused()  # the millions of records it builds set off four full collections, each a stop of the whole window
+def load_graph_data(project: ComparisonProject, root: Path | None, cancel: Cancel,
+                    kept: KeptRaw | None = None) -> GraphData | Failure:
     """Worker: the snapshot, deltas and leads of a project copy. A stored-data problem is a `Failure` value."""
-    from ..nway.series import read_raw_matches
+    from ..nway.series import raw_matches_key, read_raw_matches
     try:
-        data = read_project_input(project, root, read_raw_matches)
+        raw = None if kept is None or root is None else kept.load(raw_matches_key(root, project), read_raw_matches,
+                                                                 root, project)
+        data = read_project_input(project, root, read_raw_matches, raw)
     except GraphError as exc:
         return Failure(exc.code, exc.message)
     return load_from_input(data, project, cancel)

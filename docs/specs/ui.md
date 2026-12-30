@@ -102,7 +102,35 @@ Longest time without an answer, 10,000 function pairs (21 MiB snapshot), old and
 
 The correction that makes a current ranking outdated gains the least: every row loses its score, so every text changes and the list is laid out again. In processor time it went from 1.8 to 1.5 s (medians). A note, a finding review and another filter or order cost as much as before; a filter or order change takes about 0.5 s of processor time.
 
-What remains is the save (0.7 to 0.9 s of each edit) and, for a correction, one layout of all rows (0.2 to 0.3 s). The rest is spread over small parts and a full garbage collection of about 0.25 s that meets some edits. Not measured on Windows. Open panels add to these times: with evidence, unified, search and graph open together, a correction took 4.9 to 8.9 s before this change, which does not touch their readers.
+What remains is the save (0.7 to 0.9 s of each edit) and, for a correction, one layout of all rows (0.2 to 0.3 s). The rest is spread over small parts and a full garbage collection of about 0.25 s that meets some edits. Not measured on Windows. Open panels add to these times: with evidence, unified, search and graph open together, a correction took 4.9 to 8.9 s before this change, which does not touch their readers. The next section is about them.
+
+### Panels after an edit (2026-12-30)
+
+The window thread was not the main cause. The panel workers held the interpreter lock for long, together with full garbage collections over all their new records, and they read everything again that an edit had not changed.
+
+- Only shown panels do anything, once per edit, as before ([gui-framework.md](gui-framework.md), 1.3). A hidden panel is marked and catches up when it is shown.
+- Graph: the function pairs of the raw output are parsed again only when the file or a side changed. Every load still checks the hash of the file, and a read that failed is repeated at the next load. The callers of all graph leads are counted together. One walk per lead had been the largest part of the time.
+- Unified: the stored result is verified again on every load, now on the worker. Its rows are built again only when the stored result, the ranking, the registry of evidence sources or a limit changed. When the rows are the same, the table is not touched.
+- Evidence: a stored engine result is validated once per content.
+- The function shown by the Calls panel, the row of the evidence panel and the function of the unified panel stay after an edit. The host tells a panel the current match right after the edit. A match that the panel was told before does not move it off a row that the analyst chose there. The Calls panel used to show no function until another match was selected.
+- The workers pause the garbage collector and give way to the window more often.
+
+Longest time without an answer and time until every panel is done, 10,000 function pairs, all four panels open, old and new code in turn, three runs each on a shared 4-core Linux machine (load 3 to 7):
+
+| Action | Before | Now | All panels done, before | Now |
+|---|---|---|---|---|
+| Correct a match | 7.0 to 9.3 s | 1.5 to 2.9 s | 43 to 51 s | 7 to 11 s |
+| Undo a correction | 7.3 to 10.2 s | 1.4 to 1.8 s | 42 to more than 60 s | 7 to 8 s |
+| Review a match | 0.8 to 0.9 s | 0.7 to 0.9 s | 1 s | 1 s |
+| Show the Calls panel | 1.1 to 1.3 s | 0.9 s | 32 to 41 s | 7 to 8 s |
+
+When the Calls panel is opened, the memory blocks in use have more than doubled since the project was opened, so its first load ends with one full garbage collection ([SPEC-01](architecture.md), cost of a save); without that the gap was 0.2 to 0.3 s. The edits of these runs set off none.
+
+The two input files of this project have 1 KB each. The Unified panel hashes both input files on the window thread at each load, so also at each edit while it is shown: 0.2 to 0.35 s for two files of 60 MB, which the table does not contain.
+
+The longest gap of an edit is now its save and the refresh of the match list. What the panels add after it was 0.2 to 0.3 s at a time in two separate runs. The same day, the loads of the project for Export Write and for a backup went to the worker of the job ([SPEC-01](architecture.md), project backup and project-backed report writes): Write 2.1 to 2.5 s before and 0.2 s now, backup 2.2 to 2.5 s before and 0.3 s now, two runs each. Not measured on Windows.
+
+What stays: at 10,000 pairs the search panel refuses its snapshot with its size limit, as before, so its reader was not measured. A match review tells no panel anything, also as before; the leads of the Calls panel leave out rejected pairs, so they follow a review only at the next load.
 
 ### Cancel desktop project creation
 

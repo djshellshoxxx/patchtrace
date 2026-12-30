@@ -1,6 +1,7 @@
 """Export preview and report write run off the GUI thread (SPEC-50 section 8)."""
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 import sys
@@ -14,7 +15,7 @@ import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QDialog, QDialogButtonBox
 
-from patchtrace import export_job, reports
+from patchtrace import export_job, persistence, reports
 from patchtrace.report2 import export_vm
 from patchtrace.service import ProjectService
 from patchtrace.ui import ExportDialog, MainWindow
@@ -211,6 +212,73 @@ def test_cancelled_write_leaves_the_previous_file_and_no_staging_file(service, t
     cancel.set()
     assert write(cancel) is None
     assert [p.name for p in tmp_path.iterdir() if p.is_file()] == ['report.md'] and out.read_bytes() == b'previous'
+
+
+def prepared(service, out):
+    return export_job.prepare_write(service, service.project, service.store.snapshot_sha256(), out,
+                                    lambda: reports.render_report(service.project, 'md'))
+
+
+def on_worker(write):
+    """The manifest or the exception of the write task, run on a thread of its own."""
+    result = []
+
+    def work():
+        try:
+            result.append(write(threading.Event()))
+        except Exception as exc:
+            result.append(exc)
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join(30)
+    return result[0]
+
+
+def test_the_owner_does_not_load_the_project_for_a_write(service, tmp_path, monkeypatch):
+    parses, real, out = [], persistence.strict_json, tmp_path / 'report.md'
+
+    def counted(payload):
+        parses.append(threading.current_thread() is threading.main_thread())
+        return real(payload)
+
+    monkeypatch.setattr(persistence, 'strict_json', counted)
+    write = prepared(service, out)
+    assert parses == []
+    assert on_worker(write).sha256 == hashlib.sha256(out.read_bytes()).hexdigest()
+    assert parses == [False]
+
+
+@pytest.mark.parametrize('what', ['payload', 'artifact'])
+def test_a_project_that_no_longer_loads_writes_no_report(service, tmp_path, what):
+    out = tmp_path / 'report.md'
+    out.write_bytes(b'previous')
+    if what == 'payload':
+        service.store.connection.execute("UPDATE current_snapshot SET payload=replace(payload, 'sample', 'simple')")
+        service.store.connection.commit()
+    else:
+        path = service.root / service.project.artifacts[0].relative_path
+        path.chmod(0o600)
+        path.unlink()
+    failure = on_worker(prepared(service, out))
+    assert ('snapshot hash failed' if what == 'payload' else 'immutable input is missing') in str(failure)
+    assert [p.name for p in tmp_path.iterdir() if p.is_file()] == ['report.md'] and out.read_bytes() == b'previous'
+
+
+def test_an_edit_before_the_job_reads_the_project_writes_no_report(service, tmp_path):
+    write = prepared(service, tmp_path / 'report.md')
+    service.annotate(service.project.matches[0].id, 'edited before the job began')
+    failure = on_worker(write)
+    assert isinstance(failure, reports.ExportError) and str(failure) == export_job.CHANGED
+    assert not (tmp_path / 'report.md').exists()
+
+
+@pytest.mark.parametrize('where', ['artifact', 'database', 'root'])
+def test_a_protected_destination_is_refused_before_the_job_starts(service, where):
+    out = {'artifact': service.root / service.project.artifacts[0].relative_path,
+           'database': service.root / 'project.sqlite3', 'root': service.root / 'report.md'}[where]
+    with pytest.raises(reports.ExportError, match='choose exports/ or a destination outside the project'):
+        prepared(service, out)
 
 
 def test_cancel_after_staging_leaves_no_partial_file(service, tmp_path):

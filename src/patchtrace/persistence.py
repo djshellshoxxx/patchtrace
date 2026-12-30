@@ -9,6 +9,7 @@ After `prune_in_background` a save leaves all of that to a thread of its own (`h
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -19,8 +20,9 @@ import sqlite3
 import stat
 import tempfile
 import unicodedata
+import weakref
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, closing, nullcontext
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -40,6 +42,7 @@ from .reload_check import reloads
 from .sqlite_paths import project_database_uri
 
 SCHEMA_VERSION = 1
+UNFINISHED = frozenset({'queued', 'running'})  # a run that a load finds so was interrupted
 MAX_RETRY_DATABASE_BYTES = 1024 * 1024
 _CURRENT_SNAPSHOT_SQL = ('CREATE TABLE current_snapshot (singleton INTEGER PRIMARY KEY CHECK(singleton=1), '
                          'payload TEXT NOT NULL, sha256 TEXT NOT NULL)')
@@ -490,6 +493,31 @@ def _write_backup(root: Path, source_connection: sqlite3.Connection, source_sha2
     return destination
 
 
+def _read_snapshot(connection: sqlite3.Connection) -> tuple[ComparisonProject, str]:
+    """The committed project and the hash of its text, checked against that hash, the parser limits and the contract.
+    The files that it names are not looked at."""
+    # One statement, so the type and size that were checked are those of the value that is returned.
+    encoding = connection.execute('PRAGMA encoding').fetchone()[0]
+    stored_bound = MAX_SNAPSHOT_BYTES * (1 if encoding == 'UTF-8' else 2)
+    row = connection.execute(_BOUNDED_SNAPSHOT, (stored_bound, MAX_SNAPSHOT_BYTES)).fetchone()
+    if row is None:
+        raise ValueError('PT-STORAGE: project snapshot is missing')
+    kind, payload, sha = row
+    if kind != 'text':
+        raise ValueError('PT-STORAGE: project snapshot is not stored as text')
+    data = None if payload is None else payload.encode()
+    if data is None or len(data) > MAX_SNAPSHOT_BYTES:
+        raise ValueError('PT-STORAGE: project snapshot exceeds 256 MiB')
+    if hashlib.sha256(data).hexdigest() != sha:
+        raise ValueError('PT-STORAGE: project snapshot hash failed')
+    try:
+        with gc_paused():  # it builds every record; a full collection meanwhile stops every thread
+            return validate_project(ComparisonProject.model_validate(strict_json(payload))), sha
+    except ValidationError as exc:
+        raise ValueError('PT-SCHEMA: stored project snapshot violates the v1 contract '
+                         f'(at {_error_location(exc)})') from None
+
+
 class ProjectStore:
     def __init__(self, root: Path, create: bool = False, *,
                  _backup_verification: Literal['staged', 'published'] | None = None):
@@ -503,6 +531,7 @@ class ProjectStore:
         self._creation_transaction = False
         self._verified = {}
         self.kept: dict[str, object] = {}  # derived values of the open project; owner thread only, never written
+        self._committed: tuple[Callable[[], ComparisonProject | None], str] = lambda: None, ''  # see `is_committed`
         self.project_id: str | None = None  # known after the first load/save; never changes for a database
         self._prune_deferred = False
         self._prune_blocked = False  # a pre-prune backup failed in this session: keep every row
@@ -665,7 +694,6 @@ class ProjectStore:
                     raise ValueError('PT-STORAGE: preserved raw output is unreadable') from exc
 
     def save(self, project: ComparisonProject, *, checkpoint: ReadCheckpoint | None = None) -> ComparisonProject:
-        import hashlib
         self._check_open()
         with gc_paused():  # it builds every record anew; half of the time went into full collections
             validated = validate_project(project)
@@ -710,6 +738,7 @@ class ProjectStore:
         except sqlite3.Error as exc:
             raise ValueError('PT-STORAGE: project save failed; prior snapshot retained') from exc
         self.project_id = validated.id
+        self._committed = weakref.ref(validated), sha
         if self._pruner is not None:
             self._pruner.request(validated.id, HISTORY_KEEP, HISTORY_MAX_BYTES)
         elif self._prune_deferred:
@@ -773,31 +802,13 @@ class ProjectStore:
             self.connection.execute(f'DELETE FROM history WHERE sequence IN ({",".join("?" * len(chunk))})', chunk)
 
     def load(self, *, recover_interrupted: bool = True) -> ComparisonProject:
-        import hashlib
         self._check_open()
         try:
-            # One statement, so the type and size that were checked are those of the value that is returned.
-            encoding = self.connection.execute('PRAGMA encoding').fetchone()[0]
-            stored_bound = MAX_SNAPSHOT_BYTES * (1 if encoding == 'UTF-8' else 2)
-            row = self.connection.execute(_BOUNDED_SNAPSHOT, (stored_bound, MAX_SNAPSHOT_BYTES)).fetchone()
-            if row is None:
-                raise ValueError('PT-STORAGE: project snapshot is missing')
-            kind, payload, sha = row
-            if kind != 'text':
-                raise ValueError('PT-STORAGE: project snapshot is not stored as text')
-            data = None if payload is None else payload.encode()
-            if data is None or len(data) > MAX_SNAPSHOT_BYTES:
-                raise ValueError('PT-STORAGE: project snapshot exceeds 256 MiB')
-            if hashlib.sha256(data).hexdigest() != sha:
-                raise ValueError('PT-STORAGE: project snapshot hash failed')
-            try:
-                project = validate_project(ComparisonProject.model_validate(strict_json(payload)))
-            except ValidationError as exc:
-                raise ValueError('PT-SCHEMA: stored project snapshot violates the v1 contract '
-                                 f'(at {_error_location(exc)})') from None
+            project, sha256 = _read_snapshot(self.connection)
             self._verify_files(project)
             self.project_id = project.id
-            interrupted = [run for run in project.runs if recover_interrupted and run.status in {'queued', 'running'}]
+            self._committed = weakref.ref(project), sha256
+            interrupted = [run for run in project.runs if recover_interrupted and run.status in UNFINISHED]
             for run in interrupted:
                 run.status = 'failed'
                 run.error = 'Analysis was interrupted before a terminal result was saved'
@@ -806,6 +817,32 @@ class ProjectStore:
             return project
         except sqlite3.Error as exc:
             raise ValueError('PT-STORAGE: project snapshot cannot be read') from exc
+
+    def is_committed(self, project: ComparisonProject) -> bool:
+        """Whether a `load` by the owner would only read `project` again: it is the object that the last `load` or
+        `save` returned, the database still holds that text, by its hash, and no interrupted run is to be recovered.
+        False only means that the project has to be loaded."""
+        last, sha256 = self._committed
+        return (last() is project and sha256 == self.snapshot_sha256()
+                and not any(run.status in UNFINISHED for run in project.runs))
+
+    def committed_reader(self) -> Callable[[], tuple[ComparisonProject, str]]:
+        """The read of `load` for a worker, 2 to 3 s at 10,000 function pairs. `read()` may run on another thread: it
+        has a read-only connection of its own, makes every check of `load`, recovers no interrupted run and returns
+        the project with the hash of its text, for the caller to compare with the one that it expects."""
+        self._check_open()
+
+        def read() -> tuple[ComparisonProject, str]:
+            path = safe_path(self.root, 'project.sqlite3')
+            try:
+                with closing(sqlite3.connect(f'{project_database_uri(path)}?mode=ro', uri=True, timeout=5)) as source:
+                    project, sha256 = _read_snapshot(source)
+            except sqlite3.Error as exc:
+                raise ValueError('PT-STORAGE: project snapshot cannot be read') from exc
+            self._verify_files(project)
+            return project, sha256
+
+        return read
 
     def snapshot_sha256(self) -> str:
         """Identity of the persisted payload, including its original JSON representation."""
@@ -828,11 +865,13 @@ class ProjectStore:
         _, source_sha256, destination = self._admit_backup(destination)
         return _write_backup(self.root, self.connection, source_sha256, destination)
 
-    def prepare_backup(self, destination: Path) -> tuple[ComparisonProject, Callable[..., Path]]:
+    def prepare_backup(self, destination: Path, opened: ComparisonProject | None = None,
+                       ) -> tuple[ComparisonProject, Callable[..., Path]]:
         """Split `backup` for a worker: admit on the owner thread, then return the loaded project and
         `write(checkpoint)`, which reads through its own read-only connection and may run on another thread.
-        `checkpoint(stage text)` runs between files; raising from it cancels and removes the staging folder."""
-        project, source_sha256, destination = self._admit_backup(destination)
+        `checkpoint(stage text)` runs between files; raising from it cancels and removes the staging folder.
+        `opened`, a project that `is_committed`, is not loaded again: the caller runs `committed_reader` first."""
+        project, source_sha256, destination = self._admit_backup(destination, opened)
         root = self.root
 
         def write(checkpoint: Callable[[str], None] | None = None) -> Path:
@@ -848,9 +887,10 @@ class ProjectStore:
 
         return project, write
 
-    def _admit_backup(self, destination: Path) -> tuple[ComparisonProject, str, Path]:
+    def _admit_backup(self, destination: Path, opened: ComparisonProject | None = None,
+                      ) -> tuple[ComparisonProject, str, Path]:
         self._check_open()
-        project = self.load()
+        project = self.load() if opened is None else opened
         return project, self.snapshot_sha256(), backup_destination(self.root, destination)
 
     def close(self):

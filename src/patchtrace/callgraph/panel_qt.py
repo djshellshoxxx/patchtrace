@@ -1,6 +1,6 @@
 """Qt presentation of the Calls panel (WB2 G5/G6; GUI plan 8.10). Everything that decides what is said lives in the
 Qt-free `view_model` and `panel_data`; this module moves it to widgets. The project is copied on the GUI thread and
-workers only get that immutable copy; every result carries the controller epoch and is dropped when the project
+workers only get that copy, whose records nobody changes; every result carries the controller epoch and is dropped when the project
 changed meanwhile. The dock never opens a window of its own and no timer runs here."""
 from __future__ import annotations
 
@@ -38,6 +38,7 @@ from ..gui.state import StateModel
 from ..gui.table_spec import ColumnSpec, PreparedTable, TableSpec, prepare_table
 from ..gui.text import sanitize_text
 from ..gui.tips import apply_tip, register_gui_tips, register_tips
+from ..models import shared_copy
 from . import panel_data as pd
 from .call_sites import (
     CALLSITE_COLUMNS,
@@ -55,6 +56,7 @@ from .export_json import write_export
 from .layout import NODE_H, NODE_W
 from .limits import GraphError
 from .minimap_qt import MinimapWidget
+from .raw_matches import KeptRaw
 from .tooltip_entries import TEMPLATES, TIPS
 from .view_model import (
     ACCESSIBLE_NAMES,
@@ -328,7 +330,7 @@ class CallsPanel(QWidget):
 class CallsController(ControllerBase):
     """Owns the loaded data and the requests in flight. Hooks run on the GUI thread."""
 
-    def __init__(self, ctx: PanelContext, *, loader: Loader = pd.load_graph_data,
+    def __init__(self, ctx: PanelContext, *, loader: Loader | None = None,
                  save_dialog: Callable[[QWidget, str], str] = default_save_dialog) -> None:
         register_gui_tips()
         register_tips(TIPS, TEMPLATES)
@@ -343,7 +345,10 @@ class CallsController(ControllerBase):
         self.found: pd.Neighbourhood | None = None
         self.rows: ChangesView | None = None
         self.seed: str | None = None
+        self.wanted: str | None = None  # the match to show when the data have been read
+        self.told: str | None = None  # the match that the window selected last
         self.history: list[str] = []
+        self.kept_raw = KeptRaw()
         self.flags: set[PanelFlag] = set()
         self.error = ('', '')
         self.stale_reason = ''
@@ -384,12 +389,16 @@ class CallsController(ControllerBase):
     # ---- host hooks --------------------------------------------------------------------------------
 
     def project_changed(self, key) -> None:
+        """An edit keeps the function that is shown and the way back, where the edited project still has them."""
+        same = None not in (key, self.key) and (key.identity(), key.run_id) == (self.key.identity(), self.key.run_id)
+        self.wanted = (self.seed or self.wanted) if same else None
+        if not same:
+            self.told, self.history, self.kept_raw = None, [], KeptRaw()
         self.epoch += 1
         for channel in CHANNELS:
             self.tasks.cancel(channel)
         self.key, self.data, self.found, self.rows, self.seed = key, None, None, None, None
         self.project_copy = None
-        self.history.clear()
         self.flags, self.error, self.stale_reason, self.loading, self.tree_index = set(), ('', ''), '', False, None
         self._clear_views()
         if key is not None and key.run_id is not None:
@@ -398,7 +407,13 @@ class CallsController(ControllerBase):
             self._render()
 
     def selection_changed(self, match_id: str | None) -> None:
-        if match_id and self.panel.flags['follow'].isChecked() and self.data is not None:
+        """Also told after an edit, and then mostly the match it was told before: the panel may show another by now."""
+        again, self.told = match_id == self.told, match_id
+        if match_id is None or not self.panel.flags['follow'].isChecked() or (again and (self.seed or self.wanted)):
+            return
+        if self.data is None:
+            self.wanted = match_id
+        else:
             self._set_seed(match_id, remember=False)
 
     def busy_changed(self, busy: bool) -> None:
@@ -436,13 +451,17 @@ class CallsController(ControllerBase):
             return self._render()
         service = getattr(self.port, 'service', None)
         root = Path(service.root) if service is not None and getattr(service, 'root', None) is not None else None
-        copy, epoch, loader, key = project.model_copy(deep=True), self.epoch, self.loader, self.key
+        copy, epoch, loader, key = shared_copy(project), self.epoch, self.loader or self._load, self.key
         self.project_copy = copy
         self.loading, self.error, self.stale_reason = True, ('', ''), ''
         self.flags.discard('cancelled')
         self._render()
         self.tasks.submit('graph-load', lambda token, _report: loader(copy, root, token),
                           lambda result, e=epoch, k=key: self._loaded(result, e, k), lambda f, e=epoch: self._failed(f, e))
+
+    def _load(self, project, root: Path | None, token) -> object:
+        """Worker: gives way to the window thread wherever the readers look for a cancellation."""
+        return pd.load_graph_data(project, root, token.checkpoint, self.kept_raw)
 
     def _current(self, epoch: int) -> bool:
         return epoch == self.epoch
@@ -466,7 +485,20 @@ class CallsController(ControllerBase):
         self._refresh_rows()
         if self.seed is not None:
             self._query()
+        elif (match_id := self._still_there(result)) is not None:
+            self._set_seed(match_id, remember=False)
         self._render()
+
+    def _still_there(self, data: pd.GraphData) -> str | None:
+        """The function to show again after an edit; the match of the window when the edit removed that function."""
+        self.history = [match_id for match_id in self.history if pd.in_change_set(data, match_id)]
+        wanted, self.wanted = self.wanted, None
+        if wanted is None or pd.in_change_set(data, wanted):
+            return wanted
+        told = self.told if self.panel.flags['follow'].isChecked() else None
+        if told is not None and self.history[-1:] == [told]:
+            self.history.pop()  # Back would lead to the function that is shown
+        return told
 
     def _failed(self, failure, epoch: int) -> None:
         if not self._current(epoch):
@@ -493,6 +525,7 @@ class CallsController(ControllerBase):
         self.rows = rows.view
         self._update_capped()
         self.panel.changes.set_prepared(rows.table)
+        self._mark_seed()
         self._render()
 
     # ---- seed and neighbourhood --------------------------------------------------------------------
@@ -508,16 +541,22 @@ class CallsController(ControllerBase):
         if remember and self.seed is not None:
             self.history = [*self.history, self.seed][-HISTORY_LIMIT:]
         self.seed = match_id
+        self._mark_seed()
+        self._show_change_detail()
+        self._query()
+
+    def _mark_seed(self) -> None:
+        """Select the row of the shown function in the changes table."""
+        if self.seed is None:
+            return
         self.panel.changes.selectionModel().blockSignals(True)
-        row = self.panel.changes.table_model.view_row_of(match_id)
+        row = self.panel.changes.table_model.view_row_of(self.seed)
         if row >= 0:
             self.panel.changes.selectRow(row)
         else:  # no call change, or a hidden row: an earlier selection is another function
             self.panel.changes.selectionModel().clear()
         self.panel.changes.selectionModel().blockSignals(False)
         self.panel.changes.viewport().update()  # the blocked signals would have repainted it
-        self._show_change_detail()
-        self._query()
 
     def _query(self) -> None:
         data, seed, epoch = self.data, self.seed, self.epoch

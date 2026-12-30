@@ -22,11 +22,11 @@ import functools
 import re
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from ..secondary.evidence_view import (
     CLIPBOARD_CAP,
@@ -63,7 +63,9 @@ from .read_text import (
 from .registry import REGISTRY, TIER_RANK, Registry
 
 if TYPE_CHECKING:
+    from ..enrichment.storage import Guard
     from ..service import ProjectService
+    from .contracts import UnifiedRun
 
 UState = Literal['U0', 'U1', 'U2', 'U3', 'U4', 'U5', 'U6', 'U7', 'U8']
 CellKind = Literal['value', 'pairs-elsewhere', 'no-record', 'not-run']
@@ -251,7 +253,8 @@ class UnifiedViewModel:
 @dataclass(frozen=True)
 class UnifiedLoadRequest:
     """Immutable, built on the owner (GUI) thread: everything `load_unified` needs, so a worker thread never touches
-    the project database. `loaded` is the owner-thread read of the pointer row (`pipeline.load_current`)."""
+    the project database. `loaded` is the stored result (`pipeline.load_current`); `pending` stands for it while only
+    its pointer rows have been read, and `opened` puts it in place."""
     project_id: str | None
     run_id: str | None = None
     revision: int = 0
@@ -262,6 +265,7 @@ class UnifiedLoadRequest:
     attention: Mapping[str, int] = field(default_factory=dict)   # Ghidriff match id -> attention/1 order (read-only)
     registry: Registry = REGISTRY
     limits: UnifiedLimits = DEFAULT_LIMITS
+    pending: tuple[store.StoredResults, Guard, Any] | None = None   # ..., the guard and the plan of the current inputs
 
 
 class Cancelled(Exception):
@@ -559,9 +563,50 @@ def _read_facts(manifest: UnifiedResultManifest, directory: Path, limits: Unifie
     return out
 
 
-def load_unified(req: UnifiedLoadRequest, cancel: Callable[[], bool] = _never) -> UnifiedViewModel:
+@dataclass(frozen=True)
+class _Table:
+    """What the parts of a result say, whatever the project looks like now."""
+    ids: tuple[str, ...]
+    rows: tuple[UnifiedRowView, ...]
+    groups: tuple[EditGroup, ...]
+    evidence: Mapping[str, int]
+    counts: Mapping[str, int]
+    sources: tuple[SourceInfo, ...]
+    records: SidecarRecords
+
+
+class KeptTable:
+    """The rows of the result that was read last: an edit makes a result stale and leaves its rows alone. The manifest
+    pins every part by its hash, and a reader has just compared them (`store.open_results`)."""
+
+    def __init__(self) -> None:
+        self._last: tuple[tuple, _Table] | None = None
+
+    def table(self, req: UnifiedLoadRequest, manifest: UnifiedResultManifest, directory: Path,
+              cancel: Callable[[], bool]) -> _Table:
+        key = directory, manifest, dict(req.attention), req.registry, req.limits
+        last = self._last  # another worker can replace it
+        if last is not None and last[0] == key:
+            return last[1]
+        table = _read_table(req, manifest, directory, cancel)
+        self._last = key, table
+        return table
+
+
+def opened(req: UnifiedLoadRequest) -> UnifiedLoadRequest:
+    """The request with its stored result. This hashes every part of the result; any thread, it reads no database."""
+    if req.pending is None:
+        return req
+    stored, guard, plan = req.pending
+    return replace(req, pending=None, **_found(store.open_results(stored, guard), plan))
+
+
+def load_unified(req: UnifiedLoadRequest, cancel: Callable[[], bool] = _never,
+                 kept: KeptTable | None = None) -> UnifiedViewModel:
     """The view model of the current (or stale) stored result. Any thread; reads only the verified sidecar parts.
-    A damaged, unreadable or newer result is state U5 with the typed reason; only `cancel()` raises (`Cancelled`)."""
+    A damaged, unreadable or newer result is state U5 with the typed reason; only `cancel()` raises (`Cancelled`).
+    `kept` answers for a result that it read before."""
+    req = opened(req)
     if not req.project_id:
         return _empty(req, 'U0', STATE_TEXT['U0'])
     if req.error:
@@ -572,13 +617,14 @@ def load_unified(req: UnifiedLoadRequest, cancel: Callable[[], bool] = _never) -
     if loaded.manifest is None or loaded.directory is None:
         return _failed(req, f'PT-UNIFIED-STORE: The stored unified result is unusable [{loaded.reason or "invalid"}]')
     try:
-        return _assemble(req, loaded.manifest, loaded.directory, loaded.state == 'stale', cancel)
+        table = (kept or KeptTable()).table(req, loaded.manifest, loaded.directory, cancel)
+        return _assemble(req, loaded.manifest, loaded.directory, loaded.state == 'stale', table)
     except UnifiedError as error:
         return _failed(req, error_text(error))
 
 
-def _assemble(req: UnifiedLoadRequest, manifest: UnifiedResultManifest, directory: Path, stale: bool,
-              cancel: Callable[[], bool]) -> UnifiedViewModel:
+def _read_table(req: UnifiedLoadRequest, manifest: UnifiedResultManifest, directory: Path,
+                cancel: Callable[[], bool]) -> _Table:
     builder = _Builder(req)
     facts = _read_facts(manifest, directory, req.limits, cancel)
     drafts: list[_Draft] = []
@@ -588,6 +634,12 @@ def _assemble(req: UnifiedLoadRequest, manifest: UnifiedResultManifest, director
         drafts.append(builder.draft(match, facts.get(match.row_id)))
     ids = _column_ids(builder.seen, manifest, req.registry)
     rows, groups, evidence = _finish(drafts, ids, builder)
+    return _Table(ids, rows, groups, MappingProxyType(dict(evidence)), MappingProxyType(_counts(rows)),
+                  _source_infos(ids, manifest, req.registry), SidecarRecords(directory, manifest, req.limits))
+
+
+def _assemble(req: UnifiedLoadRequest, manifest: UnifiedResultManifest, directory: Path, stale: bool,
+              table: _Table) -> UnifiedViewModel:
     reason = stale_reason_text(req.changed_inputs) if stale else None
     banners = []
     if stale:
@@ -596,17 +648,16 @@ def _assemble(req: UnifiedLoadRequest, manifest: UnifiedResultManifest, director
         banners.append(STATE_TEXT['U4'].format(reasons=_partial_reasons(manifest)))
     if not req.extraction_configured and manifest.ir_older is None:
         banners.append(STATE_TEXT['U7'])
-    counts = _counts(rows)
     state: UState = 'U6' if stale else 'U4' if manifest.status == 'partial' else 'U3'
     return UnifiedViewModel(
         project_id=req.project_id or '', run_id=req.run_id or manifest.ghidriff_run_id, revision=req.revision,
-        state=state, state_text=banners[0] if state != 'U3' else _summary(counts, show_collapsed=False),
-        sources=_source_infos(ids, manifest, req.registry), rows=rows, counts=MappingProxyType(counts),
+        state=state, state_text=banners[0] if state != 'U3' else _summary(table.counts, show_collapsed=False),
+        sources=table.sources, rows=table.rows, counts=table.counts,
         warnings=tuple(clean(x, 400) for x in manifest.limitations), stale_reason=reason,
         display_level=calibration_display_level(), result_id=manifest.result_id, manifest=manifest,
-        banners=tuple(banners), absent_sources=tuple(s.display for s in req.registry.sources if s.id not in ids),
-        evidence_classes=MappingProxyType(dict(evidence)), edit_groups=groups,
-        records=SidecarRecords(directory, manifest, req.limits), result_dir=directory)
+        banners=tuple(banners),
+        absent_sources=tuple(s.display for s in req.registry.sources if s.id not in table.ids),
+        evidence_classes=table.evidence, edit_groups=table.groups, records=table.records, result_dir=directory)
 
 
 def _counts(rows: Sequence[UnifiedRowView]) -> dict[str, int]:
@@ -899,48 +950,63 @@ class PlanCandidates:
     """Owner-thread captures of the plans a stored result may have been made from. A result stored with `--sources`,
     `--no-extract` or `--no-residual` has another `result_id` than the default plan; comparing it only with the default
     would show it stale forever. The manifest records what is derivable (IR used or not, the engines through the run
-    row); the residual flag is not recorded, so both values are tried. `choose_plan` picks the plan whose inputs
+    row); the residual flag is not recorded, so both values are tried. `resolve_best` picks the plan whose inputs
     differ least from the stored result (none when equal)."""
     plans: tuple
     manifest: UnifiedResultManifest | None = None
 
 
-def _stored_sources(service, manifest: UnifiedResultManifest, all_sources: Sequence[str]) -> tuple[str, ...] | None:
+@dataclass(frozen=True)
+class StoredCapture:
+    """What the owner thread reads for `PlanCandidates`; `candidates` opens the stored result, on any thread."""
+    base: Any                                   # the plan of the default options
+    stored: store.StoredResults | None          # None: the stored rows could not be read
+    guard: Guard                                # of no plan: the newest result that verifies answers
+    runs: tuple[UnifiedRun, ...] = ()
+
+
+def _stored_sources(runs: Sequence[UnifiedRun], manifest: UnifiedResultManifest,
+                    all_sources: Sequence[str]) -> tuple[str, ...] | None:
     """The sources the run that stored this result chose (its run row records them), or None when not recorded."""
-    from . import pipeline
-    for run in pipeline.recent_runs(service, 50):
+    for run in runs:
         if run.result_id == manifest.result_id and 'sources' in run.provenance:
             chosen = tuple(sorted(set(run.provenance['sources'].split(','))))
             return chosen if chosen and set(chosen) <= set(all_sources) else None
     return None
 
 
-def _stored_flag(service, manifest: UnifiedResultManifest, key: str) -> bool | None:
+def _stored_flag(runs: Sequence[UnifiedRun], manifest: UnifiedResultManifest, key: str) -> bool | None:
     """A yes/no option (`use_ir`, `residual`) the runs of this result recorded, or None when no run recorded it or
     the runs disagree (rows written before the option was recorded say nothing)."""
-    from . import pipeline
-    seen = {run.provenance.get(key) for run in pipeline.recent_runs(service, 50)
+    seen = {run.provenance.get(key) for run in runs
             if run.result_id == manifest.result_id and run.provenance.get(key) in ('yes', 'no')}
     return (seen == {'yes'}) if len(seen) == 1 else None
 
 
-def capture_candidates(service: ProjectService) -> PlanCandidates:
-    """OWNER thread only: the default plan first, then (only when a result is stored) the variants it may come from."""
-    import dataclasses
-
+def capture_candidates(service: ProjectService) -> StoredCapture:
+    """OWNER thread only: the default plan and the rows of the stored results and runs. No file of a result is read."""
     from . import pipeline
-    from .exchange import ALL_SOURCES
     base = pipeline.capture_plan(service)
     try:
-        manifest = pipeline.load_current(service, None).manifest
+        stored = pipeline.capture_results(service)
     except UnifiedError:
-        manifest = None
+        stored = None
+    runs = tuple(pipeline.recent_runs(service, 50)) if stored is not None and stored.rows else ()
+    return StoredCapture(base, stored, pipeline.result_guard(service, None), runs)
+
+
+def candidates(capture: StoredCapture) -> PlanCandidates:
+    """The default plan first, then (only when a result is stored) the variants it may come from. Any thread."""
+    from . import pipeline
+    from .exchange import ALL_SOURCES
+    base = capture.base
+    manifest = None if capture.stored is None else store.open_results(capture.stored, capture.guard).manifest
     if manifest is None:
         return PlanCandidates((base,))
-    sources = _stored_sources(service, manifest, ALL_SOURCES)
-    bases = [base] if sources in (None, base.sources) else [base, pipeline.capture_plan(service, sources)]
-    residuals = _stored_flag(service, manifest, 'residual')
-    asked_ir = _stored_flag(service, manifest, 'use_ir')
+    sources = _stored_sources(capture.runs, manifest, ALL_SOURCES)
+    bases = [base] if sources in (None, base.sources) else [base, pipeline.with_sources(base, sources)]
+    residuals = _stored_flag(capture.runs, manifest, 'residual')
+    asked_ir = _stored_flag(capture.runs, manifest, 'use_ir')
     plans, seen = [], set()
     for plan in bases:
         for residual in ((plan.residual, not plan.residual) if residuals is None else (residuals,)):
@@ -949,7 +1015,7 @@ def capture_candidates(service: ProjectService) -> PlanCandidates:
             # that did not record its choice, may also be compared with the S0 variant.
             s0_variant = plan.ir is not None and manifest.ir_older is None and asked_ir is not True
             for ir in ((plan.ir, None) if s0_variant else (plan.ir,)):
-                variant = dataclasses.replace(plan, residual=residual, ir=ir, ir_note=plan.ir_note if ir else None)
+                variant = replace(plan, residual=residual, ir=ir, ir_note=plan.ir_note if ir else None)
                 key = (variant.sources, residual, ir is None)
                 if key not in seen:
                     seen.add(key)
@@ -957,14 +1023,15 @@ def capture_candidates(service: ProjectService) -> PlanCandidates:
     return PlanCandidates(tuple(plans), manifest)
 
 
-def resolve_best(candidates: PlanCandidates, *, budget=None, previous=None):
+def resolve_best(capture: StoredCapture, *, budget=None, previous=None):
     """Worker side: resolve every candidate and return the one closest to the stored result (the first on a tie, so
-    the default plan wins when nothing matches better). `None` when nothing could be captured."""
+    the default plan wins when nothing matches better)."""
     from . import keys, pipeline
+    found = candidates(capture)
     best, best_distance = None, None
-    for plan in candidates.plans:
-        resolved = pipeline.resolve_plan(plan, budget=budget, previous=previous)
-        manifest = candidates.manifest
+    for plan in found.plans:
+        resolved = previous = pipeline.resolve_plan(plan, budget=budget, previous=previous)
+        manifest = found.manifest
         if manifest is None or manifest.result_id == resolved.result_id:
             distance = 0
         else:
@@ -978,27 +1045,40 @@ def resolve_best(candidates: PlanCandidates, *, budget=None, previous=None):
 
 def request_from_service(service: ProjectService, *, extraction_configured: bool = False,
                          attention: Mapping[str, int] | None = None) -> UnifiedLoadRequest:
-    """OWNER thread only (it reads the project database): the plan, the stored pointer row and what changed since.
+    """OWNER thread only (it reads the project database): the plan, the stored result and what changed since.
     A failure becomes the request's `error` (state U5), never an exception."""
+    from . import pipeline
     try:
         plan = resolve_best(capture_candidates(service))
     except UnifiedError:
         plan = None  # nothing to compare with: a stored result is then reported as stale
-    return request_from_plan(service, plan, extraction_configured=extraction_configured, attention=attention)
+    return _request(service, plan, lambda: _found(pipeline.load_current(service, plan), plan), extraction_configured,
+                    attention)
 
 
 def request_from_plan(service: ProjectService, plan, *, extraction_configured: bool = False,
                       attention: Mapping[str, int] | None = None) -> UnifiedLoadRequest:
-    """Owner-thread exact-key pointer lookup after task work resolves a captured plan."""
+    """Owner-thread pointer lookup after task work resolves a captured plan. `opened` completes the request."""
     from . import pipeline
+    return _request(service, plan, lambda: {
+        'pending': (pipeline.capture_results(service), pipeline.result_guard(service, plan), plan)},
+        extraction_configured, attention)
+
+
+def _request(service: ProjectService, plan, read: Callable[[], dict], extraction_configured: bool,
+             attention: Mapping[str, int] | None) -> UnifiedLoadRequest:
     project = service.project
     run_id = plan.run_id if plan else None
     try:
-        loaded = pipeline.load_current(service, plan)
+        stored = read()
     except UnifiedError as error:
         return UnifiedLoadRequest(project.id, run_id, project.revision, error=error_text(error))
-    return UnifiedLoadRequest(project.id, run_id, project.revision, loaded, tuple(changed_inputs(loaded, plan)), None,
-                              extraction_configured, dict(attention or {}))
+    return UnifiedLoadRequest(project.id, run_id, project.revision, extraction_configured=extraction_configured,
+                              attention=dict(attention or {}), **stored)
+
+
+def _found(loaded: store.LoadedResult, plan) -> dict:
+    return {'loaded': loaded, 'changed_inputs': tuple(changed_inputs(loaded, plan))}
 
 
 # --- data the Qt side registers (07 s8; this module registers nothing) ------------------------------------------------------------------------

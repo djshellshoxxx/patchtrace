@@ -92,9 +92,9 @@ from .sources.ghidriff import MAX_RAW_BYTES, load_raw
 from .sources.secondary import write_loaded
 
 __all__ = ['ALL_SOURCES', 'PlacedIr', 'Plan', 'RunReport', 'StageEvent', 'UnifiedOptions', 'UnifiedRequest',
-           'WorkerOutput', 'cached', 'capture_plan', 'capture_request', 'execute', 'load_current', 'make_plan',
-           'prepare', 'publish', 'recent_runs', 'resolve_plan', 'resolve_request',
-           'run_unified', 'total_ram_bytes']
+           'WorkerOutput', 'cached', 'capture_plan', 'capture_request', 'capture_results', 'execute', 'load_current',
+           'make_plan', 'prepare', 'publish', 'recent_runs', 'resolve_plan', 'resolve_request', 'result_guard',
+           'run_unified', 'total_ram_bytes', 'with_sources']
 
 SECONDARY_ENGINES = ('bindiff', 'rz-diff')
 MODE_S0, MODE_IR = 's0', 'ir'
@@ -157,6 +157,7 @@ class Plan:
     diaphora_unused: tuple[SkippedRow, ...] = ()    # stored rows this run cannot use; named in the report, no key input
     raw_identity: tuple[str | None, str | None] = (None, None)   # the raw document's own sides (A-28), from `load_raw`
     _identity_inputs: SourceInputs | None = field(default=None, init=False, compare=False, repr=False)
+    _raw_judged: tuple | None = field(default=None, init=False, compare=False, repr=False)   # what `raw_verdict` is about
 
     @property
     def result_id(self) -> str:
@@ -410,6 +411,14 @@ def capture_plan(service, sources: Iterable[str] = ALL_SOURCES, *, limits: Unifi
                 diaphora=diaphora, diaphora_unused=unused, use_ir=use_ir)
 
 
+def with_sources(plan: Plan, sources: Iterable[str]) -> Plan:
+    """What `capture_plan` returns for fewer sources, from the capture of all of them."""
+    chosen = _validate_sources(sources)
+    diaphora = (plan.diaphora, plan.diaphora_unused) if 'diaphora' in chosen else ((), ())
+    return dataclasses.replace(plan, sources=chosen, diaphora=diaphora[0], diaphora_unused=diaphora[1],
+                               secondary=tuple(s for s in plan.secondary if s.match_set.engine in chosen))
+
+
 def resolve_plan(plan: Plan, *, limits: UnifiedLimits = DEFAULT_LIMITS, registry: Registry = REGISTRY,
                  budget: Budget | None = None, previous: Plan | None = None) -> Plan:
     """Pure task work over validated captures; never accesses the project or trusts a transported digest."""
@@ -419,9 +428,15 @@ def resolve_plan(plan: Plan, *, limits: UnifiedLimits = DEFAULT_LIMITS, registry
         # The capture only hashed the file; the worker also shape-checks it (`load_raw`: no `address_matches` is
         # `missing`, a malformed table `unparsable`) and those give other source refs. Predict the id it will publish.
         # Judged against the plan's current sides, as the worker does (A-28: a document of other inputs is `identity-mismatch`).
-        loaded = load_raw(plan.raw_path, plan.raw_sha256, limits, (plan.older_sha256, plan.newer_sha256))
-        plan = dataclasses.replace(plan, raw_verdict=loaded.status,
-                                   raw_identity=(loaded.older_sha256, loaded.newer_sha256))
+        judged = plan.raw_path, plan.raw_sha256, plan.older_sha256, plan.newer_sha256, limits
+        if previous is not None and previous._raw_judged == judged:  # the same bytes, as the capture has just seen
+            verdict, identity = previous.raw_verdict, previous.raw_identity
+        else:
+            loaded = load_raw(plan.raw_path, plan.raw_sha256, limits, (plan.older_sha256, plan.newer_sha256))
+            verdict, identity = loaded.status, (loaded.older_sha256, loaded.newer_sha256)
+        plan = dataclasses.replace(plan, raw_verdict=verdict, raw_identity=identity)
+        if verdict in ('ok', 'identity-mismatch'):  # a statement about these bytes; the others can be about a failed read
+            object.__setattr__(plan, '_raw_judged', judged)
         budget.check()
     inputs = plan.inputs()
     prior = None if previous is None else previous._identity_inputs
@@ -438,6 +453,7 @@ def resolve_plan(plan: Plan, *, limits: UnifiedLimits = DEFAULT_LIMITS, registry
     budget.check()
     resolved = dataclasses.replace(plan, identity=identity)
     object.__setattr__(resolved, '_identity_inputs', inputs)
+    object.__setattr__(resolved, '_raw_judged', plan._raw_judged)
     return resolved
 
 
@@ -961,16 +977,24 @@ def _has_enrichment(service) -> bool:
     return row is not None
 
 
+def capture_results(service) -> store.StoredResults:
+    """Owner thread: the pointer rows `load_current` answers from. `store.open_results` reads and checks the files."""
+    if not _has_enrichment(service):
+        return store.StoredResults(Path(service.root))
+    try:
+        return store.stored_results(EnrichmentStore(service.store))
+    except EnrichmentError:
+        raise fail('PT-UNIFIED-STORE', 'enrichment-unreadable') from None
+
+
+def result_guard(service, plan: Plan | None) -> Guard:
+    return plan.guard() if plan is not None else _current_guard(service.project, '')
+
+
 def load_current(service, plan: Plan | None = None, *, limits: UnifiedLimits = DEFAULT_LIMITS) -> store.LoadedResult:
     """The current verified result, else the newest stale one, else `none`/`invalid`. Without a plan every stored
     result counts as stale (its inputs cannot be compared)."""
-    if not _has_enrichment(service):
-        return store.LoadedResult('none', 'no-result')
-    guard = plan.guard() if plan is not None else _current_guard(service.project, '')
-    try:
-        return store.load_result(EnrichmentStore(service.store), guard, limits)
-    except EnrichmentError:
-        raise fail('PT-UNIFIED-STORE', 'enrichment-unreadable') from None
+    return store.open_results(capture_results(service), result_guard(service, plan), limits)
 
 
 def read_rows(loaded: store.LoadedResult) -> Iterator:

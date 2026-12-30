@@ -57,6 +57,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from .gc_pause import gc_paused
 from .gui.qt.docks import ControllerBase
 from .gui.qt.labels import PlainLabel
 from .gui.qt.settings import PanelSettings
@@ -906,6 +907,7 @@ class EvidenceController(ControllerBase):
         self.probe_token: CancelToken | None = None
         self.run_request: RunRequest | None = None
         self.loaded_key = None
+        self._told: str | None = None  # the match that the window selected last
         self.dirty = True
         self.probed = False
         self._legacy_geometry_done = False
@@ -995,8 +997,10 @@ class EvidenceController(ControllerBase):
         self.update_controls()
 
     def selection_changed(self, match_id: str | None) -> None:
-        """Navigator selection -> panel highlight; the panel's own activation of a row is a no-op here."""
-        if match_id is not None:
+        """Navigator selection -> panel highlight; the panel's own activation of a row is a no-op here. Also told after
+        an edit, and then mostly the match it was told before: the analyst may have gone to another row by now."""
+        again, self._told = match_id == self._told, match_id
+        if match_id is not None and not (again and self.panel.current_row() is not None):
             self.panel.select_match(match_id)
 
     def update_controls(self) -> None:
@@ -1062,8 +1066,9 @@ class EvidenceController(ControllerBase):
 
         def work(token: CancelToken, _report: Callable) -> tuple[EvidenceViewModel, PreparedTable | None]:
             try:
-                vm = loader(request, token.is_set)
-                return vm, prepare_evidence_table(vm, token) if vm.rows or vm.engine_only else None
+                with gc_paused():
+                    vm = loader(request, token.checkpoint)
+                    return vm, prepare_evidence_table(vm, token) if vm.rows or vm.engine_only else None
             except (Cancelled, TableCancelled):
                 raise TaskCancelled from None
 
@@ -1079,6 +1084,8 @@ class EvidenceController(ControllerBase):
             return  # stale generation or a panel deleted under a running task: dropped
         self.load_token = None
         self.panel.set_view_model(vm, prepared)
+        if self._told is not None and self.panel.current_row() is None:  # none yet, or its match is gone
+            self.panel.select_match(self._told)
         self._refresh_engine_rows()
         self.update_controls()
 

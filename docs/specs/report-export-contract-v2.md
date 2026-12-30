@@ -384,8 +384,11 @@ report schema or layout changes.
   shown build matches the current choices; a refusal (for example `PT-EXPORT-SIZE`) is shown in its place.
 - Write publishes the bytes of that build, so the file equals the preview up to the cap and `generated_at` is the time
   of the build. The attention ranking is given to the dialog when it opens, so both contain it.
-- Before writing, the owning thread reloads and verifies the committed snapshot and applies the destination checks. If
-  the snapshot is not the one the dialog opened on, nothing is written and the dialog's caller says so.
+- Before the job starts, the owning thread compares the hash of the committed snapshot with the one the dialog opened on
+  and applies the destination checks. The job then loads and verifies that snapshot through its own read-only
+  connection (2026-12-30; the owning thread did it before, 2 to 3 s without an answer at 10,000 function pairs),
+  compares the hash again and repeats the destination checks. If the snapshot is not the one the dialog opened on,
+  nothing is written and the dialog's caller says so. If it does not load, the job reports that and writes nothing.
 - Writing is a cancellable job. Cancel before the replace step removes the staging file and leaves the destination as
   it was. `render_report` and `write_report` in `reports.py` are the two halves of `export_project`; report content,
   redaction and the CLI are unchanged.

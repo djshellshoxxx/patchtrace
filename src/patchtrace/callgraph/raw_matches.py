@@ -76,6 +76,24 @@ def parse_raw_matches(raw: Mapping) -> RawMatches:
     return RawMatches(names, addresses, _reverse(names), _reverse(addresses))
 
 
+class KeptRaw:
+    """The raw relations of the output that was read last. An edit does not change them, and reading them
+    again takes 2 s for 30,000 functions. `key` names what the answer of the reader depends on, checked now;
+    None: read it. A failure is not kept: it can be about that one read (a file that another program holds,
+    no memory) and not about the output."""
+
+    def __init__(self) -> None:
+        self._last: tuple[object, RawMatchesResult] | None = None
+
+    def load(self, key: object, reader: RawMatchesReader, root: object, project: object) -> RawMatchesResult:
+        last = self._last  # another worker can replace it
+        if last is not None and key is not None and last[0] == key:
+            return last[1]
+        result = load_raw_matches(reader, root, project)
+        self._last = None if key is None or result.status == 'degraded' else (key, result)
+        return result
+
+
 def load_raw_matches(reader: RawMatchesReader | None, root: object, project: object) -> RawMatchesResult:
     """Read through the injected reader; a missing, tampered or malformed raw file degrades, never fails."""
     if reader is None:

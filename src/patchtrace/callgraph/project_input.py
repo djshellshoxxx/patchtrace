@@ -162,7 +162,8 @@ def _manual_digest(project: ComparisonProject, run_id: str) -> str:
 
 
 def read_project_input(project: ComparisonProject, root: object = None,
-                       reader: RawMatchesReader | None = None) -> ProjectInput:
+                       reader: RawMatchesReader | None = None, raw: RawMatchesResult | None = None) -> ProjectInput:
+    """`raw` is the answer of the reader for this project, when the caller has it."""
     run = next((r for r in reversed(project.runs) if r.status == 'completed'), None)
     if run is None:
         raise GraphError('PT-GRAPH-INPUT', 'the project has no completed analysis run')
@@ -182,4 +183,4 @@ def read_project_input(project: ComparisonProject, root: object = None,
     return ProjectInput(
         project.id, project.revision, run.id, run.backend_version, run.raw_sha256, sides['older'], sides['newer'],
         tuple(entries.values()), tuple(pairs), _manual_digest(project, run.id),
-        load_raw_matches(reader, root, project))
+        raw or load_raw_matches(reader, root, project))

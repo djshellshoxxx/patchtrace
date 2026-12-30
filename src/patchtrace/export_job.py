@@ -110,18 +110,24 @@ def opened_snapshot(service) -> tuple[object, str]:
 
 def prepare_write(service, project, opened_sha256: str, destination: Path,
                   build: Callable[[], reports.RenderedReport]) -> Callable:
-    """Owner thread: reload and verify the committed project, refuse a changed one or a protected destination.
+    """Owner thread: refuse a changed project or a protected destination.
 
-    Returns the worker task `write(cancel, event=None)`, which gives the manifest, or None when cancelled.
-    `build` renders `project`, or returns the build the analyst previewed."""
+    Returns the worker task `write(cancel, event=None)`, which gives the manifest, or None when cancelled. It loads and
+    verifies the committed project and writes only if that is still the one the dialog opened on, `opened_sha256`.
+    `project` is the same one in memory. `build` renders it, or returns the build the analyst previewed."""
     service.store._check_open()
-    committed = service.store.load(recover_interrupted=False)
     if service.store.snapshot_sha256() != opened_sha256:
         raise reports.ExportError(CHANGED)
     root = service.root
-    reports.check_destination(committed, destination, root)
+    reports.check_destination(project, destination, root)
+    read = service.store.committed_reader()
 
     def write(cancel: threading.Event, event=None):
+        if cancel.is_set():
+            return None
+        committed, sha256 = read()
+        if sha256 != opened_sha256:
+            raise reports.ExportError(CHANGED)
         if cancel.is_set():
             return None
         rendered = build()

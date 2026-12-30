@@ -7,7 +7,7 @@ from a tool, a file or a function name passes through :func:`sanitize_text` and 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -507,6 +507,14 @@ class Cancelled(Exception):
     """The load was cancelled; the caller drops the result."""
 
 
+def _watched(items: Iterable, cancel: Callable[[], bool]) -> Iterator:
+    """`items`, with a look for a cancellation before every 64th: the panel gives way to its window there."""
+    for n, item in enumerate(items):
+        if n % 64 == 0 and cancel():
+            raise Cancelled()
+        yield item
+
+
 def build_view_model(*, project_id: str, run_id: str | None, revision: int, older_sha256: str,
                      newer_sha256: str, matches: Sequence[FunctionMatch], sets: Sequence[SecondaryMatchSet],
                      outcomes: Sequence[EngineOutcomeView] = (), warnings: Sequence[str] = (),
@@ -524,7 +532,7 @@ def build_view_model(*, project_id: str, run_id: str | None, revision: int, olde
         all_unsupported = bool(secondary) and all(i.state == 'unsupported' for i in secondary)
         state = resolve_state(project=True, has_sets=False, all_unsupported=all_unsupported)
         return empty_model(state, warnings=tuple(warnings), **common)
-    reports: tuple[ReconciliationReport, ...] = tuple(reconcile(matches, s) for s in sets)
+    reports: tuple[ReconciliationReport, ...] = tuple(reconcile(_watched(matches, cancel), s) for s in sets)
     if cancel():
         raise Cancelled()
     try:
@@ -540,9 +548,7 @@ def build_view_model(*, project_id: str, run_id: str | None, revision: int, olde
     states = {i.engine: i.state for i in infos}
     rows: list[EvidenceRow] = []
     counts = dict.fromkeys(VERDICTS, 0)
-    for n, ev in enumerate(assessment.rows):
-        if n % 2048 == 0 and cancel():
-            raise Cancelled()
+    for ev in _watched(assessment.rows, cancel):
         m = match_by_id[ev.match_id]
         verdict = VERDICT_FROM_CODE[ev.verdict]  # total; a KeyError is a bug and surfaces as E5
         counts[verdict] += 1

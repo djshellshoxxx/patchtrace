@@ -187,7 +187,7 @@ class RowCodeSource:
         self._closed = False
         self._readers: dict[Path, IrReader] = {}
         self._decomp: dict[Path, tuple[tuple[str, int, int] | None,
-                                       dict[tuple[str, int], tuple[str, str | None]] | None]] = {}
+                                       dict[tuple[str, int], tuple[str, str | None]]]] = {}
 
     def close(self) -> None:
         """Final: a load that starts (or is still running) after this call opens no reader that outlives it."""
@@ -266,7 +266,10 @@ class RowCodeSource:
         found = None if part is None else self._read_decomp(directory / DECOMP_PART, part)
         # Decompilation can upgrade the SAME result id in place. Never reuse a cached
         # missing part or old text after the manifest's verified part identity changes.
-        self._decomp[directory] = (identity, found)
+        # A read that failed is not kept: another program can hold the file for a moment.
+        self._decomp.pop(directory, None)
+        if found is not None:
+            self._decomp[directory] = identity, found
         return found
 
     @staticmethod

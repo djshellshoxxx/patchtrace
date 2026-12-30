@@ -1,6 +1,7 @@
 """The project backup runs as a cancellable worker job (architecture.md, persistence)."""
 from __future__ import annotations
 
+import hashlib
 import os
 import threading
 
@@ -10,7 +11,8 @@ import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QFileDialog
 
-from patchtrace import backup_job
+from patchtrace import backup_job, persistence
+from patchtrace.models import AnalysisRun
 from patchtrace.service import ProjectService
 from patchtrace.ui import MainWindow
 
@@ -79,6 +81,83 @@ def test_cancelled_backup_removes_its_staging_folder(service, tmp_path, stage):
     assert service.backup(tmp_path / 'out' / 'later')   # the service is still usable
 
 
+@pytest.fixture
+def parses(monkeypatch):
+    """True for every read of a whole stored snapshot on the thread that owns the project."""
+    calls, real = [], persistence.strict_json
+
+    def counted(payload):
+        calls.append(threading.current_thread() is threading.main_thread())
+        return real(payload)
+
+    monkeypatch.setattr(persistence, 'strict_json', counted)
+    return calls
+
+
+def test_the_owner_does_not_load_its_own_committed_project_again(service, tmp_path, parses):
+    service.annotate(service.project.matches[0].id, 'saved before the backup')
+    project = service.project
+    parses.clear()
+    destination, _ = run_backup(service, tmp_path / 'copy')
+    assert parses == [False, False]   # the source before the copy, then the copy
+    assert service.project is project == service.store.load()
+    with ProjectService.open(destination) as copy:
+        assert copy.project == project
+
+
+def test_an_interrupted_run_is_still_recovered_and_committed_before_the_copy(service, tmp_path):
+    candidate = service.project.model_copy(deep=True)
+    candidate.runs.append(AnalysisRun(status='running'))
+    service._commit(candidate)
+    destination, _ = run_backup(service, tmp_path / 'copy')
+    assert service.project.runs[-1].status == 'failed' and service.project == service.store.load()
+    with ProjectService.open(destination) as copy:
+        assert copy.project == service.project
+
+
+def test_a_snapshot_that_the_open_project_does_not_stand_for_is_loaded_by_the_owner(service, tmp_path):
+    """The project lock rules it out; the hash of the stored text decides, not that assumption."""
+    other = service.project.model_copy(update={'name': 'written by something else'})
+    payload = other.model_dump_json()
+    service.store.connection.execute('UPDATE current_snapshot SET payload=?, sha256=?',
+                                     (payload, hashlib.sha256(payload.encode()).hexdigest()))
+    service.store.connection.commit()
+    destination, _ = run_backup(service, tmp_path / 'copy')
+    assert service.project == other
+    with ProjectService.open(destination) as copy:
+        assert copy.project == other
+
+
+def damage(service, what):
+    if what == 'payload':
+        service.store.connection.execute("UPDATE current_snapshot SET payload=replace(payload, 'sample', 'simple')")
+        service.store.connection.commit()
+        return 'snapshot hash failed'
+    path = service.root / service.project.artifacts[0].relative_path
+    path.chmod(0o600)
+    path.unlink()
+    return 'immutable input is missing'
+
+
+@pytest.mark.parametrize('what', ['payload', 'artifact'])
+def test_a_project_that_no_longer_loads_is_not_copied_and_must_be_reopened(service, tmp_path, what):
+    message = damage(service, what)
+    with pytest.raises(ValueError, match=message):
+        run_backup(service, tmp_path / 'out' / 'copy')
+    assert not (tmp_path / 'out').exists()
+    with pytest.raises(ValueError, match='PT-STORAGE:.*reopen the project before editing'):
+        service.annotate(service.project.matches[0].id, 'after the failure')
+
+
+def test_an_edit_before_the_job_reads_the_project_is_refused_not_mixed(service, tmp_path):
+    write = service.prepare_backup(tmp_path / 'out' / 'copy')
+    service.annotate(service.project.matches[0].id, 'edited before the job began')
+    with pytest.raises(ValueError, match='the project changed during the backup'):
+        write()
+    assert not (tmp_path / 'out').exists() or not list((tmp_path / 'out').iterdir())
+    service.annotate(service.project.matches[0].id, 'the service is still usable')
+
+
 def test_an_edit_committed_during_a_backup_is_refused_not_mixed(service, tmp_path):
     write = service.prepare_backup(tmp_path / 'out' / 'copy')
 
@@ -132,3 +211,14 @@ def test_closing_the_window_during_a_backup_cancels_and_closes(qtbot, window, tm
     release.set()
     qtbot.waitUntil(lambda: not window.isVisible(), timeout=10000)
     assert not list((tmp_path / 'backups').glob('*'))
+
+
+def test_the_window_states_a_project_that_no_longer_loads(qtbot, window, tmp_path, monkeypatch):
+    monkeypatch.setattr(QFileDialog, 'getExistingDirectory', lambda *a, **k: str(tmp_path / 'backups'))
+    message = damage(window.service, 'payload')
+    window.backup_project()
+    qtbot.waitUntil(lambda: window.worker is None and bool(window.errors), timeout=10000)
+    assert len(window.errors) == 1 and message in window.errors[0]
+    assert not (tmp_path / 'backups').exists() and 'Backup: ' not in window.logs.toPlainText()
+    window.backup_project()   # as after any uncertain state: refused before a job starts
+    assert window.worker is None and 'reopen the project before editing' in window.errors[1]

@@ -1,6 +1,8 @@
 """WB2 G3: call-delta classes (A3), noise, API hints and the properties that keep them honest."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from callgraph_delta_support import (
     HINTS,
@@ -129,6 +131,15 @@ def test_changes_are_capped_and_the_rest_counted():
                      'FUN_140001800')
     assert len(delta.changes) == MAX_CHANGES and delta.omitted > 0
     assert delta.changes[0].cls == 'call-to-new-function'  # real changes sort ahead of the cut
+
+
+def test_cancel_is_checked_for_every_few_deltas():
+    """A delta is more work than a claim: 200 of them were 0.03 s, and the panel gives way to the window here."""
+    snap = snapshot('svc_pair')
+    pairs = snap.data.pairs * (400 // len(snap.data.pairs) + 1)
+    looks = []
+    compute_deltas(replace(snap, data=replace(snap.data, pairs=pairs)), cancel=lambda: looks.append(1) and False)
+    assert len(looks) >= len(pairs) // 10
 
 
 def test_cancel_is_checked_while_computing():
