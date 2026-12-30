@@ -1,7 +1,9 @@
 """A5 blast radius and entry distance: honest upper bounds over the observed (stored-list) edges."""
 from __future__ import annotations
 
-from .algo import ancestors, shortest_distance
+from collections.abc import Iterable
+
+from .algo import ancestor_counts, shortest_distance
 from .contracts import Side
 from .contracts_delta import Blast, EntryDistance, EntryPort
 from .limits import CancelCheck, GraphError
@@ -16,17 +18,26 @@ def _position(graph: SideGraph, side: Side, node_id: str) -> int:
     return position
 
 
+def observed_callers(snap: CallSnapshot, side: Side, node_ids: Iterable[str],
+                     cancel: CancelCheck = None) -> dict[str, tuple[int, int]]:
+    """For each node: the functions with an observed path to it, and those of them whose own lists are stored."""
+    graph = snap.side(side)
+    positions = {node_id: _position(graph, side, node_id) for node_id in node_ids}
+    found = ancestor_counts(graph.graph, positions.values(), graph.listed, cancel)
+    return {node_id: found[position] for node_id, position in positions.items()}
+
+
 def blast(snap: CallSnapshot, side: Side, node_id: str, cancel: CancelCheck = None,
-          listed: int | None = None) -> Blast:
+          listed: int | None = None, callers: tuple[int, int] | None = None) -> Blast:
     """`listed` is the length of the record's own callers list when it is known. Without it the edges are
-    counted, which lack the callers whose name several functions can have."""
+    counted, which lack the callers whose name several functions can have. `callers` is the node's entry of
+    `observed_callers`, for a caller that asks about many nodes."""
     graph = snap.side(side)
     position = _position(graph, side, node_id)
     direct = listed if listed is not None else sum(
         'calling' in graph.support[(caller, position)] for caller in graph.graph.predecessors(position))
-    callers = ancestors(graph.graph, position, cancel)
-    return Blast(direct_callers=direct, observed_callers=len(callers),
-                 unknown_frontier=sum(c not in graph.listed for c in callers))
+    observed, known = callers or observed_callers(snap, side, [node_id], cancel)[node_id]
+    return Blast(direct_callers=direct, observed_callers=observed, unknown_frontier=observed - known)
 
 
 def entry_distance(snap: CallSnapshot, side: Side, node_id: str, entries: EntryPort | None,
