@@ -27,30 +27,41 @@ from patchtrace.unified.pipeline import UnifiedOptions  # noqa: E402
 CODE, DATA, STEP = 0x1600, 0x1c00, 0x40
 KEYS = {name: f'user32.dll!{name}' for name in ('Copy', 'Name', 'Text', 'Real', 'Edited', 'Plain')}
 MOVED = 0x40
-HELPERS, NAMED_BY = 0x1900, ('import', 'function', 'stub')
+HELPERS, NAMED_BY = 0x1900, ('import', 'string', 'function', 'small-function', 'thunk', 'stub')
+LOOSE = ('string', 'small-function', 'thunk')        # the ladder may pair these wrappers crosswise
 
 
 def helpers(by, code):
-    """What the wrappers call apart from an import: functions with different code, or jumps to the imports."""
+    """What the wrappers call apart from an import: functions with different code (a small one has too little
+    of it for a row of its own), jumps to such functions, jumps to the imports, or one function that all
+    strings go to."""
     sym, out = {'ready': DATA}, []
     for i, key in enumerate(sorted(KEYS)):
         at, slot = HELPERS + code + 0x20 * i, 0x1f00 + 8 * i
-        body = [('mov_ri', 'EAX', 9 + i), *[('inc', 'EAX')] * (5 + i), ('ret',)]
-        sym |= {f'slot_{key}': slot, f'help_{key}': at}
+        size = 1 if by == 'small-function' else 5 + i
+        body = [('mov_ri', 'EAX', 9 + i), *[('inc', 'EAX')] * size, ('ret',)]
+        sym |= {f'slot_{key}': slot, f'text_{key}': 0x1e00 + 0x20 * i, f'help_{key}': at,
+                'emit': HELPERS + code}
         if by == 'stub':
             out.append(function(at, [('jmp_iat', slot, KEYS[key])], name=key, kind='thunk',
                                 imp={'dll': 'user32.dll', 'name': key, 'ordinal': None}))
-        elif by == 'function':
+        elif by == 'string' and not i or by in ('function', 'small-function', 'thunk'):
             out.append(function(at, body, name=f'FUN_{BASE + at:x}', name_src='DEFAULT'))
+        if by == 'thunk':
+            jump = sym[f'help_{key}'] = 0x1a00 + code + 0x10 * i
+            out.append(function(jump, [('tail_call', at)], name=f'FUN_{BASE + jump:x}', name_src='DEFAULT',
+                                kind='thunk', thunk_target=at))
     return sorted(out, key=lambda fn: fn['rva']), sym
 
 
 def wrapper(rva, key, sym, by='import'):
-    """It reads the global that all of them share and names one thing: an import or a function of the
-    program. `Plain` is called by other code."""
+    """It reads the global that all of them share and names one thing: an import, a string or a function of
+    the program. `Plain` is called by other code."""
     what = [('call', f'help_{key}')]
     if by == 'import':
         what = [('call_iat', f'slot_{key}', KEYS[key])]
+    elif by == 'string':
+        what = [('lea_g', 'RCX', f'text_{key}', f'{key} is not ready'), ('call', 'emit')]
     return function(rva, [*([('inc', 'ECX')] if key == 'Plain' else ()), ('load_g', 'EAX', 'ready'),
                           ('test_rr', 'EAX', 'EAX'), ('jcc', 'Z', 'end'),
                           ('mov_rr', 'ECX', 'EDX'), *what, ('label', 'end'), ('ret',)],
@@ -113,23 +124,27 @@ def said(tmp_path, monkeypatch):
 
 
 TWO = [('text', 'Text'), ('name', 'Name')]
-KINDS = [('import', 0), ('import', MOVED), ('function', MOVED)]
+KINDS = [('import', 0), ('import', MOVED), ('string', 0), ('function', MOVED)]
 FOUR = [('text', 'Text'), ('name', 'Name'), ('copy', 'Copy'), ('real', 'Real')]
 PLAIN = ('plain', 'Plain')
 
 
 SWITCHED = {'one-of-three': ([['text'], ['text'], ['name']], [1]), 'the-only-caller': ([['text']], [0]),
             'every-caller': ([['text'], ['text'], ['text']], [0, 1, 2])}
-WAYS = [('import', 0), *((by, MOVED) for by in NAMED_BY)]
+WAYS = [('import', 0), ('thunk', 0), *((by, MOVED) for by in NAMED_BY)]
 
 
 @pytest.mark.parametrize('by, code, case', [
-    (by, code, case) for by, code in WAYS for case in SWITCHED])
+    (by, code, case) for by, code in WAYS for case in SWITCHED
+    if (by, case) != ('small-function', 'every-caller')])
 def test_a_call_that_was_switched_to_the_other_wrapper_is_shown(said, case, code, by):
+    """Not among them: every caller of wrappers of small functions. The ladder pairs `text` with `name` for
+    good then (residual (1) of 2.7), and the row of the wrapper shows the change instead of its callers."""
     callers, switched = SWITCHED[case]
     after = [['name'] if i in switched else names for i, names in enumerate(callers)]
     found, pairs = said(image(callers, TWO, by=by), image(after, TWO, code, by))
-    assert pairs == {'text': 'text', 'name': 'name'}
+    crosswise = {'text': 'name', 'name': 'text'}
+    assert pairs == {'text': 'text', 'name': 'name'} or by in LOOSE and pairs == crosswise
     assert found == [[('callee', 'text', 'name')] if i in switched else [] for i in range(len(callers))]
 
 
@@ -162,7 +177,7 @@ def test_a_wrapper_that_is_still_called_is_not_called_removed(said, kept):
     ([['text'], ['name']], 0, True),
     ([['text'], ['copy']], 0, False),
 ], ids=['both-are-called-by-others', 'the-older-one-is', 'the-newer-one-is', 'neither-is'])
-@pytest.mark.parametrize('by', ['import', 'function'])
+@pytest.mark.parametrize('by', ['import', 'string', 'function'])
 def test_the_other_callers_decide_when_the_wrappers_changed_places(said, callers, switched, shown, by):
     """The compiler may order functions anew. Then only the other callers tell a switched call from wrappers that
     exchanged their imports, and without them nothing is said."""

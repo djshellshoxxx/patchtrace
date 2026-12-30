@@ -104,13 +104,13 @@ def _relation(a: CallTarget, b: CallTarget, targets: TargetMap, voter: Voter | N
     if state != UNMAPPED:
         return SAME if state == MAPPED else OTHER
     ends = targets.stands_for(a.value, b.value)
+    if targets.names_tell_apart(*ends[-1], voter):
+        return OTHER
     if any(pair in loose and (voter is None or loose[pair] != voter) for pair in ends):
         return ROW                                       # a row that rests on the judged call alone says nothing
     if not targets.unpaired_look_alikes(*ends[-1]) and not targets.undecided(a.value, b.value, voter):
         return OTHER
-    if any(targets.has_row(*pair, voter) for pair in ends):
-        return ROW
-    return OTHER if targets.names_tell_apart(*ends[-1], voter) else LOOK_ALIKE
+    return ROW if any(targets.has_row(*pair, voter) for pair in ends) else LOOK_ALIKE
 
 
 def _distinct(targets: list[CallTarget]) -> list[tuple[CallTarget, int]]:
