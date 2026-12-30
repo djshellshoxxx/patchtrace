@@ -914,7 +914,11 @@ def test_a_key_on_the_line_behind_a_hidden_value_keeps_its_start():
     ('token=QUJDRA==\nretry\nfailed to start and/or stop', 1),
     ('password=x1\nError:\nThe service did not start.\nCheck the log', 1),
     ('password=x1\nHKLM\\Software\\Qx is new.\nCheck the log', 1),
-    ("password='x1'..\nCheck the and/or list", 1), ('password=x1\nThe next line and more', 3)])
+    ("password='x1'..\nCheck the and/or list", 1), ('password=x1\nThe next line and more', 3),
+    # A value that ends in a `/`, as each cookie for a whole site does.
+    ('HTTP/1.1 302 Found\r\nSet-Cookie: PHPSESSID=abc123; path=/\r\nLocation: login.php\r\nContent-Length: 0\r\n\r\n'
+     'The scan service asked for a login. Check the account.\r\n', 1),
+    ('Set-Cookie: sid=abc123; Path=/\nThe scan ended', 2)])
 def test_words_around_a_hidden_value_in_escaped_text_stay(text, times):
     """Whatever stands at the line break: its backslash starts no path, so the text keeps what it keeps
     without the search for paths in hidden values."""

@@ -278,9 +278,9 @@ _ODD = {count: re.compile(rf'(?i)(?<!\\)(?:\\{{{2 * count}}})*+(?:' + '|'.join([
     *(rf'\\{{{fewest},{most}}}(?!["\'\\]{code})' for fewest, most, code in (
         (1, count - 1, r'|(?-i:u)[0-9a-f]{4}'), (count + 1, 2 * count - 1, '')) if count > 1)]) + ')')
     for count in _VIEW}
-# A root that begins with an escape: `.\nThe`, `\\nThe`, `\u00fc`. A small letter behind a tab can name a
-# folder (`.\temp`), and a `/` behind the word a server (`\\nas01/x`).
-_AT_ESCAPE = re.compile(r'(?i)\.{0,2}+(\\{1,2}|\\{4})(?:(?-i:u)[0-9a-f]{4}|(?-i:[nr]|t(?![a-z0-9_.-]))'
+# A root that begins with an escape: `.\nThe`, `\\nThe`, `\u00fc`, or the `/` in front of one (`path=/\nThe`). A small
+# letter behind a tab can name a folder (`.\temp`), and a `/` behind the word a server (`\\nas01/x`).
+_AT_ESCAPE = re.compile(r'(?i)(?:\.{0,2}+|/)(\\{1,2}|\\{4})(?:(?-i:u)[0-9a-f]{4}|(?-i:[nr]|t(?![a-z0-9_.-]))'
                         r'(?!(?<=\\\\.)[\w$.~-]{0,64}+/))')
 _POSITION = re.compile(r'(?::[0-9]{1,7}){1,3}\Z')
 _CLOSERS = {'"': '"', '`': '`', '<': '>', '\u201c': '\u201d', '\u00ab': '\u00bb',
