@@ -37,6 +37,12 @@ MODELS = {ComparisonProject, Artifact, AnalysisRun, FunctionMatch, FunctionRecor
           EvidenceReference, Finding, Hypothesis, AnalystAnnotation}
 
 
+def _in_itself():
+    value = {}
+    value['k'] = value
+    return value
+
+
 def _nested(depth: int):
     """That many objects and arrays in each other, an object outside."""
     inner = 1
@@ -201,8 +207,10 @@ def test_the_check_does_not_lean_on_the_dump_that_validation_makes(project, mode
 
 @pytest.mark.parametrize(('field', 'value', 'message'), [
     ('duration_seconds', math.inf, 'would not reload'), ('raw', HUGE, 'digit limit'),
-    ('raw', {NFC: 1, NFD: 2}, 'duplicate JSON key'), ('raw', _nested(MAX_JSON_DEPTH), 'nesting exceeds')],
-    ids=['infinite', 'huge', 'two spellings', 'nested'])
+    ('raw', {NFC: 1, NFD: 2}, 'duplicate JSON key'), ('raw', _nested(MAX_JSON_DEPTH), 'nesting exceeds'),
+    # Deeper than pydantic writes: 255 levels, on Windows 99, so there the case above ends here too.
+    ('raw', _nested(300), 'nesting exceeds'), ('raw', _in_itself(), 'nesting exceeds')],
+    ids=['infinite', 'huge', 'two spellings', 'nested', 'too deep to write', 'in itself'])
 def test_a_project_that_would_not_open_is_refused_and_the_stored_one_stays(tmp_path, field, value, message):
     with ProjectService.sample(tmp_path / 'case') as service:
         stored, history = service.store.load(), service.store.history()
