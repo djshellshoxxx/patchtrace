@@ -400,6 +400,10 @@ at every hit, breaks this rule.
   than `/home/` and `/Users/` stays, in both profiles (`\n/srv/Ann Lee/x`).
 - `local`, in escaped text: the escaped quote behind a sentence reads as a separator, so the words up to it are lost
   (`\"see C:\\a.dll is gone\"` leaves nothing of `is gone`). Quotes around the path keep the sentence.
+- When only the key is escaped and each folder of the path starts with the letter of an escape, nothing tells the path from a
+  variable, `~` or `..` alone on its line, and it stays, in both profiles: `HKLM\\Foo=%TEMP%\new\net.txt`. A drive goes there
+  (`HKLM\\Foo=C:\new\net.txt`),
+  and so does a path in which one `\` starts no escape (`HKLM\\Foo=%TEMP%\new\Ann Lee\x`).
 - In escaped text a relative path with `\` takes the escape in front of it, and what that escape is glued to, when it stands
   behind a hidden value (`password='x'\nContoso\\case` leaves nothing of `\nContoso`), behind a `:`, a `,` or
   the last separator of a registry key (`HKLM\\Foo,\nContoso\\case` leaves `HKLM\\Foo,`), or starts with a code behind a `=`
