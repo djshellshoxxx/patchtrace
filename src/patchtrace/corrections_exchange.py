@@ -513,7 +513,8 @@ def _refuse_conflicts(changes: list[dict]) -> None:
     named = '; '.join(_conflict_text(change) for change in conflicts[:MAX_NAMED_CONFLICTS])
     if len(conflicts) > MAX_NAMED_CONFLICTS:
         named += f'; and {len(conflicts) - MAX_NAMED_CONFLICTS} more'
-    where = (' (where a correction replaces the relation, the entry to remove is the one in `corrections`)'
+    where = (' (where a correction replaces the relation, the entry to remove is the one in `corrections`, and the '
+             'entry of the corrected relation in `review` if the document has one)'
              if any(change.get('correction') for change in conflicts) else '')
     raise ExchangeError(
         'PT-CORR-CONFLICT', f'{len(conflicts)} review(s) of this project differ from the document: {named}. '

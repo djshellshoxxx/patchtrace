@@ -885,6 +885,22 @@ def test_a_correction_that_takes_an_accepted_relation_apart_is_a_conflict(projec
         ({'before': 'accepted', 'after': None}, True)]
 
 
+def test_the_way_out_of_a_correction_conflict_names_the_review_of_the_corrected_relation(
+        project, copy, tmp_path, capsys):
+    corrected(project, THREE[:1])
+    set_reviews(project, 'accepted', None)  # the relation that exists only through the correction
+    document = export(capsys, project, tmp_path / 'a.json', '--include-review')
+    set_reviews(copy, 'accepted', None)
+    code, _out, err = run(capsys, 'corrections', 'import', copy, tmp_path / 'a.json')
+    assert code == 2 and ('the one in `corrections`, and the entry of the corrected relation in `review` if the '
+                          'document has one') in err
+    [reviewed] = [m for m in document['review']['matches'] if m['status'] == 'accepted']
+    rewrite(tmp_path / 'a.json', lambda d: (d['corrections'].clear(), d['review']['matches'].remove(reviewed)))
+    before = tree(copy)
+    code, _out, err = run(capsys, 'corrections', 'import', copy, tmp_path / 'a.json')
+    assert code == 0 and tree(copy) == before, err
+
+
 def test_a_correction_of_a_rejected_relation_names_the_review_that_ends(project, copy, tmp_path, capsys):
     corrected(project, THREE[:1])
     export(capsys, project, tmp_path / 'a.json')

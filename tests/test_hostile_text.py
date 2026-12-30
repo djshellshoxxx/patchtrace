@@ -155,10 +155,10 @@ def test_replace_hostile_and_is_hostile_judge_the_same_code_points():
 
 
 @pytest.mark.parametrize('char', ['\u034f', '\u115f', '\u180b', '\u2065', '\u3164', '\ufe0f', '\uffa0',
-                                  '\U000e0001', '\U000e0100', '\U000e01ef'],
+                                  '\U000e0001', '\U000e0100', '\U000e01ef', '\ufffc', '\ufdd0', '\ufdef'],
                          ids=['grapheme-joiner', 'hangul-filler', 'mongolian-selector', 'reserved',
                               'hangul-blank', 'variation-16', 'halfwidth-filler', 'language-tag',
-                              'variation-17', 'variation-256'])
+                              'variation-17', 'variation-256', 'object-replacement', 'frame-start', 'frame-end'])
 def test_a_character_that_no_view_draws_is_hidden(char):
     assert is_hidden(char) and escape_hidden(f'a{char}b{char}')[1] == {escape_hidden(char)[0]: 2}
 

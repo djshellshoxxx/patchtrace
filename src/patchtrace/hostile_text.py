@@ -9,9 +9,12 @@ import unicodedata
 
 _HOSTILE = frozenset({'Cc', 'Cf', 'Cs', 'Zl', 'Zp'})
 # Unicode's default-ignorable code points of other categories: a renderer draws nothing for them. Variation
-# selectors, fillers, the combining grapheme joiner, and code points reserved for more of this kind.
+# selectors, fillers, the combining grapheme joiner, and code points reserved for more of this kind. Last, what a Qt
+# text view turns into something else: the noncharacters U+FDD0 to U+FDEF (two of them are its frame marks and become
+# a line break) and the object replacement character, which it draws as an object that is not there.
 _BLANK = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x2065, 0x2065),
-          (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0xE0000, 0xE0FFF))
+          (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0xE0000, 0xE0FFF),
+          (0xFDD0, 0xFDEF), (0xFFFC, 0xFFFC))
 
 
 def is_hostile(char: str) -> bool:

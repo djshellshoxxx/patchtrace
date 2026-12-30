@@ -112,7 +112,8 @@ the project unchanged.
    - `--replace-reviews` lets the document win, for a deliberate restore. A stored conclusion is still kept when the
      document's conclusion is empty, and a warning names it: an empty field erases nothing.
    - The other way to import is a copy of the document without the conflicting entries: those of `review`, or the
-     one of `corrections` when a correction replaces an accepted relation. The message says which.
+     one of `corrections` when a correction replaces an accepted relation, together with the entry of the corrected
+     relation in `review` if there is one: that relation exists only through the correction. The message says which.
    - The same `needs-review` in the document is no statement of an analyst either. `corrections export
      --include-review` writes states as they stand (section 9), so it cannot be told from a mark that nobody set.
      For an abstention row of this project that an analyst accepted or rejected it changes nothing, also with

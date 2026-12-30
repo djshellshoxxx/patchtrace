@@ -15,7 +15,7 @@ Exports never replace existing different files; choose a new filename. Identical
 - Keep what the project has: remove the named entries of `review` from a copy of the document and import the copy.
 - Restore what the document has: add `--replace-reviews`. Look at it with `--dry-run` first; the output lists every review with the old and the new value. A written conclusion stays when the document has none, and a warning says so.
 
-A relationship that you accepted is also refused when a correction of the document replaces it, even when the correction is about the same two functions. The message then says that a correction replaces it. The entry to remove is the one in `corrections`; with `--replace-reviews` the correction is applied and your acceptance ends.
+A relationship that you accepted is also refused when a correction of the document replaces it, even when the correction is about the same two functions. The message then says that a correction replaces it. The entry to remove is the one in `corrections`, and the entry of the corrected relationship in `review` if the file has one; with `--replace-reviews` the correction is applied and your acceptance ends.
 
 When the engine matches one function to several, PatchTrace marks each relationship needs-review itself. If you accepted or rejected such a relationship, needs-review in a document does not replace that, not even with `--replace-reviews`: a warning names the relationship. To set it back, use `patchtrace review match`.
 
