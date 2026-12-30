@@ -155,8 +155,23 @@ def bundle_next_to(app: Path):
     app.mkdir()
     make_bundle(app, host, files={**PLATFORMS[host][1], LIBRARY: b'x' * 4096})
     ref = find_bundled_runtime(app, host=host)
-    ref.python.chmod(0o755)
+    for program in (ref.python, bundled_java(ref)):
+        program.chmod(0o755)
     return ref
+
+
+def bundled_java(ref) -> Path:
+    return ref.java_home / 'bin' / ('java.exe' if os.name == 'nt' else 'java')
+
+
+def lead_to_bundled_java(monkeypatch, ref, name: str) -> None:
+    """The environment gives a run its Java through `name` (JAVA_HOME or PATH), and it is the bundle's."""
+    for other in ('JAVA_HOME', 'JDK_HOME'):
+        monkeypatch.delenv(other, raising=False)
+    if name == 'PATH':
+        monkeypatch.setenv('PATH', str(ref.java_home / 'bin') + os.pathsep + os.environ['PATH'])
+    else:
+        monkeypatch.setenv(name, str(ref.java_home))
 
 
 def damage_bundle(ref, damage: str) -> None:

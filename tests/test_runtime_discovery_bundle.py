@@ -339,6 +339,111 @@ def test_require_names_the_unusable_bundle_when_no_path_is_saved(exe, tmp_path, 
         require_bundle_ok(config)
 
 
+# ---- the Java that a run takes from the environment ------------------------------------------
+
+JAVA = 'java.exe' if os.name == 'nt' else 'java'
+
+
+def own_runtime(tmp_path, monkeypatch, **more) -> BackendConfig:
+    """The person's own Python and Ghidra; the environment names no Java."""
+    for name in ('JAVA_HOME', 'JDK_HOME', 'JAVA_HOME_OVERRIDE', 'PATCHTRACE_CHILD_ENV'):
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / 'empty').mkdir()
+    monkeypatch.setenv('PATH', str(tmp_path / 'empty'))
+    python = tmp_path / 'own-python'
+    python.write_bytes(b'')
+    python.chmod(0o755)
+    return BackendConfig(str(python), str(make_ghidra(tmp_path / 'own')), **more)
+
+
+def java_home(root: Path) -> Path:
+    (root / 'bin').mkdir(parents=True, exist_ok=True)
+    (root / 'bin' / JAVA).write_bytes(b'')
+    (root / 'bin' / JAVA).chmod(0o755)
+    return root
+
+
+def java_of_the_bundle(exe, tmp_path, monkeypatch, how) -> str:
+    """The environment leads to the bundle's Java; returns the variable that does."""
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    home = find_bundled_runtime(exe, host=HOST).java_home
+    (home / 'bin' / JAVA).chmod(0o755)
+    if how == 'link on PATH':
+        (tmp_path / 'links').mkdir()
+        symlink_or_skip(tmp_path / 'links' / JAVA, home / 'bin' / JAVA)
+        monkeypatch.setenv('PATH', str(tmp_path / 'links'))
+        return 'PATH'
+    if how == 'linked JAVA_HOME':
+        symlink_or_skip(tmp_path / 'jdk-link', home)
+        monkeypatch.setenv('JAVA_HOME', str(tmp_path / 'jdk-link'))
+        return 'JAVA_HOME'
+    monkeypatch.setenv(how, str(home / 'bin' if how == 'PATH' else home))
+    return how
+
+
+FROM_ENVIRONMENT = ('JAVA_HOME', 'JDK_HOME', 'PATH', 'link on PATH', 'linked JAVA_HOME')
+
+
+def cut_file(exe):
+    (exe / 'backend' / 'payload' / 'ghidra' / 'docs' / 'a.txt').write_bytes(b'cut')
+
+
+@pytest.mark.parametrize('how', FROM_ENVIRONMENT)
+def test_require_checks_the_bundle_when_the_environment_leads_to_its_java(exe, tmp_path, monkeypatch, how):
+    """No path of the configuration is the bundle's, but the child would start its Java."""
+    config = own_runtime(tmp_path, monkeypatch)
+    name = java_of_the_bundle(exe, tmp_path, monkeypatch, how)
+    require_bundle_ok(config)
+    cut_file(exe)
+    line = (rf'^PT-BUNDLE-SIZE: ghidra/docs/a.txt \({name} leads to the Java of the bundled runtime\)'
+            ' - extract the complete ZIP again$')
+    with pytest.raises(ValueError, match=line):
+        require_bundle_ok(config)
+
+
+def test_require_looks_at_the_java_that_the_child_gets_only(exe, tmp_path, monkeypatch):
+    """A private Java home replaces the one of the environment, and a folder without a Java starts nothing."""
+    config = own_runtime(tmp_path, monkeypatch, java_home=str(java_home(tmp_path / 'own-jdk')))
+    java_of_the_bundle(exe, tmp_path, monkeypatch, 'JAVA_HOME')
+    cut_file(exe)
+    require_bundle_ok(config)
+    without = dataclasses.replace(config, java_home='')
+    with pytest.raises(ValueError, match='^PT-BUNDLE-SIZE'):
+        require_bundle_ok(without)
+    (find_bundled_runtime(exe, host=HOST).java_home / 'bin' / JAVA).unlink()
+    require_bundle_ok(without)
+
+
+def test_require_looks_at_a_java_override_that_an_inherited_environment_passes_on(exe, tmp_path, monkeypatch):
+    """PyGhidra takes JAVA_HOME_OVERRIDE before anything else; the restricted environment drops it."""
+    config = own_runtime(tmp_path, monkeypatch, java_home=str(java_home(tmp_path / 'own-jdk')))
+    java_of_the_bundle(exe, tmp_path, monkeypatch, 'JAVA_HOME_OVERRIDE')
+    cut_file(exe)
+    require_bundle_ok(config)
+    with pytest.raises(ValueError, match=r'\(JAVA_HOME_OVERRIDE leads to'):
+        require_bundle_ok(dataclasses.replace(config, restrict_env=False))
+
+
+def test_require_follows_a_private_java_home_that_links_to_the_bundles_java(exe, tmp_path, monkeypatch):
+    config = own_runtime(tmp_path, monkeypatch, java_home=str(tmp_path / 'own-jdk'))
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    (tmp_path / 'own-jdk' / 'bin').mkdir(parents=True)
+    symlink_or_skip(tmp_path / 'own-jdk' / 'bin' / JAVA,
+                    find_bundled_runtime(exe, host=HOST).java_home / 'bin' / JAVA)
+    require_bundle_ok(config)
+    cut_file(exe)
+    with pytest.raises(ValueError, match='^PT-BUNDLE-SIZE: ghidra/docs/a.txt '):
+        require_bundle_ok(config)
+
+
+@pytest.mark.parametrize('wrong', [{'env_passthrough': ('LD_PRELOAD',)}, {'java_home': 7}])
+def test_require_says_nothing_about_other_faults_of_a_configuration(exe, tmp_path, monkeypatch, wrong):
+    config = own_runtime(tmp_path, monkeypatch, **wrong)
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    cut_file(exe)
+    require_bundle_ok(config)
+
+
 def test_a_relative_bundle_directory_gives_absolute_runtime_paths(exe, tmp_path, monkeypatch):
     """Validation refuses a relative path, so the bundle's own paths must not depend on the current folder."""
     monkeypatch.chdir(tmp_path)

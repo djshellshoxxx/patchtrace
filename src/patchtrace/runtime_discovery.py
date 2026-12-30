@@ -9,8 +9,9 @@ bundle next to the executable > a per-user installed runtime > any other discove
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+import shutil
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from itertools import islice
 from pathlib import Path
 
@@ -25,6 +26,10 @@ from .backend_bundle import (
 
 MAX_CHILDREN_PER_ROOT = 64
 EXTRACT_AGAIN = 'extract the complete ZIP again'
+JAVA = 'java.exe' if os.name == 'nt' else 'java'
+# How a child gets its Java besides PATH: PyGhidra prefers the first, Ghidra looks at the second, and the
+# restricted child environment also keeps the third.
+JAVA_VARIABLES = ('JAVA_HOME_OVERRIDE', 'JAVA_HOME', 'JDK_HOME')
 
 
 @dataclass(frozen=True)
@@ -45,6 +50,8 @@ class BundleStatus:
     files: int = 0
     bytes: int = 0
     runtime_id: str = ''
+    # The environment variable that leads to the bundle, when none of the configured paths does.
+    java_from: str = ''
 
     @property
     def ok(self) -> bool:
@@ -58,7 +65,11 @@ class BundleStatus:
         """The diagnose line: ``Bundled runtime <id>: fast check ok`` or the first PT-BUNDLE problem."""
         if self.ok:
             return f'Bundled runtime {self.runtime_id}: fast check ok'
-        return f'{self.problems[0]} - {EXTRACT_AGAIN}'
+        via = f' ({self.java_from} leads to the Java of the bundled runtime)' if self.java_from else ''
+        return f'{self.problems[0]}{via} - {EXTRACT_AGAIN}'
+
+
+_NO_BUNDLE = BundleStatus(None, (BundleProblem('PT-BUNDLE-MISSING', 'no bundled runtime at this location'),))
 
 
 def bundle_work_dir(environ: Mapping[str, str] | None = None) -> Path:
@@ -97,21 +108,54 @@ def _same_path(left: str, right: Path) -> bool:
 
 
 def _in_backend(path: str, environ: Mapping[str, str]) -> bool:
-    """Whether ``path`` lies in ``<exe dir>/backend``, as written or resolved (a linked ``backend`` matches
-    only as written)."""
+    """Whether ``path`` lies in ``<exe dir>/backend``, as written or resolved."""
     base = _default_exe_dir(environ)
     if base is None or not path:
         return False
-    for spell in (os.path.abspath, os.path.realpath):
-        root = os.path.normcase(spell(os.path.join(base, 'backend')))
-        if os.path.normcase(spell(path)).startswith(root + os.sep):
-            return True
+    try:
+        for spell in (os.path.abspath, os.path.realpath):
+            root = os.path.normcase(spell(os.path.join(base, 'backend')))
+            if os.path.normcase(spell(path)).startswith(root + os.sep):
+                return True
+    except (OSError, ValueError):
+        pass  # no usable path: nothing can be started from it
     return False
 
 
 def _runtime_paths(config) -> tuple[str, ...]:
     """The runtime paths that ``config`` names; empty ones are left out."""
-    return tuple(filter(None, (config.python_executable, config.ghidra_dir, config.java_home)))
+    named = (config.python_executable, config.ghidra_dir, config.java_home)
+    return tuple(str(path) for path in named if path and isinstance(path, str | os.PathLike))
+
+
+def _java_programs(child_env: Mapping[str, str]) -> Iterator[tuple[str, str]]:
+    """(variable, program) for every Java that a child with the environment ``child_env`` is led to."""
+    env = {name.upper(): value for name, value in child_env.items()} if os.name == 'nt' else child_env
+    for name in JAVA_VARIABLES:
+        if home := env.get(name):
+            program = os.path.join(home, 'bin', JAVA)
+            if os.path.isfile(program):
+                yield name, program
+    if program := shutil.which('java', path=env.get('PATH', '')):
+        yield 'PATH', program
+
+
+def check_used_bundle(paths: Iterable[str | os.PathLike | None], child_env: Mapping[str, str],
+                      cancel=None) -> BundleStatus | None:
+    """Fast-check the bundle next to the executable when a child would use a part of it; None when it would not.
+
+    ``paths`` are the runtime paths that the child is given, ``child_env`` its environment: the Java that
+    JAVA_HOME or PATH leads to counts as well. This is the one place that decides whether a runtime is the
+    bundle's; every start goes through it or through ``check_configured_bundle``. Blocking filesystem walk.
+    """
+    if _default_exe_dir(os.environ) is None:
+        return None
+    java_from = ''
+    if not any(_in_backend(os.fspath(path), os.environ) for path in paths if path):
+        java_from = next((name for name, java in _java_programs(child_env) if _in_backend(java, os.environ)), '')
+        if not java_from:
+            return None
+    return replace(check_bundle(cancel=cancel) or _NO_BUNDLE, java_from=java_from)
 
 
 def bundle_config(config, environ: Mapping[str, str] | None = None, work_dir: Path | None = None):
@@ -161,31 +205,51 @@ def exclude_bundle(found: RuntimeCandidates) -> RuntimeCandidates:
                                ghidra_roots=tuple(filter(outside, found.ghidra_roots)))
 
 
-def require_bundle_ok(config, cancel=None) -> None:
-    """Raise ValueError with the PT-BUNDLE line when the run would start a bundle that fails the fast check.
+def _child_env(config) -> Mapping[str, str]:
+    """The environment that the backend builds for its child; this process's own when ``config`` is invalid."""
+    from .backend import _environment
+    try:
+        return _environment(config)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return os.environ
 
-    That is a bundle config and any other config with a path inside ``<exe dir>/backend``. A config without
-    any path can start nothing; it is refused too, because the damaged bundle is the reason it has none. Walks
-    the bundle: call it in a worker thread.
+
+def check_configured_bundle(config, cancel=None) -> BundleStatus | None:
+    """Fast-check the bundle that a run with ``config`` (a BackendConfig) would start; None when there is none.
+
+    That is the bundle of a bundle config, and for any other config the one next to the executable when a path
+    of it or the Java of its environment lies there (``check_used_bundle``). A config without any path can start
+    nothing; a damaged bundle is reported for it too, because it is the reason why it has none. Walks the bundle:
+    call it in a worker thread.
     """
     if error := getattr(config, 'bundle_policy_error', ''):
-        raise ValueError(error if error.endswith(EXTRACT_AGAIN) else f'{error} - {EXTRACT_AGAIN}')
+        code, _, problem = error.removesuffix(f' - {EXTRACT_AGAIN}').partition(': ')
+        return BundleStatus(None, (BundleProblem(code, problem),))
     if getattr(config, 'bundle', False):
         try:  # config.ghidra_dir is <exe dir>/backend/payload/ghidra
             exe_dir = Path(config.ghidra_dir).resolve().parents[2]
         except (OSError, RuntimeError, IndexError):
-            status = None
-        else:
-            status = check_bundle(exe_dir, cancel=cancel)
-    else:
-        paths = _runtime_paths(config)
-        if paths and not any(_in_backend(path, os.environ) for path in paths):
-            return
-        status = check_bundle(cancel=cancel)
-        if status is None and not paths:
-            return
-    if status is None or not status.ok:
-        raise ValueError(status.line() if status else f'PT-BUNDLE-MISSING: no bundled runtime - {EXTRACT_AGAIN}')
+            return _NO_BUNDLE
+        return check_bundle(exe_dir, cancel=cancel) or _NO_BUNDLE
+    if paths := _runtime_paths(config):
+        return check_used_bundle(paths, _child_env(config), cancel)
+    status = check_bundle(cancel=cancel)
+    return None if status is None or status.ok else status
+
+
+def _refuse(status: BundleStatus | None) -> None:
+    if status is not None and not status.ok:
+        raise ValueError(status.line())
+
+
+def require_bundle_ok(config, cancel=None) -> None:
+    """Raise ValueError with the PT-BUNDLE line when a run with ``config`` would start a damaged bundle."""
+    _refuse(check_configured_bundle(config, cancel))
+
+
+def require_paths_ok(paths: Iterable[str | os.PathLike | None], child_env: Mapping[str, str], cancel=None) -> None:
+    """``require_bundle_ok`` for a child that gets plain paths and an environment instead of a BackendConfig."""
+    _refuse(check_used_bundle(paths, child_env, cancel))
 
 
 def _safe_file(path: Path) -> Path | None:

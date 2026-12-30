@@ -406,21 +406,10 @@ def _probe_backend(config: BackendConfig, cancel: threading.Event | None = None)
 
 def _bundle_line(config: BackendConfig) -> str:
     """`Bundled runtime <id>: fast check ok`, the PT-BUNDLE-* problem, or '' when the config is no bundle and
-    names no damaged one (blocking walk; run in a worker)."""
-    from .runtime_discovery import check_bundle, require_bundle_ok
-    if not config.bundle:
-        try:
-            require_bundle_ok(config)
-        except ValueError as exc:
-            return str(exc)
-        return ''
-    try:  # config.ghidra_dir is <exe dir>/backend/payload/ghidra
-        status = check_bundle(Path(config.ghidra_dir).resolve().parents[2])
-    except (OSError, IndexError):
-        status = None
-    if status is None:
-        return 'PT-BUNDLE-MISSING: no bundled runtime at this location - extract the complete ZIP again'
-    return status.line()
+    would start nothing of a damaged one (blocking walk; run in a worker)."""
+    from .runtime_discovery import check_configured_bundle
+    status = check_configured_bundle(config)
+    return status.line() if status is not None and (config.bundle or not status.ok) else ''
 
 
 TESTED_GHIDRIFF_REVISIONS = ('4f5d895',)

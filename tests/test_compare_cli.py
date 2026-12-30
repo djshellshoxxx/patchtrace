@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from test_jobs import fake_runtime, write_backend  # noqa: F401  (fixture reuse: never real Ghidra)
 from test_nway_series import FAKE_GHIDRIFF
-from unified_wire_support import DAMAGE, bundle_next_to, damage_bundle
+from unified_wire_support import DAMAGE, bundle_next_to, damage_bundle, lead_to_bundled_java
 
 from patchtrace import backend, cli, jobs, runtime_discovery
 from patchtrace.backend_bundle import BundleCancelled
@@ -806,6 +806,26 @@ def test_a_damaged_bundle_is_no_matter_when_nothing_would_run(runtime, tmp_path,
     assert code == 0 and doc['result']['ran'] is False
     code, doc, _ = jrun(['compare', root, '--force', *flags], capsys)       # another runtime than the bundle
     assert code == 0 and doc['result']['ran'] is True
+
+
+@pytest.mark.parametrize('name', ['JAVA_HOME', 'PATH'])
+def test_an_own_runtime_is_refused_when_its_java_is_the_one_of_a_damaged_bundle(runtime, tmp_path, monkeypatch,
+                                                                                capsys, name):
+    """Neither verb has a flag for Java: it comes from the environment, here from the bundle."""
+    root, _, flags = runtime
+    ref = bundle_next_to(tmp_path / 'app')
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(tmp_path / 'app'))
+    lead_to_bundled_java(monkeypatch, ref, name)
+    assert run(['compare', root, *flags], capsys)[0] == 0        # intact: started as before
+    before = tree(root)
+    damage_bundle(ref, 'cut-jar')
+    code, doc, err = jrun(['compare', root, '--force', *flags], capsys)
+    assert code == 2 and doc['status'] == 'failed' and tree(root) == before
+    assert doc['error'].startswith('PT-BUNDLE-SIZE: ') and doc['error'].endswith(WAY_OUT)
+    assert f'({name} leads to the Java of the bundled runtime)' in doc['error'] and 'PT-BUNDLE-SIZE' in err
+    code, doc, _, pairs = series_run(tmp_path, flags, capsys)
+    assert code == 3 and sum('PT-BUNDLE-SIZE: ' in w and w.endswith(WAY_OUT) for w in doc['warnings']) == 2
+    assert len(pairs) == 2 and not any(runs_of(pair).runs for pair in pairs)
 
 
 def test_a_relative_bundle_directory_starts_the_bundle_that_absolute_flags_name(bundled, tmp_path, monkeypatch, capsys):

@@ -17,6 +17,7 @@ from unified_wire_support import (
     damage_bundle,
     fake_backend,
     keep_same_text,
+    lead_to_bundled_java,
     place_gzfs,
     place_pair,
 )
@@ -335,6 +336,17 @@ def test_the_command_line_starts_nothing_of_a_damaged_bundle_and_names_it(comman
     [said] = [line for line in err.splitlines() if 'PT-BUNDLE' in line]
     assert f'{DAMAGE[damage]}: ' in said and 'was not started' in said
     assert 'extract the complete ZIP again' in said
+
+
+def test_the_command_line_starts_no_java_of_a_damaged_bundle_that_the_environment_names(command_line, tmp_path,
+                                                                                        monkeypatch):
+    ref, run, started = command_line
+    own = options(tmp_path, texts=SHOWN).backend
+    lead_to_bundled_java(monkeypatch, ref, 'JAVA_HOME')
+    damage_bundle(ref, 'cut-jar')
+    code, out, err = run(python=own.python_executable, ghidra=own.ghidra_dir)
+    assert not started and code == 0 and 'decompile-skipped:pt-bundle-size' in out
+    assert '(JAVA_HOME leads to the Java of the bundled runtime)' in err and 'extract the complete ZIP again' in err
 
 
 def test_the_command_line_starts_an_intact_bundle_in_its_own_mode(command_line):

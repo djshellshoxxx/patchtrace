@@ -80,7 +80,7 @@ Press Ctrl+C once. PatchTrace asks the backend to stop, records the run as cance
 | Code | Meaning |
 |---|---|
 | 0 | Compared, or already compared (nothing was run). |
-| 2 | A flag or the runtime is wrong: `--python` is not an absolute path to an existing Python, `--ghidra-dir` is not a Ghidra root, `--timeout` is out of range, `--symbols online` lacks consent, or the path is not a project. These are checked before the project is opened, so nothing is written. Also when a path belongs to the bundled runtime and that runtime is damaged: it is not started and no run is recorded. |
+| 2 | A flag or the runtime is wrong: `--python` is not an absolute path to an existing Python, `--ghidra-dir` is not a Ghidra root, `--timeout` is out of range, `--symbols online` lacks consent, or the path is not a project. These are checked before the project is opened, so nothing is written. Also when a path, or the Java that `JAVA_HOME` or `PATH` leads to, belongs to the bundled runtime and that runtime is damaged: it is not started and no run is recorded. |
 | 3 | The run failed (it is recorded), or the project is locked by the desktop or another process. The lock message names the lock file `.patchtrace.lock`; close the other program and retry. |
 | 5 | Cancelled. |
 
