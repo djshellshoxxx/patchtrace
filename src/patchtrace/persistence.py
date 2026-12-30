@@ -20,6 +20,7 @@ import stat
 import tempfile
 import unicodedata
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -602,12 +603,13 @@ class ProjectStore:
                 raise failure from exc
             raise
 
-    def prune_in_background(self) -> None:
+    def prune_in_background(self, waiting: Callable[[], AbstractContextManager] = nullcontext) -> None:
         """For an owner whose thread must not wait, such as the desktop window: from now on a save does not bound the
-        history itself. `close` ends the thread that does."""
+        history itself. `close` ends the thread that does. A save that has to wait for that thread's copy enters
+        `waiting` for the time, on the thread of the owner."""
         self._check_open()
         if self._pruner is None:
-            self._pruner = HistoryPruner(self.root)
+            self._pruner = HistoryPruner(self.root, waiting)
 
     def _check_open(self):
         if self.closed:

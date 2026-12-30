@@ -293,7 +293,8 @@ limited: for one deletion, and for the rest of a copy ("The owner comes first").
   connection, and that connection looks for a free lock only every tenth of a second. So the thread holds no lock for
   0.15 seconds after each deletion, and a write or read of the owner waits for one deletion, not for all of them. A
   commit during a copy starts the copy again. After three saves during one copy (`OVERTAKEN`) the next save waits until
-  that copy is made, or has failed; the checks after it read only the copy and hold nobody up.
+  that copy is made, or has failed; the checks after it read only the copy and hold nobody up. The window says so in its
+  status bar before it stops answering (`prune_in_background(waiting)`).
 - **No evidence changes.** The thread writes to `history` only. SQLite reports its commits to the owner's connection like
   those of anybody else, so a reader there must look at its own rows before it takes a commit for a changed source, as
   the search does ([WB1](program-e/WB1-integration-plan.md), "Production stored-source completion").

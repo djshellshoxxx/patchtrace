@@ -1,6 +1,13 @@
 """Transactional GUI project adoption; preserve the original open service on failure."""
 from __future__ import annotations
 
+import weakref
+from contextlib import contextmanager
+
+from shiboken6 import isValid
+
+SAVE_WAITS = 'This save waits for a safety copy of the project database.'
+
 
 def project_path_hint(value: object) -> str:
     """Return a usable path string without probing the filesystem."""
@@ -23,6 +30,28 @@ def recent_projects(settings, *, newest: str | None = None, forget: str | None =
             if len(paths) == 8:
                 break
     return paths
+
+
+def _explained_in(window):
+    """For the time a save has to wait: say so, painted at once because the window does not answer until then. The
+    store keeps this, so it must not keep the window: its thread could then be the last to let go of a widget."""
+    known = weakref.ref(window)
+
+    @contextmanager
+    def waiting():
+        shown = known()
+        if shown is None or not isValid(shown):
+            yield  # a save never fails for want of a window
+            return
+        bar = shown.statusBar()
+        before = bar.currentMessage()
+        bar.showMessage(SAVE_WAITS)
+        bar.repaint()
+        try:
+            yield
+        finally:
+            bar.showMessage(before)
+    return waiting
 
 
 def adopt_project(window, service):
@@ -54,6 +83,6 @@ def adopt_project(window, service):
             if previous is not service:
                 service.close()
         raise
-    service.store.prune_in_background()  # a click does not make a copy of the database
+    service.store.prune_in_background(_explained_in(window))  # a click does not make a copy of the database
     if previous and previous is not service:
         previous.close()

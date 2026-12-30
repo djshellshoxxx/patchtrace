@@ -18,8 +18,8 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
-from collections.abc import Iterable, Iterator
-from contextlib import closing, contextmanager
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
 from pathlib import Path
 
 from . import verified_backup
@@ -89,8 +89,9 @@ class HistoryPruner:
     """At most one thread, alive only while a save has something to check. `request` and `stop` belong to the thread
     that owns the project store and never wait for a copy."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, waiting: Callable[[], AbstractContextManager] = nullcontext):
         self._root = Path(root)
+        self._waiting = waiting
         self._lock = threading.Lock()
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
@@ -103,9 +104,10 @@ class HistoryPruner:
 
     def before_save(self) -> None:
         """Before the owner begins the transaction of a save, with none open: let a copy end that was overtaken too
-        often, or it never does and the history grows with every save."""
-        if self._overtaken >= OVERTAKEN:
-            self._copied.wait()
+        often, or it never does and the history grows with every save. `waiting` is entered for that time."""
+        if self._overtaken >= OVERTAKEN and not self._copied.is_set():
+            with self._waiting():
+                self._copied.wait()
 
     @contextmanager
     def _copying(self) -> Iterator[None]:

@@ -16,10 +16,11 @@ import types
 from contextlib import closing
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QEvent, QObject, QSettings
 
 from patchtrace import history_prune, persistence, verified_backup
 from patchtrace.enrichment.storage import EnrichmentStore
+from patchtrace.gui.qt.project_adoption import SAVE_WAITS
 from patchtrace.persistence import ProjectStore
 from patchtrace.sample import synthetic_pe
 from patchtrace.service import ProjectService
@@ -661,3 +662,43 @@ def test_a_click_in_the_window_does_not_make_the_copy(qtbot, tmp_path, monkeypat
     assert not any(thread.name == 'patchtrace-history-prune' for thread in threading.enumerate())
     with ProjectService.open(root) as reopened:
         assert 'rejected' in {match.review for match in reopened.project.matches}
+
+
+def test_the_window_says_why_a_save_waits_for_the_copy(qtbot, tmp_path, monkeypatch):
+    """The wait can be long on a slow disk, and the window cannot answer before it is over."""
+    monkeypatch.setattr(persistence, 'HISTORY_KEEP', 2)
+    opened = ProjectService.sample(tmp_path / 'sample')
+    for backup in _backups(opened.root):
+        backup.unlink()
+    verified_backup.forget_all()
+    entered, release, _threads = _hold(monkeypatch, '_copy')
+    window = MainWindow(None, QSettings(str(tmp_path / 'ui.ini'), QSettings.Format.IniFormat), tmp_path / 'profiles')
+    qtbot.addWidget(window)
+    painted = []
+
+    class Painted(QObject):
+        def eventFilter(self, bar, event):
+            if event.type() == QEvent.Type.Paint:
+                painted.append(bar.currentMessage())
+            return False
+    seen = Painted()
+    window.statusBar().installEventFilter(seen)
+    window.set_service(opened)
+    window.show()
+    try:
+        window.review_match('accepted')
+        assert entered.wait(WAIT)
+        for _number in range(history_prune.OVERTAKEN):
+            window.review_match('rejected')
+        window.statusBar().showMessage('what was there')
+        qtbot.wait(20)
+        assert painted and SAVE_WAITS not in painted
+        timer = threading.Timer(0.3, release.set)
+        timer.start()
+        window.review_match('needs-review')
+        assert release.is_set() and painted[-1] == SAVE_WAITS
+        assert window.statusBar().currentMessage() == 'what was there'
+        assert window.current_match().review == 'needs-review'
+    finally:
+        release.set()
+        window.close()
