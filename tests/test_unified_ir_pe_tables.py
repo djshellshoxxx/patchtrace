@@ -285,3 +285,22 @@ def test_many_jump_tables_beside_many_landing_pads():
     found = tables.uncovered(TEXT, [(TEXT + 5 * count - 1, 1)], frozenset(range(TEXT, TEXT + 4 * count, 4)),
                              frozenset({0}))
     assert found.size == 5 * count - 1 and time.process_time() - start < 2
+
+
+def test_the_document_has_room_for_as_many_cleanups_as_are_listed(tmp_path):
+    """A function with 700 of them had no document, and an unchanged one lost its proof when it moved."""
+    from patchtrace.unified.ir.cxxeh import MAX_LISTED
+    size, codes = 0x1000000, b'\x04\x02' * 254
+    head = 12 + len(codes)                                      # the FuncInfo lies right behind the record
+    record = unwind(flags=3, codes=codes, handler=TEXT, data=struct.pack('<I', TEXT + size + head))
+    actions = b''.join(struct.pack('<iI', n - 1, TEXT + size - MAX_LISTED + n) for n in range(MAX_LISTED))
+    info = struct.pack('<7IiII', 0x19930522, MAX_LISTED, TEXT + size + head + 40, 0, 0, 0, 0, 0x20, 0, 1)
+    data = record + info + actions
+    path = tmp_path / 'many.dll'
+    path.write_bytes(build_pe(PeSpec(kind='dll', image_base=BASE, sections=[
+        SectionSpec('.text', b'\xc3' * 0x40, CODE, virtual_size=size),
+        SectionSpec('.rdata', data + struct.pack('<III', TEXT, TEXT + 0x40, TEXT + size), RDATA)],
+        extra_directories={3: (TEXT + size + len(data), 12)})))
+    with VerifiedArtifactReader.open_path(path) as reader:
+        document = json.loads(pt.read_pe_tables(reader).eh_for(TEXT))
+    assert 'data' not in document and len(document['cxx']['targets']) == MAX_LISTED

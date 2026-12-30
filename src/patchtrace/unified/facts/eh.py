@@ -14,6 +14,7 @@ the handler blocks themselves: `uncovered_state` compares the code of the .pdata
 analysed body."""
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 from typing import NamedTuple
@@ -173,6 +174,12 @@ def _cxx(document: dict) -> _Cxx | None:
     return table
 
 
+def _names(old: _Cxx, new: _Cxx) -> str:
+    """Digest of the addresses in the tables of both sides, '' when there are none."""
+    named = old.targets, old.data, new.targets, new.data
+    return hashlib.sha256(repr(named).encode()).hexdigest() if any(named) else ''
+
+
 def _unread(document: dict) -> bool:
     """Whether the handler has data that nothing read: said by the document, or not said by an old one."""
     return document.get('handler') is not None and (
@@ -201,9 +208,11 @@ class _Tables:
                  same_body: bool) -> None:
         self.targets, self.voter, self.same_body = targets, voter, same_body
         self.home = (old.rva, new.rva)
+        self.names = ''                 # digest of the addresses in the tables under judgment
 
     def state(self, old: _Cxx, new: _Cxx) -> str | None:
         """Another place says that something changed only in a body that is the same."""
+        self.targets.budget.tick(len(old.targets) + len(new.targets) + len(old.types) + len(new.types))
         if old.form != new.form:
             return 'unavailable'        # the two forms say the same in other words
         if (old.tables, len(old.targets), len(old.types)) != (new.tables, len(new.targets), len(new.types)):
@@ -232,7 +241,8 @@ class _Tables:
         # Handlers look alike, so the matcher can leave them unpaired or pair them crosswise.
         code = self.targets.same_code(t, u, self.home if self.same_body else None)
         if code == MAPPED:
-            return None if self._same_unwind(t, u, old, new) else 'unavailable'
+            self.names = self.names or _names(old, new)
+            return None if self._same_unwind(t, u) else 'unavailable'
         if code == CONFLICT:
             return 'differs'
         return 'differs' if found == CONFLICT and not self._look_alike(t, u) else 'unavailable'
@@ -246,32 +256,42 @@ class _Tables:
                  for reader, rva in ((self.targets.older, t), (self.targets.newer, u))]
         return [(reader, fid) for reader, fid in found if fid is not None]
 
-    def _same_unwind(self, t: int, u: int, old: _Cxx, new: _Cxx) -> bool:
+    def _same_unwind(self, t: int, u: int) -> bool:
         """Whether two handlers with the same code are unwound in the same way. Their data are the tables
         under judgment (form 3), or name nothing at all."""
+        known = self.targets.unwinding
+        if (t, u) not in known:
+            known[t, u] = self._unwinding(t, u)
+        found = known[t, u]
+        if found is None:
+            return False
+        handlers, names = found
+        return names in ('', self.names) and (
+            handlers is None or self.targets.function_state(*handlers, self.voter) == MAPPED)
+
+    def _unwinding(self, t: int, u: int) -> tuple[tuple[int, int] | None, str] | None:
+        """The handlers of two functions that have the same unwind data, and the digest of the addresses in
+        their tables, '' for none. None when the data are not the same, or not known to be."""
         texts = [reader.functions.eh[fid] for reader, fid in self._functions(t, u)]
         if len(texts) < 2 or None in texts:
-            return texts == [None, None]
+            return (None, '') if texts == [None, None] else None
         documents = [_parse(text) for text in texts]
         if None in documents or any(each.get('trunc') or 'uncovered' in each for each in documents):
-            return False
+            return None
         a, b = documents
         if any(a.get(key) != b.get(key) for key in (*UNWIND_KEYS, 'word')) or _unread(a) or _unread(b):
-            return False
+            return None
         if a.get('handler') is None or b.get('handler') is None:
-            return a.get('handler') is b.get('handler')
-        if self.targets.function_state(a['handler'], b['handler'], self.voter) != MAPPED:
-            return False
+            return (None, '') if a.get('handler') is b.get('handler') else None
         if a.get('scopes') is not None or b.get('scopes') is not None or 'lsda' in a or 'lsda' in b:
-            return False
-        one, other = _cxx(a), _cxx(b)
+            return None
+        handlers, one, other = (a['handler'], b['handler']), _cxx(a), _cxx(b)
         if one is None or other is None:
-            return one is other
+            return (handlers, '') if one is other else None
         if '?' in ''.join(one.types) \
                 or one._replace(targets=[], data=[]) != other._replace(targets=[], data=[]):
-            return False
-        named = one.targets, one.data, other.targets, other.data
-        return named == (old.targets, old.data, new.targets, new.data) or not any(named)
+            return None
+        return handlers, _names(one, other)
 
 
 def eh_state(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None = None, *,

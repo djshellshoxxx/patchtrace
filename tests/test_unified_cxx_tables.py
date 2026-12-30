@@ -237,6 +237,24 @@ def test_cleanups_that_look_alike_are_judged_by_their_code(tmp_path, form, secon
     check(pair(tmp_path, table('twin'), table(second), form=form, extra=TWINS, newer={'shift': 0x40}))
 
 
+def test_each_pair_of_handlers_is_compared_once(tmp_path, monkeypatch):
+    """The handlers of a function have documents with the same tables, so a function with 1,000 of them asked
+    1,000 times about each. The work counts for the deadline of the run."""
+    from patchtrace.unified.facts import eh
+    image = Image(tmp_path, 'k', lambda at: {'parse': guarded(at, actions=[(-1, at['clean']), (0, at['twin']),
+                                                                           (0, 0)])}, extra=TWINS)
+    other = Image(tmp_path, 'm', lambda at: {'parse': guarded(at, actions=[(-1, at['twin']), (0, at['clean']),
+                                                                           (0, 0)])}, extra=TWINS, stamp=1)
+    views = [load_view(side.reader, name, side.reader.functions.rva_to_fid[side.at['parse']])
+             for side, name in ((image, 'older'), (other, 'newer'))]
+    targets = TargetMap(image.reader, other.reader, [(rva, rva) for rva in image.reader.functions.rva])
+    parsed, plain = [], eh._parse
+    monkeypatch.setattr(eh, '_parse', lambda text: parsed.append(text) or plain(text))
+    used = targets.budget.used
+    assert [eh_state(*views, targets) for _ in range(50)] == ['equal'] * 50
+    assert len(parsed) == 2 * 50 + 2 * 2 and targets.budget.used - used >= 50 * 3
+
+
 # --- the data of other handlers -----------------------------------------------------------------------------
 
 COOKIE = [('sub_rsp', 0x28), ('load_cookie', 'cookie'), ('xor_rsp',), *BODIES['parse'][1:]]

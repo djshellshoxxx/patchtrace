@@ -32,8 +32,9 @@ NORM_VERSION = 'norm/1'
 #    register. The `eh` document holds the digest of a GCC/LLVM exception table and what its types name.
 #    A trap in filler to which that code or a landing pad leads counts as code.
 # 8 (2026-12-30): the `eh` document (version 2) holds what the tables of a Microsoft C++ handler (FuncInfo,
-#    form 3 and 4) say, and the dword of a stack cookie. Handler data of any other form are named as not read;
-#    revision 7 kept only the address of the handler. A trap to which a C++ handler returns counts as code.
+#    form 3 and 4) say, and the dword of a stack cookie. Handler data of any other form, and what lies behind
+#    those that were read, are named as not read; revision 7 kept only the address of the handler. The
+#    document can have 16 KiB instead of 4. A trap to which a C++ handler returns counts as code.
 INGEST_REVISION = 8
 INS_VERSION = 'ins/1'
 DB_NAME = 'ir.sqlite3'

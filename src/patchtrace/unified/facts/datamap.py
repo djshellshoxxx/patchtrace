@@ -147,6 +147,7 @@ class TargetMap:
         self._filtered_cache: dict[tuple, tuple[int, frozenset[int]]] = {}
         self._own_index: dict[Voter, dict[tuple, tuple[int, ...]]] = {}
         self._same_code: dict[Voter, tuple[str, tuple[Voter, ...]]] = {}
+        self.unwinding: dict[Voter, tuple[Voter | None, str] | None] = {}   # kept for `eh`, once per pair
         self.work: Counter[str] = Counter()                     # per-datum table builds (bounded-work tests)
         self._confirmed: tuple[list[tuple[int, int]], list[int], list[tuple[int, int]], list[int]] | None = None
         self._strings: dict[str, dict[str, set[int]]] | None = None

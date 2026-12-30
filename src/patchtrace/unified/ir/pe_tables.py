@@ -26,7 +26,7 @@ from .lsda import ExceptionTables
 RUNTIME_FUNCTION_SIZE = 12
 MAX_RUNTIME_FUNCTIONS = 1_000_000
 MAX_RELOCATIONS = 4_000_000
-MAX_EH_BYTES = 4096
+MAX_EH_BYTES = 16 * 1024      # of an `eh` document: 1,024 targets of a C++ table fit
 MAX_SCOPES = 64
 MAX_CHAIN_HOPS = 16
 MAX_OUTWARD_CALLS = 64        # calls and jumps out of a function that are stored for its uncovered code
