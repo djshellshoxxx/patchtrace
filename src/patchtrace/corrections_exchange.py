@@ -379,9 +379,13 @@ def _apply_corrections(scratch, document: CorrectionsExchange, resolved, cancell
         if present:
             continue
         if any(match.manual for match in holders.values()):
-            raise ExchangeError('PT-CORR-CONFLICT', f'correction {number} names a function that is part of a '
-                                'different manual correction of this project. An import never overwrites an '
-                                'existing correction: undo or re-correct it first')
+            own = '; '.join(_relation_name(_relation_change(match, None, None))
+                            for match in holders.values() if match.manual)
+            raise ExchangeError('PT-CORR-CONFLICT', f'correction {number} ({_entry_name(correction)}) names a function '
+                                f'of a different manual correction of this project ({own}). An import never '
+                                'overwrites an existing correction. Import a copy of the document without entry '
+                                f'{number} of `corrections` and without the reviews of relations that only this entry '
+                                'makes. If the correction of this project is its latest one, you can undo it instead')
         try:
             scratch.correct_match(owner[(older + newer)[0]].id, older, newer, correction.category, correction.note)
         except ValueError as exc:

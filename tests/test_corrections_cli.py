@@ -382,6 +382,10 @@ def test_an_existing_different_correction_is_never_overwritten(project, copy, tm
     before, kept = tree(copy), manual(copy)
     code, _out, err = run(capsys, 'corrections', 'import', copy, tmp_path / 'a.json')
     assert code == 2 and 'PT-CORR-CONFLICT' in err and tree(copy) == before and manual(copy) == kept
+    assert ('correction 1 (read_item -> get_version) names a function of a different manual correction of this '
+            'project (read_item -> read_item)') in err
+    # Undoing works for the latest correction only, so the entry to leave out comes first.
+    assert 'without entry 1 of `corrections`' in err and 'If the correction of this project is its latest one' in err
 
 
 @pytest.mark.parametrize('change', [

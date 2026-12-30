@@ -96,7 +96,8 @@ the project unchanged.
    - already present: the project has a `manual` relation with the same older set, the same newer set, the same
      category and the same note. Counted, nothing to do.
    - conflict: one of the members is part of a different `manual` relation. `PT-CORR-CONFLICT`; an import never
-     overwrites an analyst's existing correction. Undo or re-correct it first.
+     overwrites an analyst's existing correction. The message names both and the entry to leave out of the document;
+     undoing the project's own correction is a way out only while it is the latest one.
    - otherwise the correction is applied with `ProjectService.correct_match`. The relation it replaces is the one
      that holds the first older member (the first newer member when the older list is empty). A refusal by the
      service (for example `split` without exactly one older function) is `PT-CORR-INVALID` with the service's text.
