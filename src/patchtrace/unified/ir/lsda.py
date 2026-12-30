@@ -54,6 +54,12 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:32]
 
 
+def name_key(data: bytes) -> str | None:
+    """`t` and the digest of the type name with which `data` begin, None when no whole name is there."""
+    name = _NAME.match(data)
+    return 't' + _digest(name[0]) if name else None
+
+
 def _leb(data: bytes, at: int, *, signed: bool = False) -> tuple[int, int]:
     """(value, offset behind it) of the LEB128 number at `at`."""
     value = 0
@@ -182,6 +188,6 @@ class ExceptionTables:
         if place in slots:
             return 'i' + _digest(slots[place].encode())
         record = self._read(place, 16)                          # its vtable, its name
-        name = _NAME.match(self._read_prefix(struct.unpack_from('<Q', record, 8)[0] - self._image_base,
-                                             MAX_TYPE_NAME + 1)) if record else None
-        return 't' + _digest(name[0]) if name else f'?{target:x}'
+        name = name_key(self._read_prefix(struct.unpack_from('<Q', record, 8)[0] - self._image_base,
+                                          MAX_TYPE_NAME + 1)) if record else None
+        return name or f'?{target:x}'
