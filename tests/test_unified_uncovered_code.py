@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import struct
+import time
+import tracemalloc
 from types import SimpleNamespace
 
 import pytest
@@ -20,7 +22,7 @@ from patchtrace.unified.addressing import AddressMap, PeLayout
 from patchtrace.unified.compute import IrInputs, compute_result
 from patchtrace.unified.ir import schema
 from patchtrace.unified.ir.ingest import ExpectedSide, ingest
-from patchtrace.unified.ir.pe_tables import read_pe_tables
+from patchtrace.unified.ir.pe_tables import PeTables, Primary, read_pe_tables
 from patchtrace.unified.ir.reader import IrReader
 from patchtrace.unified.read_model import is_collapsed
 from patchtrace.unified.read_text import SidecarRecords, detail_text, provenance_block
@@ -602,6 +604,57 @@ def test_a_trap_that_nothing_leads_to_is_filler(tmp_path):
     assert compare(tmp_path, old, new).facts.proof == 'UNCH/1'
     jump = jumps_to_the_hole(2)[0]
     assert handler_beside_a_hole(tmp_path, 'nop', '6690', jump).eh['uncovered'][0] == 8
+
+
+def one_function(code: bytes) -> PeTables:
+    """The tables of an image with one function, `code`."""
+    tables = PeTables(image_base=BASE, size_of_image=TEXT + len(code), code_loader=lambda rva, length:
+                      code[rva - TEXT:rva - TEXT + length])
+    tables.primaries[TEXT] = Primary(TEXT, TEXT + len(code), XDATA)
+    return tables
+
+
+def test_jumps_beside_a_trap_need_no_memory_of_their_own():
+    """Every byte of the unread code reads like an operand. Only what leads to the trap is kept."""
+    code = b'\xc3\xcc\xc3' + b'\x0d' * 60_000
+    tables = one_function(code)
+    tracemalloc.start()
+    try:
+        found = tables.uncovered(TEXT, [(TEXT, 1), (TEXT + 2, 1)])
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert found.size == 60_000 and peak < 16 * len(code)
+
+
+@pytest.mark.parametrize('scopes', [True, False], ids=['scope-records', 'jumps'])
+def test_many_places_in_a_long_run_of_nops_are_read_once(scopes):
+    """A run of NOPs is read from every place that something leads to, so its length is limited. The trap in
+    front of them is what makes the bytes worth a look."""
+    count, run = 60, 6_000_000
+    filler = b'\xc3\xcc' + b'\x90' * run + b'\xc3'
+    jumps = b'' if scopes else b''.join(b'\xe9' + struct.pack('<i', 2 + i - (len(filler) + 5 * i + 5))
+                                       for i in range(count))
+    tables = one_function(filler + jumps)
+    if scopes:
+        tables.eh[TEXT] = json.dumps({'scopes': [[0, 1, 1, 2 + i] for i in range(count)]})
+    start = time.process_time()
+    found = tables.uncovered(TEXT, [(TEXT, 1), (TEXT + len(filler) - 1, 1)])
+    assert time.process_time() - start < 4
+    assert found.size == run + 1 + len(jumps)                       # too long to tell, so it counts as code
+
+
+def test_more_jumps_to_filler_than_are_kept_make_every_trap_count_as_code():
+    filler, plain = b'\xc3\xcc' + b'\x90' * 3000 + b'\xc3', b'\x90' * 9 + b'\xc3'
+    code = filler + b'\xc3\xcc\xcc\xc3' + plain
+    jumps = b''.join(b'\xe9' + struct.pack('<i', 2 + i % 3000 - (len(code) + 5 * i + 5)) for i in range(3000))
+    ends = [TEXT, TEXT + len(filler) - 1, TEXT + len(filler), TEXT + len(filler) + 3, TEXT + len(code) - 1]
+    size = one_function(code + jumps).uncovered(TEXT, [(rva, 1) for rva in ends]).size
+    assert size == 3001 + len(jumps)                       # 3000 places in the first run, none in the second
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr('patchtrace.unified.ir.pe_tables.MAX_JUMPS', 2999)
+        found = one_function(code + jumps).uncovered(TEXT, [(rva, 1) for rva in ends])
+    assert found.size == size + 2                          # the two INT3, and never the NOPs alone
 
 
 def switch_function(tmp_path, label: str, begin: int, order: tuple[int, ...], stamp: int, *, load='load_tab',

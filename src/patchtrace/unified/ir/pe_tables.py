@@ -29,6 +29,8 @@ MAX_SCOPES = 64
 MAX_CHAIN_HOPS = 16
 MAX_OUTWARD_CALLS = 64        # calls and jumps out of a function that are stored for its uncovered code
 MAX_LANDINGS = 256            # places in one run of filler to which something leads; with more it is code
+MAX_LANDING_RUN = 4096        # bytes of filler behind such a place; with more it is code
+MAX_JUMPS = 4096              # places in the filler of a function to which its other uncovered code leads
 PAD_TOLERANCE = 15            # alignment padding between/after Ghidra's ranges that .pdata still covers
 MAX_RELOC_DIRECTORY = 32 * 1024 * 1024
 SCN_MEM_EXECUTE = 0x20000000
@@ -140,11 +142,13 @@ def _table_entries(data: bytes, low: int, table_reads: Sequence[int], jump_targe
 
 def _idle(data: bytes, low: int, landings: Sequence[int]) -> bool:
     """Whether the bytes at the RVA `low` are filler, and execution that starts at one of the sorted
-    `landings` finds only NOPs in them."""
+    `landings` finds only NOPs in them. More landings or bytes than the limits allow are no filler."""
     if not _FILLER.fullmatch(data):
         return False
-    inside = landings[bisect_left(landings, low):bisect_left(landings, low + len(data))]
-    return len(inside) <= MAX_LANDINGS and all(_NOPS.fullmatch(data, rva - low) for rva in inside)
+    high = low + len(data)
+    inside = landings[bisect_left(landings, low):bisect_left(landings, high)]
+    return not inside or len(inside) <= MAX_LANDINGS and high - inside[0] <= MAX_LANDING_RUN and all(
+        _NOPS.fullmatch(data, rva - low) for rva in inside)
 
 
 def _branches(data: bytes, low: int, *, operands: bool = False) -> Iterator[tuple[int, int]]:
@@ -321,12 +325,20 @@ class PeTables:
                   _table_entries(data or b'', low, reads, jump_targets, landings)
                   for low, _high, data in gaps]
         both = list(zip(gaps, tables, strict=True))
-        if not any(entries is None and not _NOPS.fullmatch(data) for (_low, _high, data), entries in both):
-            return tables                   # no trap that the other gaps could lead to
-        jumps = sorted({target for (low, _high, data), entries in both if entries is not None and data
-                        for start, stop in _between(entries, data)
-                        for _site, target in _branches(data[start:stop], low + start, operands=True)})
-        return [[] if entries is None and not _idle(data, low, jumps) else entries
+        traps = [(low, high) for (low, high, data), entries in both
+                 if entries is None and not _NOPS.fullmatch(data)]
+        if not traps:
+            return tables                   # nothing that the other gaps could lead to
+        jumps: set[int] = set()
+        for (low, _high, data), entries in both:
+            for start, stop in _between(entries, data) if entries is not None and data else ():
+                for _site, target in _branches(data[start:stop], low + start, operands=True):
+                    if _holds(traps, target):
+                        jumps.add(target)
+                        if len(jumps) > MAX_JUMPS:              # cannot tell: every trap counts as code
+                            return [[] if _holds(traps, gap[0]) else entries for gap, entries in both]
+        found = sorted(jumps)
+        return [[] if entries is None and not _idle(data, low, found) else entries
                 for (low, _high, data), entries in both]
 
     def _outward_calls(self, data: bytes, low: int,
