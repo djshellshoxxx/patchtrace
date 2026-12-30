@@ -118,13 +118,14 @@ _ROOTS = {name: before + form for name, (before, form) in _FORMS.items()}
 # the separator of the key itself, so a root that starts with one counts only behind other punctuation.
 _JOINTS = "=:,;([{'"
 _JOINT = f'(?<=[{re.escape(_JOINTS)}])'
+# The `d:` of `\Driver\e1d:\Device\x` or of `HKLM\x=%d:HKLM\y` ends a name or a format and is no drive.
+_NO_DRIVE = (rf'(?!(?<=[0-9%])[a-z]:(?:\\+{_OBJECT}\\|{_ESCAPES_IN_KEY}'
+             rf'|(?:{_HIVE}|BUILTIN|NT[ ](?:AUTHORITY|SERVICE)|Window[ ]Manager)\\))')
 _IN_KEY = re.compile('(?i)' + '|'.join([
     f'(?P<web>{_WEB}|{_HOST})', rf'\\\?\?\\{_NEAR}', rf'(?<!\\)(?P<server>\\{{3,}}+){_NEAR}',
     rf"(?<=\\)(?:{_FORMS['env'][1]}|{_FORMS['home'][1]})", rf'{_JOINT}(?P<escape>{_ESCAPES_IN_KEY})',
-    # The `d:` of `\Driver\e1d:\Device\x` is the end of a name and no drive.
-    rf"(?!(?<=[0-9])[a-z]:(?:\\+{_OBJECT}\\|{_ESCAPES_IN_KEY})){''.join(_FORMS['drive'])}",
-    *(_JOINT + form if name in ('unc', 'rooted') else before + form
-      for name, (before, form) in _FORMS.items() if name not in ('drive', 'glued', 'tag'))]))
+    *((_JOINT if name in ('unc', 'rooted') else _NO_DRIVE * (name in ('drive', 'relative')) + before) + form
+      for name, (before, form) in _FORMS.items() if name not in ('glued', 'tag'))]))
 _KEY_HEAD = re.compile(r'[^\\]*(\\+)')
 # The root of a key that is joined to another one: `HKLM:\a,HKLM:\b`, `\Registry\a;\Registry\b`.
 _NEXT_KEY = re.compile(rf'(?i)(?:{_HIVE}|(?<!\\)(?P<before>\\+){_OBJECT})(?P<between>\\+)')

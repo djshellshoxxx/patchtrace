@@ -316,7 +316,8 @@ parameters. A path that is joined to a registry key or an object name is removed
 or an environment form, behind one of `= : , ; ( [ { '` each of the starts above. An escape run in that place stays
 (`HKLM\Software\Qx=\x41\x42`), and so does a second key or object name, with the path that is joined to it removed (2026-12-30:
 `HKLM:\Software\A,HKLM:\Software\B=C:\x`, `\Registry\Machine\A;\Registry\User\B`), also when an escape run or a web address
-stands between the two (`HKLM:\A=\x41\x42,HKLM:\B`, `HKLM:\A=https://h/x,HKLM:\B`). `\\server` counts in a key only with more
+stands between the two (`HKLM:\A=\x41\x42,HKLM:\B`, `HKLM:\A=https://h/x,HKLM:\B`) or a letter and a colon end a name or a
+format (`\Driver\e1d:\Device\X`, `HKLM\A=%d:HKLM\B`; `HKLM\A=d:BUILTIN\B` still reads as a drive). `\\server` counts in a key only with more
 backslashes than the key itself has between two names, so a key that was escaped twice stays (`HKLM\\\\Software\\\\Qx`).
 Twice as many directly behind a name are a separator and the first backslash of a `\name`, so they stay as well
 (`SERIALCOMM\\Device\Serial0`, in JSON `SERIALCOMM\\\\Device\\Serial0`).
