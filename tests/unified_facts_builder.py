@@ -341,6 +341,18 @@ ENCODERS = {
 }
 
 
+def without_reference(encoder: str):
+    """The instruction as the extractor gives it when Ghidra knows the address, but made no reference to it."""
+    def encode(rva, resolve, *args):
+        found = ENCODERS[encoder](rva, resolve, *args)
+        return {key: value for key, value in found.items() if key != 'call'} | {
+            'ops': [[*op[:3], []] for op in found['ops']]}
+    return encode
+
+
+ENCODERS |= {f'{name}_bare': without_reference(name) for name in ('load_g', 'call')}
+
+
 # --- layout, blocks, records ---------------------------------------------------------------------------------------------
 
 def assemble(rva: int, items: list, sym: dict[str, int]) -> tuple[list[dict], dict[str, int]]:

@@ -10,7 +10,7 @@ import pytest
 from test_unified_cxx_tables import assert_changed, assert_open, assert_proved, guarded, pair, word
 from test_unified_uncovered_code import compare
 from unified_cxx_builder import FRAME, SLOTS, Image
-from unified_facts_builder import ENCODERS, NEW_SHA, OLD_SHA, build_reader, function
+from unified_facts_builder import ENCODERS, NEW_SHA, OLD_SHA, _blocks, assemble, build_reader, function
 
 from patchtrace.unified.facts import samecode
 from patchtrace.unified.facts.datamap import CONFLICT, MAPPED, UNMAPPED, TargetMap
@@ -20,6 +20,9 @@ from patchtrace.unified.facts.samecode import MAX_NESTED, SameCode, Side, Unwind
 from patchtrace.unified.ir.reader import IrReader
 
 FREE = [('mov_ri', 'EAX', 5), ('mov_ri', 'ECX', 5), ('ret',)]
+
+
+OTHER = [('mov_ri', 'EAX', 5), ('mov_ri', 'ECX', 6), ('ret',)]
 
 
 def calls(*names) -> list:
@@ -75,7 +78,7 @@ def switch(*order: str) -> list:
 USERS = {f'user_{number}': [('mov_ri', 'ECX', number), ('load_g', 'EAX', 'cookie'), ('add_ri', 'EAX', number),
                             ('ret',)] for number in (101, 102, 103)}
 SWAPS = {
-    'code': (FREE, [('mov_ri', 'EAX', 5), ('mov_ri', 'ECX', 6), ('ret',)]),
+    'code': (FREE, OTHER),
     'import': ([('call_iat', SLOTS, 'a.dll!close'), ('ret',)], [('call_iat', SLOTS, 'a.dll!abort'), ('ret',)]),
     'string': ([('lea_g', 'RAX', 'cookie', 'one'), ('ret',)], [('lea_g', 'RAX', 'cookie', 'two'), ('ret',)]),
     'switch': (switch('one', 'two'), switch('two')),
@@ -143,6 +146,14 @@ def test_the_last_function_is_unwound_in_another_way(tmp_path, kind, length):
                        newer={'shift': 0x40}))
 
 
+@DEPTHS
+@pytest.mark.parametrize('named', [True, False], ids=['crosswise', 'unpaired'])
+def test_a_datum_without_a_reference_is_no_proof(tmp_path, named, length):
+    """The masked body leaves its address out, and the references say nothing about it."""
+    old, new = ({**chain(length, [('load_g_bare', 'EAX', name), ('ret',)]), **USERS} for name in ('cookie', 'int'))
+    assert_open(behind(tmp_path, old, new, named=named))
+
+
 def test_functions_that_call_each_other_are_no_proof(tmp_path):
     code = {'a0': calls('a1'), 'a1': calls('a2'), 'a2': calls('a1'), 'b0': calls('b1'), 'b1': calls('b2'),
             'b2': calls('b1')}
@@ -175,7 +186,7 @@ def test_destructors_that_the_rows_pair_crosswise_are_no_change(tmp_path):
 # --- the rule itself ----------------------------------------------------------------------------------------
 
 def test_one_place_in_both_functions_lies_inside_both():
-    old, new = (Side(entry, None, Places(entry, size, None)) for entry, size in ((0x1000, 8), (0x2000, 6)))
+    old, new = (Side(entry, None, Places(entry, [(0, size)], None)) for entry, size in ((0x1000, 8), (0x2000, 6)))
     places = {(5, 5): True, (5, 4): False, (6, 6): False, (8, 8): False, (-1, -1): False}
     for (a, b), expected in places.items():
         assert inside_both(old, new, 0x1000 + a, 0x2000 + b) is inside_both(new, old, 0x2000 + b, 0x1000 + a) is expected
@@ -192,7 +203,7 @@ def rule(tmp_path, old: list[dict], new: list[dict], pairs=(), unwinding=lambda 
 
 
 def ask(same: SameCode, t: int, u: int, names: str = '') -> str:
-    judged, nowhere = same.judge(t, u, None), Side(0, None, Places(0, 0, None))
+    judged, nowhere = same.judge(t, u, None), Side(0, None, Places(0, [], None))
     return judged if isinstance(judged, str) else same.compare(judged, nowhere, nowhere, names)
 
 
@@ -274,6 +285,67 @@ def test_an_address_that_no_byte_holds_is_no_proof(tmp_path, located, state):
         side['raw'] = side['raw'] if located else side['raw'][:6] + '00000000' + side['raw'][14:]
     same = rule(tmp_path, [old], [new])
     assert ask(same, 0x1000, 0x1100) == state
+
+
+def in_order(records: list[dict]) -> list[dict]:
+    return sorted(records, key=lambda record: record['rva'])
+
+
+@pytest.mark.parametrize('place,state', [(0x1080, MAPPED), (0x1180, MAPPED), (0x1190, CONFLICT), (0x11a0, UNMAPPED),
+                                         (0x1100, CONFLICT), (0x1105, UNMAPPED)],
+                         ids=['paired', 'same-code', 'other-code', 'nothing', 'itself', 'middle'])
+def test_a_function_without_a_reference_is_judged_like_one_with_it(tmp_path, place, state):
+    """`MOV RAX,function` with a relocation, for example. Nothing but its operand says where it leads."""
+    others = [function(at, FREE) for at in (0x1080, 0x1180)] + [function(0x1190, OTHER)]
+    images = [[function(at, [('call_bare', to), ('ret',)]), *others] for at, to in ((0x1000, 0x1080), (0x1100, place))]
+    same = rule(tmp_path, *map(in_order, images), pairs=[(0x1190, 0x1190)] + [(0x1080, 0x1080)] * (place != 0x1180))
+    assert ask(same, 0x1000, 0x1100) == state
+
+
+@pytest.mark.parametrize('callee,state', [(0x1080, MAPPED), (0x1190, CONFLICT), (None, UNMAPPED)],
+                         ids=['same', 'other', 'unknown'])
+def test_a_callee_that_only_the_call_row_names_is_judged(tmp_path, callee, state):
+    """Ghidra can find out where `CALL RAX` goes, and then no operand has the reference."""
+    others = [function(0x1080, FREE), function(0x1190, OTHER)]
+    images = [[function(at, [('call_reg', 'RAX'), ('ret',)]), *others] for at in (0x1000, 0x1100)]
+    for (first, *_), to in zip(images, (0x1080, callee), strict=True):
+        first['calls'][0][1] = to
+    same = rule(tmp_path, *map(in_order, images), pairs=[(at, at) for at in (0x1080, 0x1190)])
+    assert ask(same, 0x1000, 0x1100) == state
+
+
+def around(base: int, enclosed: list, into: int = 0) -> list[dict]:
+    """A function whose body has two ranges, and between them another function, to which it jumps. Neither has a
+    .pdata entry."""
+    head = [('test_rr', 'ECX', 'ECX'), ('jcc', 'Z', base + 0x18), ('tail_call', base + 0x10 + into)]
+    tail = [('mov_ri', 'EAX', 1), ('mov_ri', 'ECX', 2), ('mov_ri', 'EDX', 3), ('ret',)]
+    first, second = function(base, head), function(base + 0x18, tail)
+    size = len(first['raw']) // 2
+    whole = first | {key: first[key] + second[key] for key in ('ranges', 'raw', 'text', 'calls')}
+    whole['insns'] = first['insns'] + [[size + insn[0], *insn[1:]] for insn in second['insns']]
+    whole['blocks'] = _blocks(base, [*assemble(base, head, {})[0], *assemble(base + 0x18, tail, {})[0]])
+    return [whole, function(base + 0x10, enclosed)]
+
+
+@pytest.mark.parametrize('into,state', [(0, MAPPED), (5, UNMAPPED)], ids=['entry', 'middle'])
+def test_a_function_in_the_gap_of_another_one_is_no_part_of_it(tmp_path, into, state):
+    """It lies at the same place in both builds, and nothing else compares its code."""
+    old, same, changed = (around(base, code, into) for base, code in ((0x1000, FREE), (0x1100, FREE), (0x1100, OTHER)))
+    assert ask(rule(tmp_path, old, same), 0x1000, 0x1100) == state
+    assert ask(rule(tmp_path, old, changed), 0x1000, 0x1100) == UNMAPPED
+
+
+@pytest.mark.parametrize('enclosed,state', [(FREE, MAPPED), (OTHER, UNMAPPED)], ids=['same', 'other'])
+def test_the_target_map_too_compares_a_function_in_the_gap(tmp_path, enclosed, state):
+    """The rows pair the two outer functions only because of the call that is judged (05 s2.7 rule 5(i))."""
+    images = [in_order([*around(base, FREE), *around(base + 0x40, OTHER),
+                        function(0x1200, [('call', base + 0x40 * (code is OTHER)), ('ret',)])])
+              for base, code in ((0x1000, FREE), (0x1100, enclosed))]
+    readers = [build_reader(tmp_path, label, image, sha=sha)
+               for label, image, sha in zip(('old', 'new'), images, (OLD_SHA, NEW_SHA), strict=True)]
+    pair, caller = (0x1000, images[1][-1]['calls'][0][1]), (0x1200, 0x1200)
+    targets = TargetMap(*readers, [pair, caller, (0x1010, 0x1110), (0x1050, 0x1150)], call_pairs={pair: caller})
+    assert targets.function_state(*pair, caller) == state
 
 
 def test_a_jump_to_a_function_stands_for_it(tmp_path):

@@ -49,10 +49,11 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence, Set
 
 from ..ir import schema
+from ..ir.ins import Insn
 from ..ir.operands import VK_ADDRESS
 from ..ir.reader import IrReader, RefRow
 from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
-from .fnview import FnView, Places
+from .fnview import FnView, Places, spans
 
 MAPPED, UNMAPPED, CONFLICT, STRING = 'mapped', 'unmapped', 'conflict', 'string'
 KIND_THUNK = 1
@@ -75,6 +76,29 @@ def string_sha(view: FnView, index: int) -> str | None:
     if len(rows) == 1 and data_target(view.insns[index]) is not None:
         return rows[0].sha
     return None
+
+
+def references(reader: IrReader, fid: int, insns: Sequence[Insn]) -> list[RefRow]:
+    """Where the code of a function leads: its `ref` rows, and one more for every address that has none. That is an
+    operand that Ghidra knows to be an address, but made no reference for (03 s6; `h1` leaves it out), and a
+    callee that only the `call` row names, because the call is computed."""
+    rows = reader.refs(fid)
+    named = {(row.ord, row.opi, row.target if row.import_key is None else row.import_key)
+             for row in rows if row.kind != 'stack'}
+    for number, insn in enumerate(insns):
+        for opi, op in enumerate(insn.ops):
+            if op.vkind == VK_ADDRESS and (number, opi, op.value) not in named:
+                rows.append(RefRow(number, opi, 'code', op.value if isinstance(op.value, int) else None, None))
+    led = {(row.ord, row.target if row.import_key is None else row.import_key) for row in rows if row.kind != 'stack'}
+    numbers = {insn.rva: number for number, insn in enumerate(insns)}
+    for call in reader.calls(fid):
+        number = numbers.get(call.site, -1)
+        callee = None if call.callee is None else reader.functions.get('rva', call.callee)
+        if callee is not None and (number, callee) not in led:
+            rows.append(RefRow(number, -1, 'code', callee, None))
+        elif callee is None and call.import_key is not None and (number, call.import_key) not in led:
+            rows.append(RefRow(number, -1, 'import', None, call.import_key))
+    return rows
 
 
 class _Votes:
@@ -197,10 +221,12 @@ class TargetMap:
         whatever the pair rests on. A conflict: the other functions say that these are two different
         functions, so the pair is no evidence for anybody. References to other look-alike pairs count once
         those are proven (in rounds, so the result depends on no order)."""
+        compared = {pair: self._compared(*pair) for pair in sorted(self._derived)}
         proven: set[Voter] = set()
         for _ in range(MAX_SAME_CODE_ROUNDS):
-            left = sorted(self._derived.keys() - proven)
-            states = {pair: self._reference_states(*pair, proven) for pair in left}
+            self.budget.tick(sum(1 + len(functions) for _states, functions in compared.values()))
+            states = {pair: known | {self.function_state(*each, pair, proven=proven) for each in functions}
+                      for pair, (known, functions) in compared.items() if pair not in proven}
             self._contradicted = {pair for pair, found in states.items() if CONFLICT in found}
             same = {pair for pair, found in states.items() if found <= {MAPPED}}
             if not same:
@@ -208,35 +234,43 @@ class TargetMap:
             proven |= same
         self._resting = {pair: anchor for pair, anchor in self._resting.items() if pair not in proven}
 
-    def _reference_states(self, t: int, u: int, proven: Set[Voter]) -> set[str]:
-        """The states of the references of two functions with the same code."""
-        old, new = self.older.functions, self.newer.functions
-        fo, fn = self._function('older', t), self._function('newer', u)
-        if old.get('h1', fo) is None or old.get('h1', fo) != new.get('h1', fn):
-            return {UNMAPPED}
-        refs_old, refs_new = self.older.refs(fo), self.newer.refs(fn)
-        self.budget.tick(len(refs_old) + len(refs_new))
-        flags = (old.get('flags', fo) or 0) | (new.get('flags', fn) or 0)
-        if (flags & schema.FN_FLAGS['mask-unlocated']
-                or [(a.ord, a.opi, a.kind) for a in refs_old] != [(b.ord, b.opi, b.kind) for b in refs_new]):
-            return {UNMAPPED}
-        places = Places(t, old.get('size', fo) or 0, old.eh[fo]), Places(u, new.get('size', fn) or 0, new.eh[fn])
-        return {self._reference_state(t, u, places, a, b, proven) for a, b in zip(refs_old, refs_new, strict=True)}
+    def _compared(self, t: int, u: int) -> tuple[set[str], list[Voter]]:
+        """What two functions with the same code refer to: the states of the imports and the data, and the
+        functions, which are judged in every round."""
+        fids = self._function('older', t), self._function('newer', u)
+        sides = tuple(zip((self.older, self.newer), fids, strict=True))
+        keys = [reader.functions.get('h1', fid) for reader, fid in sides]
+        if keys[0] is None or keys[0] != keys[1] \
+                or any((reader.functions.get('flags', fid) or 0) & schema.FN_FLAGS['mask-unlocated']
+                       for reader, fid in sides):
+            return {UNMAPPED}, []
+        bodies = [reader.instructions(fid) for reader, fid in sides]
+        refs_old, refs_new = (references(*side, insns) for side, insns in zip(sides, bodies, strict=True))
+        self.budget.tick(sum(map(len, (*bodies, refs_old, refs_new))))
+        if [(a.ord, a.opi, a.kind) for a in refs_old] != [(b.ord, b.opi, b.kind) for b in refs_new]:
+            return {UNMAPPED}, []
+        old, new = (Places(rva, spans(rva, insns), reader.functions.eh[fid])
+                    for rva, insns, (reader, fid) in zip((t, u), bodies, sides, strict=True))
+        states, functions = set(), []
+        for a, b in zip(refs_old, refs_new, strict=True):
+            if a.kind == 'stack':
+                continue                                         # no address: the masked body compares it
+            if a.kind == 'import':
+                states.add(MAPPED if a.import_key is not None and a.import_key == b.import_key else UNMAPPED)
+            elif a.target is None or b.target is None:
+                states.add(UNMAPPED)
+            elif a.kind == 'data':
+                states.add(self.data_state(a.target, b.target, (t, u)))
+            elif old.sizes != new.sizes or not self.same_place(old, new, a.target, b.target):
+                functions.append((a.target, b.target))
+        return states, functions
 
-    def _reference_state(self, t: int, u: int, places: tuple[Places, Places], a: RefRow, b: RefRow,
-                         proven: Set[Voter]) -> str:
-        if a.kind == 'stack':
-            return MAPPED                                        # no address: the masked body compares it
-        if a.kind == 'import':
-            return MAPPED if a.import_key is not None and a.import_key == b.import_key else UNMAPPED
-        if a.target is None or b.target is None:
-            return UNMAPPED
-        if a.kind == 'data':
-            return self.data_state(a.target, b.target, (t, u))
-        old, new = places
-        if old.sizes == new.sizes and old.inside(a.target) and old.at(a.target) == new.at(b.target):
-            return MAPPED                                        # the same place inside both functions
-        return self.function_state(a.target, b.target, (t, u), proven=proven)
+    def same_place(self, old: Places, new: Places, a: int, b: int) -> bool:
+        """Whether two addresses are one place in two functions with the same code. The entry of another function
+        is none, wherever that lies: nothing compared its code."""
+        if self.is_entry('older', a) or self.is_entry('newer', b):
+            return (a, b) == (old.entry, new.entry)
+        return old.inside(a) and new.inside(b) and old.at(a) == new.at(b)
 
     def rests_on(self, t: int, u: int, voter: Voter | None) -> bool:
         """The matched pair (t, u) says nothing about `voter` (the call graph derived it from that row alone,

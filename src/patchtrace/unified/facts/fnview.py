@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from bisect import bisect_right
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Literal, NamedTuple
@@ -48,25 +49,40 @@ def _parts(eh: str | None) -> list[tuple[int, int]]:
     return [(begin, begin + size) for begin, size in found]
 
 
+def spans(entry: int, insns: Iterable[Insn]) -> Iterator[tuple[int, int]]:
+    """(begin, end) of each piece of an analysed body, as offsets from the entry, ascending. Another function can
+    lie between two of them."""
+    begin = end = None
+    for insn in insns:
+        if insn.rva != end:
+            if end is not None:
+                yield begin - entry, end - entry
+            begin = insn.rva
+        end = insn.rva + len(insn.raw)
+    if end is not None:
+        yield begin - entry, end - entry
+
+
 class Places:
     """Where an address lies in a function: in which part of its .pdata range, and at which offset in that part
     (`cxxeh.part_place`, 03 s12.6). `sizes` of the parts in the order of their numbers, none for a single one.
-    A handler can go on in code that the analysis did not see, so the `size` of the analysed body is the extent
-    only of a function without a .pdata entry that was read."""
+    A handler can go on in code that the analysis did not see, so the analysed `body` (`spans`) is read only for
+    a function without a .pdata entry that was read, and is the extent of that."""
 
-    def __init__(self, entry: int, size: int, eh: str | None) -> None:
+    def __init__(self, entry: int, body: Iterable[tuple[int, int]], eh: str | None) -> None:
+        parts = _parts(eh)
         self.entry = entry
-        self._parts = _parts(eh) or [(0, max(size, 1))]
-        self.begins = [begin for begin, _end in self._parts]
+        self._spans = parts or list(body) or [(0, 1)]
+        self.begins = [begin for begin, _end in parts] or [0]
         self._own = self.begins.index(0)
-        own, *others = sorted(self._parts, key=lambda part: part[0] != 0)
+        own, *others = sorted(parts, key=lambda part: part[0] != 0) or [(0, 1)]
         self.sizes = [end - begin for begin, end in (own, *others)] if others else []
 
     def at(self, rva: int) -> tuple[int, int]:
         return part_place(self.begins, self._own, rva - self.entry)
 
     def inside(self, rva: int) -> bool:
-        return span_at(self._parts, rva - self.entry) is not None
+        return span_at(self._spans, rva - self.entry) is not None
 
 
 class Call(NamedTuple):
@@ -100,7 +116,7 @@ class FnView:
 
     @cached_property
     def places(self) -> Places:
-        return Places(self.rva, self.size, self.eh)
+        return Places(self.rva, spans(self.rva, self.insns), self.eh)
 
     @cached_property
     def calls_at(self) -> dict[int, tuple[Call, ...]]:

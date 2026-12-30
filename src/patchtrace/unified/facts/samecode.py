@@ -13,9 +13,10 @@ from collections.abc import Callable, Iterable
 from typing import NamedTuple
 
 from ..ir import schema
+from ..ir.ins import Insn
 from ..ir.reader import IrReader
-from .datamap import CONFLICT, MAPPED, MAX_THUNK_DEPTH, UNMAPPED, TargetMap, Voter
-from .fnview import Places
+from .datamap import CONFLICT, MAPPED, MAX_THUNK_DEPTH, UNMAPPED, TargetMap, Voter, references
+from .fnview import Places, spans
 
 MAX_NESTED = 4
 MAX_WORK = 1 << 23          # per run, in rows read and compared; then no further functions are
@@ -156,12 +157,13 @@ class SameCode:
         if not self._spend(_PAIR_WORK) or any((reader.functions.get('flags', fid) or 0) & unlocated
                                               for reader, fid, _rva in sides):
             return _Function(UNMAPPED)
-        old, new = (Side(rva, reader.functions.eh[fid],
-                         Places(rva, reader.functions.get('size', fid) or 0, reader.functions.eh[fid]))
-                    for reader, fid, rva in sides)
+        bodies = [reader.instructions(fid) for reader, fid, _rva in sides]
+        old, new = (Side(rva, reader.functions.eh[fid], Places(rva, spans(rva, insns), reader.functions.eh[fid]))
+                    for (reader, fid, rva), insns in zip(sides, bodies, strict=True))
         (shape_old, shas_old), (shape_new, shas_new) = (
-            self._shape(reader, fid, side.places) for (reader, fid, _rva), side in zip(sides, (old, new), strict=True))
-        refs = [reader.refs(fid) for reader, fid, _rva in sides]
+            self._shape(reader, fid, side.places, insns)
+            for (reader, fid, _rva), side, insns in zip(sides, (old, new), bodies, strict=True))
+        refs = [references(reader, fid, insns) for (reader, fid, _rva), insns in zip(sides, bodies, strict=True)]
         if (shape_old != shape_new or not self._spend(len(refs[0]) + len(refs[1]))
                 or [(a.ord, a.opi, a.kind) for a in refs[0]] != [(b.ord, b.opi, b.kind) for b in refs[1]]):
             return _Function(UNMAPPED)
@@ -176,7 +178,7 @@ class SameCode:
                 states.add(UNMAPPED)
             elif a.kind == 'data':
                 states.add(self.targets.data_state(a.target, b.target, (t, u)))
-            elif inside_both(old, new, a.target, b.target):
+            elif self.targets.same_place(old.places, new.places, a.target, b.target):
                 continue
             elif not (self.targets.is_entry('older', a.target) or self.targets.is_entry('newer', b.target)):
                 inside.add((a.target, b.target))
@@ -189,9 +191,9 @@ class SameCode:
             return _Function(CONFLICT if state == CONFLICT else UNMAPPED)
         return _Function(MAPPED, old, new, unwinding, frozenset(inside), frozenset(calls))
 
-    def _shape(self, reader: IrReader, fid: int, places: Places) -> tuple[tuple, list[str]]:
+    def _shape(self, reader: IrReader, fid: int, places: Places, instructions: list[Insn]) -> tuple[tuple, list[str]]:
         """Where the instructions, the edges and the strings of a function are, and the strings."""
-        instructions, blocks, strings = reader.instructions(fid), reader.blocks(fid), reader.strings(fid)
+        blocks, strings = reader.blocks(fid), reader.strings(fid)
         self._spend(len(instructions) + len(blocks) + len(strings))
         return (([(places.at(insn.rva), insn.mnem) for insn in instructions],
                  [(places.at(block.rva), block.succ) for block in blocks],
