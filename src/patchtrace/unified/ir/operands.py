@@ -110,7 +110,8 @@ def base_pointer_is_frame(eh: str | None, insns: Iterable) -> bool:
     register, so this needs evidence: the unwind data name it as the frame register, or the code sets it from the stack
     pointer, directly or through a copy made before the first branch or call (`MOV RAX,RSP` .. `LEA RBP,[RAX + n]`).
     A handler block that is a function of its own gets the frame of its parent in RDX: it stores RDX to its home slot
-    first, or pushes RBP and no other register, and then sets RBP from RDX."""
+    first, or pushes RBP and no other register, and then sets RBP from RDX. One answer covers the whole function, also
+    one that uses RBP both ways (known limit, 03 s12.4)."""
     if _names_frame(eh):
         return True
     copies: set[str] = set()                   # registers that still hold the stack pointer
