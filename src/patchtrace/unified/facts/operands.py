@@ -246,15 +246,20 @@ def _address_delta(state: str, context: str, old: FnView, new: FnView, i: int, j
         out.deltas.append(_delta('string', old, new, i, j, DeltaInfo(
             strings=tuple(None if r is None else r.prefix for r in rows), shas=tuple(None if r is None else r.sha for r in rows))))
     elif context == 'function':
-        out.deltas.append(_delta('callee', old, new, i, j, DeltaInfo(tokens=(_function_token(ox.value),
-                                                                             _function_token(oy.value)))))
+        out.deltas.append(_delta('callee', old, new, i, j, DeltaInfo(tokens=(_callee_token(old, i, ox.value),
+                                                                             _callee_token(new, j, oy.value)))))
     elif context == 'code':
         out.deltas.append(_delta('cfg', old, new, i, j))
     else:
         out.deltas.append(_delta('data-ref', old, new, i, j, DeltaInfo(data=_ints(ox.value, oy.value))))
 
 
-def _function_token(value: object) -> CallTarget:
+def _callee_token(view: FnView, index: int, value: object) -> CallTarget:
+    """The identity of the called function as C4 names it: Ghidra's reference of a call through an import thunk names
+    the import, its call record the thunk. Without a resolved call record the operand says what is meant."""
+    target = call_target(view, index)
+    if target is not None and target.kind != 'ind':
+        return target
     return CallTarget('imp', value) if isinstance(value, str) else CallTarget('fn', value)
 
 

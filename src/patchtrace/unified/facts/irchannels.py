@@ -10,8 +10,8 @@ verdict rules of `verdict.py` read this output. Pure; the readers are only read.
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections import Counter, deque
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from ..contracts import Delta
@@ -128,20 +128,31 @@ def _distinct(targets: list[CallTarget]) -> list[tuple[CallTarget, int]]:
     return out
 
 
-def _match_callees(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None, budget: Budget,
-                   loose: Loose) -> tuple[list[CallTarget], list[CallTarget], bool]:
-    """C4: the callees without a counterpart on the other side, and whether some counterpart is only an open question.
-    Every old call takes the first unused new call (both lists sorted) of the same callee, and only then one of which
-    it is not known whether it is the same. Equal targets are adjacent, so this runs over the distinct targets with
-    their multiplicities: the work grows with distinct callee pairs, never with calls."""
-    olds, news = _distinct(_targets_of(old)), _distinct(_targets_of(new))
+@dataclass(frozen=True)
+class _Matched:
+    """Calls of both sides paired by their callees."""
+    pairs: tuple[tuple[CallTarget, CallTarget, int], ...]    # (older callee, newer callee, number of calls)
+    only_old: list[CallTarget]
+    only_new: list[CallTarget]
+    is_open: bool                                            # of some pair it is not known whether it is one callee
+
+
+def _match_calls(calls_old: list[CallTarget], calls_new: list[CallTarget], targets: TargetMap, voter: Voter | None,
+                 budget: Budget, loose: Loose) -> _Matched:
+    """Every old call takes the first unused new call (both lists sorted) of the same callee, and only then one of
+    which it is not known whether it is the same. Equal targets are adjacent, so this runs over the distinct targets
+    with their multiplicities: the work grows with distinct callee pairs, never with calls."""
+    olds, news = _distinct(calls_old), _distinct(calls_new)
     left, right = [count for _, count in olds], [count for _, count in news]
     unsure: list[tuple[int, int, int]] = []
+    pairs: list[tuple[CallTarget, CallTarget, int]] = []
 
     def take(i: int, k: int) -> bool:
         taken = min(left[i], right[k])
-        left[i] -= taken
-        right[k] -= taken
+        if taken:
+            left[i] -= taken
+            right[k] -= taken
+            pairs.append((olds[i][0], news[k][0], taken))
         return taken > 0
     for i, (a, _count) in enumerate(olds):
         for k, (b, _total) in enumerate(news):
@@ -156,14 +167,61 @@ def _match_callees(old: FnView, new: FnView, targets: TargetMap, voter: Voter | 
             elif relation != OTHER:
                 unsure.append((relation, i, k))
     is_open = any([take(i, k) for _relation_, i, k in sorted(unsure)])
-    return ([a for (a, _), n in zip(olds, left, strict=True) for _ in range(n)],
-            [b for (b, _), n in zip(news, right, strict=True) for _ in range(n)], is_open)
+    return _Matched(tuple(pairs), [a for (a, _), n in zip(olds, left, strict=True) for _ in range(n)],
+                    [b for (b, _), n in zip(news, right, strict=True) for _ in range(n)], is_open)
 
 
 def callee_leftovers(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None, budget: Budget | None = None,
                      loose: Loose | None = None) -> tuple[list[CallTarget], list[CallTarget]]:
     """C4: the callees without a counterpart on the other side (empty on both sides = `equal` or not known)."""
-    return _match_callees(old, new, targets, voter, budget or Budget(), loose or {})[:2]
+    found = _match_calls(_targets_of(old), _targets_of(new), targets, voter, budget or Budget(), loose or {})
+    return found.only_old, found.only_new
+
+
+Deltas = list[tuple[Delta, DeltaInfo]]
+
+
+def _calls_still_made(deltas: Deltas, only_old: Sequence[CallTarget], only_new: Sequence[CallTarget],
+                      match: Callable[[list[CallTarget], list[CallTarget]], _Matched]) -> Deltas:
+    """The alignment also leaves a call unmatched when only its place changed. Such a call is `call-removed` or
+    `call-added` only as often as C4 has its callee left over, after the changed callees took theirs. The others are
+    still made: `unknown`, which claims nothing and blocks every proof, one delta for both places of a moved call."""
+    left = {'old': Counter(only_old), 'new': Counter(only_new)}
+
+    def uses_up(side: str, target: CallTarget | None) -> bool:
+        found = target is not None and left[side][target] > 0
+        if found:
+            left[side][target] -= 1
+        return found
+    for delta, info in deltas:
+        if delta.cls == 'callee':
+            uses_up('old', info.tokens[0])
+            uses_up('new', info.tokens[1])
+    made: dict[str, dict[CallTarget, deque[int]]] = {'old': {}, 'new': {}}       # where in `deltas`, in order
+    for at, (delta, info) in enumerate(deltas):
+        if delta.cls in ('call-removed', 'call-added'):
+            side, target = ('old', info.tokens[0]) if delta.cls == 'call-removed' else ('new', info.tokens[1])
+            if not uses_up(side, target):
+                made[side].setdefault(target, deque()).append(at)
+    if not (made['old'] or made['new']):
+        return deltas
+    moved: dict[int, int] = {}
+    calls = [sorted((t for t, places in made[side].items() for _ in places), key=_call_key) for side in ('old', 'new')]
+    for before, after, count in match(*calls).pairs:
+        for _ in range(count):
+            moved[made['old'][before].popleft()] = made['new'][after].popleft()
+    gone, single = set(moved.values()), {at for side in made.values() for places in side.values() for at in places}
+    out: Deltas = []
+    for at, (delta, info) in enumerate(deltas):
+        if at in moved:
+            other = deltas[moved[at]][0]
+            out.append((Delta(cls='unknown', channel='C2', older_rva=delta.older_rva, newer_rva=other.newer_rva,
+                              old=delta.old, new=other.new), DeltaInfo()))
+        elif at in single:
+            out.append((delta.model_copy(update={'cls': 'unknown'}), DeltaInfo()))
+        elif at not in gone:
+            out.append((delta, info))
+    return out
 
 
 def _undecided(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None) -> bool:
@@ -368,10 +426,14 @@ class IrFacts:
         operands = operand_deltas(old, new, alignment, self.targets, voter)
         cfg = compare_cfg(old, new, alignment, self.targets, voter)
         cons = Consistency(*(a + b for a, b in zip(operands.cons.as_tuple(), cfg.cons.as_tuple(), strict=True)))
-        deltas = [*operands.deltas, *cfg.deltas]
-        only_old, only_new, is_open = _match_callees(old, new, self.targets, voter, self.budget, self.loose)
+
+        def match(calls_old: list[CallTarget], calls_new: list[CallTarget]) -> _Matched:
+            return _match_calls(calls_old, calls_new, self.targets, voter, self.budget, self.loose)
+        callees = match(_targets_of(old), _targets_of(new))
+        only_old, only_new = callees.only_old, callees.only_new
+        deltas = _calls_still_made([*operands.deltas, *cfg.deltas], only_old, only_new, match)
         states['C4'] = 'differs' if only_old or only_new else \
-            'unavailable' if is_open or _undecided(old, new, self.targets, voter) else 'equal'
+            'unavailable' if callees.is_open or _undecided(old, new, self.targets, voter) else 'equal'
         deltas += _call_deltas(old, new, only_old, only_new, _explained_calls(deltas))
         residue = _constant_residue(old, new, deltas)
         deltas += residue

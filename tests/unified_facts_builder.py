@@ -174,6 +174,13 @@ def e_call(rva, r, name):
                  'CALL', CALL_FLOW, f'CALL {_va(target)}', call=(target, None, 'call'))
 
 
+def e_call_thunk(rva, r, name, key):
+    """A direct call of an import thunk: Ghidra's reference names the import, its call record the thunk."""
+    insn = e_call(rva, r, name)
+    insn['ops'][0][3][0][1] = 'ext:' + key
+    return insn
+
+
 def e_tail_call(rva, r, name):
     target = r(name)
     return _insn(b'\xe9' + _rel32(target, rva + 5), 'ff00000000', _branch_op(target, 'UNCONDITIONAL_CALL', 5),
@@ -333,7 +340,8 @@ def e_lea_m(rva, r, reg, base, disp):
 ENCODERS = {
     'mov_rr': e_mov_rr, 'mov_ri': e_mov_ri, 'cmp_ri': e_cmp_ri, 'add_ri': e_add_ri, 'sub_ri': e_sub_ri,
     'sub_rsp': e_sub_rsp, 'add_rsp': e_add_rsp, 'test_rr': e_test_rr, 'xor_rr': e_xor_rr, 'nop': e_nop,
-    'int3': e_int3, 'ret': e_ret, 'jcc': e_jcc, 'jmp': e_jmp, 'call': e_call, 'tail_call': e_tail_call,
+    'int3': e_int3, 'ret': e_ret, 'jcc': e_jcc, 'jmp': e_jmp, 'call': e_call, 'call_thunk': e_call_thunk,
+    'tail_call': e_tail_call,
     'call_iat': e_call_iat, 'jmp_iat': e_jmp_iat, 'call_reg': e_call_reg, 'switch_jmp': e_switch_jmp,
     'load_g': e_load_g, 'store_g': e_store_g, 'lea_g': e_lea_g, 'load_m': e_load_m, 'store_m': e_store_m,
     'load_s': e_load_s, 'store_s': e_store_s, 'load_s64': e_load_s64, 'store_s64': e_store_s64, 'load_tab': e_load_tab, 'setcc': e_setcc, 'cmov': e_cmov,
