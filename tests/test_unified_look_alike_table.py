@@ -26,6 +26,7 @@ SLOT, OBJECT = 0x40, 0x10                          # distance of two functions a
 TABLE = 'ABCDEF'
 KINDS = {'set': 3, 'get': 4, 'both': 14, 'log': 15, 'imp': 16, 'wrap': 17, 'outer': 18,
          'twice': 19}                              # look-alikes `<kind>_<object>`
+SMALL = 'jump', 'hop', 'tiny'                      # the first two only jump to it, `tiny` calls it
 
 
 def call(obj, kind='set'):
@@ -44,7 +45,8 @@ def image(callers, *, table=TABLE, code=0, data=0, step=OBJECT, order=None):
     """`callers`: name -> operations. The unnamed accessors `set_<object>` of `table` stand first, then the
     callers, unless `order` lists all names; everything moves by `code`, the objects (one every `step`) by
     `data`. `s_<object>` is a string and `i_<object>` an import slot. An accessor and a caller `fun_<x>` have
-    no name in the images. Returns the functions and what stands at each address."""
+    no name in the images, and a small one (`SMALL`) has nothing but its call or jump. Returns the functions
+    and what stands at each address."""
     bodies = {**{f'set_{obj}': [write(obj)] for obj in table}, **callers}
     sym = {name: 0x1000 + code + SLOT * i for i, name in enumerate(order or bodies)}
     for kind, start in (('g', DATA), ('s', DATA + 0x130), ('i', DATA + 0x260)):
@@ -56,8 +58,12 @@ def image(callers, *, table=TABLE, code=0, data=0, step=OBJECT, order=None):
         pad = [('xor_rr', 'EBX', 'EBX'), ('test_rr', 'EBX', 'EBX'), ('mov_rr', 'EAX', 'EBX'),
                ('add_ri', 'EAX', 3 + low), ('sub_ri', 'EBX', 3 + high)]      # a caller has a body of its own
         unnamed = {'name': f'FUN_{BASE + rva:x}', 'name_src': 'DEFAULT'}
-        shown = unnamed if kind in (*KINDS, 'fun') else {'name': name}
-        out.append(function(rva, [*pad, *bodies[name], ('ret',)], sym=sym, **shown))
+        shown = unnamed if kind in (*KINDS, *SMALL, 'fun') else {'name': name}
+        body = [*([] if kind in SMALL else pad), *bodies[name], ('ret',)]
+        if kind in ('jump', 'hop'):
+            target = bodies[name][0][1]
+            body, shown = [('tail_call', target)], {**shown, 'kind': 'thunk', 'thunk_target': sym[target]}
+        out.append(function(rva, body, sym=sym, **shown))
     return out, {sym[name]: name for name in order or bodies}
 
 
@@ -579,10 +585,11 @@ def test_an_accessor_of_a_refuted_pair_that_uses_the_same_address_makes_no_data_
 def swapped(order, old, new, *, stay=()):
     """Two images in which the accessors `<kind>_A` and `<kind>_B` of `order` changed places with each other,
     except those of the kinds `stay`, and so did the objects A and B."""
-    kinds = {name.split('_')[0] for name in old if name.split('_')[0] in KINDS} | {'set'}
+    kinds = {name.split('_')[0] for name in old if name.split('_')[0] in (*KINDS, *SMALL)} | {'set'}
     other = [name[:-1] + 'BA'['AB'.index(name[-1])] if name.split('_')[0] in kinds - {*stay} else name
              for name in order.split()]
-    return image(FILL | old, table='AB', order=order.split()), image(FILL | new, table='BA', order=other)
+    return (image(FILL | old, table='AB', order=order.split()),
+            image(FILL | new, table='BA', order=other))
 
 
 def test_an_accessor_that_nobody_calls_any_more_is_not_proven_by_two_changed_readers(judged):
@@ -689,3 +696,102 @@ def test_an_accessor_without_a_vote_does_not_save_a_pair_that_the_readers_refute
                     for users, objects in ((old, 'ABCD'), (new, 'ACBD'))))
     assert not [name for name in old if name.startswith('victim') and hidden(rows[name])]
     assert not [name for name in kept if rows[name][2].verdict == 'material']
+
+
+# --- calls that reach a look-alike through a thunk or a wrapper ----------------------------------
+
+
+def linked(objects, links):
+    """`<link>_<object>` for each of the `links`, the first one on `set_<object>` and each other one on the
+    one before it, and the kind of the last one."""
+    found, top = {}, 'set'
+    for link in links.split():
+        found |= {f'{link}_{obj}': [call(obj, top)] for obj in objects}
+        top = link
+    return found, top
+
+
+@pytest.mark.parametrize('links', ['jump', 'jump hop', 'tiny', 'jump tiny', 'wrap jump'])
+@pytest.mark.parametrize('switch', [1, 2])
+def test_calls_that_switched_to_another_thunk_do_not_prove_each_other(judged, switch, links):
+    """The update removed `set_C` and what leads to it. The callers use the way to `set_D` now, which stands
+    in the freed place and jumps or calls just as far as the removed one did. That the bytes are the same says
+    nothing: `set_D` itself moved otherwise than the functions around it."""
+    kept = {**{f'uses_D{i}': [call('D')] for i in range(2)}, **{f'reads_D{i}': [read('D')] for i in range(2)}}
+    (old, top), (new, _top) = linked('CD', links), linked('D', links)
+    victims = [{f'victim{i}': [call(obj, top)] for i in range(switch)} for obj in 'CD']
+    steps, filled = links.split(), ['mid', 'added', 'fill']
+    before = ['low', *(f'{kind}_{obj}' for obj in 'CD' for kind in ('set', *steps)), 'high', *kept,
+              *victims[0]]
+    after = ['low', *(f'{kind}_D' for kind in ('set', *steps)), *filled[:len(steps) + 1], 'high', *kept,
+             *victims[1]]
+    fill = FILL | {'fill': [('mov_ri', 'EDX', 40)]}
+    rows = judged(image(fill | old | kept | victims[0], table='CD', order=before),
+                  image(fill | new | kept | victims[1], table='CD', order=after))
+    assert not [name for name in victims[0] if hidden(rows[name])]
+    assert not claims(rows, kept)
+
+
+@pytest.mark.parametrize('links', ['jump', 'wrap jump'])
+@pytest.mark.parametrize(('switch', 'other'), [(1, 0), (2, 0), (2, 1), (3, 1)])
+def test_calls_of_the_next_thunk_in_code_that_moved_by_one_are_shown(judged, links, switch, other):
+    """All functions moved by one place, so the thunk for `B` now stands, with the same bytes, where the one
+    for `C` stood. The callers of the latter switched to the former; every object has a reader that did
+    not."""
+    accessors, top = linked('ABCD', links)
+    kept = {f'reads_{obj}{i}': [read(obj)] for obj in 'ABCD' for i in range(2)}
+    old, new = ({**accessors, **kept, **{f'victim{i}': [call(obj, top)] for i in range(switch)},
+                 **{f'other{i}': [call(first)] for i in range(other)}} for obj, first in ('CA', 'BB'))
+    names = [f'set_{obj}' for obj in 'ABCD'] + list(old)
+    rows = judged(image(FILL | old, table='ABCD', order=['low', *names]),
+                  image(FILL | new, table='ABCD', order=['added', 'low', *names]))
+    assert not [name for name in old if name.startswith(('victim', 'other')) and hidden(rows[name])]
+    assert not claims(rows, kept)
+
+
+def test_a_call_of_a_thunk_that_has_a_symbol_is_a_changed_call(judged):
+    """The two thunks have names, so whether their targets are the same function does not matter."""
+    names = {'to_C': ('jump_C', 'C'), 'to_D': ('jump_D', 'D')}
+    kept = {**{f'uses_D{i}': [call('D')] for i in range(2)}, **{f'reads_D{i}': [read('D')] for i in range(2)}}
+    sides = []
+    for obj, table, order in (('C', 'CD', 'low set_C jump_C set_D jump_D high'),
+                              ('D', 'CD', 'low set_D jump_D mid added high')):
+        jumps = {jump: [call(at)] for jump, at in names.values() if jump in order}
+        users = {**kept, **{f'victim{i}': [call(obj, 'jump')] for i in range(2)}}
+        rows, names_at = image(FILL | jumps | users, table=table, order=[*order.split(), *users])
+        for row in rows:
+            if names_at[row['rva']].startswith('jump'):
+                row |= {'name': f'to_{names_at[row["rva"]][-1]}', 'name_src': 'USER_DEFINED'}
+        sides.append((rows, names_at))
+    rows = judged(*sides)
+    assert [rows[f'victim{i}'][2].verdict for i in range(2)] == ['material'] * 2
+
+
+def test_a_call_of_a_thunk_to_another_copy_of_the_same_function_is_no_changed_call(judged):
+    """`imp_A` and `imp_B` changed places, and `imp_B` calls the import of `imp_A` now. So the thunk that
+    `uses_jump` calls at the same address as before leads to a function that does the same."""
+    def imports(first, second):
+        return {'imp_A': [('call_iat', f'i_{first}', f'kernel32.dll!Fn{first}')],
+                'imp_B': [('call_iat', f'i_{second}', f'kernel32.dll!Fn{second}')]}
+    users = {**{f'jump_{obj}': [call(obj, 'imp')] for obj in 'AB'},
+             'uses_B': [call('B', 'imp')], 'uses_jump': [call('A', 'jump')]}
+    order = 'low uses_B uses_jump high {} {} mid jump_A jump_B'
+    old, new = order.format('imp_A', 'imp_B').split(), order.format('imp_B', 'imp_A').split()
+    rows = judged(image(FILL | imports('A', 'B') | users, table='AB', order=old),
+                  image(FILL | imports('A', 'A') | users, table='AB', order=new))
+    assert not hidden(rows['imp_B']) and not claims(rows, ['uses_jump'])
+
+
+@pytest.mark.parametrize('links', ['jump', 'jump hop'])
+def test_callers_that_contradict_two_thunks_contradict_their_targets(judged, links):
+    """`set_A` and `set_B`, their thunks and the objects changed places. Only the thunks have callers: one for
+    each that stayed, so both call another address now, and one that switched and calls the same address."""
+    accessors, top = linked('AB', links)
+    kept = {f'uses_{obj}': [call(obj, top)] for obj in 'AB'}
+    old, new = ({**accessors, **kept, 'victim': [call(obj, top)]} for obj in 'BA')
+    kinds = ['set', *links.split()]
+    order = ['low', *(f'{kind}_A' for kind in kinds), 'mid', *(f'{kind}_B' for kind in kinds), 'high',
+             'victim', *kept]
+    rows = judged(*swapped(' '.join(order), old, new))
+    assert not hidden(rows['victim'])
+    assert not claims(rows, kept)

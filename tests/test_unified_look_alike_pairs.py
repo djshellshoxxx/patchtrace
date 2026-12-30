@@ -22,7 +22,7 @@ from patchtrace.unified.facts.datamap import CONFLICT, MAPPED, UNMAPPED, TargetM
 from patchtrace.unified.fusion.arbiter import decided_from_match  # noqa: E402
 from patchtrace.unified.ir.pe_tables import PeTables, Section  # noqa: E402
 from patchtrace.unified.ir.reader import RefRow  # noqa: E402
-from patchtrace.unified.limits import UnifiedLimits  # noqa: E402
+from patchtrace.unified.limits import Budget, UnifiedLimits  # noqa: E402
 from patchtrace.unified.pipeline import UnifiedOptions  # noqa: E402
 from patchtrace.unified.read_model import is_collapsed  # noqa: E402
 
@@ -180,9 +180,11 @@ def test_the_left_over_pairs_survive_the_store(judged):
 # --- the target map alone ------------------------------------------------------------------------------------------
 
 
-def random_images(rng):
-    """Callers with calls and data references, look-alike callees with one data reference each; the pairs of the
-    callees are a random permutation with random anchors."""
+def random_images(rng, *, thunks=False):
+    """Callers with calls and data references, look-alike callees with one data reference each; the pairs of
+    the callees are a random permutation with random anchors. With `thunks`, one jump thunk leads to each
+    callee, and the first of them to another thunk; the callers call these too, and some of them are in a
+    pair."""
     count, data = rng.randrange(2, 7), [0x9000 + 0x10 * i for i in range(4)]
     callees = [0x5000 + 0x40 * i for i in range(count)]
     moved, shift = rng.choice((0, 0x40, 0x800)), rng.choice((0, 0x10, 0x100))
@@ -192,11 +194,20 @@ def random_images(rng):
         for rows, at, to in ((old, rva, target), (new, rva + moved, target + shift)):
             rows.append({'rva': at, 'h1': 7, 'h0': 70 + i * rng.randrange(2), 'kind': 0, 'size': 0x20,
                          'refs': [RefRow(0, 0, 'data', to, None)]})
+    called = list(callees)
+    if thunks:
+        jumps = [0x6000 + 0x40 * i for i in range(count)]
+        ends = [rng.choice(jumps[1:]), *callees[1:]]
+        called += jumps
+        for rows, by in ((old, 0), (new, moved)):
+            rows += [{'rva': rva + by, 'h1': 8, 'h0': end - rva, 'kind': datamap.KIND_THUNK, 'size': 5,
+                      'thunk_target': end + by, 'refs': [RefRow(0, 0, 'code', end + by, None)]}
+                     for rva, end in zip(jumps, ends, strict=True)]
     callers = [0x1000 + 0x40 * i for i in range(rng.randrange(1, 6))]
     for i, rva in enumerate(callers):
         refs = ([], [])
         for k in range(rng.randrange(1, 4)):
-            kind, choice, offset = rng.choice((('code', callees, moved), ('data', data, shift)))
+            kind, choice, offset = rng.choice((('code', called, moved), ('data', data, shift)))
             target = rng.choice(choice)
             after = rng.choice(choice) if rng.random() < 0.2 else target
             refs[0].append(RefRow(k, 0, kind, target, None))
@@ -207,15 +218,21 @@ def random_images(rng):
     if rng.random() < 0.7:
         rng.shuffle(partners)
     pairs = dict(zip(callees, partners, strict=True))
+    if thunks:
+        partners = [rva + moved for rva in jumps]
+        if rng.random() < 0.5:
+            rng.shuffle(partners)
+        pairs |= {rva: partner for rva, partner in zip(jumps, partners, strict=True) if rng.random() < 0.6}
     anchors = {pair: rng.choice([None, *((c, c) for c in callers)]) for pair in pairs.items()}
     return old, new, [*pairs.items(), *((c, c) for c in callers)], anchors, data, shift
 
 
-def test_look_alikes_are_judged_the_same_in_both_directions():
+@pytest.mark.parametrize('thunks', [False, True])
+def test_look_alikes_are_judged_the_same_in_both_directions(thunks):
     """A-30, p11: older against newer mirrors newer against older."""
     seen = set()
     for seed in range(300):
-        old, new, pairs, anchors, data, shift = random_images(random.Random(seed))
+        old, new, pairs, anchors, data, shift = random_images(random.Random(seed), thunks=thunks)
         sections = ((0x9000, 0xa000),)
         forward = TargetMap(StubReader(old), StubReader(new), pairs, older_sections=sections, newer_sections=sections,
                             call_pairs=anchors)
@@ -223,8 +240,8 @@ def test_look_alikes_are_judged_the_same_in_both_directions():
         mirror = TargetMap(StubReader(new), StubReader(old), [(n, o) for o, n in pairs], older_sections=sections,
                            newer_sections=sections, call_pairs=flipped)
         for voter in pairs:
-            for t in {o for o, _n in pairs}:
-                for u in {n for _o, n in pairs}:
+            for t in {row['rva'] for row in old}:
+                for u in {row['rva'] for row in new}:
                     state = forward.function_state(t, u, voter)
                     assert state == mirror.function_state(u, t, voter[::-1]), (seed, t, u, voter)
                     unknown = forward.undecided(t, u, voter)
@@ -242,7 +259,8 @@ def test_look_alikes_are_judged_the_same_in_both_directions():
 
 @pytest.mark.parametrize('cap', [1, 2, 3, 4])
 def test_a_capped_table_of_the_votes_that_only_contradict_is_reported(cap):
-    """05 s8: the votes of what callers claim come on top of the others and may be the ones that do not fit."""
+    """05 s8: the votes of what callers claim come on top of the others and may be the ones that do not
+    fit."""
     capped = 0
     for seed in range(300):
         old, new, pairs, anchors, _data, _shift = random_images(random.Random(seed))
@@ -252,6 +270,18 @@ def test_a_capped_table_of_the_votes_that_only_contradict_is_reported(cap):
         assert ('datamap-cap' in targets.limits_hit) == (targets._votes.capped or contradicting), seed
         capped += contradicting and not targets._votes.capped
     assert capped
+
+
+def test_a_chain_of_small_functions_that_call_each_other_is_bounded():
+    """Functions with the same bytes and no row are compared by what they call, a few calls deep, and once."""
+    count = 60
+    calls_all = [RefRow(k, 0, 'code', 0x1000 + 0x40 * k, None) for k in range(count)]
+    rows = [{'rva': 0x1000 + 0x40 * i, 'h1': i, 'h0': i, 'kind': 0, 'size': 0x20, 'refs': calls_all}
+            for i in range(count)]
+    budget = Budget()
+    targets = TargetMap(StubReader(rows), StubReader(rows), [], budget=budget)
+    assert {targets.function_state(row['rva'], row['rva']) for row in rows} == {MAPPED}
+    assert budget.used <= 10 * datamap.MAX_THUNK_DEPTH * count * count
 
 
 def test_a_long_chain_of_look_alikes_is_bounded():

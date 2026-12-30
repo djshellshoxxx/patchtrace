@@ -8,12 +8,13 @@ different content).
 
 Function targets are mapped by (i) a `matched` row of tier A or M (`pairs`; not a look-alike pair that is
 no evidence for the row under judgment, see `undecided`), (ii) two imports with the same key,
-(iii) two thunks whose targets are mapped, (iv) two bodies with equal `h0` that sit at the same RVA or are the
-consensus of the call operands of other matched pairs, unless a look-alike pair of one of them is not known to
-be right. Data targets are mapped by (a) two defined strings with
-equal SHA-256, unique per side, (b) the bidirectional consensus of the data operands of OTHER matched pairs
-with equal `h1`, unless what the look-alikes that are not known to be right say contradicts it
-(`_contradicted`), (c) a region shift: a
+(iii) thunks that lead to mapped targets: a thunk stands for its target, and rule (iv) never answers for it
+what the matched rows of the targets leave open, (iv) two bodies with equal `h0` that sit at the same RVA or
+are the consensus of the call operands of other matched pairs, unless a look-alike pair of one of them is not
+known to be right or the two refer to different functions or data (`_refer_to_others`). Data targets are
+mapped by (a) two defined strings with equal SHA-256, unique per side, (b) the bidirectional consensus of the
+data operands of OTHER matched pairs with equal `h1`, unless what the look-alikes that are not known to be
+right say contradicts it (`_contradicted`), (c) a region shift: a
 single-use datum between neighbours that moved by the same displacement within one section, (d) the PE header
 region, which does not shift. A consensus that points elsewhere is a `conflict`: the patched function of a
 swapped global is a dissenter, the innocent ones keep their mapping.
@@ -241,7 +242,8 @@ class TargetMap:
             if self._all is not None and self._all._votes.capped:      # the votes of the claims came on top
                 self.limits_hit.add('datamap-cap')
         doubtful = self._refuted | self._resting.keys() | self._denied | self._disputed - self._proven
-        self._doubtful = frozenset(o for o, _ in doubtful), frozenset(n for _, n in doubtful)
+        self._doubtful = tuple(self._with_thunks(side, {pair[i] for pair in doubtful})
+                               for i, side in enumerate(('older', 'newer')))
 
     def _use(self, votes: _Votes, silent: Set[Voter] = frozenset(), everybody: _Votes | None = None) -> None:
         """Judge on `votes` from here on, a table without the votes of `silent`. `everybody` holds these votes
@@ -252,6 +254,7 @@ class TargetMap:
         self._blocked_cache: dict[tuple, bool] = {}
         self._filtered_cache: dict[tuple, tuple[int, frozenset[int]]] = {}
         self._own_index: dict[Voter, dict[tuple, Counter[int]]] = {}
+        self._others_cache: dict[tuple, bool] = {}
         self._confirmed: tuple[list[tuple[int, int]], list[int], list[tuple[int, int]], list[int]] | None = None
         if everybody is not None:
             self._all = copy(self)
@@ -449,6 +452,16 @@ class TargetMap:
         left = {pair: {row for row in rows if not self._not_known(row)} for pair, rows in read.items()}
         self._resting = {pair: min(rows) for pair, rows in left.items() if len(rows) == 1}
 
+    def _shared_references(self, t: int, u: int) -> list[tuple[str, int, int]]:
+        """The data and the functions, other than themselves, that two functions refer to at the same
+        place."""
+        refs = self.older.refs(self._function('older', t)), self.newer.refs(self._function('newer', u))
+        self.budget.tick(1 + sum(map(len, refs)))
+        return sorted({(a.kind, a.target, b.target) for a, b in zip(*refs, strict=False)
+                       if a.kind == b.kind and None not in (a.target, b.target) and (
+                           a.kind == 'data' or a.kind == 'code' and (a.target, b.target) != (t, u)
+                           and self.is_entry('older', a.target) and self.is_entry('newer', b.target))})
+
     def _callers_of(self, pair: Voter) -> Set[Voter]:
         return self._followers.get(pair, frozenset())
 
@@ -574,14 +587,22 @@ class TargetMap:
         return self._named_by[(side, h1)]
 
     def undecided(self, t: int, u: int, voter: Voter | None) -> bool:
-        """Whether t became u is unknown to `voter`, neither equal nor changed: their matched pair is no evidence
-        for it, or they are look-alikes and the pair of one of them is refuted or denied; and no other rule
-        decides."""
-        if not self._no_evidence((t, u), voter):
-            pairs = {(t, self.pair_old.get(t)), (self.pair_new.get(u), u)}
-            if not any(map(self._says_nothing, pairs)) or not self._same_h1(t, u):
-                return False
-        return self.function_state(t, u, voter) == UNMAPPED
+        """Whether t became u is unknown to `voter`, neither equal nor changed: their matched pair is no
+        evidence for it, or they are look-alikes and the pair of one of them says nothing about others
+        (`_says_nothing`); and no other rule decides."""
+        return self._leaves_open(t, u, voter) and self.function_state(t, u, voter) == UNMAPPED
+
+    def _leaves_open(self, t: int, u: int, voter: Voter | None, checking: bool = False) -> bool:
+        """The rows of the two, or of the functions that they jump to, do not say whether t became u."""
+        return any(self._no_evidence((x, y), voter, checking) or self._same_h1(x, y) and any(
+                       self._not_known(row, True) if checking else self._says_nothing(row)
+                       for row in self._rows(x, y))
+                   for x, y in [(t, u), *self._jump_to(t, u)])
+
+    def _rows(self, t: int, u: int) -> set[Voter]:
+        """The matched pairs of the two functions: one when they are a pair, none when neither has a row."""
+        rows = {(t, self.pair_old.get(t)), (self.pair_new.get(u), u)}
+        return {row for row in rows if None not in row}
 
     def any_undecided(self, olds: Set[int], news: Set[int], voter: Voter | None) -> bool:
         """Some function of `olds` is `undecided` against one of `news`; only the few look-alikes are compared."""
@@ -804,6 +825,17 @@ class TargetMap:
 
     # --- function targets ---------------------------------------------------------------------------------------------------
 
+    def _with_thunks(self, side: str, rvas: set[int]) -> frozenset[int]:
+        """These functions and the thunks that lead to them."""
+        if rvas:
+            table = (self.older if side == 'older' else self.newer).functions
+            self.budget.tick(table.n)
+            leads = {rva: self.thunk_target(side, rva) for rva, fid in table.rva_to_fid.items()
+                     if table.get('kind', fid) == KIND_THUNK}
+            for _ in range(MAX_THUNK_DEPTH):
+                rvas = rvas | {rva for rva, target in leads.items() if target in rvas}
+        return frozenset(rvas)
+
     def _function(self, side: str, rva: int) -> int | None:
         return (self.older if side == 'older' else self.newer).functions.rva_to_fid.get(rva)
 
@@ -836,15 +868,19 @@ class TargetMap:
         key_old, key_new = self.import_key('older', t), self.import_key('newer', u)
         if key_old is not None and key_new is not None:
             return MAPPED if key_old == key_new else CONFLICT
-        # A pure jump thunk stands for its target (an import stub is itself the end of the chain).
-        target_old = self.thunk_target('older', t) if key_old is None else None
-        target_new = self.thunk_target('newer', u) if key_new is None else None
-        if (target_old is not None or target_new is not None) and _depth < MAX_THUNK_DEPTH:
-            state = self.function_state(t if target_old is None else target_old, u if target_new is None else target_new,
-                                        voter, _depth + 1, checking)
+        ends = self._jump_to(t, u) if _depth < MAX_THUNK_DEPTH else []
+        rivals = self._rows(t, u) - {(t, u)}
+        if ends:                                                 # a thunk stands for its target
+            state = self.function_state(*ends[0], voter, _depth + 1, checking)
+            if not checking and (self._same_code(*ends[-1]) if state == UNMAPPED
+                                 else self._only_jumps_doubted(t, u, *ends[0])):
+                return UNMAPPED                                  # two copies of one function, or not known
             if state != UNMAPPED:
                 return state
-        rivals = {(t, self.pair_old.get(t, u)), (self.pair_new.get(u, t), u)} - {(t, u)}
+            if any(self._rows(*pair) for pair in ends):
+                # Whether the matched targets are the same is not known, and that the jumps look alike does
+                # not say it: only a row that does not rest on their look says that these are two others.
+                return UNMAPPED if all(self._not_known(pair, True) for pair in rivals) else CONFLICT
         known = {pair for pair in rivals
                  if not (self._not_known(pair, True) if checking else self._says_nothing(pair))}
         if known and (known == rivals or not known <= self._uncalled - self._proven):
@@ -856,14 +892,59 @@ class TargetMap:
         if rivals or self._not_known((t, u), checking):
             return UNMAPPED                                      # which look-alike is meant is not known
         h0 = self._h0('older', t)
-        if h0 is not None and h0 == self._h0('newer', u):
-            if t == u:
-                return UNMAPPED if self._called_elsewhere(t, voter) else MAPPED
-            if self._in_place(t) or self._in_place(u):
-                return UNMAPPED                                  # the one that is meant may still stand there
-            if self._bidirectional('fn', t, u, voter):
-                return MAPPED                                    # the callers other than `voter` agree
-        return UNMAPPED
+        if h0 is None or h0 != self._h0('newer', u):
+            return UNMAPPED
+        if t == u:
+            same = not self._called_elsewhere(t, voter)
+        else:                                                    # the one that is meant may still stand there
+            same = (not self._in_place(t) and not self._in_place(u)
+                    and self._bidirectional('fn', t, u, voter))   # the callers other than `voter` agree
+        return MAPPED if same and not self._refer_to_others(t, u, _depth, checking) else UNMAPPED
+
+    def _jump_to(self, t: int, u: int) -> list[Voter]:
+        """A pure jump thunk stands for its target: what t and u stand for, one jump farther each time (an
+        import stub is the end of the chain). Empty when neither of them is a thunk."""
+        found: list[Voter] = []
+        while len(found) < MAX_THUNK_DEPTH:
+            old = self.thunk_target('older', t) if self.import_key('older', t) is None else None
+            new = self.thunk_target('newer', u) if self.import_key('newer', u) is None else None
+            if old is None and new is None:
+                break
+            t, u = t if old is None else old, u if new is None else new
+            found.append((t, u))
+        return found
+
+    def _only_jumps_doubted(self, t: int, u: int, target_old: int, target_new: int) -> bool:
+        """Two thunks of which a row is evidence for nobody, while the rows of their targets are not proven
+        and nobody else contradicts them: those who contradict the thunks mean the targets."""
+        rows = self._rows(target_old, target_new)
+        return (any(map(self._says_nothing, self._rows(t, u)))
+                and bool(rows) and all(self._not_known(row, True) for row in rows))
+
+    def _refer_to_others(self, t: int, u: int, depth: int, checking: bool) -> bool:
+        """Two functions with the same bytes and no matched row are not known to be the same function when
+        they read or call two different things, or look-alikes of which it is not known whether they are the
+        same. Computed once per depth and state of the votes, so many callers of large functions cost no
+        more."""
+        if depth >= MAX_THUNK_DEPTH:
+            return False
+        key = (t, u, depth, checking)
+        if key not in self._others_cache:
+            jumps = bool(self._jump_to(t, u))
+            self._others_cache[key] = any(
+                self.data_state(x, y) == CONFLICT if kind == 'data'
+                else self._calls_others(x, y, depth + 1, checking, jumps)
+                for kind, x, y in self._shared_references(t, u))
+        return self._others_cache[key]
+
+    def _calls_others(self, t: int, u: int, depth: int, checking: bool, jumps: bool) -> bool:
+        state = self.function_state(t, u, None, depth, checking)
+        if state != UNMAPPED:
+            return state == CONFLICT
+        if self._h0('older', t) != self._h0('newer', u):         # one was edited, or a jump leads elsewhere
+            return jumps or self._leaves_open(t, u, None, checking)
+        return (t == u or self._leaves_open(t, u, None, checking)
+                or self._refer_to_others(t, u, depth, checking))
 
     def _called_elsewhere(self, rva: int, voter: Voter | None) -> bool:
         """Of the matched callers other than `voter` that call this address on one of the two sides, at least
