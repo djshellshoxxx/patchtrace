@@ -193,8 +193,9 @@ def _with_uncovered(eh: str | None, rest) -> str:
     document = {**json.loads(eh or '{"v":1}'), 'uncovered': [rest.size, rest.digest]}
     if rest.raw is not None:
         document['uncovered_raw'] = rest.raw
-    if rest.imports is not None:
-        document['uncovered_imports'] = rest.imports
+    for name in ('imports', 'at', 'calls'):
+        if (value := getattr(rest, name)) is not None:
+            document[f'uncovered_{name}'] = value
     return json.dumps(document, sort_keys=True, separators=(',', ':'))
 
 

@@ -11,6 +11,7 @@ themselves: `uncovered_state` compares the code of the .pdata range that is no p
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import NamedTuple
 
 from ..limits import UnifiedError
@@ -33,34 +34,56 @@ class _Uncovered(NamedTuple):
     digest: str | None = None       # with the jump table entries relative to the function; None: not read in full
     raw: str | None = None          # of the bytes as they stand, when that is another one
     imports: str | None = None      # of the imports whose slots the bytes refer to
+    at: str | None = None           # of where in the function the bytes lie
+    # (offset in the function, target RVA) of the calls and jumps out of it. None: the bytes may use another
+    # outside address, or ingest did not look.
+    calls: tuple[tuple[int, int], ...] | None = None
 
 
 def _uncovered(text: str | None) -> _Uncovered:
     document = (_parse(text) or {}) if text else {}
     if 'uncovered' not in document:
         return _Uncovered()
-    found, raw, imports = document['uncovered'], document.get('uncovered_raw'), document.get('uncovered_imports')
+    found, calls = document['uncovered'], document.get('uncovered_calls')
+    raw, imports, at = (document.get(f'uncovered_{name}') for name in ('raw', 'imports', 'at'))
     if not (isinstance(found, list) and len(found) == 2 and type(found[0]) is int and found[0] > 0
-            and all(value is None or isinstance(value, str) for value in (found[1], raw, imports))):
+            and all(value is None or isinstance(value, str) for value in (found[1], raw, imports, at))
+            and (calls is None or isinstance(calls, list) and all(
+                isinstance(call, list) and [type(value) for value in call] == [int, int] for call in calls))):
         raise UnifiedError('PT-UNIFIED-STORE', 'The IR database holds a malformed row', reason='ir-corrupt')
-    return _Uncovered(found[0], found[1], raw, imports)
+    return _Uncovered(found[0], found[1], raw, imports, at,
+                      None if calls is None else tuple((offset, target) for offset, target in calls))
 
 
-def uncovered_state(old: str | None, new: str | None) -> tuple[str, tuple[str, ...]]:
+def _same_reach(a: _Uncovered, b: _Uncovered, same_callee: Callable[[int, int], bool]) -> bool:
+    """Equal bytes at the same place in both functions, and every call out of them reaches the counterpart."""
+    return (a.digest == b.digest and a.at is not None and a.at == b.at
+            and a.calls is not None and b.calls is not None
+            and [offset for offset, _ in a.calls] == [offset for offset, _ in b.calls]
+            and all(same_callee(t, u) for (_, t), (_, u) in zip(a.calls, b.calls, strict=True)))
+
+
+def uncovered_state(old: str | None, new: str | None, *, identical: bool = False, same_body: bool = False,
+                    same_callee: Callable[[int, int], bool] = lambda t, u: False,
+                    ) -> tuple[str, tuple[str, ...]]:
     """('' | `equal` | `differs` | `unread`, limit slugs) of the .pdata bytes that the bodies of two functions leave
-    out, from their `eh` documents (03 s12.6). `equal` compares bytes: where they call or point is not known. Bytes
-    that differ only in the entries of a jump table that moved with the function are `equal` too (slug `moved`).
-    Equal bytes that refer to import slots with other imports in them are `unread` (slug `imports`)."""
+    out, from their `eh` documents (03 s12.6). Equal bytes are `equal` only when nothing found in them can
+    lead elsewhere: both bodies hold the same code at the same offsets (`same_body`), because the bytes can
+    jump back into them, the bytes use the same imports, and every function they call is the counterpart
+    (`same_callee`). Otherwise they are `unread` (slug `imports` or `targets`): no known change, and no proof.
+    `identical`: one artifact on both sides. Bytes that differ only in the entries of a jump table that moved
+    with the function are `equal` too (slug `moved`)."""
     a, b = _uncovered(old), _uncovered(new)
     if not a.size and not b.size:
         return '', ()
-    same_imports = a.imports == b.imports
+    same = identical or same_body and a.imports == b.imports and _same_reach(a, b, same_callee)
     state = found = 'differs'
     if (a.size and a.digest is None) or (b.size and b.digest is None):
         state = found = 'unread'
     elif (a.size, a.raw or a.digest) == (b.size, b.raw or b.digest):
-        state, found = ('equal', 'equal') if same_imports else ('unread', 'imports')
-    elif a.raw and b.raw and (a.size, a.digest) == (b.size, b.digest) and same_imports:
+        state = 'equal' if same else 'unread'
+        found = 'equal' if same else 'targets' if a.imports == b.imports else 'imports'
+    elif a.raw and b.raw and (a.size, a.digest) == (b.size, b.digest) and same:
         state, found = 'equal', 'moved'
     return state, (f'uncovered-older-{a.size}', f'uncovered-newer-{b.size}', f'uncovered-{found}')
 

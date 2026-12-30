@@ -199,11 +199,14 @@ def facts_lines(facts: ChangeFacts | None) -> list[str]:
 
 _UNCOVERED = re.compile(r'uncovered-(older|newer)-(\d+)')
 _UNCOVERED_TEXT = {
-    'uncovered-equal': 'Compared as bytes they show no difference; what they call or reference was not checked.',
-    'uncovered-moved': 'They differ only in jump table entries, which moved with the function; what they call or '
-                       'reference was not checked.',
+    'uncovered-equal': 'Compared as bytes they show no difference. They were not disassembled, so what they '
+                       'do was not checked.',
+    'uncovered-moved': 'They differ only in jump table entries, which moved with the function. They were not '
+                       'disassembled, so what they do was not checked.',
     'uncovered-imports': 'Compared as bytes they show no difference, but it could not be shown that they use the same '
                          'imports.',
+    'uncovered-targets': 'Compared as bytes they show no difference, but it could not be shown that they use '
+                         'the same code and data in both builds.',
     'uncovered-differs': 'They differ between the builds.',
     'uncovered-unread': 'They could not be read in full, so they were not compared.'}
 

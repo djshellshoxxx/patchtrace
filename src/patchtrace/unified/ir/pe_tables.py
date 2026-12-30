@@ -12,7 +12,7 @@ import re
 import struct
 from array import array
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from ...artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
@@ -26,6 +26,7 @@ MAX_RELOCATIONS = 4_000_000
 MAX_EH_BYTES = 4096
 MAX_SCOPES = 64
 MAX_CHAIN_HOPS = 16
+MAX_OUTWARD_CALLS = 64        # calls and jumps out of a function that are stored for its uncovered code
 PAD_TOLERANCE = 15            # alignment padding between/after Ghidra's ranges that .pdata still covers
 MAX_RELOC_DIRECTORY = 32 * 1024 * 1024
 SCN_MEM_EXECUTE = 0x20000000
@@ -39,7 +40,11 @@ _NOP = (rb'[\x66\x2e]{0,12}(?:\x90|\x0f\x1f(?:[\xc0-\xc7]|[\x00-\x03\x06\x07]|\x
         rb'|[\x40-\x43\x45-\x47].|[\x05\x80-\x83\x85-\x87].{4}))')
 _NOPS = re.compile(rb'(?:' + _NOP + rb')*+', re.DOTALL)
 _FILLER = re.compile(rb'(?:\xcc|\x0f\x0b|' + _NOP + rb')*+', re.DOTALL)
-_RIP_FIELD = re.compile(rb'[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](?=(.{4}))', re.DOTALL)     # ModRM of [rip + disp32], and disp32
+# What can name an address outside a function. The bytes are not decoded, so a constant can read like one too:
+# the ModRM of [rip + disp32]; CALL, JMP, Jcc with rel32; [base + index*n + disp32], but not [rsp + disp32].
+_RIP_FIELD = re.compile(rb'[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](?=(.{4}))', re.DOTALL)
+_BRANCH = re.compile(rb'(?:[\xe8\xe9]|\x0f[\x80-\x8f])(?=(.{4}))', re.DOTALL)
+_INDEXED = re.compile(rb'(?=[\x84\x8c\x94\x9c\xa4\xac\xb4\xbc][^\x24](.{4}))', re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -61,12 +66,17 @@ class Primary:
 @dataclass(frozen=True)
 class Uncovered:
     """Bytes inside a function's .pdata range that its body leaves out and that are no filler. `raw` is the digest of
-    the bytes as the file holds them; it is kept only when `digest` is another one (jump table entries). `imports` is
-    the digest of the imports whose slots the bytes refer to, None when they refer to none that is known."""
+    the bytes as the file holds them; it is kept only when `digest` is another one (jump table entries).
+    `imports` is the digest of the imports whose slots the bytes refer to, None when they refer to none that
+    is known. `at` is the digest of where in the function the bytes lie. `calls` are the (offset from the
+    function entry, target RVA) of the direct calls and jumps out of the function, None when the bytes may use
+    another address outside it."""
     size: int
     digest: str | None      # None: the bytes could not be read
     raw: str | None = None
     imports: str | None = None
+    at: str | None = None
+    calls: list[tuple[int, int]] | None = None
 
 
 def _coalesce(pairs: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -113,12 +123,18 @@ def _table_entries(data: bytes, low: int, table_reads: Sequence[int], jump_targe
     return out
 
 
-def _slot_references(data: bytes, low: int, slots: Mapping[int, str]) -> list[tuple[int, str]]:
+def _holds(spans: Sequence[tuple[int, int]], rva: int) -> bool:
+    """Whether one of the coalesced `spans` contains `rva`."""
+    index = bisect_right(spans, rva, key=lambda span: span[0]) - 1
+    return index >= 0 and rva < spans[index][1]
+
+
+def _slot_references(data: bytes, low: int, slots: Mapping[int, str]) -> Iterator[tuple[int, str]]:
     """(offset, import) of what reads like a RIP-relative reference to an import slot in `data` (the bytes at RVA
-    `low`). The bytes are not decoded, so a constant can read like one as well."""
+    `low`)."""
     found = ((match.start(), low + match.start() + 5 + struct.unpack('<i', match[1])[0])
              for match in _RIP_FIELD.finditer(data))
-    return [(offset, slots[target]) for offset, target in found if target in slots]
+    return ((offset, slots[target]) for offset, target in found if target in slots)
 
 
 def _relative_entries(data: bytes, entries: Sequence[int], entry: int) -> bytes:
@@ -201,8 +217,8 @@ class PeTables:
         Filler is NOP, INT3 and UD2. Filler that stops counts as code where a scope record of the function lands on
         it: an `__except` block may be a single trap. `table_reads` are the RVAs that a load of 4-byte elements by
         index names and `jump_targets` the blocks that a computed jump of the function reaches: the entries of a jump
-        table enter `digest` relative to the function entry, because they move with the function. The same call can
-        reach another import when the linker reuses the slot, so the imports have a digest of their own."""
+        table enter `digest` relative to the function entry, because they move with the function. The same
+        bytes can reach another import, function or datum, so what they refer to is stored beside them."""
         primary = self.primaries.get(entry)
         if primary is None or self.code_loader is None:
             return None
@@ -212,7 +228,8 @@ class PeTables:
         landings = self._scope_landings(primary) if gaps else []
         reads = sorted(table_reads) if gaps else []
         size, readable, has_entries, raw, relative = 0, True, False, hashlib.sha256(), hashlib.sha256()
-        imports: list[tuple[int, int, str]] = []
+        imports, places, has_imports = hashlib.sha256(), hashlib.sha256(), False
+        calls: list[tuple[int, int]] | None = []
         for number, (low, high) in enumerate(gaps):
             data = self.code_loader(low, high - low)
             if data is not None and _FILLER.fullmatch(data) and all(
@@ -224,15 +241,54 @@ class PeTables:
                 continue
             entries = _table_entries(data, low, reads, jump_targets, landings)
             has_entries = has_entries or bool(entries)
-            imports += [(number, *reference) for reference in _slot_references(data, low, self._import_slots())]
+            places.update(struct.pack('<q', low - entry))
+            for start, stop in _gaps([(0, len(data))], [(offset, offset + 4) for offset in entries]):
+                code, rva = data[start:stop], low + start               # no instruction reaches into a table
+                for offset, name in _slot_references(code, rva, self._import_slots()):
+                    imports.update(f'{number} {start + offset} {name!a}\n'.encode())
+                    has_imports = True
+                found = None if calls is None else self._outward_calls(code, rva, wanted)
+                calls = None if found is None or len(calls) + len(found) > MAX_OUTWARD_CALLS else [
+                    *calls, *((site - entry, target) for site, target in found)]
             for digest, content in ((raw, data), (relative, _relative_entries(data, entries, entry))):
                 digest.update(struct.pack('<I', len(data)))
                 digest.update(content)
         if not size or not readable:
             return Uncovered(size, None) if size else None
         plain = raw.hexdigest()[:32]
-        used = hashlib.sha256(json.dumps(imports).encode()).hexdigest()[:32] if imports else None
-        return Uncovered(size, relative.hexdigest()[:32], plain, used) if has_entries else Uncovered(size, plain, None, used)
+        used, at = imports.hexdigest()[:32] if has_imports else None, places.hexdigest()[:32]
+        if has_entries:
+            return Uncovered(size, relative.hexdigest()[:32], plain, used, at, calls)
+        return Uncovered(size, plain, None, used, at, calls)
+
+    def _outward_calls(self, data: bytes, low: int,
+                       own: Sequence[tuple[int, int]]) -> list[tuple[int, int]] | None:
+        """(RVA, target RVA) of what reads like a CALL, JMP or Jcc rel32 out of the spans `own` in `data` (the
+        bytes at RVA `low`). None when the bytes may use an outside address in a way that no function target
+        shows: a RIP-relative operand other than an import slot, the image-relative address of a table, or an
+        absolute address. What lies there in the other build cannot be told from here. None also for too many
+        calls."""
+        if self.reloc_in(low - 7, low + len(data)):
+            return None
+        slots, first = self._import_slots(), self._starts[0] if self._starts else 0
+        for match in _RIP_FIELD.finditer(data):
+            target = low + match.start() + 5 + struct.unpack('<i', match[1])[0]
+            # An immediate of up to 4 bytes can follow the displacement and moves the real target up.
+            if (target not in slots and -4 <= target < self.size_of_image
+                    and not (_holds(own, target) and _holds(own, target + 4))):
+                return None
+        for match in _INDEXED.finditer(data):
+            target = struct.unpack('<I', match[1])[0]
+            if first <= target < self.size_of_image and not _holds(own, target):
+                return None
+        found: list[tuple[int, int]] = []
+        for match in _BRANCH.finditer(data):
+            target = low + match.end() + 4 + struct.unpack('<i', match[1])[0]
+            if 0 <= target < self.size_of_image and not _holds(own, target):
+                found.append((low + match.start(), target))
+                if len(found) > MAX_OUTWARD_CALLS:
+                    return None
+        return found
 
     def _import_slots(self) -> Mapping[int, str]:
         if self._slots is None:

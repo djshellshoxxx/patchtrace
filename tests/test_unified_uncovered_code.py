@@ -48,7 +48,8 @@ class Side:
     """One image: `body` are the instructions flow reaches, `rest` the bytes behind them inside the .pdata range."""
 
     def __init__(self, tmp_path, label: str, body: list, rest: bytes, *, scopes=None, end: int | None = None,
-                 begin: int = TEXT, pad: bytes = b'', stamp: int = 1, imports: dict | None = None):
+                 begin: int = TEXT, pad: bytes = b'', stamp: int = 1, imports: dict | None = None,
+                 others: tuple = (), data: bytes = b''):
         code_size = len(function(begin, body, sym={'slot': SLOT, 'table': 0})['raw']) // 2
         record = function(begin, body, name='parse', sym={'slot': SLOT, 'table': begin + code_size})
         handler = function(HANDLER, [('jmp_iat', SLOT + 8, SEH_HANDLER)], name='__C_specific_handler', kind='thunk',
@@ -57,6 +58,8 @@ class Side:
         self.size, self.begin = len(code), begin
         end = begin + len(code) + len(rest) if end is None else end
         text = b'\xcc' * (begin - TEXT) + code + rest + pad
+        for other in others:                                # further functions, ascending
+            text = text.ljust(other['rva'] - TEXT, b'\xcc') + bytes.fromhex(other['raw'])
         unwind = (scope_unwind(begin, scopes, CODES) if scopes is not None
                   else bytes([1, 4, 1, 0]) + b'\x04\x42\0\0')
         path = tmp_path / f'{label}.dll'
@@ -65,14 +68,15 @@ class Side:
                         virtual_size=0x1000),
             SectionSpec('.xdata', unwind, RDATA),
             SectionSpec('.pdata', struct.pack('<III', begin, end, XDATA), RDATA),
-            SectionSpec('.data', bytes(0x900), DATA)], extra_directories={3: (PDATA, 12)})))
+            SectionSpec('.data', data.ljust(0x900, b'\0'), DATA)], extra_directories={3: (PDATA, 12)})))
         work = tmp_path / label
         (work / 'ir').mkdir(parents=True)
         with VerifiedArtifactReader.open_path(path) as reader:
             self.sha, self.tables = reader.sha256, read_pe_tables(reader)
+            records = [record, *others, handler]
             lines = write_jsonl(work / 'ir.jsonl', [
-                header(self.sha, mode='analyze', size=self.tables.size_of_image), record, handler,
-                footer(2, len(record['insns']) + 1)])
+                header(self.sha, mode='analyze', size=self.tables.size_of_image), *records,
+                footer(len(records), sum(len(item['insns']) for item in records))])
             ingest(lines, ExpectedSide('older', self.sha, self.tables, mode='analyze'), out_dir=work / 'ir')
         self.reader = IrReader.open(work / 'ir')
 
@@ -157,15 +161,29 @@ def test_a_changed_except_block_is_not_proved_unchanged(tmp_path, build, before,
     assert f'{count} bytes' in r.limits and 'differ' in r.limits and 'none recorded' not in r.limits
 
 
-@pytest.mark.parametrize(('build', 'value', 'count'), [(except_returns_a_code, -5, 7), (except_sets_a_limit, 9, 39)],
-                         ids=['short-gap', 'long-gap'])
-def test_an_equal_except_block_keeps_the_proof_and_names_the_bytes(tmp_path, build, value, count):
-    old, new = build(tmp_path, 'old', value), build(tmp_path, 'new', value, stamp=1)
+def test_an_equal_except_block_keeps_the_proof_and_names_the_bytes(tmp_path):
+    old, new = except_returns_a_code(tmp_path, 'old', -5), except_returns_a_code(tmp_path, 'new', -5, stamp=1)
     assert old.sha != new.sha
     r = compare(tmp_path, old, new)
     assert (r.facts.verdict, r.facts.proof) == ('unchanged', 'UNCH/1') and 'uncovered-code' in r.row.flags
-    assert f'{count} bytes' in r.limits and 'no difference' in r.limits and 'not checked' in r.limits
-    assert f'{count} bytes' in r.copied                                           # the clipboard carries the proof too
+    assert '7 bytes' in r.limits and 'no difference' in r.limits and 'not checked' in r.limits
+    assert '7 bytes' in r.copied                                        # the clipboard carries the proof too
+
+
+def assert_not_shown_equal(r: SimpleNamespace, count: int) -> None:
+    """Equal bytes that may do something else: visible, no proof, and no claim that anything changed."""
+    assert dict(r.facts.channels)['C0'] == 'equal' and r.facts.deltas == ()
+    assert (r.facts.verdict, r.facts.proof) == ('review', None) and 'uncovered-targets' in r.facts.limits_hit
+    assert not is_collapsed(r.row.decision, r.row.materiality, r.facts.proof)
+    assert 'unknown' not in r.row.change_classes and 'They differ' not in r.limits
+    assert f'{count} bytes' in r.limits
+    assert 'Compared as bytes they show no difference, but it could not be shown' in r.limits
+
+
+def test_an_equal_except_block_that_writes_to_globals_is_not_proved(tmp_path):
+    """Nothing shows that the three globals are the same ones: no analysed code refers to them."""
+    old, new = except_sets_a_limit(tmp_path, 'old', 9), except_sets_a_limit(tmp_path, 'new', 9, stamp=1)
+    assert_not_shown_equal(compare(tmp_path, old, new), 39)
 
 
 @pytest.mark.parametrize(('before', 'after'), [(0, TEXT), (TEXT, 0)])
@@ -211,6 +229,152 @@ def test_a_handler_that_calls_the_same_import_keeps_the_proof(tmp_path):
     old = except_calls(tmp_path, 'old', {'risk.dll': ['alpha', 'other']})
     r = compare(tmp_path, old, except_calls(tmp_path, 'new', {'RISK.dll': ['alpha', 'another']}, stamp=1))
     assert (r.facts.verdict, r.facts.proof) == ('unchanged', 'UNCH/1') and 'uncovered-equal' in r.facts.limits_hit
+
+
+# --- equal bytes that call or use something else ------------------------------------------------------------
+
+LOG = [('load_g', 'EAX', 'fails'), ('add_ri', 'EAX', 1), ('store_g', 'fails', 'EAX'), ('ret',)]
+WIPE = [('load_g', 'EAX', 'limit'), ('xor_rr', 'EAX', 'ECX'), ('store_g', 'limit', 'EAX'), ('ret',)]
+CALLS_BACK = [('push', 'RBP'), ('push', 'RSI'), ('sub_rsp', 0x28), ('lea_rsp', 'RBP', 0x20),
+              ('mov_rr64', 'RSI', 'RCX'), ('call_iat', 'slot', RISKY), ('inc', 'EAX'), ('add_rsp', 0x28),
+              ('pop', 'RSI'), ('pop', 'RBP'), ('ret',)]
+CALL_BACK_SCOPES = [(0x0e, 0x15, 1, 0x1d)]
+
+
+def except_calls_a_function(tmp_path, label: str, order: tuple[str, str], *, begin: int = TEXT,
+                            stamp: int = 0) -> Side:
+    """`__except (1) { r = CALLEE(p); }`: `MOV RCX,RSI; CALL rel32; JMP`, 10 bytes behind the return. The
+    callee is the function 0x30 behind the entry; `order` says which of the two the linker put there."""
+    others = tuple(function(begin + at, {'log_only': LOG, 'wipe': WIPE}[name], name=name,
+                            sym={'limit': DATA_RVA, 'fails': DATA_RVA + 4})
+                   for at, name in zip((0x30, 0x50), order, strict=True))
+    return Side(tmp_path, label, CALLS_BACK, bytes.fromhex('4889f1e80b000000ebed'), scopes=CALL_BACK_SCOPES,
+                begin=begin, stamp=stamp, others=others)
+
+
+def test_a_handler_that_calls_another_function_at_the_same_address_is_not_equal(tmp_path):
+    """The older build calls log_only(), the newer one wipe(). They swapped places, so the CALL is equal."""
+    old = except_calls_a_function(tmp_path, 'old', ('log_only', 'wipe'))
+    r = compare(tmp_path, old, except_calls_a_function(tmp_path, 'new', ('wipe', 'log_only'), stamp=1))
+    assert_not_shown_equal(r, 10)
+
+
+@pytest.mark.parametrize(('begin', 'proof'), [(TEXT, 'UNCH/1'), (TEXT + 0x10, 'COS-ADDR/1')],
+                         ids=['in-place', 'moved'])
+def test_a_handler_that_calls_the_same_function_keeps_the_proof(tmp_path, begin, proof):
+    old = except_calls_a_function(tmp_path, 'old', ('log_only', 'wipe'))
+    new = except_calls_a_function(tmp_path, 'new', ('log_only', 'wipe'), begin=begin, stamp=1)
+    r = compare(tmp_path, old, new)
+    assert (r.facts.proof, 'uncovered-equal' in r.facts.limits_hit) == (proof, True)
+
+
+@pytest.mark.parametrize(('before', 'after', 'same'), [
+    ('alpha', 'beta', False), ('strcpy', 'strcpy_s', False), ('alpha', 'alpha', True)])
+def test_a_handler_that_calls_an_import_through_a_thunk(tmp_path, before, after, same):
+    """Without __declspec(dllimport) the linker makes `JMP [slot]` and the handler calls that. The slot stays,
+    so the files differ only in the name of the import."""
+    def side(label, name, stamp):
+        imp = {'dll': 'risk.dll', 'name': name, 'ordinal': None}
+        jump = [('jmp_iat', IAT, f'risk.dll!{name}')]
+        thunk = function(TEXT + 0x50, jump, name=name, kind='thunk', imp=imp)
+        return Side(tmp_path, label, CALLS_BACK, bytes.fromhex('4889f1e82b000000ebed'),
+                    scopes=CALL_BACK_SCOPES, imports={'risk.dll': [name]}, others=(thunk,), stamp=stamp)
+    r = compare(tmp_path, side('old', before, 0), side('new', after, 1))
+    if same:
+        assert (r.facts.verdict, r.facts.proof) == ('unchanged', 'UNCH/1')
+        assert 'uncovered-equal' in r.facts.limits_hit
+    else:
+        assert_not_shown_equal(r, 10)
+
+
+def test_a_handler_that_uses_a_changed_string_is_not_equal(tmp_path):
+    """`__except (1) { r = alpha(msg); }`: another text at the same address, which the bytes do not show."""
+    def side(label, text, stamp):
+        body = [('push', 'RBP'), ('sub_rsp', 0x20), ('lea_rsp', 'RBP', 0x20), ('call_iat', 'slot', RISKY),
+                ('inc', 'EAX'), ('add_rsp', 0x20), ('pop', 'RBP'), ('ret',)]
+        rest = (b'\x48\x8d\x0d' + struct.pack('<i', DATA_RVA - 0x101f)
+                + b'\xff\x15' + struct.pack('<i', IAT - 0x1025) + b'\xeb\xe9')
+        return Side(tmp_path, label, body, rest, scopes=[(0x0a, 0x11, 1, 0x18)],
+                    imports={'risk.dll': ['alpha']}, data=text, stamp=stamp)
+    assert_not_shown_equal(compare(tmp_path, side('old', b'ALLOW*', 0), side('new', b'DENY *', 1)), 15)
+
+
+INC, ZERO, PAD, RETURN = ('inc', 'EAX'), ('xor_rr', 'EAX', 'EAX'), ('nop',), ('ret',)
+ONE, CHOICE = ('mov_ri', 'EAX', 1), ('test_rr', 'ECX', 'ECX')
+
+
+@pytest.mark.parametrize(('before', 'after'), [
+    ([ONE, INC, PAD, PAD, RETURN], [ONE, PAD, PAD, INC, RETURN]),
+    ([CHOICE, ('jcc', 'NZ', 'b'), INC, RETURN, ('label', 'b'), ZERO, RETURN],
+     [CHOICE, ('jcc', 'Z', 'a'), ZERO, RETURN, ('label', 'a'), INC, RETURN])], ids=['padding', 'blocks'])
+def test_a_handler_that_returns_into_code_at_another_place_is_not_equal(tmp_path, before, after):
+    """The jump behind the code goes to offset 7 in both builds, and another instruction is there. The change
+    of the body alone is cosmetic: padding moved (COS-ADDR/1), or two blocks swapped places (COS-LAYOUT/1)."""
+    old, new = (Side(tmp_path, name, body, bytes.fromhex('ebfb'), scopes=[(0, 2, 1, 10)], stamp=stamp)
+                for name, body, stamp in (('old', before, 0), ('new', after, 1)))
+    assert old.size == new.size == 10 and old.eh['uncovered'] == new.eh['uncovered']
+    r = compare(tmp_path, old, new)
+    assert (r.facts.verdict, r.facts.proof) == ('review', None) and 'uncovered-targets' in r.facts.limits_hit
+
+
+GAP = TEXT + 6                                              # where the bytes behind `RET` start
+FREE = 0x1400                                               # in .text, but no function of the IR
+
+
+def rel(target: int, end: int) -> bytes:
+    return struct.pack('<i', target - GAP - end)
+
+
+@pytest.mark.parametrize('rest', [
+    b'\xe8' + rel(FREE, 5) + b'\xc3', b'\xe9' + rel(FREE, 5), b'\x0f\x85' + rel(FREE, 6) + b'\xc3',
+    b'\x8b\x05' + rel(DATA_RVA, 6) + b'\xc3',
+    b'\x83\x3d' + rel(DATA_RVA, 7) + b'\x05\xc3', b'\x48\x8d\x15' + rel(0, 7) + b'\xc3',
+    b'\x66\x81\x3d' + rel(0, 9) + b'MZ\xc3', b'\x8b\x84\x8a' + struct.pack('<I', DATA_RVA + 0x10) + b'\xc3'],
+    ids=['call', 'jmp', 'jcc', 'load', 'compare', 'image-base', 'image-header', 'image-relative'])
+def test_an_address_outside_the_function_that_nothing_maps_blocks_the_proof(tmp_path, rest):
+    old, new = (Side(tmp_path, name, RET, rest, stamp=stamp) for name, stamp in (('old', 0), ('new', 1)))
+    assert_not_shown_equal(compare(tmp_path, old, new), len(rest))
+
+
+@pytest.mark.parametrize('rest', [
+    b'\xb8\x00\x10\x00\x00\xc3', b'\xff\xd0\xc3', b'\xe9' + rel(TEXT, 5),
+    b'\x0f\x84' + rel(TEXT, 6) + b'\xc3',
+    b'\x8b\x84\x24\x34\x12\x00\x00\xc3', b'\x8b\x84\x8a\x40\x00\x00\x00\xc3', b'\xb8\xe8\x03\x00\x00\xc3',
+    b'\x8b\x05' + rel(GAP + 7, 6) + b'\xc3' + bytes(7) + b'\xc3'],
+    ids=['constant', 'register', 'own-entry', 'own-entry-jcc', 'stack', 'field', 'constant-e8', 'own-data'])
+def test_a_handler_without_an_address_outside_the_function_keeps_the_proof(tmp_path, rest):
+    old, new = (Side(tmp_path, name, RET, rest, stamp=stamp) for name, stamp in (('old', 0), ('new', 1)))
+    r = compare(tmp_path, old, new)
+    assert (r.facts.verdict, r.facts.proof) == ('unchanged', 'UNCH/1')
+    assert 'uncovered-equal' in r.facts.limits_hit
+
+
+def test_the_same_artifact_on_both_sides_is_equal_whatever_its_handlers_use(tmp_path):
+    from patchtrace.unified.facts.irchannels import IrFacts, IrSides
+    side = except_sets_a_limit(tmp_path, 'one', 9)
+    pair = IrFacts(IrSides(side.reader, side.reader, identical=True), [(TEXT, TEXT)]).analyze(TEXT, TEXT)
+    assert pair.uncovered == 'equal' and 'uncovered-equal' in pair.limits_hit
+
+
+def test_an_absolute_address_in_the_bytes_is_not_followed(tmp_path):
+    Side(tmp_path, 'k', RET, b'\x48\xb8' + struct.pack('<Q', BASE + FREE) + b'\xc3')
+    with VerifiedArtifactReader.open_path(tmp_path / 'k.dll') as reader:
+        tables = read_pe_tables(reader)
+        assert tables.uncovered(TEXT, [(TEXT, 6)]).calls == []
+        tables.relocs.append(GAP + 2)
+        assert tables.uncovered(TEXT, [(TEXT, 6)]).calls is None
+
+
+def test_more_calls_than_are_listed_block_the_proof(tmp_path):
+    from patchtrace.unified.ir.pe_tables import MAX_OUTWARD_CALLS
+    def rest(count):
+        return b''.join(b'\xe8' + rel(HANDLER, 5 * k + 5) for k in range(count)) + b'\xc3'
+    side = Side(tmp_path, 'few', RET, rest(MAX_OUTWARD_CALLS))
+    assert side.eh['uncovered_calls'] == [[6 + 5 * k, HANDLER] for k in range(MAX_OUTWARD_CALLS)]
+    many = [Side(tmp_path, name, RET, rest(MAX_OUTWARD_CALLS + 1), stamp=stamp)
+            for name, stamp in (('old', 0), ('new', 1))]
+    assert 'uncovered_calls' not in many[0].eh
+    assert_not_shown_equal(compare(tmp_path, *many), 5 * MAX_OUTWARD_CALLS + 6)
 
 
 # --- what counts as filler, and what the bytes are compared by --------------------------------------------------------------
@@ -278,6 +442,15 @@ def test_the_table_entries_of_a_moved_function_compare_equal(tmp_path):
     assert 'no difference' not in r.limits and 'not checked' in r.limits                    # as bytes they do differ
 
 
+def test_the_bytes_of_a_table_entry_are_not_read_as_an_operand(tmp_path):
+    """The last entry is 0x103d and a byte table follows: `3D 10 00 00 00` reads like the operand of a load
+    from behind the function."""
+    old, new = (switch_function(tmp_path, name, begin, (0x09, 0x0f, 0x0c), stamp, tail=bytes(3))
+                for name, begin, stamp in (('old', TEXT + 0x31, 0), ('new', TEXT + 0x41, 1)))
+    assert old.eh.get('uncovered_calls') == new.eh.get('uncovered_calls') == []
+    assert 'uncovered-moved' in compare(tmp_path, old, new).facts.limits_hit
+
+
 def test_a_moved_table_with_two_cases_swapped_differs(tmp_path):
     old = switch_function(tmp_path, 'old', TEXT, CASES, 0)
     r = compare(tmp_path, old, switch_function(tmp_path, 'new', TEXT + 0x40, (0x09, 0x0f, 0x0c), 1))
@@ -336,6 +509,32 @@ def test_every_component_of_a_chunked_function_is_checked(tmp_path):
         assert tables.uncovered(TEXT + 0x100, [(TEXT + 0x100, 6)]) is None      # no .pdata entry: nothing to compare with
 
 
+def test_equal_bytes_prove_nothing_without_what_ingest_found_in_them():
+    """A stored document without `uncovered_calls` is no document without calls."""
+    from patchtrace.unified.facts.eh import uncovered_state
+    def state(old, new=None, **known):
+        texts = [json.dumps({'v': 1, 'uncovered': [3, 'aa'], 'uncovered_at': 'q', **part})
+                 for part in (old, new or old)]
+        return uncovered_state(*texts, **known)[0]
+    bound = {'same_body': True, 'same_callee': lambda t, u: (t, u) == (5, 6)}
+    assert state({}) == state({}, **bound) == state({'uncovered_calls': []}) == 'unread'
+    assert state({'uncovered_calls': []}, **bound) == 'equal'
+    assert state({'uncovered_calls': []}, {'uncovered_calls': [], 'uncovered_at': 'r'}, **bound) == 'unread'
+    assert state({'uncovered_calls': [[1, 5]]}, {'uncovered_calls': [[1, 6]]}, **bound) == 'equal'
+    assert state({'uncovered_calls': [[1, 5]]}, **bound) == 'unread'
+    assert state({'uncovered_calls': [[1, 5]]}, {'uncovered_calls': [[2, 6]]}, **bound) == 'unread'
+    assert state({'uncovered_calls': [[1, 5]]}, {'uncovered_calls': []}, **bound) == 'unread'
+
+
+def test_a_table_with_equal_entries_in_a_moved_function_is_not_equal():
+    """The entries are addresses of blocks: with equal ones the switch of a moved function goes elsewhere."""
+    from patchtrace.unified.facts.eh import uncovered_state
+    old, new = (json.dumps({'v': 1, 'uncovered': [12, digest], 'uncovered_raw': 'same', 'uncovered_at': 'q',
+                            'uncovered_calls': []}) for digest in ('aa', 'bb'))
+    state, slugs = uncovered_state(old, new, same_body=True, same_callee=lambda t, u: True)
+    assert state == 'unread' and slugs[-1] == 'uncovered-targets'
+
+
 # --- the verdict rules -------------------------------------------------------------------------------------------------------
 
 def evidence(state: str, **changes):
@@ -390,6 +589,16 @@ def test_a_damaged_document_is_a_named_error(uncovered):
         with pytest.raises(UnifiedError) as error:
             uncovered_state(*pair)
         assert error.value.code == 'PT-UNIFIED-STORE' and error.value.reason == 'ir-corrupt'
+
+
+@pytest.mark.parametrize('field', ['"uncovered_at":5', *(
+    f'"uncovered_calls":{value}' for value in ('5', '[5]', '[[1]]', '[[1,true]]', '[["1",2]]', '{}'))])
+def test_a_damaged_list_of_calls_is_a_named_error(field):
+    from patchtrace.unified.facts.eh import uncovered_state
+    from patchtrace.unified.limits import UnifiedError
+    with pytest.raises(UnifiedError) as error:
+        uncovered_state(f'{{"v":1,"uncovered":[3,"aa"],{field}}}', None)
+    assert error.value.code == 'PT-UNIFIED-STORE' and error.value.reason == 'ir-corrupt'
 
 
 def test_the_rule_versions_moved_so_that_stored_verdicts_are_computed_again():

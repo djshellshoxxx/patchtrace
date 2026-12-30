@@ -251,6 +251,12 @@ def _string_residue(old: FnView, new: FnView, deltas: Iterable[tuple[Delta, Delt
     return out
 
 
+def _same_places(old: FnView, new: FnView) -> bool:
+    """Every instruction, padding included, lies at the same offset from the entry in both functions."""
+    return ([(insn.rva - old.rva, insn.mnem) for insn in old.insns]
+            == [(insn.rva - new.rva, insn.mnem) for insn in new.insns])
+
+
 def _constants_equal(old: FnView, new: FnView) -> str:
     """C5: the multiset of ALL non-address constants and of the defined strings (rarity filters are keys only)."""
     same_constants = Counter(c.value for c in old.consts) == Counter(c.value for c in new.consts)
@@ -296,8 +302,11 @@ class IrFacts:
         flags = _flags(table_old, table_new, fo, fn)
         unlocated = bool((table_old.get('flags', fo) or 0) & schema.FN_FLAGS['mask-unlocated']
                          or (table_new.get('flags', fn) or 0) & schema.FN_FLAGS['mask-unlocated'])
-        uncovered, uncovered_slugs = uncovered_state(table_old.eh[fo], table_new.eh[fn])
         old, new = load_view(older, 'older', fo), load_view(newer, 'newer', fn)
+        same_body = old is not None and new is not None and states['C1'] == 'equal' and _same_places(old, new)
+        uncovered, uncovered_slugs = uncovered_state(
+            table_old.eh[fo], table_new.eh[fn], identical=self.sides.identical, same_body=same_body,
+            same_callee=lambda t, u: self.targets.function_state(t, u, voter) == MAPPED)
         if old is None or new is None:
             return IrPair(states, (), (0, 0, 0), 'unavailable', False, False, unlocated, ((), ()), uncovered_slugs,
                           flags, uncovered=uncovered)

@@ -4,8 +4,9 @@ S0 mode (no ProgramIR): the only proof is COS-PSEUDO/1 (decompiler-relative, lis
 needs a callee-class delta whose SAME change another data group shows (MAT-ANCHOR). IR mode (S3) adds UNCH/1, COS-ADDR/1
 and COS-LAYOUT/1, each requiring target consistency of EVERY address operand (05 s2.7) and EH-EQ; `unchanged` is no
 longer "raw bytes equal" alone (R-03). No proof holds while the .pdata range of a function has code that no channel read,
-unless its bytes are equal on both sides. Absence is never evidence of sameness: no signal at all is `unknown`. Ghidriff's
-diff types are hints (F4) and never decide. A cheap-tier semantic delta always beats COS-PSEUDO (cross-tier consistency).
+unless that code is shown to be equal on both sides (`eh.uncovered_state`). Absence is never evidence of
+sameness: no signal at all is `unknown`. Ghidriff's diff types are hints (F4) and never decide. A cheap-tier
+semantic delta always beats COS-PSEUDO (cross-tier consistency).
 """
 from __future__ import annotations
 
