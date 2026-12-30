@@ -193,10 +193,15 @@ def _mark_first_letters(entries: Sequence[_Entry], groups: Mapping[str, Groups],
     """A wide string whose first letter can be the end of a text too short to have a row. When the two builds agree
     without that letter, and the code does not show that the letter belongs to the string, neither side is claimed.
     Resource strings are stored with a length, not after other text, so they keep their first letter. So does a row
-    with no printable byte before it (`after_text`) whose build also holds the shorter text on a row of its own."""
+    with no printable byte before it (`after_text`) whose build also holds the shorter text on a row of its own.
+    A change of the first letter's case keeps its claims when neither build has a printable byte before the row,
+    and the shorter text has no row of its own there and is in neither build's code."""
     plain: dict[str, set[bytes]] = {'older': set(), 'newer': set()}
     short: dict[str, set[bytes]] = {'older': set(), 'newer': set()}
-    own: dict[tuple[str, bytes], bytes] = {}
+    own: dict[tuple[str, bytes], tuple[bytes, str]] = {}  # (shorter value, first letter)
+    # by shorter value, the first letters of the rows with nothing printable before them; and the other rows
+    letters: dict[str, dict[bytes, set[str]]] = {'older': defaultdict(set), 'newer': defaultdict(set)}
+    loose: dict[str, set[bytes]] = {'older': set(), 'newer': set()}
     for side, found in groups.items():
         code = (links.code or {}).get(side)
         behind = after_text.get(side)
@@ -209,9 +214,20 @@ def _mark_first_letters(entries: Sequence[_Entry], groups: Mapping[str, Groups],
             if cut is None or (code is not None and code.holds(True, sha)):
                 continue
             apart = behind is not None and CONFIDENCE[row.confidence] == 'verified-bytes' and row.offset not in behind
+            if apart:
+                letters[side][cut.value_sha256].add(row.display[0])
+            else:
+                loose[side].add(cut.value_sha256)
             if not (apart and cut.value_sha256 in plain[side]):
                 short[side].add(cut.value_sha256)
-                own[side, sha] = cut.value_sha256
+                own[side, sha] = cut.value_sha256, row.display[0]
+    codes = tuple((links.code or {}).values())
+
+    def case_change(side: str, other: str, value: bytes, letter: str) -> bool:
+        partners = letters[other].get(value, ())
+        return (bool(partners) and all(p != letter and p.swapcase() == letter for p in partners)
+                and value not in loose[side] and value not in loose[other] and value not in plain[other]
+                and not any(found.holds(True, value) for found in codes))
     for entry in entries:
         if entry.status not in _OTHER:
             continue
@@ -220,8 +236,9 @@ def _mark_first_letters(entries: Sequence[_Entry], groups: Mapping[str, Groups],
         code = (links.code or {}).get(side)
         if code is not None and code.holds(True, entry.sha):
             continue
-        cut_value = own.get((side, entry.sha))
+        cut_value, letter = own.get((side, entry.sha), (None, ''))
         if (cut_value is not None and (cut_value in plain[other] or cut_value in short[other])
+                and not case_change(side, other, cut_value, letter)
                 or entry.sha in plain[side] and entry.sha in short[other]):
             entry.status, entry.elsewhere = 'indeterminate', 'first-letter'
 

@@ -577,3 +577,54 @@ def test_an_edit_whose_older_text_only_ends_a_longer_word_says_word():
     change = only(result, 'validate_requests')
     assert change.status == 'edited' and 'inside-longer' in change.reasons
     assert change.notes == ('The newer build holds the older text of this edit as the end of a longer word.',)
+
+
+# ---- a case change of the first letter with nothing printable before it (review 3) -----------------------------
+
+def alone(side, *seen):
+    """Wide rows 64 bytes apart, each on its own."""
+    return with_basis([StringRow(sha(text), 0, 1, len(text), offset=0x602 + 64 * i, rva=0x2002 + 64 * i, display=text)
+                       for i, text in enumerate(seen)], basis(side))
+
+
+def first_letters(older, newer, after=None, **kwargs):
+    result = compute_delta(older, newer, pairing=project([], [])[1],
+                           after_text={'older': set(), 'newer': set()} if after is None else after, **kwargs)
+    return {c.display: c.status for c in result.changes}, result
+
+
+def test_a_case_change_of_the_first_letter_keeps_its_claim():
+    shown, result = first_letters(alone('older', 'settings'), alone('newer', 'Settings'))
+    assert not any('first-letter' in c.reasons or c.notes for c in result.changes)
+    assert 'indeterminate' not in shown.values() and shown
+
+
+@pytest.mark.parametrize('how', ['other letter', 'printable before older', 'printable before newer', 'unknown bytes',
+                                 'another letter too', 'shorter text on its own row'])
+def test_a_first_letter_stays_unclaimed_without_that_evidence(how):
+    older, newer = ['settings'], ['Settings']
+    after = {'older': set(), 'newer': set()}
+    if how == 'other letter':
+        newer = ['dettings']
+    elif how.startswith('printable'):
+        after[how.split()[-1]] = {0x602}
+    elif how == 'unknown bytes':
+        after = {}
+    elif how == 'another letter too':
+        newer = ['Settings', 'xettings']
+    else:
+        newer = ['Settings', 'ettings']
+    shown, _ = first_letters(alone('older', *older), alone('newer', *newer), after)
+    assert shown['settings'] == 'indeterminate'
+    if how not in ('another letter too', 'shorter text on its own row'):
+        assert shown[newer[0]] == 'indeterminate'
+
+
+def test_a_case_change_stays_unclaimed_when_code_uses_the_shorter_text():
+    fns = {side: [record(side, 'f', 'void f(void) { g(L"ettings"); }')] for side in ('older', 'newer')}
+    _, pairing, functions = project(fns['older'], fns['newer'])
+    both = {'older': alone('older', 'settings'), 'newer': alone('newer', 'Settings')}
+    links = link_strings(both, pairing=pairing, functions=functions, ghidra_group=GROUP)
+    result = compute_delta(both['older'], both['newer'], pairing=pairing, links=links,
+                           after_text={'older': set(), 'newer': set()})
+    assert {c.status for c in result.changes} == {'indeterminate'}

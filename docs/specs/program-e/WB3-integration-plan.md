@@ -386,7 +386,9 @@ Native Windows screen-reader acceptance remains separate.
   Where the two builds agree only without the first letter, the rows are `indeterminate` with reason
   `first-letter` and are not paired as an edit, unless no printable byte is before the row and its build also
   holds the shorter text on a row of its own (resource strings are stored with a length, so they are never
-  read this way). Stored evidence and `strings scan` are unchanged.
+  read this way). A change of the first letter's case alone (`settings` to `Settings`) keeps its claims when
+  neither build has a printable byte before the row (checked bytes), the other build has no row of its own for
+  the shorter text, and no build's code holds it. Stored evidence and `strings scan` are unchanged.
 - **Anchors.** Each build's own text is matched (the older text of an edited row too), `presence_older` and
   `presence_newer` say which matched, and only links of those builds are carried. Only listed (changed or
   linked) strings are searched, and the result notes say that unchanged ones are not.
