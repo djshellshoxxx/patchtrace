@@ -12,7 +12,7 @@ import hashlib
 import json
 import os
 from bisect import bisect_right
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from operator import itemgetter
@@ -58,7 +58,7 @@ from .records import (
     parse_header,
     parse_json_line,
 )
-from .switches import Read, Switch, Work, switches
+from .switches import Lead, Read, Switch, Work, switches
 
 FLUSH_EVERY = 500
 MAX_WARNINGS = 64
@@ -68,6 +68,7 @@ class PeView(Protocol):
     image_base: int
     size_of_image: int
     warnings: list[str]
+    primaries: Mapping[int, object]     # by the entry of the function: those that have a .pdata range
     prefix_loader: Read | None
 
     def section_of(self, rva: int) -> object | None: ...
@@ -159,7 +160,7 @@ class _Tables:
         self.calls: list[tuple] = []        # (fid, site, target_rva, import_key, kind) until callees are resolved
         # (fid, entry of the function, `Switch.leads`, blocks) of the jumps without known targets, until all
         # functions are known
-        self.open_jumps: list[tuple[int, int, tuple[int, ...] | None, list[int]]] = []
+        self.open_jumps: list[tuple[int, int, tuple[Lead, ...] | None, list[int]]] = []
         self.table_work = Work()
         self.mnemonics: set[str] = set()
         self.rva_to_fid: dict[int, int] = {}
@@ -492,13 +493,26 @@ def _check_footer(footer, tables: _Tables) -> None:
 
 
 def _unrecovered_switches(tables: _Tables, pe: PeView) -> Iterator[tuple[int, int]]:
-    """(fid, block) of the jumps without known targets that a jump table feeds (03 s12.10): a table of the
-    function leads to code that is the entry of no function, or into the function itself. Entries of other
-    functions are an array of function pointers."""
+    """(fid, block) of the jumps without known targets that a jump table feeds (03 s12.10)."""
+    entries = sorted(tables.rva_to_fid)
     for fid, entry, leads, blocks in tables.open_jumps:
-        if leads is None or any(
-                rva not in tables.rva_to_fid or rva != entry and pe.in_range_of(entry, rva) for rva in leads):
+        if leads is None or any(_is_jump_table(lead, entry, entries, tables, pe) for lead in leads):
             yield from ((fid, number) for number in blocks)
+
+
+def _is_jump_table(lead: Lead, entry: int, entries: list[int], tables: _Tables, pe: PeView) -> bool:
+    """Whether a table that the function at `entry` names leads into that function, or to code that may be a part
+    of it. Entries of other functions make an array of function pointers. An absolute address of other code does
+    too: the compilers write a `switch` with 4-byte entries, and only `goto *labels[i]` with addresses."""
+    following = bisect_right(entries, entry)
+    behind = entries[following] if following < len(entries) else pe.size_of_image
+
+    def inside(rva: int) -> bool:
+        return rva != entry and (pe.in_range_of(entry, rva) if entry in pe.primaries else entry < rva < behind)
+
+    if lead.absolute:
+        return any(map(inside, lead.rvas))
+    return any(rva not in tables.rva_to_fid or inside(rva) for rva in lead.rvas)
 
 
 def _finish(connection, db_path: Path, header, expect: ExpectedSide, tables: _Tables, limits: UnifiedLimits, footer,

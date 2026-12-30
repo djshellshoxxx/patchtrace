@@ -526,6 +526,24 @@ def test_a_tail_call_through_an_array_of_functions_keeps_the_proof(tmp_path, for
     assert cases(old) == [] and (r.facts.proof, r.facts.limits_hit) == ('UNCH/1', ())
 
 
+def test_the_code_behind_a_branch_is_no_table(tmp_path):
+    """`if (which > 5) return -1; return handlers[which](x);`: read as an offset, the first 4 bytes of
+    `MOV EAX,-1` lead 72 bytes back into the function."""
+    body = [
+        *[('add_ri', 'EDX', 1)] * 24,
+        *FRONT,
+        ('lea_g', 'RDX', DATA_RVA),
+        ('switch_mem', 'RDX', 'RCX', ()),
+        ('label', 'other'),
+        ('mov_ri', 'EAX', 0xFFFFFFFF),
+        ('ret',),
+    ]
+    first = bytes.fromhex(function(TEXT, body, sym={})['raw'])[assemble(TEXT, body, {})[1]['other'] - TEXT :]
+    assert struct.unpack_from('<i', first) == (-72,)
+    data = struct.pack('<2Q', BASE + TEXT + 0x200, BASE + TEXT + 0x220)
+    assert cases(Side(tmp_path, 'old', body, b'', data=data, others=READERS)) == []
+
+
 def test_a_case_block_that_ghidra_took_for_a_function_is_still_a_case(tmp_path):
     """The block lies in the .pdata range of the function that jumps there."""
     first, second = own_cases('addresses')
@@ -544,12 +562,38 @@ def test_a_case_block_that_ghidra_took_for_a_function_is_still_a_case(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ('target', 'found'), [(TEXT, []), (TEXT + 0x280, [[]])], ids=['itself', 'no-function']
+    ('form', 'target', 'found'),
+    [('addresses', TEXT, []), ('addresses', NOWHERE, []), ('offsets', NOWHERE, [[]]), ('rvas', NOWHERE, [[]])],
+    ids=['itself', 'address-of-no-function', 'offset-to-no-function', 'rva-of-no-function'],
 )
-def test_what_the_first_entry_leads_to_decides(tmp_path, target, found):
-    """A function can be one of its own handlers. Code of no function can be a case of a function without
-    .pdata."""
-    assert cases(without_targets(tmp_path, 'old', 'addresses', (target,), 0, b'')) == found
+def test_what_the_first_entry_leads_to_decides(tmp_path, form, target, found):
+    """A function can be one of its own handlers. A handler without .pdata may be no known function; its address
+    lies outside the .pdata range of the function that calls it, and no compiler writes a `switch` with 8-byte
+    addresses. Entries of 4 bytes that lead to unknown code can be cases."""
+    assert cases(without_targets(tmp_path, 'old', form, (target,), 0, b'')) == found
+
+
+def test_one_address_inside_the_function_makes_a_jump_table(tmp_path):
+    """`goto *labels[i]`: the first label stands in the cold part of the function, which lies elsewhere."""
+    inside = own_cases('addresses')[0]
+    assert cases(without_targets(tmp_path, 'old', 'addresses', (NOWHERE, NOWHERE, inside), 0)) == [[]]
+
+
+@pytest.mark.parametrize(
+    ('target', 'found'),
+    [(TEXT + 0x100, []), (TEXT + 0x1F0, []), (TEXT + 0x210, [()])],
+    ids=['in-front', 'behind-the-next-function', 'behind-the-function'],
+)
+def test_without_pdata_the_next_function_ends_the_code_of_a_function(tmp_path, target, found):
+    """`return handlers[i](x);` in a leaf function. Code right behind it can be a case that Ghidra missed."""
+    leaf = function(
+        TEXT + 0x180 if target < TEXT + 0x200 else TEXT + 0x200,
+        [('lea_g', 'RDX', DATA_RVA), ('switch_mem', 'RDX', 'RCX', ())], name='leaf', sym={}
+    )  # fmt: skip
+    after = function(TEXT + 0x1E0 if target < TEXT + 0x200 else TEXT + 0x240, [('ret',)], name='after', sym={})
+    data = struct.pack('<Q', BASE + target)
+    side = Side(tmp_path, 'old', [('ret',)], b'', data=data, others=(leaf, after))
+    assert [block.tables for block in side.reader.blocks(1) if block.tables is not None] == found
 
 
 def test_an_array_that_is_filled_at_run_time_is_no_jump_table(tmp_path):

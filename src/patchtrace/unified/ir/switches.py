@@ -29,6 +29,7 @@ MAX_ENTRIES = 4096  # of one table; a longer one counts as not read
 MAX_WORK = 1 << 18
 MAX_IMAGE_WORK = 1 << 23
 MAX_RUN = 16  # instructions in front of a jump whose table comes first when several would do
+MAX_LEADS = 8  # entries of an array of addresses that are looked at to tell what it holds
 CHUNK = 256  # bytes read at once
 # The second one is a jump that Ghidra shows as a tail call.
 JUMP_FLOWS = ('COMPUTED_JUMP', 'COMPUTED_CALL_TERMINATOR')
@@ -37,18 +38,26 @@ OFFSETS, RVAS, ADDRESSES = range(3)  # the forms of an entry
 Read = Callable[[int, int], bytes]  # (rva, length) -> as many of these bytes as the file holds
 
 
+class Lead(NamedTuple):
+    """The code to which the beginning of a table leads: that of the first entry in each form with 4 bytes, or
+    of the first entries when they are absolute addresses."""
+
+    absolute: bool
+    rvas: tuple[int, ...]
+
+
 class Switch(NamedTuple):
     """The computed jump at the end of block `ord`. `tables` holds the cases of every jump table it uses, in
     table order: the ordinal of a block of the function, or the negated RVA of a target outside it or inside a
     block. Empty: no table was read. `sure` has an item for each table: None when the code in front bounds the
     index, so the cases are complete; else how many of them are certain, and what follows can be other data.
-    `leads`: for a jump without known targets that reads its target from a table, the code to which the first
-    entries of the tables of the function lead; None when they could not be told."""
+    `leads`: for a jump without known targets that reads its target from a table, where the tables of the
+    function lead; None when that could not be told."""
 
     ord: int
     tables: tuple[tuple[int, ...], ...]
     sure: tuple[int | None, ...] = ()
-    leads: tuple[int, ...] | None = ()
+    leads: tuple[Lead, ...] | None = ()
 
 
 class TooMuch(Exception):
@@ -119,18 +128,21 @@ class _Finder:
         read: Read,
         image_base: int,
         in_section: Callable[[int], bool],
+        is_code: Callable[[int], bool],
         own: Callable[[int], bool],
         work: Work,
     ):
         self.record, self.read, self.image_base = record, read, image_base
-        self.in_section, self.own, self.work = in_section, own, work
+        self.in_section, self.is_code, self.own, self.work = in_section, is_code, own, work
         self.walk = Walk(record, work.spend)
         self.known: dict[tuple[int, int, frozenset[int]], _Table] = {}
 
     @cached_property
     def first(self) -> list[tuple[int, int, int]]:
-        """(start, form, target of the first entry) for every address that the function names."""
-        out, ops = [], (op for insn in self.record.insns for op in insn.ops)
+        """(start, form, target of the first entry) for every address that the function names. What a direct
+        jump or call names is code: the first bytes of `MOV EAX,-1` look like an offset of -72."""
+        named = (insn for insn in self.record.insns if insn.flow == 'FALL_THROUGH' or 'COMPUTED' in insn.flow)
+        out, ops = [], (op for insn in named for op in insn.ops)
         for start in dict.fromkeys(rva for op in ops for rva in self.names(op)):
             self.work.spend(1)
             data = self.read(start, 8)
@@ -295,10 +307,20 @@ class _Finder:
                 break
         return out
 
-    def leads(self, skip: set[int]) -> tuple[int, ...]:
-        """Where the first entries of the tables that the function names can lead, in every form, except for
-        those at `skip`. An array that the file does not hold is no jump table."""
-        return tuple(dict.fromkeys(rva for start, _form, rva in self.first if start not in skip))
+    def leads(self, skip: set[int]) -> tuple[Lead, ...]:
+        """Where the tables that the function names lead, except for those at `skip`. Four bytes of an address
+        that leads to code are no offset. An array that the file does not hold is no jump table."""
+        found: dict[tuple[int, bool], tuple[int, ...]] = {}
+        for start, form, rva in self.first:
+            if start not in skip and self.is_code(rva):
+                key = start, form == ADDRESSES
+                found[key] = (*found.get(key, ()), rva)
+        for start, absolute in tuple(found):
+            if absolute:
+                found.pop((start, False), None)
+                entries = islice(self.entries(start, ADDRESSES), MAX_LEADS)
+                found[start, True] = tuple(takewhile(self.is_code, entries))
+        return tuple(dict.fromkeys(Lead(absolute, rvas) for (_start, absolute), rvas in found.items()))
 
 
 def room(starts: list[int], start: int, width: int) -> int:
@@ -339,7 +361,7 @@ def switches(
         return []
     work = work or Work()
     work.function = MAX_WORK
-    finder = _Finder(record, read, image_base, in_section, own, work)
+    finder = _Finder(record, read, image_base, in_section, is_code, own, work)
     many = [jump for jump in jumps if jump.targets]
     try:
         found, used = _recovered(finder, many) if many else ([], set())
@@ -348,7 +370,7 @@ def switches(
     unknown = [jump for jump in jumps if not jump.targets]
     try:
         reading = [jump for jump in unknown if finder.reads_table(jump)]
-        leads = tuple(filter(is_code, finder.leads(used))) if reading else ()
+        leads = finder.leads(used) if reading else ()
     except TooMuch:
         reading, leads = unknown, None
     return found + [Switch(jump.ord, (), (), leads) for jump in reading if leads != ()]
