@@ -507,8 +507,10 @@ def escaped(text: str, times: int) -> str:
     r'%HOME%\Qann Qmary\x', '$HOME\\Qann Qmary\\x', r'..\Qann Qmary\x', r'..\..\Qann Qmary\x',
     r'\Users\Qann Qmary\x', r'\home\Qann Qmary\x', '/\u00f1Qann/Qann Qmary/x',
     '//\u00f1Qsrv/Qann Qmary/x', '../\u00f1Qann/Qann Qmary/x', r'..\new\Qann Qmary\x',
-    r'$HOME\temp\Qann Qmary\x', '~/temp/Qann Qmary/x', r'..\..\..\..\..\Qann Qmary\x'])
-@pytest.mark.parametrize('times', [1, 2], ids=['escaped-once', 'escaped-twice'])
+    r'$HOME\temp\Qann Qmary\x', '~/temp/Qann Qmary/x', r'..\..\..\..\..\Qann Qmary\x',
+    '%TEMP%\\\u5bc6\u7801\\Qann Qmary\\x', '$env:TEMP\\\u5bc6\\Qann Qmary\\x', '..\\..\\\u5bc6\\Qann Qmary\\x',
+    '~\\\u00fcber\\Qann Qmary\\x'])
+@pytest.mark.parametrize('times', [1, 2, 3], ids=['escaped-once', 'escaped-twice', 'escaped-three-times'])
 def test_a_path_on_the_line_behind_a_key_is_removed(path, times):
     for key in (r'HKLM\Qx', r'reads HKCU\Software\Windows NT\Qx', 'HKLM\\Qa\n\\Registry\\Machine\\Qx',
                 'HKLM\\Qa\r\nHKCU\\Qx', 'cd HKLM', 'HKCU:\nx', 'HKLM\\Qa\nHKCU:'):
@@ -517,7 +519,7 @@ def test_a_path_on_the_line_behind_a_key_is_removed(path, times):
             begin, end = escaped(f'{key}{line}QEND', times).split('QEND')
             text = escaped(f'{key}{line}{path} now', times)
             # Stated: the backslash of an escaped quote is the last separator of the text.
-            assert redact_paths(text) == begin + MARKER + (f' now{end}' if times == 1 else '"}"}')
+            assert redact_paths(text) == begin + MARKER + (f' now{end}' if times == 1 else end.lstrip('\\'))
             assert redact_paths(text, strict=True) == begin + MARKER
             text = escaped(f'{key}\\{line}{path} now', times)  # the path can start at the end of the key
             assert leaks(redact_paths(text)) == leaks(redact_paths(text, strict=True)) == leaks(begin)
@@ -530,8 +532,7 @@ def test_a_path_on_the_line_behind_a_key_is_removed(path, times):
     'word', '-', '---', '...', '/GS', '/W4', '/guard:cf', '/s', '/GS,', '/O2.', "/W4',", 'x:\n/GS',
     'x=/GS', 'x=$items', 'x=%PATH%', 'x=', 'x,', 'x:\nword', 'x=\nword', 'x,\n..', "'$items'"])
 def test_a_root_or_a_word_alone_on_the_line_behind_a_key_stays(word, times):
-    """`$items\\nThe` of JSON: this backslash starts the next line break and separates no folder. Stated:
-    behind a key that ends in a separator `..\\..` reads as the start of a path."""
+    """`$items\\nThe` of JSON: this backslash starts the next line break and separates no folder."""
     for key in ('HKLM\\Software\\Qx', 'HKLM\\Qx\\', 'HKLM\\Qa\n\\Registry\\Machine\\Qx', 'HKLM', 'HKCU:',
                 'HKLM\\Qa\nHKEY_USERS'):
         for line in ('\n', '\r\n'):
@@ -539,8 +540,7 @@ def test_a_root_or_a_word_alone_on_the_line_behind_a_key_stays(word, times):
                           '\ttemp and/or new',
                           'HKCU\\Software\\Qy is new and/or old', ''):
                 text = escaped(f'uses {key}{line}{word}{line}{after}', times)
-                for strict in (False, True) if (key[-1], word) != ('\\', '..\\..') else ():
-                    assert redact_paths(text, strict=strict) == text
+                assert redact_paths(text) == text and redact_paths(text, strict=True) == text
 
 
 @pytest.mark.parametrize('text', [
@@ -564,6 +564,34 @@ def test_a_line_behind_a_key_in_escaped_quotes_stays(key, word):
     for _ in range(2):
         text = 'print(\'' + text.replace('\\', '\\\\').replace("'", "\\'").replace('\n', '\\n') + '\')'
         assert redact_paths(text) == text and redact_paths(text, strict=True) == text
+
+
+@pytest.mark.parametrize('word', ['$items', '%PATH%', '..', 'x=$items', '/GS', 'x,\nword', ''])
+@pytest.mark.parametrize('key', ['HKLM', 'HKCU:', 'HKLM\\Qx', 'HKLM\\Qa\\'])
+def test_a_line_behind_a_key_in_quotes_that_only_the_last_literal_escaped_stays(key, word):
+    """`repr` of JSON: one backslash in front of a quote, two in front of the `n` of a line break."""
+    for end in ('', '.'):
+        text = f"sets '{key}'{end}\n{word}\nThe next line checks the read/write access"
+        for written in (repr(json.dumps(text)), repr(repr(text))):
+            assert "\\'" in written and '\\\\n' in written
+            assert redact_paths(written) == written and redact_paths(written, strict=True) == written
+
+
+def test_a_key_behind_an_escaped_line_break_stays_and_a_path_in_it_goes():
+    """`it\\nHKLM\\\\Software` of JSON: the hive is a word of its own. Stated: `share` takes the line."""
+    for key in ('HKLM\\Software\\Qx', 'HKCU\\Qx', 'HKLM:\\Qx'):
+        text = escaped(f'reads it\n{key} is new.\nCheck the log', 1)
+        assert redact_paths(text) == text
+        assert redact_paths(escaped(f'reads it\n{key}=C:\\Qann Qmary\\x is new', 1)) == text.replace(
+            ' is new.\\nCheck the log', f'={MARKER} is new')
+
+
+@pytest.mark.parametrize('text', [
+    r'HKLM\Qx=\Users\Qann Qmary\x', r'HKLM\Qx=\Qsrv\Qann Qmary\x', r"'HKLM',\home\Qann Qmary\x"])
+def test_a_path_that_is_joined_to_a_key_goes_however_often_the_text_was_escaped(text):
+    for times in (0, 1, 2, 3):
+        written = escaped(f'sets {text} now'.replace('\\\\', '\\'), times)
+        assert leaks(redact_paths(written)) == leaks(redact_paths(written, strict=True)) == []
 
 
 @pytest.mark.parametrize('text', [
@@ -668,12 +696,13 @@ def test_a_path_directly_behind_the_path_in_a_credential_value_is_removed(join):
     (r'C:\Qcase\a.dll drops the token: ab/cd now', '[PATH REDACTED] drops the token: [REDACTED] now',
      '[PATH REDACTED]'),
     # The value takes the word behind the line break as well. Stated: `share` reads a folder `.\\nCheck`, and
-    # a drive alone on that line is the root of a path.
+    # a drive alone on that line is the root of a path. A variable alone on it is none.
     (r'password=Summer2024!.\nCheck the read/write access', '[REDACTED] the read/write access', '[REDACTED]'),
     (r'password=Summer2024!\nretry\nCheck the read/write access', '[REDACTED] the read/write access',
      '[REDACTED]'),
     (r'password=Summer2024\nC:\nCheck the read/write access', '[REDACTED] access', '[REDACTED]'),
-    (r'password=Summer2024\n%PATH%\nCheck the read/write access', '[REDACTED] access', '[REDACTED]'),
+    (r'password=Summer2024\n%PATH%\nCheck the read/write access', '[REDACTED] the read/write access',
+     '[REDACTED]'),
 ])
 def test_boundaries_of_a_path_that_touches_a_credential(text, local, share):
     assert _redact(text) == local and _redact(text, strict=True) == (share or local)
@@ -808,6 +837,32 @@ def test_a_key_on_the_line_behind_a_hidden_value_keeps_its_start():
     text = escaped("uses password='Summer2024'\nHKLM\\Software\\Qx and more", 1)
     assert _redact(text) == redact_paths(redact_credentials(text, '[REDACTED]', style='prose'))
     assert _redact(text).startswith('{"m": "uses [REDACTED]\\nHKLM')
+
+
+@pytest.mark.parametrize('text, times', [
+    # A label without a value: the rule for credentials takes the next word.
+    ('Password:\nPermission denied, please try again.\nConnection closed by 10.0.0.1 port 22\n', 1),
+    ('password=\nretry\nfailed to start and/or stop', 1), ('api_key: \nThe next and/or line', 2),
+    ('[sudo] password:\nSorry, try again.\n[sudo] password:\nsudo: 1 incorrect attempt\nThe scan ended', 1),
+    # A line break in front of the label.
+    ('The settings:\npassword: x1 was rejected.\nCheck the log and ask for help', 1),
+    ('user=bob\npassword=x1 was rejected. Check the log and ask for help', 2),
+    ('user=bob\nAuthorization: Bearer x1y2z3 was rejected. Check the log and ask for help', 2),
+    ('Login data:\r\napi_key: x1y2\r\nuser: bob\r\nThe scan ended', 1),
+    ('\u5bc6\u7801password="x1" is wrong', 1),
+    # A value that ends in a mark, one that a word with a colon or a key follows, two full stops.
+    ('Authorization: Basic dXNlcjpwYXNzMQ==\nThe server replied 401 and/or closed it', 2),
+    ('token=QUJDRA==\nretry\nfailed to start and/or stop', 1),
+    ('password=x1\nError:\nThe service did not start.\nCheck the log', 1),
+    ('password=x1\nHKLM\\Software\\Qx is new.\nCheck the log', 1),
+    ("password='x1'..\nCheck the and/or list", 1), ('password=x1\nThe next line and more', 3)])
+def test_words_around_a_hidden_value_in_escaped_text_stay(text, times):
+    """Whatever stands at the line break: its backslash starts no path, so the text keeps what it keeps
+    without the search for paths in hidden values."""
+    text = escaped(text, times)
+    written = _redact(text)
+    assert written == redact_paths(redact_credentials(text, '[REDACTED]', style='prose'))
+    assert MARKER not in written and written.endswith(text[-9:])
 
 
 @pytest.mark.parametrize('path', [
@@ -1122,7 +1177,15 @@ HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a
            'value-stops': ('password=x', '!.\\n(', 'a b/c'),
            'value-rooted': ('password=x', '\\\\n', '/a b/c'),
            'value-marked': ('password=x', '!\\na\\nb', '\\Q a'),
-           'value-tabs': ('', 'password=x\\\\n\\\\t- ')}
+           'value-tabs': ('', 'password=x\\\\n\\\\t- '),
+           # Copies of the text with its escapes resolved, for each number of backslashes.
+           'view-key': ('', 'HKLM\\\\\\\\A\\\\nfoo '), 'view-odd': ('', 'HKLM\\\\n\\q '),
+           'view-line': ('HKLM\\\\A', '\\nfoo'), 'view-codes': ('HKLM', '\\u00fc'),
+           'view-marks': ('HKLM\\n', '\\u2022'), 'view-dashes': ('HKLM\\\\n', '-'),
+           'view-run': ('HKLM\\n', '\\' * 6), 'view-quotes': ("'", 'HKLM\'\\\\n"'),
+           'view-env': ('', 'HKLM\\n%A%' + '\\' * 8), 'view-values': ('', 'password=x1\\\\\\\\nThe '),
+           'view-dots': ('password=x1', '.\\n'), 'view-hives': ('', '\\nHKLM\\\\'),
+           'view-mixed': ('', '\\nHKLM\\\\A\\nb=\\\\nas01/x\\u00fc')}
 
 
 def hostile(size: int, head: str, unit: str, tail: str = '') -> str:
