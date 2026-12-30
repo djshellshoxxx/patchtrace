@@ -221,7 +221,9 @@ class VirtualTableModel(QAbstractTableModel):
             return self._p.rows[source]
         source_row = self._p.rows[source]
         if role == _TOOLTIP:
-            return safe_tip(spec.tooltip(source_row)) if spec.tooltip else escaped_tip(self._p.texts[source][column])
+            if spec.tooltip:
+                return safe_tip(spec.tooltip(source_row))
+            return escaped_tip(self._p.texts[source][column])
         if role == CHIP_ROLE:
             return spec.chip(source_row) if spec.chip else None
         if role == SORT_ROLE:

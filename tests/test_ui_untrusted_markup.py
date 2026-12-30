@@ -1,8 +1,8 @@
 # ruff: noqa: F811
-"""Text from a binary, a project, an import or a provider is never rendered as rich text (gui-framework.md 4.3).
+"""Text of a binary, a project, an import or a provider is never rendered as rich text (gui-framework.md 4.3).
 
-Qt guesses rich text for tooltips, what's-this and labels. An `<img>` in such a text makes the program open the path
-that the analysed file chose, and a heading forges a statement of PatchTrace, so every sink is walked here."""
+Qt guesses rich text for tooltips, what's-this and labels. An `<img>` in such a text makes the program open
+the path that the analysed file chose, and a heading fakes a statement of PatchTrace. All sinks are walked."""
 from __future__ import annotations
 
 import ast
@@ -39,7 +39,7 @@ OUR_TAGS = {'<p>', '<p style="white-space:pre-wrap">', '</p>', '<br>'}
 
 
 def rendered(tip: str) -> str:
-    """What a reader sees of a tooltip in which Qt found markup: only the wrapper of PatchTrace may be markup."""
+    """What a reader sees of a tooltip with markup in it: only the wrapper of PatchTrace may be markup."""
     assert set(re.findall(r'<[^>]*>', tip)) <= OUR_TAGS, tip
     return html.unescape(re.sub(r'<[^>]*>', '', tip.replace('<br>', '\n')))
 
@@ -49,7 +49,7 @@ def assert_inert(text: str, where: str) -> None:
         assert set(re.findall(r'<[^>]*>', text)) <= OUR_TAGS, f'{where}: rendered as markup: {text!r}'
 
 
-# ---- the rule ----------------------------------------------------------------------------------------------------
+# ---- the rule ----------------------------------------------------------------------------------------------
 
 
 def test_an_escaped_tip_shows_the_text_as_it_is_and_an_empty_text_shows_no_bubble():
@@ -62,13 +62,13 @@ def test_a_literal_tip_leaves_text_alone_that_qt_shows_as_it_is(text):
     assert not GuiQt.mightBeRichText(text) and literal_tip(text) == text
 
 
-@pytest.mark.parametrize('text', [HOSTILE, '<b>x</b>', '&lt;b&gt;', '<p>x</p>', '<!doctype html>', '<?xml version="1.0"?><b>x</b>',
-                                  '\n <h1>x</h1>', '<x', escaped_tip('x')])
+@pytest.mark.parametrize('text', [HOSTILE, '<b>x</b>', '&lt;b&gt;', '<p>x</p>', '<!doctype html>',
+                                  '<?xml version="1.0"?><b>x</b>', '\n <h1>x</h1>', '<x', escaped_tip('x')])
 def test_a_literal_tip_keeps_every_text_that_qt_would_render(text):
     assert rendered(literal_tip(text)) == text
 
 
-@pytest.mark.parametrize('tip', [escaped_tip(HOSTILE), escaped_tip('a\nb'), '<p>fn000000!</p>', 'plain words', ''])
+@pytest.mark.parametrize('tip', [escaped_tip(HOSTILE), escaped_tip('a\nb'), '<p>fn000000!</p>', 'plain', ''])
 def test_a_safe_tip_passes_what_is_already_escaped(tip):
     assert safe_tip(tip) == tip
 
@@ -79,11 +79,11 @@ def test_a_safe_tip_escapes_what_a_column_forgot_to_escape(tip):
     assert rendered(safe_tip(tip)) == tip
 
 
-# ---- every table description -------------------------------------------------------------------------------------
+# ---- every table description -------------------------------------------------------------------------------
 
 
 def column_sets() -> dict[str, tuple[ColumnSpec, ...]]:
-    """Every `ColumnSpec` tuple that a module of the package holds, so a new table is in this test by itself."""
+    """Every `ColumnSpec` tuple that a module of the package holds, so a new table is tested by itself."""
     found: dict[int, tuple[str, tuple[ColumnSpec, ...]]] = {}
     for module in pkgutil.walk_packages(patchtrace.__path__, 'patchtrace.'):
         if module.name.endswith('__main__'):
@@ -119,7 +119,7 @@ def test_no_cell_tooltip_of_a_table_renders_the_text_of_its_cell(qapp, name):
             assert rendered(tip) == HOSTILE
         assert model.index(0, column).data() == HOSTILE  # the cell itself is plain text, as before
     empty = model_of(columns, '')
-    assert all(empty.index(0, i).data(TOOLTIP) == '' for i, spec in enumerate(columns) if spec.tooltip is None)
+    assert {empty.index(0, i).data(TOOLTIP) for i, spec in enumerate(columns) if spec.tooltip is None} == {''}
 
 
 def test_a_column_tooltip_that_forgot_to_escape_and_a_hostile_column_title_are_shown_as_text(qapp):
@@ -132,12 +132,12 @@ def test_a_column_tooltip_that_forgot_to_escape_and_a_hostile_column_title_are_s
     assert model.headerData(0, HORIZONTAL, Qt.ItemDataRole.AccessibleTextRole) == HOSTILE
 
 
-# ---- the source: no sink takes a bare string -----------------------------------------------------------------------
+# ---- the source: no sink takes a bare string ---------------------------------------------------------------
 
-SANCTIONED = {'tooltip', 'template', 'escaped_tip', 'literal_tip', 'safe_tip', 'plain_tip', '_rich_tip', '_header_tip',
-              '_tooltip', 'toolTip', 'str'}
+SANCTIONED = {'tooltip', 'template', 'escaped_tip', 'literal_tip', 'safe_tip', 'plain_tip', '_rich_tip',
+              '_tooltip', 'toolTip'}
 SETTERS = {'setToolTip', 'setTabToolTip', 'setWhatsThis', 'setTabWhatsThis'}
-KEPT_TIPS = {'goto_tip', 'rich'}  # a tooltip that was read back from its own widget, and the escaped one of `apply_tip`
+KEPT_TIPS = {'goto_tip', 'rich'}  # read back from its own widget; the escaped tooltip of `apply_tip`
 
 
 def called(node: ast.expr) -> str:
@@ -172,7 +172,7 @@ def test_every_tooltip_in_the_source_goes_through_the_escaping_rule():
     assert [sink for path in sorted(SRC.rglob('*.py')) for sink in bare_sinks(path)] == []
 
 
-# ---- every view of the window ------------------------------------------------------------------------------------
+# ---- every view of the window ------------------------------------------------------------------------------
 
 
 def columns_of(model, parent=None) -> int:
@@ -218,7 +218,7 @@ def sinks(root: QWidget):
 
 @pytest.fixture
 def hostile_window(qtbot, tmp_path, settings, monkeypatch):
-    """The synthetic project with markup in function names, code, strings of the binaries, file names and the project."""
+    """The synthetic project with markup in function names, code, strings, file names and the project name."""
     plain_diff, plain_pe = sample.sample_diff, sample.synthetic_pe
 
     def diff(project):
@@ -252,7 +252,7 @@ def hostile_window(qtbot, tmp_path, settings, monkeypatch):
 
 
 def hostile_views(window) -> set[str]:
-    """Names of the item views that show the markup in a cell, so that the walk cannot pass on empty tables."""
+    """Names of the item views with the markup in a cell, so that the walk cannot pass on empty tables."""
     found = set()
     for view in window.findChildren(QAbstractItemView):
         model = view.model()
@@ -272,7 +272,8 @@ def walk(root: QWidget) -> int:
     return shown
 
 
-FILLED = {'nav.matches', 'findings.list', 'overview.table', 'strings.table', 'search.table', 'graph.changes_table'}
+FILLED = {'nav.matches', 'findings.list', 'overview.table', 'strings.table', 'search.table',
+          'graph.changes_table'}
 
 
 def test_no_view_of_the_window_renders_hostile_text(qtbot, hostile_window, tmp_path):
@@ -300,12 +301,15 @@ def test_no_view_of_the_window_renders_hostile_text(qtbot, hostile_window, tmp_p
 
 def test_no_dialog_renders_hostile_text(qtbot, hostile_window, settings, tmp_path, monkeypatch):
     window = hostile_window
-    monkeypatch.setattr(ui, 'discover_local_runtimes', lambda: SimpleNamespace(python_executables=[], ghidra_roots=[]))
+    monkeypatch.setattr(ui, 'discover_local_runtimes',
+                        lambda: SimpleNamespace(python_executables=[], ghidra_roots=[]))
     match = window.current_match()
     context = build_context(window.project, [match.id])
     settings.setValue('provider/model', HOSTILE)
-    for dialog in (ui.NewProjectDialog(), ui.AcquisitionDialog(), ui.SetupDialog(settings, None, tmp_path / 'p2'),
-                   ui.ContextDialog(context, settings, window), ui.CorrectMatchDialog(window.project, match, window),
+    for dialog in (ui.NewProjectDialog(), ui.AcquisitionDialog(),
+                   ui.SetupDialog(settings, None, tmp_path / 'p2'),
+                   ui.ContextDialog(context, settings, window),
+                   ui.CorrectMatchDialog(window.project, match, window),
                    ui.ExportDialog(window.project, window.service.root, [], window)):
         qtbot.addWidget(dialog)
         for label in dialog.findChildren(QLabel):

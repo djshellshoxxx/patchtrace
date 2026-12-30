@@ -671,8 +671,8 @@ class UnifiedPanel(QWidget):
 
     def update_controls(self, run_enabled: bool, reason: str) -> None:
         self.run_button.setEnabled(run_enabled)
-        base = plain_description('unified.run')
-        self.run_button.setToolTip(escaped_tip(base if run_enabled or not reason else f'{base}\nAvailability: {reason}'))
+        why = '' if run_enabled or not reason else f'\nAvailability: {reason}'
+        self.run_button.setToolTip(escaped_tip(plain_description('unified.run') + why))
 
     def update_row_controls(self, row: UnifiedRowView | None, *, correct_ok: bool) -> None:
         mapped = row is not None and row.ghidriff_match_id is not None

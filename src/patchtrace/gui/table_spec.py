@@ -25,8 +25,8 @@ class ColumnSpec:
     """One column. `text(row)` is the display string; `sort_key(row)` orders the column (None sorts last in both
     directions; omitted = the display text, case-folded); `chip(row)` is an opaque value for a chip delegate;
     `accessible(row)` replaces the default "{title}: {text}, {unit}" accessible text; `tooltip(row)` replaces the
-    default tooltip (the cell text, escaped) and returns escaped rich text (`tooltips.template`, `tips.escaped_tip`);
-    other markup in it is shown as text; `tip_id` names the header tooltip."""
+    default tooltip (the escaped cell text) and returns escaped rich text (`template`, `escaped_tip`); other
+    markup in it is shown as text; `tip_id` names the header tooltip."""
 
     key: str
     title: str

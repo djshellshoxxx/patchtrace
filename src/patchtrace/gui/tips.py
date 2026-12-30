@@ -215,18 +215,21 @@ def _name_control(target: object, tip_id: str) -> None:
 
 
 def escaped_tip(text: str) -> str:
-    """Untrusted text as a tooltip: Qt treats a tooltip that looks like markup as rich text, so it is escaped. No text
-    gives no tooltip."""
-    return '<p style="white-space:pre-wrap">' + html.escape(text).replace('\n', '<br>') + '</p>' if text else ''
+    """Untrusted text as a tooltip: Qt treats a tooltip that looks like markup as rich text, so it is escaped.
+    No text gives no tooltip."""
+    if not text:
+        return ''
+    return '<p style="white-space:pre-wrap">' + html.escape(text).replace('\n', '<br>') + '</p>'
 
 
 def literal_tip(text: str) -> str:
-    """Text that may hold data, for a tooltip or a what's-this: escaped as soon as Qt could take it for rich text (that
-    needs a tag or `&lt;`), else the text itself."""
+    """Text that may hold data, for a tooltip or a what's-this: escaped as soon as Qt could take it for rich
+    text (that needs a tag or `&lt;`), else the text itself."""
     return escaped_tip(text) if '<' in text or '&lt;' in text else text
 
 
 def safe_tip(tip: str) -> str:
-    """The one rule for the tooltip of an item view: a tooltip that is already escaped (its only markup is the paragraph
-    and the line breaks of `escaped_tip`) or that has no markup passes; anything else is data and is shown as text."""
+    """The one rule for the tooltip of an item view: a tooltip that is already escaped (its only markup is the
+    paragraph and the line breaks of `escaped_tip`) or that has no markup passes; anything else is data and is
+    shown as text."""
     return tip if _ESCAPED.fullmatch(tip) else literal_tip(tip)
