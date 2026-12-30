@@ -34,7 +34,7 @@ Scope: every open decision, TBD, `[unv]` item and residual risk in `docs/specs/u
 | B1 | MSVC-built PE behaviour (operand typing, RVA-form switches, CFG dispatch, /GS) | first `windows-latest` Tier R run (workflow added in step 2) | Q2 makes it possible, not proven |
 | B2 | GZF import time on kernel-size images | `bench_extract` on a Tier W pair (local) | unchanged |
 | B3 | BinDiff oracle for G-U3 | `tools/bindiff_pin.json` has no verified assets | unchanged, not touched here |
-| B4 | EH-EQ covers `__C_specific_handler` only (FH3/FH4 by length and handler) | MSVC C++ fixture | stays `review`, never cosmetic |
+| B4 | EH-EQ compares `__C_specific_handler`, GCC/LLVM and, since 2026-12-30, `__CxxFrameHandler3`/`4` tables (03 s12.6); no file built by `cl.exe` was read | MSVC C++ fixture | an unread or damaged table stays `review`, never cosmetic |
 | B5 | Ghidriff `match_types` drift in versions after the pinned one | each pin bump | unknown names already map to tier C, E-UNKNOWN; the pin-bump checklist should diff the names |
 | B6 | FID marker code change in the extractor script (Q1) | a live probe with an installed FID database | spec text updated now, code later |
 | B7 | Tier W anchors (ntoskrnl, afd.sys) | USER corpus, local only | unchanged |

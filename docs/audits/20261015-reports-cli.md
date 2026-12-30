@@ -20,7 +20,7 @@ Counts: High 0, Medium 7, Low 8.
 | CLI-10 | Low | `reports.py:265` | The "Evidence and provenance" block in Markdown is escaped as prose. JSON becomes `{"a"\: 1\}` and is no longer readable. | open |
 | CLI-11 | Low | `gui/cli.py:55` | An empty panel set gives exit 4 with envelope status `ok`. Other verbs use `complete` and pair it with exit 4. | open |
 | CLI-12 | Low | `backend_cli.py:17` vs `secondary/cli_run.py:39` | Timeout minimums differ: 10 s for `backend`, 60 s for `secondary`. Both help strings match their own code. | open; owner decision |
-| CLI-13 | Low | `cli.py:459` | `--save-snapshot` uses `Path.write_text`. On Windows that writes CRLF, which differs from the LF rule for generated files. Code reading only; not run on Windows. | open |
+| CLI-13 | Low | `cli.py:459` | `--save-snapshot` uses `Path.write_text`. On Windows that writes CRLF, which differs from the LF rule for generated files. Code reading only; not run on Windows. | closed 2026-12-30: `output_file.write_file` writes the bytes, and never replaces another file unless told to |
 | CLI-14 | Low | `tests/test_cli.py:75-77`, `tests/test_cli.py:139-146`, `tests/test_audit_ai_reports.py:42-47` | Test gaps. No test checks the envelope on a usage error, the `cancelled` status for exit 5, bidi neutralisation in exports, or a lone surrogate in export. | open |
 | CLI-15 | Low | `cli.py:35-36` (`_Parser.error`) | Usage errors print one line with no usage block, so the help pointer is lost. | open |
 
