@@ -431,7 +431,8 @@ class ApiRef(Record):
 
 class CapabilityFeature(Record):
     """A capa capability that appeared or disappeared with the changed code. It contributes metadata and API gates; it is
-    never a rule condition by itself."""
+    never a rule condition by itself. `separation` compares the two functions of the pair, not the two builds: the
+    other build can have the capability in another function, and every text about it says so."""
     kind: Literal['capability'] = 'capability'
     included: bool
     rule_id: PlainLine256

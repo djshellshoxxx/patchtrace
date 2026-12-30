@@ -19,6 +19,7 @@ from ..gui.text import CLAIMS_NEUTRAL, VIEW_LIMIT, sanitize_text
 from . import gates
 from .contracts import (
     BytesFeature,
+    CapabilityFeature,
     CellResult,
     ImportFeature,
     MatrixRun,
@@ -244,6 +245,8 @@ def feature_rows(candidate: RuleCandidate) -> tuple[FeatureRow, ...]:
         older, newer = _hit_cells(feature) if isinstance(feature, BytesFeature) else _presence(feature.separation)
         if isinstance(feature, StringFeature):   # FLOSS does not list it: its bytes can still be in that file
             older, newer = ('Not listed' if cell == 'Absent' else cell for cell in (older, newer))
+        elif isinstance(feature, CapabilityFeature):   # compared in the pair's two functions: others can have it too
+            older, newer = ('Not matched in this function' if cell == 'Absent' else cell for cell in (older, newer))
         rows.append(FeatureRow(str(position), 'Included' if feature.included else 'Shown only', kind, text, older, newer,
                                source, where))
     return tuple(rows)

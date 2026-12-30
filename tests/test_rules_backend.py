@@ -1002,6 +1002,40 @@ def test_the_text_of_a_string_says_no_more_than_the_floss_lists_do(bench, engine
     assert set(panel) == {('Not listed', 'Present')} and set(plain) == {('not listed', 'present')}
 
 
+def also_in(world, side, places):
+    """The evidence set of `side` matching the `write file` rule in the functions at `places` as well."""
+    def change(evidence):
+        donor = world.evidence('capa', 'newer', evidence.run_id, evidence.cache_key, evidence.config_digest)
+        mine = next(c for c in donor.capabilities if c.rule_id == WRITES[0])
+        return holding(evidence, [*evidence.capabilities, *(mine.model_copy(update={
+            'address': rf.BASE + rva, 'location': mine.location.model_copy(update={
+                'artifact_sha256': evidence.artifact_sha256, 'function_id': f'rva:0x{rva:x}', 'rva': rva})})
+            for rva in places)])
+    return change
+
+
+@pytest.mark.parametrize(('older', 'newer'), [([0x1030], [0x1053]), ([0x1000], [])],
+                         ids=['also-in-an-unchanged-function', 'moved-from-main'])
+def test_the_text_of_a_capability_speaks_of_the_changed_function_only(world, engine, capsys, older, newer):
+    """The older build has the capability in another function: it is not said that only the newer build has it."""
+    world.accept('log')
+    world.store_tools(capa_older=also_in(world, 'older', older), capa_newer=also_in(world, 'newer', newer))
+    root, match = world.root, world.ids['log']
+    world.service.close()
+    _, text, _ = command(capsys, 'propose', root, '--match', match, '--confirm-material', '--direction', 'newer')
+    (ident,) = (line.split()[0] for line in text.splitlines() if ' (newer)' in line)
+    _, shown, _ = command(capsys, 'show', root, '--candidate', ident)
+    assert [line for line in shown.splitlines() if line.startswith('  [x] capability')] == [
+        f'  [x] capability {WRITES[0]} (newer-only in the changed function)']
+    with ProjectService.open(root) as service:
+        candidate = RuleStore(EnrichmentStore(service.store), service.root, service.project.id,
+                              service.project.revision).candidate(ident)
+    assert [(row.older, row.newer) for row in view_model.feature_rows(candidate) if row.kind == 'Capability'] == [
+        ('Not matched in this function', 'Present')]
+    assert [(row.older, row.newer) for row in view.feature_rows(candidate) if row.kind == 'capability'] == [
+        ('not matched in this function', 'present')]
+
+
 def test_a_new_capa_run_brings_back_what_a_row_without_coverage_could_not_say(world):
     """The advice of the note: a run from the cache reuses the old row, a new run stores its coverage."""
     world.accept('log')

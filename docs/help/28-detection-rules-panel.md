@@ -12,6 +12,8 @@ The panel has three tabs:
 
 In the features of a rule, `Not listed` for a string means that FLOSS does not list it as a static string, in that encoding, for that build. The file can still hold the same bytes, for example inside a longer string.
 
+`Not matched in this function` for a capability means that capa did not match it in the changed function of that build. The build can have the same capability in another function.
+
 Buttons: **Copy rule text** copies the exact text of the selected rule. **Open pair** goes to the changed function that the rule came from.
 
 The panel shows stored results. It does not propose, accept or test rules. Those steps belong to the command line:

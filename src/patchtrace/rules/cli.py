@@ -215,6 +215,7 @@ def _feature_line(f) -> str:
         what = f'import {f.dll}!{f.name if f.name is not None else "#" + str(f.ordinal)}'
     elif isinstance(f, CapabilityFeature):
         what = f'capability {f.rule_id}'
+        separation += ' in the changed function'   # of the two functions of the pair: others can have it too
     else:
         what = f.kind
     return f'  [{tick}] {what} ({separation})'

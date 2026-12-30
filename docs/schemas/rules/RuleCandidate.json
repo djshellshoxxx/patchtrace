@@ -193,7 +193,7 @@
     },
     "CapabilityFeature": {
       "additionalProperties": false,
-      "description": "A capa capability that appeared or disappeared with the changed code. It contributes metadata and API gates; it is\nnever a rule condition by itself.",
+      "description": "A capa capability that appeared or disappeared with the changed code. It contributes metadata and API gates; it is\nnever a rule condition by itself. `separation` compares the two functions of the pair, not the two builds: the\nother build can have the capability in another function, and every text about it says so.",
       "properties": {
         "api_gates": {
           "default": [],

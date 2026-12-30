@@ -131,6 +131,8 @@ def feature_row(feature) -> FeatureRow:
     older, newer = _presence(feature.separation)
     if isinstance(feature, StringFeature):   # FLOSS does not list it: its bytes can still be in that file
         older, newer = ('not listed' if cell == 'absent' else cell for cell in (older, newer))
+    elif isinstance(feature, CapabilityFeature):   # compared in the pair's two functions: others can have it too
+        older, newer = ('not matched in this function' if cell == 'absent' else cell for cell in (older, newer))
     return FeatureRow(feature.included, kind, clean(text), older, newer, where)
 
 

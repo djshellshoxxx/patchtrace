@@ -395,6 +395,11 @@ the rule still passes `sep` through its other parts. So no text says that only o
 and writes `newer-only in the FLOSS lists` (or `older-only`), the panel cell of the other build reads `Not listed`, and the
 caution of a rule of file-level strings says only that they can come from any part of the file.
 
+**What the text says of a capability.** The separation of a capability compares the two functions of the pair, not the two
+builds: the other build can match it in another function, unchanged or not. So `show` writes `newer-only in the changed
+function` (or `older-only`), and the panel cell of the other build reads `Not matched in this function`. The stored
+separation values are unchanged.
+
 **Why a channel was not read (December 25 UTC).** The notes of the stored evidence follow those of the proposal, as
 `slug:argument:...`; `live.note_sentence` prints both kinds.
 
