@@ -23,8 +23,8 @@ WINDOW_GROWTH_CAP = 128   # bytes: a window grown by context stops here (plan s7
 ALLOWED_WARNINGS = frozenset({'text_as_hex'})   # style note: the compile gate tolerates exactly this one
 BLOCKING = ('len', 'wild', 'uniq', 'sep', 'compile', 'secret')
 LABELS = {
-    'elig': 'Change reviewed as material', 'len': 'Long enough', 'wild': 'Not mostly wildcards',
-    'uniq': 'Appears in one place in its own build', 'sep': 'Does not appear in the other build',
+    'elig': 'Material change', 'len': 'Long enough', 'wild': 'Not mostly wildcards',
+    'uniq': 'Appears in one place in the code of its own build', 'sep': 'Does not match the other build',
     'compile': 'Compiles with YARA-X', 'secret': 'No secret-looking strings', 'dist': 'Builds share one toolchain'}
 TOOLCHAIN_FLAGS = ('toolchain-changed', 'packed', 'protected')
 
@@ -39,14 +39,17 @@ def passed(gate: Gate) -> bool:
 
 
 def eligibility(materiality: str, analyst_confirmed: bool) -> Gate:
-    """`pass` for a change reviewed as material; `waived` when only the analyst says so (the candidate is then
-    `unvetted`); `fail` otherwise, and then nothing is proposed."""
+    """`pass` for a change that the stored unified result classes as material, which is not a review by a person; `waived`
+    when only the analyst says so (the candidate is then `unvetted`); `fail` otherwise, and then nothing is proposed."""
+    classed = None if materiality == 'unknown' else f'classed it as {materiality}'
     if materiality == 'material':
-        return Gate(gate_id='elig', state='pass', measured='material', detail='Change reviewed as material')
+        return Gate(gate_id='elig', state='pass', measured='material',
+                    detail='classed as material by the unified comparison')
     if analyst_confirmed:
         return Gate(gate_id='elig', state='waived', measured='confirmed',
-                    detail='Not reviewed as material; confirmed by the analyst')
-    return Gate(gate_id='elig', state='fail', measured=materiality, detail=f'Change reviewed as {materiality}')
+                    detail='confirmed as material by the analyst' + (f'; the unified comparison {classed}' if classed else ''))
+    return Gate(gate_id='elig', state='fail', measured=materiality,
+                detail=f'the unified comparison {classed}' if classed else 'no current unified result settles it')
 
 
 def long_enough(literal: int, longest_run: int) -> Gate:
@@ -68,8 +71,8 @@ def one_place(source_hits: int | None) -> Gate:
     """The window is found exactly once in the build it came from (executable sections)."""
     if source_hits is None:
         return Gate(gate_id='uniq', state='unknown', detail='hits in its own build were not counted')
-    detail = {0: 'not found in its own build', 1: 'found once in its own build'}.get(
-        source_hits, f'found {source_hits} times in its own build')
+    where = 'in the executable sections of its own build'
+    detail = {0: f'not found {where}', 1: f'found once {where}'}.get(source_hits, f'found {source_hits} times {where}')
     return Gate(gate_id='uniq', state='pass' if source_hits == 1 else 'fail', measured=source_hits, detail=detail)
 
 
@@ -78,7 +81,8 @@ def absent_elsewhere(other_hits: int | None) -> Gate:
     which scans the finished rule)."""
     if other_hits is None:
         return Gate(gate_id='sep', state='unknown', detail='hits in the other build were not counted')
-    detail = 'not found in the other build' if other_hits == 0 else f'also found {other_hits} times in the other build'
+    where = 'in the executable sections of the other build'
+    detail = f'not found {where}' if other_hits == 0 else f'also found {other_hits} times {where}'
     return Gate(gate_id='sep', state='pass' if other_hits == 0 else 'fail', measured=other_hits, detail=detail)
 
 

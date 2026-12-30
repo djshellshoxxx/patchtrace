@@ -141,9 +141,9 @@ def warnings_for(version: RuleVersion, run: MatrixRun | None, engine_version: st
 def _change_line(version: RuleVersion, candidate: RuleCandidate, include_names: bool) -> str:
     source = version.source
     where = {name: f'0x{ref.rva:x}' for name, ref in (('older', source.older), ('newer', source.newer)) if ref}
-    review = 'reviewed as material' if not candidate.unvetted else 'not reviewed as material, confirmed by the analyst'
+    classed = 'confirmed as material by the analyst' if candidate.unvetted else 'classed as material by the unified comparison'
     names = 'function names included' if include_names else 'function names omitted'
-    return f'Source change: {_CHANGE[source.category].format(**where)}, {review}; {names}'
+    return f'Source change: {_CHANGE[source.category].format(**where)}, {classed}; {names}'
 
 
 def header_lines(version: RuleVersion, decision: RuleDecision, candidate: RuleCandidate, run: MatrixRun | None, *,

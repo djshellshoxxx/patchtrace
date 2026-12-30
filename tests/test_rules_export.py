@@ -73,7 +73,8 @@ def test_the_header_lines_say_what_the_plan_says(rule):
     assert lines[2] == '// Built by PatchTrace 0.1.0 with YARA-X 1.21.0 (BSD-3-Clause) and iced-x86 standin'
     assert lines[3] == f'// Project {PROJECT_ID}, analysis run run-1'
     assert re.fullmatch(r'// Older build sha256 [0-9a-f]{64}; newer build sha256 [0-9a-f]{64}', lines[4])
-    assert lines[5] == '// Source change: removed function at older RVA 0x104d, reviewed as material; function names omitted'
+    assert lines[5] == ('// Source change: removed function at older RVA 0x104d, classed as material by the unified comparison; '
+                        'function names omitted')
     assert lines[6] == f'// Accepted 2026-10-14T09:00:00+00:00. Tested {FINISHED}: 4 builds, 4 clean files, 0 unexpected matches, 0 not scanned'
     assert lines[7] == '// Advisory anchors given by the analyst and not checked by this rule: CVE-2026-0001 KB5034123'
     assert lines[8].startswith('// Origin: byte patterns copied from the analysed files') and 'licence' in lines[8]
@@ -94,7 +95,10 @@ def test_the_unknown_is_not_made_up(rule):
     assert plan.warnings == ('not-tested',) and '// Accepted 2026-10-14T09:00:00+00:00. Not tested' in plan.text
     unvetted = rule.candidate.model_copy(update={'unvetted': True})
     line = export.header_lines(rule.version, rule.decision, unvetted, None, include_names=False, basenames={})[5]
-    assert 'not reviewed as material, confirmed by the analyst' in line
+    assert line.endswith('0x104d, confirmed as material by the analyst; function names omitted')
+    for candidate in (rule.candidate, unvetted):   # neither is a review of the class by a person
+        assert 'reviewed as material' not in export.header_lines(
+            rule.version, rule.decision, candidate, None, include_names=False, basenames={})[5]
 
 
 def test_names_are_written_only_when_asked_for(bench, tmp_path):
@@ -102,7 +106,8 @@ def test_names_are_written_only_when_asked_for(bench, tmp_path):
     assert 'TermProc' not in named.build().text and 'TermProc' not in named.version.rule_text
     asked = named.build(include_names=True)
     assert re.search(r'function_older\s+= "0x104d TermProc"', asked.text)
-    assert '// Source change: removed function at older RVA 0x104d, reviewed as material; function names included' in asked.text
+    assert ('// Source change: removed function at older RVA 0x104d, classed as material by the unified comparison; '
+            'function names included') in asked.text
 
 
 @pytest.mark.parametrize('failed', ['sep', 'compile', 'secret'], ids=['sep', 'compile', 'secret'])

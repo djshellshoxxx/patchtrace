@@ -147,15 +147,18 @@ class CapaWorld:
     raw: Mapping[str, bytes]
 
 
-def capa_world(bench: Bench) -> CapaWorld:
+def capa_world(bench: Bench, *, cut: str | None = None) -> CapaWorld:
     """The capa delta of the `capa-api` pair with the function pairing a Ghidriff run would give: `env` added, `log`
-    modified, `term` removed, `main` modified, `host`, `dyn` and `xor` unchanged."""
+    modified, `term` removed, `main` modified, `host`, `dyn` and `xor` unchanged. `cut` names a side whose evidence
+    says that it was cut at a limit."""
     sets, raw = {}, {}
     for side in SIDES:
         build = bench.build('capa-api', side)
         raw[side] = golden(f'capa/capa-api-{side}.json')
         sets[side] = capa.parse(raw[side], capa.ParseContext(f'run-{side}', side, build.copy, 'c' * 64, 'd' * 64,
                                                              build.pe_map, DEFAULT_LIMITS['capa']))
+        if side == cut:
+            sets[side] = sets[side].model_copy(update={'truncated': True})
     manifest = ToolManifest(engine='capa', version='9.4.0', executable_sha256='e' * 64, license='Apache-2.0',
                             rules_source='embedded', supported=True)
     pairing = FunctionPairing.from_project(
@@ -170,14 +173,20 @@ def capa_world(bench: Bench) -> CapaWorld:
     return CapaWorld(result, sets, raw)
 
 
-def floss_delta(bench: Bench) -> ToolDelta:
-    """The FLOSS static-string delta of the `floss-static` pair (one string added, one removed, the rest unchanged)."""
+def floss_sets(bench: Bench) -> dict[str, ToolEvidenceSet]:
+    """The FLOSS static strings of the two `floss-static` builds."""
     sets = {}
     for side in SIDES:
         build = bench.build('floss-static', side)
         ctx = floss.ParseContext(f'r-{side}', side, build.copy, 'c' * 64, 'd' * 64, build.pe_map, build.reader,
                                  DEFAULT_LIMITS['floss'], False)
         sets[side] = floss.parse(golden(f'floss/floss-static-{side}.static.json'), ctx)
+    return sets
+
+
+def floss_delta(bench: Bench, sets: Mapping[str, ToolEvidenceSet] | None = None) -> ToolDelta:
+    """The FLOSS static-string delta of the `floss-static` pair (one string added, one removed, the rest unchanged)."""
+    sets = sets or floss_sets(bench)
     manifest = ToolManifest(engine='floss', version='3.1.1', executable_sha256='e' * 64, license='Apache-2.0',
                             rules_source='embedded', supported=True)
     return delta.compute(_run('floss', sets['older'], manifest, 'context'), sets['older'],

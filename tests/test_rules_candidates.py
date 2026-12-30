@@ -47,6 +47,7 @@ from patchtrace.rules.ports import (
     ImportTable,
     StringObservation,
 )
+from patchtrace.rules.window import WindowSet
 
 ROOT = Path(__file__).resolve().parents[1]
 KERNEL32 = 'KERNEL32.dll'
@@ -230,6 +231,11 @@ def test_unreferenced_delta_imports_are_capped_but_referenced_ones_survive():
     built = ft.import_features(table(), newer, keep)
     assert len(built.features) == ft.OFFERED_IMPORTS + 1 and built.notes == ('imports-not-offered:4',)
     assert 'Fn020' in {f.name for f in built.features}
+    # Only the static tables are compared, and the note must not claim more.
+    assert cd.note_sentence('imports-not-offered:1') == \
+        '1 more import differs between the static import tables and is not listed'
+    assert cd.note_sentence('imports-not-offered:3') == \
+        '3 more imports differ between the static import tables and are not listed'
 
 
 def test_ordinal_and_invalid_imports():
@@ -370,6 +376,17 @@ def test_gate_elig():
     waived = g.eligibility('review', True)
     assert (waived.state, waived.measured) == ('waived', 'confirmed')
     assert g.eligibility('review', False).state == 'fail' and g.eligibility('unknown', False).measured == 'unknown'
+
+
+@pytest.mark.parametrize('materiality,confirmed,text', [
+    ('material', False, 'Material change: classed as material by the unified comparison'),
+    ('material', True, 'Material change: classed as material by the unified comparison'),
+    ('unknown', True, 'Material change: confirmed as material by the analyst'),
+    ('cosmetic', True, 'Material change: confirmed as material by the analyst; the unified comparison classed it as cosmetic'),
+    ('review', False, 'Material change: the unified comparison classed it as review'),
+    ('unknown', False, 'Material change: no current unified result settles it')])
+def test_gate_elig_says_who_calls_the_change_material(materiality, confirmed, text):
+    assert g.sentence(g.eligibility(materiality, confirmed)) == text
 
 
 def gate(gate_id: str, state: str) -> g.Gate:
@@ -541,7 +558,84 @@ def test_floss_only_static_ascii_and_wide_strings_are_offered(bench):
     for name, variant in variants.items():
         found = td.FlossStrings(delta.model_copy(update={'strings': (variant,)}), readers).strings(
             rf.strings_pair(bench)).items
-        assert bool(found) == (name == 'static-and-language'), name
+        # which place has which encoding is not in the delta, so the bytes say it: this one is ASCII
+        offered = name in ('static-and-language', 'mixed')
+        assert [(o.encoding, bool(o.data)) for o in found] == ([('ascii', True)] if offered else []), name
+
+
+class Holds:
+    """The reader of a build that also holds `extra` (offset -> bytes)."""
+
+    def __init__(self, reader, extra):
+        self.sha256, self._reader, self._extra = reader.sha256, reader, extra
+
+    def read(self, offset, length, *, clip=True):
+        if offset in self._extra:
+            return self._extra[offset][:length]
+        return self._reader.read(offset, length, clip=clip)
+
+
+WIDE_AT = 10**6
+CODEC = {'UTF-16LE': 'utf-16-le', 'wide': 'utf-16-le'}
+
+
+def in_forms(bench, older, newer, *, text=ADDED, cut=None, secret=None):
+    """(delta, evidence sets, readers) where each build has the one string `text`, at these places:
+    (encoding, type, offset)."""
+    sets, readers = rf.floss_sets(bench), {}
+    for side, places in (('older', older), ('newer', newer)):
+        sample = next(s for s in sets[side].strings if s.type == 'static')
+        link = sample.source_location
+        extra = {at: text.encode(CODEC.get(encoding, 'ascii')) for encoding, _, at in places}
+        strings = tuple(sample.model_copy(update={
+            'value_hash': sha(text), 'length': len(text), 'display_value': text[:200], 'encoding': encoding,
+            'type': kind, 'secret_kind': secret,
+            'source_location': link.model_copy(update={'file_offset': at})}) for encoding, kind, at in places)
+        sets[side] = sets[side].model_copy(update={
+            'strings': strings, 'counts': {'strings': len(strings)}, 'truncated': side == cut})
+        readers[side] = Holds(bench.build('floss-static', side).reader, extra)
+    return rf.floss_delta(bench, sets), sets, readers
+
+
+ASCII, WIDE = ('ASCII', 'static', 64), ('UTF-16LE', 'static', WIDE_AT)
+
+
+@pytest.mark.parametrize('older,newer,offered', [
+    ((), (ASCII, WIDE), [('newer', 'ascii', 64), ('newer', 'wide', WIDE_AT)]),
+    ((ASCII, WIDE), (), [('older', 'ascii', 64), ('older', 'wide', WIDE_AT)]),
+    ((), (ASCII, ('UTF-8', 'language', 64)), [('newer', 'ascii', 64)]),
+    ((), (WIDE, ('ASCII', 'stack', None)), [('newer', 'wide', WIDE_AT)]),
+    ((ASCII,), (ASCII, WIDE), [('newer', 'wide', WIDE_AT)]),
+    ((ASCII,), (WIDE,), [('older', 'ascii', 64), ('newer', 'wide', WIDE_AT)]),
+    ((('UTF-8', 'language', 64),), (ASCII,), []), ((('ASCII', 'stack', None),), (ASCII,), []),
+    ((), (*(('ASCII', 'static', 64 + 4 * i) for i in range(17)), WIDE),
+     [('newer', 'ascii', 64), ('newer', 'wide', WIDE_AT)])],
+    ids=['two-encodings', 'two-encodings-older', 'also-language', 'also-stack', 'one-more-encoding',
+         'another-encoding', 'language-there', 'stack-there', 'seventeen-places'])
+def test_floss_offers_each_encoding_that_only_one_build_has(bench, older, newer, offered):
+    """FLOSS lists one string per place: the same text can be there as ASCII and as UTF-16LE."""
+    delta, sets, readers = in_forms(bench, older, newer)
+    channel = td.FlossStrings(delta, readers, evidence=sets).strings(rf.strings_pair(bench))
+    assert channel.coverage == rf.COMPLETE
+    assert [(o.side, o.encoding, o.offset) for o in channel.items] == offered
+    assert all(o.separation == f'{o.side}-only' and o.value_sha256 == sha(ADDED) for o in channel.items)
+    assert all(o.data == ADDED.encode(CODEC.get(o.encoding, 'ascii')) for o in channel.items)
+
+
+def test_floss_another_encoding_beside_a_build_that_was_cut_is_unknown(bench):
+    delta, sets, readers = in_forms(bench, (ASCII,), (ASCII, WIDE), cut='older')
+    channel = td.FlossStrings(delta, readers, evidence=sets).strings(rf.strings_pair(bench))
+    assert [(o.encoding, o.separation) for o in channel.items] == [('wide', 'unknown')]
+    assert channel.coverage == PARTLY['older']
+
+
+@pytest.mark.parametrize('text,secret,note', [
+    ('x' * 300, None, 'string-size:1'), (ADDED, 'aws-access-key', 'string-secret:1')],
+    ids=['too-long', 'secret'])
+def test_a_string_that_is_left_out_in_two_encodings_is_one_string(bench, text, secret, note):
+    delta, sets, readers = in_forms(bench, (), (ASCII, WIDE), text=text, secret=secret)
+    channel = td.FlossStrings(delta, readers, evidence=sets).strings(rf.strings_pair(bench))
+    assert ft.string_features(channel.items) == ft.Built((), (note,))
 
 
 def test_floss_indeterminate_strings_are_unknown_not_added(bench):
@@ -571,6 +665,43 @@ def test_floss_channel_states_and_refusals(bench):
     with pytest.raises(RuleError) as stale:
         td.FlossStrings(delta, readers).strings(other)
     assert stale.value.code == 'PT-RULE-STALE'
+
+
+PARTLY = {'older': Coverage('partial', 'complete'), 'newer': Coverage('complete', 'partial')}
+
+
+@pytest.mark.parametrize('cut', rf.SIDES)
+def test_floss_strings_of_a_build_that_were_cut_are_partial_and_the_other_build_says_nothing_about_them(bench, cut):
+    """The tool stopped at a limit: what the other build has may be beyond the cut."""
+    older, newer = rf.floss_sets(bench).values()
+    sets = {'older': older, 'newer': newer}
+    sets[cut] = sets[cut].model_copy(update={'truncated': True, 'truncated_types': ('static',)})
+    delta = rf.floss_delta(bench, sets)
+    readers = {side: bench.build('floss-static', side).reader for side in rf.SIDES}
+    channel = td.FlossStrings(delta, readers, evidence=sets).strings(rf.strings_pair(bench))
+    assert channel.coverage == PARTLY[cut]
+    other = 'newer' if cut == 'older' else 'older'
+    assert {o.side: o.separation for o in channel.items} == {other: 'unknown', cut: f'{cut}-only'}
+    # without the sets nobody can say which build was cut
+    assert td.FlossStrings(delta, readers).strings(rf.strings_pair(bench)).coverage == Coverage('partial', 'partial')
+
+
+def test_a_floss_delta_that_was_cut_after_its_last_change_is_partial_for_both_builds(bench):
+    sets = rf.floss_sets(bench)
+    delta = rf.floss_delta(bench).model_copy(update={'truncated': True})   # neither set was cut: the list of changes was
+    readers = {side: bench.build('floss-static', side).reader for side in rf.SIDES}
+    channel = td.FlossStrings(delta, readers, evidence=sets).strings(rf.strings_pair(bench))
+    assert channel.coverage == Coverage('partial', 'partial') and len(channel.items) == 2
+
+
+def test_a_floss_delta_and_a_set_that_were_both_cut_are_partial_for_both_builds(bench, monkeypatch):
+    sets = rf.floss_sets(bench)
+    sets['older'] = sets['older'].model_copy(update={'truncated': True})
+    delta = rf.floss_delta(bench, sets)
+    monkeypatch.setattr(td, 'MAX_STRING_CHANGES', len(delta.strings))   # as many changes as the delta may hold
+    readers = {side: bench.build('floss-static', side).reader for side in rf.SIDES}
+    channel = td.FlossStrings(delta, readers, evidence=sets).strings(rf.strings_pair(bench))
+    assert channel.coverage == Coverage('partial', 'partial')
 
 
 # --- adapter: capa capabilities --------------------------------------------------------------------------------------
@@ -633,6 +764,53 @@ def test_capa_channel_states_and_refusals(bench):
     with pytest.raises(RuleError) as stale:
         source.capabilities(rf.strings_pair(bench))
     assert stale.value.code == 'PT-RULE-STALE'
+
+
+@pytest.mark.parametrize('cut', rf.SIDES)
+def test_capa_matches_of_a_build_that_were_cut_are_partial(bench, cut):
+    world = rf.capa_world(bench, cut=cut)
+    pair = rf.capa_pair(bench, 'log')
+    channel = td.CapaCapabilities(world.delta, evidence=world.evidence).capabilities(pair)
+    assert channel.coverage == PARTLY[cut]
+    # the capability of the newer function may be beyond the cut in the older build: it is not called introduced
+    assert [c.rule_id for c in channel.items] == ([] if cut == 'older' else ['write file on Windows'])
+    assert td.CapaCapabilities(world.delta).capabilities(pair).coverage == Coverage('partial', 'partial')
+
+
+def test_without_the_evidence_sets_no_capability_is_called_new_in_a_function_that_both_builds_have(bench):
+    """Only the sets say which functions capa evaluated, and where else a rule matched than it shows."""
+    world = rf.capa_world(bench)
+    source = td.CapaCapabilities(world.delta)
+    log, env = (source.capabilities(rf.capa_pair(bench, name)) for name in ('log', 'env'))
+    assert log.items == () and log.coverage == Coverage('partial', 'partial')
+    rule = 'query environment variable'
+    assert [c.rule_id for c in env.items] == [rule] and env.coverage == PARTLY['newer']
+    assert td.CapaCapabilities(world.delta, evidence=world.evidence).unread(rf.capa_pair(bench, 'log')) == {}
+
+    def elsewhere(change):   # 17 places, and the 16 that are shown are not in the function of the pair
+        if change.rule_id != rule:
+            return change
+        link = change.newer[0].model_copy(update={'function_id': 'rva:0x100'})
+        return change.model_copy(update={'newer_matches': 17, 'newer': (link,) * 16})
+    cut = world.delta.model_copy(update={'capabilities': tuple(map(elsewhere, world.delta.capabilities))})
+    env = rf.capa_pair(bench, 'env')
+    unknown = td.CapaCapabilities(cut).capabilities(env)
+    assert unknown.items == () and unknown.coverage == PARTLY['newer']
+    known = td.CapaCapabilities(cut, evidence=world.evidence).capabilities(env)
+    assert len(known.items) == 1 and known.coverage == rf.COMPLETE
+
+
+def test_the_evidence_sets_of_other_builds_are_refused(bench):
+    world, strings = rf.capa_world(bench), rf.floss_sets(bench)
+
+    def swapped(sets):
+        return {'older': sets['newer'], 'newer': sets['older']}
+    capabilities = td.CapaCapabilities(world.delta, evidence=swapped(world.evidence)).capabilities
+    texts = td.FlossStrings(rf.floss_delta(bench), {}, evidence=swapped(strings)).strings
+    for ask, pair in ((capabilities, rf.capa_pair(bench, 'log')), (texts, rf.strings_pair(bench))):
+        with pytest.raises(RuleError) as stale:
+            ask(pair)
+        assert (stale.value.code, stale.value.reason) == ('PT-RULE-STALE', 'artifact-moved')
 
 
 @pytest.mark.parametrize('spelling,expected', [
@@ -777,6 +955,9 @@ def test_a_change_that_is_not_material_proposes_nothing_unless_the_analyst_confi
             cd.propose(rf.strings_pair(bench, materiality=materiality), cd.Sources(strings=source),
                        check=check_for(bench, 'floss-static'))
         assert (caught.value.code, caught.value.reason) == ('PT-RULE-INPUT', 'not-material')
+        assert 'reviewed as' not in caught.value.message and caught.value.message.endswith(
+            '; confirm that it is material to propose rules')
+        assert (materiality in caught.value.message) == (materiality != 'unknown')
     confirmed = cd.propose(rf.strings_pair(bench, materiality='review', confirmed=True), cd.Sources(strings=source),
                            check=check_for(bench, 'floss-static'))
     assert confirmed.candidates and all(c.unvetted for c in confirmed.candidates)
@@ -788,7 +969,42 @@ def test_missing_channels_are_reported_as_unavailable_never_as_empty(bench, engi
                         check=check_for(bench, 'capa-api'))
     assert result.candidates == () and [r.reason for r in result.rejected] == ['no-feature']
     assert all(c.coverage == rf.UNAVAILABLE for c in result.coverage)
-    assert result.first_failure() == 'No feature separates the older build'
+    assert result.first_failure() == ('No feature that can make a rule was found for the older build in the evidence '
+                                      'that could be read')
+
+
+EMPTY = ImportTable(())
+
+
+@pytest.mark.parametrize('source', [
+    {'strings': rf.FakeStrings(coverage=Coverage('partial', 'complete'))},
+    {'strings': rf.FakeStrings(coverage=Coverage('complete', 'partial'))},
+    {'capabilities': rf.FakeCapabilities(coverage=rf.UNAVAILABLE)},
+    {'imports': rf.FakeImports(EMPTY, None)}, {'bytes': None}, {}], ids=[
+        'strings-of-the-build-cut', 'strings-of-the-other-build-cut', 'no-capabilities', 'no-import-table', 'no-bytes',
+        'all-read'])
+def test_no_feature_is_only_said_of_what_was_read(bench, source):
+    class NoWindows:
+        def windows(self, pair, direction):
+            return WindowSet((), (), frozenset(), ('iced-x86', 'standin'))
+    whole = {'strings': rf.FakeStrings(), 'capabilities': rf.FakeCapabilities(), 'imports': rf.FakeImports(EMPTY, EMPTY),
+             'bytes': NoWindows()}
+    result = cd.propose(rf.capa_pair(bench, 'term'), cd.Sources(**{**whole, **source}), check=lambda *a: None)
+    text = 'No feature that can make a rule was found for the older build'
+    assert result.first_failure() == text + (' in the evidence that could be read' if source else '')
+
+
+@pytest.mark.parametrize('channel,coverage,text', [
+    ('strings', ('complete', 'complete'), None),
+    ('strings', ('unavailable', 'unavailable'), 'Strings were not compared; differences in them are unknown'),
+    ('capabilities', ('unavailable', 'unavailable'), 'Capabilities were not compared; differences in them are unknown'),
+    ('imports', ('unavailable', 'complete'), 'Imports of the older build could not be read; differences in them are unknown'),
+    ('strings', ('complete', 'partial'), 'Strings of the newer build were read in part; there may be more'),
+    ('strings', ('partial', 'partial'), 'Strings of both builds were read in part; there may be more'),
+    ('bytes', ('complete', 'unavailable'), None)],   # a build without the function has no bytes of it to read
+    ids=['complete', 'no-strings', 'no-capabilities', 'one-table', 'cut', 'both-cut', 'bytes'])
+def test_a_channel_that_was_not_read_in_full_says_so(channel, coverage, text):
+    assert cd.coverage_sentence(cd.ChannelCoverage(channel, Coverage(*coverage))) == text
 
 
 def candidate_for(bench, observations, **kw):
@@ -896,7 +1112,7 @@ def test_a_failed_blocking_gate_keeps_the_rule_out_and_says_which(bench, engine)
     assert result.candidates == ()
     (rejection,) = result.rejected
     assert (rejection.reason, rejection.gate.gate_id, rejection.gate.state) == ('gate', 'sep', 'fail')
-    assert result.first_failure() == 'Does not appear in the other build: does not match its own build'
+    assert result.first_failure() == 'Does not match the other build: does not match its own build'
 
 
 def test_a_build_that_could_not_be_scanned_is_not_offered_as_separated(bench, engine):
@@ -1012,3 +1228,8 @@ def test_no_qt_in_the_rules_package():
         if path.name == 'qt_panel.py':  # the one Qt module of the package: the Rules dock's widgets
             continue
         assert not {m for m in imported_modules(path) if m.startswith(('PySide', 'shiboken'))}, path.name
+
+
+def test_a_window_says_that_only_the_code_of_the_other_build_was_counted():
+    assert g.absent_elsewhere(0).detail == 'not found in the executable sections of the other build'
+    assert g.absent_elsewhere(2).detail == 'also found 2 times in the executable sections of the other build'

@@ -107,7 +107,7 @@ Gates (`gate_id`, state `pass fail unknown waived`):
 
 | Gate | Rule | Measured value shown |
 |---|---|---|
-| `elig` | accepted review, material verdict or confirmed | verdict and review |
+| `elig` | accepted review, and a change that the stored unified result classes as material or that the analyst confirmed as material | who calls it material: `material` or `confirmed` |
 | `len` | literal (unmasked) bytes >= 16 and longest literal run >= 6 | literal bytes, longest run |
 | `wild` | wildcards <= 40 % of window bytes | ratio |
 | `uniq` | exactly one hit in the source build; grow to <= 128 B otherwise reject | hit count |
@@ -176,7 +176,7 @@ Export header (exact lines; no paths or user names; names only with `--include-n
 // Built by PatchTrace <ver> with YARA-X 1.21.0 (BSD-3-Clause) and iced-x86 1.21.0 (MIT)
 // Project <project id>, analysis run <run id>
 // Older build <basename> sha256 <64 hex>; newer build <basename> sha256 <64 hex>
-// Source change: removed function at older RVA 0x104d, reviewed as material; function names omitted
+// Source change: removed function at older RVA 0x104d, classed as material by the unified comparison; function names omitted
 // Accepted <UTC>. Tested <UTC>: 4 builds, 12 clean files, 0 unexpected matches, 0 not scanned (or "Not tested")
 // Advisory anchors given by the analyst and not checked by this rule: CVE-YYYY-NNNN KBNNNNNNN CWE-NNN
 // Origin: byte patterns copied from the analysed files on the analyst's computer. If those files are third-party software, check its licence before sharing this rule or committing it to a repository.
@@ -355,10 +355,10 @@ regular file or not readable ends with that file's base name, printable and boun
 
 ### What the panel says about the feature and about a stored grid (December 24 UTC)
 
-**No proposals yet.** While `rules.cli.BACKEND` is `None`, `rules propose` refuses every pair. The panel (idle state), help pages
-28 and 71 and the CLI reference say `This version cannot propose rules yet`, and do not name the command as a way to start.
-A project whose rows were not read yet gets that sentence only: it may hold rules. The code that sets `BACKEND` changes these
-texts in the same slice.
+**An empty project.** Since December 25 `rules propose` reads the evidence of a pair (`rules/live.py`, section 12 of the
+integration plan), so the idle panel names the command and what it needs: an accepted changed-function pair and a project that no
+window has open. Until then the panel, help pages 28 and 71 and the CLI reference said that the release could not do it. A
+project whose rows were not read yet gets only `The stored rules of this project were not read yet`: it may hold rules.
 
 **A grid of another engine version (R-16).** When the run that the grid shows was made with another engine version, grammar or
 worker contract than this release has, the panel is `stale` with that reason, and so is the test state of every version whose
@@ -378,9 +378,57 @@ as a sentence and gives the notes and the `coverage` of every channel in its JSO
 parts are not joined by adjacency or otherwise. `PeTables.function_parts` follows the chains. When it finds a part outside the
 bytes that were read, or any chain of the build that it cannot follow (no such entry, a loop, more than 32 steps, no unwind
 data), the `bytes` channel of that build is `partial`, the note is `function-bytes-partial`, and a direction without a feature
-reads `No feature was found for the older build, but the bytes that were read may not be the whole function` instead of `No
-feature separates the older build`. A window from the part that was read is as good as any other: it is checked against both
-builds.
+reads `No feature was found for the older build, but the bytes that were read may not be the whole function`. A window from the
+part that was read is as good as any other: it is checked against both builds.
+
+**What "no feature" means.** Differences that cannot make a rule on their own (an import that nothing in the change points at,
+a string that is too short) are offers, so the sentence is `No feature that can make a rule was found for the older build`. It
+ends in `in the evidence that could be read` unless strings, capabilities and imports are `complete` for both builds and the
+byte search of that direction had its bytes and came to its end. The text of the command names each of those three channels
+that is not complete (`Strings were not compared; differences in them are unknown`, `Strings of the newer build were read in
+part; there may be more`) and each direction that has a refusal. A rule whose condition holds nothing but file-level strings
+is printed with `Not tied to the changed function`, also when a capability of the function is in its metadata.
+
+**What the text says of a string.** The separation of a string compares the FLOSS lists of static strings in one encoding, not
+the bytes of the two files: the other file can hold the text in another encoding, or the same bytes inside a longer string, and
+the rule still passes `sep` through its other parts. So no text says that only one file has a string. `show` names the encoding
+and writes `newer-only in the FLOSS lists` (or `older-only`), the panel cell of the other build reads `Not listed`, and the
+caution of a rule of file-level strings says only that they can come from any part of the file.
+
+**What the text says of a byte pattern.** A pattern is counted in the executable sections of each build, which is also the scope
+of the rule condition. Another section of a file can hold the same bytes (an embedded file in the resources). So `show` writes
+`newer-only in the executable sections` (or `older-only`), the panel cells read `1 in code` and `0 in code` (`Not found in code`
+when nothing was counted), the `uniq` check is `Appears in one place in the code of its own build` with
+`found once in the executable sections of its own build`, and the `sep` check is `Does not match the other build`: it says what
+the finished rule does, not what the other file holds.
+
+**What the text says of an import.** Only the static import table of each build is read (`PeImports`): delay-load, bound and
+runtime-resolved imports are not. So `show` writes `newer-only in the static import table` (or `older-only`) and the panel cell
+of the other build reads `Not in the static import table`. The stored separation values are unchanged.
+Imports are compared by DLL plus name or ordinal, so a function imported by ordinal in one build and by name in the other is two
+imports here; the help pages say so.
+
+**What the text says of a capability.** The separation of a capability compares the two functions of the pair, not the two
+builds: the other build can match it in another function, unchanged or not. So `show` writes `newer-only in the changed
+function` (or `older-only`), and the panel cell of the other build reads `Not matched in this function`. The stored
+separation values are unchanged.
+
+**Why a channel was not read (December 25 UTC).** The notes of the stored evidence follow those of the proposal, as
+`slug:argument:...`; `live.note_sentence` prints both kinds.
+
+| Note | Meaning |
+|---|---|
+| `tool-missing:<engine>:<older, newer or both>` | the project has no produced run of that engine for the build |
+| `tool-refused:<engine>:<side>:<reason>` | a stored run or its evidence exists and was not admitted |
+| `tool-other-base:<engine>:<side>` | the evidence names another image base than the file |
+| `tool-cut:<engine>:<side>` | the evidence was cut at a limit: `partial`, and for Detect It Easy only what the list has counts |
+| `tool-not-comparable:<engine>` | the two runs had different versions, rules or options |
+| `capa-document:<side>` | the raw capa document is gone, changed or not readable: its capabilities have no API gate |
+| `capa-library-function:<side>`, `capa-function-not-recovered:<side>` | capa skipped the function of the pair as library code, or does not list it as evaluated: `partial`, and no capability of the other build is called new or gone for this pair |
+| `capa-no-coverage:<side>` | the row was stored before capa's coverage was, so nobody knows which functions were evaluated: capabilities are `unavailable`, as `intel-tools pairs` refuses them. A run from the cache reuses the row, so the note names `intel-tools run --no-cache` |
+| `raw-pairs-unknown` | the preserved raw diff gave no unchanged pairs: the capabilities of both builds are `partial` |
+| `unified-stale`, `unified-unusable:<reason>` | a stored unified result exists and did not decide the materiality; `pointer-unreadable`: a row of it is damaged or of a later version |
+| `no-decoder` | iced-x86 is not there or does not load: no byte pattern was tried |
 
 **The attempts of the byte search.** One direction counts the hits of at most 32 windows. The changed ranges share them, the
 one with the most literal bytes first: each gets an even share of what is left, at least 4, and what remains after that round

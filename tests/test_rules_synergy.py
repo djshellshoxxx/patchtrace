@@ -304,7 +304,9 @@ def test_what_the_byte_search_left_out_is_a_note_and_no_statement_about_the_func
     counted = cd.propose(pair, cd.Sources(bytes=Says(unsearched=3, unnamed_calls=1)), check=lambda *a: None)
     # both directions added up
     assert counted.notes == ('pin-name-unusable:2', 'window-search-limit:6')
-    assert counted.first_failure() == 'No feature separates the older build'
+    # strings, capabilities and imports were not read, and the byte search stopped at its limit
+    assert counted.first_failure() == ('No feature that can make a rule was found for the older build in the '
+                                       'evidence that could be read')
     assert {c.channel: c.coverage for c in counted.coverage}['bytes'] == cd.Coverage('complete', 'complete')
 
 

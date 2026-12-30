@@ -492,7 +492,7 @@ Detection rules: probe, propose, show, decide, test, export, history.
 | Verb | Flags |
 |---|---|
 | `rules probe` | `--json` |
-| `rules propose` | `project` (required), `--json`, `--match` (required), `--direction` (`older`, `newer`, `both`), `--confirm-material`. This version cannot propose rules yet: the verb always exits 2 |
+| `rules propose` | `project` (required), `--json`, `--match` (required), `--direction` (`older`, `newer`, `both`), `--confirm-material` |
 | `rules show` | `project` (required), `--json`, `--candidate`, `--version` |
 | `rules decide` | `project` (required), `--json`, `--candidate` (required), `--accept`, `--reject`, `--defer`, `--archive`, `--label`, `--cve`, `--kb`, `--cwe`, `--note` |
 | `rules test` | `project` (required), `--json`, `--version` (required), `--series`, `--extra`, `--clean-dir`, `--expect`, `--timeout` |

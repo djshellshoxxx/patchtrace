@@ -19,6 +19,7 @@ from ..gui.text import CLAIMS_NEUTRAL, VIEW_LIMIT, sanitize_text
 from . import gates
 from .contracts import (
     BytesFeature,
+    CapabilityFeature,
     CellResult,
     ImportFeature,
     MatrixRun,
@@ -39,10 +40,9 @@ CLIPBOARD_LIMIT = 16 * 1024       # exact rule text is copied only if it fits; i
 OVERSIZE = 'Rule text exceeds the clipboard limit. Use Export.'
 FOOTER = ('A match means the file contains this pattern. It does not show whether the file is affected by a flaw. '
           'No match does not show that it is unaffected. Counts are raw numbers, not scores.')
-# True while `rules.cli.BACKEND` is None. Whoever sets it rewrites these and the help pages (a test says so).
-NO_PROPOSALS = 'This version cannot propose rules yet.'
-IDLE_HINT = (f'{NO_PROPOSALS} Until it can, the patchtrace rules command has nothing to decide, test or '
-             'export here.')
+NOT_READ_HINT = 'The stored rules of this project were not read yet.'
+# The command needs the project for itself: the window that has it open holds its lock.
+IDLE_HINT = 'Accept a changed-function pair, close the project, then run patchtrace rules propose for that pair.'
 READ_ERRORS = (RuleError, EnrichmentError, sqlite3.Error, OSError)
 
 ACTION_WORDS = {'accept': 'Accepted', 'reject': 'Rejected', 'defer': 'Deferred', 'archive': 'Archived'}
@@ -232,10 +232,13 @@ def _presence(separation: str) -> tuple[str, str]:
 
 
 def _hit_cells(feature) -> tuple[str, str]:
+    """The cells of a byte pattern: it is counted in the executable sections only."""
     own, other = feature.source_hits, feature.other_hits
     if own is None or other is None:
-        return _presence(feature.separation)
-    return (str(own), str(other)) if feature.side == 'older' else (str(other), str(own))
+        older, newer = ('Not found in code' if cell == 'Absent' else cell for cell in _presence(feature.separation))
+        return older, newer
+    older, newer = (own, other) if feature.side == 'older' else (other, own)
+    return f'{older} in code', f'{newer} in code'
 
 
 def feature_rows(candidate: RuleCandidate) -> tuple[FeatureRow, ...]:
@@ -243,6 +246,12 @@ def feature_rows(candidate: RuleCandidate) -> tuple[FeatureRow, ...]:
     for position, feature in enumerate(candidate.features):
         kind, text, source, where = _feature_parts(feature)
         older, newer = _hit_cells(feature) if isinstance(feature, BytesFeature) else _presence(feature.separation)
+        if isinstance(feature, StringFeature):   # FLOSS does not list it: its bytes can still be in that file
+            older, newer = ('Not listed' if cell == 'Absent' else cell for cell in (older, newer))
+        elif isinstance(feature, ImportFeature):   # delay-load and runtime-resolved imports are not read
+            older, newer = ('Not in the static import table' if cell == 'Absent' else cell for cell in (older, newer))
+        elif isinstance(feature, CapabilityFeature):   # compared in the pair's two functions: others can have it too
+            older, newer = ('Not matched in this function' if cell == 'Absent' else cell for cell in (older, newer))
         rows.append(FeatureRow(str(position), 'Included' if feature.included else 'Shown only', kind, text, older, newer,
                                source, where))
     return tuple(rows)
@@ -395,8 +404,8 @@ def conditions(stored: Stored | None, key, *, error: tuple[str, str] | None = No
     if error is not None:
         return {'error': {'code': error[0], 'message': error[1]}}
     if stored is None:
-        # not read yet: the project may hold rules, so only what is true of the release is said
-        return {'loading': {'noun': 'stored rules'}} if loading else {'idle': {'hint': NO_PROPOSALS}}
+        # not read yet: the project may hold rules, so nothing is said about them
+        return {'loading': {'noun': 'stored rules'}} if loading else {'idle': {'hint': NOT_READ_HINT}}
     found: dict[str, Mapping[str, object]] = {}
     if stored.empty and not stored.skipped:
         return {'idle': {'hint': IDLE_HINT}}

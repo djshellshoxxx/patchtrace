@@ -342,6 +342,8 @@ class CallPin(Record):
 
 
 class BytesFeature(Record):
+    """A masked code window of one build. ``source_hits``, ``other_hits`` and ``separation`` count the pattern in the
+    executable sections of each build only: another section of the other file can still hold the same bytes."""
     kind: Literal['bytes'] = 'bytes'
     included: bool
     side: Side
@@ -382,8 +384,10 @@ class BytesFeature(Record):
 
 
 class StringFeature(Record):
-    """A static string the changed code references. ``text`` is the escaped form exactly as the rule emits it (exact bytes
-    were re-read from the verified artifact; the display form is never used); ``length`` is the byte count it stands for."""
+    """A static string of one build (``linked_by`` says how it is tied to the change). ``text`` is the escaped form exactly
+    as the rule emits it (exact bytes were re-read from the verified artifact; the display form is never used); ``length``
+    is the byte count it stands for. ``separation`` compares the FLOSS lists of static strings in this ``encoding``: the
+    other file can still hold the same bytes, for example inside a longer string."""
     kind: Literal['string'] = 'string'
     included: bool
     side: Side
@@ -406,6 +410,9 @@ class StringFeature(Record):
 
 
 class ImportFeature(Record):
+    """An import that differs between the builds. ``separation`` compares the static import tables by DLL plus name or
+    ordinal: delay-load and run-time imports are not read, and a function imported by ordinal in one build and by name in
+    the other counts as two imports, so the other build can still use it."""
     kind: Literal['import'] = 'import'
     included: bool
     dll: PlainLine256
@@ -429,7 +436,8 @@ class ApiRef(Record):
 
 class CapabilityFeature(Record):
     """A capa capability that appeared or disappeared with the changed code. It contributes metadata and API gates; it is
-    never a rule condition by itself."""
+    never a rule condition by itself. `separation` compares the two functions of the pair, not the two builds: the
+    other build can have the capability in another function, and every text about it says so."""
     kind: Literal['capability'] = 'capability'
     included: bool
     rule_id: PlainLine256
@@ -489,7 +497,7 @@ class RuleCandidate(Contract):
         if (src.older if self.direction == 'older' else src.newer) is None:
             raise ValueError(f'a {self.direction}-build rule needs a {self.direction} function in the pair')
         if src.materiality != 'material' and not src.analyst_confirmed_material:
-            raise ValueError('only a pair reviewed as material, or confirmed by the analyst, has candidates')
+            raise ValueError('only a change classed as material, or confirmed by the analyst, has candidates')
         if self.unvetted != (src.materiality != 'material'):
             raise ValueError('unvetted is exactly "material by analyst confirmation only"')
         if self.rule_name != rule_name_for(self.lineage_id, self.direction):

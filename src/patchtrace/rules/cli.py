@@ -11,16 +11,15 @@ Accepting stores a version in the project and writes no file; exporting writes t
 Nothing here touches the network.
 
 The pair of a match, and the evidence of its strings, imports, capabilities and bytes, come from the project through the
-`BACKEND` seam (`PairBackend`). It is set by the code that wires the live evidence stores; without it `propose` says so and
-changes nothing, and every other action works on what the project already stores.
+`BACKEND` seam (`PairBackend`): `live.LiveBackend`, replaced only by tests. `propose` stores candidates and nothing else; every
+other action works on what the project already stores.
 """
 from __future__ import annotations
 
 import argparse
 import contextlib
 import threading
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
@@ -32,7 +31,7 @@ from ..service import ProjectService
 from . import candidates as cd
 from . import export as exporting
 from . import gates as g
-from . import matrix, runner, store, stored_runs
+from . import live, matrix, runner, store, stored_runs
 from .contracts import (
     CONTRACT,
     ENGINE_PIN,
@@ -55,26 +54,24 @@ WORKER_VERB = '_rules-worker'
 READ_ACTIONS = ('show', 'history')
 NO_RULE_TEXT = ('No rule passed the checks for this pair: {reason}. Bytes are unavailable when the function size is not '
                 'known (leaf functions without exception data).')
+# Not "only one file has them": the other file can hold the same bytes, in another encoding or in a longer string.
+FILE_LEVEL_TEXT = '  Not tied to the changed function: made only of strings that can come from any part of the file'
+ENCODING_WORDS = {'ascii': 'ASCII', 'wide': 'UTF-16LE', 'ascii-wide': 'ASCII and UTF-16LE'}
 FOOTER = ('A match means the file contains this pattern. It does not show whether the file is affected by a flaw. '
           'No match does not show that it is unaffected. Counts are raw numbers, not scores.')
 
 
-@dataclass(frozen=True)
-class Loaded:
-    """What a project knows about one accepted match: the pair, the evidence ports and the local file of each build."""
-    pair: PairSource
-    sources: cd.Sources
-    builds: Mapping[str, str]
-    flags: Sequence[str] | None = None
+Loaded = live.Loaded
 
 
 class PairBackend(Protocol):
     def load(self, service: ProjectService, match_id: str) -> Loaded:
-        """Raises `RuleError`: `PT-RULE-INPUT` (`no-such-match`, `not-accepted`) or `PT-RULE-STALE`."""
+        """Raises `RuleError`: `PT-RULE-INPUT` (`no-such-match`, `not-accepted`) or `PT-RULE-STALE`. The caller closes what it
+        gets."""
         ...
 
 
-BACKEND: PairBackend | None = None
+BACKEND: PairBackend = live.LiveBackend()
 CLOCK: Callable[[], str] = lambda: datetime.now(UTC).isoformat(timespec='seconds')   # noqa: E731 - replaced by tests
 
 
@@ -101,15 +98,12 @@ def add_parser(sub) -> argparse.ArgumentParser:
         return item
 
     leaf('probe', 'check that the rule engine starts here (no project needed)', project=False)
-    refused = BACKEND is None
-    propose = leaf('propose', 'propose rules for one accepted changed-function pair'
-                   + (' (refused in this version)' if refused else '; nothing is accepted'))
-    if refused:
-        propose.description = 'This version cannot propose rules yet: the command always exits 2.'
+    propose = leaf('propose', 'propose rules for one accepted changed-function pair; nothing is accepted')
     propose.add_argument('--match', required=True, metavar='ID', help='the match of the accepted pair')
     propose.add_argument('--direction', choices=('older', 'newer', 'both'), default='both')
     propose.add_argument('--confirm-material', action='store_true',
-                         help='you confirm the change is material (the rules are marked unvetted)')
+                         help='you confirm that the change is material; the rules are marked unvetted unless a current unified '
+                              'result classes it as material too')
     show = leaf('show', 'show the stored candidates and versions, or one of them')
     one = show.add_mutually_exclusive_group()
     one.add_argument('--candidate', metavar='ID')
@@ -210,17 +204,25 @@ def _version_row(v: RuleVersion) -> dict:
 
 def _feature_line(f) -> str:
     tick = 'x' if f.included else ' '
+    separation = f.separation
     if isinstance(f, BytesFeature):
         what = f'bytes at 0x{f.window_rva:x}: {f.pattern}'
+        if separation.endswith('-only'):   # counted in the code: other sections of a file can hold the same bytes
+            separation += ' in the executable sections'
     elif isinstance(f, StringFeature):
-        what = f'string "{f.text}"'
+        what = f'string "{f.text}" as {ENCODING_WORDS[f.encoding]}'
+        if separation.endswith('-only'):   # of the FLOSS lists of static strings, not of the bytes of the files
+            separation += ' in the FLOSS lists'
     elif isinstance(f, ImportFeature):
         what = f'import {f.dll}!{f.name if f.name is not None else "#" + str(f.ordinal)}'
+        if separation.endswith('-only'):   # delay-load and runtime-resolved imports are not read
+            separation += ' in the static import table'
     elif isinstance(f, CapabilityFeature):
         what = f'capability {f.rule_id}'
+        separation += ' in the changed function'   # of the two functions of the pair: others can have it too
     else:
         what = f.kind
-    return f'  [{tick}] {what} ({f.separation})'
+    return f'  [{tick}] {what} ({separation})'
 
 
 # --- probe -----------------------------------------------------------------------------------------------------------
@@ -236,17 +238,28 @@ def _probe(args, command: str, cancel: threading.Event) -> int:
 
 # --- propose ---------------------------------------------------------------------------------------------------------
 
+def _refusal_line(refusal: cd.Rejection) -> str:
+    what = ', a rule that failed a check' if refusal.reason == 'gate' else ''
+    return f'{refusal.direction.capitalize()} build{what}: {refusal.sentence()}'
+
+
 def _propose(args, command, cancel, service, rules: RuleStore) -> int:
-    if BACKEND is None:
-        raise RuleError('PT-RULE-INPUT', 'This installation cannot read the evidence of a match yet; nothing was proposed',
-                        reason='pair-source-missing')
-    loaded = BACKEND.load(service, args.match)
-    pair = loaded.pair
-    if args.confirm_material and pair.materiality != 'material':
-        pair = pair.model_copy(update={'analyst_confirmed_material': True})
     directions = cd.DIRECTIONS if args.direction == 'both' else (args.direction,)
-    proposal = cd.propose(pair, loaded.sources, check=cd.RunnerChecker(loaded.builds, cancel=cancel),
-                          directions=directions, flags=loaded.flags)
+    with BACKEND.load(service, args.match) as loaded:
+        if cancel.is_set():
+            raise RuleError('PT-RULE-CANCEL', 'The proposal was cancelled')
+        pair = loaded.pair
+        try:
+            proposal = live.propose(loaded, check=cd.RunnerChecker(loaded.builds, cancel=cancel), directions=directions,
+                                    confirm_material=args.confirm_material)
+        except RuleError as exc:
+            if exc.reason != 'not-material':
+                raise
+            unsettled = [live.note_sentence(note) for note in loaded.notes if note.startswith('unified-')]
+            raise RuleError(exc.code, '. '.join([f'{exc.message} (--confirm-material; the rules are then marked unvetted)',
+                                                 *unsettled]), reason=exc.reason) from None
+    if loaded.request is not None:
+        live.require_current(service, loaded.request)
     for candidate in proposal.candidates:
         rules.add_candidate(candidate)
     rows = [_candidate_row(c, []) for c in proposal.candidates]
@@ -255,16 +268,23 @@ def _propose(args, command, cancel, service, rules: RuleStore) -> int:
               'coverage': [{'channel': c.channel, 'older': c.coverage.older, 'newer': c.coverage.newer}
                            for c in proposal.coverage],
               'notes': list(proposal.notes)}
-    notes = [cd.note_sentence(note) for note in proposal.notes]
+    unread = [sentence for item in proposal.coverage if (sentence := cd.coverage_sentence(item))]
+    notes = [*unread, *(live.note_sentence(note) for note in proposal.notes)]
+    others = list(dict.fromkeys(_refusal_line(r) for r in proposal.rejected))
     if not proposal.candidates:
         return _conclude(args, command, result, rules,
-                         _lines([NO_RULE_TEXT.format(reason=proposal.first_failure() or 'nothing'), *notes]),
+                         _lines([NO_RULE_TEXT.format(reason=proposal.first_failure() or 'nothing'),
+                                 *(others if len(others) > 1 else ()), *notes]),
                          empty=True)
     text = [f'{len(rows)} rules proposed. Nothing is accepted until you decide.']
     for c in proposal.candidates:
         text.append(f'{c.candidate_id} {c.rule_name} ({c.direction}){" unvetted" if c.unvetted else ""}')
         text += [f'  {g.sentence(gate)}: {gate.state}' for gate in c.gates]
-    return _conclude(args, command, result, rules, _lines([*text, *notes]))
+        # a capability is metadata: it ties nothing in the condition to the function
+        used = [f for f in c.features if f.included and not isinstance(f, CapabilityFeature)]
+        if all(isinstance(f, StringFeature) and f.linked_by == 'file-level' for f in used):
+            text.append(FILE_LEVEL_TEXT)
+    return _conclude(args, command, result, rules, _lines([*text, *others, *notes]))
 
 
 # --- show, history ---------------------------------------------------------------------------------------------------

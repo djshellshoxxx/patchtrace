@@ -13,6 +13,8 @@ import hashlib
 import json
 import os
 import tempfile
+from collections.abc import Callable
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -30,7 +32,7 @@ from .common import (
     ToolRun,
     evidence_entry_id,
 )
-from .normalize import validate_set
+from .normalize import FunctionPairing, validate_set
 
 if TYPE_CHECKING:
     from .capa_pairs import PairGroup
@@ -60,6 +62,31 @@ def stored_pair_groups(service, latest) -> tuple[tuple[PairGroup, ...] | None, t
     except NwayError as exc:
         raise ToolError('PT-TOOL-STORE', str(exc)) from None
     return groups_from_project(project.matches, raw, bases), notes
+
+
+def stored_pairings(root: Path, project) -> Callable[[str, int | None, int | None], FunctionPairing]:
+    """`pairing_of(engine, older base, newer base)` for the current analysis of `project`. The preserved raw output (the
+    unchanged pairs) is read once, on the first engine that has both bases; without it the delta still works and says why.
+    It reads files and the project record only, no database, so a worker may call it on a captured record."""
+    from ...nway.contracts import NwayError
+    from ...nway.series import current_run_id, read_raw_matches
+
+    @cache
+    def raw_matches():
+        try:
+            return read_raw_matches(root, project)
+        except NwayError as exc:
+            return None, (f'raw Ghidriff address_matches unavailable ({exc}): unchanged functions are unknown',)
+
+    def pairing_of(engine, older_base, newer_base):
+        if not project.matches and current_run_id(project) is None:
+            return FunctionPairing.empty()
+        if not (older_base and newer_base):
+            return FunctionPairing.empty(NO_IMAGE_BASE.format(engine=engine))
+        raw, notes = raw_matches()
+        return FunctionPairing.from_project(project.matches, raw, older_base=older_base, newer_base=newer_base,
+                                            notes=notes)
+    return pairing_of
 
 
 def _atomic_write(path: Path, data: bytes) -> None:

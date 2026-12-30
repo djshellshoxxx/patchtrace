@@ -216,41 +216,12 @@ def _run(args, cancel: threading.Event) -> int:
         service.close()
 
 
-def _pairings(service):
-    """`pairing_of(engine, older base, newer base)` for the current analysis. The preserved raw output (the unchanged
-    pairs) is read once, on the first engine that has both bases; without it the delta still works and says why."""
-    from functools import cache
-
-    from ...nway.contracts import NwayError
-    from ...nway.series import current_run_id, read_raw_matches
-    from .normalize import FunctionPairing
-    from .store import NO_IMAGE_BASE
-    project = service.project
-
-    @cache
-    def raw_matches():
-        try:
-            return read_raw_matches(service.root, project)
-        except NwayError as exc:
-            return None, (f'raw Ghidriff address_matches unavailable ({exc}): unchanged functions are unknown',)
-
-    def pairing_of(engine, older_base, newer_base):
-        if not project.matches and current_run_id(project) is None:
-            return FunctionPairing.empty()
-        if not (older_base and newer_base):
-            return FunctionPairing.empty(NO_IMAGE_BASE.format(engine=engine))
-        raw, notes = raw_matches()
-        return FunctionPairing.from_project(project.matches, raw, older_base=older_base, newer_base=newer_base,
-                                            notes=notes)
-    return pairing_of
-
-
 def _delta(args, cancel: threading.Event) -> int:
     from ...cli import NO_RESULTS, OK, RUNTIME, CliError, _emit, _open
     from ...enrichment.storage import EnrichmentStore
     from . import delta as delta_mod
     from .common import ToolError
-    from .store import ToolStore
+    from .store import ToolStore, stored_pairings
     service = _open(args.project)
     try:
         project = service.project
@@ -269,7 +240,7 @@ def _delta(args, cancel: threading.Event) -> int:
                                         else (None, None),
                                         (evidence('capa', 'older'), evidence('capa', 'newer')) if 'capa' in engines
                                         else (None, None))
-        pairing_of = _pairings(service)
+        pairing_of = stored_pairings(service.root, project)
         deltas, missing, rejected = [], [], []
         for engine in engines:
             old, new = latest[(engine, 'older')], latest[(engine, 'newer')]
