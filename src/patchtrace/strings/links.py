@@ -11,6 +11,7 @@ import hashlib
 from bisect import bisect_left, bisect_right
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from ..enrichment.identity import parse_address
 from ..intelligence.tools.common import ToolError, display_text, load_json_strict
@@ -70,9 +71,19 @@ class SideCode:
         is read completely, or has no counterpart in a build whose code was read. A cut literal that the text
         starts with leaves it open."""
         ids = set(match_ids)
-        if not ids or None in ids or any(w == wide and display.startswith(p) for w, p in self.prefixes):
+        if not ids or None in ids or self._cut_short(wide, display):
             return False
         return all(m in self.complete or (m not in self.matched and self.complete) for m in ids)
+
+    @cached_property
+    def _cuts(self) -> dict[bool, tuple[frozenset[str], tuple[int, ...]]]:
+        by_width = {wide: frozenset(p for w, p in self.prefixes if w == wide) for wide in (False, True)}
+        return {wide: (found, tuple(sorted({len(p) for p in found}))) for wide, found in by_width.items()}
+
+    def _cut_short(self, wide: bool, display: str) -> bool:
+        """True when `display` starts with a cut literal: one set lookup per distinct length, not one per literal."""
+        found, lengths = self._cuts[wide]
+        return any(display[:length] in found for length in lengths if length <= len(display))
 
 
 @dataclass(frozen=True)
