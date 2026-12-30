@@ -502,6 +502,7 @@ class ProjectStore:
         self.created_database: os.stat_result | None = None
         self._creation_transaction = False
         self._verified = {}
+        self.kept: dict[str, object] = {}  # derived values of the open project; owner thread only, never written
         self.project_id: str | None = None  # known after the first load/save; never changes for a database
         self._prune_deferred = False
         self._prune_blocked = False  # a pre-prune backup failed in this session: keep every row

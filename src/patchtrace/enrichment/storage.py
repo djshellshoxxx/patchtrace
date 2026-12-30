@@ -158,6 +158,10 @@ class EnrichmentStore:
         self._ready = False
 
     @property
+    def kept(self) -> dict:
+        return self.store.kept
+
+    @property
     def _db(self) -> sqlite3.Connection:
         self.store._check_open()
         return self.store.connection

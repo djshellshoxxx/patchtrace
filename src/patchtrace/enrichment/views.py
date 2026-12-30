@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from ..alignment import diff_hunks
-from ..models import ComparisonProject, FunctionMatch, FunctionRecord
+from ..models import AnalysisRun, ComparisonProject, FunctionMatch, FunctionRecord
 from . import identity
 from .contracts import EnrichmentError, SourceLocation
 
@@ -171,15 +171,22 @@ def validate_location(subject: ComparisonProject | RunView, loc: SourceLocation)
     return function
 
 
-def build_views(project: ComparisonProject, run_id: str | None = None) -> RunView:
-    """Views for the given (default: latest completed) run. Raises PT-ENRICH-INPUT if none."""
+def run_scope(project: ComparisonProject, run_id: str | None = None) -> tuple[AnalysisRun, str, dict[str, str]]:
+    """The given (default: latest completed) run, its diff ID and the artifact ID of each side. Raises
+    PT-ENRICH-INPUT if there is none."""
     completed = [r for r in project.runs if r.status == 'completed' and r.raw_sha256]
     run = next((r for r in completed if r.id == run_id), None) if run_id else (completed[-1] if completed else None)
     if run is None:
         raise EnrichmentError('PT-ENRICH-INPUT', 'no completed analysis run with raw output is available')
     sides = {a.side: a for a in project.artifacts}
     diff = identity.diff_id(sides['older'].sha256, sides['newer'].sha256, run.raw_sha256, run.backend)
-    artifacts = {side: artifact.id for side, artifact in sides.items()}
+    return run, diff, {side: artifact.id for side, artifact in sides.items()}
+
+
+def build_views(project: ComparisonProject, run_id: str | None = None) -> RunView:
+    """Views for the given (default: latest completed) run. Raises PT-ENRICH-INPUT if none."""
+    run, diff, artifacts = run_scope(project, run_id)
+    sides = {a.side: a for a in project.artifacts}
     matches = tuple(match_view(m, diff, artifacts) for m in project.matches if m.run_id == run.id)
     return RunView(project.id, project.revision, run.id, run.raw_sha256, diff, sides['older'].sha256,
                    sides['newer'].sha256, sides['older'].name, sides['newer'].name, matches)
