@@ -151,6 +151,12 @@ class _Reader:
             return plan.terms[0].fold
         return fold(plan.phrases[0]) if len(plan.phrases) == 1 and not plan.terms else None
 
+    def _whole_names(self, row: tuple) -> set[str]:
+        """The names a name document stands for: its label (which may be cut), the indexed name, and for an import
+        the function name after `DLL!`."""
+        raw = self.segment.conn.execute('SELECT raw FROM fts_name WHERE rowid = ?', (row[0],)).fetchone()[0]
+        return {fold(row[4]), raw, raw.partition('!')[2] if row[1] == 'import' else raw}
+
     def _candidate(self, row: tuple, table: str, tier: int, reason: str, field_: str, detail: str = '',
                    snippet: str = '') -> Candidate:
         info = self.segment.info
@@ -186,7 +192,7 @@ class _Reader:
             if mode == 'exact':
                 single = self._exact_name()
             for row in self._fetch('fts_name', expression, False) if expression else ():
-                exact = single is not None and fold(row[4]) == single
+                exact = single is not None and (fold(row[4]) == single or single in self._whole_names(row))
                 if mode == 'exact' and not exact:
                     continue
                 self._keep(self._candidate(row, 'fts_name', 0 if exact else 1, 'exact-id' if exact else 'name-words',

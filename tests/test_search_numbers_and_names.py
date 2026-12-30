@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 from search_builders import make_service
 from test_search_cut_text import ask
+from test_search_modes import run
 
 from patchtrace.artifact_bytes import VerifiedArtifactReader
 from patchtrace.models import FunctionMatch, FunctionRecord
@@ -35,6 +36,19 @@ def test_a_zero_padded_address_finds_its_function_and_names_both_readings(tmp_pa
     assert '0x401040 (hex)' in result.interpreted_as and '(decimal)' in result.interpreted_as
     plan = rerun_plan(SavedQuery('x', 'n', '00401040', 'c'))
     assert [t.value for t in plan.identity] == ['0x401040', '0x61e90']
+
+
+@pytest.mark.parametrize('query', ['CreateFileW kind:import', '"KERNEL32.dll!CreateFileW" kind:import'])
+def test_exact_mode_finds_an_import_by_its_function_name(tmp_path, query):
+    result = run(make_service(tmp_path / 'project'), tmp_path, query, 'exact')
+    assert result.hits and result.hits[0].tier == 0
+
+
+def test_exact_mode_compares_a_name_longer_than_its_label(tmp_path):
+    name = 'Long' + 'a' * 204
+    service = add(make_service(tmp_path / 'project'), name, '140003000')
+    result = run(service, tmp_path, f'{name} kind:function', 'exact')
+    assert result.hits and result.hits[0].tier == 0
 
 
 def test_a_search_with_a_finished_index_opens_no_artifact(tmp_path, monkeypatch):

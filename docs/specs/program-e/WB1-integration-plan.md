@@ -159,7 +159,8 @@ filters. `exact` and `substring` compare names: when such a document has text ou
 cannot be run over names (substring: a word under 3 characters; exact: more than one word or phrase, or `*`), a
 search without hits is `partial` and each gap is a warning that starts with `Not searched: `. Name-only requests
 (`in:name`, or kinds whose documents have no other text) can still end as `no-results`. In substring mode a quoted
-phrase is one literal fragment; in exact mode it is compared with the whole folded name. `similar` now compares words
+phrase is one literal fragment; in exact mode it is compared with the whole folded name: the label, the indexed name
+(a label is cut at 200 characters) or, for an import, the name after `DLL!`. `similar` now compares words
 of names like `auto`, so a name that equals the query is a result. The planned `instr()` scan of other text is not
 built.
 
