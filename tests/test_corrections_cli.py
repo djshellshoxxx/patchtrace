@@ -8,6 +8,8 @@ import hashlib
 import importlib.util
 import json
 import os
+import random
+import re
 import shutil
 import subprocess
 import sys
@@ -868,11 +870,30 @@ def test_an_empty_conclusion_in_the_document_never_erases_a_written_one(project,
     assert code == 0 and envelope['result']['written'] is False and envelope['result']['review_changes'] == []
 
 
-def test_a_finding_review_reaches_the_same_finding_after_a_correction_of_the_target(project, copy, tmp_path, capsys):
-    path = reviews_file(capsys, project, tmp_path / 'a.json', None, 'accepted', 'checked by hand')
-    corrected(copy, THREE[:1])
-    code, _out, err = run(capsys, 'corrections', 'import', copy, path)
-    assert code == 0 and reviews(copy)[1:] == ('accepted', 'checked by hand'), err
+def named_entries(err: str) -> list[tuple[str, int]]:
+    """The entries that a refusal says to remove, as an analyst reads them."""
+    return [(where, int(number)) for number, where in re.findall(r'entry (\d+) of `([a-z.]+)` \(', err)]
+
+
+def without(document: dict, entries: list[tuple[str, int]]) -> dict:
+    """The document without these entries, which are counted from 1 as it stands."""
+    left = json.loads(json.dumps(document))
+    for where, number in sorted(entries, reverse=True):
+        *outer, last = where.split('.')
+        del (left[outer[0]] if outer else left)[last][number - 1]
+    return left
+
+
+def follow(capsys, target: Path, path: Path, expected: list[tuple[str, int]]) -> str:
+    """Import, do what the refusal says once, and import again: nothing of the target may change."""
+    before = tree(target)
+    code, _out, err = run(capsys, 'corrections', 'import', target, path)
+    assert code == 2 and 'PT-CORR-CONFLICT' in err
+    assert named_entries(err) == expected, err
+    path.write_text(json.dumps(without(json.loads(path.read_text(encoding='utf-8')), expected)), encoding='utf-8')
+    code, _out, again = run(capsys, 'corrections', 'import', target, path)
+    assert code == 0 and tree(target) == before, again
+    return err
 
 
 def test_a_correction_that_takes_an_accepted_relation_apart_is_a_conflict(project, copy, tmp_path, capsys):
@@ -884,7 +905,7 @@ def test_a_correction_that_takes_an_accepted_relation_apart_is_a_conflict(projec
     assert code == 2 and 'PT-CORR-CONFLICT' in err and tree(copy) == before
     assert ("relation read_item -> read_item: 'accepted' in this project, but a correction of the document "
             'replaces it') in err
-    assert 'the entry to remove is the one in `corrections`' in err  # the document has no `review` at all
+    assert named_entries(err) == [('corrections', 1)]  # the document has no `review` at all
     restore = 'corrections', 'import', copy, tmp_path / 'a.json', '--replace-reviews'
     code, envelope, _ = result(capsys, *restore)
     assert code == 0 and manual(copy) == manual(project)
@@ -895,17 +916,147 @@ def test_a_correction_that_takes_an_accepted_relation_apart_is_a_conflict(projec
 def test_the_way_out_of_a_correction_conflict_names_the_review_of_the_corrected_relation(
         project, copy, tmp_path, capsys):
     corrected(project, THREE[:1])
-    set_reviews(project, 'accepted', None)  # the relation that exists only through the correction
+    with ProjectService.open(project) as service:  # the relation that exists only through the correction
+        service.review_match(next(m.id for m in service.project.matches if m.manual), 'accepted')
     document = export(capsys, project, tmp_path / 'a.json', '--include-review')
     set_reviews(copy, 'accepted', None)
+    [reviewed] = [n for n, m in enumerate(document['review']['matches'], 1) if m['status'] == 'accepted']
+    err = follow(capsys, copy, tmp_path / 'a.json', [('review.matches', reviewed), ('corrections', 1)])
+    assert (f'entry {reviewed} of `review.matches` (read_item -> get_version); '
+            'entry 1 of `corrections` (read_item -> get_version)') in err
+
+
+def test_the_way_out_names_the_reviews_of_what_the_correction_left_over(project, copy, tmp_path, capsys):
+    """A correction also makes a relation of each function that it takes out of a relation and does not name."""
+    corrected(project, THREE[:1])
+    with ProjectService.open(project) as service:
+        for match in list(service.project.matches):
+            if match.quality == 'manual correction remainder':
+                service.review_match(match.id, 'accepted')
+    document = export(capsys, project, tmp_path / 'a.json', '--include-review')
+    assert [([f['name'] for f in m['older']], [f['name'] for f in m['newer']])
+            for m in document['review']['matches']] == [([], ['read_item']), (['get_version'], [])]
+    set_reviews(copy, 'accepted', None)
+    err = follow(capsys, copy, tmp_path / 'a.json',
+                 [('review.matches', 1), ('review.matches', 2), ('corrections', 1)])
+    assert 'entry 1 of `review.matches` (- -> read_item)' in err
+    assert 'entry 2 of `review.matches` (get_version -> -)' in err
+
+
+def test_the_way_out_names_every_correction_of_one_accepted_relation(project, copy, tmp_path, capsys):
+    """THREE pairs read_item with another function on each side: two corrections take the relation apart. The one
+    of get_version has nothing to do with it and stays in the document."""
+    corrected(project, THREE)
+    export(capsys, project, tmp_path / 'a.json')
+    set_reviews(copy, 'accepted', None)
     code, _out, err = run(capsys, 'corrections', 'import', copy, tmp_path / 'a.json')
-    assert code == 2 and ('the one in `corrections`, and the entry of the corrected relation in `review` if the '
-                          'document has one') in err
-    [reviewed] = [m for m in document['review']['matches'] if m['status'] == 'accepted']
-    rewrite(tmp_path / 'a.json', lambda d: (d['corrections'].clear(), d['review']['matches'].remove(reviewed)))
-    before = tree(copy)
+    assert code == 2 and named_entries(err) == [('corrections', 1), ('corrections', 3)], err
+    rewrite(tmp_path / 'a.json', lambda d: d.update(without(d, named_entries(err))))
     code, _out, err = run(capsys, 'corrections', 'import', copy, tmp_path / 'a.json')
-    assert code == 0 and tree(copy) == before, err
+    assert code == 0 and [row[1] for row in manual(copy)] == [THREE[1][3]], err
+    assert reviews(copy)[0] == 'accepted'
+
+
+def test_the_way_out_of_a_correction_of_the_same_functions_with_another_review(project, copy, tmp_path, capsys):
+    """The conflict is about the review, and without that entry the correction would still end the acceptance."""
+    corrected(project, [(['read_item'], ['read_item'], 'unchanged', 'only the register differs')])
+    set_reviews(project, 'rejected', None)
+    export(capsys, project, tmp_path / 'a.json', '--include-review')
+    set_reviews(copy, 'accepted', None)
+    err = follow(capsys, copy, tmp_path / 'a.json', [('review.matches', 1), ('corrections', 1)])
+    assert "'accepted' in this project, 'rejected' in the document" in err
+
+
+def test_the_way_out_keeps_the_review_of_a_finding(project, copy, tmp_path, capsys):
+    """A correction marks each finding stale; the document without the correction is still about the same one."""
+    corrected(project, THREE[:1])
+    set_reviews(project, None, 'accepted', 'checked by hand')
+    export(capsys, project, tmp_path / 'a.json', '--include-review')
+    set_reviews(copy, 'accepted', None)
+    err = run(capsys, 'corrections', 'import', copy, tmp_path / 'a.json')[2]
+    assert named_entries(err) == [('corrections', 1)]
+    rewrite(tmp_path / 'a.json', lambda d: d.update(without(d, named_entries(err))))
+    code, _out, err = run(capsys, 'corrections', 'import', copy, tmp_path / 'a.json')
+    assert code == 0 and reviews(copy) == ('accepted', 'accepted', 'checked by hand'), err
+
+
+def test_a_finding_review_reaches_the_same_finding_after_a_correction_of_the_target(project, copy, tmp_path, capsys):
+    path = reviews_file(capsys, project, tmp_path / 'a.json', None, 'accepted', 'checked by hand')
+    corrected(copy, THREE[:1])
+    code, _out, err = run(capsys, 'corrections', 'import', copy, path)
+    assert code == 0 and reviews(copy)[1:] == ('accepted', 'checked by hand'), err
+
+
+def in_memory(project):
+    from patchtrace.corrections_exchange import _CandidateStore
+    return ProjectService(Path('unused'), project.model_copy(deep=True), _CandidateStore())
+
+
+def shuffled(service, chance: random.Random, note: str) -> None:
+    """Random corrections that share no function, then random reviews."""
+    functions = [(side, f.id) for m in service.project.matches for side in ('older', 'newer') for f in getattr(m, side)]
+    chance.shuffle(functions)
+    while functions and chance.random() < 0.8:
+        chosen = [functions.pop() for _ in range(min(len(functions), chance.randint(1, 3)))]
+        older, newer = ([i for s, i in chosen if s == side] for side in ('older', 'newer'))
+        holder = next(m for m in service.project.matches if (older + newer)[0] in {f.id for f in m.older + m.newer})
+        category = 'ambiguous' if older and newer else 'removed' if older else 'added'
+        service.correct_match(holder.id, older, newer, category, note)
+
+
+def reviewed_at_random(service, chance: random.Random) -> None:
+    for match in list(service.project.matches):
+        service.review_match(match.id, chance.choice(['unreviewed', 'accepted', 'accepted', 'rejected', 'needs-review']))
+    if chance.random() < 0.3:
+        finding = service.project.interpretations[0].findings[0]
+        service.review_finding(finding.id, chance.choice(['accepted', 'rejected']), chance.choice(['', 'mine', 'theirs']))
+
+
+@pytest.mark.parametrize('bound', [20, 1])
+def test_a_document_without_the_named_entries_is_accepted_and_each_of_them_is_needed(project, monkeypatch, bound):
+    """Random relations, corrections and reviews on both sides. With a bound the next import names the rest."""
+    from patchtrace import corrections_exchange as exchange
+    monkeypatch.setattr(exchange, 'MAX_NAMED_CONFLICTS', bound)
+    sample, conflicts, kinds = state(project), 0, set()
+
+    def refusal(target, document: dict) -> str:
+        try:
+            plan = exchange.plan_import(target, exchange.CorrectionsExchange.model_validate(document))
+        except exchange.ExchangeError as exc:
+            return str(exc)
+        assert not any(change['replaces'] for change in plan.review_changes)
+        return ''
+
+    for seed in range(60):
+        chance = random.Random(seed)
+        start = in_memory(sample)
+        shuffled(start, chance, 'the engine')
+        start.project.matches = [m.model_copy(update={'manual': False}) for m in start.project.matches]
+        source, target = in_memory(start.project), in_memory(start.project)
+        shuffled(source, chance, 'the analyst')
+        reviewed_at_random(source, chance)
+        reviewed_at_random(target, chance)
+        document = json.loads(exchange.render(exchange.build_document(source.project, include_review=True)))
+        for entry in document['review']['matches']:
+            if chance.random() < 0.1:
+                entry['status'] = 'unreviewed'
+        err = refusal(target, document)
+        if not err:
+            continue
+        conflicts += 1
+        while err:
+            assert 'PT-CORR-CONFLICT' in err, (seed, err)
+            entries = named_entries(err)
+            assert entries and (bound == 1 or 'more' not in err), (seed, err)
+            kinds |= {where for where, _number in entries}
+            if bound > 1:
+                for spared in entries:
+                    rest = without(document, [entry for entry in entries if entry != spared])
+                    assert refusal(target, rest), (seed, spared, err)
+            document = without(document, entries)
+            err = refusal(target, document)
+            assert not err or bound == 1, (seed, err)
+    assert conflicts > 20 and kinds == {'corrections', 'review.matches', 'review.findings'}
 
 
 def test_a_correction_of_a_rejected_relation_names_the_review_that_ends(project, copy, tmp_path, capsys):
@@ -937,7 +1088,7 @@ def test_a_correction_of_the_same_functions(project, copy, tmp_path, capsys, sto
         assert (f'review of relation read_item -> read_item: {stored} -> unreviewed, a correction replaces '
                 'the relation') in out
     assert reviews(copy)[0] == (stored if refusal or in_document else 'unreviewed')
-    assert ('the one in `corrections`' in err) == (refusal.endswith('replaces it'))
+    assert (('corrections', 1) in named_entries(err)) == (refusal.endswith('replaces it'))
 
 
 def test_many_conflicts_are_named_up_to_a_bound(project, copy, monkeypatch, tmp_path, capsys):

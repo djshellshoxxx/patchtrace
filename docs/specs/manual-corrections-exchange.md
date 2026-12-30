@@ -102,8 +102,9 @@ the project unchanged.
      service (for example `split` without exactly one older function) is `PT-CORR-INVALID` with the service's text.
 7. Review state, when the document has it, after the corrections: a relation is found by its exact older and newer
    member sets, a finding by its stored ID and complete evidence/context digest. No match
-   is `PT-CORR-REVIEW`. A state that already equals the document's is counted as already present; other states are
-   set with `review_match` and `review_finding`. States the document does not name are left alone.
+   is `PT-CORR-REVIEW`, which names the entry with its functions or its summary. A state that already equals the
+   document's is counted as already present; other states are set with `review_match` and `review_finding`. States
+   the document does not name are left alone.
    - conflict (2026-12-30): the project already has an analyst's state that the document has differently. That is a
      relation review that an analyst set (the `needs-review` that normalization puts on the relations of an
      abstention group is no analyst state, section 9), a finding review other than `unreviewed`, or a stored
@@ -113,9 +114,14 @@ the project unchanged.
      the analyst and only counted it.
    - `--replace-reviews` lets the document win, for a deliberate restore. A stored conclusion is still kept when the
      document's conclusion is empty, and a warning names it: an empty field erases nothing.
-   - The other way to import is a copy of the document without the conflicting entries: those of `review`, or the
-     one of `corrections` when a correction replaces an accepted relation, together with the entry of the corrected
-     relation in `review` if there is one: that relation exists only through the correction. The message says which.
+   - The other way to import is a copy of the document without the entries that the message lists. The import
+     computes them and gives each with its list, its position counted from 1 and its functions or summary; without all
+     of them the document imports. They are: every entry of `corrections` that names a function of an accepted
+     relation in conflict (there can be several); every entry of `review.matches` for a relation that exists only
+     through these corrections, that is the corrected relation and the `unmatched` remainders of the relations they
+     take functions from; and every entry of `review` that is itself in conflict. The message lists the first 20,
+     reviews before corrections, then a count. Without those 20 the next import is refused with the rest, again as a
+     conflict.
    - The same `needs-review` in the document is no statement of an analyst either. `corrections export
      --include-review` writes states as they stand (section 9), so it cannot be told from a mark that nobody set.
      For an abstention row of this project that an analyst accepted or rejected it changes nothing, also with
