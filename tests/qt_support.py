@@ -9,11 +9,14 @@ from __future__ import annotations
 import statistics
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 import pytest
 from PySide6.QtCore import QAbstractItemModel, QCoreApplication, QEvent, QSettings, Qt
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
@@ -36,6 +39,18 @@ _LEGACY_REGISTRIES = (('ui_engine_setup', '_LIVE_THREADS'), ('ui_series', '_LIVE
                       ('ui_bundle_setup', '_LIVE_THREADS'), ('ui_inspection', '_LIVE_THREADS'),
                       ('ui', '_DISCOVERY_THREADS'), ('ui_bundle_setup', '_THREADS'))
 JOIN_MS = 5000
+_HELD_KEYS = {Qt.KeyboardModifier.ControlModifier: Qt.Key.Key_Control, Qt.KeyboardModifier.ShiftModifier: Qt.Key.Key_Shift}
+
+
+@contextmanager
+def held(widget: QWidget, modifier: Qt.KeyboardModifier) -> Iterator[None]:
+    """The block runs while the analyst holds Ctrl or Shift, as in the middle of Ctrl+Z."""
+    QTest.keyPress(widget, _HELD_KEYS[modifier], modifier)
+    try:
+        assert QGuiApplication.keyboardModifiers() == modifier
+        yield
+    finally:
+        QTest.keyRelease(widget, _HELD_KEYS[modifier])
 
 
 def legacy_threads() -> list:

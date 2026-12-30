@@ -6,12 +6,12 @@ Tabs: **Changes**, **Neighbours**, **Tree**, **Diagram** and **Call sites**.
 
 Controls:
 
-- **Side** chooses `Newer` or `Older`.
+- **Side** chooses `Newer` or `Older`. An added function has stored calls on `Newer` only, and a removed function on `Older` only; the status line names the side to choose.
 - **Direction** chooses `Both`, `Callers` or `Callees`.
 - **Depth** limits how far the view expands from the selected function.
 - **Hide noise** hides names that the hub registry marks as build plumbing (common helper calls that link many functions). Turn it off to see every edge.
 - **Follow selection** moves the view with the function you select in the navigator.
-- Buttons: **Open**, **Focus here** (focus on selected function), **Back** (back to previous function) and **Copy details**.
+- Buttons: **Open**, **Focus here** (focus on selected function; a name that several functions can have cannot be the centre, and the status line says so), **Back** (back to previous function) and **Copy details**.
 
 A missing edge does not prove that a call is absent. A name with no stored record is shown as unresolved, and the view says *This name has no function record.* Read the direction of each edge: a caller calls the function, and a callee is called by it.
 

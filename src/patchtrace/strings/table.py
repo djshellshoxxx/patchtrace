@@ -7,12 +7,13 @@ Identity is the value hash alone; offsets, RVAs and labels never take part in co
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import struct
 import sys
 from array import array
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Iterator, Mapping
+from dataclasses import dataclass, replace
 from typing import get_args
 
 from .contracts import Encoding, StringBasis, StringsError, StringType
@@ -229,3 +230,78 @@ def _check_row(row: StringRow) -> None:
     for value in (row.length, row.offset, row.rva, row.fn_rva, row.site):
         if not 0 <= value <= NONE_U32:
             raise _fail('value does not fit 32 bits')
+
+
+def shortened(row: StringRow) -> StringRow | None:
+    """A wide row read without its first letter; None when the row's text is cut or is not the hashed value."""
+    if ENCODINGS[row.encoding] != 'UTF-16LE' or len(row.display) != row.length or row.length < 2:
+        return None
+    if hashlib.sha256(row.display.encode('utf-8', 'surrogatepass')).digest() != row.value_sha256:
+        return None
+    text = row.display[1:]
+    return replace(
+        row, value_sha256=hashlib.sha256(text.encode('utf-8', 'surrogatepass')).digest(), display=text,
+        length=row.length - 1, offset=row.offset if row.offset == NONE_U32 else row.offset + 2,
+        rva=row.rva if row.rva == NONE_U32 else row.rva + 2)
+
+
+def _wide_static(table: StringTable) -> Iterator[StringRow]:
+    static, wide = TYPES.index('static'), ENCODINGS.index('UTF-16LE')
+    return (row for row in table if row.type == static and row.encoding == wide and row.offset != NONE_U32)
+
+
+def _read_shorter(rows: Iterable[StringRow]) -> dict[int, StringRow]:
+    found = ((row.offset, shortened(row)) for row in rows)
+    return {offset: short for offset, short in found if short is not None}
+
+
+def wide_overlaps(table: StringTable) -> dict[int, StringRow]:
+    """offset -> the row without its first letter, for each wide static row that starts on the last letter and NUL
+    of an ASCII static row. The scan (like FLOSS and GNU strings) reads those two bytes as one more wide character.
+    A shorter ASCII text has no row; `after_text_overlaps` covers it from the bytes."""
+    ends: dict[int, str] = {}
+    static = TYPES.index('static')
+    for row in table:
+        if (row.type == static and ENCODINGS[row.encoding] == 'ASCII' and row.offset != NONE_U32 and row.display
+                and len(row.display) >= row.length):  # a cut display has lost its last letter
+            ends[row.offset + row.length - 1] = row.display[-1]
+    return _read_shorter(row for row in _wide_static(table) if row.display and ends.get(row.offset) == row.display[0])
+
+
+def after_text_overlaps(table: StringTable, after_text: Collection[int]) -> dict[int, StringRow]:
+    """The same for the wide static rows at the offsets in `after_text`: the byte before the row is printable, so the
+    row's first letter and NUL can be the end of a text that starts there (too short for a row of its own)."""
+    return _read_shorter(row for row in _wide_static(table) if row.offset in after_text)
+
+
+def align_wide_overlaps(older: StringTable, newer: StringTable,
+                        after_text: Mapping[str, Collection[int]] | None = None
+                        ) -> tuple[StringTable, StringTable, int]:
+    """The two tables for one comparison: an overlapped wide row is read without its first letter. The bytes must
+    show the overlap, never the code: an ASCII row ends on that letter, or (`after_text`, per side) the byte before
+    the row is printable and the other build has the shorter text. The third value counts the strings read that way;
+    stored evidence is untouched."""
+    tables = older, newer
+    wide = ENCODINGS.index('UTF-16LE')
+    minimum = max(table.basis.min_length for table in tables)  # a shorter reading would drop out of the comparison
+    proven = [wide_overlaps(table) for table in tables]
+    found = [{**after_text_overlaps(table, (after_text or {}).get(name, ())), **proven[side]}
+             for side, (name, table) in enumerate(zip(('older', 'newer'), tables, strict=True))]
+    values = [{row.value_sha256 for row in table if row.encoding == wide} for table in tables]
+    sure = [{row.value_sha256 for row in table if row.encoding == wide and row.offset in proven[side]}
+            for side, table in enumerate(tables)]
+    out, count = [], 0
+    for side, table in enumerate(tables):
+        other = 1 - side
+        there = values[other] | {row.value_sha256 for row in found[other].values()}
+        rows, read = [], set()
+        for row in table:
+            short = found[side].get(row.offset) if row.encoding == wide else None
+            if short is not None and (row.value_sha256 in sure[other] or row.value_sha256 not in values[other]) and (
+                    short.value_sha256 in there or (row.offset in proven[side] and short.length >= minimum)):
+                read.add(row.value_sha256)
+                row = short
+            rows.append(row)
+        count += len(read)
+        out.append(StringTable.from_rows(table.basis, rows) if read else table)
+    return out[0], out[1], count

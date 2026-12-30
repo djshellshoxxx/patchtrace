@@ -9,6 +9,7 @@ status degrades to `partial`. Missing evidence is `unavailable`, never an empty 
 from __future__ import annotations
 
 import functools
+import json
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -33,6 +34,7 @@ from .contracts import (
     StageResult,
     Status,
 )
+from .inputs import KeptInputs, guard_for, input_digest
 from .storage import ORPHAN_GRACE, EnrichmentStore, Entry, Guard
 from .views import MatchView, RunView, build_views, location_problem
 
@@ -90,20 +92,6 @@ def _filter_text(feature_ids) -> str:
     if feature_ids is None:
         return ''
     return ','.join(str(i) for i in sorted(feature_ids)) or '-'
-
-
-def input_digest(views: RunView) -> str:
-    """Everything derived stages depend on from the project: diff identity, pairings, code."""
-    pairings = [{'pairing_id': m.pairing_id, 'match_id': m.match_id, 'quality': m.quality,
-                 'code': [identity.excerpt_sha256(f.code) if f.code is not None else None
-                          for f in m.older + m.newer]} for m in views.matches]
-    pairings.sort(key=lambda item: (item['pairing_id'], item['match_id']))
-    return identity.domain_id('enrichment-input', 1, {'diff_id': views.diff_id, 'pairings': pairings})
-
-
-def guard_for(project: ComparisonProject, run_id: str | None = None) -> Guard:
-    views = build_views(project, run_id)
-    return Guard(views.project_id, views.run_id, views.raw_sha256, input_digest(views))
 
 
 def _check(cancel: threading.Event | None) -> None:
@@ -390,22 +378,40 @@ def publish(store: EnrichmentStore, project: ComparisonProject, result: Pipeline
 
 
 def _versions_current(entry, digests: dict[str, str] | None = None) -> bool:
-    """A stored pipeline row is served only if every recorded stage ran at today's stage version and
-    with today's algorithm digests (rows without the additive `algorithms` record are older)."""
+    """A stored pipeline row is served only if every recorded stage ran at today's stage version and the stages
+    behind the served ranking and signals had today's algorithm digests (rows without the additive `algorithms`
+    record are older). The CVE context stage decides neither, so its constants do not hide a stored ranking."""
     try:
         stages = entry.body['items'][0]['stages']
         versions = bool(stages) and all(STAGE_VERSIONS.get(s['stage']) == s['stage_version'] for s in stages)
     except (KeyError, IndexError, TypeError):
         return False
-    return versions and entry.body.get('algorithms') == (algorithm_digests() if digests is None else digests)
+    stored, current = entry.body.get('algorithms'), algorithm_digests() if digests is None else digests
+    return versions and isinstance(stored, dict) and all(
+        stored.get(stage) == current[stage] for stage in ('signals', 'wil', 'ranking'))
+
+
+def _kept(store) -> dict:
+    """What readers of one open project keep between two edits; a snapshot of rows is read once and keeps nothing."""
+    return store.kept if isinstance(store, EnrichmentStore) else {}
+
+
+def _parsed(store, ranked: Entry, signalled: Entry) -> tuple[RankingResult, tuple[SignalSet, ...]]:
+    """The records of two verified rows. The undo of a correction makes the ranking current again: the records are
+    immutable, so those parsed last are answered while both bodies are the same."""
+    kept, bodies = _kept(store), (ranked.body_sha256, signalled.body_sha256)
+    if kept.get('ranking', (None,))[0] != bodies:
+        with gc_paused():  # half of the time went into full collections
+            kept['ranking'] = bodies, RankingResult.model_validate_json(json.dumps(ranked.body['items'][0])), tuple(
+                SignalSet.model_validate_json(json.dumps(item)) for item in signalled.body['items'])
+    return kept['ranking'][1:]
 
 
 def load_default(store: EnrichmentStore, project: ComparisonProject):
     """(RankingResult, signal sets, note) for the default profile computed from the live
     project, or (None, (), reason). Rows from other profiles are never returned."""
-    import json
     try:
-        guard = guard_for(project)
+        guard = _kept(store).setdefault('inputs', KeptInputs()).guard(project)
     except EnrichmentError:
         return None, (), 'Ranking unavailable: no completed analysis run.'
     digest = ranking.config_digest(RankingConfig())
@@ -426,9 +432,7 @@ def load_default(store: EnrichmentStore, project: ComparisonProject):
             if e.id == f'{kind}:{rid}' and not e.stale}
     if set(rows) != {'ranking', 'signals'}:
         return None, (), 'Stored ranking is incomplete. Rank changes again.'
-    result = RankingResult.model_validate_json(json.dumps(rows['ranking'].body['items'][0]))
-    sets = tuple(SignalSet.model_validate_json(json.dumps(i)) for i in rows['signals'].body['items'])
-    return result, sets, ''
+    return *_parsed(store, rows['ranking'], rows['signals']), ''
 
 
 def wil_stage_id(input_digest_value: str, feature_ids: frozenset[int] | None) -> str:
@@ -443,9 +447,8 @@ def load_profile(store: EnrichmentStore, project: ComparisonProject, config_dige
     """Like `load_default` for a named profile: rows whose pipeline record carries this ranking
     `config_digest` and whose WIL stage used the same feature filter. The config digest alone does
     not cover the filter, so two profiles differing only in feature IDs never share rows."""
-    import json
     try:
-        guard = guard_for(project)
+        guard = _kept(store).setdefault('inputs', KeptInputs()).guard(project)
     except EnrichmentError:
         return None, (), 'Ranking unavailable: no completed analysis run.'
     wil_id = wil_stage_id(guard.input_digest, feature_ids)
@@ -466,8 +469,7 @@ def load_profile(store: EnrichmentStore, project: ComparisonProject, config_dige
             if e.id == f'{kind}:{rid}' and not e.stale}
     if set(rows) != {'ranking', 'signals'}:
         return None, (), 'Stored ranking is incomplete. Rank changes again.'
-    result = RankingResult.model_validate_json(json.dumps(rows['ranking'].body['items'][0]))
+    result, sets = _parsed(store, rows['ranking'], rows['signals'])
     if result.config_digest != config_digest:
         return None, (), 'Stored ranking is inconsistent. Rank changes again.'
-    sets = tuple(SignalSet.model_validate_json(json.dumps(i)) for i in rows['signals'].body['items'])
     return result, sets, ''

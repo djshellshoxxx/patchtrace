@@ -13,7 +13,10 @@ import hashlib
 import json
 import os
 import tempfile
+from collections.abc import Callable
+from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
@@ -29,10 +32,61 @@ from .common import (
     ToolRun,
     evidence_entry_id,
 )
-from .normalize import validate_set
+from .normalize import FunctionPairing, validate_set
+
+if TYPE_CHECKING:
+    from .capa_pairs import PairGroup
 
 INLINE_LIMIT = 1024 * 1024
 DIRECTORY = 'intel-tools'
+
+
+NO_IMAGE_BASE = 'the stored {engine} evidence gives no usable image base for both files: function pairing unavailable'
+
+
+def stored_pair_groups(service, latest) -> tuple[tuple[PairGroup, ...] | None, tuple[str, ...]]:
+    """(the pair groups of the current completed analysis, what the raw reader noted) for the CLI and the panel.
+    The groups are None without a completed analysis or an image base; `latest` holds the capa (run, evidence) per side.
+    Raises `ToolError` when the preserved raw output cannot be trusted."""
+    from ...nway.contracts import NwayError
+    from ...nway.series import current_run_id, read_raw_matches
+    from .capa_pairs import groups_from_project
+    project = service.project
+    bases = tuple(latest[side][1].image_base for side in ('older', 'newer'))
+    if current_run_id(project) is None:
+        return None, ()
+    if not all(bases):
+        return None, (NO_IMAGE_BASE.format(engine='capa'),)
+    try:
+        raw, notes = read_raw_matches(service.root, project)
+    except NwayError as exc:
+        raise ToolError('PT-TOOL-STORE', str(exc)) from None
+    return groups_from_project(project.matches, raw, bases), notes
+
+
+def stored_pairings(root: Path, project) -> Callable[[str, int | None, int | None], FunctionPairing]:
+    """`pairing_of(engine, older base, newer base)` for the current analysis of `project`. The preserved raw output (the
+    unchanged pairs) is read once, on the first engine that has both bases; without it the delta still works and says why.
+    It reads files and the project record only, no database, so a worker may call it on a captured record."""
+    from ...nway.contracts import NwayError
+    from ...nway.series import current_run_id, read_raw_matches
+
+    @cache
+    def raw_matches():
+        try:
+            return read_raw_matches(root, project)
+        except NwayError as exc:
+            return None, (f'raw Ghidriff address_matches unavailable ({exc}): unchanged functions are unknown',)
+
+    def pairing_of(engine, older_base, newer_base):
+        if not project.matches and current_run_id(project) is None:
+            return FunctionPairing.empty()
+        if not (older_base and newer_base):
+            return FunctionPairing.empty(NO_IMAGE_BASE.format(engine=engine))
+        raw, notes = raw_matches()
+        return FunctionPairing.from_project(project.matches, raw, older_base=older_base, newer_base=newer_base,
+                                            notes=notes)
+    return pairing_of
 
 
 def _atomic_write(path: Path, data: bytes) -> None:

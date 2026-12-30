@@ -372,6 +372,12 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Save the typed note to the selected match or finding.', 'Keeps your reasoning with the data.',
         'Adds a note annotation to the project.',
         availability='Needs a selected target matching the note target, and no running job.'),
+    'findings.unattached_notes': _e(
+        'List the notes and bookmarks that no match of the current result shows.',
+        'Keeps what you wrote about functions that a new result or a correction replaced.',
+        'Opens a read-only window; nothing is changed.',
+        'The function names, addresses and file hashes recorded with each note.',
+        'Needs a note without a current function.'),
     'findings.inspect_responses': _e(
         'Inspect the raw responses returned by the interpretation provider.',
         'Lets you audit exactly what the model said.',
@@ -718,7 +724,7 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Adds saved notes to the report.', 'Notes stored in this project.'),
     'export.selected_only': _e(
         'Restrict the report to the findings currently selected.', 'Produces a focused report.',
-        'Excludes other findings.', availability='Needs findings selected in the main window.'),
+        'Excludes other findings, and matches that no selected finding cites.', availability='Needs findings selected in the main window.'),
     'export.preview': _e(
         'Read-only preview of the exact report.', 'You review what will be written.',
         'Nothing changes. Absolute source paths are redacted and raw provider responses excluded.',
@@ -735,7 +741,7 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Applied when the report is written; the preview shows the result.'),
     'export.sections': _e(
         'Optional Report v2 sections, each with the number of stored items.', 'Leave out what the reader does '
-        'not need.', 'Unchecked sections are not written. A section with no stored data is disabled with the reason.',
+        'not need.', 'Unchecked sections are left out and named as left out. A section with no stored data is disabled.',
         'Counts come from the secondary engines, advisories, pilot leads and PE files stored in this project.',
         availability='Needs Report v2.'),
     'export.accept': _e(

@@ -2,6 +2,8 @@
 
 Model-generated findings and analyst conclusions are separate documents whose `extra` names the origin, so a
 model hypothesis never reads as analyst evidence. `validation` annotations hold JSON, not prose, and are skipped.
+A note whose match was replaced is found by the functions it was written about; it belongs to a current match only when
+that match holds exactly the recorded pair (docs/specs/manual-corrections-exchange.md s.10).
 """
 from __future__ import annotations
 
@@ -9,6 +11,15 @@ import hashlib
 from collections.abc import Iterable
 
 from patchtrace.models import AnalystAnnotation, ComparisonProject, Finding
+from patchtrace.note_functions import (
+    NotePlace,
+    carried_text,
+    changed_text,
+    describe_in,
+    function_text,
+    not_recorded,
+    note_places,
+)
 from patchtrace.search.segment import SegmentDoc
 from patchtrace.search.sources.base import SourceSpec
 
@@ -24,16 +35,29 @@ def _digest(rows: Iterable[tuple]) -> str:
     return digest.hexdigest()
 
 
-def _notes(annotations: tuple[AnalystAnnotation, ...]) -> Iterable[SegmentDoc]:
+def _placed(place: NotePlace, project: ComparisonProject) -> tuple[str, str]:
+    """The subject and the line that a note on a replaced or changed match gets. The line always has the recorded names and
+    addresses, also when the match that shows the note reads the same: the text is what a query finds."""
+    where = (carried_text(place, project) if place.status == 'carried' else
+             changed_text(place) if place.status == 'changed' else 'no current function')
+    pair = not_recorded(place) if place.pair is None else f'recorded for {describe_in(place.pair, project)}'
+    return place.match_id or place.note.target_id, f'[{"; ".join(filter(None, [function_text(place), where, pair]))}]'
+
+
+def _notes(annotations: tuple[AnalystAnnotation, ...], placed: dict[str, tuple[str, str]]) -> Iterable[SegmentDoc]:
     for ref, note in enumerate(annotations):
-        yield SegmentDoc('note', None, note.target_id[:64], note.text, ref, extra='stale' if note.stale else '',
-                         text_title=note.kind, text_body=note.text)
+        subject, line = placed.get(note.id, (note.target_id, ''))
+        text = f'{note.text} {line}' if line else note.text
+        yield SegmentDoc('note', None, subject[:64], text, ref, extra='stale' if note.stale else '',
+                         text_title=note.kind, text_body=text)
 
 
 def annotation_spec(project: ComparisonProject) -> SourceSpec:
     notes = tuple(sorted((a.model_copy() for a in project.annotations if a.kind in NOTE_KINDS), key=lambda a: a.id))
-    rows = [(a.id, a.kind, a.text, a.stale) for a in notes]
-    return SourceSpec('ann', ('note',), TABLE_SETS, None, {'notes': _digest(rows)}, lambda: _notes(notes))
+    placed = {place.note.id: _placed(place, project) for place in note_places(project).places
+              if place.status not in ('current', 'other')}
+    rows = [(a.id, a.kind, a.text, a.stale, *placed.get(a.id, ())) for a in notes]
+    return SourceSpec('ann', ('note',), TABLE_SETS, None, {'notes': _digest(rows)}, lambda: _notes(notes, placed))
 
 
 def _model_text(finding: Finding) -> str:

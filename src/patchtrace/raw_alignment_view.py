@@ -66,6 +66,17 @@ def _window(reader: VerifiedArtifactReader, offset: int, size: int) -> PageBytes
     return PageBytes(0, 0, scope, (), 0, 0, hashlib.sha256(data).hexdigest())
 
 
+def _edge(request: WindowRequest, older: PageBytes, newer: PageBytes, alignment: ByteAlignment) -> str | None:
+    """The side whose window ended before its file did, when that is why the last span has bytes on one side
+    only. The span is right for the two windows; it says nothing about the bytes after the window."""
+    last = alignment.spans[-1]
+    if last.kind not in ('insert', 'delete'):
+        return None
+    if last.kind == 'delete':
+        return 'newer' if request.newer_offset + newer.byte_count < request.newer.size else None
+    return 'older' if request.older_offset + older.byte_count < request.older.size else None
+
+
 def build_alignment_view(request: WindowRequest, cancel: Callable[[], bool] = lambda: False) -> AlignmentView:
     """Read at most 4096 bytes per side. No Qt, project/service references, network or inferred continuation."""
     size = request.window
@@ -92,9 +103,15 @@ def build_alignment_view(request: WindowRequest, cancel: Callable[[], bool] = la
     fmt = format_hex if request.representation is Representation.HEX else format_binary
     lines: list[list[str]] = [[], []]
     rows = []
-    for span in alignment.spans:
+    edge = _edge(request, older, newer, alignment)
+    for number, span in enumerate(alignment.spans, 1):
         label = (f'{span.kind} · older 0x{span.older_offset:x}+{len(span.older)} · '
                  f'newer 0x{span.newer_offset:x}+{len(span.newer)}')
+        if edge and number == len(alignment.spans):
+            label += f' · {edge} window ends here; not compared further'
+            end = span.newer_offset if edge == 'newer' else span.older_offset
+            notes.append(f'the last {span.kind} is at the end of the {edge} window (0x{end:x}), not of the '
+                         'file, and was not compared further')
         first = len(lines[0])
         bodies = [fmt(span.older, span.older_offset).splitlines(),
                   fmt(span.newer, span.newer_offset).splitlines()]

@@ -24,7 +24,8 @@ def _text(change: StringChange) -> str:
 
 
 def _functions(change: StringChange) -> tuple[str, ...]:
-    ids = (link.function.project_function_id or link.function.match_id for link in change.links)
+    functions = [link.function for link in change.links] + list(change.unlisted_functions)
+    ids = (f.project_function_id or f.match_id for f in functions)
     return tuple(dict.fromkeys(i for i in ids if i))
 
 
@@ -33,7 +34,7 @@ def _row(change: StringChange, coverage: str) -> SearchRow:
     return SearchRow(
         doc_key=f'strings:{change.id}', text=_text(change),
         title=f'{STATUS_WORDS[change.status]} string, review tier R{change.review_tier}', side=_side(change),
-        status=change.status, function_ids=_functions(change)[:16], offsets=seen.offsets if seen else (),
+        status=change.status, function_ids=_functions(change), offsets=seen.offsets if seen else (),
         coverage=coverage, flags=(*change.cues, f'tier-R{change.review_tier}'))
 
 

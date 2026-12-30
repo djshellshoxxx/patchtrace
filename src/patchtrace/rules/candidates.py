@@ -16,7 +16,11 @@ Bytes (R4). With a `BytesSource` each direction first asks for byte windows of t
 passed its own checks anchors one candidate (at most `candidates_per_direction`), carries its call pins, and makes the
 file-level strings the changed code reads (`xref`) default-ticked; file-level strings that nothing in the code reads stay
 offers. A direction whose bytes are unavailable (no verified function extent, an invalid instruction, a packed build) is
-reported as a `bytes-unavailable` rejection and still gets the candidate the other channels can make.
+reported as a `bytes-unavailable` rejection and still gets the candidate the other channels can make. A
+direction whose bytes may not be the whole function (`WindowSet.partial`) is `partial` in the coverage.
+
+"No feature" is worded as what it is: nothing that can make a rule was found, and only in what could be read when any
+channel is not complete for both builds. `coverage_sentence` says which.
 
 Where the pieces live. The rule text is made by a `RuleRenderer` (`synth_renderer`, R1's closed-grammar `synth`, is the
 default; tests pass an oracle to compare against); this module never builds rule text by itself, so no string of evidence can reach a rule except through that grammar). The
@@ -29,6 +33,7 @@ from __future__ import annotations
 import os
 import re
 import threading
+from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -80,6 +85,7 @@ DEFAULT_TEXT_PATTERNS = 4   # grammar yrx-gen/1 writes at most four text pattern
 FILE_LEVEL_ANCHOR = 'features'
 _OPPOSITE: dict[str, Side] = {'older': 'newer', 'newer': 'older'}
 _UNAVAILABLE = Coverage('unavailable', 'unavailable')
+_COMPLETE = Coverage('complete', 'complete')
 _WARNING_CODE = re.compile(r'(?:E[0-9]{3}|[a-z][a-z0-9_]{1,63})')
 BYTES_ERRORS = frozenset({'PT-RULE-MASK', 'PT-RULE-DECODE', 'PT-RULE-LIMIT', 'PT-RULE-UNAVAILABLE'})
 BLOCKED_BUILDS = frozenset({'packed', 'protected'})   # DiE: the bytes of a packed build say nothing about the program
@@ -173,26 +179,121 @@ class Sources:
 
 # --- results ---------------------------------------------------------------------------------------------------------
 
+PART_READ = 'function-bytes-partial'
+
+# What a note says, for one and for more than one. Every slug `propose` can emit is here (a test keeps it so).
+NOTE_TEXT: dict[str, tuple[str, str]] = {
+    'capability-api-unusable': (
+        '1 API of a capability has a name that a rule cannot hold and was left out',
+        '{n} APIs of capabilities have names that a rule cannot hold and were left out'),
+    'capability-invalid': (
+        '1 capability could not be used in a rule',
+        '{n} capabilities could not be used in a rule'),
+    'features-cut': (
+        '1 feature was left out of a candidate, because the limit was reached',
+        '{n} features were left out of a candidate, because the limit was reached'),
+    'function-bytes-partial': (
+        'In 1 build the bytes that were read may not be the whole function; '
+        'a change in the rest was not looked for',
+        'In {n} builds the bytes that were read may not be the whole function; '
+        'a change in the rest was not looked for'),
+    'import-invalid': (
+        '1 import could not be used in a rule',
+        '{n} imports could not be used in a rule'),
+    'import-name-unusable': (
+        '1 import has a name that a rule cannot hold and was left out',
+        '{n} imports have names that a rule cannot hold and were left out'),
+    'imports-not-offered': (
+        '1 more import differs between the static import tables and is not listed',
+        '{n} more imports differ between the static import tables and are not listed'),
+    'imports-unknown': (
+        '1 import could not be compared, because the import table of the other build is unavailable',
+        '{n} imports could not be compared, because the import table of the other build is unavailable'),
+    'pin-name-unusable': (
+        '1 call of a byte window goes through an import whose name a rule cannot hold; '
+        'it is not checked by name',
+        '{n} calls of byte windows go through imports whose names a rule cannot hold; '
+        'they are not checked by name'),
+    'string-contradiction': (
+        '1 string was left out, because it belongs to the other build',
+        '{n} strings were left out, because they belong to the other build'),
+    'string-invalid': (
+        '1 string could not be used in a rule',
+        '{n} strings could not be used in a rule'),
+    'string-not-expressible': (
+        '1 string has an encoding that a rule cannot hold',
+        '{n} strings have an encoding that a rule cannot hold'),
+    'string-secret': (
+        '1 string that looks like a secret was left out',
+        '{n} strings that look like secrets were left out'),
+    'string-size': (
+        '1 string was left out, because it is too long',
+        '{n} strings were left out, because they are too long'),
+    'string-unverified': (
+        '1 string was left out, because its bytes could not be read again from the build',
+        '{n} strings were left out, because their bytes could not be read again from the build'),
+    'window-search-limit': (
+        '1 changed range was not searched to the end, because the limit of the byte search was reached; '
+        'a rule for it may exist',
+        '{n} changed ranges were not searched to the end, because the limit of the byte search was reached; '
+        'a rule for them may exist'),
+}
+
+
+def note_sentence(note: str) -> str:
+    """A `reason:count` note as a sentence; a note this version does not know is shown as it is."""
+    slug, _, count = note.rpartition(':')
+    if slug not in NOTE_TEXT or not count.isdecimal():
+        return note
+    one, many = NOTE_TEXT[slug]
+    return one if int(count) == 1 else many.format(n=int(count))
+
+
 @dataclass(frozen=True)
 class ChannelCoverage:
-    channel: str            # 'strings' | 'capabilities' | 'imports'
+    channel: str            # 'strings' | 'capabilities' | 'imports' | 'bytes'
     coverage: Coverage
+
+
+def coverage_sentence(item: ChannelCoverage) -> str | None:
+    """What a channel could not read, or `None`. The bytes channel is `None`: a build without the function has none to
+    read, and a build whose bytes were not read has a rejection or a note that says so (`no-decoder` of `live`)."""
+    if item.channel == 'bytes':
+        return None
+    states, what = {side: getattr(item.coverage, side) for side in DIRECTIONS}, item.channel.capitalize()
+
+    def of(state: str) -> str | None:
+        sides = [side for side in DIRECTIONS if states[side] == state]
+        return None if not sides else 'both builds' if len(sides) == 2 else f'the {sides[0]} build'
+    lost, cut = of('unavailable'), of('partial')
+    if lost == 'both builds':
+        return f'{what} were not compared; differences in them are unknown'
+    if lost:
+        return f'{what} of {lost} could not be read; differences in them are unknown'
+    return f'{what} of {cut} were read in part; there may be more' if cut else None
 
 
 @dataclass(frozen=True)
 class Rejection:
-    """A rule that was not proposed, and why: `no-feature` (nothing separates this build), `gate` (the first blocking gate
-    that did not pass) or `bytes-unavailable` (no verified function extent or decoder: `detail` holds the error code)."""
+    """A rule that was not proposed, and why: `no-feature` (nothing that can make a rule was found; `detail` is
+    `PART_READ` when the bytes that were read may not be the whole function, `incomplete` when another channel or the
+    search was), `gate` (the first blocking gate that did not pass) or `bytes-unavailable` (no verified function extent
+    or decoder: `detail` holds the error code)."""
     direction: Direction
     reason: str
     gate: Gate | None = None
     detail: str = ''
+    incomplete: bool = False
 
     def sentence(self) -> str:
         if self.gate is not None:
             return g.sentence(self.gate)
+        if self.reason == 'no-feature' and self.detail == PART_READ:
+            return (f'No feature was found for the {self.direction} build, but the bytes that were read may '
+                    'not be the whole function')
         if self.reason == 'no-feature':
-            return f'No feature separates the {self.direction} build'
+            return (f'No feature that can make a rule was found for the {self.direction} build'
+                    + (' in the evidence that could be read' if self.incomplete else ''))
         return f'Bytes are unavailable ({self.detail})'
 
 
@@ -365,11 +466,12 @@ def propose(pair: PairSource, sources: Sources, *, check: PairChecker, render: R
             limits: RuleLimits = DEFAULT_LIMITS) -> Proposal:
     """Candidates for one accepted pair. `flags` are the DiE quality-flag codes of the pair (`None`: DiE did not run).
 
-    Raises `PT-RULE-INPUT` for a change that is not reviewed as material and not confirmed by the analyst
+    Raises `PT-RULE-INPUT` for a change that no stored result classes as material and the analyst did not confirm
     (`not-material`) and for a direction the pair has no function for (`direction`). Every other outcome is a proposal,
     possibly with no candidate, whose `rejected` list says why."""
-    if g.eligibility(pair.materiality, pair.analyst_confirmed_material).state == 'fail':
-        raise RuleError('PT-RULE-INPUT', 'The change is not reviewed as material; confirm it to propose rules',
+    eligible = g.eligibility(pair.materiality, pair.analyst_confirmed_material)
+    if eligible.state == 'fail':
+        raise RuleError('PT-RULE-INPUT', f'{g.sentence(eligible)}; confirm that it is material to propose rules',
                         reason='not-material')
     wanted = _applicable(pair, directions)
     strings, imports, caps, coverage = _gather(pair, sources, limits)
@@ -377,15 +479,16 @@ def propose(pair: PairSource, sources: Sources, *, check: PairChecker, render: R
     unknown = sum(1 for f in imports.features if f.separation == 'unknown')
     if unknown:   # an import of a build whose other table is unavailable: no side to tick it for
         notes.append(f'imports-unknown:{unknown}')
+    all_read = all(item.coverage == _COMPLETE for item in coverage)
     candidates: list[RuleCandidate] = []
     rejected: list[Rejection] = []
-    reached: set[Direction] = set()
+    reached: dict[Direction, WindowSet] = {}
     for direction in wanted:
         found, refusal = _windows(sources.bytes, pair, direction, flags)
         if refusal is not None:
             rejected.append(refusal)
         elif found is not None:
-            reached.add(direction)
+            reached[direction] = found
             if not found.windows and found.failures:   # the best attempt failed a check: say which
                 rejected.append(Rejection(direction, 'gate', found.failures[0]))
         linked = _link_strings(strings, direction, found)
@@ -393,7 +496,9 @@ def propose(pair: PairSource, sources: Sources, *, check: PairChecker, render: R
         for anchor in anchors or [()]:
             composed = _compose(direction, linked, imports, caps, anchor, limits)
             if composed is None:
-                rejected.append(Rejection(direction, 'no-feature'))
+                rejected.append(Rejection(direction, 'no-feature',
+                                          detail=PART_READ if found and found.partial else '',
+                                          incomplete=not all_read or found is None or bool(found.unsearched)))
                 continue
             features, cut = composed
             notes.extend(cut)
@@ -407,6 +512,12 @@ def propose(pair: PairSource, sources: Sources, *, check: PairChecker, render: R
                 continue
             candidates.append(_candidate(pair, direction, lineage, features, text, verdict,
                                          _stamp(verdict.engine, found if anchor else None), gates))
-    seen = Coverage(*('complete' if side in reached else 'unavailable' for side in DIRECTIONS))
+    left_out = Counter({
+        PART_READ: sum(found.partial for found in reached.values()),
+        'pin-name-unusable': sum(found.unnamed_calls for found in reached.values()),
+        'window-search-limit': sum(found.unsearched for found in reached.values())})
+    notes += [f'{reason}:{count}' for reason, count in left_out.items() if count]
+    seen = Coverage(*('unavailable' if side not in reached
+                      else 'partial' if reached[side].partial else 'complete' for side in DIRECTIONS))
     return Proposal(tuple(candidates), tuple(rejected), (*coverage, ChannelCoverage('bytes', seen)),
                     tuple(sorted(notes)))

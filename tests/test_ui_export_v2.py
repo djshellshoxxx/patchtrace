@@ -43,6 +43,12 @@ def make(qtbot, window, **kwargs):
     return dialog
 
 
+def shown(qtbot, dialog) -> str:
+    """The preview once the build of the current choices has arrived."""
+    qtbot.waitUntil(lambda: dialog.preview_state.settled)
+    return dialog.preview.toPlainText()
+
+
 def stable(text: str) -> dict:
     data = json.loads(text)
     return {k: v for k, v in data.items() if k not in VOLATILE}
@@ -67,7 +73,7 @@ def test_v1_default_dialog_output_is_unchanged(qtbot, window, tmp_path):
     expected = tmp_path / 'direct.json'
     export_project(window.project, 'json', expected, include_code=False, include_notes=True, finding_ids=None,
                    enrichment=None)
-    assert dialog.preview.toPlainText() == expected.read_text(encoding='utf-8')
+    assert shown(qtbot, dialog) == expected.read_text(encoding='utf-8')
     assert 'report_version' not in json.loads(dialog.preview.toPlainText())
 
 
@@ -108,11 +114,11 @@ def test_unchecking_a_section_removes_it_from_the_preview(qtbot, window):
     dialog = make(qtbot, window, sections=collect_from_service(window.service))
     dialog.format.setCurrentText('json')
     dialog.contract.setCurrentIndex(1)
-    assert 'engine_evidence' in json.loads(dialog.preview.toPlainText())
+    assert 'engine_evidence' in json.loads(shown(qtbot, dialog))
     row = next(i for i in range(dialog.sections_list.count())
                if dialog.sections_list.item(i).data(Qt.ItemDataRole.UserRole) == 'engine_evidence')
     dialog.sections_list.item(row).setCheckState(Qt.CheckState.Unchecked)
-    assert 'engine_evidence' not in json.loads(dialog.preview.toPlainText())
+    assert 'engine_evidence' not in json.loads(shown(qtbot, dialog))
     assert items(dialog)['engine_evidence'][2] is False
 
 
@@ -131,7 +137,7 @@ def test_share_profile_switches_contract_disables_code_and_notes_and_writes_reda
     data = json.loads(output.read_text(encoding='utf-8'))
     assert data['report_version'] == 2 and data['redaction']['profile'] == 'share'
     assert data['annotations'] == [] and 'buffer[index]' not in output.read_text(encoding='utf-8')
-    assert stable(dialog.preview.toPlainText()) == stable(output.read_text(encoding='utf-8'))
+    assert stable(shown(qtbot, dialog)) == stable(output.read_text(encoding='utf-8'))
     dialog.profile.setCurrentIndex(0)
     assert dialog.code.isEnabled() and dialog.notes.isEnabled()
 
@@ -202,5 +208,6 @@ def test_written_file_matches_dialog_options_end_to_end(qtbot, window, tmp_path,
         return QDialog.DialogCode.Accepted
     monkeypatch.setattr(ExportDialog, 'exec', accept)
     window.export_report()
+    qtbot.waitUntil(lambda: window.worker is None)
     written = out.read_text(encoding='utf-8')
     assert 'Content digest' in written and 'buffer[index]' not in written

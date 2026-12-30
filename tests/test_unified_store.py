@@ -928,3 +928,30 @@ def test_orphan_sweep_preserves_previous_generations_when_pointer_is_corrupt(cas
     case.store.connection.commit()
     store.sweep_orphans(EnrichmentStore(case.store), first.manifest.ghidriff_run_id)
     assert previous.is_dir()
+
+
+BAD_BYTE = "CAST(X'41FF42' AS TEXT)"  # stored as text, but no UTF-8: SQLite refuses to return it
+
+
+@pytest.mark.parametrize('column', ['id', 'project_id', 'run_id', 'status', 'body', 'body_sha256'])
+def test_a_pointer_row_with_a_bad_byte_is_a_cache_miss_next_to_an_intact_one(case, column):
+    bad, good = _publish(case, version='v1'), _publish(case, version='v2')
+    case.store.connection.execute(f'UPDATE enrichment_entries SET {column}={BAD_BYTE} WHERE id=?', (bad.entry.id,))
+    case.store.connection.commit()
+    enrichment = EnrichmentStore(case.store)
+    loaded = store.load_result(enrichment, good.entry.guard)
+    assert loaded.state == 'current' and loaded.entry.id == good.entry.id
+    assert loaded.skipped == ('A\\xffB' if column == 'id' else bad.entry.id,)
+    assert store.cached_result(enrichment, good.manifest.result_id).manifest == good.manifest
+
+
+@pytest.mark.parametrize('value', [BAD_BYTE, "X'41FF42'", 'NULL', "''"])
+def test_no_result_directory_is_swept_while_a_damaged_row_id_could_name_it(case, value):
+    """The id of a pointer row that cannot be read is all that ties its directory to the project."""
+    bad = _publish(case)
+    case.store.connection.execute(f"UPDATE enrichment_entries SET id={value}, body_sha256='00' WHERE id=?",
+                                  (bad.entry.id,))
+    case.store.connection.commit()
+    _age(bad.directory, 24 * 3600)
+    assert store.sweep_orphans(EnrichmentStore(case.store), bad.manifest.ghidriff_run_id) == 0
+    assert bad.directory.is_dir()

@@ -4,7 +4,6 @@ from __future__ import annotations
 import html
 import json
 import os
-import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -42,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import ui_export_v2, ui_profiles
+from . import backup_job, ui_export_v2, ui_notes, ui_profiles
 from .acquisition import quarantine, winbindex
 from .acquisition.contracts import AUTHENTICITY_NOTE, AcquisitionError, validate_file_name
 from .acquisition.transport import BLOB_SUFFIX, METADATA_HOST, SYMBOL_HOST, AcquisitionConsent, Transport
@@ -51,15 +50,15 @@ from .backend import BackendConfig, diagnose, parse_env_passthrough, quarantine_
 from .evidence import build_context, resolve_evidence
 from .gui.qt.codediff import clear_selections, compose_selections, hunk_selection, no_hunks_note, view_text
 from .gui.qt.host import PanelHost
-from .gui.qt.list_rows import restore_rows
+from .gui.qt.list_rows import ListRows, restore_rows
 from .gui.qt.project_adoption import adopt_project, project_path_hint, recent_projects
 from .input_readers import InputReadError
 from .interpretation import interpret, system_prompt
+from .match_rows import MatchFilter, first_choice, match_rows
 from .offline_bundle import inspect_offline_bundle, install_offline_bundle
 from .persistence import creation_directory_available
 from .providers import ProviderConfig
 from .raw_view import SCOPES
-from .reports import export_project
 from .representations import DEFAULT_PAGE_SIZE, Representation
 from .runtime_discovery import (
     bundle_config,
@@ -1394,12 +1393,12 @@ class CorrectMatchDialog(QDialog):
 
 
 class ExportDialog(QDialog):
-    def __init__(self, project, root, selected_ids, parent=None, sections=None):
+    def __init__(self, project, root, selected_ids, parent=None, sections=None, enrichment=None):
         super().__init__(parent)
         self.project = project
         self.root = root
         self.selected_ids = selected_ids
-        self.enrichment = None
+        self.enrichment = enrichment
         self.setWindowTitle('Export report · review exact preview')
         self.resize(880, 700)
         layout = QVBoxLayout(self)
@@ -1466,16 +1465,7 @@ class ExportDialog(QDialog):
                     enrichment=self.enrichment)
 
     def refresh_preview(self, *_):
-        try:
-            with tempfile.TemporaryDirectory(prefix='patchtrace-preview-') as directory:
-                output = Path(directory) / ('preview.' + self.format.currentText())
-                export_project(self.project, self.format.currentText(), output, **self.options())
-                self.preview.setPlainText(output.read_text(encoding='utf-8'))
-            self.error.clear()
-            self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
-        except Exception as exc:
-            self.error.setText(str(exc))
-            self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+        self.preview_state.request()
 
     def accept(self):
         if not self.destination.text().strip():
@@ -1664,6 +1654,7 @@ class MainWindow(QMainWindow):
         self.match_count.setObjectName('muted')
         layout.addWidget(self.match_count)
         self.navigator = QListWidget()
+        self.navigator_rows = ListRows(self.navigator, plain_tip, first_choice)
         self.navigator.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.navigator.setAccessibleName('Function matches; select multiple for interpretation')
         self.navigator.currentItemChanged.connect(self.select_match)
@@ -1822,6 +1813,7 @@ class MainWindow(QMainWindow):
         self.note_button = QPushButton('Save note')
         self.note_button.clicked.connect(self.save_note)
         layout.addWidget(self.note_button)
+        ui_notes.build_button(self, layout)
         self.raw_button = QPushButton('Inspect interpretation responses…')
         self.raw_button.clicked.connect(self.inspect_responses)
         layout.addWidget(self.raw_button)
@@ -1888,15 +1880,25 @@ class MainWindow(QMainWindow):
             self._guard(lambda: self.set_service(ProjectService.open(Path(path))))
 
     def backup_project(self):
-        if not self.service:
+        if not self.service or self.worker:
             return
         parent = QFileDialog.getExistingDirectory(self, 'Choose parent directory for a new project backup')
-        if parent:
-            destination = Path(parent) / f'patchtrace-backup-{time.strftime("%Y%m%d-%H%M%S")}'
-            result = self._guard(lambda: self.service.backup(destination))
-            if result is not None:
+        if not parent:
+            return
+        destination = Path(parent) / f'patchtrace-backup-{time.strftime("%Y%m%d-%H%M%S")}'
+        # The SQLite connection stays on this thread; the job reads through its own, with editing off.
+        write = self._guard(lambda: self.service.prepare_backup(destination))
+        if write is None:
+            return
+
+        def done(result):
+            if result is None:
+                self.job_label.setText('Cancelled · backup stopped')
+                self.logs.appendPlainText('Backup cancelled; no backup was published.')
+            else:
                 self.logs.appendPlainText(f'Backup: {result}')
                 self.statusBar().showMessage(f'Backup created: {result}')
+        self.start_job('Backing up project', lambda cancel, event: backup_job.run(write, cancel, event), done)
 
     def undo_match_correction(self):
         if not self.service:
@@ -1904,7 +1906,7 @@ class MainWindow(QMainWindow):
         annotation = next((a for a in reversed(self.project.annotations)
                            if a.kind == 'match-override' and not a.stale), None)
         if annotation:
-            self._guard(lambda: self.service.restore_match_override(annotation.id))
+            ui_notes.change_matches(self, lambda: self.service.restore_match_override(annotation.id))
             self.refresh()
 
     def new_project(self):
@@ -2004,57 +2006,14 @@ class MainWindow(QMainWindow):
 
     def filter_matches(self, *_):
         self.search.settle()
-        previous = self.navigator.currentItem()
-        selected_id = previous.data(Qt.ItemDataRole.UserRole) if previous else None
-        selected_ids = {item.data(Qt.ItemDataRole.UserRole) for item in self.navigator.selectedItems()}
-        self.navigator.blockSignals(True)
-        self.navigator.clearSelection()  # clear() alone deselects row by row
-        self.navigator.clear()
-        query = self.search.text().lower().strip()
-        total = len(self.project.matches) if self.project else 0
-        findings_matches = {mid for run in self.project.interpretations for finding in run.findings
-                            for mid in finding.match_ids} if self.project else set()
-        matches = list(self.project.matches) if self.project else []
-        run_settings = {r.id: r.settings for r in self.project.runs} if self.project else {}
-        if self.order.currentIndex() == 1 and self._ranking:
-            # Unranked matches (other runs) keep project order after ranked ones.
-            matches.sort(key=lambda m: self._ranking[m.id].rank if m.id in self._ranking else 10**9)
-        for match in matches:
-            if self.manual_filter.isChecked() and not match.manual:
-                continue
-            if self.finding_match_filter.isChecked() and match.id not in findings_matches:
-                continue
-            if self.category_filter.currentIndex() and match.category != self.category_filter.currentText():
-                continue
-            if self.review_filter.currentIndex() and match.review != self.review_filter.currentText():
-                continue
-            funcs = match.older + match.newer
-            if query and not any(query in (f.name + ' ' + (f.address or '')).lower() for f in funcs):
-                continue
-            old = ', '.join(f.name for f in match.older) or '—'
-            new = ', '.join(f.name for f in match.newer) or '—'
-            entry = self._ranking.get(match.id)
-            score = f'[{entry.score:>3}] ' if entry and entry.evidence != 'unavailable' else (
-                '[ — ] ' if entry else '')
-            item = QListWidgetItem(f'{score}{old} → {new}\n{match.category} · {match.review}')
-            item.setData(Qt.ItemDataRole.UserRole, match.id)
-            tip = f'Run {match.run_id}\nMatch quality: {match.quality} (not vulnerability confidence)'
-            origin = (run_settings.get(match.run_id) or {}).get('cache_origin')
-            if isinstance(origin, dict):
-                tip += (f"\nRaw output reused from cache (entry {str(origin.get('key', ''))[:12]}, "
-                        f"created {origin.get('created', 'unknown')}); validated like a fresh run")
-            if entry:
-                tip += (f'\nAttention {entry.score}/100 (raw {entry.raw}/80, rank {entry.rank}, '
-                        f'{len(entry.groups)} edit group(s), evidence {entry.evidence})')
-            item.setToolTip(plain_tip(tip))
-            self.navigator.addItem(item)
-        restore_rows(self.navigator, selected_id, selected_ids)
-        if self.navigator.currentRow() < 0 and self.navigator.count():
-            first_modified = next((index for index in range(self.navigator.count())
-                                   if self.navigator.item(index).text().split('\n')[-1].startswith('modified')), 0)
-            self.navigator.setCurrentRow(first_modified)
-        self.navigator.blockSignals(False)
-        self.match_count.setText(f'{self.navigator.count()} / {total} matches')
+        project = self.project
+        category, review = (box.currentText() if box.currentIndex() else None
+                            for box in (self.category_filter, self.review_filter))
+        chosen = MatchFilter(self.search.text(), category, review, self.manual_filter.isChecked(),
+                             self.finding_match_filter.isChecked(), self.order.currentIndex() == 1)
+        rows = match_rows(project, self._ranking, chosen)
+        self.navigator_rows.show(rows, (project.id if project else None, chosen))
+        self.match_count.setText(f'{len(rows)} / {len(project.matches) if project else 0} matches')
         self.render_match()
         self.update_controls()
 
@@ -2081,6 +2040,8 @@ class MainWindow(QMainWindow):
                 view.setPlainText('No matching function selected.')
             self.match_label.setText('Select a function match to inspect changes.')
             self.hunk_list.blockSignals(False)
+            if not self._finding:
+                self.show_match_annotations()  # those shown are of a match that is not listed any more
             self.update_controls()
             return
         self.match_label.setText(f'{match.category.title()} · quality: {match.quality} · '
@@ -2244,8 +2205,9 @@ class MainWindow(QMainWindow):
             return
         dialog = CorrectMatchDialog(self.project, match, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self._guard(lambda: self.service.correct_match(match.id, dialog.selected('older'), dialog.selected('newer'),
-                                                           dialog.category.currentText(), dialog.reason.text().strip()))
+            ui_notes.change_matches(self, lambda: self.service.correct_match(
+                match.id, dialog.selected('older'), dialog.selected('newer'), dialog.category.currentText(),
+                dialog.reason.text().strip()))
             self.refresh()
 
     def swap_orientation(self):
@@ -2305,7 +2267,7 @@ class MainWindow(QMainWindow):
             self.note_target.setCurrentIndex(1)  # only when the selection changes, never on refresh
             self._noted_finding_id = finding.id
         hypothesis = finding.hypothesis
-        detail = ('STALE: retained context no longer describes the current project.\n\n' if finding.stale else '')
+        detail = ui_notes.stale_finding(self.service, finding) if finding.stale else ''
         detail += f'{finding.summary}\n\nFix purpose: {finding.fix_purpose}\nCategory: {finding.category}\n'
         detail += f'Confidence: {hypothesis.confidence} (model assessment, not validation)\n\n{hypothesis.explanation}'
         for title, values in [('Preconditions', hypothesis.preconditions), ('Unknowns', hypothesis.unknowns),
@@ -2342,12 +2304,10 @@ class MainWindow(QMainWindow):
         if not match:
             self.finding_detail.setPlainText('Select a finding or function match to review analyst annotations.')
             return
-        notes = [a for a in self.project.annotations if a.target_id == match.id]
         text = f'Match {match.id}\nCategory: {match.category}\nReview: {match.review}\n'
         if match.reason:  # an import's abstention note (A-32) is not an analyst's correction reason
             text += f"\n{'Analyst correction reason' if match.manual else 'Import note'}: {match.reason}\n"
-        text += '\nAnalyst annotations:\n' + ('\n\n'.join(
-            f'{a.kind}{" [stale]" if a.stale else ""}: {a.text}' for a in notes) or 'No annotations yet.')
+        text += '\nAnalyst annotations:\n' + ui_notes.match_annotations(self.service, match)
         self.finding_detail.setPlainText(text)
 
     def _render_signals(self, match):
@@ -2534,9 +2494,10 @@ class MainWindow(QMainWindow):
     def bookmark_evidence(self):
         item = self.evidence_list.currentItem()
         if item:
-            evidence_id = item.data(Qt.ItemDataRole.UserRole)
+            evidence_id, context_id = item.data(Qt.ItemDataRole.UserRole), self._context.id
             commit_and_report(self, lambda: self.service.annotate(
-                evidence_id, 'Evidence bookmarked by analyst', kind='bookmark'), 'Evidence bookmark saved.')
+                evidence_id, 'Evidence bookmarked by analyst', kind='bookmark', context_id=context_id),
+                'Evidence bookmark saved.')
 
     def review_finding(self):
         if self._finding and self.drafts.may_save_review(self._finding):
@@ -2970,6 +2931,7 @@ class MainWindow(QMainWindow):
         self.notes.setEnabled(bool(note_target) and idle)  # text always belongs to a match or a finding
         self.bookmark_button.setEnabled(bool(self.evidence_list.currentItem()) and idle)
         self.raw_button.setEnabled(project and bool(self.project.interpretations))
+        ui_notes.update_button(self)
 
     def setup(self):
         dialog = SetupDialog(self.settings, self, self.profile_directory)
@@ -2999,20 +2961,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage('Setup saved. Run comparison to analyze the selected pair.')
 
     def export_report(self):
-        if not self.project:
-            return
-        selected = [item.data(Qt.ItemDataRole.UserRole) for item in self.findings_list.selectedItems()]
-        dialog = ExportDialog(self.project, self.service.root, selected, self,
-                              ui_export_v2.report_sections(self.service, self.logs.appendPlainText))
-        dialog.enrichment = self._enrichment_export()
-        dialog.refresh_preview()
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            output = Path(dialog.destination.text())
-            result = self._guard(lambda: self.service.export_report(dialog.format.currentText(), output,
-                                                       **dialog.options()))
-            if result is not None:
-                self.statusBar().showMessage(f'Report written: {output}')
-                self.logs.appendPlainText(f'Export: {output}')
+        if self.project and not self.worker:
+            ui_export_v2.export_report(self, ExportDialog)
 
     def show_help(self):
         text_dialog(self, 'PatchTrace workflow and dependency setup', WORKFLOW_HELP_TEXT)

@@ -42,7 +42,7 @@ from .view_model import (
     changes_lines,
     consent_lines,
     detail_text,
-    mirror_older_text,
+    not_used_text,
     status_line,
 )
 
@@ -246,14 +246,13 @@ def _installed(args, service: KevService, installed: Installed, older: str, **ex
 def _fetch(args, cancel, service: KevService) -> int:
     installed = service.fetch(args.source, args.consent_hosts, accept_shrink=args.accept_shrink, cancel=cancel,
                               announce=_announce)
-    older = mirror_older_text(installed.meta.catalog_version, installed.in_use.catalog_version)
+    older = not_used_text('downloaded', installed.meta, installed.in_use, service.now())
     return _installed(args, service, installed, older, plan_sha=plan_for(args.source).plan_sha)
 
 
 def _import(args, cancel, service: KevService) -> int:
     installed = service.import_file(args.file, accept_shrink=args.accept_shrink)
-    older = (f'The imported catalog ({installed.meta.catalog_version}) is older than the one in use '
-             f'({installed.in_use.catalog_version}); the newer one was kept.')
+    older = not_used_text('imported', installed.meta, installed.in_use, service.now())
     return _installed(args, service, installed, older)
 
 

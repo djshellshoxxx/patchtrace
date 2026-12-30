@@ -28,7 +28,7 @@ Never read a high score or a corroborated verdict as "this is the vulnerable fun
 
 ## KB and CVE context
 
-- **Rank with CVE context**: `correlate PROJECT --cve CVE-YYYY-NNNN --snapshot saved.json` reranks offline from a saved snapshot. The base ranking is unchanged.
+- **Rank with CVE context**: `correlate PROJECT --cve CVE-YYYY-NNNN --snapshot saved.json` reranks offline from a saved snapshot. The base ranking is unchanged. A CVE that NVD marks as rejected adds nothing.
 - **Fetch (online, consent)**: add `--fetch --consent-providers nvd,msrc --providers nvd,msrc`. Only the CVE ID is sent (plus an NVD key if you name an environment variable with `--api-key-env`). `--save-snapshot out.json` keeps the result for later offline use.
 - **Advisories (CSAF)**: `intelligence import PROJECT FILE --cve CVE-...` validates and stores a local CSAF 2.0 file, nothing sent. `intelligence fetch PROJECT --cve CVE-... --consent-hosts msrc.microsoft.com` downloads from MSRC; add `--offline` to read only the cache. `intelligence explain PROJECT --cve CVE-...` is offline and restates vendor claims with explicit unknowns. A file name never maps to a product; use `--older-product` and `--newer-product` to state your own assertion.
 - **KB number search** (`patchtrace patch ...` and a Patch Search panel): planned. The specifications exist (`docs/specs/kb-patch-search-ui-cli-contract.md`), but the verb is not in this build.
@@ -45,11 +45,11 @@ An advisory says what the vendor claims. It does not show that a function contai
 | Profile | Local analysis | Share with others selects v2, excludes code and notes, removes file paths and makes web addresses inert |
 | Include function code | off | Adds decompiled code to the report |
 | Include analyst notes | on | Adds your notes |
-| Only selected findings | off | Limits the findings section; not an anonymisation of project metadata |
+| Only selected findings | off | Limits findings, their matches and the notes about them; not an anonymisation of project metadata |
 
 For Report v2, available **Sections** have counts and checkboxes; unavailable sections explain what is missing. No analysis is started to fill a missing section. The share profile disables the code and notes controls; switching back to v1 returns to the local profile.
 
-Reports carry provenance and distinguish tool evidence from analyst review. Absolute source paths in ordinary local-report text are redacted, but included code and evidence excerpts can retain original paths. Raw provider responses, API keys and full context payloads are excluded. HTML is self-contained with escaped content and no scripts. Review the final preview; the v2 generation timestamp can change at write time, while the digest excludes timestamps. A share profile is not a guarantee of anonymity. An export is not a project backup; use **Back up project…** to retain an editable project. `intelligence explain --export FILE` writes the advisory report (suffix picks the format).
+Reports carry provenance and distinguish tool evidence from analyst review. Absolute source paths in ordinary report text are redacted, but included code and evidence excerpts can retain original paths, and a local report can keep words of the last name of a path without quotes. A share report loses the rest of the line behind such a path. Raw provider responses, API keys and full context payloads are excluded. HTML is self-contained with escaped content and no scripts. Review the final preview; the v2 generation timestamp can change at write time, while the digest excludes timestamps. A share profile is not a guarantee of anonymity. An export is not a project backup; use **Back up project…** to retain an editable project. `intelligence explain --export FILE` writes the advisory report (suffix picks the format).
 
 ## Privacy and consent
 

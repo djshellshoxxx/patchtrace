@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import pytest
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtWidgets import QFileDialog, QMainWindow
+from shiboken6 import delete
 
 from patchtrace.gui.qt.commands import action_entries
+from patchtrace.gui.qt.project_adoption import SAVE_WAITS, _explained_in
 from patchtrace.service import ProjectService
 from patchtrace.ui import MainWindow
 
@@ -170,3 +172,19 @@ def test_invalid_single_recent_path_never_opens_a_truncated_location(window):
     window.refresh_recent()
     assert not window.recent_menu.actions()
     assert not window.recent_menu.isEnabled()
+
+
+def test_the_explanation_of_a_waiting_save_goes_with_the_wait_and_needs_no_window(qapp):
+    view = QMainWindow()
+    waiting = _explained_in(view)
+    view.statusBar().showMessage('before')
+    with pytest.raises(RuntimeError, match='interrupted'), waiting():
+        assert view.statusBar().currentMessage() == SAVE_WAITS
+        raise RuntimeError('interrupted')
+    assert view.statusBar().currentMessage() == 'before'
+    delete(view)
+    with waiting():
+        pass
+    del view  # the last reference: the store must not hold another one
+    with waiting():
+        pass

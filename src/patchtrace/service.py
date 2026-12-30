@@ -11,8 +11,28 @@ from pathlib import Path
 
 from .ingestion import display_text, inspect_artifact, safe_path
 from .input_readers import InputReadError, ReadCheckpoint, add_cleanup_note
-from .models import AnalysisRun, AnalystAnnotation, ComparisonProject, FunctionMatch, InterpretationRun
+from .models import (
+    AnalysisRun,
+    AnalystAnnotation,
+    ComparisonProject,
+    FunctionMatch,
+    InterpretationRun,
+    shared_copy,
+)
 from .normalization import normalize_ghidriff, verify_diff_identity
+from .note_functions import (
+    NoteOutcome,
+    NotePlaces,
+    RecordedPair,
+    adopt_records,
+    finding_pairs,
+    note_places,
+    outcome,
+    record_before_late,
+    record_evidence,
+    record_functions,
+    recover_functions,
+)
 from .persistence import ProjectStore, strict_json
 
 MAX_RAW_BYTES = 100 * 1024 * 1024
@@ -112,12 +132,19 @@ def _rollback_creation(store: ProjectStore, database: os.stat_result | None,
             add_cleanup_note(primary, 'PT-STORAGE: creation store cleanup failed; resources may remain')
 
 
+def _stale(run: InterpretationRun) -> InterpretationRun:
+    return run.model_copy(update={'context': run.context.model_copy(update={'stale': True}),
+                                  'findings': [item.model_copy(update={'stale': True}) for item in run.findings]})
+
+
 class ProjectService:
     def __init__(self, root: Path, project: ComparisonProject, store: ProjectStore):
         self.root = Path(root).resolve()
         self.project = project
         self.store = store
         self._commit_uncertain = False
+        self._derived: tuple[ComparisonProject, tuple[int, int], dict] | None = None  # `note_places`, `finding_pairs`
+        recover_functions(project, store)  # notes of older releases; in memory, stored by the next commit
         self._prepared: dict[str, tuple[PreparedImport, AnalysisRun, tuple[FunctionMatch, ...],
                                         tuple[tuple[Path, os.stat_result], ...]]] = {}
 
@@ -149,11 +176,12 @@ class ProjectService:
             raise
 
     @classmethod
-    def open(cls, root: Path, *, maintenance: bool = True) -> ProjectService:
-        """`maintenance=False` for read-only readers (series): skips the H8 legacy raw cleanup."""
+    def open(cls, root: Path, *, maintenance: bool = True, recover_interrupted: bool = True) -> ProjectService:
+        """`maintenance=False` for read-only readers (series): skips the H8 legacy raw cleanup.
+        `recover_interrupted=False` also leaves a saved unfinished run as it is, so opening saves nothing."""
         store = ProjectStore(root)
         try:
-            service = cls(store.root, store.load(), store)
+            service = cls(store.root, store.load(recover_interrupted=recover_interrupted), store)
             if maintenance:  # SPEC-07h H8: journalled, verified, best effort; an interrupt still ends the open
                 from .raw_cleanup import cleanup_legacy_raw_duplicates
                 cleanup_legacy_raw_duplicates(service.root, service.project)
@@ -174,15 +202,49 @@ class ProjectService:
         if self._commit_uncertain:
             raise ValueError('PT-STORAGE: project save outcome is uncertain; reopen the project before editing')
 
+    def _reloaded(self, **options) -> ComparisonProject:
+        return self._with_records(self.store.load(**options))
+
+    def _with_records(self, committed: ComparisonProject) -> ComparisonProject:
+        """A freshly loaded snapshot, with the note records that were recovered when the project was opened."""
+        adopt_records(committed, self.project)
+        return committed
+
+    def _once(self, build):
+        """`build(project)`, computed once per state of the project: the desktop asks on every selection."""
+        project = self.project
+        size = len(project.annotations), len(project.matches)
+        if self._derived is None or self._derived[0] is not project or self._derived[1] != size:
+            self._derived = project, size, {}
+        results = self._derived[2]
+        if build not in results:
+            results[build] = build(project)
+        return results[build]
+
+    def note_places(self) -> NotePlaces:
+        """Where every saved note and bookmark is in the current result (manual-corrections-exchange.md s.10)."""
+        return self._once(note_places)
+
+    def finding_pairs(self, finding_id: str) -> list[tuple[RecordedPair, str | None]]:
+        """The function pairs a stale finding was written about, each with the current match that holds it, if any."""
+        return self._once(finding_pairs).get(finding_id, [])
+
+    def note_outcome(self, before: NotePlaces) -> NoteOutcome:
+        """Where the notes that a match showed in `before` are now."""
+        return outcome(before, self.note_places())
+
     def _reconcile_save_failure(self, failure: BaseException) -> None:
         # Deferred history maintenance may fail after the snapshot committed.
         # Read the actual outcome without recovering jobs or writing another snapshot.
         try:
-            self.project = self.store.load(recover_interrupted=False)
+            self.project = self._reloaded(recover_interrupted=False)
         except BaseException:
-            self._commit_uncertain = True
-            add_cleanup_note(failure, 'PT-STORAGE: committed snapshot could not be reloaded; '
-                             'reopen the project before editing')
+            self._uncertain(failure)
+
+    def _uncertain(self, failure: BaseException) -> None:
+        self._commit_uncertain = True
+        add_cleanup_note(failure, 'PT-STORAGE: committed snapshot could not be reloaded; '
+                         'reopen the project before editing')
 
     def _commit(self, candidate: ComparisonProject) -> None:
         self._check_reconciled()
@@ -200,7 +262,7 @@ class ProjectService:
         from .reports import export_project
 
         self.store._check_open()
-        committed = self.store.load(recover_interrupted=False)
+        committed = self._reloaded(recover_interrupted=False)
         return export_project(committed, format, destination, project_root=self.root, **options)
 
     def close(self) -> None:
@@ -212,21 +274,55 @@ class ProjectService:
         self._check_reconciled()
         # load() may persist interrupted-run recovery; keep the service on the committed snapshot.
         try:
-            self.project = self.store.load()
+            self.project = self._reloaded()
             return self.store.backup(destination)
         except BaseException as failure:
             self._reconcile_save_failure(failure)
             raise
 
+    def prepare_backup(self, destination: Path):
+        """`backup` for a worker: the owner-thread half. Returns `write(checkpoint)`; see `ProjectStore`. The worker
+        loads the project first, unless the open one is not provably the committed one: then the owner does it here."""
+        self._check_reconciled()
+        try:
+            opened = self.project if self.store.is_committed(self.project) else None
+            read, expected = self.store.committed_reader(), self.store.snapshot_sha256()
+            committed, write = self.store.prepare_backup(destination, opened)
+            self.project = self._with_records(committed)
+        except BaseException as failure:
+            self._reconcile_save_failure(failure)
+            raise
+        if opened is None:
+            return write
+
+        def checked(checkpoint=None) -> Path:
+            try:
+                _, sha256 = read()
+            except BaseException as failure:
+                try:  # as `_reconcile_save_failure`; the job ends, and with it the lock on edits, after this
+                    read()
+                except BaseException:
+                    self._uncertain(failure)
+                raise
+            if sha256 != expected:
+                raise ValueError('PT-STORAGE: the project changed during the backup; nothing was published')
+            return write(checkpoint)
+
+        return checked
+
+    def _candidate(self) -> ComparisonProject:
+        """The open project for one edit: its own lists of the same records. An edit puts a changed copy in the place
+        of a record and never assigns to one, because the open project and everybody who reads it hold the same
+        records. `store.save` returns a project of new records, so nothing is shared once the edit is committed."""
+        return shared_copy(self.project)
+
     @staticmethod
     def _invalidate(candidate: ComparisonProject) -> None:
+        """Call it before the matches change: what is current now gets its functions recorded first."""
+        record_functions(candidate)
         candidate.revision += 1
-        for interpretation in candidate.interpretations:
-            interpretation.context.stale = True
-            for finding in interpretation.findings:
-                finding.stale = True
-        for annotation in candidate.annotations:
-            annotation.stale = True
+        candidate.interpretations[:] = [_stale(run) for run in candidate.interpretations]
+        candidate.annotations[:] = [note.model_copy(update={'stale': True}) for note in candidate.annotations]
 
     def prepare_import(self, path: Path) -> PreparedImport:
         run = AnalysisRun(status='completed', backend='ghidriff-import', backend_version='unknown',
@@ -332,7 +428,8 @@ class ProjectService:
 
     def superseded_by_import(self) -> SupersededCorrections | None:
         """What applying a new result now would take off the current relations, or None; reads memory only.
-        Finding reviews, notes and correction records are not in it: they stay in the project, marked stale."""
+        Finding reviews, notes and correction records are not in it: they stay in the project, marked stale, and
+        `note_places` says which match, if any, has each note afterwards."""
         from .corrections_exchange import analyst_reviewed
         corrections = sum(match.manual for match in self.project.matches)
         reviewed = sum(map(analyst_reviewed, self.project.matches))
@@ -373,7 +470,7 @@ class ProjectService:
         path = safe_path(self.root, owned_run.raw_path)
         if self.store.file_fingerprint(path) != prepared.fingerprint:
             raise ValueError('PT-STORAGE: prepared raw output changed before commit')
-        candidate = self.project.model_copy(deep=True)
+        candidate = self._candidate()
         candidate.runs = [item for item in candidate.runs if item.id != owned_run.id] + [owned_run]
         self._invalidate(candidate)
         candidate.matches = list(owned_matches)
@@ -414,7 +511,7 @@ class ProjectService:
             raise ValueError('PT-SCHEMA: terminal-run record must be failed, cancelled or identical')
         if run.status == 'identical' and len({a.sha256 for a in self.project.artifacts}) != 1:
             raise ValueError('PT-SCHEMA: identical status requires identical input hashes')
-        candidate = self.project.model_copy(deep=True)
+        candidate = self._candidate()
         existing = next((item for item in candidate.runs if item.id == run.id), None)
         if existing is not None and existing.status not in {'queued', 'running'}:
             raise ValueError('PT-SCHEMA: terminal run cannot be overwritten')
@@ -422,7 +519,7 @@ class ProjectService:
         self._commit(candidate)
 
     def add_interpretation(self, run: InterpretationRun) -> None:
-        candidate = self.project.model_copy(deep=True)
+        candidate = self._candidate()
         if run.id in {item.id for item in candidate.interpretations}:
             raise ValueError('PT-SCHEMA: interpretation already belongs to project')
         owned = run.model_copy(deep=True)
@@ -432,31 +529,43 @@ class ProjectService:
             owned.context.stale = True
             for finding in owned.findings:
                 finding.stale = True
+            record_before_late(candidate, owned.context)
         candidate.interpretations.append(owned)
+        if owned.context.stale:  # it came late: its functions are those of an earlier revision
+            recover_functions(candidate, self.store)
         self._commit(candidate)
 
     def review_match(self, match_id: str, status: str) -> None:
-        candidate = self.project.model_copy(deep=True)
-        match = next((item for item in candidate.matches if item.id == match_id), None)
-        if match is None:
+        candidate = self._candidate()
+        index = next((index for index, item in enumerate(candidate.matches) if item.id == match_id), None)
+        if index is None:
             raise ValueError('PT-SCHEMA: match does not belong to project')
+        candidate.matches[index] = match = candidate.matches[index].model_copy()
         match.review = status
         self._commit(candidate)
 
     def review_finding(self, finding_id: str, status: str, conclusion: str = '') -> None:
-        candidate = self.project.model_copy(deep=True)
-        finding = next((item for run in candidate.interpretations for item in run.findings
-                        if item.id == finding_id), None)
-        if finding is None:
+        candidate = self._candidate()
+        found = next(((number, index) for number, run in enumerate(candidate.interpretations)
+                      for index, item in enumerate(run.findings) if item.id == finding_id), None)
+        if found is None:
             raise ValueError('PT-SCHEMA: finding does not belong to project')
+        number, index = found
+        findings = list(candidate.interpretations[number].findings)
+        findings[index] = finding = findings[index].model_copy()
         finding.review, finding.analyst_conclusion = status, conclusion
+        candidate.interpretations[number] = candidate.interpretations[number].model_copy(update={'findings': findings})
         self._commit(candidate)
 
-    def annotate(self, target_id: str, text: str, kind: str = 'note') -> None:
+    def annotate(self, target_id: str, text: str, kind: str = 'note', context_id: str | None = None) -> None:
+        """`context_id`: for a bookmark on evidence, the interpretation it was selected in; others may
+        hold the same evidence for another function pair."""
         if kind == 'match-override':
             raise ValueError('PT-SCHEMA: match-override records are created only by manual correction')
-        candidate = self.project.model_copy(deep=True)
-        candidate.annotations.append(AnalystAnnotation(target_id=target_id, kind=kind, text=text))
+        candidate = self._candidate()
+        note = AnalystAnnotation(target_id=target_id, kind=kind, text=text)
+        record_evidence(candidate, note, context_id)
+        candidate.annotations.append(note)
         self._commit(candidate)
 
     def correct_match(self, match_id: str, older_ids: list[str], newer_ids: list[str],
@@ -467,7 +576,7 @@ class ProjectService:
             raise ValueError('PT-SCHEMA: correction must select at least one function')
         if len(older_ids + newer_ids) != len(set(older_ids + newer_ids)):
             raise ValueError('PT-SCHEMA: correction has duplicate selected function IDs')
-        candidate = self.project.model_copy(deep=True)
+        candidate = self._candidate()
         target = next((item for item in candidate.matches if item.id == match_id), None)
         if target is None:
             raise ValueError('PT-SCHEMA: match does not belong to project')
@@ -493,8 +602,8 @@ class ProjectService:
                                                      **{side: remaining}, quality='manual correction remainder'))
             else:
                 matches.append(match)
-        candidate.matches = matches + [corrected]
         self._invalidate(candidate)
+        candidate.matches = matches + [corrected]
         record = {'previous_matches': previous, 'older_ids': older_ids, 'newer_ids': newer_ids,
                   'category': category, 'reason': reason}
         candidate.annotations.append(AnalystAnnotation(target_id=match_id, kind='match-override',
@@ -502,7 +611,7 @@ class ProjectService:
         self._commit(candidate)
 
     def restore_match_override(self, annotation_id: str) -> None:
-        candidate = self.project.model_copy(deep=True)
+        candidate = self._candidate()
         annotation = next((item for item in candidate.annotations if item.id == annotation_id), None)
         if annotation is None or annotation.kind != 'match-override' or annotation.stale:
             raise ValueError('PT-SCHEMA: correction is absent or superseded; only an active override can be restored')
@@ -549,10 +658,10 @@ class ProjectService:
         self._commit(candidate)
 
     def swap_orientation(self) -> None:
-        candidate = self.project.model_copy(deep=True)
+        candidate = self._candidate()
         self._invalidate(candidate)
-        for artifact in candidate.artifacts:
-            artifact.side = 'newer' if artifact.side == 'older' else 'older'
+        candidate.artifacts[:] = [artifact.model_copy(update={
+            'side': 'newer' if artifact.side == 'older' else 'older'}) for artifact in candidate.artifacts]
         categories = {'added': 'removed', 'removed': 'added', 'split': 'merged', 'merged': 'split'}
         # Replace each validated relation as a whole: assignment-validation cannot observe a half-swapped match.
         candidate.matches = [match.model_copy(update={'older': match.newer, 'newer': match.older,

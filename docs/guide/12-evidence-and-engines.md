@@ -86,7 +86,7 @@ A contradiction always takes priority over any number of agreeing engines. A cel
 | CSAF advisories and CWE hypotheses | CLI built (`intelligence import/fetch/explain`) | advisory facts are vendor claims, not proof for a function |
 | Patch-intent leads | CLI (`pilot`) and Leads dock built | an ordered list of places to look, not a likelihood |
 | CISA KEV | CLI (`kev`) built; the Exploitation context panel is built | context about a CVE, never a ranking input |
-| YARA-X rule workflow | CLI (`rules`) built; the Detection rules panel shows stored results | one candidate, one version at a time |
+| YARA-X rule workflow | CLI (`rules`) and the Detection rules panel built; `rules propose` reads the two builds and the stored capa, FLOSS and Detect It Easy results of one accepted pair, the panel only shows what is stored | one candidate, one version at a time |
 | KB and CVE | CLI (`kb`) built; the KB and CVE panel is built; the `patch` verb is **planned** | advisory context with stated coverage |
 | Anchor fabric | CLI `fabric list/show/resolve/stats` built (read-only) | shared anchors that panels navigate by |
 

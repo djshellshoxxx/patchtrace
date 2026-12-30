@@ -5,7 +5,8 @@ reader accepts only `{added: [...], deleted: [...]}` lists of text (or of object
 else makes the group fail with a fixed message instead of guessing. Names of unchanged functions (`name_matches`)
 are not indexed; the coverage entry says so. Added strings are `newer`, deleted ones `older`, both as the run was
 oriented: a project swapped after the run exchanges them, and a document of other inputs fails the group. That is a
-side of a diff list, never proof that the other side lacks the text.
+side of a diff list, never proof that the other side lacks the text. A long string is indexed whole (up to the
+field limit of a segment); only its title is short.
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from patchtrace.normalization import raw_orientation
 from patchtrace.persistence import strict_json
 from patchtrace.search.errors import SearchError
 from patchtrace.search.limits import DEFAULT_LIMITS
-from patchtrace.search.segment import Flag, SegmentDoc
+from patchtrace.search.segment import Flag, SegmentDoc, SegmentGap
 from patchtrace.search.sources.base import SourceSpec, name_fields, selected_run, skipped
 
 KINDS = ('string', 'function')
@@ -33,7 +34,10 @@ SWAPPED = {'added': 'older', 'deleted': 'newer'}
 TEXT_FIELDS = ('string', 'value', 'text', 'name')
 UNCHANGED_NOT_INDEXED = 'unchanged functions: not indexed'
 NO_RAW = 'The run has no saved raw output.'
-RAW_VERSION = 2  # 2: sides follow the project's current orientation
+# 2: sides follow the project's current orientation; 3: strings are indexed beyond 256 characters, and an entry
+# without readable text is a gap
+RAW_VERSION = 3
+SECRET_WINDOW, SECRET_STEP = 4096, 1024  # `secret_kind` reads 4,096 characters
 
 
 def _source_error(message: str) -> SearchError:
@@ -52,9 +56,10 @@ def _load(path: Path, sha256: str) -> dict:
 
 
 def _item_text(item: object) -> str | None:
+    """The text of one entry ('' when it is empty), or None when the entry has no text field this reader knows."""
     if isinstance(item, dict):
         item = next((item[k] for k in TEXT_FIELDS if isinstance(item.get(k), str)), None)
-    return item if isinstance(item, str) and item else None
+    return item if isinstance(item, str) else None
 
 
 def _texts(document: dict, key: str, sides: dict[str, str]) -> set[tuple[str, str]]:
@@ -70,11 +75,25 @@ def _texts(document: dict, key: str, sides: dict[str, str]) -> set[tuple[str, st
         items = section.get(name, [])
         if len(items) > MAX_ITEMS:
             raise _source_error(f'the raw analysis output has too many {key} to index')
-        found.update((side, text) for item in items if (text := _item_text(item)) is not None)
+        found.update((side, text) for item in items if (text := _item_text(item)))
     return found
 
 
-def _documents(path: Path, sha256: str, inputs: tuple[str, str]) -> Iterable[SegmentDoc]:
+def _unknown(document: dict) -> bool:
+    """Whether a list holds an entry whose text this reader cannot find. `_texts` checked the shape first."""
+    return any(_item_text(item) is None for key in ('strings', 'symbols') for name in SIDES
+               for item in (document.get(key) or {}).get(name, []))
+
+
+def _secret_kind(text: str) -> str | None:
+    """`secret_kind` over all text that is indexed: it reads bounded overlapping windows, so one pattern on
+    hostile text cannot take long."""
+    indexed = text[:DEFAULT_LIMITS.field_bytes]
+    starts = range(0, max(1, len(indexed) - SECRET_WINDOW + SECRET_STEP), SECRET_STEP)
+    return next((kind for at in starts if (kind := secret_kind(indexed[at:at + SECRET_WINDOW]))), None)
+
+
+def _documents(path: Path, sha256: str, inputs: tuple[str, str]) -> Iterable[SegmentDoc | SegmentGap]:
     document = _load(path, sha256)
     if not isinstance(document, dict) or not ({'strings', 'symbols'} & set(document)):
         raise _source_error('the raw analysis output has no strings or symbols section')
@@ -84,6 +103,8 @@ def _documents(path: Path, sha256: str, inputs: tuple[str, str]) -> Iterable[Seg
     sides = SWAPPED if orientation == 'crosswise' else SIDES
     rows = sorted([(side, 0, text) for side, text in _texts(document, 'strings', sides)]
                   + [(side, 1, text) for side, text in _texts(document, 'symbols', sides)])
+    if _unknown(document):
+        yield SegmentGap('raw entries of an unknown form not read')
     limit = DEFAULT_LIMITS.string_field_bytes
     for ref, (side, symbol, text) in enumerate(rows):
         if symbol:
@@ -91,11 +112,11 @@ def _documents(path: Path, sha256: str, inputs: tuple[str, str]) -> Iterable[Seg
             fields['flags'] |= int(Flag.SYMBOL)
             yield SegmentDoc('function', side, text[:64], text, ref, **fields)
             continue
-        kind = secret_kind(text)
-        shown = redacted_display(text, kind)[:limit]
-        yield SegmentDoc('string', side, '', shown, ref, flags=int(Flag.SECRET) if kind else 0,
+        kind = _secret_kind(text)
+        shown = redacted_display(text, kind)
+        yield SegmentDoc('string', side, '', shown[:limit], ref, flags=int(Flag.SECRET) if kind else 0,
                          value_sha=hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest(),
-                         text_title=shown)
+                         text_title=shown[:limit], text_body=shown if len(shown) > limit else '')
 
 
 def raw_spec(project: ComparisonProject, root: Path, run_id: str | None) -> SourceSpec:

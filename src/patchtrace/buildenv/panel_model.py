@@ -59,13 +59,17 @@ class _Found:
     def latest(self, _engine: str, side: str):
         return self._found.get(side)
 
+    def runs(self, _engine: str) -> list:
+        return []  # `take_request` already chose the run of each side
+
 
 def take_request(service, project, key: ProjectKey) -> ReadRequest:
     """GUI thread: the artifacts and the stored Detect It Easy results of the open project."""
     from ..enrichment.storage import EnrichmentStore
     from ..intelligence.tools.store import ToolStore
+    from .cli import stored_die
     tools = ToolStore(EnrichmentStore(service.store), service.root, project.id, project.revision)
-    found = {a.side: tools.latest('diec', a.side) for a in project.artifacts if a.side in SIDES}
+    found = {a.side: stored_die(tools, a.side, a.sha256) for a in project.artifacts if a.side in SIDES}
     return ReadRequest(key, Path(service.root), tuple(project.artifacts), found)
 
 

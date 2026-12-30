@@ -14,6 +14,16 @@ then before, alternately) until the checks pass or it reaches 128 bytes. A range
 sliding windows of the largest size, best literal count first. At most three windows survive, best literal count first,
 none overlapping another. A body with no window reports the checks that the best attempt failed, never nothing.
 
+Counting hits reads the whole build, so one call counts at most `MAX_EVALUATIONS` windows. The changed ranges
+share them, the ones with the most literal bytes first: each gets an even share of what is left (at least
+`MIN_SHARE`), so a change in code that the build holds twice does not use up the attempts of a change that
+would have separated the builds; what is left after that round goes to the ranges that ran out. A range that
+still did is counted in `WindowSet.unsearched`: a window for it may exist.
+
+The bytes are those of the recorded extent. When the exception data of the build has more parts of the
+function elsewhere, or a chain that cannot be followed, `WindowSet.partial` says so: "nothing changed here" is
+then no statement about the function.
+
 The comparison is bounded. What both bodies share at their start and at their end is not compared, and `difflib`'s cost is
 proportional to the pairs of equal instructions in what is left (measured: about 0.2 to 0.6 microseconds a pair; 12,000
 identical instructions take 30 s), so a middle with more than `MAX_DIFF_PAIRS` of them is not compared at all: it is one
@@ -45,7 +55,7 @@ from .contracts import (
 )
 from .errors import RuleError
 from .limits import DEFAULT_LIMITS, RuleLimits
-from .masks import WILDCARD, MaskedFunction, call_pins, mask_function
+from .masks import WILDCARD, MaskedFunction, call_pins, mask_function, unnamed_calls
 from .ports import MaskSource
 
 CONTEXT = 1                    # instructions of context kept on each side of a changed range
@@ -53,6 +63,7 @@ MAX_DIFF_PAIRS = 1_000_000     # pairs of equal instructions `difflib` may weigh
 MAX_DIFF_CELLS = 9_000_000     # middle length x middle length `difflib` may weigh: equal pairs alone do not bound
                                # its longest-match search (#105 BUG-RULE-7; about 0.6 s at most; provisional)
 MAX_EVALUATIONS = 32           # windows whose hits are counted in one call
+MIN_SHARE = 4                  # of them for one changed range, while they last
 CACHE_BYTES = 64 * 1024 ** 2   # executable bytes kept in memory per build for repeated counting
 _OPPOSITE: dict[str, Side] = {'older': 'newer', 'newer': 'older'}
 Opcode = tuple[str, int, int, int, int]   # difflib's: tag, older start and stop, newer start and stop (instruction indexes)
@@ -69,6 +80,8 @@ class BuildImage(Protocol):
 
     def function_extent(self, rva: int) -> int | None: ...
 
+    def function_parts(self, rva: int) -> Sequence[tuple[int, int]] | None: ...
+
     def relocations(self) -> tuple[list[int], list[int]]: ...
 
     def import_slots(self) -> Mapping[int, tuple[str, str]]: ...
@@ -82,11 +95,18 @@ class BuildImage(Protocol):
 class WindowSet:
     """The result for one direction: the windows that passed (best first, at most `candidates_per_direction`); when none
     passed, the failing checks of the best attempt; the file offsets the function reads through RIP-relative operands (a
-    string at one of them is `xref`-linked to the changed code); and the decoder that produced the masks."""
+    string at one of them is `xref`-linked to the changed code); and the decoder that produced the masks.
+
+    What was left out, windows or not: `unsearched` changed ranges for which the attempts ran out; `partial`
+    when the bytes of this build may not be the whole function; `unnamed_calls` of the windows whose import
+    has a name no rule can hold."""
     windows: tuple[BytesFeature, ...]
     failures: tuple[Gate, ...]
     referenced_offsets: frozenset[int]
     decoder: tuple[MaskSourceName, str]
+    unsearched: int = 0
+    partial: bool = False
+    unnamed_calls: int = 0
 
 
 @dataclass(frozen=True)
@@ -160,7 +180,11 @@ class _Search:
     def __init__(self, owner: BytesWindows, direction: Direction, own: MaskedFunction):
         self.owner, self.direction, self.own = owner, direction, own
         self.evaluations = 0
+        self.allowed = MAX_EVALUATIONS     # raised range by range; never above MAX_EVALUATIONS
+        self.stopped = False               # a window of the current range was due and not counted
         self.seen: dict[tuple[int, int], _Eval] = {}
+        # tried without a count: not an answer, so tried again later
+        self.uncounted: dict[tuple[int, int], _Eval] = {}
 
     def evaluate(self, first: int, last: int) -> _Eval:
         if (first, last) in self.seen:
@@ -169,14 +193,49 @@ class _Search:
         length, literal, run = pattern_metrics(' '.join(tokens))
         gates = [g.long_enough(literal, run), g.not_mostly_wildcards(length, literal)]
         source = other = None
+        counted = True
         if all(g.passed(gate) for gate in gates):
-            if self.evaluations < MAX_EVALUATIONS:
+            counted = self.evaluations < self.allowed
+            if counted:
                 self.evaluations += 1
                 source, other = self.owner.count(self.direction, tokens), self.owner.count(
                     _OPPOSITE[self.direction], tokens)
             gates += [g.one_place(source), g.absent_elsewhere(other)]
-        found = self.seen[first, last] = _Eval(first, last, tokens, length, literal, run, tuple(gates), source, other)
+        found = _Eval(first, last, tokens, length, literal, run, tuple(gates), source, other)
+        (self.seen if counted else self.uncounted)[first, last] = found
+        self.stopped = self.stopped or not counted
         return found
+
+    def attempts(self) -> Iterable[_Eval]:
+        return (self.uncounted | self.seen).values()
+
+    def _literals(self, start: int, stop: int) -> int:
+        return sum(1 for item in self.own.instructions[start:stop] for token in item.tokens
+                   if token != WILDCARD)
+
+    def _search(self, start: int, stop: int, wanted: int) -> list[_Eval]:
+        self.stopped = False
+        if self.own.size_of(start, stop) > g.WINDOW_GROWTH_CAP:
+            return self.slide(start, stop, wanted)
+        found = self.grow(start, stop)
+        return [found] if found.passed else []
+
+    def run(self, ranges: Sequence[tuple[int, int]], wanted: int) -> tuple[list[_Eval], int]:
+        """The passing windows of all changed ranges, and how many ranges ran out of attempts."""
+        passing: list[_Eval] = []
+        left = []
+        ordered = sorted(ranges, key=lambda r: (-self._literals(*r), r))
+        for position, (start, stop) in enumerate(ordered):
+            share = max(MIN_SHARE, (MAX_EVALUATIONS - self.evaluations) // (len(ordered) - position))
+            self.allowed = min(MAX_EVALUATIONS, self.evaluations + share)
+            passing += self._search(start, stop, wanted)
+            if self.stopped:
+                left.append((start, stop))
+        self.allowed, unsearched = MAX_EVALUATIONS, 0
+        for start, stop in left:     # the second round costs nothing for what the first one counted
+            passing += self._search(start, stop, wanted)
+            unsearched += self.stopped
+        return passing, unsearched
 
     def grow(self, start: int, stop: int) -> _Eval:
         """The range with its context, grown until it passes or reaches the cap (the last attempt is returned)."""
@@ -188,7 +247,7 @@ class _Search:
             else:
                 first += 1
         found, after = self.evaluate(first, last), True
-        while not found.passed:
+        while not found.passed and not self.stopped:
             grown = self._extend(first, last, after)
             if grown is None:
                 break
@@ -222,7 +281,7 @@ class _Search:
                 ranked.append((-literal, first, last))
         chosen: list[_Eval] = []
         for _negative, first, last in sorted(ranked):
-            if len(chosen) == wanted or self.evaluations >= MAX_EVALUATIONS:
+            if len(chosen) == wanted or self.stopped:
                 break
             if all(last <= c.first or first >= c.last for c in chosen):
                 found = self.evaluate(first, last)
@@ -332,20 +391,30 @@ class BytesWindows:
         own = self._masked(direction, own_ref)
         other = None if other_ref is None else self._masked(_OPPOSITE[direction], other_ref)
         search = _Search(self, direction, own)
-        passing: list[_Eval] = []
-        for start, stop in changed_ranges(own, other, direction, self._opcodes(direction, own, other)):
-            if own.size_of(start, stop) > g.WINDOW_GROWTH_CAP:
-                passing += search.slide(start, stop, self._limits.candidates_per_direction)
-            elif (found := search.grow(start, stop)).passed:
-                passing.append(found)
+        passing, unsearched = search.run(changed_ranges(own, other, direction,
+                                                        self._opcodes(direction, own, other)),
+                                         self._limits.candidates_per_direction)
         chosen = self._choose(passing)
         slots = self._slots(direction) if chosen else {}
         features = tuple(self._feature(own, found, direction, slots) for found in chosen)
         failures: tuple[Gate, ...] = ()
         if not features:
-            best = max(search.seen.values(), default=None, key=lambda e: (e.literal, -e.first))
+            best = max(search.attempts(), default=None, key=lambda e: (e.literal, -e.first))
             failures = () if best is None else (best.failure(),)
-        return WindowSet(features, failures, self._referenced(own, direction), (self._mask.name, self._mask.version))
+        return WindowSet(features, failures, self._referenced(own, direction),
+                         (self._mask.name, self._mask.version),
+                         unsearched, self._partial(direction, own_ref),
+                         sum(unnamed_calls(own, found.first, found.last, slots) for found in chosen))
+
+    def _partial(self, side: Side, ref: FunctionRef) -> bool:
+        """Whether the exception data leaves room for code of the function outside the bytes that were
+        read."""
+        try:
+            parts = self._images[side].function_parts(ref.rva)
+        except ValueError:
+            return True
+        end = ref.rva + (ref.size or 0)
+        return parts is None or any(begin < ref.rva or stop > end for begin, stop in parts)
 
     def _choose(self, passing: list[_Eval]) -> list[_Eval]:
         chosen: list[_Eval] = []

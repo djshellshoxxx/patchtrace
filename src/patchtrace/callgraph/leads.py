@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from .blast import blast, entry_distance
+from .blast import blast, entry_distance, observed_callers
 from .contracts_delta import (
     CallDelta,
     CalleeChange,
@@ -65,8 +65,9 @@ def signals_for(delta: CallDelta) -> tuple[GraphSignal, ...]:
     changed = [c for c in delta.changes if c.cls != 'same-link']
     out: list[GraphSignal] = []
     if delta.downgrade == 'hub-only':
-        out.append(_signal('hub-only', f'Only hub calls changed: {_names(c.newer_label or c.older_label for c in changed)}',
-                           delta.newer_function_id))
+        unclear = ' or cannot be compared' if any(c.cls == 'cannot-determine' for c in changed) else ''
+        names = _names(c.newer_label or c.older_label for c in changed)
+        out.append(_signal('hub-only', f'Only hub calls changed{unclear}: {names}', delta.newer_function_id))
     else:
         out.extend(_change_signals(delta, changed))
     if delta.callers_listed_newer != delta.callers_listed_older:
@@ -108,16 +109,19 @@ def build_leads(snap: CallSnapshot, deltas: Iterable[CallDelta], entries: EntryP
     """Leads for every delta with a signal, lowest signal rank first, ties by newer address then match id."""
     origin = Origin(engine=snap.source.source_id, run_id=snap.data.run_id, raw_sha256=snap.data.raw_sha256)
     addresses = {e.match_id: e.address for e in snap.data.side_entries('newer')}
-    leads = []
+    signalled = []
     for delta in deltas:
         signals = signals_for(delta)
         if not signals:
             continue
         found = lookup(snap, 'newer', delta.newer_label) if delta.newer_label is not None else None
-        node_id = found[1].id if found else None
-        leads.append(GraphLead(
-            match_id=delta.match_id, signals=signals, origin=origin,
-            blast=blast(snap, 'newer', node_id, cancel) if node_id else None,
-            entry=entry_distance(snap, 'newer', node_id, entries, cancel) if node_id else None))
+        # The node of a name with several records stands for all of them, with the callers of all.
+        signalled.append((delta, signals, found[1].id if found and found[1].kind != 'ambiguous' else None))
+    callers = observed_callers(snap, 'newer', {node_id for _, _, node_id in signalled if node_id}, cancel)
+    leads = [GraphLead(
+        match_id=delta.match_id, signals=signals, origin=origin,
+        blast=blast(snap, 'newer', node_id, cancel, delta.callers_listed_newer, callers[node_id]) if node_id else None,
+        entry=entry_distance(snap, 'newer', node_id, entries, cancel) if node_id else None)
+        for delta, signals, node_id in signalled]
     return tuple(sorted(leads, key=lambda lead: (
         lead.signals[0].rank, addresses.get(lead.match_id) is None, addresses.get(lead.match_id) or 0, lead.match_id)))

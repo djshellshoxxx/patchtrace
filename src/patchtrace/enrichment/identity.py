@@ -81,10 +81,15 @@ def canonical_json(value) -> bytes:
 
 
 def domain_id(domain: str, version: int, payload) -> str:
+    return domain_id_of_json(domain, version, canonical_json(payload))
+
+
+def domain_id_of_json(domain: str, version: int, payload: bytes) -> str:
+    """`domain_id` of a payload whose `canonical_json` the caller already has."""
     if not domain or '\x00' in domain or type(version) is not int or version < 1:
         raise ValueError('invalid identity domain or version')
     data = _PREFIX + domain.encode('ascii') + b'\x00' + str(version).encode('ascii') + b'\x00'
-    return hashlib.sha256(data + canonical_json(payload)).hexdigest()
+    return hashlib.sha256(data + payload).hexdigest()
 
 
 def sorted_unique(items: Iterable) -> list:

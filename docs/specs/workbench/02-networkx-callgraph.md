@@ -244,11 +244,13 @@ The existing `ObservedPaths` result and CLI exit mapping remain unchanged.
   budget before enumeration emits a path, return that witness with
   `truncated=True`. If enumeration already emitted paths, retain its ordered
   prefix. Never retain an incomplete candidate or a path beyond the length cap.
-- `truncated` continues to mean work-budget exhaustion; satisfying the requested
-  result-count limit is not itself an incomplete computation. A query that can
+- `PathsResult.truncated` continues to mean work-budget exhaustion; satisfying the requested
+  result-count limit is not itself an incomplete computation (`more_paths` names it, 2026-12-30).
+  `ObservedPaths.truncated` is also true when the shortest observed path is longer than the
+  length limit, so an empty list is not a complete answer then. A query that can
   prove no eligible path without exceeding the budget returns its existing
   complete empty result. A zero-edge identity path needs no adjacency budget.
-- A truncated `ObservedPaths.note` appends `Path search reached its work limit;
+- After work-budget exhaustion `ObservedPaths.note` appends `Path search reached its work limit;
   more paths may exist.` The CLI keeps `partial`/exit 3 and any retained valid
   path. An empty partial result is not proof that no path exists.
 

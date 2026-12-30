@@ -1,3 +1,45 @@
+## December 30 — report privacy, matching proofs, strings, call graph and saves without a freeze (#396)
+
+- [x] Reports: nine findings, amendments A-6 to A-15 of `report-export-contract-v2.md`; paths and credentials in one rule
+  set each.
+- [x] Enrichment: ten findings (rejected CVE, partial fetch, capa pairs, packer caution).
+- [x] Matching, signature and search: seven findings; `ladder/7`, datamap 5, arbiter 4, amendments A-37 to A-42 of the unified
+  engine. What cannot be told apart from the bytes alone is named as residuals (1) to (6) of `05-fusion-and-noise.md` s2.7.
+- [x] `rules/`: 13 findings. The live `PairBackend` is designed in `YRX-integration-plan.md` section 12.
+- [x] Notes, bookmarks and finding reviews keep their function pair (`manual-corrections-exchange.md` section 10).
+- [x] Export dialog and backup run off the GUI thread and can be cancelled.
+- [x] Real RFC 3161 tokens and padded version resources are read.
+- [x] A review, note or correction no longer parses the snapshot again or deletes history on the window thread
+  (`enrichment-hardening-backlog.md`, "H2 beside the window").
+- [x] An edit changes only the match rows that it touched and reads the stored ranking again at the cost of the edit
+  (`ui.md`, "Rows after an edit"; `enrichment.md` section 10).
+- [x] The live `PairBackend` of `rules propose` (`YRX-integration-plan.md` section 12).
+- [x] `kb attach` previews what `--repair` would change, backs the project up before it replaces a row and never removes a
+  stored result to make room (recovered from #289); `intel-tools pairs --hypothesis CVE-ID` (`KB-integration-plan.md`,
+  `CAP-integration-plan.md` section 8). One damaged stored row no longer hides the others.
+- [x] Strings, KEV clock and build environment: ten findings on real compiled files (`WB3-integration-plan.md`, "Accuracy of
+  string claims").
+- [x] Unread code and frame registers: no proof over code that no body covers (XIR-1), RBP is a frame register only with
+  evidence (XIR-2); `03-extraction.md` s12.6, `05-fusion-and-noise.md` s2.5; GCC/LLVM exception tables are compared.
+- [x] Call graph: shared names (CG-1), calls of added and removed functions (CG-2), limits that cut a path search are named
+  (CG-3, CG-4); stored Diaphora rows that a run cannot use are named (DIA-1).
+- [x] Tier R: the nightly smoke run and the noise run no longer share a concurrency group; a late noise run cancelled the smoke
+  run on 2026-12-28 and 2026-12-30 (`known-answer-corpus.md` s13).
+- [ ] MSVC C++ handler data (`__CxxFrameHandler3`/`4`): the contents are not compared, so a change of a `try` range alone can
+  still be proved unchanged. The spec names this limit.
+- [ ] Record a real Ghidra extraction of a `__try`/`__except` binary and of an MSVC jump table; the checks above use a stand-in.
+- [ ] Reads and writes of the window that are not a save can still fail with a locked project after 5 s while a very large
+  history row is deleted on a very slow disk; measure this on Windows.
+- [x] Open panels no longer hold the window for seconds after an edit, the Calls panel keeps its function, and Export Write and
+  a backup load the project on their worker (`ui.md`, "Panels after an edit").
+- [ ] A correction still takes 1.2 to 2.9 s at 10,000 pairs, most of it the save and one layout of all rows. The Unified panel
+  hashes both input files on the window thread at each load (0.2 to 0.35 s for two files of 60 MB).
+- [ ] A match review does not refresh the Calls panel, so its leads follow a review only at the next load; opening the Export
+  dialog still takes about 2.7 s at 10,000 pairs.
+- [ ] SPEC-50 7.6 asks for a report in 2 s; 10,000 pairs take 3 to 5 s per format.
+- [ ] `pilot/sources/snapshot.py` should state a rejected CVE once it has a production caller.
+- [ ] Windows: an interactive check of the export dialog, the backup cancel and the notes list.
+
 ## December 24 — accuracy, data-safety and calibration consolidation (PR #393)
 
 Open pull requests, compared by content with main `2ba412f4`. "Close" is a proposal for the owner; nothing was closed.

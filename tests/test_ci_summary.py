@@ -152,6 +152,16 @@ def test_the_merge_refuses_a_damaged_case_row_by_name(tmp_path, capsys, row):
         S.load_shards(shards)
 
 
+@pytest.mark.parametrize('cases', [3, None, {'id': 'x'}])
+def test_the_merge_refuses_a_case_list_that_is_none(tmp_path, cases):
+    shards = write_shards(tmp_path / 's', [report('rz-diff', ['ok'])])
+    path = shards / 'shard-0.json'
+    doc = {**json.loads(path.read_text(encoding='utf-8')), 'cases': cases}
+    path.write_text(json.dumps({**doc, 'shard_sha256': S.digest(doc, 'shard_sha256')}), encoding='utf-8')
+    with pytest.raises(S.ShardError, match='shard-0.json: damaged case'):
+        S.load_shards(shards)
+
+
 def test_summary_is_deterministic_and_main_writes_both_files(tmp_path, capsys):
     shards = write_shards(tmp_path / 's', [report('rz-diff', ['ok', 'ok'])])
     a, b = tmp_path / 'a' / 'ci-summary.json', tmp_path / 'b' / 'ci-summary.json'

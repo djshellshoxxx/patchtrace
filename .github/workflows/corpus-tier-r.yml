@@ -44,7 +44,8 @@ env:
   ENGINES: ${{ inputs.engines || 'rz-diff' }}
   SUBSET: ${{ inputs.subset || (github.event.schedule == '47 3 * * *' && 'noise') || 'smoke' }}
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # The schedule is part of the group: a late noise run must not cancel the smoke run of the same night.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.schedule }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   plan:

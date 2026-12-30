@@ -13,7 +13,7 @@ run on a plain thread (S4's `UnifiedRunThread`):
   process (`compute.run_request`). In IR mode the pairs worth a decompile come back with the report: the extractor
   child (never the memory-capped worker, whose limit a JVM would inherit) decompiles them on both sides over the
   retained programs, and a second worker call judges those rows again (S3b). It returns a `WorkerOutput` value and
-  never raises for a worker failure; a decompile that cannot run only adds a limitation.
+  never raises for a worker failure; a decompile or second call that fails only adds a limitation.
 * `publish` (owner): re-derive the identity from what the worker observed, verify every part of the staged result,
   publish the pointer row and record the `unified-run` row. A failure never replaces the current result.
 
@@ -42,7 +42,7 @@ from pydantic import ValidationError
 
 from ..artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
 from ..backend import BackendConfig
-from ..diaphora.service import stored_sets as stored_diaphora_sets
+from ..diaphora.service import SkippedRow, not_current_notes, read_stored, unreadable_notes
 from ..enrichment.contracts import EnrichmentError
 from ..enrichment.storage import EnrichmentStore, Guard
 from ..ingestion import safe_path
@@ -67,10 +67,12 @@ from .exchange import (
     WorkerRequest,
     fail,
     read_report,
+    slug,
     write_refacts,
 )
 from .extract.decomp import DecompRecord, part_lines
 from .extract.runner import DecompileJob, ExtractProgress, decompile_side
+from .ir.ingest import is_current
 from .ir.pe_tables import read_pe_tables
 from .ir.place import list_ir
 from .limits import DEFAULT_LIMITS, ERROR_CODES, Budget, BudgetExhausted, UnifiedError, UnifiedLimits
@@ -90,9 +92,9 @@ from .sources.ghidriff import MAX_RAW_BYTES, load_raw
 from .sources.secondary import write_loaded
 
 __all__ = ['ALL_SOURCES', 'PlacedIr', 'Plan', 'RunReport', 'StageEvent', 'UnifiedOptions', 'UnifiedRequest',
-           'WorkerOutput', 'cached', 'capture_plan', 'capture_request', 'execute', 'load_current', 'make_plan',
-           'prepare', 'publish', 'recent_runs', 'resolve_plan', 'resolve_request',
-           'run_unified', 'total_ram_bytes']
+           'WorkerOutput', 'cached', 'capture_plan', 'capture_request', 'capture_results', 'execute', 'load_current',
+           'make_plan', 'prepare', 'publish', 'recent_runs', 'resolve_plan', 'resolve_request', 'result_guard',
+           'run_unified', 'total_ram_bytes', 'with_sources']
 
 SECONDARY_ENGINES = ('bindiff', 'rz-diff')
 MODE_S0, MODE_IR = 's0', 'ir'
@@ -100,6 +102,8 @@ WORKER_GRACE_S = 30   # the child's own deadline precedes the parent's kill by t
 RUN_STATUS = {'PT-UNIFIED-CANCEL': 'cancelled', 'PT-UNIFIED-TIMEOUT': 'timeout', 'PT-UNIFIED-UNSUPPORTED': 'unsupported'}
 IR_ASYMMETRIC = ('The ProgramIR of the two sides was produced differently (producer, mode, options or symbols), so '
                  'the result uses stored engine outputs only.')
+IR_OUTDATED = ('The stored ProgramIR was built with other ingest rules or limits than this version uses, so the result '
+               'uses stored engine outputs only.')
 
 
 @dataclass(frozen=True)
@@ -150,8 +154,10 @@ class Plan:
     raw_verdict: str | None = None                  # the worker's own classification of a raw output that hashed fine
     use_ir: bool = True                             # what the run asked for; `ir` says what it got (None: S0)
     diaphora: tuple[LoadedDiaphora, ...] = ()       # stored `diaphora-matches` sets (06 s5); () leaves every id unchanged
+    diaphora_unused: tuple[SkippedRow, ...] = ()    # stored rows this run cannot use; named in the report, no key input
     raw_identity: tuple[str | None, str | None] = (None, None)   # the raw document's own sides (A-28), from `load_raw`
     _identity_inputs: SourceInputs | None = field(default=None, init=False, compare=False, repr=False)
+    _raw_judged: tuple | None = field(default=None, init=False, compare=False, repr=False)   # what `raw_verdict` is about
 
     @property
     def result_id(self) -> str:
@@ -168,6 +174,11 @@ class Plan:
     @property
     def mode(self) -> str:
         return MODE_S0 if self.ir is None else MODE_IR
+
+    def unused_limitations(self) -> tuple[str, ...]:
+        unreadable = sum(row.unreadable for row in self.diaphora_unused)
+        counts = {'diaphora-not-current': len(self.diaphora_unused) - unreadable, 'diaphora-row-skipped': unreadable}
+        return tuple(f'{slug}:{count}' for slug, count in counts.items() if count)
 
     def ir_digests(self) -> tuple[str, str] | None:
         return None if self.ir is None else (self.ir[0].content_digest, self.ir[1].content_digest)
@@ -334,16 +345,17 @@ def _stored_sets(service, sources: tuple[str, ...], pair: tuple[str, str] | None
                  for entry, match_set in rows if match_set.engine in wanted)
 
 
-def _stored_diaphora(service, sources: tuple[str, ...]) -> tuple[LoadedDiaphora, ...]:
-    """Owner thread, read-only: the project's valid `diaphora-matches` sets for the current pair and run. The store
-    rows are re-validated by `diaphora.service.stored_sets`; no `.diaphora` file is ever opened."""
+def _stored_diaphora(service, sources: tuple[str, ...]) -> tuple[tuple[LoadedDiaphora, ...], tuple[SkippedRow, ...]]:
+    """Owner thread, read-only: the project's valid `diaphora-matches` sets for the current pair and run, and the rows that
+    it cannot use. The store rows are re-validated by `diaphora.service.read_stored`; no `.diaphora` file is ever opened."""
     if 'diaphora' not in sources:
-        return ()
+        return (), ()
     try:
-        rows = stored_diaphora_sets(service)
+        stored = read_stored(service)
     except (EnrichmentError, sqlite3.Error, ValueError):
         raise fail('PT-UNIFIED-STORE', 'diaphora-unreadable') from None
-    return tuple(sorted((LoadedDiaphora(entry.id, match_set) for entry, match_set in rows), key=lambda s: s.entry_id))
+    sets = (LoadedDiaphora(entry.id, match_set) for entry, match_set in stored.current)
+    return tuple(sorted(sets, key=lambda s: s.entry_id)), stored.skipped
 
 
 def _producer(manifest: ProgramIrManifest) -> tuple:
@@ -352,12 +364,12 @@ def _producer(manifest: ProgramIrManifest) -> tuple:
     return p.kind, p.mode, p.ghidra, p.analysis_options_digest, p.symbols
 
 
-def _find_ir(root: Path, run_id: str, older: tuple[str, PeLayout],
-             newer: tuple[str, PeLayout]) -> tuple[tuple[PlacedIr, PlacedIr] | None, str | None]:
-    """The placed sidecars of this run for this pair: of the right artifact and image layout, produced the same way on
-    both sides (F1); the newest pair wins (ties: the smaller key), so the choice is a function of what is stored.
-    Returns `(pair, None)`, `(None, None)` when a side has none, or `(None, note)` when both have some but never the
-    same way (the run then stays in S0 mode and the report says why)."""
+def _find_ir(root: Path, run_id: str, older: tuple[str, PeLayout], newer: tuple[str, PeLayout],
+             limits: UnifiedLimits) -> tuple[tuple[PlacedIr, PlacedIr] | None, str | None]:
+    """The placed sidecars of this run for this pair: of the right artifact and image layout, built by the present
+    ingest rules, produced the same way on both sides (F1); the newest pair wins (ties: the smaller key), so the choice
+    is a function of what is stored. Returns `(pair, None)`, `(None, None)` when a side has none, or `(None, note)` when
+    both have some but none that fit (the run then stays in S0 mode and the report says why)."""
     def candidates(sha256: str, layout: PeLayout):
         usable = [(d, m) for d, m in list_ir(root, run_id)
                   if m.artifact_sha256 == sha256 and (m.image_base, m.size_of_image) == (layout.image_base,
@@ -366,6 +378,9 @@ def _find_ir(root: Path, run_id: str, older: tuple[str, PeLayout],
     first, second = candidates(*older), candidates(*newer)
     if not first or not second:
         return None, None
+    first, second = ([(d, m) for d, m in side if is_current(m, limits)] for side in (first, second))
+    if not first or not second:
+        return None, IR_OUTDATED
     for a in first:
         for b in second:
             if _producer(a[1]) == _producer(b[1]):
@@ -386,14 +401,22 @@ def capture_plan(service, sources: Iterable[str] = ALL_SOURCES, *, limits: Unifi
     manual = snapshot_from_project(project, run.id, limits, manual_only=True)
     sides = {a.side: a.sha256 for a in project.artifacts}
     secondary = _stored_sets(service, chosen, (sides['older'], sides['newer']) if {'older', 'newer'} <= sides.keys() else None)
-    diaphora = _stored_diaphora(service, chosen)
-    placed, note = (_find_ir(service.root, run.id, (sides['older'], older), (sides['newer'], newer)) if use_ir
-                    else (None, None))
+    diaphora, unused = _stored_diaphora(service, chosen)
+    placed, note = (_find_ir(service.root, run.id, (sides['older'], older), (sides['newer'], newer), limits)
+                    if use_ir else (None, None))
     return Plan(project_id=project.id, revision=project.revision, run_id=run.id, raw_sha256=run.raw_sha256,
                 raw_path=raw_path, raw_status=raw_status, backend_version=str(run.backend_version)[:64],
                 older_sha256=sides['older'], newer_sha256=sides['newer'], older_layout=older, newer_layout=newer,
                 sources=chosen, secondary=secondary, manual=manual, ir=placed, ir_note=note, residual=residual,
-                diaphora=diaphora, use_ir=use_ir)
+                diaphora=diaphora, diaphora_unused=unused, use_ir=use_ir)
+
+
+def with_sources(plan: Plan, sources: Iterable[str]) -> Plan:
+    """What `capture_plan` returns for fewer sources, from the capture of all of them."""
+    chosen = _validate_sources(sources)
+    diaphora = (plan.diaphora, plan.diaphora_unused) if 'diaphora' in chosen else ((), ())
+    return dataclasses.replace(plan, sources=chosen, diaphora=diaphora[0], diaphora_unused=diaphora[1],
+                               secondary=tuple(s for s in plan.secondary if s.match_set.engine in chosen))
 
 
 def resolve_plan(plan: Plan, *, limits: UnifiedLimits = DEFAULT_LIMITS, registry: Registry = REGISTRY,
@@ -405,9 +428,15 @@ def resolve_plan(plan: Plan, *, limits: UnifiedLimits = DEFAULT_LIMITS, registry
         # The capture only hashed the file; the worker also shape-checks it (`load_raw`: no `address_matches` is
         # `missing`, a malformed table `unparsable`) and those give other source refs. Predict the id it will publish.
         # Judged against the plan's current sides, as the worker does (A-28: a document of other inputs is `identity-mismatch`).
-        loaded = load_raw(plan.raw_path, plan.raw_sha256, limits, (plan.older_sha256, plan.newer_sha256))
-        plan = dataclasses.replace(plan, raw_verdict=loaded.status,
-                                   raw_identity=(loaded.older_sha256, loaded.newer_sha256))
+        judged = plan.raw_path, plan.raw_sha256, plan.older_sha256, plan.newer_sha256, limits
+        if previous is not None and previous._raw_judged == judged:  # the same bytes, as the capture has just seen
+            verdict, identity = previous.raw_verdict, previous.raw_identity
+        else:
+            loaded = load_raw(plan.raw_path, plan.raw_sha256, limits, (plan.older_sha256, plan.newer_sha256))
+            verdict, identity = loaded.status, (loaded.older_sha256, loaded.newer_sha256)
+        plan = dataclasses.replace(plan, raw_verdict=verdict, raw_identity=identity)
+        if verdict in ('ok', 'identity-mismatch'):  # a statement about these bytes; the others can be about a failed read
+            object.__setattr__(plan, '_raw_judged', judged)
         budget.check()
     inputs = plan.inputs()
     prior = None if previous is None else previous._identity_inputs
@@ -424,6 +453,7 @@ def resolve_plan(plan: Plan, *, limits: UnifiedLimits = DEFAULT_LIMITS, registry
     budget.check()
     resolved = dataclasses.replace(plan, identity=identity)
     object.__setattr__(resolved, '_identity_inputs', inputs)
+    object.__setattr__(resolved, '_raw_judged', plan._raw_judged)
     return resolved
 
 
@@ -654,6 +684,8 @@ def _decompile(request: UnifiedRequest, pairs: tuple[tuple[int, int], ...], canc
             return texts, 'timeout', records
         except UnifiedError as exc:
             return texts, exc.reason or 'extract-failed', records
+        except Exception as exc:  # noqa: BLE001 - memory, files: the first result needs no texts
+            return texts, _skip_reason(exc, cancel), records
         try:
             records[side] = dict(output.records)
             texts[side] = {rva: rec.code for rva, rec in output.records.items()
@@ -661,6 +693,19 @@ def _decompile(request: UnifiedRequest, pairs: tuple[tuple[int, int], ...], canc
         finally:
             output.cleanup()
     return texts, None, records
+
+
+def _skip_reason(exc: Exception, cancel: threading.Event) -> str:
+    """The slug of a failure in the optional second phase, never its message (01 s6). A cancel is raised: it
+    ends the run."""
+    code = exc.code if isinstance(exc, UnifiedError) else None
+    if code == 'PT-UNIFIED-CANCEL' or cancel.is_set():
+        raise fail('PT-UNIFIED-CANCEL', 'cancelled') from None
+    if isinstance(exc, UnifiedError) and exc.reason:
+        return exc.reason
+    if code == 'PT-UNIFIED-TIMEOUT':
+        return 'timeout'
+    return 'worker-oom' if isinstance(exc, MemoryError) else slug(type(exc).__name__) or 'failed'
 
 
 def _store_decomp(staged: Path, records: dict[str, dict[int, DecompRecord]], limits: UnifiedLimits) -> tuple[str, ...]:
@@ -710,7 +755,8 @@ def _decompile_stage(started: float, pairs, texts, reason: str | None) -> tuple[
 
 def _judge_again(request: UnifiedRequest, report: WorkerReport, texts, request_path: Path, staged: Path,
                  private: Path, cancel, emit, runner, limits, registry) -> tuple[WorkerReport, str, int | None]:
-    """Second worker call: the staged result is read back and the pairs with a text on both sides are judged again."""
+    """Second worker call: the result in `staged` is read back and the pairs with a text on both sides are
+    judged again."""
     refacts = write_refacts(private / 'refacts.json', pairs=report.refacts, texts=texts)
     again = WorkerRequest.model_validate_json(request_path.read_text(encoding='utf-8')).model_copy(
         update={'refacts': refacts, 'report_path': str(private / 'report-refacts.json')})
@@ -733,7 +779,7 @@ def execute(request: UnifiedRequest, cancel: threading.Event | None = None,
     if cancel.is_set():
         return WorkerOutput(None, fail('PT-UNIFIED-CANCEL', 'cancelled'), None)
     started = time.monotonic()
-    private = staged = None
+    private = staged = second = None
     report, error, tail, peak = None, None, '', None
     stage, notes, decompile_ms = None, (), 0
     try:
@@ -752,11 +798,23 @@ def execute(request: UnifiedRequest, cancel: threading.Event | None = None,
             stage, notes = _decompile_stage(began, report.refacts, texts, reason)
             decompile_ms = stage.duration_ms
             if reason is None and any(o in texts['older'] and n in texts['newer'] for o, n in report.refacts):
-                report, tail, peak = _judge_again(request, report, texts, request_path, staged, private, cancel, emit,
-                                                  runner, limits, registry)
+                try:  # on a copy: a call that fails or is killed halfway leaves the first result as it is
+                    second = store.new_staging_dir(request.root, request.plan.run_id)
+                    shutil.copytree(staged, second, dirs_exist_ok=True)
+                    report, tail, peak = _judge_again(request, report, texts, request_path, second, private,
+                                                      cancel, emit, runner, limits, registry)
+                    staged, second = second, staged
+                except Exception as exc:  # noqa: BLE001 - costs the second pass only (05 s5)
+                    reason, records = _skip_reason(exc, cancel), {}
+                    stage = StageRecord(stage='decompile', status='failed', duration_ms=decompile_ms,
+                                        reason=reason)
+                    notes = (f'decompile-skipped:{reason}',)
             notes = (*notes, *_store_decomp(staged, records, limits))
             if notes:
                 store.add_limitations(staged, notes)
+        if error is None and report is not None and (unused := request.plan.unused_limitations()):
+            notes = (*notes, *unused)
+            store.add_limitations(staged, unused)
     except UnifiedError as exc:
         error = exc
     except MemoryError:
@@ -768,6 +826,7 @@ def execute(request: UnifiedRequest, cancel: threading.Event | None = None,
         raise
     finally:
         _discard(private)
+        _discard(second)
     if error is not None or report is None:
         _discard(staged)
         return WorkerOutput(None, error or fail('PT-UNIFIED-INTERNAL', 'worker-no-report'), None, tail, peak,
@@ -812,10 +871,15 @@ def _record(enrichment: EnrichmentStore, service, request: UnifiedRequest, *, st
 
 def _report(status: str, manifest: UnifiedResultManifest, directory: Path, run_id: str, plan: Plan,
             stages: list[StageRecord], warnings: tuple[str, ...]) -> RunReport:
+    """`manifest` is the one of this attempt: a stored result that stays may name another decompile failure."""
     return RunReport(status=status, result_id=manifest.result_id, run_id=run_id,  # type: ignore[arg-type]
-                     counts=manifest.counts, limitations=manifest.limitations,
+                     counts=manifest.counts,
+                     # a reused result can be older than a stored row that this run left out
+                     limitations=tuple(sorted({*manifest.limitations, *plan.unused_limitations()})),
                      sources=tuple(sorted({s.source for s in manifest.sources})), selected=plan.sources,
-                     stages=tuple(stages), warnings=(*((plan.ir_note,) if plan.ir_note else ()), *warnings),
+                     stages=tuple(stages),
+                     warnings=(*((plan.ir_note,) if plan.ir_note else ()), *not_current_notes(plan.diaphora_unused),
+                               *unreadable_notes(plan.diaphora_unused), *warnings),
                      directory=Path(directory), result_status=manifest.status, mode=plan.mode)
 
 
@@ -882,7 +946,7 @@ def publish(service, request: UnifiedRequest, output: WorkerOutput, *, enrichmen
     warnings = _record(enrichment, service, request, status=status, result_id=expected.result_id, error=None,
                        stages=stages, stderr_tail=output.stderr_tail, peak=output.peak_rss_bytes,
                        config_digest=expected.config_digest)
-    return _report(status, published.manifest, published.directory,
+    return _report(status, manifest, published.directory,
                    keys.unified_run_id(expected.result_id, request.started_utc), plan, stages, warnings)
 
 
@@ -913,16 +977,24 @@ def _has_enrichment(service) -> bool:
     return row is not None
 
 
+def capture_results(service) -> store.StoredResults:
+    """Owner thread: the pointer rows `load_current` answers from. `store.open_results` reads and checks the files."""
+    if not _has_enrichment(service):
+        return store.StoredResults(Path(service.root))
+    try:
+        return store.stored_results(EnrichmentStore(service.store))
+    except EnrichmentError:
+        raise fail('PT-UNIFIED-STORE', 'enrichment-unreadable') from None
+
+
+def result_guard(service, plan: Plan | None) -> Guard:
+    return plan.guard() if plan is not None else _current_guard(service.project, '')
+
+
 def load_current(service, plan: Plan | None = None, *, limits: UnifiedLimits = DEFAULT_LIMITS) -> store.LoadedResult:
     """The current verified result, else the newest stale one, else `none`/`invalid`. Without a plan every stored
     result counts as stale (its inputs cannot be compared)."""
-    if not _has_enrichment(service):
-        return store.LoadedResult('none', 'no-result')
-    guard = plan.guard() if plan is not None else _current_guard(service.project, '')
-    try:
-        return store.load_result(EnrichmentStore(service.store), guard, limits)
-    except EnrichmentError:
-        raise fail('PT-UNIFIED-STORE', 'enrichment-unreadable') from None
+    return store.open_results(capture_results(service), result_guard(service, plan), limits)
 
 
 def read_rows(loaded: store.LoadedResult) -> Iterator:

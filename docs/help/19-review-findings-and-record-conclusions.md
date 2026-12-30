@@ -22,6 +22,6 @@ You can review matches and save notes without requesting an interpretation. Tool
 
 Use `Inspect interpretation responses…` to inspect retained response text and attempt information when output is malformed, rejected, or otherwise unclear. Raw response text is displayed as text.
 
-A new comparison, import, match correction, correction undo, or orientation swap can make a finding stale. Retain its historical meaning and generate a new interpretation when you need a hypothesis tied to the current comparison.
+A new comparison, import, match correction, correction undo, or orientation swap can make a finding stale. Retain its historical meaning and generate a new interpretation when you need a hypothesis tied to the current comparison. A stale finding starts with the functions it was written about and says whether that pair is in the current result. For saved notes see [Your notes after a new result or a correction](09-review-and-correct-matches.md#your-notes-after-a-new-result-or-a-correction).
 
 Sources: `src/patchtrace/ui.py` (finding review, notes and retained response controls); `docs/specs/ui.md`.

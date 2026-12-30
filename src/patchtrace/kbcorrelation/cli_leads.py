@@ -71,7 +71,7 @@ class RealEngine:
         from ..enrichment.storage import EnrichmentStore
         from ..service import ProjectService
         try:
-            service = ProjectService.open(Path(project_dir), maintenance=False)
+            service = ProjectService.open(Path(project_dir), maintenance=False, recover_interrupted=False)
         except Exception:
             raise KbcStoreError('PT-KBC-STORAGE', 'the project cannot be opened') from None
         try:

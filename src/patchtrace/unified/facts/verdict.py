@@ -3,8 +3,10 @@
 S0 mode (no ProgramIR): the only proof is COS-PSEUDO/1 (decompiler-relative, listed and never hidden) and `material`
 needs a callee-class delta whose SAME change another data group shows (MAT-ANCHOR). IR mode (S3) adds UNCH/1, COS-ADDR/1
 and COS-LAYOUT/1, each requiring target consistency of EVERY address operand (05 s2.7) and EH-EQ; `unchanged` is no
-longer "raw bytes equal" alone (R-03). Absence is never evidence of sameness: no signal at all is `unknown`. Ghidriff's
-diff types are hints (F4) and never decide. A cheap-tier semantic delta always beats COS-PSEUDO (cross-tier consistency).
+longer "raw bytes equal" alone (R-03). No proof holds while the .pdata range of a function has code that no channel read,
+unless that code is shown to be equal on both sides (`eh.uncovered_state`). Absence is never evidence of
+sameness: no signal at all is `unknown`. Ghidriff's diff types are hints (F4) and never decide. A cheap-tier
+semantic delta always beats COS-PSEUDO (cross-tier consistency).
 """
 from __future__ import annotations
 
@@ -51,7 +53,9 @@ def judge(row_id: str, decision: str, ev: Evidence, limits: UnifiedLimits = DEFA
     semantic = [d for d in deltas if d.cls in SEMANTIC_CLASSES]
     targets_ok = ev.targets[1] == 0 and ev.targets[2] == 0
     proof = second = None
-    if ev.ir is not None:
+    if ev.uncovered not in ('', 'equal'):
+        pass                                # code nobody compared differs, or could not be read: nothing is proved
+    elif ev.ir is not None:
         proof = _ir_proof(ev, states, classes, semantic, targets_ok, omitted)
     elif _pseudo_proof(ev, states, classes, semantic, targets_ok):
         proof = 'COS-PSEUDO/1'
@@ -64,7 +68,8 @@ def judge(row_id: str, decision: str, ev: Evidence, limits: UnifiedLimits = DEFA
         if second is not None:
             verdict = 'material'
         elif (semantic or ev.targets[1] or ev.targets[2] or deltas or ev.change_signal or ev.eh == 'differs'
-              or 'align-cap' in ev.limits_hit or any(states.get(c) == 'differs' for c in CHANNELS)):
+              or ev.uncovered in ('differs', 'unread') or 'align-cap' in ev.limits_hit
+              or any(states.get(c) == 'differs' for c in CHANNELS)):
             verdict = 'review'
         else:
             verdict = 'unknown'
@@ -78,6 +83,8 @@ def judge(row_id: str, decision: str, ev: Evidence, limits: UnifiedLimits = DEFA
         typed.add('address-only')  # an unmapped target blocks every proof; never material (05 s5)
     if ev.eh == 'differs':
         typed.add('eh')
+    if ev.uncovered == 'differs':
+        typed.add('unknown')       # a change in bytes that no channel describes
     hints = (f'ghidriff-diff-types:{",".join(ev.diff_types)}'[:200],) if ev.diff_types else ()
     if ev.ir is not None and ev.ir.trace_arg:
         hints += ('trace-arg',)

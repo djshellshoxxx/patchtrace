@@ -13,7 +13,7 @@ import dataclasses
 import json
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Literal, get_args
 
@@ -170,6 +170,7 @@ Note = _text(200, 1)
 Tier = Literal['M', 'A', 'B', 'C', 'W']
 Card = Literal['1:1', '1:N', 'N:1', 'N:M', 'non-exclusive']
 Decision = Literal['matched', 'tentative', 'candidate', 'contested', 'ambiguous', 'older-only', 'newer-only', 'unknown']
+GROUP_KINDS = ('duplicate', 'icf', 'inlined-into', 'outlined-from')  # not paired 1:1 by the ladder (04 s7)
 Materiality = Literal['unchanged', 'cosmetic', 'material', 'review', 'unknown', 'not-applicable']
 ChannelId = Literal['C0', 'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8']
 ChannelState = Literal['equal', 'differs', 'unavailable', 'not-applicable']
@@ -177,7 +178,7 @@ ChangeClass = Literal['constant', 'comparison', 'condition', 'callee', 'call-add
                       'struct-offset', 'cfg', 'block-added', 'block-removed', 'string', 'size-only', 'refcount-only',
                       'address-only', 'register-only', 'layout-only', 'name-only', 'frame', 'eh', 'unknown']
 RowFlag = Literal['tiny', 'thunk', 'import', 'hub', 'icf', 'oversize', 'truncated', 'ir-missing', 'pdata-confirmed',
-                  'library', 'mask-missing', 'mask-unlocated']
+                  'library', 'mask-missing', 'mask-unlocated', 'uncovered-code']
 ProofId = Literal['UNCH/1', 'COS-ADDR/1', 'COS-LAYOUT/1', 'COS-PSEUDO/1']
 EvidenceClass = Literal['E-NAME', 'E-BODY', 'E-CFG', 'E-CALL', 'E-DATA', 'E-DECOMP', 'E-LAYOUT', 'E-RESID',
                         'E-MANUAL', 'E-UNKNOWN']
@@ -226,6 +227,24 @@ class Atom(_Strict):
         if self.cardinality == 'non-exclusive' and self.tier != 'W':
             raise ValueError('only tier W atoms may be non-exclusive')
         return self
+
+
+_SOLE_ANCHOR = re.compile(r'r\d{1,6} by 0x([0-9a-f]{1,8})>0x([0-9a-f]{1,8})')
+
+
+def ladder_ref(rnd: int, anchors: Sequence[tuple[int, int]] = ()) -> str:
+    """`Atom.ref` of a ladder pair: the round, plus the anchor pair (RVAs) when it is the only pair that
+    vouches for this one (04 s5): the change facts must not let such a pair prove its own anchor (05 s2.7 rule
+    5(i))."""
+    only = f' by {anchors[0][0]:#x}>{anchors[0][1]:#x}' if len(anchors) == 1 else ''
+    return f'r{rnd}{only}'
+
+
+def sole_anchor(ref: str | None) -> tuple[int, int] | None:
+    """The only anchor that `ladder_ref` recorded, as (older rva, newer rva); None when there is none or
+    several."""
+    found = _SOLE_ANCHOR.fullmatch(ref or '')
+    return None if found is None else (int(found.group(1), 16), int(found.group(2), 16))
 
 
 class SideRef(_Strict):

@@ -2,7 +2,7 @@
   "$id": "https://patchtrace.local/schemas/rules/1/StringFeature.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "A static string the changed code references. ``text`` is the escaped form exactly as the rule emits it (exact bytes\nwere re-read from the verified artifact; the display form is never used); ``length`` is the byte count it stands for.",
+  "description": "A static string of one build (``linked_by`` says how it is tied to the change). ``text`` is the escaped form exactly\nas the rule emits it (exact bytes were re-read from the verified artifact; the display form is never used); ``length``\nis the byte count it stands for. ``separation`` compares the FLOSS lists of static strings in this ``encoding``: the\nother file can still hold the same bytes, for example inside a longer string.",
   "properties": {
     "encoding": {
       "enum": [

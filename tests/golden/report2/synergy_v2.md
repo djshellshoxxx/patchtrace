@@ -5,7 +5,7 @@ Synthetic bounds\-check walkthrough
 Report contract report/2; project revision 1.
 
 - Generated: 2026\-10\-14T00\:00\:00\+00\:00
-- Content digest: 71e825d359c67d86f97b5b4c8d0625c0989ec6ce0ef8f36b0d1404193339a023
+- Content digest: 7f2548608e96e3ed2075b6762c973e73bf825133b662a081d64dd75b56666460
 
 Scores are ordinal triage indices, not probabilities of a vulnerability.
 
@@ -24,6 +24,7 @@ Scores are ordinal triage indices, not probabilities of a vulnerability.
 | Redaction profile | local |
 | Code included | false |
 | Notes included | true |
+| Local paths | removed, except in advisory text; without quotes the end of a path is estimated, so words of a sentence can be lost and words of a name can remain; relative paths without a leading dot stay |
 | Web addresses | text |
 | Redaction markers | none |
 | Text handling | report\/2 text normalization applied |
@@ -32,6 +33,7 @@ Scores are ordinal triage indices, not probabilities of a vulnerability.
 
 - Series context not included\: this export has no series input\.
 - Unified result reference not included\: no stored unified result\.
+- Change ranking not included\: no current ranking was supplied to this export\.
 
 ## Artifacts
 
@@ -234,7 +236,7 @@ Two channels agree\.
     "profile": null
   },
   "change_ranking": null,
-  "content_digest": "71e825d359c67d86f97b5b4c8d0625c0989ec6ce0ef8f36b0d1404193339a023",
+  "content_digest": "7f2548608e96e3ed2075b6762c973e73bf825133b662a081d64dd75b56666460",
   "created": "2026-10-14T00:00:00+00:00",
   "engine_evidence": {
     "engines": [
@@ -652,7 +654,8 @@ Two channels agree\.
   "truncated": [],
   "unknowns": [
     "Series context not included: this export has no series input.",
-    "Unified result reference not included: no stored unified result."
+    "Unified result reference not included: no stored unified result.",
+    "Change ranking not included: no current ranking was supplied to this export."
   ]
 }
 ``````

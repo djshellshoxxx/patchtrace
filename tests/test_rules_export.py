@@ -73,7 +73,8 @@ def test_the_header_lines_say_what_the_plan_says(rule):
     assert lines[2] == '// Built by PatchTrace 0.1.0 with YARA-X 1.21.0 (BSD-3-Clause) and iced-x86 standin'
     assert lines[3] == f'// Project {PROJECT_ID}, analysis run run-1'
     assert re.fullmatch(r'// Older build sha256 [0-9a-f]{64}; newer build sha256 [0-9a-f]{64}', lines[4])
-    assert lines[5] == '// Source change: removed function at older RVA 0x104d, reviewed as material; function names omitted'
+    assert lines[5] == ('// Source change: removed function at older RVA 0x104d, classed as material by the unified comparison; '
+                        'function names omitted')
     assert lines[6] == f'// Accepted 2026-10-14T09:00:00+00:00. Tested {FINISHED}: 4 builds, 4 clean files, 0 unexpected matches, 0 not scanned'
     assert lines[7] == '// Advisory anchors given by the analyst and not checked by this rule: CVE-2026-0001 KB5034123'
     assert lines[8].startswith('// Origin: byte patterns copied from the analysed files') and 'licence' in lines[8]
@@ -94,7 +95,10 @@ def test_the_unknown_is_not_made_up(rule):
     assert plan.warnings == ('not-tested',) and '// Accepted 2026-10-14T09:00:00+00:00. Not tested' in plan.text
     unvetted = rule.candidate.model_copy(update={'unvetted': True})
     line = export.header_lines(rule.version, rule.decision, unvetted, None, include_names=False, basenames={})[5]
-    assert 'not reviewed as material, confirmed by the analyst' in line
+    assert line.endswith('0x104d, confirmed as material by the analyst; function names omitted')
+    for candidate in (rule.candidate, unvetted):   # neither is a review of the class by a person
+        assert 'reviewed as material' not in export.header_lines(
+            rule.version, rule.decision, candidate, None, include_names=False, basenames={})[5]
 
 
 def test_names_are_written_only_when_asked_for(bench, tmp_path):
@@ -102,7 +106,8 @@ def test_names_are_written_only_when_asked_for(bench, tmp_path):
     assert 'TermProc' not in named.build().text and 'TermProc' not in named.version.rule_text
     asked = named.build(include_names=True)
     assert re.search(r'function_older\s+= "0x104d TermProc"', asked.text)
-    assert '// Source change: removed function at older RVA 0x104d, reviewed as material; function names included' in asked.text
+    assert ('// Source change: removed function at older RVA 0x104d, classed as material by the unified comparison; '
+            'function names included') in asked.text
 
 
 @pytest.mark.parametrize('failed', ['sep', 'compile', 'secret'], ids=['sep', 'compile', 'secret'])
@@ -163,6 +168,144 @@ def test_the_warnings_are_findings_not_refusals(rule, tmp_path):
     leaked = rule.grid(expect={'1-V1r.dll': 'no-hit'})
     assert export.warnings_for(rule.version, leaked, None) == ('unexpected-results',)
     assert '4 builds, 4 clean files, 1 unexpected matches, 0 not scanned' in rule.build([leaked]).text
+
+
+def again(run, at: str = '2026-10-14T11:00:00+00:00', name: str = 'test-later', **update):
+    return run.model_copy(update={'run_id': name, 'finished_at': at, **update})
+
+
+def pair_only(rule, at: str = '2026-10-14T11:00:00+00:00'):
+    entries, _ = rule.world.entries()
+    return matrix.run_matrix(entries, [rule.version], scan=engine_scan, now=lambda: at)
+
+
+OTHER_LINE = ('// Other stored tests of this version, not counted above: 1 unexpected matches, '
+              '0 unexpected no matches')
+
+
+def test_a_later_narrower_test_does_not_hide_an_unexpected_match(rule):
+    leaked = rule.grid(expect={'1-V1r.dll': 'no-hit'})
+    pair = pair_only(rule)
+    # newest first, as the store reads them
+    plan = rule.build([pair, leaked])
+    assert plan.warnings == ('not-checked-on-clean-files', 'other-unexpected-results')
+    lines = header_of(plan.text)
+    assert '2 builds, 0 clean files, 0 unexpected matches' in lines[6] and lines[7] == OTHER_LINE
+    # the cells of the older run are counted, never merged into the run the header describes
+    assert rule.build([leaked]).warnings == ('unexpected-results',)
+    assert not any('Other stored tests' in line for line in header_of(rule.build([leaked]).text))
+
+
+def test_the_newest_scoring_of_a_file_stands(rule):
+    leaked = rule.grid(expect={'1-V1r.dll': 'no-hit'})
+    corrected = again(rule.grid(expect={'1-V1r.dll': 'hit'}))
+    # the analyst corrected the expectation
+    assert rule.build([corrected, leaked]).warnings == ()
+    pair = again(pair_only(rule), '2026-10-14T12:00:00+00:00', 'test-pair')
+    assert rule.build([pair, corrected, leaked]).warnings == ('not-checked-on-clean-files',)
+    # the file is there, but not scored
+    unset = again(rule.grid(), name='test-unset')
+    assert rule.build([unset, leaked]).warnings == ('other-unexpected-results',)
+    another = leaked.rules[0].model_copy(update={'rule_sha256': '9' * 64})
+    foreign = leaked.model_copy(update={'rules': (another,)})
+    assert rule.build([pair, foreign]).warnings == ('not-checked-on-clean-files',)
+
+
+def test_a_cancelled_test_is_no_test_but_its_unexpected_match_is_said(rule):
+    cancelled = rule.grid(expect={'1-V1r.dll': 'no-hit'}).model_copy(update={'status': 'cancelled'})
+    plan = rule.build([cancelled])
+    assert plan.warnings == ('not-tested', 'other-unexpected-results')
+    lines = header_of(plan.text)
+    assert lines[6].endswith('. No finished test') and lines[7] == OTHER_LINE
+    newer = again(cancelled, name='test-stopped')
+    assert rule.build([newer, rule.grid()]).warnings == ('other-unexpected-results',)
+
+
+def test_a_grid_with_no_clean_file_read_says_so(rule):
+    pair = pair_only(rule)
+    assert export.warnings_for(rule.version, pair, None) == ('not-checked-on-clean-files',)
+    entries, _ = rule.world.entries(clean_dir=rule.world.clean)
+    for path in rule.world.clean.iterdir():
+        path.unlink()
+    unread = matrix.run_matrix(entries, [rule.version], scan=engine_scan, now=lambda: FINISHED)
+    assert export.warnings_for(rule.version, unread, None) == ('not-scanned', 'not-checked-on-clean-files')
+
+
+@pytest.mark.parametrize('action,word', [('reject', 'rejected'), ('archive', 'archived'),
+                                         ('defer', 'deferred')])
+def test_a_later_decision_against_the_rule_is_a_warning_and_a_header_line(rule, action, word):
+    from patchtrace.rules import store
+    grid, at = rule.grid(), '2026-10-15T08:00:00+00:00'
+    later = store.decision_for(rule.candidate, action, at)
+    plan = rule.build([grid], in_force=later)
+    assert plan.warnings == (f'{word}-later',)
+    lines = header_of(plan.text)
+    # still true, and no longer the last word
+    assert lines[6].startswith('// Accepted 2026-10-14T09:00:00+00:00. ')
+    assert lines[7] == (f'// This rule was {word} on {at}, after this version was accepted; '
+                        'that decision is in force')
+    accepted_again = store.decision_for(rule.candidate, 'accept', at, label='Second look')
+    assert rule.build([grid], in_force=accepted_again) == rule.build([grid])
+    assert rule.build([grid], in_force=rule.decision) == rule.build([grid])
+
+
+# finding -> the words it leaves in the header; none of them stands in an export without findings
+TRACES = {
+    'not-tested': 'Not tested',
+    'not-scanned': '1 not scanned',
+    'not-checked-on-clean-files': '0 clean files',
+    'unexpected-results': '1 unexpected no matches',
+    'other-unexpected-results': 'Other stored tests of this version',
+    'grid-stale': 'The test ran on YARA-X 1.21.0; PatchTrace 0.1.0 uses YARA-X 1.22.0',
+    'rejected-later': 'This rule was rejected on',
+    'archived-later': 'This rule was archived on',
+    'deferred-later': 'This rule was deferred on',
+    'stored-rows-unreadable': '2 stored test or decision rows of the project could not be read'}
+
+
+def test_every_finding_of_an_export_is_written_into_its_header(rule):
+    """The help says so, and the file is read where nobody sees the warnings of the command."""
+    from patchtrace.rules import store
+    good, pair = rule.grid(), pair_only(rule)
+    missed = rule.grid(expect={'0-clean-1.dll': 'hit'})
+    unread = rule.grid(vanish='1-clean-2.dll')
+    leaked = again(missed, '2026-10-14T08:00:00+00:00', 'test-before')
+    plans = {'not-tested': rule.build(), 'not-scanned': rule.build([unread]),
+             'not-checked-on-clean-files': rule.build([pair]), 'unexpected-results': rule.build([missed]),
+             'other-unexpected-results': rule.build([pair, leaked]),
+             'grid-stale': rule.build([good], engine_version='1.22.0'),
+             'stored-rows-unreadable': rule.build([good], unreadable=2)}
+    for action, word in (('reject', 'rejected'), ('archive', 'archived'), ('defer', 'deferred')):
+        later = store.decision_for(rule.candidate, action, '2026-10-15T08:00:00+00:00')
+        plans[f'{word}-later'] = rule.build([good], in_force=later)
+    assert set(plans) == set(TRACES) == set(export.WARNINGS)
+    silent = '\n'.join(header_of(rule.build([good], engine_version='1.21.0').text))
+    for slug, plan in plans.items():
+        assert slug in plan.warnings, slug
+        assert TRACES[slug] in '\n'.join(header_of(plan.text)) and TRACES[slug] not in silent, slug
+
+
+def test_a_version_whose_tests_could_not_be_read_is_not_called_untested(rule):
+    line = header_of(rule.build(unreadable=1).text)[6]
+    assert line.endswith('. No test of this version was found among the rows that could be read')
+    assert header_of(rule.build().text)[6].endswith('. Not tested')
+
+
+def test_clean_files_that_were_not_read_are_not_counted_as_checked(rule):
+    """`4 clean files, 0 unexpected matches` alone reads as a check of four files."""
+    entries, _ = rule.world.entries(clean_dir=rule.world.clean)
+    for path in rule.world.clean.iterdir():
+        path.unlink()
+    unread = matrix.run_matrix(entries, [rule.version], scan=engine_scan, now=lambda: FINISHED)
+    plan = rule.build([unread])
+    assert plan.warnings == ('not-scanned', 'not-checked-on-clean-files')
+    assert header_of(plan.text)[6].endswith('2 builds, 4 clean files, 0 unexpected matches, 4 not scanned; '
+                                            'no clean file was read')
+
+
+def test_every_warning_an_export_can_give_has_words(rule):
+    from patchtrace.rules.actions import WARNING_WORDS
+    assert set(export.WARNINGS) == set(WARNING_WORDS)
 
 
 def test_only_a_finished_grid_of_this_version_counts_as_tested(rule, bench, tmp_path):

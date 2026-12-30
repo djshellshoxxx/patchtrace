@@ -9,8 +9,9 @@ verdict rules of `verdict.py` read this output. Pure; the readers are only read.
 """
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from ..contracts import Delta
@@ -20,14 +21,15 @@ from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
 from . import severity
 from .align import align
 from .datamap import MAPPED, Section, TargetMap, Voter
-from .eh import eh_state
+from .eh import eh_state, uncovered_state
 from .fnview import FnView, load_view
 from .layout import compare_cfg, positional_cfg_equal
 from .operands import CallTarget, Consistency, DeltaInfo, operand_deltas, short
 from .trace import trace_arg_only
 
 CHANNELS_IR = ('C0', 'C1', 'C2', 'C3', 'C4', 'C5')
-ROW_FLAGS = ('tiny', 'thunk', 'import', 'oversize', 'truncated', 'library', 'mask-missing', 'mask-unlocated')
+ROW_FLAGS = ('tiny', 'thunk', 'import', 'oversize', 'truncated', 'library', 'mask-missing', 'mask-unlocated',
+             'uncovered-code')
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,7 @@ class IrPair:
     flags: tuple[str, ...]
     counts_differ: bool = False                              # block or edge counts differ (the C3 anchor of a block delta)
     trace_arg: bool = False                                  # F17: every constant delta feeds a tracing call
+    uncovered: str = ''                                      # .pdata bytes outside the bodies: '' | equal | differs | unread
 
 
 def _flags(table_old, table_new, fo: int, fn: int) -> tuple[str, ...]:
@@ -97,7 +100,8 @@ def _same_callee(a: CallTarget, b: CallTarget, targets: TargetMap, voter: Voter 
     if a.kind == b.kind == 'imp':
         return a.value == b.value
     if a.kind == b.kind == 'fn':
-        return targets.function_state(a.value, b.value, voter) == MAPPED
+        return (targets.function_state(a.value, b.value, voter) == MAPPED
+                or targets.undecided(a.value, b.value, voter))
     if a.kind == 'imp':
         return targets.import_key('newer', b.value) == a.value
     return targets.import_key('older', a.value) == b.value
@@ -137,6 +141,13 @@ def callee_leftovers(old: FnView, new: FnView, targets: TargetMap, voter: Voter 
                 left -= taken
         only_old.extend([a] * left)
     return only_old, [b for (b, _total), left in zip(distinct_new, remaining, strict=True) for _ in range(left)]
+
+
+def _undecided(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None) -> bool:
+    """A callee of the older function has a counterpart among the newer callees only because nothing says that it
+    changed: whether the callees are equal is unknown."""
+    olds, news = ({t.value for t in _targets_of(view) if t.kind == 'fn'} for view in (old, new))
+    return targets.any_undecided(olds, news, voter)
 
 
 def _text_of(target: CallTarget) -> str:
@@ -240,6 +251,12 @@ def _string_residue(old: FnView, new: FnView, deltas: Iterable[tuple[Delta, Delt
     return out
 
 
+def _same_places(old: FnView, new: FnView) -> bool:
+    """Every instruction, padding included, lies at the same offset from the entry in both functions."""
+    return ([(insn.rva - old.rva, insn.mnem) for insn in old.insns]
+            == [(insn.rva - new.rva, insn.mnem) for insn in new.insns])
+
+
 def _constants_equal(old: FnView, new: FnView) -> str:
     """C5: the multiset of ALL non-address constants and of the defined strings (rarity filters are keys only)."""
     same_constants = Counter(c.value for c in old.consts) == Counter(c.value for c in new.consts)
@@ -262,14 +279,43 @@ class IrFacts:
     """Per-run state: the target map (votes over all matched pairs) and the two readers. `analyze` is O(the pair)."""
 
     def __init__(self, sides: IrSides, pairs: Iterable[tuple[int, int]], *, limits: UnifiedLimits = DEFAULT_LIMITS,
-                 budget: Budget | None = None):
+                 budget: Budget | None = None, call_pairs: Mapping[Voter, Voter | None] | None = None):
         self.sides, self.limits, self.budget = sides, limits, budget or Budget()
         self.targets = TargetMap(sides.older, sides.newer, pairs, older_sections=sides.older_sections,
-                                 newer_sections=sides.newer_sections, identical=sides.identical, limits=limits,
-                                 budget=self.budget)
+                                 newer_sections=sides.newer_sections, identical=sides.identical,
+                                 call_pairs=call_pairs, limits=limits, budget=self.budget)
         self.unreadable = tuple(
             any('pdata-unreadable' in warning for warning in (reader.manifest.warnings if reader.manifest else ()))
             for reader in (sides.older, sides.newer))
+        self._spans: dict[tuple[int, int], list[tuple[int, int]]] = {}
+
+    def _same_destination(self, t: int, u: int, voter: Voter) -> bool:
+        """Whether a jump to `t` of the older build and one to `u` of the newer build reach the same code: two mapped
+        functions, or one place inside two mapped functions that have the same bytes."""
+        if self.targets.function_state(t, u, voter) == MAPPED:
+            return True
+        rvas = self.sides.older.functions.rva, self.sides.newer.functions.rva
+        f, g = bisect_right(rvas[0], t) - 1, bisect_right(rvas[1], u) - 1
+        if f < 0 or g < 0 or t - rvas[0][f] != u - rvas[1][g] \
+                or self.targets.function_state(rvas[0][f], rvas[1][g], voter) != MAPPED:
+            return False
+        if (f, g) not in self._spans:
+            self._spans[f, g] = self._equal_spans(f, g)
+        spans, offset = self._spans[f, g], t - rvas[0][f]
+        index = bisect_right(spans, offset, key=lambda span: span[0]) - 1
+        return index >= 0 and offset < spans[index][1]
+
+    def _equal_spans(self, f: int, g: int) -> list[tuple[int, int]]:
+        """(begin, end) offsets of the blocks when both functions hold the same bytes at the same offsets, else none."""
+        older, newer = self.sides.older, self.sides.newer
+        if _equal(older.functions.get('h0', f), newer.functions.get('h0', g)) != 'equal':
+            return []
+        spans = []
+        for reader, fid in ((older, f), (newer, g)):
+            start = reader.functions.rva[fid]
+            spans.append(sorted((b.rva - start, b.rva - start + b.size) for b in reader.blocks(fid)))
+            self.budget.tick(len(spans[-1]))
+        return spans[0] if spans[0] == spans[1] else []
 
     def analyze(self, older_rva: int, newer_rva: int) -> IrPair | None:
         """The IR channels of the chosen pair, or None when either function is not in its IR."""
@@ -286,8 +332,13 @@ class IrFacts:
         unlocated = bool((table_old.get('flags', fo) or 0) & schema.FN_FLAGS['mask-unlocated']
                          or (table_new.get('flags', fn) or 0) & schema.FN_FLAGS['mask-unlocated'])
         old, new = load_view(older, 'older', fo), load_view(newer, 'newer', fn)
+        same_body = old is not None and new is not None and states['C1'] == 'equal' and _same_places(old, new)
+        uncovered, uncovered_slugs = uncovered_state(
+            table_old.eh[fo], table_new.eh[fn], identical=self.sides.identical, same_body=same_body,
+            same_callee=lambda t, u: self._same_destination(t, u, voter))
         if old is None or new is None:
-            return IrPair(states, (), (0, 0, 0), 'unavailable', False, False, unlocated, ((), ()), (), flags)
+            return IrPair(states, (), (0, 0, 0), 'unavailable', False, False, unlocated, ((), ()), uncovered_slugs,
+                          flags, uncovered=uncovered)
         self.budget.tick(len(old.insns) + len(new.insns))
         alignment = align(old, new, limits=self.limits, budget=self.budget)
         operands = operand_deltas(old, new, alignment, self.targets, voter)
@@ -295,7 +346,8 @@ class IrFacts:
         cons = Consistency(*(a + b for a, b in zip(operands.cons.as_tuple(), cfg.cons.as_tuple(), strict=True)))
         deltas = [*operands.deltas, *cfg.deltas]
         only_old, only_new = callee_leftovers(old, new, self.targets, voter, self.budget)
-        states['C4'] = 'equal' if not only_old and not only_new else 'differs'
+        states['C4'] = 'differs' if only_old or only_new else \
+            'unavailable' if _undecided(old, new, self.targets, voter) else 'equal'
         deltas += _call_deltas(old, new, only_old, only_new, _explained_calls(deltas))
         residue = _constant_residue(old, new, deltas)
         deltas += residue
@@ -304,11 +356,12 @@ class IrFacts:
         states['C5'] = _constants_equal(old, new)
         deltas.sort(key=lambda item: severity(item[0]))
         eh = eh_state(old, new, self.targets, voter, unreadable=any(self.unreadable))
-        limits_hit = (*(('align-cap',) if alignment.capped else ()), *sorted(self.targets.limits_hit))
+        limits_hit = (*(('align-cap',) if alignment.capped else ()), *sorted(self.targets.limits_hit),
+                      *uncovered_slugs)
         counts_differ = any(table_old.get(c, fo) != table_new.get(c, fn) for c in ('n_bb', 'n_edge'))
         return IrPair(states, tuple(deltas), cons.as_tuple(), eh, positional_cfg_equal(old, new), cfg.layout_ok,
                       unlocated, (tuple(only_old), tuple(only_new)), limits_hit, flags, counts_differ,
-                      trace_arg_only(old, new, deltas, self.targets))
+                      trace_arg_only(old, new, deltas, self.targets), uncovered)
 
     def function_name(self, side: str, rva: int) -> str | None:
         """The real symbol of a function (imported or user defined), never a default `FUN_` label."""

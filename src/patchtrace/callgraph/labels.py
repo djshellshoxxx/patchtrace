@@ -8,6 +8,7 @@ _DEFAULT = re.compile(r'^FUN_([0-9a-fA-F]+)$')
 _COUNT_SUFFIX = re.compile(r'^(.+)-([0-9]{1,9})$')  # ASCII, bounded: int() of 4300+ digits raises (#105 CG-2)
 _ORDINAL = re.compile(r'^#(\d+)$')
 _LIB_SUFFIXES = ('.dll', '.drv', '.so')
+_LIBRARY_EXTENSIONS = ('.dll', '.drv', '.sys', '.exe', '.ocx', '.so')
 _EXTERNAL_PREFIX = 'EXTERNAL:'
 THUNK_PREFIX = 'thunk_'
 
@@ -62,6 +63,14 @@ def parse_external(label: str) -> ExternalName | None:
     if not sep or not library.strip() or not name:
         return None
     return ExternalName(_library_stem(library), name)
+
+
+def is_import_label(label: str) -> bool:
+    """`EXTERNAL:...` or `LIB.DLL::name`. An import and its thunks have one name, and all of them mean that import."""
+    if label.startswith(_EXTERNAL_PREFIX):
+        return True
+    library, sep, _ = label.partition('::')
+    return bool(sep) and parse_external(label) is not None and library.strip().lower().endswith(_LIBRARY_EXTENSIONS)
 
 
 def api_variants(name: str, library: str | None = None) -> tuple[str, ...]:

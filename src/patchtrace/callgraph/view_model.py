@@ -50,6 +50,10 @@ STATE_TEXT: dict[str, str] = {
     'E18': 'Showing {n} of {m} changed functions; the Changes table is capped.',
     'E19': ('Call-list entries that name this function for the chosen Direction were not read: the call graph stops at '
             f'{MAX_CLAIMS:,} entries, older side first, and this project has more.'),
+    'E20': 'The selected entry has a function in the newer build only. Set Side to Newer to see its stored calls.',
+    'E21': 'The selected entry has a function in the older build only. Set Side to Older to see its stored calls.',
+    'E22': ('Several functions can have this name, and the stored call lists do not say which one is meant, so it '
+            'cannot be the centre of the view. Select one of them in the main window instead.'),
 }
 NARROW_ADVICE = 'Narrow the depth or choose another focus.'
 PROJECT_CAP_TEXT = f'The call graph stops at {MAX_CLAIMS:,} call-list entries, and this project has more.'
@@ -72,11 +76,13 @@ DELTA_STATE_TEXT = {'compared': 'Compared', 'one-sided': 'Listed on one side onl
 ADDED, REMOVED = frozenset({'added-call', 'call-to-new-function'}), frozenset({'removed-call', 'callee-deleted'})
 
 PanelFlag = Literal['no-project', 'no-comparison', 'loading', 'cancelled', 'failed', 'stale', 'not-in-set',
-                    'no-lists', 'all-hidden', 'no-callers', 'no-callees', 'not-tied', 'not-read', 'too-large',
+                    'shared-name', 'newer-only', 'older-only', 'no-lists', 'all-hidden', 'no-callers', 'no-callees', 'not-tied', 'not-read', 'too-large',
                     'capped', 'raw-missing', 'raw-absent', 'no-instruction-data']
 # Why a finished query has no neighbour to show; at most one is set.
 EMPTY_FLAGS: frozenset[PanelFlag] = frozenset(
     {'no-lists', 'all-hidden', 'no-callers', 'no-callees', 'not-tied', 'not-read'})
+# Why the view was not centred on the selected neighbour; the answer is about that neighbour only.
+REFUSED_FLAGS: frozenset[PanelFlag] = frozenset({'not-in-set', 'shared-name'})
 
 
 @dataclass(frozen=True)
@@ -98,7 +104,8 @@ class PanelState:
 # First flag present wins as the headline; the rest are appended as notes in this order.
 _HEADLINES: tuple[tuple[PanelFlag, str], ...] = (
     ('no-project', 'E0'), ('no-comparison', 'E1'), ('loading', 'E2'), ('cancelled', 'E8'), ('failed', 'E9'),
-    ('stale', 'E10'), ('not-in-set', 'E4'), ('no-lists', 'E5'), ('all-hidden', 'E14'), ('no-callers', 'E15'),
+    ('stale', 'E10'), ('not-in-set', 'E4'), ('shared-name', 'E22'), ('newer-only', 'E20'),
+    ('older-only', 'E21'), ('no-lists', 'E5'), ('all-hidden', 'E14'), ('no-callers', 'E15'),
     ('no-callees', 'E16'), ('not-tied', 'E17'), ('not-read', 'E19'), ('too-large', 'E11'), ('capped', 'E7'))
 _NOTES: tuple[tuple[PanelFlag, str], ...] = (('raw-missing', 'E6'), ('raw-absent', 'E13'),
                                               ('no-instruction-data', 'E12'))
@@ -220,7 +227,9 @@ def _changes_row(delta: CallDelta, lead: GraphLead | None) -> ChangesRow:
     removed = sum(c.cls in REMOVED for c in delta.changes)
     apis = tuple(sorted({one_line(hit.api, 80) for c in delta.changes for hit in c.api}))
     meaning = one_line(lead.signals[0].meaning, 200) if lead and lead.signals else ''
-    callers = lead.blast.direct_callers if lead and lead.blast else None
+    callers = None if lead is None else delta.callers_listed_newer
+    if lead and lead.blast:
+        callers = lead.blast.direct_callers
     says = tuple(one_line(t, 60) for t in delta.ghidriff_diff_types)
     state = DELTA_STATE_TEXT[delta.state]
     parts = [name, meaning or 'no lead', f'added {added}', f'removed {removed}', state]
@@ -324,13 +333,17 @@ def neighbour_rows(view: GraphView, focus_id: str, *, delta: CallDelta | None = 
         for label in (c.newer_label, c.older_label):
             if label is not None:
                 changes.setdefault(sanitize(label), change_text(c))
+    # Two nodes can have one label: a record and the calls that could not be tied to it. The change is the direct callee's.
+    direct = {n.label for n in view.nodes if down.get(n.id) == 1}
     rows: list[NeighbourRow] = []
     for node in view.nodes:
         if node.id == focus_id:
             continue
         if node.id not in around:
             continue
-        rows.append(_neighbour(node, down.get(node.id), up.get(node.id), around[node.id], changes.get(node.label, ''), (pairings or {}).get(node.id)))
+        change = changes.get(node.label, '') if down.get(node.id) == 1 or node.label not in direct else ''
+        rows.append(_neighbour(node, down.get(node.id), up.get(node.id), around[node.id], change,
+                               (pairings or {}).get(node.id)))
     rows.sort(key=lambda r: (r.hops, r.name, r.node_id))
     return tuple(rows[:cap]), len(rows)
 
@@ -425,7 +438,11 @@ def node_detail(node: GraphNode, pairing: Pairing | None, view: GraphView) -> De
     detail['Pairing'].append(pairing_text(pairing))
     if pairing and pairing.partners:
         detail['Pairing'].append('Partners: ' + ', '.join(one_line(p, 80) for p in pairing.partners[:5]))
-    detail['Call evidence'].append(f'Resolved by {node.via} ({node.tier} tier)')
+    if node.kind == 'ambiguous':
+        why = one_line(node.reason, 200) or 'several functions have this name'
+        detail['Call evidence'].append(f'Not resolved: {why}')
+    else:
+        detail['Call evidence'].append(f'Resolved by {node.via} ({node.tier} tier)')
     detail['Limits'] += [one_line(t, 300) for t in view.limitations] + [FOOTER]
     detail['Provenance'].append(f'Source {sanitize(view.source.source_id, 60)} {sanitize(view.source.version, 40)}, '
                                 f'run {sanitize(view.run_id, 60)}')
@@ -458,8 +475,8 @@ GRAPH_TIPS: dict[str, TipEntry] = {
                     'Deeper views show more context but get large quickly.', 'Reloads the neighbours.'),
     'graph.show_unresolved': ('Include names that could not be tied to a function record.',
                               'Imports and unnamed targets are real calls even without a record.', _VIEW_ONLY),
-    'graph.changed_only': ('Hide pairs whose stored calls did not change.',
-                           'Focuses the table on pairs with added or removed calls.', _VIEW_ONLY),
+    'graph.changed_only': ('Show only pairs with an added or a removed call.',
+                           'Pairs whose call change cannot be determined are hidden too.', _VIEW_ONLY),
     'graph.hide_noise': ('Hide pairs where only renumbered names or common helper calls changed.',
                          'Those changes rarely explain a behaviour change.', _VIEW_ONLY),
     'graph.follow': ('Follow the function selected in the main window.', 'Keeps this panel in step with your reading.',

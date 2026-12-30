@@ -15,6 +15,7 @@ from qt_support import a11y_audit, join_gui_threads  # noqa: F401
 from patchtrace import codetext_view as cv
 from patchtrace import tooltips
 from patchtrace.codetext import CodeTextModel, Palette, StyleKey, contrast_ratio
+from patchtrace.codetext.model import LRU_LINES, MAX_PAIRS_PER_REFRESH
 from patchtrace.gui.pair_text import PairText, align_pair
 from patchtrace.gui.qt.codediff import CodeDiffView
 from patchtrace.ui_codetext import CodeHighlighter, CodeTextController
@@ -365,6 +366,68 @@ def test_f8_walks_changed_marks_only(controller, panes):
     assert controller.step_change(-1) and visited[-1] == 20
     assert controller.step_change(1) and controller.step_change(1) is False
     assert controller.announced[-1] == cv.NO_CHANGE_STOP
+
+
+def at_row(panes, row: int) -> None:
+    for pane in panes:
+        cursor = pane.textCursor()
+        cursor.setPosition(pane.document().findBlockByNumber(row).position())
+        pane.setTextCursor(cursor)
+
+
+def test_the_last_stop_does_not_deny_the_lines_it_did_not_compare(controller, panes):
+    """A replaced line that is too different, an inserted line: visible changes, and never a stop of the
+    walk."""
+    controller.configure(True, True)
+    old = ['copy(a, b);', 'if (len < 0x20) goto fail;', 'x = 1;', '', 'y = 2;']
+    new = ['copy(a, b);', 'while (RtlValidate(&ctx)) { retry(); }', 'x = 1;', 'z = 3;', 'y = 2;']
+    load(controller, panes, pair_of(old, new))
+    at_row(panes, 0)
+    assert controller.step_change(1) is False
+    assert controller.announced[-1] == ('No more marked token changes in this direction. Lines that were not '
+                                        'compared token by token are not stops.')
+
+
+def test_pressing_again_goes_on_where_the_scan_stopped(controller, panes):
+    """More address-only rows than the mark cache holds: each press restarted at the caret and never got past
+    them."""
+    controller.configure(True, True)
+    count = LRU_LINES + 600
+    old = [f'  FUN_14000{i:04x}();' for i in range(count)] + ['  if (a < 0x20) {', '  x = 1;']
+    new = [f'  FUN_14010{i:04x}();' for i in range(count)] + ['  if (a < 0x40) {', '  x = 1;']
+    load(controller, panes, pair_of(old, new))
+    at_row(panes, 0)
+    needed = -(-count // MAX_PAIRS_PER_REFRESH)
+    presses = 0
+    while not controller.step_change(1):
+        presses += 1
+        assert controller.announced[-1] == cv.SCAN_LIMITED and presses <= needed
+    assert presses >= needed - 2 and panes[0].textCursor().blockNumber() == count
+    # nothing below: said again on the next press, without a scan of the rows above
+    assert [controller.step_change(1), controller.step_change(1)] == [False, False]
+    assert controller.announced[-2:] == [cv.NO_CHANGE_STOP] * 2
+
+
+def test_a_moved_caret_another_direction_or_another_text_starts_a_new_walk(controller, panes):
+    controller.configure(True, True)
+    count = 3 * MAX_PAIRS_PER_REFRESH
+    old = [f'  FUN_14000{i:04x}();' for i in range(count)]
+    new = [f'  FUN_14010{i:04x}();' for i in range(count)]
+    old[1], new[1] = 'if (a < 0x20) {', 'if (a < 0x40) {'
+    load(controller, panes, pair_of(old, new))
+    at_row(panes, 5)
+    assert controller.step_change(1) is False and controller.announced[-1] == cv.SCAN_LIMITED
+    assert controller.step_change(-1) and panes[0].textCursor().blockNumber() == 1       # the other direction
+    at_row(panes, 5)
+    assert controller.step_change(1) is False
+    at_row(panes, 0)
+    assert controller.step_change(1) and panes[0].textCursor().blockNumber() == 1        # the caret moved
+    at_row(panes, 5)
+    assert controller.step_change(1) is False
+    old[7], new[7] = 'if (b < 0x20) {', 'if (b < 0x40) {'
+    load(controller, panes, pair_of(old, new))
+    at_row(panes, 5)
+    assert controller.step_change(1) and panes[0].textCursor().blockNumber() == 7        # another text
 
 
 def test_step_without_marks_is_a_no_op(controller, panes):

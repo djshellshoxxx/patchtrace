@@ -198,8 +198,7 @@ def diff_tokens(a_strict: Sequence, b_strict: Sequence, a_weak: Sequence, b_weak
 # --- block pairing ------------------------------------------------------------------------------------------------------
 
 def _entry_block(view: FnView) -> int:
-    index = view.index_of.get(view.rva)
-    return view.block_of[index] if index is not None else 0
+    return view.entry[0] if view.entry is not None else 0
 
 
 def pair_blocks(old: FnView, new: FnView) -> tuple[dict[int, int], bool]:

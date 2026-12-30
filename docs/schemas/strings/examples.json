@@ -304,6 +304,7 @@
           ],
           "review_tier": 1,
           "status": "only-newer",
+          "unlisted_functions": [],
           "value_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         }
       },
@@ -358,6 +359,7 @@
           ],
           "review_tier": 1,
           "status": "only-newer",
+          "unlisted_functions": [],
           "value_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         }
       },
@@ -412,6 +414,7 @@
           ],
           "review_tier": 8,
           "status": "only-newer",
+          "unlisted_functions": [],
           "value_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         }
       }
@@ -466,6 +469,7 @@
         ],
         "review_tier": 1,
         "status": "only-newer",
+        "unlisted_functions": [],
         "value_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     ]
@@ -551,6 +555,7 @@
               ],
               "review_tier": 1,
               "status": "only-newer",
+              "unlisted_functions": [],
               "value_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             }
           ],
@@ -633,6 +638,7 @@
               ],
               "review_tier": 1,
               "status": "only-newer",
+              "unlisted_functions": [],
               "value_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             }
           ],
@@ -715,6 +721,7 @@
             ],
             "review_tier": 1,
             "status": "only-newer",
+            "unlisted_functions": [],
             "value_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           }
         ],

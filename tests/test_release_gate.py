@@ -675,7 +675,8 @@ def test_the_gate_outputs_are_publish_milestones_and_reason_from_the_gate_step()
 
 def test_the_release_job_needs_the_gate_and_runs_for_a_tag_or_a_gate_yes_only():
     block = BLOCKS['release']
-    assert needs_of(block) == ['qa', 'qa-windows-suite', 'qt-gate', 'windows-validate', 'linux-smoke', 'release-gate']
+    assert needs_of(block) == ['qa', 'qa-windows-suite', 'qa-linux-suite', 'qt-gate', 'windows-validate', 'linux-smoke',
+                               'release-gate']
     assert job_key(block, 'if') == (
         "(startsWith(github.ref, 'refs/tags/v') || needs.release-gate.outputs.publish == 'true') "
         "&& !contains(github.event.head_commit.message, '[no release]')")
@@ -684,7 +685,8 @@ def test_the_release_job_needs_the_gate_and_runs_for_a_tag_or_a_gate_yes_only():
 def test_publication_hold_keeps_all_acceptance_jobs_and_artifact_uploads_enabled():
     """A publishing hold must never turn into a QA skip or remove downloadable build artifacts."""
     assert '[no release]' in (job_key(BLOCKS['release'], 'if') or '')
-    for job in ('qa', 'qa-windows-suite', 'qt-gate', 'windows-validate', 'linux-package', 'linux-smoke', 'release-gate'):
+    for job in ('qa', 'qa-windows-suite', 'qa-linux-suite', 'qt-gate', 'windows-validate', 'linux-package', 'linux-smoke',
+                'release-gate'):
         assert '[no release]' not in BLOCKS[job]
         assert 'head_commit.message' not in (job_key(BLOCKS[job], 'if') or '')
     assert 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02' in BLOCKS['qa']
@@ -692,7 +694,7 @@ def test_publication_hold_keeps_all_acceptance_jobs_and_artifact_uploads_enabled
 
 
 def test_gui_gate_blocks_packaging_and_publication_even_when_the_cadence_gate_says_yes():
-    assert needs_of(BLOCKS['linux-package']) == ['qa', 'qt-gate']
+    assert needs_of(BLOCKS['linux-package']) == ['qa', 'qa-linux-suite', 'qt-gate']
     # Without an explicit status function GitHub prepends success() to job conditions. A tag or a
     # fail-open cadence decision therefore cannot bypass failed, cancelled or skipped required QA.
     for job in ('linux-package', 'release'):

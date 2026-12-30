@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 
 from ..intelligence.tools.common import EnvironmentEvidence, ToolEvidenceSet, display_text
+from ..intelligence.tools.diec_types import INSTALLER_TYPES, PACKED_TYPES, PROTECTED_TYPES, TYPE_CATEGORY
 from ..pe_overview.models import PackerHint
 from .contracts import (
     FACTS_VERSION,
@@ -31,6 +32,9 @@ _DIEC_KEYS: dict[str, FactKey] = {
     'os': 'target_os'}
 # Warning-free upstream types that still say something about protection; listed under `protector`, never raise a caution.
 _NEUTRAL_PROTECTION = frozenset({'virtual machine', 'dongle protection', 'joiner', 'stub', 'loader'})
+# Every type that points to a wrapper, those without a fact key included.
+_WRAPPER_TYPES = (PACKED_TYPES | PROTECTED_TYPES | INSTALLER_TYPES | _NEUTRAL_PROTECTION
+                  | {'protector data', 'jar obfuscator', 'apk obfuscator'})
 _VERSION_PREFIX = re.compile(r'^(\d+)\.(\d+)')
 
 
@@ -63,13 +67,20 @@ def _managed_fact(pe: PeBuildFacts) -> list[BuildFact]:
     return [_fact('managed', value, 'clr-header', 'exact-field', version=pe.clr.metadata_version or '')]
 
 
+def _aslr_text(pe: PeBuildFacts) -> str:
+    if 'DYNAMIC_BASE' not in pe.dll_characteristics:
+        return 'off'
+    return 'flag set, no relocation data' if pe.no_relocations else 'on'
+
+
 def _option_facts(pe: PeBuildFacts) -> list[BuildFact]:
     guard = pe.guard_flags
     cfg_on = 'GUARD_CF' in pe.dll_characteristics or (guard is not None and 'CF_INSTRUMENTED' in guard)
     facts = [_fact('cfg', 'on' if cfg_on else 'off', 'load-config' if guard is not None else 'pe-header',
                    'exact-field'),
-             _fact('aslr', 'on' if 'DYNAMIC_BASE' in pe.dll_characteristics else 'off', 'pe-header', 'exact-field'),
-             _fact('repro', 'yes' if pe.repro else 'no', 'debug-directory', 'exact-field')]
+             _fact('aslr', _aslr_text(pe), 'pe-header', 'exact-field')]
+    if pe.repro or pe.debug_entry_types:  # without a debug directory nothing says how reproducible the build is
+        facts.append(_fact('repro', 'yes' if pe.repro else 'no REPRO entry', 'debug-directory', 'exact-field'))
     if pe.security_cookie_set is not None:
         facts.append(_fact('gs_cookie', 'set' if pe.security_cookie_set else 'unset', 'load-config', 'exact-field'))
     if pe.debug_entry_types:
@@ -108,15 +119,28 @@ def _diec_key(item: EnvironmentEvidence) -> FactKey | None:
     return _DIEC_KEYS.get(item.category)
 
 
+def _is_fact(item: EnvironmentEvidence) -> bool:
+    return _diec_key(item) is not None and item.certainty != 'unknown'
+
+
+def _may_be_wrapper(item: EnvironmentEvidence) -> bool:
+    """A detection that is no build fact but may still point to a packer, protector, obfuscator or installer: such a
+    type, a type that is not in the table, or a name without a type. `Unknown: Unknown` means that nothing matched."""
+    if _is_fact(item):
+        return False
+    if item.raw_type == 'unknown':
+        return item.detector_rule.strip().lower() not in ('', 'unknown')
+    return item.raw_type in _WRAPPER_TYPES or item.raw_type not in TYPE_CATEGORY
+
+
 def diec_build_facts(evidence: ToolEvidenceSet) -> list[BuildFact]:
     """Channel B. `raw_type` stays on the fact so pre-flight can apply the shared type sets."""
     facts: list[BuildFact] = []
     for item in evidence.environment:
-        key = _diec_key(item)
-        if key is None or item.certainty == 'unknown':
+        if not _is_fact(item):
             continue
         raw = (('raw_type', item.raw_type), ('detect', item.detect_string[:120]))
-        facts.append(_fact(key, item.detector_rule, 'diec', item.certainty, version=item.version,
+        facts.append(_fact(_diec_key(item), item.detector_rule, 'diec', item.certainty, version=item.version,
                            ref=item.source_run_id, raw=raw))
     return list(dict.fromkeys(facts))
 
@@ -147,7 +171,8 @@ def build_fingerprint(artifact_sha256: str, side: Side, *, pe: PeBuildFacts | No
     anomalies = list(pe.anomalies) if pe else []
     if produced:
         anomalies += [name for name, on in (('die-truncated', evidence.truncated),
-                                            ('vocabulary-drift', bool(evidence.analysis.get('vocabulary_drift'))))
+                                            ('vocabulary-drift', bool(evidence.analysis.get('vocabulary_drift'))),
+                                            ('die-possible-wrapper', any(map(_may_be_wrapper, evidence.environment))))
                       if on]
     if _linker_disagreement(facts):
         anomalies.append('linker-version-sources-disagree')

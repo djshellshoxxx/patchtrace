@@ -1254,6 +1254,15 @@ def test_an_unchanged_proof_is_a_conflict_too(uni):
     assert obs.detail == 'proof UNCH/1 holds: the code is unchanged'
 
 
+def test_a_proof_next_to_code_that_was_not_analyzed_says_how_far_it_reaches(tmp_path):
+    """Equal bytes outside the analyzed body keep the proof (SPEC-31 05 s2.5), but the proof does not cover them."""
+    row = uni_row([0x1000], [0x1080], materiality='unchanged')
+    facts = facts_of(row, 'unchanged', proof='UNCH/1', states={'C0': 'equal'}).model_copy(
+        update={'limits_hit': ('uncovered-older-7', 'uncovered-newer-7', 'uncovered-equal')})
+    [obs] = grouped(UnifiedFacts(view_of(write_loaded(tmp_path / 'r', [row], [facts]))), [row.row_id])[row.row_id]
+    assert obs.detail == 'proof UNCH/1 holds: the code is unchanged, as far as the function was analyzed'
+
+
 def test_a_decompiler_relative_proof_says_so(tmp_path):
     row = uni_row([0x1000], [0x1080], materiality='cosmetic')
     facts = facts_of(row, 'cosmetic', proof='COS-PSEUDO/1', states={'C6': 'equal'})

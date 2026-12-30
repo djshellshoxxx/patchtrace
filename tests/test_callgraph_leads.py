@@ -80,13 +80,13 @@ def test_unknown_node_id_is_an_input_error():
     assert caught.value.code == 'PT-GRAPH-INPUT'
 
 
-def test_paths_found_with_an_upper_bound_note():
+def test_paths_found_with_the_length_of_the_shortest_one():
     snap, _ = analysis('svc_pair')
     src, dst = (find_node(snap, 'newer', label) for label in ('DriverEntry', 'FUN_1400018c0'))
     result = find_paths(snap, 'newer', src.id, dst.id)
     assert [[result.labels[n] for n in path] for path in result.paths] == [
         ['DriverEntry', 'FUN_140001640', 'FUN_1400018c0']]
-    assert 'at most 2 calls' in result.note and result.completeness == 'changed-set-lists'
+    assert 'shortest observed path has 2 calls' in result.note and result.completeness == 'changed-set-lists'
 
 
 def test_no_path_is_not_found_among_listed_functions_never_absent():

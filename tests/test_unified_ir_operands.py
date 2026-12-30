@@ -32,8 +32,9 @@ class Image:
 
 def facts(rva, raw_hex, imask, optype, omask, objs, refs, relocs=()):
     raw = bytes.fromhex(raw_hex)
+    # rbp_frame: the recorded function sets RBP from RSP (`LEA RBP,[RSP + 0x80]`)
     return ops.classify_operand(rva, len(raw), raw, bytes.fromhex(imask) if imask else None, optype,
-                                bytes.fromhex(omask) if omask else None, objs, refs, Image(relocs))
+                                bytes.fromhex(omask) if omask else None, objs, refs, Image(relocs), rbp_frame=True)
 
 
 def test_rip_relative_load_is_address_with_disp32_field():

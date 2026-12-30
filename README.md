@@ -315,7 +315,7 @@ Cancellation is cooperative: it is checked whenever data arrives, the whole requ
 4. To limit the finding section, select findings in the right list before opening Export and enable **Only selected findings**. This scopes findings, not a complete anonymization of project/comparison metadata.
 5. Read the exact preview, then click **Write report**.
 
-Reports are built from persisted project data and include relevant comparison/finding provenance and review information. Absolute source paths are redacted; raw provider responses, API keys, and complete context payloads are excluded. HTML reports are self-contained and use escaped content with no scripts. Export is not a full project backup or an importable raw Ghidriff comparison. Inspect notes and optional code for information you do not intend to share.
+Reports are built from persisted project data and include relevant comparison/finding provenance and review information. Absolute source paths are redacted ([limits](docs/help/47-preview-and-export-reports.md)); raw provider responses, API keys, and complete context payloads are excluded. HTML reports are self-contained and use escaped content with no scripts. Export is not a full project backup or an importable raw Ghidriff comparison. Inspect notes and optional code for information you do not intend to share.
 
 ## Projects, backups, and data handling
 

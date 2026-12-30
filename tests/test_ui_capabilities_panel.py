@@ -8,6 +8,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import threading
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -259,6 +260,18 @@ def test_c11_too_many_rows_and_the_truncation_banner(qtbot, tmp_path):
     assert controller.state_id == 'C11' and status_text(controller) == 'Too many rows to display (200000). Narrow the filter.'
     controller = start(qtbot, tmp_path, delta_of(change('a.rule'), truncated=True))
     assert 'incomplete' in controller.panel.changes.banner.full_text()
+
+
+def test_the_pair_readers_notes_are_shown_above_the_table(qtbot, tmp_path):
+    note = 'current run has no preserved raw output; unchanged functions have no edges'
+    real = assembler_for(delta_of(change('a.rule'), truncated=True))
+
+    def assemble(stored, unchanged, token=None):
+        return replace(real(stored, unchanged, token), notes=(note, 'a second note'))
+    controller = start(qtbot, tmp_path, assembler=assemble)
+    banner = controller.panel.changes.banner
+    assert banner.isVisible() and f'Note: {note}\nNote: a second note' in banner.full_text()
+    assert 'incomplete' in banner.full_text() and rows_of(controller) == ['a.rule']
 
 
 def test_c3_running_text_and_cancelled_text(qtbot, tmp_path):

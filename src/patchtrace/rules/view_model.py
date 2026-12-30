@@ -19,6 +19,7 @@ from ..gui.text import CLAIMS_NEUTRAL, VIEW_LIMIT, sanitize_text
 from . import gates
 from .contracts import (
     BytesFeature,
+    CapabilityFeature,
     CellResult,
     ImportFeature,
     MatrixRun,
@@ -30,6 +31,7 @@ from .contracts import (
 )
 from .errors import RuleError
 from .store import RuleStore
+from .stored_runs import moved, order, other_unexpected
 
 CLAIMS = CLAIMS_NEUTRAL
 TITLE = 'Detection rules'
@@ -38,7 +40,9 @@ CLIPBOARD_LIMIT = 16 * 1024       # exact rule text is copied only if it fits; i
 OVERSIZE = 'Rule text exceeds the clipboard limit. Use Export.'
 FOOTER = ('A match means the file contains this pattern. It does not show whether the file is affected by a flaw. '
           'No match does not show that it is unaffected. Counts are raw numbers, not scores.')
-IDLE_HINT = 'Rules are proposed with the patchtrace rules command for a pair you have accepted.'
+NOT_READ_HINT = 'The stored rules of this project were not read yet.'
+# The command needs the project for itself: the window that has it open holds its lock.
+IDLE_HINT = 'Accept a changed-function pair, close the project, then run patchtrace rules propose for that pair.'
 READ_ERRORS = (RuleError, EnrichmentError, sqlite3.Error, OSError)
 
 ACTION_WORDS = {'accept': 'Accepted', 'reject': 'Rejected', 'defer': 'Deferred', 'archive': 'Archived'}
@@ -53,6 +57,10 @@ VERDICT_WORDS = {'as-expected': 'as expected', 'unexpected-hit': 'unexpected mat
 ROLE_WORDS = {'older-anchor': 'Older anchor', 'newer-anchor': 'Newer anchor', 'series': 'Series', 'extra': 'Extra',
               'clean': 'Clean', 'control': 'Control'}
 EXPECT_WORDS = {'hit': 'Expect match', 'no-hit': 'Expect no match', 'unknown': 'No expectation'}
+BY_DIRECTION = 'By rule direction'     # a build of the pair: each column expects what its rule describes
+MOVED_WORDS = {'engine': 'YARA-X version', 'format': 'rule format'}
+MOVED_REASONS = {'engine': 'the test grid was made with another version of the rule engine',
+                 'format': 'the test grid was made with another version of the rule format'}
 ROLE_FILTER = (('all', 'All roles'), *((key, text) for key, text in ROLE_WORDS.items()))
 STATE_FILTER = (('all', 'All results'), *((key, text) for key, text in CELL_WORDS.items()))
 
@@ -102,9 +110,8 @@ def latest_version(stored: Stored, candidate_id: str) -> RuleVersion | None:
 
 def latest_test(stored: Stored, version_id: str) -> MatrixRun | None:
     """The newest stored grid that scanned this version (a failed run keeps no cells and is passed over)."""
-    runs = [(run.finished_at, index, run) for index, run in enumerate(stored.tests)
-            if run.status != 'failed' and any(rule.version_id == version_id for rule in run.rules)]
-    return max(runs, key=lambda item: item[:2])[2] if runs else None
+    return max((run for run in stored.tests if run.status != 'failed'
+                and any(rule.version_id == version_id for rule in run.rules)), key=order, default=None)
 
 
 def cell_text(cell: CellResult) -> str:
@@ -130,6 +137,19 @@ def test_summary(run: MatrixRun | None, version_id: str) -> str:
     unknown = len(cells) - hits - misses
     tail = '' if run.status == 'complete' else f' ({run.status} run)'
     return f'{hits} match, {misses} no match, {unknown} unknown of {len(cells)} files{tail}'
+
+
+def tested_text(stored: Stored, version: RuleVersion) -> str:
+    """The newest grid of the version, and the unexpected results of its other stored tests: a later and
+    narrower test does not make them go away (the same count the export header gives). A grid of another
+    engine version is marked stale and keeps its counts."""
+    run = latest_test(stored, version.version_id)
+    other = other_unexpected(version, stored.tests, run)
+    note = (f'; other stored tests: {other.hits} {VERDICT_WORDS["unexpected-hit"]}, '
+            f'{other.misses} {VERDICT_WORDS["unexpected-miss"]}') if other else ''
+    change = moved(run) if run else None
+    stale = f'Grid stale: {MOVED_WORDS[change]} changed; ' if change else ''
+    return stale + test_summary(run, version.version_id) + note
 
 
 # ---- candidates ----------------------------------------------------------------------------------------------------
@@ -164,7 +184,7 @@ def candidate_rows(stored: Stored) -> tuple[CandidateRow, ...]:
     for candidate in sorted(stored.candidates, key=lambda c: (c.direction, c.candidate_id)):
         decision = latest_decision(stored, candidate.candidate_id)
         version = latest_version(stored, candidate.candidate_id)
-        tested = test_summary(latest_test(stored, version.version_id), version.version_id) if version else 'No saved version'
+        tested = tested_text(stored, version) if version else 'No saved version'
         included = sum(f.included for f in candidate.features)
         status = ACTION_WORDS[decision.action] if decision else 'Proposed'
         if candidate.unvetted:
@@ -212,10 +232,13 @@ def _presence(separation: str) -> tuple[str, str]:
 
 
 def _hit_cells(feature) -> tuple[str, str]:
+    """The cells of a byte pattern: it is counted in the executable sections only."""
     own, other = feature.source_hits, feature.other_hits
     if own is None or other is None:
-        return _presence(feature.separation)
-    return (str(own), str(other)) if feature.side == 'older' else (str(other), str(own))
+        older, newer = ('Not found in code' if cell == 'Absent' else cell for cell in _presence(feature.separation))
+        return older, newer
+    older, newer = (own, other) if feature.side == 'older' else (other, own)
+    return f'{older} in code', f'{newer} in code'
 
 
 def feature_rows(candidate: RuleCandidate) -> tuple[FeatureRow, ...]:
@@ -223,6 +246,12 @@ def feature_rows(candidate: RuleCandidate) -> tuple[FeatureRow, ...]:
     for position, feature in enumerate(candidate.features):
         kind, text, source, where = _feature_parts(feature)
         older, newer = _hit_cells(feature) if isinstance(feature, BytesFeature) else _presence(feature.separation)
+        if isinstance(feature, StringFeature):   # FLOSS does not list it: its bytes can still be in that file
+            older, newer = ('Not listed' if cell == 'Absent' else cell for cell in (older, newer))
+        elif isinstance(feature, ImportFeature):   # delay-load and runtime-resolved imports are not read
+            older, newer = ('Not in the static import table' if cell == 'Absent' else cell for cell in (older, newer))
+        elif isinstance(feature, CapabilityFeature):   # compared in the pair's two functions: others can have it too
+            older, newer = ('Not matched in this function' if cell == 'Absent' else cell for cell in (older, newer))
         rows.append(FeatureRow(str(position), 'Included' if feature.included else 'Shown only', kind, text, older, newer,
                                source, where))
     return tuple(rows)
@@ -290,9 +319,8 @@ def saved_rows(stored: Stored) -> tuple[SavedRow, ...]:
     rows = []
     for version in sorted(stored.versions, key=lambda v: (v.lineage_id, v.version)):
         label = version_label(stored, version)
-        tested = test_summary(latest_test(stored, version.version_id), version.version_id)
-        rows.append(SavedRow(version.version_id, label, f'v{version.version}', tested, version.created_at,
-                             version.candidate_id, f'{label} v{version.version}'))
+        rows.append(SavedRow(version.version_id, label, f'v{version.version}', tested_text(stored, version),
+                             version.created_at, version.candidate_id, f'{label} v{version.version}'))
     return tuple(rows)
 
 
@@ -326,16 +354,21 @@ def _target_row(run: MatrixRun, index: int, target: TargetRef) -> GridRow:
     build = str(target.ordinal) if target.ordinal else '-'
     advisory = 'Not stated' if target.advisory_says == 'unknown' else target.advisory_says.replace('_', ' ').capitalize()
     return GridRow(target.target_id, build, target.label, ROLE_WORDS[target.role], target.role,
-                   EXPECT_WORDS[target.expect], advisory, tuple(cell_text(c) for c in cells),
-                   tuple(c.state for c in cells), any(c.verdict.startswith('unexpected') for c in cells))
+                   BY_DIRECTION if target.by_direction else EXPECT_WORDS[target.expect], advisory,
+                   tuple(cell_text(c) for c in cells), tuple(c.state for c in cells),
+                   any(c.verdict.startswith('unexpected') for c in cells))
+
+
+def shown_run(stored: Stored) -> MatrixRun | None:
+    """The run the grid shows: the newest stored one with cells."""
+    return max((run for run in stored.tests if run.status != 'failed'), key=order, default=None)
 
 
 def build_grid(stored: Stored) -> Grid | None:
     """The newest stored run with cells, one column per rule version in the run's own order."""
-    runs = [(run.finished_at, index, run) for index, run in enumerate(stored.tests) if run.status != 'failed']
-    if not runs:
+    run = shown_run(stored)
+    if run is None:
         return None
-    run = max(runs, key=lambda item: item[:2])[2]
     by_id = {v.version_id: v for v in stored.versions}
     names = tuple(f'v{by_id[r.version_id].version} {version_label(stored, by_id[r.version_id])}'
                   if r.version_id in by_id else f'Unknown rule {r.version_id[:8]}' for r in run.rules)
@@ -347,7 +380,8 @@ def build_grid(stored: Stored) -> Grid | None:
 # ---- freshness and state -------------------------------------------------------------------------------------------
 
 def stale_reasons(stored: Stored, key) -> tuple[str, ...]:
-    """Why stored rows no longer describe the open project (framework rule: another run, revision or pair)."""
+    """Why stored rows no longer describe the open project (framework rule: another run, revision or pair), or
+    why the grid that is shown is not what this release would measure (another engine version)."""
     sources = [c.source for c in stored.candidates] + [v.source for v in stored.versions]
     reasons = []
     if any((s.older_sha256, s.newer_sha256) != (key.older_sha256, key.newer_sha256) for s in sources):
@@ -356,6 +390,9 @@ def stale_reasons(stored: Stored, key) -> tuple[str, ...]:
         reasons.append('the comparison was run again')
     if any(s.revision != key.revision for s in sources):
         reasons.append('the project changed after the rules were proposed')
+    run = shown_run(stored)
+    if run is not None and (change := moved(run)):
+        reasons.append(MOVED_REASONS[change])
     return tuple(reasons)
 
 
@@ -367,7 +404,8 @@ def conditions(stored: Stored | None, key, *, error: tuple[str, str] | None = No
     if error is not None:
         return {'error': {'code': error[0], 'message': error[1]}}
     if stored is None:
-        return {'loading': {'noun': 'stored rules'}} if loading else {'idle': {'hint': IDLE_HINT}}
+        # not read yet: the project may hold rules, so nothing is said about them
+        return {'loading': {'noun': 'stored rules'}} if loading else {'idle': {'hint': NOT_READ_HINT}}
     found: dict[str, Mapping[str, object]] = {}
     if stored.empty and not stored.skipped:
         return {'idle': {'hint': IDLE_HINT}}

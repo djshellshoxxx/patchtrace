@@ -52,6 +52,12 @@ class CapturedRows:
         return [replace(entry, stale=entry.stale or (current is not None and entry.guard != current))
                 for entry in found]
 
+    def identity(self) -> tuple:
+        """All that was read, bodies as text. `Entry` compares the parsed body, to which 1, 1.0 and true are the same."""
+        return self.errors, tuple((kind, tuple((entry.id, entry.guard, entry.project_revision, entry.status, entry.stale,
+                                                entry.created, entry.body_json) for entry in found))
+                                  for kind, found in self.rows)
+
 
 def _evidence_shape(body: dict) -> None:
     if body.keys() - ToolEvidenceSet.model_fields.keys():

@@ -531,7 +531,8 @@
           "enum": [
             "gained",
             "lost",
-            "unchanged"
+            "unchanged",
+            "not-compared"
           ],
           "title": "Change",
           "type": "string"

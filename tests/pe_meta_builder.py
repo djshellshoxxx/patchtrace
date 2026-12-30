@@ -21,6 +21,7 @@ RFC3161_ATTR = '1.3.6.1.4.1.311.3.3.1'
 COUNTERSIG = '1.2.840.113549.1.9.6'
 SIGNING_TIME = '1.2.840.113549.1.9.5'
 TST_INFO = '1.2.840.113549.1.9.16.1.4'
+SIGNING_CERTIFICATE_V2 = '1.2.840.113549.1.9.16.2.47'
 ALG_OIDS = {'sha1': '1.3.14.3.2.26', 'sha256': '2.16.840.1.101.3.4.2.1', 'sha384': '2.16.840.1.101.3.4.2.2',
             'sha512': '2.16.840.1.101.3.4.2.3', 'md5': '1.2.840.113549.2.5'}
 RSA_ENCRYPTION = '1.2.840.113549.1.1.1'
@@ -170,9 +171,32 @@ def tst_token(claimed: str, *, sha: str = 'sha256') -> bytes:
     """An RFC 3161 timestamp token (ContentInfo of SignedData whose content is a TSTInfo)."""
     info = seq(integer(1), oid('1.2.3.4'), seq(alg_id(ALG_OIDS[sha]), octets(b'\x00' * 32)), integer(7),
                gen_time(claimed))
-    tsa = certificate('PT Test TSA', 'PT Test Root', 900)
-    signer = signer_info('PT Test Root', 900, sha)
-    sd = signed_data(sha, octets(info), (tsa,), (signer,), content_type=TST_INFO)
+    return token_for(info, sha)
+
+
+def rfc3161_tst_info(gen: bytes) -> bytes:
+    """A TSTInfo with every optional member of RFC 3161 section 2.4.2 present; `gen` is the genTime characters.
+    `tsa` is an EXPLICIT [0] around a CHOICE, so a directoryName puts its attribute strings seven levels down."""
+    accuracy = seq(integer(1), tlv(0x80, b'\x01\xf4'), tlv(0x81, b'\x64'))  # seconds, [0] millis, [1] micros
+    ordering = tlv(0x01, b'\xff')
+    tsa = explicit(0, explicit(4, name('PT Test TSA', 'PT Org')))
+    extensions = tlv(0xA1, seq(oid('1.3.6.1.5.5.7.1.3'), ordering, octets(seq(integer(1)))))
+    return seq(integer(1), oid('1.2.3.4'), seq(alg_id(ALG_OIDS['sha256']), octets(b'\x00' * 32)), integer(7),
+               tlv(0x18, gen), accuracy, ordering, integer(0x1122334455667788), tsa, extensions)
+
+
+def signing_certificate_v2() -> bytes:
+    """The RFC 5035 signed attribute of a timestamp signer, with its optional issuerSerial: the issuer is a
+    directoryName inside GeneralNames, which is the deepest thing an ordinary token holds."""
+    issuer_serial = seq(seq(explicit(4, name('PT Test Root'))), integer(900))
+    return attribute(SIGNING_CERTIFICATE_V2, seq(seq(seq(octets(b'\x11' * 32), issuer_serial))))
+
+
+def token_for(info: bytes, sha: str = 'sha256', *, auth_attrs: tuple[bytes, ...] = ()) -> bytes:
+    """An RFC 3161 timestamp token carrying `info` as its TSTInfo."""
+    signer = signer_info('PT Test Root', 900, sha, auth_attrs=auth_attrs)
+    sd = signed_data(sha, octets(info), (certificate('PT Test TSA', 'PT Test Root', 900),), (signer,),
+                     content_type=TST_INFO)
     return content_info_signed(sd)
 
 

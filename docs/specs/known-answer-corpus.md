@@ -344,6 +344,8 @@ Linux (required when it runs; dispatch + path filter): install mingw-w64, LLVM, 
 reproducibility; label round trip (schema, annotation log, calibration-labels); rz-diff evaluation; corpus guard; upload
 reports and label files only (never images). Windows leg (advisory, `continue-on-error`): the runner's LLVM clang/lld-link
 builds the freestanding suites and checks reproducibility; missing tools are recorded as BLOCKED.
+Two scheduled runs per night on `main`: `smoke`, then `noise`. Each schedule has its own concurrency group (2026-12-30), so a
+late start of the second does not cancel the first; a newer run still cancels an older one of the same schedule.
 
 ### Recipe-card controls in shard plans (LBL-32, 2026-11-27)
 

@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 from .contracts import Opinion, Pairing, Side
 from .labels import is_default_name
-from .project_input import EmittedPair, ProjectInput
+from .project_input import EmittedPair, ProjectInput, SharedNames
 
 UNKNOWN = Pairing(kind='unknown')
 
@@ -43,17 +43,29 @@ class PairMap:
         self._extra: dict[tuple[Side, str], list[Opinion]] = {}
         for item in extra:
             self._extra.setdefault((item.side, item.label), []).append(Opinion(via=item.via, partners=item.partners))
-        self._cache: dict[tuple[Side, str], Pairing] = {}
+        self.names = SharedNames(data)
+        self._cache: dict[tuple[Side, str, bool], Pairing] = {}
 
-    def partner(self, side: Side, label: str) -> Pairing:
-        key = (side, label)
+    def partner(self, side: Side, label: str, tied: bool = True) -> Pairing:
+        """The counterpart of the record of that name when there is one. `tied` is False for a name that several
+        functions can have when nothing says that the record is meant: then no single counterpart is named."""
+        key = (side, label, tied)
         if key not in self._cache:
-            self._cache[key] = self._decide(side, label)
+            self._cache[key] = self._decide(side, label, tied)
         return self._cache[key]
 
-    def _decide(self, side: Side, label: str) -> Pairing:
-        primary = self._ghidriff(side, label)
+    def callee(self, side: Side, caller: str, label: str) -> Pairing:
+        """The counterpart of the function that `caller` names `label` in its call list."""
+        return self.partner(side, label, self.names.ties_callee(side, label, caller))
+
+    def _decide(self, side: Side, label: str, tied: bool) -> Pairing:
         opinions = self._extra.get((side, label), [])
+        if not tied:
+            return self._untied(side, label, opinions)
+        if self.names.several_records(side, label):
+            # A correction of one or an engine that names functions tells none apart.
+            return Pairing(kind='many', engines=tuple(opinions)) if opinions else UNKNOWN
+        primary = self._ghidriff(side, label)
         if primary.via == 'manual' or not opinions:
             return primary
         own = [Opinion(via=primary.via, partners=primary.partners)] if primary.kind != 'unknown' else []
@@ -78,6 +90,11 @@ class PairMap:
             return Pairing(kind=_kind(partners), partners=partners, via=via,
                            engines=(Opinion(via=via, partners=partners),))
         return self._inferred(side, label)
+
+    def _untied(self, side: Side, label: str, opinions: list[Opinion]) -> Pairing:
+        partners = tuple(name for name, _ in self._raw_partners(side, label))
+        return Pairing(kind='many', partners=partners, via='ghidriff',
+                       engines=(Opinion(via='ghidriff', partners=partners), *opinions))
 
     @staticmethod
     def _from_pair(pair: EmittedPair, side: Side) -> Pairing:

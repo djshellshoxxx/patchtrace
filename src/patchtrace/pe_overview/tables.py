@@ -8,18 +8,20 @@ RVA of the import address table slot of every imported name, which a `call [rip+
 rule workflow needs (`read_backed`, `executable_sections`, `function_extent`).
 
 A function's extent comes from `.pdata` only for a function that has an entry: a leaf function (no stack frame) has none,
-and an entry that is only a chained fragment of another function is not the start of a function.
+and an entry that is only a chained fragment of another function is not the start of a function. A function
+with such fragments is longer than its own entry says: `function_parts` names them, so a caller can tell a
+part from the whole.
 """
 from __future__ import annotations
 
 import struct
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from patchtrace.artifact_bytes import MAX_READ_BYTES, ArtifactBytesError, VerifiedArtifactReader
 
 from .inspect import inspect_pe
-from .models import PeOverview
+from .models import ImportsInfo, PeOverview
 from .sections import SCN_MEM_EXECUTE
 
 MAX_TABLE = 64 * 1024 * 1024
@@ -27,6 +29,8 @@ MAX_RELOCS = 16_000_000
 MAX_PDATA = 4_000_000
 RELOC_WIDTH = {0: 0, 1: 2, 2: 2, 3: 4, 10: 8}
 UNW_FLAG_CHAININFO = 0x4
+MAX_CHAIN_HOPS = 32
+NO_PARENT = -1             # a chained entry whose parent entry cannot be read
 MACHINE_AMD64 = 0x8664
 
 
@@ -82,7 +86,9 @@ class PeTables:
         self.smap = overview.section_map()
         self._regions = sorted(self.smap.regions, key=lambda r: r.start)
         self.warnings: list[str] = [w.code for w in overview.warnings]
+        self._pdata_rows: list[tuple[RuntimeFunction, int | None]] | None = None
         self._extents: dict[int, int] | None = None
+        self._parts: tuple[dict[int, list[tuple[int, int]]], bool] | None = None
         self._relocs: tuple[list[int], list[int]] | None = None
 
     @classmethod
@@ -171,11 +177,15 @@ class PeTables:
             raise PeTableError(f'{name} directory larger than {MAX_TABLE} bytes')
         return item.rva, item.size
 
-    def runtime_functions(self) -> list[RuntimeFunction]:
-        """x64 `.pdata` entries; chained entries (UNW_FLAG_CHAININFO) are secondary fragments of a function."""
+    def _pdata(self) -> list[tuple[RuntimeFunction, int | None]]:
+        """x64 `.pdata` entries, each with the begin RVA of the entry it is chained to (`None`: no chain, or
+        one that cannot be read: `NO_PARENT`)."""
+        if self._pdata_rows is not None:
+            return self._pdata_rows
         found = self._directory('Exception')
         if found is None or not self.is_x64:
-            return []
+            self._pdata_rows = []
+            return self._pdata_rows
         rva, size = found
         count = size // 12
         if count > MAX_PDATA:
@@ -189,17 +199,67 @@ class PeTables:
                 continue
             if not begin < end <= limit:
                 raise PeTableError('a .pdata entry is out of range')
-            # Low bit set = indirect entry pointing at another RUNTIME_FUNCTION: a secondary fragment as well.
-            flags = (self.read_rva(unwind, 1)[0] >> 3) if not unwind & 1 and unwind < limit else 0
-            out.append(RuntimeFunction(begin, end, bool(unwind & 1) or bool(flags & UNW_FLAG_CHAININFO)))
+            chained, parent = self._chain(unwind, limit)
+            out.append((RuntimeFunction(begin, end, chained), parent))
+        self._pdata_rows = out
         return out
+
+    def _chain(self, unwind: int, limit: int) -> tuple[bool, int | None]:
+        """Whether an entry with this unwind data is a secondary fragment, and the begin RVA of the entry it
+        names."""
+        if unwind & 1:            # indirect: the rest of the value is the RVA of another RUNTIME_FUNCTION
+            chained, at = True, unwind & ~1
+        elif 0 < unwind <= limit - 4:
+            head = self.read_rva(unwind, 4)
+            chained, at = bool(head[0] >> 3 & UNW_FLAG_CHAININFO), unwind + 4 + ((head[2] + 1) & ~1) * 2
+        else:
+            return False, NO_PARENT    # no unwind data in the image: nothing says whose code this is
+        if not chained:
+            return False, None
+        return True, struct.unpack('<I', self.read_rva(at, 4))[0] if at + 12 <= limit else NO_PARENT
+
+    def runtime_functions(self) -> list[RuntimeFunction]:
+        """x64 `.pdata` entries; chained entries (UNW_FLAG_CHAININFO) are secondary fragments of a
+        function."""
+        return [item for item, _parent in self._pdata()]
 
     def function_extent(self, rva: int) -> int | None:
         """Size in bytes of the function that BEGINS at `rva` according to `.pdata`, else `None` (no entry: a leaf
-        function, or an address that is not a function start or only a chained fragment)."""
+        function, or an address that is not a function start or only a chained fragment). It is the size of
+        that entry alone: `function_parts` says whether the function goes on elsewhere."""
         if self._extents is None:
             self._extents = {f.begin: f.end - f.begin for f in self.runtime_functions() if not f.chained}
         return self._extents.get(rva)
+
+    def function_parts(self, rva: int) -> tuple[tuple[int, int], ...] | None:
+        """The other parts of the function that begins at `rva`: [begin, end) of every `.pdata` entry whose
+        chain leads to it, in address order (they can lie anywhere in the image). `None` when the chain of any
+        entry cannot be followed to a function of the table: that entry may belong to this function, so the
+        answer is not known."""
+        if self._parts is None:
+            self._parts = self._follow_chains()
+        parts, known = self._parts
+        return tuple(sorted(parts.get(rva, ()))) if known else None
+
+    def _follow_chains(self) -> tuple[dict[int, list[tuple[int, int]]], bool]:
+        rows = self._pdata()
+        parent_of = {item.begin: parent for item, parent in rows}
+        # part -> its function, as found
+        owner = {begin: begin for begin, parent in parent_of.items() if parent is None}
+        parts: dict[int, list[tuple[int, int]]] = {}
+        for item, parent in rows:
+            if parent is None:
+                continue
+            path, node = [], item.begin
+            while node not in owner:
+                # no such entry, a loop or an absurd chain
+                if node not in parent_of or len(path) == MAX_CHAIN_HOPS:
+                    return {}, False
+                path.append(node)
+                node = parent_of[node]
+            owner |= dict.fromkeys(path, owner[node])
+            parts.setdefault(owner[node], []).append((item.begin, item.end))
+        return parts, True
 
     def relocations(self) -> tuple[list[int], list[int]]:
         """Sorted base-relocation RVAs and their widths (bytes to mask). Unknown types mask 8 bytes."""
@@ -215,15 +275,49 @@ class PeTables:
         self._relocs = ([e[0] for e in entries], [e[1] for e in entries])
         return self._relocs
 
+    def exact_imports(self) -> ImportsInfo | None:
+        """The import table of the overview with every name as the file spells it. The overview is text to
+        look at: it has `?` where a name holds a control byte, and it ends a name where its section does. Taken
+        for the name of an API, such text is another API. Here a name has its own bytes (Latin-1), and one
+        without an end in its section ends in NUL, so neither can pass for a plain name."""
+        info, found = self.overview.imports, self.overview.directory('Import')
+        if info is None or found is None:
+            return info
+        plus = self.overview.optional_magic == 'PE32+'
+        code, width = ('Q', 8) if plus else ('I', 4)
+        raw = self.read_rva(found.rva, 20 * len(info.dlls))
+        dlls = []
+        for index, dll in enumerate(info.dlls):
+            original, _stamp, _chain, name_rva, first = struct.unpack_from('<IIIII', raw, 20 * index)
+            thunks = struct.unpack(f'<{len(dll.functions)}{code}',
+                                   self.read_rva(original or first, width * len(dll.functions)))
+            # a thunk with a high bit is an ordinal or no name RVA
+            names = tuple(text if thunk >> 31 else self._spelled(thunk + 2, text)
+                          for thunk, text in zip(thunks, dll.functions, strict=True))
+            dlls.append(replace(dll, name=self._spelled(name_rva, dll.name), functions=names))
+        return replace(info, dlls=tuple(dlls))
+
+    def _spelled(self, rva: int, shown: str) -> str:
+        """The bytes of the name at `rva` of which `parse_imports` made `shown` (one character per byte)."""
+        if _placeholder(shown):
+            return shown
+        try:
+            held = self.read_backed(rva, len(shown) + 1)
+        except ArtifactBytesError as exc:
+            raise PeTableError(f'{exc.code}: {exc}') from exc
+        return held[:-1].decode('latin-1') if held is not None and not held[-1] else shown + '\0'
+
     def import_slots(self) -> dict[int, tuple[str, str]]:
-        """Import address table slot RVA -> (DLL, name) for every imported name (`#N` for an ordinal), as `parse_imports`
-        spelled them. The n-th descriptor owns the n-th DLL of the overview and its FirstThunk array is the table the
-        loader fills, so the slot of the j-th import is `FirstThunk + j * entry size`. An import table that is missing, cut
-        short or partly unreadable gives no slots (a wrong slot would pin a call to the wrong API)."""
+        """Import address table slot RVA -> (DLL, name) for every imported name (`#N` for an ordinal), as
+        `exact_imports` spells them. The n-th descriptor owns the n-th DLL of the overview and its FirstThunk
+        array is the table the loader fills, so the slot of the j-th import is `FirstThunk + j * entry size`.
+        An import table that is missing, cut short or partly unreadable gives no slots (a wrong slot would pin
+        a call to the wrong API)."""
         info = self.overview.imports
         found = self._directory('Import')
         if info is None or found is None or info.truncated or any(dll.truncated for dll in info.dlls):
             return {}
+        info = self.exact_imports()
         entry = 8 if self.overview.optional_magic == 'PE32+' else 4
         raw = self.read_rva(found[0], 20 * len(info.dlls))
         slots: dict[int, tuple[str, str]] = {}

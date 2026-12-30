@@ -1,5 +1,5 @@
 """Which test files a pytest session leaves out (importable; tests/conftest.py is not). `--suite-slice K/N` deals all test
-files over N sessions: the Windows suite takes longer than one CI job may. `--listed-files-only` does not look at files
+files over N sessions: the suite takes longer than one CI job may. `--listed-files-only` does not look at files
 that are no argument: pytest reads the whole folder again for every argument, about 0.2 s each with 1,000 files, and
 tools/qt_gate.py passes hundreds. A file neither rule knows is always collected."""
 from __future__ import annotations

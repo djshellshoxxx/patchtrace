@@ -9,7 +9,19 @@ patchtrace correlate <project> --cve CVE-YYYY-NNNN [--snapshot FILE] [--fetch] [
 - **Offline (default with `--snapshot`).** `--snapshot FILE` reads a CVE snapshot JSON that you saved earlier. No request is made.
 - **Online (`--fetch`).** Retrieves the CVE from the providers. It needs `--consent-providers` with the same list as `--providers`. The default providers are `nvd,msrc`. Without a matching consent list the command does not contact a provider.
 - **NVD key.** `--api-key-env` names an environment variable that holds an NVD API key. The key is read from that variable for the request.
-- `--save-snapshot FILE` writes the normalized snapshots so that a later run can use `--snapshot`.
+- `--save-snapshot FILE` writes the normalized snapshots so that a later run can use `--snapshot`. An older PatchTrace release may refuse a file saved by a newer one.
+
+## When the result is partial
+
+The status is `complete` only when every CVE you named has data. It is `partial`, with a warning that names the CVE, when:
+
+- a CVE has no snapshot. The other CVEs are still used, and `missing_cves` in the JSON result lists the ones without data.
+- a provider did not answer, or answered without a usable record. What the other requests returned is kept and saved.
+- NVD marks the CVE as rejected. The CVE then adds no points, and no function moves because of it.
+- the NVD status is not known: the snapshot was saved by an older release, or it holds no NVD data because NVD did not answer or you asked only MSRC. It is then unknown whether the CVE was rejected. Fetch it again from NVD to record the status.
+- the snapshot is older than the age limit.
+
+With several snapshots of one CVE, the newest answer of each provider is used. If only some of them show that NVD rejected the CVE, a warning says so. The rejection is used unless an NVD answer that is certainly newer records another status. Fetch the CVE again from NVD to settle it.
 
 CVE context ranks candidates for reading. It does not establish that a function implements the CVE's fix. See [advisory context](51-glossary.md) and [KB and CVE](29-kb-and-cve-investigation-panel.md).
 

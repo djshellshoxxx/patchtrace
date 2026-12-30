@@ -17,7 +17,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from .. import keys
 from ..addressing import AddressMap, parse_va_text
-from ..contracts import Delta
+from ..contracts import Delta, sole_anchor
 from ..fusion.arbiter import Decided
 from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
 from ..sources import SnapshotFunction, SnapshotMatch
@@ -53,6 +53,31 @@ class PairMap:
 
     def token(self, side: str, rva: int) -> str | None:
         return self._tokens[side].get(rva)
+
+
+def call_graph_pairs(rows: Iterable[Decided]) -> dict[tuple[int, int], tuple[int, int] | None]:
+    """The mapped pairs that only the ladder's call-graph propagation supports at tier A -> the one pair they
+    rest on, None when several do (05 s2.7 rule 5(i)). A pair another source or a content key supports is not
+    listed."""
+    out = {}
+    for row in rows:
+        if row.mapped and row.pair:
+            strong = [a for a in row.atoms if a.tier in ('A', 'M') and (a.older_rva, a.newer_rva) == row.pair]
+            if strong and all(a.source == 'pt-ladder' and a.cls == 'E-CALL' for a in strong):
+                out[row.pair] = sole_anchor(strong[0].ref) if len(strong) == 1 else None
+    return out
+
+
+def body_pairs(rows: Iterable[Decided]) -> set[tuple[int, int]]:
+    """The mapped pairs that only the ladder supports at tier A, and only by their bodies: a key that is unique
+    among the functions left, not in the whole image, was decided by the calls that took the others away."""
+    out = set()
+    for row in rows:
+        if row.mapped and row.pair:
+            strong = [a for a in row.atoms if a.tier in ('A', 'M') and (a.older_rva, a.newer_rva) == row.pair]
+            if strong and all(a.source in ('pt-ladder', 'pt-bytes') and a.cls == 'E-BODY' for a in strong):
+                out.add(row.pair)
+    return out
 
 
 def _show_number(token: str) -> str:
@@ -137,8 +162,8 @@ class FactsContext:
                     modified.add((rvas['older'][0], rvas['newer'][0]))
         unique = {side: {name: next(iter(found)) for name, found in table.items() if len(found) == 1}
                   for side, table in names.items()}
-        ir = IrFacts(ir_sides, [r.pair for r in rows if r.mapped and r.pair], limits=limits, budget=budget) \
-            if ir_sides is not None else None
+        ir = IrFacts(ir_sides, [r.pair for r in rows if r.mapped and r.pair], limits=limits, budget=budget,
+                     call_pairs={**dict.fromkeys(body_pairs(rows)), **call_graph_pairs(rows)}) if ir_sides is not None else None
         return cls(older_sha256, newer_sha256, addr, 'va' if basis == 'not-comparable' else basis,
                    PairMap.from_rows(older_sha256, newer_sha256, rows), functions, unique, frozenset(modified),
                    dict(bindiff_flags), limits, ir, decompiled)
@@ -264,7 +289,10 @@ class FactsContext:
             states = dict(s0.states)
             if pair is not None:
                 states.update(C0=pair.states['C0'], C1=pair.states['C1'])
-            return dataclasses.replace(s0, states=states, row_flags=(*(pair.flags if pair else ()), 'ir-missing'))
+            if pair is None:
+                return dataclasses.replace(s0, states=states, row_flags=('ir-missing',))
+            return dataclasses.replace(s0, states=states, row_flags=(*pair.flags, 'ir-missing'), uncovered=pair.uncovered,
+                                       limits_hit=tuple(dict.fromkeys((*s0.limits_hit, *pair.limits_hit))))
         states = {**s0.states, **pair.states}
         inputs = AnchorInputs(states=states, pair=pair, canon_old=canon_old, canon_new=canon_new, bindiff_flags=flags,
                               identity=self._callee_identity, data_token=self.ir.targets.data_token)
@@ -275,7 +303,7 @@ class FactsContext:
                         limits_hit=tuple(dict.fromkeys((*s0.limits_hit, *pair.limits_hit))),
                         ir=IrEvidence(pair.positional_cfg, pair.layout_ok, pair.mask_unlocated, pseudo_unmapped,
                                       pair.trace_arg),
-                        row_flags=pair.flags)
+                        row_flags=pair.flags, uncovered=pair.uncovered)
 
     def _callee_identity(self, side: str, target: CallTarget | None) -> str | None:
         """A callee as the canonical pseudo-code writes it: the token of its matched row, else its trusted name."""

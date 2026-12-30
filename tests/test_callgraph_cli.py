@@ -122,7 +122,7 @@ def test_paths_to_an_import_by_api_name(project):
     [found] = result.document['result']['results']
     [path] = found['paths']
     assert [found['labels'][n] for n in path] == ['FUN_140001640', P, 'ntoskrnl.exe::ProbeForRead']
-    assert 'Observed path of at most 2 calls' in found['note']
+    assert 'The shortest observed path has 2 calls' in found['note']
 
 
 def test_text_mode_prints_untrusted_names_as_plain_lines(project):

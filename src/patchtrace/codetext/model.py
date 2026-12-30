@@ -29,7 +29,7 @@ from typing import NamedTuple
 
 from .intraline import diff_row, long_line_sentence
 from .marks import FormatSpan, Mark, RowMarks, Side, StyleKey
-from .operands import Operand, OperandSource, TextOperandSource
+from .operands import Operand, OperandSource, TextOperandSource, rbp_is_frame
 from .oracle import NullOracle, NullRenameOracle, RenameOracle, TargetOracle
 from .palette import ROLE_BY_KIND
 from .tokens import MAX_LINE_CHARS, Language, Token, open_comment_lines, tokenize_line
@@ -40,6 +40,7 @@ LRU_LINES = 4_096
 _ASTRAL = re.compile('[\U00010000-\U0010ffff]')  # a code point Qt stores as a surrogate pair
 _LANGUAGES = ('c', 'asm')
 _TEXT_SOURCE = TextOperandSource()
+_FRAME_SOURCE = TextOperandSource(rbp_frame=True)
 
 
 class Refresh(NamedTuple):
@@ -50,6 +51,12 @@ class Refresh(NamedTuple):
 class Found(NamedTuple):
     row: int | None  # the row with a `changed` mark, or None
     complete: bool  # False: the scan stopped at its limit before it could say there is none
+
+
+class Scan(NamedTuple):
+    found: Found
+    # the last row the scan compared (the start row when there was none): a next scan can start here
+    reached: int
 
 
 def utf16_length(text: str) -> int:
@@ -161,12 +168,19 @@ class CodeTextModel:
         self._paired = tuple(sorted({self._checked(row) for row in paired} - self._chrome))
         self._paired_set = frozenset(self._paired)
         self._colors, self._marks = colors, marks
-        self._source = source or _TEXT_SOURCE
+        self._source = source or self._text_source()
         self._targets = targets or NullOracle()
         self._renames = renames or NullRenameOracle()
         self._open_comments: dict[Side, frozenset[int]] = {}
         self._syntax = _Lru(LRU_LINES)
         self._pairs = _Lru(LRU_LINES)
+
+    def _text_source(self) -> OperandSource:
+        """RBP is a frame register only when every pane that has text makes it one; else its offsets are field offsets."""
+        if self.language != 'asm':
+            return _TEXT_SOURCE
+        panes = [lines for lines in self._lines.values() if any(lines)]
+        return _FRAME_SOURCE if panes and all(rbp_is_frame(lines) for lines in panes) else _TEXT_SOURCE
 
     @classmethod
     def from_aligned(cls, aligned: Iterable[tuple[str | None, str | None, str]], language: Language,
@@ -259,12 +273,20 @@ class CodeTextModel:
         return found.summary if found is not None else ''
 
     def find_change(self, row: int, step: int, *, limit: int = MAX_PAIRS_PER_REFRESH) -> Found:
-        """The nearest paired row after (`step` > 0) or before (`step` < 0) `row` that has a `changed` mark. Rows
-        whose marks are not computed yet are computed on the way, at most `limit` of them and `MAX_WORK_PER_REFRESH`
-        cells: `complete` is False when that stopped the scan, and a caller may continue from the last row it was
-        given."""
+        """The nearest paired row after (`step` > 0) or before (`step` < 0) `row` that has a `changed` mark.
+        Only rows with marks are stops: a row that has a line on one side only, and one that a gate left
+        without marks (too different, too long), are passed, so `Found(None, True)` does not say that nothing
+        else changed. Rows whose marks are not computed yet are computed on the way, at most `limit` of them
+        and `MAX_WORK_PER_REFRESH` cells: `complete` is False when that stopped the scan (`scan_change` says
+        where)."""
+        return self.scan_change(row, step, limit=limit).found
+
+    def scan_change(self, row: int, step: int, *, limit: int = MAX_PAIRS_PER_REFRESH) -> Scan:
+        """`find_change`, and the last row it compared. A caller that goes on from `reached` always gets
+        further, also when there are more rows than the mark cache holds."""
         if not self._marks or step == 0:
-            return Found(None, True)
+            return Scan(Found(None, True), row)
+        reached = row
         forward = step > 0
         index = _lower_bound(self._paired, row + 1) if forward else _lower_bound(self._paired, row) - 1
         fresh = work = 0
@@ -273,12 +295,13 @@ class CodeTextModel:
             computing = candidate not in self._pairs
             if computing:
                 if fresh >= limit or work >= MAX_WORK_PER_REFRESH:
-                    return Found(None, False)
+                    return Scan(Found(None, False), reached)
                 fresh += 1
             found = self.row_marks(candidate)
             if computing:
                 work += found.work
+            reached = candidate
             if found.has_change:
-                return Found(candidate, True)
+                return Scan(Found(candidate, True), reached)
             index += 1 if forward else -1
-        return Found(None, True)
+        return Scan(Found(None, True), reached)

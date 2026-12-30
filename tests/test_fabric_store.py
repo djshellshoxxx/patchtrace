@@ -439,6 +439,19 @@ def test_an_unreadable_row_is_listed_and_does_not_hide_the_others(project, store
     assert [a.key for a in reader.find(P, ALL).items] == ['kept']
 
 
+@pytest.mark.parametrize('column', ['id', 'project_id', 'run_id', 'status', 'body', 'body_sha256'])
+def test_a_batch_row_with_text_that_is_not_utf8_is_listed_and_does_not_hide_the_others(project, store, column):
+    store.publish(P, [fs.import_anchor('Kept', batch='c1')])
+    put_row(project, 'cap', 'c2', fine())
+    with project.connection:
+        project.connection.execute(f"UPDATE enrichment_entries SET {column}=CAST(X'41FF42' AS TEXT) WHERE id=?",
+                                   ('fabric:cap:c2',))
+    for reader in (store, fss.make_store(project)):  # one that read the intact rows before, and a new one
+        assert [(b.row_id == 'fabric:cap:c1', b.readable) for b in reader.batches(P)].count((True, True)) == 1
+        assert [b.readable for b in reader.batches(P)].count(False) == 1
+        assert [a.key for a in reader.find(P, ALL).items] == ['kept']
+
+
 def test_a_witness_whose_origin_tags_the_registry_does_not_give_its_source_is_skipped(project, store):
     store.publish(P, [fs.import_anchor('Kept', batch='c1')])
     honest = as_json(fs.import_anchor('Fine', batch='c2'))

@@ -11,16 +11,15 @@ Accepting stores a version in the project and writes no file; exporting writes t
 Nothing here touches the network.
 
 The pair of a match, and the evidence of its strings, imports, capabilities and bytes, come from the project through the
-`BACKEND` seam (`PairBackend`). It is set by the code that wires the live evidence stores; without it `propose` says so and
-changes nothing, and every other action works on what the project already stores.
+`BACKEND` seam (`PairBackend`): `live.LiveBackend`, replaced only by tests. `propose` stores candidates and nothing else; every
+other action works on what the project already stores.
 """
 from __future__ import annotations
 
 import argparse
 import contextlib
 import threading
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
@@ -32,7 +31,7 @@ from ..service import ProjectService
 from . import candidates as cd
 from . import export as exporting
 from . import gates as g
-from . import matrix, runner, store
+from . import live, matrix, runner, store, stored_runs
 from .contracts import (
     CONTRACT,
     ENGINE_PIN,
@@ -55,26 +54,24 @@ WORKER_VERB = '_rules-worker'
 READ_ACTIONS = ('show', 'history')
 NO_RULE_TEXT = ('No rule passed the checks for this pair: {reason}. Bytes are unavailable when the function size is not '
                 'known (leaf functions without exception data).')
+# Not "only one file has them": the other file can hold the same bytes, in another encoding or in a longer string.
+FILE_LEVEL_TEXT = '  Not tied to the changed function: made only of strings that can come from any part of the file'
+ENCODING_WORDS = {'ascii': 'ASCII', 'wide': 'UTF-16LE', 'ascii-wide': 'ASCII and UTF-16LE'}
 FOOTER = ('A match means the file contains this pattern. It does not show whether the file is affected by a flaw. '
           'No match does not show that it is unaffected. Counts are raw numbers, not scores.')
 
 
-@dataclass(frozen=True)
-class Loaded:
-    """What a project knows about one accepted match: the pair, the evidence ports and the local file of each build."""
-    pair: PairSource
-    sources: cd.Sources
-    builds: Mapping[str, str]
-    flags: Sequence[str] | None = None
+Loaded = live.Loaded
 
 
 class PairBackend(Protocol):
     def load(self, service: ProjectService, match_id: str) -> Loaded:
-        """Raises `RuleError`: `PT-RULE-INPUT` (`no-such-match`, `not-accepted`) or `PT-RULE-STALE`."""
+        """Raises `RuleError`: `PT-RULE-INPUT` (`no-such-match`, `not-accepted`) or `PT-RULE-STALE`. The caller closes what it
+        gets."""
         ...
 
 
-BACKEND: PairBackend | None = None
+BACKEND: PairBackend = live.LiveBackend()
 CLOCK: Callable[[], str] = lambda: datetime.now(UTC).isoformat(timespec='seconds')   # noqa: E731 - replaced by tests
 
 
@@ -105,7 +102,8 @@ def add_parser(sub) -> argparse.ArgumentParser:
     propose.add_argument('--match', required=True, metavar='ID', help='the match of the accepted pair')
     propose.add_argument('--direction', choices=('older', 'newer', 'both'), default='both')
     propose.add_argument('--confirm-material', action='store_true',
-                         help='you confirm the change is material (the rules are marked unvetted)')
+                         help='you confirm that the change is material; the rules are marked unvetted unless a current unified '
+                              'result classes it as material too')
     show = leaf('show', 'show the stored candidates and versions, or one of them')
     one = show.add_mutually_exclusive_group()
     one.add_argument('--candidate', metavar='ID')
@@ -206,17 +204,25 @@ def _version_row(v: RuleVersion) -> dict:
 
 def _feature_line(f) -> str:
     tick = 'x' if f.included else ' '
+    separation = f.separation
     if isinstance(f, BytesFeature):
         what = f'bytes at 0x{f.window_rva:x}: {f.pattern}'
+        if separation.endswith('-only'):   # counted in the code: other sections of a file can hold the same bytes
+            separation += ' in the executable sections'
     elif isinstance(f, StringFeature):
-        what = f'string "{f.text}"'
+        what = f'string "{f.text}" as {ENCODING_WORDS[f.encoding]}'
+        if separation.endswith('-only'):   # of the FLOSS lists of static strings, not of the bytes of the files
+            separation += ' in the FLOSS lists'
     elif isinstance(f, ImportFeature):
         what = f'import {f.dll}!{f.name if f.name is not None else "#" + str(f.ordinal)}'
+        if separation.endswith('-only'):   # delay-load and runtime-resolved imports are not read
+            separation += ' in the static import table'
     elif isinstance(f, CapabilityFeature):
         what = f'capability {f.rule_id}'
+        separation += ' in the changed function'   # of the two functions of the pair: others can have it too
     else:
         what = f.kind
-    return f'  [{tick}] {what} ({f.separation})'
+    return f'  [{tick}] {what} ({separation})'
 
 
 # --- probe -----------------------------------------------------------------------------------------------------------
@@ -232,31 +238,53 @@ def _probe(args, command: str, cancel: threading.Event) -> int:
 
 # --- propose ---------------------------------------------------------------------------------------------------------
 
+def _refusal_line(refusal: cd.Rejection) -> str:
+    what = ', a rule that failed a check' if refusal.reason == 'gate' else ''
+    return f'{refusal.direction.capitalize()} build{what}: {refusal.sentence()}'
+
+
 def _propose(args, command, cancel, service, rules: RuleStore) -> int:
-    if BACKEND is None:
-        raise RuleError('PT-RULE-INPUT', 'This installation cannot read the evidence of a match yet; nothing was proposed',
-                        reason='pair-source-missing')
-    loaded = BACKEND.load(service, args.match)
-    pair = loaded.pair
-    if args.confirm_material and pair.materiality != 'material':
-        pair = pair.model_copy(update={'analyst_confirmed_material': True})
     directions = cd.DIRECTIONS if args.direction == 'both' else (args.direction,)
-    proposal = cd.propose(pair, loaded.sources, check=cd.RunnerChecker(loaded.builds, cancel=cancel),
-                          directions=directions, flags=loaded.flags)
+    with BACKEND.load(service, args.match) as loaded:
+        if cancel.is_set():
+            raise RuleError('PT-RULE-CANCEL', 'The proposal was cancelled')
+        pair = loaded.pair
+        try:
+            proposal = live.propose(loaded, check=cd.RunnerChecker(loaded.builds, cancel=cancel), directions=directions,
+                                    confirm_material=args.confirm_material)
+        except RuleError as exc:
+            if exc.reason != 'not-material':
+                raise
+            unsettled = [live.note_sentence(note) for note in loaded.notes if note.startswith('unified-')]
+            raise RuleError(exc.code, '. '.join([f'{exc.message} (--confirm-material; the rules are then marked unvetted)',
+                                                 *unsettled]), reason=exc.reason) from None
+    if loaded.request is not None:
+        live.require_current(service, loaded.request)
     for candidate in proposal.candidates:
         rules.add_candidate(candidate)
     rows = [_candidate_row(c, []) for c in proposal.candidates]
     refused = [{'direction': r.direction, 'reason': r.reason, 'text': r.sentence()} for r in proposal.rejected]
     result = {'record': 'propose', 'match_id': pair.match_id, 'candidates': rows, 'rejected': refused,
+              'coverage': [{'channel': c.channel, 'older': c.coverage.older, 'newer': c.coverage.newer}
+                           for c in proposal.coverage],
               'notes': list(proposal.notes)}
+    unread = [sentence for item in proposal.coverage if (sentence := cd.coverage_sentence(item))]
+    notes = [*unread, *(live.note_sentence(note) for note in proposal.notes)]
+    others = list(dict.fromkeys(_refusal_line(r) for r in proposal.rejected))
     if not proposal.candidates:
-        return _conclude(args, command, result, rules, NO_RULE_TEXT.format(reason=proposal.first_failure() or 'nothing'),
+        return _conclude(args, command, result, rules,
+                         _lines([NO_RULE_TEXT.format(reason=proposal.first_failure() or 'nothing'),
+                                 *(others if len(others) > 1 else ()), *notes]),
                          empty=True)
     text = [f'{len(rows)} rules proposed. Nothing is accepted until you decide.']
     for c in proposal.candidates:
         text.append(f'{c.candidate_id} {c.rule_name} ({c.direction}){" unvetted" if c.unvetted else ""}')
         text += [f'  {g.sentence(gate)}: {gate.state}' for gate in c.gates]
-    return _conclude(args, command, result, rules, _lines(text))
+        # a capability is metadata: it ties nothing in the condition to the function
+        used = [f for f in c.features if f.included and not isinstance(f, CapabilityFeature)]
+        if all(isinstance(f, StringFeature) and f.linked_by == 'file-level' for f in used):
+            text.append(FILE_LEVEL_TEXT)
+    return _conclude(args, command, result, rules, _lines([*text, *others, *notes]))
 
 
 # --- show, history ---------------------------------------------------------------------------------------------------
@@ -367,22 +395,48 @@ def _anchors(service: ProjectService, pair: PairSource) -> dict[str, matrix.Anch
 
 def _test(args, command, cancel, service, rules: RuleStore) -> int:
     version = _need(rules.version(args.version), 'version')
-    entries, notes = matrix.gather(version.source, _anchors(service, version.source), series=args.series, extra=args.extra,
-                                   clean_dir=args.clean_dir, expect=matrix.read_expectations(args.expect) if args.expect else None)
+    chosen = matrix.select(version.source, _anchors(service, version.source), series=args.series,
+                           extra=args.extra, clean_dir=args.clean_dir,
+                           expect=matrix.read_expectations(args.expect) if args.expect else None)
+    entries = chosen.entries
     timeout = args.timeout
     engine_version = runner.probe(cancel=cancel).engine.version
     key = matrix.cache_key([version], [e.target for e in entries], engine_version,
                            timeout or DEFAULT_LIMITS.target_timeout_s)
     cached = rules.find_test(key)
+    held = rules.tests()
     if cached is not None:
         grid, reused = matrix.rescored(cached, [e.target for e in entries], [version]), True
+        # what is shown now must be what the export and the panel read later, and they read the newest run
+        if not (stored_runs.same_scores(grid, cached) and stored_runs.is_newest(cached, held)):
+            grid = stored_runs.scored_again(grid, held, matrix.utc_now())
+            rules.add_test(grid, version.source)
     else:
-        grid, reused = matrix.run_matrix(entries, [version], scan=runner.scan, timeout_s=timeout, cancel=cancel), False
+        grid, reused = matrix.run_matrix(entries, [version], scan=runner.scan, timeout_s=timeout,
+                                         cancel=cancel,
+                                         now=lambda: stored_runs.stamp_after(held, matrix.utc_now())), False
         rules.add_test(grid, version.source)
-    return _report_grid(args, command, rules, grid, reused, notes)
+    return _report_grid(args, command, rules, grid, reused, chosen)
 
 
-def _report_grid(args, command, rules: RuleStore, grid: MatrixRun, reused: bool, notes: Sequence[str]) -> int:
+def _left_out(chosen: matrix.Selection) -> list[str]:
+    """What the test did not use, in words. It does not make the test partial: every file that was asked for
+    was read."""
+    lines = []
+    if chosen.unused_count:
+        what = '1 expectation was' if chosen.unused_count == 1 else f'{chosen.unused_count} expectations were'
+        more = chosen.unused_count - len(chosen.unused)
+        lines.append(f'{what} not used (no file of this test has that name or SHA-256, or another entry says '
+                     'otherwise): ' + ', '.join(chosen.unused) + (f' and {more} more' if more else ''))
+    if chosen.skipped:
+        what = ('1 folder, link or other special entry in the given folders was' if chosen.skipped == 1 else
+                f'{chosen.skipped} folders, links or other special entries in the given folders were')
+        lines.append(f'{what} not read; only files directly in a folder are')
+    return lines
+
+
+def _report_grid(args, command, rules: RuleStore, grid: MatrixRun, reused: bool,
+                 chosen: matrix.Selection) -> int:
     count = matrix.totals(grid, 0)
     rows = [{'target_id': t.target_id, 'label': t.label, 'role': t.role, 'sha256': t.sha256, 'expect': t.expect,
              'state': c.state, 'reason': c.reason, 'hits': c.hits, 'rvas': list(c.rvas), 'verdict': c.verdict}
@@ -390,11 +444,14 @@ def _report_grid(args, command, rules: RuleStore, grid: MatrixRun, reused: bool,
     result = {'record': 'test', 'run_id': grid.run_id, 'cache_key': grid.cache_key, 'status': grid.status, 'reused': reused,
               'totals': {'match': count.match, 'no_match': count.no_match, 'not_scanned': count.not_scanned,
                          'unexpected_hit': count.unexpected_hit, 'unexpected_miss': count.unexpected_miss},
-              'rows': rows, 'footer': FOOTER}
+              'rows': rows,
+              'expectations_unused': {'count': chosen.unused_count, 'keys': list(chosen.unused)},
+              'skipped_entries': chosen.skipped, 'footer': FOOTER}
     text = [f'{r["label"]} ({r["role"]}): {_cell_text(r)}' for r in rows]
+    text += _left_out(chosen)
     text.append(f'{count.match} match, {count.no_match} no match, {count.not_scanned} not scanned, '
                 f'{count.unexpected_hit + count.unexpected_miss} unexpected. {FOOTER}')
-    warnings = [*notes, *grid.anomalies]
+    warnings = [*chosen.notes, *grid.anomalies]
     if grid.status == 'cancelled':
         emit(args, command, 'cancelled', {'contract': CONTRACT, **result}, warnings, _lines(text))
         return CANCELLED
@@ -414,11 +471,14 @@ def _cell_text(row: dict) -> str:
 
 def _export(args, command, cancel, service, rules: RuleStore) -> int:
     version = _need(rules.version(args.version), 'version')
-    decision = next((d for d in rules.decisions(version.candidate_id) if d.decision_id == version.decision_id), None)
+    decisions = rules.decisions(version.candidate_id)
+    decision = next((d for d in decisions if d.decision_id == version.decision_id), None)
     basenames = {a.side: a.name for a in service.project.artifacts
                  if a.sha256 == (version.source.older_sha256 if a.side == 'older' else version.source.newer_sha256)}
-    plan = exporting.build(version, _need(decision, 'decision'), rules.candidate(version.candidate_id), rules.tests(),
-                           include_names=args.include_names, basenames=basenames, engine_version=ENGINE_PIN)
+    decision, candidate, runs = _need(decision, 'decision'), rules.candidate(version.candidate_id), rules.tests()
+    plan = exporting.build(version, decision, candidate, runs,
+                           include_names=args.include_names, basenames=basenames, engine_version=ENGINE_PIN,
+                           in_force=decisions[-1], unreadable=rules.unread(store.DECISION, store.TEST))
     if plan.warnings and not args.with_warnings:
         raise RuleError('PT-RULE-EXPORT', f'The export has warnings ({", ".join(plan.warnings)}); repeat with --with-warnings '
                         'to export anyway', reason='warnings')

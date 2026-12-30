@@ -81,18 +81,35 @@ def _error(exc):
     return str(getattr(exc, 'code', '') or type(exc).__name__)[:40]
 
 
-def _key(service) -> tuple | None:
-    """A value-only store-owner token and local/external modification counters."""
+def _key(service) -> tuple[tuple, int] | None:
+    """A value-only store-owner token with the local modification counter, and the counter of other connections."""
     try:
         project, db = service.project, service.store.connection
         if db.in_transaction:
             return None  # rollback does not change total_changes; never reuse provisional owner reads
         owner = _OWNERS.setdefault(service.store, object())
         external = db.execute('PRAGMA data_version').fetchone()[0]
-        return (owner, str(service.root), project.id, project.revision, db.total_changes, external,
-                tuple((a.id, a.side, a.sha256, a.relative_path, a.size) for a in project.artifacts))
+        return (owner, str(service.root), project.id, project.revision, db.total_changes,
+                tuple((a.id, a.side, a.sha256, a.relative_path, a.size) for a in project.artifacts)), external
     except (AttributeError, TypeError, sqlite3.Error):
         return None
+
+
+def _undisturbed(service, before, after, rows: CapturedRows) -> bool:
+    """Whether what was captured between two keys is still what is stored.
+
+    `data_version` moves with every commit of another connection, also with one that touches nothing a search reads:
+    `history_prune` deletes old history rows beside the window, one commit each, for minutes when there are many. So
+    that counter only says when to look at the rows again; they say whether a source has changed.
+    """
+    if before == after:
+        return True
+    if before is None or after is None or before[0] != after[0]:
+        return False
+    try:
+        return capture_rows(service, KEY_KINDS).identity() == rows.identity()
+    except Exception:  # rows that cannot be read now do not confirm the capture
+        return False
 
 
 def _current(entry, project):
@@ -195,7 +212,8 @@ class SourceSnapshot:
                    if evidence.truncated or evidence.truncated_types}
         return tuple(skipped(s.group, s.kinds, s.side, 'unavailable', reasons[s.group]) if s.group in reasons
                      else replace(s, inputs={'source': s.inputs, 'stored_content': digests.get(s.group)},
-                                  reason=TRUNCATED if s.group in partial else s.reason)
+                                  reason=TRUNCATED if s.group in partial else s.reason,
+                                  partial=s.partial or s.group in partial)
                      for s in specs)
 
     def comparable(self, engine):
@@ -304,8 +322,10 @@ def snapshot_sources(service, reuse: SourceSnapshot | None = None) -> SourceSnap
         digests.append(('adv', _digest_rows(rows, (SOURCE_KIND, FACTS_KIND))))
     if snapshots is not None:
         digests.append(('cve', _digest_rows(rows, (CVE_KIND,))))
-    if key != _key(service):
+    after = _key(service)  # before the rows are looked at again: a commit after that prevents a reuse
+    if not _undisturbed(service, key, after, rows):
         return _failed_snapshot()  # the owner/external rows changed while capture was in progress
+    key = after
     if unavailable or budget.touched:
         key = None
     return SourceSnapshot(key, tools, advisories, snapshots, tuple(unavailable), comparable, tuple(digests))

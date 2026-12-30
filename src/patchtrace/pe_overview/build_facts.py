@@ -65,6 +65,7 @@ class PeBuildFacts:
     overlay_entropy: float | None
     sampled: bool
     anomalies: tuple[str, ...]
+    no_relocations: bool = False  # the headers were read and the base relocation directory is empty
 
 
 def runtime_families(dll_names: list[str]) -> tuple[str, ...]:
@@ -152,6 +153,8 @@ def _collect(ctx: Ctx, ov: PeOverview, out: dict[str, Any], anomalies: list[str]
             anomalies.append('rich-truncated')
         if _guarded(ctx, 'rich-crosscheck', lambda: _pefile_mismatch(ctx, rich), anomalies):
             anomalies.append('rich-pefile-mismatch')
+    reloc = ov.directory('BaseReloc')
+    out['no_relocations'] = ov.data_directories is not None and not (reloc and reloc.present)
     smap = ov.section_map()
     dbg, clr, cfg = ov.directory('Debug'), ov.directory('CLR'), ov.directory('LoadConfig')
     if dbg is not None and dbg.present:
@@ -182,4 +185,5 @@ def _assemble(ov: PeOverview, out: dict[str, Any], anomalies: list[str]) -> PeBu
         debug.types if debug else (), bool(debug and debug.repro), out.get('rich'), out.get('clr'),
         runtime_families([d.name for d in ov.imports.dlls]) if ov.imports else (),
         max(exec_entropy, default=None), overlay.size if overlay else 0, overlay.entropy if overlay else None,
-        any(s.sampled for s in sections) or bool(overlay and overlay.sampled), tuple(anomalies[:MAX_ANOMALIES]))
+        any(s.sampled for s in sections) or bool(overlay and overlay.sampled), tuple(anomalies[:MAX_ANOMALIES]),
+        bool(out.get('no_relocations')))

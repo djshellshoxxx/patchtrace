@@ -19,7 +19,7 @@ ChangeClass = Literal['constant', 'comparison', 'condition', 'callee', 'call-add
     'struct-offset', 'cfg', 'block-added', 'block-removed', 'string', 'size-only', 'refcount-only',
     'address-only', 'register-only', 'layout-only', 'name-only', 'frame', 'eh', 'unknown']   # frame, eh: R-14, R-16
 RowFlag = Literal['tiny', 'thunk', 'import', 'hub', 'icf', 'oversize', 'truncated', 'ir-missing', 'pdata-confirmed', 'library',
-    'mask-missing', 'mask-unlocated']
+    'mask-missing', 'mask-unlocated', 'uncovered-code']   # uncovered-code: 03 s12.6, 2026-12-30
 ProofId = Literal['UNCH/1', 'COS-ADDR/1', 'COS-LAYOUT/1', 'COS-PSEUDO/1']     # 05 s2.5; UNCH/1 makes 'unchanged' auditable too
 EvidenceClass = Literal['E-NAME', 'E-BODY', 'E-CFG', 'E-CALL', 'E-DATA', 'E-DECOMP', 'E-LAYOUT', 'E-RESID', 'E-MANUAL', 'E-UNKNOWN']
 ```
@@ -77,7 +77,7 @@ Key columns (computed by `ir/features.py`, all 64-bit `blake2b(digest_size=8)` s
 | `h3` | L3 | SLEIGH instruction mask applied (all operand fields zeroed; the bytes Ghidra's ExactInstructions hashes, over the non-NOP instructions only: its classes equal that hasher's on every function without a skipped NOP or INT3-padding instruction and are coarser, never finer, on the others; A-27) |
 | `hm` / `hms` | M / MS | ordered mnemonic sequence / sorted mnemonic multiset (exact, not a prime product: R02 s6) |
 | `md_td`, `md_bu` | topology | BinDiff-style flow-graph MD index top-down / bottom-up, `round(md * 10**12)` (D-16); NULL when `n_bb < L-11` |
-| `extent_src` | | 0 = Ghidra function body, 1 = confirmed by a `.pdata` RUNTIME_FUNCTION with the same begin/end, 2 = conflict (flag) |
+| `extent_src` | | 0 = Ghidra function body, 1 = confirmed by a `.pdata` RUNTIME_FUNCTION with the same begin/end, 2 = conflict, also when the .pdata range holds code that the body leaves out (then with the flag `uncovered-code`, 03 s12.6) |
 `content_digest` = SHA-256 over canonical JSON of every table's rows in primary-key order (file bytes are not deterministic). Manifest `program-ir/1`:
 ```json
 {"contract":"program-ir/1","ir_key":"<64hex>","content_digest":"<64hex>","artifact_sha256":"<64hex>",
@@ -98,6 +98,10 @@ Only a completed decompile stage with text for every requested pair and a succes
 a same-id replacement. A skipped,
 failed or partial decompile must preserve any previously committed result and its code part; differing content
 is refused as `result-drift`, as for a refresh with decompilation disabled.
+Why an attempt did not decompile is no content (2026-12-25): when neither the stored result nor the new one was
+completed by a decompile, a difference in the limitations `decompile-skipped:*` and `decompile-part-skipped:*`, or in
+the text of one side that an attempt got before it failed, is no drift. The stored directory stays byte for byte, and
+the report of the run names the reason of this attempt. Rows, facts and every other field must still be equal.
 Before replacing it, the owner moves the prior directory to a sibling
 `prev-<result_id[:16]>-<previous_manifest_sha256[:16]>`; installation or pointer failures restore it.
 If the process stops before rollback, readers may use only that exact sibling after verifying its full manifest hash,
@@ -189,7 +193,7 @@ Pointer rows (enrichment kinds; bodies <= L-31 = 128 KiB, so a `unified-run` row
 |---|---|---|---|
 | `unified-result` | `result_id` | `{contract:'unified-result-ptr/2', result_id, relative_dir, manifest_sha256, status, counts, config_digest, older_sha256, newer_sha256}` (`/1` rows lack the pair; they stay readable, S0a-FIX, s9.1) | `Guard(project_id, ghidriff_run_id, raw_sha256, input_digest=result_id)` |
 | `unified-run` | `domain_id('unified-run', 1, {result_key, started_utc})` | `UnifiedRun` (`unified-run/1`): `run_id, result_id|None, status ok|partial|failed|cancelled|timeout|unsupported|cached, error_code, stages[{stage, status, duration_ms, reason}] (<= 16), provenance (<= 16 keys x 256 chars), stderr_tail <= 32 KiB (sanitised), peak_rss_bytes | None, started_utc, duration_ms` | same |
-Retention (own, D-07): after a publish keep the newest L-32 results per `(older_sha256, newer_sha256, config_digest)` of the pointer (never per `config_digest` alone: another pair or orientation must not evict a result) plus the current one; delete older pointer rows (only kinds `unified-*`, through the public `EnrichmentStore.backup_once(label)` and `delete_own(ids, kinds)` wrappers of A-04, never the private `_write_backup`/`_delete`) and their directories after a verified project backup exists (label `unified-retention`); orphan result dirs older than 5 minutes without a row are removed on the next publish. `unified-run` keeps the newest 8 per pair, grouped by the Ghidriff run in the row guard (same number as `RUN_KEEP`, storage.py:33). Staleness: the guard covers the Ghidriff run; the read model ALSO recomputes `result_key` from current inputs and reports which input changed (s5 inputs) as state U6.
+Retention (own, D-07): after a publish keep the newest L-32 results per `(older_sha256, newer_sha256, config_digest)` of the pointer (never per `config_digest` alone: another pair or orientation must not evict a result) plus the current one; delete older pointer rows (only kinds `unified-*`, through the public `EnrichmentStore.backup_once(label)` and `delete_own(ids, kinds)` wrappers of A-04, never the private `_write_backup`/`_delete`) and their directories after a verified project backup exists (label `unified-retention`); orphan result dirs older than 5 minutes without a row are removed on the next publish, but none while a pointer row has a damaged id that could name one (2026-12-30). `unified-run` keeps the newest 8 per pair, grouped by the Ghidriff run in the row guard (same number as `RUN_KEEP`, storage.py:33). Staleness: the guard covers the Ghidriff run; the read model ALSO recomputes `result_key` from current inputs and reports which input changed (s5 inputs) as state U6.
 
 In-memory only (frozen dataclasses, never persisted): `IrReader` / `FunctionTable` (columnar `array('q')` per column + CSR adjacency, R04 s7), `CorrPair(older_fid, newer_fid, pass_id, tier, round, votes, via)`, `CorrGroup(kind, older_fids, newer_fids, reason)`, `UnifiedRequest`, `StageEvent(stage, done, total|None)`, `UnifiedViewModel`/`UnifiedRowView` (07 s4).
 

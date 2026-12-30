@@ -14,7 +14,7 @@ Non-goals: changing any persisted field (additive only; no migration); a version
 |---|---|---|---|
 | `CveSnapshot.snapshot_id` | `domain_id('cve-snapshot', 1, {cve_id, normalization_version, response_digests{provider: sha256}})` | NOT `retrieved_at`: re-fetching identical bytes later yields the same id with a different `retrieved_at` | `enrichment/cve.py:183` (`_snapshot_id`) |
 | imported snapshot (`correlate --snapshot FILE`) | must equal the recomputed id, `retrieved_at` must parse as ISO 8601 with offset | the digests inside the file are CLAIMED; an attacker can forge a consistent id, so the file stays `unverified` (ACQ-10 fix checks consistency, not authenticity) | `cve.py:175-178`; `tests/test_enrichment_cve.py::test_acq10_*` |
-| merged snapshot (`select_latest`) | same recipe over the per-provider chosen digests; `retrieved_at` = OLDEST contributor (conservative) | order of arrival | `cve.py:402-459` |
+| merged snapshot (`select_latest`) | same recipe over the per-provider chosen digests; `retrieved_at` = OLDEST contributor (conservative), `provider_retrieved_at` = when each provider answered, `normalization_version` = lowest contributor | order of arrival, `provider_retrieved_at` | `cve.py:402-459` |
 | CVRF/CSAF/KEV document | `doc_id = domain_id('kbc.source', 1, {kind, sha256 of decompressed bytes})` | URL, retrieval time (a fetched and an imported copy of the same bytes are ONE document) | `kbcorrelation/contracts.py:SourceDoc` |
 | CSAF facts | `facts_id` from source sha + `NORMALIZER_VERSION` | retrieval time | `intelligence/csaf/normalize.py` |
 | CSAF retrieval | `retrieval_id` per acquisition; many per source sha | - | `intelligence/storage.py:add` |
@@ -28,7 +28,7 @@ Invariant I1: an id never depends on wall-clock time, absolute path, thread, loc
 
 1. CVRF month (`kb index`): a revised month has different bytes -> a new `SourceDoc`; per release month the revision with the newest `current_release_date` (tie: `doc_id`) is ACTIVE; older ones stay in the index, are listed `superseded` and never deleted (`index.py:111-166,299-300`). Coverage has two axes: the document ids, and `watermark_current_release_date` with the fixed sentence "Revised CVEs may sit in earlier documents." (`scope.py:24-25,189-193`).
 2. CSAF (`intelligence`): `supersession(facts)` marks a document superseded when a newer revision of the same `tracking_id` exists. `AdvisoryStore.applicability()` resolves OLD/NEW over EVERY stored document, so a newer revision that no longer lists the CVE supersedes the older claims (audit C-03 fix). `explain.build_report` does the same (fixed 2026-12-24, section 5; before that it dropped the documents that do not list the CVE and could show an older claim as current). It feeds `intelligence explain` and the Leads advisory gate.
-3. SUG / NVD snapshots: no upstream revision field is stored; a changed body is a new `response_digests` entry and so a new `snapshot_id`; `select_latest` picks, per provider, the newest `retrieved_at` (ties: smallest `snapshot_id`), earlier snapshots are reported as `ignored`, never deleted (`cve-snapshot` rows are never evicted, `storage.py` retention).
+3. SUG / NVD snapshots: no upstream revision field is stored; the NVD record status is (`record_status`, SPEC-07 section 8: a rejected CVE is no context, a snapshot without a status is unknown); a changed body is a new `response_digests` entry and so a new `snapshot_id`; `select_latest` picks, per provider, the newest answer (`provider_retrieved_at`, else `retrieved_at`; ties: smallest `snapshot_id`), except that an NVD rejection stands until a certainly newer NVD answer records another status (SPEC-07 section 8); snapshots that supply nothing are reported as `ignored`, never deleted (`cve-snapshot` rows are never evicted, `storage.py` retention).
 4. KEV: each catalog is a snapshot named by its raw SHA-256; a pointer file names the current one; `prune` keeps the snapshot the pointer names even if its description is damaged (INT-1 fix). Drift between two snapshots is `kev diff`.
 5. Winbindex record: `<name>@<data_date>.json[.gz]`; the newest data date wins for a name; older files stay on disk.
 
@@ -126,7 +126,7 @@ parse = `{doc_sha256, dialect, parser_version, alias_catalog_version}`; context 
 
 ## 8. Error codes
 
-`PT-KBC-STALE`, `PT-PILOT-STALE`, `PT-TOOL-STALE`, `PT-SEARCH-STALE`, `PT-FAB-STALE`, `PT-ENRICH-STALE` already exist; no new code. `PT-INTEL-NOTFOUND` stays "no stored advisory lists {cve}". Imported-snapshot errors: `PT-ENRICH-INPUT` with the text `snapshot {n} snapshot_id does not match its provider digests` or `snapshot {n} retrieved_at is not ISO 8601 with a timezone` (BUILT, real strings).
+`PT-KBC-STALE`, `PT-PILOT-STALE`, `PT-TOOL-STALE`, `PT-SEARCH-STALE`, `PT-FAB-STALE`, `PT-ENRICH-STALE` already exist; no new code. `PT-INTEL-NOTFOUND` stays "no stored advisory lists {cve}". Imported-snapshot errors: `PT-ENRICH-INPUT` with the text `snapshot {n} snapshot_id does not match its provider digests` or `snapshot {n} retrieved_at is not ISO 8601 with a timezone` or `snapshot {n} provider_retrieved_at does not fit its providers and retrieved_at` (BUILT, real strings).
 
 ## 9. Security and privacy invariants
 

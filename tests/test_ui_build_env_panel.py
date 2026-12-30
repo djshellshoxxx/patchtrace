@@ -120,7 +120,7 @@ def audit(widget) -> list[str]:
     ('differs', 'ready', 'Toolchain differs between OLDER and NEWER:'),
     ('same', 'ready', 'No toolchain change detected between OLDER and NEWER.'),
     ('unknown', 'partial', 'The toolchain could not be compared:'),
-    ('plain', 'partial', 'Detect It Easy is not set up.')], ids=['b4', 'b3', 'b5', 'b2'])
+    ('plain', 'partial', 'There is no Detect It Easy result for these files.')], ids=['b4', 'b3', 'b5', 'b2'])
 def test_result_states_use_the_view_model_copy(qtbot, pairs, name, kind, start_of_text):
     older, newer = pairs[name]
     controller, shell, _ = start(qtbot, reading(Outcome(older, newer)))

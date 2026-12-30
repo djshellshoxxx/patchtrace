@@ -1,12 +1,13 @@
 """Bounded reader for DER/BER-shaped data with definite lengths (SPEC-51 7.3), used on attacker-controlled PKCS#7.
 
-Reads structure only: tag, length, children. It is not a validator and makes no signature claim. Indefinite
-lengths, lengths that run past their parent, tag numbers over four continuation bytes, more than `max_depth`
+Reads structure only: tag, length, children. It is not a validator and makes no signature claim. A primitive
+SEQUENCE or SET (its members would be skipped unseen), indefinite lengths, lengths that run past their parent, tag numbers over four continuation bytes, more than `max_depth`
 levels, more than `max_nodes` nodes and inputs over `max_bytes` are refused with a typed `DerError`. The parse is
 iterative, so a deeply nested input cannot exhaust the Python stack. Nothing else is ever raised by `parse`.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -21,6 +22,7 @@ _MAX_TEXT = 1024
 _TEXT_TAGS = frozenset({0x0C, 0x12, 0x13, 0x14, 0x16, 0x19, 0x1A, 0x1B, 0x1C, 0x1E})
 SEQUENCE, SET, INTEGER, BIT_STRING, OCTET_STRING, OBJECT_ID = 0x10, 0x11, 0x02, 0x03, 0x04, 0x06
 UTC_TIME, GENERALIZED_TIME = 0x17, 0x18
+_GENERALIZED = re.compile(r'([0-9]{14})(?:\.[0-9]*[1-9])?Z')
 
 
 class DerError(Exception):
@@ -109,6 +111,8 @@ def _header(data: bytes, pos: int, end: int) -> tuple[int, bool, int, int, int]:
         pos += count
     if size > end - pos:
         raise DerError(INVALID, 'declared length runs past its parent')
+    if cls == 0 and tag in (SEQUENCE, SET) and not constructed:
+        raise DerError(INVALID, 'a SEQUENCE or SET is not constructed')
     return cls, constructed, tag, pos, pos + size
 
 
@@ -194,7 +198,10 @@ def decode_text(node: Node) -> str:
 
 
 def decode_time(node: Node) -> str | None:
-    """UTCTime or GeneralizedTime in 'Z' form as ISO 8601 UTC, else None (offsets and fractions are refused)."""
+    """UTCTime or GeneralizedTime in 'Z' form as ISO 8601 UTC, else None (offsets are refused).
+
+    A GeneralizedTime may carry a fraction of a second as RFC 3161 section 2.4.2 writes it: '.', any number of
+    digits, no trailing zero. The result is whole seconds; the fraction is dropped, not rounded."""
     if node.cls != 0 or node.tag not in (UTC_TIME, GENERALIZED_TIME):
         return None
     try:
@@ -206,8 +213,11 @@ def decode_time(node: Node) -> str | None:
             return None
         year = int(text[:2])
         text = f'{2000 + year if year < 50 else 1900 + year}{text[2:]}'
-    elif len(text) != 15 or not text.endswith('Z') or not text[:-1].isdigit():
-        return None
+    else:
+        match = _GENERALIZED.fullmatch(text)
+        if match is None:
+            return None
+        text = f'{match.group(1)}Z'
     try:
         return datetime.strptime(text[:-1], '%Y%m%d%H%M%S').strftime('%Y-%m-%dT%H:%M:%SZ')
     except ValueError:

@@ -13,7 +13,7 @@ offered" can be told apart from "something was held back".
 from __future__ import annotations
 
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 
@@ -26,6 +26,7 @@ from .contracts import (
     Feature,
     ImportFeature,
     StringFeature,
+    writable_import,
 )
 from .limits import DEFAULT_LIMITS, RuleLimits
 from .ports import CapabilityObservation, ImportEntry, ImportTable, StringObservation
@@ -51,7 +52,7 @@ class Built:
 
 
 def _notes(counter: Counter) -> tuple[str, ...]:
-    return tuple(f'{reason}:{count}' for reason, count in sorted(counter.items()))
+    return tuple(f'{reason}:{count}' for reason, count in sorted(counter.items()) if count)
 
 
 # --- escaping --------------------------------------------------------------------------------------------------------
@@ -89,32 +90,33 @@ def _pattern_bytes(observation: StringObservation) -> bytes | None:
 
 def string_features(observations: Iterable[StringObservation], *, limits: RuleLimits = DEFAULT_LIMITS,
                     detect_secret: Callable[[str], str | None] | None = None) -> Built:
-    """One feature per distinct (side, string, encoding), lowest offset first. `detect_secret(text) -> kind | None` is the
-    second line of defence after the adapter's own `secret_kind`."""
-    notes: Counter = Counter()
+    """One feature per distinct (side, string, encoding), lowest offset first. `detect_secret(text) -> kind`
+    is a second line of defence after the adapter's own `secret_kind`. Notes count strings, not encodings."""
+    notes: dict[str, set[tuple]] = defaultdict(set)
     found: dict[tuple, StringFeature] = {}
     for item in sorted(observations, key=lambda o: (o.side, o.offset, o.value_sha256, o.encoding)):
-        key = (item.side, item.value_sha256, item.encoding)
+        string = item.side, item.value_sha256
+        key = (*string, item.encoding)
         if key in found:
             continue
         if item.secret_kind:
-            notes['string-secret'] += 1
+            notes['string-secret'].add(string)
             continue
         pattern = _pattern_bytes(item)
         if pattern is None:
-            notes['string-not-expressible'] += 1
+            notes['string-not-expressible'].add(string)
             continue
         if not pattern:  # the adapter could not re-read and verify the bytes: the tool's claim alone seeds nothing
-            notes['string-unverified'] += 1
+            notes['string-unverified'].add(string)
             continue
         if len(pattern) > limits.text_pattern_bytes:
-            notes['string-size'] += 1
+            notes['string-size'].add(string)
             continue
         if detect_secret is not None and detect_secret(pattern.decode('latin-1')):
-            notes['string-secret'] += 1
+            notes['string-secret'].add(string)
             continue
         if item.separation == f'{_OPPOSITE[item.side]}-only':
-            notes['string-contradiction'] += 1
+            notes['string-contradiction'].add(string)
             continue
         try:
             found[key] = StringFeature(
@@ -122,8 +124,9 @@ def string_features(observations: Iterable[StringObservation], *, limits: RuleLi
                 text=escape_text(pattern), encoding=item.encoding, offset=item.offset,
                 evidence_run_id=item.evidence_run_id, linked_by=item.linked_by, separation=item.separation)
         except ValidationError:
-            notes['string-invalid'] += 1
-    return Built(canonical_order(found.values()), _notes(notes))
+            notes['string-invalid'].add(string)
+    counted = Counter({reason: len(strings) for reason, strings in notes.items()})
+    return Built(canonical_order(found.values()), _notes(counted))
 
 
 # --- imports ---------------------------------------------------------------------------------------------------------
@@ -142,7 +145,7 @@ def import_features(older: ImportTable | None, newer: ImportTable | None,
     """The import delta, plus the imports a capability points at even when both builds have them (shown, never
     included). A build whose table is unavailable (`None`) cannot say "absent": what the other build has is `unknown`,
     never `only` it. `referenced` holds `import_key`s and is always kept; the rest is capped at `OFFERED_IMPORTS` per
-    side."""
+    side. A name that a rule cannot hold is left out and counted before that cap."""
     old, new = _table(older), _table(newer)
     chosen: list[ImportFeature] = []
     notes: Counter = Counter()
@@ -156,6 +159,9 @@ def import_features(older: ImportTable | None, newer: ImportTable | None,
             entry, separation, side = old[key], 'older-only' if newer is not None else 'unknown', 'older'
         else:
             entry, separation, side = new[key], 'newer-only' if older is not None else 'unknown', 'newer'
+        if not writable_import(entry.dll, entry.name):
+            notes['import-name-unusable'] += 1
+            continue
         if key not in referenced:
             offered[side] += 1
             if offered[side] > OFFERED_IMPORTS:
@@ -180,12 +186,14 @@ def capability_features(observations: Iterable[CapabilityObservation]) -> Built:
         key = (item.rule_id, item.classification)
         if key in found:
             continue
-        gates = sorted({(g.dll, g.name) for g in item.api_gates})[:API_GATES]
+        gates = sorted({(g.dll, g.name) for g in item.api_gates})
+        named = [gate for gate in gates if writable_import(*gate)]
+        notes['capability-api-unusable'] += item.unusable_gates + len(gates) - len(named)
         try:
             found[key] = CapabilityFeature(
                 included=False, rule_id=item.rule_id, namespace=item.namespace,
                 attack=tuple(sorted(set(item.attack)))[:ATTACK_IDS], classification=item.classification,
-                api_gates=tuple(ApiRef(dll=dll, name=name) for dll, name in gates),
+                api_gates=tuple(ApiRef(dll=dll, name=name) for dll, name in named[:API_GATES]),
                 separation='newer-only' if item.classification == 'newly-introduced' else 'older-only')
         except ValidationError:
             notes['capability-invalid'] += 1

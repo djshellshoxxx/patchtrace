@@ -1,6 +1,7 @@
 """`patchtrace diaphora inspect|import|show` (SPEC-DA-01 CLI, Mode A only). Qt-free; envelope `enrichment-cli/1`.
 
-Exit codes follow the umbrella: 0 ok, 2 environment/input, 3 runtime, 4 no results, 5 cancelled.
+Exit codes follow the umbrella: 0 ok, 2 environment/input, 3 runtime or a stored row that cannot be read, 4 no results,
+5 cancelled.
 Nothing here runs Diaphora, IDA or an analysed binary.
 """
 from __future__ import annotations
@@ -40,7 +41,7 @@ def _fail(exc: DiaphoraError):
 
 
 def run(args: argparse.Namespace, cancel: threading.Event) -> int:
-    from ..cli import NO_RESULTS, OK, _emit, _open
+    from ..cli import NO_RESULTS, OK, RUNTIME, _emit, _open
     try:
         if args.action == 'inspect':
             from .result_import import inspect_result
@@ -67,17 +68,24 @@ def run(args: argparse.Namespace, cancel: threading.Event) -> int:
                 _emit(args, 'diaphora import', 'complete', result, [],
                       f'{len(match_set.matches)} matches stored ({match_set.trust}); {report.counts()}')
                 return OK if match_set.matches else NO_RESULTS
-            rows = svc.stored_sets(service)
+            stored = svc.read_stored(service)
             sets = []
-            for entry, match_set in rows:
+            for entry, match_set in stored.current:
                 report = bridge.reconcile(service.project.matches, match_set)
                 sets.append({'entry': entry.id, 'trust': match_set.trust, 'diaphora_version': match_set.engine_version,
                              'matches': len(match_set.matches), 'unmatched': len(match_set.unmatched),
                              'counts': report.counts(), 'diaphora_only': len(report.diaphora_only)})
-            _emit(args, 'diaphora show', 'complete', {'sets': sets}, [],
-                  '\n'.join(f'{s["entry"][:12]}: {s["matches"]} matches ({s["trust"]}); {s["counts"]}' for s in sets)
-                  or 'No Diaphora result stored.')
-            return OK if sets else NO_RESULTS
+            others, unreadable = svc.not_current_notes(stored.skipped), svc.unreadable_notes(stored.skipped)
+            lines = [f'{s["entry"][:12]}: {s["matches"]} matches ({s["trust"]}); {s["counts"]}' for s in sets]
+            lines += others
+            if not lines:
+                lines = ['No readable Diaphora result is stored.' if unreadable else 'No Diaphora result stored.']
+            result = {'sets': sets}
+            if stored.skipped:
+                result['skipped'] = [{'entry': row.entry_id, 'reason': row.reason} for row in stored.skipped]
+            _emit(args, 'diaphora show', 'partial' if unreadable else 'complete', result,
+                  [*(others if args.json else ()), *unreadable], '\n'.join(lines))
+            return RUNTIME if unreadable else OK if sets else NO_RESULTS
         finally:
             service.close()
     except DiaphoraError as exc:

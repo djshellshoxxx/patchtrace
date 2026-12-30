@@ -79,7 +79,7 @@ Each requirement is `[proposal]` unless it cites existing code in section 2.
 - R-09 (MUST) Rule text comes only from the closed serializer. Generated rules contain no `include`, no regex, and only `import "pe"`. Compilation uses `error_on_slow_pattern=True` and `includes_enabled=False`, with `allowed_metadata`, `allowed_rule_name` and `allowed_tags`. A candidate passes compile only with zero warnings, except the style warning `text_as_hex`. Rules are never loaded through `deserialize_from`.
 - R-10 (MUST) Untrusted text is data. Rule text, advisory text and string values are escaped or whitelisted. Strings for which `secret_kind` (`common.py:434`) is set are never used. Only `static` strings are used. Exact bytes are re-read at the recorded offset, never taken from the escaped display form.
 - R-11 (MUST) Results are cells, not scores: `Match`, `No match`, `Not scanned: <reason>`, `Timed out`, `Error`. `No match` is never a negative vote. A rule hit never enters the attention or evidence-panel corroboration, and never raises the match's channel count. The series flip (the build where a rule starts or stops matching) is the only new observation and counts once, as channel `series bytes`.
-- R-12 (MUST) Byte features come from decoded instructions, not raw text. Masks cover RIP-relative displacements and out-of-function branch displacements, and operand fields covered by a base relocation. Immediates are kept. Function extents come from `.pdata` or the unified IR; when neither gives an extent, the candidate fails with `PT-RULE-MASK`. Decoder: `MaskSource` port, default `iced-x86`, unified-IR adapter later.
+- R-12 (MUST) Byte features come from decoded instructions, not raw text. Masks cover RIP-relative displacements and out-of-function branch displacements, and operand fields covered by a base relocation. Immediates are kept. Function extents come from `.pdata` or the unified IR; when neither gives an extent, the candidate fails with `PT-RULE-MASK`. An extent that is one part of a function split by chained `.pdata` entries is stated as such (see "What a proposal could not read or try"). Decoder: `MaskSource` port, default `iced-x86`, unified-IR adapter later.
 - R-13 (MUST) Byte-window eligibility requires the gates in section 5. Thresholds are provisional until calibrated on Tier R (R8 of the plan).
 
 **Provenance and state**
@@ -107,7 +107,7 @@ Gates (`gate_id`, state `pass fail unknown waived`):
 
 | Gate | Rule | Measured value shown |
 |---|---|---|
-| `elig` | accepted review, material verdict or confirmed | verdict and review |
+| `elig` | accepted review, and a change that the stored unified result classes as material or that the analyst confirmed as material | who calls it material: `material` or `confirmed` |
 | `len` | literal (unmasked) bytes >= 16 and longest literal run >= 6 | literal bytes, longest run |
 | `wild` | wildcards <= 40 % of window bytes | ratio |
 | `uniq` | exactly one hit in the source build; grow to <= 128 B otherwise reject | hit count |
@@ -176,7 +176,7 @@ Export header (exact lines; no paths or user names; names only with `--include-n
 // Built by PatchTrace <ver> with YARA-X 1.21.0 (BSD-3-Clause) and iced-x86 1.21.0 (MIT)
 // Project <project id>, analysis run <run id>
 // Older build <basename> sha256 <64 hex>; newer build <basename> sha256 <64 hex>
-// Source change: removed function at older RVA 0x104d, reviewed as material; function names omitted
+// Source change: removed function at older RVA 0x104d, classed as material by the unified comparison; function names omitted
 // Accepted <UTC>. Tested <UTC>: 4 builds, 12 clean files, 0 unexpected matches, 0 not scanned (or "Not tested")
 // Advisory anchors given by the analyst and not checked by this rule: CVE-YYYY-NNNN KBNNNNNNN CWE-NNN
 // Origin: byte patterns copied from the analysed files on the analyst's computer. If those files are third-party software, check its licence before sharing this rule or committing it to a repository.
@@ -305,3 +305,143 @@ FIFO cannot stall before the second check. This does not claim Windows named-pip
 or device race acceptance without native verification.
 
 Saved grid sidecars must use the strict JSON decoder: duplicate object keys, non-finite constants, invalid UTF-8, and excessively nested documents are integrity failures even when the recorded byte hash matches. Such rows are skipped and listed; existing evidence is retained.
+
+### Stored test runs and what an export says about them (December 24 UTC)
+
+**A grid that is scored again is stored.** The cache key covers rules, files, engine and limits, never expectations or
+roles, so a repeated `rules test` reuses the stored scan. When the new command gives any file another role, expectation or
+verdict, or tests another version with the same rule text, the scored grid is appended as a run of its own (`score-...`),
+newer than every stored run; the earlier row is untouched. The same holds when nothing differs but another test was stored
+since, of this version or of another one: the export and the panel read the newest run, so the test that was shown last must
+be that run. Only when the stored run says the same and is the newest one is nothing stored and the same run id reported.
+Newest means the finish time, then the run id, for the export and the panel alike. Nothing was scanned for a `score-...` run:
+the export header says both times, `Tested <scan> and scored again <scoring>: ...`. The record is the same `MatrixRun`, so an
+older release reads it as one more run.
+
+**What the export says.** The header describes one run: the newest finished grid (complete or partial) of exactly this
+version. Two more informational findings of the checklist need the word `--with-warnings`, like the existing ones:
+`not-checked-on-clean-files` (the described run read no clean file) and `other-unexpected-results`. For the second, the newest
+run that scored a file stands for that file, a partial or cancelled run too; when its result is unexpected and the described
+run does not hold the same one, the header adds `Other stored tests of this version, not counted above: N unexpected matches,
+M unexpected no matches`. Cells of different runs are never merged into the header or a grid, and an expectation that the
+analyst corrected later is not brought back. A version with stored cells but no finished run reads `No finished test`.
+
+**Every finding leaves words in the header.** Who reads the file did not see the warnings of the command, so each slug of the
+checklist has its text there. Beside the lines above: `N unexpected no matches` in the tested line when there are any; `no clean
+file was read` when clean files were listed and none could be read (`4 clean files, 0 unexpected matches` alone would read as a
+check); and `The test ran on YARA-X <version>; PatchTrace <version> uses YARA-X <version>` for `grid-stale`. Each is written only
+when it applies, so an export without findings is byte for byte the same. A new slug needs its words here (a test compares
+the two lists).
+
+**A stored test or decision that cannot be read** may be the unexpected match or the later reject of this very rule, and
+nobody can say whether it is. The export then carries `stored-rows-unreadable`, acknowledged like the others, and the header
+says how many such rows the project holds; a version without a readable test then reads `No test of this version was found among
+the rows that could be read`, not `Not tested`. Unreadable rows of other kinds (another candidate, an export record) stay a
+warning of the command only.
+
+**The decision in force.** Versions are immutable and stay exportable. When the last decision on the version's candidate is
+a reject, archive or defer, the export carries `rejected-later`, `archived-later` or `deferred-later` (acknowledged the same
+way) and one header line with that decision and its date. A later accept adds nothing. An export without such findings keeps
+the bytes it had before this section. `ExportRecord.warnings` was already an open list of slugs, so no record changes.
+
+**What a test did not use is said.** An expectations key is a SHA-256 in either case of the digits, or a file name. A hash
+decides before a name; a name as written decides before one that differs only in case, and two names that differ only in
+case and disagree decide nothing. One hash with two answers is refused (`PT-RULE-INPUT`, `expect-conflict`). A key that decided
+no row is not refused, because one file may serve several tests: the result lists it (`expectations_unused`: count and the
+first 20 keys) and so does the text. Folders and links inside `--series` and `--clean-dir` are still not followed; their number
+is reported (`skipped_entries`). Neither changes the exit code. A given folder that holds no regular file does: the warning makes
+the test partial (exit 3), because the files the analyst meant were not read. A message about a file that is too large, not a
+regular file or not readable ends with that file's base name, printable and bounded, never its path.
+
+### What the panel says about the feature and about a stored grid (December 24 UTC)
+
+**An empty project.** Since December 25 `rules propose` reads the evidence of a pair (`rules/live.py`, section 12 of the
+integration plan), so the idle panel names the command and what it needs: an accepted changed-function pair and a project that no
+window has open. Until then the panel, help pages 28 and 71 and the CLI reference said that the release could not do it. A
+project whose rows were not read yet gets only `The stored rules of this project were not read yet`: it may hold rules.
+
+**A grid of another engine version (R-16).** When the run that the grid shows was made with another engine version, grammar or
+worker contract than this release has, the panel is `stale` with that reason, and so is the test state of every version whose
+newest test is such a run: `Grid stale: YARA-X version changed; <counts>`. The counts, the rules and their text stay. An older
+run beside a current one marks nothing.
+
+**The two builds of the pair.** Their expectation follows from the direction of each rule unless the analyst set one, so the
+grid says `By rule direction`, not `No expectation`. The derived value is never written into the stored target.
+
+### What a proposal could not read or try (December 24 UTC)
+
+A proposal says what it held back. Nothing here changes an exit code or blocks a candidate; `rules propose` prints each note
+as a sentence and gives the notes and the `coverage` of every channel in its JSON result.
+
+**A function in more than one part.** `.pdata` can hold a function as one entry plus entries chained to it
+(`UNW_FLAG_CHAININFO`, or an indirect entry), anywhere in the image. The byte search reads the function's own entry only:
+parts are not joined by adjacency or otherwise. `PeTables.function_parts` follows the chains. When it finds a part outside the
+bytes that were read, or any chain of the build that it cannot follow (no such entry, a loop, more than 32 steps, no unwind
+data), the `bytes` channel of that build is `partial`, the note is `function-bytes-partial`, and a direction without a feature
+reads `No feature was found for the older build, but the bytes that were read may not be the whole function`. A window from the
+part that was read is as good as any other: it is checked against both builds.
+
+**What "no feature" means.** Differences that cannot make a rule on their own (an import that nothing in the change points at,
+a string that is too short) are offers, so the sentence is `No feature that can make a rule was found for the older build`. It
+ends in `in the evidence that could be read` unless strings, capabilities and imports are `complete` for both builds and the
+byte search of that direction had its bytes and came to its end. The text of the command names each of those three channels
+that is not complete (`Strings were not compared; differences in them are unknown`, `Strings of the newer build were read in
+part; there may be more`) and each direction that has a refusal. A rule whose condition holds nothing but file-level strings
+is printed with `Not tied to the changed function`, also when a capability of the function is in its metadata.
+
+**What the text says of a string.** The separation of a string compares the FLOSS lists of static strings in one encoding, not
+the bytes of the two files: the other file can hold the text in another encoding, or the same bytes inside a longer string, and
+the rule still passes `sep` through its other parts. So no text says that only one file has a string. `show` names the encoding
+and writes `newer-only in the FLOSS lists` (or `older-only`), the panel cell of the other build reads `Not listed`, and the
+caution of a rule of file-level strings says only that they can come from any part of the file.
+
+**What the text says of a byte pattern.** A pattern is counted in the executable sections of each build, which is also the scope
+of the rule condition. Another section of a file can hold the same bytes (an embedded file in the resources). So `show` writes
+`newer-only in the executable sections` (or `older-only`), the panel cells read `1 in code` and `0 in code` (`Not found in code`
+when nothing was counted), the `uniq` check is `Appears in one place in the code of its own build` with
+`found once in the executable sections of its own build`, and the `sep` check is `Does not match the other build`: it says what
+the finished rule does, not what the other file holds.
+
+**What the text says of an import.** Only the static import table of each build is read (`PeImports`): delay-load, bound and
+runtime-resolved imports are not. So `show` writes `newer-only in the static import table` (or `older-only`) and the panel cell
+of the other build reads `Not in the static import table`. The stored separation values are unchanged.
+Imports are compared by DLL plus name or ordinal, so a function imported by ordinal in one build and by name in the other is two
+imports here; the help pages say so.
+
+**What the text says of a capability.** The separation of a capability compares the two functions of the pair, not the two
+builds: the other build can match it in another function, unchanged or not. So `show` writes `newer-only in the changed
+function` (or `older-only`), and the panel cell of the other build reads `Not matched in this function`. The stored
+separation values are unchanged.
+
+**Why a channel was not read (December 25 UTC).** The notes of the stored evidence follow those of the proposal, as
+`slug:argument:...`; `live.note_sentence` prints both kinds.
+
+| Note | Meaning |
+|---|---|
+| `tool-missing:<engine>:<older, newer or both>` | the project has no produced run of that engine for the build |
+| `tool-refused:<engine>:<side>:<reason>` | a stored run or its evidence exists and was not admitted |
+| `tool-other-base:<engine>:<side>` | the evidence names another image base than the file |
+| `tool-cut:<engine>:<side>` | the evidence was cut at a limit: `partial`, and for Detect It Easy only what the list has counts |
+| `tool-not-comparable:<engine>` | the two runs had different versions, rules or options |
+| `capa-document:<side>` | the raw capa document is gone, changed or not readable: its capabilities have no API gate |
+| `capa-library-function:<side>`, `capa-function-not-recovered:<side>` | capa skipped the function of the pair as library code, or does not list it as evaluated: `partial`, and no capability of the other build is called new or gone for this pair |
+| `capa-no-coverage:<side>` | the row was stored before capa's coverage was, so nobody knows which functions were evaluated: capabilities are `unavailable`, as `intel-tools pairs` refuses them. A run from the cache reuses the row, so the note names `intel-tools run --no-cache` |
+| `raw-pairs-unknown` | the preserved raw diff gave no unchanged pairs: the capabilities of both builds are `partial` |
+| `unified-stale`, `unified-unusable:<reason>` | a stored unified result exists and did not decide the materiality; `pointer-unreadable`: a row of it is damaged or of a later version |
+| `no-decoder` | iced-x86 is not there or does not load: no byte pattern was tried |
+
+**The attempts of the byte search.** One direction counts the hits of at most 32 windows. The changed ranges share them, the
+one with the most literal bytes first: each gets an even share of what is left, at least 4, and what remains after that round
+goes to the ranges that ran out. Ranges that still did are counted in `window-search-limit`, also beside a window that passed.
+
+**Names a rule cannot hold.** A DLL or API name stands in a rule exactly as the build spells it, and the engine must report
+it, or the condition can never hold and the rule fails on its own build. An API name is 1 to 256 characters of printable
+ASCII without the space; a DLL name also has none of `" * < > ? |`. These are the names that the `pe` module of YARA-X 1.21.0
+reports: it leaves the others out without a word (a test asks it about every 7-bit character, so an engine update shows a
+change). An import with another name gives no call pin and no gate and is counted (`pin-name-unusable`,
+`import-name-unusable`, `capability-api-unusable`); it does not use up one of the four pins, and it never ends the proposal.
+The name is not shortened or escaped, because that would name another API.
+
+The import table of the PE overview is text to look at: a control byte reads `?` there, and a name without an end stops where
+its section does. `PeTables.exact_imports` gives the same table with the bytes of the file. Call pins and the live import
+channel use that one, so `Get\x01Name` is counted as a name that a rule cannot hold and is not taken for `Get?Name`.

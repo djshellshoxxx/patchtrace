@@ -215,7 +215,7 @@ Tests: old {msrc,nvd} + newer {nvd} -> merged {msrc(old), nvd(new)}, `retrieved_
 2. H1: acceptable defaults of 8 current and 2 stale generations per profile; is losing older stale rankings acceptable?
 3. H7: default `allowlist` after native validation, with `env_passthrough` visible in Setup; confirm no required corporate-proxy or custom-JDK variable beyond the list.
 4. H10: slower fetch for keyless NVD users (about 6 s per request after the first four) versus rate-limit errors; may the consent preview state the expected duration?
-5. H13: merged snapshot reports the oldest contributing `retrieved_at`; alternative is keeping the newest and showing a per-provider age in the UI (needs a contract change).
+5. H13: merged snapshot reports the oldest contributing `retrieved_at`; alternative is keeping the newest and showing a per-provider age in the UI (needs a contract change). Amended 2026-12-24: the oldest time stays, and the additive `provider_retrieved_at` keeps the time of each provider's answer for the next choice (SPEC-07 section 8).
 
 ## Implementation status (2026-10-14)
 H7 (builder + opt-in `restrict_env`/`env_passthrough`, default OFF pending the native Windows gate), H2 (bound without pre-prune backup), H8 (in-place reuse + discard cleanup; legacy cleanup pending), H9 (`netutil.interruptible`, simplified to the 4-thread cap) and H10 (simplified: single-slot pacing 6 s / 0.6 s instead of the sliding window, NVD 403 retried with backoff instead of the key/keyless split, overall deadline = expected + 120 s) landed; where this differs from the text above, the code and `docs/qa.md` are authoritative. "Append-only" history is now "bounded" (see `persistence.py` docstring).
@@ -248,9 +248,9 @@ Windows timestamp clarification: compare descriptor timestamps before/after thro
 - **Legacy duplicate raw cleanup on open (H8).** `ProjectService.open(root, *, maintenance=True)` runs `raw_cleanup.cleanup_legacy_raw_duplicates` after a successful load (never inside `_verify_files`; read-only series readers pass `maintenance=False`). Scope, closed: for each run of the loaded snapshot whose `raw_path` is exactly the legacy copy `runs/<id>/raw/result.ghidriff.json`, the candidates are regular files (no links/junctions) matching `runs/<id>/raw/json/*.ghidriff.json`. A candidate is removed only if the kept `raw_path` file still hashes to `raw_sha256` and the candidate has the same size and SHA-256; anything else (different bytes, unreadable, link, other names, `artifacts/`, quarantine or unreferenced run directories) is left and logged. Backed up and reversible: before each removal one JSON line `{"v":1,"run_id","removed","kept","sha256","size","utc"}` is appended (flushed and fsynced) to `backups/raw-duplicates.jsonl`; the bytes stay recoverable from the verified kept copy, and `raw_cleanup.restore_raw_duplicates(root)` recreates every journalled file whose path is absent after re-checking the kept copy's hash. Idempotent: a second open finds nothing. Best effort: it never raises and never blocks the open; directories are not removed.
 - **H3 truncation gap.** A truncated function (`function-too-large`) is `partial` for every applicable detector even when the scanned part holds no non-noise edit (the change may sit in the unscanned tail); before, such a pairing reported `complete` with "no non-noise changed hunk". Untruncated pairings are unchanged. The per-pairing WIL outcome follows the same rule: a truncated function on either side makes it `partial` (`LIMIT: function-too-large`) even when no transition was found in the scanned part. No contract change; covered by the `signals` stage version already bumped in this release cycle plus the algorithm digest below.
 - **SPEC-07 §4 `validate_location` (P1 "spec validate_location").** `views.validate_location(project_or_run_view, loc) -> FunctionView` is the single check: the function exists in the run's pairings, belongs to `loc.run_id`, `loc.artifact_id` and `loc.side` (`PT-ENRICH-OWNERSHIP` otherwise), and the 1-based lines exist and hash to `loc.excerpt_sha256` (`PT-ENRICH-STALE` otherwise). The derived-cache hit path (`pipeline._locations_owned`) uses it. GUI navigation (`ui.py`, not in this track) still checks only the function id: wiring it there is left to the UI owner.
-- **Algorithm digests in derived-cache keys and stored rows (P2 "derived-cache keys lack algorithm digest").** `identity.constants_digest(domain, version, namespaces, exclude)` digests every plain-data module constant (int/str/bool/None, compiled regex as `{re, flags}`, float as its repr, tuples/lists, sets as sorted lists, dicts with stringified keys, dataclass instances without callable fields; functions, classes, modules and dunder names are skipped). `pipeline.algorithm_digests()` returns one digest per stage: `signals` (constants of `signals`, `views`, `alignment`; `CANCEL_EVERY` excluded), `wil` (`wil` + the `signals` set, because WIL reuses its normalization), `ranking` (`ranking`), `contextual` (`cve`). Each stage id adds the input `'algorithm': <digest>` (stage versions unchanged), so the derived cache misses and new rows get new ids whenever an algorithm constant changes, even if nobody bumps a version. The `pipeline` row body gains the additive key `algorithms` (stage -> digest); `load_default`/`load_profile` serve a row only when its stage versions **and** `algorithms` equal the running code's, otherwise the note reads "Stored ranking is stale (computed by an older PatchTrace version). Rank changes again." Rows written before this change have no `algorithms` and are recomputed once (deliberate re-baseline, listed in `docs/qa.md`). Logic changes that touch no constant still need a stage/detector version bump; a golden-digest test makes every constant change a visible, reviewed re-baseline and checks that the digests are identical on Linux and Windows.
-- **H10 live probe (separate, non-gating).** `tools/live_nvd_probe.py` checks direct TCP reachability of each provider host (no proxy, like the transport), then runs the real `patchtrace correlate --fetch` (keyless; two CVEs by default so the 6 s NVD pacing is observable) on a synthetic sample project and writes `build/live-status/cve-providers.json` (`passed | failed | blocked`, per-provider detail, consent preview, pacing evidence). Unreachable hosts, `PT-ENRICH-NETWORK`/rate limits and probe timeouts are `blocked`; normalization failures, CLI errors and broken pacing are `failed` (exit 1). `.github/workflows/live-nvd.yml` runs it weekly and on demand only; it is never a required check and its results are never summed with pytest counts.
-- **Performance (no contract change).** Diff hunks are derived lazily, canonical JSON has an exact-type fast path, `_clean` skips delimiter-free lines, WIL skips functions without `Feature` text and reuses B1's hunk filter, and `pipeline.run` pauses the cyclic GC (re-entrant, restores the caller's setting). The 500 ms derived-cache objective at 10,000 pairs remains unmet: strict re-validation of the cached records and ownership revalidation are kept by design; numbers in `docs/qa.md` `[B:hardening]`.
+- **Algorithm digests in derived-cache keys and stored rows (P2 "derived-cache keys lack algorithm digest").** `identity.constants_digest(domain, version, namespaces, exclude)` digests every plain-data module constant (int/str/bool/None, compiled regex as `{re, flags}`, float as its repr, tuples/lists, sets as sorted lists, dicts with stringified keys, dataclass instances without callable fields; functions, classes, modules and dunder names are skipped). `pipeline.algorithm_digests()` returns one digest per stage: `signals` (constants of `signals`, `views`, `alignment`; `CANCEL_EVERY` excluded), `wil` (`wil` + the `signals` set, because WIL reuses its normalization), `ranking` (`ranking`), `contextual` (`cve`). Each stage id adds the input `'algorithm': <digest>` (stage versions unchanged), so the derived cache misses and new rows get new ids whenever an algorithm constant changes, even if nobody bumps a version. The `pipeline` row body gains the additive key `algorithms` (stage -> digest); `load_default`/`load_profile` serve a row only when its stage versions **and** the `algorithms` of the stages behind the served ranking and signals (`signals`, `wil`, `ranking`) equal the running code's (amended 2026-12-24: the `contextual` digest is recorded but not compared, because CVE constants decide neither), otherwise the note reads "Stored ranking is stale (computed by an older PatchTrace version). Rank changes again." Rows written before this change have no `algorithms` and are recomputed once (deliberate re-baseline, listed in `docs/qa.md`). Logic changes that touch no constant still need a stage/detector version bump; a golden-digest test makes every constant change a visible, reviewed re-baseline and checks that the digests are identical on Linux and Windows.
+- **H10 live probe (separate, non-gating).** `tools/live_nvd_probe.py` checks direct TCP reachability of each provider host (no proxy, like the transport), then runs the real `patchtrace correlate --fetch` (keyless; two CVEs by default so the 6 s NVD pacing is observable) on a synthetic sample project and writes `build/live-status/cve-providers.json` (`passed | failed | blocked`, per-provider detail, consent preview, pacing evidence). Unreachable hosts, `PT-ENRICH-NETWORK`/rate limits and probe timeouts are `blocked` (a provider only if every failure of its requests is `PT-ENRICH-NETWORK`); normalization failures, CLI errors and broken pacing are `failed` (exit 1). `.github/workflows/live-nvd.yml` runs it weekly and on demand only; it is never a required check and its results are never summed with pytest counts.
+- **Performance (no contract change).** Diff hunks are derived lazily, canonical JSON has an exact-type fast path, `_clean` skips delimiter-free lines, WIL skips functions without `Feature` text and reuses B1's hunk filter, and `pipeline.run` pauses the cyclic GC (re-entrant, restores the caller's setting; since 2026-12-25 in `gc_pause.py`, which `ProjectStore.save` also uses while it validates the project). The 500 ms derived-cache objective at 10,000 pairs remains unmet: strict re-validation of the cached records and ownership revalidation are kept by design; numbers in `docs/qa.md` `[B:hardening]`.
 
 ### Backup trust amendment (2026-11-01; issue #121)
 
@@ -270,6 +270,87 @@ linear I/O cost in backup size; it is a deliberate durability boundary, not a
 metadata-only performance shortcut or a lock against arbitrary later writers.
 
 The cached trust-only path may reject a known failed verdict or already-ineligible project/snapshot/table facts without reading the bytes. This is refusal only: every eligible verdict must still pass the complete fresh byte hash before it authorizes deletion. Preparatory verification remains able to inspect a changed candidate and establish a new verdict.
+
+### H2 beside the window (2026-12-25; normative)
+
+A full history makes the owner of a project pay on every save: the first time for a verified copy of the whole database,
+later for a fresh hash of that copy. A command that ends with its save keeps doing both itself, as specified above. The
+desktop saves on its window thread. After it has adopted a project it calls `ProjectStore.prune_in_background()`, and
+from then on a save does not apply the bound itself: after the commit it asks `history_prune.HistoryPruner`, which owns
+one thread that lives only while there is something to check. A save can still wait for this thread: for one read of a
+row, one part of a copy or one deletion, and in one case for the rest of a copy ("The owner comes first").
+
+- **Same bound, same rule.** Both ways use one function, `history_prune.excess`: 100 rows, 512 MiB, never the current
+  snapshot or the newest row of a revision. No deletion without a trusted backup, whose complete bytes are hashed again
+  right before (issue #121). No schema change, no other storage format.
+- **Own connections.** The thread lists and copies through a read-only connection. It copies 1,024 pages at a time and
+  holds no lock on the project in between, so a save commits in the middle of a copy. SQLite then starts the copy again,
+  and the copy is always one state of the database. Right after the copy, it and the live database must give the same
+  answers to the identity queries; if a save came in between, the copy is made again. A second connection deletes, one row
+  per transaction, oldest first. It waits up to 5 seconds for a transaction of the owner to end. For a long reader it
+  waits a tenth of a second, tries again for a few seconds, then leaves the rows to the next save.
+- **A long reader does not shut out the owner** (2026-12-30). While SQLite waits for the readers of a project to end it
+  lets nobody else in, so a deletion does that only at its commit and only for that tenth of a second. An SQLite that
+  overwrites what it deletes (`secure_delete`, a build option) also did it in the middle of the DELETE, as soon as the
+  row was larger than its page cache of 2 MB, and there with the wait of 5 seconds. So the thread keeps the pages of
+  the one row in memory until the commit (`cache_spill=OFF`), and the owner can read until then. After an attempt that
+  failed SQLite lets others in when it has undone the deletion: about 0.02 s later for a row of 17 MiB, 0.2 s for one of
+  240 MiB.
+- **On the disk before anything is deleted, but not under the lock** (2026-12-30). SQLite ends a copy with the flush of
+  the whole file and lets go of the project only after that. On a slow disk a save in that time waited for seconds, or
+  was refused after its 5 seconds. So SQLite flushes nothing here (`synchronous=OFF` for the connection that writes the
+  copy). The thread flushes the file, and on POSIX its folder entry, when the copy is made and no lock is held: before
+  the copy is hashed and checked, and so before it has its final name or a row is deleted. A copy that cannot be flushed
+  is a failed backup. Nothing is locked then, but the disk is shared: with writes limited to 100 MB/s, a save during one
+  flush of the whole file still waited for most of it. On Linux the thread therefore writes 4 MiB at a time
+  (`sync_file_range`) and pauses after each for as long as that took, at most half a second; the `fsync` at the end
+  decides. Windows gets one flush of the file, and what that means for a save on a slow disk is not measured. A backup
+  made inside a save, or by a command, is flushed by SQLite as before.
+- **The owner comes first.** Everything PatchTrace writes to a project while it is open goes through the owner's
+  connection, and that connection looks for a free lock only every tenth of a second. So the thread holds no lock for
+  0.15 seconds after each deletion, and a write or read of the owner waits for one deletion, not for all of them. A
+  commit during a copy starts the copy again. After three saves during one copy (`OVERTAKEN`) the next save waits until
+  that copy is made, or has failed; the flush and the checks after it need only the copy. The window says so in its
+  status bar before it stops answering (`prune_in_background(waiting)`). The wait ends early when another program
+  commits to the project database or shuts readers out, because then the copy starts again or stands still for as long
+  as that program likes. The save then goes on. If the project is locked, it is refused after its own timeout, as it is
+  without this thread.
+- **No save is refused because of a deletion** (2026-12-30). One deletion can take longer than the 5 seconds for which
+  the owner's connection waits for a lock: about 6 seconds for a row of 44 MiB at 15 MB/s, or for one of 240 MiB at
+  100 MB/s, measured with slowed flushes and not on a slow disk. So a save begins its transaction between two deletions
+  (`HistoryPruner.between_deletions`) and waits there for as long as the one under way takes. The status bar does not
+  announce this wait. A lock of another program adds a tenth of a second at a time, because a deletion waits no longer
+  for one, and a deletion that cannot begin lets a waiting save go on. The limit: whatever else the owner reads or
+  writes, and the commit of a save while the thread reads a row or a part of a copy, still waits in SQLite. That fails
+  after 5 seconds if the thread needs longer. With rows and a disk as above, a panel that reads the project, or an edit
+  that is stored without a save, can therefore find it locked while old rows are deleted.
+- **No evidence changes.** The thread writes to `history` only. SQLite reports its commits to the owner's connection like
+  those of anybody else, so a reader there must look at its own rows before it takes a commit for a changed source, as
+  the search does ([WB1](program-e/WB1-integration-plan.md), "Production stored-source completion").
+- **What is deleted.** Only rows listed before the copy was made. So the first prune deletes nothing that its new copy
+  does not hold, however many saves come in between. Later prunes reuse the copy, as specified above ("taken once"), and
+  can delete rows newer than it; those are then in neither place.
+- **Between the hash and the last deletion.** With the pauses many deletions take a while. Before each one the backup must
+  still have the identity, size and times it had when its bytes were hashed. If not, the remaining rows wait for the next
+  save, which starts with the full check again.
+- **Stop.** `ProjectStore.close` ends the thread before it closes the database and releases the project lock. It waits
+  for the part the thread is at: of a copy, a flush, a hash or a check, one deletion, or at most 5 seconds for a lock of
+  somebody else. Only on Linux does the flush have parts. A copy under way is dropped and its staging file removed; a
+  copy already published is completed. Neither deletes a row, and closing does not make up for it: the next save after
+  the project is opened again does. A crash can leave a staging file, which is never trusted.
+- **Failure.** As above: the save stands, every row stays, one warning is logged and the session makes no second copy. A
+  stop, or a project database that is busy, is no failure, also when the thread compares its new copy with it.
+- **Consequence.** Until the thread is done the history holds more than the bound: the rows that were too many when the
+  thread began, and those saved since. While the copy is made that is at most three saves, unless another program, or a
+  save that needs more than 5 seconds to commit, keeps the copy from ending. No save can delay the checks and the
+  deletions behind it for good. If the copy fails, nothing is deleted in this session and the history grows with every
+  save, as without this thread.
+
+Tests: `tests/test_history_prune_background.py`, with real files, threads and a process that ends in the middle of the
+copy, of its publication and of the deletions; saves while the flush is held or during a deletion longer than the timeout
+of the owner's connection, reads during deletions of rows larger than SQLite's page cache, and another program that locks
+the project or writes to it while a save waits. `tests/test_search_wiring.py` and `tests/test_search_wiring_boundaries.py`
+capture and search while rows are deleted.
 
 ## H7 default-isolation recovery amendment — 2026-11-29
 

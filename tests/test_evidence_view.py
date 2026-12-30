@@ -26,6 +26,7 @@ from patchtrace.secondary.evidence_view import (
     STATE_TEXT,
     VERDICT_FROM_CODE,
     VERDICT_LABELS,
+    Cancelled,
     EngineOutcomeView,
     EvidenceRow,
     EvidenceViewModel,
@@ -369,3 +370,16 @@ def test_baseline_engine_label_leaves_the_state_suffix_as_the_only_baseline_mark
     for row_ in model.rows[:1]:
         block = format_row_detail(model, row_, False)
         assert '  Ghidriff | baseline' in block and '(baseline) | baseline' not in block
+
+
+def test_a_load_looks_for_a_cancellation_in_every_part_of_its_work():
+    """The panel gives way to the window there. 2,048 rows without a look were 0.07 s at 10,000 pairs, the sets 0.4 s."""
+    matches = [gmatch(f'm{n}', f'{0x1000 + 16 * n:x}', f'{0x9000 + 16 * n:x}') for n in range(640)]
+    looks = []
+    vm = build(matches=matches, cancel=lambda: looks.append(1) and False)
+    assert len(vm.rows) == 640 and len(looks) >= 3 * 640 // 64  # each of two engine sets, then the rows
+    for stop in (5, 15, 25):
+        seen = []
+        with pytest.raises(Cancelled):
+            build(matches=matches, cancel=lambda seen=seen, stop=stop: seen.append(1) or len(seen) > stop)
+        assert len(seen) == stop + 1

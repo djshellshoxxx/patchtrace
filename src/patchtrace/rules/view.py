@@ -23,6 +23,7 @@ from .contracts import (
     StringFeature,
     TargetRef,
 )
+from .stored_runs import scan_of
 
 TEXT_LIMIT = 200
 FOOTER = ('A match means the file contains this pattern. It does not show whether the file is affected by a flaw. '
@@ -48,6 +49,7 @@ REASONS = {'too-large': 'file is larger than the limit', 'unreadable': 'file cou
 VERDICTS = {'as-expected': 'as expected', 'unexpected-hit': 'unexpected match', 'unexpected-miss': 'unexpected no match',
             'unscored': 'no expectation'}
 EXPECTED = {'hit': 'expected a match', 'no-hit': 'expected no match', 'unknown': 'no expectation'}
+BY_DIRECTION = 'expected by the rule direction'
 SIDE_WORDS = {True: 'present', False: 'absent', None: 'unknown'}
 _DROPPED = ('Cc', 'Cf', 'Cn', 'Co', 'Cs', 'Zl', 'Zp')
 
@@ -127,6 +129,14 @@ def feature_row(feature) -> FeatureRow:
     else:
         kind, text, where = clean(feature.kind, 32), '', ''
     older, newer = _presence(feature.separation)
+    if isinstance(feature, StringFeature):   # FLOSS does not list it: its bytes can still be in that file
+        older, newer = ('not listed' if cell == 'absent' else cell for cell in (older, newer))
+    elif isinstance(feature, BytesFeature):   # counted in the executable sections only
+        older, newer = ('not found in code' if cell == 'absent' else cell for cell in (older, newer))
+    elif isinstance(feature, ImportFeature):   # delay-load and runtime-resolved imports are not read
+        older, newer = ('not in the static import table' if cell == 'absent' else cell for cell in (older, newer))
+    elif isinstance(feature, CapabilityFeature):   # compared in the pair's two functions: others can have it too
+        older, newer = ('not matched in this function' if cell == 'absent' else cell for cell in (older, newer))
     return FeatureRow(feature.included, kind, clean(text), older, newer, where)
 
 
@@ -159,10 +169,14 @@ def cell_text(cell: CellResult) -> str:
     return f'Not scanned: {REASONS.get(cell.reason or "", "reason not recorded")}'
 
 
+def expectation(target: TargetRef) -> str:
+    return BY_DIRECTION if target.by_direction else EXPECTED[target.expect]
+
+
 def accessible_cell(index: int, count: int, target: TargetRef, rule_name: str, cell: CellResult) -> str:
     """"Build 3 of 8, KB5034123, rule PT_...: No match, expected a match"."""
     kb = f', {target.kb}' if target.kb else ''
-    return clean(f'Build {index} of {count}{kb}, rule {rule_name}: {cell_text(cell)}, {EXPECTED[target.expect]}')
+    return clean(f'Build {index} of {count}{kb}, rule {rule_name}: {cell_text(cell)}, {expectation(target)}')
 
 
 @dataclass(frozen=True)
@@ -217,7 +231,7 @@ class GridView:
         cells = [self.cell(r, c) for c in range(self.columns)]
         advisory = clean(target.advisory_says.replace('_', ' '), 32)
         return GridRow(target.ordinal, clean(target.label), clean(target.kb or '', 32), clean(target.file_version or '', 64),
-                       target.role, EXPECTED[target.expect], f'Advisory says: {advisory}',
+                       target.role, expectation(target), f'Advisory says: {advisory}',
                        tuple(cell_text(c) for c in cells), tuple(VERDICTS[c.verdict] for c in cells),
                        tuple(c.state for c in cells), any(c.verdict.startswith('unexpected') for c in cells))
 
@@ -262,7 +276,11 @@ def tested_text(version: RuleVersion, runs: Sequence[MatrixRun], engine_version:
     if last.engine.version != engine_version:
         return 'Grid stale: YARA-X version changed'
     clean_files = sum(t.role == 'clean' for t in last.targets)
-    return f'Tested on {last.finished_at[:10]}: {len(last.targets) - clean_files} builds, {clean_files} clean files'
+    # a grid that was scored again: the engine read the files on the day of the scan
+    scan = scan_of(last, runs)
+    when = f'Tested on {scan.finished_at[:10]}' if scan else 'Tested'
+    return (f'{when}: {len(last.targets) - clean_files} builds, '
+            f'{clean_files} clean files')
 
 
 def saved_rows(versions: Sequence[RuleVersion], decisions: Sequence[RuleDecision], runs: Sequence[MatrixRun],

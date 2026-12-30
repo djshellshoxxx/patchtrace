@@ -5,9 +5,11 @@ HISTORY_KEEP rows and at most HISTORY_MAX_BYTES of payload are kept; the current
 newest snapshot of every revision (revision-bump snapshots) are never pruned. No history row is
 deleted before a re-opened, integrity-checked `backups/project-pre-history-prune-*` backup exists
 (`verified_backup.py`); when it cannot be made, the save still commits and every row is kept.
+After `prune_in_background` a save leaves all of that to a thread of its own (`history_prune.py`).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -18,6 +20,9 @@ import sqlite3
 import stat
 import tempfile
 import unicodedata
+import weakref
+from collections.abc import Callable
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -26,12 +31,18 @@ from pydantic import ValidationError
 
 from . import verified_backup
 from .directory_publication import publish_directory_no_replace as _publish_no_replace
+from .gc_pause import gc_paused
+from .history_prune import LABEL as HISTORY_BACKUP_LABEL
+from .history_prune import STATS as _HISTORY_STATS
+from .history_prune import HistoryPruner, excess
 from .ingestion import file_fingerprint, safe_path, sha256_file, verify_artifact
 from .input_readers import ReadCheckpoint, add_cleanup_note, preserve_primary
 from .models import ComparisonProject, now
+from .reload_check import reloads
 from .sqlite_paths import project_database_uri
 
 SCHEMA_VERSION = 1
+UNFINISHED = frozenset({'queued', 'running'})  # a run that a load finds so was interrupted
 MAX_RETRY_DATABASE_BYTES = 1024 * 1024
 _CURRENT_SNAPSHOT_SQL = ('CREATE TABLE current_snapshot (singleton INTEGER PRIMARY KEY CHECK(singleton=1), '
                          'payload TEXT NOT NULL, sha256 TEXT NOT NULL)')
@@ -40,11 +51,11 @@ _HISTORY_SQL = ('CREATE TABLE history (sequence INTEGER PRIMARY KEY AUTOINCREMEN
 MAX_SNAPSHOT_BYTES = 256 * 1024 * 1024
 HISTORY_KEEP = 100
 HISTORY_MAX_BYTES = 512 * 1024 * 1024
-HISTORY_BACKUP_LABEL = 'history-prune'
-_BOUNDED_SNAPSHOT = ("SELECT kind, size, CASE WHEN kind='text' AND size<=? THEN payload END, sha256 FROM "
-                     '(SELECT typeof(payload) AS kind, length(CAST(payload AS BLOB)) AS size, payload, sha256 '
+# `size` is the stored size, so twice the bound in a UTF-16 database: no text within the UTF-8 bound is larger.
+# `length` counts characters, never more than the UTF-8 bytes, and spares fetching most larger values.
+_BOUNDED_SNAPSHOT = ("SELECT kind, CASE WHEN kind='text' AND size<=? AND length(payload)<=? THEN payload END, sha256 "
+                     'FROM (SELECT typeof(payload) AS kind, length(CAST(payload AS BLOB)) AS size, payload, sha256 '
                      'FROM current_snapshot WHERE singleton=1)')
-_HISTORY_STATS = 'SELECT COUNT(*), MAX(sequence) FROM history'
 
 
 # Deepest accepted JSON nesting. Real inputs (Ghidriff results, series, reports) stay far below it; deeper documents
@@ -102,6 +113,20 @@ def strict_json(text: str) -> dict:
         raise ValueError('PT-SCHEMA: JSON contains an unpaired surrogate escape') from exc
     except RecursionError as exc:
         raise ValueError('PT-SCHEMA: JSON nesting limit exceeded') from exc
+
+
+_TOO_DEEP_TO_WRITE = 'JSON nesting exceeds what this system can write; prior snapshot retained'
+
+
+@contextmanager
+def _nesting(problem: str):
+    """pydantic writes 255 levels, on Windows 99, and calls anything deeper a circular reference. Say what it is."""
+    try:
+        yield
+    except ValueError as exc:
+        if isinstance(exc, ValidationError) or 'Circular reference' not in str(exc):
+            raise
+        raise ValueError(f'PT-SCHEMA: {problem}') from None
 
 
 def validate_project(project: ComparisonProject) -> ComparisonProject:
@@ -419,6 +444,95 @@ class ProjectLock:
             self.stream = None
 
 
+def _copy_with(checkpoint: Callable[[str], None] | None, stage: str) -> dict:
+    """`copytree` arguments that run the checkpoint before each file."""
+    if checkpoint is None:
+        return {}
+
+    def copy(source, destination):
+        checkpoint(stage)
+        return shutil.copy2(source, destination)
+
+    return {'copy_function': copy}
+
+
+def _write_backup(root: Path, source_connection: sqlite3.Connection, source_sha256: str, destination: Path,
+                  checkpoint: Callable[[str], None] | None = None) -> Path:
+    step = checkpoint or (lambda _stage: None)
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        stage = Path(tempfile.mkdtemp(prefix='.patchtrace-backup-', dir=destination.parent))
+    except OSError as exc:
+        raise ValueError(f'PT-STORAGE: backup destination is not writable: {exc.strerror or exc}') from exc
+    try:
+        step('Copying the project database')
+        backup_connection = sqlite3.connect(stage / 'project.sqlite3')
+        try:
+            source_connection.backup(backup_connection)
+        except BaseException as failure:
+            try:
+                backup_connection.close()
+            except BaseException:
+                add_cleanup_note(failure, 'PT-STORAGE: temporary backup database close failed')
+            raise
+        else:
+            backup_connection.close()
+        # Unified, secondary and raw sidecars live under runs/ and enrichment rows in the database;
+        # `kb/` and `intelligence/` (CSAF advisories) are top-level sidecars (KB plan A-6).
+        for name in ('artifacts', 'runs', 'exports', 'kb', 'intelligence'):
+            source = safe_path(root, name)
+            if source.exists():
+                # Refuse arbitrary worker-created symlinks; backup cannot escape the case.
+                for candidate in source.rglob('*'):
+                    if candidate.is_symlink():
+                        raise ValueError('PT-STORAGE: backup contains a symlink')
+                step(f'Copying {name}')
+                shutil.copytree(source, stage / name, **_copy_with(checkpoint, f'Copying {name}'))
+        step('Verifying the copy')
+        verify_backup_copy(stage, source_sha256, private_stage=True)
+        step('Publishing the backup')
+        # An edit committed after the database copy must not end up beside newer files.
+        if source_connection.execute(verified_backup.SNAPSHOT_SHA).fetchone() != (source_sha256,):
+            raise ValueError('PT-STORAGE: the project changed during the backup; nothing was published')
+        step('Publishing the backup')  # last chance to cancel
+        _publish_no_replace(stage, destination)
+    except BaseException as failure:
+        try:
+            if stage.exists():
+                shutil.rmtree(stage, onexc=_clear_readonly_and_retry)
+        except BaseException:
+            add_cleanup_note(failure, 'PT-STORAGE: temporary backup cleanup failed; '
+                             'an incomplete staging directory may remain beside the destination')
+        raise
+    return destination
+
+
+def _read_snapshot(connection: sqlite3.Connection) -> tuple[ComparisonProject, str]:
+    """The committed project and the hash of its text, checked against that hash, the parser limits and the contract.
+    The files that it names are not looked at."""
+    # One statement, so the type and size that were checked are those of the value that is returned.
+    encoding = connection.execute('PRAGMA encoding').fetchone()[0]
+    stored_bound = MAX_SNAPSHOT_BYTES * (1 if encoding == 'UTF-8' else 2)
+    row = connection.execute(_BOUNDED_SNAPSHOT, (stored_bound, MAX_SNAPSHOT_BYTES)).fetchone()
+    if row is None:
+        raise ValueError('PT-STORAGE: project snapshot is missing')
+    kind, payload, sha = row
+    if kind != 'text':
+        raise ValueError('PT-STORAGE: project snapshot is not stored as text')
+    data = None if payload is None else payload.encode()
+    if data is None or len(data) > MAX_SNAPSHOT_BYTES:
+        raise ValueError('PT-STORAGE: project snapshot exceeds 256 MiB')
+    if hashlib.sha256(data).hexdigest() != sha:
+        raise ValueError('PT-STORAGE: project snapshot hash failed')
+    try:
+        # Paused: it builds every record; a full collection meanwhile stops every thread.
+        with gc_paused(), _nesting('stored project snapshot nests deeper than this system can check'):
+            return validate_project(ComparisonProject.model_validate(strict_json(payload))), sha
+    except ValidationError as exc:
+        raise ValueError('PT-SCHEMA: stored project snapshot violates the v1 contract '
+                         f'(at {_error_location(exc)})') from None
+
+
 class ProjectStore:
     def __init__(self, root: Path, create: bool = False, *,
                  _backup_verification: Literal['staged', 'published'] | None = None):
@@ -431,9 +545,12 @@ class ProjectStore:
         self.created_database: os.stat_result | None = None
         self._creation_transaction = False
         self._verified = {}
+        self.kept: dict[str, object] = {}  # derived values of the open project; owner thread only, never written
+        self._committed: tuple[Callable[[], ComparisonProject | None], str] = lambda: None, ''  # see `is_committed`
         self.project_id: str | None = None  # known after the first load/save; never changes for a database
         self._prune_deferred = False
         self._prune_blocked = False  # a pre-prune backup failed in this session: keep every row
+        self._pruner: HistoryPruner | None = None
         if create:
             try:
                 self.root.mkdir(parents=True, exist_ok=True)
@@ -533,6 +650,14 @@ class ProjectStore:
                 raise failure from exc
             raise
 
+    def prune_in_background(self, waiting: Callable[[], AbstractContextManager] = nullcontext) -> None:
+        """For an owner whose thread must not wait, such as the desktop window: from now on a save does not bound the
+        history itself. `close` ends the thread that does. A save that has to wait for that thread's copy enters
+        `waiting` for the time, on the thread of the owner."""
+        self._check_open()
+        if self._pruner is None:
+            self._pruner = HistoryPruner(self.root, waiting)
+
     def _check_open(self):
         if self.closed:
             raise ValueError('PT-STORAGE: project is closed')
@@ -584,25 +709,29 @@ class ProjectStore:
                     raise ValueError('PT-STORAGE: preserved raw output is unreadable') from exc
 
     def save(self, project: ComparisonProject, *, checkpoint: ReadCheckpoint | None = None) -> ComparisonProject:
-        import hashlib
         self._check_open()
-        validated = validate_project(project)
+        with gc_paused(), _nesting(_TOO_DEEP_TO_WRITE):  # it builds every record anew; half of the time went into full collections
+            validated = validate_project(project)
         options = {} if checkpoint is None else {'checkpoint': checkpoint}
         if checkpoint is not None:
             checkpoint(0)
         self._verify_files(validated, **options)
-        payload = validated.model_dump_json()
+        with _nesting(_TOO_DEEP_TO_WRITE):
+            payload = validated.model_dump_json()
         if len(payload.encode()) > MAX_SNAPSHOT_BYTES:
             raise ValueError('PT-STORAGE: project snapshot exceeds 256 MiB')
-        self._assert_reloadable(payload)
+        self._assert_reloadable(payload, validated)
         sha = hashlib.sha256(payload.encode()).hexdigest()
         if checkpoint is not None:
             checkpoint(0)
         self._prune_deferred = False
+        if self._pruner is not None and not self.connection.in_transaction:
+            self._pruner.before_save()
         try:
             with preserve_primary(self.connection, 'PT-STORAGE: snapshot rollback failed; database state is uncertain'):
                 if not (self._creation_transaction and self.connection.in_transaction):
-                    self.connection.execute('BEGIN IMMEDIATE')
+                    with nullcontext() if self._pruner is None else self._pruner.between_deletions():
+                        self.connection.execute('BEGIN IMMEDIATE')
                 self._creation_transaction = False
                 current = self.connection.execute(
                     "SELECT json_extract(payload,'$.id'), json_extract(payload,'$.revision') "
@@ -618,20 +747,28 @@ class ProjectStore:
                 self.connection.execute('INSERT INTO current_snapshot(singleton,payload,sha256) VALUES(1,?,?) '
                                         'ON CONFLICT(singleton) DO UPDATE SET payload=excluded.payload, '
                                         'sha256=excluded.sha256', (payload, sha))
-                self._prune_history(sha, validated.id)
+                if self._pruner is None:
+                    self._prune_history(sha, validated.id)
                 if checkpoint is not None:
                     checkpoint(0)
         except sqlite3.Error as exc:
             raise ValueError('PT-STORAGE: project save failed; prior snapshot retained') from exc
         self.project_id = validated.id
-        if self._prune_deferred:
+        self._committed = weakref.ref(validated), sha
+        if self._pruner is not None:
+            self._pruner.request(validated.id, HISTORY_KEEP, HISTORY_MAX_BYTES)
+        elif self._prune_deferred:
             self._deferred_prune(sha, validated.id)
         return validated
 
     @staticmethod
-    def _assert_reloadable(payload: str) -> None:
+    def _assert_reloadable(payload: str, validated: ComparisonProject) -> None:
         """Commit only what load() accepts. Non-finite floats serialise as null and oversized integers exceed
-        the parse limit; without this check such a save succeeds and the project can no longer be opened."""
+        the parse limit; without this check such a save succeeds and the project can no longer be opened.
+        `validated` is the project that `payload` was written from. The parse is skipped only where its outcome is
+        known from the values (`reload_check`)."""
+        if reloads(validated, MAX_JSON_DEPTH):
+            return
         try:
             ComparisonProject.model_validate(strict_json(payload))
         except ValidationError as exc:
@@ -639,6 +776,10 @@ class ProjectStore:
                              'prior snapshot retained') from None
         except ValueError as exc:
             raise ValueError(f'{exc}; prior snapshot retained') from None
+
+    def copy_verified(self, label: str, *, compare: tuple[str, ...] = ()) -> Path:
+        """A new ``verified_backup`` copy of the live database, never an older one; raises ``BackupError``."""
+        return verified_backup.write_verified_backup(self.root, self.connection, label, compare=compare)
 
     def _deferred_prune(self, current_sha: str, project_id: str) -> None:
         """First prune of a session without a trusted backup (SPEC-07h H2): the save is committed; take and
@@ -665,32 +806,7 @@ class ProjectStore:
         rows = self.connection.execute(
             'SELECT sequence,revision,sha256,length(CAST(payload AS BLOB)) FROM history '
             'ORDER BY sequence DESC').fetchall()
-        total = sum(row[3] for row in rows)
-        if len(rows) <= HISTORY_KEEP and total <= HISTORY_MAX_BYTES:
-            return
-        hard: set[int] = set()
-        seen_revisions: set[int] = set()
-        current_seen = False
-        for sequence, revision, sha, _size in rows:  # newest first
-            if revision not in seen_revisions:
-                seen_revisions.add(revision)
-                hard.add(sequence)
-            if sha == current_sha and not current_seen:
-                current_seen = True
-                hard.add(sequence)
-        delete: list[int] = []
-        for index, (sequence, _revision, _sha, size) in enumerate(rows):
-            if index >= HISTORY_KEEP and sequence not in hard:
-                delete.append(sequence)
-                total -= size
-        if total > HISTORY_MAX_BYTES:
-            gone = set(delete)
-            for sequence, _revision, _sha, size in reversed(rows):  # oldest first
-                if total <= HISTORY_MAX_BYTES:
-                    break
-                if sequence not in hard and sequence not in gone:
-                    delete.append(sequence)
-                    total -= size
+        delete = excess(rows, current_sha, HISTORY_KEEP, HISTORY_MAX_BYTES)
         if not delete or self._prune_blocked:
             return
         if verified_backup.trusted_backup(self.root, HISTORY_BACKUP_LABEL, project_id=project_id,
@@ -702,28 +818,13 @@ class ProjectStore:
             self.connection.execute(f'DELETE FROM history WHERE sequence IN ({",".join("?" * len(chunk))})', chunk)
 
     def load(self, *, recover_interrupted: bool = True) -> ComparisonProject:
-        import hashlib
         self._check_open()
         try:
-            # One statement, so the type and size that were checked are those of the value that is returned.
-            row = self.connection.execute(_BOUNDED_SNAPSHOT, (MAX_SNAPSHOT_BYTES,)).fetchone()
-            if row is None:
-                raise ValueError('PT-STORAGE: project snapshot is missing')
-            kind, size, payload, sha = row
-            if kind != 'text':
-                raise ValueError('PT-STORAGE: project snapshot is not stored as text')
-            if size > MAX_SNAPSHOT_BYTES:
-                raise ValueError('PT-STORAGE: project snapshot exceeds 256 MiB')
-            if hashlib.sha256(payload.encode()).hexdigest() != sha:
-                raise ValueError('PT-STORAGE: project snapshot hash failed')
-            try:
-                project = validate_project(ComparisonProject.model_validate(strict_json(payload)))
-            except ValidationError as exc:
-                raise ValueError('PT-SCHEMA: stored project snapshot violates the v1 contract '
-                                 f'(at {_error_location(exc)})') from None
+            project, sha256 = _read_snapshot(self.connection)
             self._verify_files(project)
             self.project_id = project.id
-            interrupted = [run for run in project.runs if recover_interrupted and run.status in {'queued', 'running'}]
+            self._committed = weakref.ref(project), sha256
+            interrupted = [run for run in project.runs if recover_interrupted and run.status in UNFINISHED]
             for run in interrupted:
                 run.status = 'failed'
                 run.error = 'Analysis was interrupted before a terminal result was saved'
@@ -732,6 +833,32 @@ class ProjectStore:
             return project
         except sqlite3.Error as exc:
             raise ValueError('PT-STORAGE: project snapshot cannot be read') from exc
+
+    def is_committed(self, project: ComparisonProject) -> bool:
+        """Whether a `load` by the owner would only read `project` again: it is the object that the last `load` or
+        `save` returned, the database still holds that text, by its hash, and no interrupted run is to be recovered.
+        False only means that the project has to be loaded."""
+        last, sha256 = self._committed
+        return (last() is project and sha256 == self.snapshot_sha256()
+                and not any(run.status in UNFINISHED for run in project.runs))
+
+    def committed_reader(self) -> Callable[[], tuple[ComparisonProject, str]]:
+        """The read of `load` for a worker, 2 to 3 s at 10,000 function pairs. `read()` may run on another thread: it
+        has a read-only connection of its own, makes every check of `load`, recovers no interrupted run and returns
+        the project with the hash of its text, for the caller to compare with the one that it expects."""
+        self._check_open()
+
+        def read() -> tuple[ComparisonProject, str]:
+            path = safe_path(self.root, 'project.sqlite3')
+            try:
+                with closing(sqlite3.connect(f'{project_database_uri(path)}?mode=ro', uri=True, timeout=5)) as source:
+                    project, sha256 = _read_snapshot(source)
+            except sqlite3.Error as exc:
+                raise ValueError('PT-STORAGE: project snapshot cannot be read') from exc
+            self._verify_files(project)
+            return project, sha256
+
+        return read
 
     def snapshot_sha256(self) -> str:
         """Identity of the persisted payload, including its original JSON representation."""
@@ -751,50 +878,40 @@ class ProjectStore:
 
     def backup(self, destination: Path) -> Path:
         """Publish a complete new project copy only after SQLite backup and immutable files succeed."""
+        _, source_sha256, destination = self._admit_backup(destination)
+        return _write_backup(self.root, self.connection, source_sha256, destination)
+
+    def prepare_backup(self, destination: Path, opened: ComparisonProject | None = None,
+                       ) -> tuple[ComparisonProject, Callable[..., Path]]:
+        """Split `backup` for a worker: admit on the owner thread, then return the loaded project and
+        `write(checkpoint)`, which reads through its own read-only connection and may run on another thread.
+        `checkpoint(stage text)` runs between files; raising from it cancels and removes the staging folder.
+        `opened`, a project that `is_committed`, is not loaded again: the caller runs `committed_reader` first."""
+        project, source_sha256, destination = self._admit_backup(destination, opened)
+        root = self.root
+
+        def write(checkpoint: Callable[[str], None] | None = None) -> Path:
+            path = safe_path(root, 'project.sqlite3')
+            try:
+                source = sqlite3.connect(f'{project_database_uri(path)}?mode=ro', uri=True, timeout=5)
+            except sqlite3.Error as exc:
+                raise ValueError('PT-STORAGE: project database cannot be opened') from exc
+            try:
+                return _write_backup(root, source, source_sha256, destination, checkpoint)
+            finally:
+                source.close()
+
+        return project, write
+
+    def _admit_backup(self, destination: Path, opened: ComparisonProject | None = None,
+                      ) -> tuple[ComparisonProject, str, Path]:
         self._check_open()
-        self.load()
-        source_sha256 = self.snapshot_sha256()
-        destination = backup_destination(self.root, destination)
-        try:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            stage = Path(tempfile.mkdtemp(prefix='.patchtrace-backup-', dir=destination.parent))
-        except OSError as exc:
-            raise ValueError(f'PT-STORAGE: backup destination is not writable: {exc.strerror or exc}') from exc
-        try:
-            backup_connection = sqlite3.connect(stage / 'project.sqlite3')
-            try:
-                self.connection.backup(backup_connection)
-            except BaseException as failure:
-                try:
-                    backup_connection.close()
-                except BaseException:
-                    add_cleanup_note(failure, 'PT-STORAGE: temporary backup database close failed')
-                raise
-            else:
-                backup_connection.close()
-            # Unified, secondary and raw sidecars live under runs/ and enrichment rows in the database;
-            # `kb/` and `intelligence/` (CSAF advisories) are top-level sidecars (KB plan A-6).
-            for name in ('artifacts', 'runs', 'exports', 'kb', 'intelligence'):
-                source = safe_path(self.root, name)
-                if source.exists():
-                    # Refuse arbitrary worker-created symlinks; backup cannot escape the case.
-                    for candidate in source.rglob('*'):
-                        if candidate.is_symlink():
-                            raise ValueError('PT-STORAGE: backup contains a symlink')
-                    shutil.copytree(source, stage / name)
-            verify_backup_copy(stage, source_sha256, private_stage=True)
-            _publish_no_replace(stage, destination)
-        except BaseException as failure:
-            try:
-                if stage.exists():
-                    shutil.rmtree(stage, onexc=_clear_readonly_and_retry)
-            except BaseException:
-                add_cleanup_note(failure, 'PT-STORAGE: temporary backup cleanup failed; '
-                                 'an incomplete staging directory may remain beside the destination')
-            raise
-        return destination
+        project = self.load() if opened is None else opened
+        return project, self.snapshot_sha256(), backup_destination(self.root, destination)
 
     def close(self):
+        if self._pruner is not None:
+            self._pruner.stop()  # before the lock goes: nothing of this project may write after that
         if self.connection is not None:
             self.connection.close()
             self.connection = None

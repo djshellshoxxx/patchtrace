@@ -1,5 +1,78 @@
 # Module index
 
+## Report privacy, note identity, PE corrections, saves and strings (2026-12-30)
+
+- `path_redaction.py` (new, pure): where a local path starts and ends in free text, for both report profiles;
+  `path_spans`, `redact_paths`. SPEC-50 A-8; `tests/test_report_paths.py`.
+- `diagnostics.redact_credentials` is the only credential rule set, for logs and reports. With `paths`, a hidden value that starts a path
+  ends with it. SPEC-50 A-7; `tests/test_report_credentials.py`, `tests/test_redaction_coverage.py`.
+- `report2/scope.py` (new): selection, row caps and the size fit of a report. SPEC-50 A-11, A-12; `tests/test_report2_scope.py`.
+- `note_functions.py` (new, pure): records which function pair a note, bookmark or finding review is about, places it
+  in the current result, recovers it from the history of an older project and words it for the report. No name
+  similarity. `ProjectService.note_places`, `finding_pairs` and `_with_records` use it;
+  `manual-corrections-exchange.md` section 10; `tests/test_note_functions.py`, `tests/test_notes_*.py`.
+- `ui_notes.py` (new): desktop display of carried and detached notes; `tests/test_ui_notes.py`.
+- `export_job.py` (new, no Qt): the preview build queue (one build, newest state, stoppable) and the report write task.
+  SPEC-50 A-15; `tests/test_export_jobs.py`. `backup_job.py` (new, no Qt): the backup as a cancellable task;
+  `tests/test_backup_job.py`.
+- `rules/stored_runs.py` (new): reads and orders stored test runs for the export and the panel; `rules/matrix.Selection`,
+  `rules/window.WindowSet.unsearched`, channel state `partial`; `tests/test_rules_stored_runs.py`.
+- `pe_overview/version_info.py` states every part of a version resource that it does not read; `signature.py` reads the
+  time of real RFC 3161 tokens under a node limit of its own; `tables.PeTables.function_parts` and `exact_imports`.
+- `enrichment/cve.py`: record status with rejected CVEs, `provider_retrieved_at`, `select_latest(snapshots, fetched)`.
+  `intelligence/tools/store.stored_pair_groups` is shared by the command line and the panel.
+- Unified engine: `ladder/7` (uniqueness on uncut neighbour lists, group rows), arbiter 4, C2 4, C4 2, datamap 5
+  (`facts/datamap.py`: a thunk stands for its target; look-alike pairs are proven, disputed, denied, refuted or leaning, and a
+  wrapper of functions that are not known is not known either), `COS-ADDR/1` 3, `COS-LAYOUT/1` 4, `COS-PSEUDO/1` 4,
+  `UNCH/1` 3; a failed second judging pass keeps the first result.
+- `search.segment`: `SegmentGap` and `SegmentDoc.cut` make a search say that a text was cut.
+- `history_prune.py` (new, no Qt): the history bound (`excess`) and the `HistoryPruner` thread of the desktop. It copies
+  beside the owner (`verified_backup.beside_the_owner`, flushed after the lock is released), deletes one row per transaction with
+  a pause between two, and lets a save begin only between two deletions (`between_deletions`, `before_save`). The command line
+  still applies the bound inside the save. `gui/qt/project_adoption.py` turns it on and supplies the status text of a save that
+  waits. `enrichment-hardening-backlog.md`; `tests/test_history_prune_background.py`.
+- `reload_check.py` (new, pure): `reloads(project, max_depth)` is true only when the written text will load again; anything it
+  does not know goes to the full strict parse. `tests/test_reload_check.py`. `gc_pause` is also used by
+  `ProjectStore.save`, the snapshot read and the panel loads; the end of a pause makes no scan, and a full collection only when
+  the program has doubled.
+- `match_rows.py` (new, pure): the rows of the match list (`Row`, `MatchFilter`, `match_rows`, `first_choice`).
+  `gui/qt/list_rows.py`: `row_edits` and `ListRows` change only the rows that differ and leave one selection.
+  `enrichment/inputs.py` (new, pure): the input digest and the guard of a stored ranking; `KeptInputs` makes again only the
+  parts of matches that changed. `ProjectStore.kept` holds what a reader of the open project keeps (memory only, owner
+  thread). `ui.md`, "Rows after an edit"; `tests/test_ui_edit_refresh.py`, `tests/test_enrichment_kept.py`.
+- Panels after an edit: `callgraph/algo.ancestor_counts`, `callgraph/raw_matches.KeptRaw`, `unified/store.StoredResults`,
+  `unified/pipeline.capture_results` and `result_guard`, `unified/read_model.StoredCapture` and `KeptTable`,
+  `secondary.load_secondary` keep what an edit did not change and read a failed file again. `ProjectStore.is_committed` and
+  `committed_reader` let `export_job.prepare_write` and `prepare_backup(opened=...)` load on the worker.
+  `tests/test_ui_panels_after_edit.py`, `tests/test_gui_host.py`.
+- `rules/live.py`: the live evidence behind `rules propose` (`PairBackend` of `rules/cli.py`): `capture` on the thread that owns
+  the store, `open_pair` on a worker, `propose`. Evidence that is missing makes its channel `unavailable`. `FlossStrings` offers
+  each static encoding that only one build has; `CapaCapabilities` is partial where capa did not evaluate the function
+  (`capa_pairs.not_evaluated`). `YRX-integration-plan.md` section 12; `tests/test_rules_backend.py`, `tests/test_rules_scope.py`.
+- `kbcorrelation/recovery.py`: `preview` (`PlannedRepair`, `Change`) is the plan that `kb attach` prints and `--repair` follows;
+  `RealProjectPort.check_room`, `unreadable_rows` and `EnrichmentStore.check_room`, `publish(evict=False)` refuse instead of
+  removing results. `intelligence/tools/hypothesis_context.py` (new): capability changes beside a CVE hypothesis that stays
+  unproven. `tests/test_kbc_attach_repair.py`, `tests/test_kbc_attach_unreadable.py`,
+  `tests/test_kbc_attach_storage_limit.py`, `tests/test_capa_cli_hypothesis.py`.
+- `search/wiring.py`: a commit of another connection makes a capture read its rows again; only a real difference in the rows
+  fails it.
+- `strings/table.wide_overlaps`, `strings/links.SideCode` and `strings/delta.py`: a one-sided claim is checked against the other
+  build's bytes and decompiled code (reasons `inside-longer`, `first-letter`; `DELTA_VERSION` 2);
+  `tests/test_strings_accuracy.py`, `tests/test_buildenv_accuracy.py`.
+- `unified/ir/pe_tables.py`: what the `.pdata` range of a function holds outside its analysed body (`PeTables.uncovered`: digest
+  with and without jump table entries, place, calls, imports, absolute addresses) and
+  the search for traps that unread code leads to. `unified/ir/lsda.py` (new, pure): GCC/LLVM exception tables (digest, names of
+  the caught types, landing pads).
+  `unified/facts/eh.py` `uncovered_state` decides from it; flag `uncovered-code` (data quality), slugs `uncovered-*`. Ingest
+  revision 7 (`ir/ingest.is_current`; `pipeline.IR_OUTDATED` for older sidecars); C2 4, `UNCH/1` 3, `COS-ADDR/1` 3,
+  `COS-LAYOUT/1` 4, `COS-PSEUDO/1` 4. `tests/test_unified_uncovered_code.py`, `tests/test_unified_frame_base.py`.
+- `callgraph/project_input.SharedNames` (names that several records or functions share), `labels.is_import_label`,
+  `query.named_nodes`, `query.entry_node`, `find_paths(max_paths=)`, `ObservedPaths.more_paths`; one-sided functions show their
+  calls; status copy E0-E22; `callgraph/4`. `tests/test_callgraph_shared_names.py`, `test_callgraph_shared_records.py`,
+  `test_callgraph_shared_hubs.py`, `test_callgraph_shared_paths.py`, `test_callgraph_path_limits.py`,
+  `test_ui_callgraph_one_sided.py`, `test_ui_callgraph_shared_focus.py`.
+- `diaphora/service.read_stored` gives a reason for every stored row that a run skips; `tests/test_diaphora_stored_rows.py`.
+
 ## Analysis accuracy and data-safety consolidation (2026-12-24)
 
 - `ui_drafts.py` (new) owns unsaved finding reviews, conclusions and match notes, in memory only and keyed by project
@@ -894,7 +967,7 @@ S5 notes (for the integration owner, S0b and S1):
 | Module | Files | Responsibility | Depends on | Tests |
 |---|---|---|---|---|
 | table spec | src/patchtrace/gui/table_spec.py | Qt-free `ColumnSpec`, `TableSpec`, `PreparedTable`, `prepare_table(spec, columns, rows, token)` (worker side: sanitized strings, search keys, sort keys, default order, `Cancelled`, more than 100,000 rows = `too_large` without rows), `order_by` (stable, None last), `build_tsv` (16 KiB cap with notice) | gui/text | tests/test_gui_table_spec.py, test_gui_core_isolation.py (no-Qt subprocess) |
-| virtual table | src/patchtrace/gui/qt/table.py | `VirtualTableModel` (pointer swap, model-owned filter and sort over an index list, early-return `data()`, `KEY_ROLE`, `ROW_ROLE`, `CHIP_ROLE`, `SORT_ROLE`) and `VirtualTable` (fixed row height from `Metrics`, hidden vertical header, selection and current row kept by `row_key`, Enter or double-click `activated_key`, Space `detail_requested`, Ctrl+C TSV) | table_spec, qt/metrics | tests/test_gui_table.py |
+| virtual table | src/patchtrace/gui/qt/table.py | `VirtualTableModel` (pointer swap, model-owned filter and sort over an index list, early-return `data()`, `KEY_ROLE`, `ROW_ROLE`, `CHIP_ROLE`, `SORT_ROLE`) `RowTable` (a row that the program chooses ignores held keys; also the base of the Unified table) and `VirtualTable` (fixed row height from `Metrics`, hidden vertical header, selection and current row kept by `row_key`, Enter or double-click `activated_key`, Space `detail_requested`, Ctrl+C TSV) | table_spec, qt/metrics | tests/test_gui_table.py |
 F4 notes: `prepare_table` takes `columns` because they may change with every table (the card's signature had none). Measured (Linux, offscreen, 6 columns, 900x420): 10k rows reset 10 ms, sort 7, filter 8; 100k rows reset 14, sort 31, filter 39; 462 `data()` calls for each at both sizes; worker prepare 62 ms and 702 ms. Tooltips are the cell text (elided cells); `tip_id` and `tip_prefix` are carried for the panel, `tooltips.py` is untouched. Selection is kept for rows still visible; a selection above 5,000 rows is dropped on refresh (the current row stays). Sorting has no keyboard path on the header itself: panels should offer a sort command (`VirtualTableModel.sort`).
 ### [GUI-F3:widgets] GUI framework F3: shared Qt widgets (2026-10-14; plan specs/program-e/GUI-integration-plan.md 8.4, 8.6, 8.7, 8.11)
 - gui/qt/labels.py: PlainLabel (PlainText, links off, sanitize_text on every set, 200 chars, middle elision with an escaped tooltip, wrap option, selectable only by flag), SafeTextView (4,000 chars, read-only), labelled(field, text) (sibling label, buddy, explicit accessible name).
@@ -1173,7 +1246,7 @@ WBQ-S8 notes (for S9 and the integration owner):
 | store | src/patchtrace/rules/store.py | `RuleStore` over `EnrichmentStore`: kinds `rule-candidate`, `rule-decision`, `rule-version`, `rule-test`, `rule-export` (already in `KINDS`, none derived), ids `<kind>:<content id>`, guard `(project, 'rules', sha256(older:newer), row digest)`. A row is written once: the same content again is a no-op, other content under the id is `PT-RULE-INTEGRITY`; a version must follow the stored chain of its lineage; a test grid over 1 MiB goes to `<project>/rules/tests/<sha256>.json` with a hash check on read. Unreadable rows are skipped and listed in `skipped`. `decision_for`, `accepted_text` and `version_for` are pure, and the version takes the decision's timestamp, so a crash between the decision row and the version row is finished by repeating the command (`pending_accepts`) | enrichment.storage, synth | tests/test_rules_store.py |
 | matrix | src/patchtrace/rules/matrix.py | `gather` (anchors from the project, series folder (8), extras (64), clean folder (2,000); same content is one row; links are not followed; expectations from a JSON file), `run_matrix` (a few files per worker, a cancel keeps finished cells and marks the rest `not-scanned: cancelled`, a worker failure raises instead of making a grid with a hole), `expected`/`verdict`/`score` (anchors follow the rule's direction, clean files expect no match, a cell that was not scanned is never scored), `cache_key` (hashes only; expectations are not in it, so `rescored` applies new ones to a stored grid), `totals` (raw counts) | runner, store ports | tests/test_rules_matrix.py |
 | export | src/patchtrace/rules/export.py | `build` (hard checks `sep`, `compile`, `secret` from the stored candidate plus a second secret scan of the text that would be written; the plan's header lines; informational warnings `not-tested`, `not-scanned`, `unexpected-results`, `grid-stale`) and `write` (`.yar` only, an existing folder, never replaces a file, LF only, refuses a Git working tree unless told, returns an `ExportRecord` with a basename and a hash, no path) | synth, matrix | tests/test_rules_export.py, tests/fixtures/rules/export/export-term-v1.yar |
-| cli | src/patchtrace/rules/cli.py, src/patchtrace/cli_commands/rules.py | `patchtrace rules probe|propose|show|decide|test|export|history` and the hidden `_rules-worker --request` (not listed in `--help`; calls `rules.worker.main`). One candidate, version or match per call: no bulk flag. Accepting saves a version and writes no file; exporting writes the one file and a `rule-export` row. `--with-warnings` acknowledges informational warnings (the CLI form of the dialog box). The adapter is 21 lines. `propose` reads the pair and the evidence through `rules.cli.BACKEND` (`PairBackend.load(service, match_id) -> Loaded`); no live backend exists yet, so without it `propose` exits 2 and changes nothing | candidates, store, matrix, export | tests/test_rules_cli.py |
+| cli | src/patchtrace/rules/cli.py, src/patchtrace/cli_commands/rules.py | `patchtrace rules probe|propose|show|decide|test|export|history` and the hidden `_rules-worker --request` (not listed in `--help`; calls `rules.worker.main`). One candidate, version or match per call: no bulk flag. Accepting saves a version and writes no file; exporting writes the one file and a `rule-export` row. `--with-warnings` acknowledges informational warnings (the CLI form of the dialog box). The adapter is 21 lines. `propose` reads the pair and the evidence through `rules.cli.BACKEND` (`PairBackend.load(service, match_id) -> Loaded`); `rules.live` is the live one | candidates, store, matrix, export | tests/test_rules_cli.py |
 R5 contract notes: no persisted contract changed. Deviations from the card, all on the safe side: (1) the export header omits the file names of the builds unless the project knows them (it prints `Older build <name> sha256 ...` with the artifact name from the project, never a path); (2) `test` takes ONE `--version`; (3) expectations are `--expect FILE.json` keyed by file name or SHA-256; (4) an unreadable input file is refused at selection (`PT-RULE-INPUT`) because a record needs the file's hash, and a file that disappears or changes after that is `not-scanned`.
 
 ### [PIL-D1:eval-core]
@@ -1386,7 +1459,7 @@ existing source-admission/publication lanes.
 | Module | Files | Responsibility |
 |---|---|---|
 | suite runner | tools/run_test_suite.py | Runs pytest the way CI does (`QT_QPA_PLATFORM=offscreen`, `-p no:cacheprovider`, `-n N --dist loadfile` when the local-only `pytest-xdist` is installed). Before the run it reports missing Qt system libraries and missing CI extras (rapidfuzz, yara_x, iced_x86). It writes the full log to a file and prints only the summary and the failing node ids. `--base REF` re-runs each failure on a temporary detached worktree of REF and labels it `also fails on base` or `new`. |
-| suite slices | tests/suite_slice.py; options in tests/conftest.py | `pytest --suite-slice K/N` runs slice K of N of all test files (CI: Windows in three jobs); `--listed-files-only` skips the folder scan per file argument (tools/qt_gate.py). A file neither rule knows is always collected. tests/test_suite_slice.py |
+| suite slices | tests/suite_slice.py; options in tests/conftest.py | `pytest --suite-slice K/N` runs slice K of N of all test files (CI: three jobs on each system); `--listed-files-only` skips the folder scan per file argument (tools/qt_gate.py). A file neither rule knows is always collected. tests/test_suite_slice.py |
 | branch archiver | tools/archive_branches.sh | Owner-run: reads a `docs/qa/branch-disposition-YYYYMMDD.tsv`, and only for rows with `delete_safe` exactly `yes` checks the remote tip still equals the recorded SHA (moved branches are skipped), pushes `archive/<date>/<branch>` at that SHA, then deletes the branch. Dry run unless `--apply`; refuses `main`, invalid names and SHAs; stops on the first git failure | git | manual dry run against `branch-disposition-20261118.tsv` (no automated test) |
 | parser fuzz harness | tools/fuzz_parsers.py; `parsers` job of .github/workflows/nightly-fuzz.yml | Seeded, hermetic mutation fuzz (RB-06, ported from `claude/autonomous-finish-20261104`, PR #289) of every untrusted-input parser: strict JSON, Ghidriff normalization, CSAF, KB import, KEV, Winbindex rows/parse/gzip, capa, FLOSS, DiE. Seeds come from `tests/fixtures`; only the documented typed errors (`ToolError`, `IntelError`, `KevError`, `SourceError`, `AcquisitionError`, strict-JSON rejections) count as rejections, anything else is a finding saved under `--crash-dir`. Nightly job is non-gating, day-of-year seed, integer-validated duration input | patchtrace parsers | `tests/test_hostile_fuzz_parsers.py` (fixed seeds, bounded iterations; no network) |
 | KEV fixture | tools/make_kev_catalog.py | Writes a synthetic CISA-format KEV catalog (`--cve CVE[@dateAdded]`, `--released`, `--version`, `--ransomware`). The production parser checks it before writing, so `patchtrace kev import` always accepts it. Used for manual `kb leads --kev-dir` checks. |

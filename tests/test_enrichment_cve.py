@@ -504,9 +504,10 @@ def test_select_latest_merges_providers_with_oldest_retrieved_at():
     assert 'Updated text' in {d.text for d in merged.descriptions if d.source == 'nvd'}
     assert {c.source for c in merged.cvss} == {'msrc', 'nvd:secure@microsoft.com'}
     assert merged.feature_ids == ()
-    # same recipe as a fresh normalize over those responses: identical ids, fields and conflicts
+    # same recipe as a fresh normalize over those responses: identical ids, fields and conflicts; only a merge also
+    # says when each provider answered, so that a later merge never takes its newest part for its oldest one
     fresh = cve.normalize(CVE_ID, {'nvd': nvd2, 'msrc': MSRC}, OLD)
-    assert merged == fresh
+    assert merged == fresh.model_copy(update={'provider_retrieved_at': {'msrc': OLD, 'nvd': NEW}})
 
 
 def test_select_latest_merge_is_order_independent_and_does_not_mutate():

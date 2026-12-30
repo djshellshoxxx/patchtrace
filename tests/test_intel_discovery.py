@@ -137,6 +137,61 @@ def test_candidates_that_fail_validation_or_lack_the_cve_are_reported_and_skippe
     assert any('duplicate key' in w for w in warnings) and any('does not list CVE-2099-10001' in w for w in warnings)
 
 
+def fetched(routes, transport=None):
+    transport = transport or client(routes)[0]
+    unfetched: list[str] = []
+    documents, warnings = dc.fetch_documents(transport, dc.discover(transport, 'CVE-2099-10001'), 'CVE-2099-10001',
+                                             unfetched=unfetched)
+    return [d.url for d in documents], warnings, unfetched
+
+
+@pytest.mark.parametrize('status,code,incomplete', [
+    (404, 'PT-INTEL-NOTFOUND', False), (403, 'PT-INTEL-PROVIDER', True), (503, 'PT-INTEL-NETWORK', True)])
+def test_a_candidate_that_cannot_be_read_keeps_the_documents_already_received(status, code, incomplete):
+    documents, warnings, unfetched = fetched(server_routes(**{VEX: (status, b'')}))
+    assert documents == [ADV]
+    assert any('pt-synth-vex' in w and code in w for w in warnings)
+    # A 404 is a stale index line: the server has no such file. Any other failure leaves the set incomplete.
+    assert unfetched == ([VEX] if incomplete else [])
+
+
+def test_a_hash_file_that_cannot_be_read_is_not_a_missing_hash_file():
+    documents, warnings, unfetched = fetched(server_routes(**{f'{ADV}.sha256': (503, b'')}))
+    assert documents == [VEX] and unfetched == [ADV]
+    assert any('pt-synth_cve' in w and '.sha256' in w and 'PT-INTEL-NETWORK' in w for w in warnings)
+    assert not any('pt-synth_cve' in w and 'no .sha256 file' in w for w in warnings)
+
+
+def test_nothing_accepted_keeps_the_first_error_code_and_every_reason():
+    routes = server_routes(**{ADV: (403, b''), VEX: (200, b'not json')})
+    with pytest.raises(IntelError) as info:
+        fetched(routes)
+    assert info.value.code == 'PT-INTEL-PROVIDER'
+    assert 'pt-synth_cve' in info.value.message and 'HTTP 403' in info.value.message
+    assert 'pt-synth-vex' in info.value.message
+
+
+def test_an_integrity_mismatch_still_stops_after_a_failed_candidate():
+    vex = (FIXTURES / 'synthetic-vex.json').read_bytes()
+    with pytest.raises(IntelError) as info:
+        fetched(server_routes(**{ADV: (404, b''), VEX: (200, vex), f'{VEX}.sha256': (200, b'0' * 64)}))
+    assert info.value.code == 'PT-INTEL-INTEGRITY'
+
+
+def test_an_offline_replay_says_what_the_cache_does_not_hold(tmp_path):
+    cache = tr.OfflineCache(tmp_path / 'cache')
+    online, _ = client(server_routes(**{f'{ADV}.sha256': (503, b''), VEX: (503, b'')}))
+    online.cache = cache
+    with pytest.raises(IntelError):
+        fetched(None, online)
+    offline = tr.CsafTransport(None, cache=cache, offline=True)
+    documents, warnings, unfetched = fetched(None, offline)
+    # The cache holds the document but not its hash file: "no .sha256 file" would say something about the server.
+    assert documents == [ADV] and unfetched == [VEX]
+    assert any('the offline cache holds no .sha256 file' in w for w in warnings)
+    assert not any(': no .sha256 file' in w for w in warnings)
+
+
 def test_an_unexpected_validator_failure_rejects_only_its_candidate(monkeypatch):
     """Audit C-01/C-02: one hostile candidate must never abort the batch, whatever the validator raises."""
     real = dc.load_document

@@ -21,7 +21,16 @@ from typing import Any
 
 from .cli import CANCELLED, ENVIRONMENT, OK, RUNTIME, CliError, _emit
 from .hostile_text import escape_text
-from .project_cli import counted, error_code, match_counts, open_service, output_dir, safe, superseded_report
+from .project_cli import (
+    counted,
+    error_code,
+    match_counts,
+    notes_report,
+    open_service,
+    output_dir,
+    safe,
+    superseded_report,
+)
 
 TIMEOUT_RANGE = (10, 86400)
 DONE = frozenset({'completed', 'identical'})
@@ -153,18 +162,20 @@ def _reused(args: Namespace, project, run) -> int:
     return OK
 
 
-def _finished(args: Namespace, base: dict[str, Any], project, run, saved) -> int:
+def _finished(args: Namespace, base: dict[str, Any], service, run, saved, noted) -> int:
+    project = service.project
     matches = match_counts(project)
     extra, warnings = superseded_report(saved, project)
+    notes, about_notes, note_lines = ({}, [], []) if run.status == 'identical' else notes_report(service.note_outcome(noted))
     result = base | {'backend': run.backend, 'backend_version': run.backend_version, 'raw_path': run.raw_path,
-                     'raw_sha256': run.raw_sha256, 'revision': project.revision, 'matches': matches} | extra
+                     'raw_sha256': run.raw_sha256, 'revision': project.revision, 'matches': matches} | extra | notes
     lines = [f'compared: run {run.id} {run.status} ({safe(run.backend, 24)} {safe(run.backend_version, 24)})']
     if run.status == 'identical':
         lines.append('The two inputs are identical (same SHA-256); analysis was skipped.')
     else:
         lines += [f'matches: {counted(matches["total"], matches["by_category"])}; project revision '
-                  f'{project.revision}', f'raw result preserved: {safe(run.raw_path)} sha256 {run.raw_sha256}']
-    _emit(args, 'compare', 'complete', result, warnings, '\n'.join(lines))
+                  f'{project.revision}', f'raw result preserved: {safe(run.raw_path)} sha256 {run.raw_sha256}', *note_lines]
+    _emit(args, 'compare', 'complete', result, warnings + about_notes, '\n'.join(lines))
     return OK
 
 
@@ -184,9 +195,10 @@ def dispatch(args: Namespace, cancel: threading.Event) -> int:
         existing = next((run for run in reversed(service.project.runs) if run.status in DONE), None)
         if existing is not None and not args.force:
             return _reused(args, service.project, existing)
+        noted = service.note_places()
         with _first_ctrl_c_cancels(cancel):
             run, saved = _run(service, config, cancel)
         base = {'ran': True, 'forced': existing is not None, 'run_id': run.id, 'status': run.status}
         if run.status in DONE:
-            return _finished(args, base, service.project, run, saved)
+            return _finished(args, base, service, run, saved, noted)
         return _unfinished(args, base, service.root, run)

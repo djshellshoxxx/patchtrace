@@ -64,7 +64,7 @@ def valid_records() -> dict:
     paths = d.ObservedPaths(side='newer', paths=((caller.id, callee.id),), labels={caller.id: caller.label,
                                                                                     callee.id: callee.label},
                             truncated=False, completeness='changed-set-lists',
-                            note='Observed path of at most 1 calls; calls outside the stored lists are not seen.')
+                            note='The shortest observed path has 1 call; calls outside the stored lists are not seen.')
     lineage = e.CalleeLineage(id='l-1', labels_by_ordinal=('X', 'X', None), cells=('present', 'present', 'absent'),
                               events=(e.LineageEvent(kind='dropped', ordinal=2),))
     evolution = e.NeighbourhoodEvolution(series_id=A, chain_id=B, builds=('b0', 'b1', 'b2'),

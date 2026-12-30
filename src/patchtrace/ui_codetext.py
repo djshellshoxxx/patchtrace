@@ -101,6 +101,8 @@ class CodeTextController(QObject):
         self._formats: dict[tuple, QTextCharFormat] = {}
         self._highlighters: dict[str, CodeHighlighter] = {}
         self._last_summary = ''
+        # a walk that found nothing yet: (model, caret row, forward, last row it compared)
+        self._walk: tuple[CodeTextModel, int, bool, int] | None = None
         self.label = PlainLabel(wrap=True, limit=600)
         self.label.setAccessibleName(LABEL_NAME)
         apply_tip(self.label, 'viewer.line_changes')
@@ -155,7 +157,7 @@ class CodeTextController(QObject):
 
     def begin(self, pair: PairText, language: Language | None, chrome: Iterable[int] = ()) -> None:
         """Install the model and the first window. Call BEFORE the text changes; the old model is dropped first."""
-        self._model = None
+        self._model = self._walk = None
         self._clear_marked()
         self._last_summary = ''
         self._source = None if language is None else (pair, language, tuple(chrome))
@@ -266,13 +268,19 @@ class CodeTextController(QObject):
         self._last_summary = text
 
     def step_change(self, step: int) -> bool:
-        """Move both panes to the next (`step` > 0) or previous row with a `changed` mark. False, with the reason
-        announced, when there is none or the scan stopped at its limit."""
+        """Move both panes to the next (`step` > 0) or previous row with a `changed` mark. False, with the
+        reason announced, when there is none or the scan stopped at its limit. A press that finds nothing
+        leaves the caret where it is: the next one with the same caret, direction and text goes on where it
+        stopped."""
         model = self._model
         if model is None or not self._marks:
             return False
         focus = next((pane for pane in self._panes.values() if pane.hasFocus()), self._panes['older'])
-        found = model.find_change(focus.textCursor().blockNumber(), step)
+        caret, forward = focus.textCursor().blockNumber(), step > 0
+        walk = self._walk
+        resumed = walk is not None and walk[0] is model and walk[1:3] == (caret, forward)
+        found, reached = model.scan_change(walk[3] if resumed else caret, step)
+        self._walk = (model, caret, forward, reached) if found.row is None else None
         if found.row is None:
             self._announce(NO_CHANGE_STOP if found.complete else SCAN_LIMITED)
             return False
@@ -303,7 +311,7 @@ class CodeTextController(QObject):
 
     def shutdown(self) -> None:
         self._detach()
-        self._model = None
+        self._model = self._walk = None
 
 
 def _bold_keeps_advance(font: QFont) -> bool:

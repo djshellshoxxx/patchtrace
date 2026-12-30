@@ -199,9 +199,9 @@ def classes(line: str, language: str, image: ImageRange | None = None) -> str:
 
 ASM_OPERANDS = [
     pytest.param('MOV RAX,qword ptr [RSP + 0x28]', None, 'RAX=register | RSP=register | 0x28=stack', id='stack-slot'),
-    pytest.param('MOV EAX,dword ptr [RBP + -0x4]', None, 'EAX=register | RBP=register | 0x4=stack', id='negative-frame'),
+    pytest.param('MOV EAX,dword ptr [RBP + -0x4]', None, 'EAX=register | RBP=register | 0x4=memory', id='rbp-without-evidence'),
     pytest.param('MOV EAX,dword ptr [RCX + 0x10]', None, 'EAX=register | RCX=register | 0x10=memory', id='field'),
-    pytest.param('MOV EAX,dword ptr [EBP + 0x8]', None, 'EAX=register | EBP=register | 0x8=stack', id='ebp-frame'),
+    pytest.param('MOV EAX,dword ptr [EBP + 0x8]', None, 'EAX=register | EBP=register | 0x8=memory', id='ebp-without-evidence'),
     pytest.param('MOV EAX,dword ptr [ESP + 0x4]', None, 'EAX=register | ESP=register | 0x4=stack', id='esp-frame'),
     pytest.param('MOV EAX,dword ptr [ECX + 0x4]', None, 'EAX=register | ECX=register | 0x4=memory', id='32-bit-field'),
     pytest.param('MOV EAX,dword ptr [RAX*4 + 0x14000b000]', None,
@@ -1482,6 +1482,35 @@ def test_assembly_rows_use_the_assembly_rules():
         ('RSP', 'register', None), ('0x28', 'stack', 'changed')]
 
 
+@pytest.mark.parametrize(('prologue', 'label'), [
+    (['PUSH RBP', 'MOV RBP,RSP'], 'frame'), (['LEA RBP,[RSP + -0x57]'], 'frame'), (['PUSH EBP', 'MOV EBP,ESP'], 'frame'),
+    (['MOV RAX,RSP', 'PUSH RBP', 'LEA RBP,[RAX + -0x5f]'], 'frame'),
+    (['MOV RAX,RSP', 'XOR EAX,EAX', 'LEA RBP,[RAX + 0x8]'], 'struct-offset'),
+    (['MOV RAX,RSP', 'CALL FUN_140001000', 'MOV RBP,RAX'], 'struct-offset'),
+    (['PUSH RBP', 'MOV RBP,RCX'], 'struct-offset'), (['MOV RBP,qword ptr [RSP + 0x50]'], 'struct-offset'),
+    ([], 'struct-offset')],
+    ids=['mov', 'lea', 'mov-32', 'through-rax', 'rax-overwritten', 'rax-after-a-call', 'argument', 'reloaded', 'no-line'])
+def test_rbp_is_a_frame_register_only_where_the_text_makes_it_one(prologue, label):
+    """x64 code mostly uses RBP as an ordinary register: a changed field offset is not a frame offset."""
+    base = 'EBP' if 'MOV EBP,ESP' in prologue else 'RBP'
+    older = [*prologue, f'MOV EAX,dword ptr [{base} + 0x20]']
+    newer = [*prologue, f'MOV EAX,dword ptr [{base} + 0x24]']
+    row = len(prologue)
+    model = CodeTextModel(older, newer, 'asm', paired=[row])
+    assert [m.label for m in model.row_marks(row).old] == [label]
+    role = 'stack' if label == 'frame' else 'number'
+    assert decoded(older[row], model.spans('older', row, older[row]))[-1] == ('0x20', role, 'changed')
+
+
+def test_builds_that_disagree_about_rbp_are_compared_as_memory():
+    older = ['MOV RBP,RSP', 'MOV EAX,dword ptr [RBP + 0x20]']
+    newer = ['MOV RBP,RCX', 'MOV EAX,dword ptr [RBP + 0x24]']
+    model = CodeTextModel(older, newer, 'asm', paired=[1])
+    assert [m.label for m in model.row_marks(1).old] == ['struct-offset']
+    one_sided = CodeTextModel(older, ['', ''], 'asm')           # an added or removed function has one text only
+    assert decoded(older[1], one_sided.spans('older', 1, older[1]))[-1] == ('0x20', 'stack', None)
+
+
 def test_the_oracles_reach_the_marks():
     older, newer = ['CALL FUN_140001000'], ['CALL FUN_140001040']
     model = CodeTextModel(older, newer, 'asm', paired=[0], targets=MatchPairOracle([(0x140001000, 0x140009000)]))
@@ -1580,6 +1609,17 @@ def test_a_scan_for_the_next_change_is_bounded_and_resumes_where_the_cache_ends(
     assert model.find_change(449, -1) == Found(None, True)  # every row before it is only address-only
     assert model.find_change(449, +1) == Found(None, True)
     assert model.find_change(3, 0) == Found(None, True)
+
+
+def test_a_scan_says_how_far_it_came_so_that_the_next_one_can_go_on():
+    model = changing_last_model(450)
+    first = model.scan_change(-1, +1, limit=100)
+    assert first == (Found(None, False), 99)                          # the last row it compared
+    assert model.scan_change(first.reached, +1, limit=100) == (Found(None, False), 199)
+    assert model.scan_change(448, +1) == (Found(449, True), 449)
+    assert model.scan_change(449, +1) == (Found(None, True), 449)     # no row after it: it did not move
+    assert model.scan_change(449, -1, limit=1000) == (Found(None, True), 0)
+    assert model.scan_change(3, 0) == (Found(None, True), 3)
 
 
 def test_the_scan_stops_when_the_alignment_work_is_spent():

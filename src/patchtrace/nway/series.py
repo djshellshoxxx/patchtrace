@@ -92,6 +92,24 @@ def read_raw_matches(path: Path, project: ComparisonProject) -> tuple[dict | Non
     return matches, notes
 
 
+def raw_matches_key(path: Path, project: ComparisonProject) -> tuple[str, str, str] | None:
+    """What the answer of `read_raw_matches` depends on: the hash of the preserved file, checked now, and the hashes of
+    the two sides. The same key gives the same answer. None when the file is not the recorded one or there is none."""
+    from ..ingestion import safe_path
+    from ..service import MAX_RAW_BYTES
+    run = next((r for r in reversed(project.runs) if r.status in {'completed', 'identical'}), None)
+    if run is None or run.status == 'identical' or not run.raw_path or not run.raw_sha256:
+        return None
+    try:
+        file = safe_path(Path(path).resolve(), run.raw_path)
+        if not file.is_file() or file.stat().st_size > MAX_RAW_BYTES or sha256_file(file) != run.raw_sha256:
+            return None
+    except (OSError, ValueError, NwayError):
+        return None
+    sides = {a.side: a.sha256 for a in project.artifacts}
+    return run.raw_sha256, sides['older'], sides['newer']
+
+
 def _recorded_matches(path: Path, project: ComparisonProject) -> tuple[dict | None, str, tuple[str, ...]]:
     """(the verified upstream `matches` object as the run recorded it, how it lies against the project's current
     sides, notes); without such an object (None, '', why)."""

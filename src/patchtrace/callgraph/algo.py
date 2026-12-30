@@ -1,7 +1,7 @@
 """Deterministic graph algorithms over `CSRGraph` (iterative; no recursion, no randomness)."""
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Set
+from collections.abc import Collection, Iterable, Iterator, Set
 from typing import Literal, NamedTuple, Protocol
 
 from .csr import CSRGraph
@@ -15,6 +15,7 @@ from .limits import (
 )
 
 Direction = Literal['out', 'in', 'both']
+ANCESTOR_BLOCK = 4_096  # nodes that one pass of `ancestor_counts` follows, one bit each
 
 
 class Reach(NamedTuple):
@@ -25,6 +26,8 @@ class Reach(NamedTuple):
 class PathsResult(NamedTuple):
     paths: tuple[tuple[int, ...], ...]
     truncated: bool  # visit budget exhausted: more paths may exist
+    shortest: int | None = None  # calls on a shortest path, also when it is longer than `max_length`
+    more_paths: bool = False  # at least one path more than `max_paths` was found
 
 
 class _Traversal(Protocol):
@@ -126,8 +129,50 @@ def ancestors(g: CSRGraph, node: int, cancel: CancelCheck = None) -> list[int]:
     return sorted(set(reach(g, [node], 'in', cancel=cancel).distances) - {node})
 
 
+def ancestor_counts(g: CSRGraph, nodes: Iterable[int], marked: Collection[int],
+                    cancel: CancelCheck = None) -> dict[int, tuple[int, int]]:
+    """For each of `nodes`: how many `ancestors` it has, and how many of those are in `marked`. The nodes share the
+    work: a component of the graph has the ancestors of the components before it, held as one bit for each node."""
+    wanted = tuple(nodes)
+    closure = reach(g, wanted, 'in', cancel=cancel).distances
+    # Tarjan finds a component after all that it reaches, so here every component comes after its callers.
+    order = [members for members in reversed(_components(g, cancel)) if members[0] in closure]
+    home = {node: i for i, members in enumerate(order) for node in members}
+    before = [{home[p] for node in members for p in g.predecessors(node)} - {i} for i, members in enumerate(order)]
+    counts, hits = [0] * len(order), [0] * len(order)
+    first = steps = 0
+    while first < len(order):
+        own: dict[int, int] = {}
+        width = mask = 0
+        for i in range(first, len(order)):  # the components of this block; a later one is never a caller of these
+            if own and width + len(order[i]) > ANCESTOR_BLOCK:
+                break
+            own[i] = ((1 << len(order[i])) - 1) << width
+            for node in order[i]:
+                mask |= (node in marked) << width
+                width += 1
+        bits: dict[int, int] = {}
+        for i in range(first, len(order)):
+            steps += 1
+            _tick(steps, cancel)
+            found = own.get(i, 0)
+            for j in before[i]:
+                found |= bits.get(j, 0)
+            if found:
+                bits[i] = found
+                counts[i] += found.bit_count()
+                hits[i] += (found & mask).bit_count()
+        first += len(own)
+    return {node: (counts[home[node]] - 1, hits[home[node]] - (node in marked)) for node in wanted}
+
+
 def strongly_connected_components(g: CSRGraph, cancel: CancelCheck = None) -> list[tuple[int, ...]]:
-    """Iterative Tarjan. Members ascending; components ordered by smallest member."""
+    """Members ascending; components ordered by smallest member."""
+    return sorted(_components(g, cancel), key=lambda c: c[0])
+
+
+def _components(g: CSRGraph, cancel: CancelCheck) -> list[tuple[int, ...]]:
+    """Iterative Tarjan. Members ascending; a component comes after every other one that it reaches."""
     index = [-1] * g.n
     low = [0] * g.n
     on_stack = [False] * g.n
@@ -172,7 +217,6 @@ def strongly_connected_components(g: CSRGraph, cancel: CancelCheck = None) -> li
             if work:
                 parent = work[-1][0]
                 low[parent] = min(low[parent], low[v])
-    components.sort(key=lambda c: c[0])
     return components
 
 
@@ -253,21 +297,23 @@ def simple_paths(
     allowed: Set[int] | None = None,
 ) -> PathsResult:
     """Up to `max_paths` simple forward paths, shortest first (ties in ascending node order),
-    each of at most `max_length` edges. All three phases share `budget` adjacency examinations.
+    each of at most `max_length` edges. All three phases share `budget` adjacency examinations. The search continues to
+    one path more than `max_paths`, so that a cut list is known to be cut.
     `allowed` restricts intermediate nodes; endpoints remain eligible. No graph or row is copied."""
     walk = _PathGraph(g, src, dst, budget, allowed, cancel)
     found: list[tuple[int, ...]] = []
     witness: list[tuple[int, ...]] = []
+    shortest: int | None = None
     _tick(0, cancel)
     try:
-        if _shortest(walk, src, dst, witness=witness, max_length=max_length) < 0:
-            return PathsResult((), False)
+        distance = _shortest(walk, src, dst, witness=witness, max_length=max_length)
+        shortest = distance if distance >= 0 else None
         if src == dst:
-            return PathsResult(((src,),), False)
+            return PathsResult(((src,),), False, shortest)
+        if shortest is None or shortest > max_length:
+            return PathsResult((), False, shortest)
         to_dst = reach(walk, [dst], 'in', max_depth=max_length).distances
-        if src not in to_dst:
-            return PathsResult((), False)
-        for length in range(to_dst[src], max_length + 1):
+        for length in range(shortest, max_length + 1):
             path = [src]
             on_path = {src}
             iters = [walk.successors(src)]
@@ -279,9 +325,9 @@ def simple_paths(
                     if w == dst:
                         if depth != length:
                             continue
-                        found.append((*path, w))
                         if len(found) >= max_paths:
-                            return PathsResult(tuple(found), False)
+                            return PathsResult(tuple(found), False, shortest, True)
+                        found.append((*path, w))
                         continue
                     if to_dst.get(w, length + 1) <= length - depth:
                         path.append(w)
@@ -292,5 +338,5 @@ def simple_paths(
                     iters.pop()
                     on_path.discard(path.pop())
     except _PathBudgetExhausted:
-        return PathsResult(tuple(found or witness), True)
-    return PathsResult(tuple(found), False)
+        return PathsResult(tuple(found or witness), True, shortest)
+    return PathsResult(tuple(found), False, shortest)

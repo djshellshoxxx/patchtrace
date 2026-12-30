@@ -43,6 +43,7 @@ from .operands import (
     VK_REGISTER,
     VK_SCALAR,
     apply_instruction_mask,
+    base_pointer_is_frame,
     classify_operand,
     mask_instruction,
 )
@@ -70,6 +71,7 @@ class PeView(Protocol):
     def is_executable(self, rva: int) -> bool: ...
     def extent(self, entry: int, ranges) -> int: ...
     def eh_for(self, entry: int) -> str | None: ...
+    def uncovered(self, entry: int, ranges, table_reads: frozenset[int], jump_targets: frozenset[int]): ...
 
 
 @dataclass(frozen=True)
@@ -108,6 +110,12 @@ def ir_key_inputs(header, limits: UnifiedLimits = DEFAULT_LIMITS) -> IrKeyInputs
                        python=producer.python, script_sha256=producer.script_sha256,
                        analysis_options_digest=producer.analysis_options_digest,
                        ingest_limits_digest=ingest_identity_digest(limits))
+
+
+def is_current(manifest: ProgramIrManifest, limits: UnifiedLimits = DEFAULT_LIMITS) -> bool:
+    """Whether this ingest, with these limits, would store the same extraction under the key of `manifest`. When not,
+    the content can hold what a later `INGEST_REVISION` corrected."""
+    return manifest.producer.kind == 'ghidra' and manifest.ir_key == keys.ir_key(ir_key_inputs(manifest, limits))
 
 
 def _lines(path: Path, limits: UnifiedLimits) -> Iterator[bytes]:
@@ -168,6 +176,29 @@ def _import_key(imported: dict | None) -> str | None:
     return f'{imported["dll"].lower()}!{name}'
 
 
+def _jump_tables(record: FnRec) -> tuple[frozenset[int], frozenset[int]]:
+    """Where the code can read the entries of a jump table, `MOV/MOVSXD r,[base + index*4 ..]` with a reference to an
+    image address, and the blocks that its computed jumps reach (03 s12.6)."""
+    targets = frozenset(target for block in record.blocks for target, kind in zip(block.succ, block.kinds, strict=True)
+                         if kind == 'switch')
+    if not targets:
+        return targets, targets
+    return frozenset(int(text[4:]) for insn in record.insns if insn.mnem in ('MOV', 'MOVSXD') for op in insn.ops[1:]
+                     if [kind for kind, _ in op.objs[:3]] == ['reg', 'reg', 'scalar'] and op.objs[2][1] == 4
+                     for _, text in op.refs if text.startswith('rva:')), targets
+
+
+def _with_uncovered(eh: str | None, rest) -> str:
+    """The `eh` document of the function plus what its .pdata range holds beyond the body (03 s12.6)."""
+    document = {**json.loads(eh or '{"v":1}'), 'uncovered': [rest.size, rest.digest]}
+    if rest.raw is not None:
+        document['uncovered_raw'] = rest.raw
+    for name in ('imports', 'at', 'calls'):
+        if (value := getattr(rest, name)) is not None:
+            document[f'uncovered_{name}'] = value
+    return json.dumps(document, sort_keys=True, separators=(',', ':'))
+
+
 def _ref_rows(fid: int, ordinal: int, opi: int, refs, pe: PeView) -> list[tuple]:
     out = []
     for _kind, text in refs:
@@ -196,13 +227,17 @@ def _process(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, tables:
         tables.limits_hit.add('fn-truncated' if record.truncated else 'fn-oversize')
     else:
         h0, h1, h2, h3, hm, hms, n_bb, n_edge, loops, md_td, md_bu, flags = _keys_and_rows(
-            record, fid, pe, limits, tables, flags)
+            record, fid, pe, limits, tables, flags, base_pointer_is_frame(pe.eh_for(record.rva), record.insns))
     for site, target, key, kind in record.calls:
         tables.calls.append((fid, site, target, key, schema.CALL_KIND_CODES[kind]))
     for site, sha, length, prefix in record.strings:
         tables.str.append((fid, site, sha, length, prefix))
     tables.counts['strings'] += len(record.strings)
-    extent = pe.extent(record.rva, record.ranges)
+    extent, eh = pe.extent(record.rva, record.ranges), pe.eh_for(record.rva)
+    rest = pe.uncovered(record.rva, record.ranges, *_jump_tables(record))
+    if rest is not None:
+        extent, flags = 2, flags | schema.FN_FLAGS['uncovered-code']
+        eh = _with_uncovered(eh, rest)
     if extent == 1:
         flags |= schema.FN_FLAGS['pdata-confirmed']
         tables.counts['pdata_confirmed'] += 1
@@ -216,14 +251,15 @@ def _process(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, tables:
     tables.fn.append((fid, record.rva, size, schema.KIND_CODES[record.kind], record.name,
                       schema.NAME_SRC_CODES[record.name_src], aliases, import_key, record.thunk_target,
                       n_bb, n_edge, n_insn, len(record.calls), loops, h0, h1, h2, h3, hm, hms, md_td, md_bu,
-                      extent, flags, pe.eh_for(record.rva)))
+                      extent, flags, eh))
     tables.counts['instructions'] += n_insn
     tables.counts['functions'] += 1
     tables.sanitized += record.sanitized
     tables.rva_to_fid[record.rva] = fid
 
 
-def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, tables: _Tables, flags: int):
+def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, tables: _Tables, flags: int,
+                   rbp_frame: bool):
     raw = record.raw
     rvas = check_instruction_layout(record)
     mnemonics = [insn.mnem for insn in record.insns]
@@ -240,7 +276,7 @@ def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, t
         facts = []
         for opi, op in enumerate(insn.ops):
             fact = classify_operand(rvas[index], insn.length, chunk, insn.imask, op.optype, op.mask, op.objs, op.refs,
-                                    pe)
+                                    pe, rbp_frame=rbp_frame)
             facts.append(fact)
             if fact.vkind != VK_REGISTER and op.mask is None:
                 mask_missing = True

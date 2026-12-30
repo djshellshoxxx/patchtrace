@@ -34,6 +34,15 @@ def _changes(value: str) -> tuple[str, ...]:
     return items
 
 
+def _cve(value: str) -> str:
+    """`--hypothesis`: the `intelligence --cve` rule, checked at parse time so no store is opened for a bad id."""
+    from ..explain import CVE_ID, MAX_CVE_CHARS
+    text = value.strip().upper()
+    if not text.isascii() or len(text) > MAX_CVE_CHARS or CVE_ID.fullmatch(text) is None:
+        raise argparse.ArgumentTypeError('PT-TOOL-INPUT: must look like CVE-YYYY-NNNN')
+    return text
+
+
 def _tool_options(p) -> None:
     p.add_argument('--capa', type=Path, metavar='EXE')
     p.add_argument('--floss', type=Path, metavar='EXE')
@@ -85,6 +94,9 @@ def register(sub, common) -> None:
     pairs.add_argument('--include-noise', action='store_true', help='also list differences in unchanged pairs')
     pairs.add_argument('--include-library', action='store_true', help='also list building-block rules')
     pairs.add_argument('--show-features', action='store_true')
+    pairs.add_argument('--hypothesis', type=_cve, metavar='CVE-ID',
+                       help='add capability context for the unproven patch hypotheses of a stored advisory (context '
+                            'only: rows and exit code are unchanged)')
     pairs.add_argument('--show-secrets', action='store_true')
 
 
@@ -221,8 +233,7 @@ def _delta(args, cancel: threading.Event) -> int:
     from ...enrichment.storage import EnrichmentStore
     from . import delta as delta_mod
     from .common import ToolError
-    from .normalize import FunctionPairing
-    from .store import ToolStore
+    from .store import ToolStore, stored_pairings
     service = _open(args.project)
     try:
         project = service.project
@@ -241,21 +252,18 @@ def _delta(args, cancel: threading.Event) -> int:
                                         else (None, None),
                                         (evidence('capa', 'older'), evidence('capa', 'newer')) if 'capa' in engines
                                         else (None, None))
+        pairing_of = stored_pairings(service.root, project)
         deltas, missing, rejected = [], [], []
         for engine in engines:
             old, new = latest[(engine, 'older')], latest[(engine, 'newer')]
             if old is None or new is None:
                 missing.append(engine)
                 continue
-            base = {s: evidence(engine, s).image_base for s in ('older', 'newer')}
-            if project.matches and all(base.values()):
-                pairing = FunctionPairing.from_project(project.matches, None, older_base=base['older'],
-                                                       newer_base=base['newer'])
-            else:
-                pairing = FunctionPairing.empty()
             try:
-                result = delta_mod.compute(old[0], old[1], new[0], new[1], pairing=pairing, flags=flags,
-                                           show_secrets=args.show_secrets)
+                result = delta_mod.compute(
+                    old[0], old[1], new[0], new[1], flags=flags, show_secrets=args.show_secrets,
+                    pairing=pairing_of(engine, evidence(engine, 'older').image_base,
+                                       evidence(engine, 'newer').image_base))
             except ToolError as exc:
                 raise CliError(RUNTIME, str(exc)) from None
             if not result.comparable:
@@ -292,31 +300,25 @@ def _present_row(row: dict, *, features: bool, show_secrets: bool) -> dict:
     return row
 
 
-def _groups(service, latest):
-    """The pair groups of the current completed analysis, or None when there is none (pairing unavailable)."""
-    from ...nway.contracts import NwayError
-    from ...nway.series import current_run_id, read_raw_matches
-    from .capa_pairs import groups_from_project
-    from .common import ToolError
-    project = service.project
-    bases = tuple(latest[side][1].image_base for side in ('older', 'newer'))
-    if current_run_id(project) is None or not all(bases):
-        return None
-    try:
-        raw, _notes = read_raw_matches(service.root, project)
-    except NwayError as exc:
-        raise ToolError('PT-TOOL-STORE', str(exc)) from None
-    return groups_from_project(project.matches, raw, bases)
-
-
 def _pairs_text(result: dict) -> str:
     from .common import display_text
     counts = result['counts']
     lines = ['  '.join(f'{name} {counts[name]}' for name in CHANGES if name in counts) or 'no pair rows']
     lines += [f'{row["change"]:<12} {display_text(row["rule_id"], 120)}  [{display_text(row["namespace"] or "-", 80)}]'
               f'  {display_text(row["group_id"], 80)}' for row in result['changes']]
+    if 'hypothesis' in result:
+        from .hypothesis_context import text_lines
+        lines += text_lines(result['hypothesis'],
+                            joinable=result['comparable'] and result['pairing'] != 'unavailable')
     lines += [f'note: {display_text(note, 200)}' for note in result['notes']]
     return '\n'.join(lines)
+
+
+def _shown(change, args, wanted: set[str]) -> bool:
+    """The printed-row filter; `--hypothesis` joins exactly these rows."""
+    return (change.change in wanted and (args.include_noise or change.noise == 'none')
+            and (args.include_library or change.kind == 'capability')
+            and (change.namespace or '').startswith(args.namespace or ''))
 
 
 def _pairs(args, cancel: threading.Event) -> int:
@@ -326,8 +328,8 @@ def _pairs(args, cancel: threading.Event) -> int:
     from ...enrichment.storage import EnrichmentStore
     from . import capa_pairs
     from . import delta as delta_mod
-    from .common import ToolError
-    from .store import ToolStore
+    from .common import ToolError, display_text
+    from .store import ToolStore, stored_pair_groups
     service = _open(args.project)
     try:
         project = service.project
@@ -348,29 +350,33 @@ def _pairs(args, cancel: threading.Event) -> int:
         try:
             flags = delta_mod.quality_flags((stored('diec', 'older'), stored('diec', 'newer')),
                                             (latest['older'][1], latest['newer'][1]))
-            delta = capa_pairs.compute_pairs(*latest['older'], *latest['newer'], _groups(service, latest),
-                                             flags=flags, include_unchanged='unchanged' in wanted)
+            groups, notes = stored_pair_groups(service, latest)
+            delta = capa_pairs.compute_pairs(*latest['older'], *latest['newer'], groups, flags=flags,
+                                             include_unchanged='unchanged' in wanted, notes=notes)
         except ToolError as exc:
             raise CliError(_error_exit(exc.code), str(exc)) from None
+        shown = [change for change in delta.changes if _shown(change, args, wanted)]
+        result = delta.model_dump(mode='json', exclude={'changes'})
+        result['changes'] = [_present_row(change.model_dump(mode='json'), features=args.show_features,
+                                          show_secrets=args.show_secrets) for change in shown]
+        warnings: list[str] = []
+        if getattr(args, 'hypothesis', None) and not cancel.is_set():
+            from .hypothesis_context import context_block
+            result['hypothesis'], warnings = context_block(service, args.hypothesis, shown, cancel)
+            if not getattr(args, 'json', False):   # a terminal gets bounded warnings; JSON keeps the data
+                warnings = [display_text(warning, 500) for warning in warnings]
         if cancel.is_set():
             return CANCELLED
-        result = delta.model_dump(mode='json')
-        result['changes'] = [
-            _present_row(row, features=args.show_features, show_secrets=args.show_secrets)
-            for row in result['changes']
-            if row['change'] in wanted and (args.include_noise or row['noise'] == 'none')
-            and (args.include_library or row['kind'] == 'capability')
-            and (row['namespace'] or '').startswith(args.namespace or '')]
         if not delta.comparable:
             print('not comparable: ' + '; '.join(delta.reasons), file=sys.stderr)
-            _emit(args, 'intel-tools pairs', 'failed', result, [], _pairs_text(result))
+            _emit(args, 'intel-tools pairs', 'failed', result, warnings, _pairs_text(result))
             return _error_exit('PT-TOOL-MISMATCH')
         if delta.pairing == 'unavailable':
-            print('no completed analysis run: function pairs are unavailable', file=sys.stderr)
+            print('; '.join(delta.notes), file=sys.stderr)
             result['error_code'] = 'PT-TOOL-PAIRING'
-            _emit(args, 'intel-tools pairs', 'partial', result, [], _pairs_text(result))
+            _emit(args, 'intel-tools pairs', 'partial', result, warnings, _pairs_text(result))
             return _error_exit('PT-TOOL-PAIRING')
-        _emit(args, 'intel-tools pairs', 'complete', result, [], _pairs_text(result))
+        _emit(args, 'intel-tools pairs', 'complete', result, warnings, _pairs_text(result))
         return OK if any(delta.counts.get(name) for name in ('gained', 'lost', 'moved')) else NO_RESULTS
     finally:
         service.close()

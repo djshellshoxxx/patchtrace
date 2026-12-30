@@ -1,6 +1,6 @@
 """Qt presentation of the Calls panel (WB2 G5/G6; GUI plan 8.10). Everything that decides what is said lives in the
 Qt-free `view_model` and `panel_data`; this module moves it to widgets. The project is copied on the GUI thread and
-workers only get that immutable copy; every result carries the controller epoch and is dropped when the project
+workers only get that copy, whose records nobody changes; every result carries the controller epoch and is dropped when the project
 changed meanwhile. The dock never opens a window of its own and no timer runs here."""
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -38,6 +38,7 @@ from ..gui.state import StateModel
 from ..gui.table_spec import ColumnSpec, PreparedTable, TableSpec, prepare_table
 from ..gui.text import sanitize_text
 from ..gui.tips import apply_tip, register_gui_tips, register_tips
+from ..models import shared_copy
 from . import panel_data as pd
 from .call_sites import (
     CALLSITE_COLUMNS,
@@ -55,6 +56,7 @@ from .export_json import write_export
 from .layout import NODE_H, NODE_W
 from .limits import GraphError
 from .minimap_qt import MinimapWidget
+from .raw_matches import KeptRaw
 from .tooltip_entries import TEMPLATES, TIPS
 from .view_model import (
     ACCESSIBLE_NAMES,
@@ -63,6 +65,7 @@ from .view_model import (
     FOOTER,
     NEIGHBOUR_COLUMNS,
     NO_EDGE_TEXT,
+    REFUSED_FLAGS,
     ChangesRow,
     ChangesView,
     NeighbourRow,
@@ -170,9 +173,11 @@ class CallsPanel(QWidget):
 
     option_changed = Signal()
     action_requested = Signal(str)  # open, focus, back, copy, callsite, export_dot
+    escape_pressed = Signal()
 
     def __init__(self, announcer=None) -> None:
         super().__init__()
+        self.escape_cancels: Callable[[], bool] = lambda: False  # true while Escape has something to stop here
         self.setObjectName('graph.panel')
         self.side = self._combo('Side of the call view', 'graph.side', SIDES)
         self.direction = self._combo('Direction of calls', 'graph.direction', DIRECTIONS)
@@ -286,6 +291,23 @@ class CallsPanel(QWidget):
         root.addWidget(self.state, 1)
         self.setFocusProxy(self.changes)
 
+    def _takes_escape(self, event: QEvent) -> bool:
+        return event.key() == Qt.Key.Key_Escape and self.escape_cancels()
+
+    def event(self, event: QEvent) -> bool:
+        # A second Escape shortcut beside the window's "Cancel job" would be ambiguous and do nothing. Accepting
+        # the override only while a layout runs keeps the key here then, and leaves it to the job otherwise.
+        if event.type() == QEvent.Type.ShortcutOverride and self._takes_escape(event):
+            event.accept()
+            return True
+        return super().event(event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        if self._takes_escape(event):
+            self.escape_pressed.emit()
+        else:
+            super().keyPressEvent(event)
+
     def _combo(self, name: str, tip: str, items) -> QComboBox:
         combo = QComboBox()
         combo.setAccessibleName(name)
@@ -308,7 +330,7 @@ class CallsPanel(QWidget):
 class CallsController(ControllerBase):
     """Owns the loaded data and the requests in flight. Hooks run on the GUI thread."""
 
-    def __init__(self, ctx: PanelContext, *, loader: Loader = pd.load_graph_data,
+    def __init__(self, ctx: PanelContext, *, loader: Loader | None = None,
                  save_dialog: Callable[[QWidget, str], str] = default_save_dialog) -> None:
         register_gui_tips()
         register_tips(TIPS, TEMPLATES)
@@ -323,7 +345,10 @@ class CallsController(ControllerBase):
         self.found: pd.Neighbourhood | None = None
         self.rows: ChangesView | None = None
         self.seed: str | None = None
+        self.wanted: str | None = None  # the match to show when the data have been read
+        self.told: str | None = None  # the match that the window selected last
         self.history: list[str] = []
+        self.kept_raw = KeptRaw()
         self.flags: set[PanelFlag] = set()
         self.error = ('', '')
         self.stale_reason = ''
@@ -339,8 +364,8 @@ class CallsController(ControllerBase):
     def _wire(self) -> None:
         panel = self.panel
         panel.option_changed.connect(self._options_changed)
-        QShortcut(QKeySequence('Escape'), panel, activated=self.cancel).setContext(
-            Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        panel.escape_cancels = lambda: self.loading
+        panel.escape_pressed.connect(self.cancel)
         panel.action_requested.connect(self._action)
         panel.state.retry_requested.connect(self.reload)
         panel.state.refresh_requested.connect(self.reload)
@@ -364,12 +389,16 @@ class CallsController(ControllerBase):
     # ---- host hooks --------------------------------------------------------------------------------
 
     def project_changed(self, key) -> None:
+        """An edit keeps the function that is shown and the way back, where the edited project still has them."""
+        same = None not in (key, self.key) and (key.identity(), key.run_id) == (self.key.identity(), self.key.run_id)
+        self.wanted = (self.seed or self.wanted) if same else None
+        if not same:
+            self.told, self.history, self.kept_raw = None, [], KeptRaw()
         self.epoch += 1
         for channel in CHANNELS:
             self.tasks.cancel(channel)
         self.key, self.data, self.found, self.rows, self.seed = key, None, None, None, None
         self.project_copy = None
-        self.history.clear()
         self.flags, self.error, self.stale_reason, self.loading, self.tree_index = set(), ('', ''), '', False, None
         self._clear_views()
         if key is not None and key.run_id is not None:
@@ -378,7 +407,13 @@ class CallsController(ControllerBase):
             self._render()
 
     def selection_changed(self, match_id: str | None) -> None:
-        if match_id and self.panel.flags['follow'].isChecked() and self.data is not None:
+        """Also told after an edit, and then mostly the match it was told before: the panel may show another by now."""
+        again, self.told = match_id == self.told, match_id
+        if match_id is None or not self.panel.flags['follow'].isChecked() or (again and (self.seed or self.wanted)):
+            return
+        if self.data is None:
+            self.wanted = match_id
+        else:
             self._set_seed(match_id, remember=False)
 
     def busy_changed(self, busy: bool) -> None:
@@ -402,7 +437,7 @@ class CallsController(ControllerBase):
     def show_anchor(self, anchor: AnchorRef) -> NavResult:
         if anchor.kind != 'match' or self.data is None:
             return NavResult.blocked('Calls', f'it does not open {anchor.kind} links')
-        if all(d.match_id != anchor.key for d in self.data.deltas):
+        if not pd.in_change_set(self.data, anchor.key):
             return NavResult.not_found(anchor.label or anchor.key, anchor.run_id)
         self._set_seed(anchor.key, remember=True)
         return NavResult.shown()
@@ -416,13 +451,17 @@ class CallsController(ControllerBase):
             return self._render()
         service = getattr(self.port, 'service', None)
         root = Path(service.root) if service is not None and getattr(service, 'root', None) is not None else None
-        copy, epoch, loader, key = project.model_copy(deep=True), self.epoch, self.loader, self.key
+        copy, epoch, loader, key = shared_copy(project), self.epoch, self.loader or self._load, self.key
         self.project_copy = copy
         self.loading, self.error, self.stale_reason = True, ('', ''), ''
         self.flags.discard('cancelled')
         self._render()
         self.tasks.submit('graph-load', lambda token, _report: loader(copy, root, token),
                           lambda result, e=epoch, k=key: self._loaded(result, e, k), lambda f, e=epoch: self._failed(f, e))
+
+    def _load(self, project, root: Path | None, token) -> object:
+        """Worker: gives way to the window thread wherever the readers look for a cancellation."""
+        return pd.load_graph_data(project, root, token.checkpoint, self.kept_raw)
 
     def _current(self, epoch: int) -> bool:
         return epoch == self.epoch
@@ -446,7 +485,20 @@ class CallsController(ControllerBase):
         self._refresh_rows()
         if self.seed is not None:
             self._query()
+        elif (match_id := self._still_there(result)) is not None:
+            self._set_seed(match_id, remember=False)
         self._render()
+
+    def _still_there(self, data: pd.GraphData) -> str | None:
+        """The function to show again after an edit; the match of the window when the edit removed that function."""
+        self.history = [match_id for match_id in self.history if pd.in_change_set(data, match_id)]
+        wanted, self.wanted = self.wanted, None
+        if wanted is None or pd.in_change_set(data, wanted):
+            return wanted
+        told = self.told if self.panel.flags['follow'].isChecked() else None
+        if told is not None and self.history[-1:] == [told]:
+            self.history.pop()  # Back would lead to the function that is shown
+        return told
 
     def _failed(self, failure, epoch: int) -> None:
         if not self._current(epoch):
@@ -473,6 +525,7 @@ class CallsController(ControllerBase):
         self.rows = rows.view
         self._update_capped()
         self.panel.changes.set_prepared(rows.table)
+        self._mark_seed()
         self._render()
 
     # ---- seed and neighbourhood --------------------------------------------------------------------
@@ -482,26 +535,36 @@ class CallsController(ControllerBase):
         return pd.QuerySpec(match_id, panel.side.currentData(), panel.direction.currentData(), panel.depth.value(),
                             panel.flags['show_unresolved'].isChecked())
 
-    def _set_seed(self, match_id: str, *, remember: bool) -> None:
+    def _set_seed(self, match_id: str, *, remember: bool, mark: bool = True) -> None:
         if match_id == self.seed:
             return
         if remember and self.seed is not None:
             self.history = [*self.history, self.seed][-HISTORY_LIMIT:]
         self.seed = match_id
-        self.panel.changes.selectionModel().blockSignals(True)
-        row = self.panel.changes.table_model.view_row_of(match_id)
-        if row >= 0:
-            self.panel.changes.selectRow(row)
-        self.panel.changes.selectionModel().blockSignals(False)
+        if mark:
+            self._mark_seed()
         self._show_change_detail()
         self._query()
+
+    def _mark_seed(self) -> None:
+        """Select the row of the shown function in the changes table."""
+        if self.seed is None:
+            return
+        self.panel.changes.selectionModel().blockSignals(True)
+        row = self.panel.changes.table_model.view_row_of(self.seed)
+        if row >= 0:
+            self.panel.changes.selectRow(row)
+        else:  # no call change, or a hidden row: an earlier selection is another function
+            self.panel.changes.selectionModel().clear()
+        self.panel.changes.selectionModel().blockSignals(False)
+        self.panel.changes.viewport().update()  # the blocked signals would have repainted it
 
     def _query(self) -> None:
         data, seed, epoch = self.data, self.seed, self.epoch
         if data is None or seed is None:
             return
         spec = self._spec(seed)
-        self.flags -= {'not-in-set', 'too-large', 'cancelled', *EMPTY_FLAGS}
+        self.flags -= {'newer-only', 'older-only', 'too-large', 'cancelled', *EMPTY_FLAGS, *REFUSED_FLAGS}
         self.loading = True
         self._render()
         self.tasks.submit('graph-query', lambda token, _report: pd.query(data, spec, token),
@@ -543,6 +606,8 @@ class CallsController(ControllerBase):
         panel = self.panel
         panel.neighbours.set_prepared(prepare_table(NEIGHBOUR_SPEC, NEIGHBOUR_COLS, found.rows))
         self._refresh_edges(found.focus_id)
+        if all(d.match_id != found.spec.match_id for d in self.data.deltas):
+            self._show_node_detail(found.focus_id)
         self._fill_tree(found)
         self._fill_diagram(found)
 
@@ -633,8 +698,8 @@ class CallsController(ControllerBase):
 
     def _changes_selected(self) -> None:
         row = self.current_change()
-        if row is not None:
-            self._set_seed(row.match_id, remember=True)
+        if row is not None:  # Qt still selects by the click or key that came here; to mark the row now would undo that
+            self._set_seed(row.match_id, remember=True, mark=False)
         self._enable()
 
     def _show_change_detail(self) -> None:
@@ -644,24 +709,38 @@ class CallsController(ControllerBase):
         lead = next((x for x in self.data.leads if x.match_id == self.seed), None)
         if delta is not None:
             self.panel.detail.setPlainText(copy_text(change_detail(delta, lead, self.found.view if self.found else None)))
+        else:
+            self.panel.detail.setPlainText('')  # filled by `_apply_found`; the last text is another function
 
     def _neighbour_selected(self) -> None:
         row, found = self.current_neighbour(), self.found
         if row is not None and found is not None:
-            node = next((n for n in found.view.nodes if n.id == row.node_id), None)
-            if node is not None:
-                partner_ = pd.partner(self.data.snapshot, found.spec.side, node.id)
-                self.panel.detail.setPlainText(copy_text(node_detail(node, partner_, found.view)))
+            self._show_node_detail(row.node_id)
             self._refresh_edges(row.node_id)
+        self._selection_moved()
+
+    def _selection_moved(self) -> None:
+        """An answer of Focus here was about the neighbour that was selected before."""
+        if self.found is not None and self.flags & REFUSED_FLAGS:
+            self.flags -= REFUSED_FLAGS
+            self._render()
         self._enable()
 
+    def _show_node_detail(self, node_id: str) -> None:
+        found = self.found
+        node = next((n for n in found.view.nodes if n.id == node_id), None)
+        if node is not None:
+            partner_ = pd.partner(self.data.snapshot, found.spec.side, node.id)
+            self.panel.detail.setPlainText(copy_text(node_detail(node, partner_, found.view)))
+
     def _tree_selected(self) -> None:
-        self._enable()
+        self._selection_moved()
 
     def _canvas_focused(self, node_id: str) -> None:
         row = self.panel.neighbours.table_model.view_row_of(node_id)
         if row >= 0:
             self.panel.neighbours.selectRow(row)
+        self._selection_moved()  # the centre has no row
 
     def _selected_node_id(self) -> str | None:
         tabs = self.panel.tabs.currentIndex()
@@ -714,15 +793,22 @@ class CallsController(ControllerBase):
         delta = next((d for d in self.data.deltas if row and d.match_id == row.match_id), None) if self.data else None
         if delta is not None and delta.newer_function_id:
             return delta.newer_function_id, 'newer', delta.newer_label or ''
+        if row is None and self.data is not None:
+            for side in ('newer', 'older'):
+                if (entry := pd.seed_entry(self.data, self.seed, side)) is not None:
+                    return entry.function_id, side, entry.label
         return None
 
     def focus_here(self) -> None:
-        """Re-seed on the selected neighbour when it is a changed function; otherwise say why not."""
+        """Re-seed on the selected neighbour when it has a stored record; otherwise say why not."""
         found, node_id = self.found, self._selected_node_id()
         node = next((n for n in found.view.nodes if n.id == node_id), None) if found else None
-        if node is None or node.match_id is None or self.data is None \
-                or all(d.match_id != node.match_id for d in self.data.deltas):
-            self.flags.add('not-in-set')
+        if node is None or self.data is None:
+            return
+        self.flags -= REFUSED_FLAGS
+        if (refused := pd.why_no_focus(self.data, node)) is not None:
+            self.flags.add(refused)
+        if refused is not None or node.match_id == self.seed:
             return self._render()
         self._set_seed(node.match_id, remember=True)
 
@@ -842,7 +928,8 @@ class CallsController(ControllerBase):
         buttons['export_dot'].setEnabled(self.data is not None and self.found is not None and not self.loading)
 
     def _selected_target_exists(self) -> bool:
-        return self.current_change() is not None or self._selected_node_id() is not None
+        return (self.current_change() is not None or self._selected_node_id() is not None
+                or pd.in_change_set(self.data, self.seed))
 
     # ---- state -------------------------------------------------------------------------------------
 

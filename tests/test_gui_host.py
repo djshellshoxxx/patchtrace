@@ -97,6 +97,23 @@ def test_a_hidden_panel_is_marked_dirty_and_catches_up_when_shown(qtbot, setting
     assert recorder.names().count('project') == 1
 
 
+def test_the_selected_match_follows_a_project_change(qtbot, settings):
+    """A refresh selects under the window's own lock, so no selection signal says which match is shown afterwards."""
+    window, host = make_host(qtbot, settings, spec('alpha'), spec('beta'))
+    window.show()
+    host.show_panel('alpha')
+    recorder = built(host, 'alpha')
+    qtbot.waitUntil(lambda: ('selection', None) in recorder.calls)
+    recorder.calls.clear()
+    window.current_match = lambda: type('M', (), {'id': 'm7'})()
+    host.project_changed()
+    assert recorder.calls == [('project', None), ('selection', 'm7')]
+    assert host._selected == 'm7' and not host._debounce.isActive()  # and once only
+    window.current_match = lambda: None
+    host.project_changed()
+    assert recorder.calls[-1] == ('selection', None)
+
+
 def test_selection_is_debounced_and_busy_is_reported_on_change_only(qtbot, settings):
     window, host = make_host(qtbot, settings, spec('alpha'))
     window.show()

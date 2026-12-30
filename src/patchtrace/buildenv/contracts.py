@@ -29,6 +29,7 @@ FactKey = Literal['compiler', 'compiler_version', 'linker', 'linker_field', 'lin
                   'subsystem_version_field', 'image_version_field', 'rich_signature', 'packer', 'protector',
                   'installer', 'obfuscator', 'managed', 'gs_cookie', 'cfg', 'aslr', 'repro', 'debug_entry_types',
                   'entropy_exec', 'overlay']
+PACKING_KEYS: tuple[FactKey, ...] = ('packer', 'protector', 'obfuscator', 'installer')  # code may be wrapped
 FactSource = Literal['pe-header', 'rich-header', 'debug-directory', 'load-config', 'imports', 'clr-header',
                      'sections', 'diec']
 Certainty = Literal['exact-field', 'derived', 'signature', 'heuristic', 'unknown']
@@ -105,6 +106,7 @@ class PeBuildFacts(_Strict):
     overlay_entropy: float | None = Field(ge=0, le=8)
     sampled: bool
     anomalies: tuple[Slug, ...] = Field(max_length=MAX_ANOMALIES)
+    no_relocations: bool = False  # absent in rows stored before 2026-12-30
 
 
 class BuildFact(_Strict):

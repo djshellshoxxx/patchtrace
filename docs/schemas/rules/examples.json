@@ -739,7 +739,7 @@
     "invalid": [
       {
         "example": {
-          "detail": "Change reviewed as material",
+          "detail": "classed as material by the unified comparison",
           "gate_id": "elig",
           "measured": "material",
           "state": "pass",
@@ -750,7 +750,7 @@
       },
       {
         "example": {
-          "detail": "Change reviewed as material",
+          "detail": "classed as material by the unified comparison",
           "gate_id": "score",
           "measured": "material",
           "state": "pass"
@@ -760,7 +760,7 @@
       },
       {
         "example": {
-          "detail": "Change reviewed as material",
+          "detail": "classed as material by the unified comparison",
           "gate_id": "elig",
           "measured": 1.5,
           "state": "pass"
@@ -771,7 +771,7 @@
     ],
     "valid": [
       {
-        "detail": "Change reviewed as material",
+        "detail": "classed as material by the unified comparison",
         "gate_id": "elig",
         "measured": "material",
         "state": "pass"
@@ -2011,7 +2011,7 @@
           ],
           "gates": [
             {
-              "detail": "Change reviewed as material",
+              "detail": "classed as material by the unified comparison",
               "gate_id": "elig",
               "measured": "material",
               "state": "pass"
@@ -2172,7 +2172,7 @@
           ],
           "gates": [
             {
-              "detail": "Change reviewed as material",
+              "detail": "classed as material by the unified comparison",
               "gate_id": "elig",
               "measured": "material",
               "state": "pass"
@@ -2332,7 +2332,7 @@
           ],
           "gates": [
             {
-              "detail": "Change reviewed as material",
+              "detail": "classed as material by the unified comparison",
               "gate_id": "elig",
               "measured": "material",
               "state": "pass"
@@ -2492,7 +2492,7 @@
           ],
           "gates": [
             {
-              "detail": "Change reviewed as material",
+              "detail": "classed as material by the unified comparison",
               "gate_id": "elig",
               "measured": "material",
               "state": "pass"
@@ -2652,7 +2652,7 @@
           ],
           "gates": [
             {
-              "detail": "Change reviewed as material",
+              "detail": "classed as material by the unified comparison",
               "gate_id": "elig",
               "measured": "material",
               "state": "pass"
@@ -2812,7 +2812,7 @@
           ],
           "gates": [
             {
-              "detail": "Change reviewed as material",
+              "detail": "classed as material by the unified comparison",
               "gate_id": "elig",
               "measured": "material",
               "state": "pass"
@@ -3092,7 +3092,7 @@
           ],
           "gates": [
             {
-              "detail": "Change reviewed as material",
+              "detail": "classed as material by the unified comparison",
               "gate_id": "elig",
               "measured": "material",
               "state": "pass"
@@ -3252,7 +3252,7 @@
           ],
           "gates": [
             {
-              "detail": "Change reviewed as material",
+              "detail": "classed as material by the unified comparison",
               "gate_id": "elig",
               "measured": "material",
               "state": "pass"
@@ -3413,7 +3413,7 @@
         ],
         "gates": [
           {
-            "detail": "Change reviewed as material",
+            "detail": "classed as material by the unified comparison",
             "gate_id": "elig",
             "measured": "material",
             "state": "pass"

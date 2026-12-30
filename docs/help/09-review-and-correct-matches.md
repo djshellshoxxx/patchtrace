@@ -28,7 +28,7 @@ A new comparison or a JSON import replaces every relationship in the project. Yo
 
 The desktop asks before it starts such a run or import and shows how many corrections and reviewed relationships are affected. `No` changes nothing.
 
-They are not lost. Before the new result is saved, PatchTrace writes them to `superseded-corrections.json` in the directory of the new run: `runs/<run id>/superseded-corrections.json` inside the project. The analysis log names the file. If that file cannot be written, the new result is not applied and the project stays as it was. When one relationship is the cause, the message names it: undo its correction, or set its review back to unreviewed, and run again. Finding reviews and notes stay in the project and are marked stale.
+They are not lost. Before the new result is saved, PatchTrace writes them to `superseded-corrections.json` in the directory of the new run: `runs/<run id>/superseded-corrections.json` inside the project. The analysis log names the file. If that file cannot be written, the new result is not applied and the project stays as it was. When one relationship is the cause, the message names it: undo its correction, or set its review back to unreviewed, and run again. Finding reviews and notes stay in the project and are marked stale; the next section says where you find them.
 
 Undo reaches only the latest correction, and it brings back an earlier correction of the same relationship. If the correction that is named is an older one, correct that relationship again and select other functions than the one that does not fit. That function then becomes unmatched, and your correction of it is not saved.
 
@@ -46,6 +46,22 @@ The import is all or nothing. It is refused, with the reason, when a function or
 A large project limits how much one import can apply. An import of N corrections and reviews is accepted only while N times the size of the project data stays within 64 MiB, so a project with 4 MiB of data takes at most 16 at a time. If the saved file holds more, the analysis log (or the warning of `patchtrace project import-json` and `patchtrace compare --force`) says so and gives the number for your project. Then split the file: make copies outside the project, leave fewer entries of `corrections` and `review.matches` in each, and import the corrections before the reviews. Each correction makes the project larger while the import runs, because the project keeps the relationship it replaces, with the code of both functions. So a file close to that number can be refused too, and in a project just under 16 MiB even a single correction. If an import is refused with `PT-CORR-LIMIT`, use smaller parts, and repeat by hand an entry that is refused alone. A project with more than 16 MiB of data accepts no import at all; repeat the corrections and reviews by hand there. The saved file stays readable as a list of what they were.
 
 See [patchtrace corrections](79-cli-corrections.md).
+
+## Your notes after a new result or a correction
+
+A new result replaces every relationship, and a correction can take a function out of a neighbouring one. PatchTrace records with each saved note and bookmark which two functions it was about: the names and addresses on both sides, the files and the run. It also does this for the matches of a finding.
+
+- When the new result has exactly the same pair, the note is shown there and marked **carried from an earlier result**. The same pair means the same two files and the same address in each of them. The name does not count: a function with the same name at another address does not get the note.
+- Corrections can also replace a relationship and bring the same pair back within one result. The note is then shown there as **written on the same function pair of this result**, because it does not come from an earlier one.
+- When you correct the match itself, the notes you wrote on it stay there and say which pair they were recorded for. A note that is there only because the relationship has its pair does not stay: it belongs to that pair, so it goes to the list below until you undo the correction.
+- When you swap older and newer, every note stays on its match. If the note names the recorded pair, it also says that this was before the exchange.
+- Every other note is listed under **Unattached notes…** in the findings panel, with the functions it was written about. The button shows how many there are and is disabled when there are none.
+
+The question before a new result gives the number of notes on function matches. After the result is applied, the analysis log says how many are on the same pair and how many have no current function. If you have notes but no corrections or reviews, there is no question, because no note is lost.
+
+In a project from an earlier PatchTrace version the functions of old notes were not recorded. PatchTrace looks them up in the project's stored history. If they are not there, the note says **function not recorded**.
+
+A bookmark on evidence is about one function, and two findings can cite the same evidence for different pairs. The desktop records which finding you selected. An earlier version did not, and [`patchtrace review note`](80-cli-review.md) cannot know it. When the findings differ, the bookmark names its function and says **function pair not recorded**, because PatchTrace does not guess.
 
 ## What becomes stale
 

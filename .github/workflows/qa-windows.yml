@@ -54,8 +54,8 @@ jobs:
           tests/test_research_qualification_winpairs_integrity.py
           tests/test_research_qualification_winpairs_publication.py
           --junitxml=pair-publication-results.xml
-      # One Windows job does not have the time for the whole suite; qa-windows-suite runs the other slices.
-      - run: python -m pytest -q --suite-slice ${{ runner.os == 'Windows' && '1/3' || '1/1' }} --junitxml=qa-results.xml
+      # One job does not have the time for the whole suite; qa-windows-suite and qa-linux-suite run the other slices.
+      - run: python -m pytest -q --suite-slice 1/3 --junitxml=qa-results.xml
       - run: python -m ruff check src tests tools
       - name: BinExport worker memory cap measurement (SPEC-10b U7, non-gating)
         if: runner.os == 'Windows'
@@ -129,6 +129,30 @@ jobs:
         with:
           name: qa-Windows-suite-${{ strategy.job-index }}
           path: qa-results.xml
+  qa-linux-suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [2/3, 3/3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libgl1
+      - run: "python -m pip install --only-binary=:all: -e '.[dev,search,rules]'"
+      - run: python -m pytest -q --suite-slice ${{ matrix.slice }} --junitxml=qa-results.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: qa-Linux-suite-${{ strategy.job-index }}
+          path: qa-results.xml
   windows-validate:
     needs: qa
     runs-on: windows-latest
@@ -190,21 +214,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One pass of the GUI files takes about 5 minutes on a runner, so 20 repeats of all of them overrun any sane
-        # timeout; the repeat counts stay 20 and 5, but the files are dealt over four Linux and two Windows legs.
+        # One pass of the GUI files takes about 11 minutes on a runner, so 20 repeats of all of them overrun any sane
+        # timeout; the repeat counts stay 20 and 5, but the files are dealt over six Linux and two Windows legs.
         include:
           - os: ubuntu-latest
             repeat: 20
-            shard: 1/4
+            shard: 1/6
           - os: ubuntu-latest
             repeat: 20
-            shard: 2/4
+            shard: 2/6
           - os: ubuntu-latest
             repeat: 20
-            shard: 3/4
+            shard: 3/6
           - os: ubuntu-latest
             repeat: 20
-            shard: 4/4
+            shard: 4/6
+          - os: ubuntu-latest
+            repeat: 20
+            shard: 5/6
+          - os: ubuntu-latest
+            repeat: 20
+            shard: 6/6
           - os: windows-latest
             repeat: 5
             shard: 1/2
@@ -227,7 +257,7 @@ jobs:
       - run: "python -m pip install --only-binary=:all: -e '.[dev,search,rules]'"
       - run: python tools/qt_gate.py --repeat ${{ matrix.repeat }} --shard ${{ matrix.shard }}
   linux-package:
-    needs: [qa, qt-gate]
+    needs: [qa, qa-linux-suite, qt-gate]
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -320,7 +350,7 @@ jobs:
         run: python tools/release_gate.py --head "$GITHUB_SHA" --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" >> "$GITHUB_OUTPUT"
   release:
     if: (startsWith(github.ref, 'refs/tags/v') || needs.release-gate.outputs.publish == 'true') && !contains(github.event.head_commit.message, '[no release]')
-    needs: [qa, qa-windows-suite, qt-gate, windows-validate, linux-smoke, release-gate]
+    needs: [qa, qa-windows-suite, qa-linux-suite, qt-gate, windows-validate, linux-smoke, release-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -363,6 +393,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           QA_RESULT: ${{ needs.qa.result }}
           SUITE_RESULT: ${{ needs.qa-windows-suite.result }}
+          LINUX_SUITE_RESULT: ${{ needs.qa-linux-suite.result }}
           SMOKE_RESULT: ${{ needs.linux-smoke.result }}
           GATE_MILESTONES: ${{ needs.release-gate.outputs.milestones }}
           GATE_REASON: ${{ needs.release-gate.outputs.reason }}
@@ -373,6 +404,7 @@ jobs:
           QA_LINUX=${QA_LINUX:-$QA_RESULT}
           QA_WINDOWS=${QA_WINDOWS:-$QA_RESULT}
           if [ "$SUITE_RESULT" != success ]; then QA_WINDOWS=$SUITE_RESULT; fi
+          if [ "$LINUX_SUITE_RESULT" != success ]; then QA_LINUX=$LINUX_SUITE_RESULT; fi
           cat > "$RUNNER_TEMP/preamble.md" <<'EOF'
           Windows x64 desktop package. Run the per-user Setup.exe installer or extract the portable ZIP before launching PatchTrace.exe.
           Linux x86-64 package (built on Ubuntu 22.04; smoke-tested on 22.04 and 24.04). Extract the tar.gz and run PatchTrace/PatchTrace.
@@ -387,6 +419,8 @@ jobs:
             --junit linux=qa-results/qa-Linux/qa-results.xml --junit windows=qa-results/qa-Windows/qa-results.xml \
             --junit windows=qa-results/qa-Windows-suite-0/qa-results.xml \
             --junit windows=qa-results/qa-Windows-suite-1/qa-results.xml \
+            --junit linux=qa-results/qa-Linux-suite-0/qa-results.xml \
+            --junit linux=qa-results/qa-Linux-suite-1/qa-results.xml \
             --result "qa-ubuntu=$QA_LINUX" --result "qa-windows=$QA_WINDOWS" --result "linux-smoke=$SMOKE_RESULT" \
             --preamble "$RUNNER_TEMP/preamble.md" --output "$RUNNER_TEMP/notes.md" \
             || { echo "::warning::milestone_notes failed; using static preamble only"; cp "$RUNNER_TEMP/preamble.md" "$RUNNER_TEMP/notes.md"; }

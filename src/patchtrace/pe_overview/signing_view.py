@@ -145,7 +145,7 @@ def _signature_node(sig: SignatureInfo) -> TreeNode:
 
 def _signer_node(number: int, signer: SignerInfo) -> TreeNode:
     return TreeNode(f'Signer {number}', signer.subject_cn or signer.issuer_cn or '(unnamed)', (
-        TreeNode('Subject', signer.subject_dn or '(certificate not in the signature)'),
+        TreeNode('Subject', signer.subject_dn or '(no matching certificate was read)'),
         TreeNode('Issuer', signer.issuer_dn),
         TreeNode('Serial number', signer.serial_hex),
         TreeNode('Valid from (as stated in the certificate)', signer.not_before or '(unknown)'),

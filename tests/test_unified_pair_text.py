@@ -314,3 +314,22 @@ def test_code_source_cache_reloads_when_verified_c_part_digest_changes(world):
     second = with_decomp(vm, c_records(vm, row, 'int second = 1;', 'int second = 2;'))
     pane = source(second, row).decompiled.pair
     assert 'int second = 1;' in str(pane.older) and 'int first = 1;' not in str(pane.older)
+
+
+def test_a_decompile_part_that_could_not_be_read_is_read_again(world, monkeypatch):
+    """The part is what the manifest names, so the panel has to say `unreadable` for that one read only."""
+    vm, source = world
+    row = row_named(vm, 'get_version')
+    stored = with_decomp(vm, c_records(vm, row, 'int a = 1;', 'int a = 2;'))
+    reads, real = [], pair_text.store.part_lines
+
+    def once(path, *limits):
+        if path.name == 'decomp.jsonl.gz':
+            reads.append(path)
+            if len(reads) == 1:
+                raise pair_text.UnifiedError('PT-UNIFIED-STORE', 'authored', reason='part-unreadable')
+        return real(path, *limits)
+    monkeypatch.setattr(pair_text.store, 'part_lines', once)
+    assert source(stored, row).decompiled.reason == pair_text.DECOMP_UNREADABLE
+    assert 'int a = 1;' in str(source(stored, row).decompiled.pair.older)
+    assert source(stored, row).decompiled.pair is not None and len(reads) == 2

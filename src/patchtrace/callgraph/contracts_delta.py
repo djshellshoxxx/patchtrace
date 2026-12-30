@@ -109,7 +109,8 @@ class ObservedPaths(Model):
     side: Side
     paths: tuple[tuple[str, ...], ...]  # node ids, source first
     labels: dict[str, str]
-    truncated: bool
+    truncated: bool  # the work limit ended the search, or the shortest path is longer than the length limit
+    more_paths: bool = False  # more paths within the length limit exist than the requested number
     completeness: Literal['changed-set-lists', 'whole-program', 'unknown']
     note: str
 

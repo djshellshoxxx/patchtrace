@@ -6,7 +6,8 @@ node is `wLength, wValueLength, wType, szKey, padding, value, padding, children`
 the start of the resource, and `wLength` excludes the padding that follows the node.
 
 Every length in the file is untrusted. A node that claims more than its parent holds is clamped and flagged, a node
-shorter than its header ends the level, siblings are located only by `wLength` (so a bad key or value cannot
+shorter than its header ends the level (a tail that is all
+zeros is padding, not a node), siblings are located only by `wLength` (so a bad key or value cannot
 desynchronise them), and the walk always advances, so it terminates. Strings are decoded leniently and cleaned of
 control and bidirectional characters. All blocks are kept; the block with the lowest name then language is the
 primary one (the same pick as the CSAF identity reader), and facts that disagree are listed, never reconciled.
@@ -36,6 +37,8 @@ _HEADER = 6
 _FIXED_SIZE = 52
 _SIGNATURE = 0xFEEF04BD
 _ROOT_KEY = 'VS_VERSION_INFO'
+_CHILD_KEYS = ('stringfileinfo', 'varfileinfo')
+_CHILD_KEY_BYTES = 2 * len('StringFileInfo') + 2
 _TABLE_KEY = re.compile(r'[0-9A-Fa-f]{8}')
 _LEADING_VERSION = re.compile(r'\s*(\d+(?:\s*[.,]\s*\d+){0,3})')
 _MESSAGES = {
@@ -182,13 +185,25 @@ class _Parser:
                 self._overrun(root.logical_end if value_end <= root.logical_end else root.end)
                 return False
             self._fixed(root.value_start)
+            if root.value_length != _FIXED_SIZE:
+                self.flag('version_block_malformed')
+                if not self._child_starts(_align4(value_end), root.end):  # else the value really is longer
+                    value_end = root.value_start + _FIXED_SIZE
         for child in self._children(root, start=_align4(value_end)):
             kind = child.key.casefold()
-            if kind == 'stringfileinfo':
+            if kind == _CHILD_KEYS[0]:
                 self._string_file_info(child)
-            elif kind == 'varfileinfo':
+            elif kind == _CHILD_KEYS[1]:
                 self._var_file_info(child)
+            else:
+                self.flag('version_key_mismatch')
+        if any(self.data[root.end:]):  # a length that ends the root before its children
+            self.flag('version_block_malformed')
         return True
+
+    def _child_starts(self, pos: int, end: int) -> bool:
+        key = self.data[pos + _HEADER:min(pos + _HEADER + _CHILD_KEY_BYTES, end)].decode('utf-16-le', 'replace')
+        return key.split('\0')[0].casefold() in _CHILD_KEYS
 
     def _overrun(self, limit: int) -> None:
         """A byte cap explains missing bytes only if the enclosing structure allows them."""
@@ -239,11 +254,18 @@ class _Parser:
         """The child nodes of `parent`, stopping at the first one that cannot be read."""
         pos = parent.value_start if start is None else start
         while pos + _HEADER <= parent.logical_end and pos + 2 <= parent.end:
+            # Nothing but zeros up to the parent's end is padding inside its wLength, not another child. Bytes a
+            # cap or a short read left out are reported where the parent was read.
+            if not self.data[pos] and not self.data[pos + 1] and not any(self.data[pos:parent.end]):
+                return
             child = self._node(pos, parent.logical_end)
             if child is None:
                 return
             yield child
             pos = _align4(child.end)
+        # Too few bytes are left for another header: only zeros are padding.
+        if any(self.data[pos:parent.end]):
+            self.flag('version_block_malformed')
 
     def _string_file_info(self, node: _Node) -> None:
         for table in self._children(node):
@@ -263,9 +285,14 @@ class _Parser:
             self.strings.append(VersionString(lang_codepage, item.key, value, cut or item.key_cut))
 
     def _string_value(self, item: _Node) -> tuple[str, bool]:
-        if item.value_start + 2 * item.value_length > item.logical_end:
-            self.flag('version_block_malformed')
         terminator = _find_nul(self.data, item.value_start, item.end)
+        # wValueLength counts UTF-16 units; some linkers write bytes, which is taken only when it is exactly the
+        # size of the terminated string.
+        in_bytes = terminator >= 0 and item.value_length == terminator + 2 - item.value_start
+        if item.value_start + 2 * item.value_length > item.logical_end and not in_bytes:
+            self.flag('version_block_malformed')
+        if terminator >= 0 and any(self.data[terminator + 2:item.end]):     # more than the value shown
+            self.flag('version_block_malformed')
         end = item.end if terminator < 0 else terminator
         value, cut = decode_utf16(self.data[item.value_start:end], self.limits.max_value_chars)
         return value, cut or (terminator < 0 and item.end < item.logical_end)
@@ -274,10 +301,13 @@ class _Parser:
         for var in self._children(node):
             if var.key.casefold() == 'translation':
                 self._translation(var)
+            else:
+                self.flag('version_key_mismatch')
 
     def _translation(self, var: _Node) -> None:
         value_end = var.value_start + var.value_length
-        if value_end > var.logical_end:
+        # A list of 4 byte pairs, and nothing after it.
+        if value_end > var.logical_end or var.value_length % 4 or any(self.data[value_end:var.end]):
             self.flag('version_block_malformed')
         raw = self.data[var.value_start:min(value_end, var.end)]
         pairs = len(raw) // 4

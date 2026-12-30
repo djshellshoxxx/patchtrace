@@ -39,8 +39,9 @@ class _Response:
         pass
 
 
-def _serve(monkeypatch, *, nvd=None, msrc=None):
-    """Fake transport: provider -> (status, body); default = the recorded fixture with HTTP 200."""
+def _serve(monkeypatch, *, nvd=None, msrc=None, nvd_other=None):
+    """Fake transport: provider -> (status, body); default = the recorded fixture with HTTP 200. `nvd_other` answers
+    for every CVE but `CVE`."""
     bodies = {'nvd': nvd or (200, (FIXTURES / f'nvd_{CVE}.json').read_bytes()),
               'msrc': msrc or (200, (FIXTURES / f'msrc_{CVE}.json').read_bytes())}
     seen = []
@@ -48,7 +49,7 @@ def _serve(monkeypatch, *, nvd=None, msrc=None):
     def opener(url, headers, timeout):
         provider = 'nvd' if 'nvd.nist.gov' in url else 'msrc'
         seen.append((provider, url, dict(headers)))
-        status, body = bodies[provider]
+        status, body = nvd_other if nvd_other and provider == 'nvd' and CVE not in url else bodies[provider]
         return _Response(status, body, {'Retry-After': '0'} if status != 200 else {})
     monkeypatch.setattr(intelligence, 'urllib_open', opener)
     return seen
@@ -118,6 +119,37 @@ def test_rate_limit_is_blocked(monkeypatch, tmp_path):
     result = probe_mod.probe([CVE], ['nvd', 'msrc'], tmp_path, 60, check_host=_up, runner=_inprocess)
     assert result['status'] == 'blocked' and result['providers']['msrc']['result'] == 'blocked'
     assert result['providers']['nvd']['result'] == 'ok'
+
+
+@pytest.mark.parametrize('nvd,msrc,expected', [
+    ((404, b''), (429, b''), {'nvd': 'failed', 'msrc': 'blocked'}),
+    ((429, b''), (404, b''), {'nvd': 'blocked', 'msrc': 'failed'}),
+    ((200, b'{"vulnerabilities": 1}'), (429, b''), {'nvd': 'failed', 'msrc': 'blocked'})],
+    ids=['msrc-limited', 'nvd-limited', 'nvd-drift'])
+def test_each_provider_keeps_its_own_reason_when_nothing_was_usable(monkeypatch, tmp_path, nvd, msrc, expected):
+    """The CLI then puts every reason into one error text; a rate limit must not hide the drift next to it."""
+    _serve(monkeypatch, nvd=nvd, msrc=msrc)
+    result = probe_mod.probe([CVE], ['nvd', 'msrc'], tmp_path, 60, check_host=_up, runner=_inprocess)
+    assert {p: d['result'] for p, d in result['providers'].items()} == expected and result['status'] == 'failed'
+
+
+DRIFT, LIMITED, GONE = (200, b'{"vulnerabilities": 1}'), (429, b''), (404, b'')
+
+
+@pytest.mark.parametrize('first,second,expected', [
+    (DRIFT, LIMITED, 'failed'), (LIMITED, DRIFT, 'failed'), (LIMITED, GONE, 'failed'), (GONE, LIMITED, 'failed'),
+    (LIMITED, LIMITED, 'blocked')], ids=['drift-limited', 'limited-drift', 'limited-404', '404-limited', 'limited'])
+@pytest.mark.parametrize('providers', [['nvd'], ['nvd', 'msrc']], ids=['nothing-usable', 'msrc-usable'])
+def test_a_rate_limit_for_one_cve_does_not_hide_a_failure_for_another(monkeypatch, tmp_path, first, second, expected,
+                                                                      providers):
+    """The probe asks for two CVEs by default, and one provider can fail differently for each."""
+    _serve(monkeypatch, nvd=first, nvd_other=second)
+    monkeypatch.setattr(intelligence, 'NVD_INTERVAL', {False: 0.0, True: 0.0})
+    result = probe_mod.probe([CVE, 'CVE-2024-30088'], providers, tmp_path, 60, check_host=_up, runner=_inprocess)
+    assert result['cli_exit'] == (3 if providers == ['nvd'] else 0)
+    assert result['providers']['nvd']['result'] == expected
+    if providers == ['nvd']:
+        assert result['status'] == expected
 
 
 def test_probe_timeout_is_blocked(tmp_path):

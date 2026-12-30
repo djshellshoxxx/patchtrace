@@ -23,7 +23,7 @@ class Limits:
     chunk: int = 1024 * 1024
     # SPEC-51 7.3: PKCS#7 reading
     max_der_bytes: int = 262144
-    max_der_depth: int = 32  # SPEC-51 says 12; a timestamped or nested signature is 18 deep
+    max_der_depth: int = 64  # SPEC-51 says 12; a timestamped signature is 26 deep, each nesting adds 8 (58)
     max_der_nodes: int = 20000
     max_signers: int = 4
     max_signature_certs: int = 64
@@ -211,7 +211,7 @@ class SignatureInfo:
     """
     index: int
     nested_depth: int
-    structure: str  # ok | malformed | unsupported_type
+    structure: str  # ok | malformed | unsupported_type | unread (headers cut: a table may exist)
     digest_algorithm: str  # sha1 | sha256 | sha384 | sha512 | md5 | unknown
     digest_claimed_hex: str | None
     digest_computed_hex: str | None

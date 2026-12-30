@@ -46,6 +46,15 @@ captures on the store-owning thread before submitting search/build/coverage.
 Workers receive copied project/root/source values only. Project, orientation,
 row and filesystem changes invalidate reusable captures; a sidecar-dependent
 capture is revalidated before reuse even when no database row changed.
+A commit of another connection is a changed source only if the stored rows of the
+captured kinds differ after it (2026-12-30). The desktop makes many commits after
+which they do not: it deletes old history rows beside the window, one commit each
+([SPEC-07h](../enrichment-hardening-backlog.md), "H2 beside the window"). When
+SQLite reports a commit during a capture, these rows are read once more. If there
+are the same ones, each with the same guard, revision, status, staleness, time and
+original body text, the capture stands. If not, or if they cannot be read, every
+stored source of that capture is unavailable. A capture is never reused after a
+later commit of another connection; it is made again and compared by content.
 Late callbacks cannot replace newer state or activate a stale locator.
 Desktop project copies are bounded before allocation to 100,000 visited values,
 64 levels and 16 MiB of conservative text/byte storage. Unsupported values or a
@@ -77,6 +86,53 @@ Recent-query ingress amendment (2026-11-18 UTC): reject settings text longer tha
 as an empty recent list. This limit admits every serialized 20-query list under
 the existing 256-character query limit, including JSON escaping. Saved-search
 records and append-only project persistence are unchanged.
+
+## Cut and unread text amendment (2026-12-24)
+
+`no-results` and CLI exit 4 say that the text is in no indexed source. That needs complete text, so a group that
+lacks some of it is `truncated`, never `indexed`, and the status of the search is then `partial` (exit 3 without
+hits). The coverage reason says what is missing and how much:
+
+- **Cut text.** The builder counts every document whose searchable text was cut, by the source (`SegmentDoc.cut`)
+  or by a field limit of the segment: `text cut in <n> of <docs> documents`. The label of a row (`display`) is no
+  searchable text and does not count. The `code` document of a function is cut when the 20,000-line or
+  2,000,000-character view limit cut its code; cut assembly does not count, because it is not indexed.
+- **Unread text.** A document stream can hold a `SegmentGap(reason)` in place of a document. The `pe:<side>` group
+  yields one when the headers or the section table could not be read, or the section table only in part; when the
+  import or export directory is present and its table was not read, not read to its end, or read with a function or
+  DLL name that is outside the file (the entry then says `<unreadable ...>`); when the debug directory (PDB name)
+  could not be read; when a name was cut; and when the file ends inside its section data while such a directory is
+  present, because the parser returns a name at the end of a file as it stands. A file without such a directory has
+  no gap: it is complete and empty. `tests/test_search_cut_text.py` cuts files at every byte and demands a gap
+  wherever a name is lost. A name pointer that was changed to other readable bytes cannot be noticed.
+- **Tool output.** A tool run that kept only part of its output is `truncated` (`SourceSpec.partial`), also when the
+  stored rows are all indexed. A string of which the evidence stores only a prefix is a cut document (question 9).
+- **Advisories and CVE records.** Their documents keep 64 KiB of text each, and one that was longer is a cut
+  document. The KB numbers of an advisory are read from its whole text before the cut, so a `kb` document exists
+  for each of them. Only markup is removed (`ADVISORY_VERSION` 3): a comment, a declaration, or a tag of an HTML
+  element from a closed list that works as markup. A tag works as markup when it has attributes (`name=`), when
+  the text has its other half (an end tag closes the last open tag of its name), or when the element never has
+  an end tag (`<br>`, `<hr>`, `<wbr>`). A bare tag is what the text is about, so it stays: `a crafted <iframe>
+  element`, `the <script> tag`, `copy <dir>`, `List<Object>`. So do `< 1.5 and >`, `<https://...>`,
+  `<KB5012345>`, `<username>`, `<vendor product>`, `if (len<size && buf>0)` and `vector<Token>`. A tag that
+  stays adds a word and hides none. The name and the attributes (a link target) of a removed tag are not
+  indexed. Residual: in a text that quotes a whole element, `<script>...</script>`, the name `script` is not
+  found. When a stored advisory file or record could not be used, the group is `truncated`
+  (`SourceSpec.partial`) and the number is part of the inputs. Residual: a stored CVE record keeps the first 64
+  products and references per provider and does not say when there were more, so the search cannot say it
+  either.
+- **Raw entries** of a form without a text field that the reader knows are a gap; an empty string is not.
+- **Raw strings** are indexed whole, up to the field limit of 64 KiB; before, everything after 256 characters was
+  dropped without a word. The title stays the first 256 characters. The secret check covers all text that is
+  indexed, in overlapping windows, and a match redacts the whole string.
+- **Signatures** (`doc.extra`) keep 4,096 characters instead of 200, because `in:signature` searches them.
+- The panel names the incomplete groups (Q6b) when nothing else is missing.
+
+The reason is stored in the segment (`meta.gaps`, at most 160 characters, fixed texts and counts, no text of
+the project). Segments are derived files that are named by a digest over the builder version, so nothing
+migrates: builder version 2, raw reader 3, PE inputs 2, tool inputs 2, advisory inputs 2 and function inputs 2
+(whether the code was cut is part of the inputs) give new file names, and an older release keeps using its own
+files. `search/1` is unchanged: the status `truncated` and the reason exist since the first version.
 
 ## Saved and recent workflow amendment (2026-11-18)
 
@@ -338,13 +394,13 @@ Compat-form folding (full-width, ligatures) applies to names only. Highlight spa
 | `rule` | rule | YARA-X rule name, tags, meta; `patch-rules/1` ids | YRX / PIL ports | later |
 | `ir:<side>` | function, asm | all functions incl. unchanged, instruction text with addresses masked, mnemonics, constants hex + decimal | `unified.ir.reader` | later (UE S1) |
 
-**Segment file** `<cache>/search/<sha256(project_id)[:16]>/<group>-<digest16>.sqlite3`: `application_id` 0x50545331, `user_version` 1, `meta` (contract `search-segment/1`, group, digest, tokenizer digest, sqlite version, builder version, docs, bytes, truncated, built_utc), `doc(id, kind, side, subject<=64, display<=200, extra<=200, ref, rva, flags, value_sha)` with indexes on `(kind,subject,side)` and `value_sha`, plus only the FTS tables the group needs. `rowid == doc.id`; no JSON per document; `ref` = ordinal in the group's digest-pinned, sorted source list. Line numbers are never indexed: on activation a GUI-thread slot finds the first line containing a matched term in the live function text and passes it to `reveal_lines`. Built as `.staging-<uuid>`, checked, `os.replace`d to the digest name; open files are never replaced (an equal existing file wins).
-- **Digest** = `domain_id('search-seg', 1, {group, builder_version, norm_version, tokenizer_digest, sqlite_major_minor, inputs})` (sqlite version because tokenizer tables may differ between releases [unverified: docs blocked]). Inputs: `fn` = `diff_id`, run id, ordered SHAs, sha256 over sorted `(function id, side, name, address, len(code), len(assembly))`; `raw` = `raw_sha256`, ordered SHAs (a swap never changes the file but exchanges its sides) and reader version; `pe` = artifact SHA; `ann`/`fnd` = sha256 of sorted `(id, kind, text, stale)`; `tool` = `ToolEvidenceSet.cache_key`; `adv` = sorted `facts_id`; `cve` = sorted `snapshot_id`; `ir` = `ir_key`. `WindowPort.key()` still gates which project/run is shown.
+**Segment file** `<cache>/search/<sha256(project_id)[:16]>/<group>-<digest16>.sqlite3`: `application_id` 0x50545331, `user_version` 1, `meta` (contract `search-segment/1`, group, digest, tokenizer digest, sqlite version, builder version, docs, bytes, truncated, gaps<=160, built_utc), `doc(id, kind, side, subject<=64, display<=200, extra<=4096, ref, rva, flags, value_sha)` with indexes on `(kind,subject,side)` and `value_sha`, plus only the FTS tables the group needs. `rowid == doc.id`; no JSON per document; `ref` = ordinal in the group's digest-pinned, sorted source list. Line numbers are never indexed: on activation a GUI-thread slot finds the first line containing a matched term in the live function text and passes it to `reveal_lines`. Built as `.staging-<uuid>`, checked, `os.replace`d to the digest name; open files are never replaced (an equal existing file wins).
+- **Digest** = `domain_id('search-seg', 1, {group, builder_version, norm_version, tokenizer_digest, sqlite_major_minor, inputs})` (sqlite version because tokenizer tables may differ between releases [unverified: docs blocked]). Inputs: `fn` = `diff_id`, run id, ordered SHAs, sha256 over sorted `(function id, side, name, address, category, code, len(assembly), whether the code was cut)` and the inputs version; `raw` = `raw_sha256`, ordered SHAs (a swap never changes the file but exchanges its sides) and reader version; `pe` = artifact SHA; `ann`/`fnd` = sha256 of sorted `(id, kind, text, stale)`, for a note whose match was replaced or changed also its current subject and the line with its recorded functions (2026-12-24, manual-corrections-exchange.md section 10); `tool` = `ToolEvidenceSet.cache_key`; `adv` = sorted `facts_id`; `cve` = sorted `snapshot_id`; `ir` = `ir_key`. `WindowPort.key()` still gates which project/run is shown.
 - **Lifecycle**: nothing runs at project open. First use (dock shown, CLI call, saved search) builds in cheap-first order `ann`, `pe`, `fn` names, `fn` code, `raw`, `tool`, `adv`/`cve`, `ir`; queries use finished segments and report the rest as `building`. After first use, `project_changed` recomputes expected digests (memoised per revision) and schedules only missing groups; background builds pause while `busy()`, explicit searches still build what they need. Cleanup deletes only derived cache files: unexpected segments older than 10 minutes (errors ignored), closed projects' directories LRU above 4 GiB; project data is never touched, and "Clear search cache..." is the analyst's explicit delete.
 - **Pair expansion and presence** (resolved live per page): function leads list counterparts from the live `FunctionMatch` (split/merged/ambiguous are listed, never picked) with category, match_types, quality, manual, review; attention from `load_default` only when current, else "attention/1 rank unavailable: run Rank changes" (unknown, not zero); unified decision/materiality/classes when a current result exists. String-like leads take `Presence` from the sibling `tool:<engine>:<other side>` segment by `value_sha`: `absent` only if that segment is `indexed`, its run `produced` and `comparability()` is clean, else `unknown` with the reason. Raw Ghidriff `added` strings set newer `present` and older `unknown`, never `absent`. Advisory/CVE leads have no pairing and show pointer, retrieval date and superseded flag.
 - **Saved searches** are analyst data, not cache: enrichment kind `search-saved` (add to `KINDS`, not `DERIVED_KINDS`, so retention never touches it), `Guard(project_id, 'search', sha256(plan), sha256(plan))`, append-only create/delete rows (no DELETE, no backup dance). Recent queries: QSettings `search/recent` (<=20, try/except).
 - **Errors** `SearchError(code, message, recoverable=False)`: `PT-SEARCH-QUERY`, `-CAPABILITY` (no FTS5/trigram), `-SOURCE` (one adapter failed, others continue), `-STALE`, `-LIMIT`, `-STORE` (cache dir, corruption, disk, permission), `-LOCATOR`, `-TIMEOUT`, `-CANCEL`, `-INPUT` (CLI arguments). Replaces the plan's `PT-WB-*` for search (convention of `PT-INTEL-*`).
-- **Limits** (`SearchLimits`, provisional, each enforced by a test in the slice that owns it): query 256 chars / 8 terms / 4 excludes; page 200; GUI loads <=5,000 rows per query; candidate cap 20,000; query timeout 2 s (`interrupt()`); scan fallback <=5 M rows; per-field text 64 KiB (strings 256); segment build 600 s, total 1,800 s, cancel check every 4,096 docs; <=64 segments and <=768 MiB per project, 4 GiB cache total; suggestions 12; saved searches 200; RapidFuzz candidates <=100,000 unique names, hints <=2,000. Fuzzy rule: `OSA.distance` on folded names, `max_edits` 0 for <=2 chars, 1 for <=4, 2 for <=9, else 3; counterpart hint only when old and new are each other's unique nearest.
+- **Limits** (`SearchLimits`, provisional, each enforced by a test in the slice that owns it): query 256 chars / 8 terms / 4 excludes; page 200; GUI loads <=5,000 rows per query; candidate cap 20,000; query timeout 2 s (`interrupt()`); scan fallback <=5 M rows; per-field text 64 KiB (title of a string 256; a cut is counted in the coverage); segment build 600 s, total 1,800 s, cancel check every 4,096 docs; <=64 segments and <=768 MiB per project, 4 GiB cache total; suggestions 12; saved searches 200; RapidFuzz candidates <=100,000 unique names, hints <=2,000. Fuzzy rule: `OSA.distance` on folded names, `max_edits` 0 for <=2 chars, 1 for <=4, 2 for <=9, else 3; counterpart hint only when old and new are each other's unique nearest.
 - **Versioning**: additive only. New kinds/fields extend `search/1` readers; a changed segment schema or tokenizer changes the digest and the file is rebuilt (nothing migrates); `search-saved/1` rows are never rewritten; project contracts and `project.sqlite3` are untouched.
 
 ## 8. CLI and GUI
@@ -405,6 +461,7 @@ patchtrace search PROJECT --anchors-from CVE-ID [--json]    # S10
 | Q4 | results | "<n> leads for '<q>' in <scope>. Showing <k>." |
 | Q5 | none, complete | "No results for '<q>' in what is indexed (<coverage>). This does not show the text is absent from the binary." |
 | Q6 | none, partial | "No results yet, but the index is partial: <missing>." |
+| Q6b | none, partial only because groups are truncated | "No results for '<q>', but the index is incomplete: <group> (<reason>). This does not show the text is absent from the binary." |
 | Q7 | too broad | "More than 20,000 matches for '<q>'. Showing the first 200 in index order, not ranked. Add a word, choose a kind or side, or use a phrase." |
 | Q8 | stale | "The project changed after this index was built (<what>). Results are for reference; opening one is checked against the current project." [Update index] |
 | Q9 | unsupported | "Full-text search is unavailable in this build (SQLite FTS5 missing). The navigator filter still works." |
@@ -473,5 +530,5 @@ Windows pitfalls (roadmap checklist plus search-specific): CRLF in goldens (`.gi
 6. Shortcut `Ctrl+Shift+F` vs `Ctrl+K`? Default `Ctrl+Shift+F`; `Ctrl+F` reserved for in-pane find.
 7. Saved searches in the project (default, append-only rows) or QSettings only?
 8. Group leads by pairing by default? Default yes; `--no-group` and a toggle show raw evidence rows.
-9. Strings beyond 256 chars (tool evidence stores only `display_value`)? Default: search the stored prefix and flag `truncated`.
+9. Strings beyond 256 chars (tool evidence stores only `display_value`)? Default: search the stored prefix and flag `truncated` (done 2026-12-24, see the amendment above).
 10. Search for N-way series projects? Default: per pair project only; chain position appears in `PairExpansion.series` when `series.json` is present.

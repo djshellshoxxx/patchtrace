@@ -24,6 +24,7 @@ import rules_fixtures as rf
 from test_rules_masks import body, fake_pair, pe_image, ref, runtime_function, tool_for
 
 from patchtrace.rules import candidates as cd
+from patchtrace.rules import features as ft
 from patchtrace.rules import gates, runner
 from patchtrace.rules.adapters.pe_imports import PeImports
 from patchtrace.rules.adapters.tools_delta import CapaCapabilities, FlossStrings, capa_api_names
@@ -280,6 +281,52 @@ def test_coverage_of_the_byte_channel_is_per_build_and_failures_beside_windows_a
     assert [(r.direction, r.reason, r.detail) for r in proposal.rejected] == [
         ('newer', 'bytes-unavailable', 'PT-RULE-DECODE invalid-instruction'), ('newer', 'no-feature', '')]
     assert [c.direction for c in proposal.candidates] == ['older']             # no gate rejection for the older window
+
+
+class Says:
+    """A `BytesSource` with one fixed answer for both directions."""
+
+    def __init__(self, **found):
+        self.found = WindowSet((), (), frozenset(), ('iced-x86', 'standin'), **found)
+
+    def windows(self, pair, direction):
+        return self.found
+
+
+def test_what_the_byte_search_left_out_is_a_note_and_no_statement_about_the_function(bench):
+    pair = rf.capa_pair(bench, 'log')
+    part = cd.propose(pair, cd.Sources(bytes=Says(partial=True)), check=lambda *a: None)
+    assert {c.channel: c.coverage for c in part.coverage}['bytes'] == cd.Coverage('partial', 'partial')
+    assert part.notes == ('function-bytes-partial:2',)
+    assert [r.reason for r in part.rejected] == ['no-feature'] * 2
+    assert part.first_failure() == ('No feature was found for the older build, but the bytes that were read '
+                                    'may not be the whole function')
+    counted = cd.propose(pair, cd.Sources(bytes=Says(unsearched=3, unnamed_calls=1)), check=lambda *a: None)
+    # both directions added up
+    assert counted.notes == ('pin-name-unusable:2', 'window-search-limit:6')
+    # strings, capabilities and imports were not read, and the byte search stopped at its limit
+    assert counted.first_failure() == ('No feature that can make a rule was found for the older build in the '
+                                       'evidence that could be read')
+    assert {c.channel: c.coverage for c in counted.coverage}['bytes'] == cd.Coverage('complete', 'complete')
+
+
+def test_every_note_reads_as_a_sentence():
+    assert cd.note_sentence('window-search-limit:2') == (
+        '2 changed ranges were not searched to the end, because the limit of the byte search was reached; '
+        'a rule for them may exist')
+    assert cd.note_sentence('window-search-limit:1').startswith('1 changed range was not searched')
+    assert cd.note_sentence('function-bytes-partial:1').startswith('In 1 build ')
+    for slug in cd.NOTE_TEXT:
+        for count in (1, 2):
+            sentence = cd.note_sentence(f'{slug}:{count}')
+            assert sentence.isascii() and slug not in sentence and sentence != f'{slug}:{count}'
+    assert cd.note_sentence('a-later-note:4') == 'a-later-note:4'
+    # features.py
+    counted = re.findall(r"notes\['([a-z-]+)'\]", Path(ft.__file__).read_text(encoding='utf-8'))
+    # candidates.py
+    named = re.findall(r"notes\b.{0,12}f'([a-z-]+):\{", Path(cd.__file__).read_text(encoding='utf-8'))
+    summed = {cd.PART_READ, 'pin-name-unusable', 'window-search-limit'}
+    assert set(cd.NOTE_TEXT) == set(counted) | set(named) | summed
 
 
 def test_a_stale_build_stops_the_proposal_it_is_not_a_missing_channel(bench, engine):

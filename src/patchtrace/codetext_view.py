@@ -31,7 +31,8 @@ LANGUAGE_BY_MODE = {0: 'c', 1: 'asm'}  # the Workbench mode index; modes 2 to 5 
 
 DISABLED_AFTER_ERROR = 'Code colours were turned off for this session after an internal error; the text is unchanged.'
 NEEDS_ASSEMBLY = 'Token marks need assembly text; this analysis stored only an instruction hash.'
-NO_CHANGE_STOP = 'No more token changes in this direction.'
+NO_CHANGE_STOP = ('No more marked token changes in this direction. '
+                  'Lines that were not compared token by token are not stops.')
 SCAN_LIMITED = 'Stopped looking for a token change at a safety limit; press the key again to continue.'
 LABEL_NAME = 'Line changes'
 

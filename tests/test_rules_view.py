@@ -99,6 +99,15 @@ def test_accessible_text_names_build_kb_rule_state_and_expectation():
     assert grid.accessible(1, 0) == 'Build 2 of 3, KB5000002, rule PT_0123456789ab_older: No match, no expectation'
 
 
+def test_the_builds_of_the_pair_are_expected_by_the_direction_of_the_rule():
+    targets = [target(1, 'older-anchor'), target(2, 'newer-anchor', 'hit'), target(3)]
+    grid = view.GridView(run(targets, [HIT, HIT, HIT]), ['PT_0123456789ab_older'])
+    assert [row.expectation for row in grid.rows] == ['expected by the rule direction', 'expected a match',
+                                                      'no expectation']
+    assert grid.accessible(0, 0) == ('Build 1 of 3, rule PT_0123456789ab_older: Match, '
+                                     'expected by the rule direction')
+
+
 def test_hostile_text_is_cleaned_and_bounded():
     hostile = 'a\x00b\u202ec\x1b[31md\n' + 'x' * 500
     text = view.clean(hostile)
@@ -140,6 +149,16 @@ def test_tested_text_states():
     assert view.tested_text(version(1), [partial], '1.21.0') == 'Not tested'
 
 
+def test_a_grid_that_was_scored_again_keeps_the_date_of_its_scan():
+    targets = [target(1, 'older-anchor'), target(2, 'newer-anchor')]
+    scan = run(targets, [HIT] * 2)
+    scored = scan.model_copy(update={'run_id': 'score-1', 'finished_at': '2026-10-20T10:00:00+00:00'})
+    assert view.tested_text(version(1), [scored, scan],
+                            '1.21.0') == 'Tested on 2026-10-14: 2 builds, 0 clean files'
+    # the scan is not readable
+    assert view.tested_text(version(1), [scored], '1.21.0') == 'Tested: 2 builds, 0 clean files'
+
+
 def test_status_order_and_missing_project():
     service = panel_service.PanelService(None, engine_version='1.21.0')
     assert service.status(panel_service.Session(project_open=False)).state_id == 'R0'
@@ -178,7 +197,7 @@ def test_a_feature_row_of_each_kind_is_plain_text():
                            literal=16, longest_run=16, mask_source='iced-x86', source_hits=1, other_hits=0,
                            separation='older-only')
     row = view.feature_row(feature)
-    assert (row.kind, row.older, row.newer, row.where) == ('bytes', 'present', 'absent', '0x1000')
+    assert (row.kind, row.older, row.newer, row.where) == ('bytes', 'present', 'not found in code', '0x1000')
 
 
 def test_store_backed_panel_lists_candidates_saved_rules_and_grid(tmp_path):

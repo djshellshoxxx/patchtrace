@@ -7,17 +7,17 @@ the persisted `Atom` evidence of sources `pt-ladder` / `pt-bytes` (05 s1.1: F-PT
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
-from ..contracts import Atom
+from ..contracts import GROUP_KINDS as GROUP_KINDS
+from ..contracts import Atom, ladder_ref
 
 TIER_RANK = {'M': 5, 'A': 4, 'B': 3, 'C': 2, 'W': 1}
 SOURCE_LADDER = 'pt-ladder'
 SOURCE_BYTES = 'pt-bytes'
 FAMILY_BYTES = 'F-PT-BYTES'
-GROUP_KINDS = ('duplicate', 'icf', 'inlined-into', 'outlined-from')
 LEFTOVER_REASONS = ('no-unique-evidence', 'tiny', 'oversize', 'thunk-unresolved', 'unfinished')
 
 
@@ -115,7 +115,8 @@ class Correspondence:
                 source=SOURCE_BYTES if pair.family == FAMILY_BYTES else SOURCE_LADDER, step=pair.step,
                 tier=pair.tier, cardinality='1:1', cls=pair.cls,
                 older_rva=self.older_rva[pair.older_fid], newer_rva=self.newer_rva[pair.newer_fid],
-                native=tuple(native), ref=f'r{pair.round}'))
+                native=tuple(native), ref=ladder_ref(pair.round, [
+                    (self.older_rva[a], self.newer_rva[b]) for a, b in pair.anchors])))
         out.sort(key=lambda a: (a.older_rva, a.newer_rva, a.source, a.step))
         return tuple(out)
 
@@ -127,6 +128,29 @@ class Correspondence:
         return Atom(source=SOURCE_LADDER, step='leftover', tier='W', cardinality='1:1', cls='E-UNKNOWN',
                     older_rva=rva if side == 'older' else None, newer_rva=rva if side == 'newer' else None,
                     native=(('reason', item.reason[:120]),), ref=hints)
+
+    def group_members(self, side: Literal['older', 'newer']) -> Iterator[tuple[int, CorrGroup]]:
+        """The functions of one side that a group keeps out of every pair, with their group, in no order. The
+        host of an `inlined-into` or `outlined-from` group is no member: it has its own pair."""
+        host_kind = 'outlined-from' if side == 'older' else 'inlined-into'
+        for group in self.groups:
+            if group.kind != host_kind:
+                fids = group.older_fids if side == 'older' else group.newer_fids
+                yield from ((fid, group) for fid in fids)
+
+    def member_atom(self, side: Literal['older', 'newer'], fid: int, group: CorrGroup) -> Atom:
+        """The one-sided observation of one group member: a leftover atom whose step is the group kind.
+        `native` says what the group is: its size, or the address of the host."""
+        if group.kind in ('inlined-into', 'outlined-from'):
+            host = (self.newer_rva[group.newer_fids[0]] if side == 'older'
+                    else self.older_rva[group.older_fids[0]])
+            what = ('host', f'{host:#x}')
+        else:
+            what = ('members', f'{len(group.older_fids)} older, {len(group.newer_fids)} newer')
+        rva = (self.older_rva if side == 'older' else self.newer_rva)[fid]
+        return Atom(source=SOURCE_LADDER, step=group.kind, tier='W', cardinality='1:1', cls='E-UNKNOWN',
+                    older_rva=rva if side == 'older' else None, newer_rva=rva if side == 'newer' else None,
+                    native=(('reason', group.reason[:120]), what))
 
     def digest(self) -> str:
         """SHA-256 over a canonical text encoding of everything but `seq`: equal digests == equal results

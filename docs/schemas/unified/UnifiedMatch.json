@@ -323,7 +323,8 @@
           "pdata-confirmed",
           "library",
           "mask-missing",
-          "mask-unlocated"
+          "mask-unlocated",
+          "uncovered-code"
         ],
         "type": "string"
       },
