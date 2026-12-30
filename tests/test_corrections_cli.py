@@ -868,6 +868,13 @@ def test_an_empty_conclusion_in_the_document_never_erases_a_written_one(project,
     assert code == 0 and envelope['result']['written'] is False and envelope['result']['review_changes'] == []
 
 
+def test_a_finding_review_reaches_the_same_finding_after_a_correction_of_the_target(project, copy, tmp_path, capsys):
+    path = reviews_file(capsys, project, tmp_path / 'a.json', None, 'accepted', 'checked by hand')
+    corrected(copy, THREE[:1])
+    code, _out, err = run(capsys, 'corrections', 'import', copy, path)
+    assert code == 0 and reviews(copy)[1:] == ('accepted', 'checked by hand'), err
+
+
 def test_a_correction_that_takes_an_accepted_relation_apart_is_a_conflict(project, copy, tmp_path, capsys):
     corrected(project, THREE[:1])  # older read_item is the newer get_version
     export(capsys, project, tmp_path / 'a.json')

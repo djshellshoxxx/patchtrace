@@ -138,9 +138,11 @@ def member_of(function: FunctionRecord) -> Member:
     return Member(address=function.address, name=function.name[:MAX_NAME], id=function.id)
 
 
-def finding_digest(run: InterpretationRun, finding: Finding) -> str:
-    """Bind a stored claim to its complete evidence and provider context, excluding review state."""
-    payload = [run.provider, run.model, run.prompt_version, run.context.model_dump(mode='json'),
+def finding_digest(run: InterpretationRun, finding: Finding, *, stale: bool | None = None) -> str:
+    """Bind a stored claim to its complete evidence and provider context, excluding review state. `stale`: the
+    digest that the claim has with this flag on its context; any correction or undo sets the flag."""
+    context = run.context.model_dump(mode='json') | ({} if stale is None else {'stale': stale})
+    payload = [run.provider, run.model, run.prompt_version, context,
                finding.model_dump(mode='json', exclude={'review', 'analyst_conclusion', 'stale'})]
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('ascii')).hexdigest()
 
@@ -454,8 +456,9 @@ def _apply_finding_reviews(scratch, entries: list[ReviewedFinding], cancelled) -
     """A written conclusion outlives an empty one in the document."""
     by_digest: dict[str, list[Finding]] = {}
     for run in scratch.project.interpretations:
-        for finding in run.findings:
-            by_digest.setdefault(finding_digest(run, finding), []).append(finding)
+        for finding in run.findings:  # the flag may differ from the exporting project; the claim is the same
+            for stale in (False, True):
+                by_digest.setdefault(finding_digest(run, finding, stale=stale), []).append(finding)
     state = {finding.id: (finding.review, finding.analyst_conclusion)
              for found in by_digest.values() for finding in found}
     changes = []

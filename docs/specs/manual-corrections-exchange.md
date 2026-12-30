@@ -67,6 +67,8 @@ Unknown fields, wrong types and values outside these bounds are refused (strict 
 Function identity is (side, address): the side is the list the member stands in, the address is compared as a
 number after the same hex parsing the unified engine's manual adapter uses (`unified.addressing.parse_va_text`).
 Finding identity requires the exact stored ID and SHA-256 of canonical JSON containing provider, model, prompt version, full interpretation context and full finding (excluding mutable review, analyst conclusion and stale flag).
+The stale flag of the context is in the digest as it stood at export. An import accepts the digest with either value
+of that flag (2026-12-30): every correction, undo and new result sets it, and the claim and its evidence stay the same.
 
 Not in the document, by design: the replaced relations and the remainders (history, not state), match and
 annotation identifiers, timestamps, analyst notes that are not correction reasons, code.
