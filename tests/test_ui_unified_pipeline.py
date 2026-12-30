@@ -5,17 +5,27 @@ what the product stored. Offscreen Qt. Synthetic data: nothing here is live evid
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 from PySide6.QtWidgets import QApplication
 from qt_support import settings, top_level_windows  # noqa: F401  (the fixture is used by name)
 from unified_s0_fixtures import make_project
-from unified_wire_support import place_pair
+from unified_wire_support import (
+    DAMAGE,
+    bundle_next_to,
+    damage_bundle,
+    fake_backend,
+    keep_same_text,
+    place_gzfs,
+    place_pair,
+)
 
 from patchtrace.gui.tips import register_tips
 from patchtrace.ui import MainWindow
 from patchtrace.unified import pipeline
+from patchtrace.unified.limits import UnifiedError
 from patchtrace.unified.panel import TEMPLATES, TIPS
 
 
@@ -33,9 +43,9 @@ def wait_for(condition, seconds=60.0):
 
 
 @pytest.fixture
-def real(qtbot, tmp_path, settings):  # noqa: F811
+def real(request, qtbot, tmp_path, settings):  # noqa: F811
     service = make_project(tmp_path / 'project')
-    place_pair(service, scratch=tmp_path)
+    place_pair(service, scratch=tmp_path, keep_same=getattr(request, 'param', 0x77))
     window = MainWindow(service, settings, tmp_path / 'profiles')
     qtbot.addWidget(window)
     window.show()
@@ -113,3 +123,86 @@ def test_a_second_run_reuses_the_stored_result(real):
     wait_for(lambda: controller.vm is not None and controller.vm.state in ('U3', 'U4'))
     assert controller.vm.result_id == first
     assert pipeline.recent_runs(controller.window.service)
+
+
+# --- a bundled runtime that Compare would refuse -------------------------------------------------------------------------
+
+ONE_TO_DECOMPILE = pytest.mark.parametrize('real', [0x78], indirect=True)   # a constant-only edit asks for a decompile
+
+
+@pytest.fixture
+def bundle(real, tmp_path, monkeypatch):
+    """A bundled runtime whose paths Setup saved."""
+    window, _controller, _service = real
+    ref = bundle_next_to(tmp_path / 'app')
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(tmp_path / 'app'))
+    for name, path in (('python', ref.python), ('ghidra', ref.ghidra), ('java_home', ref.java_home)):
+        window.settings.setValue(f'backend/{name}', str(path))
+    return ref
+
+
+@ONE_TO_DECOMPILE
+@pytest.mark.parametrize('damage', DAMAGE)
+def test_a_damaged_bundle_costs_the_decompile_and_the_panel_says_why(real, bundle, damage):
+    _window, controller, service = real
+    place_gzfs(service)
+    damage_bundle(bundle, damage)
+    run_to_result(controller)
+    assert controller.vm.state == 'U3' and controller.vm.rows and controller.last_error == ''
+    assert f'decompile-skipped:{DAMAGE[damage].lower()}' in controller.vm.warnings
+    said = controller.panel.status.full_text()
+    assert DAMAGE[damage] in said and 'was not started' in said and 'extract the complete ZIP again' in said
+    controller.panel.show_hidden.toggle()       # a filter keeps the notice
+    assert controller.panel.status.full_text() == said
+    controller._show(replace(controller.vm, state='U6', state_text='The result is stale.', stale_reason='an edit'))
+    assert controller.panel.status.full_text() == 'The result is stale.'    # a new run is needed anyway
+
+
+@ONE_TO_DECOMPILE
+def test_a_damaged_bundle_is_no_matter_for_a_run_without_retained_programs(real, bundle):
+    _window, controller, _service = real
+    damage_bundle(bundle, 'cut-jar')
+    run_to_result(controller)
+    assert controller.vm.state == 'U3' and 'decompile-skipped:no-gzf' in controller.vm.warnings
+    assert controller.panel.status.full_text() == '' and controller.last_error == ''
+
+
+@ONE_TO_DECOMPILE
+def test_the_notice_about_the_bundle_ends_with_the_next_run(real, bundle, tmp_path, monkeypatch):
+    window, controller, service = real
+    place_gzfs(service)
+    damage_bundle(bundle, 'cut-jar')
+    run_to_result(controller)
+    status = controller.panel.status
+    wait_for(lambda: 'PT-BUNDLE-SIZE' in status.full_text())
+    texts = {'older': {0x1300: keep_same_text('0x77')}, 'newer': {0x1380: keep_same_text('0x78')}}
+    works = fake_backend(tmp_path, texts)
+    with monkeypatch.context() as patched:
+        patched.setattr(window, 'backend_config', lambda: works)
+        controller.panel.run_button.click()
+        wait_for(lambda: status.full_text() == '')
+    assert controller.vm.state == 'U3' and not [x for x in controller.vm.warnings if 'decompile' in x]
+    decompiled = controller.vm.result_id
+    controller.panel.run_button.click()     # the damaged bundle again: the decompiled result stays, the panel says why
+    wait_for(lambda: controller.last_error)
+    assert status.full_text() == controller.last_error
+    assert 'PT-BUNDLE-SIZE' in controller.last_error and 'extract the complete ZIP again' in controller.last_error
+    controller.reload()
+    wait_for(lambda: status.full_text() == '')
+    assert controller.vm.result_id == decompiled and not [x for x in controller.vm.warnings if 'decompile' in x]
+
+
+def test_a_run_that_cannot_be_prepared_says_why(real, monkeypatch):
+    """The preparation runs on the task thread, and only the class of an exception crosses that boundary."""
+    _window, controller, _service = real
+    controller.reload()
+    wait_for(lambda: controller.vm is not None and controller.vm.state == 'U1')
+
+    def refuse(request, **_):
+        raise UnifiedError('PT-UNIFIED-INPUT', 'The unified inputs are not usable', reason='sample-reason')
+    monkeypatch.setattr(pipeline, 'resolve_request', refuse)
+    controller.update_controls()
+    controller.panel.run_button.click()
+    wait_for(lambda: controller.last_error)
+    assert 'PT-UNIFIED-INPUT: The unified inputs are not usable [sample-reason]' in controller.last_error
+    assert controller.panel.status.full_text() == controller.last_error

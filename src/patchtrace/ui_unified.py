@@ -412,6 +412,7 @@ class UnifiedPanel(QWidget):
         self.header = PlainLabel(wrap=True, limit=600)
         self.status = PlainLabel(wrap=True, limit=600)
         self.status.setAccessibleName('')   # empty, so a setText announces itself (C6 s1.8)
+        self.run_notice = ''                # what the last run could not do; it follows the state text
         self.banner = SafeTextView('Unified result notices', wrap=True)
         self.banner.setMaximumHeight(72)
         apply_tooltip(self.banner, 'unified.stale_banner')
@@ -658,12 +659,9 @@ class UnifiedPanel(QWidget):
             return
         state, text = read_model.display_state(vm, self.model.shown)
         self.table.setVisible(listing and state != 'U8')
-        if state == 'U8':
-            self.status.setText(text)
-        elif vm.state == 'U3':
-            self.status.setText('')
-        else:
-            self.status.setText(vm.state_text)
+        if state != 'U8':
+            text = '' if vm.state == 'U3' else vm.state_text
+        self.status.setText(' '.join(x for x in (text, self.run_notice) if x))
         self.summary.setText(read_model.summary_text(vm, show_collapsed=self.show_hidden.isChecked())
                              if listing else '')
 
@@ -736,6 +734,7 @@ class UnifiedController(ControllerBase):
         self._load_generation = 0
         self._resolved_plan = None
         self.last_error = ''
+        self._run_notice = ((), '')     # the project and result of the last run, and what that run could not do
         self.detail_generation = 0
         self.code_generation = 0
         self.action_generation = 0
@@ -907,6 +906,8 @@ class UnifiedController(ControllerBase):
         if not vm.rows:
             self._kept = read_model.KeptTable()
         row = self.panel.current_row()
+        told_for, notice = self._run_notice
+        self.panel.run_notice = notice if notice and not vm.stale_reason and told_for == self._run_key(vm.result_id) else ''
         if self.panel.set_view_model(vm):
             self._row_changed(row)  # its detail says why the result is stale
         else:
@@ -963,11 +964,15 @@ class UnifiedController(ControllerBase):
         except Exception as error:  # noqa: BLE001 - class name only
             self._run_error(f'PT-UNIFIED-INTERNAL: {type(error).__name__}')
             return
+        self._run_notice = ((), '')
         self.panel.show_text_state('U2', read_model.progress_text('prepare', 0, None))
         previous = self._resolved_plan
 
         def work(token, report):
-            request = pipeline.resolve_request(captured, cancel=token, previous=previous)
+            try:
+                request = pipeline.resolve_request(captured, cancel=token, previous=previous)
+            except UnifiedError as error:   # returned: only the class of an exception leaves the task thread
+                return None, pipeline.WorkerOutput(None, error, None), None
             output = pipeline.execute(request, token, lambda event: report(event.stage, event.done, event.total))
             return request, output, None if output.staged is None else _StagedGuard(output.staged)
 
@@ -999,6 +1004,8 @@ class UnifiedController(ControllerBase):
                 shutil.rmtree(output.staged, ignore_errors=True)
             return
         try:
+            if request is None:     # never prepared: there is no plan to publish or record
+                raise output.error
             report = pipeline.publish(service, request, output)
         except UnifiedError as error:
             if error.code == 'PT-UNIFIED-CANCEL':
@@ -1010,8 +1017,14 @@ class UnifiedController(ControllerBase):
         except Exception as error:  # noqa: BLE001 - class name only; the panel must leave U2 with a visible failure
             self._run_error(f'PT-UNIFIED-INTERNAL: {type(error).__name__}')
             return
-        self._status(f'Unified analysis finished: {report.status}.')
+        if refused := pipeline.refusal_text(output):
+            self._run_notice = self._run_key(report.result_id), f'{refused}.'
+        self._status(f'Unified analysis finished: {report.status}. {refused}'.rstrip())
         self.reload()
+
+    def _run_key(self, result_id: str | None) -> tuple:
+        service = self.window.service
+        return None if service is None else service.root, result_id
 
     def _run_error_task(self, failure) -> None:
         self._run_error(failure.text)
