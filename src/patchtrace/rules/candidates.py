@@ -204,8 +204,8 @@ NOTE_TEXT: dict[str, tuple[str, str]] = {
         '1 import has a name that a rule cannot hold and was left out',
         '{n} imports have names that a rule cannot hold and were left out'),
     'imports-not-offered': (
-        '1 more import differs between the builds and is not listed',
-        '{n} more imports differ between the builds and are not listed'),
+        '1 more import differs between the static import tables and is not listed',
+        '{n} more imports differ between the static import tables and are not listed'),
     'imports-unknown': (
         '1 import could not be compared, because the import table of the other build is unavailable',
         '{n} imports could not be compared, because the import table of the other build is unavailable'),

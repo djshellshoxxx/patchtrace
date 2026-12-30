@@ -1107,7 +1107,7 @@ def test_a_failed_blocking_gate_keeps_the_rule_out_and_says_which(bench, engine)
     assert result.candidates == ()
     (rejection,) = result.rejected
     assert (rejection.reason, rejection.gate.gate_id, rejection.gate.state) == ('gate', 'sep', 'fail')
-    assert result.first_failure() == 'Does not appear in the other build: does not match its own build'
+    assert result.first_failure() == 'Does not match the other build: does not match its own build'
 
 
 def test_a_build_that_could_not_be_scanned_is_not_offered_as_separated(bench, engine):

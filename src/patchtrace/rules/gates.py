@@ -24,7 +24,7 @@ ALLOWED_WARNINGS = frozenset({'text_as_hex'})   # style note: the compile gate t
 BLOCKING = ('len', 'wild', 'uniq', 'sep', 'compile', 'secret')
 LABELS = {
     'elig': 'Material change', 'len': 'Long enough', 'wild': 'Not mostly wildcards',
-    'uniq': 'Appears in one place in its own build', 'sep': 'Does not appear in the other build',
+    'uniq': 'Appears in one place in the code of its own build', 'sep': 'Does not match the other build',
     'compile': 'Compiles with YARA-X', 'secret': 'No secret-looking strings', 'dist': 'Builds share one toolchain'}
 TOOLCHAIN_FLAGS = ('toolchain-changed', 'packed', 'protected')
 
@@ -71,8 +71,8 @@ def one_place(source_hits: int | None) -> Gate:
     """The window is found exactly once in the build it came from (executable sections)."""
     if source_hits is None:
         return Gate(gate_id='uniq', state='unknown', detail='hits in its own build were not counted')
-    detail = {0: 'not found in its own build', 1: 'found once in its own build'}.get(
-        source_hits, f'found {source_hits} times in its own build')
+    where = 'in the executable sections of its own build'
+    detail = {0: f'not found {where}', 1: f'found once {where}'}.get(source_hits, f'found {source_hits} times {where}')
     return Gate(gate_id='uniq', state='pass' if source_hits == 1 else 'fail', measured=source_hits, detail=detail)
 
 
@@ -81,7 +81,8 @@ def absent_elsewhere(other_hits: int | None) -> Gate:
     which scans the finished rule)."""
     if other_hits is None:
         return Gate(gate_id='sep', state='unknown', detail='hits in the other build were not counted')
-    detail = 'not found in the other build' if other_hits == 0 else f'also found {other_hits} times in the other build'
+    where = 'in the executable sections of the other build'
+    detail = f'not found {where}' if other_hits == 0 else f'also found {other_hits} times {where}'
     return Gate(gate_id='sep', state='pass' if other_hits == 0 else 'fail', measured=other_hits, detail=detail)
 
 

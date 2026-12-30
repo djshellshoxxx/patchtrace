@@ -207,12 +207,16 @@ def _feature_line(f) -> str:
     separation = f.separation
     if isinstance(f, BytesFeature):
         what = f'bytes at 0x{f.window_rva:x}: {f.pattern}'
+        if separation.endswith('-only'):   # counted in the code: other sections of a file can hold the same bytes
+            separation += ' in the executable sections'
     elif isinstance(f, StringFeature):
         what = f'string "{f.text}" as {ENCODING_WORDS[f.encoding]}'
         if separation.endswith('-only'):   # of the FLOSS lists of static strings, not of the bytes of the files
             separation += ' in the FLOSS lists'
     elif isinstance(f, ImportFeature):
         what = f'import {f.dll}!{f.name if f.name is not None else "#" + str(f.ordinal)}'
+        if separation.endswith('-only'):   # delay-load and runtime-resolved imports are not read
+            separation += ' in the static import table'
     elif isinstance(f, CapabilityFeature):
         what = f'capability {f.rule_id}'
         separation += ' in the changed function'   # of the two functions of the pair: others can have it too

@@ -232,10 +232,13 @@ def _presence(separation: str) -> tuple[str, str]:
 
 
 def _hit_cells(feature) -> tuple[str, str]:
+    """The cells of a byte pattern: it is counted in the executable sections only."""
     own, other = feature.source_hits, feature.other_hits
     if own is None or other is None:
-        return _presence(feature.separation)
-    return (str(own), str(other)) if feature.side == 'older' else (str(other), str(own))
+        older, newer = ('Not found in code' if cell == 'Absent' else cell for cell in _presence(feature.separation))
+        return older, newer
+    older, newer = (own, other) if feature.side == 'older' else (other, own)
+    return f'{older} in code', f'{newer} in code'
 
 
 def feature_rows(candidate: RuleCandidate) -> tuple[FeatureRow, ...]:
@@ -245,6 +248,8 @@ def feature_rows(candidate: RuleCandidate) -> tuple[FeatureRow, ...]:
         older, newer = _hit_cells(feature) if isinstance(feature, BytesFeature) else _presence(feature.separation)
         if isinstance(feature, StringFeature):   # FLOSS does not list it: its bytes can still be in that file
             older, newer = ('Not listed' if cell == 'Absent' else cell for cell in (older, newer))
+        elif isinstance(feature, ImportFeature):   # delay-load and runtime-resolved imports are not read
+            older, newer = ('Not in the static import table' if cell == 'Absent' else cell for cell in (older, newer))
         elif isinstance(feature, CapabilityFeature):   # compared in the pair's two functions: others can have it too
             older, newer = ('Not matched in this function' if cell == 'Absent' else cell for cell in (older, newer))
         rows.append(FeatureRow(str(position), 'Included' if feature.included else 'Shown only', kind, text, older, newer,

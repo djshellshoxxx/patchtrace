@@ -395,6 +395,17 @@ the rule still passes `sep` through its other parts. So no text says that only o
 and writes `newer-only in the FLOSS lists` (or `older-only`), the panel cell of the other build reads `Not listed`, and the
 caution of a rule of file-level strings says only that they can come from any part of the file.
 
+**What the text says of a byte pattern.** A pattern is counted in the executable sections of each build, which is also the scope
+of the rule condition. Another section of a file can hold the same bytes (an embedded file in the resources). So `show` writes
+`newer-only in the executable sections` (or `older-only`), the panel cells read `1 in code` and `0 in code` (`Not found in code`
+when nothing was counted), the `uniq` check is `Appears in one place in the code of its own build` with
+`found once in the executable sections of its own build`, and the `sep` check is `Does not match the other build`: it says what
+the finished rule does, not what the other file holds.
+
+**What the text says of an import.** Only the static import table of each build is read (`PeImports`): delay-load, bound and
+runtime-resolved imports are not. So `show` writes `newer-only in the static import table` (or `older-only`) and the panel cell
+of the other build reads `Not in the static import table`. The stored separation values are unchanged.
+
 **What the text says of a capability.** The separation of a capability compares the two functions of the pair, not the two
 builds: the other build can match it in another function, unchanged or not. So `show` writes `newer-only in the changed
 function` (or `older-only`), and the panel cell of the other build reads `Not matched in this function`. The stored

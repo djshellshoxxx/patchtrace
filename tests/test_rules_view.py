@@ -197,7 +197,7 @@ def test_a_feature_row_of_each_kind_is_plain_text():
                            literal=16, longest_run=16, mask_source='iced-x86', source_hits=1, other_hits=0,
                            separation='older-only')
     row = view.feature_row(feature)
-    assert (row.kind, row.older, row.newer, row.where) == ('bytes', 'present', 'absent', '0x1000')
+    assert (row.kind, row.older, row.newer, row.where) == ('bytes', 'present', 'not found in code', '0x1000')
 
 
 def test_store_backed_panel_lists_candidates_saved_rules_and_grid(tmp_path):
