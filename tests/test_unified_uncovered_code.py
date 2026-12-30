@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import struct
+import time
+import tracemalloc
 from types import SimpleNamespace
 
 import pytest
@@ -20,7 +22,7 @@ from patchtrace.unified.addressing import AddressMap, PeLayout
 from patchtrace.unified.compute import IrInputs, compute_result
 from patchtrace.unified.ir import schema
 from patchtrace.unified.ir.ingest import ExpectedSide, ingest
-from patchtrace.unified.ir.pe_tables import read_pe_tables
+from patchtrace.unified.ir.pe_tables import PeTables, Primary, read_pe_tables
 from patchtrace.unified.ir.reader import IrReader
 from patchtrace.unified.read_model import is_collapsed
 from patchtrace.unified.read_text import SidecarRecords, detail_text, provenance_block
@@ -49,17 +51,37 @@ def data_unwind(data: bytes) -> bytes:
 CODES = bytes.fromhex('0a03053201500000')
 
 
+def with_hole(record: dict, hole: bytes) -> tuple[dict, bytes]:
+    """The record without its NOPs, which stand for bytes that flow does not reach, and the code with `hole`
+    there."""
+    rva, raw = record['rva'], bytes.fromhex(record['raw'])
+    skipped = [insn[2] == 'NOP' for insn in record['insns']]
+    first, size = record['insns'][skipped.index(True)][0], len(hole)
+    assert skipped.count(True) == size
+    insns = [[insn[0] - size * (insn[0] > first), *insn[1:]]
+             for insn, out in zip(record['insns'], skipped, strict=True) if not out]
+    return {**record, 'raw': (raw[:first] + raw[first + size:]).hex(), 'insns': insns,
+            'ranges': [[rva, first], [rva + first + size, len(raw) - first - size]],
+            'blocks': [block for block in record['blocks'] if block[0] != rva + first],
+            'text': [text for text, out in zip(record['text'], skipped, strict=True) if not out]
+            }, raw[:first] + hole + raw[first + size:]
+
+
 class Side:
-    """One image: `body` are the instructions flow reaches, `rest` the bytes behind them inside the .pdata range."""
+    """One image: `body` are the instructions flow reaches, `rest` the bytes behind them inside the .pdata
+    range. The NOPs of the body stand for `hole`, if any."""
 
     def __init__(self, tmp_path, label: str, body: list, rest: bytes, *, scopes=None, end: int | None = None,
                  begin: int = TEXT, pad: bytes = b'', stamp: int = 1, imports: dict | None = None,
-                 others: tuple = (), data: bytes = b'', virtual: int = 0, unwind: bytes = b''):
+                 others: tuple = (), data: bytes = b'', virtual: int = 0, unwind: bytes = b'',
+                 hole: bytes = b''):
         code_size = len(function(begin, body, sym={'slot': SLOT, 'table': 0})['raw']) // 2
         record = function(begin, body, name='parse', sym={'slot': SLOT, 'table': begin + code_size})
         handler = function(HANDLER, [('jmp_iat', SLOT + 8, SEH_HANDLER)], name='__C_specific_handler', kind='thunk',
                            imp={'dll': 'vcruntime140.dll', 'name': '__C_specific_handler', 'ordinal': None})
         code = bytes.fromhex(record['raw'])
+        if hole:
+            record, code = with_hole(record, hole)
         self.size, self.begin = len(code), begin
         end = begin + len(code) + len(rest) if end is None else end
         text = b'\xcc' * (begin - TEXT) + code + rest + pad
@@ -440,9 +462,12 @@ def test_a_relocation_of_any_type_in_the_bytes_is_an_absolute_address(tmp_path, 
         assert read_pe_tables(reader).uncovered(TEXT, [(TEXT, 6)]).calls == ([] if known else None)
 
 
+NARROW_TRY = 'ff0019010c000a00000a061601101a0000010000' + '00' * 8      # the last 8 bytes: `catch (...)`
+WIDE_TRY = 'ff00150108040c1601101a0000010000' + '00' * 8
+
+
 @pytest.mark.parametrize(('before', 'after', 'eh'), [
-    ('ff0019010c000a00000a061601101a00', 'ff0019010c000a00000a061601101a00', 'equal'),
-    ('ff0019010c000a00000a061601101a00', 'ff00150108040c1601101a0000010000', 'unavailable'),
+    (NARROW_TRY, NARROW_TRY, 'equal'), (NARROW_TRY, WIDE_TRY, 'unavailable'),
     ('30000000', '30000000', 'equal')], ids=['same', 'wider-try', 'stack-cookie'])
 def test_the_exception_table_of_a_gcc_handler_must_be_equal(tmp_path, before, after, eh):
     """`safe(); try { risky(); } catch (...) { return -5; }` and `try { safe(); risky(); } ..` have the same code
@@ -457,7 +482,8 @@ def test_the_exception_table_of_a_gcc_handler_must_be_equal(tmp_path, before, af
 
 def test_an_exception_table_ends_where_the_next_unwind_record_begins(tmp_path):
     """What lies behind the table belongs to another function. A table that cannot be read whole is never equal."""
-    from patchtrace.unified.ir.pe_tables import EH_UNAVAILABLE, MAX_LSDA_BYTES
+    from patchtrace.unified.ir.lsda import MAX_LSDA_BYTES
+    from patchtrace.unified.ir.pe_tables import EH_UNAVAILABLE
     records, tables = 0x3000, 0x2000
     def signature(data, second=records + 0x20, size=None):
         path = tmp_path / 'x.dll'
@@ -521,6 +547,114 @@ def test_a_trap_behind_a_landing_nop_differs_from_no_trap(tmp_path):
     new = Side(tmp_path, 'new', RET, b'\x90\x90', scopes=[(0, 5, 1, 6)], stamp=1)
     r = compare(tmp_path, old, new)
     assert r.facts.verdict == 'review' and '2 bytes (older) and 0 bytes (newer)' in r.limits
+
+
+TWO_PARTS = [('test_rr', 'ECX', 'ECX'), ('jcc', 'Z', 'b'), ('inc', 'EAX'), ('ret',)]     # and a hole at 7
+LAST_PART = [('label', 'b'), ('xor_rr', 'EAX', 'EAX'), ('ret',)]
+
+
+def handler_beside_a_hole(tmp_path, label: str, hole: str, jump: bytes, *, stamp: int = 0) -> Side:
+    """`__except (1) { if (code == STATUS_ACCESS_VIOLATION) __debugbreak(); .. }`, the trap in a gap of its
+    own between two parts of the body. `jump` stands behind `CMP EAX,0C0000005h` and in front of `RET`."""
+    code = bytes.fromhex(hole)
+    body = [*TWO_PARTS, *[('nop',)] * len(code), *LAST_PART]
+    return Side(tmp_path, label, body, bytes.fromhex('3d050000c0') + jump + b'\xc3', hole=code, stamp=stamp,
+                scopes=[(0, 2, 1, 10 + len(code))])
+
+
+def jumps_to_the_hole(size: int) -> list[bytes]:
+    """`JZ` and `JMP` with 8 bits, `JNZ` and `JMP` with 32 bits, and `LEA RAX,[rip + ..]`; `JMP RAX`."""
+    at = 10 + size + 5                                       # of the jump, from the function entry
+    return [b'\x74' + struct.pack('<b', 7 - at - 2), b'\xeb' + struct.pack('<b', 7 - at - 2),
+            b'\x0f\x85' + struct.pack('<i', 7 - at - 6), b'\xe9' + struct.pack('<i', 7 - at - 5),
+            b'\x48\x8d\x05' + struct.pack('<i', 7 - at - 7) + b'\xff\xe0']
+
+
+@pytest.mark.parametrize(('before', 'after'), [('cc', '90'), ('90', 'cc'), ('0f0b', '6690'),
+                                               ('cc90', '6690')])
+@pytest.mark.parametrize('form', range(5), ids=['jz', 'jmp', 'jnz-near', 'jmp-near', 'lea'])
+def test_a_trap_that_only_unread_code_jumps_to_is_code(tmp_path, before, after, form):
+    """With a NOP in its place the handler runs on into the next block of the function."""
+    jump = jumps_to_the_hole(len(before) // 2)[form]
+    old, new = (handler_beside_a_hole(tmp_path, label, hole, jump, stamp=stamp)
+                for label, hole, stamp in (('old', before, 0), ('new', after, 1)))
+    count, sizes = 6 + len(jump), (old.eh['uncovered'][0], new.eh['uncovered'][0])
+    assert sorted(sizes) == [count, count + len(before) // 2]
+    r = compare(tmp_path, old, new)
+    assert dict(r.facts.channels)['C0'] == 'equal' and r.facts.deltas == ()
+    assert (r.facts.verdict, r.facts.proof) == ('review', None) and 'uncovered-differs' in r.facts.limits_hit
+    assert not is_collapsed(r.row.decision, r.row.materiality, r.facts.proof)
+    assert f'{sizes[0]} bytes (older) and {sizes[1]} bytes (newer)' in r.limits
+
+
+@pytest.mark.parametrize('hole', ['cc', '0f0b'])
+def test_a_trap_that_unread_code_jumps_to_in_both_builds_keeps_the_proof(tmp_path, hole):
+    jump = jumps_to_the_hole(len(hole) // 2)[0]
+    old, new = (handler_beside_a_hole(tmp_path, label, hole, jump, stamp=stamp)
+                for label, stamp in (('old', 0), ('new', 1)))
+    assert old.eh['uncovered'][0] == 8 + len(hole) // 2
+    assert compare(tmp_path, old, new).facts.proof == 'UNCH/1'
+
+
+def test_a_trap_that_nothing_leads_to_is_filler(tmp_path):
+    """Compilers fill gaps as they like. A jump to a NOP in front of the next block meets no trap either."""
+    old, new = (handler_beside_a_hole(tmp_path, label, hole, b'\xeb\xf4', stamp=stamp)
+                for label, hole, stamp in (('old', 'cc', 0), ('new', '90', 1)))
+    assert old.eh['uncovered'][0] == new.eh['uncovered'][0] == 8
+    assert compare(tmp_path, old, new).facts.proof == 'UNCH/1'
+    jump = jumps_to_the_hole(2)[0]
+    assert handler_beside_a_hole(tmp_path, 'nop', '6690', jump).eh['uncovered'][0] == 8
+
+
+def one_function(code: bytes) -> PeTables:
+    """The tables of an image with one function, `code`."""
+    tables = PeTables(image_base=BASE, size_of_image=TEXT + len(code), code_loader=lambda rva, length:
+                      code[rva - TEXT:rva - TEXT + length])
+    tables.primaries[TEXT] = Primary(TEXT, TEXT + len(code), XDATA)
+    return tables
+
+
+def test_jumps_beside_a_trap_need_no_memory_of_their_own():
+    """Every byte of the unread code reads like an operand. Only what leads to the trap is kept."""
+    code = b'\xc3\xcc\xc3' + b'\x0d' * 60_000
+    tables = one_function(code)
+    tracemalloc.start()
+    try:
+        found = tables.uncovered(TEXT, [(TEXT, 1), (TEXT + 2, 1)])
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert found.size == 60_000 and peak < 16 * len(code)
+
+
+@pytest.mark.parametrize('scopes', [True, False], ids=['scope-records', 'jumps'])
+def test_many_places_in_a_long_run_of_nops_are_read_once(scopes):
+    """A run of NOPs is read from every place that something leads to, so its length is limited. The trap in
+    front of them is what makes the bytes worth a look."""
+    count, run = 60, 6_000_000
+    filler = b'\xc3\xcc' + b'\x90' * run + b'\xc3'
+    jumps = b'' if scopes else b''.join(b'\xe9' + struct.pack('<i', 2 + i - (len(filler) + 5 * i + 5))
+                                       for i in range(count))
+    tables = one_function(filler + jumps)
+    if scopes:
+        tables.eh[TEXT] = json.dumps({'scopes': [[0, 1, 1, 2 + i] for i in range(count)]})
+    start = time.process_time()
+    found = tables.uncovered(TEXT, [(TEXT, 1), (TEXT + len(filler) - 1, 1)])
+    assert time.process_time() - start < 4
+    assert found.size == run + 1 + len(jumps)                       # too long to tell, so it counts as code
+
+
+def test_more_jumps_to_filler_than_are_kept_make_every_trap_count_as_code():
+    filler, plain = b'\xc3\xcc' + b'\x90' * 3000 + b'\xc3', b'\x90' * 9 + b'\xc3'
+    code = filler + b'\xc3\xcc\xcc\xc3' + plain
+    jumps = b''.join(b'\xe9' + struct.pack('<i', 2 + i % 3000 - (len(code) + 5 * i + 5)) for i in range(3000))
+    ends = [TEXT, TEXT + len(filler) - 1, TEXT + len(filler), TEXT + len(filler) + 3, TEXT + len(code) - 1]
+    size = one_function(code + jumps).uncovered(TEXT, [(rva, 1) for rva in ends]).size
+    assert size == 3001 + len(jumps)                       # 3000 places in the first run, none in the second
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr('patchtrace.unified.ir.pe_tables.MAX_JUMPS', 2999)
+        found = one_function(code + jumps).uncovered(TEXT, [(rva, 1) for rva in ends])
+    assert found.size == size + 2                          # the two INT3, and never the NOPs alone
 
 
 def switch_function(tmp_path, label: str, begin: int, order: tuple[int, ...], stamp: int, *, load='load_tab',
