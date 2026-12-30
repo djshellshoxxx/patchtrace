@@ -151,12 +151,13 @@ to Previous/Next difference (section 3.7 and GUI plan 8.3).
 
 ### Keyboard sort, palette list and self-test recovery, 2026-12-24
 
-6.11 A focused `VirtualTable` sorts from the keyboard by its current column
+6.11 A focused `RowTable` (each `VirtualTable`, and the Unified table since
+2026-12-30) sorts from the keyboard by its current column
 (Left and Right move it): Alt+Shift+Down ascending, Alt+Shift+Up descending,
 Alt+Shift+Backspace restores the default order. Without a current cell the two
 sort keys do nothing. The keys are handled by the table only, move the same sort
 indicator a header click moves, and keep the current row and selection on their
-rows. The `gui.table` tooltip names them.
+rows. The `gui.table` and `unified.table` tooltips name them.
 
 6.12 The command palette lists up to `PALETTE_RESULTS` (50) matches for a typed
 query and up to `PALETTE_LIST_MAX` (400) entries for an empty query, so every
