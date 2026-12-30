@@ -83,7 +83,7 @@ def test_a_case_in_front_of_the_entry_that_ghidra_names_is_compared(tmp_path, fo
     assert tables(old) == [[list(ORDER)]]
     r = compare(tmp_path, old, side_of(tmp_path, 'new', form, body, SWAPPED, stamp=1))
     assert outcome(r) == ('review', None, ('cfg',), ())
-    assert '(entry 0 of its jump table: ' in r.facts.deltas[0].old
+    assert ' ; entry 0 of its jump table: ' in r.facts.deltas[0].old
 
 
 @pytest.mark.parametrize('moved', [0, 0x40], ids=['in-place', 'moved'])
@@ -120,7 +120,7 @@ def test_a_table_of_bytes_begins_at_the_displacement(tmp_path):
     old = two_level(tmp_path, 'old', SELECT, 0)
     assert tables(old) == [[[NAMES[number] for number in SELECT]]]
     r = compare(tmp_path, old, two_level(tmp_path, 'new', b'\1\0' + SELECT[2:], 1))
-    assert outcome(r) == ('review', None, ('cfg',), ()) and '(entry 0 of its jump table: ' in r.facts.deltas[0].old
+    assert outcome(r) == ('review', None, ('cfg',), ()) and ' ; entry 0 of its jump table: ' in r.facts.deltas[0].old
 
 
 def test_data_behind_a_table_of_bytes_are_no_cases(tmp_path):
@@ -296,7 +296,7 @@ def test_a_check_says_that_the_named_entry_is_the_first_one(tmp_path):
     assert outcome(compare(tmp_path, old, side_of(tmp_path, 'new', 'addresses', body, SWAPPED, stamp=1))) == PROVED
     (tmp_path / 'result').rename(tmp_path / 'first')
     r = compare(tmp_path, old, side_of(tmp_path, 'late', 'addresses', body, LATE, stamp=2))
-    assert outcome(r) == ('review', None, ('cfg',), ()) and '(entry 5 of its jump table: ' in r.facts.deltas[0].old
+    assert outcome(r) == ('review', None, ('cfg',), ()) and ' ; entry 5 of its jump table: ' in r.facts.deltas[0].old
 
 
 def test_two_arrays_of_labels_one_behind_the_other_are_read(tmp_path):

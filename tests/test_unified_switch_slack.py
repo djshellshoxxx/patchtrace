@@ -108,7 +108,7 @@ def test_every_entry_in_front_of_the_next_table_is_a_certain_case(tmp_path, form
     old = wide(tmp_path, 'old', form)
     r = compare(tmp_path, old, wide(tmp_path, 'new', form, SWAPPED, step=5000, stamp=1))
     assert outcome(r) == ('review', None, ('cfg',), ())
-    assert '(entry 13 of its jump table: ' in r.facts.deltas[0].old
+    assert ' ; entry 13 of its jump table: ' in r.facts.deltas[0].old
 
 
 def test_a_case_that_was_added_under_the_same_check_is_not_hidden(tmp_path):
@@ -154,7 +154,7 @@ def test_only_the_beginning_that_leads_to_all_targets_is_certain(tmp_path, case,
         wide(tmp_path, 'new', 'offsets', other, behind=data, stamp=1),
     )
     if classes:
-        assert outcome(r) == ('review', None, classes, ()) and '(entry 2 of ' in r.facts.deltas[0].old
+        assert outcome(r) == ('review', None, classes, ()) and ' ; entry 2 of ' in r.facts.deltas[0].old
     else:
         assert_not_compared(r)
 

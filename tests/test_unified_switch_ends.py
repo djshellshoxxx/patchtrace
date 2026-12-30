@@ -85,7 +85,7 @@ def test_a_difference_among_the_certain_cases_is_a_change(tmp_path, levels):
         tmp_path, old, msvc_side(tmp_path, 'new', levels, 'RAX', b'\1\0' + SELECT[2:] + b'\1\0', stamp=1)
     )
     assert outcome(r) == ('review', None, ('cfg',), ())
-    assert '(entry 0 of its jump table: ' in r.facts.deltas[0].old
+    assert ' ; entry 0 of its jump table: ' in r.facts.deltas[0].old
 
 
 @pytest.mark.parametrize(

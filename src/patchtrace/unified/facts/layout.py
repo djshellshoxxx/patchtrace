@@ -153,7 +153,7 @@ def _case_delta(old: FnView, new: FnView, bo: int, bn: int, mapping: dict[int, i
         target = -case if case < 0 else view.blocks[case].rva
         instead = '' if paired is None else f' instead of 0x{view.blocks[paired].rva:x}'
         out.append((view.insns[jump].rva,
-                    short(f'{view.text(jump)} (entry {place} of its jump table: 0x{target:x}{instead})')))
+                    with_note(view.text(jump), f'entry {place} of its jump table: 0x{target:x}{instead}')))
     (rva_old, text_old), (rva_new, text_new) = out
     delta = Delta(cls='cfg', channel='C2', older_rva=rva_old, newer_rva=rva_new, old=text_old, new=text_new)
     return delta, DeltaInfo()

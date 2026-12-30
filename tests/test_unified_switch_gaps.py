@@ -108,7 +108,7 @@ def test_the_labels_in_an_array_of_structs_are_the_cases(tmp_path, shape, front)
     if front == 'none':  # the first four cases lead to all targets, and the others are doubtful
         check(tmp_path, body, old, new, None)
     else:
-        check(tmp_path, body, old, new, CHANGED, '(entry 4 of its jump table: ')
+        check(tmp_path, body, old, new, CHANGED, ' ; entry 4 of its jump table: ')
 
 
 def test_the_other_fields_of_the_structs_are_data(tmp_path):
@@ -133,7 +133,7 @@ def test_two_fields_of_one_array_are_two_tables(tmp_path, field):
     ]
     fields = (SWAPPED, OPS[::-1]) if field == 'first' else (OPS, SWAPPED[::-1])
     new = [name for pair in zip(*fields, strict=True) for name in pair]
-    check(tmp_path, body, old, new, CHANGED, '(entry 4 of ' if field == 'first' else '(entry 2 of ')
+    check(tmp_path, body, old, new, CHANGED, ' ; entry 4 of ' if field == 'first' else ' ; entry 2 of ')
 
 
 def test_an_array_of_structs_is_read_when_the_step_is_not_known(tmp_path):
@@ -152,7 +152,7 @@ def test_a_table_of_every_second_label_still_has_all_entries(tmp_path):
     body = [*LOAD, ('lea_x', 'RCX', 'RCX', 'RCX', 1), ('cmp_ri', 'ECX', 7), ('jcc', 'A', 'other'),
             ('switch_mem', 'RBX', 'RCX', NAMES), *TAIL]  # fmt: skip
     assert stored(side(tmp_path, 'first', body, list(OPS), stamp=9)) == [(list(OPS), None)]
-    check(tmp_path, body, list(OPS), list(SWAPPED), CHANGED, '(entry 4 of ')
+    check(tmp_path, body, list(OPS), list(SWAPPED), CHANGED, ' ; entry 4 of ')
 
 
 # --- a table with empty entries -----------------------------------------------------------------------------
@@ -183,7 +183,7 @@ def test_an_empty_entry_does_not_end_a_table(tmp_path, front):
     if front == 'none':
         check(tmp_path, body, GAPS, BEHIND, None)
     else:
-        check(tmp_path, body, GAPS, BEHIND, CHANGED, '(entry 6 of its jump table: ')
+        check(tmp_path, body, GAPS, BEHIND, CHANGED, ' ; entry 6 of its jump table: ')
 
 
 @pytest.mark.parametrize('front', ['check', 'wide', 'none'])
@@ -206,7 +206,7 @@ def test_the_first_entries_can_be_empty(tmp_path, front):
         old,
         new,
         CHANGED if front == 'check' else None,
-        '(entry 6 of its jump table: ',
+        ' ; entry 6 of its jump table: ',
     )
 
 
@@ -250,7 +250,7 @@ def test_empty_entries_between_two_arrays_belong_to_neither(tmp_path):
     ]  # fmt: skip
     old, new = [*OPS, 0, 0, 0, 0, *OPS], [*OPS, 0, 0, 0, 0, *SWAPPED[1::-1], *OPS[2:]]
     assert [names for names, _sure in stored(side(tmp_path, 'first', body, old, stamp=9))] == [list(OPS)] * 2
-    check(tmp_path, body, old, new, CHANGED, '(entry 0 of its jump table: ')
+    check(tmp_path, body, old, new, CHANGED, ' ; entry 0 of its jump table: ')
 
 
 # --- cases that Ghidra missed -------------------------------------------------------------------------------
@@ -325,7 +325,7 @@ def test_a_table_that_does_not_lead_to_all_targets_needs_a_number(tmp_path, fron
         same = side(tmp_path, 'same', body, list(OPS), stamp=1)
         assert_not_compared(compare(tmp_path, found, same))
     else:
-        check(tmp_path, body, list(OPS), list(SWAPPED), CHANGED, '(entry 4 of ')
+        check(tmp_path, body, list(OPS), list(SWAPPED), CHANGED, ' ; entry 4 of ')
 
 
 # --- an address that the code computes before the jump ------------------------------------------------------
@@ -403,7 +403,7 @@ def test_a_table_of_bytes_is_known_by_the_address_in_its_register(tmp_path, how)
     if how == 'spilled':  # nothing says what RSI holds, but the displacement is the address of a table
         assert_not_compared(r)
         return
-    assert outcome(r) == CHANGED and '(entry 0 of its jump table: ' in r.facts.deltas[0].old
+    assert outcome(r) == CHANGED and ' ; entry 0 of its jump table: ' in r.facts.deltas[0].old
     (tmp_path / 'result').rename(tmp_path / 'first')
     assert outcome(compare(tmp_path, old, two_level(tmp_path, 'same', BASES[how], SELECT, 2))) == PROVED
 

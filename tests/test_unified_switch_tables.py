@@ -17,11 +17,14 @@ import pytest
 from test_unified_uncovered_code import DATA_RVA, RISKY, TEXT, Side, compare
 from unified_facts_builder import BASE, assemble, function
 
+from patchtrace.unified.facts.fnview import view_of
 from patchtrace.unified.ir import schema, switches
 from patchtrace.unified.ir.reader import IrReader
 from patchtrace.unified.ir.records import Block, FnRec, RawInsn, RawOp, check_instruction_layout, parse_fn
 from patchtrace.unified.limits import DEFAULT_LIMITS, UnifiedError
-from patchtrace.unified.read_model import is_collapsed
+from patchtrace.unified.pair_targets import Functions
+from patchtrace.unified.pair_text import RowCodeSource, _Side
+from patchtrace.unified.read_model import FunctionPairs, is_collapsed
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'unified'
 
@@ -109,7 +112,7 @@ def cases(side: Side) -> list:
 @pytest.mark.parametrize('moved', [0, 0x40], ids=['in-place', 'moved'])
 @pytest.mark.parametrize(
     ('order', 'text'),
-    [(SWAPPED, '(entry 1 of its jump table: 0x'), (RETARGETED, '(entry 3 of its jump table: 0x')],
+    [(SWAPPED, ' ; entry 1 of its jump table: 0x'), (RETARGETED, ' ; entry 3 of its jump table: 0x')],
     ids=['swapped', 'retargeted'],
 )
 @pytest.mark.parametrize('form', FORMS)
@@ -124,9 +127,29 @@ def test_a_switch_whose_cases_go_to_other_blocks_is_not_proved_equal(tmp_path, f
     (delta,) = r.facts.deltas
     jump = next(insn.rva for insn in old.reader.instructions(0) if insn.flow == 'COMPUTED_JUMP')
     assert (delta.cls, delta.older_rva, delta.newer_rva) == ('cfg', jump, jump + moved)
-    counterpart = int(delta.old.rpartition('0x')[2].rstrip(')'), 16) + moved
-    assert text in delta.old and text in delta.new and delta.new.endswith(f' instead of 0x{counterpart:x})')
+    counterpart = int(delta.old.rpartition('0x')[2], 16) + moved
+    assert text in delta.old and text in delta.new and delta.new.endswith(f' instead of 0x{counterpart:x}')
     assert r.facts.limits_hit == ()
+
+
+def test_the_pane_marks_the_jump_and_names_the_case(tmp_path):
+    """Every line of the two functions reads the same: only the table tells them apart."""
+    old, new = switch_side(tmp_path, 'old'), switch_side(tmp_path, 'new', RETARGETED, stamp=1)
+    r = compare(tmp_path, old, new)
+    sides, views = [], []
+    for name, side in (('older', old), ('newer', new)):
+        insns, texts = side.reader.instructions(0), tuple(side.reader.texts(0))
+        sides.append(_Side(tuple(f'{i.rva:08x}  {t}' for i, t in zip(insns, texts, strict=True)), keys=texts,
+                           count=len(texts)))
+        views.append(view_of(side.reader, name, 0, insns, texts))
+    assert sides[0].lines == sides[1].lines
+    notes: list[str] = []
+    functions = Functions(old.reader, new.reader, FunctionPairs([]), (TEXT, TEXT))
+    pair = RowCodeSource._marked_pair(*sides, *views, r.facts, notes, functions)
+    (hunk,) = pair.hunks
+    (delta,) = r.facts.deltas
+    assert hunk.length == 1 and pair.older.splitlines()[hunk.start].endswith('  ' + delta.old)
+    assert pair.newer.splitlines()[hunk.start].endswith('  ' + delta.new) and ' ; entry 3 of its jump' in delta.new
 
 
 @pytest.mark.parametrize('form', FORMS)
@@ -177,7 +200,7 @@ def test_blocks_in_another_order_do_not_hide_a_swapped_case(tmp_path):
     r = compare(tmp_path, old, new)
     assert (r.facts.verdict, r.facts.proof) == ('review', None) and [d.cls for d in r.facts.deltas] == ['cfg']
     assert (
-        '(entry 1 of its jump table: 0x' in r.facts.deltas[0].new
+        ' ; entry 1 of its jump table: 0x' in r.facts.deltas[0].new
         and ' instead of 0x' in r.facts.deltas[0].new
     )
 
@@ -206,7 +229,7 @@ def test_the_byte_table_of_a_two_level_switch_is_part_of_the_order(tmp_path):
     assert cases(old) == [[['zero', 'one', 'two', 'two', 'other', 'one']]]
     r = compare(tmp_path, old, two_level(tmp_path, 'new', bytes((0, 1, 2, 0, 3, 1, 0xCC)), stamp=1))
     assert (r.facts.verdict, r.facts.proof) == ('review', None) and [d.cls for d in r.facts.deltas] == ['cfg']
-    assert '(entry 3 of its jump table: ' in r.facts.deltas[0].old
+    assert ' ; entry 3 of its jump table: ' in r.facts.deltas[0].old
 
 
 def test_a_byte_table_that_selects_nothing_is_not_read(tmp_path):
