@@ -26,7 +26,7 @@ SLOT, OBJECT = 0x40, 0x10                          # distance of two functions a
 TABLE = 'ABCDEF'
 KINDS = {'set': 3, 'get': 4, 'both': 14, 'log': 15, 'imp': 16, 'wrap': 17, 'outer': 18,
          'twice': 19}                              # look-alikes `<kind>_<object>`
-SMALL = 'jump', 'hop', 'tiny'                      # the first two only jump to it, `tiny` calls it
+SMALL = 'jump', 'hop', 'tiny', 'put'               # the first two only jump to it, `tiny` calls it, `put` is a leaf
 
 
 def call(obj, kind='set'):
@@ -701,10 +701,10 @@ def test_an_accessor_without_a_vote_does_not_save_a_pair_that_the_readers_refute
 # --- calls that reach a look-alike through a thunk or a wrapper ----------------------------------
 
 
-def linked(objects, links):
-    """`<link>_<object>` for each of the `links`, the first one on `set_<object>` and each other one on the
+def linked(objects, links, top='set'):
+    """`<link>_<object>` for each of the `links`, the first one on `<top>_<object>` and each other one on the
     one before it, and the kind of the last one."""
-    found, top = {}, 'set'
+    found = {}
     for link in links.split():
         found |= {f'{link}_{obj}': [call(obj, top)] for obj in objects}
         top = link
@@ -846,6 +846,26 @@ def test_a_wrapper_of_two_functions_with_names_proves_no_call(judged, switch, li
     rows = judged(*sides)
     assert not [name for name in victims if hidden(rows[name])]
     assert not claims(rows, kept)
+
+
+@pytest.mark.parametrize('links', ['tiny', 'tiny jump', 'tiny jump hop'])
+@pytest.mark.parametrize('leaves', ['stores', 'constants'])
+@pytest.mark.parametrize('users', [0, 1])
+def test_a_wrapper_of_functions_that_are_too_small_for_a_row_proves_no_call(judged, users, leaves, links):
+    """All functions moved by one place, so the way to `put_A` now stands, with the same bytes, where the one
+    to `put_B` stood. No function on that way has a matched row, and another function stands at its end:
+    another store, or a body of its own. Only `victim` changed."""
+    accessors, top = linked('ABCD', links, 'put')
+    accessors |= {f'put_{obj}': [write(obj)] if leaves == 'stores' else [('mov_ri', 'EAX', 50 + i)]
+                  for i, obj in enumerate('ABCD')}
+    kept = {**{f'reads_{obj}{i}': [read(obj)] for obj in 'ABCD' for i in range(2)},
+            **{f'uses_{obj}{i}': [call(obj, 'put')] for obj in 'ABCD' for i in range(users)}}
+    old, new = ({**accessors, **kept, 'victim': [call(obj, top)]} for obj in 'BA')
+    order = ['low', *(f'{kind}_{obj}' for kind in ('put', *links.split()) for obj in 'ABCD'), 'victim', *kept]
+    rows = judged(image(FILL | old, table='ABCD', order=order),
+                  image(FILL | new, table='ABCD', order=['added', *order]))
+    assert not hidden(rows['victim'])
+    assert not [name for name in kept if rows[name][2].verdict == 'material']
 
 
 @pytest.mark.parametrize('links', ['wrap', 'wrap outer'])

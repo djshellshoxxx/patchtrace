@@ -985,20 +985,18 @@ class TargetMap:
             return False
         key = (t, u, depth, checking)
         if key not in self._others_cache:
-            jumps = bool(self._jump_to(t, u))
             self._others_cache[key] = any(
                 self.data_state(x, y) == CONFLICT if kind == 'data'
-                else self._calls_others(x, y, depth + 1, checking, jumps)
+                else self._calls_others(x, y, depth + 1, checking)
                 for kind, x, y in self._shared_references(t, u))
         return self._others_cache[key]
 
-    def _calls_others(self, t: int, u: int, depth: int, checking: bool, jumps: bool) -> bool:
+    def _calls_others(self, t: int, u: int, depth: int, checking: bool) -> bool:
         state = self.function_state(t, u, None, depth, checking)
         if state != UNMAPPED:
             return state == CONFLICT
-        if self._h0('older', t) != self._h0('newer', u):         # one was edited, or a jump leads elsewhere
-            return jumps or self._leaves_open(t, u, None, checking)
-        return (t == u or self._leaves_open(t, u, None, checking)
+        return (t == u or self._h0('older', t) != self._h0('newer', u)       # another function, or it was edited
+                or self._leaves_open(t, u, None, checking)
                 or self._refer_to_others(t, u, depth, checking))
 
     def _called_elsewhere(self, rva: int, voter: Voter | None) -> bool:
