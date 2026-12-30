@@ -1485,11 +1485,14 @@ def test_assembly_rows_use_the_assembly_rules():
 @pytest.mark.parametrize(('prologue', 'label'), [
     (['PUSH RBP', 'MOV RBP,RSP'], 'frame'), (['LEA RBP,[RSP + -0x57]'], 'frame'), (['PUSH EBP', 'MOV EBP,ESP'], 'frame'),
     (['MOV RAX,RSP', 'PUSH RBP', 'LEA RBP,[RAX + -0x5f]'], 'frame'),
+    (['140001000  MOV RAX,RSP', '140001003  LEA RBP,[RAX + -0x5f]'], 'frame'),
+    (['MOV RAX,RSP ; the entry stack', 'MOV RBP,RAX ; the frame'], 'frame'),
+    (['140001000  MOV RAX,RSP', '140001003  XOR EAX,EAX ; gone', '140001005  MOV RBP,RAX'], 'struct-offset'),
     (['MOV RAX,RSP', 'XOR EAX,EAX', 'LEA RBP,[RAX + 0x8]'], 'struct-offset'),
     (['MOV RAX,RSP', 'CALL FUN_140001000', 'MOV RBP,RAX'], 'struct-offset'),
     (['PUSH RBP', 'MOV RBP,RCX'], 'struct-offset'), (['MOV RBP,qword ptr [RSP + 0x50]'], 'struct-offset'),
     ([], 'struct-offset')],
-    ids=['mov', 'lea', 'mov-32', 'through-rax', 'rax-overwritten', 'rax-after-a-call', 'argument', 'reloaded', 'no-line'])
+    ids=['mov', 'lea', 'mov-32', 'through-rax', 'address-column', 'comments', 'overwritten-in-a-listing', 'rax-overwritten', 'rax-after-a-call', 'argument', 'reloaded', 'no-line'])
 def test_rbp_is_a_frame_register_only_where_the_text_makes_it_one(prologue, label):
     """x64 code mostly uses RBP as an ordinary register: a changed field offset is not a frame offset."""
     base = 'EBP' if 'MOV EBP,ESP' in prologue else 'RBP'
