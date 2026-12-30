@@ -121,3 +121,36 @@ def test_alternatives_that_do_not_match_keep_plain_disagreement():
     row = reconcile([gmatch('m', '10', '20')], secondary).rows[0]
     assert row.status == 'disagreement' and row.disagreement_kind == 'conflicting-endpoints'
     assert row.alternative_rank is None and len(row.alternatives) == 1
+
+
+@pytest.mark.parametrize('rows', [[(0x20, None), (None, 0x20)], [(0x20, None)], [(None, 0x20)]])
+def test_a_row_without_a_counterpart_is_no_competing_pair(rows):
+    [row] = reconcile([gmatch('m', '20', '20')], mset(*(sm(*r) for r in rows))).rows
+    assert row.status == 'absent' and 'unmatched' in row.note and 'differently' not in row.note
+    assert [(r.older_address, r.newer_address) for r in row.secondary] == rows
+
+
+def test_two_sided_rows_alone_decide_agreement():
+    [same] = reconcile([gmatch('m', '20', '30')], mset(sm(None, 0x30), sm(0x20, 0x30))).rows
+    [other] = reconcile([gmatch('m', '20', '30')], mset(sm(None, 0x30), sm(0x20, 0x40))).rows
+    assert (same.status, other.status) == ('agreement', 'disagreement')
+    assert [r.newer_address for r in same.secondary] == [0x30] and [r.newer_address for r in other.secondary] == [0x40]
+
+
+def test_one_sided_ghidriff_matches_keep_their_verdicts():
+    removed = gmatch('r', '20', None, 'removed')
+    assert reconcile([removed], mset(sm(0x20, None))).rows[0].status == 'agreement'
+    assert reconcile([removed], mset(sm(0x20, 0x30))).rows[0].status == 'disagreement'
+
+
+@pytest.mark.parametrize('match', [
+    gmatch('split', '20', None, 'split').model_copy(update={'newer': [fn('n', '20'), fn('n', '60')]}),
+    gmatch('ambiguous', '20', None, 'ambiguous').model_copy(update={'newer': [fn('n', '20'), fn('n', '60')]}),
+    gmatch('merged', ['20', '60'], '20', 'merged'),
+    gmatch('bad', '20', 'zz'),
+])
+def test_records_of_a_match_that_cannot_be_compared_are_not_engine_only(match):
+    report = reconcile([match], mset(sm(0x20, 0x20), sm(0x90, 0x90)))
+    [row] = report.rows
+    assert row.status == 'not-comparable' and [r.older_address for r in row.secondary] == [0x20]
+    assert [r.older_address for r in report.secondary_only] == [0x90]

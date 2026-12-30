@@ -55,9 +55,9 @@ Reconciliation compares each secondary engine's pairing with Ghidriff's by addre
 | **Contested** | An engine pairs the same function differently | Review the identities manually before interpreting a patch |
 | **Single engine** | Only Ghidriff has an address-comparable match; absence elsewhere is not contradiction | Treat as unconfirmed |
 | **Unknown** [insufficient] | Secondary output cannot be compared to this match | Nothing to conclude |
-| **Engine-only records** | A secondary engine reports a pair that Ghidriff does not | Inspect; it is not a Ghidriff match |
+| **Engine-only records** | A secondary engine reports functions that are not among the listed Ghidriff matches; Ghidriff may have matched them as unchanged | Inspect; it is not a Ghidriff match |
 
-A contradiction always takes priority over any number of agreeing engines. A cell that says "no record", "not comparable", "pairs elsewhere", "not run" or "failed" says exactly that; the cell never shows a made-up value.
+A contradiction always takes priority over any number of agreeing engines. A cell that says "no record", "unmatched" (the engine found no counterpart), "not comparable", "pairs elsewhere", "not run" or "failed" says exactly that; the cell never shows a made-up value.
 
 **Triage index.** Behind **Show triage index** is a number from 55 to 83 (55 single-engine baseline, +20 for BinDiff structural corroboration, +8 for rz-diff byte corroboration, capped at 83). It is an ordinal, uncalibrated triage aid for function *matching* only. It is not a probability, not patch validity and not exploitability. It is hidden by default.
 

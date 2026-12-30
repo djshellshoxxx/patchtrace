@@ -383,3 +383,27 @@ def test_a_load_looks_for_a_cancellation_in_every_part_of_its_work():
         with pytest.raises(Cancelled):
             build(matches=matches, cancel=lambda seen=seen, stop=stop: seen.append(1) or len(seen) > stop)
         assert len(seen) == stop + 1
+
+
+def test_a_function_the_engine_left_unmatched_is_not_contested():
+    vm = build(matches=[gmatch('m', '20', '20')], sets=(mset('rz-diff', rz(0x20, None, 0), rz(None, 0x20, 0)),))
+    only = row(vm, 'm')
+    assert only.verdict == 'single-engine' and only.alternatives == () and vm.engine_only == ()
+    cell = only.cells[2]
+    assert (cell.text, cell.kind) == ('unmatched', 'no-record')
+    assert 'older 0x20' in format_cell_detail(cell) and 'rz-diff 0.9.1: unmatched' in format_provenance_block(vm, only)
+
+
+def test_engine_only_rows_say_only_what_is_known():
+    vm = build(matches=[gmatch('m', '10', '20')], sets=(mset('rz-diff', rz(0x500, 0x600)),))
+    [only] = vm.engine_only
+    assert [c.text for c in only.cells[:2]] == ['not listed', 'not run']
+    detail = format_row_detail(vm, only)
+    assert 'no Ghidriff match covers' not in detail and 'unchanged' in detail and 'n/c' not in detail
+    both = build(matches=[gmatch('m', '10', '20')],
+                 sets=(mset('rz-diff', rz(0x500, 0x600)), mset('bindiff', bd(0x700, 0x800))))
+    assert sorted([c.text for c in r.cells[1:]][not r.match_id.startswith('rz')] for r in both.engine_only) == [
+        'no record', 'no record']
+    agreed = build(matches=[gmatch('m', '10', '20')],
+                   sets=(mset('rz-diff', rz(0x500, 0x600)), mset('bindiff', bd(0x500, 0x600))))
+    assert all(c.kind == 'value' for r in agreed.engine_only for c in r.cells[1:])
