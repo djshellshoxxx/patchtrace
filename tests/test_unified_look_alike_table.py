@@ -24,7 +24,8 @@ from patchtrace.unified.read_model import is_collapsed  # noqa: E402
 DATA = 0x1c00
 SLOT, OBJECT = 0x40, 0x10                          # distance of two functions and of two objects
 TABLE = 'ABCDEF'
-KINDS = {'set': 3, 'get': 4, 'both': 14, 'log': 15, 'imp': 16, 'wrap': 17}    # look-alikes `<kind>_<object>`
+KINDS = {'set': 3, 'get': 4, 'both': 14, 'log': 15, 'imp': 16, 'wrap': 17, 'outer': 18,
+         'twice': 19}                              # look-alikes `<kind>_<object>`
 
 
 def call(obj, kind='set'):
@@ -474,3 +475,217 @@ def test_the_only_known_caller_of_a_pair_does_not_prove_itself(judged, accessors
     order = [name for group in (groups if accessors_first else groups[::-1]) for name in group]
     rows = judged(image(old, table='ABCD', order=order), image(new, table='ABCD', order=order, data=0x24))
     assert not hidden(rows['fun_victim']) and not hidden(rows['named'])
+
+
+# --- what a pair says stays on record when the pair is not known to be right --------------------------------
+
+
+@pytest.mark.parametrize('data', [0, 0x24])
+@pytest.mark.parametrize('switched', [1, 2])
+def test_an_accessor_that_a_switched_call_disputes_still_contradicts_changed_readers(judged, switched, data):
+    """A new function in front moves the code by one slot. `victim0` and `victim1` read object B instead of A,
+    and an unnamed function calls `set_B` instead of `set_A`. That call disputes both accessors, but they
+    still write their own objects: nothing proves that A is B now."""
+    kept = {**callers(1, 'AB'), 'uses_C0': [call('C')], 'uses_C1': [call('C')]}
+    old, new = ({'low': FILL['low'], **{f'victim{i}': [read(obj)] for i in range(2)}, **kept,
+                 **{f'fun_switch{i}': [call(obj)] for i in range(switched)}} for obj in 'AB')
+    order = ['low', *(f'set_{obj}' for obj in 'ABC'), *list(old)[1:]]
+    rows = judged(image(old, table='ABC', order=order),
+                  image({**new, 'added': FILL['added']}, table='ABC', order=['added', *order], data=data))
+    assert right_pairs(rows)
+    assert not [name for name in old if name.startswith(('victim', 'fun')) and hidden(rows[name])]
+    assert not claims(rows, kept)
+    assert data or not claims(rows, ['set_A', 'set_B'])              # they use the same address as before
+
+
+@pytest.mark.parametrize('reads', ['C', 'D', 'CD'])
+@pytest.mark.parametrize('moved', [False, True])
+def test_an_accessor_that_changed_readers_refute_still_contradicts_them(judged, moved, reads):
+    """The data moved, no call changed. Three functions read object C instead of D: that refutes the pair of
+    `set_D`, but its own reference is no proof for them. `set_D` and one other reader still use their
+    objects."""
+    kept = {**callers(1, 'ABCDE'), **{f'reads_{obj}': [read(obj)] for obj in f'ABE{reads}'}}
+    old, new = ({**{f'victim{i}': [read(obj)] for i in range(3)}, **kept} for obj in 'DC')
+    order = ['low', *(f'set_{obj}' for obj in 'ABCDE'), *old]
+    low = {'low': FILL['low']}
+    rows = judged(image({**old, **low}, table='ABCDE', order=order),
+                  image({**new, **low, 'added': FILL['added']}, table='ABCDE', data=0x24,
+                        order=['added', *order] if moved else order))
+    assert right_pairs(rows)
+    assert not [name for name in old if name.startswith('victim') and hidden(rows[name])]
+    assert not claims(rows, [name for name in kept if name.startswith('uses')])
+    assert not [name for name in kept if rows[name][2].verdict == 'material']
+
+
+NEIGHBOURS = [('ABCDE', 0x10), ('ABDCE', 0)]       # all objects moved by one entry; those of the two swapped
+
+
+@pytest.mark.parametrize(('objects', 'data'), NEIGHBOURS)
+@pytest.mark.parametrize('users', [(1, 2), (2, 1), (3, 1)])
+@pytest.mark.parametrize(('called', 'direct'), [(1, 0), (2, 0), (1, 1), (1, 2), (2, 2)])
+def test_a_changed_call_beside_two_neighbours_that_changed_places_is_shown(judged, called, direct, users,
+                                                                           objects, data):
+    """`set_C` and `set_D` changed places, so `set_C` has the address and the bytes that `set_D` had. `victim`
+    calls `set_C` instead of `set_D` and `direct` reads object C instead of D: both use the same address as
+    before. The callers that did not change contradict that; it is not known who changed."""
+    kept = {f'top_{obj}': [call(obj, 'fun')] for obj in 'CD'} | {f'fun_{obj}': [call(obj)] for obj in 'CD'}
+    kept |= {f'uses_{obj}{i}': [call(obj)] for obj, count in zip('CD', users, strict=True)
+             for i in range(count)}
+    kept |= callers(2, 'ABE') | {f'reads_{obj}': [read(obj)] for obj in 'ABE'}
+    old, new = ({**{f'victim{i}': [call(obj)] for i in range(called)},
+                 **{f'direct{i}': [read(obj)] for i in range(direct)}, **kept} for obj in 'DC')
+    rows = judged(*(image({'low': FILL['low'], **users_}, table=table, data=shift,
+                          order=['low', *(f'set_{obj}' for obj in functions), *users_])
+                    for users_, table, functions, shift in ((old, 'ABCDE', 'ABCDE', 0),
+                                                            (new, objects, 'ABDCE', data))))
+    assert not [name for name in old if name.startswith(('victim', 'direct')) and hidden(rows[name])]
+    assert not claims(rows, kept)
+
+
+@pytest.mark.parametrize('others', [0, 1])
+def test_a_call_of_another_wrapper_is_shown_when_all_wrappers_stand_where_they_stood(judged, others):
+    """Nothing moved. `log` prints a text, `wrap` calls `log` and `outer` calls `wrap`, once for A and once
+    for B, so the wrappers of the two are equal byte for byte. The callers of the A versions call the B
+    versions now. They agree, and so does a wrong pair of wrappers, but both versions still stand there."""
+    texts = {f'log_{obj}': [('lea_g', 'RCX', f's_{obj}', f'message {obj}')] for obj in 'AB'}
+    wraps = {f'wrap_{obj}': [call(obj, 'log')] for obj in 'AB'}
+    outers = {f'outer_{obj}': [call(obj, 'wrap')] for obj in 'AB'}
+    kept = {'uses_twice': [call('A', 'twice')], 'uses_outer': [call('B', 'outer')],
+            **{f'uses_wrap{i}': [call('B', 'wrap')] for i in range(1 + others)}}
+    old, new = ({'victim0': [call(obj, 'log')], 'victim1': [call('B', 'log'), call(obj, 'wrap')],
+                 'victim2': [call(obj, 'wrap')], 'victim3': [call('B', 'get'), call(obj, 'outer')], **kept,
+                 'get_B': [read('B')], **texts, **wraps, **outers,
+                 'twice_A': [call('A', 'log')]} for obj in 'AB')
+    order = [*[name for name in old if '_' not in name], *kept, 'get_B',
+             *(f'{kind}_{obj}' for obj in 'AB' for kind in ('log', 'wrap', 'outer')), 'twice_A']
+    rows = judged(*(image(users, table='AB', order=order) for users in (old, new)))
+    assert not [name for name in old if name.startswith('victim') and hidden(rows[name])]
+
+
+@pytest.mark.parametrize('stayed', [0, 1, 2])
+def test_an_accessor_of_a_refuted_pair_that_uses_the_same_address_makes_no_data_claim(judged, stayed):
+    """The objects moved by one entry and `main` calls `set_A` instead of `set_B`, so the ladder pairs `set_B`
+    with `set_A`, which writes the address that `set_B` wrote. The readers know that another object stands
+    there now, and `stayed` unnamed callers say that the pair is wrong: that refutes it, and it is no change
+    of `set_B`."""
+    kept = {**{f'reads_{obj}{i}': [read(obj)] for obj in 'AB' for i in range(2)},
+            **{f'fun_stay{i}': [call('B')] for i in range(stayed)}}
+    rows = judged(*(image({**kept, 'main': [call(obj)]}, table='AB', data=data)
+                    for obj, data in (('B', 0), ('A', OBJECT))))
+    assert rows['set_B'][0] == 'set_A' and not hidden(rows['main'])
+    assert not claims(rows, ['set_B', *kept])
+
+
+def swapped(order, old, new, *, stay=()):
+    """Two images in which the accessors `<kind>_A` and `<kind>_B` of `order` changed places with each other,
+    except those of the kinds `stay`, and so did the objects A and B."""
+    kinds = {name.split('_')[0] for name in old if name.split('_')[0] in KINDS} | {'set'}
+    other = [name[:-1] + 'BA'['AB'.index(name[-1])] if name.split('_')[0] in kinds - {*stay} else name
+             for name in order.split()]
+    return image(FILL | old, table='AB', order=order.split()), image(FILL | new, table='BA', order=other)
+
+
+def test_an_accessor_that_nobody_calls_any_more_is_not_proven_by_two_changed_readers(judged):
+    """`set_A` and `set_B` changed places with their objects, and `victim0` and `victim1` use object B instead
+    of A, so both use the same address as before. The two would prove that the accessor at that address, which
+    has the bytes of the other one, is the same function. But no caller confirms that, and `writes_A`
+    contradicts it."""
+    kept = {'uses_B': [call('B')], 'writes_A': [write('A')]}
+    old, new = ({**kept, 'victim0': [write(obj)], 'victim1': [read(obj)]} for obj in 'AB')
+    rows = judged(*swapped('low uses_B set_B set_A victim0 victim1 writes_A', old, new))
+    assert not hidden(rows['victim0']) and not hidden(rows['victim1'])
+    assert not [name for name in kept if rows[name][2].verdict == 'material']
+
+
+@pytest.mark.parametrize('count', [1, 2])
+def test_the_callers_of_a_wrapper_that_changed_places_are_not_called_changed(judged, count):
+    """All functions for A changed places with those for B, and so did the objects. Nobody calls `wrap_A`, and
+    the readers do not agree on what `get_A` and `get_B` refer to: that the unchanged callers of `wrap_B` call
+    another address is then no proof of a change."""
+    kept = {**{f'uses_wrap{i}': [call('B', 'wrap')] for i in range(count)}, 'reads_B': [read('B')],
+            'uses_set': [call('A')], 'writes_B': [write('B')]}
+    accessors = {f'{kind}_{obj}': ops for obj in 'AB'
+                 for kind, ops in (('get', [read(obj)]), ('wrap', [call(obj, 'get')]))}
+    old, new = ({**accessors, **kept, **{f'victim{i}': [read(obj)] for i in range(2)}} for obj in 'AB')
+    order = 'get_A low wrap_B reads_B set_B uses_set victim0 victim1 writes_B set_A get_B wrap_A'
+    rows = judged(*swapped(' '.join([f'uses_wrap{i}' for i in range(count)] + [order]), old, new))
+    assert not hidden(rows['victim0']) and not hidden(rows['victim1'])
+    assert not [name for name in kept if rows[name][2].verdict == 'material']
+
+
+def test_two_look_alikes_that_call_an_accessor_that_changed_places_are_not_called_changed(judged):
+    """`set_A` and `set_B` changed places with the objects, `get_A`, `get_B` and the functions that call a
+    setter and a getter did not. The two that do so are look-alikes themselves, but one call left `set_A` for
+    the place of `set_B` and the other one the reverse: nobody knows whether the calls or the setters changed
+    places."""
+    users = {**{f'get_{obj}': [read(obj)] for obj in 'AB'},
+             **{f'both_{obj}': [call(obj), call(obj, 'get')] for obj in 'AB'},
+             **{f'uses_{kind}{obj}': [call(obj, kind)] for obj in 'AB' for kind in ('get', 'both')}}
+    order = 'low set_A set_B get_A get_B both_A both_B uses_getA uses_getB uses_bothA uses_bothB'
+    rows = judged(*swapped(order, users, users, stay=('get', 'both')))
+    assert not [name for name, found in rows.items() if found[2].verdict == 'material']
+
+
+def test_a_wrapper_that_no_exact_row_pairs_is_not_proven_by_its_address_against_its_callers(judged):
+    """The setters, the wrappers and the objects changed places. The callers disagree on which wrapper is
+    which, so the ladder has only a tentative row for them. `victim` calls `wrap_B` instead of `wrap_A`, which
+    is the same address as before, with equal bytes. But the unchanged callers of the two now call the other
+    address."""
+    kept = {'fun_A': [call('A', 'wrap')], 'uses_B': [call('B', 'wrap')],
+            **{f'reads_{obj}{i}': [read(obj)] for obj in 'AB' for i in range(2)}}
+    accessors = {f'wrap_{obj}': [call(obj)] for obj in 'AB'}
+    old, new = ({**accessors, **kept, 'victim': [call(obj, 'wrap')]} for obj in 'AB')
+    rows = judged(*swapped(' '.join(['low set_A set_B wrap_A wrap_B', *kept, 'victim']), old, new))
+    assert not hidden(rows['victim'])
+    assert not [name for name in kept if rows[name][2].verdict == 'material']
+
+
+def test_what_changed_callers_say_does_not_explain_a_contradiction_away(judged):
+    """Every caller of `both_A` calls `both_B` now and the reverse. Read off these calls, `set_A` is `set_B`
+    and object A is object B. `victim0` and `victim1` read object A instead of B: what the setters themselves
+    refer to contradicts them, and the wrong pairs are no explanation for that."""
+    accessors = {**{f'log_{obj}': [('lea_g', 'RCX', f's_{obj}', f'message {obj}')] for obj in 'AB'},
+                 **{f'both_{obj}': [call(obj), call(obj, 'log')] for obj in 'AB'}}
+    kept = {'uses_A': [call('A')], 'uses_B0': [call('B')], 'uses_B1': [call('B')],
+            **{f'logs_{obj}': [call(obj, 'log')] for obj in 'AB'}}
+    old, new = ({**accessors, **kept, 'victim0': [call('B'), read(b)], 'victim1': [read(b)],
+                 'switch_A0': [call(a, 'both'), read(a)], 'switch_A1': [call(a, 'both')],
+                 'switch_B0': [call(b, 'both')], 'switch_B1': [call(b, 'both')]} for a, b in ('AB', 'BA'))
+    order = ['low', 'set_A', 'set_B', *old]
+    rows = judged(image(FILL | old, table='AB', order=order),
+                  image(FILL | new, table='AB', order=order, data=0x24))
+    assert right_pairs({name: rows[name] for name in ('set_A', 'set_B', 'log_A', 'log_B')})
+    assert not hidden(rows['victim0']) and not hidden(rows['victim1'])
+    assert not claims(rows, kept)
+
+
+def test_what_two_different_functions_call_at_the_same_address_is_not_known_either(judged):
+    """All functions for B changed places with those for C, and so did the objects. The texts tell the two
+    `log` apart, and so the two `both`, which stand with each other's bytes. What these call at the same
+    address is then no evidence that `get_B` still stands there: its unchanged caller did not change."""
+    kinds = {'log': lambda obj: [('lea_g', 'RCX', f's_{obj}', f'message {obj}')],
+             'get': lambda obj: [read(obj)], 'wrap': lambda obj: [call(obj, 'get')],
+             'both': lambda obj: [call(obj, 'log'), call(obj, 'get')]}
+    accessors = {f'{kind}_{obj}': ops(obj) for kind, ops in kinds.items() for obj in 'ABCD'}
+    kept = {'uses_getA': [call('A', 'get')], 'fun_both': [call('B', 'both')], 'reads_A': [read('A')],
+            'uses_getB': [call('B', 'get')], 'reads_D0': [read('D')], 'uses_logB': [call('B', 'log')],
+            'reads_D1': [read('D')], 'uses_bothD': [call('D', 'both')], 'uses_wrapD': [call('D', 'wrap')]}
+    rows = judged(*(image(FILL | accessors | kept, table=objects, order=[
+                        'low', *(f'{kind}_{obj}' for kind in kinds for obj in objects), *kept, 'high'])
+                    for objects in ('ABCD', 'ACBD')))
+    assert not [name for name, found in rows.items() if found[2].verdict == 'material']
+
+
+@pytest.mark.parametrize('switched', [2, 3])
+def test_an_accessor_without_a_vote_does_not_save_a_pair_that_the_readers_refute(judged, switched):
+    """`set_B` and `set_C` changed places, and so did the objects. Most callers of `set_B` call `set_C` now,
+    so the ladder pairs the two. The readers of object C refute that, although `set_C` stands with the bytes
+    of `set_B` and names the address that they left: `uses_C` did not change."""
+    kept = {**{f'uses_{obj}': [call(obj)] for obj in 'ACD'}, **{f'reads_C{i}': [read('C')] for i in range(2)}}
+    old, new = ({**kept, **{f'victim{i}': [call(obj), read(obj)][:2 if i < 2 else 1]
+                            for i in range(switched)}} for obj in 'BC')
+    rows = judged(*(image(FILL | users, table=objects,
+                          order=['low', *(f'set_{obj}' for obj in objects), *users])
+                    for users, objects in ((old, 'ABCD'), (new, 'ACBD'))))
+    assert not [name for name in old if name.startswith('victim') and hidden(rows[name])]
+    assert not [name for name in kept if rows[name][2].verdict == 'material']
