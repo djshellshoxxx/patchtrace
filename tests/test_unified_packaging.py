@@ -181,6 +181,7 @@ S1_ALLOWED = {
                   'patchtrace.unified.ir.cfg', 'patchtrace.unified.ir.features', 'patchtrace.unified.ir.ins',
                   'patchtrace.unified.ir.mdindex', 'patchtrace.unified.ir.operands', 'patchtrace.unified.ir.records',
                   'patchtrace.unified.ir.switches', 'patchtrace.unified.limits'},
+    'ir/index_bound': {'patchtrace.unified.ir.operands', 'patchtrace.unified.ir.records'},
     'ir/ins': {'patchtrace.unified.ir.schema'},
     'ir/ladder_port': {'patchtrace.unified.ir', 'patchtrace.unified.ir.features', 'patchtrace.unified.ir.reader',
                        'patchtrace.unified.ir.schema', 'patchtrace.unified.ladder.ports',
@@ -193,7 +194,8 @@ S1_ALLOWED = {
     'ir/reader': {'patchtrace.unified.contracts', 'patchtrace.unified.ir', 'patchtrace.unified.ir.features',
                   'patchtrace.unified.ir.ins', 'patchtrace.unified.limits', 'pydantic'},
     'ir/records': {'patchtrace.unified.contracts', 'patchtrace.unified.limits'},
-    'ir/schema': {'patchtrace.unified.limits'}, 'ir/switches': {'patchtrace.unified.ir.records'},
+    'ir/schema': {'patchtrace.unified.limits'},
+    'ir/switches': {'patchtrace.unified.ir.records'},
 }
 FORBIDDEN = {'PySide6', 'urllib', 'http', 'socket', 'ssl', 'subprocess', 'ctypes', 'ghidriff', 'pyghidra', 'jpype',
              'multiprocessing', 'ftplib', 'smtplib', 'requests'}
