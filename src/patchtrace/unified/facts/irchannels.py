@@ -100,7 +100,7 @@ SAME, ROW, LOOK_ALIKE, OTHER = range(4)       # what is known about two callees,
 
 def _relation(a: CallTarget, b: CallTarget, targets: TargetMap, voter: Voter | None, loose: Loose) -> int:
     """SAME: one callee. ROW, LOOK_ALIKE: nothing says that they are one, and nothing says that they are two: a row
-    that maps nothing pairs them, or they are look-alikes that no row tells apart. OTHER: two callees."""
+    that maps nothing pairs them, or they are look-alikes that neither rows nor names tell apart. OTHER: two callees."""
     if a.kind == 'ind' or b.kind == 'ind':
         return SAME if a.kind == b.kind else OTHER
     if a.kind == b.kind == 'imp':
@@ -114,7 +114,9 @@ def _relation(a: CallTarget, b: CallTarget, targets: TargetMap, voter: Voter | N
     ends = targets.stands_for(a.value, b.value)
     if any(pair in loose and (voter is None or loose[pair] != voter) for pair in ends):
         return ROW                                       # a row that rests on the judged call alone says nothing
-    return LOOK_ALIKE if targets.unpaired_look_alikes(*ends[-1]) or targets.undecided(a.value, b.value, voter) else OTHER
+    if not targets.unpaired_look_alikes(*ends[-1]) and not targets.undecided(a.value, b.value, voter):
+        return OTHER
+    return OTHER if targets.names_tell_apart(*ends[-1], voter) else LOOK_ALIKE
 
 
 def _distinct(targets: list[CallTarget]) -> list[tuple[CallTarget, int]]:

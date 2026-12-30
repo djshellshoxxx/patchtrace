@@ -225,12 +225,14 @@ class TargetMap:
         self._unsupported: Set[Voter] = frozenset()             # no votes prove them (`_check_look_alikes`)
         self._uncalled: Set[Voter] = frozenset()                # only other look-alikes call them
         self._claims: set[Voter] = set()                        # what callers call instead of one of them
+        self._went: dict[Voter, set[Voter]] = defaultdict(set)  # call from one look-alike to another -> its callers
         self._same_code_cache: dict[Voter, bool] = {}
         self._followers: dict[Voter, set[Voter]] = {}           # look-alike pair -> its matched callers
         self._names_cache: dict[tuple[str, int], dict[tuple[int, int], str]] = {}
         self._places: dict[tuple[str, int], dict[int, int]] = {}
         self._bodies: dict[str, dict[int, list[int]]] = {}
-        self._named_by: dict[tuple[str, int | None], set[frozenset]] = {}
+        self._named_by: dict[tuple[str, int | None], dict[frozenset, list[int]]] = {}
+        self._told: dict[int, tuple[dict[frozenset, Voter], bool]] = {}
         self._derived = {} if identical else self._look_alikes(call_pairs or {})
         self._resting = {pair: anchor for pair, anchor in self._derived.items() if anchor is not None}
         self._use(_Votes(limits.l40_data_pairs, limits.l40_votes_kept))
@@ -329,6 +331,8 @@ class TargetMap:
             for t, u in targets:
                 if (t, u) in self._derived and (t, u) != voter:
                     self._followers.setdefault((t, u), set()).add(voter)
+                if voter not in self._derived and self._same_h1(t, u):
+                    self._went[(t, u)].add(voter)
                 contradicted = {by_old.get(t), by_new.get(u)} - {None, (t, u)}
                 if contradicted and voter in self._derived:
                     self._disputed.add(voter)
@@ -641,8 +645,42 @@ class TargetMap:
         return (frozenset(old.items()) in self._names_of_look_alikes('newer', h1)
                 or frozenset(new.items()) in self._names_of_look_alikes('older', h1))
 
-    def _names_of_look_alikes(self, side: str, h1: int | None) -> set[frozenset]:
-        """What the functions of one image with this masked body name, without repeats."""
+    def names_tell_apart(self, t: int, u: int, voter: Voter | None) -> bool:
+        """Whether what two look-alikes name says that a call that went from t to u reaches another function now:
+        exactly one look-alike of each image names what t does, and exactly one names what u does. The images are
+        the same when nobody touched the call and the functions exchanged what they name. So the names decide only
+        when the look-alikes that they identify stand in the same order in both images, and t and u not at the same
+        place among their look-alikes, or when more of the other callers agree with the names than contradict them."""
+        if not self._same_h1(t, u):
+            return False
+        fo, fn = self._function('older', t), self._function('newer', u)
+        old, new = (frozenset(self._names(side, fid).items()) for side, fid in (('older', fo), ('newer', fn)))
+        if not old or not new or old == new:
+            return False
+        h1 = self.older.functions.get('h1', fo)
+        counterparts, in_order = self._told_by_names(h1)
+        if old not in counterparts or new not in counterparts:
+            return False
+        if in_order and bisect_left(self._bodies['older'][h1], fo) != bisect_left(self._bodies['newer'][h1], fn):
+            return True
+        became, was = counterparts[old][1], counterparts[new][0]
+        agree, against = (len((self._went.get(one, set()) | self._went.get(other, set())) - {voter})
+                          for one, other in (((t, became), (was, u)), ((t, u), (was, became))))
+        return agree > against
+
+    def _told_by_names(self, h1: int) -> tuple[dict[frozenset, Voter], bool]:
+        """The look-alikes with this masked body of which exactly one in each image names the same, by what they
+        name, and whether they stand in the same order in both images."""
+        if h1 not in self._told:
+            olds, news = (self._names_of_look_alikes(side, h1) for side in ('older', 'newer'))
+            found = {key: (self.older.functions.rva[fids[0]], self.newer.functions.rva[news[key][0]])
+                     for key, fids in olds.items() if key and len(fids) == 1 and len(news.get(key, ())) == 1}
+            moved = [u for _t, u in sorted(found.values())]
+            self._told[h1] = found, moved == sorted(moved)
+        return self._told[h1]
+
+    def _names_of_look_alikes(self, side: str, h1: int | None) -> dict[frozenset, list[int]]:
+        """What the functions of one image with this masked body name -> these functions in address order."""
         if (side, h1) not in self._named_by:
             if side not in self._bodies:
                 table = (self.older if side == 'older' else self.newer).functions
@@ -650,8 +688,9 @@ class TargetMap:
                 bodies = self._bodies[side] = defaultdict(list)
                 for fid in range(table.n):
                     bodies[table.get('h1', fid)].append(fid)
-            self._named_by[(side, h1)] = {frozenset(self._names(side, fid).items())
-                                          for fid in self._bodies[side].get(h1, ())}
+            named = self._named_by[(side, h1)] = defaultdict(list)
+            for fid in self._bodies[side].get(h1, ()):
+                named[frozenset(self._names(side, fid).items())].append(fid)
         return self._named_by[(side, h1)]
 
     def undecided(self, t: int, u: int, voter: Voter | None) -> bool:
