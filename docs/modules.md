@@ -38,6 +38,14 @@
   and call sites. `ui_export_v2.PendingSections`, `report2/adapters.stored_rows` and `capture_from_service`: the files behind the
   Export dialog are read on its worker, from the state of the store that is shown. `unified/pipeline.capture_results` hashes the
   input files on the worker of the Unified panel.
+- `runtime_discovery.check_used_bundle` decides alone whether a child would get a part of the bundle next to the executable: by the
+  paths it is given, or by the Java that `JAVA_HOME` or `PATH` of its environment leads to. `check_configured_bundle`,
+  `require_bundle_ok` (a `BackendConfig`) and `require_paths_ok` (plain paths, for capa) use it, and every start of a runtime goes through one of
+  them: Compare, `compare`, `series create --run`, the decompile of a Unified run, Diagnose, `extract_side`, `self_check` and
+  `intel-tools run --capa-backend ghidra` (`capa.require_runtime`). `missing_runtime_text` names the bundle when no path is set.
+  `tests/test_security_child_launch_inventory.py` (`BUNDLE_CHECK`, `RUNTIME_CALLERS`) fails for a new launch site until it says who
+  makes the check. `unified/pipeline.refusal_text`, `WorkerOutput.refused`: a damaged bundle skips only the decompile stage.
+  `runtime-discovery.md`; `tests/test_runtime_discovery_bundle.py`, `tests/test_ui_bundle_setup.py`.
 - `gui/qt/table.py` `sort_current_column`: the Unified and Evidence tables sort from the keyboard (accessibility baseline, K8).
 
 ## Report privacy, note identity, PE corrections, saves and strings (2026-12-30)
