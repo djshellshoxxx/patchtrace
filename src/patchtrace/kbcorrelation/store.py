@@ -23,7 +23,7 @@ import json
 import os
 import sqlite3
 import tempfile
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -98,6 +98,17 @@ class KbcStoreError(Exception):
     def issue(self) -> KbcIssue:
         return KbcIssue(code=self.code, message=self.message[:500], recoverable=self.recoverable,
                         details=self.details)
+
+
+DATABASE_ERRORS = sqlite3.Error  # named here: the composition root does not import the database module
+
+
+class ProjectUnavailable(KbcStoreError):
+    """The project database cannot be opened or read, so nothing is known about what a repair would replace."""
+
+    def __init__(self) -> None:
+        super().__init__('PT-KBC-STORAGE', 'the project cannot be opened or read; it may be open elsewhere, damaged '
+                         'or moved (close it in PatchTrace if it is open there, then try again)')
 
 
 class SystemClock:
@@ -548,6 +559,30 @@ def _file_sha(path: str) -> str:
     return digest.hexdigest()
 
 
+def _file_action(path: Path, data: bytes, differing: str) -> str:
+    """``add``, ``keep`` or ``differing``: what writing ``data`` to ``path`` means for what is there."""
+    if not path.is_file():
+        return 'add'
+    return 'keep' if path.stat().st_size == len(data) and path.read_bytes() == data else differing
+
+
+def _keep_aside(path: Path) -> None:
+    """Never delete: differing bytes move to a content-addressed name beside the file before it is rewritten."""
+    sha = _file_sha(str(path))
+    aside = path.with_name(f'{path.name}.replaced-{sha[:16]}')
+    if not aside.is_file():
+        os.replace(path, aside)
+    elif _file_sha(str(aside)) != sha:  # an equal name already keeps the same bytes; anything else stops here
+        raise KbcStoreError('PT-KBC-STATE', 'a kept-aside sidecar copy holds different bytes')
+
+
+def _source_shas(body: dict, context: tuple[tuple[str, bytes], ...]) -> tuple[str, ...]:
+    # A resume or repair rebuilds the context from the current index, which can cite documents that the first
+    # attempt did not know: the project keeps the bytes of those too.
+    cited = (source['sha256'] for _key, data in context for source in json.loads(data).get('sources', ()))
+    return tuple(dict.fromkeys((*body['source_shas'], *cited)))
+
+
 def _revision_of(body: dict) -> InvestigationRevision:
     return InvestigationRevision.model_validate_json(json.dumps(body['revision']))  # strict models parse JSON
 
@@ -697,6 +732,7 @@ class ProjectAttachment:
             body = self._cas(op_id, body, 'project_created', both_sides=True, flag='cas_created')
         failure: KbcStoreError | None = None
         try:
+            self._check_room(body, context)
             self._sidecars(body, context)
             self.fault('after_sidecar_write')
             self._rows(body, context)
@@ -712,6 +748,7 @@ class ProjectAttachment:
     def _attach_context(self, op_id: str, body: dict, context: tuple[tuple[str, bytes], ...]) -> dict:
         """`kb attach --repair` with a rebuilt context: add the missing sidecars and rows to an already created
         project. The sidecars are written here too: a first attach can fail before them (issue #105 BUG-KBC-4)."""
+        self._check_room(body, context)
         self._sidecars(body, context)
         self._rows(body, context)
         body = self._cas(op_id, {**body, 'link_state': 'attached'}, 'context_attached', flag='cas_final', final=True)
@@ -752,21 +789,16 @@ class ProjectAttachment:
         return path
 
     def _sidecars(self, body: dict, context: tuple[tuple[str, bytes], ...]) -> None:
-        # A resume or repair rebuilds the context from the current index, which can cite documents that the first
-        # attempt did not know: the project keeps the bytes of those too.
-        cited = (source['sha256'] for _key, data in context for source in json.loads(data).get('sources', ()))
         try:
-            self._write_sidecars(body, tuple(dict.fromkeys((*body['source_shas'], *cited))))
+            self._write_sidecars(body, _source_shas(body, context))
         except OSError as exc:                      # disk full, permissions, a file in the way (issue #105 KBC-5)
             raise KbcStoreError('PT-KBC-STORAGE', 'a project sidecar could not be written',
                                 details={'cause': type(exc).__name__}) from exc
 
-    def _write_sidecars(self, body: dict, source_shas: tuple[str, ...]) -> None:
-        directory = Path(body['directory'])
-        rev = _revision_of(body)
-        evidence = self._acquisition(body)
-        if evidence is not None:
-            self.project.write_acquisition_sidecar(body['project_id'], evidence.as_bytes())
+    def _source_sidecars(self, directory: Path,
+                         source_shas: tuple[str, ...]) -> Iterator[tuple[str, Path, bytes, str]]:
+        """(name inside the project, path, bytes, action) of each source sidecar, checked against the source budget
+        in the order they are written."""
         budget = self.ws.limits.project_sources_bytes
         sources = directory / 'kb' / 'sources'
         used = sum(p.stat().st_size for p in sources.glob('*.json.gz')) if sources.is_dir() else 0
@@ -779,31 +811,75 @@ class ProjectAttachment:
             envelope = {'contract': 'kbcorrelation/1', 'source': json.loads(_json(source)), 'encoding': 'base64',
                         'bytes': base64.b64encode(self.ws.read_object(sha)).decode('ascii')}
             data = _gz(json.dumps(envelope, sort_keys=True, separators=(',', ':')).encode())
-            if not path.is_file():
+            action = _file_action(path, data, 'replace')
+            if action == 'add':
                 if used + len(data) > budget:
                     raise KbcStoreError('PT-KBC-LIMIT', 'the project source budget is exhausted')
                 used += len(data)
-            atomic_write(path, data)
+            yield f'kb/sources/{sha}.json.gz', path, data, action
+
+    def _investigation_sidecar(self, directory: Path, rev: InvestigationRevision) -> tuple[str, Path, bytes, str]:
         name = f'{rev.investigation_id}-{rev.revision}.json'
         path = self._confined(directory, 'kb', 'investigations', name)
-        text = _json(rev).encode()
-        if path.is_file() and path.read_bytes() != text:
+        data = _json(rev).encode()
+        return f'kb/investigations/{name}', path, data, _file_action(path, data, 'conflict')
+
+    def sidecar_plan(self, body: dict, context: tuple[tuple[str, bytes], ...],
+                     rev: InvestigationRevision) -> tuple[tuple[str, str], ...]:
+        """(name inside the project, action) for every sidecar ``resume`` writes for the post-create revision
+        ``rev``: ``add``, ``keep``, ``replace`` (the differing bytes are kept aside first) or ``conflict`` (those
+        bytes are never replaced; the write stops there). Reads only."""
+        directory = Path(body['directory'])
+        plan: list[tuple[str, str]] = []
+        evidence = self._acquisition(body)
+        if evidence is not None:
+            if evidence.source.replay is not None:
+                source = evidence.source.replay.source
+                path = self._confined(directory, *source.relative_path.split('/'))
+                plan.append((source.relative_path, 'add' if not path.is_file() else
+                             'keep' if _file_sha(str(path)) == source.sha256 else 'conflict'))
+            path = self._confined(directory, *evidence.relative_path.split('/'))
+            plan.append((evidence.relative_path, _file_action(path, evidence.as_bytes(), 'conflict')))
+        plan += [(name, action) for name, _, _, action in
+                 self._source_sidecars(directory, _source_shas(body, context))]
+        name, _, _, action = self._investigation_sidecar(directory, rev)
+        return (*plan, (name, action))
+
+    def _write_sidecars(self, body: dict, source_shas: tuple[str, ...]) -> None:
+        directory = Path(body['directory'])
+        evidence = self._acquisition(body)
+        if evidence is not None:
+            self.project.write_acquisition_sidecar(body['project_id'], evidence.as_bytes())
+        for _, path, data, action in self._source_sidecars(directory, source_shas):
+            if action == 'replace':
+                _keep_aside(path)
+            if action != 'keep':
+                atomic_write(path, data)
+        _, path, text, action = self._investigation_sidecar(directory, _revision_of(body))
+        if action == 'conflict':
             raise KbcStoreError('PT-KBC-STATE', 'an investigation sidecar already holds a different revision')
-        atomic_write(path, text)
+        if action == 'add':
+            atomic_write(path, text)
+
+    def row_plan(self, body: dict, context: tuple[tuple[str, bytes], ...],
+                 rev: InvestigationRevision) -> tuple[tuple[str, str, bytes], ...]:
+        """(kind, key, bytes) of every project row ``resume`` writes for the post-create revision ``rev``, in
+        the order it writes them."""
+        evidence = self._acquisition(body)
+        rows = [('kb-investigation', f'{rev.investigation_id}:{rev.revision}', _json(rev).encode())]
+        if evidence is not None:
+            rows.append(('kb-acquisition', evidence.evidence_id, evidence.as_bytes()))
+        return (*rows, *(('kb-context', key, data) for key, data in context))
+
+    def _check_room(self, body: dict, context: tuple[tuple[str, bytes], ...]) -> None:
+        """A project that is too full for the rows is refused before its first sidecar is written."""
+        self.project.check_room(body['directory'], self.row_plan(body, context, _revision_of(body)))
 
     def _rows(self, body: dict, context: tuple[tuple[str, bytes], ...]) -> None:
-        rev = _revision_of(body)
         try:
-            self.fault('attach_before_row')
-            self.project.put_row(body['project_id'], 'kb-investigation', f'{rev.investigation_id}:{rev.revision}',
-                                 _json(rev).encode())
-            evidence = self._acquisition(body)
-            if evidence is not None:
+            for kind, key, data in self.row_plan(body, context, _revision_of(body)):
                 self.fault('attach_before_row')
-                self.project.put_row(body['project_id'], 'kb-acquisition', evidence.evidence_id, evidence.as_bytes())
-            for key, data in context:
-                self.fault('attach_before_row')
-                self.project.put_row(body['project_id'], 'kb-context', key, data)
+                self.project.put_row(body['project_id'], kind, key, data)
         except KbcStoreError:
             raise
         except Exception as exc:

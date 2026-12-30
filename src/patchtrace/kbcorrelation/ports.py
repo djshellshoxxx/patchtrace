@@ -45,9 +45,22 @@ class ProjectPort(Protocol):
 
     def create_project(self, older_path: str, newer_path: str, *, directory: str) -> Mapping[str, Any]: ...
 
-    def put_row(self, project_id: str, kind: str, key: str, body: bytes) -> None: ...
+    def put_row(self, project_id: str, kind: str, key: str, body: bytes) -> None:
+        """Store one row. It never removes another one: a full project refuses it (``PT-KBC-LIMIT``)."""
+        ...
 
-    def get_row(self, project_id: str, kind: str, key: str) -> bytes | None: ...
+    def check_room(self, directory: str, rows: Sequence[tuple[str, str, bytes]]) -> None:
+        """Raise that refusal for (kind, key, body) rows before the first is written; writes nothing."""
+        ...
+
+    def get_row(self, project_id: str, kind: str, key: str) -> bytes | None:
+        """``None``: no such row. Bytes that are not JSON (the real port returns none at all): a stored row that
+        cannot be read."""
+        ...
+
+    def read_sides(self, directory: str) -> tuple[str, str]:
+        """Older and newer SHA-256 of the project already in ``directory``."""
+        ...
 
     def write_acquisition_sidecar(self, project_id: str, body: bytes) -> None:
         """Validate project/pair ownership and exclusively publish bounded acquisition evidence."""

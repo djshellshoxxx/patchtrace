@@ -174,11 +174,12 @@ def _saved_project(db: sqlite3.Connection) -> ProjectFacts | None:
 
 
 def _row_meta(db: sqlite3.Connection) -> tuple:
-    """What decides whether a loaded view is still the stored state, without reading a single body."""
+    """What decides whether a loaded view is still the stored state, without reading a single body. Text comes as bytes:
+    SQLite fails the whole query for one text that is no UTF-8."""
     if not _has_table(db):
         return ()
-    return tuple(db.execute('SELECT id, body_sha256, stale, project_id FROM enrichment_entries WHERE kind=? '
-                            'ORDER BY id', (KIND,)).fetchall())
+    return tuple(db.execute('SELECT CAST(id AS BLOB), CAST(body_sha256 AS BLOB), stale, CAST(project_id AS BLOB) '
+                            'FROM enrichment_entries WHERE kind=? ORDER BY id', (KIND,)).fetchall())
 
 
 def _check_key(project_key: object) -> str:

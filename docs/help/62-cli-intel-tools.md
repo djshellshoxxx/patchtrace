@@ -14,6 +14,8 @@ patchtrace intel-tools pairs ...   # capa capability changes per matched functio
 - `delta` and `pairs` read stored results and never start a tool.
 - `delta` and `pairs` read the unchanged function pairs from the raw output that the analysis kept. When that output is missing, or belongs to other files, the notes in the result say so, and differences in those functions stay unknown or unplaced.
 
+`pairs --hypothesis CVE-ID` adds context from a stored advisory (`patchtrace intelligence import` or `fetch` first). It is an unproven hypothesis: it does not change the rows, and it does not check whether the advisory applies to your files.
+
 A tool that is installed has not thereby produced evidence for your project. Check that the run completed and that its settings match on both sides. A failed or missing run is unknown, not a negative result. See [evidence and engines](../guide/12-evidence-and-engines.md) and [Capabilities](26-capabilities-panel.md).
 
 Sources: `src/patchtrace/intelligence/tools/cli.py`, top-level `patchtrace --help`.

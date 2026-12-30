@@ -169,11 +169,12 @@ class ProjectService:
             raise
 
     @classmethod
-    def open(cls, root: Path, *, maintenance: bool = True) -> ProjectService:
-        """`maintenance=False` for read-only readers (series): skips the H8 legacy raw cleanup."""
+    def open(cls, root: Path, *, maintenance: bool = True, recover_interrupted: bool = True) -> ProjectService:
+        """`maintenance=False` for read-only readers (series): skips the H8 legacy raw cleanup.
+        `recover_interrupted=False` also leaves a saved unfinished run as it is, so opening saves nothing."""
         store = ProjectStore(root)
         try:
-            service = cls(store.root, store.load(), store)
+            service = cls(store.root, store.load(recover_interrupted=recover_interrupted), store)
             if maintenance:  # SPEC-07h H8: journalled, verified, best effort; an interrupt still ends the open
                 from .raw_cleanup import cleanup_legacy_raw_duplicates
                 cleanup_legacy_raw_duplicates(service.root, service.project)

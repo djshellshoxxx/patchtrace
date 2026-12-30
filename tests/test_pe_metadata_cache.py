@@ -378,7 +378,7 @@ def test_exact_entry_never_materializes_a_row_that_grows_past_budget(service, mo
 
         def fetchone(self):
             row = self.cursor.fetchone()
-            observed.append(None if row is None else len(row[10].encode()))
+            observed.append(None if row is None else len(row[10]))
             return row
 
     class ChangingConnection:
@@ -386,7 +386,7 @@ def test_exact_entry_never_materializes_a_row_that_grows_past_budget(service, mo
             return getattr(real, name)
 
         def execute(self, sql, values=()):
-            if sql.startswith('SELECT id,kind,project_id'):
+            if 'LENGTH(CAST(body AS BLOB)) <= ?' in sql:  # the read of the row itself
                 with real:
                     real.execute('UPDATE enrichment_entries SET body=? WHERE id=?', ('x' * (limit + 1), entry.id))
                 return ObservedCursor(real.execute(sql, values))

@@ -52,6 +52,9 @@ class RealProjectPort:
         finally:
             service.close()
 
+    def check_room(self, directory, rows):
+        pass
+
     def put_row(self, project_id, kind, key, body):
         service = ProjectService.open(self.directory, maintenance=False)
         try:
