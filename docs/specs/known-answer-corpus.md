@@ -394,10 +394,11 @@ each label document in the shard store and never less than `--timeout`. A non-po
 An evaluation that exceeds its budget still ends as `timeout`, reaches the shard and merge exit status, credits no
 metrics, and its reason names the number of pairs. No report field or contract version changes.
 
-The merged engine row and the CI table show it (2026-12-30): for each shard whose `evaluate:<engine>` case is
-`timeout`, `failed` or `blocked` and left no report, `merge` adds a row (`failed` with one failure, or `blocked`)
-with the case reason, so the engine is not `ok`, and `ci_summary` counts that shard's labelled pairs as attempted
-and as failed or blocked.
+The merged engine row and the CI table show it (2026-12-30): an `evaluate:<engine>` case that ends without a report
+the shard can take (too large, unreadable, outside the scratch store) is recorded as `failed`. For each shard whose
+`evaluate:<engine>` case left no report, `merge` adds a row (`blocked` when the case is `blocked` or `skipped`, else
+`failed` with one failure) with the case reason, so the engine is not `ok`, and `ci_summary` counts that shard's
+labelled pairs as attempted and as failed or blocked.
 
 `run-shard --time-limit` bounds all commands of the shard together; without it there is no such bound. A command gets the
 smaller of its own budget and the time that is left, and its reason says when the shard limit cut it. With no time left a
