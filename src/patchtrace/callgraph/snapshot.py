@@ -20,6 +20,7 @@ MAX_CLAIMS = 250_000  # GL-01
 # 4: nor does one that only the raw pairs show; a hub is one function, and such a name is never only noise
 ALGO = 'callgraph/4'
 SIDES: tuple[Side, ...] = ('older', 'newer')
+UNATTRIBUTED = 'call claims were not attributed: the name of the caller is ambiguous.'
 
 
 class GhidriffListSource:
@@ -61,6 +62,7 @@ class SideGraph:
     listed: frozenset[int]  # nodes whose own call lists are stored
     index: dict[str, int]  # node id -> position
     by_label: dict[str, tuple[int, ...]]  # sanitized label -> positions
+    unfollowed: int = 0  # functions with stored lists whose name is ambiguous, so that no list belongs to one node
 
 
 @dataclass(frozen=True)
@@ -122,15 +124,16 @@ class _Builder:
         self.edges.setdefault((caller, callee), set()).add(claim.support)
 
     def finish(self, listed_labels: Iterable[str]) -> SideGraph:
-        listed = {self.node(label) for label in listed_labels}
-        listed = {p for p in listed if self.nodes[p].kind != 'ambiguous'}
+        positions = [self.node(label) for label in listed_labels]
+        listed = {p for p in positions if self.nodes[p].kind != 'ambiguous'}
         by_label: dict[str, list[int]] = {}
         for position, node in enumerate(self.nodes):
             by_label.setdefault(node.label, []).append(position)
         return SideGraph(
             tuple(self.nodes), tuple(self.raw), build_csr(len(self.nodes), self.edges),
             {edge: frozenset(support) for edge, support in self.edges.items()}, frozenset(listed),
-            dict(self.index), {label: tuple(positions) for label, positions in by_label.items()})
+            dict(self.index), {label: tuple(found) for label, found in by_label.items()},
+            sum(self.nodes[p].kind == 'ambiguous' for p in positions))
 
 
 def build_snapshot(data: ProjectInput, source: CallSource | None = None,
@@ -163,7 +166,7 @@ def _limitations(data: ProjectInput, source: CallSource, graphs: dict[Side, Side
                  dropped: int) -> tuple[str, ...]:
     notes = ['Direct calls only: tail-call jumps and unresolved indirect calls are not listed.']
     if source.completeness == 'changed-set-lists':
-        counts = ' and '.join(f'{len(graphs[s].listed)} {s}' for s in SIDES)
+        counts = ' and '.join(f'{len(graphs[s].listed) + graphs[s].unfollowed} {s}' for s in SIDES)
         notes.append(f'Not found among the functions with stored call lists ({counts}); '
                      'a missing edge is unknown, not removed.')
     if data.raw.status != 'ok':
@@ -174,5 +177,5 @@ def _limitations(data: ProjectInput, source: CallSource, graphs: dict[Side, Side
     if truncated:
         notes.append(f'Call claims were capped at {MAX_CLAIMS:,}; the graph is incomplete.')
     if dropped:
-        notes.append(f'{dropped} call claims were not attributed: several functions can have the name of the caller.')
+        notes.append(f'{dropped} {UNATTRIBUTED}')
     return tuple(sanitize(n, 300) for n in notes)

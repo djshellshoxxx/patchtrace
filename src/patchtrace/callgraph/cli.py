@@ -63,7 +63,8 @@ def register(sub, common, handlers) -> None:
     paths.add_argument('--to', dest='target', required=True, metavar='API|FUNCTION')
     paths.add_argument('--side', choices=('older', 'newer'), default='newer')
     paths.add_argument('--max-paths', type=_int_range(1, MAX_PATHS), default=MAX_PATHS, metavar='N',
-                       help=f'list at most N paths, 1 to {MAX_PATHS} (default {MAX_PATHS}); the answer says when more exist')
+                       help=f'list at most N paths, 1 to {MAX_PATHS} (default {MAX_PATHS}); the '
+                            f'answer says when more of at most {MAX_PATH_LENGTH} calls exist')
     export = common(actions.add_parser('export', help='write one match neighbourhood as DOT or JSON'))
     export.add_argument('project', type=Path)
     export.add_argument('--match', required=True, metavar='ID')
@@ -139,7 +140,8 @@ def _focus_nodes(args, analysis, side: str) -> list[str]:
 
 
 def _neighbours(args, cancel) -> int:
-    from .query import neighbourhood
+    from .query import SHARED_CENTRE_NOTE, neighbourhood
+    from .snapshot import UNATTRIBUTED
     analysis = _analysis(args, cancel)
     sides = ('older', 'newer') if args.side == 'both' else (args.side,)
     views = []
@@ -157,6 +159,8 @@ def _neighbours(args, cancel) -> int:
     for view in views:
         names = {n.id: _name(n) for n in view.nodes}
         lines += [f'  {view.side}: {names[e.src]} -> {names[e.dst]}' for e in view.edges]
+    said = dict.fromkeys(note for view in views for note in view.limitations)
+    lines += [f'  {note}' for note in said if note == SHARED_CENTRE_NOTE or note.endswith(UNATTRIBUTED)]
     return _finish(args, any(v.truncated for v in views), {'views': _dump(views)}, [NOTE], '\n'.join(lines),
                  empty=edges == 0)
 

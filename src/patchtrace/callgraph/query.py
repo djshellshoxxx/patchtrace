@@ -16,7 +16,8 @@ DEFAULT_NODES, MAX_NODES = 100, 500
 DEFAULT_EDGES, MAX_EDGES = 250, 2_000
 NEIGHBOURS_PER_NODE = 64
 CAPPED_VIEW_NOTE = 'The view is capped; some nodes or edges may be omitted.'
-SHARED_CENTRE_NOTE = 'The name at the centre can mean several functions; a listed call can belong to any one.'
+SHARED_CENTRE_NOTE = ('The name at the centre is ambiguous. A call to it that is not tied to one function can belong to any '
+                      'function of that name, and calls from it are listed only when they are tied to one.')
 
 QueryDirection = Literal['out', 'in', 'both']
 
