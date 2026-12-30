@@ -14,6 +14,7 @@ from ..intelligence.contracts import Anchor, AnchorSet
 from ..intelligence.tools.common import secret_kind
 from .contracts import AnchorJoin, MatchKind, StringAnchorHit, StringChange, StringsDelta
 from .cues import ADVISORY_MIN_LENGTH
+from .delta import IN_WORD_NOTES
 from .limits import MAX_ANCHORS
 
 _KINDS = frozenset({'string', 'api', 'module', 'pdb', 'feature'})
@@ -60,7 +61,8 @@ def _texts(change: StringChange, older_texts: Mapping[str, str]) -> dict[str, st
     and without it nothing is claimed about the older build."""
     if change.status != 'edited':
         texts = {side: change.display for side in ('older', 'newer') if getattr(change, side) is not None}
-        if 'inside-longer' in change.reasons:  # the other build holds the text, at the end of a longer string
+        # the other build holds the text, at the end of a longer string; a longer name that ends in it does not count
+        if 'inside-longer' in change.reasons and IN_WORD_NOTES.isdisjoint(change.notes):
             texts = {'older': change.display, 'newer': change.display}
         return texts
     before = older_texts.get(change.edit.of, '') if change.edit else ''

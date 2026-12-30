@@ -14,7 +14,7 @@ Select a row to see its details. The row shows the function it links to, or *No 
 - **Open in hex** opens the string's bytes in the hex view.
 - **Copy escaped** copies the selected strings with escaped characters.
 
-A row lists at most 8 links; when a string is used by more functions the details say how many are not listed, and the function filter still includes them. **Not established** means the comparison cannot say that only one build has the string, for example because the other build holds the same text at the end of a longer string, or because a wide string differs only by a first letter that can belong to the text stored before it.
+A row lists at most 8 links; when a string is used by more functions the details say how many are not listed, and the function filter still includes them. **Not established** means the comparison cannot say that only one build has the string, for example because the other build holds the same text at the end of a longer string, or because a wide string differs only by a first letter that can belong to the text stored before it. A row can also keep its status and carry the reason *inside longer*: the other build holds one of its texts as the end of a longer string or word. The note on the row says which text.
 
 A string in a file is not proof that a function uses it, and an unlinked string is not proof that none does. Secret-looking text is handled as data. Copy only what you need.
 

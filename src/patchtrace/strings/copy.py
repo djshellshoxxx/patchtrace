@@ -118,7 +118,7 @@ _REASON_TEACH = {
                  'Skip it unless you are reading interface text.'),
     'api': ('The string names an API, path, key or address.',
             'Open the function that uses it and see what it does with the name.'),
-    'inside-longer': ('The other build holds this text as the end of a longer string, as a linker can store it.',
+    'inside-longer': ('A text of this row is also in the other build, as the end of a longer string there.',
                       'Open the function in both builds and check whether each one uses the text.'),
     'first-letter': ('The other build has a wide string that differs only by its first letter, which can be '
                      'the end of the text stored before it.',

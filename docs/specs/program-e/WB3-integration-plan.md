@@ -364,9 +364,12 @@ Native Windows screen-reader acceptance remains separate.
     edit pairing stand;
   - otherwise a tail with a space, or starting at a non-alphanumeric boundary, is `indeterminate`, and a tail
     that only ends a longer name (`GetValue` in `TlsGetValue`) keeps its one-sided claim.
-  A boundary tail or a held value has reason `inside-longer` and a note at every tier, the noise and resource
-  tiers included, so anchors count both builds. A function the analysis lists no record for (an unchanged one)
-  cannot be checked. A longer string beyond the 256-character display is not seen.
+  A boundary tail, a held value or a tail of a longer name has reason `inside-longer` and a note at every tier,
+  the noise and resource tiers included. The note of a tail of a longer name says "the end of a longer word", and
+  anchors do not count such a row for the other build; they count both builds for the other two. An edited row
+  keeps the reason of either half and says which text ("the older text of this edit" or "the newer") the other
+  build holds; anchors match each build's own text there. A function the analysis lists no record for (an
+  unchanged one) cannot be checked. A longer string beyond the 256-character display is not seen.
 - **Look-alikes and edits.** A difference of letter case alone is not a look-alike; it is an ordinary edit and
   pairs only inside a matched function. Two values that are both linked and share no matched function are
   never paired, look-alike or not. `%%` is not a format specifier.

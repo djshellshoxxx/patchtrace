@@ -34,6 +34,8 @@ from .regions import REGION_RESOURCE, region_for_rva
 from .table import CONFIDENCE, ENCODINGS, FLAG_SECRET, TYPES, StringRow, StringTable, shortened
 
 EMULATION_NOTE = 'Found by emulation only: emulation can miss strings, so absence is not evidence.'
+_IN_WORD = 'The {other} build holds this text as the end of a longer word.'
+IN_WORD_NOTES = frozenset(_IN_WORD.format(other=side) for side in ('older', 'newer'))  # anchors skip these rows
 _EMULATION = frozenset(TYPES.index(t) for t in EMULATION_TYPES)
 _STATIC = frozenset(TYPES.index(t) for t in ('static', 'language'))
 
@@ -49,6 +51,8 @@ class _Entry:
     relocated: bool = False
     edit_of: EditPair | None = None
     elsewhere: str | None = None  # `inside-longer` or `first-letter`: the other build may hold the text
+    in_word: bool = False  # `inside-longer`, and every longer text found only ends a longer name with it
+    held: tuple[tuple[Side, bool], ...] = ()  # edited rows: (half that the other build holds, in_word)
 
 
 def _group(table: StringTable, verdict: BasisVerdict) -> tuple[Groups, int]:
@@ -96,7 +100,11 @@ def _pair_edits(entries: Sequence[_Entry], links: LinkResult) -> tuple[dict[byte
     merged: dict[bytes, _Entry] = {}
     for pair in result.pairs:
         old, new = by_sha[pair.older], by_sha[pair.newer]
-        merged[pair.older] = merged[pair.newer] = _Entry(pair.newer, old.older, new.newer, 'edited', edit_of=pair)
+        halves: tuple[tuple[Side, _Entry], ...] = (('older', old), ('newer', new))
+        held = tuple((side, half.in_word) for side, half in halves if half.elsewhere)
+        merged[pair.older] = merged[pair.newer] = _Entry(
+            pair.newer, old.older, new.newer, 'edited', edit_of=pair, held=held,
+            elsewhere='inside-longer' if held else None)
     return merged, result.notes
 
 
@@ -155,7 +163,8 @@ def _mark_tails(entries: Sequence[_Entry], groups: Mapping[str, Groups], links: 
     """A one-sided static string that the other build holds as the end of a longer one (tail merging by the linker,
     which leaves no string of its own to find there). The other build's decompiled code decides when it can: it
     holds the text (not one-sided), or the functions that use it do not (the claim stands, and is noted). Without
-    that, a tail at a word boundary is not claimed for one side."""
+    that, a tail at a word boundary is not claimed for one side; one that only ends a longer name keeps its claim,
+    and is noted too."""
     needles: dict[tuple[str, int], dict[str, list[_Entry]]] = defaultdict(lambda: defaultdict(list))
     for entry in entries:
         if entry.status in _OTHER:
@@ -169,11 +178,13 @@ def _mark_tails(entries: Sequence[_Entry], groups: Mapping[str, Groups], links: 
                 side: Side = 'older' if entry.older else 'newer'
                 users = (link.function.match_id for link in links.complete((side, entry.sha)))
                 if code is not None and code.holds(encoding == _WIDE, entry.sha):
-                    entry.status, entry.elsewhere = 'indeterminate', 'inside-longer'
+                    entry.status, entry.elsewhere, entry.in_word = 'indeterminate', 'inside-longer', False
                 elif boundary:
-                    entry.elsewhere = 'inside-longer'
+                    entry.elsewhere, entry.in_word = 'inside-longer', False
                     if code is None or not code.shows_no_use(users, encoding == _WIDE, text):
                         entry.status = 'indeterminate'
+                elif entry.elsewhere is None:
+                    entry.elsewhere, entry.in_word = 'inside-longer', True
 
 
 def _mark_first_letters(entries: Sequence[_Entry], groups: Mapping[str, Groups], links: LinkResult,
@@ -218,11 +229,16 @@ def _mark_first_letters(entries: Sequence[_Entry], groups: Mapping[str, Groups],
 def _notes(entry: _Entry) -> list[str]:
     if entry.elsewhere is None:
         return []
+    if entry.edit_of:  # say only where the bytes are: the code check was made for a one-sided claim
+        return [f'The {"newer" if half == "older" else "older"} build holds the {half} text of this edit as the end '
+                f'of a longer {"word" if in_word else "string"}.' for half, in_word in entry.held]
     this, other = ('newer', 'older') if entry.newer else ('older', 'newer')
     unsure = f'so it is not established that only the {this} build has this text.'
     if entry.elsewhere == 'first-letter':
         return [f'A wide string in the {other} build differs from this one only by a first letter, which can be the '
                 f'end of the text stored before it, {unsure}']
+    if entry.in_word:
+        return [_IN_WORD.format(other=other)]
     held = f'The {other} build holds this text as the end of a longer string'
     if entry.status == 'indeterminate':
         return [f'{held}, {unsure}']

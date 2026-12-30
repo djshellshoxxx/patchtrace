@@ -535,3 +535,45 @@ def test_a_tail_stays_unclaimed_when_the_other_builds_code_is_not_complete(monke
     links = link_strings(both, pairing=pairing, functions=functions, ghidra_group=GROUP)
     change = only(compute_delta(both['older'], both['newer'], pairing=pairing, links=links), text)
     assert change.status == 'indeterminate'
+
+
+# ---- a held tail on an edited row and inside a longer word (review 3) ------------------------------------------
+
+def tail_anchor(result, value):
+    anchor = Anchor(anchor_id='a' * 64, kind='string', value=value, source='csaf-note', quality='explicit', label='x')
+    return attach_anchors(result, AnchorSet(cve='CVE-2026-0001', anchors=(anchor,))).anchors.hits
+
+
+@pytest.mark.parametrize('held, older, newer, note', [
+    ('older', 'access denied', 'login: access denied',
+     'The newer build holds the older text of this edit as the end of a longer string.'),
+    ('newer', 'login: access denied', 'access denied',
+     'The older build holds the newer text of this edit as the end of a longer string.')])
+def test_an_edited_row_keeps_the_reason_and_note_of_its_held_half(held, older, newer, note):
+    # the longer build still has the short text as a tail; the users' code shows only the longer one
+    texts = {'older': [older], 'newer': [newer]}
+    codes = {'older': {'login': [older]}, 'newer': {'login': [newer]}}
+    result, _ = linked_delta(texts['older'], texts['newer'], codes['older'], codes['newer'])
+    (change,) = result.changes
+    assert change.status == 'edited', held
+    assert 'inside-longer' in change.reasons and change.notes == (note,)
+
+
+@pytest.mark.parametrize('older, newer, holder, status', [
+    ('invalid', 'valid', 'older', 'only-newer'), ('valid', 'invalid', 'newer', 'only-older')])
+def test_a_tail_of_a_longer_word_keeps_its_claim_and_says_so(older, newer, holder, status):
+    result = compute_delta(table('older', [older]), table('newer', [newer]), pairing=project([], [])[1])
+    change = only(result, 'valid')
+    assert change.status == status and 'inside-longer' in change.reasons
+    assert change.notes == (f'The {holder} build holds this text as the end of a longer word.',)
+    # anchors still read each build's own text: a name ending is not a use of it (GetValue in TlsGetValue)
+    (hit,) = [h for h in tail_anchor(result, 'valid') if h.string_id == change.value_sha256]
+    assert (hit.presence_older, hit.presence_newer) == (status == 'only-older', status == 'only-newer')
+
+
+def test_an_edit_whose_older_text_only_ends_a_longer_word_says_word():
+    result, _ = linked_delta(['validate_request'], ['validate_requests', 'invalidate_request'], {'f': ['validate_request']},
+                             {'f': ['validate_requests']})
+    change = only(result, 'validate_requests')
+    assert change.status == 'edited' and 'inside-longer' in change.reasons
+    assert change.notes == ('The newer build holds the older text of this edit as the end of a longer word.',)
