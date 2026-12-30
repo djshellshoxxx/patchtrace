@@ -343,18 +343,20 @@ Twice as many directly behind a name are a separator and the first backslash of 
 **A line break in escaped text** (2026-12-30). In JSON or in a string literal a line break is `\n`, and only the text around it can
 tell its backslash from a separator. One rule decides. The start of a path is looked for in a copy of the text in which the escape of
 a line break, of a tab or of a mark is blank and the code of a letter is a letter. The copy counts only when every backslash of the
-place reads as in a text that was escaped as often. Else each backslash there can be a separator. Where a path ends, the text itself
-says, by the rules above. The places are:
+place reads as in a text that was escaped as often: once, twice or three times, the most that fits. Else each backslash there can be a
+separator and each `\n`, `\r` or `\t` a line break. Where a path ends, the text itself says, by the rules above. The places are:
 
 - what stands behind the root of a registry key, an object name or an account name, up to the end of the key match, in both
-  profiles. The backslashes directly behind the root tell how often the text was escaped, up to three times;
+  profiles. The key can be escaped more often than the text around it (`'HKLM\\\\A'\n/srv/Ann Lee/x`: `repr` wrote the key, JSON the text);
+- a web address that held a credential, up to its end, in both profiles;
 - in `local`, in the search that reads the credential values too, the line behind an escape that would be the start of a path. The
   backslashes of that escape tell how often.
 
 So a line break alone starts no path there, and what stands behind it reads as at the start of a line. `HKLM\\A\\\nthe and/or check`,
 `HKLM\\A\n$items\nThe read/write check`, `HKLM\\A\n/GS\nThe read/write check` and `HKLM\\A\nHKLM\\B\r\nhttps://h/x` stay, and
-`password='x'.\nCheck the read/write access` loses only the value. `HKLM\\A\n-I/srv/Ann Lee/x` and, escaped twice,
-`HKLM\\\\A\\n\\\\\\\\nas01\\\\Ann Lee\\\\x` lose the path, and so does `password='x'\notes\Ann Lee\x`, because `\A` is no escape.
+`password='x'.\nCheck the read/write access` loses only the value. `HKLM\\A\n-I/srv/Ann Lee/x`, `HKLM\A\n/srv/Ann Lee/x` and, escaped
+twice, `HKLM\\\\A\\n\\\\\\\\nas01\\\\Ann Lee\\\\x` lose the path, and so does `password='x'\notes\Ann Lee\x`, because `\A` is no
+escape. In the copy `\\` is one separator, so `local` keeps a relative name (`HKLM\\A\ntests\\test_x.py`), as it does in plain text.
 
 **Time** (2026-12-30). The rules of A-7 and A-8 take time in proportion to the length of a text, whatever it holds. The hostile
 texts of `tests/test_report_paths.py` and `tests/test_report_credentials.py` check it: at most 3 s for 128 KiB with credentials
@@ -380,21 +382,26 @@ at every hit, breaks this rule.
   be lost: in `local` and in v1 up to the last separator, in `share` to the end of the line, and more often in text that was
   escaped twice or more. An escaped quote reads as a separator in the same way. Some examples, not a complete list:
   `HKLM\\A\nC:\nThe read/write check` leaves `HKLM\\A\n[PATH REDACTED] check`, `$items\nThe read/write check` leaves `[PATH REDACTED] check`,
-  `\"see C:\\a.dll is gone\"` leaves nothing of `is gone`, `NT AUTHORITY\\SYSTEM` loses its second name, and `share` takes the rest
-  of `No module named 'foo'\nThe next line`.
+  `\"see C:\\a.dll is gone\"` leaves nothing of `is gone`, the `\\` of a name reads as the start of a server where no key reaches it
+  (`see tests\\test_x.py` and `NT AUTHORITY\\SYSTEM` lose the second name), and `share` takes the rest of
+  `No module named 'foo'\nThe next line`.
 - **Paths that can stay visible**, in both profiles where nothing else is said. By class, with examples:
-  - *Directly behind an escape*, where no key (and in `local` no hidden value) in front tells how often the text was escaped: a path
-    that starts with a single `/`, `~user/`, `$HOME/`, a switch or a percent code (`\n/srv/Ann Lee/x`, `HKLM\\Foo now\n/srv/Ann Lee/x`).
-    Behind a key or a value some stay as well (`HKLM\\A\x0a/srv/Ann Lee/x`, `password='x'\n$HOME/Ann Lee/x`).
+  - *Directly behind an escape*, where none of the places above reaches: a path that starts with `/`, `//`, `~user/` or a percent
+    code, and in `local` also `$HOME/` or a switch (`\n/srv/Ann Lee/x`, `HKLM\\Foo now\n/srv/Ann Lee/x`, in `share` also
+    `password='x'\n/srv/Ann Lee/x`). Behind a key or a value some stay as well (`HKLM\\A\x0a/srv/Ann Lee/x`,
+    `HKLM\A\n-I/srv/Ann Lee/x`, in `local` `password='x'\n$HOME/Ann Lee/x`).
   - *Names that read as escapes*: each folder of the path starts with the letter of one (`HKLM\\Foo=%TEMP%\new\net.txt`, in `local`
-    also `password='x'\new\net.txt`), or a path that is not escaped stands behind a line break that is
-    (`HKLM\n\\nas01\Ann Lee\x`, `HKLM\n.\Ann Lee\x`).
+    also `password='x'\new\net.txt`), or the path is joined to a run of byte escapes (`\x41\x42/srv/Ann Lee/x`).
   - *Parts of a key*: what stands directly behind a separator of a key and is none of the roots that count there
-    (`HKLM\-I/srv/Ann Lee/x`, `HKLM\..\Ann Lee\x`), a switch behind a `=` (`HKCU\...\Run\x=-I/srv/Ann Lee/x`, but not
-    `...\x=--out=/srv/Ann Lee/x`), and in `share` a relative path that is joined to a key (`HKCU\...\Run\x=Contoso\y.dll`).
+    (`HKLM\-I/srv/Ann Lee/x`, `HKLM\..\Ann Lee\x`), or directly behind a name of it (`HKLM\A/srv/Ann Lee/x`), a switch that is joined to
+    a key (`HKCU\...\Run\x=-I/srv/Ann Lee/x`, but not `...\x=--out=/srv/Ann Lee/x`), and in `share` a relative path that is joined to
+    one (`HKCU\...\Run\x=Contoso\y.dll`).
+  - *Behind a web address that held a credential*: the address is one word, so a path in it or joined to it can lose only its
+    first word (`https://bob:x@h/x;/srv/Ann Lee/x` leaves `Lee/x`).
   - *Several literals*: a folder name in quotes, or a path beside it, when the quotes and the separators were escaped by different
     literals or three times and more, and any path behind a line break in text that was escaped more than three times.
-  - *No start that counts*: a path on a drive without a separator and without a `\` (`C:name/name`).
+  - *No start that counts*: a path on a drive without a separator and without a `\` (`C:name/name`), and one on a host whose first
+    folder has a space or a bracket (`bob@nas:Ann Lee/x`).
 - Quotes around the first part of a path hide its start: `"$HOME"/"Contoso Ltd"/x` and `"%APPDATA%"\Contoso Ltd\x` stay in both
   profiles, because the same `/` stands between two quoted words. An escaped quote directly behind the `/` that starts a path
   (`/\"Contoso Ltd\"/x`) hides it too. A letter directly behind a name in quotes
@@ -409,7 +416,7 @@ The row "Local paths" of the readable report states the rule of its profile. `in
 in `share`, because it can name a private host. Code, assembly and evidence text keep their paths (7.3), and so does
 advisory text, which quotes a vendor. An address that held a credential is written as `[CREDENTIAL URL REDACTED]`; what follows
 one of a file or a host (`ssh:`, `smb:`) is treated like the path it is, so no later word of its folder stays. A web address
-(`https:`) ends at its first space, and what stands behind that is read as any other text.
+(`https:`) ends at its first space or, in escaped text, at a line break, and what stands behind that is read as any other text.
 
 A correction record inside `annotations[].text` is redacted field by field, so it stays valid JSON.
 
