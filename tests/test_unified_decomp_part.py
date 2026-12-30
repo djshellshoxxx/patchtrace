@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 from test_unified_wire_compute import probe, run
 
+from patchtrace.backend import BackendConfig
 from patchtrace.unified import pipeline, store
 from patchtrace.unified.extract.decomp import DecompRecord, part_lines
 from patchtrace.unified.limits import DEFAULT_LIMITS
@@ -123,8 +124,8 @@ def test_optional_part_cleanup_failure_refuses_publication(tmp_path, monkeypatch
 
 def fake_request(tmp_path):
     plan = SimpleNamespace(run_id='r1', older_sha256='a' * 64, newer_sha256='b' * 64)
-    return SimpleNamespace(root=tmp_path, plan=plan, backend=object(), gzf_recorded={}, total_ram_bytes=None,
-                           artifacts={side: tmp_path / f'{side}.dll' for side in SIDES})
+    return SimpleNamespace(root=tmp_path, plan=plan, backend=BackendConfig('/python', '/ghidra'), gzf_recorded={},
+                           total_ram_bytes=None, artifacts={side: tmp_path / f'{side}.dll' for side in SIDES})
 
 
 def test_decompile_returns_every_record_of_the_sides_that_ran(tmp_path, monkeypatch):
