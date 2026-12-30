@@ -19,6 +19,7 @@ from unified_facts_builder import function
 from unified_s0_fixtures import make_project
 from unified_wire_support import new_functions, old_functions, place, place_pair
 
+from patchtrace.gui.pair_text import align_pair
 from patchtrace.unified import pair_text, pipeline, store
 from patchtrace.unified.contracts import SideRef
 from patchtrace.unified.pair_text import DECOMPILED, DISASSEMBLY, RowCodeSource
@@ -223,6 +224,37 @@ def test_a_call_that_reaches_another_function_at_the_same_address_is_marked(publ
     assert [d.cls for d in facts_of(vm, 'stay').deltas] == ['callee']
     channel = source(vm, row_named(vm, 'stay')).disassembly
     assert marked(channel.pair) == [[('CALL 0x180001a00 ; swap_a', 'CALL 0x180001a00 ; swap_b')]] and channel.notes == ()
+
+
+OLD_LEA, NEW_LEA = ('LEA RCX,[0x180000f00] ; "value too long"', 'LEA RCX,[0x180000f00] ; "value rejected"')
+BESIDE = {      # what stands around the LEA whose string changed: (older items, newer items, rows of the one hunk)
+    'inserted-before': (([], []), ([('xor_rr', 'EDX', 'EDX')], []), [('', 'XOR EDX,EDX'), (OLD_LEA, NEW_LEA)]),
+    'inserted-after': (([], []), ([], [('xor_rr', 'EDX', 'EDX')]), [(OLD_LEA, NEW_LEA), ('', 'XOR EDX,EDX')]),
+    'removed-before': (([('push', 'RSI'), ('push', 'RDI')], []), ([], []),
+                       [('PUSH RSI', ''), ('PUSH RDI', ''), (OLD_LEA, NEW_LEA)]),
+    'both-sides': (([('push', 'RSI')], []), ([], [('xor_rr', 'EDX', 'EDX')]),
+                   [('PUSH RSI', ''), (OLD_LEA, NEW_LEA), ('', 'XOR EDX,EDX')])}
+
+
+@pytest.mark.parametrize(('old', 'new', 'rows'), BESIDE.values(), ids=BESIDE)
+def test_a_changed_pair_stands_on_one_row_beside_an_insertion_or_a_removal(publish, old, new, rows):
+    """One change to walk to, and in it the two strings of one delta stand side by side."""
+    build = lambda around, text: [('mov_ri', 'EAX', 1), *around[0], ('lea_g', 'RCX', 0xf00, text), *around[1],  # noqa: E731
+                                  ('call', 0x1300), ('ret',)]
+    vm, source = publish(build(old, 'value too long'), build(new, 'value rejected'))
+    pair = source(vm, row_named(vm, 'stay')).disassembly.pair
+    assert marked(pair) == [rows]
+    assert [h.operation for h in pair.hunks] == ['replace']
+
+
+def test_a_changed_callee_stands_on_one_row_beside_an_insertion(publish):
+    a, b = [('mov_ri', 'EAX', 0x31), ('add_ri', 'EAX', 7), ('ret',)], [('mov_ri', 'EDX', 0x52), ('sub_ri', 'EDX', 8), ('ret',)]
+    vm, source = publish([('mov_ri', 'EAX', 1), ('call', 0x1a00), ('ret',)],
+                         [('mov_ri', 'EAX', 1), ('push', 'RSI'), ('call', 0x1a00), ('ret',)],
+                         old_more=(function(0x1a00, a, name='swap_a'), function(0x1a40, b, name='swap_b')),
+                         new_more=(function(0x1a00, b, name='swap_b'), function(0x1a40, a, name='swap_a')))
+    pair = source(vm, row_named(vm, 'stay')).disassembly.pair
+    assert marked(pair) == [[('', 'PUSH RSI'), ('CALL 0x180001a00 ; swap_a', 'CALL 0x180001a00 ; swap_b')]]
 
 
 def test_a_branch_that_reaches_other_code_at_the_same_address_is_marked_and_explained(publish):
@@ -517,6 +549,27 @@ def test_every_line_is_in_one_opcode_and_only_equal_lines_are_unmarked(data):
     assert all(old[i] == new[j] for i, j in kept)
     assert kept >= {(i, j) for i, j in anchors if old[i] == new[j] and i not in changed[0] and j not in changed[1]}
     assert not {(i, j) for i, j in kept & set(anchors) if i in changed[0] or j in changed[1]}
+
+
+@given(st.data())
+def test_both_lines_of_a_pair_stand_on_one_row_and_changes_that_touch_are_one(data):
+    lines = st.lists(st.sampled_from('abn'), max_size=12)
+    old, new = data.draw(lines), data.draw(lines)
+    pairs = data.draw(st.lists(st.tuples(st.integers(0, 11), st.integers(0, 11)), unique_by=lambda p: p[0], max_size=8))
+    anchors = pair_text.increasing_chain(sorted((i, j) for i, j in pairs if i < len(old) and j < len(new)))
+    changed = data.draw(st.sets(st.integers(0, 11))), data.draw(st.sets(st.integers(0, 11)))
+    pair = pair_text.joined(align_pair(old, new, pair_text.ir_opcodes(old, new, anchors, changed)))
+    assert len(pair.older_map) == len(old) and len(pair.newer_map) == len(new)
+    assert [pair.older_map[i] for i, _ in anchors] == [pair.newer_map[j] for _, j in anchors]
+    in_hunk = {k for h in pair.hunks for k in range(h.start, h.start + h.length)}
+    assert all(a.start + a.length < b.start for a, b in zip(pair.hunks, pair.hunks[1:], strict=False))
+    assert in_hunk >= {pair.older_map[i] for i, j in anchors if old[i] != new[j] or i in changed[0] or j in changed[1]}
+    assert not in_hunk & {pair.older_map[i] for i, j in anchors
+                          if old[i] == new[j] and i not in changed[0] and j not in changed[1]}
+    for hunk in pair.hunks:         # the operation says which sides have lines in it
+        rows = range(hunk.start, hunk.start + hunk.length)
+        sides = bool(set(rows) & set(pair.older_map)), bool(set(rows) & set(pair.newer_map))
+        assert hunk.operation == {(True, True): 'replace', (True, False): 'delete', (False, True): 'insert'}[sides]
 
 
 def test_code_source_cache_reloads_after_same_result_id_gains_a_decompile_part(world):

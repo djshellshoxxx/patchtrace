@@ -135,16 +135,18 @@ def increasing_chain(pairs: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return chain[::-1]
 
 
-def _merged(opcodes: list[tuple[str, int, int, int, int]]) -> list[tuple[str, int, int, int, int]]:
-    """Neighbouring changed regions become one hunk (an `equal` region ends it)."""
-    out: list[tuple[str, int, int, int, int]] = []
-    for operation, a, b, c, d in opcodes:
-        if out and operation != 'equal' and out[-1][0] != 'equal':
-            _, a0, _, c0, _ = out.pop()
-            a, c = a0, c0
-            operation = 'replace' if b > a and d > c else 'delete' if b > a else 'insert'
-        out.append((operation, a, b, c, d))
-    return out
+def joined(pair: PairText) -> PairText:
+    """Changed rows that follow each other are one change to walk to. Only the hunks are joined: a gap and a pair beside
+    it keep their own rows, so the two lines of a pair stay side by side."""
+    hunks: list[PairHunk] = []
+    for hunk in pair.hunks:
+        last = hunks[-1] if hunks else None
+        if last is not None and last.start + last.length == hunk.start:
+            operation = hunk.operation if hunk.operation == last.operation else 'replace'
+            hunks[-1] = PairHunk(last.start, last.length + hunk.length, operation)
+        else:
+            hunks.append(hunk)
+    return replace(pair, hunks=tuple(hunks))
 
 
 def _region(i: int, j: int, i_end: int, j_end: int) -> tuple[str, int, int, int, int] | None:
@@ -183,7 +185,7 @@ def ir_opcodes(old: Sequence[str], new: Sequence[str], anchors: Sequence[tuple[i
             same = old[ai] == new[aj] and ai not in changed[0] and aj not in changed[1]
             ops.append(('equal' if same else 'replace', ai, ai + 1, aj, aj + 1))
         i, j = ai + 1, aj + 1
-    return _merged(ops)
+    return ops
 
 
 def _line_of(view: FnView, delta: Delta, rva: int, text: str | None) -> int | None:
@@ -482,7 +484,7 @@ class RowCodeSource:
                 return align_pair(older.lines, newer.lines, [('replace', 0, len(older.lines), 0, len(newer.lines))])
             anchors = [(k, k) for k in range(min(len(older.keys), len(newer.keys)))]
         if old is None or new is None:
-            return align_pair(older.lines, newer.lines, ir_opcodes(older.keys, newer.keys, anchors))
+            return joined(align_pair(older.lines, newer.lines, ir_opcodes(older.keys, newer.keys, anchors)))
         said, strings = zip(*(_listed(view, facts.deltas if facts is not None else ()) for view in (old, new)),
                             strict=True)
         names = _string_names(old, new, (pair for pair in anchors if pair[0] < older.count and pair[1] < newer.count), strings)
@@ -497,8 +499,8 @@ class RowCodeSource:
             notes.append(SAME_TEXT.format(count=silent))
         if facts is not None and facts.deltas_omitted:
             notes.append(OMITTED.format(count=facts.deltas_omitted))
-        return align_pair(shown[0].lines, shown[1].lines,
-                          ir_opcodes(shown[0].keys, shown[1].keys, anchors, tuple(changed), tuple(padding)))
+        return joined(align_pair(shown[0].lines, shown[1].lines,
+                                 ir_opcodes(shown[0].keys, shown[1].keys, anchors, tuple(changed), tuple(padding))))
 
     @staticmethod
     def _anchors(old: FnView | None, new: FnView | None, notes: list[str]) -> list[tuple[int, int]] | None:
