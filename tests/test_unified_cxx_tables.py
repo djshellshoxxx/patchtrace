@@ -656,7 +656,7 @@ def test_the_versions_moved_so_that_stored_results_are_computed_again():
     from patchtrace.unified.extract import INGEST_REVISION
     from patchtrace.unified.registry import CHANNEL_VERSIONS, PROOF_VERSIONS
     assert INGEST_REVISION >= 10 and dict(CHANNEL_VERSIONS)['eh-eq'] == 3
-    assert dict(PROOF_VERSIONS) == {'COS-ADDR/1': 4, 'COS-LAYOUT/1': 5, 'COS-PSEUDO/1': 5, 'UNCH/1': 4}
+    assert dict(PROOF_VERSIONS) == {'COS-ADDR/1': 5, 'COS-LAYOUT/1': 6, 'COS-PSEUDO/1': 6, 'UNCH/1': 5}
 
 
 @pytest.mark.parametrize('header,readable', [(0x20, True), (0x22, False), (0x24, False), (0xa0, False)],
