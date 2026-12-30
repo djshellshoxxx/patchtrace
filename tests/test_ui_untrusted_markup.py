@@ -16,17 +16,21 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QAbstractListModel, QModelIndex, Qt
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAccessible, QAction
 from PySide6.QtGui import Qt as GuiQt
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QTabWidget, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QTabWidget, QToolBar, QWidget
 from qt_support import join_gui_threads, settings  # noqa: F401
 
 import patchtrace
 from patchtrace import sample, ui
 from patchtrace.evidence import build_context
+from patchtrace.gui.qt.labels import PlainLabel
 from patchtrace.gui.qt.table import VirtualTableModel
 from patchtrace.gui.table_spec import ColumnSpec, PreparedTable
-from patchtrace.gui.tips import escaped_tip, literal_tip, safe_tip
+from patchtrace.gui.tips import apply_text_tip, escaped_tip, literal_tip, safe_tip, what_line
+from patchtrace.kbcorrelation.inventory_qt import InventoryDialog
+from patchtrace.kbcorrelation.investigation_qt import InvestigationDialog
+from patchtrace.search.qt_saved import NameDialog
 from patchtrace.service import ProjectService
 from patchtrace.ui import MainWindow
 
@@ -47,6 +51,11 @@ def rendered(tip: str) -> str:
 def assert_inert(text: str, where: str) -> None:
     if GuiQt.mightBeRichText(text):
         assert set(re.findall(r'<[^>]*>', text)) <= OUR_TAGS, f'{where}: rendered as markup: {text!r}'
+
+
+def spoken(widget: QWidget) -> str:
+    """What assistive technology gets as the description: the tooltip when the widget has no description."""
+    return QAccessible.queryAccessibleInterface(widget).text(QAccessible.Text.Description)
 
 
 # ---- the rule ----------------------------------------------------------------------------------------------
@@ -77,6 +86,34 @@ def test_a_safe_tip_passes_what_is_already_escaped(tip):
                                  '<p style="background:url(//h/x.png)">x</p>', '<p>a<br/>b</p>', '&lt;b&gt;'])
 def test_a_safe_tip_escapes_what_a_column_forgot_to_escape(tip):
     assert rendered(safe_tip(tip)) == tip
+
+
+@pytest.mark.parametrize('wrap', [False, True])
+def test_a_text_tip_gives_the_reader_of_a_screen_plain_text(qapp, wrap):
+    label = QLabel('x')
+    apply_text_tip(label, HOSTILE + '\nsecond\u202e', wrap=wrap)
+    assert rendered(label.toolTip()).startswith(HOSTILE) and rendered(label.whatsThis()).startswith(HOSTILE)
+    assert spoken(label) == HOSTILE + ' second'
+    apply_text_tip(label, 'one ' * 100, wrap=wrap)  # the tooltip has the whole text, the description one short line
+    assert 'one ' * 100 in label.toolTip() and len(spoken(label)) == 160 and spoken(label).endswith('...')
+    apply_text_tip(label, 'What: a\nWhy: b', description='a', wrap=wrap)
+    assert spoken(label) == 'a'
+    apply_text_tip(label, '')
+    assert (label.toolTip(), label.whatsThis(), spoken(label)) == ('', '', '')
+
+
+def test_the_description_of_an_elided_label_is_plain_and_follows_its_text(qtbot):
+    label = PlainLabel()
+    qtbot.addWidget(label)
+    label.resize(120, 24)
+    label.setText(HOSTILE)
+    label.show()
+    assert label.text() != HOSTILE and rendered(label.toolTip()) == HOSTILE and spoken(label) == HOSTILE
+    label.resize(3000, 24)
+    assert (label.text(), label.toolTip(), label.accessibleDescription()) == (HOSTILE, '', '')
+    label.setAccessibleDescription('mine')
+    label.resize(120, 24)
+    assert rendered(label.toolTip()) == HOSTILE and spoken(label) == 'mine'
 
 
 # ---- every table description -------------------------------------------------------------------------------
@@ -170,6 +207,30 @@ def bare_sinks(path: Path) -> list[str]:
 
 def test_every_tooltip_in_the_source_goes_through_the_escaping_rule():
     assert [sink for path in sorted(SRC.rglob('*.py')) for sink in bare_sinks(path)] == []
+
+
+# An item or an action has no description to fall back on; these controls have the one of their registry entry.
+DESCRIBED = {'item', 'action', 'goto', 'run_button', 'lineEdit'}
+OWN_RULE = {'gui/tips.py', 'gui/qt/labels.py'}
+
+
+def receiver(call: ast.Call) -> str:
+    target = call.func.value
+    return target.slice.value if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) \
+        else called(target)
+
+
+def test_a_widget_gets_a_text_as_tooltip_only_together_with_a_plain_description():
+    """Else the tooltip, markup included, is what a screen reader reads (accessibility-baseline.md R-N5)."""
+    found = []
+    for path in sorted(SRC.rglob('*.py')):
+        name = path.relative_to(SRC).as_posix()
+        source = path.read_text(encoding='utf-8')
+        if name in OWN_RULE or 'setToolTip' not in source:
+            continue
+        found += [f'{name}:{node.lineno}' for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)
+                  and called(node) == 'setToolTip' and receiver(node) not in DESCRIBED]
+    assert found == []
 
 
 # ---- every view of the window ------------------------------------------------------------------------------
@@ -266,6 +327,10 @@ def hostile_views(window) -> set[str]:
 def walk(root: QWidget) -> int:
     """Check every sink of `root`; the number of tooltips that show the markup as text."""
     shown = 0
+    for widget in [root, *root.findChildren(QWidget)]:
+        description = spoken(widget)
+        assert '<p' not in description and '<br>' not in description and '&lt;h1' not in description, (
+            f'{type(widget).__name__}:{widget.objectName()}: read out with markup: {description!r}')
     for where, text in sinks(root):
         assert_inert(text or '', where)
         shown += html.escape(MARK) in (text or '')
@@ -299,6 +364,20 @@ def test_no_view_of_the_window_renders_hostile_text(qtbot, hostile_window, tmp_p
         walk(window)
 
 
+def test_the_match_label_and_the_toolbar_are_described_in_one_plain_line(qtbot, hostile_window):
+    window = hostile_window
+    assert spoken(window.match_label) == 'exact SequenceMatcher'
+    bar = window.findChild(QToolBar)
+    for action in bar.actions():
+        text = spoken(bar.widgetForAction(action))
+        assert text == (what_line(action.objectName()) if action.objectName() else action.text())
+    assert spoken(bar.widgetForAction(window.run_action)).startswith('Run an external Ghidriff/Ghidra')
+    window.mode.setCurrentIndex(3)  # raw bytes: the caption of the page takes the place of the old description
+    qtbot.waitUntil(lambda: 'original on-disk bytes' in window.match_label.text(), timeout=20000)
+    assert spoken(window.match_label).startswith('OLDER: ') and len(spoken(window.match_label)) <= 160
+    assert 'NEWER: ' in window.match_label.whatsThis()
+
+
 def test_no_dialog_renders_hostile_text(qtbot, hostile_window, settings, tmp_path, monkeypatch):
     window = hostile_window
     monkeypatch.setattr(ui, 'discover_local_runtimes',
@@ -310,7 +389,9 @@ def test_no_dialog_renders_hostile_text(qtbot, hostile_window, settings, tmp_pat
                    ui.SetupDialog(settings, None, tmp_path / 'p2'),
                    ui.ContextDialog(context, settings, window),
                    ui.CorrectMatchDialog(window.project, match, window),
-                   ui.ExportDialog(window.project, window.service.root, [], window)):
+                   ui.ExportDialog(window.project, window.service.root, [], window),
+                   InventoryDialog(workspace=tmp_path / 'kb'), InvestigationDialog(workspace=tmp_path / 'kb'),
+                   NameDialog(window)):
         qtbot.addWidget(dialog)
         for label in dialog.findChildren(QLabel):
             if label.textFormat() == Qt.TextFormat.PlainText:

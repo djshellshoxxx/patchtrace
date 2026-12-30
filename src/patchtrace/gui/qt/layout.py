@@ -13,6 +13,8 @@ import re
 from PySide6.QtCore import QByteArray, QSettings
 from PySide6.QtWidgets import QMainWindow, QToolBar
 
+from ..tips import what_line
+
 LAYOUT_SCHEMA = 1
 MAX_STATE_BYTES = 64 * 1024
 LAYOUT_CODE = 'PT-GUI-LAYOUT'
@@ -29,6 +31,17 @@ def name_window_parts(window: QMainWindow) -> None:
         if not bar.objectName():
             slug = re.sub(r'[^a-z0-9]+', '_', bar.windowTitle().lower()).strip('_') or str(index)
             bar.setObjectName(f'toolbar.{slug}')
+
+
+def describe_toolbar_buttons(window: QMainWindow) -> None:
+    """A button of a toolbar has only the tooltip of its action, which a screen reader would read out with the
+    markup. It gets the What line as description (SPEC-45 R-N5), as `apply_tip` gives it to every other control."""
+    from ...tooltips import REGISTRY
+    for bar in window.findChildren(QToolBar):
+        for action in bar.actions():
+            button = bar.widgetForAction(action)
+            if button is not None and action.objectName() in REGISTRY:
+                button.setAccessibleDescription(what_line(action.objectName()))
 
 
 def _blob(value: object) -> bytes | None:

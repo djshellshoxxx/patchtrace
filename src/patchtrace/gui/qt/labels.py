@@ -10,14 +10,15 @@ from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import QLabel, QPlainTextEdit, QSizePolicy, QWidget
 
 from ..text import LABEL_LIMIT, VIEW_LIMIT, sanitize_text
-from ..tips import escaped_tip
+from ..tips import escaped_tip, plain_line
 
 _SELECTABLE = Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
 
 
 class PlainLabel(QLabel):
     """A label whose text is data. Single line labels middle-elide to their width and show the full text, escaped,
-    as a tooltip; ``wrap=True`` labels wrap instead. Selectable only when asked; ``multiline=True`` keeps line breaks."""
+    as a tooltip and, unless it has another one, plain as accessible description; ``wrap=True`` labels wrap instead.
+    Selectable only when asked; ``multiline=True`` keeps line breaks."""
 
     def __init__(self, text: str = '', parent: QWidget | None = None, *, limit: int = LABEL_LIMIT, elide: bool = True,
                  wrap: bool = False, selectable: bool = False, multiline: bool = False) -> None:
@@ -27,6 +28,7 @@ class PlainLabel(QLabel):
         self._elide = elide and not wrap
         self._full = ''
         self._auto_tip = False
+        self._auto_description = ''
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setOpenExternalLinks(False)
         self.setWordWrap(wrap)
@@ -70,6 +72,9 @@ class PlainLabel(QLabel):
         elif self._auto_tip:  # never clear a tooltip that someone else set
             self.setToolTip('')
             self._auto_tip = False
+        if self.accessibleDescription() == self._auto_description:  # else someone gave it a description
+            self._auto_description = plain_line(self._full) if shown != self._full else ''
+            self.setAccessibleDescription(self._auto_description)
 
 
 class SafeTextView(QPlainTextEdit):

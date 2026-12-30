@@ -14,6 +14,7 @@ from collections.abc import Mapping
 
 from .access_names import NAMES, popup_name
 from .registry import DESCRIPTION_LIMIT, TIPS_CODE
+from .text import sanitize_text
 
 GUI_TIP_IDS = ('gui.state_retry', 'gui.state_copy', 'gui.state_setup', 'gui.state_refresh', 'gui.notice',
                'gui.notice_details', 'gui.notice_dismiss', 'gui.notice_text', 'gui.palette', 'gui.palette_list', 'gui.reset_layout',
@@ -194,6 +195,20 @@ def apply_tip(target: object, tip_id: str, *, accessible: str = 'what', name: st
         target.setObjectName(name or tip_id)
     if hasattr(target, 'setAccessibleIdentifier'):
         target.setAccessibleIdentifier(name or tip_id)
+
+
+def apply_text_tip(target: object, text: str, *, description: str | None = None, wrap: bool = False) -> None:
+    """Give a widget a tooltip without a registry entry; the text may be data. Assistive technology gets the tooltip
+    of a widget that has no accessible description, markup included, so the description is set in the same step:
+    `description`, else the text, as one plain line. What's-this keeps the whole text. `wrap` breaks long lines."""
+    target.setToolTip(escaped_tip(text) if wrap else literal_tip(text))
+    target.setWhatsThis(literal_tip(text))
+    target.setAccessibleDescription(plain_line(text if description is None else description))
+
+
+def plain_line(text: str) -> str:
+    """Text that may be data as an accessible description: one plain line of bounded length."""
+    return sanitize_text(text, DESCRIPTION_LIMIT)
 
 
 def _name_control(target: object, tip_id: str) -> None:
