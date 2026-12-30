@@ -211,9 +211,23 @@ def answers(ask) -> int:
 def test_functions_that_share_a_table_count_for_what_they_take_from_it(monkeypatch):
     """A form 3 table is read once, and each of its functions gets the list of all handlers or targets."""
     monkeypatch.setattr(cxxeh, 'MAX_WORK', 1 << 19)
-    handlers = Table(actions=[(-1, 0)], tries=[(0, 0, 0, [Catch(0x3000)] * 16_000)] * 4, ranges=[(FUNCTION, 0)])
+    handlers = Table(actions=[(-1, 0)], tries=[(0, 0, 0, [Catch(0x3000)] * 16_000)] * 4,
+                     ranges=[(FUNCTION, 0)])
     memory = Memory({INFO: form3(INFO, handlers)})
     assert 1 <= answers(lambda: memory.tables.catches(INFO, [(FUNCTION, FUNCTION + 8)], FUNCTION)) < 10
     cleanups = Table(actions=[(-1, 0x3000 + 4 * n) for n in range(cxxeh.MAX_LISTED)], ranges=[(FUNCTION, 0)])
     memory = Memory({INFO: form3(INFO, cleanups)})
     assert 400 < answers(memory.describe) < 600
+
+
+def test_a_damaged_table_costs_its_functions_one_reading():
+    """A function with 500 handlers and one wrong byte in its table took the whole limit of the image, which
+    left the functions behind it without a comparison."""
+    bad = Table(actions=[(-1, 0)] * 16_000 + [(16_001, 0)], ranges=[(FUNCTION, 0)])  # after a missing state
+    good = Table(actions=[(-1, 0x3000)], ranges=[(FUNCTION, 0)])
+    memory = Memory({INFO: form3(INFO, bad), INFO << 4: form3(INFO << 4, good)})
+    for _ in range(1000):
+        with pytest.raises(Unread) as error:
+            memory.describe()
+        assert error.value.reason == 'damaged'
+    assert memory.describe(INFO << 4)['targets'] == [0x3000]

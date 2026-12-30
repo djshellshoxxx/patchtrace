@@ -211,7 +211,10 @@ class CxxTables:
         if magic is None:
             raise Unread('unknown')
         if struct.unpack('<I', magic)[0] in MAGIC_NUMBERS:
-            return self._form3(rva)
+            found = self._form3(rva)
+            if isinstance(found, str):
+                raise Unread(found)
+            return found
         if rva % 4 or self._executable(rva) is not False:
             raise Unread('unknown')
         try:
@@ -235,10 +238,14 @@ class CxxTables:
             raise Unread('damaged')
         return list(struct.iter_unpack(layout, data))
 
-    def _shared(self, rva: int) -> tuple[_Info, _Shape]:
+    def _shared(self, rva: int) -> tuple[_Info, _Shape] | str:
+        """The table, or the reason why it was not read: that is remembered too, for the other handlers."""
         self._table = MAX_TABLE
-        info = self._read_form3(rva)
-        return info, self._shape(info)
+        try:
+            info = self._read_form3(rva)
+            return info, self._shape(info)
+        except Unread as error:
+            return error.reason
 
     def _read_form3(self, rva: int) -> _Info:
         head = self._read(rva, 28)
