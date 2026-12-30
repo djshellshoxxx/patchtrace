@@ -173,7 +173,8 @@ PASSES: tuple[PassSpec, ...] = (
 # alone is no evidence about that caller. `getB` -> `getA` was paired from the retargeted call and then proved
 # the call unchanged. Look-alike pairs are judged by the votes of others only, and a refuted one maps nothing.
 # datamap 5 (2026-12-25): no matched caller of an unproven look-alike pair judges it, pairs that hang on one
-# row vote with that row, a tie among the callers decides nothing, and different imports or strings refute a pair.
+# row vote with that row, different imports or strings refute a pair, and an unproven pair that a caller, a
+# reader of the same data or the functions beside it contradict proves nothing for anybody.
 # arbiter 4 (2026-12-24, A-29): a function that the ladder keeps in a group has the hint
 # `ladder-group:<kind>`, not `one-sided-by:pt-ladder`: the ladder saw possible partners or a possible host.
 CHANNEL_VERSIONS: tuple[tuple[str, int], ...] = (

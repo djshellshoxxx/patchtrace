@@ -9,11 +9,13 @@ different content).
 Function targets are mapped by (i) a `matched` row of tier A or M (`pairs`; not a look-alike pair that is
 no evidence for the row under judgment, see `undecided`), (ii) two imports with the same key,
 (iii) two thunks whose targets are mapped, (iv) two bodies with equal `h0` that sit at the same RVA or are the
-consensus of the call operands of other matched pairs. Data targets are mapped by (a) two defined strings with
+consensus of the call operands of other matched pairs, unless a look-alike pair of one of them is not known to
+be right. Data targets are mapped by (a) two defined strings with
 equal SHA-256, unique per side, (b) the bidirectional consensus of the data operands of OTHER matched pairs
-with equal `h1`, (c) a region shift: a single-use datum between neighbours that moved by the same displacement
-within one section, (d) the PE header region, which does not shift. A consensus that points elsewhere is a
-`conflict`: the patched function of a swapped global is a dissenter, the innocent ones keep their mapping.
+with equal `h1`, unless look-alikes without a vote contradict it (`_contradicted`), (c) a region shift: a
+single-use datum between neighbours that moved by the same displacement within one section, (d) the PE header
+region, which does not shift. A consensus that points elsewhere is a `conflict`: the patched function of a
+swapped global is a dissenter, the innocent ones keep their mapping.
 Identical artifacts (X vs X) map every address to itself.
 
 Consensus (A-30, p15, and the review amendments of 05 s2.7 rules 3 and 4(b)). The raw consensus of a datum is the
@@ -55,6 +57,7 @@ from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
 from .fnview import FnView
 
 MAPPED, UNMAPPED, CONFLICT, STRING = 'mapped', 'unmapped', 'conflict', 'string'
+DENIED = 'denied'            # while look-alike pairs are checked: more readers of the datum say otherwise
 KIND_THUNK = 1
 MAX_THUNK_DEPTH = 4
 MAX_SAME_CODE_ROUNDS = 8     # look-alike pairs proven through look-alike callees, one call level per round
@@ -139,6 +142,38 @@ class _Votes:
         return value if count >= 2 and count * 2 > total else None
 
 
+class _Layout:
+    """How far the code moved, by address: the distance of every (older, newer) function of `moves`, per image
+    (None: the pairs disagree, or the function at this address of both images is `unsure`)."""
+
+    def __init__(self, moves: Set[Voter], unsure: Set[int] = frozenset()):
+        self._sides: list[tuple[list[int], list[int | None]]] = []
+        for side in (0, 1):
+            found: dict[int, int | None] = {}
+            for move in moves:
+                distance = move[1] - move[0]
+                found[move[side]] = distance if found.get(move[side], distance) == distance else None
+            found.update(dict.fromkeys(unsure))
+            rvas = sorted(found)
+            self._sides.append((rvas, [found[rva] for rva in rvas]))
+
+    def beside(self, *spans: tuple[int, int]) -> list[int | None]:
+        """How far the nearest functions below and above `spans` moved, one span per image: at most four."""
+        return [moved[at] for (rvas, moved), (low, high) in zip(self._sides, spans, strict=True)
+                for at in (bisect_left(rvas, low) - 1, bisect_right(rvas, high)) if 0 <= at < len(rvas)]
+
+    def enclose(self, *spans: tuple[int, int]) -> bool:
+        """Some function stands below its span in one of the images, and some function above."""
+        ends = [(rvas[0] < low, high < rvas[-1])
+                for (rvas, _), (low, high) in zip(self._sides, spans, strict=True) if rvas]
+        return any(below for below, _ in ends) and any(above for _, above in ends)
+
+    def contradicts(self, t: int, u: int) -> bool:
+        """The functions beside the pair (t, u) all moved farther than it did, or all less far."""
+        known = [moved for moved in self.beside((t, t), (u, u)) if moved is not None]
+        return bool(known) and not min(known) <= u - t <= max(known)
+
+
 class TargetMap:
     def __init__(self, older: IrReader, newer: IrReader, pairs: Iterable[tuple[int, int]], *,
                  older_sections: Sequence[Section] = (), newer_sections: Sequence[Section] = (),
@@ -156,10 +191,13 @@ class TargetMap:
         self._refuted: set[Voter] = set()                       # look-alike pairs that are evidence for nobody
         self._top: dict[Voter, Voter] = {}                      # look-alike pair -> the row that it hangs on
         self._hanging: dict[Voter, list[Voter]] = {}
-        self._balance: Counter[Voter] = Counter()               # callers that agree - that contradict
-        self._disputed: set[Voter] = set()                      # not proven, the callers are at a tie
+        self._proven: set[Voter] = set()                        # the same code with the same references
         self._different: set[Voter] = set()                     # they refer to different things
-        self._outvoted: set[Voter] = set()                      # more callers contradict than agree
+        self._disputed: set[Voter] = set()                      # a caller or the layout contradicts them
+        self._borne: set[Voter] = set()                         # most callers and the layout agree with them
+        self._denied: set[Voter] = set()                        # a reader of the same data contradicts them
+        self._overruled: set[Voter] = set()                     # refuted only by what they refer to
+        self._same_code_cache: dict[Voter, bool] = {}
         self._followers: dict[Voter, set[Voter]] = {}           # look-alike pair -> its matched callers
         self._names_cache: dict[tuple[str, int], dict[tuple[int, int], str]] = {}
         self._bodies: dict[str, dict[int, list[int]]] = {}
@@ -175,13 +213,14 @@ class TargetMap:
             self.limits_hit.add('datamap-cap')
         if self._derived:
             self._check_look_alikes()
-        doubtful = self._refuted | self._resting.keys() | self._disputed
+        doubtful = self._refuted | self._resting.keys() | self._denied | self._disputed - self._proven
         self._doubtful = frozenset(o for o, _ in doubtful), frozenset(n for _, n in doubtful)
 
-    def _use(self, votes: _Votes, silent: Set[Voter] = frozenset()) -> None:
-        """Judge on `votes` from here on, a table without the votes of `silent`. All per-datum caches belong to
-        one state of one table."""
-        self._votes, self._silent = votes, silent
+    def _use(self, votes: _Votes, silent: Set[Voter] = frozenset(), dissent: _Votes | None = None) -> None:
+        """Judge on `votes` from here on, a table without the votes of `silent`; those in `dissent` support
+        nothing but still contradict (`_contradicted`). All per-datum caches belong to one state of one
+        table."""
+        self._votes, self._silent, self._dissent = votes, silent, dissent
         self._consensus_cache: dict[tuple, int | None] = {}
         self._blocked_cache: dict[tuple, bool] = {}
         self._filtered_cache: dict[tuple, tuple[int, frozenset[int]]] = {}
@@ -209,26 +248,67 @@ class TargetMap:
         return out
 
     def _weigh_callers(self, calls: Mapping[Voter, set[Voter]]) -> None:
-        """What the matched callers say about each look-alike pair, except its only anchor. More of them agree
-        than contradict: the pair no longer rests on its anchor alone. More contradict than agree: it is refuted.
-        `calls`: the aligned call targets of matched pairs with equal `h1`; a look-alike pair has no say, and a
-        call that switched between two functions which both kept their bytes and address refutes neither."""
+        """Who contradicts a look-alike pair. `calls`: the aligned call targets of matched pairs with equal
+        `h1`. One of these is enough for a dispute, and then the pair proves nothing:
+        * a matched caller went from or to one of the two functions only. If the caller is a look-alike pair
+          itself, neither of the two pairs is known;
+        * the pair moved otherwise than the functions beside it: either than the independent ones and those
+          that all callers say stayed, or than all functions of which the callers say anything. Next to the
+          end of the images, where nothing is known on one side, only the former counts, and only if one of
+          the two addresses kept its bytes.
+        A disputed pair still shows a changed call when more callers agree with it than contradict it (a
+        look-alike pair or the only anchor does not count) and it moved exactly as far as an independent pair
+        beside it. A call that switched between two functions which both stand where they stood changed for
+        certain: it contradicts neither of them. That one caller alone says that a function beside them stayed
+        does not count where the independent functions moved: the caller may have switched too. When calls
+        switched both ways between the two and none stayed, the two may as well have changed places with all
+        that they refer to: then both pairs are disputed."""
+        if not self._derived:
+            return
+        self.budget.tick(8 * len(self.pair_old))
         by_old = {pair[0]: pair for pair in self._derived}
         by_new = {pair[1]: pair for pair in self._derived}
-        balance: Counter[Voter] = Counter()
+        independent = {pair for pair in self.pair_old.items() if pair not in self._derived}
+        said = Counter(pair for voter, targets in calls.items() if voter not in self._derived
+                       for pair in targets if self._same_h1(*pair))
+        stayed = {t for t, u in said if t == u}
+        alone = {rva for rva in stayed if said[(rva, rva)] == 1}
+        stayed -= {rva for pair in said if pair[0] != pair[1] for rva in pair}
+        layout, landmarks = _Layout(independent), _Layout(independent | {(rva, rva) for rva in stayed})
+        everything = _Layout(independent | said.keys(),
+                             {rva for rva in alone if set(layout.beside((rva, rva), (rva, rva))) - {0}})
+        agree: Counter[Voter] = Counter()
+        against: Counter[Voter] = Counter()
+        switched: set[Voter] = set()
         for voter, targets in calls.items():
             for t, u in targets:
                 if (t, u) in self._derived and (t, u) != voter:
                     self._followers.setdefault((t, u), set()).add(voter)
-                if voter in self._derived or t != u and self._in_place(t) and self._in_place(u):
+                contradicted = {by_old.get(t), by_new.get(u)} - {None, (t, u)}
+                if contradicted and voter in self._derived:
+                    self._disputed.add(voter)
+                span = min(t, u), max(t, u)
+                if (t != u and self._in_place(t) and self._in_place(u)
+                        and set(everything.beside(span, span)) <= {0}):
+                    switched.add((t, u))
                     continue
-                for pair in {by_old.get(t), by_new.get(u)} - {None}:
-                    if self._derived[pair] != voter:
-                        balance[pair] += 1 if pair == (t, u) else -1
-        self._resting = {pair: anchor for pair, anchor in self._resting.items() if balance[pair] <= 0}
-        self._refuted = {pair for pair, count in balance.items() if count < 0}
-        self._outvoted = set(self._refuted)
-        self._balance = balance
+                against.update(contradicted)
+                if (t, u) in self._derived and voter not in self._derived and voter != self._derived[(t, u)]:
+                    agree[(t, u)] += 1
+        for t, u in switched:
+            if (u, t) in switched and (t, t) not in said and (u, u) not in said:
+                self._disputed |= {by_old.get(t), by_new.get(u)} - {None}
+        for pair in self._derived:
+            t, u = pair
+            if (against[pair]
+                    or landmarks.contradicts(t, u) and (landmarks.enclose((t, t), (u, u))
+                                                        or self._in_place(t) or self._in_place(u))
+                    or everything.contradicts(t, u) and everything.enclose((t, t), (u, u))):
+                self._disputed.add(pair)
+            if agree[pair] > against[pair] and u - t in layout.beside((t, t), (u, u)):
+                self._borne.add(pair)
+            if agree[pair]:
+                self._resting.pop(pair, None)
 
     def _in_place(self, rva: int) -> bool:
         """The same bytes at this address on both sides."""
@@ -243,25 +323,31 @@ class TargetMap:
         who have no part in it: neither the look-alike pairs that are not proven yet nor any matched function
         that calls them has a vote, or a changed function that calls a look-alike would prove the pair, and
         the pair the function. References to other look-alike pairs count once those are proven (in rounds, so
-        the result depends on no order). A pair that more callers contradict than support stays refuted unless
-        two of these judges prove it (`_others_agree`). A refuted pair has no vote about anything afterwards,
-        and nothing that rests on it alone is left standing."""
-        everything, judges = self._votes, None
-        proven: set[Voter] = set()
+        the result depends on no order). A disputed pair needs two of these judges (`_others_agree`). A
+        refuted pair supports nothing afterwards, and nothing that rests on it alone is left standing. But a
+        judge may be the changed function: a pair that is not disputed, or that the callers and the layout
+        support all the same, still contradicts them (`_contradicted`), here and after it was refuted. And one
+        judge is enough to deny a pair when no other one confirms it: it is not known, but keeps its vote."""
+        everything, judges, proven = self._votes, None, self._proven
+        rejected = self._disputed - self._borne
 
         def unproven() -> set[Voter]:
             left = self._derived.keys() - proven
             return left | {self._resting[pair] for pair in left if pair in self._resting}
 
-        def found_with(votes: _Votes, silent: set[Voter]) -> dict[Voter, set[str]]:
-            self._use(votes, silent)
-            left = sorted(self._derived.keys() - proven)
-            return {pair: self._reference_states(*pair, proven) for pair in left}
+        def only(pairs: Set[Voter]) -> _Votes:
+            return everything.without(everything.of.keys() - pairs)
 
-        self.budget.tick(2 * len(everything.of))
+        def found_with(votes: _Votes, silent: set[Voter]) -> dict[Voter, set[str]]:
+            self._use(votes, silent, only(self._derived.keys() - proven - rejected))
+            left = sorted(self._derived.keys() - proven)
+            return {pair: self._reference_states(*pair) for pair in left}
+
+        self.budget.tick(2 * (1 + MAX_SAME_CODE_ROUNDS) * len(everything.of))
         silent = unproven()
-        self._different = {pair for pair, found in found_with(everything.without(silent), silent).items()
-                           if CONFLICT in found}
+        states = found_with(everything.without(silent), silent)
+        self._different = {pair for pair, found in states.items() if CONFLICT in found}
+        denied = {pair for pair, found in states.items() if DENIED in found}
         for _ in range(MAX_SAME_CODE_ROUNDS):
             silent, before = unproven().union(*map(self._callers_of, self._derived.keys() - proven)), silent
             if judges is None:
@@ -276,14 +362,32 @@ class TargetMap:
             if not same and not other:
                 break
             proven |= same
-        self._refuted |= self._outvoted - proven
-        self._resting = {pair: anchor for pair, anchor in self._resting.items() if pair not in proven}
-        while fallen := {pair for pair, row in self._resting.items() if row in self._refuted} - self._refuted:
-            self._refuted |= fallen                              # nothing is left that supports them
-        left = self._derived.keys() - proven - self._refuted
-        self._disputed = {pair for pair in left if pair in self._balance and self._balance[pair] == 0}
-        self._hang_on(left)
-        self._use(everything.without(self._refuted) if self._refuted else everything, self._refuted)
+        self._refuted |= rejected - proven
+        self._denied = denied - self._refuted - proven
+        self._overruled = self._refuted - rejected
+        self._find_support()
+        self._hang_on(self._derived.keys() - proven - self._refuted)
+        self._use(everything.without(self._refuted) if self._refuted else everything, self._refuted,
+                  only(self._overruled) if self._overruled else None)
+
+    def _find_support(self) -> None:
+        """What is left to support a pair that the ladder read off one call: that row and the other matched
+        callers, but no look-alike pair that is not known to be right. With nothing left the pair is refuted;
+        a last row is no evidence for itself (`_no_evidence`)."""
+        read = {pair: {anchor, *(row for row in self._callers_of(pair) if row not in self._derived)}
+                for pair, anchor in self._derived.items() if anchor is not None and pair not in self._proven}
+        self.budget.tick(sum(map(len, read.values())))
+        resting_on: dict[Voter, list[Voter]] = {}
+        for pair in read:
+            resting_on.setdefault(self._derived[pair], []).append(pair)
+        check = list(read)
+        while check:
+            pair = check.pop()
+            if pair not in self._refuted and all(map(self._not_known, read[pair])):
+                self._refuted.add(pair)
+                check += resting_on.get(pair, ())
+        left = {pair: {row for row in rows if not self._not_known(row)} for pair, rows in read.items()}
+        self._resting = {pair: min(rows) for pair, rows in left.items() if len(rows) == 1}
 
     def _callers_of(self, pair: Voter) -> Set[Voter]:
         return self._followers.get(pair, frozenset())
@@ -292,7 +396,8 @@ class TargetMap:
         """A look-alike pair that is not proven and that one row alone calls, directly or through other such
         pairs, says nothing that this row did not say: the ladder read the pair off that call. It hangs on the
         row, and the row counts as one voter with everything that hangs on it (`_own_partners`)."""
-        callers = {pair: {self._resting.get(pair), *self._callers_of(pair)} - {None} for pair in pairs}
+        callers = {pair: {self._resting.get(pair), *self._callers_of(pair)} - self._refuted - {None}
+                   for pair in pairs}
         top: dict[Voter, Voter] = {}
         for _ in range(MAX_SAME_CODE_ROUNDS):
             self.budget.tick(sum(map(len, callers.values())))
@@ -310,7 +415,7 @@ class TargetMap:
         for pair, row in top.items():
             self._hanging.setdefault(row, []).append(pair)
 
-    def _reference_states(self, t: int, u: int, proven: Set[Voter]) -> set[str]:
+    def _reference_states(self, t: int, u: int) -> set[str]:
         old, new = self.older.functions, self.newer.functions
         fo, fn = self._function('older', t), self._function('newer', u)
         refs_old, refs_new = self.older.refs(fo), self.newer.refs(fn)
@@ -324,9 +429,9 @@ class TargetMap:
             return {CONFLICT}
         size = old.get('size', fo) or 0
         pairs = zip(refs_old, refs_new, strict=True)
-        return {self._reference_state(t, u, size, a, b, proven) for a, b in pairs}
+        return {self._reference_state(t, u, size, a, b) for a, b in pairs}
 
-    def _reference_state(self, t: int, u: int, size: int, a: RefRow, b: RefRow, proven: Set[Voter]) -> str:
+    def _reference_state(self, t: int, u: int, size: int, a: RefRow, b: RefRow) -> str:
         if a.kind == 'stack':
             return MAPPED                                        # no address: the masked body compares it
         if a.kind == 'import':
@@ -336,14 +441,37 @@ class TargetMap:
         if a.kind == 'data':
             shas = self._string_at('older', t, a), self._string_at('newer', u, b)
             state = self.data_state(a.target, b.target, (t, u), shas)
+            if state == UNMAPPED and self._denied_by_readers(a.target, b.target):
+                return DENIED
             return UNMAPPED if state == STRING else state        # two texts, or one that was edited
         if 0 <= a.target - t < size and a.target - t == b.target - u:
             return MAPPED                                        # the same place inside both functions
         if (a.target, b.target) in self._different:
             return CONFLICT                                      # they call two different functions
-        return self.function_state(a.target, b.target, (t, u), proven=proven)
+        return self.function_state(a.target, b.target, (t, u), checking=True)
 
     # What a look-alike calls or prints by name says which one it is, without any address or vote.
+
+    def _same_code(self, t: int, u: int) -> bool:
+        """Two copies of the same code with the same references: a call of either does the same."""
+        if (t, u) not in self._same_code_cache:
+            self._same_code_cache[(t, u)] = self._same_h1(t, u) and self._reference_states(t, u) <= {MAPPED}
+        return self._same_code_cache[(t, u)]
+
+    def _denied_by_readers(self, t: int, u: int) -> bool:
+        """More of the voters pair one of the two data with another one than pair t with u."""
+        old, new = self._partners('o', 'data', t), self._partners('n', 'data', u)
+        return max(sum(old.values()), sum(new.values())) > 2 * old.get(u, 0)
+
+    def _contradicted(self, t: int, u: int, voter: Voter | None) -> bool:
+        """The look-alikes without a vote that pair t or u with another datum (`_use`) are not fewer than the
+        voters other than `voter` that pair t with u, or one of them reads the same address on both sides."""
+        if self._dissent is None:
+            return False
+        old = {x: count for x, count in self._dissent.by_old['data'].get(t, {}).items() if x != u}
+        new = {x: count for x, count in self._dissent.by_new['data'].get(u, {}).items() if x != t}
+        others = self._votes.count.get(('data', t, u), 0) - (('data', t, u) in self._votes.of.get(voter, ()))
+        return t in old or u in new or max(sum(old.values()), sum(new.values())) >= max(others, 1)
 
     def _names(self, side: str, fid: int) -> dict[tuple[int, int], str]:
         """The import keys and string hashes that a function refers to, by operand (a string by
@@ -392,10 +520,11 @@ class TargetMap:
 
     def undecided(self, t: int, u: int, voter: Voter | None) -> bool:
         """Whether t became u is unknown to `voter`, neither equal nor changed: their matched pair is no evidence
-        for it, or they are look-alikes and the pair of one of them is refuted; and no other rule decides."""
+        for it, or they are look-alikes and the pair of one of them is refuted or denied; and no other rule
+        decides."""
         if not self._no_evidence((t, u), voter):
             pairs = {(t, self.pair_old.get(t)), (self.pair_new.get(u), u)}
-            if not pairs & self._refuted or not self._same_h1(t, u):
+            if not any(map(self._says_nothing, pairs)) or not self._same_h1(t, u):
                 return False
         return self.function_state(t, u, voter) == UNMAPPED
 
@@ -412,23 +541,21 @@ class TargetMap:
         h1 = self.older.functions.get('h1', fo)
         return h1 is not None and h1 == self.newer.functions.get('h1', fn)
 
-    def _no_evidence(self, pair: Voter, voter: Voter | None, proven: Set[Voter] | None = None) -> bool:
-        """With `proven` (while look-alike pairs are being checked) every look-alike pair outside it is no
-        evidence."""
-        if proven is not None:
-            return self._unproven(pair, proven)
-        return self._is_refuted(pair, voter) or voter is not None and self._resting.get(pair) == voter
+    def _no_evidence(self, pair: Voter, voter: Voter | None, checking: bool = False) -> bool:
+        """Nobody may rely on the pair, or not `voter`: it is the only one that the pair rests on."""
+        return self._not_known(pair, checking) or (
+            voter is not None and pair not in self._proven and self._resting.get(pair) == voter)
 
-    def _is_refuted(self, pair: Voter, voter: Voter | None) -> bool:
-        """Refuted for everybody, or for this row: it calls the pair, and the other callers do not bear it out
-        (as many contradict as agree, the row included), so its own call would decide. Its only anchor is
-        judged by `_resting`."""
-        if pair in self._refuted:
-            return True
-        return pair in self._disputed and voter in self._callers_of(pair) and voter != self._derived[pair]
+    def _not_known(self, pair: Voter, checking: bool = False) -> bool:
+        """Two look-alikes of which nothing proves that they are the same function, and somebody contradicts
+        it. While look-alike pairs are being checked (`checking`), every one that is not proven yet."""
+        if checking:
+            return pair in self._derived and pair not in self._proven
+        return self._says_nothing(pair) or pair in self._disputed and pair not in self._proven
 
-    def _unproven(self, pair: Voter, proven: Set[Voter] | None) -> bool:
-        return proven is not None and pair in self._derived and pair not in proven
+    def _says_nothing(self, pair: Voter) -> bool:
+        """Not known, and a call of only one of the two is not known to be a change either."""
+        return pair in self._refuted or pair in self._denied
 
     # --- votes -----------------------------------------------------------------------------------------------------------
 
@@ -561,8 +688,8 @@ class TargetMap:
         others_y = count - own.get(y, 0)
         others_total = total - sum(votes for p, votes in own.items() if p == y or p not in ignored)
         # Its own vote counts toward the floor: a silent voter has none in the table and needs one other
-        # voter, but a pair that its callers contradict needs two.
-        floor = 1 if voter in self._silent and voter not in self._outvoted else 2
+        # voter, but a disputed pair needs two.
+        floor = 1 if voter in self._silent and voter not in self._disputed else 2
         return count >= floor and others_y >= 1 and others_y * 2 > others_total and not self._blocked(side, cls, x, y)
 
     def _bidirectional(self, cls: str, t: int, u: int, voter: Voter | None = None) -> bool:
@@ -599,13 +726,12 @@ class TargetMap:
         return None if fid is None else (self.older if side == 'older' else self.newer).functions.get('h0', fid)
 
     def function_state(self, t: int | None, u: int | None, voter: Voter | None = None, _depth: int = 0,
-                       proven: Set[Voter] | None = None) -> str:
+                       checking: bool = False) -> str:
         if t is None or u is None:
             return UNMAPPED                                      # an unresolved target is no evidence either way
         if self.identical:
             return MAPPED if t == u else CONFLICT
-        own = self._no_evidence((t, u), voter, proven)
-        if self.pair_old.get(t) == u and not own:
+        if self.pair_old.get(t) == u and not self._no_evidence((t, u), voter, checking):
             return MAPPED
         key_old, key_new = self.import_key('older', t), self.import_key('newer', u)
         if key_old is not None and key_new is not None:
@@ -615,16 +741,20 @@ class TargetMap:
         target_new = self.thunk_target('newer', u) if key_new is None else None
         if (target_old is not None or target_new is not None) and _depth < MAX_THUNK_DEPTH:
             state = self.function_state(t if target_old is None else target_old, u if target_new is None else target_new,
-                                        voter, _depth + 1, proven)
+                                        voter, _depth + 1, checking)
             if state != UNMAPPED:
                 return state
         rivals = {(t, self.pair_old.get(t, u)), (self.pair_new.get(u, t), u)} - {(t, u)}
-        if any(pair not in self._refuted and not self._unproven(pair, proven) for pair in rivals):
+        if not all(self._not_known(pair, True) if checking else self._says_nothing(pair) for pair in rivals):
+            if not checking and self._same_code(t, u):
+                return UNMAPPED                                  # another copy of the same function
             return CONFLICT                                      # a matched row pairs one of them with another function
         if key_old is not None or key_new is not None:
             return UNMAPPED                                      # an import against a function: no evidence
+        if rivals or self._not_known((t, u), checking):
+            return UNMAPPED                                      # which look-alike is meant is not known
         h0 = self._h0('older', t)
-        if h0 is not None and h0 == self._h0('newer', u) and not self._is_refuted((t, u), voter):
+        if h0 is not None and h0 == self._h0('newer', u):
             if t == u:
                 return MAPPED
             if self._bidirectional('fn', t, u, voter):
@@ -725,7 +855,11 @@ class TargetMap:
             return MAPPED                                        # the PE header region does not shift
         cons_old, cons_new = self._consensus('o', 'data', t), self._consensus('n', 'data', u)
         if (cons_old is not None and cons_old != u) or (cons_new is not None and cons_new != t):
+            if t == u and voter in self._overruled:
+                return UNMAPPED                                  # it reads the same address as before
             return CONFLICT                                      # r is a dissenter of the full-table consensus
+        if self._contradicted(t, u, voter):
+            return UNMAPPED                                      # who switched is not known
         if self._bidirectional('data', t, u, voter):
             return MAPPED                                        # the other functions agree, nothing competes
         if cons_old is None and cons_new is None and self._region_shift(t, u, voter):
