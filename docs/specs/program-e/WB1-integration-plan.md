@@ -46,6 +46,15 @@ captures on the store-owning thread before submitting search/build/coverage.
 Workers receive copied project/root/source values only. Project, orientation,
 row and filesystem changes invalidate reusable captures; a sidecar-dependent
 capture is revalidated before reuse even when no database row changed.
+A commit of another connection is a changed source only if the stored rows of the
+captured kinds differ after it (2026-12-30). The desktop makes many commits after
+which they do not: it deletes old history rows beside the window, one commit each
+([SPEC-07h](../enrichment-hardening-backlog.md), "H2 beside the window"). When
+SQLite reports a commit during a capture, these rows are read once more. If there
+are the same ones, each with the same guard, revision, status, staleness, time and
+original body text, the capture stands. If not, or if they cannot be read, every
+stored source of that capture is unavailable. A capture is never reused after a
+later commit of another connection; it is made again and compared by content.
 Late callbacks cannot replace newer state or activate a stale locator.
 Desktop project copies are bounded before allocation to 100,000 visited values,
 64 levels and 16 MiB of conservative text/byte storage. Unsupported values or a

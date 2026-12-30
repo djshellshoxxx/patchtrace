@@ -52,9 +52,28 @@ Export preview policy describes path redaction accurately: report text redacts s
 
 ## Transactional project adoption (2026-11-05)
 
-`MainWindow.set_service` delegates GUI-thread project adoption to `gui/qt/project_adoption.py`. Keep the previous service open until the incoming project has rendered and recent-project preferences/menu have updated. On render or preference/menu failure, restore the previous service and both prior recent-project values (including absent keys), attempt to restore its view, and close only the rejected incoming service. A failed rollback view reports a diagnostic while retaining the previous service. Successful adoption closes the previous service only after all view/preference work succeeds. Re-adopting the same service never closes it. This is local view ownership; no database/service object crosses threads and no KB-specific workflow is introduced.
+`MainWindow.set_service` delegates GUI-thread project adoption to `gui/qt/project_adoption.py`. Keep the previous service open until the incoming project has rendered and recent-project preferences/menu have updated. On render or preference/menu failure, restore the previous service and both prior recent-project values (including absent keys), attempt to restore its view, and close only the rejected incoming service. A failed rollback view reports a diagnostic while retaining the previous service. Successful adoption closes the previous service only after all view/preference work succeeds. Re-adopting the same service never closes it. The adopted project then bounds its history beside the window (`ProjectStore.prune_in_background`, [SPEC-07h](enrichment-hardening-backlog.md), "H2 beside the window"), so a click does not make a copy of the database; closing the project ends that thread first. This is local view ownership; no database/service object crosses threads and no KB-specific workflow is introduced.
 
 Project creation destination preflight permits an absent directory, an empty directory, or a directory containing only one regular non-symlink `.patchtrace.lock` file. The persistent kernel-lock inode is intentionally retained by failed creation; the New and Acquisition dialogs and offline KB desktop creation share this read-only storage preflight so the user can retry without deleting it. Foreign entries, a lock directory/symlink, a symlink destination and filesystem inspection errors are refused. Preflight neither reads lock metadata nor infers availability from a PID/content, and never changes/deletes files. It is not a reservation: actual `ProjectStore` kernel-lock acquisition and existing-database checks remain authoritative and can still refuse a destination that changed or has an active writer. Retry qualification must retain the same lock inode, preserve contributor files and verify actual creation/reopening; a mocked successful button click alone is insufficient. The acquisition workflow and KB attachment intent use the same preflight, so deeper checks agree with the dialogs. No schema change.
+
+### Time of an edit (2026-12-25)
+
+A match review, a note, a finding review and a correction are saved on the window thread, each with one complete snapshot. The window does not answer until the save is done. Longest time without an answer at 10,000 function pairs (19 MiB snapshot), measured in the real window with a 50 ms timer on a shared 4-core Linux machine, range of the runs:
+
+| Edit | Before | Now |
+|---|---|---|
+| Review a match | 4.7 to 5.2 s | 1.5 to 2.6 s |
+| Save a note | 5.0 to 6.1 s | 0.9 to 1.2 s |
+| Review a finding | 5.0 to 5.6 s | 1.0 to 1.2 s |
+| Correct a match | 7.0 to 8.2 s | 2.5 to 3.5 s |
+| Match review that makes the history's verified copy | 12.2 s | 2.1 s |
+| Later match reviews with a full history | 6.1 to 7.6 s | 1.4 to 1.9 s |
+
+The copy and the deletions behind it take about 5 s, then about 1 s per edit, on their own thread; the longest gap in the window meanwhile was 0.06 s without an edit. Edits made in that time took as long as others: with 140 snapshots in the history, six notes took 0.9 to 1.3 s each while the thread copied 2.6 GiB and deleted (5.7 s for one of them without the pauses between the deletions). There is one exception. Every save starts an unfinished copy again, so the fourth save during one copy waits for the rest of it, unless another program keeps it from ending. The status bar then reads `This save waits for a safety copy of the project database.`, painted before the window stops answering; afterwards the earlier text is back, or the message of the finished edit. With 140 snapshots (2.3 GiB) and hardly a pause between the notes that was 3.2 and 3.3 s, once in 9 and once in 12 notes; with a full history of 511 MiB no save of these runs waited.
+
+A slow disk (2026-12-30, 17 MiB snapshot, full history of 511 MiB, reviews one second apart, writes of the process limited to 100 MB/s by the kernel, same machine): the reviews took 1.3 to 3.2 s while the copy was made, flushed and checked and old rows were deleted. Before the flush was taken out of the copy, two of ten took 6.6 and 9.0 s. Not measured on Windows, where the copy is flushed in one go ([SPEC-07h](enrichment-hardening-backlog.md), "H2 beside the window").
+
+What remains is the validation and the write of the whole project and, for a match review and a correction, the rebuilt match table.
 
 ### Cancel desktop project creation
 

@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -182,6 +183,90 @@ def test_external_committed_rows_invalidate_the_snapshot(captured):
         external.execute('UPDATE enrichment_entries SET stale=1 WHERE id=?', (row.id,))
     current, groups = specs(service, first)
     assert current is not first and groups['tool:floss:newer'].status == 'unavailable'
+
+
+def _committed_beside(service, sql, *args):
+    """What another connection commits; the owner sees it only in `PRAGMA data_version`."""
+    with closing(sqlite3.connect(service.root / 'project.sqlite3')) as other, other:
+        assert other.execute(sql, args).rowcount == 1
+
+
+def _beside_each_capture(monkeypatch, service, where, *commits):
+    """One of `commits` per capture lands at `where`: before the rows are read, after them, or before the rows are
+    read a second time. Every other step of the capture is the real one."""
+    from patchtrace.search import wiring
+    commits, rows, tools, reads = list(commits), wiring.capture_rows, wiring._tools, []
+
+    def read(*args):
+        reads.append(args)
+        if where == ('first read' if len(reads) == 1 else 'second read') and commits:
+            _committed_beside(service, *commits.pop(0))
+        return rows(*args)
+
+    def after(*args):
+        if where == 'sidecars' and commits:
+            _committed_beside(service, *commits.pop(0))
+        elif where == 'second read' and commits:
+            _committed_beside(service, "UPDATE history SET created=created||' ' WHERE sequence=1")
+        return tools(*args)
+    monkeypatch.setattr(wiring, 'capture_rows', read)
+    monkeypatch.setattr(wiring, '_tools', after)
+
+
+HISTORY_ROW_GOES = ('DELETE FROM history WHERE sequence=(SELECT MIN(sequence) FROM history)',)
+
+
+@pytest.mark.parametrize('advisory', [False, True])
+@pytest.mark.parametrize('where', ['first read', 'sidecars', 'second read'])
+def test_a_commit_that_changes_no_source_does_not_fail_a_capture(captured, monkeypatch, where, advisory):
+    """The history of an open project is pruned through another connection, one commit per row (SPEC-07h H2)."""
+    service, _store = captured
+    if advisory:
+        add_advisory(service)
+        add_cve(service)
+    calm, expected = specs(service)
+    assert expected['tool:floss:newer'].buildable and not calm.unavailable
+    with monkeypatch.context() as patch:
+        _beside_each_capture(patch, service, where, HISTORY_ROW_GOES)
+        captured_beside, groups = specs(service)
+    assert captured_beside.identity() == calm.identity()
+    assert {name: (spec.status, spec.digest16) for name, spec in groups.items()} == {
+        name: (spec.status, spec.digest16) for name, spec in expected.items()}
+    again, _groups = specs(service, captured_beside)
+    assert again.identity() == calm.identity()
+    # A capture without files is reusable, but never across a commit that came after its last look at the rows.
+    assert (again is captured_beside) is (not advisory and where != 'second read')
+
+
+def _same_value_other_text(service):
+    """`1` becomes `1.0`, with the right hash: equal numbers to Python, other evidence to a parser that wants whole ones."""
+    row = EnrichmentStore(service.store).entries('cve-snapshot')[0]
+    text = row.body_json.replace('"normalization_version":1', '"normalization_version":1.0')
+    assert text != row.body_json and json.loads(text) == row.body
+    return ('UPDATE enrichment_entries SET body=?,body_sha256=? WHERE id=?', text,
+            hashlib.sha256(text.encode()).hexdigest(), row.id)
+
+
+FIRST_RUN = "(SELECT MIN(rowid) FROM enrichment_entries WHERE kind='tool-run')"
+
+
+@pytest.mark.parametrize('change', [
+    lambda _service: (f'UPDATE enrichment_entries SET stale=1 WHERE rowid={FIRST_RUN}',),
+    lambda _service: (f"UPDATE enrichment_entries SET body=body||' ' WHERE rowid={FIRST_RUN}",),  # its stored hash stays
+    lambda _service: (f'DELETE FROM enrichment_entries WHERE rowid={FIRST_RUN}',),
+    lambda _service: (f"UPDATE enrichment_entries SET kind='cve-snapshot' WHERE rowid={FIRST_RUN}",),
+    _same_value_other_text], ids=['stale', 'corrupt', 'gone', 'kind', 'text'])
+@pytest.mark.parametrize('where', ['sidecars', 'second read'])
+def test_a_source_that_another_connection_changes_during_a_capture_fails_it(captured, monkeypatch, where, change):
+    service, _store = captured
+    add_cve(service)
+    change = change(service)
+    with monkeypatch.context() as patch:
+        _beside_each_capture(patch, service, where, change)
+        during, groups = specs(service)
+    assert during.key is None and not any(spec.buildable for spec in groups.values())
+    assert {reason for _group, reason in during.unavailable} == {'Stored source snapshot could not be captured.'}
+    assert specs(service, during)[0] is not during
 
 
 def test_advisory_anchor_query_uses_captured_ports_and_refuses_unreadable_sources(captured, tmp_path):

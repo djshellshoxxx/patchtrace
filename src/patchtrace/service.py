@@ -125,6 +125,11 @@ def _rollback_creation(store: ProjectStore, database: os.stat_result | None,
             add_cleanup_note(primary, 'PT-STORAGE: creation store cleanup failed; resources may remain')
 
 
+def _stale(run: InterpretationRun) -> InterpretationRun:
+    return run.model_copy(update={'context': run.context.model_copy(update={'stale': True}),
+                                  'findings': [item.model_copy(update={'stale': True}) for item in run.findings]})
+
+
 class ProjectService:
     def __init__(self, root: Path, project: ComparisonProject, store: ProjectStore):
         self.root = Path(root).resolve()
@@ -275,17 +280,20 @@ class ProjectService:
             raise
         return write
 
+    def _candidate(self) -> ComparisonProject:
+        """The open project for one edit: its own lists of the same records. An edit puts a changed copy in the place
+        of a record and never assigns to one, because the open project and everybody who reads it hold the same
+        records. `store.save` returns a project of new records, so nothing is shared once the edit is committed."""
+        return self.project.model_copy(update={name: list(value) for name, value in self.project
+                                               if isinstance(value, list)})
+
     @staticmethod
     def _invalidate(candidate: ComparisonProject) -> None:
         """Call it before the matches change: what is current now gets its functions recorded first."""
         record_functions(candidate)
         candidate.revision += 1
-        for interpretation in candidate.interpretations:
-            interpretation.context.stale = True
-            for finding in interpretation.findings:
-                finding.stale = True
-        for annotation in candidate.annotations:
-            annotation.stale = True
+        candidate.interpretations[:] = [_stale(run) for run in candidate.interpretations]
+        candidate.annotations[:] = [note.model_copy(update={'stale': True}) for note in candidate.annotations]
 
     def prepare_import(self, path: Path) -> PreparedImport:
         run = AnalysisRun(status='completed', backend='ghidriff-import', backend_version='unknown',
@@ -433,7 +441,7 @@ class ProjectService:
         path = safe_path(self.root, owned_run.raw_path)
         if self.store.file_fingerprint(path) != prepared.fingerprint:
             raise ValueError('PT-STORAGE: prepared raw output changed before commit')
-        candidate = self.project.model_copy(deep=True)
+        candidate = self._candidate()
         candidate.runs = [item for item in candidate.runs if item.id != owned_run.id] + [owned_run]
         self._invalidate(candidate)
         candidate.matches = list(owned_matches)
@@ -474,7 +482,7 @@ class ProjectService:
             raise ValueError('PT-SCHEMA: terminal-run record must be failed, cancelled or identical')
         if run.status == 'identical' and len({a.sha256 for a in self.project.artifacts}) != 1:
             raise ValueError('PT-SCHEMA: identical status requires identical input hashes')
-        candidate = self.project.model_copy(deep=True)
+        candidate = self._candidate()
         existing = next((item for item in candidate.runs if item.id == run.id), None)
         if existing is not None and existing.status not in {'queued', 'running'}:
             raise ValueError('PT-SCHEMA: terminal run cannot be overwritten')
@@ -482,7 +490,7 @@ class ProjectService:
         self._commit(candidate)
 
     def add_interpretation(self, run: InterpretationRun) -> None:
-        candidate = self.project.model_copy(deep=True)
+        candidate = self._candidate()
         if run.id in {item.id for item in candidate.interpretations}:
             raise ValueError('PT-SCHEMA: interpretation already belongs to project')
         owned = run.model_copy(deep=True)
@@ -499,20 +507,25 @@ class ProjectService:
         self._commit(candidate)
 
     def review_match(self, match_id: str, status: str) -> None:
-        candidate = self.project.model_copy(deep=True)
-        match = next((item for item in candidate.matches if item.id == match_id), None)
-        if match is None:
+        candidate = self._candidate()
+        index = next((index for index, item in enumerate(candidate.matches) if item.id == match_id), None)
+        if index is None:
             raise ValueError('PT-SCHEMA: match does not belong to project')
+        candidate.matches[index] = match = candidate.matches[index].model_copy()
         match.review = status
         self._commit(candidate)
 
     def review_finding(self, finding_id: str, status: str, conclusion: str = '') -> None:
-        candidate = self.project.model_copy(deep=True)
-        finding = next((item for run in candidate.interpretations for item in run.findings
-                        if item.id == finding_id), None)
-        if finding is None:
+        candidate = self._candidate()
+        found = next(((number, index) for number, run in enumerate(candidate.interpretations)
+                      for index, item in enumerate(run.findings) if item.id == finding_id), None)
+        if found is None:
             raise ValueError('PT-SCHEMA: finding does not belong to project')
+        number, index = found
+        findings = list(candidate.interpretations[number].findings)
+        findings[index] = finding = findings[index].model_copy()
         finding.review, finding.analyst_conclusion = status, conclusion
+        candidate.interpretations[number] = candidate.interpretations[number].model_copy(update={'findings': findings})
         self._commit(candidate)
 
     def annotate(self, target_id: str, text: str, kind: str = 'note', context_id: str | None = None) -> None:
@@ -520,7 +533,7 @@ class ProjectService:
         hold the same evidence for another function pair."""
         if kind == 'match-override':
             raise ValueError('PT-SCHEMA: match-override records are created only by manual correction')
-        candidate = self.project.model_copy(deep=True)
+        candidate = self._candidate()
         note = AnalystAnnotation(target_id=target_id, kind=kind, text=text)
         record_evidence(candidate, note, context_id)
         candidate.annotations.append(note)
@@ -534,7 +547,7 @@ class ProjectService:
             raise ValueError('PT-SCHEMA: correction must select at least one function')
         if len(older_ids + newer_ids) != len(set(older_ids + newer_ids)):
             raise ValueError('PT-SCHEMA: correction has duplicate selected function IDs')
-        candidate = self.project.model_copy(deep=True)
+        candidate = self._candidate()
         target = next((item for item in candidate.matches if item.id == match_id), None)
         if target is None:
             raise ValueError('PT-SCHEMA: match does not belong to project')
@@ -569,7 +582,7 @@ class ProjectService:
         self._commit(candidate)
 
     def restore_match_override(self, annotation_id: str) -> None:
-        candidate = self.project.model_copy(deep=True)
+        candidate = self._candidate()
         annotation = next((item for item in candidate.annotations if item.id == annotation_id), None)
         if annotation is None or annotation.kind != 'match-override' or annotation.stale:
             raise ValueError('PT-SCHEMA: correction is absent or superseded; only an active override can be restored')
@@ -616,10 +629,10 @@ class ProjectService:
         self._commit(candidate)
 
     def swap_orientation(self) -> None:
-        candidate = self.project.model_copy(deep=True)
+        candidate = self._candidate()
         self._invalidate(candidate)
-        for artifact in candidate.artifacts:
-            artifact.side = 'newer' if artifact.side == 'older' else 'older'
+        candidate.artifacts[:] = [artifact.model_copy(update={
+            'side': 'newer' if artifact.side == 'older' else 'older'}) for artifact in candidate.artifacts]
         categories = {'added': 'removed', 'removed': 'added', 'split': 'merged', 'merged': 'split'}
         # Replace each validated relation as a whole: assignment-validation cannot observe a half-swapped match.
         candidate.matches = [match.model_copy(update={'older': match.newer, 'newer': match.older,

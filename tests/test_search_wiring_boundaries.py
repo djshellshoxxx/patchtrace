@@ -4,6 +4,7 @@ from __future__ import annotations
 import dataclasses
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,6 +15,7 @@ from qt_support import join_gui_threads  # noqa: F401
 from test_intel_tools_snapshot import captured as captured
 from test_intel_tools_snapshot import entry, publish_tool
 
+from patchtrace import persistence
 from patchtrace.enrichment.storage import EnrichmentStore
 from patchtrace.gui.qt.tasks import TaskRunner
 from patchtrace.gui.registry import PanelContext
@@ -153,6 +155,43 @@ def test_changed_input_while_search_is_pending_cannot_publish_old_completion(rig
     rig.settle()
     assert rig.c.result is None
     assert rig.c.failure is not None and rig.c.failure.code == 'PT-SEARCH-STALE'
+
+
+def test_search_keeps_its_stored_sources_while_old_history_is_deleted(rig, qtbot, monkeypatch):
+    """The thread that bounds the history beside the window (SPEC-07h H2) commits one deletion after another through
+    its own connection. Every capture fell on one and lost all stored tool, advisory and CVE evidence: the dock said
+    that a stored string is nowhere, or that the inputs had changed."""
+    monkeypatch.setattr(persistence, 'HISTORY_KEEP', 3)
+    db = rig.service.store.connection
+    with db:
+        db.execute('WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<100) '
+                   'INSERT INTO history(revision,created,payload,sha256) SELECT revision,created,payload,sha256 '
+                   'FROM n, (SELECT * FROM history LIMIT 1)')
+    tools, spanned = wiring._tools, []
+
+    def rows():
+        return db.execute('SELECT COUNT(*) FROM history').fetchone()[0]
+
+    def after_a_deletion(*args):  # as a capture of much evidence, which takes longer than the pause between two
+        before, end = rows(), time.monotonic() + 10
+        while rows() == before and time.monotonic() < end:
+            time.sleep(0.01)
+        spanned.append(before - rows())
+        return tools(*args)
+
+    def another_deletion():  # a capture is reused only until then
+        before = rows()
+        qtbot.waitUntil(lambda: rows() < before, timeout=10000)
+    rig.service.store.prune_in_background()
+    rig.service.annotate(rig.service.project.artifacts[0].id, 'starts the thread')
+    another_deletion()
+    monkeypatch.setattr(wiring, '_tools', after_a_deletion)
+    build(rig)
+    another_deletion()
+    query(rig)
+    assert rig.c.failure is None and rig.c.result.status == 'ok'
+    assert {e.group for hit in rig.c.result.hits for e in hit.evidence} == {'tool:floss:older', 'tool:floss:newer'}
+    assert len(spanned) >= 2 and all(spanned)
 
 
 def test_same_revision_row_change_refreshes_next_default_search(rig):
