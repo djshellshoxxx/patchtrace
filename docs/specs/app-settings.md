@@ -8,7 +8,7 @@ This is the registry of record for user settings that `src/patchtrace` persists,
 
 In scope: the QSettings store `QSettings('PatchTrace', 'PatchTrace')` (`ui.py:1492`), analysis profile files (`profile/1`, `enrichment.md:141-147`), and credentials, which are never persisted (section 7). Out of scope: project data, per-run records (`AnalysisRun.settings`, `backend.py:495-498`), the enrichment cache, and engine-owned directories (`backend.py:227`).
 
-Method: grep of `src/patchtrace` for `settings.value(`, `setValue(`, `_save(`, `QSettings(`, `SETTING_`, `PROFILE_SETTING` and the key prefixes. All QSettings reads and writes are in `ui.py`, `ui_evidence.py`, `ui_series.py`, `ui_engine_setup.py` and `__main__.py:36` (self-test). Other hits are run-record dictionaries (`backend.py`, `reports.py`, `models.py:182`) or docstrings. `enrichment/profiles.py` writes JSON, not QSettings. No settings `remove` or `clear` call exists; `ui.py:3137` is `sync()` only.
+Method: grep of `src/patchtrace` for `settings.value(`, `setValue(`, `_save(`, `QSettings(`, `SETTING_`, `PROFILE_SETTING` and the key prefixes. All QSettings reads and writes are in `ui.py`, `ui_evidence.py`, `ui_series.py`, `ui_engine_setup.py` and `__main__.py:36` (self-test). Other hits are run-record dictionaries (`backend.py`, `reports.py`, `models.py:182`) or docstrings. `enrichment/profiles.py` writes JSON, not QSettings. No global `clear()` call exists; `MainWindow.setup` removes only `backend/timeout` (or writes `'auto'` when a fallback scope supplies a usable value) when the user picks Automatic, and `ui.py` calls `sync()` on close.
 
 ## 1. Inventory as built
 
@@ -23,7 +23,7 @@ Method: grep of `src/patchtrace` for `settings.value(`, `setValue(`, `_save(`, `
 | `backend/allow_symbol_downloads` | bool | `False` | r `ui.py:1018, 2562`; w `ui.py:3054` | POLICY (network consent) |
 | `backend/restrict_env` | bool | `True` (`False` before the 2026-11-29 amendment) | r `ui.py:1021, 2571`; w `ui.py:3051` | POLICY (experimental) |
 | `backend/env_passthrough` | string, comma or semicolon separated names | `""` | r `ui.py:1023, 2572`; w `ui.py:3052` | POLICY (names only) |
-| `backend/timeout` | int seconds, 10 to 86400 | `3600` | r `ui.py:1028, 2568`; w `ui.py:3053` | POLICY |
+| `backend/timeout` | int seconds, 10 to 86400, absent, or `'auto'` sentinel | absent / `'auto'`: the bundle policy, else 3600 | r `saved_timeout` in `ui.py`; w `MainWindow.setup` (removes key for Automatic, or writes `'auto'` when shadowing a fallback scope) | POLICY |
 | `desktop/font_size` | int points, 8 to 28 | `11` | r `ui.py:1032, 3123`; w `ui.py:3055` | UI |
 | `desktop/sync` | bool | `True` | r `ui.py:1039, 3124`; w `ui.py:3057, 3135` | UI |
 | `desktop/geometry` | QByteArray | unset | r `ui.py:3106`; w `ui.py:3132` | UI (layout) |
@@ -61,13 +61,13 @@ N6. `[proposal]` Writing an unregistered key raises in tests, and is logged and 
 
 D1. Reads are typed and never raise. The three existing bool coercions differ: `ui_evidence.py:153-165` accepts bools and the strings `true`, `false`, `1` and `0`; `ui_engine_setup.py:120-127` treats only `true` and `1` as true; `ui.py:1018` uses Qt's `type=bool`. Int reads clamp to bounds or return the default (`ui.py:149-156`; `ui_evidence.py:168-173`). Text is sanitised and capped (`ui_engine_setup.py:110-117`, `PATH_LIMIT` at line 61). Corrupt values fall back (`tests/test_audit_desktop.py:110-115`; `tests/test_evidence_ui.py:331-333`).
 D2. Writes follow a confirmed user action: Setup accept (`ui.py:3041-3057`), Send in the context preview (`ui.py:2931-2935`), project open (`ui.py:1889-1892`), a successful BinDiff probe (`ui_engine_setup.py:615-616`), and panel controls (`ui_engine_setup.py:430`; `ui_evidence.py:986-1000`). Discovery never writes (`tests/test_ui_bundle_setup.py:101-105`, `237-239`).
-D3. One default per key. Four keys have their default at two read sites: `backend/timeout` (`ui.py:1028`, `2568`), `desktop/font_size` (`ui.py:1032`, `3123`), `provider/context_budget` (`ui.py:1036`, `2924`) and `desktop/sync` (`ui.py:1039`, `3124`). The values agree today. `[proposal]` Take them from the N4 record.
+D3. One default per key. Three keys have their default at two read sites: `desktop/font_size` (`ui.py:1032`, `3123`), `provider/context_budget` (`ui.py:1036`, `2924`) and `desktop/sync` (`ui.py:1039`, `3124`). The values agree today. `[proposal]` Take them from the N4 record.
 D4. Migration is additive. A new key gets a new name and a default. A key whose meaning changes gets a new name; the old key is read once as a fallback and never deleted, as the legacy `evidence/geometry` is (`GUI-integration-plan.md:299`). Upgrade code deletes no key. No global schema key exists. A group that needs a version owns one, as `layout/schema` does (`GUI-integration-plan.md:120`).
 D5. A stored path is a hint. It is probed before use (`ui_engine_setup.py:615-616`). Reading a path never runs it (`docs/specs/runtime-discovery.md:3`).
 
 ## 4. Reset to defaults
 
-R1. As built there is no reset. No settings removal or clear call exists. The only `reset` hits are Qt model resets (`ui_evidence.py:202-213`; `ui_series.py:110-142`).
+R1. As built there is no global reset or `clear()` call; only `backend/timeout` is removed (or set to `'auto'` when a fallback scope supplies a usable value) when the user explicitly selects Automatic in Setup. The only `reset` hits are Qt model resets (`ui_evidence.py:202-213`; `ui_series.py:110-142`).
 R2. `[proposal]` `Setup > Reset preferences` opens a confirmation that lists the keys. It calls `remove(key)` for each registered key, never `clear()`, so keys written by a newer build survive a downgrade. It clears the `recent/*` keys too. It never touches profile files, because nothing is deleted automatically (`docs/plans/program-e-research-brief.md:9`, analyst control).
 R3. `[proposal]` `View > Reset panel layout` removes `layout/*` only (`GUI-integration-plan.md:208`).
 R4. Reset cannot expose a credential, because none is persisted (section 7).
