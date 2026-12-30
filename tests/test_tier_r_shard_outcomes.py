@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from test_tier_r_output_persistence import LABELS, provider, store_labels
+from test_tier_r_shard import make_report
 
 from tools.calibration import ci_summary
 from tools.calibration.tier_r import build as B
@@ -25,6 +26,12 @@ def one_case_plan(case_id='suite:_template/tiny'):
             'cases_total': 1, 'shards': [{'shard': 0, 'cases': [case_id]}]}
     plan['plan_sha256'] = S.digest(plan, 'plan_sha256')
     return plan
+
+
+def went_well(argv):
+    """The result of a command that did its work. `evaluate` then leaves a report of its engine; without one the shard
+    records it as failed, so a plain `ok` would not stand for a good evaluation."""
+    return 0, json.dumps(make_report(argv[5])) if argv[3] == 'evaluate' else '{"status":"ok"}', None
 
 
 @pytest.mark.parametrize(('case_id', 'command'), [
@@ -44,7 +51,7 @@ def test_explicit_command_failure_remains_nonpassing(case_id, command, reported,
     def runner(argv, timeout, env):
         if argv[3] == command:
             return rc, json.dumps({'command': command, 'status': reported, 'error': 'authored command failure'}), None
-        return 0, '{"status":"ok"}', None
+        return went_well(argv)
 
     doc = S.run_shard(one_case_plan(case_id), 0, runner=runner, log=lambda _: None)
     failed_id = 'evaluate:rz-diff' if command == 'evaluate' else case_id
@@ -152,7 +159,7 @@ def test_a_command_that_crashed_is_not_a_finding(tmp_path, monkeypatch, capsys, 
     def runner(argv, timeout, env):
         if argv[3] == command:
             return real([sys.executable, '-c', 'raise KeyError("authored crash")'], timeout, env)
-        return 0, '{"status":"ok"}', None
+        return went_well(argv)
 
     monkeypatch.setattr(S, 'default_runner', runner)
     assert S.main(['run-shard', '--plan', str(plan_path), '--shard', '0', '--out', str(shards)]) == S.FINDINGS
@@ -288,7 +295,7 @@ class Clock:
         needed = self.seconds[argv[3]]
         self.budgets.append((argv[3], timeout))
         self.now += min(needed, timeout)
-        return (0, '{"status":"ok"}', None) if needed <= timeout else (None, '', f'timeout after {timeout}s')
+        return went_well(argv) if needed <= timeout else (None, '', f'timeout after {timeout}s')
 
 
 def _limited(monkeypatch, seconds, limit):
