@@ -1,5 +1,5 @@
-"""How a computed jump reads its jump table, and how many cases the code in front of it allows (SPEC-31 03
-s12.10). Pure.
+"""How a computed jump reads its jump table, which instructions gave the registers of that read their values, and
+how many cases the code in front of it allows (SPEC-31 03 s12.10). Pure.
 
 A compiler checks the index of a `switch` before it reads the table: `CMP ECX,5; JA default`. The walk goes
 backwards from the read, over copies of the index and over every way through the blocks, to that comparison.
@@ -8,7 +8,9 @@ leave cases out of the comparison."""
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Callable, Iterator
+from functools import cached_property
 from itertools import islice
 from typing import NamedTuple
 
@@ -16,6 +18,7 @@ from .operands import OPTYPE_REGISTER
 from .records import FnRec, RawInsn, RawOp
 
 MAX_STEPS = 128  # instructions looked at for one index, over all ways
+MAX_WRITERS = 8  # instructions that can give a register its value; with more it counts as not known
 MOVZX_BYTE = b'\x0f\xb6'
 
 _COPIES = frozenset({'MOV', 'MOVZX', 'MOVSX', 'MOVSXD'})
@@ -28,7 +31,24 @@ _KEEPS_FLAGS = _COPIES | {'LEA', 'NOP', 'NOT', 'CDQE', 'PUSH'}
 _WRITES_NOTHING = frozenset({'CMP', 'TEST', 'BT', 'NOP'})
 _VECTORS = ('XMM', 'YMM', 'ZMM', 'MM')
 _VOLATILE = frozenset({'RAX', 'RCX', 'RDX', 'R8', 'R9', 'R10', 'R11'})  # a call can change them
+# What an instruction changes without naming it.
+_ALSO_WRITES = {
+    name: frozenset(registers.split())
+    for names, registers in (
+        ('MUL IMUL DIV IDIV RDTSC XGETBV', 'RAX RDX'),
+        ('CDQ CQO CWD', 'RDX'),
+        ('CBW CWDE CDQE LAHF XLAT CMPXCHG', 'RAX'),
+        ('CMPXCHG8B CMPXCHG16B', 'RAX RDX'),
+        ('SYSCALL', 'RAX RCX R11'),
+        ('RDTSCP', 'RAX RCX RDX'),
+        ('ENTER LEAVE', 'RBP'),
+        ('CPUID', 'RAX RBX RCX RDX'),
+        (' '.join(name + size for name in ('MOVS', 'STOS', 'LODS', 'SCAS', 'CMPS') for size in 'BWDQ'), 'RAX RCX RSI RDI'),
+    )
+    for name in names.split()
+} | {'CALL': _VOLATILE}  # fmt: skip
 _BRANCHES = ('CONDITIONAL_JUMP', 'UNCONDITIONAL_JUMP')
+OUTSIDE = -1  # in place of an instruction: the value came from outside the code that is known
 # (jump, edge that leads on) -> what is added to the number that was compared to get the number of values
 _LIMITS = {
     (mnemonic, edge): more
@@ -91,8 +111,39 @@ def destination(insn: RawInsn) -> tuple[str, int] | None:
     return _register(insn.ops[0]) if insn.ops and insn.mnem not in reads else None
 
 
+def register_copy(insn: RawInsn) -> tuple[str, ...]:
+    """The registers of which one has the value that `MOV` or `CMOVcc` gives its register. Empty for any other
+    instruction, and for a part of a register."""
+    if len(insn.ops) != 2 or insn.mnem != 'MOV' and not insn.mnem.startswith('CMOV'):
+        return ()
+    written, source = _register(insn.ops[0]), _register(insn.ops[1])
+    if written is None or source is None or (written[1], source[1]) != (64, 64):
+        return ()
+    return (source[0],) if insn.mnem == 'MOV' else (written[0], source[0])
+
+
+def displacement(op: RawOp) -> int:
+    """The number in a memory operand with an index register. It stands behind the scale, or in front of the
+    index when there is no base register (`[0x5 + RAX*0x2]`)."""
+    if op.objs[-2][0] == op.objs[-1][0] == 'scalar':
+        return op.objs[-1][1]
+    return op.objs[0][1] if op.objs[0][0] == 'scalar' else 0
+
+
 def _is_vector(op: RawOp) -> bool:
     return bool(op.optype & OPTYPE_REGISTER and op.objs) and str(op.objs[0][1]).startswith(_VECTORS)
+
+
+def _changed_registers(insn: RawInsn) -> set[str]:
+    """Every general register that an instruction can change, by its 64-bit name."""
+    name = insn.mnem.partition('.')[0]  # MOVSQ.REP
+    both = name in ('XCHG', 'XADD', 'MULX')
+    found = {written[0] for op in insn.ops if (written := _register(op))} if both else set()
+    if written := destination(insn):
+        found.add(written[0])
+    if not any(map(_is_vector, insn.ops)) and (name != 'IMUL' or len(insn.ops) == 1):  # MOVSD XMM0,XMM1
+        found |= _ALSO_WRITES.get(name, frozenset())
+    return found
 
 
 def _keeps_flags(insn: RawInsn) -> bool:
@@ -173,6 +224,7 @@ class Walk:
 
     def __init__(self, record: FnRec, spend: Callable[[int], None]):
         self.record, self.spend = record, spend
+        self._arrived: dict[str, list[set[int]]] = {}
         self.first: list[int] = []  # of each block
         self.block_of: list[int] = []
         number = {block.rva: at for at, block in enumerate(record.blocks)}
@@ -214,13 +266,65 @@ class Walk:
             self.spend(1)
             yield at
 
-    def writer(self, at: int, register: str) -> int | None:
-        """The instruction that gave `register` its value, when no branch lies between it and `at`."""
-        for place in self.straight(at):
-            found = destination(self.record.insns[place])
-            if found is not None and found[0] == register:
-                return place
-        return None
+    @cached_property
+    def _writes(self) -> dict[str, list[int]]:
+        """Register -> the instructions that can change it, in order."""
+        out: dict[str, list[int]] = {}
+        for at, insn in enumerate(self.record.insns):
+            for register in _changed_registers(insn):
+                out.setdefault(register, []).append(at)
+        return out
+
+    def _last(self, register: str, block: int, end: int) -> int | None:
+        """The last instruction of a block, in front of `end`, that can change the register."""
+        writes = self._writes.get(register, [])
+        place = bisect_left(writes, end) - 1
+        return writes[place] if place >= 0 and writes[place] >= self.first[block] else None
+
+    def _arriving(self, register: str) -> list[set[int]]:
+        """For each block the instructions whose value the register can still hold at its beginning, over all
+        ways through the function. `OUTSIDE`: also what it held before the function began, or in front of a
+        block to which no known way leads. Nothing arrives in a loop that no way enters.
+
+        A set with more than `MAX_WRITERS` is not complete. It passes on all that it has, so every set behind it is
+        as large."""
+        if (found := self._arrived.get(register)) is not None:
+            return found
+        found = self._arrived[register] = [set() for _ in self.record.blocks]
+        after: list[list[int]] = [[] for _ in found]
+        todo = []
+        for number, ways in enumerate(self.into):
+            self.spend(1 + len(ways))
+            for before, _kind in ways:
+                after[before].append(number)
+            if not ways or self.record.blocks[number].rva == self.record.rva:
+                todo.append((number, OUTSIDE))
+        last = [
+            self._last(register, number, self.first[number] + block.n_insn)
+            for number, block in enumerate(self.record.blocks)
+        ]
+        todo += [(number, at) for before, at in enumerate(last) if at is not None for number in after[before]]
+        while todo:
+            number, at = todo.pop()
+            self.spend(1)
+            if at not in found[number] and len(found[number]) <= MAX_WRITERS:
+                found[number].add(at)
+                if last[number] is None:
+                    self.spend(len(after[number]))
+                    todo += [(follower, at) for follower in after[number]]
+        return found
+
+    def writers(self, at: int, register: str) -> set[int]:
+        """The instructions that can have given `register` the value that instruction `at` reads, and
+        `OUTSIDE`. With more than `MAX_WRITERS` there can be others."""
+        block = self.block_of[at]
+        last = self._last(register, block, at)
+        return self._arriving(register)[block] if last is None else {last}
+
+    def keeps(self, register: str, first: int, last: int) -> bool:
+        """Whether instruction `last` reads the value in `register` that `first` reads, when no branch lies
+        between them."""
+        return not any(first <= at < last for at in self.writers(last, register))
 
     def bound(self, at: int, register: str) -> int | None:
         """The number of values that `register` can have where instruction `at` reads it, None when the code
@@ -305,11 +409,14 @@ class Walk:
                 if written is None or written[0] not in wanted:
                     continue
                 source = insn.ops[1] if len(insn.ops) == 2 else None
-                if source is not None and insn.mnem in _COPIES and scale(source):
+                either = insn.mnem.startswith('CMOV')  # what the register held before, or the source
+                if source is not None and (either or insn.mnem in _COPIES) and scale(source):
                     out.append(TableRead(at, source))
+                    if either:
+                        continue
                     break
                 found = None if source is None else _register(source)
-                if insn.mnem == 'ADD':  # the start of the table and the offset, in either order
+                if either or insn.mnem == 'ADD':  # the start of the table and the offset, in either order
                     wanted |= {found[0]} if found else set()
                 else:
                     wanted -= {written[0]}
@@ -317,15 +424,16 @@ class Walk:
                         wanted |= {found[0]}
         return sorted(set(out)), steps < MAX_STEPS
 
-    def bases(self, read: TableRead) -> list[str]:
-        """The registers of the operand that can hold the address of the table."""
-        names = _registers(read.op)
-        return names if scale(read.op) == 1 else names[:-1]
+    def bases(self, op: RawOp) -> list[str]:
+        """The registers of an operand with an index that can hold the address of the table."""
+        names = _registers(op)
+        return names if scale(op) == 1 else names[:-1]
 
     def byte_read(self, read: TableRead) -> ByteRead | None:
-        """The `MOVZX r, byte ptr [base + index + n]` that gives the index of the table read, with the base
-        register of that read. MSVC reads the table of bytes of a two-level `switch` like this. The two
-        registers can stand in either order, because neither is scaled."""
+        """The `MOVZX r, byte ptr [base + index + n]` that gives the index of the table read, with the same
+        address in the same base register. MSVC reads the table of bytes of a two-level `switch` like this.
+        `switch (text[i])` is no such read: the address of the table replaces that of the text. The two registers
+        can stand in either order, because neither is scaled."""
         names = _registers(read.op)
         wanted, bases = names[-1:], set(names[:-1])
         for at in self.straight(read.at):
@@ -345,7 +453,7 @@ class Walk:
                 not code.startswith(MOVZX_BYTE)
                 or scale(source) != 1
                 or len(pair) != 2
-                or not bases & set(pair)
+                or not (bases := {name for name in bases & set(pair) if self.keeps(name, at, read.at)})
             ):
                 return None
             return ByteRead(at, source, pair[1] if pair[0] in bases else pair[0])
@@ -358,8 +466,9 @@ class Walk:
             return self.bound(read.at, names[-1])
         # GCC without optimization scales the index before: `LEA RDX,[RAX*4]`, then `[RDX + RCX*1]`.
         for name in names if scale(read.op) == 1 else ():
-            at = self.writer(read.at, name)
-            insn = None if at is None else self.record.insns[at]
+            writers = self.writers(read.at, name)
+            at = min(writers) if len(writers) == 1 else OUTSIDE
+            insn = None if at == OUTSIDE else self.record.insns[at]
             if insn is None or insn.mnem != 'LEA' or len(insn.ops) != 2:
                 continue
             source = _registers(insn.ops[1])

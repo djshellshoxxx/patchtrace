@@ -2,38 +2,39 @@
 
 The extractor lists the successors of a block sorted by address. The edges of a computed jump therefore say
 which blocks it reaches, not which case reaches which block; the image holds that in the jump table. A table
-is read only with evidence from the analysed code: an operand of the function names its address, and the
-values from there on, in one of the known forms, lead to exactly the targets of the jump. The comparison in
-front of the jump (`index_bound`) says how many entries it has at most, and the start of the next table of the
-image (`settle`) where it ends at the latest. `Switch.sure` says how many of its entries are certain. A jump
-without a readable table is reported as such, and what follows from that is the rule of 05 s2.5. For a jump
-whose targets the extractor does not know, `leads` says where the tables of the function go; ingest tells from
-that whether one is a jump table or an array of function pointers."""
+is read only with evidence from the analysed code. The address in the base register of the read and its
+displacement say where the table begins (`_Finder.places`), and the values from there on, in one of the known
+forms, lead to targets of the jump. A reference of the read is no such evidence: Ghidra writes one to every
+entry whose number it knows. The comparison in front of the jump (`index_bound`) says how many entries the table
+has at most, and the start of the next table of the image (`settle`) where it ends at the latest. `Switch.sure`
+says how many of its entries are certain. A jump without a readable table is reported as such, and what follows
+from that is the rule of 05 s2.5. For a jump whose targets the extractor does not know, `leads` says where the
+tables of the function go; ingest tells from that whether one is a jump table or an array of function pointers."""
 
 from __future__ import annotations
 
 import struct
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Callable, Container, Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from functools import cached_property
 from itertools import islice, takewhile
 from typing import NamedTuple
 
-from .index_bound import ByteRead, TableRead, Walk, destination, scale
-from .records import FnRec, RawOp
+from .index_bound import MAX_WRITERS, OUTSIDE, Walk, displacement, register_copy, scale
+from .records import FnRec, RawInsn, RawOp
 
 MAX_ENTRIES = 4096  # of one table; a longer one counts as not read
 # Units of work: every step of a loop that runs for each jump or each table. Beyond the first limit no table of
 # the function is read, beyond the second no further table of the image.
 MAX_WORK = 1 << 18
 MAX_IMAGE_WORK = 1 << 23
-MAX_RUN = 16  # instructions in front of a jump whose table comes first when several would do
-MAX_LEADS = 8  # entries of an array of addresses that are looked at to tell what it holds
+MAX_LEADS = 8  # entries of a table that are looked at to tell cases from an array of functions
 CHUNK = 256  # bytes read at once
 # The second one is a jump that Ghidra shows as a tail call.
 JUMP_FLOWS = ('COMPUTED_JUMP', 'COMPUTED_CALL_TERMINATOR')
 OFFSETS, RVAS, ADDRESSES = range(3)  # the forms of an entry
+WIDTHS = (4, 4, 8)
 
 Read = Callable[[int, int], bytes]  # (rva, length) -> as many of these bytes as the file holds
 
@@ -107,7 +108,20 @@ class _Table(NamedTuple):
 
     @property
     def width(self) -> int:
-        return 8 if self.form == ADDRESSES else 4
+        return WIDTHS[self.form]
+
+
+class _Use(NamedTuple):
+    """How a jump gets its case. `count`: how many cases the code allows, None when it does not tell.
+    `selector`: the start of the table of bytes through which the number of a case goes."""
+
+    tables: list[_Table] = []  # noqa: RUF012 - nothing changes it
+    count: int | None = None
+    selector: int | None = None
+
+    @property
+    def starts(self) -> list[int]:
+        return [table.start for table in self.tables] + ([] if self.selector is None else [self.selector])
 
 
 def _jumps(record: FnRec, rvas: Sequence[int]) -> Iterator[_Jump]:
@@ -150,6 +164,10 @@ class _Finder:
         self.in_section, self.is_code, self.own, self.work = in_section, is_code, own, work
         self.walk = Walk(record, work.spend)
         self.known: dict[tuple[int, int, frozenset[int]], _Table] = {}
+        self.closed: set[int] = set()  # where a table of the function ends
+        # (block, start) of the tables in front of which another case seems to stand. The number of the case can be
+        # negative there.
+        self.doubted: list[tuple[int, int]] = []
 
     @cached_property
     def first(self) -> list[tuple[int, int, int]]:
@@ -157,28 +175,82 @@ class _Finder:
         jump or call names is code: the first bytes of `MOV EAX,-1` look like an offset of -72."""
         named = (insn for insn in self.record.insns if insn.flow == 'FALL_THROUGH' or 'COMPUTED' in insn.flow)
         out, ops = [], (op for insn in named for op in insn.ops)
-        for start in dict.fromkeys(rva for op in ops for rva in self.names(op)):
+        for start in dict.fromkeys(rva for op in ops for rva in (*self.names(op), *self.references(op))):
             self.work.spend(1)
-            data = self.read(start, 8)
-            values = [int.from_bytes(data[:4], 'little')] * 2 if len(data) >= 4 else []
-            values += [int.from_bytes(data, 'little')] if len(data) == 8 else []
-            out += [(start, form, self.target(start, form, value)) for form, value in enumerate(values)]
+            out += [(start, form, rva) for form, rva in enumerate(self.begins(start)) if rva is not None]
         return out
 
     @cached_property
     def by_first(self) -> dict[int, list[tuple[int, int, int]]]:
+        """Target of the first entry -> the addresses that the code itself names."""
         out: dict[int, list[tuple[int, int, int]]] = {}
+        named = {rva for insn in self.record.insns for op in insn.ops for rva in self.names(op)}
         for place, (start, form, rva) in enumerate(self.first):
-            out.setdefault(rva, []).append((place, start, form))
+            if start in named:
+                out.setdefault(rva, []).append((place, start, form))
         return out
 
-    def names(self, op: RawOp) -> list[int]:
-        """The addresses in a section that an operand names: its references, and the displacement of an
-        indexed operand, which is an RVA when the base register holds the image base."""
+    def references(self, op: RawOp) -> list[int]:
         found = [int(text[4:]) for _kind, text in op.refs if text.startswith('rva:')]
-        if scale(op) and op.objs[-1][0] == op.objs[-2][0] == 'scalar':
-            found += [op.objs[-1][1], op.objs[-1][1] - self.image_base]
         return [rva for rva in found if rva > 0 and self.in_section(rva)]
+
+    def names(self, op: RawOp) -> list[int]:
+        """The addresses in a section that the code names with an operand. An operand with an index register has
+        its displacement: an RVA when the base register holds the image base. Its references are those of the
+        entries whose number Ghidra knows, and not always that of the first one."""
+        if not scale(op):
+            return self.references(op)
+        shift = displacement(op)
+        return [rva for rva in (shift, shift - self.image_base) if rva > 0 and self.in_section(rva)]
+
+    def address(self, insn: RawInsn) -> int | None:
+        """The RVA that `LEA r,[table]` or `MOV r,table` loads, 0 for the image base."""
+        if insn.mnem not in ('LEA', 'MOV') or len(insn.ops) != 2 or len(insn.ops[1].objs) != 1:
+            return None
+        ((kind, value),) = insn.ops[1].objs
+        rva = value - self.image_base if kind == 'scalar' else -1
+        return rva if rva == 0 or rva > 0 and self.in_section(rva) else None
+
+    def held(self, at: int, register: str) -> set[int] | None:
+        """The addresses that a register can hold at an instruction, as RVAs. The search follows copies, over
+        every way through the function. None when one way gives the register something else."""
+        out, seen, todo = set(), set(), [(at, register)]
+        while todo:
+            for writer in self.walk.writers(*todo.pop()):
+                if writer in seen:
+                    continue
+                self.work.spend(1)
+                seen.add(writer)
+                if writer == OUTSIDE or len(seen) > MAX_WRITERS:
+                    return None
+                insn = self.record.insns[writer]
+                if copied := register_copy(insn):
+                    todo += [(writer, name) for name in copied]
+                elif (rva := self.address(insn)) is not None:
+                    out.add(rva)
+                else:
+                    return None
+        return out
+
+    def places(self, at: int, op: RawOp) -> list[tuple[int, int]] | None:
+        """The one rule for the address that an operand with an index register reads for index 0, as (address in
+        the base register, displacement). There are several when the register can hold several addresses. When
+        it is not known what it holds, a displacement that is an RVA decides, because MSVC keeps the image base
+        there. None when nothing tells."""
+        shift, registers = displacement(op), self.walk.bases(op)
+        known = [found for register in registers if (found := self.held(at, register))]
+        if len(known) == 1:
+            return [(base, shift) for base in sorted(known[0])]
+        if not registers:
+            return [(-self.image_base, shift)]
+        return [(0, shift)] if not known and self.in_section(shift) else None
+
+    def begins(self, start: int) -> tuple[int | None, ...]:
+        """Where the first entry of a table at `start` leads, for each form."""
+        data = self.read(start, 8)
+        low = int.from_bytes(data[:4], 'little') if len(data) >= 4 else None
+        values = (low, low, int.from_bytes(data, 'little') if len(data) == 8 else None)
+        return tuple(None if value is None else self.target(start, form, value) for form, value in enumerate(values))
 
     def target(self, start: int, form: int, value: int) -> int:
         """The RVA to which an entry of a table leads: an offset from the table (GCC, LLVM), an RVA (MSVC), or
@@ -205,67 +277,86 @@ class _Finder:
             found = self.known[start, form, wanted] = _Table(start, form, leads, leads == wanted)
         return found
 
-    def named(self, read: TableRead) -> list[Container[int]]:
-        """The addresses that the table of this read can have: those that its operand names, else those that
-        give a base register its value, right in front of the read or anywhere in the function. Empty when
-        nothing tells."""
-        if found := self.names(read.op):
-            return [found]
-        groups = []
-        for register in self.walk.bases(read):
-            at = self.walk.writer(read.at, register)
-            ops = () if at is None else self.record.insns[at].ops[1:]
-            groups.append(self.into.get(register) if at is None else [rva for op in ops for rva in self.names(op)])
-        return [group for group in groups if group]
+    def table_at(self, base: int, shift: int, width: int, jump: _Jump) -> tuple[_Table, int] | None:
+        """The table that is read from `base + shift` in steps of `width` (1: the index was scaled before), and
+        how many of its entries stand in front of index 0. Its first entry leads to a target of the jump or into
+        the function. Offsets count from the address in the base register, and there the compiler puts the table."""
+        found = None
+        for form, start in ((ADDRESSES, base + shift), (OFFSETS, base), (RVAS, base + shift)):
+            self.work.spend(1)
+            if width not in (1, WIDTHS[form]) or shift % 4 or not self.in_section(start):
+                continue
+            rva = self.begins(start)[form]
+            if rva in jump.targets or found is None and rva is not None and self.own(rva):
+                found = form, start
+                if rva in jump.targets:
+                    break
+        if found is None:
+            return None
+        form, start = found
+        return self.table(start, form, jump.targets), shift // WIDTHS[form] if form == OFFSETS else 0
 
-    @cached_property
-    def into(self) -> dict[str, set[int]]:
-        """Register -> the addresses that the function loads into it."""
-        out: dict[str, set[int]] = {}
-        for insn in self.record.insns:
-            if len(insn.ops) == 2 and (found := self.names(insn.ops[1])) and (written := destination(insn)):
-                out.setdefault(written[0], set()).update(found)
-        return out
-
-    def tables(self, jump: _Jump) -> tuple[list[_Table], TableRead | None]:
-        """The tables that lead to the targets of the jump, in the order in which the code names them, and the
-        read when there is one only. It decides which table the jump uses. Without it every table that leads
-        to all targets is taken, those named right in front of the jump first of all; else the ones that do so
-        together, because two switches can share one jump."""
-        reads, complete = self.walk.table_reads(jump.last)
-        read = reads[0] if complete and len(reads) == 1 else None
-        named = self.named(read) if read else []
+    def likely(self, jump: _Jump) -> list[_Table]:
+        """The tables that a jump can use when the code does not tell which address it reads: those named in the
+        function that lead to more than one of its targets, and together to all of them."""
         self.work.spend(len(jump.targets))
         found = []
-        candidates = sorted(item for rva in jump.targets for item in self.by_first.get(rva, ()))
-        for _place, start, form in candidates:
+        for _place, start, form in sorted(item for rva in jump.targets for item in self.by_first.get(rva, ())):
             self.work.spend(1)
-            if not named or any(start in group for group in named):
-                found.append(self.table(start, form, jump.targets))
-        whole = [table for table in found if table.whole]
-        if len(whole) > 1:
-            run = [jump.last, *islice(self.walk.straight(jump.last), MAX_RUN)]
-            near = {rva for index in run for op in self.record.insns[index].ops for rva in self.names(op)}
-            whole = [table for table in whole if table.start in near] or whole
-        if whole:
-            return whole, read if len(whole) == 1 else None
-        several = [table for table in found if len(table.leads) > 1]
-        self.work.spend(sum(len(table.leads) for table in several))
-        together = frozenset().union(*(table.leads for table in several)) == jump.targets
-        return several if together else [], None
+            found.append(self.table(start, form, jump.targets))
+        found = [table for table in found if table.whole or len(table.leads) > 1]
+        self.work.spend(sum(len(table.leads) for table in found))
+        together = frozenset().union(*(table.leads for table in found)) == jump.targets
+        return found if together else []
+
+    def use(self, jump: _Jump) -> _Use:
+        """The tables of a jump, in the order in which the code names them. None are found when the ways to the
+        jump could not all be followed, or when two tables of bytes stand in front of it."""
+        reads, complete = self.walk.table_reads(jump.last)
+        if not complete or not reads and len(jump.targets) == 1:
+            return _Use()
+        selectors = [self.walk.byte_read(read) for read in reads]
+        if len(reads) > 1 and any(selectors):
+            return _Use()
+        places = [self.places(read.at, read.op) for read in reads]
+        in_front, known = 0, bool(places) and None not in places
+        if known:
+            found = [
+                self.table_at(base, shift, scale(read.op), jump)
+                for read, pairs in zip(reads, places, strict=True)
+                for base, shift in pairs
+            ]
+            if None in found:
+                return _Use()
+            tables, in_front = list(dict.fromkeys(table for table, _in_front in found)), found[0][1]
+        else:
+            tables = self.likely(jump)
+        if len(tables) != 1 or len(reads) != 1:
+            return _Use() if any(selectors) else _Use(tables)
+        if selectors[0] is not None:
+            at, op, index = selectors[0]
+            starts = [base + shift for base, shift in self.places(at, op) or ()]
+            if len(starts) != 1 or not self.in_section(starts[0]):
+                return _Use()
+            return _Use(tables, self.walk.bound(at, index), starts[0])
+        if not known and tables[0].form != OFFSETS:
+            return _Use(tables)  # the number is that of the cases from an address that is not known
+        count = self.walk.cases(reads[0], tables[0].width)
+        return _Use(tables, None if count is None else count + in_front)
+
+    def is_switch(self, use: _Use) -> bool:
+        """Whether one of the first cases leads into the function, but not to its beginning."""
+        for table in use.tables:
+            entries = islice(self.entries(table.start, table.form), MAX_LEADS)
+            if any(rva != self.record.rva and self.own(rva) for rva in takewhile(self.is_code, entries)):
+                return True
+        return False
 
     def reads_table(self, jump: _Jump) -> bool:
         """Whether the jump gets its target through an operand with an index register. True when the walk was
         cut off."""
         reads, complete = self.walk.table_reads(jump.last)
         return bool(reads) or not complete
-
-    def index(self, table: _Table, read: TableRead) -> tuple[ByteRead | None, int | None]:
-        """How the jump gets its case: through a table of bytes or not, and how many cases the code allows."""
-        selector = self.walk.byte_read(read)
-        if selector is not None and self.names(selector.op):
-            return selector, self.walk.bound(selector.at, selector.index)
-        return None, self.walk.cases(read, table.width)
 
     def values(self, table: _Table, jump: _Jump, limit: int, allowed: int) -> Iterator[int]:
         """The RVAs to which the entries lead. An entry that the code allows ends the table when it leads to
@@ -276,32 +367,31 @@ class _Finder:
                 return
             yield rva
 
-    def cases(
-        self,
-        jump: _Jump,
-        tables: list[_Table],
-        selector: ByteRead | None,
-        count: int | None,
-        starts: list[int],
-    ) -> tuple[list[list[int]], list[End]]:
+    def cases(self, jump: _Jump, use: _Use, starts: list[int]) -> tuple[list[list[int]], list[End]]:
         """The targets by case and the `End` of the tables of one jump, both empty when they cannot be told.
         `starts` are the addresses of all tables that the jumps of the function use."""
+        tables, count = use.tables, use.count
         self.work.spend(sum(len(table.leads) for table in tables))
         shared = Counter(rva for table in tables for rva in table.leads)
         out, ends = [], []
         for table in tables:
             start, width, limit = table.start, table.width, room(starts, table.start, table.width)
-            if selector is None:
+            if use.selector is None:
                 values = list(self.values(table, jump, limit, count or 0))
+                front = count is None and table.form != OFFSETS and self.is_case(table, jump, start - width)
             else:
                 # MSVC puts a table of bytes in front of the table of targets when many cases share a few
                 # targets: the byte of a case selects its entry.
                 inner = list(self.values(table, jump, limit, 0 if count is None else limit))
-                start, width = self.names(selector.op)[0], 1
+                self.closed.add(start + width * len(inner))
+                start, width = use.selector, 1
                 values = [inner[value] for value in self.selected(start, room(starts, start, 1), len(inner))]
+                front = count is None and self.selected(start - 1, 1, len(inner)) != []
+            if front:
+                self.doubted.append((jump.ord, start))
             needed = cover(values, {rva for rva in table.leads if shared[rva] == 1})
             if needed is None:  # another table begins before, so the extractor read too far
-                needed = len(values) if selector is None else 0
+                needed = len(values) if use.selector is None else 0
             targets = next((at for at, rva in enumerate(values) if rva not in jump.targets), len(values))
             # Targets that the extractor found beyond the bound are kept as doubtful cases.
             end = len(values) if count is None else max(count, needed)
@@ -315,7 +405,13 @@ class _Finder:
             out.append(values)
             most = MAX_ENTRIES + 1 if count is None else count
             ends.append(End(start, width, len(values), min(targets, len(values)), most, sure))
+            self.closed.add(start + width * len(values))
         return out, ends
+
+    def is_case(self, table: _Table, jump: _Jump, rva: int) -> bool:
+        """Whether the entry of this form at `rva` leads to a target of the jump or into the function."""
+        lead = self.begins(rva)[table.form]
+        return lead in jump.targets or lead is not None and lead != self.record.rva and self.own(lead)
 
     def selected(self, start: int, limit: int, size: int) -> list[int]:
         """The values of a table of bytes, up to the first one that selects none of `size` entries."""
@@ -390,23 +486,23 @@ def switches(
     work: Work | None = None,
 ) -> list[Switch]:
     """The computed jumps of a function that can go to more than one place. `rvas` are those of its
-    instructions, `own` tells whether an address belongs to the function. A jump with one known target has
-    nothing to tell apart. One without any is listed when it reads its target from a table and a table of the
-    function leads to code; all others are indirect tail calls."""
+    instructions, `own` tells whether an address belongs to the function. A jump without any known target is
+    listed when it reads its target from a table and a table of the function leads to code; all others are
+    indirect tail calls. One known target can be that of a single case, whose number Ghidra knew."""
     if sum(block.n_insn for block in record.blocks) != len(record.insns):
         return []  # ingest refuses such a record by name
-    jumps = [jump for jump in _jumps(record, rvas) if len(jump.targets) != 1]
+    jumps = list(_jumps(record, rvas))
     if not jumps:
         return []
     work = work or Work()
     work.function = MAX_WORK
     finder = _Finder(record, read, image_base, in_section, is_code, own, work)
-    many = [jump for jump in jumps if jump.targets]
     try:
-        found, used = _recovered(finder, many) if many else ([], set())
+        found, used = _recovered(finder, [jump for jump in jumps if jump.targets])
     except TooMuch:
-        found, used = [Switch(jump.ord, ()) for jump in many], set()
-    unknown = [jump for jump in jumps if not jump.targets]
+        found, used = [Switch(jump.ord, ()) for jump in jumps if len(jump.targets) > 1], set()
+    known = {item.ord for item in found}
+    unknown = [jump for jump in jumps if jump.ord not in known]
     try:
         reading = [jump for jump in unknown if finder.reads_table(jump)]
         leads = finder.leads(used) if reading else ()
@@ -416,20 +512,22 @@ def switches(
 
 
 def _recovered(finder: _Finder, jumps: list[_Jump]) -> tuple[list[Switch], set[int]]:
-    """The jumps with known targets, and the addresses of the tables that they use."""
+    """The jumps with known targets, and the addresses of the tables that they use. One with a single target is
+    left out unless it has a table that leads into the function."""
     ordinal = {block.rva: number for number, block in enumerate(finder.record.blocks)}
-    tables = {jump.ord: finder.tables(jump) for jump in jumps}
-    how, uses = {}, {}
-    for number, (found, read) in tables.items():
-        selector, count = how[number] = finder.index(found[0], read) if read else (None, None)
-        uses[number] = [table.start for table in found]
-        if selector is not None:
-            uses[number].append(finder.names(selector.op)[0])
-    used, out = {start for starts in uses.values() for start in starts}, []
-    ordered = sorted(used)
+    uses = {jump.ord: finder.use(jump) for jump in jumps}
+    jumps = [jump for jump in jumps if len(jump.targets) > 1 or finder.is_switch(uses[jump.ord])]
+    used = {start for jump in jumps for start in uses[jump.ord].starts}
+    ordered, found = sorted(used), []
     for jump in jumps:
-        cases, ends = finder.cases(jump, tables[jump.ord][0], *how[jump.ord], ordered)
+        found.append((jump, *finder.cases(jump, uses[jump.ord], ordered)))
+    # The entries in front of a table are those of another one, or the table begins before.
+    unread = {number for number, start in finder.doubted if start not in finder.closed}
+    out = []
+    for jump, cases, ends in found:
+        if jump.ord in unread:
+            cases, ends = [], []
         places = tuple(tuple(ordinal.get(rva, -rva) for rva in table) for table in cases)
         sure = tuple(end.sure for end in ends)
-        out.append(Switch(jump.ord, places, sure, (), tuple(ends), tuple(uses[jump.ord])))
+        out.append(Switch(jump.ord, places, sure, (), tuple(ends), tuple(uses[jump.ord].starts)))
     return out, used
