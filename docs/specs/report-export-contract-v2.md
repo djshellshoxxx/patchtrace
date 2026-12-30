@@ -280,9 +280,13 @@ that they removed comes back.
 
 **A path in a credential value** (2026-12-25). The credential rules take one word as the value, which can be only the start of
 a path (`token: C:\Users\Ann Lee\key.txt`). So the paths are looked for twice: in the text that the credential rules leave, and in the
-text before them. Of a path that only the second search finds, because a value holds its root or stands beside it, the rest
-goes too, without a second marker: `token: [REDACTED]`. Both sets of rules keep their own boundaries, and the result
-removes what either of them removes:
+text before them, there with the first meanings of "Two readings" only. The result (2026-12-30) removes everything that the
+credential rules and then the path rules remove, and of a path that only the second search finds, because a value holds its root
+or stands beside it, the rest too. The marker of a value that holds the root stands for the path: `token: [REDACTED]`.
+
+That is not everything that the path rules alone remove from the text before. A path that the first search finds ends where
+the text without the values ends it, and a `/` in a hidden value does not lengthen it. So in `local`
+`see /home/Ann Lee token=ab/cd now` leaves `Lee`, as it does without the token. In detail:
 
 - a value in quotes ends at its closing quote, and a path behind it is a path of its own
   (`password='x' as contoso\ann.lee` gives `[REDACTED] as [PATH REDACTED]` in `share`);
