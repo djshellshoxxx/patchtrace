@@ -238,6 +238,8 @@ class TargetMap:
             self.limits_hit.add('datamap-cap')
         if self._derived:
             self._check_look_alikes()
+            if self._all is not None and self._all._votes.capped:      # the votes of the claims came on top
+                self.limits_hit.add('datamap-cap')
         doubtful = self._refuted | self._resting.keys() | self._denied | self._disputed - self._proven
         self._doubtful = frozenset(o for o, _ in doubtful), frozenset(n for _, n in doubtful)
 

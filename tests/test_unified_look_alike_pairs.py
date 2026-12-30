@@ -22,6 +22,7 @@ from patchtrace.unified.facts.datamap import CONFLICT, MAPPED, UNMAPPED, TargetM
 from patchtrace.unified.fusion.arbiter import decided_from_match  # noqa: E402
 from patchtrace.unified.ir.pe_tables import PeTables, Section  # noqa: E402
 from patchtrace.unified.ir.reader import RefRow  # noqa: E402
+from patchtrace.unified.limits import UnifiedLimits  # noqa: E402
 from patchtrace.unified.pipeline import UnifiedOptions  # noqa: E402
 from patchtrace.unified.read_model import is_collapsed  # noqa: E402
 
@@ -237,6 +238,20 @@ def test_look_alikes_are_judged_the_same_in_both_directions():
         for t in data:
             assert forward.data_token('older', t) == mirror_label(mirror.data_token('newer', t))
     assert seen >= {(MAPPED, False), (CONFLICT, False), (UNMAPPED, True)}
+
+
+@pytest.mark.parametrize('cap', [1, 2, 3, 4])
+def test_a_capped_table_of_the_votes_that_only_contradict_is_reported(cap):
+    """05 s8: the votes of what callers claim come on top of the others and may be the ones that do not fit."""
+    capped = 0
+    for seed in range(300):
+        old, new, pairs, anchors, _data, _shift = random_images(random.Random(seed))
+        targets = TargetMap(StubReader(old), StubReader(new), pairs, call_pairs=anchors,
+                            limits=UnifiedLimits(l40_data_pairs=cap))
+        contradicting = targets._all is not None and targets._all._votes.capped
+        assert ('datamap-cap' in targets.limits_hit) == (targets._votes.capped or contradicting), seed
+        capped += contradicting and not targets._votes.capped
+    assert capped
 
 
 def test_a_long_chain_of_look_alikes_is_bounded():
