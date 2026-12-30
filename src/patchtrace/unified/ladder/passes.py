@@ -346,7 +346,8 @@ def rehash_exact(st: State, rnd: int) -> None:
 
 def rehash_wave(st: State, rnd: int, *, told_apart: bool = False) -> int:
     """One wave of P15: how many pairs it accepted. `told_apart`: only the look-alikes of which another open one
-    calls something else (`lookalikes.py`); every other function is left to the passes and to propagation."""
+    calls something else (`lookalikes.py`), and only at tier A; every other function is left to the passes and to
+    propagation, which may still pair it at tier A."""
     spec = PASS_BY_ID['P15']
     st.budget.tick()
     a_by, floors_a = _rehash_keys(st, 'a')
@@ -358,10 +359,10 @@ def rehash_wave(st: State, rnd: int, *, told_apart: bool = False) -> int:
             st.bump('ambiguous:P15')
             continue
         x, y = a_by[key][0], b_by[key][0]
-        if told_apart and not calls_tell_apart(st, x, y):
-            continue
         floor = min(floors_a[x], floors_b[y])
         tier = 'A' if floor >= TIER_RANK['A'] else 'B'
+        if told_apart and (tier != 'A' or not calls_tell_apart(st, x, y)):
+            continue
         family, cls = classify_pair(spec, (), False)
         st.accept(x, y, pass_id=spec.id, step=spec.step, tier=tier, family=family, cls=cls, rnd=rnd)
         accepted += 1

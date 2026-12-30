@@ -138,6 +138,20 @@ def test_wrappers_that_call_different_things_are_not_paired_crosswise(build):
     assert mirror(corr.pairs) == mirrored(run_ladder(newer, older).pairs)
 
 
+def test_the_early_rehash_leaves_a_wrapper_of_a_less_certain_pair_to_its_own_bytes():
+    """Both functions that the wrappers call were edited, so their own pairs are tier B, and so would be a wrapper that
+    only its callee identifies. It is the only look-alike among the callers of that function, which is tier A."""
+    def build(ir):
+        for i in range(2):
+            ir.add(f'help{i}', cfg=seed_cfg(60 + i), body=tuple(
+                k if k.imm is None else k._replace(imm=k.imm + ir.new) for k in make_body(60 + i, 12)))
+            wrapper(ir, f'wrap{i}', 'note', f'help{i}')
+        ir.add('user', seed=31, calls=('wrap0', 'wrap1'))
+    _corr, pairs = paired(build)
+    assert [pairs[(tag, tag)].tier for tag in ('help0', 'help1')] == ['B', 'B']
+    assert [(pairs[(tag, tag)].pass_id, pairs[(tag, tag)].tier) for tag in ('wrap0', 'wrap1')] == [('P05', 'A')] * 2
+
+
 # ---- a call that was really replaced ---------------------------------------------------------------------------------
 
 def test_a_wrapper_whose_import_was_replaced_is_still_the_same_function():
