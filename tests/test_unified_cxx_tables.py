@@ -354,6 +354,36 @@ def test_handlers_that_look_alike_go_on_in_the_moved_part(tmp_path, moved, apart
                older=code('cold'), newer={**moved, **code(target)}))
 
 
+@FORMS
+@pytest.mark.parametrize('goes_on,other,check', [
+    (AFTER_RISKY, AFTER_RISKY, assert_proved), (END, END, assert_proved), (END, END + 2, assert_open),
+    (END + 3, END + 3, assert_open)], ids=['in-the-body', 'behind-the-body', 'other-place', 'outside'])
+def test_a_handler_goes_on_in_code_that_only_a_handler_reaches(tmp_path, form, goes_on, other, check):
+    """The analysis does not see that code, so it lies behind the analysed body, but inside the .pdata range
+    of the function. Nothing tells which of the two equal handlers is which."""
+    def table(*names):
+        return lambda at: {'parse': guarded(at, tries=[(1, 1, 2, [Catch(at[name]) for name in names])])}
+    items = [('sub_rsp', 0x28), ('lea_g', 'RAX', 'goes_on'), ('add_rsp', 0x28), ('ret',)]
+    r = pair(tmp_path, table('catch', 'twin'), table('twin', 'catch'), form=form, after={'parse': b'\x31\xc0\xc3'},
+             extra={'catch': items, 'twin': items}, older={'goes_on': goes_on},
+             newer={'goes_on': other, 'shift': 0x40})
+    check(r)
+    assert '3 bytes in this function' in r.limits
+
+
+def test_the_extent_of_a_function_is_that_of_its_pdata_entry(tmp_path):
+    """Not that of the analysed body, which stands in only where there is no entry."""
+    image = Image(tmp_path, 'k', parse_with(), after={'parse': b'\x31\xc0\xc3'})
+    functions = image.reader.functions
+    places = {}
+    for name in ('parse', 'free_a'):
+        view = load_view(image.reader, 'older', functions.rva_to_fid[image.at[name]])
+        places[name] = [view.places.inside(view.rva + view.size + more) for more in (-1, 0, 2, 3)]
+        assert view.places.sizes == []
+    assert places == {'parse': [True, True, True, False], 'free_a': [True, False, False, False]}
+    assert json.loads(image.eh())['parts'] == [[0, END + 3]] and image.eh('free_a') is None
+
+
 @pytest.mark.parametrize('called,check', [('free_b', assert_proved), ('free_a', assert_changed)],
                          ids=['same', 'other'])
 def test_cleanups_that_look_alike_can_have_parts_too(tmp_path, called, check):
@@ -625,7 +655,7 @@ def test_a_document_of_revision_7_is_no_proof(tmp_path):
 def test_the_versions_moved_so_that_stored_results_are_computed_again():
     from patchtrace.unified.extract import INGEST_REVISION
     from patchtrace.unified.registry import CHANNEL_VERSIONS, PROOF_VERSIONS
-    assert INGEST_REVISION >= 8 and dict(CHANNEL_VERSIONS)['eh-eq'] == 3
+    assert INGEST_REVISION >= 10 and dict(CHANNEL_VERSIONS)['eh-eq'] == 3
     assert dict(PROOF_VERSIONS) == {'COS-ADDR/1': 4, 'COS-LAYOUT/1': 5, 'COS-PSEUDO/1': 5, 'UNCH/1': 4}
 
 

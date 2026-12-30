@@ -56,8 +56,8 @@ def test_the_rule_versions_changed_by_the_fct_audit_move_the_result_key():
     channels, proofs = dict(CHANNEL_VERSIONS), dict(PROOF_VERSIONS)
     # fct audit (2026-11-04): C1, C2 and datamap moved to 2; A-30/A-31 (2026-11-11): datamap 3, align 2;
     # 2026-12-24: C2 3, datamap 4; 2026-12-30: C2 4 (RBP is not always a frame register), datamap 5 (parts of a
-    # function that moved apart)
-    assert (channels['C1'], channels['C2'], channels['datamap'], channels['align']) == (2, 4, 5, 2)
+    # function that moved apart) and 6 (a function extends over its .pdata range)
+    assert (channels['C1'], channels['C2'], channels['datamap'], channels['align']) == (2, 4, 6, 2)
     # R8 / R3-PC01 (2026-11-18, ported from PR #144): canon 2 keeps literal types; COS-PSEUDO/1 3 also needs EH-EQ;
     # 2026-12-30: uncovered code blocks every proof (4, 4), and so do handler data that nothing read (5, 5)
     assert (proofs['COS-LAYOUT/1'], proofs['COS-PSEUDO/1'], channels['canon']) == (5, 5, 2)

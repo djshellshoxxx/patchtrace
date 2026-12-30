@@ -615,9 +615,8 @@ class _Handlers:
             return EH_UNAVAILABLE
         document: dict = {'v': EH_VERSION, 'ver': version, 'fl': flags, 'prolog': prolog,
                           'frame': [frame & 15, frame >> 4], 'codes': codes_bytes.hex(), 'handler': None,
-                          'hlen': None, 'scopes': None}
-        if primary.chunks:
-            document['parts'] = [[low - primary.begin, high - low] for low, high in _parts(primary)]
+                          'hlen': None, 'scopes': None,
+                          'parts': [[low - primary.begin, high - low] for low, high in _parts(primary)]}
         tail = _handler_field(primary.unwind, codes)
         if flags & (UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER):
             handler = self._read(tail, 4)

@@ -185,11 +185,12 @@ PASSES: tuple[PassSpec, ...] = (
 # eh-eq 3 (2026-12-30): two look-alike handlers or cleanups correspond only when everything below them passes the
 # same comparison, their strings and jump tables included; a string that changed in a cleanup was proved
 # `unchanged`.
+# datamap 6 (2026-12-30): a function extends over its .pdata range, not only over its analysed body.
 # C2 4 (2026-12-30, XIR-2): a displacement from RBP is a frame offset only where RBP is the frame register.
 CHANNEL_VERSIONS: tuple[tuple[str, int], ...] = (
     ('C0', 1), ('C1', 2), ('C2', 4), ('C3', 1), ('C4', 2), ('C4n', 1), ('C5', 1), ('C5t', 1), ('C6', 1),
     ('C8', 1),
-    ('align', 2), ('arbiter', 4), ('canon', 2), ('datamap', 5), ('eh-eq', 3),
+    ('align', 2), ('arbiter', 4), ('canon', 2), ('datamap', 6), ('eh-eq', 3),
     ('ghidriff-adapter', 3))
 PROOF_VERSIONS: tuple[tuple[str, int], ...] = (
     ('COS-ADDR/1', 4), ('COS-LAYOUT/1', 5), ('COS-PSEUDO/1', 5), ('UNCH/1', 4))

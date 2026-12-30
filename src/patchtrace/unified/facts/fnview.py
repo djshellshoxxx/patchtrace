@@ -50,7 +50,9 @@ def _parts(eh: str | None) -> list[tuple[int, int]]:
 
 class Places:
     """Where an address lies in a function: in which part of its .pdata range, and at which offset in that part
-    (`cxxeh.part_place`, 03 s12.6). `sizes` of the parts in the order of their numbers, none for a single one."""
+    (`cxxeh.part_place`, 03 s12.6). `sizes` of the parts in the order of their numbers, none for a single one.
+    A handler can go on in code that the analysis did not see, so the `size` of the analysed body is the extent
+    only of a function without a .pdata entry that was read."""
 
     def __init__(self, entry: int, size: int, eh: str | None) -> None:
         self.entry = entry
