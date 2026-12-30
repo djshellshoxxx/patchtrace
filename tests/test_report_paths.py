@@ -13,10 +13,11 @@ import itertools
 import json
 import random
 import re
-import time
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
+from linear_support import assert_linear
 
 from patchtrace.diagnostics import hide_credentials, redact_credentials
 from patchtrace.path_redaction import MARKER, redact_paths
@@ -1199,10 +1200,7 @@ def test_hostile_text_is_scanned_in_linear_time(strict):
     units = [case[1] for case in HOSTILE.values()]
     mixed = ''.join(rng.choice(units) for _ in range(size // 2))
     for name, case in {**HOSTILE, 'mixed': ('', mixed)}.items():
-        text = hostile(size, *case)
-        began = time.perf_counter()
-        redact_paths(text, strict=strict)
-        assert time.perf_counter() - began < 3.0, name
+        assert_linear(partial(redact_paths, strict=strict), lambda n, case=case: hostile(n, *case), size, 3.0, name)
 
 
 @pytest.mark.parametrize('strict', [False, True])
@@ -1212,10 +1210,9 @@ def test_hostile_text_with_credentials_is_redacted_in_linear_time(strict):
             'eyJa.eyJb.c password=x1y2 bearer x1y2z3w4 ')
     size = 1 << 17
     for name, (head, unit, *tail) in HOSTILE.items():
-        for text in (hostile(size, hits + head, unit, *tail), hostile(size, head, 'token: ' + unit, *tail)):
-            began = time.perf_counter()
-            _redact(text, strict=strict)
-            assert time.perf_counter() - began < 3.0, (name, text[len(hits):][:40])
+        for case in ((hits + head, unit, *tail), (head, 'token: ' + unit, *tail)):
+            assert_linear(partial(_redact, strict=strict), lambda n, case=case: hostile(n, *case), size, 3.0,
+                          (name, case[1][:40]))
 
 
 def plain(written: str, fmt: str) -> str:

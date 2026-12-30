@@ -10,9 +10,9 @@ import itertools
 import json
 import random
 import re
-import time
 
 import pytest
+from linear_support import assert_linear
 from test_redaction_coverage import HOSTILE, MEGABYTE, ORDINARY, SHAPES
 
 from patchtrace.diagnostics import (
@@ -391,7 +391,6 @@ def test_hostile_text_is_redacted_in_linear_time(style):
                        ('// ', 'password: x (y) '),
                        # Two parts of the pattern of a format can match these. The second one would not end.
                        ('', 'password=' + '%0000d' * 6 + 'x '), ('password=', '--a=%0000d')]:
-        text = (head + unit * (MEGABYTE // 4 // len(unit) + 1))[:MEGABYTE // 4]
-        began = time.perf_counter()
-        redact_credentials(text, '[REDACTED]', style=style)
-        assert time.perf_counter() - began < 4.0, (head, unit[:20])
+        assert_linear(lambda text: redact_credentials(text, '[REDACTED]', style=style),
+                      lambda n, head=head, unit=unit: (head + unit * (n // len(unit) + 1))[:n],
+                      MEGABYTE // 4, 4.0, (head, unit[:20]))
