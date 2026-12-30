@@ -60,7 +60,7 @@ class Term(_Strict):
     nfc: str = Field(min_length=1, max_length=_L.query_chars)
     fold: str = Field(min_length=1, max_length=18 * _L.query_chars)  # NFKC expands one character to at most 18
     prefix: bool = False  # explicit `word*`
-    alt: tuple[str, ...] = Field(default=(), max_length=2)  # `0x..` and decimal spellings of an integer >= 16
+    alt: tuple[str, ...] = Field(default=(), max_length=3)  # `0x..` and decimal spellings of an integer >= 16
 
 
 class IdentityTerm(_Strict):

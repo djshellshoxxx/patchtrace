@@ -147,7 +147,8 @@ and snippets show the escaped form.
 
 An unprefixed word of 5 to 16 digits is both a bare hex address, the form PatchTrace stores and shows, and a decimal
 number. Both readings are address identities and word alternates, and `interpreted_as` names both. A `0x` word and a
-word with a letter have one reading. `search-query/1` may now carry 16 identities.
+word with a letter have one reading. `search-query/1` may now carry 16 identities and three word alternates (a number
+with a leading zero has three spellings besides its own).
 
 ## Modes that do not read everything (2026-12-30)
 
