@@ -96,6 +96,24 @@ def _same_path(left: str, right: Path) -> bool:
         return False
 
 
+def _saved_paths_are_in_backend(paths: Sequence[str], environ: Mapping[str, str]) -> bool:
+    """True when at least one path is saved and every saved one lies in ``<exe dir>/backend``, as written or
+    resolved (a linked ``backend`` matches only as written)."""
+    base = _default_exe_dir(environ)
+    given = [path for path in paths if path]
+    if base is None or not given:
+        return False
+
+    def inside(path: str) -> bool:
+        for spell in (os.path.abspath, os.path.realpath):
+            root = os.path.normcase(spell(os.path.join(base, 'backend')))
+            if os.path.normcase(spell(path)).startswith(root + os.sep):
+                return True
+        return False
+
+    return all(map(inside, given))
+
+
 def bundle_config(config, environ: Mapping[str, str] | None = None, work_dir: Path | None = None):
     """``config`` (a BackendConfig) switched to the isolated bundle mode when it points at the bundle.
 
@@ -103,21 +121,28 @@ def bundle_config(config, environ: Mapping[str, str] | None = None, work_dir: Pa
     bundle's own path (Setup pre-fills them). A different explicit path always wins and the config is
     returned untouched. The profile's raw-cache opt-in (``cache_dir``) is preserved. Reads the manifest
     only; the fast file check runs where the analysis starts (``require_bundle_ok``, in a worker).
+
+    When the bundle cannot be used (damaged or missing manifest, linked folder) and the saved paths point
+    into it, the config stays in bundle mode and carries the error, so validation and the run refuse it.
     """
     import dataclasses
 
     from .backend_bundle import bundle_backend_kwargs
+    env = os.environ if environ is None else environ
+    given = (config.python_executable, config.ghidra_dir, config.java_home)
     try:
-        ref = find_bundled_runtime(None, os.environ if environ is None else environ)
+        ref = find_bundled_runtime(None, env)
         if ref is None:
             return config
         mine = (ref.python, ref.ghidra, ref.java_home)
-        given = (config.python_executable, config.ghidra_dir, config.java_home)
         if not all(not g or _same_path(g, m) for g, m in zip(given, mine, strict=True)):
             return config
         kwargs = bundle_backend_kwargs(ref, work_dir or bundle_work_dir(environ))
-    except BundleError:
-        return config
+    except BundleError as exc:
+        if not _saved_paths_are_in_backend(given, env):
+            return config
+        return dataclasses.replace(config, bundle=True, restrict_env=True,
+                                   bundle_policy_error=f'{exc} - {EXTRACT_AGAIN}')
     kwargs.pop('cache_dir', None)
     return dataclasses.replace(config, **kwargs)
 
@@ -139,6 +164,8 @@ def require_bundle_ok(config, cancel=None) -> None:
     """Raise ValueError with the PT-BUNDLE line when a bundle config fails the fast check (worker thread)."""
     if not getattr(config, 'bundle', False):
         return
+    if error := getattr(config, 'bundle_policy_error', ''):
+        raise ValueError(error)
     status = check_bundle(Path(config.ghidra_dir).resolve().parents[2], cancel=cancel)
     if status is None or not status.ok:
         raise ValueError(status.line() if status else f'PT-BUNDLE-MISSING: no bundled runtime - {EXTRACT_AGAIN}')

@@ -218,6 +218,45 @@ def test_config_unchanged_without_or_with_broken_bundle(exe, tmp_path):
     assert bundle_config(empty, env_for(exe), tmp_path / 'w') is empty
 
 
+def saved_bundle_paths(exe, **extra):
+    ref = find_bundled_runtime(exe, host=HOST)
+    return BackendConfig(str(ref.python), str(ref.ghidra), java_home=str(ref.java_home), **extra)
+
+
+@pytest.mark.parametrize(('damage', 'code'), [('cut', 'PT-BUNDLE-MANIFEST'), ('missing', 'PT-BUNDLE-MISSING'),
+                                              ('link', 'PT-BUNDLE-LINK')])
+def test_saved_bundle_paths_with_an_unusable_bundle_block(exe, tmp_path, damage, code):
+    saved = saved_bundle_paths(exe, restrict_env=False)
+    manifest = exe / 'backend' / 'manifest.json'
+    if damage == 'cut':
+        manifest.write_text('{', encoding='utf-8')
+    elif damage == 'missing':
+        manifest.unlink()
+    else:
+        moved = tmp_path / 'moved'
+        (exe / 'backend').rename(moved)
+        symlink_or_skip(exe / 'backend', moved)
+    config = bundle_config(saved, env_for(exe), tmp_path / 'work')
+    assert config.bundle and config.restrict_env
+    with pytest.raises(ValueError, match=rf'^{code}: .*extract the complete ZIP again'):
+        require_bundle_ok(config)
+    assert any(line.startswith(code) for line in diagnose(config))
+
+
+def test_one_saved_bundle_path_with_a_broken_manifest_adds_no_work_dir_claim(exe, tmp_path):
+    saved = BackendConfig(saved_bundle_paths(exe).python_executable, '')
+    (exe / 'backend' / 'manifest.json').unlink()
+    lines = diagnose(bundle_config(saved, env_for(exe), tmp_path / 'work'))
+    assert any(line.startswith('PT-BUNDLE-MISSING') for line in lines)
+    assert not any('PT-BUNDLE-WORKDIR' in line for line in lines)
+
+
+def test_external_path_with_a_broken_bundle_still_wins(exe, tmp_path):
+    saved = dataclasses.replace(saved_bundle_paths(exe), ghidra_dir=str(tmp_path / 'own-ghidra'))
+    (exe / 'backend' / 'manifest.json').unlink()
+    assert bundle_config(saved, env_for(exe), tmp_path / 'work') is saved
+
+
 def test_config_rejects_work_dir_inside_install(exe):
     empty = BackendConfig('', '')
     assert bundle_config(empty, env_for(exe), exe / 'backend' / 'work') is empty

@@ -204,6 +204,8 @@ def _bundle_errors(config: BackendConfig) -> list[str]:
     errors = [] if config.java_home else ['PT-BACKEND: bundle mode requires the bundled Java home']
     if config.bundle_policy_error:
         errors.append(config.bundle_policy_error)
+    if not config.ghidra_dir:
+        return errors  # no install tree to compare against
     root = Path(config.ghidra_dir).resolve().parent.parent
     for work in (config.cache_dir, tempfile.gettempdir()):
         if work and Path(work).resolve().is_relative_to(root):
