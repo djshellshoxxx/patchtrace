@@ -57,7 +57,9 @@ _FILLER = re.compile(rb'(?:\xcc|\x0f\x0b|' + _NOP + rb')*+', re.DOTALL)
 _RIP_FIELD = re.compile(rb'[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](?=(.{4}))', re.DOTALL)
 _BRANCH = re.compile(rb'(?:[\xe8\xe9]|\x0f[\x80-\x8f]|\xc7\xf8)(?=(.{4}))', re.DOTALL)
 _SHORT_BRANCH = re.compile(rb'[\xeb\x70-\x7f\xe0-\xe3](?=(.))', re.DOTALL)
-_COOKIE_SETUP = re.compile(rb'\x48\x8b\x05.{4}\x48\x33\xc4', re.DOTALL)      # mov rax,[cookie]; xor rax,rsp
+# mov rax,[cookie]; xor rax,rsp, or rax,rbp in a function that has its frame there (`_alloca`)
+_COOKIE_SETUP = re.compile(rb'\x48\x8b\x05.{4}\x48\x33(?:\xc4|(?P<rbp>\xc5))', re.DOTALL)
+RBP = 5                       # number of the register in an unwind record
 
 
 def _any_byte(matches: Callable[[int], bool]) -> bytes:
@@ -511,6 +513,11 @@ def _unwind_header(rva_reader: _Rva, unwind: int) -> tuple[int, int, int, int, i
     return first & 7, first >> 3, prolog, codes, frame
 
 
+def _frame_register(rva_reader: _Rva, primary: Primary) -> int:
+    header = _unwind_header(rva_reader, primary.unwind)
+    return 0 if header is None else header[4] & 15
+
+
 def _resolve_chains(rva_reader: _Rva, entries: list[tuple[int, int, int]], tables: PeTables) -> None:
     by_begin = {begin: (begin, end, unwind) for begin, end, unwind in entries}
     parent_of: dict[int, int] = {}
@@ -725,8 +732,8 @@ class _Handlers:
         lowest two bits, which are set only there, say when they do. The handler has no name here, so the
         function itself has to set up a cookie, and the place must be in its frame."""
         code = self._read(primary.begin, min(primary.end - primary.begin, COOKIE_SEARCH))
-        value = self._dword(rva)
-        if code is None or value is None or not _COOKIE_SETUP.search(code):
+        value, setup = self._dword(rva), _COOKIE_SETUP.search(code or b'')
+        if value is None or setup is None or setup['rbp'] and _frame_register(self._rva_reader, primary) != RBP:
             return None
         if _any_in(self._starts, rva, rva + 4) or _any_in(parts or (), rva, rva + 4):
             return None                     # something else begins there

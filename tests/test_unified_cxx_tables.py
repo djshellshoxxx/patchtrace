@@ -22,6 +22,7 @@ from unified_cxx_builder import (
     BODIES,
     DATA_RVA,
     END,
+    FRAME,
     MAGIC,
     XDATA,
     Catch,
@@ -411,7 +412,7 @@ def test_code_outside_the_body_can_lead_into_another_part(tmp_path, moved, apart
 
 # --- the data of other handlers -----------------------------------------------------------------------------
 
-COOKIE = [('sub_rsp', 0x28), ('load_cookie', 'cookie'), ('xor_rsp',), *BODIES['parse'][1:]]
+COOKIE = [('sub_rsp', 0x28), ('load_cookie', 'cookie'), ('xor_cookie',), *BODIES['parse'][1:]]
 GS = {'extra': {'parse': COOKIE}}
 
 
@@ -447,6 +448,31 @@ def test_the_cookie_behind_the_tables(tmp_path, form, tail, held):
     r = pair(tmp_path / 'other', table, table, form=form, older={'tail': {'parse': tail}},
              newer={'tail': {'parse': word(0x13)}}, **GS)
     assert_open(r)
+
+
+WITH_RBP = bytes.fromhex('090225 09030442')     # sub rsp,28h; lea rbp,[rsp+20h]
+
+
+@pytest.mark.parametrize('register,frame,held', [
+    ('RSP', FRAME, 0x23), ('RBP', WITH_RBP, 0x23), ('RBP', FRAME, None),
+    ('RBP', bytes.fromhex('090223 09030442'), None)],
+    ids=['rsp', 'rbp', 'no-frame-register', 'rbx-is-the-frame-register'])
+@pytest.mark.parametrize('form', [3, 4, 'scopes'])
+def test_the_cookie_of_a_frame_with_a_register(tmp_path, form, register, frame, held):
+    """A function with `_alloca` keeps its frame in RBP, and MSVC mixes that into the cookie."""
+    body = [*COOKIE[:2], ('xor_cookie', register), *COOKIE[3:]]
+
+    def table(at):
+        begin = at['parse'] + 10
+        if form == 'scopes':
+            return {'parse': struct.pack('<5I', 1, begin + 4, begin + AFTER_RISKY, 1, begin + AFTER_RISKY)}
+        return {'parse': guarded(at, ranges=[(begin - 10, -1), (begin + AFTER_SAFE, 1), (begin + AFTER_RISKY, 0)])}
+    options = {'form': 4 if form == 4 else 3, 'extra': {'parse': body}, 'tail': {'parse': word(0x23)},
+               'frames': {'parse': frame}}
+    document = json.loads(Image(tmp_path, 'k', table, **options).eh())
+    assert document.get('word') == held and document.get('data') == ('unknown' if held is None else None)
+    r = pair(tmp_path, table, table, newer={'shift': 0x40}, **options)
+    assert r.facts.eh == ('unavailable' if held is None else 'equal')
 
 
 def scope_table(filter_name: str, count: int, odd) -> object:

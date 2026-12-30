@@ -41,10 +41,11 @@ def _load_cookie(rva, resolve, name):
                     [OPT_ADDR_DATA, '000000ffffffff', [['addr', target]], [['READ', f'rva:{target}']]]]}
 
 
-def _xor_rsp(rva, resolve):
-    """XOR RAX,RSP"""
-    return {'raw': b'\x48\x33\xc4', 'imask': 'fbffc0', 'mnem': 'XOR', 'flow': FALL, 'text': 'XOR RAX,RSP',
-            'ops': [[OPT_REG, '000038', [['reg', 'RAX']], []], [OPT_REG, '000007', [['reg', 'RSP']], []]]}
+def _xor_cookie(rva, resolve, base: str = 'RSP'):
+    """XOR RAX,RSP, or RBP where that is the frame register"""
+    return {'raw': b'\x48\x33' + {'RSP': b'\xc4', 'RBP': b'\xc5'}[base], 'imask': 'fbffc0', 'mnem': 'XOR',
+            'flow': FALL, 'text': f'XOR RAX,{base}',
+            'ops': [[OPT_REG, '000038', [['reg', 'RAX']], []], [OPT_REG, '000007', [['reg', base]], []]]}
 
 
 def _far(rva, resolve, opcode: bytes, mnem: str, flow: str, name):
@@ -64,10 +65,10 @@ def _far_jmp(rva, resolve, name):
     return _far(rva, resolve, b'\xe9', 'JMP', UNCOND, name)
 
 
-ENCODERS.update(load_cookie=_load_cookie, xor_rsp=_xor_rsp, far_jcc=_far_jcc, far_jmp=_far_jmp)
+ENCODERS.update(load_cookie=_load_cookie, xor_cookie=_xor_cookie, far_jcc=_far_jcc, far_jmp=_far_jmp)
 
 TEXT, XDATA, PDATA, DATA_RVA, SLOTS = 0x1000, 0x2000, 0x3000, 0x4000, 0x4ff0
-CODES = bytes.fromhex('0442')                                    # sub rsp, 28h
+FRAME = bytes.fromhex('0401000442')                              # prolog, codes, register; sub rsp, 28h
 HANDLER_IMPORT = {'dll': 'vcruntime140.dll', 'name': '__CxxFrameHandler3', 'ordinal': None}
 MAGIC = 0x19930522
 
@@ -213,7 +214,8 @@ class Image:
     behind those of a handler, `after` bytes at the end of a function that are not in its analysed body,
     and `hidden` functions are missing from the IR. `directories` adds data directories by number.
     `parts` names bodies that are a further part of another function, with a chained .pdata entry. `ahead`
-    puts bytes in front of a body, so everything from there on moves. `goes_on` is an offset in `parse`."""
+    puts bytes in front of a body, so everything from there on moves. `goes_on` is an offset in `parse`.
+    `frames` gives functions another frame: the bytes of the unwind record from the prolog size on."""
 
     def __init__(self, tmp_path, label: str, tables: Callable[[Place], Mapping[str, Table | bytes]], *,
                  form: int = 3, types: Mapping[str, bytes] | None = None, shift: int = 0, data_shift: int = 0,
@@ -223,7 +225,7 @@ class Image:
                  hidden: tuple[str, ...] = (),
                  directories: Mapping[int, tuple[int, int]] | None = None,
                  parts: Mapping[str, str] | None = None, ahead: Mapping[str, int] | None = None,
-                 goes_on: int = END) -> None:
+                 goes_on: int = END, frames: Mapping[str, bytes] | None = None) -> None:
         types = {'int': b'.H'} if types is None else dict(types)
         bodies, parts, ahead = {**BODIES, **(extra or {})}, parts or {}, ahead or {}
         self.at: dict[str, int] = {'handler': TEXT + 0x7f0, 'cookie': DATA_RVA + data_shift,
@@ -265,7 +267,8 @@ class Image:
                     data[data_at - DATA_RVA:data_at - DATA_RVA + len(content)] = content
                     data_at += len(content) + (-len(content) % 4 if form == 3 else 0)
                 table = struct.pack('<I', written[key])
-            unwind = bytes([1 | (3 << 3 if table is not None else 0), 4, 1, 0]) + CODES + b'\0\0'
+            unwind = bytes([1 | (3 << 3 if table is not None else 0)]) + (frames or {}).get(name, FRAME)
+            unwind += bytes(-len(unwind) % 4)
             if table is not None:
                 unwind += struct.pack('<I', self.at['handler']) + table + (tail or {}).get(name, b'')
             if name in parts:
