@@ -336,6 +336,39 @@ def test_a_string_that_only_one_build_refers_to_is_named_on_that_side(publish):
     assert marked(pair) == [[('LEA RCX,[0x180001f00]', 'LEA RCX,[0x180001f00] ; "only here"')]]
 
 
+@pytest.mark.parametrize('side', ['older', 'newer'])
+@pytest.mark.parametrize('at', [0xf00, 0x1f00], ids=['data', 'code'])
+def test_every_use_of_a_string_that_only_one_build_has_is_marked_and_named(publish, side, at):
+    """The facts list each use, and all of these entries lie at the first one."""
+    text, bare = ([('mov_ri', 'EAX', 1), ('lea_g', 'RCX', at, *text), ('push', 'RSI'), ('lea_g', 'RDX', at, *text),
+                   ('pop', 'RSI'), ('ret',)] for text in (('backdoor',), ()))
+    vm, source = publish(*((text, bare) if side == 'older' else (bare, text)))
+    assert [d.channel for d in facts_of(vm, 'stay').deltas if d.cls == 'string'] == ['C5', 'C5']
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    lines = [f'LEA {register},[0x18000{at:04x}]' for register in ('RCX', 'RDX')]
+    rows = [(f'{line} ; "backdoor"', line) for line in lines]
+    assert marked(channel.pair) == [[row if side == 'older' else row[::-1]] for row in rows]
+    assert channel.notes == ()
+
+
+def test_a_string_that_stands_at_another_address_now_is_marked_at_both(publish):
+    """Both builds use the same strings, so the facts list none. The images say what each address stands for."""
+    old, new = ([('mov_ri', 'EAX', 1), ('lea_g', 'RCX', 0x1f00, *one), ('push', 'RSI'), ('lea_g', 'RDX', 0x1f20, *two),
+                 ('pop', 'RSI'), ('ret',)] for one, two in ((('text',), ()), ((), ('text',))))
+    vm, source = publish(old, new)
+    assert not any(d.cls == 'string' for d in facts_of(vm, 'stay').deltas)
+    assert marked(source(vm, row_named(vm, 'stay')).disassembly.pair) == [
+        [('LEA RCX,[0x180001f00] ; "text"', 'LEA RCX,[0x180001f00]')],
+        [('LEA RDX,[0x180001f20]', 'LEA RDX,[0x180001f20] ; "text"')]]
+
+
+def test_a_new_use_of_a_string_is_named_and_the_old_one_is_not(publish):
+    old = [('lea_g', 'RCX', 0xf00, 'text'), ('ret',)]
+    vm, source = publish(old, [old[0], ('push', 'RSI'), ('lea_g', 'RDX', 0xf00, 'text'), old[1]])
+    assert marked(source(vm, row_named(vm, 'stay')).disassembly.pair) == [
+        [('', 'PUSH RSI'), ('', 'LEA RDX,[0x180000f00] ; "text"')]]
+
+
 def switch(*bodies):
     """A jump table with one case for each body. The alignment cannot pair two cases that differ in an address only."""
     items = [('xor_rr', 'EDX', 'EDX'), ('switch_jmp', 'RAX', [f'c{k}' for k in range(len(bodies))])]

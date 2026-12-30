@@ -401,26 +401,25 @@ def _lines_of(views: tuple[FnView, FnView], delta: Delta) -> tuple[int | None, .
 
 
 def _listed(views: tuple[FnView, FnView], deltas: Iterable[Delta],
-            anchors: Iterable[tuple[int, int]]) -> tuple[tuple[dict[int, str], ...], tuple[set[int], ...]]:
+            anchors: Iterable[tuple[int, int]]) -> tuple[tuple[dict[int, str], ...], tuple[set[str], ...]]:
     """What the deltas say about the lines, per side: each line that C2 calls changed with the note behind its text (or
-    an empty string), and the lines at which a string changed. Two lines that stand side by side are changed when one
+    an empty string), and the strings that changed, by digest. Two lines that stand side by side are changed when one
     delta is about both. A line with a partner was neither added nor removed, whatever a delta about it alone says:
     facts that could not pair a block (L-27) list it as added and removed. C4 deltas lie at the entry of the function
-    (`listed_calls` finds their lines) and C5 constants at the first use of a value: neither names an instruction that
+    (`listed_calls` finds their lines) and C5 deltas at the first use of a value: neither names an instruction that
     changed."""
     said: tuple[dict[int, str], ...] = ({}, {})
-    strings: tuple[set[int], ...] = (set(), set())
+    strings: tuple[set[str], ...] = (set(), set())
     partner = dict(anchors)
     paired = partner.keys(), set(partner.values())
     for delta in deltas:
+        if delta.cls == 'string':
+            for own, view, rva in zip(strings, views, (delta.older_rva, delta.newer_rva), strict=True):
+                own.update(row.sha for row in view.strings.get(rva, ()))
         lines = _lines_of(views, delta)
         together = None not in lines and partner.get(lines[0]) == lines[1]
         for side, (view, index, text) in enumerate(zip(views, lines, (delta.old, delta.new), strict=True)):
-            if index is None:
-                continue
-            if delta.cls == 'string':
-                strings[side].add(index)
-            if delta.channel == 'C2' and (together or index not in paired[side]):
+            if index is not None and delta.channel == 'C2' and (together or index not in paired[side]):
                 plain = short(view.text(index)) + NOTE
                 said[side][index] = text[len(plain):] if text and text.startswith(plain) else said[side].get(index, '')
     return said, strings
@@ -503,25 +502,26 @@ def _not_at_a_line(older: _Marked, newer: _Marked, deltas: Iterable[Delta],
     return +same, +other
 
 
-def _string_names(old: FnView, new: FnView, pairs: Iterable[tuple[int, int]],
-                  listed: _Lines) -> tuple[dict[int, str], dict[int, str]]:
+def _string_names(views: tuple[FnView, FnView], pairs: Iterable[tuple[int, int]],
+                  listed: tuple[Set[str], Set[str]]) -> tuple[dict[int, str], dict[int, str]]:
     """Names of the strings that changed, from the stored strings, so that a row whose facts were cut short (L-28) or
     whose stored deltas name none is not shown as unchanged. A paired instruction names its string when the other one
-    refers to another string. One without such a pair names it when the facts list a string change there."""
+    does not refer to it, but to another string or to what is no string in that build. One without a partner names it
+    when the facts list a change of this string (`listed`): their delta lies at its first use only."""
     names: tuple[dict[int, str], dict[int, str]] = {}, {}
     paired: tuple[set[int], set[int]] = set(), set()
-    for i, j in pairs:
-        rows = string_row(old, i), string_row(new, j)
-        if None in rows:
-            continue
-        paired[0].add(i)
-        paired[1].add(j)
-        if rows[0].sha != rows[1].sha:
-            names[0][i], names[1][j] = string_notes(*rows)
-    for side, view in enumerate((old, new)):
-        for index in listed[side] - paired[side]:
+    for lines in pairs:
+        rows = [string_row(view, index) for view, index in zip(views, lines, strict=True)]
+        others = [{row.sha for row in view.strings.get(view.insns[index].rva, ())}
+                  for view, index in zip(views, lines, strict=True)]
+        for side, index in enumerate(lines):
+            paired[side].add(index)
+            if rows[side] is not None and rows[side].sha not in others[1 - side]:
+                names[side][index] = string_notes(*rows)[side]
+    for side, view in enumerate(views):
+        for index in set(range(len(view.insns))) - paired[side]:
             row = string_row(view, index)
-            if row is not None:
+            if row is not None and row.sha in listed[side]:
                 names[side][index] = string_notes(row, None)[0]
     return names
 
@@ -779,7 +779,7 @@ class RowCodeSource:
         said, strings = _listed(views, deltas, anchors)
         calls = listed_calls(views, anchors, deltas, functions)
         callees = other_targets(targets, anchors, functions, compared)
-        texts = _string_names(old, new, anchors, strings)
+        texts = _string_names(views, anchors, strings)
         names = [{**callee, **call, **{k: note for k, note in table.items() if note}, **text}
                  for callee, call, table, text in zip(callees, calls.names, said, texts, strict=True)]
         shown = [side.named(own) for side, own in zip((older, newer), names, strict=True)]
