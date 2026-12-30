@@ -182,8 +182,9 @@ PASSES: tuple[PassSpec, ...] = (
 # places.
 # datamap 5 (2026-12-30): a reference into another .pdata part of the function itself is compared by the place in
 # that part, not by the distance from the entry, which changes with what lies between the parts.
-# eh-eq 3 (2026-12-30): two look-alike handlers or cleanups correspond only when everything below them passes the
-# same comparison, their strings and jump tables included; a string that changed in a cleanup was proved
+# eh-eq 3 (2026-12-30): two look-alike handlers, filters or cleanups without a row correspond only when
+# everything below them passes the same comparison, their strings included, also when they are equal to the
+# last byte; a string that changed in a cleanup, or two destructors that traded places behind one, was proved
 # `unchanged`.
 # datamap 6 (2026-12-30): a function extends over its .pdata range, not only over its analysed body. Two look-alikes with
 # an address that has no reference, or with a function in a gap of their bodies, are compared there too.

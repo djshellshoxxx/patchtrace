@@ -1,12 +1,13 @@
 """Two functions that do the same, although no row pairs them (SPEC-31 05 s2.5, EH-EQ). Pure, bounded.
 
-Cleanups, handlers and the destructors that they call look alike, so the matcher leaves many of them unpaired
-or pairs them crosswise, above all in an image without symbols. `SameCode` compares two such functions
-themselves. No other row shows a change behind them, so the comparison is as strict as COS-ADDR/1: the same
-code (`h1`) with every instruction at the same place, the same edges, the same entry, the same strings,
-everything that it refers to corresponds, and EH-EQ holds. What it calls, and what its own exception tables
-name, corresponds when the matched rows say so, or when it passes this same comparison, at most `MAX_NESTED`
-steps below the function that is asked about: a longer chain, or a cycle, is no proof."""
+Cleanups, handlers, filters and the destructors that they call look alike, so the matcher leaves many of them
+unpaired or pairs them crosswise, above all in an image without symbols. `SameCode` compares two such
+functions themselves, also when they are equal to the last byte. No other row shows a change behind them, so
+the comparison is as strict as COS-ADDR/1: the same code (`h1`) with every instruction at the same place, the
+same edges, the same entry, the same strings, everything that it refers to corresponds, and EH-EQ holds. What
+it calls, and what its own exception data name, corresponds when the matched rows say so, or when it passes
+this same comparison, at most `MAX_NESTED` steps below the function that is asked about: a longer chain, or a
+cycle, is no proof."""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
@@ -89,14 +90,17 @@ class SameCode:
         self._work = self._held = 0
 
     def judge(self, t: int, u: int, voter: Voter | None) -> str | Voter:
-        """`mapped` when `u` is the counterpart of `t`, for the function pair `voter`. `conflict` when they have
-        other code and a row pairs one of them with another function. The two themselves when they look alike:
-        then `compare` tells more. Else `unmapped`."""
+        """`mapped` when `u` is the counterpart of `t`, for the function pair `voter`: the same import, or a
+        row pairs them, and that row says what changed in them. `conflict` when they have other code and a row
+        pairs one of them with another function. The two themselves when they look alike, to the last byte or
+        not: then `compare` tells more. Else `unmapped`."""
         found = self.targets.function_state(t, u, voter)
-        if found == MAPPED:
-            return MAPPED
         t, u = self._end('older', t), self._end('newer', u)
         imported = [self.targets.import_key(*side) is not None for side in (('older', t), ('newer', u))]
+        if found == MAPPED:
+            if self.targets.identical or self.targets.pair_old.get(t) == u or all(imported):
+                return MAPPED
+            found = UNMAPPED                    # equal bytes alone (rule 5(iv)): what they lead to can differ
         if imported[0] != imported[1] \
                 or not (self.targets.is_entry('older', t) and self.targets.is_entry('newer', u)):
             return UNMAPPED                     # an import against a function, or code that is no function

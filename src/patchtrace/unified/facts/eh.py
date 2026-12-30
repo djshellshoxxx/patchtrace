@@ -2,10 +2,10 @@
 
 SEH scope tables and other `.pdata` unwind data are invisible to bytes and to the decompiler, so every structural
 proof needs EH-EQ: both functions without unwind data, or equal normalised UNWIND_INFO (version, flags, prolog size,
-frame register and offset, unwind codes), the same handler (mapped, or the same import) and the same handler-data
-length; `__C_specific_handler` scope records equal after the function start was subtracted (done by the PE tables) and
-the filters were mapped; a GCC/LLVM exception table equal, and its type entries naming the same types; the
-tables of a Microsoft C++ handler (`__CxxFrameHandler3` and 4) equal, with the same types, and with
+frame register and offset, unwind codes), a handler that corresponds and the same handler-data length;
+`__C_specific_handler` scope records equal after the function start was subtracted (done by the PE tables),
+with filters that correspond; a GCC/LLVM exception table equal, and its type entries naming the same types;
+the tables of a Microsoft C++ handler (`__CxxFrameHandler3` and 4) equal, with the same types, and with
 destructors and handlers that correspond. Offsets in the function say the same only when both bodies hold the
 same code at the same places. States: `absent`, `equal`, `differs`, `unavailable` (a truncated or unreadable
 signature, handler data that nothing read, another GCC/LLVM table, a type entry of which nothing shows what
@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from functools import partial
+from itertools import chain
 from typing import NamedTuple
 
 from .datamap import CONFLICT, MAPPED, UNMAPPED, TargetMap, Voter
@@ -31,6 +32,9 @@ UNWIND_KEYS = ('ver', 'fl', 'prolog', 'frame', 'codes', 'hlen')
 IMAGE, DAMAGED, UNREAD, HANDLER, FILTER, LSDA, TYPE, FORM, KIND, PLACES, TARGET, OBJECT = REASONS = tuple(
     f'eh-{reason}' for reason in ('image', 'damaged', 'unread', 'handler', 'filter', 'lsda', 'type', 'form', 'kind',
                                   'places', 'target', 'object'))
+# Of one part of the exception data: None = equal, `differs`, the reason why that is unknown, or that reason
+# with the two functions whose comparison (`SameCode.compare`) decides.
+State = str | None | tuple[str, Voter]
 
 
 def _parse(text: str) -> dict | None:
@@ -100,39 +104,43 @@ def uncovered_state(old: str | None, new: str | None, *, identical: bool = False
     return state, (f'uncovered-older-{a.size}', f'uncovered-newer-{b.size}', f'uncovered-{found}')
 
 
-def _filter_state(old: Side, new: Side, a: int, b: int, targets: TargetMap, voter: Voter | None) -> str | None:
-    """None = equal, else 'differs' or the reason why that is unknown."""
+def _filter_state(old: Side, new: Side, a: int, b: int, same_code: SameCode, voter: Voter | None) -> State:
     if a in PLAIN_FILTERS or b in PLAIN_FILTERS:
         return None if a == b else 'differs'
     if old.places.inside(a) and new.places.inside(b):
         return None if same_place(old, new, a, b) else 'differs'
-    return _mapped(targets.function_state(a, b, voter), FILTER)
+    return _judged(same_code, a, b, voter, FILTER)
 
 
 def _mapped(state: str, reason: str) -> str | None:
     return None if state == MAPPED else 'differs' if state == CONFLICT else reason
 
 
-def _scopes_state(old: Side, new: Side, scopes_old: list, scopes_new: list, targets: TargetMap,
-                  voter: Voter | None) -> str | None:
+def _judged(same_code: SameCode, a: int, b: int, voter: Voter | None, reason: str) -> State:
+    """Two functions that the records name. Another one is a change also when nothing can compare the two, an
+    import with a function of the image, for example, but a row pairs one of them with a third."""
+    found = same_code.judge(a, b, voter)
+    if found == UNMAPPED and same_code.targets.function_state(a, b, voter) == CONFLICT:
+        return 'differs'
+    return _mapped(found, reason) if isinstance(found, str) else (reason, found)
+
+
+def _scope_states(old: Side, new: Side, scopes_old: list, scopes_new: list, same_code: SameCode,
+                  voter: Voter | None) -> Iterator[State]:
     if any(not isinstance(scope, list) or [type(value) for value in scope] != [int] * 4
            for scope in (*scopes_old, *scopes_new)):
         raise corrupt()
     if len(scopes_old) != len(scopes_new):
-        return 'differs'
-    verdict = None
+        yield 'differs'
+        return
     for (begin_a, end_a, filter_a, target_a), (begin_b, end_b, filter_b, target_b) in zip(scopes_old, scopes_new,
                                                                                            strict=True):
         # A record ends behind its last byte: the next address can belong to another part of the function.
         places = (begin_a, begin_b), (end_a - 1, end_b - 1), (target_a, target_b)
         if bool(target_a) != bool(target_b) or any(not same_place(old, new, old.rva + x, new.rva + y)
                                                    for x, y in places):
-            return 'differs'
-        state = _filter_state(old, new, filter_a, filter_b, targets, voter)
-        if state == 'differs':
-            return 'differs'
-        verdict = verdict or state
-    return verdict
+            yield 'differs'
+        yield _filter_state(old, new, filter_a, filter_b, same_code, voter)
 
 
 def _catch_types(document: dict) -> list[str]:
@@ -180,9 +188,11 @@ def _cxx(document: dict) -> _Cxx | None:
     return table
 
 
-def _names(old: _Cxx, new: _Cxx) -> str:
-    """Digest of the addresses in the tables of both sides, '' when there are none."""
-    named = old.targets, old.data, new.targets, new.data
+def _names(old: _Cxx | None, new: _Cxx | None, others: Iterable[tuple[str, Voter]] = ()) -> str:
+    """Digest of the addresses in the tables of both sides, and of the `others` that have to be compared; ''
+    when there are none."""
+    tables = [table for table in (old, new) if table is not None]
+    named = [*others, *(addresses for table in tables for addresses in (table.targets, table.data))]
     return hashlib.sha256(repr(named).encode()).hexdigest() if any(named) else ''
 
 
@@ -219,10 +229,12 @@ def _alike(old: _Cxx, new: _Cxx) -> bool:
         new.form, new.tables, len(new.targets), len(new.types))
 
 
-def _named_states(old: _Cxx, new: _Cxx, same_code: SameCode,
+def _named_states(old: _Cxx | None, new: _Cxx | None, same_code: SameCode,
                   voter: Voter | None) -> Iterator[tuple[str, str | Voter]]:
     """Of the addresses in tables that are `_alike`: a reason, and a state of the target map, or the two
     functions that have to be compared."""
+    if old is None or new is None or not _alike(old, new):
+        return
     targets = same_code.targets
     targets.budget.tick(len(old.targets) + len(old.data))
     for a, b in zip(old.targets, new.targets, strict=True):
@@ -251,14 +263,14 @@ def _unwinding(targets: TargetMap, old: Side, new: Side) -> Unwinding | None:
     if old.eh is None and new.eh is None:
         return Unwinding()
     documents, voter = _documents(old, new), (old.rva, new.rva)
-    if documents is None or any('uncovered' in each for each in documents) \
-            or any(_record_states(old, new, *documents, targets, voter, True)):
+    if documents is None or any('uncovered' in each for each in documents):
+        return None
+    others = [state for state in _record_states(old, new, *documents, targets, voter, True) if state]
+    if any(isinstance(state, str) for state in others):
         return None
     tables = [_cxx(each) for each in documents]
-    if None in tables:
-        return Unwinding()
-    return Unwinding(_names(*tables), lambda: (
-        state for _reason, state in _named_states(*tables, _same_code(targets), voter)))
+    return Unwinding(_names(*tables, others), lambda: (
+        state for _reason, state in chain(others, _named_states(*tables, _same_code(targets), voter))))
 
 
 def eh_state(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None = None, *,
@@ -287,7 +299,7 @@ def _documents(old: Side, new: Side) -> tuple[dict, dict] | None:
 
 def _states(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None,
             same_body: bool) -> Iterator[str | None]:
-    """Of every part of the exception data: None = equal, `differs`, or the reason why that is unknown."""
+    """The `State` of every part of the exception data, with the functions that they name compared."""
     if old.eh is None or new.eh is None:
         yield 'differs'
         return
@@ -295,19 +307,22 @@ def _states(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None,
     if documents is None:
         yield DAMAGED
         return
-    yield from _record_states(old, new, *documents, targets, voter, same_body)
+    others = []
+    for state in _record_states(old, new, *documents, targets, voter, same_body):
+        if isinstance(state, tuple):
+            others.append(state)
+        else:
+            yield state
     tables = [_cxx(each) for each in documents]
-    if None in tables or not _alike(*tables):
-        return
-    same_code, names = _same_code(targets), _names(*tables)
-    for reason, found in _named_states(*tables, same_code, voter):
+    same_code, names = _same_code(targets), _names(*tables, others)
+    for reason, found in chain(others, _named_states(*tables, same_code, voter)):
         # Handlers look alike, so the matcher can leave them unpaired or pair them crosswise.
         yield _mapped(found if isinstance(found, str)
                       else same_code.compare(found, old, new, names), reason)
 
 
 def _record_states(old: Side, new: Side, doc_old: dict, doc_new: dict, targets: TargetMap, voter: Voter | None,
-                   same_body: bool) -> Iterator[str | None]:
+                   same_body: bool) -> Iterator[State]:
     """The same without the addresses in the C++ tables."""
     handler_old, handler_new = doc_old.get('handler'), doc_new.get('handler')
     scopes_old, scopes_new = doc_old.get('scopes'), doc_new.get('scopes')
@@ -317,9 +332,9 @@ def _record_states(old: Side, new: Side, doc_old: dict, doc_new: dict, targets: 
         return
     yield _exception_table_state(doc_old, doc_new, targets.identical)
     if handler_old is not None:
-        yield _mapped(targets.function_state(handler_old, handler_new, voter), HANDLER)
+        yield _judged(_same_code(targets), handler_old, handler_new, voter, HANDLER)
     if scopes_old is not None:
-        yield _scopes_state(old, new, scopes_old, scopes_new, targets, voter)
+        yield from _scope_states(old, new, scopes_old, scopes_new, _same_code(targets), voter)
     cxx_old, cxx_new = _cxx(doc_old), _cxx(doc_new)
     if cxx_old is not None and cxx_new is not None:
         yield from _table_states(cxx_old, cxx_new, same_body, targets.identical)

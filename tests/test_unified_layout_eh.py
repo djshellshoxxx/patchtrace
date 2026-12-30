@@ -200,6 +200,38 @@ def test_the_handler_must_be_the_counterpart(tmp_path):
     assert state(tmp_path, doc(handler=0x1200), doc()) == 'differs'
 
 
+@pytest.mark.parametrize('record', [{'handler': 0x1200, 'scopes': []},
+                                    {'handler': 0x1400, 'scopes': [[0x10, 0x20, 0x1200, 0x30]]}],
+                         ids=['handler', 'filter'])
+@pytest.mark.parametrize('numbers,pairs,expected', [
+    ((1, 2), ((0x1300, 0x1300), (0x1340, 0x1340)), 'equal'),
+    ((2, 1), ((0x1300, 0x1340), (0x1340, 0x1300)), 'differs'),
+    ((3, 2), ((0x1340, 0x1340),), 'unavailable')], ids=['same', 'swapped', 'changed'])
+def test_a_handler_or_filter_without_a_row_is_compared(tmp_path, record, numbers, pairs, expected):
+    """1200h has the same bytes at the same address in both builds. No row says so, and no row shows that the
+    function that it calls became another one."""
+    images = [[function(0x1000, GUARD), function(0x1200, [('call', 0x1300), ('ret',)]),
+               function(0x1300, [('mov_ri', 'EAX', first), ('ret',)]),
+               function(0x1340, [('mov_ri', 'EAX', second), ('ret',)]),
+               function(0x1400, [('mov_ri', 'ECX', 1), ('ret',)])] for first, second in ((1, 2), numbers)]
+    readers = build_pair(tmp_path, *images, old_eh=doc(**record), new_eh=doc(**record))
+    old, new = (load_view(reader, side, 0) for reader, side in zip(readers, ('older', 'newer'), strict=True))
+    assert eh_state(old, new, TargetMap(*readers, [*pairs, (0x1400, 0x1400)])) == expected
+
+
+@pytest.mark.parametrize('stays,expected', [(True, 'differs'), (False, 'unavailable')], ids=['stays', 'gone'])
+def test_a_function_of_the_image_in_place_of_an_imported_handler(tmp_path, stays, expected):
+    """Nothing compares the two. It is a change when a row says where the imported one went, and otherwise it
+    can be the same handler, linked in another way."""
+    f, own = function(0x1000, GUARD), function(0x1200, [('mov_ri', 'EAX', 1), ('ret',)])
+    stub = function(0x1300, [('jmp_iat', 0x2000, 'a.dll!handler')], kind='thunk',
+                    imp={'dll': 'a.dll', 'name': 'handler', 'ordinal': None})
+    readers = build_pair(tmp_path, [f, own, stub], [f, own, *[stub] * stays],
+                         old_eh=doc(handler=0x1300, scopes=[]), new_eh=doc(handler=0x1200, scopes=[]))
+    old, new = (load_view(reader, side, 0) for reader, side in zip(readers, ('older', 'newer'), strict=True))
+    assert eh_state(old, new, TargetMap(*readers, [(0x1300, 0x1300)] * stays)) == expected
+
+
 def test_a_truncated_signature_or_unreadable_tables_are_unavailable_never_equal(tmp_path):
     truncated = {0x1000: '{"trunc":true,"v":1}'}
     assert state(tmp_path, truncated, truncated) == 'unavailable'

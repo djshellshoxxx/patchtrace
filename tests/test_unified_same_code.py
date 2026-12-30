@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import gc
 import json
+import struct
 import tracemalloc
 from itertools import product
 
 import pytest
 from test_unified_cxx_tables import assert_changed, assert_open, assert_proved, guarded, pair, word
 from test_unified_uncovered_code import compare
-from unified_cxx_builder import FRAME, SLOTS, Image
+from unified_cxx_builder import AFTER_RISKY, AFTER_SAFE, FRAME, SLOTS, Image
 from unified_facts_builder import (
     ENCODERS,
     NEW_SHA,
@@ -58,14 +59,25 @@ def cleanups(first: str, second: str, **changes):
     return lambda at: {'parse': guarded(at, actions=[(-1, at[first]), (0, at[second]), (0, 0)], **changes)}
 
 
+def scopes(entry: int, *filters: int, first: int = AFTER_SAFE, end: int = AFTER_RISKY) -> bytes:
+    """A C scope table: one instruction in a `__try` block for each filter function, in `parse` the call of
+    `risky`."""
+    return struct.pack('<I', len(filters)) + b''.join(struct.pack(
+        '<4I', entry + first, entry + end, code, entry + end) for code in filters)
+
+
 def behind(tmp_path, old: dict, new: dict, *, crosswise: bool = True, named: bool = True, newer: dict | None = None,
-           older: dict | None = None, **both):
+           older: dict | None = None, form=3, **both):
     """The pair of a function whose two cleanups `a0` and `b0` head the chains `old` and `new`. They look
-    alike, so the build may have them in another order."""
-    sides = [Image(tmp_path, 'old', cleanups('a0', 'b0'), extra=old, unnamed=() if named else (*old,),
+    alike, so the build may have them in another order. With `form` 'scopes' they are its filter functions."""
+    def tables(*names):
+        return cleanups(*names) if form != 'scopes' else (
+            lambda at: {'parse': scopes(at['parse'], *(at[name] for name in names))})
+    both['form'] = 3 if form == 'scopes' else form
+    sides = [Image(tmp_path, 'old', tables('a0', 'b0'), extra=old, unnamed=() if named else (*old,),
                    **both, **(older or {})),
-             Image(tmp_path, 'new', cleanups(*('b0', 'a0') if crosswise else ('a0', 'b0')), extra=new,
-                   unnamed=() if named else (*new,), stamp=1, shift=0x40, **both, **(newer or {}))]
+             Image(tmp_path, 'new', tables(*('b0', 'a0') if crosswise else ('a0', 'b0')), extra=new,
+                   unnamed=() if named else (*new,), **both, **{'stamp': 1, 'shift': 0x40, **(newer or {})})]
     r = compare(tmp_path, *sides)
     r.names = {rva: name for name, rva in sides[0].at.items()}
     return r
@@ -73,13 +85,18 @@ def behind(tmp_path, old: dict, new: dict, *, crosswise: bool = True, named: boo
 
 # --- the same behaviour -------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize('form', [3, 4])
+STILL = {'crosswise': False, 'newer': {'shift': 0}}
+MOVED = pytest.mark.parametrize('moved', [{}, STILL], ids=['moved', 'still'])
+
+
+@MOVED
+@pytest.mark.parametrize('form', [3, 4, 'scopes'])
 @pytest.mark.parametrize('named', [True, False], ids=['crosswise', 'unpaired'])
 @pytest.mark.parametrize('length', range(MAX_NESTED + 1))
-def test_equal_destructors_behind_equal_cleanups_keep_the_proof(tmp_path, form, named, length):
-    """Only the addresses moved. Without names nothing tells which of the equal functions is which."""
+def test_equal_destructors_behind_equal_cleanups_keep_the_proof(tmp_path, form, named, length, moved):
+    """At most the addresses moved. Without names nothing tells which of the equal functions is which."""
     code = chain(length, FREE)
-    assert_proved(behind(tmp_path, code, code, form=form, named=named))
+    assert_proved(behind(tmp_path, code, code, form=form, named=named, **moved))
 
 
 # --- another behaviour, at every depth ----------------------------------------------------------------------
@@ -120,15 +137,69 @@ def test_a_string_an_import_and_a_switch_that_did_not_change_keep_the_proof(tmp_
 
 
 @DEPTHS
+@MOVED
+@pytest.mark.parametrize('form', [3, 'scopes'], ids=['cleanup', 'filter'])
 @pytest.mark.parametrize('named', [True, False], ids=['crosswise', 'unpaired'])
 @pytest.mark.parametrize('kind', SWAPS)
-def test_another_function_at_the_end_of_the_chain_is_seen(tmp_path, kind, named, length):
-    """Everything in front of the last function is equal but for addresses."""
+def test_another_function_at_the_end_of_the_chain_is_seen(tmp_path, kind, named, form, moved, length):
+    """Everything in front of the last function is equal but for addresses, or, in place, to the last byte."""
     old, new = ({**chain(length, last), **USERS} for last in SWAPS[kind])
-    r = behind(tmp_path, old, new, named=named)
+    r = behind(tmp_path, old, new, named=named, form=form, **moved)
     begins = {rva for rva, name in r.names.items() if name in (f'a{length}', f'b{length}')}
     if assert_seen(r, begins) and kind in ('import', 'string'):     # what the equal code uses is known
         assert_changed(r)
+
+
+# Two functions that the matcher pairs by their code.
+LONG = [[*[('mov_ri', register, number) for register in ('EAX', 'ECX', 'EDX')], ('add_ri', 'EAX', number),
+         ('sub_ri', 'ECX', number), ('add_ri', 'EDX', number), ('xor_rr', 'EAX', 'EAX'), ('ret',)]
+        for number in (3, 4)]
+
+
+@MOVED
+@pytest.mark.parametrize('form', [3, 4, 'scopes'])
+@pytest.mark.parametrize('length', range(1, MAX_NESTED + 1))
+def test_two_destructors_that_trade_places_are_a_change(tmp_path, form, length, moved):
+    """Nothing in front of them changed, and each of them has an `unchanged` row in its new place. The short
+    functions in between have no row that could show it."""
+    old, new = (chain(length, first) | {f'b{length}': second} for first, second in (LONG, LONG[::-1]))
+    assert_changed(behind(tmp_path, old, new, form=form, named=False, **moved | {'crosswise': False}))
+
+
+@MOVED
+@pytest.mark.parametrize('last', [LONG[::-1], [LONG[0], LONG[1]]], ids=['other', 'same'])
+def test_a_filter_behind_a_cleanup_is_compared_too(tmp_path, last, moved):
+    """Nothing but the scope table of the cleanup names it."""
+    def code(first, second):
+        return {'a0': FREE, 'b0': FREE, 'a1': calls('a2'), 'b1': calls('b2'), 'a2': first, 'b2': second}
+
+    def tables(at):
+        return cleanups('a0', 'b0')(at) | {f'{side}0': scopes(at[f'{side}0'], at[f'{side}1'], first=5, end=10)
+                                           for side in 'ab'}
+    r = pair(tmp_path, tables, tables, unnamed=(*code([], []),), older={'extra': code(*LONG)},
+             newer={'extra': code(*last), 'shift': 0x40, **moved.get('newer', {})})
+    (assert_proved if last[0] is LONG[0] else assert_changed)(r)
+
+
+@pytest.mark.parametrize('form', [3, 4])
+@pytest.mark.parametrize('shift,callers', [(0, 0), (0x40, 0), (0x40, 3)],
+                         ids=['still', 'moved', 'moved-with-callers'])
+@pytest.mark.parametrize('last', [LONG[::-1], [LONG[0], LONG[1]]], ids=['other', 'same'])
+def test_a_short_cleanup_that_jumps_is_no_evidence_about_its_destructor(tmp_path, form, shift, callers, last):
+    """`LEA RCX,[RDX+30h]; JMP D` as MSVC writes it. Three functions that call D too say where it went, but
+    not what the function that D calls became."""
+    def jump(name, to):
+        return lambda at: b'\x48\x8d\x4a\x30\xe9' + struct.pack('<i', at[to] - at[name] - 9)
+    users = {f'user_{number}': [('sub_rsp', 0x28), ('mov_ri', 'ECX', number), ('call', 'a0'),
+                                ('mov_ri', 'EDX', number), ('call', 'b0'), ('add_rsp', 0x28), ('ret',)]
+             for number in range(101, 101 + callers)}
+    code = {'jump_a': jump('jump_a', 'a0'), 'jump_b': jump('jump_b', 'b0')}
+    sides = []
+    for number, (first, second) in enumerate((LONG, last)):
+        extra = {'a0': calls('a1'), 'b0': calls('b1'), 'a1': first, 'b1': second, **users}
+        sides.append(Image(tmp_path, str(number), cleanups('jump_a', 'jump_b'), extra=extra,
+                           unnamed=(*extra,), code=code, form=form, stamp=number, shift=shift * number))
+    (assert_proved if last[0] is LONG[0] else assert_changed)(compare(tmp_path, *sides))
 
 
 @pytest.mark.parametrize('length', range(1, MAX_NESTED))
@@ -210,11 +281,14 @@ def test_one_place_in_both_functions_lies_inside_both():
 LOOP = [('label', 'again'), ('sub_ri', 'ECX', 1), ('cmp_ri', 'ECX', 0), ('jcc', 'GE', 'again'), ('ret',)]
 
 
-def rule(tmp_path, old: list[dict], new: list[dict], pairs=(), unwinding=lambda old, new: Unwinding()) -> SameCode:
+def rule(tmp_path, old: list[dict], new: list[dict], pairs=(), unwinding=lambda old, new: Unwinding(),
+         eh=(None, None), identical: bool = False) -> SameCode:
     """The only section begins at 1000h, so the addresses below it are the PE header, which does not move."""
-    readers = build_reader(tmp_path, 'old', old, sha=OLD_SHA), build_reader(tmp_path, 'new', new, sha=NEW_SHA)
+    readers = [build_reader(tmp_path, label, records, sha=sha, eh=documents)
+               for label, records, sha, documents in zip(('old', 'new'), (old, new), (OLD_SHA, NEW_SHA), eh,
+                                                         strict=True)]
     sections = {'older_sections': ((0x1000, 0x2000),), 'newer_sections': ((0x1000, 0x2000),)}
-    return SameCode(TargetMap(*readers, pairs, **sections), unwinding)
+    return SameCode(TargetMap(*readers, pairs, identical=identical, **sections), unwinding)
 
 
 def ask(same: SameCode, t: int, u: int, names: str = '') -> str:
@@ -381,6 +455,45 @@ def test_an_import_against_a_function_says_nothing(tmp_path):
     assert same.targets.function_state(0x1000, 0x1100) == CONFLICT and ask(same, 0x1000, 0x1100) == UNMAPPED
 
 
+def test_two_imports_with_one_name_are_the_same_function(tmp_path):
+    """Whatever the stubs look like, and without a row."""
+    jump, imported = ('jmp_iat', SLOTS, 'a.dll!free'), {'dll': 'a.dll', 'name': 'free', 'ordinal': None}
+    old, new = (function(at, code, kind='thunk', imp=imported)
+                for at, code in ((0x1000, [jump]), (0x1100, [('nop',), jump])))
+    assert rule(tmp_path, [old], [new]).judge(0x1000, 0x1100, None) == MAPPED
+
+
+def test_a_row_of_the_two_functions_shows_what_changed_in_them(tmp_path):
+    """The one that names them is then no place to say it, also when a jump lies in between."""
+    old = [function(0x1000, FREE), function(0x1040, [('jmp', 0x1000)], kind='thunk', thunk_target=0x1000)]
+    same = rule(tmp_path, old, [function(0x1100, OTHER)], pairs=[(0x1000, 0x1100)])
+    assert same.judge(0x1000, 0x1100, None) == same.judge(0x1040, 0x1100, None) == MAPPED
+
+
+def test_equal_bytes_without_a_row_are_no_evidence(tmp_path):
+    """They stand at the same address, and only what they lead to can have changed. A row of two jumps to them
+    says nothing about that either. In one run of the same file nothing can have changed."""
+    def image(last):
+        return [function(0x1000, calls(0x1040)), function(0x1040, last),
+                function(0x1080, [('jmp', 0x1000)], kind='thunk', thunk_target=0x1000)]
+    for label, last, identical, state in (('same', FREE, False, MAPPED), ('other', OTHER, False, UNMAPPED),
+                                          ('one-file', FREE, True, MAPPED)):
+        (tmp_path / label).mkdir()
+        same = rule(tmp_path / label, image(FREE), image(last), pairs=[(0x1080, 0x1080)], identical=identical)
+        for at in (0x1000, 0x1080):
+            assert same.targets.function_state(at, at) == MAPPED and ask(same, at, at) == state, (label, at)
+            assert same.judge(at, at, None) == (MAPPED if identical else (0x1000, 0x1000))
+
+
+def test_equal_bytes_that_mean_something_else_are_other_code(tmp_path):
+    """Only one build says that the operand is an address, so there is nothing to compare it with."""
+    old, new = (function(0x1000, [('lea_g', 'RAX', 0x200), ('ret',)]) for _ in range(2))
+    new['insns'][0][3] = 'f8ffc7ffffffff'
+    new['insns'][0][4][1] = [0x4000, '000000ffffffff', [['scalar', 5]], []]
+    same = rule(tmp_path, [old], [new])
+    assert same.targets.function_state(0x1000, 0x1000) == MAPPED and ask(same, 0x1000, 0x1000) == UNMAPPED
+
+
 def test_every_function_of_the_chain_is_judged_with_its_own_tables(tmp_path):
     """`x` are the tables of the function that is asked for. What others name is compared as well, but not
     twice for the function that they belong to."""
@@ -424,7 +537,7 @@ def test_two_tables_are_one_when_they_name_the_same_addresses():
         return _Cxx(3, 'aa', 'bb', targets, [], data)
     one, moved = tables([0x1000], [0x4000]), tables([0x1100], [0x4100])
     assert _names(one, moved) == _names(tables([0x1000], [0x4000]), moved) != ''
-    assert _names(tables([], []), tables([], [])) == ''
+    assert _names(tables([], []), tables([], [])) == _names(None, None) == ''
     assert len({_names(one, moved), _names(tables([0x1000], [0x4010]), moved), _names(one, tables([0x1100], [])),
                 _names(tables([0x1010], [0x4000]), moved), _names(one, tables([0x1110], [0x4100]))}) == 5
 
