@@ -21,7 +21,17 @@ from functools import cached_property
 from itertools import islice, takewhile
 from typing import NamedTuple
 
-from .index_bound import MAX_WRITERS, OUTSIDE, TableRead, Walk, displacement, register_copy, registers, scale
+from .index_bound import (
+    MAX_WRITERS,
+    OUTSIDE,
+    ByteRead,
+    TableRead,
+    Walk,
+    displacement,
+    register_copy,
+    registers,
+    scale,
+)
 from .records import FnRec, RawInsn, RawOp
 
 MAX_ENTRIES = 4096  # of one table; a longer one counts as not read
@@ -34,7 +44,8 @@ SIGHT = 256  # entries behind the last case that are looked at for another one w
 CHUNK = 256  # bytes read at once, and the longest step from one case to the next
 # The second one is a jump that Ghidra shows as a tail call.
 JUMP_FLOWS = ('COMPUTED_JUMP', 'COMPUTED_CALL_TERMINATOR')
-OFFSETS, RVAS, ADDRESSES = range(3)  # the forms of an entry
+# The forms of an entry. A table of bytes selects the entry of a table of RVAs.
+OFFSETS, RVAS, ADDRESSES, BYTES = range(4)
 WIDTHS = (4, 4, 8)
 
 Read = Callable[[int, int], bytes]  # (rva, length) -> as many of these bytes as the file holds
@@ -51,6 +62,8 @@ class End(NamedTuple):
     most: int  # what the code in front of the jump allows, more than a table can have when it does not tell
     sure: int | None  # as in `Switch`
     step: int = 0  # bytes from one case to the next, 0: the width
+    own: int = 0  # behind the last case that leads into the function or to a target, and that no other jump has
+    form: int = ADDRESSES
 
 
 class Lead(NamedTuple):
@@ -66,7 +79,9 @@ class Switch(NamedTuple):
     table order: the ordinal of a block of the function, or the negated RVA of a target outside it or inside a
     block, or None for an entry that leads to no code. Empty: no table was read. `sure` has an item for each
     table: None when the code in front allows exactly these cases; else how many of them are certain, and what
-    follows can be other data. `ends` has the evidence for that, and `starts` the addresses of the tables.
+    follows can be other data. An empty table at the end stands for one that is missing: the extractor found a target
+    to which no case leads. `ends` has the evidence for the tables that were read, and `starts` the address and the
+    form of each table.
     `leads`: for a jump without known targets that reads its target from a table, where the tables of the
     function lead; None when that could not be told."""
 
@@ -75,7 +90,7 @@ class Switch(NamedTuple):
     sure: tuple[int | None, ...] = ()
     leads: tuple[Lead, ...] | None = ()
     ends: tuple[End, ...] = ()
-    starts: tuple[int, ...] = ()
+    starts: tuple[tuple[int, int], ...] = ()
 
 
 class TooMuch(Exception):
@@ -124,26 +139,47 @@ class _Read(NamedTuple):
     count: int | None  # how many cases the code allows, None when it does not tell
 
 
-class _Cases(NamedTuple):
-    """The entries of a table that can be cases, up to the last one that is."""
-
-    rvas: list[int | None]  # None: the entry leads to no code
-    targets: int  # as in `End`
-    full: bool  # all entries that the code allows lead to targets or are empty
-    cut: bool  # the next table begins behind them
-
-
 class _Use(NamedTuple):
     """How a jump gets its case. `count`: how many cases the code allows, None when it does not tell.
-    `selector`: the start of the table of bytes through which the number of a case goes."""
+    `selector`: the start of the table of bytes through which the number of a case goes. `guessed`: the code does not
+    tell which table it is."""
 
     tables: list[_Table] = []  # noqa: RUF012 - nothing changes it
     count: int | None = None
     selector: int | None = None
+    guessed: bool = False
 
     @property
-    def starts(self) -> list[int]:
-        return [table.start for table in self.tables] + ([] if self.selector is None else [self.selector])
+    def arrays(self) -> list[_Array]:
+        """What the number of a case selects from: the table of bytes, or else every table of targets."""
+        if self.selector is not None:
+            return [_Array(self.selector, 1, 1, (BYTES, self.tables[0].start))]
+        return [
+            _Array(table.start, table.width, table.stride, (table.form, table.start if table.form == OFFSETS else 0))
+            for table in self.tables
+        ]
+
+
+class _Array(NamedTuple):
+    start: int
+    width: int
+    step: int
+    # (form, start of the table that gives the values their meaning). Only arrays of one kind can overlap: an offset
+    # counts from its own table, and a byte selects from one table of targets.
+    kind: tuple[int, int]
+
+
+class _Cases(NamedTuple):
+    """The entries of an array that can be cases of a jump, up to the last one that is and that no other jump of the
+    function has."""
+
+    rvas: list[int | None]  # None: the entry leads to no code
+    targets: int  # as in `End`
+    own: int  # as in `End`
+    fit: int  # how many stand in front of the next array of the function
+    full: bool  # all entries that the code allows lead to targets or are empty
+    missing: frozenset[int]  # targets of the jump to which no entry leads
+    whole: bool  # the limit of the entries was not reached
 
 
 def _jumps(record: FnRec, rvas: Sequence[int]) -> Iterator[_Jump]:
@@ -187,10 +223,17 @@ class _Finder:
         self.walk = Walk(record, work.spend)
         self.known: dict[tuple, _Table] = {}
         self.read_cases: dict[tuple, _Cases] = {}
-        self.closed: set[int] = set()  # where a table of the function ends
-        # (block, end) of what seems to be another case in front of a table. The number of the case can be
-        # negative there.
-        self.doubted: list[tuple[int, int]] = []
+        # The arrays that the jumps of the function use: their addresses, and the kinds at each of them.
+        self.starts: list[int] = []
+        self.kinds: dict[int, set[tuple[int, int]]] = {}
+        # Kind -> the addresses of the entries that are compared for a jump.
+        self.compared: dict[tuple[int, int], set[int]] = {}
+        # (kind, start) -> (step, targets of the jump, targets reached) of an array without a number, behind whose
+        # start no entry is left that leads into the function and is not compared.
+        self.clear: dict[tuple, tuple[int, frozenset[int], frozenset[int]]] = {}
+        self.closed: set[int] = set()  # where an array of the function ends
+        self.fronts: dict[tuple, int] = {}  # (kind, step, address) -> the entry that `in_front` finds from there
+        self.selected_from: dict[int, list[int]] = {}
 
     @cached_property
     def first(self) -> list[tuple[int, int, int]]:
@@ -202,7 +245,7 @@ class _Finder:
             self.work.spend(1)
             for form, rva in enumerate(self.begins(start)):
                 if form == ADDRESSES and rva == self.target(start, form, 0):
-                    rva = self.filled(start, form, MAX_LEADS)
+                    rva = self.filled(start, form)
                 if rva is not None:
                     out.append((start, form, rva))
         return out
@@ -306,10 +349,20 @@ class _Finder:
             if short:
                 return
 
-    def filled(self, start: int, form: int, reach: int) -> int | None:
-        """Where the first entry leads that is not empty. `[1] = &&a` leaves a null pointer in entry 0."""
-        empty = self.target(start, form, 0)
-        return next((rva for rva in islice(self.entries(start, form), reach) if rva != empty), None)
+    def filled(self, start: int, form: int) -> int | None:
+        """Where the first entry leads that is not empty, None when the first `SIGHT` are. `[1] = &&a` leaves a null
+        pointer in entry 0."""
+        width = WIDTHS[form]
+        for rva in range(start, start + SIGHT * width, CHUNK):
+            self.work.spend(1)
+            data = self.read(rva, CHUNK)
+            if rest := data.lstrip(bytes(1)):
+                place = (len(data) - len(rest)) // width * width
+                value = data[place : place + width]
+                return self.target(start, form, int.from_bytes(value, 'little')) if len(value) == width else None
+            if len(data) < CHUNK:
+                break
+        return None
 
     def table(self, start: int, form: int, step: int, wanted: frozenset[int]) -> _Table:
         key = start, form, step, wanted
@@ -335,7 +388,7 @@ class _Finder:
             self.work.spend(1)
             if shift % 4 or not self.in_section(start) or not self.steps(read, form):
                 continue
-            rva = self.filled(start, form, SIGHT)
+            rva = self.filled(start, form)
             if rva in jump.targets or found is None and rva is not None and self.own(rva):
                 found = form, start
                 if rva in jump.targets:
@@ -376,41 +429,63 @@ class _Finder:
         found = [table for table in found if table.whole or len(table.leads) > 1]
         self.work.spend(sum(len(table.leads) for table in found))
         together = frozenset().union(*(table.leads for table in found)) == jump.targets
-        return found if together else []
+        # The read can begin at another field of a struct.
+        return [table._replace(step=0) for table in found] if together else []
+
+    def borrowed(self, jump: _Jump, reads: list[TableRead]) -> bool:
+        """Whether the table can be one that the function does not name, because its address came from memory or from
+        a call."""
+        if reads:
+            return any(self.walk.borrowed(read.at, name) for read in reads for name in self.walk.bases(read.op))
+        op = next(iter(self.record.insns[jump.last].ops), None)
+        loads = int(op is not None and self.walk.is_register(op))  # `MOV RAX,[RCX]; JMP RAX`
+        return op is None or any(self.walk.borrowed(jump.last, name, loads) for name in registers(op))
 
     def selector(self, read: TableRead, form: int) -> tuple[int, int | None] | None:
         """(start, number of cases) of the table of bytes that gives the index of a table read. None when
-        there is none, and a start of 0 when it is not known. Both reads have the image base in a register.
-        The byte of `switch (text[i])` is read from another address."""
-        found = self.walk.byte_read(read)
-        if found is None:
-            return None
+        there is none, and a start of 0 when it is not known, or when the index can come from elsewhere, too."""
+        reads, alone = self.walk.byte_reads(read)
+        found = [item for item in (self.selected(read, form, found) for found in reads) if item is not None]
+        return found[0] if found and alone else (0, None) if found else None
+
+    def selected(self, read: TableRead, form: int, found: ByteRead) -> tuple[int, int | None] | None:
+        """`selector` for one read of a byte. Both reads have the image base in a register. The byte of `switch
+        (text[i])` is read from another address."""
         pair, bases = registers(found.op), registers(read.op)[:-1]
         same = [name for name in pair if name in bases and self.walk.keeps(name, found.at, read.at)]
         if not same:
             held = [self.held(read.at, name) for name in bases]
             same = [name for name in pair if (at := self.held(found.at, name)) and at in held]
         if not same:
-            if form != RVAS or any(self.held(found.at, name) for name in pair):
-                return None
-            return (0, None) if self.in_section(displacement(found.op)) else None
+            known = all(len(self.walk.writers(read.at, name)) <= MAX_WRITERS for name in bases if name in pair)
+            if not known or form == RVAS and self.unnamed(found):
+                return 0, None
+            return None
         index = pair[1] if pair[0] in same else pair[0]
         starts = [base + shift for base, shift in self.places(found.at, found.op) or ()]
         if len(starts) != 1 or not self.in_section(starts[0]):
             return 0, None
         return starts[0], self.walk.bound(found.at, index)
 
+    def unnamed(self, found: ByteRead) -> bool:
+        """Whether a byte is read from an RVA, while nothing says that the base is the image base."""
+        return self.in_section(displacement(found.op)) and not any(
+            self.held(found.at, name) for name in registers(found.op)
+        )
+
     def use(self, jump: _Jump) -> _Use:
-        """The tables of a jump, in the order in which the code names them. None are found when the ways to the
-        jump could not all be followed, or when two tables of bytes stand in front of it."""
+        """The tables of a jump, in the order in which the code names them. None are found when a way to the jump is
+        not known, or when two tables of bytes stand in front of it."""
         reads, complete = self.walk.table_reads(jump.last)
-        if any(read.op is None for read in reads):
+        if not complete or any(read.op is None for read in reads):
+            return _Use()
+        if not all(scale(read.op) for read in reads):  # over the stack
             reads = []
-        if not complete or not reads and len(jump.targets) == 1:
+        if not reads and len(jump.targets) == 1:
             return _Use()
         places, count = [self.places(read.at, read.op) for read in reads], None
-        known = bool(places) and None not in places
-        if known:
+        guessed = not places or None in places
+        if not guessed:
             found = [
                 self.table_at(read, base, shift, jump, len(reads) == 1)
                 for read, pairs in zip(reads, places, strict=True)
@@ -419,20 +494,22 @@ class _Finder:
             if None in found:
                 return _Use()
             tables, count = list(dict.fromkeys(item.table for item in found)), found[0].count
+        elif self.borrowed(jump, reads):
+            return _Use()
         else:
             tables = self.likely(jump, reads)
         forms = {table.form for table in tables} or {RVAS}
         selectors = [self.selector(read, form) for read in reads for form in forms]
         if len(tables) != 1 or len(reads) != 1:
-            return _Use() if any(selectors) else _Use(tables)
+            return _Use() if any(selectors) else _Use(tables, guessed=guessed)
         if selectors[0] is not None:
             start, count = selectors[0]
-            return _Use(tables, count, start) if start else _Use()
+            return _Use(tables, count, start, guessed) if start else _Use()
         # In the other forms the number is that of the cases from an address that is not known.
-        if not known and tables[0].form == OFFSETS:
-            step, count = self.step(reads[0], OFFSETS, True)
-            tables = [self.table(tables[0].start, OFFSETS, step, jump.targets)]
-        return _Use(tables, count)
+        if guessed and tables[0].form == OFFSETS:
+            _step, count = self.step(reads[0], OFFSETS, True)
+            count = count and count + displacement(reads[0].op) // WIDTHS[OFFSETS]
+        return _Use(tables, count, guessed=guessed)
 
     def is_switch(self, use: _Use) -> bool:
         """Whether one of the first cases leads into the function, but not to its beginning."""
@@ -454,115 +531,203 @@ class _Finder:
         reads, complete = self.walk.table_reads(jump.last)
         return bool(reads) or not complete
 
-    def cases_of(self, table: _Table, jump: _Jump, limit: int, count: int | None) -> _Cases:
-        key = table, jump.targets, limit, count
-        if (found := self.read_cases.get(key)) is None:
-            values = islice(self.entries(table.start, table.form, table.step), limit)
-            empty = self.target(table.start, table.form, 0)
-            found = self.read_cases[key] = self.sift(values, jump, limit, count, empty)
+    def enter(self, uses: Iterable[_Use]) -> None:
+        """Every address at which a table of the function begins ends the one in front of it."""
+        for use in uses:
+            for array in use.arrays:
+                self.kinds.setdefault(array.start, set()).add(array.kind)
+            if use.selector is not None:
+                self.kinds.setdefault(use.tables[0].start, set()).add((RVAS, 0))
+        self.starts = sorted(self.kinds)
+
+    def inner(self, start: int) -> list[int]:
+        """Where the entries of a table lead that a byte selects."""
+        if (found := self.selected_from.get(start)) is None:
+            reach, place = 256, bisect_right(self.starts, start)
+            while place < len(self.starts) and self.starts[place] < start + reach * WIDTHS[RVAS]:
+                if self.kinds[self.starts[place]] - {(RVAS, 0)}:
+                    reach = (self.starts[place] - start) // WIDTHS[RVAS]
+                place += 1
+            found = list(takewhile(self.is_code, islice(self.entries(start, RVAS), reach)))
+            self.selected_from[start] = found
+            self.closed.add(start + WIDTHS[RVAS] * len(found))
         return found
 
-    def sift(
-        self, values: Iterable[int | None], jump: _Jump, limit: int, count: int | None, empty: int | None
-    ) -> _Cases:
-        """The entries that can be cases. With a number these are all that it allows: an entry that leads to
-        no code ends the table no more than an empty one. Without a number the last one is the last that leads
-        to a target of the jump or into the function, and at most `SIGHT` entries in a row do neither. In a
-        table of bytes, which has no `empty` entry, the first one that does neither ends it."""
+    def values(self, array: _Array) -> Iterator[int | None]:
+        """Where the entries of an array lead."""
+        form, start = array.kind
+        if form != BYTES:
+            return self.entries(array.start, form, array.step)
+        inner = self.inner(start)
+        size = len(inner)
+        return (inner[at] if at < size else None for at in self.bytes(array.start, MAX_ENTRIES + 1))
+
+    def empty(self, array: _Array) -> int | None:
+        """Where an empty entry leads. A table of bytes has none."""
+        return None if array.kind[0] == BYTES else self.target(array.start, array.kind[0], 0)
+
+    def cases_of(self, array: _Array, jump: _Jump, count: int | None) -> _Cases:
+        key = array, jump.targets, count
+        if (found := self.read_cases.get(key)) is None:
+            found = self.read_cases[key] = self.sift(array, jump, count)
+            seen = self.compared.setdefault(array.kind, set())
+            seen.update(array.start + place * array.step for place in range(found.own))
+            if found.rvas:
+                self.closed.add(array.start + array.step * (len(found.rvas) - 1) + array.width)
+            if count is None and found.whole:
+                reached = jump.targets - found.missing
+                self.clear.setdefault((array.kind, array.start), (array.step, jump.targets, reached))
+        return found
+
+    def sift(self, array: _Array, jump: _Jump, count: int | None) -> _Cases:
+        """The entries that can be cases. With a number these are all that it allows: an entry that leads to no code
+        ends the table no more than an empty one. Without a number the last one is the last that leads to a target of
+        the jump or into the function, behind which `SIGHT` entries that are not empty do neither. In a table of
+        bytes the first one that does neither ends it.
+
+        An array of another kind ends this one. One of the same kind can be a part of it (`L[k & 15]` and `L[(k & 3) +
+        5]`): what stands behind its beginning is left out only when all of it is compared for other jumps. Behind the
+        number the entries are looked at for the targets that the extractor found, and kept as far as one leads there."""
+        start, width, step, kind = array
+        fit, after = room(self.starts, start, width, step), following(self.starts, start, width, step)
+        values, empty = self.values(array), self.empty(array)
+        compared, sight = self.compared.get(kind, frozenset()), 0 if empty is None else SIGHT
         out: list[int | None] = []
-        sight = 0 if empty is None else SIGHT
-        last = targets = 0  # behind the last case, and behind the last target of the clean beginning
+        keep = own = targets = others = behind = 0
         clean = sound = True  # so far only targets and empty entries, only cases and empty entries
-        full = False
-        for place, rva in enumerate(values, 1):
-            allowed, blank = count is not None and place <= count, rva is not None and rva == empty
+        full = wall = False
+        missing, place = set(jump.targets), -1
+        for place, rva in enumerate(values):
+            address = start + place * step
+            while not wall and after < len(self.starts) and self.starts[after] < address + width:
+                wall = bool(self.kinds[self.starts[after]] - {kind})
+                after += 1
+            blank, shared = rva is not None and rva == empty, place >= fit and address in compared
+            if wall or count is not None and place >= count:
+                if not missing or behind >= sight and (wall or rva not in missing):
+                    break
+                behind += 1
+                if rva in missing and not wall and not shared:
+                    keep = own = place + 1
+                missing.discard(rva)
+                out.append(rva if not wall and rva is not None and self.is_code(rva) else None)
+                continue
+            if count is None and place >= fit and (found := self.clear.get((kind, address))):
+                self.work.spend(len(jump.targets))
+                if step % found[0] == 0 and all(rva in found[1] or self.own(rva) for rva in jump.targets):
+                    missing -= found[2]
+                    break
             target = rva in jump.targets
             # Behind other data the entry of the function is a pointer to it.
-            if target or rva is not None and self.own(rva) and (allowed or sound or rva != self.record.rva):
-                last = place
-            elif not allowed and (count is not None or place - last > sight):
-                cut = False
+            free = count is not None or sound or rva != self.record.rva
+            case = target or rva is not None and free and self.own(rva)
+            others = 0 if case or shared else others + (not blank)
+            if count is None and others > sight:
                 break
-            clean, sound = clean and (target or blank), sound and (last == place or blank)
-            targets = place if clean and target else targets
-            full = clean if place == count else full
-            out.append(rva if last == place or rva is not None and self.is_code(rva) else None)
-        else:
-            cut = len(out) == limit <= MAX_ENTRIES
-        return _Cases(trimmed(out if count is not None else out[:last]), targets, full, cut)
+            clean, sound = clean and (target or blank), sound and (case or blank)
+            targets = place + 1 if clean and target else targets
+            full = clean if place + 1 == count else full
+            code = case or rva is not None and self.is_code(rva)
+            if not shared and (case or code and count is not None):
+                keep = place + 1
+                own = keep if case else own
+            missing.discard(rva)
+            out.append(rva if code else None)
+        limit = place >= MAX_ENTRIES and (count is None or count > MAX_ENTRIES) and not wall
+        return _Cases(out[:keep], targets, own, fit, full, frozenset(missing), not limit)
 
-    def cases(self, jump: _Jump, use: _Use, starts: list[int]) -> tuple[list[list[int | None]], list[End]]:
-        """The targets by case and the `End` of the tables of one jump, both empty when they cannot be told.
-        `starts` are the addresses of all tables that the jumps of the function use."""
-        count, found_cases, whole, vague = use.count, [], False, False
-        for table in use.tables:
-            start, width, step = table.start, table.width, table.stride
-            limit = room(starts, start, width, step)
-            if use.selector is None:
-                found = self.cases_of(table, jump, limit, count)
-                front = self.in_front(table, jump) if count is None and table.form != OFFSETS else None
-                vague |= found.cut and not table.step
-            else:
-                # MSVC puts a table of bytes in front of the table of targets when many cases share a few
-                # targets: the byte of a case selects its entry.
-                inner = list(takewhile(self.is_code, islice(self.entries(start, table.form), limit)))
-                self.closed.add(start + width * len(inner))
-                start, width, step = use.selector, 1, 1
-                limit, size = room(starts, start, 1, 1), len(inner)
-                values = (inner[value] if value < size else None for value in self.bytes(start, limit))
-                found = self.sift(values, jump, limit, count, None)
-                before = self.bytes(start - 1, 1) if count is None else ()
-                front = start if any(value < size for value in before) else None
-            if front is not None:
-                self.doubted.append((jump.ord, front))
-            whole |= found.cut and (use.selector is not None or table.step > 0)
-            # The targets to which the clean beginning leads. The table goes at least as far as it has to for
-            # them.
-            self.work.spend(len(found.rvas))
-            leads = jump.targets.intersection(found.rvas[: found.targets])
-            if use.selector is not None and not leads >= jump.targets.intersection(inner):
+    def cases(self, jump: _Jump, use: _Use) -> tuple[list[list[int | None]], list[End]]:
+        """The targets by case and the `End` of the tables of one jump. This alone decides whether the tables of a jump
+        are completely read. They are when all of this holds:
+
+        1. Every way that gives the jump its target is known (`Walk.table_reads`, `use`).
+        2. The number of cases belongs to the index of this very read (`Walk.cases`), or there is none.
+        3. Every entry up to that number is kept, or is compared for another jump of the function (`sift`). Without a
+           number that is every entry up to the last one in sight that is a case, and in front of the table stands
+           none (`in_front`).
+        4. An entry leads to every target that the extractor found (`_Cases.missing`). With a number, one to which a
+           branch leads that every way to the jump passes is taken for the default (`Walk.beside`).
+
+        Otherwise the jump has no table, or an empty one behind those that were read when only the last condition does
+        not hold and the number is known. Both make the comparison say that not all cases were compared."""
+        found = [(array, self.cases_of(array, jump, use.count)) for array in use.arrays]
+        missing = frozenset(jump.targets).intersection(*(cases.missing for _array, cases in found))
+        if missing and use.count is not None:
+            missing -= self.walk.beside(jump.last)
+        if not all(cases.rvas and cases.whole for _array, cases in found) or not found:
+            return [], []
+        if use.count is None and (missing or any(self.in_front(array, jump) for array, _cases in found)):
+            return [], []
+        if use.guessed and self.strays:
+            return [], []
+        # The targets to which the clean beginning leads. The table goes at least as far as it has to for them.
+        found_leads = []
+        for _array, cases in found:
+            self.work.spend(len(cases.rvas))
+            leads = jump.targets.intersection(cases.rvas[: min(cases.targets, cases.fit)])
+            if use.selector is not None and not leads >= jump.targets.intersection(self.inner(use.tables[0].start)):
                 leads = frozenset()
-            found_cases.append((start, width, step, found, leads))
-        shared = Counter(rva for *_place, leads in found_cases for rva in leads)
-        out, ends, reached = [], [], set()
-        for start, width, step, found, leads in found_cases:
-            values = found.rvas
-            needed = cover(values, {rva for rva in leads if shared[rva] == 1})
-            # Targets that the extractor found beyond the bound are kept as doubtful cases.
-            end = len(values) if count is None else max(count, needed)
-            sure = needed
-            if count is not None and found.targets >= count:
-                sure = None if end == count else count
-            elif found.full:  # the last ones are empty
-                sure = found.targets
-            values = trimmed(values[:end])
-            if not values or len(values) > MAX_ENTRIES:
-                return [], []
+            found_leads.append(leads)
+        shared = Counter(rva for leads in found_leads for rva in leads)
+        out, ends, count = [], [], use.count
+        for (array, cases), leads in zip(found, found_leads, strict=True):
+            values, fit = cases.rvas, cases.fit
+            sure = min(cover(values, {rva for rva in leads if shared[rva] == 1}), fit, len(values))
+            if count is not None and cases.targets >= count:
+                sure = None if count == len(values) <= fit else min(count, fit, len(values))
+            elif cases.full:  # the last ones are empty
+                sure = min(cases.targets, fit)
+            if sure is not None and len(found) == 1 and fit <= min(cases.targets, len(values)):
+                sure = fit if count is None else min(fit, count)  # another table begins behind them
             self.work.spend(len(values))
             out.append(values)
-            reached.update(values)
             most = MAX_ENTRIES + 1 if count is None else count
-            ends.append(End(start, width, len(values), min(found.targets, len(values)), most, sure, step))
-            self.closed.add(start + step * (len(values) - 1) + width)
-        # Without a number, cases that were not reached can stand anywhere, unless the next table begins
-        # behind what was read. That one can also be another field of the same entries, when their size is not
-        # known.
-        if count is None and (not whole and not jump.targets <= reached or vague and len(jump.targets) == 1):
-            return [], []
-        return out, ends
+            aimed = min(cases.targets, len(values))
+            ends.append(End(array.start, array.width, len(values), aimed, most, sure, array.step, cases.own, array.kind[0]))
+        return [*out, *([[]] if missing else [])], ends
 
-    def in_front(self, table: _Table, jump: _Jump) -> int | None:
-        """Where the entry in front of a table ends that leads to a target of the jump or into the function.
-        Empty entries can lie between them."""
-        for back in range(1, MAX_LEADS + 1):
+    @cached_property
+    def strays(self) -> bool:
+        """Whether the function names a table that leads into it and that is not compared for a jump. A jump that does
+        not tell its table can use that one."""
+        compared = frozenset().union(*self.compared.values())
+        rest = [(start, form) for start, form, rva in self.first if start not in compared and self.is_code(rva)]
+        return any(
+            rva != self.record.rva and self.own(rva) for start, form in rest for rva in self.begin(start, form, 0)
+        )
+
+    def in_front(self, array: _Array, jump: _Jump) -> bool:
+        """Whether an entry in front of an array leads to a target of the jump or into the function. Without a number
+        the index can be negative, or the array begins there. The entries that are compared for other jumps and empty
+        ones can lie between them."""
+        if array.kind[0] == OFFSETS:
+            return False
+        compared, run = self.compared.get(array.kind, ()), []
+        place, empty, blanks = array.start - array.step, self.empty(array), 0
+        while (array.kind, array.step, place) not in self.fronts:
             self.work.spend(1)
-            start = table.start - back * table.stride
-            rva = self.begins(start)[table.form]
-            if rva is not None and rva == self.target(start, table.form, 0):
-                continue
-            case = rva in jump.targets or rva is not None and rva != self.record.rva and self.own(rva)
-            return start + table.width if case else None
-        return None
+            if place not in compared:
+                if empty is None or place + array.width in self.closed or self.entry(array, place) != empty:
+                    break
+                blanks += 1
+                if blanks > MAX_ENTRIES:
+                    return True  # the search was cut off
+            run.append(place)
+            place -= array.step
+        place = self.fronts.get((array.kind, array.step, place), place)
+        self.fronts |= dict.fromkeys(((array.kind, array.step, at) for at in run), place)
+        if place + array.width in self.closed:
+            return False  # another array ends there
+        rva = self.entry(array, place)
+        return rva in jump.targets or rva is not None and rva != self.record.rva and self.own(rva)
+
+    def entry(self, array: _Array, place: int) -> int | None:
+        """Where the entry of an array at an address leads."""
+        form, start = array.kind
+        if form != BYTES:
+            return self.begins(place)[form]
+        inner = self.inner(start)
+        return next((inner[at] for at in self.bytes(place, 1) if at < len(inner)), None)
 
     def bytes(self, start: int, limit: int) -> Iterator[int]:
         """At most `limit` bytes from `start` on."""
@@ -588,13 +753,20 @@ class _Finder:
         return tuple(dict.fromkeys(Lead(absolute, rvas) for (_start, absolute), rvas in found.items()))
 
 
-def room(starts: Sequence[int], start: int, width: int, step: int) -> int:
-    """How many entries fit in front of the next table, at most one more than a table can have. The entries of
-    that table can lead to the same blocks. Nothing is lost, because every table here is compared for a jump of
-    its own. A table that begins within one step reads another field of the same entries."""
+def following(starts: Sequence[int], start: int, width: int, step: int) -> int:
+    """The place in `starts` of the next table. One that begins within a step reads another field of the same
+    entries."""
     place = bisect_right(starts, start)
     if place < len(starts) and starts[place] >= start + width:
         place = bisect_left(starts, start + step)
+    return place
+
+
+def room(starts: Sequence[int], start: int, width: int, step: int) -> int:
+    """How many entries fit in front of the next table, at most one more than a table can have. The entries of that
+    table can lead to the same blocks, and they can be cases of this one, too: who cuts there has to look whether all of
+    them are compared for another jump."""
+    place = following(starts, start, width, step)
     fit = MAX_ENTRIES + 1 if place == len(starts) else (starts[place] - start - width) // step + 1
     return min(fit, MAX_ENTRIES + 1)
 
@@ -608,18 +780,44 @@ def trimmed(table: Iterable[int | None]) -> list[int | None]:
 
 
 def settle(end: End, starts: Sequence[int], alone: bool) -> tuple[int, int | None]:
-    """(cases, certain cases) of a table when the tables of the whole image are known, which start at `starts`.
+    """(cases, certain cases) of a table when the tables of the other functions are known, which start at `starts`.
     The compiler puts the tables of two functions one behind the other, so this one ends where the next one
-    begins. It is complete when the code allows as many cases. All its cases are certain, too, when they lead to
-    targets of the jump and no other table could be meant (`alone`)."""
-    fit = room(starts, end.start, end.width, end.step or end.width)
+    begins, unless a case behind that beginning leads into this function: then the other function reads a part of the
+    same array, and the first table behind the last such case ends this one. It is complete when the code allows as many
+    cases. All its cases are certain, too, when they lead to targets of the jump and no other table could be meant
+    (`alone`)."""
+    width, step = end.width, end.step or end.width
+    fit = room(starts, end.start, width, step)
     if fit > end.cases or fit == end.cases and end.sure is None:
         return end.cases, end.sure
-    if fit == end.most:
+    kept = fit
+    if end.own > fit:
+        place = bisect_left(starts, end.start + (end.own - 1) * step + width)
+        kept = end.cases if place == len(starts) else (starts[place] - end.start - width) // step + 1
+        kept = min(kept, end.cases)
+    if kept == fit == end.most:
         return fit, None
     if alone and fit <= end.targets:
-        return fit, min(fit, end.most)
-    return fit, min(fit, end.sure or 0)
+        return kept, min(fit, end.most)
+    return kept, min(fit, end.sure or 0)
+
+
+class Tables:
+    """The tables of an image that are compared for a jump: (start, function, form)."""
+
+    def __init__(self, tables: Iterable[tuple[int, int, int]]):
+        self.tables = sorted(tables)
+        self.starts = [start for start, _function, _form in self.tables]
+
+    def settle(self, end: End, function: int, alone: bool) -> tuple[int, int | None]:
+        """`settle` for a table of a function. The function itself has looked at its other tables. A table of another
+        form ends this one in any case, and so does any table when the entries are offsets from this one or bytes."""
+        low = bisect_right(self.starts, end.start)
+        high = bisect_right(self.starts, end.start + end.cases * (end.step or end.width))
+        others = [item for item in self.tables[low:high] if item[1] != function]
+        apart = [start for start, _function, form in others if form != end.form or form in (OFFSETS, BYTES)]
+        own = min(end.own, room(apart, end.start, end.width, end.step or end.width))
+        return settle(end._replace(own=own), [start for start, _function, _form in others], alone)
 
 
 def cover(entries: Sequence[int | None], needed: set[int]) -> int:
@@ -674,19 +872,23 @@ def _recovered(finder: _Finder, jumps: list[_Jump]) -> tuple[list[Switch], set[i
     ordinal = {block.rva: number for number, block in enumerate(finder.record.blocks)}
     uses = {jump.ord: finder.use(jump) for jump in jumps}
     jumps = [jump for jump in jumps if len(jump.targets) > 1 or finder.is_switch(uses[jump.ord])]
-    used = {start for jump in jumps for start in uses[jump.ord].starts}
-    ordered, found = sorted(used), []
-    for jump in jumps:
-        found.append((jump, *finder.cases(jump, uses[jump.ord], ordered)))
-    # The entries in front of a table are those of another one, or the table begins before.
-    unread = {number for number, end in finder.doubted if end not in finder.closed}
+    finder.enter(uses[jump.ord] for jump in jumps)
+    # What stands behind an array is looked at first, to know which of its entries are compared.
+    arrays = [(array, jump, uses[jump.ord].count) for jump in jumps for array in uses[jump.ord].arrays]
+    for array, jump, count in sorted(arrays, key=lambda item: -item[0].start):
+        finder.cases_of(array, jump, count)
+    found = {}
+    for jump in sorted(jumps, key=lambda jump: min((array.start for array in uses[jump.ord].arrays), default=0)):
+        found[jump.ord] = finder.cases(jump, uses[jump.ord])
     out = []
-    for jump, cases, ends in found:
-        if jump.ord in unread:
-            cases, ends = [], []
+    for number, (cases, ends) in sorted(found.items()):
         places = tuple(
             tuple(None if rva is None else ordinal.get(rva, -rva) for rva in table) for table in cases
         )
-        sure = tuple(end.sure for end in ends)
-        out.append(Switch(jump.ord, places, sure, (), tuple(ends), tuple(uses[jump.ord].starts)))
-    return out, used
+        use, sure = uses[number], [end.sure for end in ends]
+        starts = {(end.start, end.form) for end in ends}
+        if use.selector is not None and ends:
+            starts.add((use.tables[0].start, RVAS))
+        sure += [0] * (len(places) - len(sure))
+        out.append(Switch(number, places, tuple(sure), (), tuple(ends), tuple(sorted(starts))))
+    return out, set(finder.starts)

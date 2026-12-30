@@ -364,6 +364,23 @@ def e_shl_ri64(rva, r, reg, count):
                  'SHL', FALL, f'SHL {reg},0x{count:x}')
 
 
+def e_imul_s64(rva, r, reg, disp, factor):
+    """IMUL reg64, qword ptr [RSP + disp8], imm8: a multiple of what stands in memory, not of the register."""
+    raw = bytes((0x48, 0x6B, 0x44 | R64[reg] << 3, 0x24)) + struct.pack('<bb', disp, factor)
+    return _insn(raw, 'f8ffc7380000', [[OPT_REG, '000038000000', [['reg', reg]], []],
+                                       [OPT_DYN, '00000007ff00', [['reg', 'RSP'], ['scalar', disp]], []],
+                                       [OPT_SCALAR, '0000000000ff', [['scalar', factor]], []]], 'IMUL', FALL,
+                 f'IMUL {reg},qword ptr [RSP + 0x{disp:x}],0x{factor:x}')
+
+
+def e_cmp_s8(rva, r, disp, value):
+    """CMP byte ptr [RSP + disp8], imm8"""
+    raw = bytes((0x80, 0x7C, 0x24)) + struct.pack('<bB', disp, value)
+    return _insn(raw, 'ffff380000', [[OPT_DYN, '000007ff00', [['reg', 'RSP'], ['scalar', disp]], []],
+                                     [OPT_SCALAR, '00000000ff', [['scalar', value]], []]], 'CMP', FALL,
+                 f'CMP byte ptr [RSP + 0x{disp:x}],0x{value:x}')
+
+
 def e_lea_x(rva, r, reg, base, index, scale):
     """LEA reg64, [base64 + index64*scale]"""
     raw = bytes((0x48, 0x8D, 0x04 | R64[reg] << 3, scale.bit_length() - 1 << 6 | R64[index] << 3 | R64[base]))
@@ -458,7 +475,8 @@ ENCODERS = {
     'push': e_push, 'pop': e_pop, 'inc': e_inc, 'mov_rr64': e_mov_rr64, 'lea_rsp': e_lea_rsp, 'lea_m': e_lea_m,
     'load_rel': e_load_rel, 'load_byte_tab': e_load_byte_tab, 'add_rr64': e_add_rr64, 'cmov64': e_cmov64,
     'switch_mem': e_switch_mem, 'switch_ptr': e_switch_ptr, 'shl_ri64': e_shl_ri64, 'lea_x': e_lea_x,
-    'load_m64': e_load_m64, 'sub_rr64': e_sub_rr64, 'add_ri64': e_add_ri64,
+    'load_m64': e_load_m64, 'sub_rr64': e_sub_rr64, 'add_ri64': e_add_ri64, 'imul_s64': e_imul_s64,
+    'cmp_s8': e_cmp_s8,
 }
 
 

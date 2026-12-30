@@ -315,17 +315,21 @@ def test_a_malformed_place_of_uncovered_code_is_refused(value):
 
 @pytest.mark.parametrize('front', ['check', 'none'])
 def test_a_table_that_does_not_lead_to_all_targets_needs_a_number(tmp_path, front):
-    """With one, all entries that it allows were read. Without one, the missing case can stand anywhere."""
+    """With one, the cases that it allows are compared, and a change among them is named. But something leads to the
+    target that no case leads to, and nothing says what: the same table proves nothing. Without a number the missing
+    case can stand anywhere, and the jump counts as not read."""
     body = [*LOAD, *FRONTS[front], ('switch_mem', 'RBX', 'RCX', (*NAMES, 'again')), *TAIL]
     found = side(tmp_path, 'first', body, list(OPS), stamp=9)
     assert [block.tables for block in found.reader.blocks(0) if block.tables == ()] == (
         [()] if front == 'none' else []
     )
-    if front == 'none':
-        same = side(tmp_path, 'same', body, list(OPS), stamp=1)
-        assert_not_compared(compare(tmp_path, found, same))
-    else:
-        check(tmp_path, body, list(OPS), list(SWAPPED), CHANGED, '(entry 4 of ')
+    if front == 'check':
+        r = compare(tmp_path, found, side(tmp_path, 'new', body, list(SWAPPED), stamp=2))
+        assert outcome(r) == ('review', None, ('cfg',), ('switch-not-compared',))
+        assert '(entry 4 of ' in r.facts.deltas[0].old
+        (tmp_path / 'result').rename(tmp_path / 'changed')
+    same = side(tmp_path, 'same', body, list(OPS), stamp=1)
+    assert_not_compared(compare(tmp_path, found, same))
 
 
 # --- an address that the code computes before the jump ------------------------------------------------------

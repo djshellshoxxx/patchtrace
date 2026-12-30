@@ -160,6 +160,8 @@ def _check_switch(old: FnView, new: FnView, bo: int, bn: int, mapping: dict[int,
         out.layout_ok = out.switches_ok = False
         return
     for (table_old, sure_old), (table_new, sure_new) in zip(tables_old, tables_new, strict=True):
+        if not table_old or not table_new:  # not all cases were read
+            out.layout_ok = out.switches_ok = False
         certain = min(len(table) if sure is None else sure
                       for table, sure in ((table_old, sure_old), (table_new, sure_new)))
         if len(table_old) != len(table_new):

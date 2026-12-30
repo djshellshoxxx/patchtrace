@@ -58,7 +58,7 @@ from .records import (
     parse_header,
     parse_json_line,
 )
-from .switches import End, Lead, Read, Switch, Work, settle, switches, trimmed
+from .switches import End, Lead, Read, Switch, Tables, Work, switches, trimmed
 
 FLUSH_EVERY = 500
 MAX_WARNINGS = 64
@@ -161,9 +161,10 @@ class _Tables:
         # (fid, entry of the function, `Switch.leads`, blocks) of the jumps without known targets, until all
         # functions are known
         self.open_jumps: list[tuple[int, int, tuple[Lead, ...] | None, list[int]]] = []
-        # (fid, block, the evidence for the end of its tables), until the tables of all functions are known
-        self.table_ends: list[tuple[int, int, tuple[End, ...]]] = []
-        self.table_starts: set[int] = set()
+        # (fid, block, the evidence for the end of its tables, whether it has no other), until the tables of all
+        # functions are known
+        self.table_ends: list[tuple[int, int, tuple[End, ...], bool]] = []
+        self.table_starts: set[tuple[int, int, int]] = set()  # (rva, fid, form)
         self.table_work = Work()
         self.mnemonics: set[str] = set()
         self.rva_to_fid: dict[int, int] = {}
@@ -337,8 +338,8 @@ def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, t
         record, rvas, pe.prefix_loader, pe.image_base, lambda rva: pe.section_of(rva) is not None,
         pe.is_executable, lambda rva: _belongs(record, pe, rva), tables.table_work)
     cases = {item.ord: item for item in found if item.leads == ()}
-    tables.table_ends += [(fid, item.ord, item.ends) for item in found if item.ends]
-    tables.table_starts.update(rva for item in found for rva in item.starts)
+    tables.table_ends += [(fid, item.ord, item.ends, len(item.tables) == 1) for item in found if item.ends]
+    tables.table_starts.update((rva, fid, form) for item in found for rva, form in item.starts)
     unknown = [item for item in found if item.leads != ()]
     if unknown:                             # `leads` are those of the function
         tables.open_jumps.append((fid, record.rva, unknown[0].leads, [item.ord for item in unknown]))
@@ -500,9 +501,9 @@ def _check_footer(footer, tables: _Tables) -> None:
 def _settled_tables(tables: _Tables) -> Iterator[tuple[int, int, list[tuple[int, int | None]]]]:
     """(fid, block, `settle` for each of its tables) of the switches whose tables end earlier, or are certain for
     longer, now that the tables of all functions are known (03 s12.10)."""
-    starts = sorted(tables.table_starts)
-    for fid, number, ends in tables.table_ends:
-        settled = [settle(end, starts, len(ends) == 1) for end in ends]
+    known = Tables(tables.table_starts)
+    for fid, number, ends, alone in tables.table_ends:
+        settled = [known.settle(end, fid, alone) for end in ends]
         if settled != [(end.cases, end.sure) for end in ends]:
             yield fid, number, settled
 
@@ -546,9 +547,11 @@ def _finish(connection, db_path: Path, header, expect: ExpectedSide, tables: _Ta
     for *place, settled in _settled_tables(tables):
         *edges, found = _successors(connection, place)
         cases, sure = [], []
-        for table, (length, count) in zip(found['tables'], settled, strict=True):
+        for table, (length, count) in zip(found['tables'], settled, strict=False):
             cases.append(trimmed(table[:length]))
             sure.append(count if len(cases[-1]) == length else min(count or 0, len(cases[-1])))
+        missing = found['tables'][len(cases):]    # an empty one, which stands for a table that is not known
+        cases, sure = cases + missing, sure + [0] * len(missing)
         _store_tables(connection, place, edges, cases, sure)
     for place in _unrecovered_switches(tables, expect.pe):
         _store_tables(connection, place, _successors(connection, place), [], [])
