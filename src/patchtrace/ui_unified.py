@@ -38,7 +38,7 @@ from .gui.registry import PanelContext
 from .tooltips import apply_tooltip, template, tooltip
 from .unified import pipeline, read_model
 from .unified.limits import Budget, UnifiedError
-from .unified.pair_text import CHANNELS, DECOMPILED, DISASSEMBLY, NO_CHANGES, RowCode, RowCodeSource
+from .unified.pair_text import CHANNELS, DECOMPILED, DISASSEMBLY, RowCode, RowCodeSource
 from .unified.read_model import (
     Cancelled,
     UnifiedLoadRequest,
@@ -291,7 +291,7 @@ class UnifiedCodeView(QWidget):
         super().__init__(parent)
         self._code: RowCode | None = None
         self._preferred = DECOMPILED
-        self._unmarked = NO_CHANGES
+        self._unmarked = ''
         self.view = CodeDiffView()
         self.view.setObjectName('unified.code_view')
         self.mode = QComboBox()
@@ -303,7 +303,7 @@ class UnifiedCodeView(QWidget):
         self.next_hunk = _button('Next change', 'unified.code_next', 'unified.code_next')
         self.hunk_label = PlainLabel(limit=120, elide=False)   # never cut mid-word: 'No changes' stays readable
         self.hunk_label.setAccessibleName('')       # empty, so a setText announces itself (C6 s1.8)
-        self.status = PlainLabel(wrap=True, limit=600)
+        self.status = PlainLabel(wrap=True, limit=1000)         # every note on the alignment fits
         self.status.setAccessibleName('')
         apply_tooltip(self.mode, 'unified.code_mode')
         apply_tooltip(self.view.panes['older'], 'unified.code_older')
@@ -330,8 +330,8 @@ class UnifiedCodeView(QWidget):
         self.view.set_tokens(tokens)
 
     def show_message(self, text: str) -> None:
-        """No code: one message in both panes, no hunks."""
-        self._code, self._unmarked = None, NO_CHANGES
+        """No code: one message in both panes, no hunks. Nothing was compared, so the label says nothing about changes."""
+        self._code, self._unmarked = None, ''
         self.view.set_message(text)
         self.status.setText(text)
         self._refresh_modes()

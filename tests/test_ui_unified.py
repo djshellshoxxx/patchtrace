@@ -340,6 +340,31 @@ def test_a_failed_code_read_is_stated_not_hidden(unified):
     wait_for(lambda: controller.panel.code.status.full_text().startswith('Code could not be read'))
 
 
+def test_a_row_whose_code_is_not_shown_here_is_not_called_unchanged(unified):
+    """No selection, loading, a failed read and code in the main panes: the view compared nothing."""
+    _, controller = loaded_controller(unified)
+    controller.nav = SimpleNamespace(select_match=lambda *a, **k: True)
+    code, seen = controller.panel.code, {}
+
+    def note():
+        seen[code.status.full_text()] = code.hunk_label.full_text()
+
+    def broken(vm, row):
+        raise ValueError('sidecar damaged')
+    controller.row_code = broken
+    note()
+    for row in controller.vm.rows:
+        controller.show_row(row)
+        note()
+    row = unmatched(controller)
+    controller.show_row(row)
+    note()
+    wait_for(lambda: code.status.full_text().startswith('Code could not be read'))
+    note()
+    assert set(seen) >= {ui_unified.CODE_HINT, ui_unified.CODE_LOADING, ui_unified.CODE_IN_MAIN} and len(seen) == 4
+    assert set(seen.values()) == {''}
+
+
 def test_a_mapped_row_goes_to_the_main_panes_and_the_view_says_so(unified):
     _, controller = loaded_controller(unified)
     controller.nav = SimpleNamespace(select_match=lambda *a, **k: True)

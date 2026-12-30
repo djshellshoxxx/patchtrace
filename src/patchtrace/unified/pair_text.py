@@ -76,7 +76,7 @@ class CodeChannel:
     provenance: tuple[str, str] = ('', '')
     reason: str = ''
     notes: tuple[str, ...] = ()
-    unmarked: str = NO_CHANGES
+    unmarked: str = NO_MARKS
 
 
 @dataclass(frozen=True, slots=True)
