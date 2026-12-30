@@ -32,7 +32,7 @@ from ..gui.pair_text import PairHunk, PairText, align_pair
 from . import store
 from .contracts import ChangeFacts, Delta, IrRef, SideRef, strip_unsafe
 from .facts.align import align, diff_tokens, family, patience_anchors, strict_token, weak_token
-from .facts.fnview import Call, FnView, view_of
+from .facts.fnview import FnView, view_of
 from .facts.operands import NOTE, short, string_notes, string_row
 from .ir.features import F_CALL, F_JUMP, is_direct_branch
 from .ir.place import ir_dir
@@ -41,9 +41,12 @@ from .limits import UnifiedError
 from .pair_targets import (
     Functions,
     Targets,
+    callee_text,
     is_call,
     known,
     line_targets,
+    listed_callees,
+    listed_calls,
     other_targets,
     same_place,
     shared_data,
@@ -402,7 +405,8 @@ def _listed(views: tuple[FnView, FnView], deltas: Iterable[Delta],
     an empty string), and the lines at which a string changed. Two lines that stand side by side are changed when one
     delta is about both. A line with a partner was neither added nor removed, whatever a delta about it alone says:
     facts that could not pair a block (L-27) list it as added and removed. C4 deltas lie at the entry of the function
-    and C5 constants at the first use of a value: neither names an instruction that changed."""
+    (`listed_calls` finds their lines) and C5 constants at the first use of a value: neither names an instruction that
+    changed."""
     said: tuple[dict[int, str], ...] = ({}, {})
     strings: tuple[set[int], ...] = (set(), set())
     partner = dict(anchors)
@@ -421,20 +425,13 @@ def _listed(views: tuple[FnView, FnView], deltas: Iterable[Delta],
     return said, strings
 
 
-def _callee_text(call: Call) -> str:
-    """The callee of one call in the words of a C4 delta."""
-    if call.rva is not None:
-        return f'0x{call.rva:x}'
-    return 'indirect call' if call.key is None else short(call.key)
-
-
 class _Marked:
     """The marked lines of one side and what stands in them: the callees and constants in the words of the C4 and C5
     deltas, and the strings by digest."""
 
     def __init__(self, view: FnView, lines: Set[int], cut: bool) -> None:
         self.view, self.lines, self.cut = view, lines, cut
-        self.callees = {_callee_text(call) for call in view.calls if self.at(call.site)}
+        self.callees = {callee_text(call) for call in view.calls if self.at(call.site)}
         self.constants = {f'0x{row.value:x}' if row.value >= 0 else f'-0x{-row.value:x}'
                           for row in view.consts if self.at(row.site)}
         self.strings = {row.sha for site, rows in view.strings.items() if self.at(site) for row in rows}
@@ -448,7 +445,7 @@ class _Marked:
         if rva is None or text is None:
             return False
         if delta.channel == 'C4':
-            return text in self.callees or text.split(NOTE)[0] in self.callees
+            return listed_callees(delta)[self.view.side == 'newer'] in self.callees
         if delta.channel == 'C5' and delta.cls == 'constant':
             return text in self.constants
         if delta.channel == 'C5' and delta.cls == 'string':
@@ -754,10 +751,11 @@ class RowCodeSource:
         anchors, unclear, compared = (cls._anchors(views, parts, targets, facts, notes) if aligned
                                       else (_by_position(*parts), [], set()))
         said, strings = _listed(views, deltas, anchors)
+        calls = listed_calls(views, anchors, deltas, functions)
         callees = other_targets(targets, anchors, functions, compared)
         texts = _string_names(old, new, anchors, strings)
-        names = [{**callee, **{k: note for k, note in table.items() if note}, **text}
-                 for callee, table, text in zip(callees, said, texts, strict=True)]
+        names = [{**callee, **call, **{k: note for k, note in table.items() if note}, **text}
+                 for callee, call, table, text in zip(callees, calls.names, said, texts, strict=True)]
         shown = [side.named(own) for side, own in zip((older, newer), names, strict=True)]
         changed = tuple(table.keys() | own.keys() for table, own in zip(said, names, strict=True))
         silent = {(i, j) for i, j in anchors if shown[0].keys[i] == shown[1].keys[j]}

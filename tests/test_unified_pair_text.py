@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 import gzip
+import json
 import re
 import subprocess
 import sys
@@ -653,6 +654,152 @@ def test_the_text_of_a_call_of_an_unknown_callee_does_not_say_which_lines_belong
     assert marked(pane_of(publish, old, new).pair) == [moved, moved, EDIT]
 
 
+# ---- callees that the facts list as gone and as new (C4) ---------------------------------------------------------
+
+
+def legacy(at=0x1a00, name='check_legacy', **more):
+    return function(at, [('mov_ri', 'EAX', 0x55), ('add_ri', 'EAX', 3), ('ret',)], name=name, **more)
+
+
+def signed(at=0x1a00, name='check_signature', **more):
+    return function(at, [('xor_rr', 'EAX', 'EAX'), ('push', 'RDI'), ('pop', 'RDI'), ('ret',)], name=name, **more)
+
+
+def nameless(build, at=0x1a00):
+    return build(at, f'FUN_18000{at:x}', name_src='DEFAULT')
+
+
+def import_stub(name):
+    return function(0x1a00, [('jmp_iat', 0xe00, f'msvcrt.dll!{name}')], name=name, name_src='IMPORTED', kind='thunk',
+                    imp={'dll': 'msvcrt.dll', 'name': name, 'ordinal': None})
+
+
+HOSTILE_NAMES = 'x ; RET" \\ no confirmed counterpart <b>', 'x ; RET" \\ 0x1a00'
+REPLACED = {        # (function of the older build, the one at its address in the newer build, their names)
+    'function': (legacy(), signed(), 'check_legacy', 'check_signature'),
+    'import-by-function': (import_stub('strcpy'), signed(), 'msvcrt.dll!strcpy', 'check_signature'),
+    'function-by-import': (legacy(), import_stub('strncpy'), 'check_legacy', 'msvcrt.dll!strncpy'),
+    'one-name': (legacy(), nameless(signed), 'check_legacy', 'no confirmed counterpart'),
+    'hostile': (legacy(name=HOSTILE_NAMES[0]), signed(name=HOSTILE_NAMES[1]), *HOSTILE_NAMES)}
+CALLERS = {         # the older and the newer code, and the changes beside the call
+    'aligned': ([('call', 0x1a00), ('push', 'RSI'), ('pop', 'RSI'), ('ret',)],) * 2 + ([],),
+    'jump': ([('push', 'RSI'), ('pop', 'RSI'), ('tail_call', 0x1a00)],) * 2 + ([],),
+    'without-a-counterpart': (*one_edit([('call', 0x1a00)], direct(0x1900), direct(0x1900, ('push', 'RSI'))), [EDIT])}
+
+
+@pytest.mark.parametrize('caller', CALLERS)
+@pytest.mark.parametrize('replaced', REPLACED)
+def test_a_callee_replaced_at_its_address_is_marked_and_both_are_named(publish, caller, replaced):
+    """No row pairs the two functions, so nothing but the facts says that the call changed."""
+    (before, after, *names), (old, new, others) = REPLACED[replaced], CALLERS[caller]
+    vm, source = publish(old, new, old_more=(before,), new_more=(after,))
+    assert callees_of(vm) == [tuple(f'0x1a00 ; {name}' for name in names)]
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    call = 'JMP 0x180001a00' if caller == 'jump' else 'CALL 0x180001a00'
+    assert marked(channel.pair) == [[tuple(f'{call} ; {name}' for name in names)], *others]
+    assert not any(note.startswith((pair_text.SAME_TEXT[:80], pair_text.NOT_KNOWN[:80])) or 'callee' in note
+                   for note in channel.notes)
+
+
+def callees_of(vm, name='stay'):
+    """What the facts say of the callees at the entry of the function."""
+    return [(d.old, d.new) for d in facts_of(vm, name).deltas if d.channel == 'C4']
+
+
+REPLACED_CALL = ('CALL 0x180001a00 ; check_legacy', 'CALL 0x180001a00 ; check_signature')
+
+
+def test_a_replaced_callee_is_named_in_a_function_that_is_too_long_to_align(publish, monkeypatch):
+    items = CALLERS['aligned'][0]
+    vm, source = publish(items, items, old_more=(legacy(),), new_more=(signed(),))
+    monkeypatch.setattr(pair_text, 'MAX_LINES', 3)
+    assert marked(source(vm, row_named(vm, 'stay')).disassembly.pair) == [[REPLACED_CALL]]
+
+
+@pytest.mark.parametrize('replaced', ['function', 'import-by-function'])
+def test_a_replaced_callee_is_named_when_the_stored_facts_do_not_name_it(publish, monkeypatch, replaced):
+    """A result of an older version lists the address alone. The pane finds the words that the facts have now."""
+    items, (before, after, *names) = CALLERS['aligned'][0], REPLACED[replaced]
+    vm, source = publish(items, items, old_more=(before,), new_more=(after,))
+    row = row_named(vm, 'stay')
+    record = records_for(vm, [row])[row.row_id]
+    (delta,) = record.facts.deltas
+    facts = record.facts.model_copy(update={'deltas': (delta.model_copy(update={'old': '0x1a00', 'new': '0x1a00'}),)})
+    monkeypatch.setattr(pair_text, 'records_for', lambda _vm, _rows: {
+        row.row_id: SimpleNamespace(match=record.match, facts=facts)})
+    assert marked(source(vm, row).disassembly.pair) == [[tuple(f'CALL 0x180001a00 ; {name}' for name in names)]]
+
+
+def test_a_replaced_callee_is_named_beside_a_call_that_went_to_another_function(publish):
+    old = [('call', 0x1a00), ('push', 'RSI'), ('call', 0x1a00), ('pop', 'RSI'), ('ret',)]
+    log = function(0x1a20, [('mov_ri', 'EDX', 0x77), ('ret',)], name='log_it')
+    channel = pane_of(publish, old, [*old[:2], ('call', 0x1a20), *old[3:]],
+                      old_more=(legacy(), log), new_more=(signed(), log))
+    assert marked(channel.pair) == [[REPLACED_CALL], [('CALL 0x180001a00', 'CALL 0x180001a20')]]
+    assert channel.notes == ()
+
+
+def test_a_replaced_callee_is_named_at_a_call_that_stands_in_another_place(publish):
+    """The two calls read the same and are no pair, so they look like one call that moved."""
+    old = switch(direct(0x1a00, ('push', 'RSI')), [added(1)], [added(2), ('push', 'RDI')])
+    new = switch([added(3), ('push', 'RDI')], [added(4)], [('push', 'RSI'), ('call', 0x1a00)])
+    vm, source = publish(old, new, old_more=(legacy(),), new_more=(signed(),))
+    assert callees_of(vm) == [('0x1a00 ; check_legacy', '0x1a00 ; check_signature')]
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    lines = [[line for line in side if 'CALL' in line] for side in zip(*sum(marked(channel.pair), []), strict=True)]
+    assert lines == [[REPLACED_CALL[0]], [REPLACED_CALL[1]]]
+    assert not any('callee' in note for note in channel.notes)
+
+
+def crossed(older, newer):
+    """Four functions of which none has a counterpart. The facts pair them in the order of their addresses, so they
+    list the two that the second call reaches at `0x1a10` beside others."""
+    old, new = ([('call', at), ('push', 'RSI'), ('call', 0x1a10), ('pop', 'RSI'), ('ret',)] for at in (0x1a00, 0x1a20))
+    gone, fresh = (function(at, [('mov_ri', 'EDX', at), ('ret',)], name=f'FUN_18000{at:x}', name_src='DEFAULT')
+                   for at in (0x1a00, 0x1a20))
+    return (old, new), {'old_more': (gone, older), 'new_more': (newer, fresh)}
+
+
+MOVED_CALL = [('CALL 0x180001a00', 'CALL 0x180001a20')]
+
+
+def test_a_replaced_callee_that_the_facts_list_beside_another_one_is_marked_and_named(publish):
+    code, more = crossed(legacy(0x1a10), signed(0x1a10))
+    vm, source = publish(*code, **more)
+    assert callees_of(vm) == [('0x1a00', '0x1a10'), ('0x1a10', '0x1a20')]
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [
+        MOVED_CALL, [('CALL 0x180001a10 ; check_legacy', 'CALL 0x180001a10 ; check_signature')]]
+    assert channel.notes == ()
+
+
+def through(callee):
+    """A function with one call through the slot 0xe00: an import, or a pointer to `callee` (None: to a place that
+    nothing shows)."""
+    name = 'kernel32.dll!lstrcpyA'
+    found = function(0x1b00, [('call_iat', 0xe00, name), ('push', 'RSI'), ('pop', 'RSI'), ('ret',)], name='through')
+    if callee == name:
+        return found
+    pointer = json.loads(json.dumps(found).replace(f'"ext:{name}"', '"rva:3584"'))
+    return {**pointer, 'calls': [[site, callee, None, kind] for site, _target, _key, kind in found['calls']]}
+
+
+@pytest.mark.parametrize('build', [lambda fn, at: fn(at), nameless], ids=['names', 'no-names'])
+@pytest.mark.parametrize(('old', 'new'), [
+    ('kernel32.dll!lstrcpyA', None), ('kernel32.dll!lstrcpyA', 0x1a20), (0x1a00, 0x1a20), (0x1a00, None)],
+    ids=['import-unknown', 'import-function', 'functions', 'function-unknown'])
+def test_a_call_through_one_slot_that_the_facts_list_with_two_callees_is_marked(publish, old, new, build):
+    """The text names the slot and not what is called, so both sides read the same."""
+    vm, source = publish([('ret',)], [('ret',)], old_more=(build(legacy, 0x1a00), through(old)),
+                         new_more=(build(signed, 0x1a20), through(new)))
+    words = [f'0x{value:x}' if isinstance(value, int) else value or 'indirect call' for value in (old, new)]
+    assert callees_of(vm, 'through') == [tuple(words)]
+    names = {'0x1a00': 'check_legacy', '0x1a20': 'check_signature'} if build is not nameless else {}
+    channel = source(vm, row_named(vm, 'through')).disassembly
+    assert marked(channel.pair) == [[tuple(slot(0, f' ; {names.get(word, word)}') for word in words)]]
+    assert channel.notes == ()
+
+
 def test_a_part_with_too_many_lines_to_compare_is_named(publish, monkeypatch):
     real = pair_text.diff_tokens
     monkeypatch.setattr(pair_text, 'diff_tokens', lambda *args: real(*args, cap=1))
@@ -747,6 +894,17 @@ def test_a_long_function_pairs_the_equal_start_before_an_insertion_and_nothing_b
     vm, source = publish(old, [*old[:5], ('push', 'RSI'), *old[5:]])
     (hunk,) = source(vm, row_named(vm, 'stay')).disassembly.pair.hunks
     assert (hunk.start, hunk.operation) == (4, 'replace')               # `PUSH RSI` moved the branch in front of it too
+
+
+def test_a_listed_callee_of_a_site_with_several_callees_is_counted_and_not_named(publish):
+    """Which of its callees the facts mean at this line is not known."""
+    old, new = (two_callees([('call', 0x1a00), ('mov_ri', 'EAX', value), ('ret',)]) for value in (1, 2))
+    keep = function(0x1a00, [('mov_ri', 'EDX', 0x77), ('ret',)], name='log_it')
+    vm, source = publish([('ret',)], [('ret',)], old_more=(keep, legacy(0x1a10), old), new_more=(keep, signed(0x1a10), new))
+    assert callees_of(vm, 'twice') == [('0x1a10 ; check_legacy', '0x1a10 ; check_signature')]
+    channel = source(vm, row_named(vm, 'twice')).disassembly
+    assert marked(channel.pair) == [[('MOV EAX,0x1', 'MOV EAX,0x2')]]
+    assert channel.notes == (pair_text.NOT_AT_A_LINE.format(classes='1 callee'),)
 
 
 # ---- listed changes that no line shows ------------------------------------------------------------------------------

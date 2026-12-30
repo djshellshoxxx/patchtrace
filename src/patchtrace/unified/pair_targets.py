@@ -5,7 +5,7 @@ An address in an instruction text is a number and names nothing: one new import 
 and the old slot of one import is then the slot of its neighbour. So a call is known by its callee, and any
 other address by what stands there: an import by its key, a function by the matched row that pairs it, a
 string by its content. What has none of these is unknown, and nothing that is unknown may be called the same
-on both sides.
+on both sides. Which calls the change facts of the row mean, that list callees and no lines, is found here too.
 """
 from __future__ import annotations
 
@@ -14,10 +14,11 @@ from collections.abc import Iterable, Mapping, Sequence, Set
 from functools import cached_property
 from typing import NamedTuple
 
-from .facts.fnview import FnView
-from .facts.operands import landing, string_row, target_notes
+from .contracts import Delta, strip_unsafe
+from .facts.fnview import Call, FnView
+from .facts.operands import NOTE, NOTE_LIMIT, landing, short, string_row, target_notes
 from .ir import schema
-from .ir.features import F_CALL, NULL_KEY
+from .ir.features import F_CALL, F_COMPUTED, NULL_KEY
 from .ir.operands import VK_ADDRESS
 from .ir.reader import IrReader
 from .read_model import FunctionPairs
@@ -86,7 +87,7 @@ class Functions:
             return value
         table = self._tables[side]
         fid = table.rva_to_fid[value]
-        return table.name[fid] if table.get('name_src', fid) in _REAL_NAMES else None
+        return table.import_key[fid] or (table.name[fid] if table.get('name_src', fid) in _REAL_NAMES else None)
 
     def counterpart(self, side: str, _cls: str, value: int | str) -> int | None:
         pair = None if isinstance(value, str) else self._pair(side, value)
@@ -168,3 +169,98 @@ def other_targets(targets: Sequence[Sequence[Targets]], pairs: Iterable[tuple[in
             if x.kind == IMPORT or (i, j) not in compared:
                 names[0][i], names[1][j] = functions.names(x, y)
     return names
+
+
+def callee_text(call: Call) -> str:
+    """The callee of a call in the words of a C4 delta, without a note."""
+    if call.rva is not None:
+        return f'0x{call.rva:x}'
+    return 'indirect call' if call.key is None else short(call.key)
+
+
+def listed_callees(delta: Delta) -> tuple[str | None, str | None]:
+    """The older and the newer callee that a C4 delta names, without the note behind an address. A key has no note,
+    and the name in it can hold the separator."""
+    heads = (text and text.partition(NOTE)[0] for text in (delta.old, delta.new))
+    return tuple(text if head and '!' in head else head
+                 for text, head in zip((delta.old, delta.new), heads, strict=True))
+
+
+class ListedCalls(NamedTuple):
+    """What the C4 deltas say of the calls. `names`: a note by line, for each side. `pairs`: the pairs of lines
+    with a callee that the facts list as gone on the older side and one that they list as new on the newer
+    side, each with these callees in the words of `callee_text`."""
+    names: tuple[dict[int, str], dict[int, str]]
+    pairs: dict[tuple[int, int], tuple[tuple[str, ...], tuple[str, ...]]]
+
+
+def listed_calls(views: tuple[FnView, FnView], pairs: Iterable[tuple[int, int]], deltas: Iterable[Delta],
+                 functions: Functions) -> ListedCalls:
+    """A C4 delta lies at the entry of the function and says which callees have no counterpart on the other
+    side, the older and the newer ones in the order of their addresses. So one delta need not name the two
+    callees of one line, but two lines that stand side by side, each with a listed callee, do not call the same.
+    They are named when something tells the two callees apart. So is a call without a partner that reaches one of
+    two listed functions at one address. A site with several callees is not named: which of them the facts mean is
+    not known."""
+    out = ListedCalls(({}, {}), {})
+    listed: tuple[set[str], set[str]] = set(), set()
+    notes: dict[str, tuple[str, str]] = {}                      # of two functions at one address
+    for delta in deltas:
+        if delta.channel != 'C4':
+            continue
+        callees = listed_callees(delta)
+        for own, callee in zip(listed, callees, strict=True):
+            if callee is not None:
+                own.add(callee)
+        if callees[0] == callees[1] and callees[0] not in (delta.old, delta.new):
+            notes[callees[0]] = tuple(text[len(callees[0] + NOTE):] for text in (delta.old, delta.new))
+    if not all(listed):
+        return out
+    calls = [[view.calls_at.get(insn.rva, ()) for insn in view.insns] for view in views]
+    at_both = set.intersection(*({call.rva for call in view.calls if call.rva is not None} for view in views))
+    for rva in at_both:                                         # listed beside others, or without a note
+        text = f'0x{rva:x}'
+        if text in listed[0] and text in listed[1] and text not in notes:
+            notes[text] = target_notes(functions, 'fn', rva, rva)
+    notes = {callee: two for callee, two in notes.items() if two[0] != two[1]}
+    paired: tuple[set[int], set[int]] = set(), set()
+    for i, j in pairs:
+        paired[0].add(i)
+        paired[1].add(j)
+        here = calls[0][i], calls[1][j]
+        old, new = (tuple(text for text in map(callee_text, side) if text in own)
+                    for side, own in zip(here, listed, strict=True))
+        if not old or not new:
+            continue
+        out.pairs[i, j] = old, new
+        if len(here[0]) != 1 or len(here[1]) != 1:
+            continue
+        told = None
+        if old == new:
+            told = notes.get(old[0])
+        elif views[0].text(i) == views[1].text(j):              # else the lines show the difference
+            told = _callee_names(views, (i, j), functions)
+        if told is not None:
+            out.names[0][i], out.names[1][j] = told
+    for side, lines in enumerate(calls):
+        for index, here in enumerate(lines):
+            if len(here) == 1 and index not in paired[side] and callee_text(here[0]) in notes:
+                out.names[side][index] = notes[callee_text(here[0])][side]
+    return out
+
+
+def _callee_names(views: tuple[FnView, FnView], lines: tuple[int, int],
+                  functions: Functions) -> tuple[str, str] | None:
+    """What two calls reach that read the same, because they go through one slot: the import key or the real
+    symbol, else the words of the facts. None when a direct call reaches no function: nothing says what stands
+    there."""
+    words, names = [], []
+    for view, index in zip(views, lines, strict=True):
+        (call,) = view.calls_at[view.insns[index].rva]
+        value = call.key if call.rva is None else call.rva
+        if value is None and not view.insns[index].flags & F_COMPUTED:
+            return None
+        words.append(callee_text(call))
+        name = None if value is None else functions.target_name(view.side, 'fn', value)
+        names.append(strip_unsafe(name, replacement='?')[:NOTE_LIMIT] if name else words[-1])
+    return tuple(names if names[0] != names[1] else words)
