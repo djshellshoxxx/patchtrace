@@ -84,11 +84,12 @@ _ESCAPES = (rf'(?:(?:{_ESCAPE}){{2,32}}+(?!\\)|(?:{_ESCAPE}){{32}}'
 _ESCAPES_IN_KEY = (_ESCAPES.replace(r'(?!\\)', r'(?!\\(?!["\']))')
                    .replace(_BEHIND_ESCAPE, r'[\w.$-]{0,64}+'))
 # Command switches of the Microsoft tools. Closed, because every other `/word` can be a folder.
-_SWITCH = (r'(?:[a-z?](?![.:])|(?:o[12dxtisy]|w(?:[0-4x]|all)|[fg][a-z]|mdd?|mtd?|ldd?|z[i7]|eh[a-z]{1,3}|nologo'
-           r'|sdl)-?'
-           r'|(?:fp|guard|dynamicbase|nxcompat|integritycheck|safeseh|highentropyva|cetcompat|ltcg|opt|debug|release'
-           r'|optimize|analyze|permissive|brepro|qspectre|kernel)(?::[\w,]{1,32}|-)?)'
-           r'(?="|[,;:.)\]}\'`|]{0,4}(?:\s|\Z))')
+_SWITCH_NAME = (
+    r'(?:[a-z?](?![.:])|(?:o[12dxtisy]|w(?:[0-4x]|all)|[fg][a-z]|mdd?|mtd?|ldd?|z[i7]|eh[a-z]{1,3}'
+    r'|nologo|sdl)-?|(?:fp|guard|dynamicbase|nxcompat|integritycheck|safeseh|highentropyva|cetcompat|ltcg'
+    r'|opt|debug|release|optimize|analyze|permissive|brepro|qspectre|kernel)(?::[\w,]{1,32}|-)?)')
+_BEHIND_SWITCH = r'[,;:.)\]}\'`|]{0,4}'
+_SWITCH = rf'{_SWITCH_NAME}(?="|{_BEHIND_SWITCH}(?:\s|\Z))'
 _DRIVE = r'[a-z]:'
 # What `redact_credentials` leaves of `https://bob:pw@host/x`.
 _LOGIN = r'(?<![a-z0-9])[a-z][a-z0-9+.-]{0,30}://\[REDACTED\]@'
@@ -173,8 +174,10 @@ _MAY_START = re.compile(rf'(?<![A-Za-z])|(?=\W)|(?=[A-Z]:)|(?i:{_BEHIND_CODE})')
 # The `nb` of `a\\\nb`.
 _ESCAPED_WORD = re.compile(rf'(?i)(?:{_CODE}\\{{1,8}}){{0,16}}{_CODE}[\w.$-]{{0,64}}+')
 _HOME = re.compile(r'(?i)(?:Users|home)\\')
-# A root without a name, up to the escape of the next line break or tab: `$items\n`, `..\\..\n`, `~/\r`.
+# A root without a name, up to the escape of the next line break or tab: `$items\n`, `..\\..\n`, `~/\r`; or a
+# switch, also up to that of a quote: `/GS\n`, `/guard:cf.\n`, `/W4\"`.
 _ALONE = re.compile(r'[^\s\\/]{0,300}+(?:[\\/]{1,8}+\.{1,2}(?=[\\/])){0,32}+/*+(?P<run>\\++)[nrt]')
+_SWITCH_ALONE = re.compile(rf'/(?i:{_SWITCH_NAME}){_BEHIND_SWITCH}+(?P<run>\\++)(?:[nrt]|(?P<quote>["\']))')
 # `-I/home/x`, `--sysroot~/x`: the switch stays, the path starts behind it. `/IC:\x` is a word that starts
 # with a slash. `--limit/--offset` are two switches. The `s:/` of `-https://x`, a removed line of a diff, is no drive.
 _FLAG = (r'(?<![\w-])-{1,2}(?=[a-z])(?:(?!(?:h(?:tt|xx)ps?|ftps?|wss?|git)://)[\w-]){1,41}?'
@@ -267,6 +270,7 @@ _SENTENCE_END = re.compile(rf"(?i){_sentence_end(r'\\')}|{_sentence_end(r'\\\\')
                            rf'|\\[nrt](?=(?:{_HIVE_IN_KEY})\\)')
 _NO_ESCAPE, _NO_ESCAPE_TWICE = (  # in text that was escaped once, twice
     re.compile(rf'(?i)(?<!\\)(?:\\{{{2 * count}}})*+\\{{{count}}}(?!{_CODE}|["\'/\\])') for count in (1, 2))
+_ONCE = re.compile(r'(?<!\\)(?:\\\\)*+\\(?!["\'\\])')  # an escape that no text holds that was escaped twice
 _POSITION = re.compile(r'(?::[0-9]{1,7}){1,3}\Z')
 _CLOSERS = {'"': '"', '`': '`', '<': '>', '\u201c': '\u201d', '\u00ab': '\u00bb',
             "'": "['\u2019](?!\\w)", '\u2018': "['\u2019](?!\\w)"}
@@ -298,6 +302,7 @@ class _Line:
         self.cut, self.file = _Ahead(_reading(wide, _CUT), text), _Ahead(_FILE, text)
         self.web, self.login = _Ahead(_WEB_END, text), _Ahead(_LOGIN_END, text)
         self.no_escape, self.no_escape_twice = _Ahead(_NO_ESCAPE, text), _Ahead(_NO_ESCAPE_TWICE, text)
+        self.once = _Ahead(_ONCE, text)
         self.local, self.counts = _Ahead(_LOCAL_IN_WEB, text), _Ahead(_COUNTS, text)
         self.closers = {opener: _Ahead(re.compile(closer), text) for opener, closer in _CLOSERS.items()}
         self.behind_names: dict[tuple[int, int, int], int] = {}
@@ -328,6 +333,17 @@ class _Line:
         and on the rest of the line half as many always start an escape."""
         ahead = {2: self.no_escape, 4: self.no_escape_twice}.get(between)
         return ahead is not None and ahead(at) >= self.end(at)
+    def levels(self, begin: int, at: int, backslashes: str) -> list[tuple[int, bool]]:
+        """How many backslashes separate two names of the key on this line whose root ends in `backslashes` at
+        `at`, and whether that text was escaped. Behind a root alone they can escape a line break or a quote
+        (`cd HKLM:\\n`, `\\'HKLM\\'\\n`), and a separator would have more. Then this is the second level."""
+        between, count, behind = _between(backslashes), len(backslashes), self.text[at:at + 1]
+        levels = [(between, self.is_escaped(begin, between))]
+        more = 2 * count if behind in ('n', 'r', 't') else count + 1 if behind in ('"', "'") else 0
+        if more != between and self.is_escaped(begin, more) and (
+                more == 2 or self.once(begin) >= self.end(begin)):
+            levels.append((more, True))
+        return levels
 
     def level(self, at: int) -> int:
         """How often the text was escaped, as the last separator before the quote at `at` tells. A `/` does
@@ -473,27 +489,30 @@ def _starts_line(text: str, at: int, end: int, line: _Line) -> bool:
 
 
 def _stands_alone(text: str, found: re.Match, between: int, escaped: bool, line: _Line) -> int:
-    """The end of the escape of a line break or a tab directly behind a root without a name, else 0:
-    `HKLM\\\\a\\n$items\\nThe`, `HKLM\\\\a=%TEMP%\\nThe`."""
-    alone = _ALONE.match(text, found.start()) if text[found.start()] in '$~.%!/' else None
-    if (not alone or text[found.end():alone.start('run')].strip('\\/.')
-            or 2 * (len(alone['run']) % between) != between):
+    """The end of the escape of a line break or a tab directly behind a root without a name or a switch, else
+    0: `HKLM\\\\a\\n$items\\nThe`, `HKLM\\\\a=%TEMP%\\nThe`, `HKLM\\\\a\\n/GS\\nThe`."""
+    at = found.start()
+    switch = _SWITCH_ALONE.match(text, at)
+    alone = switch or (_ALONE.match(text, at) if text[at] in '$~.%!/' else None)
+    if not alone or not switch and text[found.end():alone.start('run')].strip('\\/.'):
         return 0
-    return alone.end() if escaped or line.break_before(found.start()) else 0
+    run = len(alone['run'])
+    if run not in (1, between - 1) if switch and switch['quote'] else 2 * (run % between) != between:
+        return 0
+    return alone.end() if escaped or line.break_before(at) else 0
 
 
 def _joined(text: str, begin: int, end: int, line: _Line) -> re.Match | None:
     """The first path in the registry key or object name at `begin` or in a key that is joined to it, or the
     first web address there that has a path in it."""
     head = _KEY_HEAD.match(text, begin)
-    at, between = head.end(), _between(head[1])
-    escaped = line.is_escaped(begin, between)
+    at, levels = head.end(), line.levels(begin, head.end(), head[1])
     for place in _MAY_START.finditer(text, at, end):
         start = place.start()
         if not at <= start < end:
             continue
         key, found = _NEXT_KEY.match(text, start), None
-        if not key or _is_server(text, start, key['before'] or '', between):
+        if not key or _is_server(text, start, key['before'] or '', levels[0][0]):
             found = _IN_KEY.match(text, start)
             # `https://h/x,HKLM:\y`: the root of a key inside that of a path or in what an escape run holds
             # (`\x0d\x0aHKLM:\y`) is no part of it
@@ -503,17 +522,16 @@ def _joined(text: str, begin: int, end: int, line: _Line) -> re.Match | None:
             return found
         if key:
             key = _NEXT_KEY.match(text, key.start())
-            at, between = key.end(), _between(key['between'])
-            escaped = line.is_escaped(begin, between)
+            at, levels = key.end(), line.levels(begin, key.end(), key['between'])
         elif web or found and found.lastgroup in ('codes', 'escape'):
             at = found.end()
-        elif _is_escape(text, start + (text[start] == '.' and text[start - 1] not in '=:,;([{'),
-                        between, escaped):
+        elif any(_is_escape(text, start + (text[start] == '.' and text[start - 1] not in '=:,;([{'), *level)
+                 for level in levels):
             continue  # `'HKLM\\\\\\\\a'\\\\nbar`, and behind a full stop: `'HKLM\\\\a'.\nbar`
-        elif found and (alone := _stands_alone(text, found, between, escaped, line)):
+        elif found and (alone := max(_stands_alone(text, found, *level, line) for level in levels)):
             at = alone
         elif found and (found.lastgroup not in ('line', 'server')
-                        or _is_server(text, start, found[found.lastgroup], between)
+                        or _is_server(text, start, found[found.lastgroup], levels[0][0])
                         or found.lastgroup == 'line' and _starts_line(text, start, found.end(), line)):
             return found
     return None

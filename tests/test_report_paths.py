@@ -511,8 +511,9 @@ def escaped(text: str, times: int) -> str:
 @pytest.mark.parametrize('times', [1, 2], ids=['escaped-once', 'escaped-twice'])
 def test_a_path_on_the_line_behind_a_key_is_removed(path, times):
     for key in (r'HKLM\Qx', r'reads HKCU\Software\Windows NT\Qx', 'HKLM\\Qa\n\\Registry\\Machine\\Qx',
-                'HKLM\\Qa\r\nHKCU\\Qx'):
-        for line in ('\n', '\r\n', '\n\n', '\t', '\n\t', '.\n'):
+                'HKLM\\Qa\r\nHKCU\\Qx', 'cd HKLM', 'HKCU:\nx', 'HKLM\\Qa\nHKCU:'):
+        # Stated: `HKLM.` is no key.
+        for line in ('\n', '\r\n', '\n\n', '\t', '\n\t', '.\n')[:5 if key[-4:] in ('HKLM', 'KCU:') else 6]:
             begin, end = escaped(f'{key}{line}QEND', times).split('QEND')
             text = escaped(f'{key}{line}{path} now', times)
             # Stated: the backslash of an escaped quote is the last separator of the text.
@@ -526,11 +527,13 @@ def test_a_path_on_the_line_behind_a_key_is_removed(path, times):
 @pytest.mark.parametrize('word', [
     '$items', '$_', '${items}', '$(items)', '$env:TEMP', '%PATH%', '%PATH%%TEMP%', '!items!', '~', '~adm',
     '..', './', '../', '~/', '$items/', '%PATH%/', '..\\', '$items\\', '%PATH%\\', '../..', '..\\..',
-    'word', '-', '---', '...'])
+    'word', '-', '---', '...', '/GS', '/W4', '/guard:cf', '/s', '/GS,', '/O2.', "/W4',", 'x:\n/GS',
+    'x=/GS', 'x=$items', 'x=%PATH%', 'x=', 'x,', 'x:\nword', 'x=\nword', 'x,\n..', "'$items'"])
 def test_a_root_or_a_word_alone_on_the_line_behind_a_key_stays(word, times):
     """`$items\\nThe` of JSON: this backslash starts the next line break and separates no folder. Stated:
     behind a key that ends in a separator `..\\..` reads as the start of a path."""
-    for key in ('HKLM\\Software\\Qx', 'HKLM\\Qx\\', 'HKLM\\Qa\n\\Registry\\Machine\\Qx'):
+    for key in ('HKLM\\Software\\Qx', 'HKLM\\Qx\\', 'HKLM\\Qa\n\\Registry\\Machine\\Qx', 'HKLM', 'HKCU:',
+                'HKLM\\Qa\nHKEY_USERS'):
         for line in ('\n', '\r\n'):
             for after in ('The next line checks the read/write access', 'the and/or check',
                           '\ttemp and/or new',
@@ -544,11 +547,23 @@ def test_a_root_or_a_word_alone_on_the_line_behind_a_key_stays(word, times):
     '%TEMP%\nThe next line and/or more', '$HOME\nthe next line and/or more',
     '%TEMP%\\\nThe and/or check',
     'x,\nword\nthe and/or check', 'sum:\nword\n\nThe and/or check', '[a-z]/\nthe and/or check',
-    'Qx\\\u00fcber\\Qy and/or more', 'C:/\nThe and/or check'])
+    'Qx\\\u00fcber\\Qy and/or more', 'C:/\nThe and/or check',
+    '\n/GS" and/or more', '\n/guard:cf" and/or more', "\n/W4' and/or more", '\n/O2.", the and/or check'])
 def test_what_a_key_holds_at_the_end_of_an_escaped_line_stays(text):
     for times in (1, 2):
-        written = escaped(f'sets HKLM\\Qx={text}', times)
-        assert redact_paths(written) == written and redact_paths(written, strict=True) == written
+        for key in ('HKLM\\Qx=', 'HKLM\\Qx') if text[0] == '\n' else ('HKLM\\Qx=',):
+            written = escaped(f'sets {key}{text}', times)
+            assert redact_paths(written) == written and redact_paths(written, strict=True) == written
+
+
+@pytest.mark.parametrize('word', ['$items', '%PATH%', '..', 'x=$items', '/GS', 'x,\nword', ''])
+@pytest.mark.parametrize('key', ['HKLM', 'HKCU:', 'HKLM\\Qx', 'HKLM\\Qa\\'])
+def test_a_line_behind_a_key_in_escaped_quotes_stays(key, word):
+    """`print('sets \\'HKLM\\'\\n$items')`: this backslash escapes the quote and separates no two names."""
+    text = f"sets '{key}'\n{word}\nThe next line checks the read/write access"
+    for _ in range(2):
+        text = 'print(\'' + text.replace('\\', '\\\\').replace("'", "\\'").replace('\n', '\\n') + '\')'
+        assert redact_paths(text) == text and redact_paths(text, strict=True) == text
 
 
 @pytest.mark.parametrize('text', [
@@ -1027,7 +1042,11 @@ HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a
            'value-items': ('', "password='x'.\\n-"), 'value-rows': ('', "password='x'.\\n--\\n(\\n", '\\Q'),
            'value-host': ('', "password='x'.\\na-a-a@"), 'value-words': ('', "password='x'.\\n---a-a-a"),
            'value-drive': ('', "password='x'.\\na:b b b "),
-           'value-keys': ('', "HKLM\\\\a=$a\\npassword='x'.\\n", '\\Q')}
+           'value-keys': ('', "HKLM\\\\a=$a\\npassword='x'.\\n", '\\Q'),
+           # A switch alone on its line, a root without a name.
+           'line-switch': ('HKLM\\\\a', '\\n/GS'), 'line-switches': ('HKLM', '\\n/guard:a,a.'),
+           'line-hive': ('', 'HKLM\\n$a\\n'), 'line-hives': ('', "HKLM\\\\n$a\\\\n'", '\\Q'),
+           'line-quoted': ('', "\\'HKLM\\'\\n=\\na")}
 
 
 def hostile(size: int, head: str, unit: str, tail: str = '') -> str:
