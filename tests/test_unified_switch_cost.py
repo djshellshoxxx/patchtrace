@@ -1,0 +1,156 @@
+"""What it costs to read the jump tables of a function that was made to be expensive (SPEC-31 03 s12.10, Bounds).
+
+Every loop over jumps, tables and blocks counts against one limit. Each shape here once had a loop that did not, and
+took time in proportion to the square of its size: from 8 s to more than a minute."""
+
+from __future__ import annotations
+
+import struct
+import time
+
+import pytest
+
+from patchtrace.unified.ir import switches
+from patchtrace.unified.ir.records import Block, FnRec, RawInsn, RawOp
+
+BASE, TEXT, DATA = 0x180000000, 0x1000, 0x800000
+Code = tuple[list[RawInsn], list[Block], bytes]
+
+
+def register(name: str) -> RawOp:
+    return RawOp(0x200, None, (('reg', name),), ())
+
+
+def insn(length: int, name: str, *ops: RawOp, flow: str = 'FALL_THROUGH') -> RawInsn:
+    return RawInsn(0, length, name, None, ops, flow)
+
+
+def number(value: int) -> RawOp:
+    return RawOp(0x4000, None, (('scalar', value),), ())
+
+
+def load(table: int) -> RawInsn:
+    """LEA RDX,[table]"""
+    return insn(7, 'LEA', register('RDX'), RawOp(0x6000, None, (('scalar', BASE + table),), (('DATA', f'rva:{table}'),)))
+
+
+def jump(*refs: tuple[str, str]) -> RawInsn:
+    """JMP [RDX + RCX*8]"""
+    op = RawOp(0x402004, None, (('reg', 'RDX'), ('reg', 'RCX'), ('scalar', 8)), refs)
+    return insn(3, 'JMP', op, flow='COMPUTED_JUMP')
+
+
+JUMP_RAX = insn(2, 'JMP', register('RAX'), flow='COMPUTED_JUMP')
+
+
+def addresses(*rvas: int) -> bytes:
+    return struct.pack(f'<{len(rvas)}Q', *(BASE + rva for rva in rvas))
+
+
+def read_all(code: Code) -> tuple[list[switches.Switch], float, switches.Work]:
+    insns, blocks, data = code
+    rvas = [TEXT]
+    for item in insns:
+        rvas.append(rvas[-1] + item.length)
+    size = rvas.pop() - TEXT
+    record = FnRec(
+        TEXT, [(TEXT, size)], 'f', 'DEFAULT', [], 'normal', None, None, False, bytes(size), False, blocks, insns,
+        [], [], []
+    )  # fmt: skip
+    work, start = switches.Work(), time.process_time()
+    found = switches.switches(
+        record,
+        rvas,
+        lambda rva, count: data[rva - DATA :][:count] if rva >= DATA else b'',
+        BASE,
+        lambda rva: rva >= TEXT,
+        lambda rva: TEXT <= rva < DATA,
+        lambda rva: TEXT <= rva < TEXT + size,
+        work=work,
+    )
+    return found, time.process_time() - start, work
+
+
+def far_loads(count: int) -> Code:
+    """`count` jumps that use one table, and in front of all of them `count` loads of its address."""
+    head = 7 * count
+    targets = (TEXT + head, TEXT + head + 3)
+    blocks = [Block(TEXT, head, count, targets[:1], ('fall',))]
+    blocks += [Block(TEXT + head + 3 * at, 3, 1, targets, ('switch', 'switch')) for at in range(count)]
+    return [load(DATA)] * count + [jump()] * count, blocks, addresses(*targets) + bytes(8)
+
+
+def plain_switches(count: int) -> Code:
+    """What a compiler writes for a function with `count` switches. The address of a table is loaded in front of
+    the comparison, so it is not in the block of the jump."""
+    insns, blocks, data = [], [], []
+    for at in range(count):
+        start = TEXT + 18 * at
+        after = start + 18 if at + 1 < count else TEXT
+        branch = insn(5, 'JA', RawOp(0x2040, None, (('addr', after),), ()), flow='CONDITIONAL_JUMP')
+        insns += [load(DATA + 16 * at), insn(3, 'CMP', register('ECX'), number(1)), branch, jump()]
+        blocks.append(Block(start, 15, 3, (after, start + 15), ('cond', 'fall')))
+        blocks.append(Block(start + 15, 3, 1, tuple(sorted((after, start))), ('switch', 'switch')))
+        data.append(addresses(after, start))
+    return insns, blocks, b''.join(data)
+
+
+def shared_tables(tables: int, jumps: int, entries: int) -> Code:
+    """Jumps through a register, whose tables nothing tells apart. Each table has `entries` entries of 8 bytes and
+    one that leads nowhere."""
+    head = 7 * tables
+    targets = (TEXT + head, TEXT + head + 2)
+    blocks = [Block(TEXT, head, tables, targets[:1], ('fall',))]
+    blocks += [Block(TEXT + head + 2 * at, 2, 1, targets, ('switch', 'switch')) for at in range(jumps)]
+    table = addresses(*targets) * (entries // 2) + bytes(8)
+    return [load(DATA + at * len(table)) for at in range(tables)] + [JUMP_RAX] * jumps, blocks, table * tables
+
+
+def many_ways(count: int) -> Code:
+    """`count` blocks that lead to one, and `count` jumps behind it."""
+    hub = TEXT + count
+    jumps = [hub + 1 + 2 * at for at in range(count)]
+    blocks = [Block(TEXT + at, 1, 1, (hub,), ('fall',)) for at in range(count)]
+    blocks += [Block(hub, 1, 1, tuple(jumps), ('switch',) * count)]
+    blocks += [Block(rva, 2, 1, (TEXT, TEXT + 1), ('switch', 'switch')) for rva in jumps]
+    return [insn(1, 'NOP')] * (count + 1) + [JUMP_RAX] * count, blocks, b''
+
+
+def many_checks(count: int) -> Code:
+    """`count` switches behind one chain of 40 comparisons of other places. The walk remembers each of them."""
+    insns, blocks, chain = [], [], 40
+    jumps = [TEXT + 9 * chain + 3 * at for at in range(count)]
+    for at in range(chain):
+        start, slot = TEXT + 9 * at, RawOp(0x400000, None, (('reg', 'RSP'), ('scalar', 8 * at)), ())
+        insns += [insn(4, 'CMP', slot, number(5)), insn(5, 'JA', flow='CONDITIONAL_JUMP')]
+        after = (start + 9,) if at + 1 < chain else tuple(jumps)
+        blocks.append(Block(start, 9, 2, after, ('fall',) * len(after)))
+    blocks += [Block(rva, 3, 1, (TEXT, TEXT + 9), ('switch', 'switch')) for rva in jumps]
+    return insns + [jump(('DATA', f'rva:{DATA}'))] * count, blocks, addresses(TEXT, TEXT + 9) + bytes(8)
+
+
+SHAPES = {
+    'far-loads': lambda size: far_loads(4000 * size),
+    'plain-switches': lambda size: plain_switches(3000 * size),
+    'tables-of-one-jump': lambda size: shared_tables(8000 * size, 1, 2),
+    'jumps-over-long-tables': lambda size: shared_tables(20, 4000 * size, 4000),
+    'jumps-behind-many-blocks': lambda size: many_ways(2000 * size),
+    'many-checks': lambda size: many_checks(1000 * size),
+}
+
+
+@pytest.mark.parametrize('shape', sorted(SHAPES))
+def test_twice_the_size_costs_twice_the_work(shape):
+    """The time is that of the counted work: a loop that does not count would show here."""
+    seconds, units = [], []
+    for size in (1, 2):
+        found, taken, work = read_all(SHAPES[shape](size))
+        seconds.append(taken)
+        units.append(switches.MAX_IMAGE_WORK - work.image)
+        assert found and taken < 4, (shape, size, seconds, units)
+    assert units[1] <= 2.2 * units[0] or units[1] <= switches.MAX_WORK + switches.CHUNK
+
+
+def test_a_function_with_thousands_of_switches_is_read():
+    found, _seconds, work = read_all(plain_switches(4000))
+    assert not work.exceeded and len(found) == 4000 and all(item.sure == (None,) for item in found)

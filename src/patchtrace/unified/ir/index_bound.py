@@ -9,6 +9,7 @@ leave cases out of the comparison."""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from itertools import islice
 from typing import NamedTuple
 
 from .operands import OPTYPE_REGISTER
@@ -162,7 +163,7 @@ def _before(insn: RawInsn, place: Place) -> Place | int | None:
 
 class Walk:
     """The ways back through the code of one function, whose blocks hold its instructions in order. `spend` is
-    told every instruction that is looked at."""
+    told every instruction and every way that is looked at."""
 
     def __init__(self, record: FnRec, spend: Callable[[int], None]):
         self.record, self.spend = record, spend
@@ -181,6 +182,7 @@ class Walk:
         """(block, end, (mnemonic of its branch, edge)) of every block that leads to this one. The branch lies
         behind the end."""
         for number, kind in self.into[block]:
+            self.spend(1)
             end = self.first[number] + self.record.blocks[number].n_insn
             last = self.record.insns[end - 1] if end > self.first[number] else None
             if last is not None and last.flow in _BRANCHES:
@@ -194,7 +196,7 @@ class Walk:
         block = self.block_of[at]
         for _step in range(MAX_STEPS):
             while at == self.first[block]:
-                ways = list(self._ways(block))
+                ways = list(islice(self._ways(block), 2))
                 if (
                     self.record.blocks[block].rva == self.record.rva
                     or len(ways) != 1
@@ -225,15 +227,19 @@ class Walk:
             known = dict(passed)  # place -> (width, number of values), from the comparisons passed so far
             while True:
                 steps += 1
-                self.spend(1)
+                self.spend(1 + len(known))
                 if steps > MAX_STEPS:
                     return None
                 if at == self.first[block]:
                     if not self.into[block] or self.record.blocks[block].rva == self.record.rva:
                         return None
+                    if len(self.into[block]) > MAX_STEPS:  # each of them takes a step
+                        return None
+                    passed = tuple(known.items())
+                    self.spend(len(passed) * len(self.into[block]))
                     for number, end, branch in self._ways(block):
                         more = _LIMITS.get(branch) if limit is None else limit
-                        state = (number, end, place, more, tuple(known.items()))
+                        state = (number, end, place, more, passed)
                         if state not in seen:
                             seen.add(state)
                             todo.append(state)
@@ -279,6 +285,8 @@ class Walk:
                 steps += 1
                 self.spend(1)
                 if at == self.first[block]:
+                    if len(self.into[block]) > MAX_STEPS:  # each of them takes a step
+                        return sorted(set(out)), False
                     states = {(number, end, wanted) for number, end, _branch in self._ways(block)} - seen
                     seen |= states
                     todo += sorted(states, key=lambda state: state[:2])

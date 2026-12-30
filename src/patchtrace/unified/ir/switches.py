@@ -14,16 +14,17 @@ from __future__ import annotations
 
 import struct
 from bisect import bisect_right
-from collections.abc import Callable, Iterator, Sequence
+from collections import Counter
+from collections.abc import Callable, Container, Iterator, Sequence
 from functools import cached_property
-from itertools import islice
+from itertools import islice, takewhile
 from typing import NamedTuple
 
 from .index_bound import ByteRead, TableRead, Walk, destination, scale
 from .records import FnRec, RawOp
 
 MAX_ENTRIES = 4096  # of one table; a longer one counts as not read
-# Units of work: a table entry or an instruction looked at, a case kept. Beyond the first limit no table of
+# Units of work: every step of a loop that runs for each jump or each table. Beyond the first limit no table of
 # the function is read, beyond the second no further table of the image.
 MAX_WORK = 1 << 18
 MAX_IMAGE_WORK = 1 << 23
@@ -78,7 +79,8 @@ class _Jump(NamedTuple):
 class _Table(NamedTuple):
     start: int
     form: int
-    entries: tuple[int, ...]  # RVAs, as far as they are targets of the jump
+    leads: frozenset[int]  # RVAs of its entries, as far as they are targets of the jump
+    whole: bool  # it leads to all of them
 
     @property
     def width(self) -> int:
@@ -94,7 +96,7 @@ def _jumps(record: FnRec, rvas: Sequence[int]) -> Iterator[_Jump]:
             imported.add(site)
         elif target is not None:
             outward.setdefault(site, set()).add(target)
-    end = 0
+    end, known = 0, {}
     for number, block in enumerate(record.blocks):
         end += block.n_insn
         last = end - 1
@@ -106,7 +108,8 @@ def _jumps(record: FnRec, rvas: Sequence[int]) -> Iterator[_Jump]:
         ):
             continue
         inside = {rva for rva, kind in zip(block.succ, block.kinds, strict=True) if kind == 'switch'}
-        yield _Jump(number, last, frozenset(inside | outward.get(rvas[last], set())))
+        targets = frozenset(inside | outward.get(rvas[last], set()))
+        yield _Jump(number, last, known.setdefault(targets, targets))
 
 
 class _Finder:
@@ -172,32 +175,30 @@ class _Finder:
     def table(self, start: int, form: int, wanted: frozenset[int]) -> _Table:
         found = self.known.get((start, form, wanted))
         if found is None:
-            out = []
-            for rva in self.entries(start, form):
-                if rva not in wanted:
-                    break
-                out.append(rva)
-            found = self.known[start, form, wanted] = _Table(start, form, tuple(out))
+            leads = frozenset(takewhile(wanted.__contains__, self.entries(start, form)))
+            found = self.known[start, form, wanted] = _Table(start, form, leads, leads == wanted)
         return found
 
-    def named(self, read: TableRead) -> set[int]:
+    def named(self, read: TableRead) -> list[Container[int]]:
         """The addresses that the table of this read can have: those that its operand names, else those that
         give a base register its value, right in front of the read or anywhere in the function. Empty when
         nothing tells."""
-        insns, found = self.record.insns, set(self.names(read.op))
-        for register in () if found else self.walk.bases(read):
+        if found := self.names(read.op):
+            return [found]
+        groups = []
+        for register in self.walk.bases(read):
             at = self.walk.writer(read.at, register)
-            ops = self.into.get(register, ()) if at is None else insns[at].ops[1:]
-            found |= {rva for op in ops for rva in self.names(op)}
-        return found
+            ops = () if at is None else self.record.insns[at].ops[1:]
+            groups.append(self.into.get(register) if at is None else [rva for op in ops for rva in self.names(op)])
+        return [group for group in groups if group]
 
     @cached_property
-    def into(self) -> dict[str, list[RawOp]]:
-        """Register -> the operands with an address from which the function loads it."""
-        out: dict[str, list[RawOp]] = {}
+    def into(self) -> dict[str, set[int]]:
+        """Register -> the addresses that the function loads into it."""
+        out: dict[str, set[int]] = {}
         for insn in self.record.insns:
-            if len(insn.ops) == 2 and self.names(insn.ops[1]) and (written := destination(insn)):
-                out.setdefault(written[0], []).append(insn.ops[1])
+            if len(insn.ops) == 2 and (found := self.names(insn.ops[1])) and (written := destination(insn)):
+                out.setdefault(written[0], set()).update(found)
         return out
 
     def tables(self, jump: _Jump) -> tuple[list[_Table], TableRead | None]:
@@ -207,22 +208,24 @@ class _Finder:
         together, because two switches can share one jump."""
         reads, complete = self.walk.table_reads(jump.last)
         read = reads[0] if complete and len(reads) == 1 else None
-        named = self.named(read) if read else set()
+        named = self.named(read) if read else []
+        self.work.spend(len(jump.targets))
         found = []
         candidates = sorted(item for rva in jump.targets for item in self.by_first.get(rva, ()))
         for _place, start, form in candidates:
             self.work.spend(1)
-            if not named or start in named:
+            if not named or any(start in group for group in named):
                 found.append(self.table(start, form, jump.targets))
-        whole = [table for table in found if set(table.entries) == jump.targets]
+        whole = [table for table in found if table.whole]
         if len(whole) > 1:
             run = [jump.last, *islice(self.walk.straight(jump.last), MAX_RUN)]
             near = {rva for index in run for op in self.record.insns[index].ops for rva in self.names(op)}
             whole = [table for table in whole if table.start in near] or whole
         if whole:
             return whole, read if len(whole) == 1 else None
-        several = [table for table in found if len(set(table.entries)) > 1]
-        together = set().union(*(table.entries for table in several)) == jump.targets
+        several = [table for table in found if len(table.leads) > 1]
+        self.work.spend(sum(len(table.leads) for table in several))
+        together = frozenset().union(*(table.leads for table in several)) == jump.targets
         return several if together else [], None
 
     def reads_table(self, jump: _Jump) -> bool:
@@ -248,6 +251,8 @@ class _Finder:
     ) -> tuple[tuple[tuple[int, ...], ...], tuple[int | None, ...]]:
         """The targets by case and `Switch.sure` for the tables of one jump, both empty when they cannot be
         told. `starts` are the addresses of all tables that the jumps of the function use."""
+        self.work.spend(sum(len(table.leads) for table in tables))
+        shared = Counter(rva for table in tables for rva in table.leads)
         out, sure = [], []
         for table in tables:
             values: list[int] = []
@@ -262,8 +267,7 @@ class _Finder:
                 start = self.names(selector.op)[0]
                 limit = min(room(starts, start, 1), MAX_ENTRIES + 1)
                 values = [values[value] for value in self.selected(start, limit, len(values))]
-            elsewhere = {rva for other in tables if other is not table for rva in other.entries}
-            certain = cover(values, jump.targets - elsewhere)
+            certain = cover(values, {rva for rva in table.leads if shared[rva] == 1})
             if count is not None and len(values) < count <= limit:
                 return (), ()  # the code allows a case whose target cannot be told
             if count is not None and (count == limit or certain is not None and count < limit):
@@ -304,7 +308,7 @@ def room(starts: list[int], start: int, width: int) -> int:
     return MAX_ENTRIES + 1 if place == len(starts) else (starts[place] - start) // width
 
 
-def cover(entries: Sequence[int], needed: frozenset[int]) -> int | None:
+def cover(entries: Sequence[int], needed: set[int]) -> int | None:
     """The length of the shortest beginning that leads to all needed targets."""
     rest = set(needed)
     for place, rva in enumerate(entries):

@@ -15,6 +15,7 @@ from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from operator import itemgetter
 from pathlib import Path
 from typing import Protocol
 
@@ -349,7 +350,8 @@ def _keys_and_rows(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, t
 
 def _belongs(record: FnRec, pe: PeView, rva: int) -> bool:
     """Whether an address lies in the function: in its analysed body or in its .pdata range."""
-    return pe.in_range_of(record.rva, rva) or any(low <= rva < low + size for low, size in record.ranges)
+    place = bisect_right(record.ranges, rva, key=itemgetter(0)) - 1
+    return pe.in_range_of(record.rva, rva) or place >= 0 and rva < sum(record.ranges[place])
 
 
 def _blocks(record: FnRec, fid: int, rvas: list[int], l1_chunks, skipped, cases: dict[int, Switch],
