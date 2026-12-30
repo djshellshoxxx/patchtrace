@@ -24,7 +24,8 @@ The command reads the two builds of the project and the stored results of capa, 
 - The change must be material. A current [unified comparison](61-cli-unified.md) can class it so. When it does not, the command stops with exit code 2 and names `--confirm-material`. Use that flag only when you have checked the change yourself. The candidates are then marked `unvetted`.
 - The command says which evidence it had. `Strings were not compared; differences in them are unknown` means that a stored FLOSS result is missing or could not be used, not that no string differs. Run [`patchtrace intel-tools`](62-cli-intel-tools.md) and propose again to add it.
 - `Bytes are unavailable` means that no byte pattern could be made: for example, the size of the function is not known, or the build is packed. A rule can still come from strings and imports.
-- `Not tied to the changed function` means that the rule looks only for strings that one of the two files has. Any part of the file can be the reason. A capability in the metadata of the rule does not change that.
+- `Not tied to the changed function` means that the rule looks only for strings that can come from any part of the file. A capability in the metadata of the rule does not change that.
+- `newer-only in the FLOSS lists` on a string means that FLOSS lists it as a static string, in the encoding that the line names, for the newer build and not for the older one. The older file can still hold the same bytes, for example inside a longer string. `older-only` is the reverse.
 - `does not say which functions were evaluated` means that a stored capa result is from an earlier version of PatchTrace. A run with the same capa version and options reuses it from the cache. Run `patchtrace intel-tools run PROJECT --no-cache`, then propose again.
 - `PT-RULE-STALE` means that the match belongs to an older analysis or that a build of the project cannot be read. Nothing is stored.
 

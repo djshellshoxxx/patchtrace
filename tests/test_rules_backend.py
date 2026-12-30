@@ -12,6 +12,7 @@ import os
 import sqlite3
 import sys
 import threading
+import types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -25,13 +26,18 @@ from test_rules_masks import chained_to, pe_image, runtime_function
 from patchtrace import cli
 from patchtrace.enrichment.storage import EnrichmentStore
 from patchtrace.intelligence.tools.capa_pairs import compute_pairs
-from patchtrace.intelligence.tools.common import EVIDENCE_KIND, FunctionCoverage
+from patchtrace.intelligence.tools.common import (
+    EVIDENCE_KIND,
+    EvidenceLink,
+    FunctionCoverage,
+    StringEvidence,
+)
 from patchtrace.intelligence.tools.snapshot import capture_tool_sources
 from patchtrace.intelligence.tools.store import stored_pair_groups
 from patchtrace.models import AnalysisRun
 from patchtrace.rules import candidates as cd
 from patchtrace.rules import cli as rules_cli
-from patchtrace.rules import live, runner
+from patchtrace.rules import live, runner, view, view_model
 from patchtrace.rules.contracts import RuleCandidate
 from patchtrace.rules.errors import RuleError
 from patchtrace.rules.ports import Coverage
@@ -890,7 +896,8 @@ def test_a_rule_of_file_level_strings_only_says_that_nothing_ties_it_to_the_func
     world.store_tools()
     root, match = world.root, world.ids['log']
     world.service.close()
-    says = '  Not tied to the changed function: made of strings that only one of the two files has'
+    says = ('  Not tied to the changed function: made only of strings that can come from any part of the '
+            'file')
     _, older, _ = command(capsys, 'propose', root, '--match', match, '--confirm-material', '--direction', 'older')
     _, newer, _ = command(capsys, 'propose', root, '--match', match, '--confirm-material', '--direction', 'newer')
     assert '1 rules proposed' in older and says in older.splitlines()
@@ -920,6 +927,79 @@ def test_a_capability_in_the_metadata_does_not_tie_the_condition_to_the_function
     _, text, _ = command(capsys, 'propose', root, *options)
     assert '1 rules proposed' in text and 'pe.imports' not in newer_rule(root)
     assert rules_cli.FILE_LEVEL_TEXT in text.splitlines()
+
+
+# --- 9: what the text says of a string that the other file also holds -------------------------------------------
+
+MESSAGE, SECOND = 'Patched path check failed', 'Second message of this build'
+ASCII, UTF16 = MESSAGE.encode(), MESSAGE.encode('utf-16-le')
+
+
+class WithStrings:
+    """A bench whose builds also hold `held[side]` bytes."""
+
+    def __init__(self, bench, held):
+        self.bench, self.held = bench, held
+
+    def build(self, name, side):
+        built = self.bench.build(name, side)
+        extra = b''.join(b'\0' * 4 + raw for raw in self.held[side]) + b'\0' * 4
+        return types.SimpleNamespace(data=built.data + extra, copy=built.copy, pe_map=built.pe_map)
+
+
+def string_world(bench, folder, listed):
+    """A project whose FLOSS rows list `listed[side]`: (encoding, the text, the bytes that hold it)."""
+    world = World(WithStrings(bench, {side: [raw for _, _, raw in listed[side]] for side in rf.SIDES}), folder)
+    world.accept('log')
+    for side in rf.SIDES:
+        data = (world.scratch / f'{side}.exe').read_bytes()
+
+        def change(evidence, side=side, data=data):
+            strings = tuple(StringEvidence(
+                value_hash=hashlib.sha256(text.encode()).hexdigest(), length=len(text), display_value=text,
+                encoding=encoding, type='static', confidence_class='verified-bytes',
+                extraction_method='floss-static', source_run_id=evidence.run_id,
+                source_location=EvidenceLink(tool_run_id=evidence.run_id,
+                                             artifact_sha256=evidence.artifact_sha256,
+                                             file_offset=data.rindex(raw))) for encoding, text, raw in listed[side])
+            return evidence.model_copy(update={'strings': strings, 'counts': {}})
+        world.store_tool('floss', side, change=change)
+    return world
+
+
+def shown_strings(world, capsys):
+    """The caution of `propose`, the string lines of `show` and the string rows of both panel models."""
+    root, match = world.root, world.ids['log']
+    world.service.close()
+    _, text, _ = command(capsys, 'propose', root, '--match', match, '--confirm-material', '--direction', 'newer')
+    (ident,) = (line.split()[0] for line in text.splitlines() if ' (newer)' in line)
+    _, shown, _ = command(capsys, 'show', root, '--candidate', ident)
+    lines = sorted(line for line in shown.splitlines() if line.startswith('  [x] string'))
+    with ProjectService.open(root) as service:
+        candidate = RuleStore(EnrichmentStore(service.store), service.root, service.project.id,
+                              service.project.revision).candidate(ident)
+    panel = [(row.older, row.newer) for row in view_model.feature_rows(candidate) if row.kind == 'String']
+    plain = [(row.older, row.newer) for row in view.feature_rows(candidate) if row.kind == 'string']
+    return text, lines, panel, plain
+
+
+@pytest.mark.parametrize(('older', 'newer', 'named'), [
+    ([('ASCII', MESSAGE, ASCII)], [('UTF-16LE', MESSAGE, UTF16)], ['UTF-16LE']),
+    ([], [('ASCII', MESSAGE, ASCII), ('UTF-16LE', MESSAGE, UTF16)], ['ASCII', 'UTF-16LE']),
+    ([('ASCII', f'{MESSAGE}: %s', f'{MESSAGE}: %s'.encode())],
+     [('ASCII', MESSAGE, ASCII), ('ASCII', SECOND, SECOND.encode())], ['ASCII', 'ASCII'])],
+    ids=['other-encoding', 'new-in-both', 'inside-a-longer-string'])
+def test_the_text_of_a_string_says_no_more_than_the_floss_lists_do(bench, engine, tmp_path, capsys, older, newer,
+                                                                   named):
+    """The older file holds the message in two of the three cases: it is not said that only one file has it."""
+    world = string_world(bench, tmp_path / 'live', {'older': older, 'newer': newer})
+    text, lines, panel, plain = shown_strings(world, capsys)
+    assert ('  Not tied to the changed function: made only of strings that can come from any part of the file'
+            in text.splitlines())
+    assert lines == sorted(
+        f'  [x] string "{string}" as {encoding} (newer-only in the FLOSS lists)'
+        for (_, string, _), encoding in zip(newer, named, strict=False))
+    assert set(panel) == {('Not listed', 'Present')} and set(plain) == {('not listed', 'present')}
 
 
 def test_a_new_capa_run_brings_back_what_a_row_without_coverage_could_not_say(world):

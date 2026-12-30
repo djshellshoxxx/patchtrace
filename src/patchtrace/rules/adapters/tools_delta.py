@@ -1,6 +1,6 @@
 """`StringSource` and `CapabilitySource` over the SPEC-29 older/newer tool deltas (YRX-integration-plan sections 4 and 7).
 
-Strings (FLOSS delta). Only *static* strings that one build has and the other lacks (`added`, `removed`, or
+Strings (FLOSS delta). Only *static* strings that FLOSS lists for one build and not for the other (`added`, `removed`, or
 `indeterminate` when a truncated list cannot tell) are offered, once for each encoding: the same text as ASCII
 and as UTF-16LE is two patterns, and one that both builds hold is still offered in an encoding that only one
 of them has (`representation-changed`). The delta carries an escaped, bounded display form that must never

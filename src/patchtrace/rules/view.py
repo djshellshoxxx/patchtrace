@@ -129,6 +129,8 @@ def feature_row(feature) -> FeatureRow:
     else:
         kind, text, where = clean(feature.kind, 32), '', ''
     older, newer = _presence(feature.separation)
+    if isinstance(feature, StringFeature):   # FLOSS does not list it: its bytes can still be in that file
+        older, newer = ('not listed' if cell == 'absent' else cell for cell in (older, newer))
     return FeatureRow(feature.included, kind, clean(text), older, newer, where)
 
 

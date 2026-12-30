@@ -10,6 +10,8 @@ The panel has three tabs:
 - **Test grid** shows how each build matched a rule version. Filter by build role, by result, or with **Unexpected results only**.
 - **Saved rules** lists the stored rule versions.
 
+In the features of a rule, `Not listed` for a string means that FLOSS does not list it as a static string, in that encoding, for that build. The file can still hold the same bytes, for example inside a longer string.
+
 Buttons: **Copy rule text** copies the exact text of the selected rule. **Open pair** goes to the changed function that the rule came from.
 
 The panel shows stored results. It does not propose, accept or test rules. Those steps belong to the command line:

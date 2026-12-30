@@ -242,6 +242,8 @@ def feature_rows(candidate: RuleCandidate) -> tuple[FeatureRow, ...]:
     for position, feature in enumerate(candidate.features):
         kind, text, source, where = _feature_parts(feature)
         older, newer = _hit_cells(feature) if isinstance(feature, BytesFeature) else _presence(feature.separation)
+        if isinstance(feature, StringFeature):   # FLOSS does not list it: its bytes can still be in that file
+            older, newer = ('Not listed' if cell == 'Absent' else cell for cell in (older, newer))
         rows.append(FeatureRow(str(position), 'Included' if feature.included else 'Shown only', kind, text, older, newer,
                                source, where))
     return tuple(rows)

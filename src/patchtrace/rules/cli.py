@@ -54,7 +54,9 @@ WORKER_VERB = '_rules-worker'
 READ_ACTIONS = ('show', 'history')
 NO_RULE_TEXT = ('No rule passed the checks for this pair: {reason}. Bytes are unavailable when the function size is not '
                 'known (leaf functions without exception data).')
-FILE_LEVEL_TEXT = '  Not tied to the changed function: made of strings that only one of the two files has'
+# Not "only one file has them": the other file can hold the same bytes, in another encoding or in a longer string.
+FILE_LEVEL_TEXT = '  Not tied to the changed function: made only of strings that can come from any part of the file'
+ENCODING_WORDS = {'ascii': 'ASCII', 'wide': 'UTF-16LE', 'ascii-wide': 'ASCII and UTF-16LE'}
 FOOTER = ('A match means the file contains this pattern. It does not show whether the file is affected by a flaw. '
           'No match does not show that it is unaffected. Counts are raw numbers, not scores.')
 
@@ -202,17 +204,20 @@ def _version_row(v: RuleVersion) -> dict:
 
 def _feature_line(f) -> str:
     tick = 'x' if f.included else ' '
+    separation = f.separation
     if isinstance(f, BytesFeature):
         what = f'bytes at 0x{f.window_rva:x}: {f.pattern}'
     elif isinstance(f, StringFeature):
-        what = f'string "{f.text}"'
+        what = f'string "{f.text}" as {ENCODING_WORDS[f.encoding]}'
+        if separation.endswith('-only'):   # of the FLOSS lists of static strings, not of the bytes of the files
+            separation += ' in the FLOSS lists'
     elif isinstance(f, ImportFeature):
         what = f'import {f.dll}!{f.name if f.name is not None else "#" + str(f.ordinal)}'
     elif isinstance(f, CapabilityFeature):
         what = f'capability {f.rule_id}'
     else:
         what = f.kind
-    return f'  [{tick}] {what} ({f.separation})'
+    return f'  [{tick}] {what} ({separation})'
 
 
 # --- probe -----------------------------------------------------------------------------------------------------------

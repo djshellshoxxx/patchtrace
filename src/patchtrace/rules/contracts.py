@@ -382,8 +382,10 @@ class BytesFeature(Record):
 
 
 class StringFeature(Record):
-    """A static string the changed code references. ``text`` is the escaped form exactly as the rule emits it (exact bytes
-    were re-read from the verified artifact; the display form is never used); ``length`` is the byte count it stands for."""
+    """A static string of one build (``linked_by`` says how it is tied to the change). ``text`` is the escaped form exactly
+    as the rule emits it (exact bytes were re-read from the verified artifact; the display form is never used); ``length``
+    is the byte count it stands for. ``separation`` compares the FLOSS lists of static strings in this ``encoding``: the
+    other file can still hold the same bytes, for example inside a longer string."""
     kind: Literal['string'] = 'string'
     included: bool
     side: Side

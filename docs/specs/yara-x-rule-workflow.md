@@ -389,6 +389,12 @@ that is not complete (`Strings were not compared; differences in them are unknow
 part; there may be more`) and each direction that has a refusal. A rule whose condition holds nothing but file-level strings
 is printed with `Not tied to the changed function`, also when a capability of the function is in its metadata.
 
+**What the text says of a string.** The separation of a string compares the FLOSS lists of static strings in one encoding, not
+the bytes of the two files: the other file can hold the text in another encoding, or the same bytes inside a longer string, and
+the rule still passes `sep` through its other parts. So no text says that only one file has a string. `show` names the encoding
+and writes `newer-only in the FLOSS lists` (or `older-only`), the panel cell of the other build reads `Not listed`, and the
+caution of a rule of file-level strings says only that they can come from any part of the file.
+
 **Why a channel was not read (December 25 UTC).** The notes of the stored evidence follow those of the proposal, as
 `slug:argument:...`; `live.note_sentence` prints both kinds.
 
