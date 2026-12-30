@@ -6,7 +6,7 @@ import unicodedata
 
 import pytest
 
-from patchtrace.hostile_text import is_hostile
+from patchtrace.hostile_text import escape_hidden, escape_text, exact_text, is_hidden, is_hostile
 from patchtrace.intelligence.tools.process import sanitize
 from patchtrace.pe_overview._common import clean_text
 
@@ -152,3 +152,31 @@ def test_replace_hostile_and_is_hostile_judge_the_same_code_points():
     from patchtrace.hostile_text import replace_hostile
     every = ''.join(map(chr, range(0x110000)))
     assert replace_hostile(every, '') == ''.join(char for char in every if not is_hostile(char))
+
+
+@pytest.mark.parametrize('char', ['\u034f', '\u115f', '\u180b', '\u2065', '\u3164', '\ufe0f', '\uffa0',
+                                  '\U000e0001', '\U000e0100', '\U000e01ef'],
+                         ids=['grapheme-joiner', 'hangul-filler', 'mongolian-selector', 'reserved',
+                              'hangul-blank', 'variation-16', 'halfwidth-filler', 'language-tag',
+                              'variation-17', 'variation-256'])
+def test_a_character_that_no_view_draws_is_hidden(char):
+    assert is_hidden(char) and escape_hidden(f'a{char}b{char}')[1] == {escape_hidden(char)[0]: 2}
+
+
+def test_every_hostile_character_is_hidden_and_visible_text_is_not():
+    assert all(is_hidden(chr(cp)) for cp in EVERY_HOSTILE)
+    plain = 'aZ09~ \xa0\u2003\xe9e\u0301\u65e5\u0e33\U0001f600'  # an accent and wide spaces show themselves
+    assert escape_hidden(plain) == (plain, {})
+
+
+def test_hidden_characters_are_spelled_like_hostile_ones_and_counted():
+    text = 'a\x1bb\u202e\u202ec\n\td\U000e0041\ufe0f'
+    shown, counts = escape_hidden(text)
+    assert shown == 'a\\x1bb\\u202e\\u202ec\n\td\\U000e0041\\ufe0f'
+    assert counts == {'\\x1b': 1, '\\u202e': 2, '\\ufe0f': 1, '\\U000e0041': 1}
+    assert shown.removesuffix('\\ufe0f') == escape_text(text, keep='\n\t')[:-1]
+    assert escape_hidden(text, keep='')[0].count('\\x0a') == 1
+    assert exact_text('plain\n\ttext') == ('plain\n\ttext', '')
+    assert exact_text('a\ufe0f') == ('a\\ufe0f', '1 invisible or control character is shown as \\ufe0f; '
+                                     'the original character is sent.')
+    assert exact_text(text)[1].startswith('5 invisible or control characters are shown as escapes such as ')

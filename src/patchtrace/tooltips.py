@@ -656,7 +656,8 @@ REGISTRY: dict[str, TooltipEntry] = {
         'Switch between the exact context, the exact system prompt and omitted records.',
         'You can see everything that would be sent.', 'Changes the visible page only.'),
     'context.exact_context': _e(
-        'Exact payload that will be sent to the provider.', 'Transmission must be explicit and reviewable.',
+        'Exact payload that will be sent to the provider; invisible or control characters are shown escaped.',
+        'Transmission must be explicit and reviewable.',
         'Read-only; nothing is sent until you choose Send context.',
         'Built from the selected matches and evidence in the saved project.'),
     'context.system_prompt': _e(

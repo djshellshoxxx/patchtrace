@@ -52,6 +52,7 @@ from .gui.qt.host import PanelHost
 from .gui.qt.list_rows import ListRows, restore_rows
 from .gui.qt.project_adoption import adopt_project, project_path_hint, recent_projects
 from .gui.tips import escaped_tip as plain_tip
+from .hostile_text import exact_text
 from .input_readers import InputReadError
 from .interpretation import interpret, system_prompt
 from .match_rows import MatchFilter, first_choice, match_rows
@@ -1269,16 +1270,18 @@ class ContextDialog(QDialog):
         self.setWindowTitle('Preview exact interpretation context')
         self.resize(900, 720)
         layout = QVBoxLayout(self)
+        payload, note = exact_text(context.payload)
         info = PlainLabel(f'{len(context.match_ids)} matches · {len(context.evidence)} evidence records · '
                       f'about {context.token_estimate:,} tokens\nDigest: {context.digest}\n'
-                      'Context is sent only after you select Send context. Model output is an unverified hypothesis.')
+                      'Context is sent only after you select Send context. '
+                      'Model output is an unverified hypothesis.' + (note and f'\nExact context: {note}'))
         info.setWordWrap(True)
         layout.addWidget(info)
         tabs = QTabWidget()
         for view, title, tip_id in [
-                (plain_view(context.payload), 'Exact context', 'context.exact_context'),
+                (plain_view(payload), 'Exact context', 'context.exact_context'),
                 (plain_view(system_prompt()), 'Exact system prompt', 'context.system_prompt'),
-                (plain_view('\n'.join(context.omitted) or 'No omitted records.'),
+                (plain_view(exact_text('\n'.join(context.omitted))[0] or 'No omitted records.'),
                  'Omitted / unavailable', 'context.omitted')]:
             apply_tooltip(view, tip_id)
             tabs.addTab(view, title)
