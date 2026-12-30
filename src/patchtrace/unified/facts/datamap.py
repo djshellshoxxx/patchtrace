@@ -646,7 +646,7 @@ class TargetMap:
         return any(self._no_evidence((x, y), voter, checking) or self._same_h1(x, y) and any(
                        self._not_known(row, True) if checking else self._no_rival(row)
                        for row in self._rows(x, y))
-                   for x, y in [(t, u), *self._jump_to(t, u)])
+                   for x, y in self.stands_for(t, u))
 
     def _rows(self, t: int, u: int) -> set[Voter]:
         """The matched pairs of the two functions: one when they are a pair, none when neither has a row."""
@@ -658,6 +658,14 @@ class TargetMap:
         left, right = olds & self._doubtful[0], news & self._doubtful[1]
         return any(self.undecided(t, u, voter) for some_old, some_new in ((left, news), (olds, right))
                    for t in sorted(some_old) for u in sorted(some_new))
+
+    def stands_for(self, t: int, u: int) -> list[Voter]:
+        """The two functions, then what they jump to: a pure jump thunk stands for its target."""
+        return [(t, u), *self._jump_to(t, u)]
+
+    def unpaired_look_alikes(self, t: int, u: int) -> bool:
+        """The same masked code, and no matched row holds either of them."""
+        return self._same_h1(t, u) and not self._rows(t, u)
 
     def _same_h1(self, t: int, u: int) -> bool:
         fo, fn = self._function('older', t), self._function('newer', u)

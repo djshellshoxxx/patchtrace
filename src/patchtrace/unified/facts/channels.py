@@ -80,6 +80,18 @@ def body_pairs(rows: Iterable[Decided]) -> set[tuple[int, int]]:
     return out
 
 
+def loose_pairs(rows: Iterable[Decided]) -> dict[tuple[int, int], tuple[int, int] | None]:
+    """The pairs of the rows that map nothing (tentative, candidate, contested, or matched without tier A or M) -> the
+    one pair they rest on, None when several observations support them. Such a row says that nobody knows whether the
+    two are the same function (05 s2.1, C4)."""
+    out = {}
+    for row in rows:
+        if row.pair and not row.mapped:
+            own = [a for a in row.atoms if (a.older_rva, a.newer_rva) == row.pair]
+            out[row.pair] = sole_anchor(own[0].ref) if len(own) == 1 else None
+    return out
+
+
 def _show_number(token: str) -> str:
     if token.startswith('#'):
         number, _, qualifier = token[1:].partition(':')
@@ -163,7 +175,8 @@ class FactsContext:
         unique = {side: {name: next(iter(found)) for name, found in table.items() if len(found) == 1}
                   for side, table in names.items()}
         ir = IrFacts(ir_sides, [r.pair for r in rows if r.mapped and r.pair], limits=limits, budget=budget,
-                     call_pairs={**dict.fromkeys(body_pairs(rows)), **call_graph_pairs(rows)}) if ir_sides is not None else None
+                     call_pairs={**dict.fromkeys(body_pairs(rows)), **call_graph_pairs(rows)},
+                     loose=loose_pairs(rows)) if ir_sides is not None else None
         return cls(older_sha256, newer_sha256, addr, 'va' if basis == 'not-comparable' else basis,
                    PairMap.from_rows(older_sha256, newer_sha256, rows), functions, unique, frozenset(modified),
                    dict(bindiff_flags), limits, ir, decompiled)

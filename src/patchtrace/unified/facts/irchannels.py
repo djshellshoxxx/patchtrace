@@ -20,7 +20,7 @@ from ..ir.reader import IrReader
 from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
 from . import severity
 from .align import align
-from .datamap import MAPPED, Section, TargetMap, Voter
+from .datamap import MAPPED, UNMAPPED, Section, TargetMap, Voter
 from .eh import eh_state, uncovered_state
 from .fnview import FnView, load_view
 from .layout import compare_cfg, positional_cfg_equal
@@ -94,17 +94,27 @@ def _targets_of(view: FnView) -> list[CallTarget]:
     return sorted(out, key=_call_key)
 
 
-def _same_callee(a: CallTarget, b: CallTarget, targets: TargetMap, voter: Voter | None) -> bool:
+Loose = Mapping[Voter, Voter | None]        # rows that map nothing -> the one pair they rest on (`channels.loose_pairs`)
+SAME, ROW, LOOK_ALIKE, OTHER = range(4)       # what is known about two callees, the surest answer first
+
+
+def _relation(a: CallTarget, b: CallTarget, targets: TargetMap, voter: Voter | None, loose: Loose) -> int:
+    """SAME: one callee. ROW, LOOK_ALIKE: nothing says that they are one, and nothing says that they are two: a row
+    that maps nothing pairs them, or they are look-alikes that no row tells apart. OTHER: two callees."""
     if a.kind == 'ind' or b.kind == 'ind':
-        return a.kind == b.kind
+        return SAME if a.kind == b.kind else OTHER
     if a.kind == b.kind == 'imp':
-        return a.value == b.value
-    if a.kind == b.kind == 'fn':
-        return (targets.function_state(a.value, b.value, voter) == MAPPED
-                or targets.undecided(a.value, b.value, voter))
-    if a.kind == 'imp':
-        return targets.import_key('newer', b.value) == a.value
-    return targets.import_key('older', a.value) == b.value
+        return SAME if a.value == b.value else OTHER
+    if a.kind != b.kind:
+        key = targets.import_key('newer', b.value) if a.kind == 'imp' else targets.import_key('older', a.value)
+        return SAME if key == (a.value if a.kind == 'imp' else b.value) else OTHER
+    state = targets.function_state(a.value, b.value, voter)
+    if state != UNMAPPED:
+        return SAME if state == MAPPED else OTHER
+    ends = targets.stands_for(a.value, b.value)
+    if any(pair in loose and (voter is None or loose[pair] != voter) for pair in ends):
+        return ROW                                       # a row that rests on the judged call alone says nothing
+    return LOOK_ALIKE if targets.unpaired_look_alikes(*ends[-1]) or targets.undecided(a.value, b.value, voter) else OTHER
 
 
 def _distinct(targets: list[CallTarget]) -> list[tuple[CallTarget, int]]:
@@ -118,29 +128,42 @@ def _distinct(targets: list[CallTarget]) -> list[tuple[CallTarget, int]]:
     return out
 
 
-def callee_leftovers(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None,
-                     budget: Budget | None = None) -> tuple[list[CallTarget], list[CallTarget]]:
-    """C4: the callees without a counterpart on the other side (empty on both sides = `equal`). Every old call takes
-    the first unused new call (both lists sorted) of a matching callee; equal targets are adjacent, so this runs over
-    the distinct targets with their multiplicities: the work grows with distinct callee pairs, never with calls."""
-    budget = budget or Budget()
-    distinct_new = _distinct(_targets_of(new))
-    remaining = [count for _, count in distinct_new]
-    only_old: list[CallTarget] = []
-    for a, count in _distinct(_targets_of(old)):
-        left = count            # occurrences of `a` not yet paired with a newer callee
-        for k, (b, _total) in enumerate(distinct_new):
-            if not left:
+def _match_callees(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None, budget: Budget,
+                   loose: Loose) -> tuple[list[CallTarget], list[CallTarget], bool]:
+    """C4: the callees without a counterpart on the other side, and whether some counterpart is only an open question.
+    Every old call takes the first unused new call (both lists sorted) of the same callee, and only then one of which
+    it is not known whether it is the same. Equal targets are adjacent, so this runs over the distinct targets with
+    their multiplicities: the work grows with distinct callee pairs, never with calls."""
+    olds, news = _distinct(_targets_of(old)), _distinct(_targets_of(new))
+    left, right = [count for _, count in olds], [count for _, count in news]
+    unsure: list[tuple[int, int, int]] = []
+
+    def take(i: int, k: int) -> bool:
+        taken = min(left[i], right[k])
+        left[i] -= taken
+        right[k] -= taken
+        return taken > 0
+    for i, (a, _count) in enumerate(olds):
+        for k, (b, _total) in enumerate(news):
+            if not left[i]:
                 break
-            if not remaining[k]:
+            if not right[k]:
                 continue
             budget.tick()
-            if _same_callee(a, b, targets, voter):
-                taken = min(left, remaining[k])
-                remaining[k] -= taken
-                left -= taken
-        only_old.extend([a] * left)
-    return only_old, [b for (b, _total), left in zip(distinct_new, remaining, strict=True) for _ in range(left)]
+            relation = _relation(a, b, targets, voter, loose)
+            if relation == SAME:
+                take(i, k)
+            elif relation != OTHER:
+                unsure.append((relation, i, k))
+    is_open = any([take(i, k) for _relation_, i, k in sorted(unsure)])
+    return ([a for (a, _), n in zip(olds, left, strict=True) for _ in range(n)],
+            [b for (b, _), n in zip(news, right, strict=True) for _ in range(n)], is_open)
+
+
+def callee_leftovers(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None, budget: Budget | None = None,
+                     loose: Loose | None = None) -> tuple[list[CallTarget], list[CallTarget]]:
+    """C4: the callees without a counterpart on the other side (empty on both sides = `equal` or not known)."""
+    return _match_callees(old, new, targets, voter, budget or Budget(), loose or {})[:2]
 
 
 def _undecided(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None) -> bool:
@@ -279,8 +302,9 @@ class IrFacts:
     """Per-run state: the target map (votes over all matched pairs) and the two readers. `analyze` is O(the pair)."""
 
     def __init__(self, sides: IrSides, pairs: Iterable[tuple[int, int]], *, limits: UnifiedLimits = DEFAULT_LIMITS,
-                 budget: Budget | None = None, call_pairs: Mapping[Voter, Voter | None] | None = None):
-        self.sides, self.limits, self.budget = sides, limits, budget or Budget()
+                 budget: Budget | None = None, call_pairs: Mapping[Voter, Voter | None] | None = None,
+                 loose: Loose | None = None):
+        self.sides, self.limits, self.budget, self.loose = sides, limits, budget or Budget(), loose or {}
         self.targets = TargetMap(sides.older, sides.newer, pairs, older_sections=sides.older_sections,
                                  newer_sections=sides.newer_sections, identical=sides.identical,
                                  call_pairs=call_pairs, limits=limits, budget=self.budget)
@@ -345,9 +369,9 @@ class IrFacts:
         cfg = compare_cfg(old, new, alignment, self.targets, voter)
         cons = Consistency(*(a + b for a, b in zip(operands.cons.as_tuple(), cfg.cons.as_tuple(), strict=True)))
         deltas = [*operands.deltas, *cfg.deltas]
-        only_old, only_new = callee_leftovers(old, new, self.targets, voter, self.budget)
+        only_old, only_new, is_open = _match_callees(old, new, self.targets, voter, self.budget, self.loose)
         states['C4'] = 'differs' if only_old or only_new else \
-            'unavailable' if _undecided(old, new, self.targets, voter) else 'equal'
+            'unavailable' if is_open or _undecided(old, new, self.targets, voter) else 'equal'
         deltas += _call_deltas(old, new, only_old, only_new, _explained_calls(deltas))
         residue = _constant_residue(old, new, deltas)
         deltas += residue

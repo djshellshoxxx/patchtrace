@@ -500,9 +500,10 @@ class Run:
 
 def run_facts(tmp_path: Path, old: list[dict], new: list[dict], *, matches=(), identical: bool = False,
               sections=DATA_SECTIONS, tentative: tuple = (), old_eh: dict | None = None, new_eh: dict | None = None,
-              bindiff: dict | None = None, names: tuple | None = None, limits=None, decompiled=None):
+              bindiff: dict | None = None, names: tuple | None = None, limits=None, decompiled=None, rows=None):
     """Build both images, match functions by name (tier A rows; `tentative` names get a tier-B row that maps nothing),
-    collect the evidence and judge every pair. `decompiled` is the S3b side -> rva -> C text map."""
+    collect the evidence and judge every pair. `decompiled` is the S3b side -> rva -> C text map; `rows` are decided
+    rows to judge instead of the ones by name."""
     from patchtrace.unified import keys
     from patchtrace.unified.addressing import AddressMap, PeLayout
     from patchtrace.unified.facts import verdict
@@ -512,8 +513,9 @@ def run_facts(tmp_path: Path, old: list[dict], new: list[dict], *, matches=(), i
     limits = limits or DEFAULT_LIMITS
     older, newer = build_pair(tmp_path, old, new, old_eh=old_eh, new_eh=new_eh)
     by_new = {f['name']: f['rva'] for f in new}
-    rows = [decided(f['rva'], by_new[f['name']], tier='B' if f['name'] in tentative else 'A')
-            for f in old if f['name'] in by_new and (names is None or f['name'] in names)]
+    if rows is None:
+        rows = [decided(f['rva'], by_new[f['name']], tier='B' if f['name'] in tentative else 'A')
+                for f in old if f['name'] in by_new and (names is None or f['name'] in names)]
     layout = PeLayout(image_base=BASE, size_of_image=SIZE)
     sides = IrSides(older, newer, older_sections=tuple(sections), newer_sections=tuple(sections), identical=identical)
     context = FactsContext.build(older_sha256=OLD_SHA, newer_sha256=NEW_SHA, addr=AddressMap(layout, layout),
