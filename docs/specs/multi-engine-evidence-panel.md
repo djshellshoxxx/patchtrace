@@ -296,6 +296,8 @@ def detect_stale(request, current_revision, current_run_id, current_pair) -> str
 ```
 SQLite connections are thread-confined (docs/modules.md persistence). Therefore: the GUI thread (service owner) reads `matches` and `load_secondary(...)` and builds the immutable `EvidenceRequest`; the worker only runs the pure `load_evidence`. The worker never receives the service, store or any widget. For 10k matches the snapshot is a tuple of existing pydantic objects (no deep copy; they are frozen-by-convention records read-only in the worker).
 
+Amended 2026-12-30: `load_secondary` validates a stored body once while a project is open (`ProjectStore.kept`, by the body hash that every read checks); a set is immutable. After an edit the panel keeps the row that the analyst selected in it. When that row is gone, as after a correction, which gives the match a new id, it selects the match that the window shows.
+
 ### 4.2 Duplicate handling (depends on C5)
 Until C5 lands, `load_evidence` keeps the newest set per engine by `Entry` publication order and appends warning "Multiple stored sets for <engine>; showing the newest." C6 must not be merged before C5 per plan order, but this guard makes the panel crash-free regardless.
 

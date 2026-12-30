@@ -17,6 +17,8 @@ from unified_s0_fixtures import make_project as make_unified_project
 from patchtrace import ui
 from patchtrace.enrichment.storage import EnrichmentStore, Guard
 from patchtrace.nway import series
+from patchtrace.secondary import evidence_panel_service
+from patchtrace.secondary.contracts import SecondaryMatchSet
 from patchtrace.secondary.store import publish_engine_set
 from patchtrace.service import ProjectService
 from patchtrace.unified import pipeline, store
@@ -338,3 +340,81 @@ def test_a_stored_result_that_was_damaged_is_not_answered_from_memory(qtbot, uni
     part.write_bytes(part.read_bytes()[:-9])
     correct(qtbot, unified_window)
     assert unified.vm.state == 'U5' and not unified.vm.rows and unified.panel.model.rowCount() == 0
+
+
+# ---- the evidence panel ----------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def evidence(qtbot, unified_window):
+    return opened(qtbot, unified_window, 'evidence')
+
+
+def evidence_text(controller) -> tuple:
+    import dataclasses
+    panel, model = controller.panel, controller.panel.model
+    row = panel.current_row()
+    return (dataclasses.replace(panel.vm, generation=0), [model.texts_at(i) for i in range(model.rowCount())],
+            row and row.match_id, panel.detail.toPlainText())
+
+
+def fresh_evidence(qtbot, window) -> tuple:
+    from PySide6.QtWidgets import QWidget  # noqa: F401
+
+    from patchtrace.gui.registry import PanelContext
+    from patchtrace.ui_evidence import EvidenceController
+    live = window.panels.panels['evidence']
+    port = live.port
+    controller = EvidenceController(PanelContext(live.spec, port, port, port, port))
+    qtbot.addWidget(controller.panel)
+    controller.project_changed(port.key())
+    settle(qtbot, window)
+    if (row := live.controller.panel.current_row()) is not None:
+        controller.panel.select_match(row.match_id)
+    found = evidence_text(controller)
+    controller.shutdown()
+    return found
+
+
+def test_the_evidence_panel_shows_after_an_edit_what_a_fresh_one_shows(qtbot, unified_window, evidence):
+    window = unified_window
+    select(qtbot, window, 'read_item')
+    assert evidence.panel.current_row() is not None and evidence.panel.vm.rows
+    correct(qtbot, window)
+    assert evidence.panel.current_row().match_id == window.current_match().id and window.current_match().manual
+    assert evidence_text(evidence) == fresh_evidence(qtbot, window)
+    undo(qtbot, window)
+    assert evidence.panel.current_row().match_id == window.current_match().id and not window.current_match().manual
+    assert evidence_text(evidence) == fresh_evidence(qtbot, window)
+
+
+def test_the_evidence_panel_keeps_a_row_of_its_own_after_an_edit(qtbot, unified_window, evidence):
+    match = select(qtbot, unified_window, 'read_item')
+    other = next(m for m in unified_window.project.matches if m.older and m.newer and m.id != match.id)
+    evidence.panel.select_match(other.id)
+    correct(qtbot, unified_window)
+    assert evidence.panel.current_row().match_id == other.id
+
+
+def test_an_edit_reads_the_stored_engine_sets_once(qtbot, unified_window, monkeypatch):
+    """Both panels need them, each edit, and validating 13,000 records takes 0.1 s of the window thread."""
+    parsed, real = [], SecondaryMatchSet.model_validate_json
+    monkeypatch.setattr(SecondaryMatchSet, 'model_validate_json', lambda text: parsed.append(text) or real(text))
+    unified_window.service.store.kept.clear()  # the run of the fixture read them
+    evidence = opened(qtbot, unified_window, 'evidence')
+    opened(qtbot, unified_window, 'unified')
+    select(qtbot, unified_window, 'read_item')
+    correct(qtbot, unified_window)
+    undo(qtbot, unified_window)
+    assert len(parsed) == len(set(parsed)) == 2 and len(evidence.panel.vm.engines) == 3
+
+
+def test_an_engine_set_that_is_stored_again_replaces_the_one_that_was_read(unified_window):
+    service = unified_window.service
+    older, newer = ({a.side: a.sha256 for a in service.project.artifacts}[side] for side in ('older', 'newer'))
+    before = evidence_panel_service.build_request(service).sets
+    assert all(a[1] is b[1] for a, b in zip(before, evidence_panel_service.build_request(service).sets, strict=True))
+    entry = next(entry for entry, engine_set in before if engine_set.engine == 'bindiff')
+    publish_engine_set(EnrichmentStore(service.store), entry.guard, entry.guard, service.project.revision,
+                       bindiff_set([bd(0x1600, 0x1700)], older=older, newer=newer))
+    after = evidence_panel_service.build_request(service).sets
+    assert [len(s.matches) for _, s in after if s.engine == 'bindiff'] == [1]
