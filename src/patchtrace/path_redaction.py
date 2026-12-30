@@ -194,7 +194,9 @@ _SHARE_ROOTS = {
 
 
 def _compile(first: dict[str, str], roots: dict[str, str]) -> re.Pattern:
-    return re.compile('(?i)' + '|'.join(f'(?P<{name}>{form})' for name, form in {**first, **roots}.items()))
+    # No root begins with more than 16 backslashes, so in a longer run nothing is tried.
+    return re.compile(r'(?i)(?!\\{17})(?:' + '|'.join(
+        f'(?P<{name}>{form})' for name, form in {**first, **roots}.items()) + ')')
 
 
 @cache
