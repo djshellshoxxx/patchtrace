@@ -87,7 +87,7 @@ def apply_imported(window, prepared) -> None:
 
 def apply_completed(window, raw_path, run: AnalysisRun, prepared) -> AnalysisRun:
     """Apply a completed comparison and return its run. A result refused before the commit comes back as a failed run
-    with its output in quarantine, as `patchtrace compare` records it."""
+    with its output in quarantine (where it was when it cannot be moved), as `patchtrace compare` records it."""
     service = window.service
     at_risk, uncertain, noted = service.superseded_by_import(), service._commit_uncertain, service.note_places()
     try:
@@ -98,7 +98,7 @@ def apply_completed(window, raw_path, run: AnalysisRun, prepared) -> AnalysisRun
             _report_failed_save(window, run.id, at_risk, uncertain, noted)
             raise
         try:
-            failed = quarantine_failed_run(service.root, run, str(refusal))
+            failed = quarantine_failed_run(service.root, run, refusal)
         except (ValueError, OSError):
             raise refusal from None  # why the result was refused matters more than where its output stayed
         finally:

@@ -249,7 +249,7 @@ def _run_selftest(args, cancel, config, ref, root: Path) -> int:
                 service.apply_import(service.prepare_analysis(raw_path, run))
             except Exception as exc:  # noqa: BLE001 - normalization failure is a backend result problem
                 error = str(exc)
-                run = backend.quarantine_failed_run(service.root, run, error)
+                run = backend.quarantine_failed_run(service.root, run, exc)
         else:
             error = run.error or f'comparison {run.status}'
         base = {'runtime_id': ref.runtime_id, 'project_dir': str(service.root), 'run_status': run.status}

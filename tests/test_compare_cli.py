@@ -6,6 +6,7 @@ project files are exercised but no Ghidra runs. Evidence class: mocked, never li
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -18,8 +19,10 @@ from pathlib import Path
 import pytest
 from test_jobs import fake_runtime, write_backend  # noqa: F401  (fixture reuse: never real Ghidra)
 from test_nway_series import FAKE_GHIDRIFF
+from unified_wire_support import DAMAGE, bundle_next_to, damage_bundle, lead_to_bundled_java
 
-from patchtrace import backend, cli
+from patchtrace import backend, cli, jobs, runtime_discovery
+from patchtrace.backend_bundle import BundleCancelled
 from patchtrace.cli_commands import discover
 from patchtrace.sample import synthetic_pe
 from patchtrace.service import ProjectService
@@ -215,6 +218,117 @@ def test_a_cancelled_comparison_exits_5_and_records_a_cancelled_run(runtime, cap
     assert recorded.status == 'cancelled' and recorded.error.startswith('PT-CANCEL')
     assert doc['result']['run_id'] == recorded.id and doc['result']['error_code'] == 'PT-CANCEL'
     assert doc['result']['status'] == 'cancelled'
+
+
+def full_disk(monkeypatch, *, save=False):
+    """The writes of the backend log and failure note fail as on a full disk; with `save` the project commit too."""
+    original = Path.write_text
+
+    def write_text(path, *args, **kwargs):
+        if path.name in {'analysis.log', 'failure.txt'}:
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        return original(path, *args, **kwargs)
+
+    def record(self, run):
+        raise ValueError('PT-STORAGE: project save failed; prior snapshot retained')
+
+    monkeypatch.setattr(Path, 'write_text', write_text)
+    if save:
+        monkeypatch.setattr(ProjectService, 'record_terminal_run', record)
+
+
+@pytest.mark.parametrize(('cancelled', 'code', 'status', 'reason'), [
+    (False, 3, 'failed', 'PT-BACKEND'), (True, 5, 'cancelled', 'PT-CANCEL')], ids=['exit', 'cancel'])
+@pytest.mark.parametrize('save', [False, True], ids=['saved', 'unsaved'])
+def test_a_full_disk_keeps_the_runs_own_reason(runtime, capsys, monkeypatch, cancelled, code, status, reason, save):
+    root, package, flags = runtime
+    write_backend(package, 'print("java.io.IOException: No space left on device")\nsys.exit(1)\n')
+    full_disk(monkeypatch, save=save)
+    if cancelled:
+        original = threading.Event
+
+        class Preset(original):
+            def __init__(self):
+                super().__init__()
+                self.set()
+        monkeypatch.setattr(cli.threading, 'Event', Preset)
+    got, doc, err = jrun(['compare', root, *flags], capsys)
+    assert (got, doc['status']) == (code, status)
+    assert doc['result']['error'].startswith(reason) and 'Traceback' not in err
+    kept = f'runs/quarantine-{doc["result"]["run_id"]}'
+    assert doc['result']['output_dir'] == kept and (root / kept).is_dir()
+    assert [r.status for r in runs_of(root).runs] == ([] if save else [status])
+    assert ('could not be recorded' in err) is save
+
+
+@pytest.mark.parametrize('cancelled', [False, True], ids=['refused', 'late-cancel'])
+@pytest.mark.parametrize('save', [False, True], ids=['saved', 'unsaved'])
+def test_a_completed_result_refused_on_a_full_disk_is_still_quarantined(runtime, capsys, monkeypatch, cancelled, save):
+    """The failure note of a refused or late-cancelled result is best effort: the run keeps its own reason."""
+    root, _, flags = runtime
+    full_disk(monkeypatch, save=save)
+
+    def refuse(self, *args, **kwargs):
+        if cancelled:
+            events[0].set()   # the command's own cancel event
+            raise ValueError('PT-CANCEL: cancelled during normalization')
+        raise OSError(errno.ENOSPC, 'No space left on device')
+
+    events: list = []
+    original = threading.Event
+
+    class Spy(original):
+        def __init__(self):
+            super().__init__()
+            events.append(self)
+    monkeypatch.setattr(cli.threading, 'Event', Spy)
+    monkeypatch.setattr(ProjectService, 'prepare_analysis', refuse)
+    code, doc, _ = jrun(['compare', root, *flags], capsys)
+    status, reason = ('cancelled', 'PT-CANCEL') if cancelled else ('failed', 'PT-STORAGE')
+    assert (code, doc['status']) == (5 if cancelled else 3, status)
+    assert doc['result']['error'].startswith(reason)
+    run_id = doc['result']['run_id']
+    assert [p.name for p in (root / 'runs').iterdir()] == [f'quarantine-{run_id}']
+    assert [r.status for r in runs_of(root).runs] == ([] if save else [status])
+    assert any('could not be recorded' in w for w in doc['warnings']) is save
+
+
+def test_a_result_that_cannot_be_moved_to_quarantine_keeps_its_reason_and_says_where_it_is(runtime, capsys, monkeypatch):
+    root, _, flags = runtime
+    full_disk(monkeypatch, save=True)
+    original = Path.rename
+
+    def rename(path, target):
+        if Path(target).name.startswith('quarantine-') and path.parent.name == 'runs' and \
+                not path.name.startswith('quarantine-'):
+            raise PermissionError(errno.EACCES, 'Access is denied')
+        return original(path, target)
+
+    def refuse(self, *args, **kwargs):
+        raise ValueError('PT-SCHEMA: refused for the test')
+    monkeypatch.setattr(Path, 'rename', rename)
+    monkeypatch.setattr(ProjectService, 'prepare_analysis', refuse)
+    code, doc, err = jrun(['compare', root, *flags], capsys)
+    run_id = doc['result']['run_id']
+    assert code == 3 and doc['result']['error'] == 'PT-SCHEMA: refused for the test'
+    assert doc['result']['output_dir'] == f'runs/{run_id}'
+    [warning] = doc['warnings']
+    assert f'runs/{run_id}' in warning and 'quarantine-' not in warning
+
+
+def test_an_identical_pair_that_cannot_be_recorded_says_so_in_the_document(fake_runtime, capsys, monkeypatch):  # noqa: F811
+    tmp, package, _, config = fake_runtime
+    write_backend(package, FAKE_GHIDRIFF)
+    root = new_project(tmp, 'same', (0, 0))
+    full_disk(monkeypatch, save=True)
+    flags = ['--python', config.python_executable, '--ghidra-dir', config.ghidra_dir, '--force']
+    code, doc, _ = jrun(['compare', root, *flags], capsys)
+    assert (code, doc['status']) == (3, 'failed')
+    assert doc['result']['status'] == 'identical' and doc['result']['error_code'] == 'PT-STORAGE'
+    assert 'could not be recorded' in doc['result']['error']
+    assert any('could not be recorded' in w for w in doc['warnings'])
+    code, out, err = run(['compare', root, *flags], capsys)
+    assert code == 3 and '\\x0a' not in err and 'identical' in err and 'could not be recorded' in err
 
 
 def test_the_first_ctrl_c_during_a_comparison_cancels_it_cleanly(runtime, capsys, monkeypatch):
@@ -569,3 +683,172 @@ def test_interrupt_between_database_commit_and_service_assignment_keeps_output(r
     assert len(project.runs) == 1 and project.runs[0].status == 'completed'
     assert (root / project.runs[0].raw_path).is_file()
     assert not list((root / 'runs').glob('quarantine-*'))
+
+
+@pytest.mark.parametrize('failure', ['unsaved', 'refused', 'committed'])
+def test_series_pair_runs_keep_their_reason_when_the_project_cannot_be_saved(failure, fake_runtime, tmp_path, capsys,  # noqa: F811
+                                                                           monkeypatch):
+    """`series create --run`: each pair shows its own reason and the later pairs still run."""
+    tmp, package, _, config = fake_runtime
+    write_backend(package, FAKE_GHIDRIFF if failure != 'unsaved' else
+                  'print("java.io.IOException: No space left on device")\nsys.exit(1)\n')
+    builds = []
+    for index in range(3):
+        builds.append(tmp_path / f'build{index}.dll')
+        builds[-1].write_bytes(synthetic_pe(index))
+    full_disk(monkeypatch, save=failure != 'committed')
+    apply = ProjectService.apply_import
+
+    def refuse(self, prepared):
+        if failure == 'committed':
+            apply(self, prepared)
+        raise ValueError('PT-STORAGE: project save failed; prior snapshot retained')
+    if failure != 'unsaved':
+        monkeypatch.setattr(ProjectService, 'apply_import', refuse)
+    code = cli.main([str(a) for a in ('series', 'create', '--builds', *builds, '--root', tmp / 'series', '--run',
+                                      '--python', config.python_executable, '--ghidra-dir', config.ghidra_dir,
+                                      '--json')])
+    doc = json.loads(capsys.readouterr().out)
+    shown = [w for w in doc['warnings'] if w.startswith('pair-') and ': PT-' in w]
+    assert code == 3 and doc['status'] == 'partial' and len(shown) == 2, doc
+    assert all('\n' not in w for w in shown)
+    pairs = [tmp / 'series' / pair['path'] for pair in doc['result']['pair_projects']]
+    if failure == 'committed':   # the output of a committed run is evidence: it is never moved
+        for root in pairs:
+            [recorded] = runs_of(root).runs
+            assert recorded.status == 'completed' and (root / recorded.raw_path).is_file()
+    else:
+        reason = 'PT-BACKEND' if failure == 'unsaved' else 'PT-STORAGE: project save failed'
+        assert all(reason in w and 'could not be recorded' in w for w in shown)
+        for root in pairs:
+            assert [p.name.startswith('quarantine-') for p in (root / 'runs').iterdir()] == [True]
+
+
+# --- the bundled runtime next to PatchTrace, given by its own paths -----------------------------------------
+
+@pytest.fixture
+def bundled(tmp_path, monkeypatch):
+    """The bundle, the flags that name it, and what was started with which Java (nothing really starts)."""
+    ref = bundle_next_to(tmp_path / 'app')
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(tmp_path / 'app'))
+    started = []
+
+    def popen(argv, **kwargs):
+        started.append((argv[0], kwargs['env'].get('JAVA_HOME_OVERRIDE')))
+        raise OSError('no process in this test')
+    monkeypatch.setattr(jobs.subprocess, 'Popen', popen)
+    return ref, ['--python', ref.python, '--ghidra-dir', ref.ghidra], started
+
+
+def series_run(tmp_path, flags, capsys):
+    builds = []
+    for index in range(3):
+        builds.append(tmp_path / f'b{index}.dll')
+        builds[-1].write_bytes(synthetic_pe(index + 2))
+    code, out, err = run(['series', 'create', '--builds', *builds, '--root', tmp_path / 'series', '--run',
+                          *flags, '--json'], capsys)
+    pairs = [p for p in (tmp_path / 'series').iterdir() if p.is_dir()]
+    return code, json.loads(out) if out else None, err, pairs
+
+
+GONE = {**DAMAGE, 'no-python': 'PT-BUNDLE-MISSING', 'no-folder': 'PT-BUNDLE-MISSING'}
+WAY_OUT = 'extract the complete ZIP again'
+
+
+def damage_or_remove(ref, damage, aside: Path) -> None:
+    if damage == 'no-python':
+        ref.python.unlink()
+    elif damage == 'no-folder':
+        ref.root.rename(aside)
+    else:
+        damage_bundle(ref, damage)
+
+
+@pytest.mark.parametrize('damage', GONE)
+def test_a_damaged_bundled_runtime_is_refused_and_named(bundled, tmp_path, capsys, damage):
+    ref, flags, started = bundled
+    root = new_project(tmp_path)
+    before = tree(root)
+    damage_or_remove(ref, damage, tmp_path / 'aside')
+    code, doc, err = jrun(['compare', root, *flags], capsys)
+    assert not started and code == 2 and doc['status'] == 'failed'
+    assert doc['error'].startswith(GONE[damage] + ':') and doc['error'].endswith(WAY_OUT)
+    assert GONE[damage] in err and tree(root) == before and not runs_of(root).runs
+
+
+@pytest.mark.parametrize('damage', GONE)
+def test_a_series_run_names_a_damaged_bundle_for_every_pair(bundled, tmp_path, capsys, damage):
+    ref, flags, started = bundled
+    damage_or_remove(ref, damage, tmp_path / 'aside')
+    code, doc, _, pairs = series_run(tmp_path, flags, capsys)
+    assert not started and code == 3 and doc['status'] == 'partial' and len(pairs) == 2
+    said = [w for w in doc['warnings'] if f': {GONE[damage]}: ' in w and w.endswith(WAY_OUT)]
+    assert len(said) == 2 and not any(runs_of(pair).runs for pair in pairs)
+
+
+def test_an_intact_bundled_runtime_is_started_in_its_own_mode(bundled, tmp_path, capsys):
+    ref, flags, started = bundled
+    code, doc, _ = jrun(['compare', new_project(tmp_path), *flags], capsys)
+    assert code == 3 and doc['result']['status'] == 'failed'      # the stand-in for a start raised
+    assert started and set(started) == {(str(ref.python), str(ref.java_home))}
+    started.clear()
+    assert series_run(tmp_path, flags, capsys)[0] == 3
+    assert len(started) == 2 and set(started) == {(str(ref.python), str(ref.java_home))}
+
+
+def test_a_damaged_bundle_is_no_matter_when_nothing_would_run(runtime, tmp_path, monkeypatch, capsys):
+    root, _, flags = runtime
+    assert run(['compare', root, *flags], capsys)[0] == 0
+    ref = bundle_next_to(tmp_path / 'app')
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(tmp_path / 'app'))
+    damage_bundle(ref, 'cut-jar')
+    code, doc, _ = jrun(['compare', root, '--python', ref.python, '--ghidra-dir', ref.ghidra], capsys)
+    assert code == 0 and doc['result']['ran'] is False
+    code, doc, _ = jrun(['compare', root, '--force', *flags], capsys)       # another runtime than the bundle
+    assert code == 0 and doc['result']['ran'] is True
+
+
+@pytest.mark.parametrize('name', ['JAVA_HOME', 'PATH'])
+def test_an_own_runtime_is_refused_when_its_java_is_the_one_of_a_damaged_bundle(runtime, tmp_path, monkeypatch,
+                                                                                capsys, name):
+    """Neither verb has a flag for Java: it comes from the environment, here from the bundle."""
+    root, _, flags = runtime
+    ref = bundle_next_to(tmp_path / 'app')
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(tmp_path / 'app'))
+    lead_to_bundled_java(monkeypatch, ref, name)
+    assert run(['compare', root, *flags], capsys)[0] == 0        # intact: started as before
+    before = tree(root)
+    damage_bundle(ref, 'cut-jar')
+    code, doc, err = jrun(['compare', root, '--force', *flags], capsys)
+    assert code == 2 and doc['status'] == 'failed' and tree(root) == before
+    assert doc['error'].startswith('PT-BUNDLE-SIZE: ') and doc['error'].endswith(WAY_OUT)
+    assert f'({name} leads to the Java of the bundled runtime)' in doc['error'] and 'PT-BUNDLE-SIZE' in err
+    code, doc, _, pairs = series_run(tmp_path, flags, capsys)
+    assert code == 3 and sum('PT-BUNDLE-SIZE: ' in w and w.endswith(WAY_OUT) for w in doc['warnings']) == 2
+    assert len(pairs) == 2 and not any(runs_of(pair).runs for pair in pairs)
+
+
+def test_a_relative_bundle_directory_starts_the_bundle_that_absolute_flags_name(bundled, tmp_path, monkeypatch, capsys):
+    ref, flags, started = bundled
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', 'app')
+    code, doc, _ = jrun(['compare', new_project(tmp_path), *flags], capsys)
+    assert started and set(started) == {(str(ref.python), str(ref.java_home))}, doc
+
+
+@pytest.mark.parametrize('verb', ['compare', 'series'])
+def test_a_cancel_during_the_bundle_check_records_nothing(bundled, tmp_path, monkeypatch, capsys, verb):
+    ref, flags, started = bundled
+    root = new_project(tmp_path)
+
+    def interrupted(*args, cancel, **kwargs):
+        cancel.set()
+        raise BundleCancelled()
+    monkeypatch.setattr(runtime_discovery, 'check_bundle', interrupted)
+    if verb == 'compare':
+        code, doc, _ = jrun(['compare', root, *flags], capsys)
+        pairs = [root]
+    else:
+        code, doc, _, pairs = series_run(tmp_path, flags, capsys)
+    assert code == 5 and doc['status'] == 'cancelled' and not started
+    assert not any(runs_of(pair).runs for pair in pairs)

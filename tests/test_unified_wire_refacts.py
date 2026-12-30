@@ -11,8 +11,20 @@ import threading
 
 import pytest
 from unified_s0_fixtures import addr_map, make_project, rich_inputs
-from unified_wire_support import fake_backend, keep_same_text, place_gzfs, place_pair
+from unified_wire_support import (
+    DAMAGE,
+    bundle_next_to,
+    damage_bundle,
+    fake_backend,
+    keep_same_text,
+    lead_to_bundled_java,
+    place_gzfs,
+    place_pair,
+)
 
+from patchtrace import cli, jobs
+from patchtrace.backend import BackendConfig
+from patchtrace.runtime_discovery import bundle_config
 from patchtrace.unified import exchange, pipeline, store
 from patchtrace.unified.fusion import arbiter
 from patchtrace.unified.limits import Budget, UnifiedError
@@ -21,6 +33,7 @@ from patchtrace.unified.sources.ghidriff import GhidriffAdapter
 from patchtrace.unified.sources.manual import ManualAdapter
 from patchtrace.unified.sources.secondary import SecondaryAdapter
 
+POPEN = jobs.subprocess.Popen
 KEEP_SAME = {'older': 0x1300, 'newer': 0x1380}
 SHOWN = {'older': keep_same_text('0x77'), 'newer': keep_same_text('0x78')}
 
@@ -201,6 +214,163 @@ def test_a_retained_program_that_changed_since_the_run_recorded_it_is_never_deco
     assert output.report is not None and output.notes == ('decompile-skipped:gzf-changed',)
     assert (output.stages[0].status, output.stages[0].reason) == ('skipped', 'gzf-changed')
     pipeline._discard(output.staged)
+
+
+@pytest.fixture
+def bundled(tmp_path, monkeypatch):
+    """The saved paths of a bundled runtime, and what a run makes of them once the bundle has the given damage."""
+    ref = bundle_next_to(tmp_path / 'app')
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(tmp_path / 'app'))
+    saved = BackendConfig(str(ref.python), str(ref.ghidra), java_home=str(ref.java_home))
+
+    def configured(damage):
+        damage_bundle(ref, damage)
+        config = bundle_config(saved, work_dir=tmp_path / 'work')
+        assert config.bundle
+        return config
+    return configured
+
+
+@pytest.mark.parametrize('damage', DAMAGE)
+def test_a_damaged_bundled_runtime_is_not_started_and_the_result_names_it(project, tmp_path, bundled, damage):
+    """The first result needs nothing of the bundle, so only the decompile is left out."""
+    place_gzfs(project)
+    started = []
+    report = pipeline.run_unified(project, UnifiedOptions(
+        isolate=False, backend=bundled(damage), runner=lambda *a, **k: started.append(a)))
+    assert not started and report.status == 'ok'
+    slug = DAMAGE[damage].lower()
+    assert (stage(report, 'decompile').status, stage(report, 'decompile').reason) == ('skipped', slug)
+    manifest, _row, facts = keep_same(project)
+    assert f'decompile-skipped:{slug}' in manifest.limitations and facts.verdict == 'review'
+    [said] = [w for w in report.warnings if 'PT-BUNDLE' in w]
+    assert DAMAGE[damage] in said and 'extract the complete ZIP again' in said and 'was not started' in said
+
+
+@pytest.mark.parametrize('path', ['a.txt', 'ghidra/' + 'd' * 200 + '/' + 'e' * 200, '\u202e' * 400])
+def test_the_notice_keeps_the_code_and_the_way_out_however_long_the_path_is(path):
+    line = f'PT-BUNDLE-EXTRA: {path} - extract the complete ZIP again'
+    text = pipeline.refusal_text(pipeline.WorkerOutput(None, None, None, refused=line))
+    assert '(PT-BUNDLE-EXTRA: ' in text and text.endswith(' - extract the complete ZIP again)')
+    assert len(text) < 450 and text.isprintable()
+    assert pipeline.refusal_text(pipeline.WorkerOutput(None, None, None)) == ''
+
+
+@pytest.mark.parametrize('why', ['no-gzf', 'no-decompile', 'nothing-to-decompile'])
+def test_a_run_that_starts_nothing_says_nothing_about_a_damaged_bundle(project, tmp_path, bundled, why):
+    if why != 'no-gzf':
+        place_gzfs(project)
+    if why == 'nothing-to-decompile':
+        place_pair(project, scratch=tmp_path, created='2099-01-01T00:00:00+00:00')
+    report = pipeline.run_unified(project, UnifiedOptions(isolate=False, backend=bundled('cut-jar'),
+                                                         decompile=why != 'no-decompile'))
+    ran = stage(report, 'decompile')
+    assert (ran and ran.reason) == ('no-gzf' if why == 'no-gzf' else None)
+    assert report.status == 'ok' and 'BUNDLE' not in repr((report.warnings, report.limitations)).upper()
+
+
+def test_a_damaged_bundle_never_replaces_a_decompiled_result_and_the_refusal_names_it(project, tmp_path, bundled):
+    place_gzfs(project)
+    first = pipeline.run_unified(project, options(tmp_path, texts=SHOWN))
+    committed = {p.name: p.read_bytes() for p in first.directory.iterdir()}
+    with pytest.raises(UnifiedError) as error:
+        pipeline.run_unified(project, UnifiedOptions(isolate=False, refresh=True, backend=bundled('cut-jar')))
+    assert error.value.reason == 'result-drift' and 'PT-BUNDLE-SIZE: ghidra/Ghidra/lib.jar' in error.value.message
+    assert 'extract the complete ZIP again' in error.value.message and 'the stored one' in error.value.message
+    assert keep_same(project)[2].verdict == 'material'
+    assert {p.name: p.read_bytes() for p in first.directory.iterdir()} == committed
+
+
+def test_a_cancel_during_the_runtime_check_ends_the_run(project, tmp_path, bundled, monkeypatch):
+    place_gzfs(project)
+    backend, cancel, check = bundled('cut-jar'), threading.Event(), pipeline.require_bundle_ok
+
+    def cancelled(config, token):
+        token.set()
+        return check(config, token)
+    monkeypatch.setattr(pipeline, 'require_bundle_ok', cancelled)
+    output = pipeline.execute(pipeline.prepare(project, UnifiedOptions(isolate=False, backend=backend)), cancel)
+    assert output.error.code == 'PT-UNIFIED-CANCEL' and output.staged is None
+
+
+def test_a_runtime_check_that_fails_itself_costs_the_decompile_only(project, tmp_path, bundled, monkeypatch):
+    place_gzfs(project)
+    backend = bundled('cut-jar')
+
+    def unreadable(config, token):
+        raise PermissionError('/private/path')
+    monkeypatch.setattr(pipeline, 'require_bundle_ok', unreadable)
+    report = pipeline.run_unified(project, UnifiedOptions(isolate=False, backend=backend))
+    assert (stage(report, 'decompile').status, stage(report, 'decompile').reason) == ('failed', 'permissionerror')
+    assert report.status == 'ok' and '/private/path' not in repr(report)
+
+
+@pytest.fixture
+def command_line(project, tmp_path, monkeypatch, capsys):
+    """The real `unified run` with the bundle's own paths as flags. A start is recorded, nothing starts."""
+    place_gzfs(project)
+    ref = bundle_next_to(tmp_path / 'app')
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(tmp_path / 'app'))
+    project.close()
+    started = []
+
+    def popen(argv, **kwargs):
+        started.append((argv[0], kwargs['env'].get('JAVA_HOME_OVERRIDE')))
+        raise OSError('no process in this test')
+
+    def run(*flags, python=ref.python, ghidra=ref.ghidra, popen=popen):
+        started.clear()
+        monkeypatch.setattr(jobs.subprocess, 'Popen', popen)
+        code = cli.main(['unified', 'run', str(project.root), '--in-process', '--python', str(python),
+                         '--ghidra-dir', str(ghidra), *flags])
+        return code, *capsys.readouterr()
+    return ref, run, started
+
+
+@pytest.mark.parametrize('damage', DAMAGE)
+def test_the_command_line_starts_nothing_of_a_damaged_bundle_and_names_it(command_line, damage):
+    ref, run, started = command_line
+    damage_bundle(ref, damage)
+    code, out, err = run()
+    assert not started and code == 0 and f'decompile-skipped:{DAMAGE[damage].lower()}' in out
+    [said] = [line for line in err.splitlines() if 'PT-BUNDLE' in line]
+    assert f'{DAMAGE[damage]}: ' in said and 'was not started' in said
+    assert 'extract the complete ZIP again' in said
+
+
+def test_the_command_line_starts_no_java_of_a_damaged_bundle_that_the_environment_names(command_line, tmp_path,
+                                                                                        monkeypatch):
+    ref, run, started = command_line
+    own = options(tmp_path, texts=SHOWN).backend
+    lead_to_bundled_java(monkeypatch, ref, 'JAVA_HOME')
+    damage_bundle(ref, 'cut-jar')
+    code, out, err = run(python=own.python_executable, ghidra=own.ghidra_dir)
+    assert not started and code == 0 and 'decompile-skipped:pt-bundle-size' in out
+    assert '(JAVA_HOME leads to the Java of the bundled runtime)' in err and 'extract the complete ZIP again' in err
+
+
+def test_the_command_line_starts_an_intact_bundle_in_its_own_mode(command_line):
+    ref, run, started = command_line
+    code, _, err = run()
+    assert started == [(str(ref.python), str(ref.java_home))] and code == 0 and 'BUNDLE' not in err
+
+
+def test_the_command_line_says_how_to_decompile_after_the_bundle_was_repaired(command_line, tmp_path):
+    ref, run, started = command_line
+    library = ref.root / 'payload' / 'ghidra' / 'Ghidra' / 'lib.jar'
+    whole = library.read_bytes()
+    damage_bundle(ref, 'cut-jar')
+    run()
+    library.write_bytes(whole)
+    works = fake_backend(tmp_path, {s: {KEEP_SAME[s]: t} for s, t in SHOWN.items()})
+    real = {'python': works.python_executable, 'ghidra': works.ghidra_dir, 'popen': POPEN}
+    code, out, err = run(**real)
+    assert code == 0 and 'stored result reused' in out and '--refresh' in err and 'pt-bundle-size' in err
+    assert '--refresh' not in run('--no-decompile', **real)[2]
+    code, out, err = run('--refresh', **real)
+    assert code == 0 and 'decompile' not in out and '--refresh' not in err
+    code, out, err = run(**real)
+    assert code == 0 and 'stored result reused' in out and '--refresh' not in err
 
 
 def test_disabling_the_decompile_is_silent_and_final(project, tmp_path):

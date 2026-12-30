@@ -173,7 +173,8 @@ UNIFIED = ROOT / 'src' / 'patchtrace' / 'unified'
 S1_ALLOWED = {
     'extract/__init__': set(), 'extract/retain': {'patchtrace.unified.limits'},
     'extract/decomp': {'patchtrace.unified.contracts', 'patchtrace.unified.limits'},   # S3b: the strict reader of decomp.jsonl
-    'extract/runner': {'patchtrace', 'patchtrace.backend', 'patchtrace.jobs', 'patchtrace.unified',
+    'extract/runner': {'patchtrace', 'patchtrace.backend', 'patchtrace.backend_bundle', 'patchtrace.jobs',
+                       'patchtrace.runtime_discovery', 'patchtrace.unified',
                        'patchtrace.unified.contracts', 'patchtrace.unified.extract', 'patchtrace.unified.extract.decomp',
                        'patchtrace.unified.limits', 'pydantic'},
     'ir/__init__': set(), 'ir/cfg': set(), 'ir/features': set(), 'ir/mdindex': set(), 'ir/operands': set(),

@@ -674,10 +674,16 @@ def _run_pair(config, path: Path, cancel) -> str | None:
     """Run one pair through the same backend/apply path the desktop uses; return an error or None."""
     from .backend import quarantine_failed_run, run_comparison
     from .cli_backend_progress import CliBackendProgress
+    from .compare_cli import _must_preserve_output
+    from .runtime_discovery import require_bundle_ok
     service = _open(path)
     try:
         if any(run.status in {'completed', 'identical'} for run in service.project.runs):
             return None  # reuse the existing directional result
+        try:
+            require_bundle_ok(config, cancel)  # as the desktop does: a damaged bundled runtime is not started
+        except (OSError, ValueError) as exc:  # also a cancelled check: the caller looks at the event
+            return str(exc)
         snapshot = service.project.model_copy(deep=True)
         listener = CliBackendProgress(lambda event: print(f'{path.name}: {event.stage}: {event.message}',
                                                          file=sys.stderr))
@@ -689,10 +695,13 @@ def _run_pair(config, path: Path, cancel) -> str | None:
                 service.apply_import(service.prepare_analysis(raw_path, run))
                 return None
             except Exception as exc:
-                run = quarantine_failed_run(service.root, run, str(exc))
+                if _must_preserve_output(service, run):
+                    return str(exc)   # the run may be committed: its output is evidence and stays in place
+                run = quarantine_failed_run(service.root, run, exc)
                 if cancel.is_set():
                     run = run.model_copy(update={'status': 'cancelled'})
-        service.record_terminal_run(run)
+        if note := service.try_record_terminal_run(run):
+            return note.replace('\n', ' ')
         return None if run.status == 'identical' else (run.error or f'comparison {run.status}')
     finally:
         service.close()
@@ -711,11 +720,13 @@ def cmd_series(args, cancel) -> int:
         config = None
         if args.run:
             from .backend import BackendConfig
+            from .runtime_discovery import bundle_config
             if not args.python or not args.ghidra_dir:
                 raise CliError(ENVIRONMENT, '--run requires --python and --ghidra-dir')
-            config = BackendConfig(python_executable=args.python, ghidra_dir=args.ghidra_dir,
-                                   timeout_seconds=args.timeout, **symbol_args.backend_kwargs(args),
-                                   cache_dir=str(args.cache_dir.resolve()) if args.cache_dir else '')
+            config = bundle_config(BackendConfig(
+                python_executable=args.python, ghidra_dir=args.ghidra_dir, timeout_seconds=args.timeout,
+                **symbol_args.backend_kwargs(args),
+                cache_dir=str(args.cache_dir.resolve()) if args.cache_dir else ''))
         elif args.python or args.ghidra_dir or args.cache_dir or symbol_args.given(args):
             raise CliError(ENVIRONMENT, '--python/--ghidra-dir/--cache-dir apply only with --run')
         try:

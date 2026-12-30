@@ -4,6 +4,7 @@ Predictions are fixed (OOF or locked-test); only lineages are resampled, whole, 
 """
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Callable, Mapping, Sequence
 
@@ -136,16 +137,25 @@ def coverage_stat(tau: float) -> Stat:
 
 
 def fdr_at_coverage(rows: Sequence[Row], preds: Mapping[str, float], coverage: float) -> float | None:
-    """FDR of the top-`coverage` (by weight) accepted set; ties enter whole."""
+    """FDR of the top-`coverage` (by weight) accepted set. The tie block that crosses `coverage` gives only the
+    missing weight, at the block's error rate (the expected FDR of a random cut), so that the comparison is at
+    equal coverage. A scorer whose ranked rows do not reach `coverage` is charged for all of them."""
     total = math.fsum(r.w for r in rows)
     ranked = sorted((r for r in rows if not r.abstain), key=lambda r: (-preds[r.id], r.id))
-    cum_w = cum_pos = 0.0
-    for k, r in enumerate(ranked):
-        cum_w += r.w
-        cum_pos += r.w * r.y
-        if cum_w / total >= coverage - 1e-12 and (k + 1 == len(ranked) or preds[ranked[k + 1].id] != preds[r.id]):
-            return 1 - cum_pos / cum_w
-    return None if not cum_w else 1 - cum_pos / cum_w
+    cum_w = cum_bad = 0.0
+    for _, block in itertools.groupby(ranked, key=lambda r: preds[r.id]):
+        block = list(block)
+        w = math.fsum(r.w for r in block)
+        if not w:
+            continue
+        bad = math.fsum(r.w * (1 - r.y) for r in block)
+        missing = coverage * total - cum_w
+        if w >= missing - 1e-12 * total:
+            take = max(0.0, min(w, missing))
+            return (cum_bad + bad * take / w) / (cum_w + take) if cum_w + take else bad / w
+        cum_w += w
+        cum_bad += bad
+    return cum_bad / cum_w if cum_w else None
 
 
 def fdr_reduction_stat(tau_a: float) -> Callable:

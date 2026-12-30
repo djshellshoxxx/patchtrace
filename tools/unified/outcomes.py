@@ -62,6 +62,8 @@ class PairOutcome(_Strict):
     rows: tuple[OutcomeRow, ...]
     rows_sha256: C.Sha256
     legacy_tools: tuple[str, ...] = ()      # legacy tools that produced output for this pair; absence is not a negative vote
+    # Tools whose OWN match list flags exactly the planted older and newer address (G-U6); None: not recorded.
+    planted_flagged: tuple[str, ...] | None = None
 
 
 class OutcomeSet(_Strict):
@@ -127,23 +129,39 @@ def planted_of(doc: C.KnownAnswerLabels) -> Planted | None:
     return Planted(name=hits[0].name, older_rva=hits[0].old_rva, newer_rva=hits[0].new_rva)
 
 
+def planted_verdict(outcome: PairOutcome) -> str:
+    """What the unified result says about the planted function (G-U2 and G-U6): the materiality of the row that pairs
+    it with its counterpart, `unpaired` when no row holds it, `mispaired` when its row does not hold the counterpart."""
+    planted = outcome.planted
+    row = next((r for r in outcome.rows if planted.older_rva in r.older), None)
+    if row is None:
+        return 'unpaired'
+    return row.materiality if planted.newer_rva in row.newer else 'mispaired'
+
+
 def collect_rows(out: Iterable[OutcomeRow], doc: C.KnownAnswerLabels, *, orientation: Orientation = 'forward',
-                 legacy_tools: Iterable[str] = ()) -> PairOutcome:
+                 legacy_tools: Iterable[str] = (),
+                 flagged_pairs: Mapping[str, frozenset[tuple[int, int]]] | None = None) -> PairOutcome:
+    """`flagged_pairs` maps a legacy tool to the (older, newer) RVA pairs that its own match list calls changed."""
+    planted, hits = planted_of(doc), None
+    if planted is not None and flagged_pairs is not None:
+        hits = tuple(sorted(t for t, found in flagged_pairs.items() if (planted.older_rva, planted.newer_rva) in found))
     rows = tuple(sorted(out, key=lambda r: (r.older, r.newer, r.decision, r.materiality)))
     return PairOutcome(pair_id=doc.pair_id, labels_sha256=doc.digest_sha256, orientation=orientation,
-                       planted=planted_of(doc), rows=rows, legacy_tools=tuple(sorted(legacy_tools)),
+                       planted=planted, rows=rows, legacy_tools=tuple(sorted(legacy_tools)), planted_flagged=hits,
                        rows_sha256=digest({'rows': [r.model_dump(mode='json') for r in rows]}, 'none'))
 
 
 def collect(matches: Iterable, doc: C.KnownAnswerLabels, *, orientation: Orientation = 'forward',
-            facts: Mapping[str, Any] | None = None, flagged: Mapping[str, frozenset[str]] | None = None) -> PairOutcome:
+            facts: Mapping[str, Any] | None = None, flagged: Mapping[str, frozenset[str]] | None = None,
+            flagged_pairs: Mapping[str, frozenset[tuple[int, int]]] | None = None) -> PairOutcome:
     """`facts` maps `row_id` to the stored `ChangeFacts`; without it the rows carry no proof. `flagged` maps a legacy
     tool to the ids of its Ghidriff-side matches it calls changed; the tool is then listed as having run on the pair."""
     facts, flagged = facts or {}, flagged or {}
     labels = Truth(doc)
     rows = (row_of(m, facts.get(m.row_id), labels, [t for t, ids in flagged.items() if m.ghidriff_match_id in ids])
             for m in matches)
-    return collect_rows(rows, doc, orientation=orientation, legacy_tools=flagged)
+    return collect_rows(rows, doc, orientation=orientation, legacy_tools=flagged, flagged_pairs=flagged_pairs)
 
 
 def build(run: str, platform: str, pairs: Iterable[PairOutcome]) -> OutcomeSet:

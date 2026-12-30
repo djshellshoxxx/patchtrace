@@ -218,6 +218,45 @@ def test_config_unchanged_without_or_with_broken_bundle(exe, tmp_path):
     assert bundle_config(empty, env_for(exe), tmp_path / 'w') is empty
 
 
+def saved_bundle_paths(exe, **extra):
+    ref = find_bundled_runtime(exe, host=HOST)
+    return BackendConfig(str(ref.python), str(ref.ghidra), java_home=str(ref.java_home), **extra)
+
+
+@pytest.mark.parametrize(('damage', 'code'), [('cut', 'PT-BUNDLE-MANIFEST'), ('missing', 'PT-BUNDLE-MISSING'),
+                                              ('link', 'PT-BUNDLE-LINK')])
+def test_saved_bundle_paths_with_an_unusable_bundle_block(exe, tmp_path, damage, code):
+    saved = saved_bundle_paths(exe, restrict_env=False)
+    manifest = exe / 'backend' / 'manifest.json'
+    if damage == 'cut':
+        manifest.write_text('{', encoding='utf-8')
+    elif damage == 'missing':
+        manifest.unlink()
+    else:
+        moved = tmp_path / 'moved'
+        (exe / 'backend').rename(moved)
+        symlink_or_skip(exe / 'backend', moved)
+    config = bundle_config(saved, env_for(exe), tmp_path / 'work')
+    assert config.bundle and config.restrict_env
+    with pytest.raises(ValueError, match=rf'^{code}: .*extract the complete ZIP again'):
+        require_bundle_ok(config)
+    assert any(line.startswith(code) for line in diagnose(config))
+
+
+def test_one_saved_bundle_path_with_a_broken_manifest_adds_no_work_dir_claim(exe, tmp_path):
+    saved = BackendConfig(saved_bundle_paths(exe).python_executable, '')
+    (exe / 'backend' / 'manifest.json').unlink()
+    lines = diagnose(bundle_config(saved, env_for(exe), tmp_path / 'work'))
+    assert any(line.startswith('PT-BUNDLE-MISSING') for line in lines)
+    assert not any('PT-BUNDLE-WORKDIR' in line for line in lines)
+
+
+def test_external_path_with_a_broken_bundle_still_wins(exe, tmp_path):
+    saved = dataclasses.replace(saved_bundle_paths(exe), ghidra_dir=str(tmp_path / 'own-ghidra'))
+    (exe / 'backend' / 'manifest.json').unlink()
+    assert bundle_config(saved, env_for(exe), tmp_path / 'work') is saved
+
+
 def test_config_rejects_work_dir_inside_install(exe):
     empty = BackendConfig('', '')
     assert bundle_config(empty, env_for(exe), exe / 'backend' / 'work') is empty
@@ -239,6 +278,203 @@ def test_require_blocks_with_pt_bundle_line(exe, tmp_path):
     (exe / 'backend' / 'payload' / 'surprise.txt').write_bytes(b'x')
     with pytest.raises(ValueError, match=r'^PT-BUNDLE-EXTRA: .*extract the complete ZIP again'):
         require_bundle_ok(config)
+
+
+def test_require_names_the_way_out_of_a_refused_runtime_policy(exe, tmp_path):
+    (exe / 'backend' / 'payload' / 'config').mkdir()
+    (exe / 'backend' / 'payload' / 'config' / 'runtime-policy.json').write_text('{}', encoding='utf-8')
+    line = r'^PT-BUNDLE-MANIFEST: runtime-policy.json .* - extract the complete ZIP again$'
+    with pytest.raises(ValueError, match=line):
+        require_bundle_ok(bundle_cfg(exe, tmp_path))
+
+
+@pytest.mark.parametrize('ghidra', ['/ghidra', '/a/ghidra', '/a/payload/ghidra'])
+def test_require_names_the_missing_bundle_for_a_path_without_a_bundle_above_it(ghidra):
+    """A path with fewer than three folders above it has no bundle root to look at."""
+    with pytest.raises(ValueError, match=r'^PT-BUNDLE-MISSING: .*extract the complete ZIP again'):
+        require_bundle_ok(BackendConfig('/p', ghidra, java_home='/j', bundle=True))
+
+
+def one_bundle_path(exe, tmp_path, own):
+    """A configuration of the person's own paths, except one that is the bundle's."""
+    ref = find_bundled_runtime(exe, host=HOST)
+    mine = {'python_executable': tmp_path / 'own-python', 'ghidra_dir': make_ghidra(tmp_path / 'own')}
+    its = {'python_executable': ref.python, 'ghidra_dir': ref.ghidra, 'java_home': ref.java_home}
+    return BackendConfig(**{name: str(path) for name, path in {**mine, own: its[own]}.items()})
+
+
+@pytest.mark.parametrize('own', ['python_executable', 'ghidra_dir', 'java_home'])
+def test_require_checks_the_bundle_also_when_only_one_path_is_the_bundles(exe, tmp_path, monkeypatch, own):
+    """Its own paths win, but the one part of a damaged bundle among them is not started either."""
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    mixed = one_bundle_path(exe, tmp_path, own)
+    assert bundle_config(mixed, work_dir=tmp_path / 'work') is mixed
+    require_bundle_ok(mixed)
+    (exe / 'backend' / 'payload' / 'ghidra' / 'docs' / 'a.txt').write_bytes(b'cut')
+    with pytest.raises(ValueError, match='^PT-BUNDLE-SIZE: ghidra/docs/a.txt - extract the complete ZIP'):
+        require_bundle_ok(mixed)
+    require_bundle_ok(BackendConfig(str(tmp_path / 'own-python'), str(tmp_path / 'own')))   # not the bundle
+
+
+def test_require_names_a_bundle_folder_that_is_gone(exe, tmp_path, monkeypatch):
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    saved = saved_bundle_paths(exe)
+    (exe / 'backend').rename(tmp_path / 'elsewhere')
+    config = bundle_config(saved, work_dir=tmp_path / 'work')
+    with pytest.raises(ValueError, match=r'^PT-BUNDLE-MISSING: .*extract the complete ZIP again'):
+        require_bundle_ok(config)
+    require_bundle_ok(BackendConfig('', ''))      # no path and no folder: nothing says there was a bundle
+
+
+@pytest.mark.parametrize(('damage', 'code'), [('cut', 'PT-BUNDLE-MANIFEST'),
+                                              ('missing', 'PT-BUNDLE-MISSING')])
+def test_require_names_the_unusable_bundle_when_no_path_is_saved(exe, tmp_path, monkeypatch, damage, code):
+    """Without saved paths the bundle is the runtime, and its damage is why there is none."""
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    manifest = exe / 'backend' / 'manifest.json'
+    manifest.write_text('{', encoding='utf-8') if damage == 'cut' else manifest.unlink()
+    config = bundle_config(BackendConfig('', ''), work_dir=tmp_path / 'work')
+    assert not config.python_executable
+    with pytest.raises(ValueError, match=rf'^{code}: .*extract the complete ZIP again'):
+        require_bundle_ok(config)
+
+
+@pytest.mark.parametrize('damage', ['python', 'java', 'extra', 'none'])
+def test_a_link_to_another_intact_bundle_does_not_answer_for_this_one(exe, tmp_path, monkeypatch, damage):
+    """Two extracted packages that share one Ghidra folder: the Python and Java that start are this bundle's."""
+    other = tmp_path / 'other'
+    other.mkdir()
+    make_bundle(other, HOST)
+    ref = find_bundled_runtime(exe, host=HOST)
+    ref.python.chmod(0o755)
+    if damage == 'extra':
+        (ref.python.parent / 'surprise.py').write_bytes(b'x')
+    elif damage != 'none':
+        {'python': ref.python, 'java': ref.java_home / 'bin' / JAVA}[damage].write_bytes(b'cut')
+    ref.ghidra.rename(tmp_path / 'aside')
+    symlink_or_skip(ref.ghidra, find_bundled_runtime(other, host=HOST).ghidra)
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    monkeypatch.setattr(backend, 'run_process', lambda *a, **k: pytest.fail('a process was started'))
+    for config in (bundle_cfg(exe, tmp_path), bundle_config(saved_bundle_paths(exe), work_dir=tmp_path / 'work')):
+        assert config.bundle
+        with pytest.raises(ValueError, match=r'^PT-BUNDLE-LINK: ghidra - extract the complete ZIP again$'):
+            require_bundle_ok(config)
+        assert any(line.startswith('PT-BUNDLE-LINK: ghidra') for line in diagnose(config))
+
+
+# ---- the Java that a run takes from the environment ------------------------------------------
+
+JAVA = 'java.exe' if os.name == 'nt' else 'java'
+
+
+def own_runtime(tmp_path, monkeypatch, **more) -> BackendConfig:
+    """The person's own Python and Ghidra; the environment names no Java."""
+    for name in ('JAVA_HOME', 'JDK_HOME', 'JAVA_HOME_OVERRIDE', 'PATCHTRACE_CHILD_ENV'):
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / 'empty').mkdir()
+    monkeypatch.setenv('PATH', str(tmp_path / 'empty'))
+    python = tmp_path / 'own-python'
+    python.write_bytes(b'')
+    python.chmod(0o755)
+    return BackendConfig(str(python), str(make_ghidra(tmp_path / 'own')), **more)
+
+
+def java_home(root: Path) -> Path:
+    (root / 'bin').mkdir(parents=True, exist_ok=True)
+    (root / 'bin' / JAVA).write_bytes(b'')
+    (root / 'bin' / JAVA).chmod(0o755)
+    return root
+
+
+def java_of_the_bundle(exe, tmp_path, monkeypatch, how) -> str:
+    """The environment leads to the bundle's Java; returns the variable that does."""
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    home = find_bundled_runtime(exe, host=HOST).java_home
+    (home / 'bin' / JAVA).chmod(0o755)
+    if how == 'link on PATH':
+        (tmp_path / 'links').mkdir()
+        symlink_or_skip(tmp_path / 'links' / JAVA, home / 'bin' / JAVA)
+        monkeypatch.setenv('PATH', str(tmp_path / 'links'))
+        return 'PATH'
+    if how == 'linked JAVA_HOME':
+        symlink_or_skip(tmp_path / 'jdk-link', home)
+        monkeypatch.setenv('JAVA_HOME', str(tmp_path / 'jdk-link'))
+        return 'JAVA_HOME'
+    monkeypatch.setenv(how, str(home / 'bin' if how == 'PATH' else home))
+    return how
+
+
+FROM_ENVIRONMENT = ('JAVA_HOME', 'JDK_HOME', 'PATH', 'link on PATH', 'linked JAVA_HOME')
+
+
+def cut_file(exe):
+    (exe / 'backend' / 'payload' / 'ghidra' / 'docs' / 'a.txt').write_bytes(b'cut')
+
+
+@pytest.mark.parametrize('how', FROM_ENVIRONMENT)
+def test_require_checks_the_bundle_when_the_environment_leads_to_its_java(exe, tmp_path, monkeypatch, how):
+    """No path of the configuration is the bundle's, but the child would start its Java."""
+    config = own_runtime(tmp_path, monkeypatch)
+    name = java_of_the_bundle(exe, tmp_path, monkeypatch, how)
+    require_bundle_ok(config)
+    cut_file(exe)
+    line = (rf'^PT-BUNDLE-SIZE: ghidra/docs/a.txt \({name} leads to the Java of the bundled runtime\)'
+            ' - extract the complete ZIP again$')
+    with pytest.raises(ValueError, match=line):
+        require_bundle_ok(config)
+
+
+def test_require_looks_at_the_java_that_the_child_gets_only(exe, tmp_path, monkeypatch):
+    """A private Java home replaces the one of the environment, and a folder without a Java starts nothing."""
+    config = own_runtime(tmp_path, monkeypatch, java_home=str(java_home(tmp_path / 'own-jdk')))
+    java_of_the_bundle(exe, tmp_path, monkeypatch, 'JAVA_HOME')
+    cut_file(exe)
+    require_bundle_ok(config)
+    without = dataclasses.replace(config, java_home='')
+    with pytest.raises(ValueError, match='^PT-BUNDLE-SIZE'):
+        require_bundle_ok(without)
+    (find_bundled_runtime(exe, host=HOST).java_home / 'bin' / JAVA).unlink()
+    require_bundle_ok(without)
+
+
+def test_require_looks_at_a_java_override_that_an_inherited_environment_passes_on(exe, tmp_path, monkeypatch):
+    """PyGhidra takes JAVA_HOME_OVERRIDE before anything else; the restricted environment drops it."""
+    config = own_runtime(tmp_path, monkeypatch, java_home=str(java_home(tmp_path / 'own-jdk')))
+    java_of_the_bundle(exe, tmp_path, monkeypatch, 'JAVA_HOME_OVERRIDE')
+    cut_file(exe)
+    require_bundle_ok(config)
+    with pytest.raises(ValueError, match=r'\(JAVA_HOME_OVERRIDE leads to'):
+        require_bundle_ok(dataclasses.replace(config, restrict_env=False))
+
+
+def test_require_follows_a_private_java_home_that_links_to_the_bundles_java(exe, tmp_path, monkeypatch):
+    config = own_runtime(tmp_path, monkeypatch, java_home=str(tmp_path / 'own-jdk'))
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    (tmp_path / 'own-jdk' / 'bin').mkdir(parents=True)
+    symlink_or_skip(tmp_path / 'own-jdk' / 'bin' / JAVA,
+                    find_bundled_runtime(exe, host=HOST).java_home / 'bin' / JAVA)
+    require_bundle_ok(config)
+    cut_file(exe)
+    with pytest.raises(ValueError, match='^PT-BUNDLE-SIZE: ghidra/docs/a.txt '):
+        require_bundle_ok(config)
+
+
+@pytest.mark.parametrize('wrong', [{'env_passthrough': ('LD_PRELOAD',)}, {'java_home': 7}])
+def test_require_says_nothing_about_other_faults_of_a_configuration(exe, tmp_path, monkeypatch, wrong):
+    config = own_runtime(tmp_path, monkeypatch, **wrong)
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    cut_file(exe)
+    require_bundle_ok(config)
+
+
+def test_a_relative_bundle_directory_gives_absolute_runtime_paths(exe, tmp_path, monkeypatch):
+    """Validation refuses a relative path, so the bundle's own paths must not depend on the current folder."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', exe.name)
+    absolute = find_bundled_runtime(exe, host=HOST)
+    assert find_bundled_runtime(host=HOST) == absolute == find_bundled_runtime(Path(exe.name), host=HOST)
+    config = bundle_config(saved_bundle_paths(exe), work_dir=tmp_path / 'work')
+    assert config.bundle and Path(config.python_executable).is_absolute()
 
 
 # ---- backend.diagnose line ---------------------------------------------------------------
@@ -266,6 +502,110 @@ def test_diagnose_reports_pt_bundle_problem(exe, tmp_path, probed):
     lines = diagnose(config)
     assert any(line.startswith('PT-BUNDLE-EXTRA') for line in lines)
     assert not any(line.endswith('fast check ok') for line in lines)
+
+
+def test_diagnose_starts_nothing_of_a_bundle_that_fails_the_check(exe, tmp_path, monkeypatch):
+    config = bundle_cfg(exe, tmp_path)
+    find_bundled_runtime(exe, host=HOST).python.chmod(0o755)
+    (exe / 'backend' / 'payload' / 'ghidra' / 'docs' / 'a.txt').write_bytes(b'cut')
+    started = []
+
+    def start(argv, **_):
+        started.append(argv[0])
+        raise OSError('no process in this test')
+    monkeypatch.setattr(backend, 'run_process', start)
+    lines = diagnose(config)
+    assert not started
+    assert 'PT-BUNDLE-SIZE: ghidra/docs/a.txt - extract the complete ZIP again' in lines
+    assert lines[-1] == 'The bundled runtime was not started, so its Python, ghidriff and Java were not checked'
+
+
+def test_diagnose_starts_no_single_part_of_a_damaged_bundle(exe, tmp_path, monkeypatch):
+    """The bundled Python together with another Ghidra."""
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    mixed = one_bundle_path(exe, tmp_path, 'python_executable')
+    Path(mixed.python_executable).chmod(0o755)
+    started = []
+
+    def start(argv, **_):
+        started.append(argv[0])
+        raise OSError('no process in this test')
+    monkeypatch.setattr(backend, 'run_process', start)
+    assert not any('bundle' in line.lower() for line in diagnose(mixed)) and started
+    started.clear()
+    (exe / 'backend' / 'payload' / 'ghidra' / 'docs' / 'a.txt').write_bytes(b'cut')
+    lines = diagnose(mixed)
+    assert not started and 'PT-BUNDLE-SIZE: ghidra/docs/a.txt - extract the complete ZIP again' in lines
+    assert lines[-1].startswith('The bundled runtime was not started')
+
+
+@pytest.fixture
+def no_start(monkeypatch):
+    """What diagnose tried to start; nothing starts."""
+    started = []
+
+    def start(argv, **_):
+        started.append(argv[0])
+        raise OSError('no process in this test')
+    monkeypatch.setattr(backend, 'run_process', start)
+    return started
+
+
+INCOMPLETE = {'no-python': 'PT-BUNDLE-MISSING: python/', 'no-ghidra': 'PT-BUNDLE-MISSING: ghidra/',
+              'no-java': 'PT-BUNDLE-MISSING: jdk/bin/java', 'no-folder': 'PT-BUNDLE-MISSING: ',
+              'no-manifest': 'PT-BUNDLE-MISSING: ', 'cut-manifest': 'PT-BUNDLE-MANIFEST: '}
+
+
+def make_incomplete(exe, tmp_path, damage):
+    ref = find_bundled_runtime(exe, host=HOST)
+    ref.python.chmod(0o755)
+    if damage in ('no-ghidra', 'no-folder'):
+        (ref.ghidra if damage == 'no-ghidra' else ref.root).rename(tmp_path / 'aside')
+    elif damage == 'cut-manifest':
+        ref.manifest_path.write_text('{', encoding='utf-8')
+    else:
+        {'no-python': ref.python, 'no-java': ref.java_home / 'bin' / JAVA,
+         'no-manifest': ref.manifest_path}[damage].unlink()
+
+
+@pytest.mark.parametrize('damage', INCOMPLETE)
+@pytest.mark.parametrize('saved', ['all', 'python'])
+def test_diagnose_names_an_incomplete_bundle_and_not_a_missing_setup(exe, tmp_path, monkeypatch, no_start, damage,
+                                                                     saved):
+    """To select an external Python is no help when the bundle's own is gone."""
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    paths = saved_bundle_paths(exe)
+    if saved == 'python':
+        paths = dataclasses.replace(paths, ghidra_dir=str(tmp_path / 'not-there'), java_home='')
+    make_incomplete(exe, tmp_path, damage)
+    lines = diagnose(bundle_config(paths, work_dir=tmp_path / 'work'))
+    assert not no_start and len(lines) == 2
+    assert lines[0].startswith(INCOMPLETE[damage]) and lines[0].endswith('extract the complete ZIP again')
+    assert lines[1].startswith('The bundled runtime was not started') and 'not checked' in lines[1]
+
+
+def test_diagnose_keeps_the_plain_errors_when_no_bundle_is_the_reason(exe, tmp_path, monkeypatch, no_start):
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    mixed = dataclasses.replace(saved_bundle_paths(exe), ghidra_dir=str(tmp_path / 'not-there'))
+    Path(mixed.python_executable).chmod(0o755)
+    assert diagnose(mixed) == ['PT-BACKEND: select an absolute path to the extracted Ghidra installation']
+    cut_file(exe)
+    outside = BackendConfig(str(tmp_path / 'not-there'), str(make_ghidra(tmp_path / 'own')))
+    assert diagnose(outside) == ['PT-BACKEND: select the absolute path to an installed external Python executable']
+    assert not no_start
+
+
+@pytest.mark.parametrize('how', FROM_ENVIRONMENT)
+def test_diagnose_starts_no_java_of_a_damaged_bundle_that_the_environment_names(exe, tmp_path, monkeypatch, no_start,
+                                                                               how):
+    config = own_runtime(tmp_path, monkeypatch)
+    name = java_of_the_bundle(exe, tmp_path, monkeypatch, how)
+    assert not any('bundle' in line.lower() for line in diagnose(config)) and len(no_start) >= 1
+    no_start.clear()
+    cut_file(exe)
+    lines = diagnose(config)
+    assert not no_start and any(line.startswith('PT-BUNDLE-SIZE: ') and f'({name} leads to' in line for line in lines)
+    assert lines[-1] == 'The bundled runtime was not started; Python, ghidriff and Java were not checked'
 
 
 def test_diagnose_without_bundle_flag_has_no_bundle_line(exe, tmp_path, probed):

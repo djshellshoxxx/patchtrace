@@ -16,7 +16,7 @@ from tools.unified.corpus import aa
 from tools.unified.corpus import manifest as corpus_manifest
 from tools.unified.mutations import classes
 
-from .outcomes import OutcomeSet, PairOutcome
+from .outcomes import OutcomeSet, PairOutcome, planted_verdict
 
 REVIEW_MAX_FRACTION = 0.001         # P0: `review` <= 0.1 % of rows
 RECALL_MIN = 0.95                   # per class
@@ -115,16 +115,6 @@ def g_u1(manifest: corpus_manifest.CorpusManifest, sets: Sequence[OutcomeSet]) -
     return ('pending' if waiting else 'pass'), waiting, observed
 
 
-def _verdict(outcome: PairOutcome) -> str:
-    """What the unified result says about the planted function: the materiality of the row that pairs it with its
-    counterpart, `unpaired` when no row holds it, `mispaired` when its row pairs it with another function."""
-    planted = outcome.planted
-    row = next((r for r in outcome.rows if planted.older_rva in r.older), None)
-    if row is None:
-        return 'unpaired'
-    return row.materiality if planted.newer_rva in row.newer else 'mispaired'
-
-
 def g_u2(manifest: corpus_manifest.CorpusManifest, sets: Sequence[OutcomeSet]) -> Result:
     reasons: list[str] = []
     per_class: dict[str, dict[str, Any]] = {}
@@ -146,7 +136,7 @@ def g_u2(manifest: corpus_manifest.CorpusManifest, sets: Sequence[OutcomeSet]) -
                     reasons.append(f'{pair.pair_id}: the outcome carries no planted function')
                     failed = True
                     continue
-                verdict = _verdict(outcome)
+                verdict = planted_verdict(outcome)
                 verdicts[verdict] += 1
                 seen['runs'] += 1
                 if verdict in LEAKS:

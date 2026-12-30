@@ -252,3 +252,22 @@ def test_bootstrap_helpers():
     jk = jackknife(rows, preds, precision_stat(0.9))
     assert jk['worst'] <= ci['point'] and jk['max_influence'] >= 0
     assert fdr_at_coverage(rows, preds, 1.0) == pytest.approx(1 - sum(y) / len(y))
+
+
+def _two_level_baseline():
+    """45 correct rows score 83; 55 rows with 11 wrong share the score 63."""
+    rows = [Row(id=f'{i:03}', group='g', x=(0.0,), y=0 if i >= 45 and (i - 45) % 5 == 0 else 1) for i in range(100)]
+    return rows, {r.id: 83.0 if int(r.id) < 45 else 63.0 for r in rows}
+
+
+def test_fdr_at_coverage_takes_only_the_missing_weight_of_the_crossing_tie_block():
+    rows, preds = _two_level_baseline()
+    assert fdr_at_coverage(rows, preds, 0.50) == pytest.approx((5 * 11 / 55) / 50)  # expected FDR of a random cut
+    assert fdr_at_coverage(rows, preds, 0.45) == pytest.approx(0.0)
+    assert fdr_at_coverage(rows, preds, 1.0) == pytest.approx(0.11)
+
+
+def test_fdr_at_coverage_inside_the_first_tie_block_is_that_blocks_rate():
+    rows, preds = _two_level_baseline()
+    assert fdr_at_coverage(rows, {r.id: 1.0 for r in rows}, 0.30) == pytest.approx(0.11)
+    assert fdr_at_coverage(rows, preds, 0.20) == pytest.approx(0.0)

@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
@@ -204,6 +205,8 @@ def _bundle_errors(config: BackendConfig) -> list[str]:
     errors = [] if config.java_home else ['PT-BACKEND: bundle mode requires the bundled Java home']
     if config.bundle_policy_error:
         errors.append(config.bundle_policy_error)
+    if not config.ghidra_dir:
+        return errors  # no install tree to compare against
     root = Path(config.ghidra_dir).resolve().parent.parent
     for work in (config.cache_dir, tempfile.gettempdir()):
         if work and Path(work).resolve().is_relative_to(root):
@@ -402,15 +405,11 @@ def _probe_backend(config: BackendConfig, cancel: threading.Event | None = None)
 
 
 def _bundle_line(config: BackendConfig) -> str:
-    """`Bundled runtime <id>: fast check ok` or the PT-BUNDLE-* problem (blocking walk; run in a worker)."""
-    from .runtime_discovery import check_bundle
-    try:  # config.ghidra_dir is <exe dir>/backend/payload/ghidra
-        status = check_bundle(Path(config.ghidra_dir).resolve().parents[2])
-    except (OSError, IndexError):
-        status = None
-    if status is None:
-        return 'PT-BUNDLE-MISSING: no bundled runtime at this location - extract the complete ZIP again'
-    return status.line()
+    """`Bundled runtime <id>: fast check ok`, the PT-BUNDLE-* problem, or '' when the config is no bundle and
+    would start nothing of a damaged one (blocking walk; run in a worker)."""
+    from .runtime_discovery import check_configured_bundle
+    status = check_configured_bundle(config)
+    return status.line() if status is not None and (config.bundle or not status.ok) else ''
 
 
 TESTED_GHIDRIFF_REVISIONS = ('4f5d895',)
@@ -427,17 +426,23 @@ def _launcher_line(ghidriff_version: object) -> str:
 
 def diagnose(config: BackendConfig) -> list[str]:
     """Actionable, credential-free configuration and dependency summaries."""
-    errors = _config_errors(config)
-    if errors:
-        return errors
+    line = _bundle_line(config)
+    whose = ', so its' if config.bundle else ';'  # another configuration can name parts outside the bundle too
+    refused = [line, f'The bundled runtime was not started{whose} Python, ghidriff and Java were not checked'
+               ] if line.startswith('PT-') else []
+    if errors := _config_errors(config):
+        return refused or errors  # a missing part of the bundle is no reason to select an external one
     try:
         ghidra_version = _ghidra_version(config)
     except OSError:
-        return ['PT-BACKEND: Ghidra application.properties is unreadable; correct installation permissions']
+        return refused or [
+            'PT-BACKEND: Ghidra application.properties is unreadable; correct installation permissions']
     statuses = ['Python executable: configured external interpreter',
                 f'Ghidra installation: root verified; version {ghidra_version}']
-    if config.bundle:
-        statuses.append(_bundle_line(config))
+    if refused:
+        return [*statuses, *refused]
+    if line:
+        statuses.append(line)
     if _symbol_mode(config) == 'local':
         statuses.append(f'Ghidriff symbol-server lookup: local PDB folders only, no servers '
                         f'({len(config.symbol_pdb_dirs)} folder(s) configured)')
@@ -562,11 +567,22 @@ def _remove_scratch(path: Path, attempts: int = 5) -> str | None:
     return str(path)
 
 
-def quarantine_failed_run(root: Path, run: AnalysisRun, error: str) -> AnalysisRun:
+def _keep_note(path: Path, text: str, event: Callable[[str, str], None]) -> None:
+    """Best effort: a full disk must not replace the run's own outcome with a write error."""
+    try:
+        path.write_text(text, encoding='utf-8')
+    except OSError as error:
+        event('warning', redact_log(f'{path.name} could not be written: {error.strerror or type(error).__name__}', 512))
+
+
+def quarantine_failed_run(root: Path, run: AnalysisRun, error: str | BaseException) -> AnalysisRun:
     """Retain a CLI result rejected by normalization as a failed, hash-linked attempt.
 
     The service commits the returned copy; this function never changes its project.
     Only PatchTrace's canonical UUID run directory can be renamed.
+
+    A full or locked disk never replaces the reason for the refusal: failure.txt is best effort, and when the
+    directory cannot be renamed the failed run is still returned, pointing at the output where it is.
     """
     root = Path(root).resolve()
     try:
@@ -588,12 +604,15 @@ def quarantine_failed_run(root: Path, run: AnalysisRun, error: str) -> AnalysisR
         raw_relative = raw_path.relative_to(source)
     message = redact_log(str(error), 4096) or 'PT-SCHEMA: analysis normalization failed'
     if not message.startswith('PT-'):
-        message = 'PT-SCHEMA: ' + message
-    # Write the explanation before the atomic directory rename. A write failure
-    # leaves the original run intact and visibly propagates to the caller.
-    safe_path(root, f'runs/{run.id}/failure.txt').write_text(message, encoding='utf-8')
-    source.rename(destination)
-    raw_path = (destination / raw_relative).relative_to(root).as_posix() if raw_relative else None
+        message = ('PT-STORAGE: ' if isinstance(error, OSError) else 'PT-SCHEMA: ') + message
+    note = safe_path(root, f'runs/{run.id}/failure.txt')
+    with suppress(OSError):
+        note.write_text(message, encoding='utf-8')
+    kept = source
+    with suppress(OSError):
+        source.rename(destination)
+        kept = destination
+    raw_path = (kept / raw_relative).relative_to(root).as_posix() if raw_relative else None
     return run.model_copy(deep=True, update={'status': 'failed', 'error': message, 'raw_path': raw_path})
 
 
@@ -797,8 +816,7 @@ def run_comparison(config: BackendConfig, project: ComparisonProject, root: Path
                 (raw / 'json').mkdir()
                 cached = raw / 'json' / 'result.ghidriff.json'
                 cached.write_bytes(payload)
-                (quarantine / 'analysis.log').write_text('Raw output reused from cache; Ghidriff not run\n',
-                                                         encoding='utf-8')
+                _keep_note(quarantine / 'analysis.log', 'Raw output reused from cache; Ghidriff not run\n', event)
                 try:
                     json_path, run = publish(cached, origin)
                 except (ValueError, RuntimeError):
@@ -887,7 +905,7 @@ def run_comparison(config: BackendConfig, project: ComparisonProject, root: Path
             if leftover:
                 event('warning', f'Temporary Ghidra workspace could not be removed: {leftover}')
         sanitized_log = redact_log(result.log_tail)
-        (quarantine / 'analysis.log').write_text(sanitized_log, encoding='utf-8')
+        _keep_note(quarantine / 'analysis.log', sanitized_log, event)
         if sanitized_log:
             # Redact the entire collected tail first so chunk boundaries cannot split credentials.
             event('log', sanitized_log[-8192:])
@@ -931,7 +949,7 @@ def run_comparison(config: BackendConfig, project: ComparisonProject, root: Path
         status = 'cancelled' if message.startswith('PT-CANCEL:') else 'failed'
         if not message.startswith('PT-'):
             message = 'PT-BACKEND: ' + message
-        (quarantine / 'failure.txt').write_text(message, encoding='utf-8')
+        _keep_note(quarantine / 'failure.txt', message, event)
         event(status, message)
         return quarantine, AnalysisRun(id=run_id, status=status, backend_version=backend_version,
                                        settings=settings, error=message)

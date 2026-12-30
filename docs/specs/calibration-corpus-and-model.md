@@ -576,3 +576,11 @@ of `train --labels --outputs` on the same verified files. A pair without a succe
 rows, so `pairs_without_rows` still counts it. When two pairs of a shard share both images, the merge keeps a document for each
 pair id, while `train --labels --outputs` refuses the folder, because it finds an output by its image hashes. Row rules, exclusions, gates and the train key do not change, and a merge
 grants no preregistration, receipt or accuracy claim.
+
+### H4 at equal coverage with tied scores (2026-12-30; section 12 unchanged)
+
+A baseline with tied scores (M2 has four levels) may not reach the model's coverage exactly. The tie block that
+crosses that coverage gives only the missing weight, charged at the block's weighted error rate: the expected FDR
+of a random cut. The same function (`bootstrap.fdr_at_coverage`) is used to choose the best baseline, for the
+paired H4 delta and for the ablations. The coverage-precision curve keeps whole tie blocks, because those are the
+reachable operating points.

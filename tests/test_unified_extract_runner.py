@@ -16,6 +16,7 @@ import pytest
 from fake_exe import make_fake_exe
 from liveness_support import heartbeat_stopped
 from unified_extract_builder import SHA, document_set, function, pe_view, write_jsonl
+from unified_wire_support import bundle_next_to, damage_bundle
 
 from patchtrace.backend import BackendConfig
 from patchtrace.jobs import ProcessResult
@@ -531,6 +532,36 @@ def test_runner_self_check_reports_missing_classes(tmp_path, private_tempdir):
         runner.self_check(backend_for(tmp_path, 'selfcheck-missing'))
     assert (caught.value.code, caught.value.reason) == ('PT-UNIFIED-UNSUPPORTED', 'self-check')
     assert 'ghidra.base.project.GhidraProject' in caught.value.diagnostics and leftovers(private_tempdir) == []
+
+
+@pytest.mark.parametrize('call', ['self-check', 'extract'])
+def test_a_damaged_bundled_runtime_is_not_started(tmp_path, private_tempdir, monkeypatch, call):
+    """The live check tools call these two directly, without the pipeline that checks before a decompile."""
+    ref = bundle_next_to(tmp_path / 'app')
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(tmp_path / 'app'))
+    backend = BackendConfig(python_executable=str(ref.python), ghidra_dir=str(ref.ghidra))
+    started = []
+
+    def spy(argv, **kwargs):
+        started.append(argv[0])
+        return ProcessResult(1, '', None, '')
+
+    def start():
+        with pytest.raises(UnifiedError) as caught:
+            if call == 'extract':
+                runner.extract_side(job_for(tmp_path, backend=backend), runner=spy)
+            else:
+                runner.self_check(backend, runner=spy)
+        return caught.value
+
+    start()
+    assert started.pop() == str(ref.python) and not started
+    damage_bundle(ref, 'cut-jar')
+    refused = start()
+    assert not started and (refused.code, refused.reason) == ('PT-UNIFIED-UNSUPPORTED', 'pt-bundle-size')
+    assert 'extract the complete ZIP again' in refused.message
+    assert refused.diagnostics.startswith('PT-BUNDLE-SIZE: ghidra/Ghidra/lib.jar')
+    assert leftovers(private_tempdir) == []
 
 
 def test_self_check_without_a_backend_is_unsupported(tmp_path):

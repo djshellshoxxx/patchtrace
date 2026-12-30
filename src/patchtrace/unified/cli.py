@@ -177,7 +177,9 @@ def _run(args, cancel) -> int:
     backend = None
     if args.python:
         from ..backend import BackendConfig
-        backend = BackendConfig(python_executable=args.python, ghidra_dir=args.ghidra_dir, timeout_seconds=args.timeout)
+        from ..runtime_discovery import bundle_config
+        backend = bundle_config(BackendConfig(python_executable=args.python, ghidra_dir=args.ghidra_dir,
+                                              timeout_seconds=args.timeout))
     options = pipeline.UnifiedOptions(sources=_sources(args.sources), isolate=args.isolate, timeout_s=args.timeout,
                                       refresh=args.refresh, use_ir=not args.no_extract,
                                       residual=not args.no_residual, decompile=not args.no_decompile,
@@ -202,6 +204,10 @@ def _run(args, cancel) -> int:
             f'({LABEL})\nresult: {report.result_id[:16]}\n{_counts_text(report.counts)}\n'
             f'sources: {", ".join(report.sources)}\nlimitations: {", ".join(report.limitations) or "none"}')
     extra = [NO_EXTRACT] if report.mode == 's0' and not args.no_extract else []
+    left_out = [x.partition(':')[2] for x in report.limitations if x.startswith('decompile-skipped:')]
+    if report.status == 'cached' and left_out and options.decompile and backend is not None:
+        extra.append(f'the stored result was made without the decompile ({_t(left_out[0])}); '
+                     'use --refresh to try it again')
     _emit(args, 'unified run', report.result_status, result, [NOTE, *extra, *report.warnings], text)
     material = report.counts.materiality.material + report.counts.materiality.review
     if report.result_status == 'partial':

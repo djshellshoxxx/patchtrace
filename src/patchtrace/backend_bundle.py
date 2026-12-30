@@ -128,7 +128,7 @@ def _default_exe_dir(environ: Mapping[str, str]) -> Path | None:
     if getattr(sys, 'frozen', False):
         return Path(sys.executable).parent
     value = environ.get(BUNDLE_DIR_ENV, '')
-    return Path(value) if value else None
+    return Path(value).absolute() if value else None
 
 
 def find_bundled_runtime(exe_dir: Path | None = None, environ: Mapping[str, str] | None = None,
@@ -144,7 +144,7 @@ def find_bundled_runtime(exe_dir: Path | None = None, environ: Mapping[str, str]
         exe_dir = _default_exe_dir(os.environ if environ is None else environ)
     if exe_dir is None:
         return None
-    root = Path(exe_dir) / 'backend'
+    root = Path(exe_dir).absolute() / 'backend'  # validation refuses a relative runtime path
     if _is_link(root):
         raise BundleError('PT-BUNDLE-LINK', 'backend directory is a link')
     if not root.is_dir():

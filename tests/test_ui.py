@@ -234,6 +234,22 @@ def test_failed_analysis_preserves_matches_and_records_attempt(window, monkeypat
     assert errors == ['PT-BACKEND: missing dependency']
 
 
+@pytest.mark.parametrize('status', ['failed', 'cancelled', 'identical'])
+def test_a_run_that_cannot_be_recorded_shows_its_own_reason_first(window, monkeypatch, status):
+    errors = []
+    monkeypatch.setattr(window, 'show_error', errors.append)
+
+    def refuse(run):
+        raise ValueError('PT-STORAGE: project save failed; prior snapshot retained')
+    monkeypatch.setattr(window.service, 'record_terminal_run', refuse)
+    reason = {'failed': 'PT-BACKEND: missing dependency', 'cancelled': 'PT-CANCEL: analysis cancelled',
+              'identical': ''}[status]
+    window.complete_analysis((Path('/unused/quarantine'), AnalysisRun(status=status, error=reason or None)))
+    [shown] = errors
+    assert shown.startswith(reason or 'The two inputs are identical')
+    assert 'PT-STORAGE: project save failed' in shown and 'could not be recorded' in shown
+
+
 def test_export_preview_matches_written_output(window, tmp_path, qtbot):
     dialog = ExportDialog(window.project, window.service.root, [], window)
     qtbot.waitUntil(lambda: dialog.preview_state.settled)
@@ -404,6 +420,46 @@ def test_backend_normalization_error_is_quarantined_and_recorded(window, monkeyp
     assert (window.service.root / terminal.raw_path).is_file()
     assert [m.id for m in window.project.matches] == before
     assert errors and 'PT-SCHEMA' in errors[0]
+
+
+@pytest.mark.parametrize('when', ['refused', 'late-cancel'])
+def test_a_finished_result_refused_on_a_full_disk_keeps_the_runs_own_reason(window, monkeypatch, qtbot, when):
+    import errno
+    import hashlib
+
+    from patchtrace.models import uid
+    run_id = uid()
+    raw = window.service.root / 'runs' / run_id / 'raw' / 'result.json'
+    raw.parent.mkdir(parents=True)
+    raw.write_bytes(b'{}')
+    run = AnalysisRun(id=run_id, status='completed', raw_path=raw.relative_to(window.service.root).as_posix(),
+                      raw_sha256=hashlib.sha256(b'{}').hexdigest())
+
+    def finished(config, snapshot, root, cancel, event):
+        if when == 'late-cancel':
+            cancel.set()
+        return raw, run
+    monkeypatch.setattr('patchtrace.ui.run_comparison', finished)
+    original = Path.write_text
+
+    def write_text(path, *args, **kwargs):
+        if path.name == 'failure.txt':
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'write_text', write_text)
+    errors = []
+    monkeypatch.setattr(window, 'show_error', errors.append)
+    window.settings.setValue('backend/python', '/configured/test-python')
+    window.settings.setValue('backend/ghidra', '/configured/test-ghidra')
+    window.run_analysis()
+    qtbot.waitUntil(lambda: window.worker is None, timeout=5000)
+    terminal = window.project.runs[-1]
+    assert terminal.id == run_id and terminal.raw_path.startswith('runs/quarantine-')
+    if when == 'late-cancel':
+        assert terminal.status == 'cancelled' and not errors
+        assert window.job_label.text() == 'Cancelled · previous results preserved'
+    else:
+        assert terminal.status == 'failed' and len(errors) == 1 and errors[0].startswith('PT-SCHEMA')
 
 
 def test_symbol_server_policy_disabled_by_default_and_persisted(window, monkeypatch):

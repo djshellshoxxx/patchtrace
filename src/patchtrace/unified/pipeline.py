@@ -42,12 +42,14 @@ from pydantic import ValidationError
 
 from ..artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
 from ..backend import BackendConfig
+from ..backend_bundle import BundleCancelled
 from ..diaphora.service import SkippedRow, not_current_notes, read_stored, unreadable_notes
 from ..enrichment.contracts import EnrichmentError
 from ..enrichment.storage import EnrichmentStore, Guard
 from ..ingestion import safe_path
 from ..jobs import run_process
 from ..models import AnalysisRun, Artifact
+from ..runtime_discovery import EXTRACT_AGAIN, require_bundle_ok
 from ..secondary.binexport_run import (  # C3's OOM rule and spawn recipe
     _out_of_memory,
     worker_argv,
@@ -77,6 +79,7 @@ from .ir.ingest import is_current
 from .ir.pe_tables import read_pe_tables
 from .ir.place import list_ir
 from .limits import DEFAULT_LIMITS, ERROR_CODES, Budget, BudgetExhausted, UnifiedError, UnifiedLimits
+from .read_text import clean
 from .registry import REGISTRY, Registry
 from .sources import (
     GhidriffRun,
@@ -237,6 +240,7 @@ class WorkerOutput:
     compute_ms: int = 0
     stages: tuple[StageRecord, ...] = ()     # stages of their own between compute and verify (the decompile)
     notes: tuple[str, ...] = ()              # limitations the owner added to the staged manifest
+    refused: str = ''                        # the PT-BUNDLE line of a bundled runtime that was not started
 
 
 @dataclass(frozen=True)
@@ -253,6 +257,16 @@ class RunReport:
     directory: Path
     result_status: Literal['complete', 'partial']
     mode: str = MODE_S0
+
+
+def refusal_text(output: WorkerOutput) -> str:
+    """What a run says about a bundled runtime that failed the check before the decompile, or ''. A long path
+    is cut, the way out after it is not."""
+    if not output.refused:
+        return ''
+    problem, way_out, _ = output.refused.rpartition(f' - {EXTRACT_AGAIN}')
+    return ('This run decompiled nothing: the bundled runtime was not started '
+            f'({clean(problem or output.refused, 300)}{way_out})')
 
 
 def total_ram_bytes() -> int | None:
@@ -708,12 +722,16 @@ def _retained_gzf(request: UnifiedRequest, side: str) -> tuple[Path, str] | str:
     return 'gzf-changed' if recorded is not None and recorded != digest else (path, digest)
 
 
+class _RuntimeRefused(Exception):
+    """A bundled runtime failed the fast check of `require_bundle_ok`; the text is its PT-BUNDLE line."""
+
+
 def _decompile(request: UnifiedRequest, pairs: tuple[tuple[int, int], ...], cancel: threading.Event, emit, runner,
                limits: UnifiedLimits) -> tuple[dict[str, dict[int, str]], str | None, dict[str, dict[int, DecompRecord]]]:
     """The C text of the chosen functions, per side and RVA, from one extractor child per side (05 s2.8), and the
     validated records of the sides that ran (every status, for the stored part). The reason is set when no text could
     be had (`no-backend`, `no-gzf`, `gzf-changed`, `timeout` or the extractor's slug); a cancel is not a reason, it
-    ends the run."""
+    ends the run. Raises `_RuntimeRefused` instead of starting a bundled runtime that Compare would refuse."""
     texts: dict[str, dict[int, str]] = {'older': {}, 'newer': {}}
     records: dict[str, dict[int, DecompRecord]] = {}
     if request.backend is None:
@@ -722,6 +740,14 @@ def _decompile(request: UnifiedRequest, pairs: tuple[tuple[int, int], ...], canc
     unusable = next((found for found in programs.values() if isinstance(found, str)), None)
     if unusable is not None:
         return texts, unusable, records
+    try:
+        require_bundle_ok(request.backend, cancel)
+    except BundleCancelled:
+        raise fail('PT-UNIFIED-CANCEL', 'cancelled') from None
+    except ValueError as exc:
+        raise _RuntimeRefused(str(exc)) from None
+    except Exception as exc:  # noqa: BLE001 - an unchecked runtime is not started either
+        return texts, _skip_reason(exc, cancel), records
     sha = {'older': request.plan.older_sha256, 'newer': request.plan.newer_sha256}
     rvas = {'older': sorted({o for o, _ in pairs}), 'newer': sorted({n for _, n in pairs})}
 
@@ -801,7 +827,8 @@ def _decompile_stage(started: float, pairs, texts, reason: str | None) -> tuple[
     """The stage record and the limitations of one decompile attempt (informational: the status stays)."""
     ms = _ms(started)
     if reason is not None:
-        status = 'skipped' if reason in ('no-backend', 'no-gzf', 'gzf-changed') else 'failed'
+        status = ('skipped' if reason in ('no-backend', 'no-gzf', 'gzf-changed') or reason.startswith('pt-bundle-')
+                  else 'failed')
         return StageRecord(stage='decompile', status=status, duration_ms=ms, reason=reason), (
             f'decompile-skipped:{reason}',)
     missing = sum(1 for o, n in pairs if o not in texts['older'] or n not in texts['newer'])
@@ -838,7 +865,7 @@ def execute(request: UnifiedRequest, cancel: threading.Event | None = None,
     started = time.monotonic()
     private = staged = second = None
     report, error, tail, peak = None, None, '', None
-    stage, notes, decompile_ms = None, (), 0
+    stage, notes, decompile_ms, refused = None, (), 0, ''
     try:
         if request.isolate and (limits is not DEFAULT_LIMITS or registry is not REGISTRY):
             raise fail('PT-UNIFIED-INPUT', 'custom-config-in-process-only')  # the child always uses the defaults
@@ -851,7 +878,11 @@ def execute(request: UnifiedRequest, cancel: threading.Event | None = None,
             report = run_request(request_path, staged, cancel=cancel, emit=emit, limits=limits, registry=registry)
         if error is None and report is not None and report.refacts and request.decompile:
             began = time.monotonic()
-            texts, reason, records = _decompile(request, report.refacts, cancel, emit, runner, limits)
+            try:
+                texts, reason, records = _decompile(request, report.refacts, cancel, emit, runner, limits)
+            except _RuntimeRefused as exc:
+                refused = str(exc)
+                texts, reason, records = {}, slug(refused.partition(':')[0]) or 'failed', {}
             stage, notes = _decompile_stage(began, report.refacts, texts, reason)
             decompile_ms = stage.duration_ms
             if reason is None and any(o in texts['older'] and n in texts['newer'] for o, n in report.refacts):
@@ -889,7 +920,7 @@ def execute(request: UnifiedRequest, cancel: threading.Event | None = None,
         return WorkerOutput(None, error or fail('PT-UNIFIED-INTERNAL', 'worker-no-report'), None, tail, peak,
                             _ms(started))
     return WorkerOutput(report, None, staged, tail, peak, _ms(started) - decompile_ms,
-                        stages=() if stage is None else (stage,), notes=notes)
+                        stages=() if stage is None else (stage,), notes=notes, refused=refused)
 
 
 # --- publish (owner thread) ------------------------------------------------------------------------------------------
@@ -964,7 +995,7 @@ def publish(service, request: UnifiedRequest, output: WorkerOutput, *, enrichmen
     """Owner thread. Raises the worker's error (after recording it) or `UnifiedError(STORE)`; on success the staged
     directory has been moved into the project and the pointer row is current (or stale if the project moved)."""
     enrichment = enrichment or EnrichmentStore(service.store)
-    plan = request.plan
+    plan, refused = request.plan, refusal_text(output)
     stages = [StageRecord(stage='prepare', status='ok', duration_ms=request.prepare_ms)]
     try:
         if output.error is not None or output.report is None or output.staged is None:
@@ -995,14 +1026,18 @@ def publish(service, request: UnifiedRequest, output: WorkerOutput, *, enrichmen
         _discard(output.staged)
         _record(enrichment, service, request, status=RUN_STATUS.get(error.code, 'failed'), result_id=None,
                 error=error, stages=stages, stderr_tail=output.stderr_tail, peak=output.peak_rss_bytes)
+        if refused and error.reason == 'result-drift':   # the usual cause: the stored result has its decompile
+            raise UnifiedError(error.code, f'{refused}. Its result differs from the stored one, which stays',
+                               reason=error.reason) from None
         raise
     except BaseException:
         _discard(output.staged)
         raise
     status = 'partial' if manifest.status == 'partial' else 'ok'
-    warnings = _record(enrichment, service, request, status=status, result_id=expected.result_id, error=None,
-                       stages=stages, stderr_tail=output.stderr_tail, peak=output.peak_rss_bytes,
-                       config_digest=expected.config_digest)
+    warnings = (refused,) if refused else ()
+    warnings += _record(enrichment, service, request, status=status, result_id=expected.result_id, error=None,
+                        stages=stages, stderr_tail=output.stderr_tail, peak=output.peak_rss_bytes,
+                        config_digest=expected.config_digest)
     return _report(status, manifest, published.directory,
                    keys.unified_run_id(expected.result_id, request.started_utc), plan, stages, warnings)
 

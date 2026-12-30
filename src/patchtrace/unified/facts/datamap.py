@@ -54,12 +54,12 @@ from collections.abc import Iterable, Mapping, Sequence, Set
 from copy import copy
 from typing import NamedTuple
 
+from ..ir import schema
 from ..ir.features import F_COMPUTED, F_JUMP
 from ..ir.ins import Insn
 from ..ir.operands import VK_ADDRESS
 from ..ir.reader import BlockRow, IrReader, RefRow
 from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
-from ..ir import schema
 from .fnview import FLAG_UNLOCATED, FnView, Places, spans
 
 MAPPED, UNMAPPED, CONFLICT, STRING = 'mapped', 'unmapped', 'conflict', 'string'

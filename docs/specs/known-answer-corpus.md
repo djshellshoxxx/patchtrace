@@ -394,6 +394,12 @@ each label document in the shard store and never less than `--timeout`. A non-po
 An evaluation that exceeds its budget still ends as `timeout`, reaches the shard and merge exit status, credits no
 metrics, and its reason names the number of pairs. No report field or contract version changes.
 
+The merged engine row and the CI table show it (2026-12-30): an `evaluate:<engine>` case that ends without a report
+the shard can take (too large, unreadable, outside the scratch store) is recorded as `failed`. For each shard whose
+`evaluate:<engine>` case left no report, `merge` adds a row (`blocked` when the case is `blocked` or `skipped`, else
+`failed` with one failure) with the case reason, so the engine is not `ok`, and `ci_summary` counts that shard's
+labelled pairs as attempted and as failed or blocked.
+
 `run-shard --time-limit` bounds all commands of the shard together; without it there is no such bound. A command gets the
 smaller of its own budget and the time that is left, and its reason says when the shard limit cut it. With no time left a
 command is not started and is recorded as `timeout` with that reason. The shard file is written after the last command, so
@@ -467,12 +473,13 @@ as a second artifact set, written by `tier_r/training_artifacts.py`.
   writes it through `OutputStore`, so it carries the run marker and a credit manifest of exactly the shard's reports, and
   `train.load_outputs(..., allow_legacy=False)` accepts it.
 - **Failure.** A missing, altered, linked or oversized source file, a digest mismatch, an output for other images than the
-  label names, an output made with visible symbols (also when the debug image is the engine image) or an evaluation that
-  ended well but left no readable report fails the export. The exporter checks every file before it writes the first one
-  and removes its own directory when a later step fails, so an incomplete set is never left to upload. The shard file is
-  still written, records
-  `evaluate:training-artifacts` as `failed`, and the shard exits 1. Without a finalized report there is nothing to
-  export: the row says `skipped`, and the evaluation's own failed, blocked or timed-out row stays the reason.
+  label names or an output made with visible symbols (also when the debug image is the engine image) fails the export.
+  The exporter checks every file before it writes the first one and removes its own directory when a later step fails,
+  so an incomplete set is never left to upload. The shard file is still written, records
+  `evaluate:training-artifacts` as `failed`, and the shard exits 1. An evaluation that ended well but left no report the
+  shard can take is itself recorded as `failed` (2026-12-30, "Evaluation budget"), and the shard exits 1; the reports of
+  the other engines are still exported. Without any finalized report there is nothing to export: the row says `skipped`,
+  and the evaluation's own failed, blocked or timed-out row stays the reason.
 - **Merge.** `merge --artifacts DIR` requires, for every shard with a report, a `shard-<i>` directory that holds exactly the
   referenced labels, outputs, marker and credit manifest. A missing, extra, altered or linked file or directory is a
   contract error (exit 2) and no merged file is written. The shard files stay usable: a merge without `--artifacts` gives

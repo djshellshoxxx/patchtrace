@@ -27,6 +27,7 @@ from patchtrace import backend as backend_module
 from patchtrace.backend import BackendConfig
 from patchtrace.service import ProjectService
 from patchtrace.unified import pipeline, store
+from patchtrace.unified.addressing import AddressMap, parse_va_text
 from patchtrace.unified.ir.place import place_ir
 from tools.calibration.tier_r import contracts as C
 from tools.live_unified_check import EXTRACT_TIMEOUT_S, Side, file_sha256
@@ -59,13 +60,32 @@ def select(docs: Sequence[C.KnownAnswerLabels], pairs: str, roles: str, prefix: 
     return chosen
 
 
+def modified_pairs(matches, plan) -> frozenset[tuple[int, int]] | None:
+    """The (older, newer) RVA pairs of Ghidriff's own `modified` 1:1 matches, whatever the unified engine paired; None
+    when its addresses cannot be compared with the images."""
+    addr = AddressMap(plan.older_layout, plan.newer_layout)
+    found = []
+    for m in matches:
+        if m.category == 'modified' and not m.manual and len(m.older) == 1 == len(m.newer):
+            older, newer = parse_va_text(m.older[0].address), parse_va_text(m.newer[0].address)
+            if older is not None and newer is not None:
+                found.append((older, newer))
+    basis = addr.set_basis((o for o, _ in found), (n for _, n in found))
+    if basis == 'not-comparable':
+        return None
+    return frozenset((addr.to_rva('older', o, basis), addr.to_rva('newer', n, basis)) for o, n in found)
+
+
 def outcome_of(service: ProjectService, doc: C.KnownAnswerLabels, orientation: outcomes.Orientation) -> outcomes.PairOutcome:
     """The rows of the current stored unified result of the project, reduced; nothing is recomputed."""
-    loaded = pipeline.load_current(service, pipeline.make_plan(service))
+    plan = pipeline.make_plan(service)
+    loaded = pipeline.load_current(service, plan)
     facts = {f.row_id: f for f in store.read_facts(loaded.directory, loaded.manifest)}
     modified = frozenset(m.id for m in service.project.matches if m.category == 'modified')
+    pairs = modified_pairs(service.project.matches, plan) if orientation == 'forward' else None
     return outcomes.collect(store.read_rows(loaded.directory, loaded.manifest), doc, orientation=orientation,
-                            facts=facts, flagged={'ghidriff': modified})
+                            facts=facts, flagged={'ghidriff': modified},
+                            flagged_pairs=None if pairs is None else {'ghidriff': pairs})
 
 
 def analyse_pair(doc: C.KnownAnswerLabels, store_dir: Path, backend: BackendConfig, work: Path,

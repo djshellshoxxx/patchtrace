@@ -292,7 +292,7 @@ def test_an_existing_destination_is_never_adopted_or_removed(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize(('result', 'evaluated', 'exported', 'code'), [
-    ((0, '{"status":"ok"}', None), 'ok', 'failed', S.FINDINGS),
+    ((0, '{"status":"ok"}', None), 'failed', 'skipped', S.FINDINGS),
     ((None, '', 'timeout after 5s'), 'timeout', 'skipped', S.FINDINGS),
     ((3, '{"status":"blocked","reason":"BLOCKED: no engine"}', None), 'blocked', 'skipped', S.BLOCKED),
 ], ids=['no-report', 'timeout', 'blocked'])
@@ -304,6 +304,22 @@ def test_an_evaluation_without_a_report_exports_nothing(tmp_path, monkeypatch, r
     assert (rows['evaluate:rz-diff']['status'], rows[ROW]['status']) == (evaluated, exported)
     assert not (tmp_path / 'out' / 'training').exists()
     assert run_merge(tmp_path, plan) == S.FINDINGS       # nothing was referenced, so nothing is missing
+
+
+def test_a_lost_report_of_one_engine_keeps_the_export_of_the_other(tmp_path, monkeypatch):
+    class LostGhidriff(World):
+        def __call__(self, argv, timeout, env):
+            lost = argv[3:6] == ['evaluate', '--engine', 'ghidriff']
+            return (0, '{"status":"ok"}', None) if lost else super().__call__(argv, timeout, env)
+
+    LostGhidriff(monkeypatch)
+    plan = plan_file(tmp_path, ('ghidriff', 'rz-diff'), cases=(('suite:g/proj00',),))
+    assert run_shards(tmp_path, plan) == [S.FINDINGS]
+    rows = shard_rows(tmp_path)
+    assert {name: rows[name]['status'] for name in ('evaluate:ghidriff', 'evaluate:rz-diff', ROW)} == {
+        'evaluate:ghidriff': 'failed', 'evaluate:rz-diff': 'ok', ROW: 'ok'}
+    assert {n for n in files(tmp_path / 'out' / 'training' / 'shard-0') if 'ghidriff' in n} == set()
+    assert run_merge(tmp_path, plan) == S.FINDINGS       # the lost evaluation is a failing case of the merge
 
 
 def windows_label(name):

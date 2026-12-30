@@ -67,6 +67,7 @@ from .runtime_discovery import (
     check_bundle,
     discover_local_runtimes,
     exclude_bundle,
+    missing_runtime_text,
     require_bundle_ok,
 )
 from .service import ProjectService
@@ -2714,7 +2715,8 @@ class MainWindow(QMainWindow):
             self.setup()
             config = self.backend_config()
         if not str(config.python_executable) or not str(config.ghidra_dir):
-            self.show_error('Configure the external Python executable and Ghidra directory in Setup.')
+            self.show_error(missing_runtime_text('Configure the external Python executable and Ghidra directory in '
+                                                 'Setup.'))
             return
         if not may_replace(self):
             return
@@ -2734,7 +2736,7 @@ class MainWindow(QMainWindow):
                         prepared = None
                         raise ValueError('PT-CANCEL: cancelled during normalization')
                 except Exception as exc:
-                    run = quarantine_failed_run(root, run, str(exc))
+                    run = quarantine_failed_run(root, run, exc)
                     if cancel.is_set():
                         run = run.model_copy(update={'status': 'cancelled'})
             return raw_path, run, prepared
@@ -2753,13 +2755,15 @@ class MainWindow(QMainWindow):
         if run.status == 'completed':
             self.refresh()
         elif run.status == 'identical':
-            self.service.record_terminal_run(run)
+            note = self.service.try_record_terminal_run(run)
             self.refresh()
             self.logs.appendPlainText('Identical SHA-256 hashes · analysis skipped')
+            if note:
+                self.show_error(note)
         else:
-            self.service.record_terminal_run(run)
-            message = run.error or f'Comparison {run.status}; previous results preserved.'
-            if run.status == 'cancelled':
+            note = self.service.try_record_terminal_run(run)
+            message = note or run.error or f'Comparison {run.status}; previous results preserved.'
+            if run.status == 'cancelled' and not note:
                 self.job_label.setText('Cancelled · previous results preserved')
                 self.logs.appendPlainText(message)
             else:
