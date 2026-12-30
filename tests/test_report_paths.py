@@ -137,7 +137,8 @@ KEPT = [
     r'reads HKLM\Software\Qx,HKLM\\\\Software\\\\Qy and returns',
     # Formats with an escaped quote behind `x:`, also escaped again. No name stands behind a separator here.
     *(f'the format {before}:{quote}%s{quote}{after} is new and the and/or check fails'
-      for before in ('"%s', '"error %d', '"I/O') for quote, line in ((r'\"', r'\n'), (r"\'", r'\r\n'), (r'\\\"', r'\\n'))
+      for before in ('"%s', '"error %d', '"I/O')
+      for quote, line in ((r'\"', r'\n'), (r"\'", r'\r\n'), (r'\\\"', r'\\n'))
       for after in (line + '"', line * 2, line + '%d more"' if line[1] != '\\' else r'\\t\\0', '\\0')),
     'the format "%s:\\"%s\\"\\nmore: %d" is new and the and/or check fails',
 ]
@@ -517,8 +518,10 @@ def test_a_path_directly_behind_the_path_in_a_credential_value_is_removed(join):
     ("password='Summer2024' as Qcase\\Qann.Qmary fails",
      '[REDACTED] as Qcase\\Qann.Qmary fails', '[REDACTED] as [PATH REDACTED]'),
     # Stated: the `/` of a hidden value does not lengthen the path in front of it.
-    ('see /home/Qann Qmary token=ab/cd now', 'see [PATH REDACTED] Qmary token=[REDACTED] now', 'see [PATH REDACTED]'),
-    (r'C:\Qcase\a.dll drops the token: ab/cd now', '[PATH REDACTED] drops the token: [REDACTED] now', '[PATH REDACTED]'),
+    ('see /home/Qann Qmary token=ab/cd now', 'see [PATH REDACTED] Qmary token=[REDACTED] now',
+     'see [PATH REDACTED]'),
+    (r'C:\Qcase\a.dll drops the token: ab/cd now', '[PATH REDACTED] drops the token: [REDACTED] now',
+     '[PATH REDACTED]'),
 ])
 def test_boundaries_of_a_path_that_touches_a_credential(text, local, share):
     assert _redact(text) == local and _redact(text, strict=True) == (share or local)
