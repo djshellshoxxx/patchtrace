@@ -352,7 +352,9 @@ account name or a web address directly behind an escape inside a key match stays
 (`HKLM\\A\nHKLM\\B\r\nhttps://h/x`), also when the first one ends with a separator (`HKLM\\A\\\nHKLM\\B`) or in a text that was
 escaped twice. Other words behind such an escape stay as well (`HKLM\\A\\\nthe and/or check`). A path that is joined to the last
 key goes, and so does a path that starts directly behind the escape of a line break or a tab (`HKLM\\A\n/srv/Ann Lee/x`,
-`HKLM\\A\n\\\\nas01\\Ann Lee\\x`).
+`HKLM\\A\n\\\\nas01\\Ann Lee\\x`). There, a path behind a switch or another code stays (`\n-I/srv/Ann Lee/x`, `\x0a/srv/Ann Lee/x`),
+and the first names of a rooted path or of a path on a drive without a separator stay (`\n\\Clients\\Ann Lee\\x`,
+`\nC:Ann Lee\\x`), because they look like the names of a key or of an object.
 
 **Time** (2026-12-30). The rules of A-7 and A-8 take time in proportion to the length of a text, whatever it holds. The hostile
 texts of `tests/test_report_paths.py` and `tests/test_report_credentials.py` check it: at most 3 s for 128 KiB with credentials
