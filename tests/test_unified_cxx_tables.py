@@ -21,9 +21,12 @@ from unified_cxx_builder import (
     DATA_RVA,
     END,
     MAGIC,
+    XDATA,
     Catch,
     Image,
     Table,
+    form3,
+    form4,
 )
 from unified_facts_builder import assemble
 
@@ -268,12 +271,118 @@ def test_the_cookie_behind_the_tables(tmp_path, form, tail, held):
     image = Image(tmp_path, 'k', table, form=form, tail={'parse': tail}, **GS)
     found = json.loads(image.eh())
     assert found.get('word') == held and found['cxx']['form'] == (MAGIC if form == 3 else 4)
+    assert found.get('data') == ('unknown' if held is None else None)
     same = pair(tmp_path, table, table, form=form, tail={'parse': tail}, **GS)
-    assert same.facts.eh == 'equal'
+    assert same.facts.eh == ('unavailable' if held is None else 'equal')
     (tmp_path / 'other').mkdir()
     r = pair(tmp_path / 'other', table, table, form=form, older={'tail': {'parse': tail}},
              newer={'tail': {'parse': word(0x13)}}, **GS)
     assert_open(r)
+
+
+def scope_table(filter_name: str, count: int, odd) -> object:
+    """`count` scope records of the function, of which `odd` changes the last one."""
+    def data(at):
+        begin = at['parse']
+        records = [[begin + 10, begin + 15, at[filter_name], begin + END], *(
+            [begin + 10, begin + 15, 1, begin + END] for _ in range(count - 1))]
+        records[-1] = [value + begin if value else 0 for value in odd] if odd else records[-1]
+        table = b''.join(struct.pack('<4I', *record) for record in records)
+        return {'parse': word(count) + table + word(0x21)}
+    return data
+
+
+@pytest.mark.parametrize('count', [7, 8, 16])
+@pytest.mark.parametrize('odd', [(12, 12, 0, END), (0x400, 0x410, 0, END), (10, 15, 0, 0x400)],
+                         ids=['empty', 'elsewhere', 'target-elsewhere'])
+def test_the_count_of_a_scope_table_is_no_cookie(tmp_path, count, odd):
+    """`__GSHandlerCheck_SEH` with a record that does not fit the function. A count that is a multiple of 8
+    reads like the place of a cookie, and another filter function was proved `unchanged`."""
+    old, new = scope_table('catch', count, odd), scope_table('catch_2', count, odd)
+    assert json.loads(Image(tmp_path, 'k', old, **GS).eh())['data'] == 'unknown'
+    assert_open(pair(tmp_path, old, new, **GS))
+    (tmp_path / 'read').mkdir()
+    assert_changed(pair(tmp_path / 'read', scope_table('catch', count, None),
+                        scope_table('catch_2', count, None), **GS))
+
+
+def test_a_number_in_front_of_other_data_is_no_cookie(tmp_path):
+    """The handler is unknown and the function has a stack cookie."""
+    old, new = raw(word(8) + b'policy A: deny...'), raw(word(8) + b'policy B: allow..')
+    assert json.loads(Image(tmp_path, 'k', old, **GS).eh())['data'] == 'unknown'
+    assert_open(pair(tmp_path, old, new, **GS))
+
+
+@pytest.mark.parametrize('form', [3, 4, 'scopes'])
+@pytest.mark.parametrize('old,new', [
+    (word(0x101), word(0x201)), (word(0x20), word(0x18)), (b'data of A...', b'data of B...'),
+    (word(0x23) + b'data of A...', word(0x23) + b'data of B...'), (bytes(12) + word(5), bytes(12) + word(6)),
+    (word(0x101), word(0x101))],
+    ids=['outside-the-frame', 'no-flag', 'text', 'behind-a-cookie', 'behind-zeros', 'equal'])
+def test_bytes_behind_the_tables_that_nothing_read_block_the_proof(tmp_path, form, old, new):
+    """They are no stack cookie, and equal bytes are no evidence either."""
+    def table(at):
+        begin = at['parse']
+        return {'parse': struct.pack('<5I', 1, begin + 10, begin + 15, 1, begin + END) if form == 'scopes'
+                else guarded(at)}
+    image = Image(tmp_path, 'k', table, form=form, tail={'parse': old}, **GS)
+    document = json.loads(image.eh())
+    assert document['data'] == 'unknown' and (document.get('cxx') or document['scopes'])
+    assert_open(pair(tmp_path, table, table, form=form, older={'tail': {'parse': old}},
+                     newer={'tail': {'parse': new}}, **GS))
+
+
+@FORMS
+def test_what_was_read_still_shows_a_change_in_front_of_unread_bytes(tmp_path, form):
+    tail = {'tail': {'parse': word(0x101)}}
+    assert_changed(pair(tmp_path, parse_with(), parse_with(), form=form, older=tail,
+                        newer={**tail, 'types': {'int': b'.I'}}))
+
+
+RECORD_END = XDATA + 16         # behind the unwind record of `parse`, its handler and one address
+
+
+@pytest.mark.parametrize('gap', [0, 8, 20])
+@pytest.mark.parametrize('order', ['form-4', 'info-first', 'map-first'])
+def test_the_tables_themselves_can_lie_behind_the_handler_data(tmp_path, order, gap):
+    """clang and MSVC put the FuncInfo there, or MSVC a part of it, and it is no more data of the handler."""
+    def table(at):
+        start, held = RECORD_END + gap, guarded(at)
+        if order == 'form-4':
+            address, content = start, form4(start, held, at['parse'])
+        else:
+            address, content = start, form3(start, held)
+            if order == 'map-first':                            # the head of 40 bytes behind the other parts
+                content = form3(start - 40, held)[40:]
+                address, content = start + len(content), content + form3(start - 40, held)[:40]
+        return {'parse': word(address) + bytes(gap) + content}
+    document = json.loads(Image(tmp_path, 'k', table).eh())
+    assert 'cxx' in document and 'word' not in document and ('data' in document) is (gap > 16)
+    (assert_open if gap > 16 else assert_proved)(pair(tmp_path, table, table))
+
+
+@pytest.mark.parametrize('index,known', [(None, False), (1, True), (4, False)],
+                         ids=['nothing', 'imports', 'file-offset'])
+def test_a_data_directory_behind_the_handler_data_is_no_more_of_them(tmp_path, index, known):
+    """It follows the last unwind record of an image. The one of the signatures holds a file offset."""
+    directories = {} if index is None else {index: (RECORD_END, 0x14)}
+    image = Image(tmp_path, 'k', raw(word(0x40) + b'text of 16 bytes'), directories=directories)
+    document = json.loads(image.eh())
+    assert document.get('word') == (0x40 if known else None) and ('data' in document) is not known
+
+
+def test_a_part_of_the_tables_is_no_cookie(tmp_path):
+    """`1, 1, 2, ..` of a `try` block reads like the place of a cookie, with the bit for exceptions."""
+    def table(at):
+        begin = at['parse']
+        handler = struct.pack('<5I', 0, at['int'], 0, at['catch'], 0x38)
+        blocks = struct.pack('<3i2I', 1, 1, 2, 1, RECORD_END + 20)
+        actions = struct.pack('<iIiIiI', -1, at['clean'], 0, 0, 0, 0)
+        ranges = struct.pack('<IiIi', begin, -1, begin + 19, 1)
+        head = struct.pack('<7IiII', MAGIC, 3, RECORD_END + 40, 1, RECORD_END, 2, RECORD_END + 64, 0x20, 0, 1)
+        return {'parse': word(RECORD_END + 80) + blocks + handler + actions + ranges + head}
+    document = json.loads(Image(tmp_path, 'k', table, **GS).eh())
+    assert 'cxx' in document and not document.keys() & {'word', 'data'}
 
 
 def test_a_cookie_of_an_aligned_frame_is_not_read(tmp_path):

@@ -35,7 +35,7 @@ class Memory:
         return data if len(data) == length else None
 
     def describe(self, rva: int = INFO, size: int = 0x4000) -> dict:
-        return self.tables.describe(rva, [(FUNCTION, FUNCTION + size)], FUNCTION)
+        return self.tables.describe(rva, [(FUNCTION, FUNCTION + size)], FUNCTION)[0]
 
 
 # clang 18.1.3 (x86_64-pc-windows-msvc, -O2) and lld-link made this of

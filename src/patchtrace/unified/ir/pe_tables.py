@@ -33,7 +33,7 @@ MAX_LANDINGS = 256            # places in one run of filler to which something l
 MAX_LANDING_RUN = 4096        # bytes of filler behind such a place; with more it is code
 MAX_HANDLER_CODE = 64 * 1024  # bytes of a function's C++ handlers that are searched for the way back to it
 MAX_HANDLER_BYTES = 16 * 1024 * 1024    # ... of an image; beyond either limit it is not known
-MAX_WORD_DATA = 16            # bytes of handler data that can hold one dword and padding
+MAX_PADDING = 16              # zeros behind handler data that can be padding
 COOKIE_SEARCH = 256           # bytes at the start of a function in which it sets up its stack cookie
 MAX_JUMPS = 4096              # places in the filler of a function to which its other uncovered code leads
 PAD_TOLERANCE = 15            # alignment padding between/after Ghidra's ranges that .pdata still covers
@@ -577,8 +577,10 @@ class _Handlers:
     import stub or a static copy without a name, so the data alone say what they are."""
 
     def __init__(self, rva_reader: _Rva, tables: PeTables, exceptions: ExceptionTables,
-                 ends: Sequence[int]) -> None:
-        self._read, self._tables, self._exceptions, self._ends = rva_reader.read, tables, exceptions, ends
+                 starts: Sequence[int]) -> None:
+        """`starts` are the sorted RVAs at which something else than handler data begins, or a section
+        ends."""
+        self._read, self._tables, self._exceptions, self._starts = rva_reader.read, tables, exceptions, starts
         self._rva_reader = rva_reader
         self._cxx = CxxTables(rva_reader.read, rva_reader.read_prefix, tables.may_run, tables.import_slots)
         self._left = MAX_HANDLER_BYTES
@@ -664,8 +666,9 @@ class _Handlers:
             return None
 
     def _document(self, primary: Primary, rva: int, frame: int) -> dict | None:
-        """What the handler data at `rva` hold. None: they cannot be compared at all."""
-        first, found = self._dword(rva) or 0, {}
+        """What the handler data at `rva` hold, with `data` when that is not all of them. None: they cannot be
+        compared at all."""
+        first, found, parts = self._dword(rva) or 0, {}, ()
         if 0 < first < 0x1000:
             table = self._read(rva + 4, first * 16)
             if table is not None and _plausible_scopes(table, first, primary):
@@ -682,51 +685,64 @@ class _Handlers:
         try:
             if not found:
                 try:
-                    found = {'cxx': self._cxx.describe(first, _spans(primary), primary.begin)}
+                    table, parts = self._cxx.describe(first, _spans(primary), primary.begin)
+                    found = {'cxx': table}
                 except Unread as error:
                     if error.reason != 'unknown':
                         raise
                     if self._is_gcc_table(rva):
                         table = self._exceptions.at(rva)
                         return None if table is None else {'lsda': table.digest, 'types': table.types}
-                    word = self._cookie(primary, frame, rva, behind=False)
-                    return self._only_word(rva) if word is None else {'word': word}
-            word = self._cookie(primary, frame, rva + found.get('hlen', 4), behind=True)
+                    return {'word': self._only_word(primary, frame, rva)}
+            behind = rva + found.get('hlen', 4)
+            word = self._cookie(primary, frame, behind, parts)
+            if not self._all_read(behind + 4 * (word is not None), parts):
+                raise Unread('unknown')
             return found if word is None else {**found, 'word': word}
         except Unread as error:
-            return {'data': error.reason}
+            return {**found, 'data': error.reason}
 
-    def _cookie(self, primary: Primary, frame: int, rva: int, *, behind: bool) -> int | None:
+    def _cookie(self, primary: Primary, frame: int, rva: int,
+                parts: Sequence[int] | None = None) -> int | None:
         """The dword that tells `__GSHandlerCheck` and its relatives where the function keeps its stack
-        cookie, None when none is at `rva`. The data of these handlers begin with it, or have it `behind` the
-        table of the handler that they go on to; its lowest two bits, which are set only there, say when they
-        do. The handler has no name here, so the function itself has to set up a cookie, and the place must be
-        in its frame."""
+        cookie, None when none is at `rva`. The data of these handlers begin with it (`parts` is None), or
+        have it behind the table of the handler that they go on to, of which the `parts` are no cookie; its
+        lowest two bits, which are set only there, say when they do. The handler has no name here, so the
+        function itself has to set up a cookie, and the place must be in its frame."""
         code = self._read(primary.begin, min(primary.end - primary.begin, COOKIE_SEARCH))
         value = self._dword(rva)
         if code is None or value is None or not _COOKIE_SETUP.search(code):
             return None
-        if _any_in(self._ends, rva, rva + 4):
-            return None                     # the next unwind record begins there
-        if value & ~7 >= frame or bool(value & 3) is not behind:
+        if _any_in(self._starts, rva, rva + 4) or _any_in(parts or (), rva, rva + 4):
+            return None                     # something else begins there
+        if value & ~7 >= frame or bool(value & 3) is (parts is None):
             return None
         if value & 4:
             raise Unread('unknown')         # an aligned frame: more data follow, in a form not checked here
         return value
 
-    def _only_word(self, rva: int) -> dict:
-        """The dword that is all the data at `rva`, with nothing but zeros behind it up to the next unwind
-        record or the end of the section, and that names no place in a section. No data at all are known
-        too."""
-        index = bisect_right(self._ends, rva - 1)
-        length = self._ends[index] - rva if index < len(self._ends) else MAX_WORD_DATA + 1
-        data = self._read(rva, length) if 0 < length <= MAX_WORD_DATA else b'' if not length else None
-        if data is None or data[4:].strip(b'\0'):
+    def _all_read(self, rva: int, parts: Sequence[int] = ()) -> bool:
+        """Whether the handler data end at `rva`: nothing but a few zeros lies in front of the next thing that
+        is known. That is an unwind record, a data directory, the end of the section or one of the `parts`
+        of the tables to which the data lead."""
+        found = ((rvas, bisect_left(rvas, rva)) for rvas in (self._starts, parts))
+        places = [rvas[index] for rvas, index in found if index < len(rvas)]
+        length = min(places, default=rva + MAX_PADDING + 1) - rva
+        data = self._read(rva, length) if 0 < length <= MAX_PADDING else None
+        return not length or data is not None and not data.strip(b'\0')
+
+    def _only_word(self, primary: Primary, frame: int, rva: int) -> int | None:
+        """The dword that is all the data at `rva`: the place of a stack cookie, or a number that names no
+        place in a section. None when there are no data at all."""
+        nothing = _any_in(self._starts, rva, rva + 4)
+        value = None if nothing else self._cookie(primary, frame, rva)
+        if value is None and not nothing:
+            value = self._dword(rva)
+            if value is None or value >= self._tables.sections[0].start:
+                raise Unread('unknown')
+        if not self._all_read(rva if nothing else rva + 4):
             raise Unread('unknown')
-        value = int.from_bytes(data[:4], 'little') if data else None
-        if value and value >= self._tables.sections[0].start:
-            raise Unread('unknown')
-        return {'word': value}
+        return value
 
 
 def _plausible_scopes(table: bytes, count: int, primary: Primary) -> bool:
@@ -801,12 +817,14 @@ def read_pe_tables(reader: VerifiedArtifactReader) -> PeTables:
     entries = _read_runtime_functions(rva_reader, overview.directory('Exception'), sections, tables)
     if entries:
         _resolve_chains(rva_reader, entries, tables)
-        ends = sorted({unwind for _begin, _end, unwind in entries} | {section.end for section in sections})
+        ends = {unwind for _begin, _end, unwind in entries} | {section.end for section in sections}
+        directories = {item.rva for item in overview.data_directories or ()
+                       if item.present and item.name != 'Security'}        # that one has a file offset
         tables.code_loader = rva_reader.read
         tables.slot_loader = lambda: _import_slots(reader, overview)
-        exceptions = ExceptionTables(rva_reader.read, rva_reader.read_prefix, overview.image_base, ends,
-                                     tables.import_slots)
-        handlers = _Handlers(rva_reader, tables, exceptions, ends)
+        exceptions = ExceptionTables(rva_reader.read, rva_reader.read_prefix, overview.image_base,
+                                     sorted(ends), tables.import_slots)
+        handlers = _Handlers(rva_reader, tables, exceptions, sorted(ends | directories))
         tables.eh_loader, tables.pad_loader = handlers.signature, handlers.landing_pads
         tables.handler_loader = handlers.returning_code
     _read_relocations(rva_reader, overview.directory('BaseReloc'), overview.size_of_image, tables)

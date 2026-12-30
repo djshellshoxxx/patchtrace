@@ -8,7 +8,7 @@ the filters were mapped; a GCC/LLVM exception table equal, and its type entries 
 tables of a Microsoft C++ handler (`__CxxFrameHandler3` and 4) equal, with the same types, and with
 destructors and handlers that correspond. Offsets in the function say the same only when both bodies hold the
 same code at the same places. States: `absent`, `equal`, `differs`, `unavailable` (a truncated or unreadable
-signature, handler data of an unknown form, another GCC/LLVM table, a type entry of which nothing shows what
+signature, handler data that nothing read, another GCC/LLVM table, a type entry of which nothing shows what
 it names, or a handler that cannot be mapped: never `equal` by absence of evidence). EH-EQ says nothing about
 the handler blocks themselves: `uncovered_state` compares the code of the .pdata range that is no part of the
 analysed body."""

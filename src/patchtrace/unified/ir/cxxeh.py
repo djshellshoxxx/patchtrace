@@ -82,6 +82,7 @@ class _Info(NamedTuple):
     actions: list[_Action]
     tries: list[_Try]
     states: list[tuple[int, int]]   # (RVA, state from there on)
+    parts: tuple[int, ...] = ()     # where the lists of the table begin, and the table itself, sorted
 
 
 def _number(data: bytes, at: int) -> tuple[int, int]:
@@ -132,17 +133,18 @@ class CxxTables:
         self._through = lru_cache(maxsize=1 << 16)(self._follow)
         self._named = lru_cache(maxsize=1 << 16)(self._type)
 
-    def describe(self, rva: int, spans: Sequence[tuple[int, int]], entry: int) -> dict:
+    def describe(self, rva: int, spans: Sequence[tuple[int, int]],
+                 entry: int) -> tuple[dict, tuple[int, ...]]:
         """The table at `rva` for the function at `entry` that covers `spans`, in the form of the `eh`
-        document: `tables` and `places` are digests, `targets` and `data` RVAs to be mapped. `Unread`
-        otherwise. The states of code in other functions are left out: a handler that is a function has a
-        document too."""
+        document, and the sorted RVAs at which its parts begin. `tables` and `places` are digests, `targets`
+        and `data` RVAs to be mapped. `Unread` otherwise. The states of code in other functions are left out:
+        a handler that is a function has a document too."""
         info, shape = self._info(rva, spans, entry)
         if max(map(len, (shape.targets, shape.types, shape.data))) > MAX_LISTED:
             raise Unread('limit')
         places = _digest([shape.places, self._own_states(info.states, spans, entry)])
         return {'form': info.form, 'tables': shape.tables, 'places': places, 'targets': list(shape.targets),
-                'types': list(shape.types), 'data': list(shape.data)}
+                'types': list(shape.types), 'data': list(shape.data)}, info.parts
 
     def catches(self, rva: int, spans: Sequence[tuple[int, int]],
                 entry: int) -> set[tuple[int, tuple[int, ...]]]:
@@ -236,10 +238,13 @@ class CxxTables:
             raise Unread('unknown')         # the types of a `throw(..)` list; no compiler here writes one
         actions = [_Action(after, 3 if code else 0, code)
                    for after, code in self._records('<iI', states, unwind)]
-        found = [_Try(low, high, last, [_Catch(*catch) for catch in self._records('<IIiIi', count, at)])
-                 for low, high, last, count, at in self._records('<iiiII', blocks, tries)]
+        parts, found = {rva, unwind, tries, map_rva}, []
+        for low, high, last, count, at in self._records('<iiiII', blocks, tries):
+            parts.add(at)
+            found.append(_Try(low, high, last,
+                              [_Catch(*catch) for catch in self._records('<IIiIi', count, at)]))
         held = self._records('<Ii', ranges, map_rva)
-        return self._checked(_Info(magic, flags, help_place, actions, found, held))
+        return self._checked(_Info(magic, flags, help_place, actions, found, held, tuple(sorted(parts))))
 
     def _checked(self, info: _Info, reason: str = 'damaged') -> _Info:
         """The states exist, and actions and handlers are code."""
@@ -278,9 +283,10 @@ class CxxTables:
         states, at = _address(data, at)
         if header & IS_CATCH:
             frame, at = _number(data, at)
+        parts = {rva, unwind, tries, states}
         info = _Info(FORM_4, header, frame, self._actions(unwind) if header & HAS_UNWIND else [],
-                     self._tries(tries, spans, entry) if header & HAS_TRY else [],
-                     self._ranges(states, entry))
+                     self._tries(tries, spans, entry, parts) if header & HAS_TRY else [],
+                     self._ranges(states, entry), tuple(sorted(parts)))
         starts = [rva for rva, _state in info.states]
         if not (starts or info.actions) or not all(_inside(spans, rva) for rva in starts) \
                 or not all(low < high for low, high in zip(starts, starts[1:], strict=False)):
@@ -306,7 +312,7 @@ class CxxTables:
             states[begin] = number
         return out
 
-    def _tries(self, rva: int, spans: Sequence[tuple[int, int]], entry: int) -> list[_Try]:
+    def _tries(self, rva: int, spans: Sequence[tuple[int, int]], entry: int, parts: set[int]) -> list[_Try]:
         count, data, at = self._numbers(rva, 10)
         out = []
         for _ in range(count):
@@ -314,6 +320,7 @@ class CxxTables:
             high, at = _number(data, at)
             last, at = _number(data, at)
             catches, at = _address(data, at)
+            parts.add(catches)
             out.append(_Try(low, high, last, self._catches(catches, spans, entry)))
         return out
 

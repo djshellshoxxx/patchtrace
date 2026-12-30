@@ -164,16 +164,17 @@ Place = Mapping[str, int]
 class Image:
     """One build. `tables` gives the table of each function by name from the places of all functions and
     types; `shift` and `data_shift` move the code and the data, as a rebuild with other neighbours does.
-    `extra` adds or replaces functions, `code` adds bytes that no function holds, `tail` more handler data
-    behind the address of the table, `after` bytes at the end of a function that are not in its analysed body,
-    and `hidden` functions are missing from the IR."""
+    `extra` adds or replaces functions, `code` adds bytes that no function holds, `tail` more data
+    behind those of a handler, `after` bytes at the end of a function that are not in its analysed body,
+    and `hidden` functions are missing from the IR. `directories` adds data directories by number."""
 
     def __init__(self, tmp_path, label: str, tables: Callable[[Place], Mapping[str, Table | bytes]], *,
                  form: int = 3, types: Mapping[str, bytes] | None = None, shift: int = 0, data_shift: int = 0,
                  stamp: int = 0, extra: Mapping[str, list] | None = None,
                  code: Mapping[str, Callable[[Place], bytes]] | None = None,
                  tail: Mapping[str, bytes] | None = None, after: Mapping[str, bytes] | None = None,
-                 hidden: tuple[str, ...] = ()) -> None:
+                 hidden: tuple[str, ...] = (),
+                 directories: Mapping[int, tuple[int, int]] | None = None) -> None:
         types = {'int': b'.H'} if types is None else dict(types)
         bodies = {**BODIES, **(extra or {})}
         self.at: dict[str, int] = {'handler': TEXT + 0x7f0, 'cookie': DATA_RVA + data_shift,
@@ -211,10 +212,10 @@ class Image:
                     written[key] = data_at
                     data[data_at - DATA_RVA:data_at - DATA_RVA + len(content)] = content
                     data_at += len(content) + (-len(content) % 4 if form == 3 else 0)
-                table = struct.pack('<I', written[key]) + (tail or {}).get(name, b'')
+                table = struct.pack('<I', written[key])
             unwind = bytes([1 | (3 << 3 if table is not None else 0), 4, 1, 0]) + CODES + b'\0\0'
             if table is not None:
-                unwind += struct.pack('<I', self.at['handler']) + table
+                unwind += struct.pack('<I', self.at['handler']) + table + (tail or {}).get(name, b'')
             end = self.at[name] + len(pieces[name])
             pdata += struct.pack('<III', self.at[name], end, XDATA + len(xdata))
             xdata += unwind + bytes(-len(unwind) % 4)
@@ -222,7 +223,7 @@ class Image:
         path.write_bytes(build_pe(PeSpec(kind='dll', image_base=BASE, timestamp=stamp, sections=[
             SectionSpec('.text', bytes(text), CODE), SectionSpec('.xdata', xdata, RDATA),
             SectionSpec('.pdata', pdata, RDATA), SectionSpec('.data', bytes(data), DATA)],
-            extra_directories={3: (PDATA, len(pdata))})))
+            extra_directories={3: (PDATA, len(pdata)), **(directories or {})})))
         self.path = path
         work = tmp_path / label
         (work / 'ir').mkdir(parents=True)
