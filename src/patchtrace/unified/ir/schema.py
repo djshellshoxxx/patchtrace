@@ -36,8 +36,10 @@ NORM_VERSION = 'norm/1'
 #    those that were read, are named as not read; revision 7 kept only the address of the handler. The
 #    document can have 16 KiB instead of 4. A trap to which a C++ handler returns counts as code. The document
 #    lists the .pdata parts of a function that has several.
-# 10 (2026-12-30): the document lists the .pdata part of every function, also a single one: the extent that the
-#    analysed body does not show. 9 is the revision of a change that was made at the same time.
+# 9 (2026-12-30): `bb.succ` holds the cases of a jump table in table order, read from the image (RM4-1), and
+#    how many of them are certain. A `switch` whose table was not read is recorded as such.
+# 10 (2026-12-30): the `eh` document lists the .pdata part of every function, also a single one: the extent that
+#    the analysed body does not show.
 INGEST_REVISION = 10
 INS_VERSION = 'ins/1'
 DB_NAME = 'ir.sqlite3'

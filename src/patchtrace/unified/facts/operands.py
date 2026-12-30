@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from ..contracts import Delta
-from ..ir.features import F_CALL, F_NOP
+from ..ir.features import F_CALL, F_COMPUTED, F_COND, F_JUMP, F_NOP
 from ..ir.ins import Insn, Op
 from ..ir.operands import VK_ADDRESS, VK_MEMORY, VK_REGISTER, VK_SCALAR, VK_STACK
 from ..ir.records import MAX_TEXT
@@ -75,9 +75,9 @@ class OperandResult:
     cons: Consistency = field(default_factory=Consistency)
 
 
-def short(text: object) -> str:
+def short(text: object, limit: int = TEXT_LIMIT) -> str:
     from ...secondary.evidence_view import sanitize_text
-    return sanitize_text(text, TEXT_LIMIT)
+    return sanitize_text(text, limit)
 
 
 def is_frame_alloc(insn: Insn) -> bool:
@@ -177,15 +177,33 @@ def _shape(text: str) -> str | None:
 
 def _compare_operands(old: FnView, new: FnView, i: int, j: int, align: Alignment, targets: TargetMap,
                       voter: Voter | None, out: OperandResult) -> None:
-    before = len(out.deltas)
+    before, mapped = len(out.deltas), out.cons.mapped
     _compare_operand_values(old, new, i, j, align, targets, voter, out)
     x, y = old.insns[i], new.insns[j]
-    if len(out.deltas) == before and x.mnem == y.mnem and x.raw != y.raw:
+    if len(out.deltas) != before or x.mnem != y.mnem:
+        return
+    if x.raw != y.raw:
         # The operand facts carry no SIB scale and no access size: equal facts over differing bytes and a differing
         # listing shape (`*0x4` -> `*0x8`, `dword ptr` -> `qword ptr`) is a change no operand class describes.
         shape_old, shape_new = _shape(old.text(i)), _shape(new.text(j))
         if shape_old is not None and shape_new is not None and shape_old != shape_new:
             out.deltas.append(_delta('unknown', old, new, i, j))
+            return
+    if len(x.raw) != len(y.raw) and _is_direct(x) and _is_direct(y) and out.cons.mapped > mapped:
+        out.deltas.append(length_delta(old, new, i, j))
+
+
+def length_delta(old: FnView, new: FnView, i: int, j: int) -> tuple[Delta, DeltaInfo]:
+    """A direct jump or call to the same target in an encoding of another length."""
+    texts = [f'{short(view.text(k), TEXT_LIMIT - 16)} ({len(view.insns[k].raw)} bytes)'
+             for view, k in ((old, i), (new, j))]
+    return Delta(cls='layout-only', channel='C1', older_rva=old.insns[i].rva, newer_rva=new.insns[j].rva,
+                 old=texts[0], new=texts[1]), DeltaInfo()
+
+
+def _is_direct(insn: Insn) -> bool:
+    """A call or a jump with its target in the instruction."""
+    return bool(insn.flags & (F_CALL | F_JUMP | F_COND)) and not insn.flags & F_COMPUTED
 
 
 def _compare_operand_values(old: FnView, new: FnView, i: int, j: int, align: Alignment, targets: TargetMap,

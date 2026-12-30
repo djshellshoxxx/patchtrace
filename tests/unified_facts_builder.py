@@ -112,6 +112,10 @@ def e_sub_ri(rva, r, reg, value, wide=False):
     return _group1(rva, r, 0xE8, 'SUB', reg, value, wide)
 
 
+def e_and_ri(rva, r, reg, value, wide=False):
+    return _group1(rva, r, 0xE0, 'AND', reg, value, wide)
+
+
 def _rsp_adjust(rva, r, modrm, mnem, value):
     raw = bytes((0x48, 0x83, modrm)) + struct.pack('<b', value)
     return _insn(raw, 'f8fff800', [[OPT_REG, '00000700', [['reg', 'RSP']], []],
@@ -153,7 +157,8 @@ def e_ret(rva, r):
 
 def _branch_op(target: int, flow: str, length: int) -> list:
     ref = [[flow, f'rva:{target}']]
-    return [[OPT_ADDR_CODE, '00' * (length - 1) + 'ff' if length == 2 else '00ffffffff', [['addr', target]], ref]]
+    field = 1 if length == 2 else 4
+    return [[OPT_ADDR_CODE, '00' * (length - field) + 'ff' * field, [['addr', target]], ref]]
 
 
 def e_jcc(rva, r, cc, label):
@@ -166,6 +171,21 @@ def e_jmp(rva, r, label):
     target = r(label)
     raw = bytes((0xEB, (target - (rva + 2)) & 0xFF))
     return _insn(raw, 'ff00', _branch_op(target, UNCOND, 2), 'JMP', UNCOND, f'JMP {_va(target)}', branch=target)
+
+
+def e_jmp_near(rva, r, label):
+    """JMP rel32 inside the function: what a compiler writes when the target is more than 127 bytes away."""
+    target = r(label)
+    raw = b'\xe9' + _rel32(target, rva + 5)
+    return _insn(raw, 'ff00000000', _branch_op(target, UNCOND, 5), 'JMP', UNCOND, f'JMP {_va(target)}',
+                 branch=target)
+
+
+def e_jcc_near(rva, r, cc, label):
+    target = r(label)
+    raw = bytes((0x0F, 0x80 + CC[cc])) + _rel32(target, rva + 6)
+    return _insn(raw, 'ffff00000000', _branch_op(target, COND, 6), f'J{cc}', COND, f'J{cc} {_va(target)}',
+                 branch=target)
 
 
 def e_call(rva, r, name):
@@ -274,14 +294,110 @@ def e_store_s64(rva, r, disp, reg):
                  f'MOV qword ptr [RSP + 0x{disp:x}],{reg}')
 
 
-def e_load_tab(rva, r, reg, base, index, table):
+def _refs(refs: tuple) -> list:
+    """((kind, rva), ...) as the references of an operand."""
+    return [[kind, f'rva:{rva}'] for kind, rva in refs]
+
+
+def e_load_tab(rva, r, reg, base, index, table, refs=None):
     """MOV reg32, dword ptr [base64 + index64*4 + table_rva]: an RVA-form table operand (SIB + disp32 = table RVA)."""
     target = r(table)
+    refs = (('DATA', target),) if refs is None else refs
     raw = bytes((0x8B, 0x84 | R32[reg] << 3, 0x80 | R64[index] << 3 | R64[base])) + _dword(target)
     return _insn(raw, 'ffc70000000000', [[OPT_REG, '00380000000000', [['reg', reg]], []],
-                                         [OPT_ADDR_DYN, '0000ffffffffff', [['reg', base], ['reg', index], ['scalar', 4]],
-                                          [['DATA', f'rva:{target}']]]],
+                                         [OPT_ADDR_DYN, '0000ffffffffff',
+                                          [['reg', base], ['reg', index], ['scalar', 4], ['scalar', target]],
+                                          _refs(refs)]],
                  'MOV', FALL, f'MOV {reg},dword ptr [{base} + {index}*0x4 + {_va(target)}]', data=target)
+
+
+def e_load_rel(rva, r, reg, base, index, scale=4, refs=()):
+    """MOVSXD reg64, dword ptr [base64 + index64*4]: the offset of a case from its table (GCC, LLVM)."""
+    raw = bytes((0x48, 0x63, 0x04 | R64[reg] << 3, scale.bit_length() - 1 << 6 | R64[index] << 3 | R64[base]))
+    return _insn(raw, 'f8ffc700', [
+        [OPT_REG, '00003800', [['reg', reg]], []],
+        [OPT_DYN, '000000ff', [['reg', base], ['reg', index], ['scalar', scale]], _refs(refs)]],
+                 'MOVSXD', FALL, f'MOVSXD {reg},dword ptr [{base} + {index}*0x{scale:x}]')
+
+
+def e_load_byte_tab(rva, r, reg, base, index, table, refs=()):
+    """MOVZX reg32, byte ptr [base64 + index64 + table_rva]: the byte table of a two-level switch (MSVC),
+    without a reference."""
+    target = r(table)
+    raw = bytes((0x0F, 0xB6, 0x84 | R32[reg] << 3, R64[index] << 3 | R64[base])) + _dword(target)
+    return _insn(raw, 'ffffc70000000000', [
+        [OPT_REG, '0000380000000000', [['reg', reg]], []],
+        [OPT_DYN, '000000ffffffffff', [['reg', base], ['reg', index], ['scalar', 1], ['scalar', target]],
+         _refs(refs)]],
+        'MOVZX', FALL, f'MOVZX {reg},byte ptr [{base} + {index}*0x1 + 0x{target:x}]')
+
+
+def e_cmov64(rva, r, cc, dst, src):
+    raw = bytes((0x48, 0x0F, 0x40 + CC[cc], 0xC0 | R64[dst] << 3 | R64[src]))
+    return _insn(raw, 'f8ffffc0', [[OPT_REG, '00000038', [['reg', dst]], []], [OPT_REG, '00000007', [['reg', src]], []]],
+                 f'CMOV{cc}', FALL, f'CMOV{cc} {dst},{src}')
+
+
+def e_add_rr64(rva, r, dst, src):
+    raw = bytes((0x48, 0x01, 0xC0 | R64[src] << 3 | R64[dst]))
+    return _insn(raw, 'f8ffc0', [[OPT_REG, '000007', [['reg', dst]], []],
+                                 [OPT_REG, '000038', [['reg', src]], []]], 'ADD', FALL, f'ADD {dst},{src}')
+
+
+def e_sub_rr64(rva, r, dst, src):
+    raw = bytes((0x48, 0x29, 0xC0 | R64[src] << 3 | R64[dst]))
+    return _insn(raw, 'f8ffc0', [[OPT_REG, '000007', [['reg', dst]], []],
+                                 [OPT_REG, '000038', [['reg', src]], []]], 'SUB', FALL, f'SUB {dst},{src}')
+
+
+def e_add_ri64(rva, r, reg, value):
+    raw = bytes((0x48, 0x83, 0xC0 | R64[reg])) + struct.pack('<b', value)
+    return _insn(raw, 'f8fff800', [[OPT_REG, '00000700', [['reg', reg]], []],
+                                   [OPT_SCALAR, '000000ff', [['scalar', value]], []]], 'ADD', FALL,
+                 f'ADD {reg},0x{value:x}')
+
+
+def e_shl_ri64(rva, r, reg, count):
+    return _insn(bytes((0x48, 0xC1, 0xE0 | R64[reg], count)), 'f8fff800',
+                 [[OPT_REG, '00000700', [['reg', reg]], []],
+                  [OPT_SCALAR, '000000ff', [['scalar', count]], []]],
+                 'SHL', FALL, f'SHL {reg},0x{count:x}')
+
+
+def e_lea_x(rva, r, reg, base, index, scale):
+    """LEA reg64, [base64 + index64*scale]"""
+    raw = bytes((0x48, 0x8D, 0x04 | R64[reg] << 3, scale.bit_length() - 1 << 6 | R64[index] << 3 | R64[base]))
+    return _insn(raw, 'f8ffc700', [
+        [OPT_REG, '00003800', [['reg', reg]], []],
+        [OPT_DYN, '000000ff', [['reg', base], ['reg', index], ['scalar', scale]], []]],
+                 'LEA', FALL, f'LEA {reg},[{base} + {index}*0x{scale:x}]')
+
+
+def e_load_m64(rva, r, reg, base, disp):
+    """MOV reg64, qword ptr [base64 + disp8]"""
+    raw = bytes((0x48, 0x8B, 0x40 | R64[reg] << 3 | R64[base])) + struct.pack('<b', disp)
+    return _insn(raw, 'f8ffc000', [[OPT_REG, '00003800', [['reg', reg]], []],
+                                   [OPT_DYN, '000007ff', [['reg', base], ['scalar', disp]], []]], 'MOV', FALL,
+                 f'MOV {reg},qword ptr [{base} + 0x{disp:x}]')
+
+
+def e_switch_ptr(rva, r, base, labels, disp=0):
+    """JMP qword ptr [base64 + disp8]: the code computed the address of the entry before."""
+    raw = bytes((0xFF, (0x60 if disp else 0x20) | R64[base])) + (struct.pack('<b', disp) if disp else b'')
+    objs = [['reg', base], *([['scalar', disp]] if disp else [])]
+    return _insn(raw, 'fff800' if disp else 'fff8', [[OPT_DYN, '0007ff' if disp else '0007', objs, []]],
+                 'JMP', COMPUTED_JUMP, f'JMP qword ptr [{base}]', switch=[r(label) for label in labels],
+                 terminal=True)
+
+
+def e_switch_mem(rva, r, base, index, labels, refs=(), disp=0, scale=8):
+    """JMP qword ptr [base64 + index64*scale + disp8]: a table of absolute addresses."""
+    sib = scale.bit_length() - 1 << 6 | R64[index] << 3 | R64[base]
+    raw = bytes((0xFF, 0x64 if disp else 0x24, sib)) + (struct.pack('<b', disp) if disp else b'')
+    objs = [['reg', base], ['reg', index], ['scalar', scale], *([['scalar', disp]] if disp else [])]
+    return _insn(raw, 'ffff0000' if disp else 'ffff00', [[OPT_DYN, '0000ffff' if disp else '0000ff', objs, _refs(refs)]],
+                 'JMP', COMPUTED_JUMP, f'JMP qword ptr [{base} + {index}*0x{scale:x}]',
+                 switch=[r(label) for label in labels], terminal=True)
 
 
 def e_setcc(rva, r, cc, reg8):
@@ -332,12 +448,17 @@ def e_lea_m(rva, r, reg, base, disp):
 
 ENCODERS = {
     'mov_rr': e_mov_rr, 'mov_ri': e_mov_ri, 'cmp_ri': e_cmp_ri, 'add_ri': e_add_ri, 'sub_ri': e_sub_ri,
+    'and_ri': e_and_ri,
     'sub_rsp': e_sub_rsp, 'add_rsp': e_add_rsp, 'test_rr': e_test_rr, 'xor_rr': e_xor_rr, 'nop': e_nop,
-    'int3': e_int3, 'ret': e_ret, 'jcc': e_jcc, 'jmp': e_jmp, 'call': e_call, 'tail_call': e_tail_call,
+    'int3': e_int3, 'ret': e_ret, 'jcc': e_jcc, 'jcc_near': e_jcc_near, 'jmp': e_jmp, 'jmp_near': e_jmp_near,
+    'call': e_call, 'tail_call': e_tail_call,
     'call_iat': e_call_iat, 'jmp_iat': e_jmp_iat, 'call_reg': e_call_reg, 'switch_jmp': e_switch_jmp,
     'load_g': e_load_g, 'store_g': e_store_g, 'lea_g': e_lea_g, 'load_m': e_load_m, 'store_m': e_store_m,
     'load_s': e_load_s, 'store_s': e_store_s, 'load_s64': e_load_s64, 'store_s64': e_store_s64, 'load_tab': e_load_tab, 'setcc': e_setcc, 'cmov': e_cmov,
     'push': e_push, 'pop': e_pop, 'inc': e_inc, 'mov_rr64': e_mov_rr64, 'lea_rsp': e_lea_rsp, 'lea_m': e_lea_m,
+    'load_rel': e_load_rel, 'load_byte_tab': e_load_byte_tab, 'add_rr64': e_add_rr64, 'cmov64': e_cmov64,
+    'switch_mem': e_switch_mem, 'switch_ptr': e_switch_ptr, 'shl_ri64': e_shl_ri64, 'lea_x': e_lea_x,
+    'load_m64': e_load_m64, 'sub_rr64': e_sub_rr64, 'add_ri64': e_add_ri64,
 }
 
 
@@ -419,6 +540,7 @@ def function(rva: int, items: list, *, name: str = 'f', sym: dict[str, int] | No
     instructions, _labels = assemble(rva, items, sym or {})
     raw = b''.join(i['raw'] for i in instructions)
     insns, calls, strings, offset = [], [], [], 0
+    own = {insn['rva'] for insn in instructions}
     for insn in instructions:
         length = len(insn['raw'])
         insns.append([offset, length, insn['mnem'], insn['imask'], insn['ops'], insn['flow']])
@@ -426,6 +548,8 @@ def function(rva: int, items: list, *, name: str = 'f', sym: dict[str, int] | No
         if 'call' in insn:
             target, key, ckind = insn['call']
             calls.append([insn['rva'], target, key, ckind])
+        calls += [[insn['rva'], target, None, 'jump'] for target in dict.fromkeys(insn.get('switch', ()))
+                  if target not in own]
         if insn.get('string') is not None:
             text = insn['string']
             strings.append([insn['rva'], hashlib.sha256(text.encode('utf-8')).hexdigest(), len(text), text[:64]])

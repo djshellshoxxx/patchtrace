@@ -211,6 +211,8 @@ _UNCOVERED_TEXT = {
                          'the same code and data in both builds.',
     'uncovered-differs': 'They differ between the builds.',
     'uncovered-unread': 'They could not be read in full, so they were not compared.'}
+_SWITCH_TEXT = ('This function has an indirect jump, such as a switch, whose targets could not all be '
+                'compared. It may lead to other code in the newer build.')
 
 
 # Why it is unknown whether the exception data are equal, in the order of `facts.eh.REASONS`.
@@ -261,9 +263,15 @@ def _uncovered_limitation(facts: ChangeFacts) -> str | None:
     return text
 
 
+def _switch_limitation(facts: ChangeFacts) -> str | None:
+    """The cases of a `switch` that could not all be compared."""
+    return _SWITCH_TEXT if 'switch-not-compared' in facts.limits_hit else None
+
+
 def row_limitations(facts: ChangeFacts | None) -> list[str]:
     """What the facts of one row do not cover, as sentences (05 s2.5)."""
-    return [text for text in (_uncovered_limitation(facts), _eh_limitation(facts)) if text] if facts else []
+    said = (_uncovered_limitation, _switch_limitation, _eh_limitation)
+    return [text for text in (say(facts) for say in said) if text] if facts else []
 
 
 MANUAL_GROUP = 'manual-group:'      # the arbiter's hints on the rows an analyst claim decides (02 s10 item 5)

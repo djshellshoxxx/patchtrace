@@ -15,6 +15,7 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import chain
+from operator import itemgetter
 
 from ...artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
 from ...pe_overview import inspect_pe
@@ -98,13 +99,15 @@ class Uncovered:
     `imports` is the digest of the imports whose slots the bytes refer to, None when they refer to none that
     is known. `at` is the digest of where in the function the bytes lie. `calls` are the (offset from the
     function entry, target RVA) of the direct calls and jumps out of the function, None when the bytes may use
-    another address outside it."""
+    another address outside it. `spans` are the (offset from the function entry, its end) of the bytes in a
+    function with a jump table, whose cases can lead there: None in another one, or for too many."""
     size: int
     digest: str | None      # None: the bytes could not be read
     raw: str | None = None
     imports: str | None = None
     at: str | None = None
     calls: list[tuple[int, int]] | None = None
+    spans: list[tuple[int, int]] | None = None
 
 
 def _coalesce(pairs: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -225,8 +228,10 @@ class PeTables:
     slot_loader: Callable[[], Mapping[int, str]] | None = None      # RVA of an import slot -> `<dll>!<name>`
     pad_loader: Callable[[Primary], Sequence[int]] | None = None    # where the tables of a function lead
     handler_loader: Callable[[Primary], Sequence[tuple[int, bytes]] | None] | None = None  # code that returns
+    prefix_loader: Callable[[int, int], bytes] | None = None    # `code_loader`: what the file has of them
     _slots: Mapping[int, str] | None = field(default=None, init=False, repr=False)
     _starts: list[int] = field(default_factory=list, init=False, repr=False)
+    _spans: dict[int, list[tuple[int, int]]] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.sections = tuple(sorted(self.sections, key=lambda section: section.start))
@@ -246,6 +251,16 @@ class PeTables:
         """Whether code can lie at `rva`, None when no section holds it."""
         section = self.section_of(rva)
         return None if section is None else section.executable
+
+    def in_range_of(self, entry: int, rva: int) -> bool:
+        """Whether `rva` lies in the .pdata range of the function at `entry`."""
+        spans = self._spans.get(entry)
+        if spans is None:
+            primary = self.primaries.get(entry)
+            spans = [] if primary is None else _coalesce([(primary.begin, primary.end), *primary.chunks])
+            self._spans[entry] = spans
+        place = bisect_right(spans, rva, key=itemgetter(0)) - 1
+        return place >= 0 and rva < spans[place][1]
 
     def reloc_in(self, low: int, high: int) -> bool:
         return _any_in(self.relocs, low, high)
@@ -300,6 +315,7 @@ class PeTables:
         size, readable, has_entries, raw, relative = 0, True, False, hashlib.sha256(), hashlib.sha256()
         imports, places, has_imports = hashlib.sha256(), hashlib.sha256(), False
         calls: list[tuple[int, int]] | None = []
+        spans: list[tuple[int, int]] = []
         for number, ((low, high, data), entries) in enumerate(zip(gaps, tables, strict=True)):
             if entries is None:
                 continue                    # filler
@@ -309,6 +325,7 @@ class PeTables:
                 continue
             has_entries = has_entries or bool(entries)
             places.update(struct.pack('<q', low - entry))
+            spans.append((low - entry, high - entry))
             for start, stop in _between(entries, data):
                 code, rva = data[start:stop], low + start               # no instruction reaches into a table
                 for offset, name in _slot_references(code, rva, self.import_slots()):
@@ -324,9 +341,10 @@ class PeTables:
             return Uncovered(size, None) if size else None
         plain = raw.hexdigest()[:32]
         used, at = imports.hexdigest()[:32] if has_imports else None, places.hexdigest()[:32]
+        kept = spans if jump_targets and len(spans) <= MAX_OUTWARD_CALLS else None
         if has_entries:
-            return Uncovered(size, relative.hexdigest()[:32], plain, used, at, calls)
-        return Uncovered(size, plain, None, used, at, calls)
+            return Uncovered(size, relative.hexdigest()[:32], plain, used, at, calls, kept)
+        return Uncovered(size, plain, None, used, at, calls, kept)
 
     def _tables_of(self, primary: Primary, gaps: Sequence[tuple[int, int, bytes | None]],
                    table_reads: frozenset[int], jump_targets: frozenset[int]) -> list[list[int] | None]:
@@ -834,6 +852,7 @@ def read_pe_tables(reader: VerifiedArtifactReader) -> PeTables:
     sections = _parse_sections(overview)
     tables = PeTables(image_base=overview.image_base, size_of_image=overview.size_of_image, sections=sections)
     rva_reader = _Rva(reader, overview.section_map())
+    tables.prefix_loader = rva_reader.read_prefix
     entries = _read_runtime_functions(rva_reader, overview.directory('Exception'), sections, tables)
     if entries:
         _resolve_chains(rva_reader, entries, tables)

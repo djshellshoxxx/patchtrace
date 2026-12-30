@@ -18,10 +18,10 @@ from ..contracts import Delta
 from ..ir import schema
 from ..ir.reader import IrReader
 from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
-from . import severity
+from . import SWITCH_NOT_COMPARED, severity
 from .align import align
-from .datamap import MAPPED, Section, TargetMap, Voter
-from .eh import eh_evidence, uncovered_state
+from .datamap import MAPPED, UNMAPPED, Section, TargetMap, Voter
+from .eh import eh_evidence, uncovered_spans, uncovered_state
 from .fnview import FnView, load_view
 from .layout import compare_cfg, positional_cfg_equal
 from .operands import CallTarget, Consistency, DeltaInfo, operand_deltas, short
@@ -305,6 +305,16 @@ class IrFacts:
         index = bisect_right(spans, offset, key=lambda span: span[0]) - 1
         return index >= 0 and offset < spans[index][1]
 
+    def _destination(self, t: int, u: int, voter: Voter, equal: Sequence[tuple[int, int]] = ()) -> str:
+        """The state (05 s2.7) of two places outside the functions, which need not be function entries.
+        `equal`: the (offset, its end) of the bytes that both functions hold outside their bodies, when these
+        are proved equal."""
+        offset = t - voter[0]
+        if offset == u - voter[1] and any(low <= offset < high for low, high in equal):
+            return MAPPED
+        state = self.targets.function_state(t, u, voter)
+        return MAPPED if state == UNMAPPED and self._same_destination(t, u, voter) else state
+
     def _equal_spans(self, f: int, g: int) -> list[tuple[int, int]]:
         """(begin, end) offsets of the blocks when both functions hold the same bytes at the same offsets, else none."""
         older, newer = self.sides.older, self.sides.newer
@@ -344,7 +354,9 @@ class IrFacts:
         self.budget.tick(len(old.insns) + len(new.insns))
         alignment = align(old, new, limits=self.limits, budget=self.budget)
         operands = operand_deltas(old, new, alignment, self.targets, voter)
-        cfg = compare_cfg(old, new, alignment, self.targets, voter)
+        equal = uncovered_spans(table_old.eh[fo]) if uncovered == 'equal' else ()
+        cfg = compare_cfg(old, new, alignment, self.targets, voter,
+                          lambda t, u: self._destination(t, u, voter, equal))
         cons = Consistency(*(a + b for a, b in zip(operands.cons.as_tuple(), cfg.cons.as_tuple(), strict=True)))
         deltas = [*operands.deltas, *cfg.deltas]
         only_old, only_new = callee_leftovers(old, new, self.targets, voter, self.budget)
@@ -353,6 +365,8 @@ class IrFacts:
         deltas += _call_deltas(old, new, only_old, only_new, _explained_calls(deltas))
         residue = _constant_residue(old, new, deltas)
         deltas += residue
+        if not deltas and not cfg.layout_ok:        # else the row says nothing about why the code differs
+            deltas += cfg.resized[:self.limits.l28_deltas_per_pair]
         states['C2'] = 'differs' if any(d.channel == 'C2' for d, _ in deltas) else 'equal'
         states['C3'] = _cfg_filter(old, new, table_old, table_new, fo, fn)
         states['C5'] = _constants_equal(old, new)
@@ -360,7 +374,7 @@ class IrFacts:
         eh, eh_reasons = eh_evidence(old, new, self.targets, voter, unreadable=any(self.unreadable),
                                      same_body=same_body)
         limits_hit = (*(('align-cap',) if alignment.capped else ()), *sorted(self.targets.limits_hit),
-                      *uncovered_slugs, *eh_reasons)
+                      *uncovered_slugs, *(() if cfg.switches_ok else (SWITCH_NOT_COMPARED,)), *eh_reasons)
         counts_differ = any(table_old.get(c, fo) != table_new.get(c, fn) for c in ('n_bb', 'n_edge'))
         return IrPair(states, tuple(deltas), cons.as_tuple(), eh, positional_cfg_equal(old, new), cfg.layout_ok,
                       unlocated, (tuple(only_old), tuple(only_new)), limits_hit, flags, counts_differ,
