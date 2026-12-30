@@ -1,7 +1,8 @@
-"""SPEC-31 05 s2.7/s7, *names decide*: look-alikes that differ only in the import that they call. The switched call
-itself makes the target map refute their pairs, because they also read a global, but what they name still says which is
-which: the caller that was switched shows it, and nobody else does. When the wrappers themselves may have been edited,
-their callers say nothing.
+"""SPEC-31 05 s2.7/s7, *names decide*: look-alikes that differ only in the import or the function that they
+call, or in the string that they use. The switched call itself makes the target map refute their pairs,
+because they also read a global, but what they refer to still says which is which: the caller that was
+switched shows it, and nobody else does. When the wrappers themselves may have been edited, their callers say
+nothing.
 Hand-assembled x86-64 through the real pipeline in both directions; synthetic, never live evidence."""
 from __future__ import annotations
 
@@ -26,26 +27,47 @@ from patchtrace.unified.pipeline import UnifiedOptions  # noqa: E402
 CODE, DATA, STEP = 0x1600, 0x1c00, 0x40
 KEYS = {name: f'user32.dll!{name}' for name in ('Copy', 'Name', 'Text', 'Real', 'Edited', 'Plain')}
 MOVED = 0x40
+HELPERS, NAMED_BY = 0x1900, ('import', 'function', 'stub')
 
 
-def wrapper(rva, key):
-    """It reads the global that all of them share and calls one import. `Plain` is called by other code."""
-    sym = {'ready': DATA, 'slot': 0x1f00 + 8 * sorted(KEYS).index(key)}
-    return function(rva, [*([('inc', 'ECX')] if key == 'Plain' else ()), ('load_g', 'EAX', 'ready'), ('test_rr', 'EAX', 'EAX'), ('jcc', 'Z', 'end'),
-                          ('mov_rr', 'ECX', 'EDX'), ('call_iat', 'slot', KEYS[key]), ('label', 'end'), ('ret',)],
+def helpers(by, code):
+    """What the wrappers call apart from an import: functions with different code, or jumps to the imports."""
+    sym, out = {'ready': DATA}, []
+    for i, key in enumerate(sorted(KEYS)):
+        at, slot = HELPERS + code + 0x20 * i, 0x1f00 + 8 * i
+        body = [('mov_ri', 'EAX', 9 + i), *[('inc', 'EAX')] * (5 + i), ('ret',)]
+        sym |= {f'slot_{key}': slot, f'help_{key}': at}
+        if by == 'stub':
+            out.append(function(at, [('jmp_iat', slot, KEYS[key])], name=key, kind='thunk',
+                                imp={'dll': 'user32.dll', 'name': key, 'ordinal': None}))
+        elif by == 'function':
+            out.append(function(at, body, name=f'FUN_{BASE + at:x}', name_src='DEFAULT'))
+    return sorted(out, key=lambda fn: fn['rva']), sym
+
+
+def wrapper(rva, key, sym, by='import'):
+    """It reads the global that all of them share and names one thing: an import or a function of the
+    program. `Plain` is called by other code."""
+    what = [('call', f'help_{key}')]
+    if by == 'import':
+        what = [('call_iat', f'slot_{key}', KEYS[key])]
+    return function(rva, [*([('inc', 'ECX')] if key == 'Plain' else ()), ('load_g', 'EAX', 'ready'),
+                          ('test_rr', 'EAX', 'EAX'), ('jcc', 'Z', 'end'),
+                          ('mov_rr', 'ECX', 'EDX'), *what, ('label', 'end'), ('ret',)],
                     name=f'FUN_{BASE + rva:x}', name_src='DEFAULT', sym=sym)
 
 
-def image(callers, wrappers, code=0):
-    """`callers`: what each of them calls, by the name of the wrapper; `wrappers`: (name, import) in address order. Two
-    more functions use the global."""
-    sym = {name: CODE + code + STEP * i for i, (name, _key) in enumerate(wrappers)} | {'ready': DATA}
+def image(callers, wrappers, code=0, by='import'):
+    """`callers`: what each of them calls, by the name of the wrapper; `wrappers`: (name, what it names) in
+    address order. Two more functions use the global."""
+    called, named = helpers(by, code)
+    sym = {name: CODE + code + STEP * i for i, (name, _key) in enumerate(wrappers)}
     out = [function(0x1000 + STEP * i, [
         ('mov_ri', 'EAX', 1), ('cmp_ri', 'ECX', 6 + i), ('jcc', 'A', 'd'), *(('call', name) for name in names),
         ('label', 'd'), ('mov_rr', 'EDX', 'EAX'), ('ret',)], name=f'load_{i}', sym=sym) for i, names in enumerate(callers)]
     for i, items in enumerate(([('store_g', 'ready', 'ECX')], [('load_g', 'EDX', 'ready'), ('inc', 'EDX')])):
-        out.append(function(0x1500 + STEP * i, [*items, ('ret',)], name=f'uses_{i}', sym=sym))
-    return [*out, *(wrapper(sym[name], key) for name, key in wrappers)], sym
+        out.append(function(0x1500 + STEP * i, [*items, ('ret',)], name=f'uses_{i}', sym=named))
+    return [*out, *(wrapper(sym[name], key, named, by) for name, key in wrappers), *called], sym
 
 
 @pytest.fixture
@@ -79,7 +101,7 @@ def said(tmp_path, monkeypatch):
                     calls.append((d.cls, *(at if at is None else side.get(at) for side, at in zip(names, texts, strict=True))))
                 assert bool(calls) == (dict(found.channels)['C4'] == 'differs') and (not calls or not found.proof)
                 callers.append(sorted(calls, key=repr))
-        return callers, {names[0][o]: names[1][r.newer[0].rva] for o, r in rows.items() if names[0].get(o, 'ready') != 'ready'}
+        return callers, {names[0][o]: names[1][r.newer[0].rva] for o, r in rows.items() if o in names[0]}
 
     def run(old, new):
         there, pairs = compare('there', old, new)
@@ -91,19 +113,22 @@ def said(tmp_path, monkeypatch):
 
 
 TWO = [('text', 'Text'), ('name', 'Name')]
+KINDS = [('import', 0), ('import', MOVED), ('function', MOVED)]
 FOUR = [('text', 'Text'), ('name', 'Name'), ('copy', 'Copy'), ('real', 'Real')]
 PLAIN = ('plain', 'Plain')
 
 
-@pytest.mark.parametrize('code', [0, MOVED])
-@pytest.mark.parametrize('callers, switched', [
-    ([['text'], ['text'], ['name']], [1]),
-    ([['text']], [0]),
-    ([['text'], ['text'], ['text']], [0, 1, 2]),
-], ids=['one-of-three', 'the-only-caller', 'every-caller'])
-def test_a_call_that_was_switched_to_the_other_wrapper_is_shown(said, callers, switched, code):
+SWITCHED = {'one-of-three': ([['text'], ['text'], ['name']], [1]), 'the-only-caller': ([['text']], [0]),
+            'every-caller': ([['text'], ['text'], ['text']], [0, 1, 2])}
+WAYS = [('import', 0), *((by, MOVED) for by in NAMED_BY)]
+
+
+@pytest.mark.parametrize('by, code, case', [
+    (by, code, case) for by, code in WAYS for case in SWITCHED])
+def test_a_call_that_was_switched_to_the_other_wrapper_is_shown(said, case, code, by):
+    callers, switched = SWITCHED[case]
     after = [['name'] if i in switched else names for i, names in enumerate(callers)]
-    found, pairs = said(image(callers, TWO), image(after, TWO, code))
+    found, pairs = said(image(callers, TWO, by=by), image(after, TWO, code, by))
     assert pairs == {'text': 'text', 'name': 'name'}
     assert found == [[('callee', 'text', 'name')] if i in switched else [] for i in range(len(callers))]
 
@@ -137,27 +162,28 @@ def test_a_wrapper_that_is_still_called_is_not_called_removed(said, kept):
     ([['text'], ['name']], 0, True),
     ([['text'], ['copy']], 0, False),
 ], ids=['both-are-called-by-others', 'the-older-one-is', 'the-newer-one-is', 'neither-is'])
-def test_the_other_callers_decide_when_the_wrappers_changed_places(said, callers, switched, shown):
+@pytest.mark.parametrize('by', ['import', 'function'])
+def test_the_other_callers_decide_when_the_wrappers_changed_places(said, callers, switched, shown, by):
     """The compiler may order functions anew. Then only the other callers tell a switched call from wrappers that
     exchanged their imports, and without them nothing is said."""
     after = [['name'] if i == switched else names for i, names in enumerate(callers)]
-    found, _pairs = said(image(callers, FOUR[:3]), image(after, FOUR[2::-1], MOVED))
+    found, _pairs = said(image(callers, FOUR[:3], by=by), image(after, FOUR[2::-1], MOVED, by))
     assert found == [[('callee', 'text', 'name')] if shown and i == switched else [] for i in range(len(callers))]
 
 
-@pytest.mark.parametrize('code', [0, MOVED])
+@pytest.mark.parametrize('by, code', KINDS)
 @pytest.mark.parametrize('wrappers', [
     [('text', 'Name'), ('name', 'Name')],
     [('text', 'Name')],
     [('text', 'Edited'), ('name', 'Name')],
     [('text', 'Name'), ('name', 'Text')],
 ], ids=['edited-like-the-other', 'the-other-one-is-gone', 'edited-to-something-new', 'exchanged'])
-def test_the_callers_of_a_wrapper_that_was_edited_say_nothing(said, wrappers, code):
+def test_the_callers_of_a_wrapper_that_was_edited_say_nothing(said, wrappers, code, by):
     """Nobody touched the callers. A wrapper that names now what the other one named is no evidence that they call
     another function."""
     callers = [['text'], ['text'], ['name'], ['name']]
     after = callers if len(wrappers) == 2 else [['text']] * 4
-    found, _pairs = said(image(callers, TWO), image(after, wrappers, code))
+    found, _pairs = said(image(callers, TWO, by=by), image(after, wrappers, code, by))
     assert found[:2] == [[], []]
     if len(wrappers) == 2:
         assert found[2:] == [[], []]
@@ -165,13 +191,14 @@ def test_the_callers_of_a_wrapper_that_was_edited_say_nothing(said, wrappers, co
 
 @pytest.mark.parametrize('keys', [('Name', 'Copy', 'Text'), ('Name', 'Copy', 'Edited'), ('Name', 'Copy')],
                          ids=['round', 'and-the-last-is-new', 'and-the-last-is-gone'])
-@pytest.mark.parametrize('code', [0, MOVED])
-def test_the_callers_say_nothing_when_each_wrapper_names_what_the_next_one_did(said, keys, code):
+@pytest.mark.parametrize('by, code', KINDS)
+def test_the_callers_say_nothing_when_each_wrapper_names_what_the_next_one_did(said, keys, code, by):
     """Nobody touched the callers of the first two. The names stand in the same order as before, but `name` stands
     where it stood among the look-alikes, so a caller of it need not have changed."""
     callers = [['text'], ['name'], ['copy' if len(keys) == 3 else 'text']]
     wrappers = [(name, key) for (name, _key), key in zip(FOUR, keys, strict=False)]
-    found, _pairs = said(image([['text'], ['name'], ['copy']], FOUR[:3]), image(callers, wrappers, code))
+    found, _pairs = said(image([['text'], ['name'], ['copy']], FOUR[:3], by=by),
+                         image(callers, wrappers, code, by))
     assert found[:2] == [[], []] and (len(keys) == 2 or not found[2])
 
 
@@ -186,34 +213,77 @@ def reader(rows):
     return out
 
 
+def named(rva, *names):
+    """A look-alike that reads a common global and refers to `names`: imports by name, functions by
+    address."""
+    return {'rva': rva, 'h1': 7, 'h0': rva, 'kind': 0, 'refs': [RefRow(0, 0, 'data', 0x9000, None), *(
+        RefRow(i, 0, 'code', name, None) if isinstance(name, int)
+        else RefRow(i, 0, 'import', None, f'k!{name}') for i, name in enumerate(names, 1))]}
+
+
+def calling(rva, *targets, h1=None, **more):
+    return {'rva': rva, 'h1': h1 or rva, 'h0': rva, 'kind': 0, **more,
+            'refs': [RefRow(i, 0, 'code', target, None) for i, target in enumerate(targets)]}
+
+
+@pytest.mark.parametrize('called, apart', [
+    ((0x7000, 0x7040), True), ((0x7080, 0x70c0), True), ((0x7100, 0x7140), False), ((0x7000, 0x7100), True),
+    ((0x7180, 0x71c0), False), ((0x7200, 0x7210), True), ((0x7220, 0x7230), False),
+], ids=['with-a-row', 'with-other-code', 'look-alikes', 'one-with-a-row', 'with-an-unproven-row',
+        'jumps-to-other-code', 'jumps-to-look-alikes'])
+def test_functions_that_the_wrappers_call_name_them_as_far_as_they_are_known(called, apart):
+    """By their matched row; without one by their code, unless they are look-alikes themselves. A row that
+    pairs look-alikes of which nothing says that they belong together is none, and a jump stands for its
+    target."""
+    helpers = [*(calling(at, h1=at) for at in (0x7000, 0x7040, 0x7080, 0x70c0)),
+               *(calling(at, h1=8) for at in (0x7100, 0x7140))]
+    helpers += [{**calling(at, h1=6), 'refs': [RefRow(0, 0, 'data', 0x9100 + at, None)]}
+                for at in (0x7180, 0x71c0)]
+    helpers += [calling(at, to, h1=9, kind=1, thunk_target=to)
+                for at, to in ((0x7200, 0x7080), (0x7210, 0x70c0), (0x7220, 0x7100), (0x7230, 0x7140))]
+    older, newer = ([named(at + 0x40 * i, name) for i, name in enumerate(called)] for at in (0x5000, 0x6000))
+    unproven = [(0x7180, 0x7180), (0x71c0, 0x71c0)]
+    pairs = [(0x1000, 0x1000), (0x7000, 0x7000), (0x7040, 0x7040), *unproven]
+    targets = TargetMap(reader([*older, *helpers, calling(0x1000, 0x5000)]),
+                        reader([*newer, *helpers, calling(0x1000, 0x6040)]), pairs,
+                        call_pairs=dict.fromkeys(unproven))
+    assert targets.names_tell_apart(0x5000, 0x6040, (0x1000, 0x1000)) == apart
+    assert not targets.names_tell_apart(0x5000, 0x6000, (0x1000, 0x1000))
+
+
 def test_names_decide_the_same_in_both_directions():
-    """A-30, p11: older against newer mirrors newer against older, whatever the functions name and wherever they
-    stand."""
+    """A-30, p11: older against newer mirrors newer against older, whatever the functions name, how many there
+    are and wherever they stand."""
     seen = set()
-    for seed in range(300):
+    helpers = [0x7000 + 0x40 * i for i in range(5)]
+    for seed in range(600):
         rng = random.Random(f'names:{seed}')
-        count = rng.randrange(2, 6)
+        choices = ['a', 'b', 'c', 'd', 'e'] if seed % 2 else ['a', 'b', *helpers]
         sides, places = [], []
         for base in (0x5000, 0x6000):
-            names = [rng.choice(('a', 'b', 'c', 'd', 'e')) for _ in range(count)]
-            rows = [{'rva': base + 0x40 * i, 'h1': 7, 'h0': base + i, 'kind': 0, 'size': 0x20, 'refs': [
-                RefRow(0, 0, 'data', 0x9000, None), RefRow(1, 0, 'import', None, f'k!{name}')]}
-                for i, name in enumerate(names)]
-            sides.append(rows)
-            places.append([row['rva'] for row in rows])
+            found = [base + 0x40 * i for i in range(rng.randrange(2, 6))]
+            jumps = {at - 0x800: at for at in found if rng.random() < 0.3}
+            wrappers = [named(at, rng.choice(choices), *(['a'] if rng.random() < 0.1 else []))
+                        for at in found]
+            leads = [calling(at, to, h1=9, kind=1, thunk_target=to) for at, to in jumps.items()]
+            called = [calling(at, h1=min(at, 0x70c0) + (base if at == 0x7080 else 0)) for at in helpers]
+            sides.append([*wrappers, *leads, *called])
+            places.append([found, [*found, *jumps]])
         callers = [0x1000 + 0x40 * i for i in range(rng.randrange(1, 6))]
         for i, rva in enumerate(callers):
-            for rows, called in zip(sides, places, strict=True):
-                rows.append({'rva': rva, 'h1': 100 + i, 'h0': 100 + i, 'kind': 0, 'size': 0x20,
-                             'refs': [RefRow(0, 0, 'code', rng.choice(called), None)]})
-        pairs = dict(zip(places[0], rng.sample(places[1], count), strict=True)) if rng.random() < 0.8 else {}
-        rows = [*pairs.items(), *((c, c) for c in callers)]
+            for rows, (_found, called) in zip(sides, places, strict=True):
+                rows.append(calling(rva, rng.choice(called), h1=100 + i))
+        some = min(len(found) for found, _called in places)
+        pairs = dict(zip(*(rng.sample(found, some) for found, _called in places), strict=True))
+        if rng.random() >= 0.8:
+            pairs = {}
+        rows = [*pairs.items(), *((c, c) for c in [*callers, 0x7000, 0x7080])]
         forward = TargetMap(reader(sides[0]), reader(sides[1]), rows, call_pairs=dict.fromkeys(pairs.items()))
         mirror = TargetMap(reader(sides[1]), reader(sides[0]), [(n, o) for o, n in rows],
                            call_pairs=dict.fromkeys((n, o) for o, n in pairs.items()))
         for voter in [None, *((c, c) for c in callers)]:
-            for t in places[0]:
-                for u in places[1]:
+            for t in places[0][0]:
+                for u in places[1][0]:
                     apart = forward.names_tell_apart(t, u, voter)
                     assert apart == mirror.names_tell_apart(u, t, voter), (seed, t, u, voter)
                     seen.add(apart)
