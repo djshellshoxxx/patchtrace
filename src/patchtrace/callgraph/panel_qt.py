@@ -144,6 +144,13 @@ class Rows:
     table: PreparedTable
 
 
+def _graph_reviews(project) -> dict[str, tuple[bool, str | None]]:
+    """What the graph reads of the match reviews (`project_input`): whether a pair is rejected and may not pair
+    names, and the status of a pair that the analyst made, which its snapshot records."""
+    return {m.id: (m.review == 'rejected', m.review if m.manual else None)
+            for m in project.matches if m.review == 'rejected' or m.manual}
+
+
 def _button(text: str, name: str, tip: str, signal: Signal) -> QPushButton:
     button = QPushButton(text)
     button.setAccessibleName(name)
@@ -354,6 +361,7 @@ class CallsController(ControllerBase):
         self.stale_reason = ''
         self.tree_index: TreeIndex | None = None
         self.loading = False
+        self.reviewed: tuple[pd.Neighbourhood | None, bool] | None = None  # what was shown when a review asked to read
         self._wire()
         self._diagram_metrics = MetricsWatcher(panel.canvas)
         self._diagram_metrics.changed.connect(self._rescale_diagram)
@@ -394,6 +402,7 @@ class CallsController(ControllerBase):
         self.wanted = (self.seed or self.wanted) if same else None
         if not same:
             self.told, self.history, self.kept_raw = None, [], KeptRaw()
+        self.reviewed = None
         self.epoch += 1
         for channel in CHANNELS:
             self.tasks.cancel(channel)
@@ -405,6 +414,25 @@ class CallsController(ControllerBase):
             self.reload()
         else:
             self._render()
+
+    def match_reviewed(self) -> None:
+        """A review keeps the project key. Where it changes what the graph reads, read again beside the view that
+        is shown, so that the function, the selection and the keyboard focus stay; the raw output is not parsed again."""
+        project = self.port.project()
+        if project is None or self.project_copy is None:
+            return  # nothing is read, or the panel is about to read: that reads the review of now
+        changed = _graph_reviews(self.project_copy) != _graph_reviews(project)
+        self.project_copy = shared_copy(project)
+        if not changed:
+            return
+        if self.data is None:  # the first read is in flight or failed, with the earlier review
+            return self.project_changed(self.key)
+        reviewed = self.reviewed or (self.found, 'too-large' in self.flags)
+        self.epoch += 1
+        for channel in CHANNELS:
+            self.tasks.cancel(channel)
+        self.found, self.reviewed = self.found or reviewed[0], reviewed
+        self.reload()
 
     def selection_changed(self, match_id: str | None) -> None:
         """Also told after an edit, and then mostly the match it was told before: the panel may show another by now."""
@@ -580,6 +608,7 @@ class CallsController(ControllerBase):
         if isinstance(result, pd.Failure) and result.code == 'PT-GRAPH-CANCEL':
             self.flags.add('cancelled')
             return self._render()
+        reviewed, self.reviewed = self.reviewed, None
         self.found, self.error = None, ('', '')
         if isinstance(result, pd.Failure):
             self.error = (result.code, result.message)
@@ -587,13 +616,35 @@ class CallsController(ControllerBase):
             self.flags.add(result or 'not-in-set')
         else:
             self.found = result
-            self._apply_found(result)
+            if reviewed is None:
+                self._apply_found(result)
+            else:
+                self._apply_reviewed(result, *reviewed)
             if result.empty:
                 self.flags.add(result.empty)
         if self.found is None:
             self._clear_views(keep_changes=True)
         self._update_capped()
         self._render()
+
+    def _apply_reviewed(self, found: pd.Neighbourhood, before: pd.Neighbourhood | None, too_large: bool) -> None:
+        """The answer after a review. An unchanged neighbourhood is left as it is on screen, with the rows, the tree
+        and the diagram that the analyst uses; the detail is written again from what was read."""
+        if found != before:
+            edge = self.panel.edges.current_key()
+            self._apply_found(found)
+            if (row := self.current_neighbour()) is not None:
+                self._refresh_edges(row.node_id)
+            if edge and (position := self.panel.edges.table_model.view_row_of(edge)) >= 0:
+                self.panel.edges.selectRow(position)
+        elif too_large:
+            self.flags.add('too-large')
+        if (row := self.current_neighbour()) is not None:
+            self._show_node_detail(row.node_id)
+        elif any(d.match_id == found.spec.match_id for d in self.data.deltas):
+            self._show_change_detail(with_view=False)  # as after a read of the whole project
+        else:
+            self._show_node_detail(found.focus_id)
 
     def _update_capped(self) -> None:
         """'capped' follows both current results; either may arrive last."""
@@ -702,13 +753,14 @@ class CallsController(ControllerBase):
             self._set_seed(row.match_id, remember=True, mark=False)
         self._enable()
 
-    def _show_change_detail(self) -> None:
+    def _show_change_detail(self, *, with_view: bool = True) -> None:
         if self.data is None or self.seed is None:
             return
         delta = next((d for d in self.data.deltas if d.match_id == self.seed), None)
         lead = next((x for x in self.data.leads if x.match_id == self.seed), None)
         if delta is not None:
-            self.panel.detail.setPlainText(copy_text(change_detail(delta, lead, self.found.view if self.found else None)))
+            view = self.found.view if with_view and self.found else None
+            self.panel.detail.setPlainText(copy_text(change_detail(delta, lead, view)))
         else:
             self.panel.detail.setPlainText('')  # filled by `_apply_found`; the last text is another function
 

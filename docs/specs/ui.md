@@ -131,7 +131,14 @@ The two input files of this project have 1 KB each. A load of the Unified panel 
 
 The longest gap of an edit is now its save and the refresh of the match list. What the panels add after it was 0.2 to 0.3 s at a time in two separate runs. The same day, the loads of the project for Export Write and for a backup went to the worker of the job ([SPEC-01](architecture.md), project backup and project-backed report writes): Write 2.1 to 2.5 s before and 0.2 s now, backup 2.2 to 2.5 s before and 0.3 s now, two runs each. Not measured on Windows.
 
-What stays: at 10,000 pairs the search panel refuses its snapshot with its size limit, as before, so its reader was not measured. A match review tells no panel anything, also as before; the leads of the Calls panel leave out rejected pairs, so they follow a review only at the next load.
+What stays: at 10,000 pairs the search panel refuses its snapshot with its size limit, as before, so its reader was not measured. The next paragraphs are about a match review.
+
+A match review (2026-12-30) used to tell no panel anything, so the Calls panel kept the leads of a pair that had just been rejected until its next load, and a Search lead kept naming the earlier review. Both follow it now ([gui-framework.md](gui-framework.md), 1.3). No other panel shows anything that depends on a review status.
+
+- Calls reads again only where the review changes what the graph reads: a pair that becomes rejected or stops being rejected, or a pair that the analyst made. It reads beside the view that is shown and does not parse the raw output again. The function, the way back, the selected rows and the keyboard focus stay. Where the neighbourhood of the function is the same, its rows, tree and diagram are not touched.
+- Search reads nothing: its leads stay, and each names the review that its pair has now. It still refuses to open a lead whose inputs changed, as before.
+
+The longest time without an answer is the save, as before. 10,000 function pairs with the Calls panel shown, three rounds of the same three reviews with old and new code in turn, same machine under other load (about 9): 0.7 to 0.9 s before and 0.7 to 1.0 s after. A rejection, or taking one back, is in the panel 3.3 to 4.0 s after the choice; before, not until the next load. Another review is done after 1.1 s, as before. Not measured on Windows.
 
 ### Cancel desktop project creation
 
