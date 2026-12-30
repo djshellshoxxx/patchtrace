@@ -564,9 +564,58 @@ def test_a_path_directly_behind_the_path_in_a_credential_value_is_removed(join):
      'see [PATH REDACTED]'),
     (r'C:\Qcase\a.dll drops the token: ab/cd now', '[PATH REDACTED] drops the token: [REDACTED] now',
      '[PATH REDACTED]'),
+    # Stated: a value without quotes holds the full stop, and `.\\n` in a value is the root of a path.
+    (r'password=Summer2024!.\nCheck the read/write access', '[REDACTED] access', '[REDACTED]'),
 ])
 def test_boundaries_of_a_path_that_touches_a_credential(text, local, share):
     assert _redact(text) == local and _redact(text, strict=True) == (share or local)
+
+
+@pytest.mark.parametrize('value', ["'Summer2024'", r'\"Summer2024\"'])
+@pytest.mark.parametrize('line', [r'\n', r'\r\n'])
+@pytest.mark.parametrize('sentence, written', [
+    (r'Check the read/write permissions of HKLM\\Software\\Qx now', None),
+    (r'Open \"the\tlist\" of 1/2 and/or \u0041 now', None),
+    (r'Check the and/or list.\n\nThen see D:\\Qann Qmary\\x now',
+     rf'Check the and/or list.\n\nThen see {MARKER} now'),
+    (r'\n- 1/2 of it failed, \"3/4\" did not', None), (r'\t(\"or\" the and/or check)', None),
+    (r'C:\\Qann Qmary\\x now', f'{MARKER} now')])
+def test_the_sentence_behind_a_hidden_value_and_an_escaped_line_break_stays(value, line, sentence, written):
+    """`password='x'.\\nCheck it` of JSON: the full stop ends a sentence, `.\\` is no root there."""
+    for label in ('password=', 'token: ', 'api_key = '):
+        text = f'{{"m":"login with {label}{value}.{line}{sentence}"}}'
+        kept = 'token: ' if label[0] == 't' else ''
+        assert _redact(text) == f'{{"m":"login with {kept}[REDACTED].{line}{written or sentence}"}}'
+        assert _redact(text, strict=True) == f'{{"m":"login with {kept}[REDACTED]{MARKER}'
+
+
+@pytest.mark.parametrize('path', [
+    '/srv/Qann Qmary/x', '//Qsrv/Qann Qmary/x', '~/Qann Qmary/x', '$HOME/Qann Qmary/x', '${HOME}/Qann Qmary/x', '../Qann Qmary/x',
+    './Qann/x', '/\'Qann Qmary\'/x', '-I/srv/Qann Qmary/x', '--out=/srv/Qann Qmary/x', '</srv/Qann Qmary/x>', '%5C%5CQsrv%5CQann',
+    'C%3A%5CQann%5Cx', '%2Fhome%2FQann', r'\\\\Qsrv\\Qann Qmary\\x', r'C:Qann\\x', r'c:\\Qann Qmary\\x', 'C:/Qann Qmary/x',
+    r'%APPDATA%\\Qann Qmary\\x', r'..\\Qann Qmary\\x', 'file:///Qann Qmary/x', 'Qann@Qsrv:/srv/Qmary Qann/x'])
+def test_a_path_on_the_line_behind_a_hidden_value_is_removed(path):
+    for line in (r'\n', r'\r\n', r'\n\n', r'\n\t', r'\n\"'):
+        text = f'{{"m":"login with password=\'Summer2024\'.{line}{path}'
+        for after in (' now"}', '"}', r'\nCheck the disk"}'):
+            assert leaks(_redact(text + after)) == [] and leaks(_redact(text + after, strict=True)) == []
+
+
+@pytest.mark.parametrize('path', [r'.\Qcase\Qnotes.txt', r'.\notes\Qann Qmary\x.txt', r'.\new files\Qann\Qmary.txt',
+                                  r'.\r\n\Qann\Qmary.txt', r'.\n\Qcase', r'..\notes\new\Qann.txt'])
+def test_a_relative_path_beside_a_hidden_value_is_removed(path):
+    """In escaped text no single backslash stands before a `Q`, so this `\\n` starts the name of a folder."""
+    for value in ("'Summer2024'", '"Summer2024"'):
+        for after in (' now', '', '\nCheck the read/write permissions'):
+            assert _redact(f'login with password={value}{path}{after}') == f'login with [REDACTED]{MARKER}{after}'
+            written = _redact(f'login with password={value}{path}{after}', strict=True)
+            assert written == f'login with [REDACTED]{MARKER}' + after * (after[:1] == '\n')
+
+
+def test_a_relative_path_that_reads_as_escapes_beside_a_hidden_value_is_removed_in_a_share_report_only():
+    text = r'password="Summer2024".\new files\net.txt now'
+    assert _redact(text) == r'[REDACTED].\new files\net.txt now'  # stated: nothing tells it from a sentence
+    assert _redact(text, strict=True) == f'[REDACTED]{MARKER}'
 
 
 def test_a_path_in_a_value_shows_nothing_that_the_two_rule_sets_hide_one_after_the_other():
@@ -817,6 +866,7 @@ HOSTILE = {'drive': ('', 'C:\\'), 'drive-word': ('', 'C:\\a '), 'glued': ('', 'a
            'hidden-drive': ('', 'https://[REDACTED]@h/a,', ',C:/a/b'),
            'encoded-digits': ('', '111%5C%5C%5C '), 'encoded-stop': ('', '111%5C%5C%5C ', '|/a'),
            'encoded-alone': ('', '111%5C%5C%5C ', ' /|/a'),
+           'value-lines': ('', "password='x'.\\nA b/c ", '\\Q'),
            # An address was matched to its end again behind each path in it.
            'web-paths': ('HKLM\\a password=x1 ', 'ws://C:/;'), 'web-homes': ('HKLM\\a password=x1 ', 'ws://=~/;')}
 

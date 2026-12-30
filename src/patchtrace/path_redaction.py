@@ -229,6 +229,11 @@ _SPACES = re.compile(r'[ \t]+(?![\\/](?:[ \t]|\Z))(?=[^\s<>"\\/]*+[\\/])')
 _GLUED = re.compile(r'''[ \t]+[^\s<>"'\\/]*\w(?=[^\s\w<>"'\\/]*\Z)''')
 _LAST = re.compile(r'(?s).*(?:(?<![ \t])[\\/]|[\\/](?![ \t]|\Z))')  # not one that stands alone, as in `1 / 2`
 _COUNTS = re.compile(rf'(?<![ \t])[\\/]|[\\/](?![ \t]|{_STOP.pattern}|\Z)')  # a separator that `_LAST` finds
+# `password='x'.\nCheck it` of JSON: a full stop, a line break and a word that is no root. With a single backslash
+# that starts no escape on the same line, as in `.\notes\Ann`, the text is not escaped and `.\` is a root.
+_SENTENCE_END = re.compile(r'\.(?:\\r)?\\[nr](?:\\[nrt]|[-*]?[ ]|\(|\\?["\'])*+(?=[^\W_])'
+                           rf"(?i:(?!{_FORMS['encoded'][1]}|{_DRIVE}[\w.$~-]))")
+_NO_ESCAPE = re.compile(rf'(?i)(?<!\\)(?:\\\\)*+\\(?!{_CODE}|["\'/\\])')
 _POSITION = re.compile(r'(?::[0-9]{1,7}){1,3}\Z')
 _CLOSERS = {'"': '"', '`': '`', '<': '>', '\u201c': '\u201d', '\u00ab': '\u00bb',
             "'": "['\u2019](?!\\w)", '\u2018': "['\u2019](?!\\w)"}
@@ -259,6 +264,7 @@ class _Line:
         self.end, self.stop = _Ahead(_END_OF_LINE, text), _Ahead(_STOP, text)
         self.cut, self.file = _Ahead(_reading(wide, _CUT), text), _Ahead(_FILE, text)
         self.web, self.login = _Ahead(_WEB_END, text), _Ahead(_LOGIN_END, text)
+        self.no_escape = _Ahead(_NO_ESCAPE, text)
         self.local, self.counts = _Ahead(_LOCAL_IN_WEB, text), _Ahead(_COUNTS, text)
         self.closers = {opener: _Ahead(re.compile(closer), text) for opener, closer in _CLOSERS.items()}
         self.behind_names: dict[tuple[int, int, int], int] = {}
@@ -428,8 +434,10 @@ def _joined(text: str, begin: int, end: int) -> re.Match | None:
     return None
 
 
-def _spans(text: str, strict: bool, wide: bool) -> Iterator[tuple[int, int, int, str]]:
-    """Begin, end of the root, end and kind of each path in one reading (see `_reading`)."""
+def _spans(text: str, strict: bool, wide: bool,
+           ends: frozenset[int] = frozenset()) -> Iterator[tuple[int, int, int, str]]:
+    """Begin, end of the root, end and kind of each path in one reading (see `_reading`). At one of `ends` a full
+    stop can end a sentence."""
     if '\\' not in text and '/' not in text and '%' not in text:
         return
     start, line = _reading(wide, _START[strict]), _Line(text, wide)
@@ -466,6 +474,10 @@ def _spans(text: str, strict: bool, wide: bool) -> Iterator[tuple[int, int, int,
             begin, body = body, _BEHIND_FLAG.match(text, body).end()
         elif kind == 'slashes' and line.file(begin) >= line.end(begin):
             at = begin + 1  # not behind it: a root can start inside, as in `($HOME/x`
+            continue
+        elif begin in ends and _SENTENCE_END.match(text, begin) and line.no_escape(begin) >= min(
+                line.end(body), line.cut(body + 1)):
+            at = begin + 1
             continue
         line.start(begin)
         if text[body:body + 1] in ('"', "'") and wide and line.name(body) < 0:
@@ -509,7 +521,8 @@ def _behind_values(source: str, left: Pieces, known: list[Path], strict: bool, m
         """What stands for the known path that begins up to `at` and holds `place`."""
         index = bisect_right(begins, at) - 1
         return known[index][2] if index >= 0 and known[index][1] > place else ''
-    for begin, root, end, kind in _spans(source, strict, _AMBIGUOUS.search(source) is not None):
+    ends = frozenset() if strict else frozenset(origins) - {0}  # behind each value; `share` takes the line anyway
+    for begin, root, end, kind in _spans(source, strict, _AMBIGUOUS.search(source) is not None, ends):
         place, origin = find(begin)
         separator, behind = find(root - 1)
         if behind >= root:  # the value holds the last separator of the root, and it ends at `behind`

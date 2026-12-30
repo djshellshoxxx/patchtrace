@@ -306,7 +306,15 @@ the text without the values ends it, and a `/` in a hidden value does not length
 - a value in quotes ends at its closing quote, and a path behind it is a path of its own
   (`password='x' as contoso\ann.lee` gives `[REDACTED] as [PATH REDACTED]` in `share`);
 - a path directly behind the path in the value goes as well (`token: C:\my keys\x(\Users\Ann Lee\x)`);
-- a value inside a path belongs to the path (`\work\password=x Ann Lee\y.dll`).
+- a value inside a path belongs to the path (`\work\password=x Ann Lee\y.dll`);
+- a full stop behind a value in quotes, with an escaped line break (`\n`, `\r\n`) and a word behind it, ends a sentence in `local`
+  (2026-12-30): in JSON `password='x'.\nCheck the read/write access` leaves `[REDACTED].\nCheck the read/write access`. Before, `.\`
+  was read as the root of a path there and the sentence was lost. It still is one when a single backslash in front of the next
+  path or on the rest of the line starts no escape (`password='x'.\notes\Ann Lee\x`), because the text is not escaped then, and
+  when a root stands directly behind the line break (`.\n/srv/x`). In `password='x'.\new files\net.txt` nothing tells, and it stays.
+  `share` removes the rest of the line in each case;
+- a value without quotes holds that full stop, so a path starts in the value: `password=Summer2024!.\nCheck the read/write access`
+  leaves `[REDACTED] access` in `local`.
 
 **Starts.** Drive (`C:\`, `C:/`, `C:x\y`), UNC (`\\server`, `//server/share`), `\\?\`, `\??\`, `\Users\...`,
 `\Device\HarddiskVolumeN\...` and any other `\Name\name`, any `/name`, `~/`, `~user/`, `./`, `../`, environment forms
