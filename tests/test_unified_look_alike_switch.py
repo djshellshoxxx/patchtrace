@@ -1,0 +1,208 @@
+"""SPEC-31 05 s2.7: two look-alike functions with a `switch`. That nothing says which case leads where, or that only
+one of the two has a reference, is no proof that they are the same function. It must not hide either what tells
+the two apart. Through the real pipeline over hand-assembled x86-64. Synthetic: never live evidence."""
+from __future__ import annotations
+
+import struct
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_unified_look_alike_table as table  # noqa: E402
+import unified_wire_support as wire  # noqa: E402
+from test_unified_look_alike_table import DATA, call, hidden, read, write  # noqa: E402
+from unified_facts_builder import (  # noqa: E402
+    BASE,
+    NEW_SHA,
+    OLD_SHA,
+    OPT_ADDR_DATA,
+    build_reader,
+    function,
+)
+from unified_s0_fixtures import make_project  # noqa: E402
+
+from patchtrace.unified import pipeline, store  # noqa: E402
+from patchtrace.unified.facts.datamap import MAPPED, UNMAPPED, TargetMap  # noqa: E402
+from patchtrace.unified.ir.pe_tables import PeTables, Section  # noqa: E402
+from patchtrace.unified.pipeline import UnifiedOptions  # noqa: E402
+
+STEP = 0x30                                         # distance of two objects, strings, import slots or tables
+USES = {'imp': lambda obj: [('call_iat', f'i_{obj}', f'kernel32.dll!Fn{obj}')],
+        'log': lambda obj: [('lea_g', 'RCX', f's_{obj}', f'message {obj}')],
+        'set': lambda obj: [write(obj)]}
+KINDS = pytest.mark.parametrize('kind', USES)
+COUNTS = pytest.mark.parametrize('count', [2, 3])    # callers that all agree with each other
+
+
+def switch(obj):
+    """`switch (n)` without a check of n, so that the length of the table is not in the code."""
+    return [('lea_g', 'RDX', f'c_{obj}'), ('load_rel', 'RAX', 'RDX', 'RCX'), ('add_rr64', 'RAX', 'RDX'),
+            ('switch_jmp', 'RAX', ['one', 'two']), ('label', 'one'), ('mov_ri', 'EAX', 1), ('ret',),
+            ('label', 'two'), ('mov_ri', 'EAX', 2)]
+
+
+def image(kind, called, orders=None, *, data=0, last=()):
+    """Two look-alikes `<kind>_A` and `<kind>_B` that use their own import, string or object and end with the
+    operations `last`, or, with `orders`, jump through their own table. That has these case numbers (no item: the
+    file does not hold it). There is a caller of one of them for each letter of `called`. Returns functions,
+    names, and what the image holds at each address."""
+    bodies = {**{f'{kind}_{obj}': [*USES[kind](obj), *(last if orders is None else switch(obj))] for obj in 'AB'},
+              **{f'reads_{obj}{i}': [read(obj)] for obj in 'AB' for i in range(2) if kind == 'set'},
+              **{f'user{i}': [call(obj, kind)] for i, obj in enumerate(called)}}
+    tables = {f'c_{obj}': DATA + 0x2e0 + 0x40 * 'AB'.index(obj) + data for obj in 'AB'}
+    plain = table.function
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(table, 'SLOT', 0x60)
+        patch.setattr(table, 'function', lambda rva, body, *, sym, **shown: plain(rva, body, sym=sym | tables,
+                                                                                 **shown))
+        functions, names = table.image(bodies, table='AB', step=STEP, data=data, order=list(bodies))
+    memory = {}
+    for made in functions:
+        name, order = names[made['rva']], (orders or {}).get(names[made['rva']][-1])
+        if name[:-2] == kind and order is not None:
+            starts = sorted({to for block in made['blocks'] for to, edge in zip(block[3], block[4], strict=True)
+                             if edge == 'switch'})
+            at = tables[f'c_{name[-1]}']
+            entries = struct.pack(f'<{len(order)}i', *(starts[case] - at for case in order))
+            memory |= {at + place: byte for place, byte in enumerate(entries)}
+    return functions, names, memory
+
+
+@pytest.fixture
+def judged(tmp_path, monkeypatch):
+    """`judged(old, new)` of two `image` results -> {older name: (newer name, row, facts)} of the paired rows."""
+    sections = (Section('.text', 0x1000, DATA, True), Section('.data', DATA, wire.SIZE, False))
+
+    def run(old, new):
+        service = make_project(tmp_path / 'project')
+        try:
+            for side, (functions, _names, memory) in (('older', old), ('newer', new)):
+                def loader(rva, length, memory=memory):
+                    return bytes(memory.get(rva + place, 0xcc) for place in range(min(length, wire.SIZE - rva)))
+                monkeypatch.setattr(wire, 'pe_tables', lambda loader=loader: PeTables(
+                    image_base=BASE, size_of_image=wire.SIZE, sections=sections, prefix_loader=loader))
+                wire.place(service, side, functions, scratch=tmp_path)
+            pipeline.run_unified(service, UnifiedOptions(isolate=False, sources=('manual',)))
+            loaded = pipeline.load_current(service, pipeline.make_plan(service, ('manual',)))
+            facts = {f.row_id: f for f in store.read_facts(loaded.directory, loaded.manifest)}
+            rows = list(store.read_rows(loaded.directory, loaded.manifest))
+        finally:
+            service.close()
+        return {old[1][row.older[0].rva]: (new[1][row.newer[0].rva], row, facts[row.row_id])
+                for row in rows if row.older and row.newer}
+    return run
+
+
+def users(rows):
+    return [found for name, found in rows.items() if name.startswith('user')]
+
+
+CASES = {'unread': {}, 'one-unread': {'A': (0, 1, 0, 1)}, 'shorter': {'A': (0, 1, 0), 'B': (0, 1, 0, 1)},
+         'other-order': {'A': (0, 1, 0, 1), 'B': (1, 0, 0, 1)}, 'equal': {'A': (0, 1, 0, 1), 'B': (0, 1, 0, 1)}}
+
+
+@COUNTS
+@KINDS
+@pytest.mark.parametrize('orders', CASES.values(), ids=CASES)
+def test_a_switch_does_not_hide_that_two_look_alikes_are_two_functions(judged, orders, kind, count):
+    """All callers of B call A in the newer build. They agree with each other, and the data moved, so the bytes
+    do not say that both functions stand where they stood. The import, the text or the readers of the object do."""
+    rows = judged(image(kind, 'B' * count, orders), image(kind, 'A' * count, orders, data=0x24))
+    assert rows[f'{kind}_B'][0] == f'{kind}_A'       # the pair that these calls make
+    assert len(users(rows)) == count and not any(map(hidden, users(rows)))
+
+
+@COUNTS
+@KINDS
+@pytest.mark.parametrize('orders', CASES.values(), ids=CASES)
+def test_an_unchanged_caller_of_a_function_with_a_switch_keeps_its_proof(judged, orders, kind, count):
+    rows = judged(image(kind, 'AB' * count, orders), image(kind, 'AB' * count, orders, data=0x24))
+    assert {name: found[0] for name, found in rows.items()} == {name: name for name in rows}
+    assert len(users(rows)) == 2 * count and all(map(hidden, users(rows)))
+
+
+def resolved(functions):
+    """Ghidra knew in this build which function `CALL RAX` calls."""
+    for made in functions:
+        for row in made['calls']:
+            if row[1:3] == [None, None]:
+                row[1] = functions[0]['rva']
+
+
+def unlocated(functions):
+    """The bytes of the instruction do not hold the address that Ghidra gives for its operand."""
+    for made in functions:
+        for insn in made['insns']:
+            for operand in insn[4]:
+                if operand[2] == [['scalar', 0x5000]]:
+                    operand[0], operand[2] = OPT_ADDR_DATA, [['addr', 0x1f00]]
+
+
+CALL_REG, NUMBER = [('call_reg', 'RAX')], [('mov_ri', 'EAX', 0x5000)]
+ONE_SIDED = {'callee': (CALL_REG, None, CALL_REG, resolved),
+             'reference': ([('load_g', 'EBX', 'g_A')], None, [('load_g_bare', 'EBX', 'g_A')], None),
+             'address': (NUMBER, unlocated, NUMBER, unlocated)}
+
+
+@KINDS
+@pytest.mark.parametrize('unknown', ONE_SIDED)
+def test_nor_does_anything_else_that_is_not_known(judged, unknown, kind):
+    """A callee or a reference that Ghidra found in one build only, and an address that ingest did not find in the
+    bytes. All of these are no proof that the two look-alikes are the same function."""
+    last_old, change_old, last_new, change_new = ONE_SIDED[unknown]
+    old, new = image(kind, 'BB', last=last_old), image(kind, 'AA', last=last_new, data=0x24)
+    for built, change in ((old, change_old), (new, change_new)):
+        if change is not None:
+            change(built[0])
+    rows = judged(old, new)
+    assert rows[f'{kind}_B'][0] == f'{kind}_A'
+    assert len(users(rows)) == 2 and not any(map(hidden, users(rows)))
+
+
+def dispatcher(order, *, moved=0):
+    """`JMP [table + n * 8]` in front of two cases, too small for a row of its own. `via` calls it, and `user` calls
+    `via`. `order` are the cases in the table (None: the file does not hold it)."""
+    small, at, via = 0x1000 + moved, DATA + moved, 0x1200 + moved          # equal bytes, also when all moved
+    unnamed = [{'name': f'FUN_{BASE + rva:x}', 'name_src': 'DEFAULT'} for rva in (small, via)]
+    functions = [
+        function(small, [('lea_g', 'RDX', at), ('switch_mem', 'RDX', 'RCX', ['one', 'two']), ('label', 'one'),
+                         ('mov_ri', 'EAX', 1), ('label', 'two'), ('ret',)], **unnamed[0]),
+        function(via, [('call', small), ('ret',)], **unnamed[1]),
+        function(0x1400, [('mov_ri', 'EAX', 100), ('add_ri', 'EAX', 5), ('mov_ri', 'ECX', 7), ('call', via),
+                          ('xor_rr', 'EBX', 'EBX'), ('add_ri', 'EAX', 3), ('ret',)], name='user')]
+    cases = sorted({to for block in functions[0]['blocks'] for to, edge in zip(block[3], block[4], strict=True)
+                    if edge == 'switch'})
+    entries = struct.pack(f'<{len(order or ())}Q', *(BASE + cases[case] for case in order or ()))
+    names = dict(zip((made['rva'] for made in functions), ('small', 'via', 'user'), strict=True))
+    return functions, names, {at + place: byte for place, byte in enumerate(entries)}
+
+
+@pytest.mark.parametrize('new,same', [((0, 1, 0, 1), True), ((1, 0, 0, 1), False), ((0, 1, 0), False), (None, False)],
+                         ids=['same', 'other-order', 'shorter', 'unread'])
+def test_equal_bytes_in_front_of_another_table_are_no_proof_for_a_caller(judged, new, same):
+    """Nothing pairs the two dispatchers, so no other row could show that the cases changed."""
+    rows = judged(dispatcher((0, 1, 0, 1)), dispatcher(new))
+    assert rows.keys() == {'via', 'user'} and hidden(rows['via']) is same
+    assert not rows['via'][2].deltas                                       # nor is it said that the callee changed
+
+
+@pytest.mark.parametrize('new,known', [((1, 2, 1), True), ((2, 1, 1), False)], ids=['same', 'other-order'])
+def test_callers_that_agree_do_not_hide_another_function_two_calls_away(tmp_path, monkeypatch, new, known):
+    """Two callers switched together from one wrapper to another. The dispatchers behind these have no row, and the
+    same cases lead to other places in them."""
+    body = [('lea_g', 'RAX', 0x200), ('switch_jmp', 'RAX', ['one', 'two']), ('label', 'one'), ('mov_ri', 'EAX', 1),
+            ('ret',), ('label', 'two'), ('mov_ri', 'EAX', 2), ('ret',)]
+    wrappers, users = (0x1000, 0x1040), ((0x1300, 0x1340), (0x1380, 0x13c0))       # all moved equally far
+    readers = [build_reader(tmp_path, label, [
+        *(function(at, [('call', to), ('ret',)]) for at, to in zip(wrappers, (0x1100, 0x1180), strict=True)),
+        function(0x1100, body), function(0x1180, body),
+        *(function(user[side], [('mov_ri', 'EAX', user[0]), ('call', wrappers[side]), ('ret',)]) for user in users)],
+        sha=sha) for side, (label, sha) in enumerate((('old', OLD_SHA), ('new', NEW_SHA)))]
+    for reader, orders in zip(readers, ({2: (1, 2, 1)}, {2: (1, 2, 1), 3: new}), strict=True):
+        monkeypatch.setattr(reader, 'blocks', lambda fid, read=reader.blocks, orders=orders: [
+            block._replace(tables=(orders.get(fid, (1, 2, 1)),) if block.ord == 0 and fid in (2, 3) else None)
+            for block in read(fid)])
+    targets = TargetMap(*readers, [wrappers, *users], call_pairs={wrappers: None})
+    assert targets.function_state(*wrappers, users[0]) == (MAPPED if known else UNMAPPED)

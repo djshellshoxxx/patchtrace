@@ -173,17 +173,22 @@ def test_another_function_at_the_end_of_the_chain_is_seen(tmp_path, kind, named,
         assert_changed(r)
 
 
-def tabled(tmp_path, monkeypatch, old, new, *, flow: str = 'COMPUTED_JUMP', **sections) -> SameCode:
+NEXT, LAST = 0x40, 0x80                         # where the two functions behind a function of `tabled` lie
+
+
+def tabled(tmp_path, monkeypatch, old, new, *, flow: str = 'COMPUTED_JUMP',
+           first=lambda at, build: [], then=lambda at, build: (FREE, OTHER), **sections) -> SameCode:
     """Two functions with the same edges that end in a computed jump, with the tables that ingest would have read
-    (`BlockRow.tables`), each followed by two more functions."""
-    def switch(at):
+    (`BlockRow.tables`), each followed by the two functions `then`. They begin with the operations `first`; `at`
+    is the address of the function, and `build` 0 or 1."""
+    def image(at, build):
+        code = [('lea_g', 'RAX', 0x200), *first(at, build), ('switch_jmp', 'RAX', ['one', 'two']), ('label', 'one'),
+                ('mov_ri', 'EAX', 1), ('ret',), ('label', 'two'), ('mov_ri', 'EAX', 2), ('ret',)]
         out = function(at, code)
-        out['insns'][1][5] = flow
-        return out
-    code = [('lea_g', 'RAX', 0x200), ('switch_jmp', 'RAX', ['one', 'two']), ('label', 'one'), ('mov_ri', 'EAX', 1),
-            ('ret',), ('label', 'two'), ('mov_ri', 'EAX', 2), ('ret',)]
-    same = rule(tmp_path, *([switch(at), function(at + 0x40, FREE), function(at + 0x80, OTHER)]
-                            for at in (0x1000, 0x1100)), **sections)
+        next(insn for insn in out['insns'] if insn[2] == 'JMP')[5] = flow
+        return [out, *(function(at + place, body)
+                       for place, body in zip((NEXT, LAST), then(at, build), strict=True))]
+    same = rule(tmp_path, *(image(at, build) for build, at in enumerate((0x1000, 0x1100))), **sections)
     for reader, tables in ((same.targets.older, old), (same.targets.newer, new)):
         def blocks(fid, read=reader.blocks, tables=tables):
             return [block._replace(tables=tables) if block.ord == fid == 0 else block for block in read(fid)]
@@ -215,6 +220,89 @@ def test_a_case_that_leaves_the_function_leads_to_the_counterpart(tmp_path, monk
     same = tabled(tmp_path, monkeypatch, ((1, 2, -0x1040),), ((1, 2, -to),),
                   pairs=[(0x1040, 0x1140), (0x1080, 0x1180)])
     assert ask(same, 0x1000, 0x1100) == state
+
+
+def imports(at: int, build: int) -> list:
+    """The first function calls the second one, and that calls another import in each build."""
+    return [[('call', at + LAST), ('ret',)], [('call_iat', SLOTS, f'a.dll!{("close", "abort")[build]}'), ('ret',)]]
+
+
+@pytest.mark.parametrize('place', [NEXT, LAST])
+@pytest.mark.parametrize('called,state', [(False, UNMAPPED), (True, CONFLICT)], ids=['entry', 'entry-and-call'])
+def test_a_look_alike_behind_an_entry_is_no_known_change(tmp_path, monkeypatch, place, called, state):
+    """The entry can be other data behind the table, at whatever depth the difference lies. A call is certain."""
+    same = tabled(tmp_path, monkeypatch, ((1, 2, -0x1000 - place),), ((1, 2, -0x1100 - place),), then=imports,
+                  first=lambda at, build: [('call', at + place)] if called else [])
+    assert ask(same, 0x1000, 0x1100) == state
+
+
+@pytest.mark.parametrize('new', [(), ((1, 2),), ((1, 2, None),), ((2, 1, 1),), ((1, 2, 1), (1,))],
+                         ids=['unread', 'shorter', 'gap', 'swapped', 'two-tables'])
+@pytest.mark.parametrize('use', ['import', 'string', 'callee', 'below-the-callee', 'nothing'])
+def test_unknown_cases_do_not_hide_a_known_change(tmp_path, monkeypatch, new, use):
+    """What else the two functions use is compared all the same."""
+    def first(at, build):
+        return {'import': [('call_iat', SLOTS, f'a.dll!{("close", "abort")[build]}')],
+                'string': [('lea_g', 'RCX', 0x240, ('one', 'two')[build])], 'nothing': [],
+                'callee': [('call', at + LAST)], 'below-the-callee': [('call', at + NEXT)]}[use]
+    same = tabled(tmp_path, monkeypatch, ((1, 2, 1),), new, first=first, then=imports)
+    assert ask(same, 0x1000, 0x1100) == (UNMAPPED if use == 'nothing' else CONFLICT)
+    assert not same.targets._same_code(0x1000, 0x1100)
+
+
+def test_a_function_with_unknown_cases_costs_as_much_work_as_any_other(tmp_path, monkeypatch):
+    """Otherwise the limit of a run does not hold for functions with a `switch` that nothing read."""
+    work = {}
+    for length in (10, 200):
+        for tables in (((1, 2),), ()):
+            (tmp_path / f'{length}{tables}').mkdir()
+            same = rule(tmp_path / f'{length}{tables}', *([function(at, [('add_ri', 'EAX', 1)] * length + [
+                ('switch_jmp', 'RAX', ['one', 'two']), ('label', 'one'), ('mov_ri', 'EAX', 1), ('ret',),
+                ('label', 'two'), ('mov_ri', 'EAX', 2), ('ret',)])] for at in (0x1000, 0x1800)))
+            for reader in (same.targets.older, same.targets.newer):
+                monkeypatch.setattr(reader, 'blocks', lambda fid, read=reader.blocks, tables=tables: [
+                    block._replace(tables=tables if block.ord == 0 else None) for block in read(fid)])
+            assert ask(same, 0x1000, 0x1800) == (MAPPED if tables else UNMAPPED)
+            work[length, bool(tables)] = same._work
+    assert work[200, False] - work[10, False] >= 2 * 190
+    assert work[200, True] - work[200, False] <= 100        # the entries, and what is kept of a proof
+
+
+@pytest.mark.parametrize('place', [0x1000, 0x1100, 0x1200], ids=['itself', 'wrapper', 'wrapper-of-it'])
+@pytest.mark.parametrize('new,state', [
+    (((1, 2, 1, -0x1300, -0x1340),), MAPPED), (((2, 1, 1, -0x1300, -0x1340),), UNMAPPED),
+    (((1, 2, 1, -0x1340, -0x1300),), UNMAPPED), (((1, 2, 1, -0x1300),), UNMAPPED), ((), UNMAPPED)],
+    ids=['same', 'other-order', 'other-functions', 'shorter', 'unread'])
+def test_equal_bytes_at_one_address_with_other_cases_are_not_known_to_be_one_function(tmp_path, monkeypatch, new,
+                                                                                     state, place):
+    """Rule 5(iv), for functions that nothing pairs. It is not said either that a caller now calls another one."""
+    body = [('lea_g', 'RAX', 0x200), ('switch_jmp', 'RAX', ['one', 'two']), ('label', 'one'), ('mov_ri', 'EAX', 1),
+            ('ret',), ('label', 'two'), ('mov_ri', 'EAX', 2), ('ret',)]
+    build = [function(0x1000, body), *(function(at + 0x100, [('call', at), ('ret',)]) for at in (0x1000, 0x1100)),
+             function(0x1300, FREE), function(0x1340, OTHER)]
+    targets = rule(tmp_path, build, build).targets
+    for reader, tables in ((targets.older, ((1, 2, 1, -0x1300, -0x1340),)), (targets.newer, new)):
+        monkeypatch.setattr(reader, 'blocks', lambda fid, read=reader.blocks, tables=tables: [
+            block._replace(tables=tables if fid == block.ord == 0 else None) for block in read(fid)])
+    assert targets.function_state(place, place) == state
+    assert targets.undecided(place, place, None) is targets.any_undecided({place}, {place}, None) is (
+        state == UNMAPPED)
+
+
+@DEPTHS
+def test_other_data_behind_a_jump_table_is_no_change(tmp_path, length):
+    """The check allows four cases, but the table has two. What follows leads to a function, in the newer build
+    to one that looks alike and calls another import: not known, but nothing says that this cleanup changed."""
+    def build(tail):
+        ends = {f'{side}{length}': switch(table, ('one', 'two')) for table, side in (('cases_a', 'a'), ('cases_b', 'b'))}
+        code = {**chain(length, FREE), **ends, **users(111, 'cases_a'), **users(121, 'cases_b'),
+                **{name: [('call_iat', SLOTS, f'a.dll!{name}'), ('ret',)] for name in ('close', 'abort')}}
+        return code, {'cases_a': (f'a{length}', ('one', 'two', tail, 'one')),
+                      'cases_b': (f'b{length}', ('one', 'two', 'two', 'one'))}
+    (old, older), (same, equal), (new, newer) = build('close'), build('close'), build('abort')
+    for label, code, cases, check in (('same', same, equal, assert_proved), ('other', new, newer, assert_open)):
+        (tmp_path / label).mkdir()
+        check(behind(tmp_path / label, old, code, crosswise=False, older={'cases': older}, newer={'cases': cases}))
 
 
 # Two functions that the matcher pairs by their code.
