@@ -167,6 +167,9 @@ result again when it is pasted in quotes. One limit: in code without control cha
 after an escape and holds another one must lie in one line. A text that only shows the word (a line break before `The`
 for `\nt`) comes after the texts that hold it: `shown` has no weight in bm25. `search-query/1` is unchanged.
 
+A filter on kind or side is applied to the documents that match the words. Before, SQLite could walk every document of
+the kind and ask the full-text table about each, and `Name* kind:function` timed out at 10,000 functions.
+
 ## Addresses of digits only (2026-12-30)
 
 An unprefixed word of 5 to 16 digits is both a bare hex address, the form PatchTrace stores and shows, and a decimal

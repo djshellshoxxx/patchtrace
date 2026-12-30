@@ -170,7 +170,9 @@ class _Reader:
             self.found[candidate.doc_id] = candidate
 
     def _fetch(self, table: str, expression: str, snippet: bool) -> list[tuple]:
-        base = f'FROM {table} JOIN doc d ON d.id = {table}.rowid WHERE {table} MATCH ?{self.filters}'
+        # CROSS JOIN: the matches first, then their documents. With a kind filter SQLite would walk every document of
+        # the kind and ask the full-text table about each.
+        base = f'FROM {table} CROSS JOIN doc d ON d.id = {table}.rowid WHERE {table} MATCH ?{self.filters}'
         # A text that only shows the word, as `last\nThis` shows `\nt`, comes after those that hold it.
         rank = f'bm25({table}, {", ".join("0" if c == "shown" else "1" for c in TABLE_COLUMNS[table])})'
         params = [expression, *self.params]

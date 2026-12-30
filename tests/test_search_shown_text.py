@@ -9,6 +9,8 @@ from search_builders import RUN, make_service
 from test_search_cut_text import ask, raw_service
 
 from patchtrace.models import AnalystAnnotation, FunctionMatch, FunctionRecord
+from patchtrace.search import expand
+from patchtrace.search import service as service_module
 from patchtrace.search.contracts import SearchRequest
 from patchtrace.search.query import parse_query
 from patchtrace.search.service import SearchService
@@ -228,3 +230,26 @@ def test_a_text_that_holds_the_word_comes_before_one_that_only_shows_it(tmp_path
     assert titles(result)[0].startswith(r'SOFTWARE\Windows NT') and result.total == 61
     result, _ = ask(service, tmp_path, r'\NT')      # in capitals it is no escape
     assert result.total == 1
+
+
+def test_a_filter_on_the_kind_does_not_make_the_search_walk_all_documents(tmp_path):
+    search = SearchService(make_service(tmp_path / 'project'), tmp_path / 'cache')
+    search.build()
+    run = search._run(search.build_request(), None)
+    segment, plans, seen = run.segment('fn'), [], []
+    try:
+        for mode in ('auto', 'words', 'similar'):
+            reader = service_module._Reader(segment, parse_query('Format* kind:function side:newer', mode=mode),
+                                            expand.PairIndex.build(search.service.project, None), search.limits)
+            segment.conn.set_trace_callback(seen.append)
+            assert reader.candidates()
+            segment.conn.set_trace_callback(None)
+        for sql in seen:
+            if ' MATCH ' in sql:
+                plans.append([row[3] for row in segment.conn.execute(f'EXPLAIN QUERY PLAN {sql}')])
+    finally:
+        run.close()
+    assert plans
+    for plan in plans:
+        steps = [step for step in plan if 'VIRTUAL TABLE' in step or 'USING' in step]
+        assert 'VIRTUAL TABLE' in steps[0] and len(steps) == 2, plan
