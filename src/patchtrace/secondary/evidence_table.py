@@ -69,7 +69,10 @@ def _engine_column(vm: EvidenceViewModel, position: int, engine: str) -> ColumnS
     # That ONE engine's native milli; rows without a value sort last in both directions. Ghidriff has no numeric
     # match score: it sorts alphabetically by its text.
     sort_key = None if engine == 'ghidriff' else (lambda row: row.cells[position].sort_key)
-    return ColumnSpec(engine, provenance if info else ENGINE_NAMES[engine], lambda row: row.cells[position].text,
+    title = provenance if info else ENGINE_NAMES[engine]
+    if info and info.state == 'baseline':  # the header has no state suffix of its own
+        title = f'{title} (baseline)'
+    return ColumnSpec(engine, title, lambda row: row.cells[position].text,
                       ENGINE_UNITS[engine], ENGINE_EMS, sort_key=sort_key,
                       accessible=lambda row: row.cells[position].accessible, tooltip=cell_tip)
 

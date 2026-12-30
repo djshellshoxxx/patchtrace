@@ -59,7 +59,7 @@ def result_id(inputs: PilotInputs) -> str:
 def changed_inputs(stored: PilotInputs, current: PilotInputs) -> tuple[str, ...]:
     """Names of the result_id inputs that differ (state L6 says which input changed)."""
     a, b = stored.model_dump(mode='json'), current.model_dump(mode='json')
-    return tuple(name for name in PilotInputs.model_fields if a[name] != b[name])
+    return tuple(name for name in PilotInputs.model_fields if a.get(name) != b.get(name))
 
 
 def _rvas(values: Sequence[int], side: str) -> list[int]:

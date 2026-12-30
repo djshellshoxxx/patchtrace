@@ -9,10 +9,11 @@ Everything rejected is recorded as an anomaly, never guessed.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from ...enrichment.identity import parse_address
+from ...normalization import relation_groups
 from .common import CONTRACT, ToolError, ToolEvidenceSet, ToolRun, produced
 
 Anomaly = str
@@ -174,6 +175,27 @@ class _SideIndex:
     partners: dict[int, set[int]] = field(default_factory=dict)      # rva -> partner rvas on the other side
 
 
+def raw_relation_groups(raw_matches: Mapping | None, bases: tuple[int, int],
+                        taken: tuple[Container[int], Container[int]]) -> Iterator[tuple[str, list[tuple[int, int]]]]:
+    """(category, (older RVA, newer RVA) pairs) of each `address_matches` relation group no normalized or manual match
+    touches (they win over raw engine relations): `unchanged` for exactly one pair, else `ambiguous` for every function
+    of the group, whichever side has the several (docs/specs/nway.md s3). `bases` and `taken` are (older, newer)."""
+    table = raw_matches.get('address_matches') if isinstance(raw_matches, Mapping) else None
+    pairs: list[tuple[int, int]] = []
+    for old_text, targets in table.items() if isinstance(table, Mapping) else ():
+        old = parse_address(old_text) if isinstance(old_text, str) else None
+        news = [parse_address(t[0]) if isinstance(t, list) and t and isinstance(t[0], str) else None
+                for t in targets] if isinstance(targets, list) else [None]
+        if old is None or None in news:
+            continue  # EXTERNAL:<hex> import locations and unparsable addresses are not image functions
+        pairs += [(old - bases[0], new - bases[1]) for new in news]
+    for group in relation_groups(pairs):
+        if not any(old in taken[0] or new in taken[1] for old, new in group):
+            inside = [(old, new) for old, new in group if old >= 0 and new >= 0]
+            if inside:
+                yield 'unchanged' if len(group) == 1 else 'ambiguous', inside
+
+
 class FunctionPairing:
     """Function identity and pairing per side, from the project's normalized matches plus (optionally) the
     hash-verified raw Ghidriff `matches.address_matches` for unchanged pairs (T6.2). Pure."""
@@ -209,28 +231,14 @@ class FunctionPairing:
                     index[side].status.setdefault(rva, set()).add(category)
                     index[side].partners.setdefault(rva, set()).update(rvas[other])
         notes = list(notes)
-        table = raw_matches.get('address_matches') if isinstance(raw_matches, Mapping) else None
-        if isinstance(table, Mapping):
-            for old_text, targets in table.items():
-                old = parse_address(old_text) if isinstance(old_text, str) else None
-                if old is None or old < older_base or not isinstance(targets, list):
-                    continue  # EXTERNAL:<hex> import locations and unparsable keys are not image functions
-                news = []
-                for target in targets:
-                    if isinstance(target, list) and target and isinstance(target[0], str):
-                        new = parse_address(target[0])
-                        if new is not None and new >= newer_base:
-                            news.append(new - newer_base)
-                old_rva = old - older_base
-                if old_rva in older.status or any(n in newer.status for n in news):
-                    continue  # normalized and manual matches win over raw engine relations
-                category = 'unchanged' if len(set(news)) == 1 and len(targets) == 1 else 'ambiguous'
-                older.status.setdefault(old_rva, set()).add(category)
-                older.partners.setdefault(old_rva, set()).update(news)
-                for new in news:
-                    newer.status.setdefault(new, set()).add(category)
-                    newer.partners.setdefault(new, set()).add(old_rva)
-        elif raw_matches is None:
+        # Groups share no function, so what one adds to the status index never hides another.
+        for category, pairs in raw_relation_groups(raw_matches, (older_base, newer_base), (older.status, newer.status)):
+            for old, new in pairs:
+                older.status.setdefault(old, set()).add(category)
+                older.partners.setdefault(old, set()).add(new)
+                newer.status.setdefault(new, set()).add(category)
+                newer.partners.setdefault(new, set()).add(old)
+        if raw_matches is None:
             notes.append('raw Ghidriff address_matches unavailable: unchanged functions are unknown')
         return cls(older, newer, True, tuple(notes))
 

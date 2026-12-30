@@ -79,7 +79,7 @@ All runner-hour figures are `[inf]` estimates from the zlib pair evidence and ty
 | R4 | MSVC `cl` leg on windows-2022 (one recipe set, A/A + noise + cards, no mutants first) | 4-8 shards | 8-15 Windows | advisory, after 08 |
 | R5 | dev training run (`train run`, `shift`): stdlib/scikit-learn, grouped nested CV | 1 job | 1-2 | after 15 and R2-R3 |
 | R6 | **locked-test look**: exactly once per preregistration SHA | 1 job | < 1 | after lock; single use (PREREG 8.3, 8.7) |
-| R7 | determinism re-run from the manifest; report SHA must equal R5/R6 | 1 job | 1-2 | after R6 |
+| R7 | determinism re-run on the R5 dev inputs; the two rehearsal report SHAs must be equal (R6 runs once and cannot be repeated, see T-18 in `docs/handoff/label-training.md`) | 1 job | 1-2 | after R6 |
 | nightly | smoke + noise on `ubuntu-24.04` (pin label, not `latest`: moves to 26.04 in Nov 2026, LBL s2) | 1-2 | 0.3/day | after 14 |
 Total full cycle about 150-250 runner-hours, wall clock about 8-14 h at 20 concurrent jobs [inf]. Cache by recipe digest and image SHA so a re-run after a code fix does not rebuild.
 Agent tokens (no runner): 00-01-09-10-17 done; 11, 15, 06, 07, 13, 18-19, 20-25 are code and tests written against synthetic fixtures; 05 and 26 are audits; 16 is one Opus pass. Agents never run the heavy matrices in their loop (worker-brief: no full suite, no background jobs); they dispatch the workflow and read `ci_summary`. Owner only: Tier W (Microsoft data never committed, never in CI, LBL s8.3).

@@ -14,4 +14,6 @@ Exports never replace existing different files; choose a new filename. Identical
 
 Dry runs validate the whole document without saving or repairing interrupted jobs. Imports apply one transaction; repeated imports make no change. Documents and source/candidate snapshots are limited to 16MiB, with 64MiB cumulative planning work. Larger operations refuse without partial application. Cancellation before commit preserves the prior state; interruption after commit may leave the complete imported state. Undo restores the latest active manual correction or the record selected with `--annotation ID`.
 
+A new comparison or a JSON import replaces the relations of a project. The corrections and relation reviews it replaces are saved as the same kind of document in `runs/<new run id>/superseded-corrections.json`; import that file to apply them to the new relations.
+
 Exit codes: 0 success; 2 rejected input; 3 storage or lock failure; 4 no corrections to list/undo; 5 cancelled. `--json` emits one `enrichment-cli/1` envelope.

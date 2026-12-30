@@ -8,6 +8,7 @@ import threading
 import time
 
 import pytest
+from loopback_https import install_loopback_https
 
 from patchtrace.acquisition import delta
 from patchtrace.acquisition import quarantine as q
@@ -52,7 +53,8 @@ class _Drip(http.server.BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def drip_server():
+def drip_server(monkeypatch):
+    install_loopback_https(monkeypatch)
     servers: list = []
 
     def start(**attrs):
@@ -74,7 +76,7 @@ def local_opener(server):
     port = server.server_address[1]
 
     def opener(method, url, headers, timeout):
-        return tr.urllib_open(method, f'http://127.0.0.1:{port}/blob', headers, timeout)
+        return tr.urllib_open(method, f'https://127.0.0.1:{port}/blob', headers, timeout)
     return opener
 
 
@@ -137,7 +139,7 @@ def test_silent_peer_still_times_out_after_the_idle_budget(drip_server, tmp_path
     server = drip_server(stall=30.0)
 
     def opener(method, url, headers, timeout):
-        return tr.urllib_open(method, f'http://127.0.0.1:{server.server_address[1]}/blob', headers, 0.6)
+        return tr.urllib_open(method, f'https://127.0.0.1:{server.server_address[1]}/blob', headers, 0.6)
     t = tr.Transport(opener=opener, sleep=lambda *_: None)
     with pytest.raises(AcquisitionError) as err:
         t.download(planned(), tr.AcquisitionConsent.for_urls([URL]), tmp_path)

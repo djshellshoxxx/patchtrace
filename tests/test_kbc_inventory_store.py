@@ -294,7 +294,8 @@ def test_cancelled_read_and_malformed_token_do_not_mutate_state(ws):
     assert store.inventory_count(ws) == 1
 
 
-@pytest.mark.parametrize('raw_damage', [b'not gzip', gzip.compress(b'wrong bytes'), gzip.compress(CSV) + b'tail'])
+@pytest.mark.parametrize('raw_damage', [b'not gzip', gzip.compress(b'wrong bytes'), gzip.compress(CSV) + b'tail'],
+                         ids=['not-gzip', 'wrong-bytes', 'trailing-bytes'])
 def test_raw_corruption_is_detected_and_never_repaired_by_reimport(ws, raw_damage):
     record, _ = add(ws)
     path = ws.object_path(record.source.sha256)

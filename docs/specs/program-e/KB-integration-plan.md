@@ -196,6 +196,7 @@ Name map: EvidenceOrigin / SourceDocument / SourceSnapshot / SourceReference -> 
 - Writes use `BEGIN IMMEDIATE`, `busy_timeout=5000`, current revision by compare-and-swap. The workspace tolerates concurrent connections; the project store stays single-owner-thread.
 - Project side: enrichment rows `kb-investigation:<inv>:<rev>` (append-only) and `kb-context:<context_key>` (derived, Guard-stale), both new KINDS outside `DERIVED_KINDS`; sidecars `kb/sources/<sha>.json.gz` and `kb/investigations/<inv>-<rev>.json`. CSAF documents go through `AdvisoryStore.add` (standard `advisory-*` rows) and are not copied twice.
 - Attach is two-phase: verify both files -> write the journal intent (plan_sha, project directory, ordered SHAs) -> `ProjectService.create` -> record project id and revision in the journal -> sidecars -> rows -> mark the attempt done. An interruption before create removes only operation-owned staging; after create it leaves `CONTEXT_PENDING`; `kb attach --repair` is idempotent and never deletes the project or a user file.
+- An attachment transition whose current investigation or pointed-to revision is missing returns `PT-KBC-STALE` through the public `OperationResult`, including under optimized Python. Refuse that transition before reducing or appending a new revision or updating its journal. Retain the existing project and journal for recovery after the workspace is restored; never recreate a missing investigation from the journal snapshot.
 
 ### 7.4 Errors, limits, keys, versioning
 - Codes: `PT-KBC-INPUT, SCOPE, CONSENT, SOURCE, PRODUCT, LINEAGE, ACQUIRE, VERIFY, UNSUPPORTED, STALE, STATE, STORAGE, LIMIT, CANCEL, INTERNAL`; acquisition and enrichment codes are nested in `details`, never re-mapped.
@@ -260,18 +261,19 @@ kb attach PROJECT --investigation INV [--repair] ; kb explain PROJECT --cve CVE 
 - `view_model.py` (Qt-free, banned-word swept, `secondary.evidence_view.sanitize_text` on every string) feeds `QAbstractTableModel`s with model-owned order (no proxy, no `ResizeToContents`, uniform row heights, `AccessibleTextRole` per cell with units spoken). Virtualization gate as C6: `data()` calls independent of row count at 10k and 100k leads.
 - `KbController(QObject)`: generation counters, `TaskThread` (no Qt parent, module `_LIVE_THREADS`), `shutdown()` sets cancel events and joins (no `terminate()`). Workers get immutable requests; index import uses its own workspace write connection; project create, attach and row publish run only in GUI-thread slots; late or wrong-project results are dropped.
 
-**States** (exact copy; `{}` is filled from data; all text is plain):
+**States** (exact copy; `{}` is filled from data; all text is plain). KB4, KB6 and KB8 follow SPEC-31-B B6.1 since 2026-12-24, which has
+their conditions and wins if they differ:
 | id | trigger | text |
 |---|---|---|
 | KB0 | no lead | "Type a KB number (KB5012345) or a CVE ID (CVE-2024-12345). Searching uses only advisory files already on this computer." |
 | KB1 | no documents | "No advisory documents are loaded, so nothing was searched. Import a saved CVRF or CSAF JSON file, or review a network plan." |
 | KB2 | searching | "Searching the local advisory index..." (indeterminate bar, Cancel) |
 | KB3 | found | coverage strip: "Checked {n} advisory documents ({first} to {last}); {f} unreadable. Nothing outside these documents was checked." |
-| KB4 | not found, complete | "{lead} was not found in the {n} documents checked ({first} to {last}). That does not mean it has no security updates; these documents do not list it." |
+| KB4 | not found, complete | "No usable row for {lead} was found in the documents checked. That does not mean it has no security updates." The lines for a lead whose rows are superseded, mentioned only or disputed are in [SPEC-31-B](../kb-cve/31-B-msrc-reverse-index.md) B6.1. |
 | KB5 | not found, partial | "{lead} was not found, but {f} of {n} requested documents could not be read, so this result may be incomplete." |
-| KB6 | several products | "This update applies to several products. Choose the product and architecture of the files you are analyzing." |
+| KB6 | several products | KB with undisputed fix rows for two or more products: "This update applies to several products. Choose the product and architecture of the files you are analyzing." Otherwise: "Several products are listed for this search. Choose the product and architecture of the files you are analyzing." |
 | KB7 | no filename | "The advisory does not name the changed file. Enter a file name such as clfs.sys, or choose two files you already have." |
-| KB8 | CVE not applicable | "Microsoft lists this CVE for other products only. It is left out of the leads for {product}." |
+| KB8 | CVE with a usable fix row for other products only | "In the documents checked, {CVE} has a usable current fix row for other products only.", then "Rows for other products are left out of the leads for {product}." A KB lead names its CVEs (B6.1). |
 | KB9 | pair blocked | the reason text below, adjacent to the disabled Create button |
 | KB10 | review plan (E1) | "Review before anything is downloaded: {n} requests to {hosts}. Files are checked against the expected SHA-256 and size and are never run." |
 | KB11 | acquiring (E1) | "Downloading {side}: {done} of {total}." Cancel: "Cancelling. The current request must finish; nothing is kept." |
@@ -295,7 +297,7 @@ Pair reasons shown for KB9 (reason code, then exact text):
 | WINDOW_CONFOUNDED | "{k} other updates ship between these builds; differences may belong to any of them." |
 | SERVER_NOT_COVERED | "The file index covers Windows 10/11 client updates only; Server-only builds are not listed." |
 | NAME_MISMATCH | "The two files have different names. Confirm they are the same component to continue." |
-Relation labels: "Vendor remediation (MSRC CVRF, product-specific)", "Vendor reference (CSAF text or URL)", "Mentioned in advisory text only", "Entered by you", "Revisions disagree".
+Relation labels: "Vendor remediation (MSRC CVRF, product-specific)", "Vendor reference (CSAF text or URL)", "Mentioned in advisory text only", "Entered by you", "Revisions disagree". A disputed row reads "Fix and product status disagree" instead when a product status contradicts its fix (`31-B`).
 
 **Accessibility** (docs [unverified], section 2).
 - Accessible names: "KB / CVE investigation panel", "Lead", "Investigation steps", "Advisory documents", "Security updates for the lead", "Candidate files", "Older build candidates", "Newer build candidates", "Leads", "Advisory context details".
@@ -393,7 +395,9 @@ E0 = K0, K0f, K1, K2, K3, K4a, K4b (K1 and K2 in parallel, K4a and K4b in parall
 ### Essential workflow selection and timestamp clarification (2026-10-29)
 `kb plan` and `kb acquire` may omit `--pair` only when exactly one distinct unblocked pair remains. More than one viable pair returns `PT-KBC-INPUT` before request planning or acquisition and asks for a unique pair id; display ordering never implies analyst selection. Duplicate occurrences of one pair id do not create ambiguity. An explicit id retains the minimum eight-character, unique-prefix rule.
 
-CVRF release timestamps must be representable UTC instants, including after applying their stated offset. Out-of-range UTC conversion is a `DATE_INVALID` row problem. The reverse index treats such legacy stored dates as unknown, never an uncaught exception.
+CVRF release timestamps must be representable UTC instants, including after applying their stated offset. Out-of-range UTC conversion is a `DATE_INVALID` row problem. The reverse index treats such legacy stored dates as unknown, never an uncaught exception. A stated offset is at most `23:59` with minutes at most `59`. A rejected import date is not stored, and its problem says that the revision order is unknown; the document still imports.
+
+`text_field_bytes` counts UTF-8 bytes in the native MSRC reader, which refuses a longer remediation description (`TEXT_LIMIT`, no edge). The synthetic `cvrf-json/0` and `cvrf-xml/0` readers apply the same number as characters (audit D-02): they read that many characters and report the cut as `TEXT_LIMIT`. A KB id at the cut may be incomplete (`KB5034765` read as `KB50347`), so the word that touches the cut is never an edge, neither vendor remediation nor mention, and a Type 2 line that is still open at the cut is no KB id line: whole KB ids in it are mentions only. They must not count bytes: a stored document is parsed again on every read, so a tighter cut would lose or shorten KB ids that its recorded rows hold. Workspaces written before 2026-12-24 may hold a recorded row for such a shortened number: `WorkspaceStore.load_index` accepts fewer rows than recorded for a synthetic document with a cut description, and for no other, and does not serve that row; `parser_version` stays 1.
 
 A GUI local-pair approval supplies `expected_pair_id` from its dry-run preview to `KbService.import_pair`. A new hash/product-scope identity is refused with `PT-KBC-STALE` before approval, journal or project creation. The creation path retains its own ingestion identity checks after this preview guard.
 

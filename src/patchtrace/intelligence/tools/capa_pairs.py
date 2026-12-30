@@ -38,7 +38,7 @@ from .common import (
     display_text,
 )
 from .delta import QualityFlag
-from .normalize import _record_rva, comparability, parse_address
+from .normalize import _record_rva, comparability, raw_relation_groups
 
 CONTRACT = 'capa-pairs/1'
 MAX_ROWS = 100_000
@@ -167,28 +167,21 @@ def groups_from_project(matches: Sequence, raw_matches: Mapping | None, bases: t
             group_id=f'm:{match.id}', match_id=match.id, category=match.category, older_rvas=old_rvas,
             newer_rvas=new_rvas, older_names=_names(old_records), newer_names=_names(new_records),
             unresolved=bool(old_records and not old_rvas) or bool(new_records and not new_rvas)))
-    table = raw_matches.get('address_matches') if isinstance(raw_matches, Mapping) else None
-    if isinstance(table, Mapping):
-        groups.extend(_raw_groups(table, bases, seen))
+    groups.extend(_raw_groups(raw_matches, bases, seen))
     if len(groups) > MAX_GROUPS:
         raise ToolError('PT-TOOL-LIMIT', f'more than {MAX_GROUPS} function pairs')
     return tuple(sorted(groups, key=lambda group: group.group_id))
 
 
-def _raw_groups(table: Mapping, bases: tuple[int, int], seen: tuple[set[int], set[int]]) -> Iterable[PairGroup]:
-    for old_text, targets in table.items():
-        old = parse_address(old_text) if isinstance(old_text, str) else None
-        if old is None or old < bases[0] or not isinstance(targets, list):
-            continue   # EXTERNAL:<hex> import locations and unparsable keys are not image functions
-        news = sorted({parse_address(t[0]) - bases[1] for t in targets
-                       if isinstance(t, list) and t and isinstance(t[0], str)
-                       and (parse_address(t[0]) or -1) >= bases[1]})
-        old_rva = old - bases[0]
-        if old_rva in seen[0] or any(new in seen[1] for new in news) or not news:
-            continue   # normalised and manual matches win over raw engine relations
-        category = 'unchanged' if len(news) == 1 and len(targets) == 1 else 'ambiguous'
-        yield PairGroup(group_id=f'u:{old_rva}:{news[0]}', category=category, older_rvas=(old_rva,),
-                        newer_rvas=tuple(news))
+def _raw_groups(raw_matches: Mapping | None, bases: tuple[int, int],
+                seen: tuple[set[int], set[int]]) -> Iterable[PairGroup]:
+    for category, pairs in raw_relation_groups(raw_matches, bases, seen):
+        olds, news = (sorted({pair[side] for pair in pairs}) for side in (0, 1))
+        # An ambiguous group gives no rows, so one above the contract bound is cut into several instead of refused.
+        for start in range(0, max(len(olds), len(news)), MAX_GROUP_FUNCTIONS):
+            older, newer = (tuple(rvas[start:start + MAX_GROUP_FUNCTIONS]) for rvas in (olds, news))
+            yield PairGroup(group_id=f'u:{older[0] if older else "-"}:{newer[0] if newer else "-"}', category=category,
+                            older_rvas=older, newer_rvas=newer)
 
 
 # ---- computation -------------------------------------------------------------------------------------------------

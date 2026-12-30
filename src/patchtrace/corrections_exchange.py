@@ -12,14 +12,16 @@ import hashlib
 import json
 import os
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from .hostile_text import escape_text
 from .models import ComparisonProject, Finding, FunctionMatch, FunctionRecord, InterpretationRun
+from .normalization import is_abstention
 from .persistence import strict_json, validate_project
 
 CONTRACT = 'corrections-exchange/1'
@@ -142,29 +144,61 @@ def finding_digest(run: InterpretationRun, finding: Finding) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('ascii')).hexdigest()
 
 
+def analyst_reviewed(match: FunctionMatch) -> bool:
+    """A review state a new result would lose. Normalization itself marks its one-to-many abstentions `needs-review`
+    (A-32); until an analyst accepts or rejects such a relation, that mark is part of the engine's result."""
+    return match.review != 'unreviewed' and not (match.review == 'needs-review' and is_abstention(match))
+
+
+def _limit(exc: ValidationError, where: str = '') -> ExchangeError:
+    return ExchangeError('PT-CORR-LIMIT', 'the project state does not fit the contract bounds '
+                         f'({_first_error(exc)}){where}')
+
+
+def _relation[R: _Relation](kind: type[R], match: FunctionMatch, **fields) -> R:
+    """The document entry of one relation; a refusal names it, so the analyst knows which one to change."""
+    try:
+        return kind(older=[member_of(f) for f in match.older], newer=[member_of(f) for f in match.newer], **fields)
+    except ValidationError as exc:
+        name = escape_text((match.older + match.newer)[0].name)[:120]
+        raise _limit(exc, f' at relation {escape_text(match.id)} ({name})') from None
+
+
+def _reviewed_matches(matches: Iterable[FunctionMatch]) -> list[ReviewedMatch]:
+    return [_relation(ReviewedMatch, match, status=match.review) for match in matches]
+
 
 def _review_of(project: ComparisonProject) -> Review:
-    matches = [ReviewedMatch(older=[member_of(f) for f in match.older], newer=[member_of(f) for f in match.newer],
-                             status=match.review)
-               for match in project.matches if match.review != 'unreviewed']
     findings = [ReviewedFinding(id=finding.id, digest=finding_digest(run, finding), summary=finding.summary[:MAX_NAME],
                                 status=finding.review, conclusion=finding.analyst_conclusion)
                 for run in project.interpretations for finding in run.findings
                 if finding.review != 'unreviewed' or finding.analyst_conclusion]
-    return Review(matches=matches, findings=findings)
+    return Review(matches=_reviewed_matches(m for m in project.matches if m.review != 'unreviewed'),
+                  findings=findings)
+
+
+def _assemble(project: ComparisonProject,
+              review: Callable[[ComparisonProject], Review] | None) -> CorrectionsExchange:
+    try:
+        corrections = [_relation(Correction, match, category=match.category, note=match.reason)
+                       for match in project.matches if match.manual]
+        return CorrectionsExchange(contract=CONTRACT, pair=pair_of(project), corrections=corrections,
+                                   review=None if review is None else review(project))
+    except ValidationError as exc:
+        raise _limit(exc) from None
 
 
 def build_document(project: ComparisonProject, *, include_review: bool = False) -> CorrectionsExchange:
     _project_bytes(project)  # bound the source before constructing review/correction arrays
-    try:
-        corrections = [Correction(category=match.category, note=match.reason,
-                                  older=[member_of(f) for f in match.older], newer=[member_of(f) for f in match.newer])
-                       for match in project.matches if match.manual]
-        return CorrectionsExchange(contract=CONTRACT, pair=pair_of(project), corrections=corrections,
-                                   review=_review_of(project) if include_review else None)
-    except ValidationError as exc:
-        raise ExchangeError('PT-CORR-LIMIT', 'the project state does not fit the contract bounds '
-                            f'({_first_error(exc)})') from None
+    return _assemble(project, _review_of if include_review else None)
+
+
+def build_superseded(project: ComparisonProject) -> CorrectionsExchange:
+    """What a new result takes off the relations (section 9): corrections and the relation reviews an analyst set.
+    Finding reviews are left out because they stay in the project. The snapshot size is not bounded here: a large
+    project must still keep its corrections, and `render` bounds the document."""
+    return _assemble(project, lambda source: Review(
+        matches=_reviewed_matches(filter(analyst_reviewed, source.matches)), findings=[]))
 
 
 def render(document: CorrectionsExchange) -> bytes:
@@ -406,6 +440,20 @@ def _apply_finding_reviews(scratch, entries: list[ReviewedFinding], cancelled) -
     return Counts(len(entries), new)
 
 
+def _capacity(snapshot_bytes: int) -> int:
+    """How many entries (corrections plus reviews) one import may hold: each one copies the whole snapshot."""
+    return MAX_IMPORT_WORK_BYTES // snapshot_bytes
+
+
+def import_capacity(project: ComparisonProject) -> int:
+    """The most entries one import accepts at this project's size; 0 when it accepts none. An upper bound: applied
+    corrections make the candidate larger, and `_CandidateStore` charges that too."""
+    try:
+        return _capacity(len(_project_bytes(project)))
+    except ExchangeError:  # the snapshot itself is over MAX_DOCUMENT_BYTES
+        return 0
+
+
 def plan_import(service, document: CorrectionsExchange, cancelled: Callable[[], bool] = lambda: False) -> ImportPlan:
     """Check the whole document against `service.project` and apply it to a candidate. Raises `ExchangeError` on
     the first broken rule and `Cancelled`; never touches the project's store."""
@@ -417,7 +465,7 @@ def plan_import(service, document: CorrectionsExchange, cancelled: Callable[[], 
     count = len(document.corrections)
     if document.review:
         count += len(document.review.matches) + len(document.review.findings)
-    if len(source) > MAX_DOCUMENT_BYTES or len(source) * max(1, count) > MAX_IMPORT_WORK_BYTES:
+    if len(source) > MAX_DOCUMENT_BYTES or max(1, count) > _capacity(len(source)):
         raise ExchangeError('PT-CORR-LIMIT', 'the project/import exceeds the bounded planning work budget')
     _check_pair(project, document.pair)
     resolver = _Resolver(project)

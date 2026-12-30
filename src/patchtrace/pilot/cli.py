@@ -33,7 +33,7 @@ from .collect import CONFIG, NO_RUN, collect
 from .contracts import LEAD_CLASSES, CveContext, Lead, PilotAssessment, ReviewAction
 from .limits import PilotError
 from .review import LeadReview
-from .why import CHANNEL_LABELS, FOOTER, Explainer
+from .why import CHANNEL_LABELS, FOOTER, Explainer, disputed_copy
 
 DEFAULT_SHOWN = 20  # leads per list unless --limit says otherwise (0 = all)
 MAX_CVE_CHARS = 24
@@ -43,7 +43,10 @@ _KEY = re.compile(r'[0-9a-f]{64}')
 _INPUT_WORDS = {'older_sha256': 'the older build', 'newer_sha256': 'the newer build',
                 'ghidriff_run_id': 'the analysis run', 'raw_sha256': 'the analysis output',
                 'project_revision': 'the project revision', 'advisory_facts_ids': 'the advisories',
-                'kev_snapshot_id': 'the CISA KEV snapshot', 'kb_link_digest': 'the retained KB context'}
+                'kev_snapshot_id': 'the CISA KEV snapshot', 'kb_link_digest': 'the retained KB context',
+                'unified_result_id': 'the unified result', 'tiers_version': 'the ranking rules',
+                'advisory_gate_version': 'the advisory applicability rules',
+                'unified_manifest_sha256': 'the unified result'}
 
 
 def _cve(value: str) -> str:
@@ -237,6 +240,8 @@ def _context_lines(context: CveContext | None, leads: Sequence[Lead], reviews: M
              f'changed, no fit {n.queue}']
     if context.gate in report.GATE_BANNERS:
         lines.append(f'  {report.GATE_BANNERS[context.gate]}')
+    if note := disputed_copy(context):
+        lines.append(f'  {note}')
     if context.confounding.state == 'yes':
         lines.append(f'  {report.window_text(len(context.confounding.cves))}')
     return [*lines, *_listing(leads, reviews)] if leads else lines
@@ -291,6 +296,9 @@ def _nothing_to_rank(args, command: str, exc: PilotError) -> int:
     empty = {'result_id': None, 'leads': [], 'cves': [], 'channels': [], 'limitations': [exc.message]}
     if exc.reason == 'no-run':
         return _none(args, command, empty | {'status': 'abstained'}, NO_RUN)
+    if exc.reason == 'kb-context-no-card':
+        return _none(args, command, empty | {'status': 'complete'}, f'{exc.message}. That is unknown, not a '
+                     'negative result; `patchtrace intelligence import` can add a CSAF advisory for it')
     return _none(args, command, empty | {'status': 'complete'}, f'{exc.message}; import it with '
                  '`patchtrace intelligence import` first')
 

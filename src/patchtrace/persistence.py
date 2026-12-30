@@ -41,6 +41,9 @@ MAX_SNAPSHOT_BYTES = 256 * 1024 * 1024
 HISTORY_KEEP = 100
 HISTORY_MAX_BYTES = 512 * 1024 * 1024
 HISTORY_BACKUP_LABEL = 'history-prune'
+_BOUNDED_SNAPSHOT = ("SELECT kind, size, CASE WHEN kind='text' AND size<=? THEN payload END, sha256 FROM "
+                     '(SELECT typeof(payload) AS kind, length(CAST(payload AS BLOB)) AS size, payload, sha256 '
+                     'FROM current_snapshot WHERE singleton=1)')
 _HISTORY_STATS = 'SELECT COUNT(*), MAX(sequence) FROM history'
 
 
@@ -702,11 +705,16 @@ class ProjectStore:
         import hashlib
         self._check_open()
         try:
-            row = self.connection.execute('SELECT payload,sha256 FROM current_snapshot WHERE singleton=1').fetchone()
+            # One statement, so the type and size that were checked are those of the value that is returned.
+            row = self.connection.execute(_BOUNDED_SNAPSHOT, (MAX_SNAPSHOT_BYTES,)).fetchone()
             if row is None:
                 raise ValueError('PT-STORAGE: project snapshot is missing')
-            payload, sha = row
-            if len(payload.encode()) > MAX_SNAPSHOT_BYTES or hashlib.sha256(payload.encode()).hexdigest() != sha:
+            kind, size, payload, sha = row
+            if kind != 'text':
+                raise ValueError('PT-STORAGE: project snapshot is not stored as text')
+            if size > MAX_SNAPSHOT_BYTES:
+                raise ValueError('PT-STORAGE: project snapshot exceeds 256 MiB')
+            if hashlib.sha256(payload.encode()).hexdigest() != sha:
                 raise ValueError('PT-STORAGE: project snapshot hash failed')
             try:
                 project = validate_project(ComparisonProject.model_validate(strict_json(payload)))

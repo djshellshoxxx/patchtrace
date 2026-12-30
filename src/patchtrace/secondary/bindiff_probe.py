@@ -115,7 +115,7 @@ def check_path(executable: str | Path | None) -> tuple[Path | None, ProbeReport 
     try:
         resolved = path.resolve(strict=True)
         regular = resolved.is_file()
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return None, _unsupported(text, 'not-found', MESSAGES['not-found'])
     names = {path.name.casefold(), resolved.name.casefold()}
     if any(name.startswith('bindiff_cli') for name in names):
@@ -155,7 +155,10 @@ def probe_report(executable: str | Path | None, *, cancel: threading.Event | Non
             if key in _CACHE:
                 return _CACHE[key]
     cancel = cancel or threading.Event()
-    report = _probe(resolved, cancel, runner, environ)
+    try:
+        report = _probe(resolved, cancel, runner, environ)
+    except OSError:
+        return _unsupported(path, 'probe-failed', MESSAGES['probe-failed'])
     if use_cache and not cancel.is_set() and report.kind != 'probe-cancelled':
         with _CACHE_LOCK:
             _CACHE[key] = report

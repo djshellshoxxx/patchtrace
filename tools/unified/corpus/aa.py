@@ -34,8 +34,8 @@ def run(session: F.Session, base: F.BaseSource, *, opt: str = 'O2') -> AaResult:
     docs = F.run_aa(session, base, opt=opt, layout=True)
     nuisance, unbuilt = F.run_nuisance(session, base, NUISANCES, opt=opt)
     chains, chain_skipped = F.run_chains(session, base, CHAINS, opt=opt)
-    noise, skipped = F.run_noise(session, base)
-    return AaResult([*docs, *nuisance, *chains, *noise], [*unbuilt, *chain_skipped, *skipped])
+    noise, no_pair = F.run_noise(session, base)
+    return AaResult([*docs, *nuisance, *chains, *noise], [*unbuilt, *chain_skipped, *map(str, no_pair)])
 
 
 def variant_of(doc) -> str:

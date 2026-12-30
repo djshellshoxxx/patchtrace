@@ -159,6 +159,7 @@ class NotApplicable:
     cve: str
     products: tuple[str, ...]
     stated_cwe: str | None = None
+    disputed: tuple[str, ...] = ()  # products whose fix row another document or revision disputes
 
 
 # ---------------------------------------------------------------------------------------------- report
@@ -178,6 +179,7 @@ class NotApplicableCve(Record):
     products: tuple[Short, ...]
     stated_cwe: Short | None = None
     text: Short
+    disputed: tuple[Short, ...] = ()  # every product with a disputed fix row; ``text`` may name only some
 
 
 class KevSource(Record):
@@ -294,14 +296,34 @@ def _kev_chip(kev: KevFact) -> Chip:
     return _chip('exploitation', 'not-run' if kev.state == 'no-snapshot' else 'neutral', KEV_TEXTS[kev.state])
 
 
+TEXT_ROOM = 500  # characters of a chip or a not-applicable line
+
+
+def _names(names: Sequence[str], room: int) -> str:
+    """The names within ``room`` characters: as many as fit, then the exact number of the others."""
+    whole = ', '.join(names)
+    if len(whole) <= room:
+        return whole
+    shown: list[str] = []
+    left = room - len(f' and {len(names)} more')
+    for name in names:
+        if len(name) > left:
+            break
+        shown.append(name)
+        left -= len(name) + len(', ')
+    shown = shown or [f'{names[0][:left - 3]}...']
+    rest = len(names) - len(shown)
+    return ', '.join(shown) + (f' and {rest} more' if rest else '')
+
+
 def _loose_chips(row: EngineRow, elsewhere: Sequence[NotApplicable], alignment: Alignment,
                  pair_stale: bool, attached: bool) -> tuple[Chip, ...]:
-    other = next((n for n in elsewhere if alignment.hits(n.stated_cwe, row)), None)
+    other = next((n for n in elsewhere if (n.products or not n.disputed) and alignment.hits(n.stated_cwe, row)), None)
     if not attached:
         text = TEXT_NO_CONTEXT_CHIP
     elif other is not None:
-        where = ', '.join(other.products) or 'other products'
-        text = f'no applicable CVE: its aligned {other.stated_cwe} {other.cve} lists {where} only'
+        text = f'no applicable CVE: its aligned {other.stated_cwe} {other.cve} lists '
+        text += (_names(other.products, TEXT_ROOM - len(text) - len(' only')) or 'other products') + ' only'
     else:
         text = 'no applicable CVE in the context aligns with this change'
     chips = [_chip('applicability', 'neutral', text), _code_chip(row, (), aligned=False)]
@@ -354,11 +376,20 @@ def _group(card: CveCard, rules: Sequence[str], leads: list[LeadRow], kev: KevFa
 
 
 def _not_applicable(items: Sequence[NotApplicable]) -> tuple[NotApplicableCve, ...]:
+    """``products`` and ``disputed`` of a row are complete; its text names what fits, with any dispute."""
     rows = []
     for item in sorted(items, key=lambda n: n.cve):
-        where = ', '.join(item.products) or 'other products'
+        first = ', '.join(item.products) or ('' if item.disputed else 'other products')
+        words = (' only' if first else '') + ('; ' if first and item.disputed else '') + (
+            'disputed for ' if item.disputed else '')
+        room = TEXT_ROOM - len(f'{item.cve} ({words})')
+        held = _names(item.disputed, max(200, room - len(first)))
+        stated = _names(item.products, room - len(held))
+        listed = [f'{stated or "other products"} only'] if stated or not held else []
+        disputed = [f'disputed for {held}'] if held else []
         rows.append(NotApplicableCve(cve=item.cve, products=tuple(item.products), stated_cwe=item.stated_cwe,
-                                     text=plain_text(f'{item.cve} ({where} only)', 500)))
+                                     text=plain_text(f'{item.cve} ({"; ".join(listed + disputed)})', 500),
+                                     disputed=tuple(item.disputed)))
     return tuple(rows)
 
 

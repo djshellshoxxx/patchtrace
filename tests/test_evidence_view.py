@@ -360,3 +360,12 @@ def test_evidence_view_has_no_qt():
 @pytest.mark.parametrize('code,expected', [('corroborated', 'agree'), ('insufficient', 'unknown')])
 def test_verdict_code_mapping(code, expected):
     assert VERDICT_FROM_CODE[code] == expected
+
+
+def test_baseline_engine_label_leaves_the_state_suffix_as_the_only_baseline_mark():
+    model = build()
+    info = model.engine('ghidriff')
+    assert (info.label, info.state) == ('Ghidriff', 'baseline')
+    for row_ in model.rows[:1]:
+        block = format_row_detail(model, row_, False)
+        assert '  Ghidriff | baseline' in block and '(baseline) | baseline' not in block

@@ -30,7 +30,7 @@ class Accepted:
 
 
 def fake_acceptor_factory(private_dir: Path):
-    def accept(path: Path, *, artifact_sha256, role, accept_unbound, cancel, other_sha256=None):
+    def accept(path: Path, *, artifact_sha256, role, accept_unbound, cancel, other_sha256=None, pe_layout=None):
         data = Path(path).read_bytes()
         ident = data.split(b'\n', 1)[0].split()[1].decode()
         return Accepted(Path(path), Summary(hashlib.sha256(data).hexdigest(), ident,
@@ -98,6 +98,20 @@ def test_swapped_binexports_exit_2_without_spawn(project, tmp_path, capsys):
     assert [c['argv'] for c in spy_calls(tmp_path / 'bd')] == [['--version'], ['--nologo', '--help']]
 
 
+def test_mixed_address_basis_exits_2_without_spawn(project, tmp_path, capsys, monkeypatch):
+    """The sample project's PE pair, the REAL C3 worker and one export with "Subtract Imagebase" chosen."""
+    root, _ = project
+    monkeypatch.setattr(cli_bindiff, 'c3_acceptor', REAL_C3_ACCEPTOR)
+    fixtures = Path(__file__).parent / 'fixtures' / 'binexport'
+    exe = make_fake_bindiff(tmp_path / 'bd')
+    code, doc = run_cli(root, '--bindiff', str(exe), '--older-binexport', str(fixtures / 'synthetic-older.BinExport'),
+                        '--newer-binexport', str(fixtures / 'synthetic-newer-rva.BinExport'), capsys=capsys)
+    [row] = doc['result']['runs']
+    assert [c['argv'] for c in spy_calls(tmp_path / 'bd')] == [['--version'], ['--nologo', '--help']]
+    assert (code, row['status'], row['error_code']) == (2, 'failed', 'PT-SECONDARY-PAIR'), doc
+    assert any('Subtract Imagebase' in line for line in doc['warnings'])
+
+
 def test_failed_rerun_keeps_previous_set_and_exits_3(project, tmp_path, capsys):
     root, sides = project
     code, _ = run_cli(root, '--bindiff', str(make_fake_bindiff(tmp_path / 'ok')), *inputs(tmp_path, sides),
@@ -141,7 +155,7 @@ def test_c3_wrapper_turns_mismatch_matching_other_artifact_into_orientation(tmp_
 
     from patchtrace.secondary.contracts import SecondaryError
 
-    def accept_binexport(path, *, artifact_sha256, role, private_dir, cancel, accept_unbound):
+    def accept_binexport(path, *, artifact_sha256, role, private_dir, cancel, accept_unbound, pe_layout=None):
         if artifact_sha256 != 'b' * 64:
             error = SecondaryError('PT-SECONDARY-PAIR', 'mismatch')
             error.reason = 'executable_id_mismatch'

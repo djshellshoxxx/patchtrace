@@ -85,13 +85,14 @@ The real parser is tools/calibration/train.py. It accepts exactly **one** of:
 - --rows FOLDER,
 - --merge FILE (optionally --aggregate FILE).
 
-Required flag --out FOLDER. Optional --prereg FILE, --tool-git SHA, --locked-form, --artifact and --smoke. Smoke lowers computational effort and group minima; never cite smoke evidence for promotion.
+Required flag --out FOLDER. Optional --prereg FILE, --tool-git SHA, --artifact and --smoke. A --prereg run here is a rehearsal and needs --unlocked-prereg; the report and train key stay unlocked. --locked-form, --final-locked-test and --corpus-dir belong to the single final look (section 4). Smoke lowers computational effort and group minima; never cite smoke evidence for promotion.
 
 ~~~bash
 python -m tools.calibration.train run \
   --labels "$PATCHTRACE_CALIB_ROOT/known-answer/labels" \
   --outputs "$PATCHTRACE_CALIB_ROOT/known-answer/outputs" \
   --prereg docs/plans/c9-preregistration-v1.md \
+  --unlocked-prereg \
   --tool-git FULL_SHA \
   --out "$PATCHTRACE_CALIB_ROOT/r5-dev"
 python -m tools.calibration.train report \
@@ -100,6 +101,7 @@ python -m tools.calibration.train report \
 python -m tools.calibration.train shift \
   --rows "$PATCHTRACE_CALIB_ROOT/known-answer/rows" \
   --prereg docs/plans/c9-preregistration-v1.md \
+  --unlocked-prereg \
   --out "$PATCHTRACE_CALIB_ROOT/r5-shift"
 ~~~
 
@@ -121,6 +123,8 @@ Pre-lock checklist:
 7. The exact tests and package CI are green on approved Linux/Windows runners.
 
 The helper tools/calibration/run_locked_test.py::run_locked_test creates a local receipt **before** evaluating and refuses to run again for the same prereg SHA **in that directory**. This guard does not verify the SHA matches a trusted commit or prevent fresh-directory/other-host runs; a trusted external ledger or release attestation is necessary before calling the test globally single-use. Preserve crashed results/receipts. Never re-run with a new directory to improve a metric.
+
+The final look is `python -m tools.calibration.train run <inputs> --prereg FILE --final-locked-test --corpus-dir DIR --out FOLDER` (add `--locked-form` to require 12 locked-role lineages). The docs/qa.md row needs a separate cell that contains exactly `owner approved`. A recorded protocol cannot run `shift` on its own.
 
 Expected locked outcome includes separate exact metrics for each G, G+R, G+B and G+B+R profile supported by native input. Missing engines mean a profile cannot pass. Compute the locked result with frozen tau exactly once; report all failed/insufficient gates. Reserve shift-test data for the distinct declared domain challenge, never for rescue tuning.
 

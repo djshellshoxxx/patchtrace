@@ -142,3 +142,63 @@ def test_injected_anchor_port_still_receives_search_facade(tmp_path):
     code, document, error = _cli(root, tmp_path / 'cache', anchors=source)
     assert code == 4 and document['result']['anchors'] == [], (document, error)
     assert len(seen) == 1
+
+
+def _store(root, *documents):
+    with ProjectService.sample(root) as service:
+        for number, document in enumerate(documents, 1):
+            AdvisoryStore(service.root, EnrichmentStore(service.store), service.project.id,
+                          service.project.revision).add(
+                json.dumps(document).encode(), origin='local-import', uri=None,
+                file_name=f'authored-{number}.json', retrieved_at=f'2099-03-{number:02d}T00:00:00Z')
+
+
+def _revisions(*, title='AbsentReviewModule.sys Elevation of Privilege Vulnerability'):
+    """Revision 1 lists the CVE; revision 2 of the same document lists another one instead."""
+    first = json.loads(FIXTURE.read_bytes())
+    first['vulnerabilities'] = first['vulnerabilities'][:1]
+    first['vulnerabilities'][0].update(cve=CVE, title=title)
+    second = json.loads(json.dumps(first))
+    second['vulnerabilities'][0]['cve'] = 'CVE-2099-39999'
+    tracking = second['document']['tracking']
+    tracking['version'] = str(int(tracking['version']) + 1)
+    tracking['current_release_date'] = '2099-04-01T00:00:00.000Z'
+    tracking['revision_history'].append({
+        'number': tracking['version'], 'date': tracking['current_release_date'],
+        'summary': 'Authored withdrawal control'})
+    return first, second
+
+
+SUPERSEDED = f'no current stored document lists {CVE}; its anchors come from superseded revisions only'
+
+
+def test_anchors_of_a_cve_only_superseded_advisories_list_say_so(tmp_path):
+    first, second = _revisions()
+    _store(tmp_path / 'both', first, second)
+    code, document, error = _cli(tmp_path / 'both', tmp_path / 'cache')
+    result = document['result']
+    assert code in (0, 3) and result['anchors'], (document, error)
+    assert result['limitations'][0] == SUPERSEDED and len(result['limitations']) > 1
+    out = io.StringIO()
+    assert cli.main([str(tmp_path / 'both'), '--anchors-from', CVE, '--cache-dir', str(tmp_path / 'cache')],
+                    stdout=out, stderr=io.StringIO()) == code
+    assert SUPERSEDED in out.getvalue()
+
+
+def test_a_superseded_advisory_without_anchors_keeps_exit_four_and_says_so(tmp_path, monkeypatch):
+    from patchtrace.intelligence import anchors
+    from patchtrace.intelligence.contracts import AnchorSet
+    monkeypatch.setattr(anchors, 'anchors_for', lambda cve, _facts: AnchorSet(cve=cve))
+    _store(tmp_path / 'case', *_revisions())
+    code, document, _error = _cli(tmp_path / 'case', tmp_path / 'cache')
+    assert code == 4 and document['result']['anchors'] == []
+    assert document['result']['limitations'] == ['the stored advisories give no search anchors', SUPERSEDED]
+
+
+def test_anchors_of_a_currently_listed_cve_make_no_such_statement(tmp_path):
+    first, second = _revisions()
+    second['vulnerabilities'][0]['cve'] = CVE
+    _store(tmp_path / 'case', first, second)
+    _code, document, _error = _cli(tmp_path / 'case', tmp_path / 'cache')
+    assert document['result']['anchors']
+    assert not any('superseded' in line for line in document['result']['limitations'])

@@ -108,6 +108,35 @@ def test_upstream_exit_status_passes_through_and_report_still_written(launch):
     assert proc.returncode == 3 and report.is_file()
 
 
+EXIT_MAIN = """
+import sys
+def main():
+    from ghidriff.ghidra_diff_engine import GhidraDiffEngine
+    GhidraDiffEngine().setup_symbol_server("syms")
+    sys.exit({code})
+"""
+
+
+@pytest.mark.parametrize('mode', ['off', 'local'])
+def test_upstream_exit_message_reaches_stderr(launch, tmp_path, mode):
+    """`sys.exit('text')` prints the text and exits 1 in plain Python; the launcher must not swallow the reason."""
+    fake = fake_ghidriff(tmp_path, main=EXIT_MAIN.format(code="'ghidriff: something specific went wrong'"))
+    proc, report, _ = launch(mode, fake=fake)
+    assert proc.returncode == 1 and report.is_file()
+    assert proc.stderr == 'ghidriff: something specific went wrong\n'
+
+
+def test_upstream_exit_message_is_bounded(launch, tmp_path):
+    proc, _, _ = launch('off', fake=fake_ghidriff(tmp_path, main=EXIT_MAIN.format(code="'x' * 5_000_000")))
+    assert proc.returncode == 1 and 1000 < len(proc.stderr) < 10_000
+
+
+@pytest.mark.parametrize('code,status', [('None', 0), ('0', 0), ('5', 5)])
+def test_upstream_exit_without_a_message_prints_nothing(launch, tmp_path, code, status):
+    proc, _, _ = launch('off', fake=fake_ghidriff(tmp_path, main=EXIT_MAIN.format(code=code)))
+    assert proc.returncode == status and proc.stderr == ''
+
+
 @pytest.mark.parametrize('argv', [[], ['--pt-mode', 'bogus', '--pt-report', 'x', '--', 'a'], ['--pt-mode', 'off'],
                                   ['--pt-mode', 'off', '--pt-report', 'x']])
 def test_usage_errors(tmp_path, argv):

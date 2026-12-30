@@ -8,7 +8,8 @@ code that calls public Ghidriff names; it does not copy Ghidriff source.
 
 `local` forces the Ghidra symbol-server list to empty by wrapping `GhidraDiffEngine.setup_symbol_server`. If the hook
 is missing or has another shape the launcher exits 78 and never falls back to online lookups.
-Exit codes: 64 usage, 78 incompatible Ghidriff, otherwise Ghidriff's own status.
+Exit codes: 64 usage, 78 incompatible Ghidriff, otherwise Ghidriff's own status. As in plain Python, a
+`sys.exit('text')` of Ghidriff writes the text (bounded) to stderr and exits 1.
 """
 import inspect
 import json
@@ -18,6 +19,7 @@ import sys
 CONTRACT = 'ptlaunch/1'
 EX_USAGE = 64
 EX_INCOMPATIBLE = 78
+EXIT_TEXT_LIMIT = 4096  # characters of an upstream sys.exit() message
 MODES = ('off', 'local', 'online')
 
 
@@ -132,6 +134,9 @@ def main(argv):
         status = _delegate(rest)
     except SystemExit as exc:
         status = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+        if exc.code is not None and not isinstance(exc.code, int):
+            sys.stderr.write(str(exc.code)[:EXIT_TEXT_LIMIT] + '\n')
+            sys.stderr.flush()
     finally:
         _write_report(opts['report'], state, opts)
     return status

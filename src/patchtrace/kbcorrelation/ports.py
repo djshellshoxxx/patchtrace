@@ -6,7 +6,7 @@ implementations. Ports use plain data (bytes, str, dict, tuple) so no sibling ty
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Protocol, runtime_checkable
 
 
@@ -17,7 +17,12 @@ class AdvisoryPort(Protocol):
     def parse_csaf(self, raw: bytes, *, source_sha256: str) -> Mapping[str, Any]: ...
 
     def report_for(self, cve: str, facts: Sequence[Mapping[str, Any]], older_sha256: str | None,
-                   newer_sha256: str | None) -> Mapping[str, Any]: ...
+                   newer_sha256: str | None, *, superseded: Collection[str] | None = None) -> Mapping[str, Any]:
+        """What the documents state about the products tied to two files, as ``{applicability, withdrawn}`` (KBF-03
+        s5.2). ``facts`` include the current revision of every advisory that lists ``cve``, because one that dropped it
+        supersedes the older ones. A caller with an index passes the source ids that it lists as replaced in
+        ``superseded``, and that decides; without it the release dates and revision numbers do."""
+        ...
 
 
 @runtime_checkable

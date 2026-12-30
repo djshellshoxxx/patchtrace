@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -162,6 +163,69 @@ def test_not_configured_and_missing_paths(tmp_path):
     assert probe_report(tmp_path / 'nope' / 'bindiff').kind == 'not-found'
     assert probe_report('bindiff').kind == 'not-found'  # relative: never a PATH lookup
     assert probe_report(tmp_path).kind == 'not-found'   # a directory
+
+
+@pytest.mark.parametrize('as_path', [False, True], ids=['string', 'path'])
+def test_malformed_absolute_path_is_unsupported_before_execution(tmp_path, as_path):
+    parent = tmp_path / 'private-name'
+    parent.mkdir()
+    malformed = str(parent / 'bindiff') + '\x00suffix'
+    calls = []
+    report = probe_report(Path(malformed) if as_path else malformed,
+                          runner=lambda *args, **kwargs: calls.append(args))
+    assert not report.capability.supported and report.kind == 'not-found'
+    assert report.capability.reason == bindiff_probe.MESSAGES['not-found']
+    assert 'private-name' not in report.capability.reason
+    assert calls == [] and bindiff_probe._CACHE == {}
+
+
+@pytest.mark.parametrize('failure', [OSError, RuntimeError, ValueError])
+def test_path_resolution_failure_is_unsupported_before_execution(tmp_path, monkeypatch, failure):
+    def fail_resolve(_path, *, strict):
+        assert strict is True
+        raise failure('private failure details')
+
+    monkeypatch.setattr(Path, 'resolve', fail_resolve)
+    calls = []
+    report = probe_report(tmp_path / 'bindiff', runner=lambda *args, **kwargs: calls.append(args))
+    assert not report.capability.supported and report.kind == 'not-found'
+    assert report.capability.reason == bindiff_probe.MESSAGES['not-found']
+    assert calls == [] and bindiff_probe._CACHE == {}
+
+
+@pytest.mark.parametrize('stage', ['create', 'prepare', 'cleanup'])
+def test_private_probe_workspace_failure_is_unsupported_and_not_cached(tmp_path, monkeypatch, stage):
+    exe = tmp_path / 'bindiff'
+    exe.write_text('authored inert path; only the injected runner is used')
+    temporary_directory = bindiff_probe.tempfile.TemporaryDirectory
+
+    @contextmanager
+    def workspace(**kwargs):
+        if stage == 'create':
+            raise OSError('private workspace error details')
+        with temporary_directory(dir=tmp_path, **kwargs) as directory:
+            yield directory
+        if stage == 'cleanup':
+            raise OSError('private workspace error details')
+
+    monkeypatch.setattr(bindiff_probe.tempfile, 'TemporaryDirectory', workspace)
+    if stage == 'prepare':
+        def fail_prepare(_directory):
+            raise OSError('private workspace error details')
+        monkeypatch.setattr(bindiff_probe, 'make_private_dirs', fail_prepare)
+    calls = []
+
+    def runner(argv, **_kwargs):
+        calls.append(argv)
+        return ProcessResult(0, 'BinDiff 8', None, '') if '--version' in argv else ProcessResult(
+            1, FULL_HELP, None, '')
+
+    report = probe_report(exe, runner=runner)
+    assert not report.capability.supported and report.kind == 'probe-failed'
+    assert report.capability.reason == bindiff_probe.MESSAGES['probe-failed']
+    assert len(calls) == (2 if stage == 'cleanup' else 0)
+    assert bindiff_probe._CACHE == {}
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['bindiff']
 
 
 @pytest.mark.parametrize('name', ['bindiff_ui', 'bindiff_ui.exe', 'BinDiff_UI.cmd', 'bindiff_cli', 'bindiff_cli.exe',

@@ -826,3 +826,9 @@ def test_real_header_click_sorts_engine_columns_descending_first_then_toggles(pa
     assert [panel.model.row_at(i).match_id for i in range(3)] == ['m1', 'm0', 'm2']
     qtbot.mouseClick(header.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(x, 5))
     assert [panel.model.row_at(i).match_id for i in range(3)] == ['m0', 'm1', 'm2']
+
+
+def test_engines_line_says_baseline_once(panel):
+    show(panel, build())
+    assert panel.engines_label.text().startswith('Engines: Ghidriff (baseline) | ')
+    assert '(baseline) (baseline)' not in panel.engines_label.text()

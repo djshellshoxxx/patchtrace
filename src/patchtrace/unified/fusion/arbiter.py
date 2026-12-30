@@ -195,10 +195,9 @@ def decide(atoms: Sequence[Atom], groups: Sequence[SourceGroup], nodes: Mapping 
                 best[component(a)] = a
         if any(a.tier == 'A' for a in best.values()):
             return 'matched'
-        usable = [a for a in al if a.tier in ('A', 'B') and a.cls != 'E-UNKNOWN']
-        if any(component(x) != component(y) and x.cls != y.cls for x, y in combinations(usable, 2)):
+        if _witness(al, component):
             return 'matched'
-        return 'tentative' if usable else 'candidate'
+        return 'tentative' if any(a.tier in ('A', 'B') and a.cls != 'E-UNKNOWN' for a in al) else 'candidate'
 
     def assemble(older, newer, decision, chosen_atoms, against_atoms, extra_atoms, hints, *, pair=None,
                  supported=True) -> Decided:
@@ -287,6 +286,18 @@ def _merge_pools(pools: list[tuple[set[int], set[int], list[Atom], str]]):
     return [(o, n, a, k) for o, n, a, k in sorted(merged.values(), key=lambda b: (min(b[0]), min(b[1])))]
 
 
+def _witness(ordered: Iterable[Atom], component: Callable) -> tuple[Atom, ...]:
+    """The first two atoms of `ordered` that corroborate (D-32: another component AND another evidence class), or
+    none. `base_decision` accepts on it and `_assemble` keeps and names it, so the rule and its evidence cannot part.
+    Only the first atom of a (component, class) can be in the first pair, so repeated observations cost nothing."""
+    first: dict[tuple[str, str], Atom] = {}
+    for a in ordered:
+        if a.tier in ('A', 'B') and a.cls != 'E-UNKNOWN':
+            first.setdefault((component(a), a.cls), a)
+    return next(((x, y) for ((c, _), x), ((d, _), y) in combinations(first.items(), 2)
+                 if c != d and x.cls != y.cls), ())
+
+
 def _prefix(ranked: Sequence[Atom], room: int, rank: Callable) -> list[Atom]:
     """The longest head of `ranked` with at most `room` atoms that ends where `rank` changes, so two atoms of one rank
     (an atom and its mirror twin) are kept or dropped together."""
@@ -298,8 +309,10 @@ def _prefix(ranked: Sequence[Atom], room: int, rank: Callable) -> list[Atom]:
 
 def _assemble(older, newer, decision, chosen_atoms, against_atoms, extra_atoms, hints, pair, key: Callable,
               mirror_key: Callable, component: Callable, limits: UnifiedLimits, supported: bool = True) -> Decided:
-    """Beyond L-39 the chosen atoms keep priority (the strongest of each component always), the strongest against-atom
-    keeps its slot, then the other against-atoms and the observations fill what is left. Every cut ranks by
+    """Beyond L-39 the chosen atoms keep priority (the one `support` names of each component always), the strongest
+    against-atom keeps its slot, then the other against-atoms and the observations fill what is left. `support` names
+    the strongest chosen atom of each component; a pair accepted on tier B evidence alone names its witness, which is
+    as strong (05 s1.4). A cap too small for the named atoms and the contest is refused. Every cut ranks by
     `mirror_key` and never separates two atoms of one rank, so the swapped input keeps the mirror image of what the
     forward input keeps (audit U7-08); the row stays sorted by `key`."""
     cap = limits.l39_atoms_per_row
@@ -310,10 +323,14 @@ def _assemble(older, newer, decision, chosen_atoms, against_atoms, extra_atoms, 
     against = sorted(set(against_atoms) - set(chosen), key=ranked)
     extra = sorted(set(extra_atoms) - set(chosen) - set(against), key=mirror_key)
     reserve = min(len(against), 1 + (len(against) > 1 and ranked(against[0]) == ranked(against[1])))  # 2: a twin
-    strongest: dict[str, tuple] = {}
+    named: dict[str, tuple] = {}
     for a in chosen:  # `chosen` is sorted by (component, tier desc), so the first per component is the strongest
-        strongest.setdefault(component(a), mirror_key(a))
-    must = [a for a in chosen if strongest[component(a)] == mirror_key(a)]
+        named.setdefault(component(a), mirror_key(a))
+    if pair is not None and not any(a.tier in ('M', 'A') for a in chosen):
+        named.update((component(a), mirror_key(a)) for a in _witness(chosen, component))
+    must = [a for a in chosen if named[component(a)] == mirror_key(a)]
+    if len(must) + reserve > cap:
+        raise UnifiedError('PT-UNIFIED-LIMIT', 'L-39 cannot hold the evidence that decides a row', reason='atoms-cap')
     rest = sorted((a for a in chosen if a not in must), key=ranked)
     keep_rest = _prefix(rest, cap - reserve - len(must), ranked)
     keep_chosen = must + keep_rest
@@ -326,8 +343,8 @@ def _assemble(older, newer, decision, chosen_atoms, against_atoms, extra_atoms, 
     final = sorted([*keep_chosen, *keep_against, *keep_extra], key=key)
     chosen_set, against_set = set(keep_chosen), set(keep_against)
     support: dict[str, Support] = {}
-    for a in sorted(keep_chosen, key=lambda a: (mirror_key(a), key(a))) if supported else ():
-        if a.older_rva is not None and a.newer_rva is not None:  # the strongest chosen-edge atom of the component
+    for a in sorted(must, key=key) if supported else ():   # `key` decides between two mirror twins
+        if a.older_rva is not None and a.newer_rva is not None:
             support.setdefault(component(a), Support(component=component(a), tier=a.tier, atom_index=final.index(a)))
     against_index = tuple(i for i, a in enumerate(final) if a in against_set)
     contest = None

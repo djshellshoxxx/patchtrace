@@ -483,6 +483,7 @@ class BinDiffSetupController(QObject):
         self.validator = validator or validate_binexports
         self.discoverer = discoverer or discover_bindiff
         self.identity: tuple[str, str, str] | None = None   # (project id, older SHA-256, newer SHA-256)
+        self.artifacts: tuple[Path | None, Path | None] = (None, None)  # their files; opened by the worker only
         self.probe_result: BinDiffProbeView | None = None
         self.validation: BinExportValidation | None = None
         self.discovered_paths: tuple[str, ...] = ()
@@ -521,7 +522,7 @@ class BinDiffSetupController(QObject):
         if not older or not newer:
             return None
         return ValidationRequest(Path(older), Path(newer), self.identity[1], self.identity[2],
-                                 self.panel.accept_unbound())
+                                 self.panel.accept_unbound(), *self.artifacts)
 
     def capability(self):
         """None while BinDiff is not configured (the default probe result stays); else §16.6."""
@@ -535,7 +536,9 @@ class BinDiffSetupController(QObject):
         return BinDiffSetup(self.panel.executable(), request.older_path, request.newer_path, request.accept_unbound)
 
     # -- host hooks --
-    def set_project(self, identity: tuple[str, str, str] | None) -> None:
+    def set_project(self, identity: tuple[str, str, str] | None,
+                    artifacts: tuple[Path | None, Path | None] = (None, None)) -> None:
+        self.artifacts = artifacts  # not part of the identity: a copy of the project holds the same verified bytes
         if identity == self.identity:
             return
         previous, self.identity = self.identity, identity

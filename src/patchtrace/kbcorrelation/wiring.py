@@ -259,8 +259,26 @@ class IntelligenceAdvisory:
         document, report = load_document(raw)
         return normalize(document, report, source_sha256).model_dump(mode='json')
 
-    def report_for(self, cve, facts, older_sha256, newer_sha256) -> Mapping[str, Any]:
-        raise KbcStoreError('PT-KBC-UNSUPPORTED', 'a CSAF applicability report is not built by this slice')
+    def report_for(self, cve, facts, older_sha256, newer_sha256, *, superseded=None) -> Mapping[str, Any]:
+        from ..intelligence.contracts import AdvisoryFacts, ArtifactIdentity
+        from ..intelligence.csaf.applicability import LIMITATIONS, resolve, supersession
+        try:
+            # Only this CVE's rows matter here, and one document can list thousands for as many calls.
+            found = (AdvisoryFacts.model_validate_json(json.dumps({**item, 'vulnerabilities': [
+                v for v in item['vulnerabilities'] if v['cve'] == cve]})) for item in facts)
+            documents = sorted({d.source_id: d for d in found}.values(), key=lambda d: d.source_id)
+            if None in (older_sha256, newer_sha256) or not any(d.vulnerabilities for d in documents):
+                return {'applicability': None, 'withdrawn': []}
+            pair = [ArtifactIdentity(side=side, sha256=sha, facts_state='record-only')
+                    for side, sha in (('older', older_sha256), ('newer', newer_sha256))]
+        except (ValueError, TypeError, KeyError):
+            raise KbcStoreError('PT-KBC-SOURCE', 'a CSAF applicability report needs valid advisory facts and two '
+                                'SHA-256 values') from None
+        state = supersession(documents) if superseded is None else {
+            d.facts_id: d.source_id in superseded for d in documents}
+        report = resolve(cve, documents, *pair, superseded=state)
+        return {'applicability': report.model_dump(mode='json'),
+                'withdrawn': [text for text in report.limitations if text not in LIMITATIONS]}
 
 
 class IntelligenceRules:

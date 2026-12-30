@@ -3,8 +3,9 @@
 The shape of `strings` and `symbols` is [unverified] until a real Ghidriff JSON is a golden (live gate), so the
 reader accepts only `{added: [...], deleted: [...]}` lists of text (or of objects with a text field) and anything
 else makes the group fail with a fixed message instead of guessing. Names of unchanged functions (`name_matches`)
-are not indexed; the coverage entry says so. Added strings are `newer`, deleted ones `older`; that is a side of a
-diff list, never proof that the other side lacks the text.
+are not indexed; the coverage entry says so. Added strings are `newer`, deleted ones `older`, both as the run was
+oriented: a project swapped after the run exchanges them, and a document of other inputs fails the group. That is a
+side of a diff list, never proof that the other side lacks the text.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from patchtrace.artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
 from patchtrace.ingestion import safe_path
 from patchtrace.intelligence.tools.common import redacted_display, secret_kind
 from patchtrace.models import AnalysisRun, ComparisonProject
+from patchtrace.normalization import raw_orientation
 from patchtrace.persistence import strict_json
 from patchtrace.search.errors import SearchError
 from patchtrace.search.limits import DEFAULT_LIMITS
@@ -27,10 +29,11 @@ TABLE_SETS = ('name', 'text')
 MAX_RAW_BYTES = 100 * 1024 * 1024
 MAX_ITEMS = 1_000_000
 SIDES = {'added': 'newer', 'deleted': 'older'}
+SWAPPED = {'added': 'older', 'deleted': 'newer'}
 TEXT_FIELDS = ('string', 'value', 'text', 'name')
 UNCHANGED_NOT_INDEXED = 'unchanged functions: not indexed'
 NO_RAW = 'The run has no saved raw output.'
-RAW_VERSION = 1
+RAW_VERSION = 2  # 2: sides follow the project's current orientation
 
 
 def _source_error(message: str) -> SearchError:
@@ -54,7 +57,7 @@ def _item_text(item: object) -> str | None:
     return item if isinstance(item, str) and item else None
 
 
-def _texts(document: dict, key: str) -> set[tuple[str, str]]:
+def _texts(document: dict, key: str, sides: dict[str, str]) -> set[tuple[str, str]]:
     """(side, text) of one root list. An absent list is empty; a list of another shape is an error."""
     section = document.get(key)
     if section is None:
@@ -63,7 +66,7 @@ def _texts(document: dict, key: str) -> set[tuple[str, str]]:
             not isinstance(section.get(name, []), list) for name in SIDES):
         raise _source_error(f'the raw analysis output has an unrecognised {key} section')
     found: set[tuple[str, str]] = set()
-    for name, side in SIDES.items():
+    for name, side in sides.items():
         items = section.get(name, [])
         if len(items) > MAX_ITEMS:
             raise _source_error(f'the raw analysis output has too many {key} to index')
@@ -71,12 +74,16 @@ def _texts(document: dict, key: str) -> set[tuple[str, str]]:
     return found
 
 
-def _documents(path: Path, sha256: str) -> Iterable[SegmentDoc]:
+def _documents(path: Path, sha256: str, inputs: tuple[str, str]) -> Iterable[SegmentDoc]:
     document = _load(path, sha256)
     if not isinstance(document, dict) or not ({'strings', 'symbols'} & set(document)):
         raise _source_error('the raw analysis output has no strings or symbols section')
-    rows = sorted([(side, 0, text) for side, text in _texts(document, 'strings')]
-                  + [(side, 1, text) for side, text in _texts(document, 'symbols')])
+    orientation = raw_orientation(document, *inputs)
+    if orientation == 'mismatch':
+        raise _source_error('the raw analysis output names other input files than this project')
+    sides = SWAPPED if orientation == 'crosswise' else SIDES
+    rows = sorted([(side, 0, text) for side, text in _texts(document, 'strings', sides)]
+                  + [(side, 1, text) for side, text in _texts(document, 'symbols', sides)])
     limit = DEFAULT_LIMITS.string_field_bytes
     for ref, (side, symbol, text) in enumerate(rows):
         if symbol:
@@ -102,5 +109,9 @@ def raw_spec(project: ComparisonProject, root: Path, run_id: str | None) -> Sour
     except ValueError:
         return skipped('raw', KINDS, None, 'unavailable', NO_RAW)
     sha256 = run.raw_sha256 or ''
-    return SourceSpec('raw', KINDS, TABLE_SETS, None, {'raw_sha256': sha256, 'reader': RAW_VERSION},
-                      lambda: _documents(path, sha256), reason=UNCHANGED_NOT_INDEXED)
+    shas = {a.side: a.sha256 for a in project.artifacts}
+    inputs = (shas['older'], shas['newer'])
+    # A swap keeps the raw file and its hash, so the ordered inputs are what tells the two segments apart.
+    return SourceSpec('raw', KINDS, TABLE_SETS, None,
+                      {'raw_sha256': sha256, 'older_sha256': inputs[0], 'newer_sha256': inputs[1], 'reader': RAW_VERSION},
+                      lambda: _documents(path, sha256, inputs), reason=UNCHANGED_NOT_INDEXED)

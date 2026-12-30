@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import binexport_descriptor
 from .binexport_check import check_message
-from .binexport_identity import PeLayout, architecture_warning, classify_identity, detect_address_basis
+from .binexport_identity import PeLayout, architecture_warning, classify_identity, proven_address_basis
 from .binexport_limits import BinExportLimits, Budget, err, near_cap
 from .binexport_models import BinExportSummary, Role
 from .binexport_prescan import KNOWN, prescan
@@ -104,7 +104,7 @@ def inspect_binexport(src: Path | str, snapshot: Path | str, *, artifact_sha256:
     del data  # free 1x before identity work
     meta = msg.meta_information
     binding = classify_identity(meta.executable_id, artifact_sha256, accept_unbound)
-    basis = detect_address_basis(report.vertex_addresses, pe_layout)
+    basis = proven_address_basis(report.vertex_addresses, pe_layout)
     warnings = list(report.warnings)
     arch = architecture_warning(meta.architecture_name, pe_layout)
     if arch:

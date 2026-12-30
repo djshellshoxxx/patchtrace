@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 
-from .context import ContextBundle
+from .context import ContextBundle, unstated_text, withheld_reason
+from .contracts import CveCard
 from .leads import ExploitationLookup, kev_source_of, kev_text
 
 Escape = Callable[[str], str]
@@ -21,14 +22,19 @@ def to_json(bundle: ContextBundle) -> bytes:
     return (text + '\n').encode('utf-8')
 
 
+def _missing(bundle: ContextBundle, card: CveCard, field: str) -> str:
+    reason = withheld_reason(bundle, card, field)
+    return f'{reason} (see Unknowns)' if reason else unstated_text(card)
+
+
 def _card_lines(bundle: ContextBundle, escape: Escape, kev: ExploitationLookup | None) -> list[str]:
     lines: list[str] = []
     for card, profile, hypothesis in zip(bundle.context.cards, bundle.cwe_profiles, bundle.hypotheses, strict=True):
         kev_line = (f'- KEV: {escape(card.kev)}' if kev is None
                     else f'- KEV: {escape(kev_text(kev.status(card.cve)))}')
-        lines += ['', f'## {escape(card.cve)}', '', f'- Title: {escape(card.title or "not stated")}',
+        lines += ['', f'## {escape(card.cve)}', '', f'- Title: {escape(card.title or _missing(bundle, card, "title"))}',
                   f'- CWE: {escape(card.stated_cwe)} (stated by vendor, {card.source_kind.upper()})'
-                  if card.stated_cwe else '- CWE: not stated by the vendor',
+                  if card.stated_cwe else f'- CWE: {escape(_missing(bundle, card, "stated_cwe"))}',
                   f'- Applicability: {escape(card.applicability or "unknown")}', kev_line,
                   f'- CWE profile status: {escape(profile.status)}']
         lines += [f'- Hypothesis {escape(h.rule_id)} (rule revision {h.rule_revision}, {escape(h.cwe_id)}): '

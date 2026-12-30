@@ -28,11 +28,12 @@ def _n(value: str) -> str:
 
 
 def _channels(row: MatchEvidence) -> list[Channel]:
-    """Ghidriff is the base pairing; `missing` merges absent and not-comparable, so only an all-not-comparable
-    row (verdict `insufficient`) is labelled not_comparable."""
+    """The base pairing is Ghidriff's or, for a manual correction, the analyst's; `missing` merges absent and
+    not-comparable, so only an all-not-comparable row (verdict `insufficient`) is labelled not_comparable."""
     missing = 'not_comparable' if row.verdict == 'insufficient' else 'absent'
-    channels = [Channel(engine='ghidriff', state='present', note='base pairing')]
-    channels += [Channel(engine=_n(e), state='present', note='agrees with the Ghidriff endpoints')
+    base, owner = ('analyst-correction', 'corrected') if row.manual else ('ghidriff', 'Ghidriff')
+    channels = [Channel(engine=base, state='present', note='base pairing')]
+    channels += [Channel(engine=_n(e), state='present', note=f'agrees with the {owner} endpoints')
                  for e in row.supporting_engines]
     channels += [Channel(engine=_n(e), state='present', note='proposes conflicting endpoints')
                  for e in row.contradicting_engines]

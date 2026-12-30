@@ -526,7 +526,9 @@ def install_offline_bundle(plan: OfflineBundlePlan, runtimes_root: Path, *,
         try:
             lock_fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
-            _fail('installation lock exists; a concurrent or interrupted install must be reviewed')
+            _fail('installation lock exists; a concurrent or interrupted install must be reviewed. '
+                  f'Lock file: {lock}. Delete it only after confirming that no PatchTrace installer is running, '
+                  'then retry')
         if destination.exists():
             _fail('runtime already installed; existing files were not overwritten')
         stage = Path(tempfile.mkdtemp(prefix='.install-', dir=destination_root))

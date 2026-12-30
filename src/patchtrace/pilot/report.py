@@ -26,7 +26,7 @@ from ..intelligence.reports import write_export as write_atomic
 from .contracts import ChannelStatus, CveContext, Kev, Lead, PilotAssessment
 from .limits import DEFAULT_LIMITS, PilotError, PilotLimits
 from .review import LeadReview, ReviewKey, pinned_first
-from .why import CHANNEL_LABELS, CLASS_WORDS, FOOTER, GATE_WORDS, QUEUE_WORDS, Explainer
+from .why import CHANNEL_LABELS, CLASS_WORDS, FOOTER, GATE_WORDS, QUEUE_WORDS, Explainer, disputed_copy
 from .why import STATE_WORDS as _STATE_WORDS
 
 FORMATS = ('json', 'md')
@@ -198,7 +198,7 @@ def _statements(state: LeadReview | None) -> list[str]:
 
 def _context_head(context: CveContext) -> list[str]:
     lines = [f'## {_c(context.cve)}', '']
-    banner = GATE_BANNERS.get(context.gate)
+    banner = GATE_BANNERS.get(context.gate) or disputed_copy(context)
     if banner:
         lines += [f'> {banner}', '']
     cwe = context.cwe

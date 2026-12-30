@@ -43,7 +43,7 @@ class Navigator(Protocol):
 class AdvisoryRuleView(Protocol):
     """The rule inputs used by pilot; a CSAF IntelligenceReport also satisfies this view.
 
-    Retained CVRF context supplies these fields without inventing CSAF source metadata.
+    Retained KB context supplies these fields without inventing CSAF source metadata.
     Applicability and field observations travel through the existing AdvisoryContext.
     """
 
@@ -133,7 +133,8 @@ class CallDeltaSource(Protocol):
 
 @runtime_checkable
 class PairingSource(Protocol):
-    """The candidate universe and its pairing verdicts (unified result when current, else secondary or Ghidriff)."""
+    """The candidate universe and its pairing verdicts (unified result when current, else secondary or Ghidriff).
+    A source that names a unified result also offers `unified_manifest_sha256`, the digest of what it read."""
 
     def status(self) -> ChannelStatus:
         """State of the pairing channel."""

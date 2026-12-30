@@ -18,6 +18,18 @@ Out of scope: Tier W code (LBL-20..25, unchanged), GUI (LBL-18), reports and sta
 - **Tests (first).** `test_evaluate_writes_engine_outputs_matching_report_sha`, `test_shard_carries_outputs_and_merge_checks_their_sha`, `test_merge_rejects_output_file_with_wrong_sha`, `test_train_reads_outputs_written_by_evaluate`, `test_outputs_artifact_contains_only_capped_json`.
 - **Planner (LBL-32).** `case_steps` maps `aa:` and `noise:` ids to `--suite corpus/ours/<name>` and `mutate:` to `--suite`, so recipe lineages get no A/A or noise cases (the CLI `aa` and `noise` accept `--card` and `--side`). Add case ids `aa-card:<card id>:<old|new>` and `noise-card:<card id>:<old|new>`; keep the `_CASE` character classes; test that `refuse_microsoft` still gates them. Recipe-source mutation needs `mutations/engine.py` to accept a recipe base (`factory.BaseSource`); specify that in its own section before building it.
 
+### 2.0 LBL-31 transfer as built (2026-12-24)
+
+`docs/specs/known-answer-corpus.md` section 13 ("Label and output transfer") is the contract. It differs from the proposal
+above in four points:
+
+- `outputs/` is a managed output run with its marker and credit manifest, so each shard keeps its own folder:
+  `shard-out/training/shard-<i>/{labels,outputs}/`. One flat folder would overwrite the managed files of other shards.
+- An artifact mismatch in `merge --artifacts` is a contract error with exit 2, like every other damaged shard set, not exit 1.
+- The merge builds the feature rows from the verified files, because the shard file cannot carry them. `train --merge` is
+  therefore a second consumer beside `train --labels --outputs`.
+- The `train` dispatch input and its job are not part of this slice.
+
 ### 2.1 LBL-32 planner recovery contract (2026-11-27)
 
 Recover the card-control planning and dispatch behavior from retained PRs #79/#82 onto current source, preserving the

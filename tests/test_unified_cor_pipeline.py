@@ -48,17 +48,20 @@ def staging(service) -> list[str]:
 
 
 @pytest.mark.parametrize('interrupt', [KeyboardInterrupt, SystemExit])
-def test_an_interrupt_during_execute_leaves_no_staging_or_private_directory(project, monkeypatch, interrupt):
-    before = {p.name for p in Path(tempfile.gettempdir()).glob('pt-unified-*')}
+def test_an_interrupt_during_execute_leaves_no_staging_or_private_directory(project, monkeypatch, tmp_path, interrupt):
+    private = tmp_path / 'private-temp'     # not the shared temp root: parallel test processes create pt-unified-* there
+    private.mkdir()
+    monkeypatch.setattr(tempfile, 'tempdir', str(private))
 
     def boom(*args, **kwargs):
+        assert len(list(private.glob('pt-unified-*'))) == 1     # the directory the interrupt has to clean up
         raise interrupt()
     monkeypatch.setattr(pipeline, 'run_request', boom)
     request = pipeline.prepare(project, UnifiedOptions(isolate=False))
     with pytest.raises(interrupt):
         pipeline.execute(request)
     assert staging(project) == []
-    assert {p.name for p in Path(tempfile.gettempdir()).glob('pt-unified-*')} == before
+    assert Path(tempfile.gettempdir()) == private and list(private.glob('pt-unified-*')) == []
 
 
 def test_a_raw_output_the_worker_cannot_use_does_not_make_every_result_stale(tmp_path):

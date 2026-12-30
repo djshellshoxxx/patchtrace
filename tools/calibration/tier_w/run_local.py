@@ -4,14 +4,14 @@
         --corpus-id tier-w-2026q4 --python <venv python> --ghidra-dir <Ghidra> --consent-hosts winbindex.m417z.com,msdl.microsoft.com
 
 Chains the SPEC-33 s11 subcommands (`python -m tools.calibration.tier_w <stage>`): catalogue, resolve, pairs, fetch,
-symbols, labels, run, evaluate, status, then the repository guard. Decision O1 (local-only) is enforced here:
+symbols, labels, run, evaluate, status, then the repository `guard`. Decision O1 (local-only) is enforced here:
 - refuses to run on CI (CI / GITHUB_ACTIONS set) and when PATCHTRACE_CALIB_ROOT is unset, inside the work tree or under
   a dotted/too-long path;
 - network stages (catalogue, resolve, fetch) run only when `--consent-hosts` names exactly the allowed hosts;
 - full stage output goes to log files under `<root>/tier-w/run-local/`; the terminal receives AGGREGATE numbers only
   (counts, precision/recall, statuses), never file names, pair ids, hashes, paths, function names or lineages;
-- nothing is uploaded, copied into the repository or written outside the root; the guard stage proves the work tree
-  is still free of Tier-W data.
+- nothing is uploaded, copied into the repository or written outside the root; the guard stage checks the work tree
+  for Tier-W data and for the binaries of this corpus.
 Exit codes follow tier_w: 0 ok, 1 partial, 2 configuration/consent, 3 BLOCKED, 5 cancelled.
 """
 from __future__ import annotations
@@ -205,8 +205,13 @@ def run_pipeline(args, environ, runner: Runner = default_runner, out=print) -> i
             worst = code if code in (CONFIG, BLOCKED, CANCELLED) else CONFIG
             break
     else:
-        code, text = runner([python, '-m', 'tools.calibration.corpus', 'guard'], env, args.stage_timeout)
-        results['guard'] = {'status': 'ok' if code == OK else 'failed', 'exit': code}
+        # The tier_w stage, not `corpus guard`: only it compares the repository with this corpus's binary hashes.
+        code, text = runner([python, '-m', 'tools.calibration.tier_w', 'guard', '--corpus-id', corpus_id], env,
+                            args.stage_timeout)
+        (logs / 'guard.log').write_text(text, encoding='utf-8')
+        view = aggregate_only(last_json(text) or {})
+        results['guard'] = {'status': 'ok' if code == OK else 'failed', 'exit': code,
+                            **({'aggregate': view} if view else {})}
         if code != OK:
             worst = max(worst, PARTIAL)
     final = {'tier_w_run_local': 'done' if worst in (OK, PARTIAL) else 'stopped', 'exit': worst, 'stages': results}

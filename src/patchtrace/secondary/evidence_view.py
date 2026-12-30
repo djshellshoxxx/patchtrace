@@ -460,7 +460,7 @@ def engine_infos(sets: Sequence[SecondaryMatchSet], outcomes: Sequence[EngineOut
                  older_sha256: str, newer_sha256: str, ghidriff_version: str | None = None) -> tuple[EngineInfo, ...]:
     by_engine = {s.engine: s for s in sets}
     last = {o.engine: o for o in outcomes}
-    infos = [EngineInfo('ghidriff', 'Ghidriff (baseline)', 'baseline', 'Primary result in the project',
+    infos = [EngineInfo('ghidriff', 'Ghidriff', 'baseline', 'Primary result in the project',
                         version=_line(ghidriff_version, 40) if ghidriff_version else None,
                         older_sha256=older_sha256, newer_sha256=newer_sha256)]
     for engine in SECONDARY_ENGINES:

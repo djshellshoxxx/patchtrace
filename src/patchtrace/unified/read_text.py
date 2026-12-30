@@ -196,8 +196,29 @@ def facts_lines(facts: ChangeFacts | None) -> list[str]:
     return lines
 
 
+MANUAL_GROUP = 'manual-group:'      # the arbiter's hints on the rows an analyst claim decides (02 s10 item 5)
+MANUAL_ONE_SIDED = 'manual-one-sided'
+
+
+def _analyst_claim(match: UnifiedMatch) -> str | None:
+    """The reason of a group or one-sided row an analyst decided. Such rows carry no support, so the arbiter's hint
+    names the claim; the hint counts only beside the tier M atom of the correction itself."""
+    if not any(a.source == 'manual' and a.tier == 'M' for a in match.atoms):
+        return None
+    group = next((h.removeprefix(MANUAL_GROUP) for h in match.hints if h.startswith(MANUAL_GROUP)), None)
+    if group is not None:
+        return (f'Set by an analyst correction ({clean(group, 32)} group).'
+                + (' No single pairing is chosen.' if match.decision == 'ambiguous' else ''))
+    if MANUAL_ONE_SIDED in match.hints:
+        build = 'newer' if match.decision == 'older-only' else 'older'
+        return f'Set by an analyst correction: no counterpart in the {build} build.'
+    return None
+
+
 def reason_text(match: UnifiedMatch) -> str:
     """Why the row has its decision, from the row alone (fixed templates, no numbers about confidence)."""
+    if (claim := _analyst_claim(match)) is not None:
+        return claim
     decision = match.decision
     if decision == 'matched':
         if any(s.tier == 'M' for s in match.support):

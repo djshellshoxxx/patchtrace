@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import re
 import typing
-from collections import defaultdict
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections import defaultdict, deque
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -189,6 +191,33 @@ class _EngineAcc:
 
 
 COMPLETION_WARNING = 0.9
+MAX_JOBS = 32
+
+
+def _answers(provider: Provider, docs: Sequence[C.KnownAnswerLabels], symbols: str, jobs: int) -> Iterator[EngineOutput]:
+    """One provider's outputs in `docs` order; at most `jobs` pairs run at once. Scoring stays with the one consumer.
+    When the consumer stops early, a provider with a `cancel` event has it set: its running pairs stop, and it is spent."""
+    def answer(labels: C.KnownAnswerLabels) -> EngineOutput:
+        try:
+            return provider(labels, symbols)
+        except Exception as exc:  # noqa: BLE001 - isolation: one pair must not end the run; only the class is kept
+            return failed(provider.engine, f'provider raised {type(exc).__name__}')
+    if jobs == 1:       # the provider runs in this thread, so an interrupt reaches its engine directly
+        yield from map(answer, docs)
+        return
+    pool = ThreadPoolExecutor(max_workers=jobs, thread_name_prefix='tier-r-evaluate')
+    try:
+        futures = deque(pool.submit(answer, labels) for labels in docs)
+        while futures:
+            while not futures[0].done():        # a wait without a limit cannot be interrupted on Windows
+                wait([futures[0]], timeout=0.2)
+            yield futures.popleft().result()
+    except BaseException:       # Ctrl-C, SIGTERM or a consumer that stops: do not wait for the pairs that still run
+        if (cancel := getattr(provider, 'cancel', None)) is not None:
+            cancel.set()
+        raise
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 def evaluate(labels_docs: Sequence[C.KnownAnswerLabels], providers: Sequence[Provider], **kwargs) -> dict:
@@ -199,11 +228,14 @@ def evaluate(labels_docs: Sequence[C.KnownAnswerLabels], providers: Sequence[Pro
 def evaluate_full(labels_docs: Sequence[C.KnownAnswerLabels], providers: Sequence[Provider], *,
                   symbols: str = 'hidden', notes: Sequence[str] = (), max_wrong: int = MAX_WRONG,
                   shift_lineages: Collection[str] = (), b_count: int = ER.boot.B_COUNT,
-                  output_dir: Path | None = None) -> tuple[dict, dict]:
+                  output_dir: Path | None = None, jobs: int = 1) -> tuple[dict, dict]:
     """(report, paired deltas). The deltas (engine vs engine, per stratum and population, with sd, minimum detectable
     delta and achieved power) have no field in `tier-r-report/1` yet, so they are returned beside it, not hashed in it.
     `b_count` is the lineage-bootstrap size (2,000; 500 in smoke). A supplied `output_dir` must not exist; successful
-    answers receive metrics only after their exact normalized bytes are retained there. Without it this API is in-memory."""
+    answers receive metrics only after their exact normalized bytes are retained there. Without it this API is in-memory.
+    `jobs` runs that many pairs of one engine at once; the report does not depend on it."""
+    if type(jobs) is not int or not 1 <= jobs <= MAX_JOBS:
+        raise C.ContractError(f'jobs must be 1..{MAX_JOBS}')
     if symbols not in ('hidden', 'visible'):
         raise C.ContractError('symbols must be hidden or visible')
     docs = sorted(labels_docs, key=lambda d: d.pair_id)
@@ -221,34 +253,31 @@ def evaluate_full(labels_docs: Sequence[C.KnownAnswerLabels], providers: Sequenc
     duplicates: dict[str, int] = defaultdict(int)
     for provider in sorted(providers, key=lambda p: ENGINE_ORDER.index(p.engine)):
         acc = by_engine[provider.engine]
-        for labels in docs:
-            try:
-                out = provider(labels, symbols)
-            except Exception as exc:  # noqa: BLE001 - isolation: one pair must not end the run; only the class is kept
-                out = failed(provider.engine, f'provider raised {type(exc).__name__}')
-            counts = sha = None
-            if out.engine != provider.engine:
-                out = failed(provider.engine, 'engine response does not match its provider owner')
-            if out.status == 'ok':
-                try:
-                    document = engine_output_doc(out, labels, symbols)
-                    if output_store is not None:
-                        sha = output_store.write(labels.pair_id, provider.engine, document)
-                    else:
-                        RS.validate_provider_output_document(document)
-                        sha = RS.output_sha256(document)
-                except (C.ContractError, OS.OutputError, TypeError, ValueError) as exc:
-                    out = failed(provider.engine, f'normalized output rejected: {str(exc)[:250]}')
-            if out.status == 'ok':
-                counts, wrong = score_pair(labels, out)
-                runs[provider.engine].append(ER.Run(labels, to_engine_pairs(out, symbols)))
-                wrong_all += wrong
-                dropped = dedupe_predictions(out.predictions)[1]
-                if dropped:
-                    duplicates[provider.engine] += dropped
-                if out.implicit_unchanged and IMPLICIT_NOTE not in all_notes:
-                    all_notes.append(IMPLICIT_NOTE)
-            acc.results.append((labels.pair_id, labels.stratum, out.status, out.reason, counts, sha, out.version))
+        with closing(_answers(provider, docs, symbols, jobs)) as answers:
+            for labels, out in zip(docs, answers, strict=True):
+                counts = sha = None
+                if out.engine != provider.engine:
+                    out = failed(provider.engine, 'engine response does not match its provider owner')
+                if out.status == 'ok':
+                    try:
+                        document = engine_output_doc(out, labels, symbols)
+                        if output_store is not None:
+                            sha = output_store.write(labels.pair_id, provider.engine, document)
+                        else:
+                            RS.validate_provider_output_document(document)
+                            sha = RS.output_sha256(document)
+                    except (C.ContractError, OS.OutputError, TypeError, ValueError) as exc:
+                        out = failed(provider.engine, f'normalized output rejected: {str(exc)[:250]}')
+                if out.status == 'ok':
+                    counts, wrong = score_pair(labels, out)
+                    runs[provider.engine].append(ER.Run(labels, to_engine_pairs(out, symbols)))
+                    wrong_all += wrong
+                    dropped = dedupe_predictions(out.predictions)[1]
+                    if dropped:
+                        duplicates[provider.engine] += dropped
+                    if out.implicit_unchanged and IMPLICIT_NOTE not in all_notes:
+                        all_notes.append(IMPLICIT_NOTE)
+                acc.results.append((labels.pair_id, labels.stratum, out.status, out.reason, counts, sha, out.version))
     all_notes += [duplicate_note(e, duplicates[e]) for e in ENGINE_ORDER if duplicates[e]]
     pairs, strata, engines = [], defaultdict(dict), []
     for engine in ENGINE_ORDER:

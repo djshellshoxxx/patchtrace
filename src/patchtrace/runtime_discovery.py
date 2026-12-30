@@ -189,17 +189,20 @@ def _children(root: Path, prefix: str = ''):
         return ()
 
 
-def _bindiff_candidates(env: Mapping[str, str], system_paths: Sequence[Path] | None) -> set[Path]:
-    """Fixed install locations plus one bounded `bindiff*` level under PatchTrace runtime dirs; regular,
-    non-symlink files only (so a probable `/usr/bin/bindiff` symlink is intentionally not discovered)."""
-    found: set[Path] = set()
+def _bindiff_candidates(env: Mapping[str, str], system_paths: Sequence[Path] | None) -> tuple[set[Path], ...]:
+    """Precedence tiers (explicit hint, per-user runtimes, other installs; BinDiff is never bundled): fixed
+    install locations plus one bounded `bindiff*` level under PatchTrace runtime dirs; regular, non-symlink
+    files only (so a probable `/usr/bin/bindiff` symlink is intentionally not discovered)."""
+    explicit: set[Path] = set()
+    user: set[Path] = set()
+    other: set[Path] = set()
 
-    def add(candidate: Path) -> None:
+    def add(tier: set[Path], candidate: Path) -> None:
         if (resolved := _safe_file(candidate)) is not None:
-            found.add(resolved)
+            tier.add(resolved)
 
     if env.get('PATCHTRACE_BINDIFF'):
-        add(Path(env['PATCHTRACE_BINDIFF']))
+        add(explicit, Path(env['PATCHTRACE_BINDIFF']))
     if system_paths is None:
         system_paths = []
         if env.get('PROGRAMFILES'):
@@ -207,7 +210,7 @@ def _bindiff_candidates(env: Mapping[str, str], system_paths: Sequence[Path] | N
         if os.name != 'nt':
             system_paths.append(Path('/opt/bindiff/bin/bindiff'))
     for path in system_paths:
-        add(Path(path))
+        add(other, Path(path))
     runtime_roots = []
     if env.get('LOCALAPPDATA'):
         runtime_roots.append((Path(env['LOCALAPPDATA']) / 'PatchTrace' / 'runtimes', 'bindiff.exe'))
@@ -215,8 +218,8 @@ def _bindiff_candidates(env: Mapping[str, str], system_paths: Sequence[Path] | N
         runtime_roots.append((Path(env['HOME']) / '.local' / 'share' / 'patchtrace' / 'runtimes', 'bindiff'))
     for root, name in runtime_roots:
         for child in _children(root, 'bindiff'):
-            add(child / 'bin' / name)
-    return found
+            add(user, child / 'bin' / name)
+    return explicit, user, other
 
 
 def _bundle_root(env: Mapping[str, str], exe_dir: Path | None) -> Path | None:
@@ -319,7 +322,6 @@ def discover_local_runtimes(
     return RuntimeCandidates(
         python_executables=_ordered(*(tiers['python'][t] for t in order)),
         ghidra_roots=_ordered(*(tiers['ghidra'][t] for t in order)),
-        bindiff_executables=tuple(sorted(_bindiff_candidates(env, bindiff_system_paths),
-                                         key=lambda p: os.path.normcase(str(p)))),
+        bindiff_executables=_ordered(*_bindiff_candidates(env, bindiff_system_paths)),
         bundle_roots=bundle_roots,
     )

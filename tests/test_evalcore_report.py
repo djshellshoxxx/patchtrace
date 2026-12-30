@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import math
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -261,3 +263,53 @@ def test_markdown_lists_blocks_per_engine_and_marks_anti_conservative():
     assert '## Per-label outcomes, stratum cve' in text and '## Fix rank, stratum cve' in text
     assert '| ghidriff | unchanged | 9 | 0 | 0 | 0 | 3 | 0.333' in text and '(anti-conservative)' in text
     assert '## Coverage (lineages: 1)' in text
+
+
+class _SlowProvider:
+    """Finishes pairs out of order and records how many run at once."""
+    engine = 'rz-diff'
+
+    def __init__(self, inner, count):
+        self.inner, self.count = inner, count
+        self.lock, self.active, self.peak, self.calls = threading.Lock(), 0, 0, 0
+
+    def __call__(self, labels, symbols):
+        with self.lock:
+            self.calls += 1
+            order, self.active = self.calls, self.active + 1
+            self.peak = max(self.peak, self.active)
+        try:
+            time.sleep(0.02 * (self.count - order))
+            if labels.pair_id.endswith('2'):
+                raise RuntimeError('one pair fails')
+            return self.inner(labels, symbols)
+        finally:
+            with self.lock:
+                self.active -= 1
+
+
+def _many(count):
+    docs = []
+    for n in range(count):
+        doc = _labels().model_dump(mode='json') | {'pair_id': f'synergy-1-n{n}', 'digest_sha256': '0' * 64}
+        docs.append(C.load_labels(C.dump_json(C.finalize_labels(doc))))
+    return docs
+
+
+def test_parallel_evaluation_is_bounded_and_gives_the_sequential_report(tmp_path):
+    docs = _many(6)
+    answers = E.StaticProvider('rz-diff', {d.pair_id: _output('rz-diff') for d in docs})
+    alone, pooled = _SlowProvider(answers, 6), _SlowProvider(answers, 6)
+    sequential = E.evaluate(docs, [alone], b_count=20, output_dir=tmp_path / 'one')
+    parallel = E.evaluate(docs, [pooled], b_count=20, output_dir=tmp_path / 'many', jobs=3)
+    assert alone.peak == 1 and pooled.peak == 3 and pooled.calls == 6
+    assert parallel == sequential
+    assert next(e for e in parallel['engines'] if e['engine'] == 'rz-diff')['status'] == 'partial'
+    names = [sorted(p.relative_to(tmp_path / d).as_posix() for p in (tmp_path / d).rglob('*')) for d in ('one', 'many')]
+    assert names[0] == names[1] and names[0]
+
+
+@pytest.mark.parametrize('jobs', [0, -1, E.MAX_JOBS + 1, True])
+def test_parallel_evaluation_refuses_an_unbounded_job_count(jobs):
+    with pytest.raises(C.ContractError, match='jobs'):
+        E.evaluate(_many(1), _providers('rz-diff'), b_count=20, jobs=jobs)

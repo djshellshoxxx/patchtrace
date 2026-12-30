@@ -1,6 +1,6 @@
 # SPEC-09b: N-way Series window and per-hop ranking (Phase C, item C7)
 
-Status: developer-ready, 2026-10-14. Extends SPEC-09 (`nway.md`, contract `nway/1` is **unchanged**) and SPEC-07 (`attention/1` is read, never recomputed). Base: `main` after `b7e819a`.
+Status: developer-ready, 2026-10-14. Extends SPEC-09 (`nway.md`, contract `nway/1` is **unchanged** by this slice) and SPEC-07 (`attention/1` is read, never recomputed). Base: `main` after `b7e819a`.
 Scope: a read-only GUI window over a stored `series.json`, per-hop attention scores from each pair project's stored default-profile ranking, and tolerance of unreadable sibling projects. No new persisted contract, no new engine runs, no writes to pair projects.
 
 ## 1. Verified current behaviour (defects this slice must close)
@@ -77,7 +77,7 @@ try:
 except (EnrichmentError, ValueError, sqlite3.Error): ranking unavailable, state stays, note='stored ranking unreadable'
 finally: service.close()
 ```
-Notes: `changed` pairs are still displayed (chains through them are marked stale) but their ranking is shown only when `ranking.input_digest` came from the current run; otherwise `ranking=None, note='stored ranking is stale'` (`load_default` already returns this). A `locked` pair is not an error: the window offers "use the open project" only if the main window passes an already-open `ProjectService` through the optional `live: Mapping[str, ProjectService]` argument (keyed by project id; used in place of `open`, never closed by the reader). Without it, `locked` pairs show chains and edges (these come from `series.json`) but no scores.
+Notes: `changed` pairs are still displayed (chains that touch them are marked stale, `nway.md` s3) but their ranking is shown only when `ranking.input_digest` came from the current run; otherwise `ranking=None, note='stored ranking is stale'` (`load_default` already returns this). A `locked` pair is not an error: the window offers "use the open project" only if the main window passes an already-open `ProjectService` through the optional `live: Mapping[str, ProjectService]` argument (keyed by project id; used in place of `open`, never closed by the reader). Without it, `locked` pairs show chains and edges (these come from `series.json`) but no scores.
 
 ## 4. Tolerance changes in `nway/series.py` (spec-first, also CLI)
 
@@ -85,7 +85,7 @@ Notes: `changed` pairs are still displayed (chains through them are marked stale
 2. `prepare()` creates a missing pair at the deterministic name `pair-<i>-<j>-<h12>-<h12>`; if that directory exists but was skipped as unreadable it raises `PT-NWAY-PAIR` naming it ("exists but cannot be read; repair or remove it"). Other skipped siblings become warnings in the CLI JSON `warnings[]` (`skipped sibling <name>: <reason>`), exit code 0.
 3. `save(series, path, *, replace_corrupt=False)`: if `load(previous)` raises `PT-NWAY-STORAGE` and `replace_corrupt` is false, re-raise with the extra sentence "use --replace-corrupt to keep a copy and replace it". With the flag: copy the damaged bytes to `series.json.corrupt-<sha256[:8]>` (O_EXCL, never overwrite), then proceed. An already existing recovery copy may be reused only after verifying on a bounded open handle that it is a regular non-link file containing exactly the damaged bytes. A collision, unreadable file, directory or symlink raises `PT-NWAY-STORAGE` before replacement and preserves both the damaged series and the existing recovery path. Recovery streams the damaged original through one regular non-link handle in chunks of at most 1 MiB: hash for the suffix, rewind, then copy or compare against the existing recovery file. The second pass must match the first digest, and source handle/path identity, size and modification/change metadata must remain stable. Existing-copy verification is also chunked with change checks. No new recovery size cap is imposed; normal series loading retains its existing size limit. Read/copy/change failures raise `PT-NWAY-STORAGE`, leave the original and prior recovery paths intact, and remove only a newly created incomplete copy owned by this attempt. This is cooperative local-file change detection, not a filesystem sandbox against arbitrary concurrent writers after the last check. A readable file of another series still raises (unchanged). New CLI flag `series create --replace-corrupt`. The GUI never calls `save`.
    Pathname and descriptor snapshots compare identity, size and modification time across the two views, but retain separate full baselines for change-time checks. CPython 3.12 on Windows can expose creation time through pathname `stat` and metadata change time through `fstat`; those timestamps must not be compared to each other. Each view must still match its own captured change time, including after a same-size write with restored modification time. Opening also rechecks the pathname snapshot before accepting the descriptor. This changes no serialized contract or replacement/cleanup policy.
-4. `staleness()` catches `(NwayError, ValueError, OSError, sqlite3.Error)` per pair and records a reason; one bad pair never stops evaluation of the others (reasons list gains a stable prefix `pair i→j:`).
+4. `staleness()` catches `(NwayError, ValueError, OSError, sqlite3.Error)` per pair and records a reason; one bad pair never stops evaluation of the others (reasons list gains a stable prefix `pair i→j:`). It checks the optional cancel event before each pair and raises `PT-NWAY-CANCEL` (2026-12-24, `nway.md` s3).
 5. `load()` (series.json itself) failing is a **whole-view** failure (state `failed`, section 5), not a per-pair one: without it nothing can be shown.
 
 ## 5. View-model (`nway/view_model.py`)
@@ -138,7 +138,7 @@ def apply_query(loaded: LoadedSeries, query: ViewQuery) -> SeriesView      # pur
 ```
 try: series = series_store.load(series_path)       # NwayError -> LoadedSeries.failed(message)
 except NwayError as e: return failed(e)
-stale = series_store.staleness(series, series_path)   # tolerant per section 4.4
+stale = series_store.staleness(series, series_path, cancel)   # tolerant per section 4.4
 wanted = {pair_i: frozenset(edge.match_id for chain in series.chains for edge in chain.edges
                             if edge.from_node.ordinal == i and not edge.match_id.startswith('raw:'))}
 snaps = []
@@ -148,7 +148,7 @@ for ref in series.pair_projects:                   # direct_project is not ranke
 score(edge): raw edge -> 'unchanged'; pair state missing/unreadable/locked/mismatch -> 'pair-unavailable';
              snapshot.ranking None -> 'no-ranking' / 'stale-ranking' (by note); entry absent -> 'not-ranked'; else scored
 ```
-State derivation (first match wins): `failed` (series.json unreadable or invalid) > `empty` (valid file, zero chains: message "No 1:1 chain across 3 or more builds was found in the stored pair results") > `stale` (every pair affected or `staleness.reasons` non-empty and no pair `ok`) > `partial` (any pair state != ok, any skipped sibling, or any chain `degraded`) > `ready`. `loading` is produced by the window only. `stale` and `partial` still show rows; their banner names affected pairs ("pair 2->3: locked by another PatchTrace window").
+State derivation (first match wins): `failed` (series.json unreadable or invalid) > `empty` (valid file, zero chains: message "No 1:1 chain across 3 or more builds was found in the stored pair results") > `stale` (every pair affected or `staleness.reasons` non-empty and no pair `ok`) > `partial` (any pair state != ok, any skipped sibling, or any chain `degraded`) > `ready`. `loading` is produced by the window only. `stale` and `partial` still show rows; their banner names affected pairs ("pair 2->3: locked by another PatchTrace window"). A staleness reason about an intact pair project (a file of the older raw reader, `nway.md` s3) or about the direct pair, which has no pair row, counts as a pair problem too (2026-12-24): the pair is not `ok` for this derivation, the banner carries the reason, and the `empty` message is followed by it, because the older reader can also have missed chains. A locked direct pair could not be compared: the banner says so and the view is at least `partial`, but no chain is marked stale for it.
 Ordering and determinism: default sort `max-score desc`, ties `sum-score desc`, then `chain_id` ascending; chains without any score sort after scored ones under score sorts. Identical inputs give identical `SeriesView` (tested). No score is ever averaged across pairs for ranking purposes: `max_score`/`sum_score` are display aids, labelled "highest hop" and "sum of hops", and never presented as a probability or a chain-level attention/1 score.
 
 ## 6. Qt module (`ui_series.py`) and states

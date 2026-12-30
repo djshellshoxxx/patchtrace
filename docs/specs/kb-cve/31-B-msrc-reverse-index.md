@@ -116,7 +116,7 @@ All document and vulnerability revision histories remain in the raw snapshot; th
 parser also retains revision numbers, raw dates and pointers. A native current-release timestamp
 without a zone is diagnosed and is **not** coerced to UTC or retrieval time. A same-month group
 containing native snapshots with unknown revision instants, or tied distinct native snapshots,
-keeps all snapshots active with `REVISION_ORDER_UNKNOWN`; no digest tie-break declares one newest.
+keeps all snapshots active with `REVISION_ORDER_UNKNOWN` (B4 has the rule for other groups); no digest tie-break declares one newest.
 Comparable explicit-zone revisions retain normal latest-instant selection and all prior history.
 When an active native snapshot shares a release month with an active snapshot of another dialect,
 and their current-release instants cannot establish an order (missing or tied), compare applicability
@@ -142,7 +142,60 @@ limit remains unchanged; captures exceeding limits fail explicitly.
 
 Advisory revision ordering is defined by provider tracking revision sequence and issued/updated fields when available; raw retrieval timestamp is NOT a substitute for advisory revision. Handle revocation: latest vendor revision may withdraw or narrow earlier product applicability; mark affected earlier links 'superseded' and retain source snapshot.
 
+Unknown revision order (2026-12-24, issue #105 BUG-KBC-6). A missing or unreadable release date is unknown, never
+"oldest". This rule covers every group of revisions: one release month in any CVRF dialect, or one CSAF publisher and
+tracking id. The stricter native MSRC rule of B3.1 stays.
+- The newest readable instant replaces every revision with an older readable instant.
+- Revisions that share the newest instant and revisions without a readable one are ordered by the CSAF revision number,
+  if each of them states a usable one; the highest number wins. Import order and retrieval time never decide.
+- Different files with the same readable date and the same CSAF revision number are one revision to their publisher.
+  One of them (the highest document id) stays active, as before; the others are listed as superseded, and a
+  `REVISION_ORDER_UNKNOWN` line says that this is not a known order.
+- If that leaves several revisions, all stay active. `REVISION_ORDER_UNKNOWN` names the groups (three, then the exact
+  remaining count) and the search text prints it beside the rows. As in B3.1, a KB/CVE/product relation that not all of
+  them state is disputed with a revision-conflict reference and a `REVISION_EDGE_CONFLICT` line; shared rows stay current.
+- The timeline lists revisions without a readable date last, with `date_known` false.
+
+This rule decides admission, not accounting: a coverage receipt still counts one document per CSAF group in the way
+stored receipts do, because a saved search is refused when its recomputed receipt differs. A workspace that was indexed
+before this rule can show such rows as disputed after the update. No stored document or saved context is rewritten.
+
 Conflicts requiring review: same product ID mapped to incompatible releases; latest revisions with differing fixed build; vendor-remediation in one source and current known-not-affected in another; unparseable product groups; mismatched KB/article link type. Do not simply majority-vote three MSRC representations. Preserve source-lineage-group and conflict description.
+
+Cross-document status conflict (2026-12-24, SPEC-32B section 3 "Cross-revision conflicts"). Admission compares every
+vendor-remediation and vendor-association row of an active document with the negative product statuses ("known not
+affected", "Not affected") of every other active document, for the exact same CVE and `scope_id`; no name or date
+matching is added.
+- A contradicted row becomes `disputed` with a `kbc.status-conflict` id. It gives no fix, no lead, no fixed build and
+  no context card. A CVE lead gets no KB for pair proposals from it. A KB lead still names the KB the analyst asked for,
+  without a fixed build: which files an update ships does not depend on the disputed statement. The row's own document,
+  reference and bytes are unchanged.
+- One `SOURCE_STATUS_CONFLICT` line per CVE, KB and fixing document names the fixing document and the contradicting
+  documents by kind and full id (the first two in order, then the exact remaining count; at most 500 characters).
+  `Lookup.status_conflicts` and the search result's `disputed[].contradicted_by` keep every document, status value and
+  JSON pointer. The plain text prints each disputed row, and an answer that has only disputed rows says so instead of
+  saying that the documents do not list the KB or CVE.
+- Superseded revisions neither contradict nor are contradicted. Mention-only rows are untouched. A negative status in
+  the row's own document stays the parser's in-document rule, shown with the same `contradicted_by` shape.
+- Like competing revisions, the comparison uses the whole loaded index, so a search or saved investigation limited to
+  the fixing document still shows counterevidence that is loaded but not selected. The context keeps the raw bytes of
+  both documents, and the edge-set digest and context key change because the disputed row has another edge id. A
+  contradicting document outside the saved scope is a source of the context as counterevidence only: `kb leads` does not
+  list its unrelated CVEs as not applicable, because that document was never searched.
+- `kb leads` reads the rows that name other products through the same admission (`ReverseIndex.admitted`), against the
+  whole loaded index. A CVE whose row for another product is disputed stays on the not-applicable line as "disputed for
+  PRODUCT", never as "PRODUCT only"; `products` keeps the undisputed ones and `disputed` the others, each complete. The
+  line itself has at most 500 characters: each of the two lists names the products that fit and then the exact number
+  of the others, so a long list never hides the dispute. A disputed row of the chosen product does not make the CVE
+  inapplicable. Rows of a source that a newer revision replaced are listed as the context read them, in a report that is
+  marked stale.
+- A conflict says that two vendor statements disagree. It says nothing about whether the files are vulnerable or fixed.
+
+Cross-source card conflict (2026-12-24). CVRF and CSAF cards of a CVE stay separate in every lookup. When both state a
+CWE and the values differ, KB and CVE lookups add one `CARD_SOURCE_CONFLICT` line with each value, its source kind and
+the id of a document that states it (then the exact number of further documents). A CWE that only one source states and
+a different title wording are not conflicts. `CARD_FACT_CONFLICT` keeps its meaning: documents of one source kind
+disagree. [SPEC-31-E](31-E-evidence-intent.md) E7 says which card a context may show.
 
 Absence cases:
 - known-no-links: only when all required source release documents in declared window fetched, parsed and indexed; label "No KB/CVE link observed in scanned scope" even then.
@@ -171,6 +224,85 @@ def reverse_lookup(kb, indexed_edges, coverage):
     return LookupResult(edges=sorted(claims, key=stable_key),
                         coverage=coverage, status=derive_status(claims, coverage))
 ~~~
+
+### B6.1. What a search result says about withheld and disputed rows (2026-12-24)
+
+A `provided_files` or `mixed` search that withholds matching rows from an explicitly named superseded source carries
+one `NAMED_SUPERSEDED` line: the first five source ids in lexical order, then the exact remaining count, at most 500
+characters. The search JSON (`warnings`) and the plain text shared by the CLI and the desktop carry the line of the
+product on screen; an old hit for another product does not add it, and `SOURCE_STATUS_CONFLICT` (B4) follows the same
+rule. When the line is present the text must not say that the documents do not list the KB or CVE, because the named
+document does. Status, exit code, coverage, active rows and cards are unchanged. A disputed row is labelled "Fix and
+product status disagree" when a status contradicts it and "Revisions disagree" when only competing revisions do.
+
+**Closing sentences.** The sentences under the rows come from one pure function, `service.closing_text`, over the lookup
+of all products and the lookup on screen (the selected product, or all products again). A *current fix row* is a vendor
+row that import accepted from an active revision: an undisputed edge or a disputed row. Mention-only rows, superseded
+rows and vendor supersedence are not fix rows.
+
+A sentence states what the lookup shows, never what a document lists. Three things that a checked document can contain
+are in no lookup: a row that import rejected or withheld (B3.1, or a CVE that occurs twice), and, when only a replaced
+revision is searched, its CVE entries without a KB and its supersedence statements. An empty lookup therefore means "no
+usable row was found", not "the documents do not list it". The sentences about a missing row say "usable" or "that could
+be used", and the sentences about disputed rows speak of the rows "that this search found". Each sentence is printed
+only if its condition holds:
+
+| Condition | Sentence |
+|---|---|
+| no product selected, several listed; KB lead with undisputed fix rows for at least two | "This update applies to several products. Choose ..." |
+| no product selected, several listed; every other lead or state | "Several products are listed for this search. Choose ..." |
+| undisputed fix rows for other products; CVE lead without a current fix row for the selected one | "In the documents checked, {CVE} has a usable current fix row for other products only." |
+| undisputed fix rows of a KB lead for other products, for CVEs that have no current fix row of this KB for the selected one | the same with "for {CVEs}" (five, then the exact remaining count), then "This search did not look for other KBs." |
+| undisputed fix rows for other products | "Rows for other products are left out of the leads for {product}." |
+| no undisputed fix row for any product; one on screen is disputed | "Every current fix row that this search found for {lead} is disputed. ..." |
+| no undisputed fix row for any product and no fix row on screen, but the lead has a row of any kind, a stated supersedence, or (CVE) a card | "In the documents checked, {lead} has no current fix row [for {product}] that could be used. That does not mean it has no security updates." A supersedence stated for the products on screen is named in the first sentence. |
+| the same, and rows for other products are disputed | also "Every current fix row that this search found for other products is disputed." |
+| no row of any kind, no supersedence, no card, and every requested document was checked | "No usable row for {lead} was found in the documents checked. That does not mean it has no security updates." |
+
+For a selected product and one CVE this gives the following result. "None" stands for a superseded, mentioned or
+withheld row and for no row at all. A KB lead can have several CVEs, and then the conditions above decide: one
+undisputed fix row of any CVE, for any product, is enough to leave out the sentences about disputed and missing rows,
+and the "for {CVEs}" sentence names each CVE of the cell "none / undisputed fix row", also when the selected product has
+a fix row or a disputed row for another CVE of the KB.
+
+| Selected product | another product has an undisputed fix row | other products have only disputed rows | other products: none |
+|---|---|---|---|
+| undisputed fix row | rows for other products are left out | no sentence | no sentence |
+| disputed row | rows for other products are left out | every row found is disputed | every row found is disputed |
+| none | usable row for other products only (KB lead: "for {CVEs}"), and rows are left out | no current fix row, and every row found for other products is disputed | no current fix row; if the lookup is empty, no usable row was found |
+
+- A KB lookup holds no fix row of another KB. Its text therefore never says for which products a CVE is fixed: a
+  different KB can fix the same CVE for the selected product, and a search for the CVE shows it.
+- An incomplete search prints the same sentences about the rows it has, and never the last one.
+- `tests/test_kbc_search_closing_text.py` checks every sentence against the authored facts for each combination of
+  states of two products (current fix, disputed, superseded, mention only, withheld by import, not listed), with a CVE
+  that another KB fixes, with a CVE that occurs twice and with a supersedence stated for either product, for KB and CVE
+  leads, over all documents and over a replaced revision alone. A new sentence needs its condition there.
+
+**Pair candidates of a CVE lead.** `kb pairs`, `kb plan` and `kb acquire` take the KBs of a CVE lead from the undisputed
+current fix rows of the selected product. If there is none, they answer `unavailable` (exit 4) with the reason "no KB
+with a usable fix row" and say whether the rows that were found are disputed or none could be used. This answer comes
+before "file index not available offline" and before the request for a file name, because neither would help. Without a
+selected product that the lead lists, a missing file index is still the first answer. A KB lead keeps its own KB (B4).
+
+**No product chosen.** `kb components`, and with a file index `kb pairs`, `kb plan` and `kb acquire`, refuse an
+investigation without a chosen product (exit 2). The message asks for the product and does not count the listed ones, or
+it says that the investigation lists no product.
+
+### B6.2. Supersedence stated by the vendor (2026-12-24)
+
+The `supersedes` ids of a vendor row (MSRC `Supercedence`) are shown, not interpreted (SPEC-32 F02, A03).
+- Every result group and search row (`edges[].supersedes`, `disputed[].supersedes`) carries the union its rows state.
+- A KB lookup also returns `superseded_by`: for each update and product whose active, selected rows name the queried KB,
+  the update, the product and every document pointer. The text prints one `SUPERSEDED_BY: KBx (vendor-stated)` line
+  per entry. A `scope_id` filter and a finite document scope apply as they do to edges; superseded revisions are left out.
+- It is information only. It adds no edge, product, exit code, pair, order or rank, and a KB that is known only because
+  a newer update supersedes it stays `not_observed` with a sentence that says so and claims no more: the KB can also be
+  mentioned in advisory text or listed as a fix by an older revision. Only direct statements are listed;
+  a missing entry means that no selected document states one. CSAF rows have no supersedence field and get none.
+- If the statements for one product lead from the queried KB back to itself, one `SUPERSEDENCE_CYCLE` warning lists the
+  updates in KB order (ten, then the exact remaining count) and no order is derived (SPEC-31-C C7). Opposite statements
+  for different products are not a cycle.
 
 Bound parsing to 16 MiB per per-CVE body unless existing adapter cap is smaller (existing MSRC/NVD enrichment cap 4 MiB and remains unchanged); large monthly release bodies use a separate 64 MiB maximum pending verified fixture benchmarking. Maximum 600 vendor documents per initiated scan, max two concurrent metadata requests, response/body limit enforced while streaming, parser normalized object count cap 250k, recursion/depth cap 64, 30s individual request deadline and 15 minute single-scan budget; these are provisional budgets that require performance fixtures. Rate limiting/retry defaults must not weaken existing enrichment safeguards.
 

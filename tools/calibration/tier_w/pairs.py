@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from ..common import canonical_json
 from ..contracts import ContractError, load_manifest
 from ..lineage import assign_roles
-from .catalogue import CLASSES, version_tuple
+from .catalogue import _RELEASE, CLASSES, version_tuple
 from .contracts import Catalogue, CatalogueBuild, Coverage, KbLine, PairBinary, PairEntry, PairsDoc
 from .paths import TIER, TierWError, check_corpus_id, stem
 
@@ -75,7 +75,11 @@ def first_in_line(build: CatalogueBuild, line: str, security_only: bool) -> tupl
 
 def line_number(builds: Sequence[CatalogueBuild], line: str) -> int | None:
     """Most common major of releaseVersion among the line's KBs (ties: the smaller)."""
-    majors = Counter(int(k.release.split('.')[0]) for b in builds for k in b.lines.get(line, ()) if k.release)
+    majors: Counter[int] = Counter()
+    for kb in (k for b in builds for k in b.lines.get(line, ()) if k.release is not None):
+        if not _RELEASE.fullmatch(kb.release):          # the import drops these, so the stored catalogue was edited
+            raise TierWError('PT-TIERW-INPUT', f'catalogue has a malformed release for {kb.kb} in line {line}')
+        majors[int(kb.release.split('.')[0])] += 1
     if not majors:
         return None
     top = max(majors.values())

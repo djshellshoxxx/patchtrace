@@ -178,6 +178,7 @@ def _read_bounded(path: Path) -> bytes:
 @_handled('intelligence import', local=True)
 def _run_import(args, cancel) -> int:
     from .csaf.validate import ValidationFailed, load_document
+    from .explain import untested_validation
     from .reports import plain_text
     cli = _cli()
     raw = _read_bounded(args.file)
@@ -192,8 +193,9 @@ def _run_import(args, cancel) -> int:
         stored = store.add(raw, origin='local-import', uri=None, file_name=args.file.name, retrieved_at=_now(),
                            cancel=cancel)
     warnings = [f'{w.test} {w.pointer or "/"}: {w.message}' for w in stored.facts.validation.warnings[:MAX_WARNINGS]]
+    untested = untested_validation([stored.facts.validation])
     _say(args, 'intelligence import', 'complete', {'cve': args.cve, **_stored_row(stored)}, warnings,
-         f'imported {_describe(stored)}')
+         f'imported {_describe(stored)}' + (f'; limitation: {untested}' if untested else ''))
     return cli.OK
 
 
@@ -340,8 +342,8 @@ def _run_explain(args, cancel) -> int:
     target = _export_target(args.export)
     asserted = {'older': _asserted(args.older_product), 'newer': _asserted(args.newer_product)}
     with _project(args.project) as (service, store):
-        advisories, warnings = store.for_cve(args.cve)
-        if not advisories:
+        advisories, warnings = store.advisories()  # all of them: a revision without the CVE supersedes older claims
+        if not any(a.facts.vulnerability(args.cve) is not None for a in advisories):
             none = {'cve': args.cve, 'report': None, 'export': None}
             if warnings:  # a damaged source may be the one that lists the CVE: not a clean "none"
                 _say(args, command, 'partial', none, warnings, f'No usable stored advisory lists {args.cve}; some '

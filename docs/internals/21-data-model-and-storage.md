@@ -10,6 +10,7 @@ What a project is on disk, which records are persisted, how derived data is kept
   .patchtrace.lock           kernel advisory lock (msvcrt / fcntl): one writer
   artifacts/<sha256>.bin     read-only immutable copies of the two inputs
   runs/<run_id>/raw/         result.ghidriff.json + analysis.log (project-owned, single copy)
+  runs/<run_id>/superseded-corrections.json  corrections and relation reviews this run's result replaced (corrections-exchange/1; only when there were any)
   runs/<run_id>/unified/     results/<id16>/{manifest.json, rows.jsonl.gz, facts.jsonl.gz} and ir/<key>/ir.sqlite3 (SPEC-31 D-06, D-07)
   runs/quarantine-<id>/      failed or unverified output; never published as a run
   exports/                   report files and manifests

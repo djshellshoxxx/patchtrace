@@ -39,7 +39,7 @@ You can instead run each pair yourself ([11](11-workflow-compare.md)) or import 
 - Chain **status**: `inferred` (the default), `confirmed` (the optional direct first-to-last pair has a 1:1 edge between the chain's endpoints), `contradicted` (the direct pair maps the start somewhere else).
 - Chain **events**: `added`, `removed`, `split`, `merged`, `ambiguous`, `unmatched`, `reverted` (the code text at build k equals the text at an earlier build after a change in between).
 - Match ratios stay as upstream text. Two Ghidriff correlators share the name `NameParamHash`; match types are shown verbatim and not used for scoring.
-- Changing a pair project (a rematch, a new run) makes chains through it **stale**; recomputation is deterministic.
+- Changing a pair project (a rematch, a new run) makes the chains that pass through it, start at it or stop at it **stale**; recomputation is deterministic.
 - Limits: at most 8 builds and 100,000 nodes; `series.json` is capped at 256 MiB and is strict JSON.
 
 ## Read a series in the GUI (built)
@@ -81,7 +81,7 @@ A node needs an address or a name; a node reached only through an upstream addre
 - Start with **confirmed** chains if you created a direct pair; they were cross-checked by a separate first-to-last comparison. An **inferred** chain is an assembly of hops and can hide a rename or a swap.
 - A **contradicted** chain is not wrong data: the direct pair maps the start function somewhere else. Open both pair projects and decide.
 - `reverted` events matter for patch analysis: a function whose text goes back to an earlier version after a change can mean a rollback or a different servicing branch; check the builds rather than assume.
-- A `Stale` mark means a pair project changed after the series was written. Re-run `series create` (it reuses pair projects and does not re-run Ghidriff unless `--run`) before trusting the chain.
+- A `Stale` mark means that a pair the chain passes through, starts at or stops at changed after the series was written, cannot be read, or was read by an older version. The banner (in the CLI a warning) names the pair and the reason. Re-run `series create` (it reuses pair projects and does not re-run Ghidriff unless `--run`) before trusting the chain.
 - Per-hop scores come from rankings you computed earlier in each pair project (**Rank changes** or `rank`); a pair with no stored ranking shows `n/a`, not 0.
 
 ## What is not covered

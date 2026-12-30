@@ -225,6 +225,7 @@ class UnifiedView:
     observations: Mapping[str, tuple[Observation, ...]]
     cut_rows: int
     cut_observations: int
+    manifest_sha256: str | None = None  # of the stored pointer: which content of this result id was read
 
     @classmethod
     def read(cls, loaded: LoadedResult, *, older_sha256: str, newer_sha256: str,
@@ -240,7 +241,8 @@ class UnifiedView:
         return cls(result_id=manifest.result_id, status=manifest.status, limitations=manifest.limitations,
                    typed=manifest.ir_older is not None,
                    candidates=tuple(sorted(reading.candidates, key=lambda c: c.candidate_key)),
-                   observations=MappingProxyType(table), cut_rows=reading.cut_rows, cut_observations=cut)
+                   observations=MappingProxyType(table), cut_rows=reading.cut_rows, cut_observations=cut,
+                   manifest_sha256=loaded.pointer.manifest_sha256 if loaded.pointer else None)
 
 
 class UnifiedPairing:
@@ -248,6 +250,7 @@ class UnifiedPairing:
 
     def __init__(self, view: UnifiedView):
         self._view = view
+        self.unified_manifest_sha256 = view.manifest_sha256
 
     def status(self) -> ChannelStatus:
         view = self._view

@@ -59,6 +59,7 @@ from .tooltip_entries import TEMPLATES, TIPS
 from .view_model import (
     ACCESSIBLE_NAMES,
     CHANGES_COLUMNS,
+    EMPTY_FLAGS,
     FOOTER,
     NEIGHBOUR_COLUMNS,
     NO_EDGE_TEXT,
@@ -438,6 +439,8 @@ class CallsController(ControllerBase):
             return self._render()
         self.data = result
         self.flags = {'raw-missing'} if result.raw_missing else set()
+        if result.raw_absent:
+            self.flags.add('raw-absent')
         if result.snapshot.completeness != 'whole-program':
             self.flags.add('no-instruction-data')
         self._refresh_rows()
@@ -468,7 +471,7 @@ class CallsController(ControllerBase):
         if not self._current(epoch):
             return
         self.rows = rows.view
-        (self.flags.add if rows.view.capped else self.flags.discard)('capped')
+        self._update_capped()
         self.panel.changes.set_prepared(rows.table)
         self._render()
 
@@ -498,7 +501,7 @@ class CallsController(ControllerBase):
         if data is None or seed is None:
             return
         spec = self._spec(seed)
-        self.flags -= {'not-in-set', 'no-lists', 'too-large', 'cancelled'}
+        self.flags -= {'not-in-set', 'too-large', 'cancelled', *EMPTY_FLAGS}
         self.loading = True
         self._render()
         self.tasks.submit('graph-query', lambda token, _report: pd.query(data, spec, token),
@@ -514,22 +517,27 @@ class CallsController(ControllerBase):
         if isinstance(result, pd.Failure) and result.code == 'PT-GRAPH-CANCEL':
             self.flags.add('cancelled')
             return self._render()
-        self.found = None
+        self.found, self.error = None, ('', '')
         if isinstance(result, pd.Failure):
             self.error = (result.code, result.message)
-        elif result is None:
-            self.flags.add('not-in-set')
+        elif result is None or isinstance(result, str):
+            self.flags.add(result or 'not-in-set')
         else:
-            self.error = ('', '')
             self.found = result
             self._apply_found(result)
-            if not result.rows:
-                self.flags.add('no-lists')
-            if result.total > len(result.rows) or result.view.truncated:
-                self.flags.add('capped')
+            if result.empty:
+                self.flags.add(result.empty)
         if self.found is None:
             self._clear_views(keep_changes=True)
+        self._update_capped()
         self._render()
+
+    def _update_capped(self) -> None:
+        """'capped' follows both current results; either may arrive last."""
+        found = self.found
+        capped = ((self.rows is not None and self.rows.capped)
+                  or (found is not None and (found.total > len(found.rows) or found.view.truncated)))
+        (self.flags.add if capped else self.flags.discard)('capped')
 
     def _apply_found(self, found: pd.Neighbourhood) -> None:
         panel = self.panel
@@ -858,10 +866,15 @@ class CallsController(ControllerBase):
             return StateModel('cancelled', STATE_TEXT['E8'])
         if self.loading:
             return StateModel('refreshing' if self.data else 'loading', STATE_TEXT['E2'])
-        found, total = self.found, self.found.total if self.found else 0
+        found, total, changes = self.found, self.found.total if self.found else 0, self.rows
         shown = len(found.rows) if found else 0
+        project_capped = bool(found and self.data and self.data.snapshot.truncated)
         lines = status_lines(PanelState(frozenset(self.flags), shown=shown, total=total,
-                                        nodes=len(found.view.nodes) if found else 0))
+                                        nodes=len(found.view.nodes) if found else 0,
+                                        query_capped=bool(found and found.query_capped),
+                                        project_capped=project_capped,
+                                        changes_shown=len(changes.rows) if changes else 0,
+                                        changes_total=changes.total if changes else 0))
         if lines:
             return StateModel('partial', ' '.join(lines))
         if self.data is None:

@@ -56,6 +56,8 @@ def check_root(root: Path, worktree: Path = REPO_ROOT) -> Path:
 def check_corpus_id(value: str) -> str:
     if not isinstance(value, str) or not CORPUS_ID.fullmatch(value):
         raise TierWError('PT-TIERW-INPUT', 'corpus id must look like tier-w-<letters, digits, . _ -> (<= 64)')
+    if value.lower().endswith('.pairs'):  # its manifest would be the sidecar of the id without the suffix
+        raise TierWError('PT-TIERW-INPUT', 'a corpus id cannot end in .pairs')
     return value
 
 
@@ -163,12 +165,30 @@ def write_jsonl(path: Path, records) -> Path:
 
 
 def read_bytes(path: Path, limit: int) -> bytes:
-    """Bounded read: refuse files larger than `limit` before reading them."""
+    """Bounded read of one regular file: type, size and content all come from the same open descriptor.
+
+    A larger file is refused before it is read, and a file that changes meanwhile is refused instead of returned.
+    """
     path = Path(path)
     try:
-        size = path.stat().st_size
+        # O_NONBLOCK: opening a FIFO must not wait for a writer before the regular-file check.
+        fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0))
+        try:
+            before = os.fstat(fd)
+            if not stat.S_ISREG(before.st_mode):
+                raise TierWError('PT-TIERW-INPUT', f'{path.name} is not a regular file')
+            size = before.st_size
+            if size <= limit:
+                with os.fdopen(fd, 'rb', closefd=False) as stream:
+                    data = stream.read(size + 1)
+                after = os.fstat(fd)
+                size = after.st_size
+        finally:
+            os.close(fd)
     except OSError as exc:
         raise TierWError('PT-TIERW-INPUT', f'cannot read {path.name}: {exc.strerror or exc}') from None
     if size > limit:
         raise TierWError('PT-TIERW-LIMIT', f'{path.name} is {size} bytes, over the {limit}-byte cap')
-    return path.read_bytes()
+    if len(data) != size or (before.st_size, before.st_mtime_ns) != (size, after.st_mtime_ns):
+        raise TierWError('PT-TIERW-INPUT', f'{path.name} changed while it was read')
+    return data

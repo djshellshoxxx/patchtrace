@@ -1,8 +1,9 @@
-"""Retained project CVRF fields as conservative pilot context, never a fabricated CSAF report.
+"""Retained KB cards (CVRF or CSAF) as conservative pilot context, never a fabricated CSAF report.
 
 `capture` is owner-thread I/O; everything after it consumes immutable values. The
 project holds import-time field bindings, not raw advisory objects. Their recorded
 SHA/pointers are preserved without claiming a fresh byte or authenticity check.
+A CVE the context names without a usable card is reported with its reason, never dropped.
 See program-e/pilot-retained-cvrf-context.md for selection, bounds and precedence.
 """
 from __future__ import annotations
@@ -19,10 +20,12 @@ from ...enrichment.identity import domain_id
 from ...intelligence.contracts import AnchorSet, HypothesisSet
 from ...kbcorrelation.card_provenance import FIELDS, fact_key
 from ...kbcorrelation.context import ContextBundle, context_key
+from ...kbcorrelation.contracts import Coverage
 from ...kbcorrelation.wiring import IntelligenceRules
 from ...persistence import strict_json
 from ..contracts import MAX_SOURCES, ApplicabilitySummary, ChannelStatus
-from ..limits import Budget, PilotError
+from ..limits import DEFAULT_LIMITS, Budget, PilotError
+from ..why import RETAINED_CONFLICT, RETAINED_COPY, RETAINED_DISPUTES
 from . import advisory
 
 MAX_ROWS = 1000
@@ -37,9 +40,36 @@ _SHA = re.compile(r'[0-9a-f]{64}')
 _CVE_POINTER = re.compile(r'(/Vulnerability/[0-9]+)/CVE|(/vulnerabilities/[0-9]+)/cve')
 RECORDED = ('Raw source bytes and upstream freshness were not reverified; this is retained documentary context. '
             'Import authenticity is not established.')
-NO_LOCALITY = 'Retained CVRF fields do not establish binary applicability, a fix boundary or code locality.'
-CSAF_FIRST = ('Retained CVRF context also lists this CVE; CSAF takes precedence, including negative, conflicting '
-              'and withdrawn statements. Repeated vendor text adds no independent support.')
+NO_LOCALITY = ('Retained advisory fields do not establish binary applicability, a fix boundary or code '
+               'locality.')
+CSAF_FIRST = ('Retained KB context also lists this CVE; stored CSAF takes precedence, including negative, '
+              'conflicting and withdrawn statements. Repeated vendor text adds no independent support.')
+OTHER_CWE = 'A retained CSAF card states another CWE for this CVE; the CVRF card is used.'
+# What a context records about a CVE it has no card for, the most telling first, and the words for it. The truth
+# table in program-e/pilot-retained-cvrf-context.md gives every state behind each of them. "Current fix row" and
+# "found" are the words of the KB search (SPEC-31-B B6.1): a row that the import did not accept is in no context.
+_ROW_WORDS = {
+    'disputed': RETAINED_DISPUTES[0] + '{product} in the documents checked is disputed',
+    'kb-disputed': RETAINED_DISPUTES[1],
+    'unplaced': 'no advisory card could be tied to an exact place in a source document',
+    'no-row': 'no undisputed current fix row was found{product} in the documents checked',
+    'conflict': RETAINED_DISPUTES[2],  # about one row, which need not be why there is no card
+    'none': 'the retained context records no advisory card'}
+_ROWS = tuple(_ROW_WORDS)
+_DISPUTES = frozenset({'disputed', 'kb-disputed', 'conflict'})
+_COVERAGE_WORDS = {'complete': '', 'partial': '; not every requested document was checked',
+                   'nothing': '; complete document coverage is not recorded',
+                   'unrecorded': '; complete document coverage is not recorded'}
+NOTHING_CHECKED = 'no document in the requested scope was checked'
+CARDS_DISAGREE = 'the retained CSAF cards disagree'  # they come from several contexts, so from no one search
+CHANNEL_REASON = 'no usable retained advisory card for {cve}: {reason}'
+_CVE_LINE = re.compile(r'(?:([A-Z_]+): )?(CVE-[0-9]{4}-[0-9]{4,19})\b(.*)', re.DOTALL)
+_EVERY_ROW_DISPUTED = re.compile(r': (?:every|all) .*\bdisputed\b', re.DOTALL)
+_KB_ROW_DISPUTED = re.compile(r'.*\bKB[0-9]+\b.*\bdisputed\b', re.DOTALL)
+_NO_FIX_ROW = re.compile(r'(?: has|:) no (?:advisory text|(?:[a-z]+ ){0,4}fix)\b')
+_MENTIONED = 'mentioned in advisory text only'
+NAMED_IN_NOTE = 3
+ONE = 'a CVE'
 
 
 class _Unavailable(Exception):
@@ -53,13 +83,23 @@ class ContextSnapshot:
     warnings: tuple[str, ...] = ()
     unavailable: bool = False
     withdrawn: tuple[str, ...] = ()
+    cards: tuple[tuple[str, str], ...] = ()  # (CVE, source kind of the card that is used for it), sorted
+    left_out: tuple[tuple[str, str], ...] = ()  # (CVE, why a current context has no card for it), one per reason
+    conflicts: tuple[str, ...] = ()  # CVEs with a status conflict that a current context records and no reason states
 
     @property
     def cves(self) -> tuple[str, ...]:
-        if self.unavailable:
-            return ()
-        return tuple(sorted({card.cve for bundle in self.bundles for card in bundle.context.cards
-                             if card.source_kind == 'cvrf'} - set(self.withdrawn)))
+        return tuple(cve for cve, _kind in self.cards)
+
+    def no_card(self, cve: str) -> tuple[str, ...]:
+        """Why current contexts name this CVE without a card, one reason per context that differs; yet another
+        context may still have one."""
+        return tuple(reason for name, reason in self.left_out if name == cve)
+
+    def notes(self, cve: str) -> tuple[str, ...]:
+        """What the leads of this CVE must say about the retained contexts, whatever decides their gate."""
+        return (*(RETAINED_COPY.format(reason=reason) for reason in self.no_card(cve)),
+                *((RETAINED_CONFLICT,) if cve in self.conflicts else ()))
 
 
 def _metadata_value(value):
@@ -103,7 +143,8 @@ def _key(bundle: ContextBundle) -> str:
     return context_key(investigation_id=bundle.investigation_id, base_revision=bundle.base_revision,
                        edge_set_digest=bundle.edge_set_digest, sources=bundle.sources,
                        rules_digest=bundle.rules_digest, lexicon_digest=bundle.lexicon_digest,
-                       older_sha=bundle.older_sha, newer_sha=bundle.newer_sha, scope_id=bundle.scope_id)
+                       older_sha=bundle.older_sha, newer_sha=bundle.newer_sha, scope_id=bundle.scope_id,
+                       context=bundle.context)
 
 
 def _fields(bundle: ContextBundle, budget: Budget) -> None:
@@ -142,7 +183,61 @@ def _fields(bundle: ContextBundle, budget: Budget) -> None:
                 raise _Unavailable('a retained field is not bound to its original CVE field location')
 
 
-def _heads(entries, project, budget: Budget) -> tuple[tuple[ContextBundle, ...], tuple[str, ...]]:
+def missing_card_reason(row: str, *, coverage: str, product: bool) -> str:
+    """The reason for a CVE without a card, from what its context records: a row of `_ROW_WORDS`, the coverage of
+    its search (`coverage_state`) and whether a product was selected. Pure; true for every state in the truth
+    table of the spec, which is also what a context of an earlier build can mean by the same record."""
+    if coverage == 'nothing' and row in ('no-row', 'none'):
+        return NOTHING_CHECKED
+    return _ROW_WORDS[row].format(product=' for the selected product' if product else '') + _COVERAGE_WORDS[coverage]
+
+
+def coverage_state(records: Sequence[Coverage]) -> str:
+    """What the recorded search says about the documents it was to check: all (`complete`), some (`partial`) or none
+    (`nothing`) of them were checked, or the record does not tell (`unrecorded`, as in a context without one)."""
+    if not records or any(c.state == 'unknown_scope' for c in records):
+        return 'unrecorded'
+    if all(c.is_complete for c in records):
+        return 'complete'
+    if all(c.state == 'not_searched' for c in records):
+        return 'nothing'
+    left = {i for c in records for i in c.requested_ids} - {i for c in records for i in c.inspected_ids}
+    return 'partial' if left else 'unrecorded'
+
+
+def _row(code: str | None, words: str) -> str | None:
+    """What one line about a CVE without a card records; None for a CVE that is only mentioned in advisory text,
+    which was never selected. The KB feature owns the words, so they are read by their structure, and a line that
+    this build does not know is no statement about a fix row."""
+    if code is not None:
+        return {'CARD_FACT_SOURCE_MISSING': 'unplaced', 'SOURCE_STATUS_CONFLICT': 'conflict'}.get(code, 'none')
+    if _MENTIONED in words:
+        return None
+    return ('disputed' if _EVERY_ROW_DISPUTED.match(words) else 'kb-disputed' if _KB_ROW_DISPUTED.match(words) else
+            'no-row' if _NO_FIX_ROW.match(words) else 'none')
+
+
+def _named(head: ContextBundle) -> tuple[dict[str, str], set[str]]:
+    """What this context records about the CVEs it names: CVE -> row for each one without a card, and the CVEs with a
+    status conflict that such a row does not state, for example because the CVE has a card."""
+    have = {card.cve for card in head.context.cards}
+    found = {head.lead.value: 'none'} if head.lead.kind == 'cve' and head.lead.value not in have else {}
+    conflicts = set()
+    for line in head.context.unknowns:
+        if (match := _CVE_LINE.match(line)) is None:
+            continue
+        code, cve, words = match.groups()
+        row = _row(code, words)
+        if row == 'conflict':
+            conflicts.add(cve)
+        if row is not None and cve not in have:
+            found[cve] = min(found.get(cve, 'none'), row, key=_ROWS.index)
+    return found, {cve for cve in conflicts if found.get(cve) not in _DISPUTES}
+
+
+def _heads(entries, project, budget: Budget) -> ContextSnapshot:
+    """The current contexts without a digest: one head per investigation, the card used for each CVE, and the
+    CVEs that have none."""
     groups: dict[str, list[ContextBundle]] = {}
     sides = {a.side: a.sha256 for a in project.artifacts}
     for entry in entries:
@@ -177,27 +272,44 @@ def _heads(entries, project, budget: Budget) -> tuple[tuple[ContextBundle, ...],
     # Refuse ambiguity rather than treating digest order as publication chronology.
     revisions: dict[tuple[str, str], set[str]] = {}
     cards = {}
+    left_out: dict[str, dict[str, int]] = {}  # CVE -> reason -> its place in the order of `_ROWS`
+    conflicts, disagree = set(), set()
     for bundle in selected:
         for source in bundle.sources:
             if source.kind == 'cvrf-month' and source.release_id:
                 revisions.setdefault((source.kind, source.release_id), set()).add(source.sha256)
+        named, unstated = _named(bundle)
+        conflicts |= unstated
+        coverage = coverage_state(bundle.context.coverage)
+        for cve, row in named.items():
+            reason = missing_card_reason(row, coverage=coverage, product=bundle.scope_id is not None)
+            left_out.setdefault(cve, {})[reason] = _ROWS.index(row)
         for card in bundle.context.cards:
-            if card.source_kind != 'cvrf' or card.cve in withdrawn:
+            if card.cve in withdrawn:
                 continue
             value = card.title, card.stated_cwe, card.severity_context
-            if card.cve in cards and cards[card.cve] != value:
-                raise _Unavailable('current retained CVRF cards disagree; their claims are withheld')
-            cards[card.cve] = value
+            if cards.setdefault((card.cve, card.source_kind), value) != value:
+                if card.source_kind == 'cvrf':
+                    raise _Unavailable('current retained CVRF cards disagree; their claims are withheld')
+                disagree.add(card.cve)
     if any(len(shas) > 1 for shas in revisions.values()):
         raise _Unavailable('retained monthly source revisions cannot be ordered from the project context')
-    return tuple(selected), tuple(sorted(withdrawn))
+    # CVRF first, as in the KB feature; a CSAF card is used only for a CVE without one.
+    used = {cve: kind for cve, kind in sorted(cards) if kind == 'csaf' and cve not in disagree}
+    used |= {cve: kind for cve, kind in cards if kind == 'cvrf'}
+    for cve in disagree - set(used):
+        left_out.setdefault(cve, {})[CARDS_DISAGREE] = len(_ROWS)
+    reasons = sorted((cve, place, reason) for cve, found in left_out.items() for reason, place in found.items())
+    return ContextSnapshot(bundles=tuple(selected), withdrawn=tuple(sorted(withdrawn)),
+                           cards=tuple(sorted(used.items())), conflicts=tuple(sorted(conflicts)),
+                           left_out=tuple((cve, reason) for cve, _place, reason in reasons))
 
 
 def capture(service, enrichment, *, project=None, budget: Budget | None = None) -> ContextSnapshot:
     """Bounded owner-thread read; the immutable result is also the current-input comparison seam.
 
     All-context identity is deliberately conservative. A corrupt/ambiguous row
-    withholds CVRF instead of silently selecting an older or convenient prefix.
+    withholds the fallback instead of silently selecting an older or convenient prefix.
     No source object, workspace, second project or external process is opened.
     """
     budget = budget or Budget.after(None, check_every=64)
@@ -239,11 +351,11 @@ def capture(service, enrichment, *, project=None, budget: Budget | None = None) 
                                e.guard.input_digest, e.project_revision, e.status, e.stale)
                               for e in sorted(entries, key=lambda e: e.id)]
         _bounded(entries, budget)
-        heads, withdrawn = _heads(entries, project, budget)
+        found = _heads(entries, project, budget)
         identity['state'] = 'available'
         notes = ('A newer retained context withdrew earlier CVE cards; older copies do not restore them.',
-                 ) if withdrawn else ()
-        return ContextSnapshot(heads, domain_id('pilot-kb-context', 1, identity), notes, False, withdrawn)
+                 ) if found.withdrawn else ()
+        return replace(found, digest=domain_id('pilot-kb-context', 1, identity), warnings=notes)
     except (EnrichmentError, sqlite3.Error, ValueError, TypeError, RecursionError, _Unavailable) as exc:
         reason = str(exc) if isinstance(exc, _Unavailable) else 'a retained context failed validation'
         identity['state'] = 'unavailable'
@@ -268,11 +380,12 @@ def fallback_facts_ids(snapshot: ContextSnapshot, csaf_cves: Iterable[str], sele
     """Exact recorded source SHA values for the admitted subset, excluding every CSAF overlap."""
     if not csaf_readable:
         return ()
-    use = set(selected) & set(snapshot.cves) - set(csaf_cves)
+    names = set(selected) - set(csaf_cves)
+    use = {cve: kind for cve, kind in snapshot.cards if cve in names}
     found = {ref.source_sha256 for b in snapshot.bundles for ref in b.card_facts
-             if ref.cve in use and ref.source_kind == 'cvrf' and ref.field == 'cve'}
+             if use.get(ref.cve) == ref.source_kind and ref.field == 'cve'}
     if len(found) > MAX_SOURCES:
-        raise PilotError('PT-PILOT-LIMIT', 'Retained CVRF context exceeds the advisory source limit',
+        raise PilotError('PT-PILOT-LIMIT', 'Retained KB context exceeds the advisory source limit',
                          reason='advisory-sources')
     return tuple(sorted(found))
 
@@ -284,9 +397,11 @@ class _RuleView:
 
 
 def _prepare(snapshot: ContextSnapshot, cve: str, budget: Budget):
-    cards = [(bundle, card) for bundle in snapshot.bundles for card in bundle.context.cards
-             if card.cve == cve and card.source_kind == 'cvrf']
+    kind = dict(snapshot.cards)[cve]
+    found = [(b, card) for b in snapshot.bundles for card in b.context.cards if card.cve == cve]
+    cards = [(bundle, card) for bundle, card in found if card.source_kind == kind]
     card = cards[0][1]  # capture already rejected disagreeing current cards
+    other = any(c.stated_cwe and card.stated_cwe and c.stated_cwe != card.stated_cwe for _b, c in found)
     refs = tuple(sorted({ref for bundle, _card in cards for ref in bundle.card_facts if ref.cve == cve},
                         key=fact_key))
     rules = IntelligenceRules()
@@ -296,14 +411,14 @@ def _prepare(snapshot: ContextSnapshot, cve: str, budget: Budget):
     for source_id in sorted({r.source_sha256 for r in refs}):
         budget.check()
         per_source = tuple(r for r in refs if r.source_sha256 == source_id)
-        found, _ = rules.interpret(card, per_source)
+        stated, _ = rules.interpret(card, per_source)
         for observation in advisory._cwe_observations(
-                cve, found, noun='retained CVRF card', ref_kind='cvrf-card-fact',
+                cve, stated, noun=f'retained {kind.upper()} card', ref_kind=f'{kind}-card-fact',
                 owner=lambda _pointer, sha=source_id: sha, registry=advisory._REGISTRY):
             observations[observation.obs_id] = observation
     source_ids = tuple(sorted({r.source_sha256 for r in refs}))
     summary = ApplicabilitySummary(older='unknown', newer='unknown', older_mapping='unknown', newer_mapping='unknown')
-    notes = (RECORDED, NO_LOCALITY, advisory.NO_APPLICABILITY,
+    notes = (RECORDED, NO_LOCALITY, advisory.NO_APPLICABILITY, *((OTHER_CWE,) if other else ()),
              *(note for b, _c in cards for note in (*b.context.unknowns, *b.context.limitations)),
              *profile.disagreements, *profile.limitations, *hypotheses.unknowns, *hypotheses.limitations)
     result = advisory.AdvisoryContext(
@@ -315,17 +430,22 @@ def _prepare(snapshot: ContextSnapshot, cve: str, budget: Budget):
 
 
 class ProjectAdvisorySource:
-    """Loaded CSAF plus retained CVRF fallback. No I/O after construction; CSAF always wins overlap."""
+    """Loaded CSAF plus the retained KB cards as fallback. No I/O after construction; CSAF wins every overlap.
+
+    `stored` is every CVE the project's CSAF advisories list, when `csaf` was narrowed to a selection."""
 
     def __init__(self, csaf: advisory.StoredAdvisorySource, snapshot: ContextSnapshot,
-                 selected: Sequence[str], *, budget: Budget | None = None):
+                 selected: Sequence[str], *, stored: Iterable[str] = (), budget: Budget | None = None):
         self.csaf, self.snapshot = csaf, snapshot
+        covered = {*csaf.cves(), *stored, *snapshot.cves}
+        self._without_card = tuple((cve, reason) for cve, reason in snapshot.left_out if cve not in covered)
         readable = csaf.status().state not in ('failed', 'partial')
         self._cves = tuple(sorted(set(selected) & set(available_cves(snapshot, csaf.cves(),
                                                                    csaf_readable=readable))))
         self._budget = budget or Budget.after(None, check_every=64)
         self._prepared = {}
         self.kb_link_digest = snapshot.digest
+        self.gate_version = advisory.ADVISORY_GATE_VERSION
         self._facts_ids = tuple(sorted(set(csaf.facts_ids()) | set(
             fallback_facts_ids(snapshot, csaf.cves(), self._cves, csaf_readable=readable))))
         if len(self._facts_ids) > MAX_SOURCES:
@@ -359,17 +479,52 @@ class ProjectAdvisorySource:
             result = self._fallback(cve)[1]
             notes = advisory._assumption_notes(result.applicability, assume_applies)
             result = replace(result, gate=advisory.cve_gate(result.applicability, assumed=assume_applies))
-        return replace(result, limitations=advisory._bounded_notes((*notes, *result.limitations,
-                                                                   *self.snapshot.warnings)))
+        return replace(result, limitations=advisory._bounded_notes((
+            *notes, *self.snapshot.notes(cve), *result.limitations, *self.snapshot.warnings)))
 
     def status(self) -> ChannelStatus:
         state = self.csaf.status()
         if self.snapshot.digest is None:
             return state
         usable = bool(self._cves)
-        gaps = self.snapshot.warnings or state.state in ('failed', 'partial')
-        if gaps:
+        lost = self.snapshot.unavailable or state.state in ('failed', 'partial')
+        if self._without_card and not lost:
+            (cve, reason), *more = self._without_card
+            count = len({name for name, _reason in self._without_card})
+            if more:
+                cve, reason = cve if count == 1 else f'{count} CVEs', 'the limitations give the reasons'
+            withdrew = bool(self.snapshot.warnings)
+            return ChannelStatus(channel='advisory',
+                                 state='partial' if usable else 'failed' if withdrew else 'not-run',
+                                 reason=CHANNEL_REASON.format(cve=cve, reason=reason))
+        if lost or self.snapshot.warnings:
             return ChannelStatus(channel='advisory', state='partial' if usable else 'failed',
                                  reason='some retained advisory context could not be used; missing evidence is unknown')
         return ChannelStatus(channel='advisory', state='available' if usable else 'not-run',
                              reason=None if usable else 'no eligible advisory context is retained')
+
+    def limitations(self) -> tuple[str, ...]:
+        """One bounded line per reason for the CVEs a retained context names and no advisory covers, and one for the
+        recorded conflicts of CVEs that have no context in this run to state them."""
+        lines = []
+        for reason in dict.fromkeys(reason for _cve, reason in self._without_card):
+            cves = [cve for cve, why in self._without_card if why == reason]
+            who = ('The retained KB context names' if len(self.snapshot.bundles) == 1 else
+                   'A retained KB context names' if len(cves) == 1 else 'The retained KB contexts name')
+            for named in range(NAMED_IN_NOTE, -1, -1):  # an assessment cuts a longer line, and with it the caution
+                count, names = _counted(cves, named)
+                line = (f'{who} {count} without a usable advisory card{f" ({names})" if names else ""}: {reason}. '
+                        f'No lead for {"it" if len(cves) == 1 else "them"}; that is unknown, not a negative '
+                        'result.')
+                if len(line) <= DEFAULT_LIMITS.p05_text_chars:
+                    break
+            lines.append(line)
+        if left := [cve for cve in self.snapshot.conflicts if cve not in self._cves]:
+            count, names = _counted(left)
+            lines.append(f'Retained KB documents disagree about a vendor fix row of {count} ({names}).')
+        return tuple(lines)
+
+
+def _counted(cves: Sequence[str], named: int = NAMED_IN_NOTE) -> tuple[str, str]:
+    more = f' and {len(cves) - named} more' if named and len(cves) > named else ''
+    return ONE if len(cves) == 1 else f'{len(cves)} CVEs', ', '.join(cves[:named]) + more

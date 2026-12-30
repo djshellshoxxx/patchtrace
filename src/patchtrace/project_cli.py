@@ -15,6 +15,7 @@ from argparse import ArgumentParser, Namespace, _SubParsersAction
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, get_args
 
@@ -335,6 +336,36 @@ def _runs(args: Namespace, cancel: threading.Event) -> int:
 
 # --- import-json --------------------------------------------------------------------------------------------
 
+def import_advice(saved, project) -> tuple[str, bool]:
+    """What to say after the path of a saved document, for the CLI and the desktop alike, and whether one
+    import takes any entry. `project` holds the new result: its size decides whether one import can apply the
+    document."""
+    from .corrections_exchange import import_capacity
+    entries, capacity = saved.corrections + saved.reviewed_matches, import_capacity(project)
+    if not capacity:
+        return ('. "patchtrace corrections import" cannot apply that file, because it does not accept a '
+                'project snapshot over 16 MiB; repeat by hand the corrections and reviews you still '
+                'need'), False
+    parts = ('edited copies with fewer entries each, corrections before reviews, and repeat by hand an entry '
+             'that is refused alone')
+    if entries <= capacity:  # an upper bound: what the import applies makes the project larger
+        return ('; to apply them to the new relations (if that is refused with PT-CORR-LIMIT, import '
+                f'{parts}): patchtrace corrections import PROJECT PROJECT/{saved.path}'), True
+    return ('. "patchtrace corrections import" cannot apply that file as it stands: at this project size one '
+            f'import takes at most {capacity} entries (corrections plus reviewed relations) and the file has '
+            f'{entries}. Import {parts}'), True
+
+
+def superseded_report(saved, project) -> tuple[dict[str, Any], list[str]]:
+    """The additive result field and the warning for analyst state a new result replaced; empty when there was none.
+    `project` holds the new result."""
+    if saved is None:
+        return {}, []
+    return {'superseded_corrections': asdict(saved)}, [
+        f'{saved.corrections} manual correction(s) and {saved.reviewed_matches} reviewed relation(s) were not carried '
+        f'over to the new result. They are saved in {saved.path}{import_advice(saved, project)[0]}']
+
+
 def _import_json(args: Namespace, cancel: threading.Event) -> int:
     with open_service(args.project) as service:
         runs_dir = service.root / 'runs'
@@ -344,7 +375,7 @@ def _import_json(args: Namespace, cancel: threading.Event) -> int:
         except (ValueError, OSError) as exc:
             raise commit_error(exc) from None
         try:
-            service.apply_import(prepared)
+            saved = service.apply_import(prepared)
         except BaseException as exc:  # Ctrl+C included: a staged raw copy must not outlive a refused import
             service.discard_import(prepared)
             if not had_runs_dir:
@@ -358,10 +389,11 @@ def _import_json(args: Namespace, cancel: threading.Event) -> int:
         project, run = service.project, prepared.run
         result = {'run_id': run.id, 'backend': run.backend, 'revision': project.revision,
                   'raw_path': run.raw_path, 'raw_sha256': run.raw_sha256, 'matches': match_counts(project)}
+    extra, warnings = superseded_report(saved, project)
     text = (f'imported run {run.id} ({run.backend}); project revision {result["revision"]}\n'
             f'matches: {counted(result["matches"]["total"], result["matches"]["by_category"])}\n'
             f'raw result preserved: {safe(run.raw_path)} sha256 {run.raw_sha256}')
-    _emit(args, 'project import-json', 'complete', result, [], text)
+    _emit(args, 'project import-json', 'complete', result | extra, warnings, text)
     return OK
 
 

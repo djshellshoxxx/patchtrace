@@ -11,7 +11,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
-from ..kbcorrelation.context import LIMITATION, ContextBundle, SourceDigest
+from ..kbcorrelation.context import (
+    LIMITATION,
+    ContextBundle,
+    SourceDigest,
+    conflict_lines,
+    unstated_text,
+    withheld_reason,
+)
 from ..kbcorrelation.contracts import CveCard
 from ..kbcorrelation.ids import is_canonical_kb
 from . import text
@@ -19,6 +26,7 @@ from .sections.advisories import AdvisoryRecord
 
 FIELD_CAP, LABEL_CAP = 1000, 64  # one stored field / one source label inside a record text, after neutralization
 MAX_SOURCES_LISTED, MAX_CVES_LISTED, MAX_CONTEXT_UNKNOWNS = 4, 20, 5
+MORE_CONFLICTS = ' more stored conflict line(s) for this CVE are not listed here'
 NOTE_NO_PAIR = ('advisories: the stored KB context or project records no complete file pair; '
                 'its kb and cve records are omitted')
 NOTE_SOURCE_FIELDS = ('advisories: KB context records name their source documents by SHA-256 only; vendor, address '
@@ -66,12 +74,29 @@ def _body(lines: list[str], sources: Sequence[SourceDigest]) -> str:
     return '\n'.join([*lines, *_source_lines(sources), f'Limitation: {LIMITATION}'])
 
 
+def _conflict_lines(bundle: ContextBundle, card: CveCard, room: int) -> list[str]:
+    """The stored contradictions about this CVE: the report restates only a few context unknowns, so a record that
+    withholds a value or a row names both sources itself. Whole lines that fit, then the exact number left out."""
+    found = [f'Conflict: {_field(line)}' for line in conflict_lines(bundle, card.cve)]
+    shown: list[str] = []
+    for line in found:
+        room -= len(line) + 1
+        if room < 0:
+            break
+        shown.append(line)
+    left = len(found) - len(shown)
+    return shown + ([f'Conflict: {left}{MORE_CONFLICTS}'] if left else [])
+
+
 def _cve_record(bundle: ContextBundle, card: CveCard) -> AdvisoryRecord:
     sources = _card_sources(bundle, card)
-    cwe = (f'CWE: {card.stated_cwe} (stated by vendor, {card.source_kind.upper()})' if card.stated_cwe
-           else 'CWE: not stated by the vendor')
-    lines = [f'Title: {_field(card.title) if card.title else "not stated"}', cwe,
+    cwe = (f'{card.stated_cwe} (stated by vendor, {card.source_kind.upper()})' if card.stated_cwe
+           else withheld_reason(bundle, card, 'stated_cwe') or unstated_text(card))
+    title = _field(card.title) if card.title else withheld_reason(bundle, card, 'title') or unstated_text(card)
+    lines = [f'Title: {title}', f'CWE: {cwe}',
              f'Applicability: {_field(card.applicability) if card.applicability else "unknown"}']
+    room = text.CAP_ADVISORY - len(_body(lines, sources)) - len(MORE_CONFLICTS) - 20  # the count line always fits
+    lines += _conflict_lines(bundle, card, room)
     return AdvisoryRecord('cve', card.cve, _body(lines, sources), snapshot_digest=_digest(sources),
                           kev_listed=None)
 

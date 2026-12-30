@@ -7,6 +7,7 @@ usage: milestone_notes.py --tag TAG --sha SHA --run-url URL --run-number N [--re
           [--assets DIR] [--junit linux|windows=FILE ...] [--result NAME=STATE ...] [--manual FILE.json]
           [--preamble FILE] [--output FILE]
 
+--junit may name one label more than once: the files are slices of one suite and their counts are added.
 --result NAME=STATE: NAME in qa-ubuntu, qa-windows, linux-smoke, live-backend, live-rizin; STATE is one of
   success, failure, cancelled, skipped, not-run. Only `success` renders as pass. qa-* success also implies the
   Ruff step of that job passed (it is a step of the same job); live-backend/live-rizin are separate workflows
@@ -96,7 +97,10 @@ def manual_summary(record: dict | None) -> tuple[str, list[str], bool]:
 
 def build(args: argparse.Namespace) -> str:
     results = dict(args.result)
-    counts = {label: junit_counts(Path(path)) for label, path in args.junit}
+    counts: dict[str, dict[str, int]] = {}
+    for label, path in args.junit:
+        part, total = junit_counts(Path(path)), counts.get(label, {})
+        counts[label] = {key: total.get(key, 0) + value for key, value in part.items()}
     run = f'[run {args.run_number}]({args.run_url})'
     record = json.loads(Path(args.manual).read_text(encoding='utf-8')) if args.manual else None
     manual, warnings, manual_complete = manual_summary(record)

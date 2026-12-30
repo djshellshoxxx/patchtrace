@@ -10,6 +10,7 @@ compared, 2 invalid runtime flags (checked before the project is opened), 3 fail
 """
 from __future__ import annotations
 
+import _thread
 import sys
 import threading
 from argparse import ArgumentParser, Namespace, _SubParsersAction
@@ -20,7 +21,7 @@ from typing import Any
 
 from .cli import CANCELLED, ENVIRONMENT, OK, RUNTIME, CliError, _emit
 from .hostile_text import escape_text
-from .project_cli import counted, error_code, match_counts, open_service, output_dir, safe
+from .project_cli import counted, error_code, match_counts, open_service, output_dir, safe, superseded_report
 
 TIMEOUT_RANGE = (10, 86400)
 DONE = frozenset({'completed', 'identical'})
@@ -73,7 +74,8 @@ def _first_ctrl_c_cancels(cancel: threading.Event) -> Iterator[None]:
         return
 
     def handler(signum, frame):
-        cancel.set()
+        # From a new thread: the signal can interrupt this one while it holds the event's lock, which is not reentrant.
+        _thread.start_new_thread(cancel.set, ())
         signal.signal(signal.SIGINT, previous)
 
     signal.signal(signal.SIGINT, handler)
@@ -90,7 +92,8 @@ def _progress(event) -> None:
 
 
 def _run(service, config, cancel: threading.Event):
-    """One comparison through the backend and the service; returns the run as it now stands in the project."""
+    """One comparison through the backend and the service; returns the run as it now stands in the project and the
+    analyst state its result replaced (None when there was none)."""
     from . import backend
     from .cli_backend_progress import CliBackendProgress
     snapshot = service.project.model_copy(deep=True)
@@ -99,8 +102,8 @@ def _run(service, config, cancel: threading.Event):
         try:
             if cancel.is_set():
                 raise ValueError('PT-CANCEL: cancelled before normalization')
-            service.apply_import(service.prepare_analysis(raw_path, run))
-            return next(item for item in service.project.runs if item.id == run.id)
+            saved = service.apply_import(service.prepare_analysis(raw_path, run))
+            return next(item for item in service.project.runs if item.id == run.id), saved
         except Exception as exc:
             if _must_preserve_output(service, run):
                 raise
@@ -111,8 +114,7 @@ def _run(service, config, cancel: threading.Event):
             _keep_interrupted_output(service, run)
             raise
     service.record_terminal_run(run)
-    return run
-
+    return run, None
 
 
 def _must_preserve_output(service, run) -> bool:
@@ -151,17 +153,18 @@ def _reused(args: Namespace, project, run) -> int:
     return OK
 
 
-def _finished(args: Namespace, base: dict[str, Any], project, run) -> int:
+def _finished(args: Namespace, base: dict[str, Any], project, run, saved) -> int:
     matches = match_counts(project)
+    extra, warnings = superseded_report(saved, project)
     result = base | {'backend': run.backend, 'backend_version': run.backend_version, 'raw_path': run.raw_path,
-                     'raw_sha256': run.raw_sha256, 'revision': project.revision, 'matches': matches}
+                     'raw_sha256': run.raw_sha256, 'revision': project.revision, 'matches': matches} | extra
     lines = [f'compared: run {run.id} {run.status} ({safe(run.backend, 24)} {safe(run.backend_version, 24)})']
     if run.status == 'identical':
         lines.append('The two inputs are identical (same SHA-256); analysis was skipped.')
     else:
         lines += [f'matches: {counted(matches["total"], matches["by_category"])}; project revision '
                   f'{project.revision}', f'raw result preserved: {safe(run.raw_path)} sha256 {run.raw_sha256}']
-    _emit(args, 'compare', 'complete', result, [], '\n'.join(lines))
+    _emit(args, 'compare', 'complete', result, warnings, '\n'.join(lines))
     return OK
 
 
@@ -182,8 +185,8 @@ def dispatch(args: Namespace, cancel: threading.Event) -> int:
         if existing is not None and not args.force:
             return _reused(args, service.project, existing)
         with _first_ctrl_c_cancels(cancel):
-            run = _run(service, config, cancel)
+            run, saved = _run(service, config, cancel)
         base = {'ran': True, 'forced': existing is not None, 'run_id': run.id, 'status': run.status}
         if run.status in DONE:
-            return _finished(args, base, service.project, run)
+            return _finished(args, base, service.project, run, saved)
         return _unfinished(args, base, service.root, run)

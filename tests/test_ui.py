@@ -511,6 +511,21 @@ def test_completed_interpretation_shows_its_error_note(window, error):
     assert (error in shown) if error else ('PT-' not in shown)
 
 
+def test_a_quarantine_note_stays_visible_when_the_new_finding_replaces_an_unsaved_draft(window):
+    """The analyst must see run.error; the hint that a draft is kept must not take its place."""
+    from patchtrace.models import Finding, Hypothesis, InterpretationRun
+    window.findings_list.setCurrentRow(0)
+    window.conclusion.setPlainText('draft')
+    context = build_context(window.project, [window.project.matches[0].id])
+    finding = Finding(id='new-finding', context_id=context.id, match_ids=context.match_ids, summary='New',
+                      fix_purpose='none', category='unknown', hypothesis=Hypothesis(explanation='none'))
+    error = 'PT-PROVIDER: 1 of 2 findings quarantined'
+    window.complete_interpretation(InterpretationRun(context=context, provider='fixture', model='none',
+                                                     status='completed', error=error, findings=[finding]))
+    assert window._finding.id == 'new-finding' and window.conclusion.toPlainText() == ''
+    assert window.statusBar().currentMessage() == error
+
+
 @pytest.mark.parametrize(('manual', 'label'), [(False, 'Import note'), (True, 'Analyst correction reason')])
 def test_match_reason_is_labelled_by_its_origin(window, monkeypatch, manual, label):
     """A-32: an import's one-to-many abstention note is not shown as an analyst's correction reason."""

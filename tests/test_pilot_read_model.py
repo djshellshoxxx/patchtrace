@@ -15,6 +15,7 @@ from patchtrace.gui.state import chip_collisions
 from patchtrace.pilot import contracts as c
 from patchtrace.pilot import read_model as rm
 from patchtrace.pilot.review import LeadReview
+from patchtrace.pilot.why import RETAINED_COPY, RETAINED_DISPUTES
 
 
 @pytest.fixture(scope='module')
@@ -37,7 +38,8 @@ def every_string(model: rm.LeadsModel) -> list[str]:
     found = [rm.L0, rm.L1, rm.L1B, rm.L4, rm.L5, rm.L6, rm.L7, rm.L8, rm.L2, rm.L2_NO_COUNTS, rm.WINDOW, rm.ORIENTATION,
              rm.NO_ADVISORY, *rm.GATE_TEXT.values(), *rm.CLASS_BADGE.values(), *rm.KEV_TEXT.values(),
              *rm.ROLE_WORDS.values(), *rm.STATE_WORDS.values(), *rm.PAIRING_WORDS.values(), *rm.CLASS_NAME.values(),
-             *(text for _value, text in rm.CLASS_FILTER), *rm._INPUT_WORDS.values()]
+             *(text for _value, text in rm.CLASS_FILTER), *rm._INPUT_WORDS.values(),
+             *(RETAINED_COPY.format(reason=reason) for reason in RETAINED_DISPUTES)]
     for chip in rm.channel_chips(model.assessment):
         found.append(chip.text)
     for context in model.contexts:

@@ -38,7 +38,8 @@ def _assert_no_imports(ws):
     assert ws.db.execute('PRAGMA integrity_check').fetchone() == ('ok',)
 
 
-@pytest.mark.parametrize('existing', [b'preserved damaged evidence', gzip.compress(b'different source')])
+@pytest.mark.parametrize('existing', [b'preserved damaged evidence', gzip.compress(b'different source')],
+                         ids=['not-gzip', 'different-source'])
 def test_existing_damaged_object_is_never_silently_replaced(ws, existing):
     path = ws.object_path(SHA)
     path.parent.mkdir(parents=True)

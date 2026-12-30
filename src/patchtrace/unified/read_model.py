@@ -58,6 +58,7 @@ from .read_text import (
     SidecarRecords,
     clean,
     on_pair,
+    reason_text,
 )
 from .registry import REGISTRY, TIER_RANK, Registry
 
@@ -213,6 +214,7 @@ class UnifiedRowView:
     collapsed: bool
     sort_keys: tuple[int, ...]          # KEY_* order: group, library, trace, severity, attention, rva
     search_key: str                     # lower-case names and hex RVAs, at most SEARCH_KEY_CAP characters
+    reason: str = ''                    # why the row has its decision (`read_text.reason_text`, as in the detail)
 
 
 @dataclass(frozen=True, slots=True)
@@ -401,6 +403,7 @@ class _Draft:
     attention: int
     rva: int
     edit_key: tuple | None
+    reason: str
 
 
 def _strongest(tiers) -> str:
@@ -511,7 +514,8 @@ class _Builder:
             group=group_rank(m.decision, m.materiality, proof), library=int('library' in m.flags),
             trace=int('trace-arg' in m.hints), severity=severity,
             attention=self.req.attention.get(m.ghidriff_match_id or '', ATTENTION_NONE),
-            rva=m.older[0].rva if m.older else 2**32 + m.newer[0].rva, edit_key=fact.edit_key if fact else None)
+            rva=m.older[0].rva if m.older else 2**32 + m.newer[0].rva, edit_key=fact.edit_key if fact else None,
+            reason=self.shared(reason_text(m)))
 
 
 # --- loading -------------------------------------------------------------------------------------------------------------------
@@ -644,7 +648,7 @@ def _finish(drafts: list[_Draft], ids: Sequence[str], b: _Builder
             d.materiality, materiality_text, change_text, d.classes, d.proof, d.tier, d.flags,
             tuple(d.cells.get(s) or blank[s] for s in ids), b.shared(frozenset(d.cells)), d.match_id,
             group_ids.get(d.edit_key, 0), is_collapsed(d.decision, d.materiality, d.proof),
-            (d.group, d.library, d.trace, d.severity, d.attention, d.rva), d.search))
+            (d.group, d.library, d.trace, d.severity, d.attention, d.rva), d.search, d.reason))
     return tuple(rows), groups, evidence
 
 
@@ -819,6 +823,9 @@ def sort_rows(rows: Sequence[UnifiedRowView], indices: Sequence[int],
               key: Callable[[UnifiedRowView], object] = _default_key, *, descending: bool = False) -> list[int]:
     """Stable order of `indices` by `key`; rows whose key is None stay last in either direction, and ties keep the
     given order (the default review order when `indices` came from `filter_rows`)."""
+    if key is _default_key:
+        # Every default key is a precomputed tuple, so there are no missing keys to partition.
+        return sorted(indices, key=lambda i: rows[i].sort_keys, reverse=descending)
     keyed = [(i, key(rows[i])) for i in indices]
     present = sorted(((i, k) for i, k in keyed if k is not None), key=lambda pair: pair[1], reverse=descending)
     return [i for i, _ in present] + [i for i, k in keyed if k is None]

@@ -54,13 +54,33 @@ that policy and the unified adapter's untested-version limitation.
 
 `tools/rzdiff` may apply the bounded singleton ownership correction only to the exact pinned v0.9.1 source bytes: both SHA-256 `a0b196dbc39e4fb3df4f850e156482ba9668838ccf5bb99a25563fd7a8c7ee5a` and Git blob `8544259e17a692bcb3c1d8858f104745cd0cba4c` must match. SHA-256 authorizes source content; SHA-1 is used only as the non-security Git object identifier. The explicit CLI checkout root may be outside the working directory, but the resolved fixed `librz/arch/similarity.c` path must remain inside that resolved root before mutation. Compiled wrapper doubles and native public API oracle output are separate evidence categories; neither alone permits CLI JSON acceptance or removal of producer quarantine. Native stock-red qualification requires the complete 32-row ownership matrix with expected singleton-only failures, and corrected qualification requires the same matrix with no failures. Missing rows, NULL results, malformed output, crashes, and wrong process exit fail qualification.
 
-The native evidence runner reserves an exclusive marker in its output directory before reading or executing the oracle. It refuses pre-existing native receipt/log files and any reused run directory, preserving all earlier raw evidence on retries and failures. Other build diagnostics may already occupy the directory. The marker remains after failure; use a fresh output directory for each attempt. No automation is enabled by this research-tool integration.
+The native evidence runner reserves an exclusive marker in its output directory before reading or executing the oracle. It refuses pre-existing native receipt/log files and any reused run directory, preserving all earlier raw evidence on retries and failures. Other build diagnostics may already occupy the directory. The marker remains after failure; use a fresh output directory for each attempt. The runner itself does not schedule jobs.
 
 Distinct-byte/IO-context research controls (recovered from #222): `native_control --io-context` exercises 1:2 and 2:1 lists with disjoint and overlapping addresses. Both IO contexts expose two four-byte slots independently of function count; read counters reset after construction and are protected by a lock. Pointer ownership, unmatched coverage and expected similarities are checked. `--wrong-bytes` substitutes identical bytes; `--wrong-io` deliberately shares the first IO context and uses overlapping addresses only. These are authored API inputs, never execution of compared binaries.
 
 `native_evidence.py --mode` selects `matrix` (default, unchanged 32-row oracle), `io`, `io-wrong-bytes`, or `io-wrong-io`. The last two modes require `--variant corrected`. Mode validation occurs before filesystem mutation or execution. IO evidence requires exactly one row for each configured cardinality/overlap, no extra or malformed output, empty stderr and a worker count on every row. The C control samples `rz_th_max_threads(RZ_THREAD_N_CORES_ALL_AVAILABLE)` immediately before each matcher invocation. The runner independently captures `os.cpu_count()` before execution and records `worker_count` plus `worker_count_source: os.cpu_count`. Counts must be integers (not booleans) from 1 through 65,536; every row must agree exactly with the independent count. Unknown counts, legacy rows without worker provenance, or cross-platform disagreement fail closed; never infer worker count from the observed IO reads. `validate(..., mode=..., worker_count=...)` requires the explicit independent count for IO modes, while matrix validation remains unchanged. Pinned Rizin creates one worker per available CPU and each singleton worker reads the singleton before checking its queue. Therefore 1:2 ordinary IO and wrong-bytes read `(workers,2)`; 2:1 reads `(2,2)`. Wrong-IO reads `(workers+2,0)` for 1:2 and `(4,0)` for 2:1, with overlap=1 only. Exact errors remain zero for corrected ordinary IO, 3 for stock 1:2 IO (zero for stock 2:1), 2 for each wrong-bytes row, and 3/2 for wrong-IO 1:2/2:1. Stock IO and negative controls exit 1; corrected ordinary IO exits 0. Crashes, truncated/duplicate rows, missing reads, unexpected errors or exits fail qualification. Each mode uses a fresh evidence directory; receipts identify mode and fixed control arguments. Raw stdout/stderr and their hashes remain retained on validation or timeout failure. No native execution is implied by fake-output validator tests, and no research result changes product singleton refusal, approved runtime pins, cache acceptance or quarantine.
 
 Research CLI path scope: the evidence runner accepts explicit executable and output paths from its local operator, including paths outside the working directory. Those are trusted user choices, not remotely supplied evidence paths. Output child names are fixed and created exclusively; pre-existing receipt/log symlinks are refused. These tools do not claim protection against a hostile process replacing filesystem components during operations.
+
+### 8.1 Hosted pinned-native research qualification
+
+The isolated `rzdiff-producer.yml` research workflow may build the pinned Rizin
+source on an Ubuntu runner for changed research controls. A pull request job must
+check out its exact head commit; a main push job must check out that push's exact
+commit. The checkout, upstream commit, pinned `similarity.c` SHA-256 and Git blob
+identity are verified before compilation. The stock and corrected variants use
+separate jobs and retain their source, build, oracle and boundary-test evidence.
+All Actions are pinned to reviewed commit SHAs.
+
+Each variant runs the complete `matrix` and ordinary `io` native API modes. The
+corrected variant also runs `io-wrong-bytes` and `io-wrong-io`; those negative
+controls are invalid for stock. Every mode uses a fresh evidence directory so
+the runner's exclusive marker and first-attempt receipts cannot be overwritten.
+The workflow fails if any required mode, source check, build or evidence-runner
+test fails, while its always-upload step retains partial diagnostics. No target
+binary is placed in git or executed. A green hosted job qualifies only these
+pinned native API research controls, not rz-diff CLI JSON, application output,
+Windows, Tier R, or removal of the singleton producer quarantine.
 
 ## 9. Singleton ownership refusal (2026-11-11, finding B-D01)
 

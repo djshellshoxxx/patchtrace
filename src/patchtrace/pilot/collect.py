@@ -3,10 +3,10 @@
 `collect` is the one place that knows where each channel comes from: Ghidriff rows with the PE image layouts, B1 signals
 (the stored default profile when current, else computed in memory), the current unified result (unless switched off) or
 the secondary engines' verdicts for the pairing, call labels with the PE import delta, and the stored CSAF advisories with
-their CVE contexts, plus source-bound retained CVRF cards for CVEs outside the CSAF universe. A source that is missing
+their CVE contexts, plus source-bound retained KB cards for CVEs outside the CSAF universe. A missing source
 becomes a channel that is not run (or failed), never a negative vote. Stored capa/FLOSS/DiE results and a complete KB
 window are not read yet: their channels say so. Owner thread only (it reads the project database); nothing is run,
-sent or executed. Retained CVRF context never establishes file applicability or upstream freshness.
+sent or executed. Retained KB context never establishes file applicability or upstream freshness.
 
 `universe` decides which stored CVEs a run computes: `--cve` chooses what is shown and never what is computed, so a result
 does not depend on the question asked of it.
@@ -228,13 +228,20 @@ def collect(service, enrichment: EnrichmentStore, *, named: Sequence[str] = (), 
     if (retained.unavailable or warnings) and set(named) - csaf_cves:
         raise PilotError('PT-PILOT-STALE', 'Current advisory context is unavailable; CVRF fallback is unknown',
                          reason='advisory-context-unavailable')
+    for cve in sorted(set(named) - csaf_cves - set(retained.cves)):
+        if reasons := retained.no_card(cve):
+            also = '; the leads without --cve also give the reason of another context' if len(reasons) > 1 else ''
+            if cve in retained.conflicts:
+                also += '; retained KB documents disagree about a vendor fix row of it'
+            raise PilotError('PT-PILOT-NOTFOUND', f'A retained KB context names {cve} without a usable '
+                             f'advisory card: {reasons[0]}{also}', reason='kb-context-no-card')
     if set(named) & set(retained.withdrawn) - csaf_cves:
         raise PilotError('PT-PILOT-NOTFOUND', 'A newer retained context withdrew a named CVE; '
                          'older cards remain historical', reason='kb-context-withdrawn')
     computed, _shown = universe(available_cves(retained, csaf_cves, csaf_readable=not warnings), named)
     source = ProjectAdvisorySource(
         StoredAdvisorySource(advisories, older_id, newer_id, cves=computed, warnings=warnings, cancel=cancel),
-        retained, computed, budget=budget)
+        retained, computed, stored=csaf_cves, budget=budget)
     kev, kev_notes = local_kev()
     contexts, entries = _contexts(source, computed, assume, kev)
     tools = _Down(*(ChannelStatus(channel=c, state='not-run', reason=TOOLS_NOT_READ)

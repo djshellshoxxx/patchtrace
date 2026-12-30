@@ -2,8 +2,9 @@
 
 C4 depends on the accepted `.BinExport` only through the local `AcceptedBinExportLike` Protocol
 (frozen seam, phase-c-build-coordination.md §1): `snapshot_path`, `summary.file_sha256`,
-`summary.executable_id`, `summary.id_binding` (and `summary.architecture_name` when present). The C3
-`AcceptedBinExport` satisfies it unchanged; nothing here imports C3 modules.
+`summary.executable_id`, `summary.id_binding` (and `summary.architecture_name` and
+`summary.address_basis` when present). The C3 `AcceptedBinExport` satisfies it unchanged; nothing here
+imports C3 modules.
 
 Binding rule (spec-decisions-20261014.md, BinDiff C4): a 64-hex `executable_id` must equal the project
 artifact SHA-256 of its role. Any other id (empty, MD5, other) is refused unless the user explicitly
@@ -57,6 +58,7 @@ class BoundInput:
     executable_id: str        # normalised (stripped, lower-case)
     id_kind: str              # sha256 | md5 | empty | other
     asserted: bool            # True when bound only by the user's explicit confirmation
+    address_basis: str = 'unknown'  # va | rva, only when proven from the artifact's PE layout
 
 
 @dataclass(frozen=True)
@@ -76,7 +78,8 @@ class BoundPair:
         binding = 'sha256' if not self.asserted else (
             f'asserted:older={self.older.id_kind},newer={self.newer.id_kind}')
         return {'binexport_binding': binding, 'older_binexport_sha256': self.older.file_sha256,
-                'newer_binexport_sha256': self.newer.file_sha256}
+                'newer_binexport_sha256': self.newer.file_sha256,
+                'binexport_address_basis': f'older={self.older.address_basis},newer={self.newer.address_basis}'}
 
 
 def _id_kind(identifier: str) -> str:
@@ -112,7 +115,9 @@ def _bind(item: AcceptedBinExportLike, role: Role, expected: str, other: str, ac
     if not _SHA256.fullmatch(file_sha256):
         raise SecondaryError('PT-SECONDARY-INPUT', f'The {role} .BinExport snapshot has no valid SHA-256.',
                              kind='binexport-invalid')
-    return BoundInput(role, Path(item.snapshot_path), file_sha256, identifier, kind, asserted)
+    basis = getattr(summary, 'address_basis', None)
+    return BoundInput(role, Path(item.snapshot_path), file_sha256, identifier, kind, asserted,
+                      basis if basis in ('va', 'rva') else 'unknown')
 
 
 def bind_pair(older: AcceptedBinExportLike, newer: AcceptedBinExportLike, older_sha256: str, newer_sha256: str,
@@ -134,6 +139,10 @@ def bind_pair(older: AcceptedBinExportLike, newer: AcceptedBinExportLike, older_
     if arch_old is not None and arch_new is not None and arch_old != arch_new:
         raise SecondaryError('PT-SECONDARY-PAIR', 'The two .BinExport files describe different architectures.',
                              kind='binexport-arch-mismatch')
+    if {first.address_basis, second.address_basis} == {'va', 'rva'}:  # `unknown` is recorded, never refused
+        raise SecondaryError('PT-SECONDARY-PAIR', 'One .BinExport uses virtual addresses and the other subtracted '
+                             'the image base. Export both with the same "Subtract Imagebase" choice.',
+                             kind='binexport-basis-mixed', reason='address_basis_mixed')
     return BoundPair(first, second)
 
 

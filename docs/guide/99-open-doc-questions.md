@@ -65,7 +65,7 @@ These statements appear in the guide because a spec, ledger or QA record says so
 | Claim | Chapter | Source |
 |---|---|---|
 | Tested backend combination: Python 3.12.10, Ghidra 12.0.4, Temurin Java 25, Ghidriff `4f5d895f...` | [10](10-getting-started.md) | `README.md`, `docs/windows.md`, `docs/qa.md` |
-| Bundle pins: JDK 21.0.12.1+1 for the full package versus Java 25 for the verified fixture | [10](10-getting-started.md), [26](../internals/26-packaging-and-bundle.md) | `tools/backend_pin.json` (parsed), `README.md`; the difference is real and unexplained here |
+| Bundle pins: JDK 21.0.12.1+1 for the full package versus Java 25 for the verified fixture | [10](10-getting-started.md), [26](../internals/26-packaging-and-bundle.md) | `tools/backend_pin.json` (parsed), `README.md`; both are real: `tools/check_backend_pin.py` requires JDK 21.x for the bundle (Ghidra 12.0.4 documents 21), and the fixture in `live-backend.yml` runs on 25 |
 | Settings key count (27 at `fd6cdba`), Windows registry and Linux config paths | [10](10-getting-started.md), [17](17-privacy-and-network.md) | `docs/specs/app-settings.md`, `docs/install.md` |
 | Winbindex, symbol-server and CVE endpoint behaviour (rate limits, redirects) | [17](17-privacy-and-network.md) | module docstrings and SPEC-42 section E, which marks several as unverified against primary sources |
 | NVD pacing (5 requests per 30 s keyless, 50 with a key) | [24](../internals/24-acquisition-and-enrichment.md) | `enrichment/intelligence.py` docstring |

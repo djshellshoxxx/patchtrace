@@ -12,9 +12,11 @@ from pathlib import Path
 
 import pytest
 from live_status import live_status_dir
+from suite_slice import left_out
 
 ROOT = Path(__file__).resolve().parents[1]
 LIVE_STATUS_KEY = pytest.StashKey[list]()
+LEFT_OUT_KEY = pytest.StashKey[frozenset]()
 
 
 MODAL_WATCHDOG_MS = 30_000
@@ -61,10 +63,29 @@ def _collect_qt_garbage(request):
         gc.collect()
 
 
+def pytest_collection_finish():
+    """Each of those collections walks every live object, and the collected suite is 880,000 of them (1 s per Qt test).
+    They live until the end of the run anyway, so take them out of the collector's sight once."""
+    gc.collect()
+    gc.freeze()
+
+
+def pytest_addoption(parser):
+    parser.addoption('--suite-slice', metavar='K/N', help='run slice K of N of the test files (CI deals the Windows suite)')
+    parser.addoption('--listed-files-only', action='store_true',
+                     help='do not look at test files that are no argument (faster with many file arguments)')
 
 
 def pytest_configure(config):
     config.stash[LIVE_STATUS_KEY] = []
+    try:
+        config.stash[LEFT_OUT_KEY] = left_out(config)
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from None
+
+
+def pytest_ignore_collect(collection_path, config):
+    return True if collection_path in config.stash[LEFT_OUT_KEY] else None
 
 
 @pytest.fixture

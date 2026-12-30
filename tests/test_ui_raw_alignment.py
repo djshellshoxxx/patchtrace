@@ -26,6 +26,9 @@ def window(qtbot, tmp_path):
     win.show()
     win.mode.setCurrentIndex(3)
     qtbot.waitUntil(lambda: win._current_inspection() is not None, timeout=10000)
+    # Page bytes are read and verified on a worker after the inspection; a page is only shown once that read succeeded.
+    qtbot.waitUntil(lambda: all(win.views[side].toPlainText().startswith('00000000') for side in ('older', 'newer')),
+                    timeout=10000)
     yield win
     win.close()
 

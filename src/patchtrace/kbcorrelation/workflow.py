@@ -146,8 +146,9 @@ RULES: dict[str, tuple[tuple[str, ...], Handler]] = {
     'lead_parsed': (('NEW',), _lead_parsed),
     'search_done': (('LEAD_PARSED', *SEARCHED, *PRODUCT_STATES), _search_done),
     'needs_product': (('METADATA_READY', 'METADATA_PARTIAL'), _needs_product),
-    'product_selected': (('METADATA_READY', 'METADATA_PARTIAL', *PRODUCT_STATES, *COMPONENT_STATES, *PAIR_STATES,
-                          'PAIR_APPROVED'), _product_selected),
+    # NOT_OBSERVED: no current fix, but withheld rows (disputed, mentioned, superseded) still list products to choose
+    'product_selected': (('METADATA_READY', 'METADATA_PARTIAL', 'NOT_OBSERVED', *PRODUCT_STATES, *COMPONENT_STATES,
+                          *PAIR_STATES, 'PAIR_APPROVED'), _product_selected),
     'components_ready': (('PRODUCT_SELECTED', *COMPONENT_STATES), _components),
     'needs_filename': (('PRODUCT_SELECTED', *COMPONENT_STATES), _needs_filename),
     # a manual pair (E0) skips the product steps, with or without a KB search before it
