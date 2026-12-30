@@ -336,6 +336,15 @@ class _Run:
             if segment is not None:
                 segment.close()
 
+    def rva(self, subject: str, side: str) -> int | None:
+        """The RVA that the index builder computed for a function; None when no index of this project holds it."""
+        segment = self.segment('fn')
+        if segment is None:
+            return None
+        row = segment.conn.execute("SELECT rva FROM doc WHERE kind = 'function' AND subject = ? AND side = ?",
+                                   (subject, side)).fetchone()
+        return row[0] if row else None
+
     def pairing(self, c: Candidate):
         head = c.group.partition(':')[0]
         if head in FUNCTION_LINKED and c.kind in rank.FUNCTION_KINDS:
@@ -416,7 +425,15 @@ class SearchService:
     def counterpart_hints(self, run_id: str | None = None) -> tuple[CounterpartHint, ...]:
         if not fuzzy.available():
             return ()
-        index = expand.PairIndex.build(self.service.project, run_id, _bases(self.build_request(run_id)))
+        run = self._run(self.build_request(run_id), run_id)
+        try:
+            return self._hints(run.index)
+        finally:
+            run.close()
+
+    def _hints(self, index: expand.PairIndex) -> tuple[CounterpartHint, ...]:
+        if not fuzzy.available():
+            return ()
         older, newer = expand.rename_candidates(index)
         return fuzzy.counterpart_hints(older, newer, limits=self.limits)
 
@@ -445,7 +462,7 @@ class SearchService:
             searched = [g for g in wanted if state[g] in ('indexed', 'truncated')]
             leads, broad = self._leads(run, request, searched, cancel, skipped)
             suggestions = self._suggestions(run, request, leads, warnings)
-            hints = self.counterpart_hints(run_id) if plan.mode == 'similar' and request.expand else ()
+            hints = self._hints(run.index) if plan.mode == 'similar' and request.expand else ()
             ordered = leads if broad else rank.order(leads, request.sort)
             hits = tuple(self._hit(run, request, lead, broad) for lead in ordered[offset:offset + request.limit])
         finally:
@@ -467,14 +484,16 @@ class SearchService:
 
     def _run(self, plan_request: builds.BuildRequest, run_id: str | None) -> _Run:
         project = self.service.project
-        index = expand.PairIndex.build(project, run_id or plan_request.run_id, _bases(plan_request))
+        index = expand.PairIndex.build(project, run_id or plan_request.run_id)
         ranks, note = {}, ''
         result = None
         if self._attention is not None:
             result, _signals, note = self._attention(project)
             ranks = {e.match_id: e.rank for e in result.entries} if result is not None else {}
-        return _Run(plan_request, builds.segment_directory(plan_request, self.cache_root), index, ranks,
-                    len(ranks), result is not None, note, self._comparable)
+        run = _Run(plan_request, builds.segment_directory(plan_request, self.cache_root), index, ranks,
+                   len(ranks), result is not None, note, self._comparable)
+        run.index = replace(index, rva_of=run.rva)
+        return run
 
     def _leads(self, run: _Run, request: SearchRequest, groups: list[str], cancel,
                skipped: set[str]) -> tuple[list[Lead], bool]:
@@ -517,7 +536,7 @@ class SearchService:
         rank_ = None
         if lead.attention_rank is not None:
             rank_ = Attention(rank=lead.attention_rank, of=max(lead.attention_of, lead.attention_rank))
-        expansion = (expand.expansion(lead.match, rank_, run.attention_note, run.index.bases)
+        expansion = (expand.expansion(lead.match, rank_, run.attention_note, run.index.rva_of)
                      if request.expand and lead.match is not None else None)
         reasons = ('unranked: too many documents match',) if broad else rank.rank_reasons(lead, run.attention_note)
         return SearchHit(hit_id='h-' + domain_id('search-hit', 1, lead.key)[:24], tier=lead.tier,
@@ -607,10 +626,6 @@ def _interpreted(plan: QueryPlan) -> str:
             parts.append(f'{label}: {", ".join(values)}')
     parts.append(f'scope: {plan.scope}')
     return '; '.join(parts)[:300]
-
-
-def _bases(request: builds.BuildRequest) -> dict[str, int | None]:
-    return {side: request.image_base(side) for side in ('older', 'newer')}
 
 
 def _locator(run: _Run, c: Candidate) -> Locator:

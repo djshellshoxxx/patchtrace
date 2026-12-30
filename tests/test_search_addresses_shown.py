@@ -10,6 +10,7 @@ from test_search_cut_text import ask
 
 from patchtrace.models import FunctionMatch, FunctionRecord
 from patchtrace.search import cli
+from patchtrace.search.sources.pe import PeLoader
 from patchtrace.search.view_model import copy_text, detail_text, row_view
 
 
@@ -24,8 +25,8 @@ def twins(tmp_path, *addresses):
 
 
 def base_of(service):
-    from patchtrace.search.build import build_request
-    return build_request(service).image_base('newer')
+    artifacts = {a.side: a for a in service.project.artifacts}
+    return PeLoader(service.root, artifacts).image_base('newer')
 
 
 def test_same_named_functions_show_their_own_address(tmp_path):

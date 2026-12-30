@@ -10,7 +10,7 @@ from __future__ import annotations
 import contextlib
 import time
 from collections.abc import Callable, Container
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from patchtrace.enrichment.identity import domain_id
@@ -38,10 +38,6 @@ class BuildRequest:
     root: Path
     run_id: str | None
     specs: tuple[SourceSpec, ...]
-    loader: PeLoader | None = field(default=None, compare=False, repr=False)
-
-    def image_base(self, side: str) -> int | None:
-        return self.loader.image_base(side) if self.loader else None
 
     @property
     def index_key(self) -> str:
@@ -69,7 +65,7 @@ def build_request(service, *, run_id: str | None = None) -> BuildRequest:
              pe_spec('older', artifacts['older'], loader), pe_spec('newer', artifacts['newer'], loader),
              function_spec(project, run_id, loader), raw_spec(project, root, run_id),
              skipped('ir', ('asm',), None, 'unavailable', ASM_UNAVAILABLE))
-    return BuildRequest(project.id, project.revision, root, run_id, specs, loader)
+    return BuildRequest(project.id, project.revision, root, run_id, specs)
 
 
 def segment_directory(request: BuildRequest, cache_root: Path) -> Path:

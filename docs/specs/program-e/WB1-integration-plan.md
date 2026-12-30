@@ -163,10 +163,12 @@ built.
 
 ## Addresses of function results (2026-12-30)
 
-A function, code and counterpart reference carries the RVA, computed from the image base of its side as the index
-builder does; a function result whose record has no address takes the RVA of the indexed document. When no image base can be read, `Locator.address` and
-`FunctionRef.address` (additive, optional) hold the recorded virtual address and every form shows it as
-`address 0x...`, never as an RVA. The CLI text shows the location of each hit.
+A function, code and counterpart reference carries the RVA that the `fn` segment holds for that function (the builder
+computes it from the image base of its side); a function result whose record has no address takes the RVA of the
+indexed document. A search with a finished index opens no artifact. When there is no such RVA (no readable image base,
+or the query built no `fn` segment and none exists), `Locator.address` and `FunctionRef.address` (additive, optional)
+hold the recorded virtual address and every form shows it as `address 0x...`, never as an RVA. The CLI text shows the
+location of each hit.
 
 ## Saved and recent workflow amendment (2026-11-18)
 
