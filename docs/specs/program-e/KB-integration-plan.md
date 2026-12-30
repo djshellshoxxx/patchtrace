@@ -457,3 +457,25 @@ workspace/project stores, export and a source-pinned headless CLI. It covers cac
 growth/empty selection, coherent and damaged coverage, pre-mutation repair checks,
 explicit refresh, global supersession/ambiguity and unrelated-document key stability.
 These checks provide no native, vendor-format or frozen-corpus qualification credit.
+
+### `kb attach` preview and repair backup (amendment 2026-12-30)
+`kb attach PROJECT --investigation INV` without `--repair` changes no project row, sidecar or workspace record. It
+returns the links and `repair_plan`, one entry per unfinished or context-pending attach of that project:
+`operation`, `state`, `project_id`, `changes[{target: project|row|sidecar, action:
+create|add|keep|replace|conflict, name}]` and `blocked`. Sidecar names are relative to the project and include the
+acquisition and replay-source files. There is no delete action. `keep` for the project means a database is already
+there from a create the journal never recorded. An acquisition row or file that differs is a `conflict`, as is a
+differing investigation sidecar. `blocked` is the `PT-KBC-*` code and message of a check the preview's own reads
+already failed (a changed input file, an exhausted source budget, a stale investigation); the list is what the
+repair is set to write, not a promise that every write succeeds. If the plan cannot be built at all, the preview
+still returns the links, with an empty `repair_plan`, the reason in `warnings` and the words "could not be
+previewed" (exit 3); `--repair` then refuses with that error.
+
+`--repair` builds the context once, so it writes the bytes its preview compared. When a stored `kb-investigation`
+or `kb-context` row would be replaced by different content it first writes a new `verified_backup` copy of the
+project database (label `kb-repair`, compared on the `kb-*` row hashes; an older copy is never reused) and names it
+in `backups` (path inside the project). A backup that cannot be written or verified, or a file the plan needs that
+cannot be read, is `PT-KBC-STORAGE` exit 3 and nothing is repaired. A source sidecar whose bytes differ is moved to
+`<name>.replaced-<sha256[:16]>` before it is rewritten, and an identical one is not rewritten. Additive result
+fields: `repair_plan`, `backups`. Exit codes unchanged (0 attached, 2 arguments, 3 pending or runtime, 5
+cancelled). Tests: `tests/test_kbc_attach_repair.py`.

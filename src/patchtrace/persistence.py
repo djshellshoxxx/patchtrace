@@ -731,6 +731,10 @@ class ProjectStore:
         except ValueError as exc:
             raise ValueError(f'{exc}; prior snapshot retained') from None
 
+    def copy_verified(self, label: str, *, compare: tuple[str, ...] = ()) -> Path:
+        """A new ``verified_backup`` copy of the live database, never an older one; raises ``BackupError``."""
+        return verified_backup.write_verified_backup(self.root, self.connection, label, compare=compare)
+
     def _deferred_prune(self, current_sha: str, project_id: str) -> None:
         """First prune of a session without a trusted backup (SPEC-07h H2): the save is committed; take and
         verify the backup outside any transaction, then prune in a second transaction. Any failure keeps

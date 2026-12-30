@@ -40,6 +40,11 @@ MACHINES: dict[int, Arch] = {0x8664: 'amd64', 0xAA64: 'arm64', 0x14C: 'x86'}
 HEADER_BYTES = 4096
 
 
+# Checked on the re-opened backup against the live database, beside the snapshot hash (verified_backup).
+KB_ROWS = ("SELECT id, body_sha256 FROM enrichment_entries WHERE kind IN ('kb-investigation', 'kb-context', "
+           "'kb-acquisition') ORDER BY id")
+
+
 class WorkspaceFileIndex:
     """``IndexPort`` over Winbindex records saved in the offline workspace as ``winbindex/<name>@YYYY-MM-DD.json[.gz]``
     (the date is the record's data date; the newest record of a name wins). Never fetches."""
@@ -596,6 +601,22 @@ class RealProjectPort:
 
     def get_row(self, project_id: str, kind: str, key: str) -> bytes | None:
         return self.list_rows(project_id, kind).get(key)
+
+    def backup(self, project_id: str, label: str) -> str:
+        """A new verified copy of the project database (``verified_backup``: written aside, re-opened read-only,
+        integrity-checked and compared with the live rows) before a repair replaces a row; never reuses an older
+        copy, which may predate the rows being replaced. Returns its path inside the project."""
+        from ..service import ProjectService
+        directory = self._directory(project_id)
+        service = ProjectService.open(directory, maintenance=False)
+        try:
+            path = service.store.copy_verified(label, compare=(KB_ROWS,))
+        except ValueError as exc:  # verified_backup.BackupError
+            raise KbcStoreError('PT-KBC-STORAGE', 'the verified backup of the project database failed; nothing was '
+                                'repaired or changed', details={'cause': str(exc)[:200]}) from None
+        finally:
+            service.close()
+        return path.relative_to(directory).as_posix()
 
 
 def encode_rows(entries, kind: str) -> dict[str, bytes]:
