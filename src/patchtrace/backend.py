@@ -564,6 +564,14 @@ def _remove_scratch(path: Path, attempts: int = 5) -> str | None:
     return str(path)
 
 
+def _keep_note(path: Path, text: str, event: Callable[[str, str], None]) -> None:
+    """Best effort: a full disk must not replace the run's own outcome with a write error."""
+    try:
+        path.write_text(text, encoding='utf-8')
+    except OSError as error:
+        event('warning', redact_log(f'{path.name} could not be written: {error.strerror or type(error).__name__}', 512))
+
+
 def quarantine_failed_run(root: Path, run: AnalysisRun, error: str) -> AnalysisRun:
     """Retain a CLI result rejected by normalization as a failed, hash-linked attempt.
 
@@ -889,7 +897,7 @@ def run_comparison(config: BackendConfig, project: ComparisonProject, root: Path
             if leftover:
                 event('warning', f'Temporary Ghidra workspace could not be removed: {leftover}')
         sanitized_log = redact_log(result.log_tail)
-        (quarantine / 'analysis.log').write_text(sanitized_log, encoding='utf-8')
+        _keep_note(quarantine / 'analysis.log', sanitized_log, event)
         if sanitized_log:
             # Redact the entire collected tail first so chunk boundaries cannot split credentials.
             event('log', sanitized_log[-8192:])
@@ -933,7 +941,7 @@ def run_comparison(config: BackendConfig, project: ComparisonProject, root: Path
         status = 'cancelled' if message.startswith('PT-CANCEL:') else 'failed'
         if not message.startswith('PT-'):
             message = 'PT-BACKEND: ' + message
-        (quarantine / 'failure.txt').write_text(message, encoding='utf-8')
+        _keep_note(quarantine / 'failure.txt', message, event)
         event(status, message)
         return quarantine, AnalysisRun(id=run_id, status=status, backend_version=backend_version,
                                        settings=settings, error=message)

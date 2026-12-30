@@ -681,7 +681,8 @@ def _run_pair(config, path: Path, cancel) -> str | None:
                 run = quarantine_failed_run(service.root, run, str(exc))
                 if cancel.is_set():
                     run = run.model_copy(update={'status': 'cancelled'})
-        service.record_terminal_run(run)
+        if note := service.try_record_terminal_run(run):
+            return note
         return None if run.status == 'identical' else (run.error or f'comparison {run.status}')
     finally:
         service.close()

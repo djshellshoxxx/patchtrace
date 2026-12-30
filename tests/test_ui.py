@@ -209,6 +209,22 @@ def test_failed_analysis_preserves_matches_and_records_attempt(window, monkeypat
     assert errors == ['PT-BACKEND: missing dependency']
 
 
+@pytest.mark.parametrize('status', ['failed', 'cancelled', 'identical'])
+def test_a_run_that_cannot_be_recorded_shows_its_own_reason_first(window, monkeypatch, status):
+    errors = []
+    monkeypatch.setattr(window, 'show_error', errors.append)
+
+    def refuse(run):
+        raise ValueError('PT-STORAGE: project save failed; prior snapshot retained')
+    monkeypatch.setattr(window.service, 'record_terminal_run', refuse)
+    reason = {'failed': 'PT-BACKEND: missing dependency', 'cancelled': 'PT-CANCEL: analysis cancelled',
+              'identical': ''}[status]
+    window.complete_analysis((Path('/unused/quarantine'), AnalysisRun(status=status, error=reason or None)))
+    [shown] = errors
+    assert shown.startswith(reason or 'The two inputs are identical')
+    assert 'PT-STORAGE: project save failed' in shown and 'could not be recorded' in shown
+
+
 def test_export_preview_matches_written_output(window, tmp_path, qtbot):
     dialog = ExportDialog(window.project, window.service.root, [], window)
     qtbot.waitUntil(lambda: dialog.preview_state.settled)

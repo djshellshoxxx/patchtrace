@@ -6,6 +6,7 @@ project files are exercised but no Ghidra runs. Evidence class: mocked, never li
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -215,6 +216,47 @@ def test_a_cancelled_comparison_exits_5_and_records_a_cancelled_run(runtime, cap
     assert recorded.status == 'cancelled' and recorded.error.startswith('PT-CANCEL')
     assert doc['result']['run_id'] == recorded.id and doc['result']['error_code'] == 'PT-CANCEL'
     assert doc['result']['status'] == 'cancelled'
+
+
+def full_disk(monkeypatch, *, save=False):
+    """The writes of the backend log and failure note fail as on a full disk; with `save` the project commit too."""
+    original = Path.write_text
+
+    def write_text(path, *args, **kwargs):
+        if path.name in {'analysis.log', 'failure.txt'}:
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        return original(path, *args, **kwargs)
+
+    def record(self, run):
+        raise ValueError('PT-STORAGE: project save failed; prior snapshot retained')
+
+    monkeypatch.setattr(Path, 'write_text', write_text)
+    if save:
+        monkeypatch.setattr(ProjectService, 'record_terminal_run', record)
+
+
+@pytest.mark.parametrize(('cancelled', 'code', 'status', 'reason'), [
+    (False, 3, 'failed', 'PT-BACKEND'), (True, 5, 'cancelled', 'PT-CANCEL')], ids=['exit', 'cancel'])
+@pytest.mark.parametrize('save', [False, True], ids=['saved', 'unsaved'])
+def test_a_full_disk_keeps_the_runs_own_reason(runtime, capsys, monkeypatch, cancelled, code, status, reason, save):
+    root, package, flags = runtime
+    write_backend(package, 'print("java.io.IOException: No space left on device")\nsys.exit(1)\n')
+    full_disk(monkeypatch, save=save)
+    if cancelled:
+        original = threading.Event
+
+        class Preset(original):
+            def __init__(self):
+                super().__init__()
+                self.set()
+        monkeypatch.setattr(cli.threading, 'Event', Preset)
+    got, doc, err = jrun(['compare', root, *flags], capsys)
+    assert (got, doc['status']) == (code, status)
+    assert doc['result']['error'].startswith(reason) and 'Traceback' not in err
+    kept = f'runs/quarantine-{doc["result"]["run_id"]}'
+    assert doc['result']['output_dir'] == kept and (root / kept).is_dir()
+    assert [r.status for r in runs_of(root).runs] == ([] if save else [status])
+    assert ('could not be recorded' in err) is save
 
 
 def test_the_first_ctrl_c_during_a_comparison_cancels_it_cleanly(runtime, capsys, monkeypatch):

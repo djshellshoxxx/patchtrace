@@ -119,3 +119,9 @@ After a successful compare, `rank PROJECT` and the other derived verbs work on t
 ## 5. Tests and evidence class
 
 `tests/test_project_cli.py` and `tests/test_compare_cli.py` drive `patchtrace.cli.main` in process (plus one subprocess smoke through `python -m patchtrace`). Inputs are the synthetic PE fixture `sample.synthetic_pe`; the backend is the fake Ghidriff of `tests/test_jobs.py` and `tests/test_nway_series.py`. Evidence class: synthetic and mocked. None of it is live evidence for Ghidra, Ghidriff, Windows file locking or a frozen build.
+
+Full disk (2026-12-30): `analysis.log` and `failure.txt` are written best effort (a `warning` event), so
+`run_comparison` still returns a `failed` or `cancelled` run with its own `PT-` reason. When the project cannot be
+saved (`PT-STORAGE`), the command and the window show that reason first, then that the run was not recorded and,
+when the folder exists, that its output is in `runs/quarantine-<id>`. The exit code follows the run's status; an
+identical pair that could not be recorded exits 3.

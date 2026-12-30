@@ -2754,13 +2754,15 @@ class MainWindow(QMainWindow):
         if run.status == 'completed':
             self.refresh()
         elif run.status == 'identical':
-            self.service.record_terminal_run(run)
+            note = self.service.try_record_terminal_run(run)
             self.refresh()
             self.logs.appendPlainText('Identical SHA-256 hashes · analysis skipped')
+            if note:
+                self.show_error(note)
         else:
-            self.service.record_terminal_run(run)
-            message = run.error or f'Comparison {run.status}; previous results preserved.'
-            if run.status == 'cancelled':
+            note = self.service.try_record_terminal_run(run)
+            message = note or run.error or f'Comparison {run.status}; previous results preserved.'
+            if run.status == 'cancelled' and not note:
                 self.job_label.setText('Cancelled · previous results preserved')
                 self.logs.appendPlainText(message)
             else:

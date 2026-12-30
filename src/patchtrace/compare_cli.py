@@ -101,8 +101,8 @@ def _progress(event) -> None:
 
 
 def _run(service, config, cancel: threading.Event):
-    """One comparison through the backend and the service; returns the run as it now stands in the project and the
-    analyst state its result replaced (None when there was none)."""
+    """One comparison through the backend and the service; returns the run as it now stands, the analyst state its
+    result replaced (None when there was none) and the note for a run that could not be recorded ('' otherwise)."""
     from . import backend
     from .cli_backend_progress import CliBackendProgress
     snapshot = service.project.model_copy(deep=True)
@@ -112,7 +112,7 @@ def _run(service, config, cancel: threading.Event):
             if cancel.is_set():
                 raise ValueError('PT-CANCEL: cancelled before normalization')
             saved = service.apply_import(service.prepare_analysis(raw_path, run))
-            return next(item for item in service.project.runs if item.id == run.id), saved
+            return next(item for item in service.project.runs if item.id == run.id), saved, ''
         except Exception as exc:
             if _must_preserve_output(service, run):
                 raise
@@ -122,8 +122,7 @@ def _run(service, config, cancel: threading.Event):
         except BaseException:  # a second Ctrl+C during the commit: nothing is recorded, the output is kept aside
             _keep_interrupted_output(service, run)
             raise
-    service.record_terminal_run(run)
-    return run, None
+    return run, None, service.try_record_terminal_run(run)
 
 
 def _must_preserve_output(service, run) -> bool:
@@ -179,11 +178,12 @@ def _finished(args: Namespace, base: dict[str, Any], service, run, saved, noted)
     return OK
 
 
-def _unfinished(args: Namespace, base: dict[str, Any], root: Path, run) -> int:
+def _unfinished(args: Namespace, base: dict[str, Any], root: Path, run, note: str = '') -> int:
     kept = output_dir(root, run.id)
     result = base | {'error': run.error, 'error_code': error_code(run.error), 'output_dir': kept}
-    print(f'error: {safe(run.error or f"comparison {run.status}", 4000)}', file=sys.stderr)
-    text = (f'comparison {run.status}: run {run.id} was recorded; earlier results are unchanged'
+    print(f'error: {safe(note or run.error or f"comparison {run.status}", 4000)}', file=sys.stderr)
+    recorded = 'could not be recorded' if note else 'was recorded'
+    text = (f'comparison {run.status}: run {run.id} {recorded}; earlier results are unchanged'
             + (f'; its output is kept under {kept}' if kept else ''))
     _emit(args, 'compare', run.status, result, [], text)
     return CANCELLED if run.status == 'cancelled' else RUNTIME
@@ -197,8 +197,8 @@ def dispatch(args: Namespace, cancel: threading.Event) -> int:
             return _reused(args, service.project, existing)
         noted = service.note_places()
         with _first_ctrl_c_cancels(cancel):
-            run, saved = _run(service, config, cancel)
+            run, saved, note = _run(service, config, cancel)
         base = {'ran': True, 'forced': existing is not None, 'run_id': run.id, 'status': run.status}
-        if run.status in DONE:
+        if run.status in DONE and not note:
             return _finished(args, base, service, run, saved, noted)
-        return _unfinished(args, base, service.root, run)
+        return _unfinished(args, base, service.root, run, note)

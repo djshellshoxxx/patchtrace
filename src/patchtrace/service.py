@@ -518,6 +518,22 @@ class ProjectService:
         candidate.runs = [item for item in candidate.runs if item.id != run.id] + [run.model_copy(deep=True)]
         self._commit(candidate)
 
+    def try_record_terminal_run(self, run: AnalysisRun) -> str:
+        """Record `run`; when the project cannot be saved, return what to show instead: the run's own reason first,
+        then that it was not recorded and where its output is. '' when it was recorded."""
+        try:
+            self.record_terminal_run(run)
+            return ''
+        except (OSError, ValueError) as exc:
+            if not isinstance(exc, OSError) and not str(exc).startswith('PT-STORAGE'):
+                raise
+            reason = run.error or ('The two inputs are identical (same SHA-256); analysis was skipped.'
+                                   if run.status == 'identical' else f'Comparison {run.status}.')
+            cause = str(exc) if isinstance(exc, ValueError) else f'PT-STORAGE: {exc.strerror or type(exc).__name__}'
+            kept = f'runs/quarantine-{run.id}'
+            where = f' Its output is in {kept}.' if (self.root / kept).is_dir() else ''
+            return f'{reason}\nThe run could not be recorded in the project history ({cause}).{where}'
+
     def add_interpretation(self, run: InterpretationRun) -> None:
         candidate = self._candidate()
         if run.id in {item.id for item in candidate.interpretations}:
