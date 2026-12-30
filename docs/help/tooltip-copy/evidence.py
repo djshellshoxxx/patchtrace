@@ -91,7 +91,7 @@ EVIDENCE_TOOLTIPS = {
         'Reconciled address-comparable engine relationships.'),
 
     'evidence.filter.engine_only': _e(
-        'Show secondary records without a covering Ghidriff match.',
+        'Show secondary records of functions not among the listed Ghidriff matches.',
         'Review additional relationships separately from primary matches.',
         'Switches the table to Engine-only records.',
         'Stored secondary match sets and primary coverage checks.'),
@@ -235,7 +235,7 @@ EVIDENCE_TOOLTIPS = {
         'Evidence availability and comparability checks.'),
 
     'evidence.chip.engine_only': _e(
-        'A secondary relationship has no covering Ghidriff match.',
+        'No listed Ghidriff match has these functions; Ghidriff may have matched them as unchanged.',
         'Keep additional engine records visible without inventing a primary link.',
         'Displays Engine-only record in its separate result group.',
         'Secondary relationships and primary match coverage.'),
