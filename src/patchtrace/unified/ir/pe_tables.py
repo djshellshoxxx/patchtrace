@@ -41,9 +41,11 @@ _NOP = (rb'[\x66\x2e]{0,12}(?:\x90|\x0f\x1f(?:[\xc0-\xc7]|[\x00-\x03\x06\x07]|\x
 _NOPS = re.compile(rb'(?:' + _NOP + rb')*+', re.DOTALL)
 _FILLER = re.compile(rb'(?:\xcc|\x0f\x0b|' + _NOP + rb')*+', re.DOTALL)
 # What can name an address outside a function. The bytes are not decoded, so a constant can read like one too:
-# the ModRM of [rip + disp32]; CALL, JMP, Jcc with rel32; [base + index*n + disp32], but not [rsp + disp32].
+# the ModRM of [rip + disp32]; CALL, JMP, Jcc, XBEGIN with rel32; JMP, Jcc, LOOP, JRCXZ with rel8;
+# [base + index*n + disp32], but not [rsp + disp32].
 _RIP_FIELD = re.compile(rb'[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](?=(.{4}))', re.DOTALL)
-_BRANCH = re.compile(rb'(?:[\xe8\xe9]|\x0f[\x80-\x8f])(?=(.{4}))', re.DOTALL)
+_BRANCH = re.compile(rb'(?:[\xe8\xe9]|\x0f[\x80-\x8f]|\xc7\xf8)(?=(.{4}))', re.DOTALL)
+_SHORT_BRANCH = re.compile(rb'[\xeb\x70-\x7f\xe0-\xe3](?=(.))', re.DOTALL)
 _INDEXED = re.compile(rb'(?=[\x84\x8c\x94\x9c\xa4\xac\xb4\xbc][^\x24](.{4}))', re.DOTALL)
 
 
@@ -263,7 +265,7 @@ class PeTables:
 
     def _outward_calls(self, data: bytes, low: int,
                        own: Sequence[tuple[int, int]]) -> list[tuple[int, int]] | None:
-        """(RVA, target RVA) of what reads like a CALL, JMP or Jcc rel32 out of the spans `own` in `data` (the
+        """(RVA, target RVA) of what reads like a relative call or jump out of the spans `own` in `data` (the
         bytes at RVA `low`). None when the bytes may use an outside address in a way that no function target
         shows: a RIP-relative operand other than an import slot, the image-relative address of a table, or an
         absolute address. What lies there in the other build cannot be told from here. None also for too many
@@ -282,12 +284,13 @@ class PeTables:
             if first <= target < self.size_of_image and not _holds(own, target):
                 return None
         found: list[tuple[int, int]] = []
-        for match in _BRANCH.finditer(data):
-            target = low + match.end() + 4 + struct.unpack('<i', match[1])[0]
-            if 0 <= target < self.size_of_image and not _holds(own, target):
-                found.append((low + match.start(), target))
-                if len(found) > MAX_OUTWARD_CALLS:
-                    return None
+        for pattern, form in ((_BRANCH, '<i'), (_SHORT_BRANCH, '<b')):
+            for match in pattern.finditer(data):
+                target = low + match.end(1) + struct.unpack(form, match[1])[0]
+                if 0 <= target < self.size_of_image and not _holds(own, target):
+                    found.append((low + match.start(), target))
+                    if len(found) > MAX_OUTWARD_CALLS:
+                        return None
         return found
 
     def _import_slots(self) -> Mapping[int, str]:

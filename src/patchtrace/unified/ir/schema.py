@@ -27,7 +27,8 @@ NORM_VERSION = 'norm/1'
 # 6 (2026-12-30): in that code only the entries of a jump table are stored relative to the function, no longer every
 #    value that equals the RVA of a block; the digest of the bytes as they stand is kept beside them, and so
 #    are the imports whose slots that code refers to, where in the function it lies and what it calls.
-INGEST_REVISION = 6
+# 7 (2026-12-30): jumps with an 8-bit displacement count among what that code calls.
+INGEST_REVISION = 7
 INS_VERSION = 'ins/1'
 DB_NAME = 'ir.sqlite3'
 MANIFEST_NAME = 'manifest.json'

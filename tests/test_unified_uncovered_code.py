@@ -241,14 +241,14 @@ CALLS_BACK = [('push', 'RBP'), ('push', 'RSI'), ('sub_rsp', 0x28), ('lea_rsp', '
 CALL_BACK_SCOPES = [(0x0e, 0x15, 1, 0x1d)]
 
 
-def except_calls_a_function(tmp_path, label: str, order: tuple[str, str], *, begin: int = TEXT,
-                            stamp: int = 0) -> Side:
+def except_calls_a_function(tmp_path, label: str, order: tuple[str, str], *, begin: int = TEXT, stamp: int = 0,
+                            rest: str = '4889f1e80b000000ebed', at: int = 0x30, code: dict | None = None) -> Side:
     """`__except (1) { r = CALLEE(p); }`: `MOV RCX,RSI; CALL rel32; JMP`, 10 bytes behind the return. The
     callee is the function 0x30 behind the entry; `order` says which of the two the linker put there."""
-    others = tuple(function(begin + at, {'log_only': LOG, 'wipe': WIPE}[name], name=name,
+    others = tuple(function(begin + place, {'log_only': LOG, 'wipe': WIPE, **(code or {})}[name], name=name,
                             sym={'limit': DATA_RVA, 'fails': DATA_RVA + 4})
-                   for at, name in zip((0x30, 0x50), order, strict=True))
-    return Side(tmp_path, label, CALLS_BACK, bytes.fromhex('4889f1e80b000000ebed'), scopes=CALL_BACK_SCOPES,
+                   for place, name in zip((at, at + 0x20), order, strict=True))
+    return Side(tmp_path, label, CALLS_BACK, bytes.fromhex(rest), scopes=CALL_BACK_SCOPES,
                 begin=begin, stamp=stamp, others=others)
 
 
@@ -266,6 +266,47 @@ def test_a_handler_that_calls_the_same_function_keeps_the_proof(tmp_path, begin,
     new = except_calls_a_function(tmp_path, 'new', ('log_only', 'wipe'), begin=begin, stamp=1)
     r = compare(tmp_path, old, new)
     assert (r.facts.proof, 'uncovered-equal' in r.facts.limits_hit) == (proof, True)
+
+
+SHORT_JUMPS = ['4889f14883c4285e5deb08', '85c04883c4285e5d75096690', '4889f14883c4285e5de308']
+
+
+@pytest.mark.parametrize('rest', SHORT_JUMPS, ids=['jmp', 'jcc', 'jrcxz'])
+def test_a_short_jump_to_another_function_at_the_same_address_is_not_equal(tmp_path, rest):
+    """`} catch (...) {} return CALLEE(p);`: GNU as makes a tail call of two bytes to a static function that lies
+    near. The older build jumps to log_only(), the newer one to wipe()."""
+    old = except_calls_a_function(tmp_path, 'old', ('log_only', 'wipe'), rest=rest)
+    new = except_calls_a_function(tmp_path, 'new', ('wipe', 'log_only'), rest=rest, stamp=1)
+    assert_not_shown_equal(compare(tmp_path, old, new), len(rest) // 2)
+
+
+@pytest.mark.parametrize(('begin', 'proof'), [(TEXT, 'UNCH/1'), (TEXT + 0x10, 'COS-ADDR/1')],
+                         ids=['in-place', 'moved'])
+@pytest.mark.parametrize('rest', SHORT_JUMPS, ids=['jmp', 'jcc', 'jrcxz'])
+def test_a_short_jump_to_the_same_function_keeps_the_proof(tmp_path, rest, begin, proof):
+    old = except_calls_a_function(tmp_path, 'old', ('log_only', 'wipe'), rest=rest)
+    new = except_calls_a_function(tmp_path, 'new', ('log_only', 'wipe'), rest=rest, begin=begin, stamp=1)
+    r = compare(tmp_path, old, new)
+    assert (r.facts.proof, 'uncovered-equal' in r.facts.limits_hit) == (proof, True)
+
+
+@pytest.mark.parametrize(('at', 'code', 'order', 'same'), [
+    (0x3f, {}, ('log_only', 'wipe'), True), (0x40, {}, ('log_only', 'wipe'), True),
+    (0x40, {'log_only': [LOG[0], ('add_ri', 'EAX', 2), *LOG[2:]]}, ('log_only', 'wipe'), False),
+    (0x40, {}, ('wipe', 'log_only'), False), (0x30, {}, ('log_only', 'wipe'), False)],
+    ids=['same', 'inside-an-instruction', 'changed', 'swapped', 'between-functions'])
+def test_an_operand_that_reads_like_a_short_jump_into_the_next_function(tmp_path, at, code, order, same):
+    """`MOV RSI,[RSP + 30h]` holds `74 24`, a JZ to 0x45 of this function. When the same unchanged function lies there
+    in both builds, a real jump would do the same too. Otherwise nothing shows that it is no jump."""
+    rest = '488b7424304883c4285dc3'
+    old = except_calls_a_function(tmp_path, 'old', ('log_only', 'wipe'), rest=rest, at=at)
+    new = except_calls_a_function(tmp_path, 'new', order, rest=rest, at=at, code=code, stamp=1)
+    assert old.eh['uncovered_calls'] == [[0x1f, TEXT + 0x45]]
+    r = compare(tmp_path, old, new)
+    if same:
+        assert (r.facts.proof, 'uncovered-equal' in r.facts.limits_hit) == ('UNCH/1', True)
+    else:
+        assert_not_shown_equal(r, 11)
 
 
 @pytest.mark.parametrize(('before', 'after', 'same'), [
@@ -624,4 +665,4 @@ def test_a_damaged_list_of_calls_is_a_named_error(field):
 
 def test_the_rule_versions_moved_so_that_stored_verdicts_are_computed_again():
     from patchtrace.unified.registry import PROOF_VERSIONS
-    assert dict(PROOF_VERSIONS)['UNCH/1'] == 3 and schema.INGEST_REVISION >= 6
+    assert dict(PROOF_VERSIONS)['UNCH/1'] == 3 and schema.INGEST_REVISION >= 7

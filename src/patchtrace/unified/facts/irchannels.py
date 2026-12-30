@@ -9,6 +9,7 @@ verdict rules of `verdict.py` read this output. Pure; the readers are only read.
 """
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -287,6 +288,35 @@ class IrFacts:
         self.unreadable = tuple(
             any('pdata-unreadable' in warning for warning in (reader.manifest.warnings if reader.manifest else ()))
             for reader in (sides.older, sides.newer))
+        self._spans: dict[tuple[int, int], list[tuple[int, int]]] = {}
+
+    def _same_destination(self, t: int, u: int, voter: Voter) -> bool:
+        """Whether a jump to `t` of the older build and one to `u` of the newer build reach the same code: two mapped
+        functions, or one place inside two mapped functions that have the same bytes."""
+        if self.targets.function_state(t, u, voter) == MAPPED:
+            return True
+        rvas = self.sides.older.functions.rva, self.sides.newer.functions.rva
+        f, g = bisect_right(rvas[0], t) - 1, bisect_right(rvas[1], u) - 1
+        if f < 0 or g < 0 or t - rvas[0][f] != u - rvas[1][g] \
+                or self.targets.function_state(rvas[0][f], rvas[1][g], voter) != MAPPED:
+            return False
+        if (f, g) not in self._spans:
+            self._spans[f, g] = self._equal_spans(f, g)
+        spans, offset = self._spans[f, g], t - rvas[0][f]
+        index = bisect_right(spans, offset, key=lambda span: span[0]) - 1
+        return index >= 0 and offset < spans[index][1]
+
+    def _equal_spans(self, f: int, g: int) -> list[tuple[int, int]]:
+        """(begin, end) offsets of the blocks when both functions hold the same bytes at the same offsets, else none."""
+        older, newer = self.sides.older, self.sides.newer
+        if _equal(older.functions.get('h0', f), newer.functions.get('h0', g)) != 'equal':
+            return []
+        spans = []
+        for reader, fid in ((older, f), (newer, g)):
+            start = reader.functions.rva[fid]
+            spans.append(sorted((b.rva - start, b.rva - start + b.size) for b in reader.blocks(fid)))
+            self.budget.tick(len(spans[-1]))
+        return spans[0] if spans[0] == spans[1] else []
 
     def analyze(self, older_rva: int, newer_rva: int) -> IrPair | None:
         """The IR channels of the chosen pair, or None when either function is not in its IR."""
@@ -306,7 +336,7 @@ class IrFacts:
         same_body = old is not None and new is not None and states['C1'] == 'equal' and _same_places(old, new)
         uncovered, uncovered_slugs = uncovered_state(
             table_old.eh[fo], table_new.eh[fn], identical=self.sides.identical, same_body=same_body,
-            same_callee=lambda t, u: self.targets.function_state(t, u, voter) == MAPPED)
+            same_callee=lambda t, u: self._same_destination(t, u, voter))
         if old is None or new is None:
             return IrPair(states, (), (0, 0, 0), 'unavailable', False, False, unlocated, ((), ()), uncovered_slugs,
                           flags, uncovered=uncovered)
