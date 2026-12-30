@@ -38,7 +38,7 @@ from patchtrace.search.contracts import (
 )
 from patchtrace.search.errors import SearchError
 from patchtrace.search.limits import DEFAULT_LIMITS, SearchLimits
-from patchtrace.search.normalize import fold, sanitize_text
+from patchtrace.search.normalize import fold, restore_separators, sanitize_text
 from patchtrace.search.query import match_substring, match_words
 from patchtrace.search.rank import Candidate, Lead
 from patchtrace.search.segment import Flag, Segment, try_open
@@ -253,7 +253,7 @@ def parse_snippet(raw: str) -> tuple[str, tuple[tuple[int, int], ...]]:
                 spans.append((start, size))
             start = None
         else:
-            clean = sanitize_text(part, 1 << 20)
+            clean = sanitize_text(restore_separators(part), 1 << 20)
             text.append(clean)
             size += len(clean)
     joined = ''.join(text)

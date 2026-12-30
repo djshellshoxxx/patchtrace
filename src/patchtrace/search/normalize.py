@@ -13,6 +13,12 @@ from patchtrace.search.errors import SearchError
 
 _INVISIBLE = frozenset({'Cc', 'Cf', 'Cs', 'Co', 'Cn', 'Zl', 'Zp'})
 _ESCAPES = {'\n': '\\n', '\t': '\\t', '\r': '\\r'}
+# In the full-text tables only, a tab, a carriage return or a newline written as two characters is one control
+# character, which the tokenizer takes as a gap between words: `\tShow` would otherwise be the word `tShow`. Sanitised
+# text never holds these characters, so `restore_separators` gets the escaped form back for display.
+_SEPARATORS = {'\\n': '\x1c', '\\t': '\x1d', '\\r': '\x1e'}
+_RESTORE = str.maketrans({mark: escape for escape, mark in _SEPARATORS.items()})
+_WRITTEN = re.compile(r'\\[ntr](?=[^\W_])')
 _AUTO_NAME = re.compile(r'(?:thunk_)?(?:FUN|LAB|DAT|PTR|SUB|sub|loc|off|unk)_[0-9a-fA-F]{4,}')
 
 
@@ -37,13 +43,17 @@ def sanitize_text(value: str, limit: int, *, multiline: bool = False) -> str:
     return sanitize_bounded(value, limit, multiline=multiline)[0]
 
 
-def sanitize_bounded(value: str, limit: int, *, multiline: bool = False) -> tuple[str, bool]:
-    """`sanitize_text`, and whether the cap cut the text."""
+def sanitize_bounded(value: str, limit: int, *, multiline: bool = False,
+                     separators: bool = False) -> tuple[str, bool]:
+    """`sanitize_text`, and whether the cap cut the text. `separators` (index text) writes a tab and a carriage
+    return as word separators, see `restore_separators`."""
     out: list[str] = []
     size = 0
     for char in value:
         if char == ' ' or unicodedata.category(char) not in _INVISIBLE or (multiline and char == '\n'):
             piece = char
+        elif separators and char in '\t\r':
+            piece = _SEPARATORS[_ESCAPES[char]]
         elif char in _ESCAPES:
             piece = _ESCAPES[char]
         elif ord(char) < 0x100:
@@ -58,6 +68,20 @@ def sanitize_bounded(value: str, limit: int, *, multiline: bool = False) -> tupl
         out.append(piece)
         size += len(piece)
     return ''.join(out), False
+
+
+def restore_separators(text: str) -> str:
+    return text.translate(_RESTORE)
+
+
+def escaped_word_copy(text: str) -> str:
+    """The lines of sanitised `text` in which a written `\\n`, `\\t` or `\\r` stands before a letter or digit, with
+    each such escape as a separator; '' when there is none. It is indexed beside the text, never instead of it: a path
+    like `C:\\new` is written the same way."""
+    if '\\' not in text:
+        return ''
+    return '\n'.join(_WRITTEN.sub(lambda m: _SEPARATORS[m[0]], line)
+                     for line in text.split('\n') if _WRITTEN.search(line))
 
 
 def query_error(message: str) -> SearchError:

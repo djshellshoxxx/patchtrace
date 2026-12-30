@@ -134,6 +134,15 @@ migrates: builder version 2, raw reader 3, PE inputs 2, tool inputs 2, advisory 
 (whether the code was cut is part of the inputs) give new file names, and an older release keeps using its own
 files. `search/1` is unchanged: the status `truncated` and the reason exist since the first version.
 
+## Words after tabs and written escapes (2026-12-30, builder version 3)
+
+A tab or a carriage return was indexed as its two-character escape, so `<TAB>Show` was the word `tShow` and `Show`
+was reported as absent. In the full-text tables only, a tab, a carriage return and a written escape are now one
+control character that separates words. Real tabs and returns are replaced in place. A written `\n`, `\t` or `\r`
+before a letter or digit (FLOSS display values, string literals in decompiled code) stays as it is, and a copy of
+such lines with separators is indexed beside it, because a path such as `C:\new` is written the same way. Titles
+and snippets show the escaped form.
+
 ## Saved and recent workflow amendment (2026-11-18)
 
 `search/saved_actions.py` supplies shared query preparation and existing-store

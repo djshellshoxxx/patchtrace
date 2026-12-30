@@ -33,9 +33,11 @@ from patchtrace.search.limits import (
     SEGMENT_USER_VERSION,
     SearchLimits,
 )
-from patchtrace.search.normalize import sanitize_bounded, sanitize_text
+from patchtrace.search.normalize import escaped_word_copy, sanitize_bounded, sanitize_text
 
-BUILDER_VERSION = 2  # 2: a segment records which text was cut or not read (`gaps`)
+# 2: a segment records which text was cut or not read (`gaps`). 3: a word after a tab, a carriage return or a written
+# escape of one is indexed as a word
+BUILDER_VERSION = 3
 NORM_VERSION = 1
 CODE_CHARS = 2 * MIB  # decompiled body cap per function (section 7 'Index sources')
 SUBJECT_CHARS, DISPLAY_CHARS, EXTRA_CHARS, GAP_CHARS = 64, 200, 4096, 160
@@ -161,7 +163,13 @@ def _clean_field(text: str, limit: int) -> tuple[str, bool]:
     """Text of a searchable field, and whether it was cut."""
     if len(text) <= limit and _PLAIN_ASCII.fullmatch(text):
         return text, False
-    return sanitize_bounded(text, limit, multiline=True)
+    return sanitize_bounded(text, limit, multiline=True, separators=True)
+
+
+def _with_word_copy(body: tuple[str, bool], *also: str) -> tuple[str, bool]:
+    """The body column plus the word copy of its lines, and of the lines of `also`, which hold written escapes."""
+    copies = [copy for text in (*also, body[0]) if (copy := escaped_word_copy(text))]
+    return '\n'.join((body[0], *copies)) if copies else body[0], body[1]
 
 
 def _valid(doc: SegmentDoc) -> None:
@@ -198,11 +206,11 @@ def _rows(chunk: tuple[SegmentDoc, ...], first_id: int, sets: tuple[str, ...],
             lost |= add('fts_name', doc_id, raw, _clean_field(doc.name_words, field))
             add('tri_name', doc_id, raw)
         if doc.code_body is not None:
-            lost |= add('fts_code', doc_id, _clean_field(doc.code_body, CODE_CHARS),
+            lost |= add('fts_code', doc_id, _with_word_copy(_clean_field(doc.code_body, CODE_CHARS)),
                         _clean_field(doc.code_idents, field))
         if doc.text_title is not None:
-            lost |= add('fts_text', doc_id, _clean_field(doc.text_title, field),
-                        _clean_field(doc.text_body, field))
+            title = _clean_field(doc.text_title, field)
+            lost |= add('fts_text', doc_id, title, _with_word_copy(_clean_field(doc.text_body, field), title[0]))
         cut += lost
     return rows, cut
 
