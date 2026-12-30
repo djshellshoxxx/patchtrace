@@ -52,6 +52,43 @@ def other_format(body):
 UNREADABLE = [(damaged, 'damaged', 'is damaged'), (invalid, 'damaged', 'is damaged'),
               (other_format, 'unknown-contract', 'has a format that this version does not read')]
 
+# Bodies that are no JSON text at all. One such row stopped `diaphora show` and the unified run.
+_BAD_BYTE = "UPDATE enrichment_entries SET body=CAST(X'7B22FF227D' AS TEXT) WHERE kind=?"
+_BAD_HASH = "UPDATE enrichment_entries SET body_sha256=CAST(X'FF' AS TEXT) WHERE kind=?"
+NO_JSON = {'blob': b'abc', 'text': 'xxx', 'nested': '[' * 200_000 + ']' * 200_000, 'long-number': '9' * 5000,
+           'empty': '', 'bad-byte': _BAD_BYTE, 'bad-byte-in-hash': _BAD_HASH}
+
+
+def break_rows(service, body) -> None:
+    db = service.store.connection if hasattr(service.store, 'connection') else service.store._db
+    if body in (_BAD_BYTE, _BAD_HASH):
+        db.execute(body, (KIND,))
+    else:
+        data = body if isinstance(body, bytes) else body.encode()
+        db.execute('UPDATE enrichment_entries SET body=?, body_sha256=? WHERE kind=?',
+                   (body, hashlib.sha256(data).hexdigest(), KIND))
+    db.commit()
+
+
+@pytest.mark.parametrize('body', NO_JSON.values(), ids=NO_JSON)
+def test_a_body_that_is_no_json_text_is_a_damaged_row(project, body):  # noqa: F811
+    store_set(project, matches=[dm(0, 0x1000, 0x1080)])
+    break_rows(project, body)
+    keep = store_set(project, matches=[dm(0, 0x1200, 0x1280)], result='f' * 64)
+    found = read_stored(project)
+    assert [m for _entry, m in found.current] == [keep] and [s.reason for s in found.skipped] == ['damaged']
+    report = pipeline.run_unified(project, inproc())
+    assert report.status == 'ok' and 'diaphora' in report.sources and 'diaphora-row-skipped:1' in report.limitations
+
+
+def test_the_command_names_a_row_that_is_no_json_text(pair, tmp_path, capsys):  # noqa: F811
+    imported(pair, tmp_path, capsys)
+    with ProjectService.open(pair) as service:
+        [(entry, _set)] = stored_sets(service)
+        break_rows(service, b'abc')
+    code, out, err = run(['diaphora', 'show', pair], capsys)
+    assert code == 3 and NOTHING not in out and entry.id[:12] in err and 'is damaged' in err
+
 
 def imported(pair, tmp_path, capsys):  # noqa: F811
     path = result_file(tmp_path)

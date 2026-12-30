@@ -172,9 +172,9 @@ class AdvisoryStore:
         warnings: list[str] = []
         try:
             source_rows = self.store.entries(SOURCE_KIND, on_corrupt=lambda rid: warnings.append(
-                f'advisory source row {rid[:40]} failed its integrity hash; skipped'))
+                f'advisory source row {rid[:40]} failed its integrity hash or cannot be read; skipped'))
             fact_rows = {e.id: e.body for e in self.store.entries(FACTS_KIND, on_corrupt=lambda rid: warnings.append(
-                f'advisory facts row {rid[:40]} failed its integrity hash; ignored'))}
+                f'advisory facts row {rid[:40]} failed its integrity hash or cannot be read; ignored'))}
         except EnrichmentError as exc:
             raise IntelError('PT-INTEL-STORAGE', exc.message) from None
         latest: dict[str, tuple[AdvisorySource, int]] = {}

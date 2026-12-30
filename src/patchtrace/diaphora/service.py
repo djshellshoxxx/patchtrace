@@ -114,7 +114,7 @@ def read_stored(service) -> StoredSets:
             continue
         try:
             match_set = DiaphoraMatchSet.model_validate_json(json.dumps(entry.body))
-        except ValidationError:
+        except (ValidationError, RecursionError):
             skipped.append(SkippedRow(entry.id, 'damaged'))
             continue
         if (match_set.older_sha256, match_set.newer_sha256) != (pair.get('older'), pair.get('newer')):

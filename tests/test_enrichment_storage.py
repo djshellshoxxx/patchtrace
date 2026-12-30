@@ -1,6 +1,7 @@
 """SPEC-07 §10: additive enrichment tables keep v1 project compatibility."""
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 
 import pytest
@@ -137,3 +138,20 @@ def test_limits_kind_and_integrity(service, monkeypatch):
         service.store.connection.execute("UPDATE enrichment_entries SET body='{\"a\":\"tampered\"}'")
     with pytest.raises(EnrichmentError, match='integrity'):
         store.entries('ranking')
+
+
+@pytest.mark.parametrize('body', [b'{}', '{', '[' * 200_000, '9' * 5000], ids=['blob', 'cut', 'nested', 'long-number'])
+def test_a_row_whose_body_is_no_json_text_is_reported_like_a_failed_hash(service, body):
+    store, guard = EnrichmentStore(service.store), guard_for(service)
+    for name in ('good', 'bad'):
+        store.publish('signals', guard, guard, 1, 'complete', {'n': name}, name)
+    data = body if isinstance(body, bytes) else body.encode()
+    service.store.connection.execute('UPDATE enrichment_entries SET body=?, body_sha256=? WHERE id=?',
+                                     (body, hashlib.sha256(data).hexdigest(), 'bad'))
+    seen = []
+    [good] = store.entries('signals', on_corrupt=seen.append)
+    assert seen == ['bad'] and (good.id, good.body, good.body_json) == ('good', {'n': 'good'}, '{"n":"good"}')
+    assert good.body_sha256 == hashlib.sha256(good.body_json.encode()).hexdigest()
+    with pytest.raises(EnrichmentError) as error:
+        store.entries('signals')
+    assert error.value.code == 'PT-ENRICH-INPUT'
