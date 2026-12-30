@@ -70,6 +70,7 @@ class PeView(Protocol):
     def is_executable(self, rva: int) -> bool: ...
     def extent(self, entry: int, ranges) -> int: ...
     def eh_for(self, entry: int) -> str | None: ...
+    def uncovered(self, entry: int, ranges, starts: frozenset[int]): ...
 
 
 @dataclass(frozen=True)
@@ -168,6 +169,12 @@ def _import_key(imported: dict | None) -> str | None:
     return f'{imported["dll"].lower()}!{name}'
 
 
+def _with_uncovered(eh: str | None, size: int, digest: str | None) -> str:
+    """The `eh` document of the function plus `uncovered`: what its .pdata range holds beyond the body (03 s12.6)."""
+    return json.dumps({**json.loads(eh or '{"v":1}'), 'uncovered': [size, digest]}, sort_keys=True,
+                      separators=(',', ':'))
+
+
 def _ref_rows(fid: int, ordinal: int, opi: int, refs, pe: PeView) -> list[tuple]:
     out = []
     for _kind, text in refs:
@@ -202,7 +209,11 @@ def _process(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, tables:
     for site, sha, length, prefix in record.strings:
         tables.str.append((fid, site, sha, length, prefix))
     tables.counts['strings'] += len(record.strings)
-    extent = pe.extent(record.rva, record.ranges)
+    extent, eh = pe.extent(record.rva, record.ranges), pe.eh_for(record.rva)
+    rest = pe.uncovered(record.rva, record.ranges, frozenset(block.rva for block in record.blocks))
+    if rest is not None:
+        extent, flags = 2, flags | schema.FN_FLAGS['uncovered-code']
+        eh = _with_uncovered(eh, rest.size, rest.digest)
     if extent == 1:
         flags |= schema.FN_FLAGS['pdata-confirmed']
         tables.counts['pdata_confirmed'] += 1
@@ -216,7 +227,7 @@ def _process(record: FnRec, fid: int, pe: PeView, limits: UnifiedLimits, tables:
     tables.fn.append((fid, record.rva, size, schema.KIND_CODES[record.kind], record.name,
                       schema.NAME_SRC_CODES[record.name_src], aliases, import_key, record.thunk_target,
                       n_bb, n_edge, n_insn, len(record.calls), loops, h0, h1, h2, h3, hm, hms, md_td, md_bu,
-                      extent, flags, pe.eh_for(record.rva)))
+                      extent, flags, eh))
     tables.counts['instructions'] += n_insn
     tables.counts['functions'] += 1
     tables.sanitized += record.sanitized

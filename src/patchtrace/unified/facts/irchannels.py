@@ -20,14 +20,15 @@ from ..limits import DEFAULT_LIMITS, Budget, UnifiedLimits
 from . import severity
 from .align import align
 from .datamap import MAPPED, Section, TargetMap, Voter
-from .eh import eh_state
+from .eh import eh_state, uncovered_state
 from .fnview import FnView, load_view
 from .layout import compare_cfg, positional_cfg_equal
 from .operands import CallTarget, Consistency, DeltaInfo, operand_deltas, short
 from .trace import trace_arg_only
 
 CHANNELS_IR = ('C0', 'C1', 'C2', 'C3', 'C4', 'C5')
-ROW_FLAGS = ('tiny', 'thunk', 'import', 'oversize', 'truncated', 'library', 'mask-missing', 'mask-unlocated')
+ROW_FLAGS = ('tiny', 'thunk', 'import', 'oversize', 'truncated', 'library', 'mask-missing', 'mask-unlocated',
+             'uncovered-code')
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,7 @@ class IrPair:
     flags: tuple[str, ...]
     counts_differ: bool = False                              # block or edge counts differ (the C3 anchor of a block delta)
     trace_arg: bool = False                                  # F17: every constant delta feeds a tracing call
+    uncovered: str = ''                                      # .pdata bytes outside the bodies: '' | equal | differs | unread
 
 
 def _flags(table_old, table_new, fo: int, fn: int) -> tuple[str, ...]:
@@ -294,9 +296,11 @@ class IrFacts:
         flags = _flags(table_old, table_new, fo, fn)
         unlocated = bool((table_old.get('flags', fo) or 0) & schema.FN_FLAGS['mask-unlocated']
                          or (table_new.get('flags', fn) or 0) & schema.FN_FLAGS['mask-unlocated'])
+        uncovered, uncovered_slugs = uncovered_state(table_old.eh[fo], table_new.eh[fn])
         old, new = load_view(older, 'older', fo), load_view(newer, 'newer', fn)
         if old is None or new is None:
-            return IrPair(states, (), (0, 0, 0), 'unavailable', False, False, unlocated, ((), ()), (), flags)
+            return IrPair(states, (), (0, 0, 0), 'unavailable', False, False, unlocated, ((), ()), uncovered_slugs,
+                          flags, uncovered=uncovered)
         self.budget.tick(len(old.insns) + len(new.insns))
         alignment = align(old, new, limits=self.limits, budget=self.budget)
         operands = operand_deltas(old, new, alignment, self.targets, voter)
@@ -314,11 +318,12 @@ class IrFacts:
         states['C5'] = _constants_equal(old, new)
         deltas.sort(key=lambda item: severity(item[0]))
         eh = eh_state(old, new, self.targets, voter, unreadable=any(self.unreadable))
-        limits_hit = (*(('align-cap',) if alignment.capped else ()), *sorted(self.targets.limits_hit))
+        limits_hit = (*(('align-cap',) if alignment.capped else ()), *sorted(self.targets.limits_hit),
+                      *uncovered_slugs)
         counts_differ = any(table_old.get(c, fo) != table_new.get(c, fn) for c in ('n_bb', 'n_edge'))
         return IrPair(states, tuple(deltas), cons.as_tuple(), eh, positional_cfg_equal(old, new), cfg.layout_ok,
                       unlocated, (tuple(only_old), tuple(only_new)), limits_hit, flags, counts_differ,
-                      trace_arg_only(old, new, deltas, self.targets))
+                      trace_arg_only(old, new, deltas, self.targets), uncovered)
 
     def function_name(self, side: str, rva: int) -> str | None:
         """The real symbol of a function (imported or user defined), never a default `FUN_` label."""

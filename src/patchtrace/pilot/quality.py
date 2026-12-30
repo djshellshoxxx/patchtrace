@@ -28,7 +28,7 @@ NUISANCE_CLASSES = frozenset({'address-only', 'frame', 'layout-only', 'name-only
                               'size-only'})
 # Row flags: a function that is a likely false lead, and evidence that is cut or missing for it.
 NUISANCE_FLAGS = frozenset({'hub', 'icf', 'import', 'library', 'thunk', 'tiny'})
-QUALITY_FLAGS = frozenset({'ir-missing', 'mask-missing', 'mask-unlocated', 'oversize', 'truncated'})
+QUALITY_FLAGS = frozenset({'ir-missing', 'mask-missing', 'mask-unlocated', 'oversize', 'truncated', 'uncovered-code'})
 # capa findings that no function owns (`sources.tools`).
 UNASSESSED_CAPA = frozenset({'limitation', 'recovery-shift', 'unlocalized-added', 'unlocalized-removed'})
 # A different toolchain, or a packed binary, can turn lexical decompiler differences into a "patch" (s7 step 4).

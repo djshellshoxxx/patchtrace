@@ -6,7 +6,9 @@ Malformed tables never fail the IR: the affected part is absent and a warning is
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import struct
 from array import array
 from bisect import bisect_left, bisect_right
@@ -30,6 +32,12 @@ SCN_CNT_CODE = 0x20
 UNW_FLAG_EHANDLER, UNW_FLAG_UHANDLER, UNW_FLAG_CHAININFO = 1, 2, 4
 RELOC_ABSOLUTE, RELOC_DIR64 = 0, 10
 EH_UNAVAILABLE = '{"trunc":true,"v":1}'
+# What compilers put where nothing runs: NOP forms (alignment), and INT3 or UD2 (between functions and behind a call
+# that does not return). Possessive repeats: a run of any length is matched without backtracking state.
+_NOP = (rb'[\x66\x2e]{0,12}(?:\x90|\x0f\x1f(?:[\xc0-\xc7]|[\x00-\x03\x06\x07]|\x04\x00|\x44..|\x84.{5}'
+        rb'|[\x40-\x43\x45-\x47].|[\x05\x80-\x83\x85-\x87].{4}))')
+_NOPS = re.compile(rb'(?:' + _NOP + rb')*+', re.DOTALL)
+_FILLER = re.compile(rb'(?:\xcc|\x0f\x0b|' + _NOP + rb')*+', re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -48,6 +56,13 @@ class Primary:
     chunks: list[tuple[int, int]] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class Uncovered:
+    """Bytes inside a function's .pdata range that its body leaves out and that are no filler."""
+    size: int
+    digest: str | None      # None: the bytes could not be read
+
+
 def _coalesce(pairs: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     for begin, end in sorted(pairs):
@@ -56,6 +71,36 @@ def _coalesce(pairs: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
         else:
             out.append((begin, end))
     return out
+
+
+def _gaps(wanted: Sequence[tuple[int, int]], got: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The parts of the `wanted` spans that no `got` span covers (both coalesced and sorted)."""
+    out, first = [], 0
+    for begin, end in wanted:
+        while first < len(got) and got[first][1] <= begin:
+            first += 1
+        cursor, index = begin, first
+        while index < len(got) and got[index][0] < end:
+            if got[index][0] > cursor:
+                out.append((cursor, got[index][0]))
+            cursor = max(cursor, got[index][1])
+            index += 1
+        if cursor < end:
+            out.append((cursor, end))
+    return out
+
+
+def _relative_table_entries(data: bytes, low: int, entry: int, starts: frozenset[int]) -> bytes:
+    """`data` with every aligned dword that is the RVA of one of the function's block starts made relative to the
+    entry: the entries of a jump table inside the .pdata range move with the function."""
+    skip = -low % 4
+    words = array('I', data[skip:skip + (len(data) - skip) // 4 * 4]) if len(data) > skip else ()
+    out = None
+    for index, value in enumerate(words):
+        if value in starts:
+            out = out or bytearray(data)
+            struct.pack_into('<I', out, skip + 4 * index, value - entry & 0xFFFFFFFF)
+    return data if out is None else bytes(out)
 
 
 @dataclass
@@ -69,6 +114,7 @@ class PeTables:
     warnings: list[str] = field(default_factory=list)
     eh: dict[int, str | None] = field(default_factory=dict)
     eh_loader: Callable[[Primary], str | None] | None = None
+    code_loader: Callable[[int, int], bytes | None] | None = None      # (rva, length) -> the bytes of the file
     _starts: list[int] = field(default_factory=list, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -90,7 +136,8 @@ class PeTables:
         return index < len(self.relocs) and self.relocs[index] < high
 
     def extent(self, entry: int, ranges: Sequence[Sequence[int]]) -> int:
-        """`fn.extent_src`: 1 pdata-confirmed, 2 conflict, 0 unknown (03 s12.6).
+        """`fn.extent_src` from the ranges alone: 1 pdata-confirmed, 2 conflict, 0 unknown (03 s12.6). Ingest also
+        stores 2 when `uncovered` finds code in a gap.
 
         Confirmed = every Ghidra range lies inside the union of the primary and chained RUNTIME_FUNCTIONs, each
         pdata component starts exactly where a Ghidra range starts, and the bytes of a component that Ghidra does
@@ -115,6 +162,38 @@ class PeTables:
             if end - cursor > PAD_TOLERANCE:
                 return 2
         return 1 if not remaining else 2
+
+    def uncovered(self, entry: int, ranges: Sequence[Sequence[int]],
+                  starts: frozenset[int] = frozenset()) -> Uncovered | None:
+        """The bytes of the function's .pdata components that `ranges` leave out, or None when all of them are filler
+        (03 s12.6). A body follows flow, so a block that only a scope table names is missing from it.
+
+        Filler is NOP, INT3 and UD2. Filler that stops counts as code where a scope record of the function lands on
+        it: an `__except` block may be a single trap. `starts` are the RVAs of the function's blocks."""
+        primary = self.primaries.get(entry)
+        if primary is None or self.code_loader is None:
+            return None
+        wanted = _coalesce([(primary.begin, primary.end), *primary.chunks])
+        got = _coalesce([(start, start + length) for start, length in ranges])
+        gaps = _gaps(wanted, got)
+        landings = self._scope_landings(primary) if gaps else []
+        size, readable, digest = 0, True, hashlib.sha256()
+        for low, high in gaps:
+            data = self.code_loader(low, high - low)
+            if data is not None and _FILLER.fullmatch(data) and all(
+                    _NOPS.fullmatch(data, rva - low) for rva in landings if low <= rva < high):
+                continue
+            size += high - low
+            if data is None:
+                readable = False
+            else:
+                digest.update(struct.pack('<I', len(data)))
+                digest.update(_relative_table_entries(data, low, entry, starts))
+        return Uncovered(size, digest.hexdigest()[:32] if readable else None) if size else None
+
+    def _scope_landings(self, primary: Primary) -> list[int]:
+        scopes = json.loads(self.eh_for(primary.begin) or '{}').get('scopes') or ()
+        return [primary.begin + target for _begin, _end, _filter, target in scopes if target]
 
     def eh_for(self, entry: int) -> str | None:
         if entry in self.eh:
@@ -343,5 +422,6 @@ def read_pe_tables(reader: VerifiedArtifactReader) -> PeTables:
     if entries:
         _resolve_chains(rva_reader, entries, tables)
         tables.eh_loader = lambda primary: _eh_signature(rva_reader, primary)
+        tables.code_loader = rva_reader.read
     _read_relocations(rva_reader, overview.directory('BaseReloc'), overview.size_of_image, tables)
     return tables

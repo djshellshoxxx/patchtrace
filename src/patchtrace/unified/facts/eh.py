@@ -5,7 +5,8 @@ proof needs EH-EQ: both functions without unwind data, or equal normalised UNWIN
 frame register and offset, unwind codes), the same handler (mapped, or the same import) and the same handler-data
 length; `__C_specific_handler` scope records equal after the function start was subtracted (done by the PE tables) and
 the filters were mapped. States: `absent`, `equal`, `differs`, `unavailable` (a truncated or unreadable signature,
-or a handler that cannot be mapped: never `equal` by absence of evidence).
+or a handler that cannot be mapped: never `equal` by absence of evidence). EH-EQ says nothing about the handler blocks
+themselves: `uncovered_state` compares the code of the .pdata range that is no part of the analysed body.
 """
 from __future__ import annotations
 
@@ -23,6 +24,24 @@ def _parse(text: str) -> dict | None:
     except ValueError:
         return None
     return document if isinstance(document, dict) and document.get('v') == 1 else None
+
+
+def _uncovered(text: str | None) -> tuple[int, str | None]:
+    found = (_parse(text) or {}).get('uncovered') if text else None
+    return (found[0], found[1]) if found else (0, None)
+
+
+def uncovered_state(old: str | None, new: str | None) -> tuple[str, tuple[str, ...]]:
+    """('' | `equal` | `differs` | `unread`, limit slugs) of the .pdata bytes that the bodies of two functions leave
+    out, from their `eh` documents (03 s12.6). `equal` compares bytes: where they call or point is not known."""
+    (size_old, digest_old), (size_new, digest_new) = _uncovered(old), _uncovered(new)
+    if not size_old and not size_new:
+        return '', ()
+    if (size_old and digest_old is None) or (size_new and digest_new is None):
+        state = 'unread'
+    else:
+        state = 'equal' if (size_old, digest_old) == (size_new, digest_new) else 'differs'
+    return state, (f'uncovered-older-{size_old}', f'uncovered-newer-{size_new}', f'uncovered-{state}')
 
 
 def _within(view: FnView, rva: int) -> bool:
