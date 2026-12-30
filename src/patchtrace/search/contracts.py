@@ -84,7 +84,7 @@ class QueryPlan(_Strict):
     is_: tuple[IsValue, ...] = ()
     in_: tuple[InField, ...] = ()
     mode: Mode = 'auto'
-    identity: tuple[IdentityTerm, ...] = Field(default=(), max_length=_L.query_terms)
+    identity: tuple[IdentityTerm, ...] = Field(default=(), max_length=2 * _L.query_terms)  # two address readings
 
     def canonical(self) -> str:
         return json.dumps(self.model_dump(mode='json'), sort_keys=True, separators=(',', ':'), ensure_ascii=False)

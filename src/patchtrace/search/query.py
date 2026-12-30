@@ -42,6 +42,7 @@ _IDENTITY = (
 _HEX = re.compile(r'0[xX]([0-9a-fA-F]{1,16})')
 _BARE_HEX = re.compile(r'(?=[0-9a-fA-F]*[0-9])[0-9a-fA-F]{5,16}')
 _DECIMAL = re.compile(r'[0-9]{1,20}')
+_DIGITS_ADDRESS = re.compile(r'[0-9]{5,16}')  # no prefix, no letter: PatchTrace shows addresses like this
 
 
 def _searchable(text: str) -> bool:
@@ -87,15 +88,30 @@ def _alternates(token: str) -> tuple[str, ...]:
     value = _integer(token)
     if value is None or value < 16:
         return ()
-    return tuple(sorted({f'0x{value:x}', str(value)} - {token.casefold()}))
+    spellings = {f'0x{value:x}', str(value)}
+    if _DIGITS_ADDRESS.fullmatch(token):
+        spellings.add(f'0x{int(token, 16):x}')
+    return tuple(sorted(spellings - {token.casefold()}))
 
 
-def _identity(token: str) -> IdentityTerm | None:
+def _identity(token: str) -> tuple[IdentityTerm, ...]:
     for kind, pattern in _IDENTITY:
         if pattern.fullmatch(token):
             value = token.strip('{}').lower() if kind in ('sha256', 'guid', 'module') else token.upper()
-            return IdentityTerm(kind=kind, value=value)
-    return _address(token)
+            return (IdentityTerm(kind=kind, value=value),)
+    found = _address(token)
+    if found is None:
+        return ()
+    if _DIGITS_ADDRESS.fullmatch(token):
+        return found, IdentityTerm(kind='address', value=f'0x{int(token, 16):x}')
+    return (found,)
+
+
+def address_readings(token: str) -> str | None:
+    """What a word of digits only was looked up as, for `interpreted_as`; None for any other word."""
+    if not _DIGITS_ADDRESS.fullmatch(token):
+        return None
+    return f'{token} as address 0x{int(token, 16):x} (hex) or 0x{int(token):x} (decimal)'
 
 
 def _address(token: str) -> IdentityTerm | None:
@@ -153,9 +169,8 @@ def parse_query(text: str, *, mode: Mode = 'auto', limits: SearchLimits = DEFAUL
             body = _word(token[:-1] if star else token, 'a word')
             if star and len(body) < _MIN_PREFIX:
                 raise query_error(f'a prefix needs at least {_MIN_PREFIX} characters before *')
-            found = None if star else _identity(body)
-            if found:
-                identity[(found.kind, found.value)] = found
+            found = () if star else _identity(body)
+            identity.update({(term.kind, term.value): term for term in found})
             alt = () if star else _alternates(body)
             terms.append(Term(nfc=body, fold=fold(body), prefix=star, alt=alt))
             last_plain = not star and not found and not alt and len(body) >= _MIN_PREFIX

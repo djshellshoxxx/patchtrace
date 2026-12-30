@@ -39,7 +39,7 @@ from patchtrace.search.contracts import (
 from patchtrace.search.errors import SearchError
 from patchtrace.search.limits import DEFAULT_LIMITS, SearchLimits
 from patchtrace.search.normalize import fold, restore_separators, sanitize_text
-from patchtrace.search.query import match_substring, match_words
+from patchtrace.search.query import address_readings, match_substring, match_words
 from patchtrace.search.rank import Candidate, Lead
 from patchtrace.search.segment import Flag, Segment, try_open
 from patchtrace.search.sources.base import SourceSpec
@@ -559,6 +559,7 @@ def _interpreted(plan: QueryPlan) -> str:
     if words:
         last = f' (the last word "{plan.terms[-1].nfc}" also matches as a prefix)' if plan.last_prefix else ''
         parts.append('all of: ' + ', '.join(words) + last)
+        parts += [read for t in plan.terms if not t.prefix and (read := address_readings(t.nfc))]
     parts += [f'phrase "{p}"' for p in plan.phrases]
     if plan.excludes:
         parts.append('without: ' + ', '.join(plan.excludes))

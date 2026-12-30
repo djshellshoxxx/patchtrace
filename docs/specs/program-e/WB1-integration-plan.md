@@ -143,6 +143,12 @@ before a letter or digit (FLOSS display values, string literals in decompiled co
 such lines with separators is indexed beside it, because a path such as `C:\new` is written the same way. Titles
 and snippets show the escaped form.
 
+## Addresses of digits only (2026-12-30)
+
+An unprefixed word of 5 to 16 digits is both a bare hex address, the form PatchTrace stores and shows, and a decimal
+number. Both readings are address identities and word alternates, and `interpreted_as` names both. A `0x` word and a
+word with a letter have one reading. `search-query/1` may now carry 16 identities.
+
 ## Saved and recent workflow amendment (2026-11-18)
 
 `search/saved_actions.py` supplies shared query preparation and existing-store
