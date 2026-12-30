@@ -10,6 +10,7 @@ MAX_PATH_LENGTH = 12
 PATH_VISIT_BUDGET = 200_000  # GL-04: shared adjacency examinations across all path-query phases
 CANCEL_POP_INTERVAL = 4_096  # GL-12: queue pops; charged adjacency scans during path queries
 CANCEL_CLAIM_INTERVAL = 200  # GL-12 (claims)
+CANCEL_DELTA_INTERVAL = 10  # GL-12 (matches whose calls are compared)
 LAYOUT_NODES_DEFAULT = 500  # GL-08 (visible nodes)
 LAYOUT_NODES_HARD = 2_000  # also the raw node-entry admission cap
 LAYOUT_EDGES_HARD = 8_000  # raw edge entries, including duplicate/dangling entries

@@ -10,7 +10,7 @@ from .apis import api_hits
 from .contracts import GraphNode, Pairing, Side
 from .contracts_delta import MAX_CHANGES, ApiHintPort, CallDelta, CalleeChange, ChangeClass, Downgrade
 from .labels import is_default_name
-from .limits import CANCEL_CLAIM_INTERVAL, CancelCheck, GraphError
+from .limits import CANCEL_DELTA_INTERVAL, CancelCheck, GraphError
 from .noise import DEFAULT_HUBS, HubRegistry, hub_flags
 from .project_input import SHARED_NAME, Entry
 from .resolver import node_label
@@ -237,7 +237,7 @@ def compute_deltas(snap: CallSnapshot, ctx: DeltaContext | None = None,
     grouped = _by_match(snap)
     out = []
     for count, pair in enumerate(snap.data.pairs):
-        if cancel is not None and count % CANCEL_CLAIM_INTERVAL == 0 and cancel():
+        if cancel is not None and count % CANCEL_DELTA_INTERVAL == 0 and cancel():
             raise GraphError('PT-GRAPH-CANCEL', 'cancelled')
         if pair.older and pair.newer and pair.match_id in grouped:
             out.append(_delta(snap, ctx, pair.match_id, *grouped[pair.match_id]))

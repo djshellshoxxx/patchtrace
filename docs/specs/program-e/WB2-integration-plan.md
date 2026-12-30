@@ -138,7 +138,7 @@ A scratch prototype of A1-A3 over the repo's real `normalize_ghidriff` reproduce
 | GL-09 evolution | <= 8 builds, 2,000 lineages, 7 read-only pair projects |
 | GL-10 export | <= 2,000 nodes and edges, 2 MiB |
 | GL-11 hub | fan-in >= 64 (unified L-17) or registry; fan-in counts only for a node that stands for one function: never for an `ambiguous` or `label-only` node, nor for a name that can be shared because raw `matches` is absent, unless the name is an import or a default name |
-| GL-12 cancel | checked every 200 claims / 4,096 queue pops |
+| GL-12 cancel | checked every 200 claims / 4,096 queue pops / 10 matches whose calls are compared (2026-12-30) |
 | GL-13 CLI JSON | <= 16 MiB |
 
 **7.6 DOT export** (text only: no Graphviz dependency, no execution)
