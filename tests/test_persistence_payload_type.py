@@ -81,3 +81,40 @@ def test_a_changed_text_snapshot_still_fails_its_hash(project):
     alter(project, "UPDATE current_snapshot SET payload=payload || ' '")
     with pytest.raises(ValueError, match='^PT-STORAGE: project snapshot hash failed$'):
         ProjectService.open(project)
+
+
+def as_utf16(project):
+    """The same database rebuilt with UTF-16 text; PatchTrace never writes one, but opens it."""
+    path = project / 'project.sqlite3'
+    with closing(sqlite3.connect(path)) as source:
+        script = '\n'.join(source.iterdump())
+        version = source.execute('PRAGMA user_version').fetchone()[0]
+    path.unlink()
+    with closing(sqlite3.connect(path)) as target:
+        target.execute("PRAGMA encoding='UTF-16le'")
+        target.executescript(script)
+        target.execute(f'PRAGMA user_version={version}')
+        target.commit()
+        assert target.execute('PRAGMA encoding').fetchone() == ('UTF-16le',)
+
+
+@pytest.mark.parametrize('name', ['plain', '\u6f22' * 4000], ids=['ascii', 'cjk'])
+def test_the_bound_of_a_utf16_database_is_its_utf8_size(project, monkeypatch, name):
+    with ProjectService.open(project) as service:
+        current = service.project
+        current.name = name
+        service.store.save(current)
+    as_utf16(project)
+    with ProjectStore(project) as store:
+        size = len(store.connection.execute('SELECT payload FROM current_snapshot').fetchone()[0].encode())
+        monkeypatch.setattr(persistence, 'MAX_SNAPSHOT_BYTES', size)
+        assert store.load(recover_interrupted=False).name == name
+        monkeypatch.setattr(persistence, 'MAX_SNAPSHOT_BYTES', size - 1)
+        with pytest.raises(ValueError, match='^PT-STORAGE: project snapshot exceeds 256 MiB$'):
+            store.load(recover_interrupted=False)
+        monkeypatch.setattr(persistence, 'MAX_SNAPSHOT_BYTES', size // 3)
+        fetched = []
+        store.connection.text_factory = lambda raw: fetched.append(len(raw)) or raw.decode()
+        with pytest.raises(ValueError, match='^PT-STORAGE: project snapshot exceeds 256 MiB$'):
+            store.load(recover_interrupted=False)
+        assert all(length < size // 3 for length in fetched)
