@@ -5,10 +5,11 @@ Two channels per row, each an aligned `PairText` with one provenance line per si
 - `decompiled`: the C text of the on-demand decompile (S3b), when the result carries the part `decomp.jsonl.gz`;
   lines are `{side, rva, status, code}`, the part is checked against its manifest digest before any line is used.
 - `disassembly`: the Ghidra-produced instruction text (`ins.txt`) of the stored ProgramIR, one line per instruction with
-  its RVA; the gaps come from the stored-IR alignment of `facts/align.py`, not from a text diff (a function that is too
-  long to align is paired by position). A pair of lines is marked when its text differs or the change facts of the row
-  list a change there; two strings (or two targets) that the instruction text cannot tell apart are named behind it, in
-  the words of the facts. The notes count the listed changes that no marked line shows.
+  its RVA; the pairs come from the stored-IR alignment of `facts/align.py`, and a line diff pairs the lines that it
+  leaves alone on both sides (a function that is too long to align is paired by position). A pair of lines is marked when
+  its text differs or the change facts of the row list a change there; two strings (or two targets) that the instruction
+  text cannot tell apart are named behind it, in the words of the facts. The notes count the listed changes that no
+  marked line shows.
 
 Nothing is fabricated: a side without a function, a function the IR does not hold, a sidecar without text, a failed
 decompile and a result without decompiled text each say so. The readers are opened lazily, kept per IR key until
@@ -24,15 +25,16 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Sequence, Set
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import NamedTuple
 
 from ..alignment import diff_hunks
 from ..gui.pair_text import PairHunk, PairText, align_pair
 from . import store
 from .contracts import ChangeFacts, Delta, IrRef, SideRef, strip_unsafe
-from .facts.align import align
+from .facts.align import align, diff_tokens, family, patience_anchors, strict_token, weak_token
 from .facts.fnview import Call, FnView, view_of
 from .facts.operands import NOTE, short, string_notes, string_row
-from .ir.features import F_CALL, F_JUMP, F_NOP, is_direct_branch
+from .ir.features import F_CALL, F_JUMP, is_direct_branch
 from .ir.place import ir_dir
 from .ir.reader import IrReader
 from .limits import UnifiedError
@@ -164,33 +166,127 @@ _Lines = tuple[Set[int], Set[int]]          # line indexes of the older and of t
 _NO_LINES: _Lines = (frozenset(), frozenset())
 
 
-def ir_opcodes(old: Sequence[str], new: Sequence[str], anchors: Sequence[tuple[int, int]], changed: _Lines = _NO_LINES,
-               padding: _Lines = _NO_LINES) -> list[tuple[str, int, int, int, int]]:
-    """Half-open opcodes over the full instruction lines (NOPs included) from the instruction pairs of the alignment:
-    a paired instruction is `equal` when its text is the same and neither line is `changed` (the facts list a change
-    there), `replace` otherwise. Whatever lies between two pairs is a gap on the side that has instructions there. The
-    alignment leaves `padding` (NOPs) out, so the same NOPs at the start and at the end of a gap are paired here; any
-    other instruction in a gap has no counterpart, also when its text occurs on both sides."""
+def ir_opcodes(old: Sequence[str], new: Sequence[str], anchors: Sequence[tuple[int, int]],
+               changed: _Lines = _NO_LINES) -> list[tuple[str, int, int, int, int]]:
+    """Half-open opcodes over the full instruction lines (NOPs included) from the lines that stand side by side: such a
+    pair is `equal` when its text is the same and neither line is `changed` (the facts list a change there), `replace`
+    otherwise. Whatever lies between two pairs is a gap on the side that has instructions there; no line in it has a
+    counterpart, also when its text occurs on both sides."""
     ops: list[tuple[str, int, int, int, int]] = []
-
-    def pads(a: int, b: int) -> bool:
-        return a in padding[0] and b in padding[1] and old[a] == new[b]
     i = j = 0
     for ai, aj in [*anchors, (len(old), len(new))]:
-        end_i, end_j = ai, aj
-        while i < end_i and j < end_j and pads(i, j):
-            ops.append(('equal', i, i + 1, j, j + 1))
-            i, j = i + 1, j + 1
-        while i < end_i and j < end_j and pads(end_i - 1, end_j - 1):
-            end_i, end_j = end_i - 1, end_j - 1
-        if (gap := _region(i, j, end_i, end_j)) is not None:
+        if (gap := _region(i, j, ai, aj)) is not None:
             ops.append(gap)
-        ops.extend(('equal', end_i + k, end_i + k + 1, end_j + k, end_j + k + 1) for k in range(ai - end_i))
         if ai < len(old) and aj < len(new):
             same = old[ai] == new[aj] and ai not in changed[0] and aj not in changed[1]
             ops.append(('equal' if same else 'replace', ai, ai + 1, aj, aj + 1))
         i, j = ai + 1, aj + 1
     return ops
+
+
+class LineTokens(NamedTuple):
+    """What the lines of one side are compared by, one of each per line: its text; the same, but with the string itself
+    for a line that refers to one, which finds it again at another address; and the kind of instruction (05 s2.3)."""
+    text: Sequence
+    named: Sequence
+    strict: Sequence
+    weak: Sequence
+
+
+class _Found(NamedTuple):
+    """Increasing (older line, newer line), and whether some lines were too many to compare."""
+    pairs: list[tuple[int, int]]
+    capped: bool
+
+
+_Span = tuple[int, int, int, int]           # older start and end, newer start and end: half-open line ranges
+
+
+def _tokens(view: FnView, texts: Sequence[str]) -> LineTokens:
+    strings = [string_row(view, k) for k in range(len(view.insns))]
+    strict = [(strict_token(insn), row and row.sha) for insn, row in zip(view.insns, strings, strict=True)]
+    return LineTokens(texts, [text if row is None else token for text, row, token in zip(texts, strings, strict, strict=True)],
+                      strict, [(family(insn.mnem), weak_token(insn)[1]) for insn in view.insns])
+
+
+class LinePairs:
+    """The lines of two functions that stand side by side.
+
+    The pairs of the alignment come first. It pairs a block as a whole or not at all, so what it leaves alone on both
+    sides (cases of a switch that look alike, the second half of a block that a new check cuts in two) is paired here:
+    first the lines that read the same, then the instructions of the same kind, so that a changed operand stands beside
+    its counterpart. Unless `capped`, no line that reads the same is left alone on both sides between two pairs."""
+
+    def __init__(self, old: LineTokens, new: LineTokens, aligned: Iterable[tuple[int, int]]) -> None:
+        self.old, self.new = old, new
+        whole = 0, len(old.text), 0, len(new.text)
+        known = increasing_chain(sorted(aligned))
+        self.differ = [(i, j) for i, j in known if old.text[i] != new.text[j]]
+        text = self._between([(i, j) for i, j in known if old.text[i] == new.text[j]], whole, self._same_text)
+        kind = self._between(text.pairs, whole, self._same_kind)
+        self.pairs, self.capped = kind.pairs, text.capped or kind.capped
+
+    @staticmethod
+    def _between(anchors: Iterable[tuple[int, int]], span: _Span, find: Callable[[_Span], _Found]) -> _Found:
+        """The `anchors` and, between two of them, what `find` pairs there."""
+        pairs: list[tuple[int, int]] = []
+        capped = False
+        i, end_i, j, end_j = span
+        for ai, aj in [*anchors, (end_i, end_j)]:
+            if i < ai and j < aj:
+                found = find((i, ai, j, aj))
+                pairs.extend(found.pairs)
+                capped |= found.capped
+            pairs.append((ai, aj))
+            i, j = ai + 1, aj + 1
+        return _Found(pairs[:-1], capped)
+
+    @staticmethod
+    def _diff(span: _Span, strict: tuple[Sequence, Sequence], weak: tuple[Sequence, Sequence]) -> _Found:
+        i, end_i, j, end_j = span
+        pairs, capped = diff_tokens(strict[0][i:end_i], strict[1][j:end_j], weak[0][i:end_i], weak[1][j:end_j])
+        return _Found([(i + a, j + b) for a, b in pairs], capped)
+
+    def _same_kind(self, span: _Span) -> _Found:
+        return self._diff(span, (self.old.strict, self.new.strict), (self.old.weak, self.new.weak))
+
+    def _unmarked(self, found: _Found) -> list[tuple[int, int]]:
+        """The pairs that read the same and refer to the same string."""
+        return [(i, j) for i, j in found.pairs
+                if self.old.text[i] == self.new.text[j] and self.old.named[i] == self.new.named[j]]
+
+    def _equal_lines(self, span: _Span) -> _Found:
+        """A line diff. The lines that occur once on each side say what belongs together, by the string that they refer
+        to or by their text: whichever leaves fewer lines marked."""
+        i, end_i, j, end_j = span
+        texts = self.old.text, self.new.text
+        ways = [(old[i:end_i], new[j:end_j]) for old, new in ((self.old.named, self.new.named), texts)]
+        found = [self._between([(i + a, j + b) for a, b in patience_anchors(*way)], span,
+                               lambda part: self._diff(part, texts, texts)) for way in (ways if ways[0] != ways[1] else ways[1:])]
+        return max(found, key=lambda way: len(self._unmarked(way)))
+
+    def _same_text(self, span: _Span) -> _Found:
+        """What stands between two lines that the alignment pairs and that read the same: its pairs of two different
+        lines, and the equal lines that it left alone. A new check cuts a block in two, the alignment pairs the check
+        with the one at the end of the whole block, and the equal lines of the second half stand on both sides of that
+        pair. The pairs of two different lines give way when more lines are unmarked without them. They stay when one
+        side has no other line there (every operand changed), or when both lines of one of them would be unmarked."""
+        i, end_i, j, end_j = span
+        given = self.differ[bisect_left(self.differ, (i, j)):bisect_left(self.differ, (end_i, end_j))]
+        found = self._between(given, span, self._equal_lines)
+        if not given or len(given) in (end_i - i, end_j - j):
+            return found
+        other = self._equal_lines(span)
+        unmarked = self._unmarked(other)
+        olds, news = {a for a, _ in unmarked}, {b for _, b in unmarked}
+        if len(unmarked) <= len(self._unmarked(found)) or any(a in olds and b in news for a, b in given):
+            return found
+        fits, ends = [], [(i - 1, j - 1), *other.pairs, (end_i, end_j)]
+        for a, b in given:
+            at = bisect_left(ends, (a, b))
+            if ends[at - 1][0] < a < ends[at][0] and ends[at - 1][1] < b < ends[at][1]:
+                fits.append((a, b))
+        return _Found(sorted([*other.pairs, *fits]), other.capped)
 
 
 def _by_position(old: Sequence[str], new: Sequence[str]) -> list[tuple[int, int]]:
@@ -576,7 +672,7 @@ class RowCodeSource:
         if not aligned:
             notes.append(NOT_ALIGNED)
         # lines that all read the same belong together, also when the builds split them into other blocks
-        anchors = cls._anchors(old, new, notes) if aligned and parts[0] != parts[1] else _by_position(*parts)
+        anchors = cls._anchors(old, new, parts, notes) if aligned and parts[0] != parts[1] else _by_position(*parts)
         pairs = [*anchors, (older.count, newer.count)] if older.cut and newer.cut else anchors
         if old is None or new is None:
             return joined(align_pair(older.lines, newer.lines, ir_opcodes(older.keys, newer.keys, pairs)))
@@ -586,8 +682,7 @@ class RowCodeSource:
         shown = [side.named({k: note for k, note in {**table, **own}.items() if note})
                  for side, table, own in zip((older, newer), said, names, strict=True)]
         changed = tuple(table.keys() | own.keys() for table, own in zip(said, names, strict=True))
-        padding = tuple({k for k, insn in enumerate(view.insns) if insn.flags & F_NOP} for view in views)
-        opcodes = ir_opcodes(shown[0].keys, shown[1].keys, pairs, changed, padding)
+        opcodes = ir_opcodes(shown[0].keys, shown[1].keys, pairs, changed)
         silent = sum(1 for i, j in anchors if (i in changed[0] or j in changed[1]) and shown[0].keys[i] == shown[1].keys[j])
         if silent:
             notes.append(SAME_TEXT.format(count=silent))
@@ -603,11 +698,13 @@ class RowCodeSource:
         return joined(align_pair(shown[0].lines, shown[1].lines, opcodes))
 
     @staticmethod
-    def _anchors(old: FnView, new: FnView, notes: list[str]) -> list[tuple[int, int]]:
-        """Instruction pairs of the stored-IR alignment as increasing (older index, newer index). The alignment keeps the
-        branches that end its blocks apart from the other instructions."""
+    def _anchors(old: FnView, new: FnView, texts: tuple[Sequence[str], Sequence[str]],
+                 notes: list[str]) -> list[tuple[int, int]]:
+        """The line pairs of two functions that are shown whole. The alignment keeps the branches that end its blocks
+        apart from the other instructions."""
         alignment = align(old, new)
-        if alignment.capped:
-            notes.append('alignment capped (L-27): instructions beyond the cap are shown unmatched')
         branches = [ends for ends in alignment.terminators.values() if None not in ends]
-        return increasing_chain(sorted([*alignment.instruction_map.items(), *branches]))
+        found = LinePairs(_tokens(old, texts[0]), _tokens(new, texts[1]), [*alignment.instruction_map.items(), *branches])
+        if alignment.capped or found.capped:
+            notes.append('alignment capped (L-27): instructions beyond the cap are shown unmatched')
+        return found.pairs

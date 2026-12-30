@@ -330,6 +330,88 @@ def test_a_string_that_only_one_build_refers_to_is_named_on_that_side(publish):
     assert marked(pair) == [[('LEA RCX,[0x180001f00]', 'LEA RCX,[0x180001f00] ; "only here"')]]
 
 
+def switch(*bodies):
+    """A jump table with one case for each body. The alignment cannot pair two cases that differ in an address only."""
+    items = [('xor_rr', 'EDX', 'EDX'), ('switch_jmp', 'RAX', [f'c{k}' for k in range(len(bodies))])]
+    for k, body in enumerate(bodies):
+        items += [('label', f'c{k}'), *body, ('ret',)]
+    return items
+
+
+def said(number, text, *more, at=0xf00):
+    """The body of one case: the string `number` of a table goes to a call of the function itself."""
+    return [('lea_g', 'RCX', at + 0x20 * number, text), ('call', 0x1900), *more]
+
+
+def added(value):
+    return ('add_ri', 'EAX', value)
+
+
+OPEN, READ, CLOSE = said(0, 'open'), said(1, 'read'), said(3, 'close')
+LEA = [f'LEA RCX,[0x180000f{k:02x}]' for k in (0x00, 0x20, 0x40, 0x60)]
+TWINS = {       # (older cases, newer cases, the rows of every hunk)
+    'constant': ([OPEN, READ, said(2, 'write', added(1)), CLOSE], [OPEN, READ, said(2, 'write', added(2)), CLOSE],
+                 [[('ADD EAX,0x1', 'ADD EAX,0x2')]]),
+    'inserted': ([OPEN, READ, CLOSE], [OPEN, [READ[0], ('push', 'RSI'), READ[1]], CLOSE], [[('', 'PUSH RSI')]]),
+    'removed': ([OPEN, said(1, 'read', ('push', 'RSI')), CLOSE], [OPEN, READ, CLOSE], [[('PUSH RSI', '')]]),
+    'two-edits': ([said(0, 'open', added(1)), READ, CLOSE, said(2, 'write', added(3))],
+                  [said(0, 'open', added(2)), READ, CLOSE, said(2, 'write', ('push', 'RSI'), added(3))],
+                  [[('ADD EAX,0x1', 'ADD EAX,0x2')], [('', 'PUSH RSI')]]),
+    'padding-inside': ([OPEN, [READ[0], ('nop',), READ[1]], CLOSE],
+                       [OPEN, [READ[0], ('push', 'RSI'), ('nop',), ('push', 'RDI'), READ[1]], CLOSE],
+                       [[('', 'PUSH RSI')], [('', 'PUSH RDI')]]),
+    'strings-exchanged': (
+        [OPEN, READ, said(2, 'write', added(1)), CLOSE],
+        [said(0, 'read'), said(1, 'open'), said(2, 'write', added(2)), CLOSE],
+        [[(f'{LEA[0]} ; "open"', f'{LEA[0]} ; "read"')], [(f'{LEA[1]} ; "read"', f'{LEA[1]} ; "open"')],
+         [('ADD EAX,0x1', 'ADD EAX,0x2')]]),
+    'strings-moved': (
+        [OPEN, READ, CLOSE], [said(1, 'open', ('push', 'RSI')), said(2, 'wrote'), said(3, 'close')],
+        [[(LEA[0], LEA[1])], [('', 'PUSH RSI')], [(f'{LEA[1]} ; "read"', f'{LEA[2]} ; "wrote"')]])}
+
+
+@pytest.mark.parametrize(('old', 'new', 'rows'), TWINS.values(), ids=TWINS)
+def test_only_the_edit_is_marked_among_cases_that_look_alike(publish, old, new, rows):
+    """One edit leaves all of these cases without a counterpart in the facts, which list them as added and removed."""
+    vm, source = publish(switch(*old), switch(*new))
+    assert {'block-added', 'block-removed'} <= {d.cls for d in facts_of(vm, 'stay').deltas}
+    assert marked(source(vm, row_named(vm, 'stay')).disassembly.pair) == rows
+
+
+@pytest.mark.parametrize('end', [[], [('cmp_ri', 'EAX', 5), ('jcc', 'Z', 'head')]], ids=['call', 'check'])
+def test_a_check_in_a_block_marks_the_check_and_not_the_rest_of_the_block(publish, end):
+    """The new branch cuts the block in two. The facts pair the old block with the first half only, and where the block
+    ended with a check itself they call the new check a changed one."""
+    head, tail = [('label', 'head'), ('mov_ri', 'EAX', 1), ('push', 'RSI')], [('call', 0x1900), ('mov_rr', 'EDX', 'EAX'), *end]
+    check, fail = [('cmp_ri', 'EDX', 9), ('jcc', 'A', 'bad')], [('label', 'bad'), ('mov_ri', 'EAX', 0x55), ('jmp', 'out')]
+    out = [('label', 'out'), ('pop', 'RSI'), ('ret',)]
+    vm, source = publish([*head, *tail, *out], [*head, *check, *tail, *out, *fail])
+    assert any((d.cls, d.old, d.new) == ('condition', 'JZ 0x180001900', 'JA 0x180001919')
+               for d in facts_of(vm, 'stay').deltas) == bool(end)
+    pair = source(vm, row_named(vm, 'stay')).disassembly.pair
+    bad, out_at = (0x19, 0x17) if end else (0x14, 0x12)
+    assert marked(pair) == [[('', 'CMP EDX,0x9'), ('', f'JA 0x1800019{bad:02x}')],
+                            [('', 'MOV EAX,0x55'), ('', f'JMP 0x1800019{out_at:02x}')]]
+
+
+def test_a_new_case_in_front_of_others_does_not_shift_them(publish):
+    """All strings moved, so no line that names one reads the same: the strings themselves say which case is which."""
+    vm, source = publish(switch(OPEN, READ, CLOSE), switch(said(4, 'fresh'), said(1, 'open'), said(2, 'read'), said(5, 'close')))
+    pair = source(vm, row_named(vm, 'stay')).disassembly.pair
+    (new_case, *moved) = marked(pair)
+    assert new_case[:3] == [('', 'LEA RCX,[0x180000f80] ; "fresh"'), ('', 'CALL 0x180001900'), ('', 'RET')]
+    assert [new_case[3:], *moved] == [[(LEA[0], LEA[1])], [(LEA[1], LEA[2])], [(LEA[3], 'LEA RCX,[0x180000fa0]')]]
+
+
+def test_a_part_with_too_many_lines_to_compare_is_named(publish, monkeypatch):
+    real = pair_text.diff_tokens
+    monkeypatch.setattr(pair_text, 'diff_tokens', lambda *args: real(*args, cap=1))
+    one, two = [added(1), added(2)] * 2, [added(2), added(1)] * 2
+    vm, source = publish(switch(OPEN, [*READ, *one], CLOSE), switch(OPEN, [*READ, *two], CLOSE))
+    assert 'alignment capped (L-27): instructions beyond the cap are shown unmatched' in source(
+        vm, row_named(vm, 'stay')).disassembly.notes
+
+
 def cases(*values):
     """`cmp`, a branch over one `mov` and the target block, once for every value: many blocks, all of them alike."""
     items = []
@@ -670,15 +752,56 @@ def test_the_chain_drops_a_block_that_moved_against_the_address_order():
     assert pair_text.increasing_chain([]) == []
 
 
+def tokens(texts, strings=None):
+    """One letter is one line; the case of the letter is its operand, and the letter itself its kind of instruction."""
+    strings = strings or [None] * len(texts)
+    named = [text if string is None else (text.lower(), string) for text, string in zip(texts, strings, strict=True)]
+    return pair_text.LineTokens(list(texts), named, [text.lower() for text in texts], [text.lower() for text in texts])
+
+
+@given(st.data())
+def test_no_line_that_reads_the_same_is_left_alone_on_both_sides(data):
+    lines = st.lists(st.sampled_from('aAbBn'), max_size=12)
+    old, new = data.draw(lines), data.draw(lines)
+    strings = [data.draw(st.lists(st.sampled_from([None, 'one', 'two']), min_size=len(side), max_size=len(side)))
+               for side in (old, new)]
+    pairs = data.draw(st.lists(st.tuples(st.integers(0, 11), st.integers(0, 11)), unique_by=(lambda p: p[0], lambda p: p[1])))
+    aligned = [(i, j) for i, j in pairs if i < len(old) and j < len(new)]
+    found = pair_text.LinePairs(tokens(old, strings[0]), tokens(new, strings[1]), aligned)
+    assert pair_text.increasing_chain(found.pairs) == found.pairs and not found.capped
+    i = j = 0
+    for ai, aj in [*found.pairs, (len(old), len(new))]:
+        assert not set(old[i:ai]) & set(new[j:aj])
+        i, j = ai + 1, aj + 1
+    chain = pair_text.increasing_chain(sorted(aligned))
+    assert {(i, j) for i, j in chain if old[i] == new[j]} <= set(found.pairs)       # the alignment decides which one
+    equal = dict((i, j) for i, j in found.pairs if old[i] == new[j]), {j: i for i, j in found.pairs if old[i] == new[j]}
+    # a pair of two different lines may give way, but one of its lines stays marked for the change that the facts list
+    named = tokens(old, strings[0]).named, tokens(new, strings[1]).named
+    for i, j in set(chain) - set(found.pairs):
+        assert not (i in equal[0] and named[0][i] == named[1][equal[0][i]]
+                    and j in equal[1] and named[0][equal[1][j]] == named[1][j])
+
+
+def test_a_pair_of_two_different_lines_gives_way_only_to_lines_that_were_left_alone():
+    # `b` is the check at the end of a block, `B` the new check at the end of its first half
+    old, new = tokens('acadb'), tokens('Bacadb')
+    assert pair_text.LinePairs(old, new, [(4, 0)]).pairs == [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)]
+    # every operand is another one: the shifted reading has more equal lines, and the alignment has the right ones
+    same_kind = pair_text.LineTokens([1, 2, 3], [1, 2, 3], 'aaa', 'aaa'), pair_text.LineTokens([2, 3, 4], [2, 3, 4], 'aaa', 'aaa')
+    assert pair_text.LinePairs(*same_kind, [(0, 0), (1, 1), (2, 2)]).pairs == [(0, 0), (1, 1), (2, 2)]
+
+
 def test_opcodes_cover_both_sides_exactly_once():
     old, new = ['a', 'b', 'x', 'c'], ['a', 'b', 'y', 'z', 'c']
     ops = pair_text.ir_opcodes(old, new, [(0, 0), (1, 1), (3, 4)])
     assert ops == [('equal', 0, 1, 0, 1), ('equal', 1, 2, 1, 2), ('replace', 2, 3, 2, 4), ('equal', 3, 4, 4, 5)]
     assert pair_text.ir_opcodes(['a'], [], []) == [('delete', 0, 1, 0, 0)]
     assert pair_text.ir_opcodes([], ['a'], []) == [('insert', 0, 0, 0, 1)]
-    # an equal text on both sides of a real insertion is no pair, unless it is padding
+    # an equal text on both sides of a real insertion is no pair here: `LinePairs` has to find it
     assert pair_text.ir_opcodes(['x'], ['y', 'x'], []) == [('replace', 0, 1, 0, 2)]
-    assert pair_text.ir_opcodes(['x'], ['y', 'x'], [], padding=({0}, {1})) == [('insert', 0, 0, 0, 1), ('equal', 0, 1, 1, 2)]
+    found = pair_text.LinePairs(tokens('x'), tokens('yx'), []).pairs
+    assert pair_text.ir_opcodes(['x'], ['y', 'x'], found) == [('insert', 0, 0, 0, 1), ('equal', 0, 1, 1, 2)]
 
 
 @given(st.data())
@@ -688,8 +811,7 @@ def test_every_line_is_in_one_opcode_and_only_equal_lines_are_unmarked(data):
     pairs = data.draw(st.lists(st.tuples(st.integers(0, 11), st.integers(0, 11)), unique_by=lambda p: p[0], max_size=8))
     anchors = pair_text.increasing_chain(sorted((i, j) for i, j in pairs if i < len(old) and j < len(new)))
     changed = data.draw(st.sets(st.integers(0, 11))), data.draw(st.sets(st.integers(0, 11)))
-    padding = tuple({k for k, text in enumerate(side) if text == 'n'} for side in (old, new))
-    ops = pair_text.ir_opcodes(old, new, anchors, changed, padding)
+    ops = pair_text.ir_opcodes(old, new, anchors, changed)
     assert [k for _, a, b, _, _ in ops for k in range(a, b)] == list(range(len(old)))
     assert [k for _, _, _, c, d in ops for k in range(c, d)] == list(range(len(new)))
     kept = {(a + k, c + k) for name, a, b, c, _ in ops if name == 'equal' for k in range(b - a)}
