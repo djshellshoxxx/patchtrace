@@ -62,3 +62,22 @@ def test_similar_mode_finds_a_name_that_is_exactly_the_query(tmp_path):
     result = run(make_service(tmp_path / 'project'), tmp_path, 'RtlCopyMemoryHelper', 'similar')
     assert result.hits and result.hits[0].tier == 0
     assert ask(make_service(tmp_path / 'other'), tmp_path, 'RtlCopyMemoryHelper')[0].hits
+
+
+@pytest.mark.parametrize('mode', ['auto', 'words', 'similar', 'prefix'])
+@pytest.mark.parametrize('query, title', [
+    ('Format* kind:function', 'FormatLine'), ('Format* in:name', 'FormatLine'),
+    ('Rtl* kind:function', 'RtlCopyMemoryHelper'), ('Copy* Memory in:name', 'RtlCopyMemoryHelper'),
+    ('Copy* "memory helper" in:name', 'RtlCopyMemoryHelper'),
+])
+def test_a_word_mode_looks_at_names_for_a_word_with_a_star(tmp_path, mode, query, title):
+    result = run(make_service(tmp_path / 'project'), tmp_path, query, mode)
+    assert {e.title for hit in result.hits for e in hit.evidence} == {title}
+    assert result.hits[0].rank_reasons[0] == 'tier 2: every query word is, or begins, a word of the name'
+
+
+def test_a_fragment_inside_a_name_keeps_its_own_reason(tmp_path):
+    result = run(make_service(tmp_path / 'project'), tmp_path, 'opyMem ormat', 'substring')
+    assert result.status == 'partial'
+    result = run(make_service(tmp_path / 'project'), tmp_path, 'opyMem elper', 'substring')
+    assert result.hits[0].rank_reasons[0] == 'tier 2: every query word lies inside the name'

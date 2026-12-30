@@ -15,11 +15,12 @@ from patchtrace.search.contracts import Origin, SortKey
 
 TIER_TEXT = {0: 'tier 0: exact identity (full name, address, id or hash)',
              1: 'tier 1: every query word is a whole word of the name',
-             2: 'tier 2: the query is a name prefix or lies inside the name',
+             2: 'tier 2: every query word lies inside the name',
              3: 'tier 3: query words match text (strings, notes, advisories)',
              4: 'tier 4: query words match decompiled code only'}
 BROWSE_TEXT = 'listed by filter; no words searched'  # in place of the tier: nothing was matched
 SIGNATURE_TEXT = 'tier 3: query words match the signature'
+PREFIX_TEXT = 'tier 2: every query word is, or begins, a word of the name'
 CHANGE_TEXT = {0: 'change class 0: changed pairing or added/removed string',
                1: 'change class 1: changed pairing without an attention row',
                2: 'change class 2: unchanged or unknown',
@@ -139,6 +140,8 @@ def rank_reasons(lead: Lead, attention_note: str) -> tuple[str, ...]:
     tier = TIER_TEXT[lead.tier]
     if lead.best.reason == 'browse':
         tier = BROWSE_TEXT
+    elif lead.best.reason == 'name-prefix':
+        tier = PREFIX_TEXT
     elif lead.tier == 3 and lead.best.field == 'signature':
         tier = SIGNATURE_TEXT
     reasons = [tier, CHANGE_TEXT[lead.change_class]]

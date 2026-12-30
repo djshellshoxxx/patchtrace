@@ -148,9 +148,9 @@ Other readings of the same text stand in a column of their own, `copies`, of `ft
 - the text with written escapes as separators, so the word after one is found. A string or a note is copied whole; of
   code only the lines with such an escape are copied, each marked with `…` where the code goes on.
 
-A token that no text and no query can hold stands between two copies. So a phrase is found only where the text has it,
-and a snippet is cut there: it is one run of the text in its own order. A result shows a line break in code as a space
-and in other text as `\n`.
+A token that no text and no query can hold stands between two copies. So no phrase joins two of them, and a snippet is
+cut there: it is one run of the text in its own order. A result shows a line break in code as a space and in other
+text as `\n`.
 
 The query has one reading: an escape in it is the characters that were typed. `\temp` looks for the word `temp`, never
 for `emp`, and an exclusion removes only what was typed. A title or a snippet that shows a text from its start and is
@@ -173,8 +173,9 @@ search without hits is `partial` and each gap is a warning that starts with `Not
 (`in:name`, or kinds whose documents have no other text) can still end as `no-results`. In substring mode a quoted
 phrase is one literal fragment; in exact mode it is compared with the whole folded name: the label, the indexed name
 (a label is cut at 200 characters) or, for an import, the name after `DLL!`. `similar` now compares words
-of names like `auto`, so a name that equals the query is a result. The planned `instr()` scan of other text is not
-built.
+of names like `auto`, so a name that equals the query is a result. `words` and `similar` look for a `word*` in names
+too. A tier 2 result says which of the two it is: every query word is, or begins, a word of the name, or every query
+word lies inside the name. The planned `instr()` scan of other text is not built.
 
 ## Addresses of function results (2026-12-30)
 

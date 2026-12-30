@@ -184,9 +184,9 @@ class _Reader:
 
     def _names(self) -> None:
         plan, mode = self.plan, self.plan.mode
+        explicit = any(t.prefix for t in plan.terms) or mode == 'prefix'
         if mode in ('auto', 'words', 'exact', 'prefix', 'similar'):
             strict = _strict(_prefixed(plan) if mode == 'prefix' else plan)
-            explicit = any(t.prefix for t in plan.terms) or mode == 'prefix'
             expression = None if explicit else match_words(strict, 'fts_name')
             single = plan.terms[0].fold if len(plan.terms) == 1 and not plan.phrases else None
             if mode == 'exact':
@@ -197,7 +197,7 @@ class _Reader:
                     continue
                 self._keep(self._candidate(row, 'fts_name', 0 if exact else 1, 'exact-id' if exact else 'name-words',
                                            'name', 'full name' if exact else ''))
-        if mode in ('auto', 'prefix') and (plan.last_prefix or mode == 'prefix' or any(t.prefix for t in plan.terms)):
+        if mode not in ('exact', 'substring') and (plan.last_prefix or explicit):
             expression = match_words(_prefixed(plan) if mode == 'prefix' else plan, 'fts_name')
             for row in self._fetch('fts_name', expression, False) if expression else ():
                 self._keep(self._candidate(row, 'fts_name', 2, 'name-prefix', 'name'))
