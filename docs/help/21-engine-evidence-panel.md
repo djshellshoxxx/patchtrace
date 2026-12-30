@@ -12,7 +12,9 @@ Read the verdict before comparing individual engine cells:
 | `Contested` | An engine selects a different endpoint |
 | `Single engine` | Only Ghidriff provides a comparable record |
 | `Unknown` | No usable engine output could be compared |
-| `Engine-only record` | A secondary relationship has no covering Ghidriff match |
+| `Engine-only record` | A secondary record for functions that are not among the listed Ghidriff matches |
+
+The list holds the changed functions of the Ghidriff result, so an `Engine-only record` can be a pair that Ghidriff matched as unchanged. A cell that reads `unmatched` means that the engine lists the function and found no counterpart; that is not a different pairing and not a vote against Ghidriff.
 
 Agreement concerns pairing. Engines can share disassembly artifacts, so agreement is not independent proof.
 

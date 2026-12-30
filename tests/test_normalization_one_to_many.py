@@ -411,7 +411,10 @@ def test_reconcile_abstained_row_is_not_comparable(pure):
     for match in rows(out, 'ambiguous'):
         assert status[match.id] == ('not-comparable', 'Ghidriff abstained: one-to-many')
     assert status[rows(out, 'modified')[0].id][0] == 'agreement'
-    assert [(m.older_address, m.newer_address) for m in report.secondary_only] == [(0x180001000, 0x180001080)]
+    # a record at the addresses of an abstained match belongs to it: it is not one the engine has alone
+    held = [(r.older_address, r.newer_address) for row in report.rows if row.status == 'not-comparable'
+            for r in row.secondary]
+    assert report.secondary_only == () and set(held) == {(0x180001000, 0x180001080)}
 
 
 def test_features_and_nway_abstain_on_the_rows(pure):

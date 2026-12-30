@@ -470,11 +470,14 @@ class Staleness:
     pairs: frozenset[int]  # from_ordinal of each adjacent pair whose project changed
     direct: bool
     reasons: tuple[str, ...]
+    chains: frozenset[str] = frozenset()  # ids of chains that are out of date by themselves, whatever their pairs say
 
     def chain_stale(self, chain: Chain, last: int) -> bool:
         """Whether a stale pair touches one of the chain's builds: its hops come from the pairs inside, and where it
         starts or stops, with the event or gap there, from the pair before and the pair after."""
         first, end = chain.nodes[0].ordinal, chain.nodes[-1].ordinal
+        if chain.chain_id in self.chains:
+            return True
         if any(first - 1 <= pair <= end for pair in self.pairs):
             return True
         return self.direct and first == 0 and end == last
@@ -486,6 +489,14 @@ def _read_the_same_before(path: Path, project: ComparisonProject) -> bool:
     order that is not known proves nothing."""
     matches, orientation, _ = _recorded_matches(path, project)
     return matches is None or (orientation == 'forward' and not entry_rule_differs(matches, project))
+
+
+def _revert_on_unchanged_hop(chain: Chain) -> bool:
+    """A `reverted` event at a build that an unchanged hop leads to. Only a version that counted a build without
+    stored code as a change wrote one, and there the code did not go back."""
+    first = chain.nodes[0].ordinal
+    return any(e.kind == 'reverted' and 0 < e.ordinal - first <= len(chain.edges)
+               and chain.edges[e.ordinal - first - 1].category == 'unchanged' for e in chain.events)
 
 
 def staleness(series: Series, series_path: Path, cancel: threading.Event | None = None) -> Staleness:
@@ -529,4 +540,8 @@ def staleness(series: Series, series_path: Path, cancel: threading.Event | None 
                 direct = True
             else:
                 stale.add(ref.from_ordinal)
-    return Staleness(frozenset(stale), direct, tuple(reasons))
+    wrong = frozenset(c.chain_id for c in series.chains if _revert_on_unchanged_hop(c))
+    if wrong:
+        reasons.append(f'series file: an older version wrote a wrong \'reverted\' event in {len(wrong)} chain(s); '
+                       'the hop it stands on is unchanged')
+    return Staleness(frozenset(stale), direct, tuple(reasons), wrong)

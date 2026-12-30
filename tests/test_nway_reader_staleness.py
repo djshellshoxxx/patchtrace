@@ -287,3 +287,23 @@ def test_a_cancelled_load_reads_no_further_raw_document(builds, tmp_path, capsys
     with pytest.raises(NwayError, match='PT-NWAY-CANCEL'):
         vm.load_view(path, DiskPairReader(), cancel)
     assert len(read) == 1
+
+
+def test_a_reverted_event_on_an_unchanged_hop_is_named_as_an_older_result(builds, tmp_path, capsys):  # noqa: F811
+    root = tmp_path / 's'
+    pair_1_2(root, builds, FORWARD, swapped=False)
+    path = series_of(root, builds, capsys)
+    document = json.loads(path.read_text(encoding='utf-8'))
+    chain = next(c for c in document['chains'] if c['edges'][-1]['category'] == 'unchanged')
+    assert not stale(path).reasons
+    # what the version that counted a build without stored code as a change wrote
+    chain['events'].append({'kind': 'reverted', 'ordinal': 2, 'detail': 'code text equals build 0'})
+    path.write_text(json.dumps(document), encoding='utf-8')
+    found = stale(path)
+    [reason] = found.reasons
+    assert 'older version' in reason and 'reverted' in reason
+    loaded = store.load(path)
+    assert [found.chain_stale(c, 2) for c in loaded.chains] == [c.chain_id == chain['chain_id'] for c in loaded.chains]
+    view = vm.load_view(path, DiskPairReader(), threading.Event())
+    assert [r.stale for r in view.rows] == [c.chain_id == chain['chain_id'] for c in loaded.chains]
+    assert create(capsys, builds[:3], root)[0] == 0 and not stale(path).reasons

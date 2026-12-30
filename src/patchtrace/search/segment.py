@@ -33,14 +33,28 @@ from patchtrace.search.limits import (
     SEGMENT_USER_VERSION,
     SearchLimits,
 )
-from patchtrace.search.normalize import sanitize_bounded, sanitize_text
+from patchtrace.search.normalize import (
+    COPY_BREAK,
+    code_copies,
+    sanitize_bounded,
+    sanitize_text,
+    shown_code,
+    shown_copy,
+    text_copies,
+)
+from patchtrace.search.query import RANK_TABLES, TABLE_COLUMNS
 
-BUILDER_VERSION = 2  # 2: a segment records which text was cut or not read (`gaps`)
+# 2: a segment records which text was cut or not read (`gaps`). 3: a word after a tab, a carriage return or a
+# written escape of one is indexed as a word. 4: and after any other control character. 5: other readings of a
+# text have a column of their own. 6: and so has the text as a result shows it; the text alone is ranked in a table
+# of its own
+BUILDER_VERSION = 6
 NORM_VERSION = 1
 CODE_CHARS = 2 * MIB  # decompiled body cap per function (section 7 'Index sources')
 SUBJECT_CHARS, DISPLAY_CHARS, EXTRA_CHARS, GAP_CHARS = 64, 200, 4096, 160
 SQLITE_MAGIC = b'SQLite format 3\x00'
-TABLE_SETS = {'name': ('fts_name', 'tri_name'), 'code': ('fts_code',), 'text': ('fts_text',)}
+TABLE_SETS = {'name': ('fts_name', 'tri_name'), 'code': ('fts_code', 'rank_code'),
+              'text': ('fts_text', 'rank_text')}
 _DDL = {
     'meta': 'CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID',
     'doc': ('CREATE TABLE doc(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, side TEXT, subject TEXT NOT NULL, '
@@ -50,11 +64,15 @@ _DDL = {
     'doc_value_sha': 'CREATE INDEX doc_value_sha ON doc(value_sha)',
     'fts_name': "CREATE VIRTUAL TABLE fts_name USING fts5(raw, words, tokenize='unicode61 remove_diacritics 2')",
     'tri_name': "CREATE VIRTUAL TABLE tri_name USING fts5(name, tokenize='trigram', detail=full)",
-    'fts_code': "CREATE VIRTUAL TABLE fts_code USING fts5(body, idents, tokenize='unicode61', detail=full)",
-    'fts_text': "CREATE VIRTUAL TABLE fts_text USING fts5(title, body, tokenize='unicode61', detail=full)",
+    'fts_code': ("CREATE VIRTUAL TABLE fts_code USING fts5(body, copies, shown, idents, "
+                 "tokenize='unicode61', detail=full)"),
+    'fts_text': ("CREATE VIRTUAL TABLE fts_text USING fts5(title, body, copies, shown, "
+                 "tokenize='unicode61', detail=full)"),
+    'rank_code': "CREATE VIRTUAL TABLE rank_code USING fts5(body, idents, content='', tokenize='unicode61')",
+    'rank_text': "CREATE VIRTUAL TABLE rank_text USING fts5(title, body, content='', tokenize='unicode61')",
 }
-_FTS_TABLES = ('fts_name', 'tri_name', 'fts_code', 'fts_text')
-_SHADOW = re.compile(r'^(?:fts_name|tri_name|fts_code|fts_text)_(?:data|idx|content|docsize|config)$')
+_FTS_TABLES = tuple(name for names in TABLE_SETS.values() for name in names)
+_SHADOW = re.compile(rf'^(?:{"|".join(_FTS_TABLES)})_(?:data|idx|content|docsize|config)$')
 _SCHEMA_TABLES = frozenset({'sqlite_master', 'sqlite_schema', 'sqlite_temp_master', 'sqlite_temp_schema'})
 _FUNCTIONS = frozenset({'match', 'bm25', 'snippet', 'highlight', 'count', 'char', 'instr', 'lower', 'length'})
 _SHA256 = re.compile(r'^[0-9a-f]{64}$')
@@ -157,11 +175,16 @@ def _clean(text: str, limit: int) -> str:
     return sanitize_text(text, limit, multiline=True)
 
 
-def _clean_field(text: str, limit: int) -> tuple[str, bool]:
-    """Text of a searchable field, and whether it was cut."""
+def _clean_field(text: str, limit: int, *, separators: bool = True) -> tuple[str, bool]:
+    """Text of a searchable field, and whether it was cut. `separators` is off where the field is compared as text
+    (names, signatures)."""
     if len(text) <= limit and _PLAIN_ASCII.fullmatch(text):
         return text, False
-    return sanitize_bounded(text, limit, multiline=True)
+    return sanitize_bounded(text, limit, multiline=True, separators=separators)
+
+
+def _copies(copies: Iterable[str]) -> tuple[str, bool]:
+    return COPY_BREAK.join(copies), False
 
 
 def _valid(doc: SegmentDoc) -> None:
@@ -183,26 +206,33 @@ def _rows(chunk: tuple[SegmentDoc, ...], first_id: int, sets: tuple[str, ...],
     def add(table: str, doc_id: int, *values: tuple[str, bool]) -> bool:
         if table not in rows:
             raise _source_error(f'a document carries text for {table}, which this segment does not have')
-        rows[table].append((doc_id, *(text for text, _cut in values)))
+        row = dict(zip(TABLE_COLUMNS[table], (text for text, _cut in values), strict=True))
+        rows[table].append((doc_id, *row.values()))
+        if table in RANK_TABLES:
+            ranked = RANK_TABLES[table]
+            rows[ranked].append((doc_id, *(row[column] for column in TABLE_COLUMNS[ranked])))
         return any(was_cut for _text, was_cut in values)
 
     for doc_id, doc in enumerate(chunk, first_id):
         _valid(doc)
-        extra, lost = _clean_field(doc.extra, EXTRA_CHARS)
+        extra, lost = _clean_field(doc.extra, EXTRA_CHARS, separators=False)
         lost = lost or doc.cut
         rows['doc'].append((doc_id, doc.kind, doc.side, _clean(doc.subject, SUBJECT_CHARS),
                             _clean(doc.display, DISPLAY_CHARS), extra, doc.ref, doc.rva, doc.flags,
                             doc.value_sha))
         if doc.name_raw is not None:
-            raw = _clean_field(doc.name_raw, field)
+            raw = _clean_field(doc.name_raw, field, separators=False)
             lost |= add('fts_name', doc_id, raw, _clean_field(doc.name_words, field))
             add('tri_name', doc_id, raw)
         if doc.code_body is not None:
-            lost |= add('fts_code', doc_id, _clean_field(doc.code_body, CODE_CHARS),
-                        _clean_field(doc.code_idents, field))
+            body = _clean_field(doc.code_body, CODE_CHARS)
+            lost |= add('fts_code', doc_id, body, _copies(code_copies(body[0])),
+                        _copies(shown_code(body[0])), _clean_field(doc.code_idents, field))
         if doc.text_title is not None:
-            lost |= add('fts_text', doc_id, _clean_field(doc.text_title, field),
-                        _clean_field(doc.text_body, field))
+            title, body = _clean_field(doc.text_title, field), _clean_field(doc.text_body, field)
+            lost |= add('fts_text', doc_id, title, body,
+                        _copies([*text_copies(title[0]), *text_copies(body[0])]),
+                        _copies([*shown_copy(title[0]), *shown_copy(body[0])]))
         cut += lost
     return rows, cut
 
@@ -230,11 +260,10 @@ def _create_schema(db: sqlite3.Connection, table_sets: tuple[str, ...]) -> None:
 def _insert(db: sqlite3.Connection, rows: dict[str, list]) -> None:
     db.executemany('INSERT INTO doc(id, kind, side, subject, display, extra, ref, rva, flags, value_sha) '
                    'VALUES (?,?,?,?,?,?,?,?,?,?)', rows['doc'])
-    columns = {'fts_name': 'raw, words', 'tri_name': 'name', 'fts_code': 'body, idents', 'fts_text': 'title, body'}
     for table, values in rows.items():
         if table != 'doc' and values:
             marks = ','.join('?' * (len(values[0]) - 1))
-            db.executemany(f'INSERT INTO {table}(rowid, {columns[table]}) VALUES (?,{marks})', values)
+            db.executemany(f'INSERT INTO {table}(rowid, {", ".join(TABLE_COLUMNS[table])}) VALUES (?,{marks})', values)
 
 
 def _write_meta(db: sqlite3.Connection, info: dict[str, str]) -> None:

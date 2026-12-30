@@ -558,9 +558,11 @@ class PilotConfig(_Strict):
 
 class PilotInputs(_Strict):
     """The `result_id` payload (s7), stored verbatim so the UI can name a changed input. Reviews, timestamps and
-    paths are never part of it. `advisory_gate_version` and `unified_manifest_sha256` are left out of every dump
-    when they are absent: results of builds that did not record them have ids and digests made without them.
-    A unified result id binds the inputs of that result; the manifest digest binds the rows the leads used."""
+    paths are never part of it. `advisory_gate_version`, `unified_manifest_sha256` and
+    `secondary_rules_version` are left out of every dump when they are absent: results of builds that did not
+    record them have ids and digests made without them. A unified result id binds the inputs of that result;
+    the manifest digest binds the rows the leads used. The rules version is recorded only with a secondary
+    set."""
     older_sha256: Sha256
     newer_sha256: Sha256
     orientation: Literal['older->newer'] = 'older->newer'
@@ -581,11 +583,12 @@ class PilotInputs(_Strict):
     config_digest: Sha256
     advisory_gate_version: int | None = Field(default=None, ge=1)
     unified_manifest_sha256: Sha256 | None = None
+    secondary_rules_version: int | None = Field(default=None, ge=1)
 
     @model_serializer(mode='wrap')
     def _as_recorded(self, dump):
         payload = dump(self)
-        for name in ('advisory_gate_version', 'unified_manifest_sha256'):
+        for name in ('advisory_gate_version', 'unified_manifest_sha256', 'secondary_rules_version'):
             if payload.get(name) is None:
                 payload.pop(name, None)
         return payload

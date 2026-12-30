@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from patchtrace.models import ComparisonProject, FunctionMatch, FunctionRecord
@@ -27,6 +28,7 @@ class PairIndex:
     matches: dict[str, FunctionMatch]
     functions: dict[str, tuple[FunctionMatch, FunctionRecord, str]]
     by_name: dict[tuple[str, str], FunctionMatch]  # (side, name) of names that belong to exactly one pairing
+    rva_of: Callable[[str, str], int | None] = lambda subject, side: None  # the indexed RVA of a function
 
     @classmethod
     def build(cls, project: ComparisonProject, run_id: str | None) -> PairIndex:
@@ -63,9 +65,17 @@ def excerpt_sha256(record: FunctionRecord) -> str:
     return hashlib.sha256((record.code or record.name).encode('utf-8', 'surrogatepass')).hexdigest()
 
 
-def function_ref(record: FunctionRecord, side: str) -> FunctionRef:
-    rva = _hex(record.address) if record.address_space == 'relative' else None
-    return FunctionRef(function_id=record.id[:64], name=record.name, side=side, rva=rva)
+def function_ref(record: FunctionRecord, side: str, rva_of: Callable[[str, str], int | None] | None = None
+                 ) -> FunctionRef:
+    """`rva_of` gives the RVA that the index holds for a function; without one a virtual address is shown as
+    recorded. No artifact is read here."""
+    value, rva, address = _hex(record.address), None, None
+    if value is not None and record.address_space == 'relative':
+        rva = value
+    elif value is not None and record.address_space == 'virtual':
+        rva = rva_of(record.id[:64], side) if rva_of else None
+        address = value if rva is None else None
+    return FunctionRef(function_id=record.id[:64], name=record.name, side=side, rva=rva, address=address)
 
 
 def function_locator(index: PairIndex, subject: str) -> Locator | None:
@@ -74,8 +84,9 @@ def function_locator(index: PairIndex, subject: str) -> Locator | None:
     if found is None or not _ID.match(subject):
         return None
     _, record, side = found
+    ref = function_ref(record, side, index.rva_of)
     return Locator(scheme='function', run_id=index.run_id if _ID.match(index.run_id or '') else None, side=side,
-                   function_id=subject, rva=function_ref(record, side).rva, excerpt_sha256=excerpt_sha256(record))
+                   function_id=subject, rva=ref.rva, address=ref.address, excerpt_sha256=excerpt_sha256(record))
 
 
 def validate_locator(index: PairIndex, locator: Locator) -> None:
@@ -89,11 +100,12 @@ def validate_locator(index: PairIndex, locator: Locator) -> None:
         raise SearchError('PT-SEARCH-LOCATOR', STALE_LOCATOR, recoverable=True)
 
 
-def expansion(match: FunctionMatch, rank: Attention | None, attention_note: str = '') -> PairExpansion:
+def expansion(match: FunctionMatch, rank: Attention | None, attention_note: str = '',
+              rva_of: Callable[[str, str], int | None] | None = None) -> PairExpansion:
     """Category, counterparts (split, merged and ambiguous ones are all listed, none picked), pairing quality and
     the attention ordinal. An absent rank is unknown, never zero."""
-    refs = tuple(function_ref(f, side) for side, records in (('older', match.older), ('newer', match.newer))
-                 for f in records)[:16]
+    refs = tuple(function_ref(f, side, rva_of) for side, records in (('older', match.older), ('newer', match.newer))
+                 for f in records[:16])[:16]
     limits = ()
     if rank is None and match.category != 'unchanged':
         limits = (attention_note or ATTENTION_UNAVAILABLE,)
@@ -104,6 +116,6 @@ def expansion(match: FunctionMatch, rank: Attention | None, attention_note: str 
 
 def rename_candidates(index: PairIndex) -> tuple[list[FunctionRef], list[FunctionRef]]:
     """Names of removed (older) and added (newer) functions, sorted: the inputs of the rename detective."""
-    older = [function_ref(f, 'older') for m in index.matches.values() if m.category == 'removed' for f in m.older]
-    newer = [function_ref(f, 'newer') for m in index.matches.values() if m.category == 'added' for f in m.newer]
+    older = [function_ref(f, 'older', index.rva_of) for m in index.matches.values() if m.category == 'removed' for f in m.older]
+    newer = [function_ref(f, 'newer', index.rva_of) for m in index.matches.values() if m.category == 'added' for f in m.newer]
     return sorted(older, key=lambda r: (r.name, r.function_id)), sorted(newer, key=lambda r: (r.name, r.function_id))

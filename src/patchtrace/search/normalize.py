@@ -8,11 +8,35 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 
 from patchtrace.search.errors import SearchError
 
 _INVISIBLE = frozenset({'Cc', 'Cf', 'Cs', 'Co', 'Cn', 'Zl', 'Zp'})
 _ESCAPES = {'\n': '\\n', '\t': '\\t', '\r': '\\r'}
+# In the full-text tables only, a control or format character is written as a run of control characters that hold its
+# code point. The tokenizer takes the run as a gap between words (`<tab>Show` would otherwise be the word `tShow`),
+# and `restore_separators` gets the escaped form back for display. Sanitised text holds no control characters, so the
+# run is unambiguous. A newline kept by `multiline` stays itself.
+_MARK = '\x1f'
+_DIGIT = 0x0e  # the hex digits 0..15 of a code point are the characters 0x0e..0x1d
+_MARKED = re.compile('\x1f([\x0e-\x1d]*)\x1f')
+_GAP = _MARK * 2  # a run without digits: a gap between words that a result does not show
+# An escape that is written as such in the text (FLOSS display values, string literals in decompiled code).
+_WRITTEN = re.compile(r'\\(?:[ntr]|x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})')
+# In a query: in any letter case, because `\netdriver` is typed for `\NetDriver` and the other way round. `\u000e0041`
+# is the eight-digit form: no result writes a character below U+0100 as `\uNNNN`.
+_TYPED = re.compile(r'\\(?i:(?-i:U)[0-9a-f]{8}|u00(?:0[1-9a-f]|10)[0-9a-f]{4}|[ntr]|x[0-9a-f]{2}|u[0-9a-f]{4})')
+_CUT = re.compile(r'\\(?:U[0-9a-f]{0,7}|(?i:x[0-9a-f]?|u[0-9a-f]{0,3}))$')  # the last one, typed in part
+_TYPED_CUT = re.compile(f'{_CUT.pattern}|{_TYPED.pattern}')
+_READ_ALL_WAYS = 4  # escapes in one word or phrase: 15 spellings
+_PATH_START = re.compile(r'[\W_]*\\([ntrNTR])[^\\]{1,3}\\*')
+_CODE = re.compile(r'\b(?i:x[0-9a-f]{2}|u[0-9a-f]{4}|u[0-9a-f]{8})\b')
+_ESCAPE_WORD = '\ue001'  # stands for the backslash of an escape in `shown_copy`; no other text holds this character
+# Between two copies of one text (`text_copies`, `shown_copy`): a token of a private-use character.
+# Indexed text and queries never hold one, so no phrase crosses it, and `hit_part` cuts a snippet there.
+COPY_BREAK = '\x1e\ue000\x1e'
+_BREAK = re.compile('[\x1e\ue000]+')
 _AUTO_NAME = re.compile(r'(?:thunk_)?(?:FUN|LAB|DAT|PTR|SUB|sub|loc|off|unk)_[0-9a-fA-F]{4,}')
 
 
@@ -37,8 +61,10 @@ def sanitize_text(value: str, limit: int, *, multiline: bool = False) -> str:
     return sanitize_bounded(value, limit, multiline=multiline)[0]
 
 
-def sanitize_bounded(value: str, limit: int, *, multiline: bool = False) -> tuple[str, bool]:
-    """`sanitize_text`, and whether the cap cut the text."""
+def sanitize_bounded(value: str, limit: int, *, multiline: bool = False,
+                     separators: bool = False) -> tuple[str, bool]:
+    """`sanitize_text`, and whether the cap cut the text. `separators` (index text) writes what would be escaped as
+    a word separator, see `restore_separators`; the cap counts the escaped form, so it cuts at the same place."""
     out: list[str] = []
     size = 0
     for char in value:
@@ -55,9 +81,114 @@ def sanitize_bounded(value: str, limit: int, *, multiline: bool = False) -> tupl
         if size + len(piece) > limit - 3:
             out.append('...')
             return ''.join(out), True
-        out.append(piece)
+        out.append(_mark(ord(char)) if separators and piece != char else piece)
         size += len(piece)
     return ''.join(out), False
+
+
+def _mark(code: int) -> str:
+    return _MARK + ''.join(chr(_DIGIT + int(digit, 16)) for digit in f'{code:x}') + _MARK
+
+
+def _unmark(match: re.Match[str]) -> str:
+    if not match[1]:
+        return ''
+    code = int(''.join(f'{ord(char) - _DIGIT:x}' for char in match[1]), 16)
+    return sanitize_text(chr(code), 16) if code <= 0x10FFFF else match[0]
+
+
+def restore_separators(text: str) -> str:
+    return _MARKED.sub(_unmark, text).replace(_ESCAPE_WORD, '\\')
+
+
+def _written_mark(match: re.Match[str]) -> str:
+    written = match[0]
+    code = ord({'n': '\n', 't': '\t', 'r': '\r'}[written[1]]) if len(written) == 2 else int(written[2:], 16)
+    # Only where the mark is restored to the same text: `\x41` is written out, not an escape of this index.
+    return _mark(code) if code <= 0x10FFFF and sanitize_text(chr(code), 16) == written else written
+
+
+def _as_words(text: str) -> str:
+    return _WRITTEN.sub(_written_mark, text) if '\\' in text else text
+
+
+def _by_line(text: str, readings: Callable[[str], list[str]]) -> list[str]:
+    """Copies of only the lines that a reading changes, marked as cut from more text: code is long."""
+    lines = text.split('\n') if '\\' in text else []
+    return [('…' if i else '') + copy.strip(' ') + ('…' if i < len(lines) - 1 else '')
+            for i, line in enumerate(lines) for copy in readings(line)]
+
+
+def text_copies(text: str) -> list[str]:
+    r'''A sanitised string or note with each written escape as a separator, where that differs, so that the word
+    after one is found. The copy stands beside the text, never in place of it: `C:\new` is a path.'''
+    copy = _as_words(text)
+    return [copy] if copy != text else []
+
+
+def code_copies(text: str) -> list[str]:
+    return _by_line(text, text_copies)
+
+
+def _as_shown(text: str) -> list[str]:
+    shown = restore_separators(text)
+    copy = _WRITTEN.sub(_escape_word, shown)
+    return [copy] if copy != shown else []
+
+
+def shown_copy(text: str) -> list[str]:
+    r'''A string or note as a result shows it, where that holds an escape, so that what is copied from a result is
+    found. Each escape is a word of its own that only `typed_as_shown` makes: `\nopen` does not hold `nopen`.'''
+    return _as_shown(text.replace('\n', '\\n'))
+
+
+def shown_code(text: str) -> list[str]:
+    """`shown_copy` for code, where a result shows a line break as a space: only the lines with an escape are
+    copied, unless the code holds a control character itself."""
+    return _as_shown(text) if _MARK in text else _by_line(text, _as_shown)
+
+
+def _escape_word(match: re.Match[str]) -> str:
+    return _GAP + _ESCAPE_WORD + match[0].removeprefix('\\') + _GAP
+
+
+def typed_as_shown(text: str, *, prefix: bool = False) -> list[str]:
+    r"""Query text for the column of `shown_copy`: every way to read it with one or more escapes. Empty when
+    it holds nothing that a result writes for a control character: an escape or, without any, the code alone
+    (`x1b`). In `Key:\tSystem\netdriver` the tab is an escape and `\n` begins a path part, so each may also be
+    plain text; with more than `_READ_ALL_WAYS` it is read as a result writes it. `prefix`: the last may be
+    typed in part."""
+    pattern = _CODE if '\\' not in text else _TYPED_CUT if prefix else _TYPED
+    count = len(pattern.findall(text))
+    if count > _READ_ALL_WAYS:
+        exact = _WRITTEN if '\\' in text else _CODE
+        starts = [text, _CUT.sub(_escape_word, text)] if prefix else [text]
+        return [t for t in dict.fromkeys(exact.sub(_escape_word, start) for start in starts) if t != text]
+    readings = []
+    for chosen in range((1 << count) - 1, 0, -1):
+        bits = iter([chosen >> i & 1 for i in range(count)])
+        readings.append(pattern.sub(lambda m, bits=bits: _escape_word(m) if next(bits) else m[0], text))
+    return readings
+
+
+def path_start_letter(text: str) -> str:
+    r"""The n, t or r of one short path part such as `\nt` or `..\temp\`, or ''. Typed without `*` it is not
+    completed after a shown `\n`, `\t` or `\r`: `\nt` would bring every text with a line break before a word
+    with t. With four characters after the letter hardly any word begins so: `\tExpo` is a shown text."""
+    part = _PATH_START.fullmatch(text)
+    return part[1].lower() if part else ''
+
+
+def only_whole(word: str) -> str:
+    """What to type where the last word of a query is not completed, see `path_start_letter`; else ''."""
+    letter = path_start_letter(word)
+    name = {'n': 'line break', 't': 'tab', 'r': 'carriage return'}.get(letter)
+    return f'in text where \\{letter} is shown for a real {name}, type "{word}*" to find longer words' if name else ''
+
+
+def hit_part(snippet: str) -> str:
+    '''The part of a raw snippet that comes from one copy: the first with the most highlights.'''
+    return max(_BREAK.split(snippet), key=lambda part: part.count('\x02'))
 
 
 def query_error(message: str) -> SearchError:

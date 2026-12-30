@@ -31,7 +31,8 @@ ENTRIES: dict[str, tuple[str, str, str, str, str]] = {
                      'Re-runs the search with the chosen kinds.', '', _NEEDS),
     'search.scope': ('Search everything indexed, or only changed functions and added or removed strings.',
                      'Focus on what differs between the builds.', 'Re-runs the search with the chosen scope.', '', _NEEDS),
-    'search.mode': ('How words are matched: automatic, whole words, exact name, prefix, substring or similar names.',
+    'search.mode': ('How words are matched: automatic, whole words, exact name, prefix, substring or similar names. '
+                    'Exact and substring look at names only.',
                     'Similar names suggests spellings; it never turns a suggestion into a result.',
                     'Re-runs the search with the chosen mode.', '', _NEEDS),
     'search.sort': ('Order of the leads: by relevance, by change, by name or by address.',

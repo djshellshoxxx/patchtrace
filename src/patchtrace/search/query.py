@@ -23,10 +23,14 @@ from patchtrace.search.contracts import (
     Term,
 )
 from patchtrace.search.limits import DEFAULT_LIMITS, SearchLimits
-from patchtrace.search.normalize import clean_query_text, fold, query_error
+from patchtrace.search.normalize import clean_query_text, fold, path_start_letter, query_error, typed_as_shown
 
-TABLE_COLUMNS = {'fts_name': ('raw', 'words'), 'tri_name': ('name',), 'fts_code': ('body', 'idents'),
-                 'fts_text': ('title', 'body')}
+TABLE_COLUMNS = {'fts_name': ('raw', 'words'), 'tri_name': ('name',),
+                 'fts_code': ('body', 'copies', 'shown', 'idents'), 'fts_text': ('title', 'body', 'copies', 'shown'),
+                 'rank_code': ('body', 'idents'), 'rank_text': ('title', 'body')}
+# bm25 counts the words of every column in the length of a text, also of one with weight 0. So the texts that have
+# other readings beside them are ranked in a table of their own, which holds the text alone.
+RANK_TABLES = {'fts_code': 'rank_code', 'fts_text': 'rank_text'}
 _FILTERS: dict[str, tuple[str, ...]] = {
     'kind': get_args(SearchKind), 'side': get_args(Side), 'in': get_args(InField),
     'scope': get_args(Scope), 'is': get_args(IsValue)}
@@ -42,6 +46,7 @@ _IDENTITY = (
 _HEX = re.compile(r'0[xX]([0-9a-fA-F]{1,16})')
 _BARE_HEX = re.compile(r'(?=[0-9a-fA-F]*[0-9])[0-9a-fA-F]{5,16}')
 _DECIMAL = re.compile(r'[0-9]{1,20}')
+_DIGITS_ADDRESS = re.compile(r'[0-9]{5,16}')  # no prefix, no letter: PatchTrace shows addresses like this
 
 
 def _searchable(text: str) -> bool:
@@ -87,15 +92,30 @@ def _alternates(token: str) -> tuple[str, ...]:
     value = _integer(token)
     if value is None or value < 16:
         return ()
-    return tuple(sorted({f'0x{value:x}', str(value)} - {token.casefold()}))
+    spellings = {f'0x{value:x}', str(value)}
+    if _DIGITS_ADDRESS.fullmatch(token):
+        spellings.add(f'0x{int(token, 16):x}')
+    return tuple(sorted(spellings - {token.casefold()}))
 
 
-def _identity(token: str) -> IdentityTerm | None:
+def _identity(token: str) -> tuple[IdentityTerm, ...]:
     for kind, pattern in _IDENTITY:
         if pattern.fullmatch(token):
             value = token.strip('{}').lower() if kind in ('sha256', 'guid', 'module') else token.upper()
-            return IdentityTerm(kind=kind, value=value)
-    return _address(token)
+            return (IdentityTerm(kind=kind, value=value),)
+    found = _address(token)
+    if found is None:
+        return ()
+    if _DIGITS_ADDRESS.fullmatch(token):
+        return found, IdentityTerm(kind='address', value=f'0x{int(token, 16):x}')
+    return (found,)
+
+
+def address_readings(token: str) -> str | None:
+    """What a word of digits only was looked up as, for `interpreted_as`; None for any other word."""
+    if not _DIGITS_ADDRESS.fullmatch(token):
+        return None
+    return f'{token} as address 0x{int(token, 16):x} (hex) or 0x{int(token):x} (decimal)'
 
 
 def _address(token: str) -> IdentityTerm | None:
@@ -153,9 +173,8 @@ def parse_query(text: str, *, mode: Mode = 'auto', limits: SearchLimits = DEFAUL
             body = _word(token[:-1] if star else token, 'a word')
             if star and len(body) < _MIN_PREFIX:
                 raise query_error(f'a prefix needs at least {_MIN_PREFIX} characters before *')
-            found = None if star else _identity(body)
-            if found:
-                identity[(found.kind, found.value)] = found
+            found = () if star else _identity(body)
+            identity.update({(term.kind, term.value): term for term in found})
             alt = () if star else _alternates(body)
             terms.append(Term(nfc=body, fold=fold(body), prefix=star, alt=alt))
             last_plain = not star and not found and not alt and len(body) >= _MIN_PREFIX
@@ -181,36 +200,53 @@ def _quoted(text: str) -> str:
     return '"' + text.replace('"', '""') + '"'
 
 
-def _term_expression(term: Term, *, folded: bool, prefix: bool) -> str:
-    base = _quoted(term.fold if folded else term.nfc) + (' *' if prefix else '')
-    if not term.alt:
+def _lookup(table: str, text: str, *, prefix: bool = False, typed_star: bool = False,
+            alt: tuple[str, ...] = (), excluded: bool = False) -> str:
+    """One word or phrase as an FTS5 expression over the columns it is compared with. The column `shown` writes
+    each escape as a word that only `typed_as_shown` makes; a short path part is completed there only when
+    the `*` was typed. `copies` reads the path `C:\\table` as `C:` and `able` too: that finds more, but it
+    excludes nothing."""
+    star = ' *' if prefix else ''
+    base = _quoted(text) + star
+    if alt:
+        base = '(' + ' OR '.join([base, *(_quoted(a) for a in alt)]) + ')'
+    if 'shown' not in TABLE_COLUMNS[table]:
         return base
-    return '(' + ' OR '.join([base, *(_quoted(alt) for alt in term.alt)]) + ')'
+    columns = [c for c in TABLE_COLUMNS[table] if c != 'shown' and not (excluded and c == 'copies')]
+    found = '{' + ' '.join(columns) + '} : ' + base
+    if not typed_star and path_start_letter(text):
+        prefix, star = False, ''
+    shown = ' OR '.join(_quoted(t) + star for t in typed_as_shown(text, prefix=prefix))
+    return f'({found} OR {{shown}} : ({shown}))' if shown else found
 
 
 def match_words(plan: QueryPlan, table: str, columns: tuple[str, ...] | None = None) -> str | None:
-    """FTS5 expression for a word table (`fts_name`, `fts_code`, `fts_text`); None without a positive part.
+    """FTS5 expression for a word table (all but `tri_name`); None without a positive part.
     Name tables match the NFKC-folded form, text tables the NFC form (compat folding is for names only)."""
     if table not in TABLE_COLUMNS or table == 'tri_name':
         raise ValueError(f'not a word table: {table!r}')
     folded = table == 'fts_name'
-    parts = [_term_expression(term, folded=folded, prefix=term.prefix or (plan.last_prefix and i == len(plan.terms) - 1))
+    parts = [_lookup(table, term.fold if folded else term.nfc, alt=term.alt, typed_star=term.prefix,
+                     prefix=term.prefix or (plan.last_prefix and i == len(plan.terms) - 1))
              for i, term in enumerate(plan.terms)]
-    parts += [_quoted(fold(p) if folded else p) for p in plan.phrases]
+    parts += [_lookup(table, fold(p) if folded else p) for p in plan.phrases]
     if not parts:
         return None
     expression = ' AND '.join(parts)  # juxtaposition cannot precede a parenthesised group
     if plan.excludes:
-        expression = f'({expression}) NOT ({" OR ".join(_quoted(fold(e) if folded else e) for e in plan.excludes)})'
+        excluded = [_lookup(table, fold(e) if folded else e, excluded=True) for e in plan.excludes]
+        expression = f'({expression}) NOT ({" OR ".join(excluded)})'
     return _restrict(expression, table, columns)
 
 
 def match_substring(plan: QueryPlan) -> str | None:
     """FTS5 expression for `tri_name` (literal substring phrases, >= 3 characters each); None when the plan has
-    a phrase, an alternate spelling or a fragment the trigram tokenizer cannot index."""
+    a phrase outside substring mode or a fragment the trigram tokenizer cannot index."""
     fragments = [term.fold for term in plan.terms]
+    if plan.mode == 'substring':  # asked for by name: a phrase is one literal fragment
+        fragments += [fold(p) for p in plan.phrases]
     excluded = [fold(e) for e in plan.excludes]
-    if not fragments or plan.phrases or any(len(f) < 3 for f in (*fragments, *excluded)):
+    if not fragments or (plan.phrases and plan.mode != 'substring') or any(len(f) < 3 for f in (*fragments, *excluded)):
         return None
     expression = ' AND '.join(_quoted(f) for f in fragments)
     if excluded:

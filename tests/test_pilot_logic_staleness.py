@@ -1,7 +1,7 @@
-"""A stored Leads result is out of date when its gate logic, or the unified result it used, moved on.
+"""A stored Leads result is out of date when its rules, or the unified result it used, moved on.
 
 Every result is computed by the production path over the authored sample project. A result of an earlier
-build is modelled by what such a build wrote: the same record without the gate version. Nothing is analyzed.
+build is modelled by what such a build wrote: the same record without the versions. Nothing is analyzed.
 """
 from __future__ import annotations
 
@@ -19,13 +19,19 @@ from unified_s0_fixtures import make_project
 from unified_wire_support import fake_backend, place_gzfs, place_pair
 
 from patchtrace import cli
-from patchtrace.enrichment.storage import EnrichmentStore
+from patchtrace.enrichment.identity import parse_address
+from patchtrace.enrichment.storage import EnrichmentStore, Guard
 from patchtrace.intelligence.storage import AdvisoryStore
 from patchtrace.kev import store as kev_store
 from patchtrace.pilot import collect, keys, read_model, review, store
 from patchtrace.pilot.service import localize
 from patchtrace.pilot.sources import advisory as advisory_source
+from patchtrace.pilot.sources.code import IDENTITY_OF_VERDICT
 from patchtrace.report2.adapters import collect_from_service
+from patchtrace.secondary import publish_secondary
+from patchtrace.secondary import reconcile as comparison
+from patchtrace.secondary.contracts import SecondaryMatch, SecondaryMatchSet
+from patchtrace.secondary.evidence import assess_reports
 from patchtrace.service import ProjectService
 from patchtrace.unified import compute
 from patchtrace.unified import store as unified_store
@@ -177,6 +183,125 @@ def test_a_changed_gate_needs_a_new_gate_version(service):
     assert (advisory_source.ADVISORY_GATE_VERSION, gates) == (1, {
         'listed': 'applies', 'dropped by a newer revision': 'unverified',
         'listed by another current document': 'applies', 'two current documents disagree': 'conflict'})
+
+
+# --- the rules that compare a second engine -----------------------------------------------------------------
+
+def pair_of(service, name='read_item'):
+    match = next(m for m in service.project.matches if m.older and m.newer and m.newer[0].name == name)
+    return match, parse_address(match.older[0].address), parse_address(match.newer[0].address)
+
+
+def engine_set(service, *pairs, engine='rz-diff'):
+    sides = {a.side: a.sha256 for a in service.project.artifacts}
+    certainty = ({'confidence_milli': 900, 'confidence_text': '0.9'} if engine == 'bindiff'
+                 else {'confidence_milli': None, 'confidence_text': None})
+    rows = tuple(SecondaryMatch(
+        engine=engine, engine_version='0.9.1', older_address=older, newer_address=newer, older_name=None,
+        newer_name=None, similarity_milli=0, similarity_text='0.0', **certainty, flags=(),
+        algorithm='levenshtein-bytes') for older, newer in pairs)
+    return SecondaryMatchSet(engine=engine, engine_version='0.9.1', older_sha256=sides['older'],
+                             newer_sha256=sides['newer'], file_sha256='1' * 64, matches=rows, limitations=())
+
+
+@pytest.fixture
+def second_engine(service):
+    """The sample with a stored rz-diff result that lists both sides of `read_item` as unmatched."""
+    _, older, newer = pair_of(service)
+    found = engine_set(service, (older, None), (None, newer), (0x10, 0x10))
+    run = store.completed_run(service.project)
+    guard = Guard(service.project.id, run.id, run.raw_sha256, found.file_sha256)
+    publish_secondary(EnrichmentStore(service.store), guard, guard, service.project.revision, found)
+    return service
+
+
+def prepare_before_the_rules_were_recorded(service):
+    enrichment = EnrichmentStore(service.store)
+    collected = collect.collect(service, enrichment, cancel=threading.Event())
+    collected.pairing.secondary_rules_version = None
+    assessment = localize(collected, CONFIG, threading.Event())
+    store.publish(enrichment, assessment, CONFIG,
+                  current=store.current_guard(service.project, assessment.result_id))
+    return assessment
+
+
+@ROUTES
+def test_leads_of_earlier_comparison_rules_are_stale_until_they_are_prepared_again(second_engine, route):
+    old = prepare_before_the_rules_were_recorded(second_engine)
+    assert old.inputs.secondary_set_ids and old.inputs.secondary_rules_version is None
+    assert b'secondary_rules_version' not in keys.canonical_bytes(old)  # id and bytes were made without it
+    files = sidecar_bytes(second_engine)
+    after = loaded(second_engine, route)
+    assert (after.state, after.changed) == ('stale', ('secondary_rules_version',))
+    assert after.assessment == old and after.assessment.leads and sidecar_bytes(second_engine) == files
+    new = prepare(second_engine)
+    assert new.inputs.secondary_rules_version == comparison.RECONCILE_VERSION
+    assert keys.changed_inputs(old.inputs, new.inputs) == ('secondary_rules_version',)
+    now = loaded(second_engine, route)
+    assert (now.state, now.changed, now.assessment.result_id) == ('current', (), new.result_id)
+    assert new.result_id != old.result_id  # one id never covers two results
+    assert files.items() <= sidecar_bytes(second_engine).items()
+
+
+@ROUTES
+def test_newer_comparison_rules_make_a_recorded_version_stale(second_engine, route, monkeypatch):
+    prepare(second_engine)
+    assert loaded(second_engine, route).state == 'current'
+    from patchtrace.pilot import current_inputs
+    monkeypatch.setattr(current_inputs, 'RECONCILE_VERSION', comparison.RECONCILE_VERSION + 1)
+    after = loaded(second_engine, route)
+    assert (after.state, after.changed) == ('stale', ('secondary_rules_version',))
+
+
+@ROUTES
+def test_leads_that_used_no_second_engine_claim_nothing_about_its_rules(service, route, monkeypatch):
+    assessment = prepare(service)
+    assert assessment.inputs.secondary_set_ids == ()
+    assert b'secondary_rules_version' not in keys.canonical_bytes(assessment)
+    from patchtrace.pilot import current_inputs
+    monkeypatch.setattr(current_inputs, 'RECONCILE_VERSION', comparison.RECONCILE_VERSION + 1)
+    assert loaded(service, route).state == 'current'
+
+
+def test_the_command_line_and_the_report_name_the_changed_comparison_rules(second_engine, capsys):
+    old = prepare_before_the_rules_were_recorded(second_engine)
+    lead = next(x for x in old.leads if x.cve == CVE)
+    sections = collect_from_service(second_engine)
+    assert sections.leads is None
+    assert any('stored pilot result is stale' in u and 'the second-engine comparison rules' in u
+               for u in sections.unknowns)
+    root = str(second_engine.root)
+    second_engine.close()
+    assert cli.main(['pilot', 'why', root, '--json', '--candidate', lead.candidate_key, '--cve', CVE]) == 0
+    warning, = json.loads(capsys.readouterr().out)['warnings']
+    assert '(the second-engine comparison rules changed)' in warning
+    assert read_model.changed_words(('secondary_rules_version',)) == 'the second-engine comparison rules'
+
+
+def test_changed_comparison_rules_need_a_new_version(service):
+    """The identity that a few authored engine results give, pinned to the version they were released with.
+    When one changes on purpose, raise RECONCILE_VERSION so that leads of the older rules read as stale."""
+    match, older, newer = pair_of(service)
+
+    def identity(*pairs, also=()):
+        sets = [engine_set(service, *pairs)]
+        if also:
+            sets.append(engine_set(service, *also, engine='bindiff'))
+        verdict, = assess_reports(tuple(comparison.reconcile([match], s) for s in sets)).rows
+        return IDENTITY_OF_VERDICT[verdict.verdict]
+
+    same, other = (older, newer), (older, newer + 0x40)
+    assert (comparison.RECONCILE_VERSION, {
+        'the same pair': identity(same), 'another pair': identity(other), 'both': identity(same, other),
+        'no record': identity((0x10, 0x10)), 'listed as unmatched': identity((older, None), (None, newer)),
+        'unmatched, and the same pair': identity((older, None), same),
+        'unmatched, and the other engine agrees': identity((older, None), also=(same,)),
+        'the engines disagree': identity(same, also=(other,)),
+    }) == (2, {
+        'the same pair': 'corroborated', 'another pair': 'contested', 'both': 'contested',
+        'no record': 'unassessed', 'listed as unmatched': 'unassessed',
+        'unmatched, and the same pair': 'corroborated',
+        'unmatched, and the other engine agrees': 'corroborated', 'the engines disagree': 'contested'})
 
 
 # --- the unified result ------------------------------------------------------------------------------------

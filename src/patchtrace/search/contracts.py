@@ -27,7 +27,7 @@ InField = Literal['name', 'code', 'signature', 'text']
 IsValue = Literal['modified', 'added', 'removed', 'unchanged']
 IdentityKind = Literal['cve', 'kb', 'cwe', 'address', 'sha256', 'guid', 'module']
 ReasonCode = Literal['exact-id', 'name-words', 'name-prefix', 'name-substring', 'text-words', 'code-words', 'typo',
-                     'delta', 'corroborated']
+                     'delta', 'corroborated', 'browse']
 LocatorScheme = Literal['function', 'string', 'import', 'export', 'pe-field', 'capability', 'rule', 'advisory',
                         'cve', 'note', 'finding']
 PresenceState = Literal['present', 'absent', 'unknown']
@@ -38,6 +38,7 @@ MatchCategory = Literal['modified', 'added', 'removed', 'unmatched', 'ambiguous'
 Review = Literal['unreviewed', 'accepted', 'rejected', 'needs-review']
 
 _L = DEFAULT_LIMITS
+NOT_SEARCHED = 'Not searched: '  # starts a warning that names text the mode did not run the query over
 _Sha256 = Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
 _Digest16 = Annotated[str, Field(pattern=r'^[0-9a-f]{16}$')]
 _Utc = Annotated[str, Field(pattern=r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(\+00:00|Z)$')]
@@ -59,7 +60,7 @@ class Term(_Strict):
     nfc: str = Field(min_length=1, max_length=_L.query_chars)
     fold: str = Field(min_length=1, max_length=18 * _L.query_chars)  # NFKC expands one character to at most 18
     prefix: bool = False  # explicit `word*`
-    alt: tuple[str, ...] = Field(default=(), max_length=2)  # `0x..` and decimal spellings of an integer >= 16
+    alt: tuple[str, ...] = Field(default=(), max_length=3)  # `0x..` and decimal spellings of an integer >= 16
 
 
 class IdentityTerm(_Strict):
@@ -84,7 +85,7 @@ class QueryPlan(_Strict):
     is_: tuple[IsValue, ...] = ()
     in_: tuple[InField, ...] = ()
     mode: Mode = 'auto'
-    identity: tuple[IdentityTerm, ...] = Field(default=(), max_length=_L.query_terms)
+    identity: tuple[IdentityTerm, ...] = Field(default=(), max_length=2 * _L.query_terms)  # two address readings
 
     def canonical(self) -> str:
         return json.dumps(self.model_dump(mode='json'), sort_keys=True, separators=(',', ':'), ensure_ascii=False)
@@ -116,6 +117,7 @@ class Locator(_Strict):
     side: Side | None = None
     function_id: _Id | None = None
     rva: _Count | None = None
+    address: _Count | None = None  # the recorded virtual address, when no image base gives an rva
     file_offset: _Count | None = None
     line_start: _Count | None = None
     line_end: _Count | None = None
@@ -166,6 +168,7 @@ class FunctionRef(_Strict):
     name: _sanitized(200)
     side: Side
     rva: _Count | None = None
+    address: _Count | None = None  # the recorded virtual address, when no image base gives an rva
 
 
 class Attention(_Strict):
@@ -255,7 +258,7 @@ class SearchResult(_Strict):
     total: _Count | None = None
     total_capped: bool = False
     cursor: str | None = Field(default=None, max_length=512)
-    interpreted_as: _sanitized(300) = ''
+    interpreted_as: _sanitized(2000) = ''  # longer than any text that a query can make: nothing of it is cut
     suggestions: tuple[NameSuggestion, ...] = Field(default=(), max_length=_L.suggestions)
     counterpart_hints: tuple[CounterpartHint, ...] = Field(default=(), max_length=_L.page_max)
     warnings: tuple[_sanitized(200), ...] = Field(default=(), max_length=16)

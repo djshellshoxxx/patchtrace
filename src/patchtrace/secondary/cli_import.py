@@ -55,10 +55,21 @@ def dispatch(args, cancel) -> int:
             from .store import select_current
             pair = (sides['older'].sha256, sides['newer'].sha256) if {'older', 'newer'} <= sides.keys() else None
             chosen, superseded = select_current(load_secondary(store), pair)
-            sets = [m for _, m in chosen]
+            sets, other = [], []
+            for entry, match_set in chosen:
+                found = (match_set.older_sha256, match_set.newer_sha256)
+                if pair is None or found == pair:
+                    sets.append(match_set)
+                    continue
+                reason = 'reversed pair' if found == pair[::-1] else 'another file pair'
+                other.append(f'{match_set.engine}: entry {entry.id} left out, stored for '
+                             f'{"the " if reason == "reversed pair" else ""}{reason}; '
+                             'run or import this engine again')
+            superseded = [*superseded, *other]
             if not sets:
                 _emit(args, 'secondary reconcile', 'complete', {'reports': []}, superseded,
-                      'No usable secondary match sets stored.')
+                      'The stored secondary match sets belong to another file pair; nothing was compared.'
+                      if other else 'No usable secondary match sets stored.')
                 return NO_RESULTS
             reports = [reconcile(project.matches, m) for m in sets]
             from .evidence import assess_reports

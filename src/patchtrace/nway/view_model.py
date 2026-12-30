@@ -210,7 +210,7 @@ def load_view(series_path: Path, reader: PairReader, cancel: threading.Event) ->
     unknown = tuple(r for r in staleness.reasons if direct_locked and r.startswith(direct_prefix))
     effective = series_store.Staleness(staleness.pairs - locked, staleness.direct and not direct_locked, tuple(
         r for r in staleness.reasons
-        if r not in unknown and not any(r.startswith(f'pair {i}→{i + 1}:') for i in locked)))
+        if r not in unknown and not any(r.startswith(f'pair {i}→{i + 1}:') for i in locked)), staleness.chains)
     entries = {i: ({e.match_id: e for e in s.ranking.entries} if s.ranking is not None else {})
                for i, s in snapshots.items()}
     totals = {i: (len(s.ranking.entries) if s.ranking is not None else 0) for i, s in snapshots.items()}
