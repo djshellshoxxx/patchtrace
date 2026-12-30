@@ -19,12 +19,12 @@ from ...artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
 from ...pe_overview import inspect_pe
 from ...pe_overview import tables as pe_image
 from ..limits import UnifiedError
+from .lsda import ExceptionTables
 
 RUNTIME_FUNCTION_SIZE = 12
 MAX_RUNTIME_FUNCTIONS = 1_000_000
 MAX_RELOCATIONS = 4_000_000
 MAX_EH_BYTES = 4096
-MAX_LSDA_BYTES = 64 * 1024
 MAX_SCOPES = 64
 MAX_CHAIN_HOPS = 16
 MAX_OUTWARD_CALLS = 64        # calls and jumps out of a function that are stored for its uncovered code
@@ -189,6 +189,7 @@ class PeTables:
     eh_loader: Callable[[Primary], str | None] | None = None
     code_loader: Callable[[int, int], bytes | None] | None = None      # (rva, length) -> the bytes of the file
     slot_loader: Callable[[], Mapping[int, str]] | None = None      # RVA of an import slot -> `<dll>!<name>`
+    pad_loader: Callable[[Primary], Sequence[int]] | None = None    # the landing pads of a GCC/LLVM function
     _slots: Mapping[int, str] | None = field(default=None, init=False, repr=False)
     _starts: list[int] = field(default_factory=list, init=False, repr=False)
 
@@ -273,7 +274,7 @@ class PeTables:
             places.update(struct.pack('<q', low - entry))
             for start, stop in _gaps([(0, len(data))], [(offset, offset + 4) for offset in entries]):
                 code, rva = data[start:stop], low + start               # no instruction reaches into a table
-                for offset, name in _slot_references(code, rva, self._import_slots()):
+                for offset, name in _slot_references(code, rva, self.import_slots()):
                     imports.update(f'{number} {start + offset} {name!a}\n'.encode())
                     has_imports = True
                 found = None if calls is None else self._outward_calls(code, rva, wanted)
@@ -313,7 +314,7 @@ class PeTables:
         if self._absolute_in(data) or 'reloc-unreadable' in self.warnings or any(
                 _any_in(relocs, low - 7, low + len(data)) for relocs in (self.relocs, self.other_relocs)):
             return True
-        slots = self._import_slots()
+        slots = self.import_slots()
         for match in _RIP_FIELD.finditer(data):
             target = low + match.start() + 5 + struct.unpack('<i', match[1])[0]
             # An immediate of up to 4 bytes can follow the displacement and moves the real target up.
@@ -336,7 +337,7 @@ class PeTables:
                 return True
         return False
 
-    def _import_slots(self) -> Mapping[int, str]:
+    def import_slots(self) -> Mapping[int, str]:
         if self._slots is None:
             self._slots = self.slot_loader() if self.slot_loader is not None else {}
         return self._slots
@@ -380,6 +381,11 @@ class _Rva:
         except ArtifactBytesError:
             return None
         return data if len(data) == length else None
+
+    def read_prefix(self, rva: int, length: int) -> bytes:
+        """As many of the bytes as one section holds in the file, none when the first one is missing."""
+        found = self.map.backed_prefix(rva, length)
+        return (self.read(rva, found[1]) or b'') if found else b''
 
 
 def _parse_sections(overview) -> tuple[Section, ...]:
@@ -470,9 +476,28 @@ def _resolve_chains(rva_reader: _Rva, entries: list[tuple[int, int, int]], table
         primary.chunks.append((by_begin[begin][0], by_begin[begin][1]))
 
 
-def _eh_signature(rva_reader: _Rva, primary: Primary, ends: Sequence[int] = ()) -> str | None:
-    """Normalised UNWIND_INFO of a primary entry (03 s12.6); scope begin/end/target are function-relative. `ends`
-    are the sorted RVAs at which handler data must stop: the unwind records and the ends of the sections."""
+def _handler_field(unwind: int, codes: int) -> int:
+    """RVA of the handler address behind `codes` unwind codes. The data of the handler follow it."""
+    return unwind + 4 + ((codes + 1) & ~1) * 2
+
+
+def _exception_data(rva_reader: _Rva, primary: Primary) -> int | None:
+    """RVA of the exception table of GCC or LLVM, whose first byte says: no base for its landing pads."""
+    header = _unwind_header(rva_reader, primary.unwind)
+    if header is None or not header[1] & (UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER):
+        return None
+    rva = _handler_field(primary.unwind, header[3]) + 4
+    return rva if rva_reader.read(rva, 1) == b'\xff' else None
+
+
+def _landing_pads(rva_reader: _Rva, primary: Primary, exceptions: ExceptionTables) -> tuple[int, ...]:
+    rva = _exception_data(rva_reader, primary)
+    table = None if rva is None else exceptions.at(rva)
+    return table.pads if table else ()
+
+
+def _eh_signature(rva_reader: _Rva, primary: Primary, exceptions: ExceptionTables) -> str | None:
+    """Normalised UNWIND_INFO of a primary entry (03 s12.6); scope begin/end/target are function-relative."""
     header = _unwind_header(rva_reader, primary.unwind)
     if header is None:
         return EH_UNAVAILABLE
@@ -482,7 +507,7 @@ def _eh_signature(rva_reader: _Rva, primary: Primary, ends: Sequence[int] = ()) 
         return EH_UNAVAILABLE
     document: dict = {'v': 1, 'ver': version, 'fl': flags, 'prolog': prolog, 'frame': [frame & 15, frame >> 4],
                       'codes': codes_bytes.hex(), 'handler': None, 'hlen': None, 'scopes': None}
-    tail = primary.unwind + 4 + ((codes + 1) & ~1) * 2
+    tail = _handler_field(primary.unwind, codes)
     if flags & (UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER):
         handler = rva_reader.read(tail, 4)
         if handler is None:
@@ -506,15 +531,11 @@ def _eh_signature(rva_reader: _Rva, primary: Primary, ends: Sequence[int] = ()) 
                     document['scopes'] = [[begin - primary.begin, end - primary.begin, filt,
                                            target - primary.begin if target else 0]
                                           for begin, end, filt, target in struct.iter_unpack('<IIII', table)]
-        if document['scopes'] is None and rva_reader.read(tail + 4, 1) == b'\xff':
-            # An exception table of GCC or LLVM (no base for its landing pads). Its call-site table says which code
-            # of the function leads to which landing pad. It is compared as a whole, never read.
-            index = bisect_right(ends, tail + 4)
-            length = ends[index] - tail - 4 if index < len(ends) else 0
-            table = rva_reader.read(tail + 4, length) if 0 < length <= MAX_LSDA_BYTES else None
+        if document['scopes'] is None and _exception_data(rva_reader, primary) is not None:
+            table = exceptions.at(tail + 4)
             if table is None:
                 return EH_UNAVAILABLE
-            document['lsda'] = hashlib.sha256(table).hexdigest()[:32]
+            document['lsda'], document['types'] = table.digest, table.types
     text = json.dumps(document, sort_keys=True, separators=(',', ':'))
     return text if len(text) <= MAX_EH_BYTES else EH_UNAVAILABLE
 
@@ -592,8 +613,11 @@ def read_pe_tables(reader: VerifiedArtifactReader) -> PeTables:
     if entries:
         _resolve_chains(rva_reader, entries, tables)
         ends = sorted({unwind for _begin, _end, unwind in entries} | {section.end for section in sections})
-        tables.eh_loader = lambda primary: _eh_signature(rva_reader, primary, ends)
         tables.code_loader = rva_reader.read
         tables.slot_loader = lambda: _import_slots(reader, overview)
+        exceptions = ExceptionTables(rva_reader.read, rva_reader.read_prefix, overview.image_base, ends,
+                                     tables.import_slots)
+        tables.eh_loader = lambda primary: _eh_signature(rva_reader, primary, exceptions)
+        tables.pad_loader = lambda primary: _landing_pads(rva_reader, primary, exceptions)
     _read_relocations(rva_reader, overview.directory('BaseReloc'), overview.size_of_image, tables)
     return tables

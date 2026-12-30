@@ -4,11 +4,12 @@ SEH scope tables and other `.pdata` unwind data are invisible to bytes and to th
 proof needs EH-EQ: both functions without unwind data, or equal normalised UNWIND_INFO (version, flags, prolog size,
 frame register and offset, unwind codes), the same handler (mapped, or the same import) and the same handler-data
 length; `__C_specific_handler` scope records equal after the function start was subtracted (done by the PE tables) and
-the filters were mapped; the bytes of a GCC/LLVM exception table equal. The data of any other handler (the FuncInfo of
-`__CxxFrameHandler3`) are not compared. States: `absent`, `equal`, `differs`, `unavailable` (a truncated or unreadable
-signature, another GCC/LLVM table, or a handler that cannot be mapped: never `equal` by absence of evidence). EH-EQ
-says nothing about the handler blocks themselves: `uncovered_state` compares the code of the .pdata range that is no
-part of the analysed body.
+the filters were mapped; a GCC/LLVM exception table equal, and its type entries naming the same types. The
+data of any other handler (the FuncInfo of `__CxxFrameHandler3`) are not compared. States: `absent`, `equal`,
+`differs`, `unavailable` (a truncated or unreadable signature, another GCC/LLVM table, a type entry of which
+nothing shows what it names, or a handler that cannot be mapped: never `equal` by absence of evidence). EH-EQ
+says nothing about the handler blocks themselves: `uncovered_state` compares the code of the .pdata range that
+is no part of the analysed body.
 """
 from __future__ import annotations
 
@@ -29,6 +30,10 @@ def _parse(text: str) -> dict | None:
     except ValueError:
         return None
     return document if isinstance(document, dict) and document.get('v') == 1 else None
+
+
+def _corrupt() -> UnifiedError:
+    return UnifiedError('PT-UNIFIED-STORE', 'The IR database holds a malformed row', reason='ir-corrupt')
 
 
 class _Uncovered(NamedTuple):
@@ -52,7 +57,7 @@ def _uncovered(text: str | None) -> _Uncovered:
             and all(value is None or isinstance(value, str) for value in (found[1], raw, imports, at))
             and (calls is None or isinstance(calls, list) and all(
                 isinstance(call, list) and [type(value) for value in call] == [int, int] for call in calls))):
-        raise UnifiedError('PT-UNIFIED-STORE', 'The IR database holds a malformed row', reason='ir-corrupt')
+        raise _corrupt()
     return _Uncovered(found[0], found[1], raw, imports, at,
                       None if calls is None else tuple((offset, target) for offset, target in calls))
 
@@ -120,6 +125,26 @@ def _scopes_state(old: FnView, new: FnView, scopes_old: list, scopes_new: list, 
     return verdict
 
 
+def _catch_types(document: dict) -> list[str]:
+    """What the type entries of the exception table name (03 s12.6), `?` for one that names nothing known."""
+    found = document.get('types', ['?'] if 'lsda' in document else [])
+    if not (isinstance(found, list) and all(isinstance(item, str) for item in found)):
+        raise _corrupt()
+    return found
+
+
+def _exception_table_state(old: dict, new: dict, identical: bool) -> str | None:
+    """None = equal, else 'differs' or 'unavailable'. Another table is no proof of a change by itself. With an
+    equal one another type is, unless one build imports the type and the other one holds it: that can be the
+    same type."""
+    a, b = _catch_types(old), _catch_types(new)
+    if old.get('lsda') != new.get('lsda') or len(a) != len(b):
+        return 'unavailable'
+    if any(x != y and '?' not in x + y and {x[:1], y[:1]} != {'i', 't'} for x, y in zip(a, b, strict=True)):
+        return 'differs'
+    return None if a == b and (identical or '?' not in ''.join(a)) else 'unavailable'
+
+
 def eh_state(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None = None, *,
              unreadable: bool = False) -> str:
     """`equal` | `differs` | `absent` | `unavailable` for the pair."""
@@ -135,8 +160,9 @@ def eh_state(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None =
     for key in ('ver', 'fl', 'prolog', 'frame', 'codes', 'hlen'):
         if doc_old.get(key) != doc_new.get(key):
             return 'differs'
-    # The type entries of a GCC exception table move with the data: other bytes are no proof of another table.
-    pending = None if doc_old.get('lsda') == doc_new.get('lsda') else 'unavailable'
+    pending = _exception_table_state(doc_old, doc_new, targets.identical)
+    if pending == 'differs':
+        return 'differs'
     handler_old, handler_new = doc_old.get('handler'), doc_new.get('handler')
     if (handler_old is None) != (handler_new is None):
         return 'differs'

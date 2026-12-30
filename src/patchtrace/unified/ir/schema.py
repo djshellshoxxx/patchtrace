@@ -29,7 +29,7 @@ NORM_VERSION = 'norm/1'
 #    are the imports whose slots that code refers to, where in the function it lies and what it calls.
 # 7 (2026-12-30): jumps with an 8-bit displacement count among what that code calls. Nothing is stored about its
 #    calls when it may hold an absolute address, found by value and by relocations of any type, or an RVA added to a
-#    register. The `eh` document holds the digest of a GCC/LLVM exception table.
+#    register. The `eh` document holds the digest of a GCC/LLVM exception table and what its types name.
 INGEST_REVISION = 7
 INS_VERSION = 'ins/1'
 DB_NAME = 'ir.sqlite3'

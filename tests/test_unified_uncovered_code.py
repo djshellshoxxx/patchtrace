@@ -440,9 +440,12 @@ def test_a_relocation_of_any_type_in_the_bytes_is_an_absolute_address(tmp_path, 
         assert read_pe_tables(reader).uncovered(TEXT, [(TEXT, 6)]).calls == ([] if known else None)
 
 
+NARROW_TRY = 'ff0019010c000a00000a061601101a0000010000' + '00' * 8      # the last 8 bytes: `catch (...)`
+WIDE_TRY = 'ff00150108040c1601101a0000010000' + '00' * 8
+
+
 @pytest.mark.parametrize(('before', 'after', 'eh'), [
-    ('ff0019010c000a00000a061601101a00', 'ff0019010c000a00000a061601101a00', 'equal'),
-    ('ff0019010c000a00000a061601101a00', 'ff00150108040c1601101a0000010000', 'unavailable'),
+    (NARROW_TRY, NARROW_TRY, 'equal'), (NARROW_TRY, WIDE_TRY, 'unavailable'),
     ('30000000', '30000000', 'equal')], ids=['same', 'wider-try', 'stack-cookie'])
 def test_the_exception_table_of_a_gcc_handler_must_be_equal(tmp_path, before, after, eh):
     """`safe(); try { risky(); } catch (...) { return -5; }` and `try { safe(); risky(); } ..` have the same code
@@ -457,7 +460,8 @@ def test_the_exception_table_of_a_gcc_handler_must_be_equal(tmp_path, before, af
 
 def test_an_exception_table_ends_where_the_next_unwind_record_begins(tmp_path):
     """What lies behind the table belongs to another function. A table that cannot be read whole is never equal."""
-    from patchtrace.unified.ir.pe_tables import EH_UNAVAILABLE, MAX_LSDA_BYTES
+    from patchtrace.unified.ir.lsda import MAX_LSDA_BYTES
+    from patchtrace.unified.ir.pe_tables import EH_UNAVAILABLE
     records, tables = 0x3000, 0x2000
     def signature(data, second=records + 0x20, size=None):
         path = tmp_path / 'x.dll'
