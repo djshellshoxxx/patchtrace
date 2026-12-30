@@ -901,6 +901,31 @@ class TargetMap:
         fid = self._function(side, rva)
         return None if fid is None else (self.older if side == 'older' else self.newer).functions.import_key[fid]
 
+    def function_name(self, side: str, rva: int) -> str | None:
+        """The real symbol of a function (imported or user defined), never a default `FUN_` label."""
+        fid = self._function(side, rva)
+        table = (self.older if side == 'older' else self.newer).functions
+        real = schema.NAME_SRC_CODES['IMPORTED'], schema.NAME_SRC_CODES['USER_DEFINED']
+        if fid is None or table.get('name_src', fid) not in real:
+            return None
+        return table.name[fid]
+
+    def target_name(self, side: str, cls: str, value: int | str | None) -> str | None:
+        """The import key or the real symbol of a function (`cls` `fn`); a datum has no name in the IR."""
+        if cls != 'fn' or not isinstance(value, int):
+            return value if isinstance(value, str) else None
+        return self.import_key(side, value) or self.function_name(side, value)
+
+    def counterpart(self, side: str, cls: str, value: int | str | None) -> int | None:
+        """The address that a function (`fn`) or a datum (`data`) has in the other build, None when it is not known."""
+        if not isinstance(value, int):
+            return None
+        if cls == 'data':
+            return self._consensus(side[0], 'data', value)
+        other = (self.pair_old if side == 'older' else self.pair_new).get(value)
+        pair = (value, other) if side == 'older' else (other, value)
+        return None if other is None or self._no_rival(pair) else other
+
     def thunk_target(self, side: str, rva: int) -> int | None:
         fid = self._function(side, rva)
         if fid is None:

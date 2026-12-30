@@ -24,7 +24,16 @@ from .datamap import MAPPED, Section, TargetMap, Voter
 from .eh import eh_state, uncovered_state
 from .fnview import FnView, load_view
 from .layout import compare_cfg, positional_cfg_equal
-from .operands import CallTarget, Consistency, DeltaInfo, operand_deltas, short
+from .operands import (
+    CallTarget,
+    Consistency,
+    DeltaInfo,
+    operand_deltas,
+    short,
+    string_notes,
+    target_notes,
+    with_note,
+)
 from .trace import trace_arg_only
 
 CHANNELS_IR = ('C0', 'C1', 'C2', 'C3', 'C4', 'C5')
@@ -155,11 +164,11 @@ def _text_of(target: CallTarget) -> str:
 
 
 def _call_deltas(old: FnView, new: FnView, only_old: Sequence[CallTarget], only_new: Sequence[CallTarget],
-                 explained: Counter) -> list[tuple[Delta, DeltaInfo]]:
+                 explained: Counter, targets: TargetMap) -> list[tuple[Delta, DeltaInfo]]:
     """C4 deltas for the callees the aligned C2 deltas did not already describe (replacements pair up in order)."""
-    def unexplained(side: str, targets: Sequence[CallTarget]) -> list[CallTarget]:
+    def unexplained(side: str, callees: Sequence[CallTarget]) -> list[CallTarget]:
         out = []
-        for target in targets:
+        for target in callees:
             if explained.get((side, target), 0) > 0:
                 explained[(side, target)] -= 1
             else:
@@ -168,8 +177,10 @@ def _call_deltas(old: FnView, new: FnView, only_old: Sequence[CallTarget], only_
     left_old, left_new = unexplained('old', only_old), unexplained('new', only_new)
     out: list[tuple[Delta, DeltaInfo]] = []
     for before, after in zip(left_old, left_new, strict=False):
-        out.append((Delta(cls='callee', channel='C4', older_rva=old.rva, newer_rva=new.rva, old=short(_text_of(before)),
-                          new=short(_text_of(after))), DeltaInfo(tokens=(before, after))))
+        notes = target_notes(targets, 'fn', before.value, after.value) if before == after else (None, None)
+        out.append((Delta(cls='callee', channel='C4', older_rva=old.rva, newer_rva=new.rva,
+                          old=with_note(_text_of(before), notes[0]), new=with_note(_text_of(after), notes[1])),
+                    DeltaInfo(tokens=(before, after))))
     for before in left_old[len(left_new):]:
         out.append((Delta(cls='call-removed', channel='C4', older_rva=old.rva, newer_rva=None, old=short(_text_of(before))),
                     DeltaInfo(tokens=(before, None))))
@@ -237,17 +248,19 @@ def _string_residue(old: FnView, new: FnView, deltas: Iterable[tuple[Delta, Delt
                 gone[before] -= 1
             if after is not None and came.get(after, 0) > 0:
                 came[after] -= 1
-    prefix_old = {r.sha: (r.prefix, r.site) for r in reversed(rows_old)}
-    prefix_new = {r.sha: (r.prefix, r.site) for r in reversed(rows_new)}
+    first_old = {r.sha: r for r in reversed(rows_old)}
+    first_new = {r.sha: r for r in reversed(rows_new)}
     out = []
     list_old, list_new = sorted(gone.elements()), sorted(came.elements())
     for k in range(max(len(list_old), len(list_new))):
-        before = prefix_old[list_old[k]] if k < len(list_old) else None
-        after = prefix_new[list_new[k]] if k < len(list_new) else None
-        out.append((Delta(cls='string', channel='C5', older_rva=None if before is None else before[1],
-                          newer_rva=None if after is None else after[1],
-                          old=None if before is None else short(before[0]), new=None if after is None else short(after[0])),
-                    DeltaInfo(strings=(None if before is None else before[0], None if after is None else after[0]))))
+        before = first_old[list_old[k]] if k < len(list_old) else None
+        after = first_new[list_new[k]] if k < len(list_new) else None
+        texts = None if before is None else short(before.prefix), None if after is None else short(after.prefix)
+        if texts[0] == texts[1]:                # two strings that differ behind the stored start
+            texts = string_notes(before, after)
+        out.append((Delta(cls='string', channel='C5', older_rva=None if before is None else before.site,
+                          newer_rva=None if after is None else after.site, old=texts[0], new=texts[1]),
+                    DeltaInfo(strings=(None if before is None else before.prefix, None if after is None else after.prefix))))
     return out
 
 
@@ -348,7 +361,7 @@ class IrFacts:
         only_old, only_new = callee_leftovers(old, new, self.targets, voter, self.budget)
         states['C4'] = 'differs' if only_old or only_new else \
             'unavailable' if _undecided(old, new, self.targets, voter) else 'equal'
-        deltas += _call_deltas(old, new, only_old, only_new, _explained_calls(deltas))
+        deltas += _call_deltas(old, new, only_old, only_new, _explained_calls(deltas), self.targets)
         residue = _constant_residue(old, new, deltas)
         deltas += residue
         states['C2'] = 'differs' if any(d.channel == 'C2' for d, _ in deltas) else 'equal'
@@ -364,10 +377,4 @@ class IrFacts:
                       trace_arg_only(old, new, deltas, self.targets), uncovered)
 
     def function_name(self, side: str, rva: int) -> str | None:
-        """The real symbol of a function (imported or user defined), never a default `FUN_` label."""
-        reader = self.sides.older if side == 'older' else self.sides.newer
-        fid = reader.functions.rva_to_fid.get(rva)
-        if fid is None or reader.functions.get('name_src', fid) not in (schema.NAME_SRC_CODES['IMPORTED'],
-                                                                         schema.NAME_SRC_CODES['USER_DEFINED']):
-            return None
-        return reader.functions.name[fid]
+        return self.targets.function_name(side, rva)

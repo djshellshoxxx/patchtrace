@@ -19,7 +19,7 @@ from ..ir.features import is_conditional_branch
 from .align import Alignment
 from .datamap import CONFLICT, MAPPED, UNMAPPED, TargetMap, Voter
 from .fnview import FnView, positional_cfg_equal
-from .operands import CallTarget, Consistency, DeltaInfo, holds_effect, short
+from .operands import CallTarget, Consistency, DeltaInfo, holds_effect, short, target_notes, with_note
 
 __all__ = ['CfgResult', 'INVERSE', 'compare_cfg', 'condition_code', 'inverted', 'positional_cfg_equal']
 
@@ -56,15 +56,16 @@ def _edge(edges, kind: str) -> int | None:
 
 
 def _block_delta(cls: str, old: FnView, new: FnView, bo: int | None, bn: int | None, i: int | None, j: int | None,
-                 info: DeltaInfo | None = None) -> tuple[Delta, DeltaInfo]:
+                 info: DeltaInfo | None = None,
+                 notes: tuple[str | None, str | None] = (None, None)) -> tuple[Delta, DeltaInfo]:
     """A delta located at a block (and its terminating branch when there is one)."""
     first_old = old.block_kept[bo][0] if bo is not None and old.block_kept[bo] and i is None else i
     first_new = new.block_kept[bn][0] if bn is not None and new.block_kept[bn] and j is None else j
     older_rva = old.blocks[bo].rva if bo is not None else (None if i is None else old.insns[i].rva)
     newer_rva = new.blocks[bn].rva if bn is not None else (None if j is None else new.insns[j].rva)
     return (Delta(cls=cls, channel='C2', older_rva=older_rva, newer_rva=newer_rva,
-                  old=None if first_old is None else short(old.text(first_old)),
-                  new=None if first_new is None else short(new.text(first_new))), info or DeltaInfo())
+                  old=None if first_old is None else with_note(old.text(first_old), notes[0]),
+                  new=None if first_new is None else with_note(new.text(first_new), notes[1])), info or DeltaInfo())
 
 
 def _same_edges(edges_old, edges_new, mapping: dict[int, int]) -> tuple[bool, bool]:
@@ -92,8 +93,10 @@ def _check_external(old: FnView, new: FnView, to: int, tn: int, targets: TargetM
     if state != MAPPED:
         out.layout_ok = False
     if state == CONFLICT:
+        alike = short(old.text(to)) == short(new.text(tn))
         out.deltas.append(_block_delta('callee', old, new, None, None, to, tn, DeltaInfo(
-            tokens=(CallTarget('fn', target_old), CallTarget('fn', target_new)))))
+            tokens=(CallTarget('fn', target_old), CallTarget('fn', target_new))),
+            target_notes(targets, 'fn', target_old, target_new) if alike else (None, None)))
 
 
 def _fall_through_jump_ok(old: FnView, new: FnView, bo: int, bn: int, to: int | None, tn: int | None,
