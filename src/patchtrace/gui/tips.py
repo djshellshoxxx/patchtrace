@@ -9,6 +9,7 @@ is imported inside the functions so a panel spec stays cheap to import.
 from __future__ import annotations
 
 import html
+import re
 from collections.abc import Mapping
 
 from .access_names import NAMES, popup_name
@@ -18,6 +19,7 @@ GUI_TIP_IDS = ('gui.state_retry', 'gui.state_copy', 'gui.state_setup', 'gui.stat
                'gui.notice_details', 'gui.notice_dismiss', 'gui.notice_text', 'gui.palette', 'gui.palette_list', 'gui.reset_layout',
                'gui.cycle_panels', 'gui.navigate', 'panels.dock_tabs', 'menu.view', 'menu.view.theme', 'gui.theme_dark',
                'gui.theme_system', 'gui.theme_note', 'gui.table', 'gui.code_copy', 'gui.code_pane', 'gui.graph')
+_ESCAPED = re.compile(r'<p(?: style="white-space:pre-wrap")?>[^<]*(?:<br>[^<]*)*</p>')
 
 
 class TipError(ValueError):
@@ -182,7 +184,7 @@ def apply_tip(target: object, tip_id: str, *, accessible: str = 'what', name: st
         rich, plain = tooltips.tooltip(tip_id), tooltips.plain_description(tip_id)
     flat = plain.replace('\n', ' ')
     target.setToolTip(rich)
-    target.setWhatsThis(plain)
+    target.setWhatsThis(literal_tip(plain))
     if hasattr(target, 'setStatusTip'):
         target.setStatusTip(flat)
     if hasattr(target, 'setAccessibleDescription'):
@@ -213,5 +215,18 @@ def _name_control(target: object, tip_id: str) -> None:
 
 
 def escaped_tip(text: str) -> str:
-    """Untrusted text as a tooltip: Qt treats a tooltip that looks like markup as rich text, so it is escaped."""
-    return '<p style="white-space:pre-wrap">' + html.escape(text).replace('\n', '<br>') + '</p>'
+    """Untrusted text as a tooltip: Qt treats a tooltip that looks like markup as rich text, so it is escaped. No text
+    gives no tooltip."""
+    return '<p style="white-space:pre-wrap">' + html.escape(text).replace('\n', '<br>') + '</p>' if text else ''
+
+
+def literal_tip(text: str) -> str:
+    """Text that may hold data, for a tooltip or a what's-this: escaped as soon as Qt could take it for rich text (that
+    needs a tag or `&lt;`), else the text itself."""
+    return escaped_tip(text) if '<' in text or '&lt;' in text else text
+
+
+def safe_tip(tip: str) -> str:
+    """The one rule for the tooltip of an item view: a tooltip that is already escaped (its only markup is the paragraph
+    and the line breaks of `escaped_tip`) or that has no markup passes; anything else is data and is shown as text."""
+    return tip if _ESCAPED.fullmatch(tip) else literal_tip(tip)

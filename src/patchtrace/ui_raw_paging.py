@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from .artifact_bytes import VerifiedArtifactReader
 from .gui.qt.codediff import clear_selections, compose_selections, hunk_selection
+from .gui.tips import literal_tip
 from .pe_overview import PeOverview
 from .raw_view import RawSide, build_side, differing_lines
 from .representations import DEFAULT_PAGE_SIZE, Representation
@@ -193,4 +194,4 @@ class RawPagingController:
             summary += (f' · requested page {result.clamped_from} is past the end; '
                         f'showing last page {result.pages}')
         window.match_label.setText(summary)
-        window.match_label.setToolTip('\n\n'.join(captions) or 'No raw bytes displayed.')
+        window.match_label.setToolTip(literal_tip('\n\n'.join(captions) or 'No raw bytes displayed.'))

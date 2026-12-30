@@ -19,6 +19,7 @@ from test_ui_build_env_panel import FakeProject, reading, settle, start
 from patchtrace import tooltips
 from patchtrace.buildenv import qt_panel
 from patchtrace.buildenv.panel_model import Outcome
+from patchtrace.gui.tips import escaped_tip
 
 HEADERS = (
     (0, 'Fact', 'build_env.col.fact'),
@@ -83,7 +84,7 @@ def test_header_help_does_not_replace_cells_or_copied_text(controller):
     for column, title, tip_id in HEADERS:
         index = model.index(0, column)
         assert model.data(index, DISPLAY) == values[column]
-        assert model.data(index, TOOLTIP) == values[column]
+        assert model.data(index, TOOLTIP) == escaped_tip(values[column])
         assert model.data(index, ACCESSIBLE) == f'{title}: {values[column]}'
         assert_header_help(model, column, title, tip_id)
     controller.table.selectRow(0)

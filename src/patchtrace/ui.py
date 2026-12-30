@@ -1,7 +1,6 @@
 """Qt desktop. Workers produce values; project mutations stay on the GUI thread."""
 from __future__ import annotations
 
-import html
 import json
 import os
 import threading
@@ -52,6 +51,7 @@ from .gui.qt.codediff import clear_selections, compose_selections, hunk_selectio
 from .gui.qt.host import PanelHost
 from .gui.qt.list_rows import ListRows, restore_rows
 from .gui.qt.project_adoption import adopt_project, project_path_hint, recent_projects
+from .gui.tips import escaped_tip as plain_tip
 from .input_readers import InputReadError
 from .interpretation import interpret, system_prompt
 from .match_rows import MatchFilter, first_choice, match_rows
@@ -155,11 +155,6 @@ class ArtifactPathEdit(QLineEdit):
         if len(urls) == 1 and urls[0].isLocalFile():
             self.setText(urls[0].toLocalFile())
             event.acceptProposedAction()
-
-
-def plain_tip(text):
-    """Tooltips auto-detect rich text (Qt::mightBeRichText); escape untrusted text so it renders literally."""
-    return '<p style="white-space:pre-wrap">' + html.escape(text).replace('\n', '<br>') + '</p>'
 
 
 def setting_int(settings, key: str, default: int, low: int, high: int) -> int:
@@ -2080,7 +2075,7 @@ class MainWindow(QMainWindow):
         old_lines = texts['older'].splitlines()
         new_lines = texts['newer'].splitlines()
         strategy = alignment_strategy(texts['older'], texts['newer'])
-        self.match_label.setToolTip(strategy)
+        self.match_label.setToolTip(plain_tip(strategy))
         if strategy != 'exact SequenceMatcher':
             self.match_label.setText(self.match_label.text() + ' · ' + strategy)
         self._line_maps = {'older': {}, 'newer': {}}

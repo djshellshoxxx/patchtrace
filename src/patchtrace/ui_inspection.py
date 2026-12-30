@@ -32,7 +32,7 @@ from .artifact_inspection import ProjectInspection, inspect_project_artifacts
 from .gui.qt.docks import ControllerBase
 from .gui.qt.labels import PlainLabel
 from .gui.registry import PanelContext
-from .gui.tips import register_tips
+from .gui.tips import escaped_tip, register_tips, safe_tip
 from .pe_overview import signing_view as sv
 from .pe_overview.cache_store import publish_metadata_cache as publish_metadata_cache
 from .pe_overview.cache_store import snapshot_metadata_cache
@@ -183,7 +183,7 @@ class RowsModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.DisplayRole:
             return row.values[index.column()]
         if role == Qt.ItemDataRole.ToolTipRole:
-            return row.tip
+            return safe_tip(row.tip)
         if role == Qt.ItemDataRole.FontRole and row.bold:
             font = QFont()
             font.setBold(True)
@@ -325,7 +325,7 @@ class SigningTreeModel(QAbstractItemModel):
         if role == Qt.ItemDataRole.DisplayRole:
             return (node.label, node.value)[index.column()]
         if role == Qt.ItemDataRole.ToolTipRole and node.label in NODE_TIPS:
-            return NODE_TIPS[node.label].render()
+            return escaped_tip(NODE_TIPS[node.label].render())
         return None
 
     def _path(self, index: QModelIndex) -> tuple[int, ...]:
@@ -401,7 +401,7 @@ class SigningTab(QWidget):
         self.setObjectName('pe.version.tab')
         self.status = PlainLabel(sv.LOADING, wrap=True, limit=1000)
         self.note = PlainLabel(sv.BLOCKED, wrap=True, limit=1000)
-        self.note.setToolTip(NODE_TIPS['Certificate chain'].render())
+        self.note.setToolTip(escaped_tip(NODE_TIPS['Certificate chain'].render()))
         self.note.setVisible(sv.blocked_note() is not None)
         self.model = RowsModel(sv.HEADERS)
         self.table = rows_view(self.model, (24, 22, 22, 10), 'pe.version.fileversion', 'Version and signing comparison',

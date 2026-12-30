@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 
 from .gui.qt.codediff import clear_selections, compose_selections, hunk_selection
 from .gui.qt.labels import PlainLabel, labelled
-from .gui.tips import register_tips
+from .gui.tips import literal_tip, register_tips
 from .raw_alignment_view import AlignmentView, WindowRequest, build_alignment_view
 from .tooltips import TooltipEntry, apply_tooltip
 
@@ -325,7 +325,7 @@ class RawAlignmentController(QObject):
         for side in ('older', 'newer'):
             self.window.views[side].setPlainText(getattr(result, f'{side}_text'))
         self.window.match_label.setText('Paired physical windows · original on-disk bytes · display-only gaps')
-        self.window.match_label.setToolTip(result.older.caption + '\n\n' + result.newer.caption)
+        self.window.match_label.setToolTip(literal_tip(result.older.caption + '\n\n' + result.newer.caption))
         self._status(result.summary)
         self._navigation()
 

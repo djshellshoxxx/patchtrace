@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 from .gui.qt.docks import ControllerBase
 from .gui.qt.labels import PlainLabel
 from .gui.registry import PanelContext
+from .gui.tips import literal_tip
 from .nway.contracts import NwayError
 from .nway.pair_access import DiskPairReader, PairReader
 from .nway.view_model import (
@@ -473,7 +474,7 @@ class SeriesController(ControllerBase):
             tab = SeriesTab(series_path)
             tab.open_pair_requested.connect(self._open_pair)
             index = self.tabs.addTab(tab, safe(series_path.parent.name))
-            self.tabs.setTabToolTip(index, safe(series_path))
+            self.tabs.setTabToolTip(index, literal_tip(safe(series_path)))
             self.tabs.show()
             self.hint.hide()
         self.tabs.setCurrentWidget(tab)

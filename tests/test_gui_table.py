@@ -21,6 +21,7 @@ from patchtrace.gui.qt.table import (
 )
 from patchtrace.gui.table_spec import COPY_LIMIT, MAX_ROWS, ColumnSpec, TableSpec, prepare_table
 from patchtrace.gui.text import sanitize_text
+from patchtrace.gui.tips import escaped_tip
 
 DISPLAY = Qt.ItemDataRole.DisplayRole
 SPEC = TableSpec(row_key=lambda r: r[0], search_text=lambda r: f'{r[0]} {r[3]}')
@@ -442,7 +443,7 @@ def test_column_tooltip_replaces_the_cell_text_tooltip(table):
     table.set_prepared(prepare(3, columns))
     model = table.table_model
     assert model.index(0, 0).data(Qt.ItemDataRole.ToolTipRole) == '<p>fn000000!</p>'
-    assert model.index(0, 1).data(Qt.ItemDataRole.ToolTipRole) == 'note 0'
+    assert model.index(0, 1).data(Qt.ItemDataRole.ToolTipRole) == escaped_tip('note 0')
 
 
 def test_a_column_tip_id_serves_the_header_tooltip_and_a_missing_id_falls_back(qapp):

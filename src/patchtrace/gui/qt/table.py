@@ -22,7 +22,7 @@ from PySide6.QtGui import QGuiApplication, QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableView, QWidget
 
 from ..table_spec import PreparedTable, build_tsv, order_by
-from ..tips import apply_tip, register_gui_tips
+from ..tips import apply_tip, escaped_tip, literal_tip, register_gui_tips, safe_tip
 from .metrics import MetricsWatcher
 
 KEY_ROLE = Qt.ItemDataRole.UserRole + 1    # row_key of the row
@@ -194,10 +194,11 @@ class VirtualTableModel(QAbstractTableModel):
         if role == _TOOLTIP and column.tip_id:
             registered = _header_tip(column.tip_id)
             if registered:
-                return registered
-        if role in (_TOOLTIP, _ACCESSIBLE):
-            return f'{column.title} ({column.unit})' if column.unit else column.title
-        return None
+                return safe_tip(registered)
+        if role not in (_TOOLTIP, _ACCESSIBLE):
+            return None
+        title = f'{column.title} ({column.unit})' if column.unit else column.title
+        return literal_tip(title) if role == _TOOLTIP else title
 
     def flags(self, index):
         if not index.isValid():
@@ -220,7 +221,7 @@ class VirtualTableModel(QAbstractTableModel):
             return self._p.rows[source]
         source_row = self._p.rows[source]
         if role == _TOOLTIP:
-            return spec.tooltip(source_row) if spec.tooltip else self._p.texts[source][column]
+            return safe_tip(spec.tooltip(source_row)) if spec.tooltip else escaped_tip(self._p.texts[source][column])
         if role == CHIP_ROLE:
             return spec.chip(source_row) if spec.chip else None
         if role == SORT_ROLE:

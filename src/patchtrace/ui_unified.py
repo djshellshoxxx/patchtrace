@@ -35,7 +35,8 @@ from .gui.qt.docks import ControllerBase
 from .gui.qt.labels import PlainLabel, SafeTextView
 from .gui.qt.table import RowTable
 from .gui.registry import PanelContext
-from .tooltips import apply_tooltip, template, tooltip
+from .gui.tips import escaped_tip, literal_tip
+from .tooltips import apply_tooltip, plain_description, template, tooltip
 from .unified import pipeline, read_model
 from .unified.limits import Budget, UnifiedError
 from .unified.pair_text import CHANNELS, DECOMPILED, DISASSEMBLY, RowCode, RowCodeSource
@@ -161,9 +162,10 @@ class UnifiedTableModel(QAbstractTableModel):
         spec = spec[section]
         if role == Qt.ItemDataRole.DisplayRole:
             return f'{spec.title}\n{spec.unit}' if spec.unit else spec.title
-        if role in (Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.AccessibleTextRole):
-            return f'{spec.title} ({spec.unit})' if spec.unit else spec.title
-        return None
+        if role not in (Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.AccessibleTextRole):
+            return None
+        title = f'{spec.title} ({spec.unit})' if spec.unit else spec.title
+        return literal_tip(title) if role == Qt.ItemDataRole.ToolTipRole else title
 
     def flags(self, index):
         if not index.isValid():
@@ -669,8 +671,8 @@ class UnifiedPanel(QWidget):
 
     def update_controls(self, run_enabled: bool, reason: str) -> None:
         self.run_button.setEnabled(run_enabled)
-        base = tooltip('unified.run')
-        self.run_button.setToolTip(base if run_enabled or not reason else f'{base}\nAvailability: {reason}')
+        base = plain_description('unified.run')
+        self.run_button.setToolTip(escaped_tip(base if run_enabled or not reason else f'{base}\nAvailability: {reason}'))
 
     def update_row_controls(self, row: UnifiedRowView | None, *, correct_ok: bool) -> None:
         mapped = row is not None and row.ghidriff_match_id is not None
