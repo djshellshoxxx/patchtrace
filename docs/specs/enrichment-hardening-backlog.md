@@ -294,6 +294,9 @@ limited: for one deletion, and for the rest of a copy ("The owner comes first").
   0.15 seconds after each deletion, and a write or read of the owner waits for one deletion, not for all of them. A
   commit during a copy starts the copy again. After three saves during one copy (`OVERTAKEN`) the next save waits until
   that copy is made, or has failed; the checks after it read only the copy and hold nobody up.
+- **No evidence changes.** The thread writes to `history` only. SQLite reports its commits to the owner's connection like
+  those of anybody else, so a reader there must look at its own rows before it takes a commit for a changed source, as
+  the search does ([WB1](program-e/WB1-integration-plan.md), "Production stored-source completion").
 - **What is deleted.** Only rows listed before the copy was made. So the first prune deletes nothing that its new copy
   does not hold, however many saves come in between. Later prunes reuse the copy, as specified above ("taken once"), and
   can delete rows newer than it; those are then in neither place.
@@ -312,7 +315,8 @@ limited: for one deletion, and for the rest of a copy ("The owner comes first").
   every save, as without this thread.
 
 Tests: `tests/test_history_prune_background.py`, with real files, threads and a process that ends in the middle of the
-copy, of its publication and of the deletions.
+copy, of its publication and of the deletions. `tests/test_search_wiring.py` and `tests/test_search_wiring_boundaries.py`
+capture and search while rows are deleted.
 
 ## H7 default-isolation recovery amendment — 2026-11-29
 
