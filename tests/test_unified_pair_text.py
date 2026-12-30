@@ -27,7 +27,12 @@ from patchtrace.unified.ir import reader as ir_reader
 from patchtrace.unified.limits import DEFAULT_LIMITS
 from patchtrace.unified.pair_text import DECOMPILED, DISASSEMBLY, RowCodeSource
 from patchtrace.unified.pipeline import UnifiedOptions
-from patchtrace.unified.read_model import load_unified, records_for, request_from_service
+from patchtrace.unified.read_model import (
+    FunctionPairs,
+    load_unified,
+    records_for,
+    request_from_service,
+)
 
 
 @pytest.fixture
@@ -401,6 +406,251 @@ def test_a_new_case_in_front_of_others_does_not_shift_them(publish):
     (new_case, *moved) = marked(pair)
     assert new_case[:3] == [('', 'LEA RCX,[0x180000f80] ; "fresh"'), ('', 'CALL 0x180001900'), ('', 'RET')]
     assert [new_case[3:], *moved] == [[(LEA[0], LEA[1])], [(LEA[1], LEA[2])], [(LEA[3], 'LEA RCX,[0x180000fa0]')]]
+
+
+# ---- what the addresses in a block without a counterpart stand for -------------------------------------------
+
+
+EDIT = [('ADD EAX,0x1', 'ADD EAX,0x2')]
+
+
+def imported(number, name, *more):
+    """The body of one case: a call through the import slot `number`."""
+    return [('call_iat', 0xe00 + 8 * number, f'kernel32.dll!{name}'), *more]
+
+
+def slot(number, note=''):
+    return f'CALL qword ptr [0x180000e{8 * number:02x}]{note}'
+
+
+def test_a_call_that_reaches_another_import_through_the_same_slot_is_marked_and_names_both(publish):
+    """strcpy -> strncpy in a switch: the new import takes the slot of the old one, so the call reads the
+    same."""
+    rest = [imported(1, 'lstrcatA'), *[imported(1, 'lstrcatA', ('push', 'RSI'))] * 2]
+    vm, source = publish(switch(imported(0, 'lstrcpyA'), *rest),
+                         switch([('mov_ri', 'EDX', 0x40), *imported(0, 'lstrcpynA')], *rest))
+    assert ('callee', 'C4', 'kernel32.dll!lstrcpyA', 'kernel32.dll!lstrcpynA') in {
+        (d.cls, d.channel, d.old, d.new) for d in facts_of(vm, 'stay').deltas}
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [[
+        ('', 'MOV EDX,0x40'), (slot(0, ' ; kernel32.dll!lstrcpyA'), slot(0, ' ; kernel32.dll!lstrcpynA'))]]
+    assert not any('callee' in note for note in channel.notes)
+
+
+def test_a_new_import_that_moves_the_slots_leaves_every_call_beside_its_own(publish):
+    """Slot k of the older build is the slot of the import before it in the newer one, and one constant
+    changed."""
+    names = ['GetFileType', 'GetPriorityClass', 'GetProcessId', 'GetThreadPriority']
+    old, new = ([*(imported(first + k, name) for k, name in enumerate(names[:3])),
+                 imported(first + 3, names[3], added(value))] for first, value in ((0, 1), (1, 2)))
+    vm, source = publish(switch(*old), switch(*new))
+    assert not any(d.cls == 'callee' for d in facts_of(vm, 'stay').deltas)
+    pair = source(vm, row_named(vm, 'stay')).disassembly.pair
+    assert marked(pair) == [[(slot(k), slot(k + 1))] for k in range(3)] + [[(slot(3), slot(4)), *EDIT]]
+
+
+def handlers(first):
+    """Three functions of their own, one behind the other, from the address `first` on."""
+    return tuple(function(first + 0x10 * k, [('mov_ri', 'EAX', 0x31 + k), ('ret',)], name=name)
+                 for k, name in enumerate(('do_open', 'do_read', 'do_write')))
+
+
+def direct(address, *more):
+    return [('call', address), *more]
+
+
+def test_a_new_function_that_moves_the_callees_leaves_every_call_beside_its_own(publish):
+    old, new = (switch(*(direct(first + 0x10 * k) for k in range(3)), direct(0x1900, added(value)))
+                for first, value in ((0x1a00, 1), (0x1a10, 2)))
+    fresh = function(0x1a00, [('mov_ri', 'EAX', 0x77), ('ret',)], name='is_valid')
+    vm, source = publish(old, new, old_more=handlers(0x1a00), new_more=(fresh, *handlers(0x1a10)))
+    assert not any(d.cls == 'callee' for d in facts_of(vm, 'stay').deltas)
+    pair = source(vm, row_named(vm, 'stay')).disassembly.pair
+    assert marked(pair) == [[(f'CALL 0x180001a{k}0', f'CALL 0x180001a{k + 1}0')] for k in range(3)] + [EDIT]
+
+
+def test_a_call_in_a_block_without_a_counterpart_names_the_functions_that_changed_places(publish):
+    old, new = swapped()
+    builds = one_edit(direct(0x1a00), direct(0x1900), direct(0x1a10))
+    channel = pane_of(publish, *builds, old_more=old, new_more=new)
+    assert marked(channel.pair) == [*CALLS_SWAPPED, EDIT]
+
+
+def pane_of(publish, old, new, **more):
+    vm, source = publish(old, new, **more)
+    return source(vm, row_named(vm, 'stay')).disassembly
+
+
+def one_edit(*bodies):
+    """The two builds of a switch whose last case has another constant, so that the alignment pairs none of
+    its cases."""
+    return tuple(switch(*bodies, direct(0x1900, added(value))) for value in (1, 2))
+
+
+@pytest.mark.parametrize('call', [('call_reg', 'RAX'), ('call', 0x1a40)], ids=['register', 'no-function'])
+def test_a_call_of_an_unknown_callee_is_not_called_equal_in_a_block_without_a_counterpart(publish, call):
+    channel = pane_of(publish, *one_edit([OPEN[0], call], [READ[0], call]))
+    (first, second, edit) = marked(channel.pair)
+    assert first == second == [(first[0][0],) * 2] and first[0][0].startswith('CALL ') and edit == EDIT
+    assert pair_text.NOT_KNOWN.format(count=2) in channel.notes
+    assert not any(note.startswith(pair_text.SAME_TEXT[:80]) for note in channel.notes)
+
+
+def test_a_row_that_only_the_bodies_support_does_not_say_which_look_alike_is_called(publish):
+    """Two functions with the same code: the ladder tells them apart by their calls, which are what the pane
+    shows."""
+    body = [('mov_ri', 'EAX', 0x31), ('ret',)]
+    twins = tuple(function(rva, body, name=f'FUN_18000{rva:x}', name_src='DEFAULT')
+                  for rva in (0x1a00, 0x1a10))
+    channel = pane_of(publish, *one_edit(direct(0x1a00), direct(0x1a10)), old_more=twins, new_more=twins)
+    assert marked(channel.pair) == [[(f'CALL 0x180001a{k}0',) * 2] for k in range(2)] + [EDIT]
+    assert pair_text.NOT_KNOWN.format(count=2) in channel.notes
+
+
+def load(at):
+    return [('load_g', 'EAX', at)]
+
+
+def test_an_address_of_data_that_nothing_identifies_is_not_called_equal(publish):
+    """A new global moves the others by one place, so the older address of one is the newer address of its
+    neighbour."""
+    old, new = (switch(*(load(at + 4 * k) for k in range(3)), load(0xf80), direct(0x1900, added(value)))
+                for at, value in ((0xf00, 1), (0xf04, 2)))
+    moved = pane_of(publish, old, new)
+    text = 'MOV EAX,dword ptr [0x180000f{:02x}]'.format
+    assert marked(moved.pair) == [
+        *([(text(4 * k), text(4 * k + 4))] for k in range(3)), [(text(0x80), text(0x80))], EDIT]
+    assert pair_text.NOT_KNOWN.format(count=1) in moved.notes
+
+
+def test_data_that_the_facts_compared_at_another_line_is_not_marked(publish):
+    channel = pane_of(publish, *([*load(0xf00), *items] for items in one_edit(load(0xf00), load(0xf00))))
+    assert marked(channel.pair) == [EDIT]
+    assert not any(note.startswith(pair_text.NOT_KNOWN[:80]) for note in channel.notes)
+
+
+def test_a_function_that_calls_itself_is_the_same_callee_when_its_first_line_is_new(publish):
+    old, new = one_edit(OPEN, READ)
+    assert marked(pane_of(publish, old, [('push', 'RSI'), *new]).pair) == [[('', 'PUSH RSI')], EDIT]
+
+
+def test_a_branch_to_another_line_is_not_called_equal(publish):
+    """In the second case the branch goes over one instruction, and another one takes the address of its
+    target."""
+    def body(number, *tail):
+        return [*said(number, f'text {number}'), ('jcc', 'Z', f'to{number}'), *tail, ('push', 'RSI')]
+    one, two, three = ('mov_ri', 'EDX', 0x11), ('mov_ri', 'ECX', 0x22), ('mov_ri', 'EDI', 0x33)
+    old = switch(body(0, one, ('label', 'to0'), two), body(1, one, ('label', 'to1'), two), [added(1)])
+    new = switch(body(0, one, ('label', 'to0'), two), body(1, two, ('label', 'to1'), three), [added(2)])
+    channel = pane_of(publish, old, new)
+    assert marked(channel.pair) == [
+        [('JZ 0x180001931',) * 2, ('MOV EDX,0x11', '')], [('', 'MOV EDI,0x33')], EDIT]
+    assert pair_text.NOT_KNOWN.format(count=1) in channel.notes
+
+
+LONG = 'msvcp140.dll!??0?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAA@PEAV?$basic_streambuf@DU'
+
+
+@pytest.mark.parametrize(('old', 'new'), [
+    (f'{LONG}@A', f'{LONG}@B'), ('a.dll!one ; RET', 'a.dll!one ; "RET" ...')], ids=['long', 'hostile'])
+@pytest.mark.parametrize('alone', [False, True], ids=['aligned', 'without-a-counterpart'])
+def test_two_imports_are_told_apart_on_one_line(publish, old, new, alone):
+    def calls(name, value):
+        call = ('call_iat', 0xe00, name)
+        other = 'call_iat', 0xe08, 'a.dll!other'
+        return switch([call], [other], [added(value)]) if alone else [call, ('ret',)]
+    channel = pane_of(publish, calls(old, 1), calls(new, 2))
+    assert len(rows_of(channel.pair.older)) == len(channel.pair.older_map)
+    ((row,), *_) = marked(channel.pair)
+    assert row[0] != row[1] and all(line.startswith(slot(0, ' ; ')) and line.isprintable() for line in row)
+    assert not any('no confirmed' in line for line in row)
+    assert not any(note.startswith(pair_text.SAME_TEXT[:80]) for note in channel.notes)
+
+
+def swapped():
+    """Two functions of the older build and the same two in the newer one, each at the address of the
+    other."""
+    a, b, _ = handlers(0x1a00)
+    return (a, b), tuple(function(rva, [('mov_ri', 'EAX', value), ('ret',)], name=name)
+                         for rva, value, name in ((0x1a00, 0x32, 'do_read'), (0x1a10, 0x31, 'do_open')))
+
+
+CALLS_SWAPPED = [[('CALL 0x180001a00 ; do_open', 'CALL 0x180001a00 ; do_read')],
+                 [('CALL 0x180001a10 ; do_read', 'CALL 0x180001a10 ; do_open')]]
+
+
+def test_equal_lines_in_other_blocks_mark_the_calls_that_reach_another_function(publish):
+    """Every line reads the same, but the facts have no counterpart for the block with the calls."""
+    items = [('mov_ri', 'EAX', 1), ('push', 'RSI'),
+             ('call', 0x1a00), ('pop', 'RSI'), ('call', 0x1a10), ('ret',)]
+    size = function(0x1b00, items)['ranges'][0][1]
+    halves = [[0x1b00, 6, 2, [0x1b06], ['fall']], [0x1b06, size - 6, 4, [], []]]
+    old, new = swapped()
+    vm, source = publish([('ret',)], [('ret',)], old_more=(*old, function(0x1b00, items, name='split')),
+                         new_more=(*new, function(0x1b00, items, name='split', blocks=halves)))
+    assert not any(d.cls == 'callee' and d.channel == 'C2' for d in facts_of(vm, 'split').deltas)
+    assert marked(source(vm, row_named(vm, 'split')).disassembly.pair) == CALLS_SWAPPED
+
+
+@pytest.mark.parametrize('cut', [False, True], ids=['deltas-omitted', 'cut'])
+def test_the_rows_name_the_callee_where_the_facts_do_not(publish, monkeypatch, cut):
+    """The facts of the row were not stored in full, or the function is too long to align."""
+    items = [('call', 0x1a00), ('push', 'RSI'), ('call', 0x1a10), ('pop', 'RSI'), ('ret',)]
+    old, new = swapped()
+    vm, source = publish(items, items, old_more=old, new_more=new)
+    row = row_named(vm, 'stay')
+    record = records_for(vm, [row])[row.row_id]
+    short_facts = record.facts.model_copy(update={'deltas': (), 'deltas_omitted': 0 if cut else 2})
+    monkeypatch.setattr(pair_text, 'records_for', lambda _vm, _rows: {
+        row.row_id: SimpleNamespace(match=record.match, facts=short_facts)})
+    if cut:
+        monkeypatch.setattr(pair_text, 'MAX_LINES', 4)
+    assert marked(source(vm, row).disassembly.pair) == CALLS_SWAPPED
+
+
+def test_a_call_that_the_facts_follow_through_a_thunk_is_not_marked(publish):
+    """The rows pair the two targets with two others, but the thunk leads to the same function."""
+    def thunk(at, to):
+        return function(at, [('tail_call', to)], name='open_thunk', kind='thunk', thunk_target=to)
+    body = [('mov_ri', 'EAX', 0x31), ('ret',)]
+    items = [('call', 0x1a00), ('push', 'RSI'), ('pop', 'RSI'), ('ret',)]
+    vm, source = publish([('mov_ri', 'ECX', 1), *items], [('mov_ri', 'ECX', 2), *items],
+                         old_more=(function(0x1a00, body, name='do_open'), thunk(0x1a20, 0x1a00)),
+                         new_more=(thunk(0x1a00, 0x1a40), function(0x1a40, body, name='do_open')))
+    assert {0x1a00: 0x1a40, 0x1a20: 0x1a00}.items() <= vm.function_pairs.newer_of.items()
+    assert not any(d.cls == 'callee' for d in facts_of(vm, 'stay').deltas)
+    pair = source(vm, row_named(vm, 'stay')).disassembly.pair
+    assert marked(pair) == [[('MOV ECX,0x1', 'MOV ECX,0x2')]]
+
+
+def test_a_call_with_two_callees_is_unknown(publish):
+    """The disassembler found two targets for one site, and the first of them alone would be the same."""
+    old, new = one_edit([OPEN[0], ('call', 0x1a00)], [READ[0], ('call', 0x1a00)])
+    vm, source = publish([('ret',)], [('ret',)], old_more=(*handlers(0x1a00), two_callees(old)),
+                         new_more=(*handlers(0x1a00), two_callees(new)))
+    channel = source(vm, row_named(vm, 'twice')).disassembly
+    assert marked(channel.pair) == [*[[('CALL 0x180001a00',) * 2]] * 2, EDIT]
+
+
+def two_callees(items):
+    found = function(0x1b00, items, name='twice')
+    calls = [[site, target, *rest] for site, first, *rest in found['calls']
+             for target in ([first, 0x1a10] if first == 0x1a00 else [first])]
+    return {**found, 'calls': calls}
+
+
+def test_the_two_shown_functions_are_a_pair_without_a_row_that_proves_it(publish):
+    vm, source = publish(*one_edit(OPEN, READ))
+    vm = dataclasses.replace(vm, function_pairs=FunctionPairs([]))
+    assert marked(source(vm, row_named(vm, 'stay')).disassembly.pair) == [EDIT]
+
+
+def test_the_text_of_a_call_of_an_unknown_callee_does_not_say_which_lines_belong_together(publish):
+    """No function stands at the targets, and each of them moved to the older address of the next one."""
+    old, new = (switch(*[[('call', first + 0x10 * k) for k in range(3)]] * 2, direct(0x1900, added(value)))
+                for first, value in ((0x1a40, 1), (0x1a50, 2)))
+    moved = [(f'CALL 0x180001a{k}0', f'CALL 0x180001a{k + 1}0') for k in (4, 5, 6)]
+    assert marked(pane_of(publish, old, new).pair) == [moved, moved, EDIT]
 
 
 def test_a_part_with_too_many_lines_to_compare_is_named(publish, monkeypatch):

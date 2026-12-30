@@ -303,7 +303,7 @@ class UnifiedCodeView(QWidget):
         self.next_hunk = _button('Next change', 'unified.code_next', 'unified.code_next')
         self.hunk_label = PlainLabel(limit=120, elide=False)   # never cut mid-word: 'No changes' stays readable
         self.hunk_label.setAccessibleName('')       # empty, so a setText announces itself (C6 s1.8)
-        self.status = PlainLabel(wrap=True, limit=1000)         # every note on the alignment fits
+        self.status = PlainLabel(wrap=True, limit=1200)         # every note on the alignment fits
         self.status.setAccessibleName('')
         apply_tooltip(self.mode, 'unified.code_mode')
         apply_tooltip(self.view.panes['older'], 'unified.code_older')

@@ -38,6 +38,16 @@ from .ir.features import F_CALL, F_JUMP, is_direct_branch
 from .ir.place import ir_dir
 from .ir.reader import IrReader
 from .limits import UnifiedError
+from .pair_targets import (
+    Functions,
+    Targets,
+    is_call,
+    known,
+    line_targets,
+    other_targets,
+    same_place,
+    shared_data,
+)
 from .read_model import UnifiedRowView, UnifiedViewModel, records_for
 from .read_text import RowRecord, clean
 
@@ -60,6 +70,8 @@ NOT_ALIGNED = 'not aligned: a function is over 4,000 instructions or the IR has 
 NO_CHANGES, NO_MARKS = 'No changes', 'No marked changes'
 NOT_SHOWN_EQUAL = 'no line is marked, but the change facts do not show this row as unchanged'
 SAME_TEXT = 'lines marked although both sides read the same, because the change facts list a change there: {count}'
+NOT_KNOWN = ('lines marked although both sides read the same, because nothing shows that they refer to the '
+             'same code or data: {count}')
 OMITTED = 'entries of the change facts that are not stored, so a line that reads the same can be unmarked: {count}'
 NOT_AT_A_LINE = 'listed in the change facts, but at no marked line: {classes}'
 READS_THE_SAME = ('listed as added or removed in the change facts, although every line of it reads the same on both sides: '
@@ -165,6 +177,7 @@ def _region(i: int, j: int, i_end: int, j_end: int) -> tuple[str, int, int, int,
     return ('replace' if i_end > i and j_end > j else 'delete' if i_end > i else 'insert', i, i_end, j, j_end)
 
 
+_Pairs = list[tuple[int, int]]              # (older line, newer line)
 _Lines = tuple[Set[int], Set[int]]          # line indexes of the older and of the newer side
 _NO_LINES: _Lines = (frozenset(), frozenset())
 
@@ -187,13 +200,26 @@ def ir_opcodes(old: Sequence[str], new: Sequence[str], anchors: Sequence[tuple[i
     return ops
 
 
+class _Unknown:
+    """The token of a line that refers to something unknown: it equals no other one."""
+
+    def __repr__(self) -> str:
+        return '?'
+
+
 class LineTokens(NamedTuple):
-    """What the lines of one side are compared by, one of each per line: its text; the same, but with the string itself
-    for a line that refers to one, which finds it again at another address; and the kind of instruction (05 s2.3)."""
+    """What the lines of one side are compared by, one of each per line: its text; the same, but with what
+    stands at its address in place of the address (`pair_targets`), which finds it again elsewhere; and the
+    kind of instruction (05 s2.3). `unknown` are the calls of an unknown callee: their text says nothing about
+    what belongs together."""
     text: Sequence
     named: Sequence
     strict: Sequence
     weak: Sequence
+    unknown: Set[int] = frozenset()
+
+    def read(self) -> Sequence:
+        return [_Unknown() if k in self.unknown else text for k, text in enumerate(self.text)]
 
 
 class _Found(NamedTuple):
@@ -205,29 +231,42 @@ class _Found(NamedTuple):
 _Span = tuple[int, int, int, int]           # older start and end, newer start and end: half-open line ranges
 
 
-def _tokens(view: FnView, texts: Sequence[str]) -> LineTokens:
-    strings = [string_row(view, k) for k in range(len(view.insns))]
-    strict = [(strict_token(insn), row and row.sha) for insn, row in zip(view.insns, strings, strict=True)]
-    return LineTokens(texts, [text if row is None else token for text, row, token in zip(texts, strings, strict, strict=True)],
-                      strict, [(family(insn.mnem), weak_token(insn)[1]) for insn in view.insns])
+def _tokens(view: FnView, texts: Sequence[str], targets: Sequence[Targets], data: Set[int]) -> LineTokens:
+    named, strict, unknown = [], [], set()
+    for k, (insn, text, found) in enumerate(zip(view.insns, texts, targets, strict=True)):
+        if known(found, data):
+            strict.append((strict_token(insn), found))
+            named.append(strict[k] if found else text)
+            continue
+        named.append(_Unknown())
+        if is_call(view, k):
+            unknown.add(k)
+        strict.append((strict_token(insn), named[k] if k in unknown else None))
+    weak = [(family(insn.mnem), weak_token(insn)[1]) for insn in view.insns]
+    return LineTokens(texts, named, strict, weak, unknown)
 
 
 class LinePairs:
     """The lines of two functions that stand side by side.
 
-    The pairs of the alignment come first. It pairs a block as a whole or not at all, so what it leaves alone on both
-    sides (cases of a switch that look alike, the second half of a block that a new check cuts in two) is paired here:
-    first the lines that read the same, then the instructions of the same kind, so that a changed operand stands beside
-    its counterpart. Unless `capped`, no line that reads the same is left alone on both sides between two pairs."""
+    The pairs of the alignment come first (`by_line` are the others). It pairs a block as a whole or not at
+    all, so what it leaves alone on both sides (cases of a switch that look alike, the second half of a block
+    that a new check cuts in two) is paired here: first the lines that read the same, then the instructions of
+    the same kind, so that a changed operand stands beside its counterpart. Unless `capped`, no line that
+    reads the same is left alone on both sides between two pairs."""
 
     def __init__(self, old: LineTokens, new: LineTokens, aligned: Iterable[tuple[int, int]]) -> None:
         self.old, self.new = old, new
+        self._ways = [(old.named, new.named), (old.read(), new.read())]
+        if self._ways[0] == self._ways[1]:
+            self._ways.pop()
         whole = 0, len(old.text), 0, len(new.text)
         known = increasing_chain(sorted(aligned))
         self.differ = [(i, j) for i, j in known if old.text[i] != new.text[j]]
         text = self._between([(i, j) for i, j in known if old.text[i] == new.text[j]], whole, self._same_text)
         kind = self._between(text.pairs, whole, self._same_kind)
         self.pairs, self.capped = kind.pairs, text.capped or kind.capped
+        self.by_line = set(kind.pairs) - set(known)
 
     @staticmethod
     def _between(anchors: Iterable[tuple[int, int]], span: _Span, find: Callable[[_Span], _Found]) -> _Found:
@@ -253,20 +292,30 @@ class LinePairs:
     def _same_kind(self, span: _Span) -> _Found:
         return self._diff(span, (self.old.strict, self.new.strict), (self.old.weak, self.new.weak))
 
+    def same(self, i: int, j: int) -> bool:
+        """Two lines that read the same and are known to refer to the same."""
+        return self.old.text[i] == self.new.text[j] and self.old.named[i] == self.new.named[j]
+
+    def _may_be_same(self, i: int, j: int) -> bool:
+        old, new = self.old.named[i], self.new.named[j]
+        return self.old.text[i] == self.new.text[j] and (old == new or isinstance(old, _Unknown)
+                                                         or isinstance(new, _Unknown))
+
     def _unmarked(self, found: _Found) -> list[tuple[int, int]]:
-        """The pairs that read the same and refer to the same string."""
-        return [(i, j) for i, j in found.pairs
-                if self.old.text[i] == self.new.text[j] and self.old.named[i] == self.new.named[j]]
+        return [(i, j) for i, j in found.pairs if self.same(i, j)]
 
     def _equal_lines(self, span: _Span) -> _Found:
-        """A line diff. The lines that occur once on each side say what belongs together, by the string that they refer
-        to or by their text: whichever leaves fewer lines marked."""
+        """A line diff. The lines that occur once on each side say what belongs together, by what they refer
+        to or by their text: whichever leaves fewer lines marked, then whichever has more lines that may be
+        the same."""
         i, end_i, j, end_j = span
-        texts = self.old.text, self.new.text
-        ways = [(old[i:end_i], new[j:end_j]) for old, new in ((self.old.named, self.new.named), texts)]
-        found = [self._between([(i + a, j + b) for a, b in patience_anchors(*way)], span,
-                               lambda part: self._diff(part, texts, texts)) for way in (ways if ways[0] != ways[1] else ways[1:])]
-        return max(found, key=lambda way: len(self._unmarked(way)))
+
+        def found_by(way: tuple[Sequence, Sequence]) -> _Found:
+            anchors = patience_anchors(way[0][i:end_i], way[1][j:end_j])
+            return self._between([(i + a, j + b) for a, b in anchors], span,
+                                 lambda part: self._diff(part, way, way))
+        return max(map(found_by, self._ways), key=lambda way: (
+            len(self._unmarked(way)), sum(self._may_be_same(*pair) for pair in way.pairs)))
 
     def _same_text(self, span: _Span) -> _Found:
         """What stands between two lines that the alignment pairs and that read the same: its pairs of two different
@@ -673,7 +722,10 @@ class RowCodeSource:
             return _unavailable(DISASSEMBLY, label, NO_IR)
         notes = [m for m in (older.message, newer.message) if m]
         if older.lines and newer.lines:
-            pair = self._marked_pair(older, newer, old_view, new_view, record.facts, notes)
+            readers = [self._reader(root, manifest.ghidriff_run_id, ref)
+                       for ref in (manifest.ir_older, manifest.ir_newer)]
+            functions = Functions(*readers, vm.function_pairs, (older_refs[0].rva, newer_refs[0].rva))
+            pair = self._marked_pair(older, newer, old_view, new_view, record.facts, notes, functions)
         else:
             pair = _pair(older, newer, _text_opcodes)
         if pair is None:
@@ -686,27 +738,36 @@ class RowCodeSource:
 
     @classmethod
     def _marked_pair(cls, older: _Side, newer: _Side, old: FnView | None, new: FnView | None,
-                     facts: ChangeFacts | None, notes: list[str]) -> PairText:
-        """Both functions side by side: the lines that differ and the lines at which the facts list a change."""
+                     facts: ChangeFacts | None, notes: list[str], functions: Functions) -> PairText:
+        """Both functions side by side: the lines that differ, the lines at which the facts list a change, and
+        the lines that read the same and do not refer to the same, or are not known to."""
         parts = older.keys[:older.count], newer.keys[:newer.count]
         aligned = old is not None and new is not None and not older.cut and not newer.cut
         if not aligned:
             notes.append(NOT_ALIGNED)
-        # lines that all read the same belong together, also when the builds split them into other blocks
-        anchors = cls._anchors(old, new, parts, notes) if aligned and parts[0] != parts[1] else _by_position(*parts)
-        pairs = [*anchors, (older.count, newer.count)] if older.cut and newer.cut else anchors
+        cut = [(older.count, newer.count)] if older.cut and newer.cut else []
         if old is None or new is None:
+            pairs = [*_by_position(*parts), *cut]
             return joined(align_pair(older.lines, newer.lines, ir_opcodes(older.keys, newer.keys, pairs)))
         views, deltas = (old, new), facts.deltas if facts is not None else ()
+        targets = tuple([line_targets(view, k, functions) for k in range(len(view.insns))] for view in views)
+        anchors, unclear, compared = (cls._anchors(views, parts, targets, facts, notes) if aligned
+                                      else (_by_position(*parts), [], set()))
         said, strings = _listed(views, deltas, anchors)
-        names = _string_names(old, new, anchors, strings)
-        shown = [side.named({k: note for k, note in {**table, **own}.items() if note})
-                 for side, table, own in zip((older, newer), said, names, strict=True)]
+        callees = other_targets(targets, anchors, functions, compared)
+        texts = _string_names(old, new, anchors, strings)
+        names = [{**callee, **{k: note for k, note in table.items() if note}, **text}
+                 for callee, table, text in zip(callees, said, texts, strict=True)]
+        shown = [side.named(own) for side, own in zip((older, newer), names, strict=True)]
         changed = tuple(table.keys() | own.keys() for table, own in zip(said, names, strict=True))
-        opcodes = ir_opcodes(shown[0].keys, shown[1].keys, pairs, changed)
-        silent = sum(1 for i, j in anchors if (i in changed[0] or j in changed[1]) and shown[0].keys[i] == shown[1].keys[j])
-        if silent:
-            notes.append(SAME_TEXT.format(count=silent))
+        silent = {(i, j) for i, j in anchors if shown[0].keys[i] == shown[1].keys[j]}
+        listed = {(i, j) for i, j in silent if i in changed[0] or j in changed[1]}
+        unclear = silent.intersection(unclear) - listed
+        for note, pairs in ((SAME_TEXT, listed), (NOT_KNOWN, unclear)):
+            if pairs:
+                notes.append(note.format(count=len(pairs)))
+        changed = changed[0] | {i for i, _ in unclear}, changed[1] | {j for _, j in unclear}
+        opcodes = ir_opcodes(shown[0].keys, shown[1].keys, [*anchors, *cut], changed)
         ranges = [change for operation, *change in opcodes if operation != 'equal']
         marked = (_Marked(old, {k for a, b, _, _ in ranges for k in range(a, b)}, older.cut),
                   _Marked(new, {k for _, _, c, d in ranges for k in range(c, d)}, newer.cut))
@@ -720,13 +781,28 @@ class RowCodeSource:
         return joined(align_pair(shown[0].lines, shown[1].lines, opcodes))
 
     @staticmethod
-    def _anchors(old: FnView, new: FnView, texts: tuple[Sequence[str], Sequence[str]],
-                 notes: list[str]) -> list[tuple[int, int]]:
-        """The line pairs of two functions that are shown whole. The alignment keeps the branches that end its blocks
-        apart from the other instructions."""
-        alignment = align(old, new)
-        branches = [ends for ends in alignment.terminators.values() if None not in ends]
-        found = LinePairs(_tokens(old, texts[0]), _tokens(new, texts[1]), [*alignment.instruction_map.items(), *branches])
+    def _anchors(views: tuple[FnView, FnView], texts: tuple[Sequence[str], Sequence[str]],
+                 targets: tuple[Sequence[Targets], ...], facts: ChangeFacts | None,
+                 notes: list[str]) -> tuple[_Pairs, _Pairs, set[tuple[int, int]]]:
+        """The line pairs of two functions that are shown whole; those of them that read the same and are not
+        known to refer to the same, among the ones that the alignment does not have; and those that the facts
+        compared without a finding (none when they did not compare all lines, or a part of what they found is
+        not stored). The alignment keeps the branches that end its blocks apart from the other
+        instructions."""
+        alignment = align(*views)
+        ends = [pair for pair in alignment.terminators.values() if None not in pair]
+        aligned = [*alignment.instruction_map.items(), *ends]
+        compared: set[tuple[int, int]] = set()
+        if (facts is not None and dict(facts.channels)['C2'] in ('equal', 'differs')
+                and not facts.deltas_omitted and 'align-cap' not in facts.limits_hit):
+            compared = set(aligned) - {_lines_of(views, d) for d in facts.deltas if d.channel == 'C2'}
+        if texts[0] == texts[1]:    # these belong together, also when the builds split them into other blocks
+            return _by_position(*texts), [], compared
+        data = shared_data(targets, compared)
+        tokens = [_tokens(*side, data) for side in zip(views, texts, targets, strict=True)]
+        found = LinePairs(*tokens, aligned)
         if alignment.capped or found.capped:
             notes.append('alignment capped (L-27): instructions beyond the cap are shown unmatched')
-        return found.pairs
+        partner = dict(found.pairs)
+        return found.pairs, [(i, j) for i, j in found.by_line if texts[0][i] == texts[1][j]
+                             and not (found.same(i, j) and same_place(views, i, j, partner))], compared
