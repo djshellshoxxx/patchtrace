@@ -261,6 +261,9 @@ class EnrichmentStore:
             self._db.execute(
                 'INSERT INTO enrichment_entries(id,kind,project_id,project_revision,run_id,raw_sha256,input_digest,'
                 'status,stale,created,body,body_sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET '
+                # the guard names the run and inputs of this body, not of the one it replaces
+                'project_id=excluded.project_id,run_id=excluded.run_id,raw_sha256=excluded.raw_sha256,'
+                'input_digest=excluded.input_digest,'
                 'project_revision=excluded.project_revision,status=excluded.status,stale=excluded.stale,'
                 'created=excluded.created,body=excluded.body,body_sha256=excluded.body_sha256',
                 (entry_id, kind, guard.project_id, revision, guard.run_id, guard.raw_sha256, guard.input_digest,

@@ -42,7 +42,7 @@ from pydantic import ValidationError
 
 from ..artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
 from ..backend import BackendConfig
-from ..diaphora.service import stored_sets as stored_diaphora_sets
+from ..diaphora.service import SkippedRow, not_current_notes, read_stored, unreadable_notes
 from ..enrichment.contracts import EnrichmentError
 from ..enrichment.storage import EnrichmentStore, Guard
 from ..ingestion import safe_path
@@ -151,6 +151,7 @@ class Plan:
     raw_verdict: str | None = None                  # the worker's own classification of a raw output that hashed fine
     use_ir: bool = True                             # what the run asked for; `ir` says what it got (None: S0)
     diaphora: tuple[LoadedDiaphora, ...] = ()       # stored `diaphora-matches` sets (06 s5); () leaves every id unchanged
+    diaphora_unused: tuple[SkippedRow, ...] = ()    # stored rows this run cannot use; named in the report, no key input
     raw_identity: tuple[str | None, str | None] = (None, None)   # the raw document's own sides (A-28), from `load_raw`
     _identity_inputs: SourceInputs | None = field(default=None, init=False, compare=False, repr=False)
 
@@ -169,6 +170,11 @@ class Plan:
     @property
     def mode(self) -> str:
         return MODE_S0 if self.ir is None else MODE_IR
+
+    def unused_limitations(self) -> tuple[str, ...]:
+        unreadable = sum(row.unreadable for row in self.diaphora_unused)
+        counts = {'diaphora-not-current': len(self.diaphora_unused) - unreadable, 'diaphora-row-skipped': unreadable}
+        return tuple(f'{slug}:{count}' for slug, count in counts.items() if count)
 
     def ir_digests(self) -> tuple[str, str] | None:
         return None if self.ir is None else (self.ir[0].content_digest, self.ir[1].content_digest)
@@ -335,16 +341,17 @@ def _stored_sets(service, sources: tuple[str, ...], pair: tuple[str, str] | None
                  for entry, match_set in rows if match_set.engine in wanted)
 
 
-def _stored_diaphora(service, sources: tuple[str, ...]) -> tuple[LoadedDiaphora, ...]:
-    """Owner thread, read-only: the project's valid `diaphora-matches` sets for the current pair and run. The store
-    rows are re-validated by `diaphora.service.stored_sets`; no `.diaphora` file is ever opened."""
+def _stored_diaphora(service, sources: tuple[str, ...]) -> tuple[tuple[LoadedDiaphora, ...], tuple[SkippedRow, ...]]:
+    """Owner thread, read-only: the project's valid `diaphora-matches` sets for the current pair and run, and the rows that
+    it cannot use. The store rows are re-validated by `diaphora.service.read_stored`; no `.diaphora` file is ever opened."""
     if 'diaphora' not in sources:
-        return ()
+        return (), ()
     try:
-        rows = stored_diaphora_sets(service)
+        stored = read_stored(service)
     except (EnrichmentError, sqlite3.Error, ValueError):
         raise fail('PT-UNIFIED-STORE', 'diaphora-unreadable') from None
-    return tuple(sorted((LoadedDiaphora(entry.id, match_set) for entry, match_set in rows), key=lambda s: s.entry_id))
+    sets = (LoadedDiaphora(entry.id, match_set) for entry, match_set in stored.current)
+    return tuple(sorted(sets, key=lambda s: s.entry_id)), stored.skipped
 
 
 def _producer(manifest: ProgramIrManifest) -> tuple:
@@ -387,14 +394,14 @@ def capture_plan(service, sources: Iterable[str] = ALL_SOURCES, *, limits: Unifi
     manual = snapshot_from_project(project, run.id, limits, manual_only=True)
     sides = {a.side: a.sha256 for a in project.artifacts}
     secondary = _stored_sets(service, chosen, (sides['older'], sides['newer']) if {'older', 'newer'} <= sides.keys() else None)
-    diaphora = _stored_diaphora(service, chosen)
+    diaphora, unused = _stored_diaphora(service, chosen)
     placed, note = (_find_ir(service.root, run.id, (sides['older'], older), (sides['newer'], newer)) if use_ir
                     else (None, None))
     return Plan(project_id=project.id, revision=project.revision, run_id=run.id, raw_sha256=run.raw_sha256,
                 raw_path=raw_path, raw_status=raw_status, backend_version=str(run.backend_version)[:64],
                 older_sha256=sides['older'], newer_sha256=sides['newer'], older_layout=older, newer_layout=newer,
                 sources=chosen, secondary=secondary, manual=manual, ir=placed, ir_note=note, residual=residual,
-                diaphora=diaphora, use_ir=use_ir)
+                diaphora=diaphora, diaphora_unused=unused, use_ir=use_ir)
 
 
 def resolve_plan(plan: Plan, *, limits: UnifiedLimits = DEFAULT_LIMITS, registry: Registry = REGISTRY,
@@ -783,6 +790,9 @@ def execute(request: UnifiedRequest, cancel: threading.Event | None = None,
             notes = (*notes, *_store_decomp(staged, records, limits))
             if notes:
                 store.add_limitations(staged, notes)
+        if error is None and report is not None and (unused := request.plan.unused_limitations()):
+            notes = (*notes, *unused)
+            store.add_limitations(staged, unused)
     except UnifiedError as exc:
         error = exc
     except MemoryError:
@@ -840,9 +850,13 @@ def _record(enrichment: EnrichmentStore, service, request: UnifiedRequest, *, st
 def _report(status: str, manifest: UnifiedResultManifest, directory: Path, run_id: str, plan: Plan,
             stages: list[StageRecord], warnings: tuple[str, ...]) -> RunReport:
     return RunReport(status=status, result_id=manifest.result_id, run_id=run_id,  # type: ignore[arg-type]
-                     counts=manifest.counts, limitations=manifest.limitations,
+                     counts=manifest.counts,
+                     # a reused result can be older than a stored row that this run left out
+                     limitations=tuple(sorted({*manifest.limitations, *plan.unused_limitations()})),
                      sources=tuple(sorted({s.source for s in manifest.sources})), selected=plan.sources,
-                     stages=tuple(stages), warnings=(*((plan.ir_note,) if plan.ir_note else ()), *warnings),
+                     stages=tuple(stages),
+                     warnings=(*((plan.ir_note,) if plan.ir_note else ()), *not_current_notes(plan.diaphora_unused),
+                               *unreadable_notes(plan.diaphora_unused), *warnings),
                      directory=Path(directory), result_status=manifest.status, mode=plan.mode)
 
 

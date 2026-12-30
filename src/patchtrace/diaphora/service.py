@@ -3,14 +3,17 @@ from __future__ import annotations
 
 import json
 import threading
+from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Literal, NamedTuple
 
 from pydantic import ValidationError
 
 from ..enrichment.contracts import EnrichmentError
 from ..enrichment.storage import EnrichmentStore, Entry, Guard
 from .address_map import ImageMap
-from .contracts import KIND, DiaphoraError, DiaphoraMatchSet
+from .contracts import CONTRACT, KIND, DiaphoraError, DiaphoraMatchSet
 from .provenance import bind, load_manifest
 from .result_import import import_result
 
@@ -55,23 +58,76 @@ def import_into_project(service, result: Path, *, manifest: Path | None, user_at
     return entry, match_set
 
 
-def stored_sets(service) -> list[tuple[Entry, DiaphoraMatchSet]]:
-    """Valid stored sets for the current pair, newest first. A row failing validation is skipped, never fatal."""
+SkipReason = Literal['other-run', 'other-pair', 'no-run', 'damaged', 'unknown-contract']
+UNREADABLE: tuple[SkipReason, ...] = ('damaged', 'unknown-contract')
+_ONE = 'A Diaphora result is stored, but it '
+_NOT_CURRENT: dict[SkipReason, tuple[str, str]] = {   # one row, several rows
+    'other-run': (f'{_ONE}belongs to an earlier analysis run. Import it again to use it with the current run.',
+                  'Diaphora results are stored, but they belong to an earlier analysis run. Import them again to use them '
+                  'with the current run.'),
+    'other-pair': (f'{_ONE}belongs to another pair of files.',
+                   'Diaphora results are stored, but they belong to another pair of files.'),
+    'no-run': (f'{_ONE}cannot be used, because the project has no completed analysis run.',
+               'Diaphora results are stored, but they cannot be used, because the project has no completed analysis run.')}
+_UNREADABLE = {'damaged': 'Stored Diaphora row {id} is damaged and was not used. Import the result again.',
+               'unknown-contract': 'Stored Diaphora row {id} has a format that this version does not read, and was not used.'}
+
+
+class SkippedRow(NamedTuple):
+    """A stored row that the current run cannot use, and why."""
+    entry_id: str
+    reason: SkipReason
+
+    @property
+    def unreadable(self) -> bool:
+        return self.reason in UNREADABLE
+
+
+def not_current_notes(skipped: Iterable[SkippedRow]) -> tuple[str, ...]:
+    counts = Counter(row.reason for row in skipped)
+    return tuple(texts[0] if counts[reason] == 1 else f'{counts[reason]} {texts[1]}'
+                 for reason, texts in _NOT_CURRENT.items() if counts[reason])
+
+
+def unreadable_notes(skipped: Iterable[SkippedRow]) -> tuple[str, ...]:
+    return tuple(_UNREADABLE[row.reason].format(id=row.entry_id[:12]) for row in skipped if row.unreadable)
+
+
+class StoredSets(NamedTuple):
+    current: list[tuple[Entry, DiaphoraMatchSet]]   # usable with the current run, newest first
+    skipped: tuple[SkippedRow, ...]
+
+
+def read_stored(service) -> StoredSets:
+    """Every `diaphora-matches` row: the valid sets of the current pair and run, and the others with the reason. A row
+    that cannot be used is never fatal and never silent."""
     project = service.project
     run = next((r for r in reversed(project.runs) if r.status == 'completed' and r.raw_sha256), None)
-    if run is None:
-        return []
-    store = EnrichmentStore(service.store)
-    out = []
     pair = {a.side: a.sha256 for a in project.artifacts}
-    for entry in store.entries(KIND, None, on_corrupt=lambda _id: None):
+    current: list[tuple[Entry, DiaphoraMatchSet]] = []
+    skipped: list[SkippedRow] = []
+    rows = EnrichmentStore(service.store).entries(
+        KIND, None, on_corrupt=lambda entry_id: skipped.append(SkippedRow(entry_id, 'damaged')))
+    for entry in rows:
+        if isinstance(entry.body, dict) and entry.body.get('contract') != CONTRACT:
+            skipped.append(SkippedRow(entry.id, 'unknown-contract'))
+            continue
         try:
             match_set = DiaphoraMatchSet.model_validate_json(json.dumps(entry.body))
         except ValidationError:
+            skipped.append(SkippedRow(entry.id, 'damaged'))
             continue
         if (match_set.older_sha256, match_set.newer_sha256) != (pair.get('older'), pair.get('newer')):
-            continue
-        if entry.guard.run_id != run.id:
-            continue    # attached to another analysis run
-        out.append((entry, match_set))
-    return out
+            skipped.append(SkippedRow(entry.id, 'other-pair'))
+        elif run is None:
+            skipped.append(SkippedRow(entry.id, 'no-run'))
+        elif entry.guard.run_id != run.id:
+            skipped.append(SkippedRow(entry.id, 'other-run'))
+        else:
+            current.append((entry, match_set))
+    return StoredSets(current, tuple(skipped))
+
+
+def stored_sets(service) -> list[tuple[Entry, DiaphoraMatchSet]]:
+    """Valid stored sets for the current pair and run, newest first (`read_stored` also names the others)."""
+    return read_stored(service).current

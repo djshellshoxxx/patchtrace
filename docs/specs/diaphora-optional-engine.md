@@ -22,6 +22,8 @@ Store data behind ProjectStore/EnrichmentStore owner-thread guard; current-snaps
 
 Stored match sets are current only when the project has a completed analysis run with a raw-result SHA, and the entry guard names that run. Without such a run (including removed runs or a run changed to failed), return no current sets even if artifact hashes still match. Retain the historical enrichment entries; a current read never promotes them by pair identity alone.
 
+Rows that are not used are named (2026-12-30, DIA-1). `diaphora.service.read_stored` returns the current sets and every other row of the kind with one reason: `other-run`, `other-pair`, `no-run` (the project has no completed run), `damaged` (integrity hash or strict record) or `unknown-contract`. `diaphora show` says "No Diaphora result stored." only when no row of the kind exists. A row that is not current is a statement in the answer (status `complete`, exit 4 when no current set exists); a row that cannot be read is a warning with its id, status `partial`, exit 3. `result.skipped`, present only when there is such a row, lists `{entry, reason}`. A unified run still uses its other sources: it adds the informational limitations `diaphora-not-current:N` and `diaphora-row-skipped:N` and the same sentences as warnings (06-adapters s5). A new import of the same result replaces the row, its run binding included, so "import it again" makes it current.
+
 ## Module architecture: pure core, subprocess adapter, Qt shell
 Register module IDs in docs/modules.md before any implementation:
 - diaphora/contracts.py: strict frozen pydantic v2 versioned match, export, run, signal and capability records.
