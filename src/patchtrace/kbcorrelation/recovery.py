@@ -15,7 +15,7 @@ from pathlib import Path
 from .contracts import Attempt, InvestigationRevision, ProjectLink
 from .errors import KbcIssue, OperationResult
 from .ports import ProjectPort
-from .store import KbcStoreError, ProjectAttachment, WorkspaceStore, _file_sha
+from .store import KbcStoreError, ProjectAttachment, ProjectUnavailable, WorkspaceStore, _file_sha
 from .workflow import Event, reduce
 
 ContextFor = Callable[[str, dict], tuple[tuple[str, bytes], ...]]
@@ -104,7 +104,8 @@ def preview(workspace: WorkspaceStore, project: ProjectPort, *, context_for: Con
     """What ``repair`` with the same arguments would change in the project, per operation. It reads the journal, the
     project rows, the sidecar files and the two input files, and writes nothing. ``context_for`` must return the bytes
     the repair will write (callers build them once). A step that a ``KbcStoreError`` already stops is ``blocked``; an
-    ``OSError`` propagates, because nothing is then known about what the repair would replace."""
+    ``OSError`` or ``ProjectUnavailable`` propagates, because nothing is then known about what the repair would
+    replace."""
     attachment = ProjectAttachment(workspace, project)
     planned = []
     for op in (*open_operations(workspace), *pending_context(workspace)):
@@ -117,10 +118,19 @@ def preview(workspace: WorkspaceStore, project: ProjectPort, *, context_for: Con
             changes = () if state == 'done' and not context else _changes(attachment, project, op, state, body,
                                                                           context)
             planned.append(PlannedRepair(op, state, body['project_id'], changes))
+        except ProjectUnavailable:
+            raise
         except KbcStoreError as exc:
             planned.append(PlannedRepair(op, state, body['project_id'], (), f'{exc.issue().code}: '
                                          f'{exc.issue().message}'))
     return tuple(planned)
+
+
+def _same_json(stored: bytes, data: bytes) -> bool:
+    try:
+        return json.loads(stored) == json.loads(data)
+    except ValueError:  # an unreadable stored row differs
+        return False
 
 
 def _changes(attachment: ProjectAttachment, project: ProjectPort, op: str, state: str, body: dict,
@@ -132,8 +142,11 @@ def _changes(attachment: ProjectAttachment, project: ProjectPort, op: str, state
             if _file_sha(path) != sha:
                 raise KbcStoreError('PT-KBC-VERIFY', 'an input file changed since it was verified')
         # A create that stopped before the journal recorded it left a project behind, which is reused.
-        changes.append(Change('project', 'keep' if (Path(body['directory']) / 'project.sqlite3').is_file()
-                              else 'create'))
+        left = (Path(body['directory']) / 'project.sqlite3').is_file()
+        if left and project.read_sides(body['directory']) != (body['older_sha'], body['newer_sha']):
+            raise KbcStoreError('PT-KBC-VERIFY', 'the project already in that folder holds other files than the '
+                                'verified pair')
+        changes.append(Change('project', 'keep' if left else 'create'))
     revision = InvestigationRevision.model_validate_json(json.dumps(body['revision']))
     if state != 'done' and not body['cas_created']:  # rows and sidecars are named after the next revision
         current = attachment.ws.current_revision(revision.investigation_id)
@@ -150,6 +163,6 @@ def _changes(attachment: ProjectAttachment, project: ProjectPort, op: str, state
     for kind, key, data in rows:
         stored = None if body['project_id'] is None else project.get_row(body['project_id'], kind, key)
         differing = 'conflict' if kind == 'kb-acquisition' else 'replace'  # acquisition evidence is immutable
-        action = 'add' if stored is None else 'keep' if json.loads(stored) == json.loads(data) else differing
+        action = 'add' if stored is None else 'keep' if _same_json(stored, data) else differing
         changes.append(Change('row', action, f'{kind}:{key}'))
     return tuple(changes)

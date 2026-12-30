@@ -22,6 +22,7 @@ import re
 import stat
 import struct
 from collections.abc import Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +33,15 @@ from .index_replay import CapturedIndex, IndexSource, ReplayLimitError
 from .lineage import IndexRow, index_rows
 from .pairs import LocalFile
 from .service import Env, KbService
-from .store import Fault, KbcStoreError, SystemClock, WorkspaceStore, atomic_write
+from .store import (
+    DATABASE_ERRORS,
+    Fault,
+    KbcStoreError,
+    ProjectUnavailable,
+    SystemClock,
+    WorkspaceStore,
+    atomic_write,
+)
 
 INDEX_DIR = 'winbindex'
 INDEX_RECORD = re.compile(r'(?P<name>[a-z0-9._-]+)@(?P<date>\d{4}-\d{2}-\d{2})\.json(?P<gz>\.gz)?')
@@ -412,6 +421,21 @@ class RealProjectPort:
             raise KbcStoreError('PT-KBC-STATE', 'the project directory for this project id is not known')
         return found
 
+    @staticmethod
+    @contextmanager
+    def _opened(root: Path):
+        """The project at ``root``, closed afterwards; every failure to open or read it is ``ProjectUnavailable``."""
+        from ..service import ProjectService
+        try:
+            service = ProjectService.open(root, maintenance=False)
+        except Exception:
+            raise ProjectUnavailable() from None
+        with service:
+            try:
+                yield service
+            except DATABASE_ERRORS:
+                raise ProjectUnavailable() from None
+
     def create_project(self, older_path: str, newer_path: str, *, directory: str) -> Mapping[str, Any]:
         from ..service import ProjectService
         root = Path(directory)
@@ -429,17 +453,16 @@ class RealProjectPort:
             service.close()
 
     def open_project(self, directory: str) -> str:
-        from ..service import ProjectService
-        try:
-            service = ProjectService.open(Path(directory), maintenance=False)
-        except Exception:
-            raise KbcStoreError('PT-KBC-STORAGE', 'the project cannot be opened') from None
-        try:
+        with self._opened(Path(directory)) as service:
             project_id = service.store.project_id
             self._dirs[project_id] = Path(directory)
             return project_id
-        finally:
-            service.close()
+
+    def read_sides(self, directory: str) -> tuple[str, str]:
+        """The older and newer SHA-256 of the project already in ``directory``."""
+        with self._opened(Path(directory)) as service:
+            sides = {a.side: a.sha256 for a in service.project.artifacts}
+            return sides['older'], sides['newer']
 
     @staticmethod
     def _owned_acquisition(service, project_id: str, body: bytes):
@@ -459,13 +482,12 @@ class RealProjectPort:
 
     def write_acquisition_sidecar(self, project_id: str, body: bytes) -> None:
         from ..owned_publication import OwnedPublicationError, directory_anchor, publish_bytes
-        from ..service import ProjectService
         from .acquisition_evidence import MAX_EVIDENCE_BYTES
         from .index_replay import MAX_RAW_BYTES
         try:
             root = self._directory(project_id)
             anchor = directory_anchor(root)
-            with ProjectService.open(root, maintenance=False) as service:
+            with self._opened(root) as service:
                 evidence = self._owned_acquisition(service, project_id, body)
                 data = evidence.as_bytes()
                 if evidence.source.replay is not None:
@@ -500,7 +522,6 @@ class RealProjectPort:
         return _read_index_source(self._workspace.root, source, project=False)
 
     def validate_acquisition_source(self, body: bytes, *, project_id: str | None = None) -> None:
-        from ..service import ProjectService
         from .acquisition_evidence import read_evidence
         try:
             evidence = read_evidence(body)
@@ -509,7 +530,7 @@ class RealProjectPort:
         if evidence.source.replay is not None:
             root = self._directory(project_id) if project_id is not None else None
             if root is not None:
-                with ProjectService.open(root, maintenance=False) as service:
+                with self._opened(root) as service:
                     self._owned_acquisition(service, project_id, body)
             self._reproduce_acquisition(evidence, self._acquisition_raw(evidence, project_root=root))
 
@@ -532,7 +553,6 @@ class RealProjectPort:
 
     def replay_acquisition(self, project_id: str, evidence_id: str) -> dict:
         from ..owned_publication import OwnedPublicationError, directory_anchor, read_bytes
-        from ..service import ProjectService
         from .acquisition_evidence import MAX_EVIDENCE_BYTES
         if not isinstance(evidence_id, str) or not re.fullmatch(r'[0-9a-f]{64}', evidence_id):
             raise KbcStoreError('PT-KBC-INPUT', 'an acquisition evidence ID must be the complete lowercase SHA-256')
@@ -543,7 +563,7 @@ class RealProjectPort:
         except (OSError, OwnedPublicationError, NotImplementedError):
             raise KbcStoreError('PT-KBC-STORAGE', 'the retained acquisition evidence is unavailable or unreadable'
                                 ) from None
-        with ProjectService.open(root, maintenance=False) as service:
+        with self._opened(root) as service:
             evidence = self._owned_acquisition(service, project_id, body)
             if evidence.evidence_id != evidence_id:
                 raise KbcStoreError('PT-KBC-VERIFY', 'the acquisition sidecar does not match the selected evidence ID')
@@ -566,10 +586,8 @@ class RealProjectPort:
 
     def put_row(self, project_id: str, kind: str, key: str, body: bytes) -> None:
         from ..enrichment.storage import EnrichmentStore, Guard
-        from ..service import ProjectService
         from .acquisition_evidence import MAX_EVIDENCE_BYTES, read_evidence
-        service = ProjectService.open(self._directory(project_id), maintenance=False)
-        try:
+        with self._opened(self._directory(project_id)) as service:
             storage = EnrichmentStore(service.store)
             if kind == 'kb-acquisition':
                 try:
@@ -587,35 +605,40 @@ class RealProjectPort:
                                         ) from None
             guard = Guard(project_id, 'kb', hashlib.sha256(body).hexdigest(), f'{kind}:{key}')
             storage.publish(kind, guard, guard, service.project.revision, 'ok', json.loads(body), f'{kind}:{key}')
-        finally:
-            service.close()
 
     def list_rows(self, project_id: str, kind: str) -> dict[str, bytes]:
+        from ..enrichment.contracts import EnrichmentError
         from ..enrichment.storage import EnrichmentStore
-        from ..service import ProjectService
-        service = ProjectService.open(self._directory(project_id), maintenance=False)
-        try:
-            return encode_rows(EnrichmentStore(service.store).entries(kind), kind)
-        finally:
-            service.close()
+        with self._opened(self._directory(project_id)) as service:
+            try:
+                return encode_rows(EnrichmentStore(service.store).entries(kind), kind)
+            except (EnrichmentError, ValueError):
+                raise KbcStoreError('PT-KBC-VERIFY', 'a stored project row cannot be read: it failed its integrity '
+                                    'check or is not valid JSON') from None
 
     def get_row(self, project_id: str, kind: str, key: str) -> bytes | None:
-        return self.list_rows(project_id, kind).get(key)
+        """One row; ``None`` when there is none, empty bytes when a stored one cannot be read (other damaged rows
+        of the kind do not matter)."""
+        from ..enrichment.contracts import EnrichmentError
+        from ..enrichment.storage import EnrichmentStore
+        with self._opened(self._directory(project_id)) as service:
+            try:
+                entry = EnrichmentStore(service.store).entry(kind, f'{kind}:{key}')
+            except EnrichmentError:
+                return b''
+        return None if entry is None else json.dumps(entry.body, sort_keys=True).encode()
 
     def backup(self, project_id: str, label: str) -> str:
         """A new verified copy of the project database (``verified_backup``: written aside, re-opened read-only,
         integrity-checked and compared with the live rows) before a repair replaces a row; never reuses an older
         copy, which may predate the rows being replaced. Returns its path inside the project."""
-        from ..service import ProjectService
         directory = self._directory(project_id)
-        service = ProjectService.open(directory, maintenance=False)
-        try:
-            path = service.store.copy_verified(label, compare=(KB_ROWS,))
-        except ValueError as exc:  # verified_backup.BackupError
-            raise KbcStoreError('PT-KBC-STORAGE', 'the verified backup of the project database failed; nothing was '
-                                'repaired or changed', details={'cause': str(exc)[:200]}) from None
-        finally:
-            service.close()
+        with self._opened(directory) as service:
+            try:
+                path = service.store.copy_verified(label, compare=(KB_ROWS,))
+            except ValueError as exc:  # verified_backup.BackupError
+                raise KbcStoreError('PT-KBC-STORAGE', 'the verified backup of the project database failed; nothing '
+                                    'was repaired or changed', details={'cause': str(exc)[:200]}) from None
         return path.relative_to(directory).as_posix()
 
 

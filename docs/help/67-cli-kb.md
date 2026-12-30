@@ -6,7 +6,7 @@ Correlates Microsoft KB numbers and CVE identifiers with advisory documents and 
 patchtrace kb index ...         # offline index: import, status, verify, plan (see "kb index --help")
 patchtrace kb index sync --help # monthly metadata fetching and its consent flags
 patchtrace kb search ...        # find the CVEs and products of a KB or CVE in loaded documents
-patchtrace kb attach ...        # finish or inspect the context attach of a project
+patchtrace kb attach ...        # preview, or with --repair finish, the context attach of a project
 patchtrace kb explain ...       # show a project's advisory context
 patchtrace kb export ...        # write the advisory context as JSON or escaped Markdown
 patchtrace kb products ...      # list the product scopes of an investigation
@@ -22,6 +22,8 @@ patchtrace kb acquisition replay --help # reproduce retained Winbindex source se
 ```
 
 Check the product and architecture before you read an association. An advisory mention, a vendor remediation statement and a disputed applicability are different things.
+
+Without `--repair`, `kb attach` changes no project row, file or workspace record; it lists what a repair would create, add, keep or replace. With it, a stored row that would be replaced is first copied, with the whole project database, to a verified backup in the project's `backups` folder, and a source file that differs is kept beside the new one as `<name>.replaced-...`. The command removes neither. Close the project in the desktop app first.
 
 ## Saved file inventories
 

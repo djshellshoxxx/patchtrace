@@ -47,7 +47,14 @@ class ProjectPort(Protocol):
 
     def put_row(self, project_id: str, kind: str, key: str, body: bytes) -> None: ...
 
-    def get_row(self, project_id: str, kind: str, key: str) -> bytes | None: ...
+    def get_row(self, project_id: str, kind: str, key: str) -> bytes | None:
+        """``None``: no such row. Bytes that are not JSON (the real port returns none at all): a stored row that
+        cannot be read."""
+        ...
+
+    def read_sides(self, directory: str) -> tuple[str, str]:
+        """Older and newer SHA-256 of the project already in ``directory``."""
+        ...
 
     def write_acquisition_sidecar(self, project_id: str, body: bytes) -> None:
         """Validate project/pair ownership and exclusively publish bounded acquisition evidence."""

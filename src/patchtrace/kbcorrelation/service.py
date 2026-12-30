@@ -1173,6 +1173,9 @@ class KbService:
             def only(body: dict) -> bool:
                 return body['directory'] == directory and body['revision']['investigation_id'] == investigation
 
+            if not repair_it and all(state == 'done' and body['link_state'] == 'attached'
+                                     for _, state, body in ours):
+                return self._link_outcome(ours, None, '')  # nothing to plan, so the index is not read
             try:
                 prepared = self._prepared_rows(ws, current, ours)
                 port = self.env.project(ws, 'KB comparison')

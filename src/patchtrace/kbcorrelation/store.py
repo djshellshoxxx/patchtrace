@@ -100,6 +100,17 @@ class KbcStoreError(Exception):
                         details=self.details)
 
 
+DATABASE_ERRORS = sqlite3.Error  # named here: the composition root does not import the database module
+
+
+class ProjectUnavailable(KbcStoreError):
+    """The project database cannot be opened or read, so nothing is known about what a repair would replace."""
+
+    def __init__(self) -> None:
+        super().__init__('PT-KBC-STORAGE', 'the project cannot be opened or read; it may be open elsewhere, damaged '
+                         'or moved (close it in PatchTrace if it is open there, then try again)')
+
+
 class SystemClock:
     def now_utc(self) -> str:
         return datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')

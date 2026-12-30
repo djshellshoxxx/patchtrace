@@ -464,11 +464,15 @@ returns the links and `repair_plan`, one entry per unfinished or context-pending
 `operation`, `state`, `project_id`, `changes[{target: project|row|sidecar, action:
 create|add|keep|replace|conflict, name}]` and `blocked`. Sidecar names are relative to the project and include the
 acquisition and replay-source files. There is no delete action. `keep` for the project means a database is already
-there from a create the journal never recorded. An acquisition row or file that differs is a `conflict`, as is a
-differing investigation sidecar. `blocked` is the `PT-KBC-*` code and message of a check the preview's own reads
+there from a create the journal never recorded; it holds the verified pair, and any other pair is `blocked`. An
+acquisition row or file that differs is a `conflict`, as is a differing investigation sidecar. A stored row that
+fails its integrity hash or is not valid JSON differs: `replace` (backed up first), or `conflict` for acquisition
+evidence. `blocked` is the `PT-KBC-*` code and message of a check the preview's own reads
 already failed (a changed input file, an exhausted source budget, a stale investigation); the list is what the
-repair is set to write, not a promise that every write succeeds. If the plan cannot be built at all, the preview
-still returns the links, with an empty `repair_plan`, the reason in `warnings` and the words "could not be
+repair is set to write, not a promise that every write succeeds. A project whose links are all attached needs no
+plan: without `--repair` the index is not read and `repair_plan` is empty. If the plan cannot be built at all
+(including a project that is open elsewhere, damaged or moved: `PT-KBC-STORAGE`), the preview still returns the
+links, with an empty `repair_plan`, the reason in `warnings` and the words "could not be
 previewed" (exit 3); `--repair` then refuses with that error.
 
 `--repair` builds the context once, so it writes the bytes its preview compared. When a stored `kb-investigation`
@@ -478,4 +482,5 @@ in `backups` (path inside the project). A backup that cannot be written or verif
 cannot be read, is `PT-KBC-STORAGE` exit 3 and nothing is repaired. A source sidecar whose bytes differ is moved to
 `<name>.replaced-<sha256[:16]>` before it is rewritten, and an identical one is not rewritten. Additive result
 fields: `repair_plan`, `backups`. Exit codes unchanged (0 attached, 2 arguments, 3 pending or runtime, 5
-cancelled). Tests: `tests/test_kbc_attach_repair.py`.
+cancelled). Tests: `tests/test_kbc_attach_repair.py`,
+`tests/test_kbc_attach_unreadable.py`.
