@@ -13,7 +13,7 @@ import pytest
 from unified_facts_builder import NEW_SHA, OLD_SHA, build_reader, function
 
 from patchtrace.unified.facts import irchannels
-from patchtrace.unified.facts.datamap import TargetMap
+from patchtrace.unified.facts.datamap import MAPPED, UNMAPPED, TargetMap
 from patchtrace.unified.facts.fnview import load_view
 from patchtrace.unified.facts.operands import CallTarget, call_target
 from patchtrace.unified.limits import Budget, BudgetExhausted
@@ -60,6 +60,36 @@ def test_c4_work_grows_with_distinct_callees_not_with_calls(tmp_path, new_callee
         assert (only_old, only_new) == ([], [])
     else:
         assert only_old == [CallTarget('fn', 0x1200)] * 300 and only_new == [CallTarget('fn', 0x1300)] * 300
+
+
+class Told:
+    """The state of each pair of callees, as told."""
+
+    def __init__(self, mapped, undecided):
+        self.mapped, self.unknown = mapped, undecided
+
+    def function_state(self, t, u, _voter):
+        return MAPPED if (t, u) in self.mapped else UNMAPPED
+
+    def undecided(self, t, u, _voter):
+        return (t, u) in self.unknown
+
+
+@pytest.mark.parametrize('mapped,undecided,only', [
+    ({(0x1200, 0x1300)}, {(0x1200, 0x1200), (0x1400, 0x1200)}, []),
+    ({(0x1200, 0x1300)}, {(0x1200, 0x1200), (0x1400, 0x1300)}, [(0x1400, 0x1200)]),
+    (set(), {(0x1200, 0x1200), (0x1200, 0x1300), (0x1400, 0x1300)}, []),
+    (set(), {(0x1200, 0x1200), (0x1400, 0x1300)}, [])],
+    ids=['no-pair-left', 'mapped-first', 'same-address-first', 'unknown-only'])
+def test_c4_pairs_a_known_callee_before_one_that_may_be_the_same(tmp_path, mapped, undecided, only):
+    """A call whose callee is known must not take that of another call, or the other call is shown as changed
+    to a function that it does not call."""
+    sides = ('older', OLD_SHA, (0x1200, 0x1400)), ('newer', NEW_SHA, (0x1200, 0x1300))
+    old, new = (load_view(build_reader(tmp_path, side, [
+        function(0x1000, [('call', callees[0]), ('call', callees[1]), ('ret',)]),
+        *(function(rva, [('ret',)]) for rva in callees)], sha=sha), side, 0) for side, sha, callees in sides)
+    left = irchannels.callee_leftovers(old, new, Told(mapped, undecided), (0x1000, 0x1000))
+    assert [(a.value, b.value) for a, b in zip(*left, strict=True)] == only
 
 
 def test_c4_matching_observes_cancel(tmp_path):

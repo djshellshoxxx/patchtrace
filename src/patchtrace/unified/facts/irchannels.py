@@ -109,8 +109,7 @@ def _same_callee(a: CallTarget, b: CallTarget, targets: TargetMap, voter: Voter 
     if a.kind == b.kind == 'imp':
         return a.value == b.value
     if a.kind == b.kind == 'fn':
-        return (targets.function_state(a.value, b.value, voter) == MAPPED
-                or targets.undecided(a.value, b.value, voter))
+        return targets.function_state(a.value, b.value, voter) == MAPPED
     if a.kind == 'imp':
         return targets.import_key('newer', b.value) == a.value
     return targets.import_key('older', a.value) == b.value
@@ -129,27 +128,36 @@ def _distinct(targets: list[CallTarget]) -> list[tuple[CallTarget, int]]:
 
 def callee_leftovers(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None,
                      budget: Budget | None = None) -> tuple[list[CallTarget], list[CallTarget]]:
-    """C4: the callees without a counterpart on the other side (empty on both sides = `equal`). Every old call takes
-    the first unused new call (both lists sorted) of a matching callee; equal targets are adjacent, so this runs over
-    the distinct targets with their multiplicities: the work grows with distinct callee pairs, never with calls."""
+    """C4: the callees without a counterpart on the other side (empty on both sides = `equal`). Every old call
+    takes the first unused new call (both lists sorted) of a matching callee, and only then one of which it is
+    not known whether it is the same (`TargetMap.undecided`), the one at the same address first: that callee
+    could belong to another call. Equal targets are adjacent, so this runs over the distinct targets with
+    their multiplicities: the work grows with distinct callee pairs, never with calls."""
     budget = budget or Budget()
-    distinct_new = _distinct(_targets_of(new))
-    remaining = [count for _, count in distinct_new]
-    only_old: list[CallTarget] = []
-    for a, count in _distinct(_targets_of(old)):
-        left = count            # occurrences of `a` not yet paired with a newer callee
-        for k, (b, _total) in enumerate(distinct_new):
-            if not left:
-                break
-            if not remaining[k]:
-                continue
-            budget.tick()
-            if _same_callee(a, b, targets, voter):
-                taken = min(left, remaining[k])
-                remaining[k] -= taken
-                left -= taken
-        only_old.extend([a] * left)
-    return only_old, [b for (b, _total), left in zip(distinct_new, remaining, strict=True) for _ in range(left)]
+    distinct_old, distinct_new = _distinct(_targets_of(old)), _distinct(_targets_of(new))
+    left, remaining = ([count for _, count in distinct] for distinct in (distinct_old, distinct_new))
+
+    def known(a: CallTarget, b: CallTarget) -> bool:
+        return _same_callee(a, b, targets, voter)
+
+    def unknown(a: CallTarget, b: CallTarget) -> bool:
+        return a.kind == b.kind == 'fn' and targets.undecided(a.value, b.value, voter)
+    for matches in (known, lambda a, b: a == b and unknown(a, b), unknown):
+        for i, (a, _total) in enumerate(distinct_old):
+            for k, (b, _total) in enumerate(distinct_new):
+                if not left[i]:         # occurrences of `a` not yet paired with a newer callee
+                    break
+                if not remaining[k]:
+                    continue
+                budget.tick()
+                if matches(a, b):
+                    taken = min(left[i], remaining[k])
+                    remaining[k] -= taken
+                    left[i] -= taken
+    only_old, only_new = ([target for (target, _total), count in zip(distinct, counts, strict=True)
+                           for _ in range(count)]
+                          for distinct, counts in ((distinct_old, left), (distinct_new, remaining)))
+    return only_old, only_new
 
 
 def _undecided(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None) -> bool:
