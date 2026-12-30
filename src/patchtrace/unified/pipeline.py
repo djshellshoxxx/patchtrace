@@ -855,6 +855,7 @@ def _record(enrichment: EnrichmentStore, service, request: UnifiedRequest, *, st
 
 def _report(status: str, manifest: UnifiedResultManifest, directory: Path, run_id: str, plan: Plan,
             stages: list[StageRecord], warnings: tuple[str, ...]) -> RunReport:
+    """`manifest` is the one of this attempt: a stored result that stays may name another decompile failure."""
     return RunReport(status=status, result_id=manifest.result_id, run_id=run_id,  # type: ignore[arg-type]
                      counts=manifest.counts,
                      # a reused result can be older than a stored row that this run left out
@@ -929,7 +930,7 @@ def publish(service, request: UnifiedRequest, output: WorkerOutput, *, enrichmen
     warnings = _record(enrichment, service, request, status=status, result_id=expected.result_id, error=None,
                        stages=stages, stderr_tail=output.stderr_tail, peak=output.peak_rss_bytes,
                        config_digest=expected.config_digest)
-    return _report(status, published.manifest, published.directory,
+    return _report(status, manifest, published.directory,
                    keys.unified_run_id(expected.result_id, request.started_utc), plan, stages, warnings)
 
 

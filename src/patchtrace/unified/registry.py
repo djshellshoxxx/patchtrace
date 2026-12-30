@@ -171,7 +171,12 @@ PASSES: tuple[PassSpec, ...] = (
 # it as `one-sided-by:ghidriff`, which Ghidriff never reported.
 # datamap 4 / C4 2 (2026-12-24, 05 s2.7 rule 5(i)): a callee pair that the call graph derived from one caller
 # alone is no evidence about that caller. `getB` -> `getA` was paired from the retargeted call and then proved
-# the call unchanged.
+# the call unchanged. Look-alike pairs are judged by the votes of others only, and a refuted one maps nothing.
+# datamap 5 (2026-12-25): no matched caller of an unproven look-alike pair judges it, pairs that hang on one
+# row vote with that row, different imports or strings refute a pair, and an unproven pair that a caller, a
+# reader of the same data or the functions beside it contradict proves nothing for anybody.
+# Still datamap 5 (2026-12-30, before any release had it): the votes that are taken from such pairs go on to
+# contradict, and functions that changed places with each other are not known.
 # arbiter 4 (2026-12-24, A-29): a function that the ladder keeps in a group has the hint
 # `ladder-group:<kind>`, not `one-sided-by:pt-ladder`: the ladder saw possible partners or a possible host.
 # UNCH/1 3 / COS-ADDR/1 3 / COS-LAYOUT/1 4 / COS-PSEUDO/1 4 (2026-12-30, XIR-1): no proof while code in the .pdata range
@@ -180,7 +185,7 @@ PASSES: tuple[PassSpec, ...] = (
 CHANNEL_VERSIONS: tuple[tuple[str, int], ...] = (
     ('C0', 1), ('C1', 2), ('C2', 4), ('C3', 1), ('C4', 2), ('C4n', 1), ('C5', 1), ('C5t', 1), ('C6', 1),
     ('C8', 1),
-    ('align', 2), ('arbiter', 4), ('canon', 2), ('datamap', 4), ('eh-eq', 1),
+    ('align', 2), ('arbiter', 4), ('canon', 2), ('datamap', 5), ('eh-eq', 1),
     ('ghidriff-adapter', 3))
 PROOF_VERSIONS: tuple[tuple[str, int], ...] = (
     ('COS-ADDR/1', 3), ('COS-LAYOUT/1', 4), ('COS-PSEUDO/1', 4), ('UNCH/1', 3))

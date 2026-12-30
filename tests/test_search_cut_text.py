@@ -7,12 +7,14 @@ import hashlib
 import io
 import struct
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
-from pe_builder import build_pe
+from pe_builder import PeSpec, SectionSpec, build_pe, build_pe_ex
 from search_builders import RAW_STRINGS, RAW_SYMBOLS, make_service
-from test_search_sources_tools import Port, pair, spec, string
+from test_search_sources_tools import Advisories, Port, Snapshots, pair, snapshot, spec, stored, string
 
+from patchtrace.pe_overview.inspect import inspect_pe
 from patchtrace.search import build as builds
 from patchtrace.search import cli
 from patchtrace.search.contracts import CoverageEntry, SearchRequest, SearchResult
@@ -20,6 +22,8 @@ from patchtrace.search.limits import KIB, SearchLimits
 from patchtrace.search.query import parse_query
 from patchtrace.search.segment import SegmentDoc, SegmentGap, build_segment, open_segment
 from patchtrace.search.service import SearchService
+from patchtrace.search.sources import pe
+from patchtrace.search.sources.advisory import MAX_TEXT_BYTES, advisory_specs, plain
 from patchtrace.search.view_model import panel_state
 
 LONG = ('Request rejected by the parser: ' + 'field %s has an unexpected length; ' * 8
@@ -34,13 +38,14 @@ def raw_service(tmp_path, *strings):
 
 
 def ask(service, tmp_path, text, **kw):
+    """The result of one search and its coverage entries by group."""
     result = SearchService(service, tmp_path / 'cache', **kw).search(SearchRequest(plan=parse_query(text)))
     return result, {entry.group: entry for entry in result.coverage}
 
 
-def exit_code(service, tmp_path, text) -> int:
+def exit_code(service, tmp_path, text, extra_specs=lambda _request: ()) -> int:
     return cli.main(['P', '--query', text, '--json', '--cache-dir', str(tmp_path / 'cli')],
-                    opener=lambda _path: (service, None), extra_specs=lambda _request: (),
+                    opener=lambda _path: (service, None), extra_specs=extra_specs,
                     stdout=io.StringIO(), stderr=io.StringIO())
 
 
@@ -78,6 +83,14 @@ def test_a_secret_anywhere_in_the_indexed_text_hides_the_whole_string(tmp_path, 
         assert ask(service, tmp_path, text)[0].total == 0
     result, _groups = ask(service, tmp_path, 'redacted')
     assert any('github-token' in e.title for hit in result.hits for e in hit.evidence)
+
+
+def test_a_raw_entry_without_readable_text_proves_no_absence(tmp_path):
+    result, groups = ask(raw_service(tmp_path, {'address': 4096}, ''), tmp_path, 'absentword')
+    assert (result.status, groups['raw'].status) == ('partial', 'truncated')
+    assert 'entries of an unknown form' in groups['raw'].reason
+    _result, groups = ask(raw_service(tmp_path / 'empty', '', {'string': ''}), tmp_path / 'empty', 'absentword')
+    assert groups['raw'].status == 'indexed'
 
 
 # --- decompiled code ----------------------------------------------------------------------------------------
@@ -166,7 +179,6 @@ def test_a_file_without_imports_is_complete(tmp_path):
 
 
 def test_a_cut_import_list_proves_no_absence(tmp_path, monkeypatch):
-    from patchtrace.search.sources import pe
     real = pe.inspect_pe
 
     def cut(reader):
@@ -176,6 +188,81 @@ def test_a_cut_import_list_proves_no_absence(tmp_path, monkeypatch):
     monkeypatch.setattr(pe, 'inspect_pe', cut)
     _result, groups = ask(make_service(tmp_path / 'project'), tmp_path, 'absentword')
     assert groups['pe:newer'].status == 'truncated' and 'import table incomplete' in groups['pe:newer'].reason
+
+
+MANY = [f'ApiFunctionNumber{i:03d}' for i in range(120)]
+OUTSIDE = 0x00F00000
+
+
+def built(**kw):
+    """A PE with two import DLLs, and the file offsets the tests below damage."""
+    kw.setdefault('imports', {'EVILNET.dll': ['Beacon', 'WriteFile', 'Sleep'], 'KERNEL32.dll': MANY})
+    data, info = build_pe_ex(PeSpec(**kw))
+    return bytearray(data), info
+
+
+def outside(field: str, delta: int, code: str = '<I'):
+    data, info = built()
+    struct.pack_into(code, data, info[field] + delta, OUTSIDE)
+    return data
+
+
+@pytest.mark.parametrize(('data', 'query'), [
+    (outside('first_thunk_off', 8, '<Q'), 'WriteFile'), (outside('import_desc_off', 12), 'EVILNET'),
+    (outside('import_desc_off', 20), 'ApiFunctionNumber119'), *((built()[0][:-cut], 'ApiFunctionNumber119')
+                                                                for cut in (0x400, 0x800, 0xC00))],
+    ids=['function-name', 'dll-name', 'thunks', 'cut-400', 'cut-800', 'cut-c00'])
+def test_an_import_table_with_unreadable_parts_proves_no_absence(tmp_path, data, query):
+    """The table was parsed, but a name in it was not: the entry says `<unreadable ...>`."""
+    service = patched_newer(tmp_path, lambda _data, _directories: data)
+    query = f'kind:import side:newer {query}'
+    result, groups = ask(service, tmp_path, query)
+    assert (result.status, result.total) == ('partial', 0)
+    assert groups['pe:newer'].status == 'truncated'
+    assert 'import table incomplete' in groups['pe:newer'].reason
+    assert exit_code(service, tmp_path, query) == 3
+
+
+def pe_stream(data: bytes):
+    """The labels and the gaps of the `pe:newer` group for one file."""
+    reader = SimpleNamespace(size=len(data), sha256='0' * 64, read=lambda start, count: data[start:start + count])
+    overview = inspect_pe(reader)
+    loader = SimpleNamespace(overview=lambda _side: overview if overview.status != 'not_pe' else None)
+    items = list(pe._documents(loader, 'newer'))
+    return ({doc.display for doc in items if isinstance(doc, SegmentDoc)},
+            [item.reason for item in items if isinstance(item, SegmentGap)])
+
+
+IMPORTS = {'KERNEL32.dll': ['CreateFileW', 'WriteFile'], 'ntdll.dll': ['NtClose']}
+EXPORTS, SYMBOLS = ('t.dll', ['Alpha', 'Beta']), (bytes(16), 1, 'C:\\b\\symbols.pdb')
+
+
+@pytest.mark.parametrize(('parts', 'names'), [
+    ({'imports': IMPORTS}, {'KERNEL32.dll!WriteFile', 'ntdll.dll!NtClose'}),
+    ({'imports': {}, 'exports': EXPORTS}, {'Alpha', 'Beta'}),
+    ({'imports': {}, 'rsds': SYMBOLS}, {'PDB: symbols.pdb'}),
+    ({'imports': {}, 'sections': [SectionSpec('.text'), SectionSpec('.payload')]}, {'Section: .payload'}),
+    ({'imports': IMPORTS, 'exports': EXPORTS, 'rsds': SYMBOLS}, {'ntdll.dll!NtClose', 'Beta', 'PDB: symbols.pdb'})],
+    ids=['imports', 'exports', 'symbols', 'sections', 'all'])
+def test_every_cut_of_a_file_that_loses_a_name_is_a_gap(parts, names):
+    """Wherever the file ends: a name the whole file has and the index lacks is never proven absent."""
+    data, _info = built(**parts)
+    whole, gaps = pe_stream(bytes(data))
+    assert not gaps and names <= whole
+    lost, silent = 0, []
+    for size in range(0x100, len(data)):
+        found, gaps = pe_stream(bytes(data[:size]))
+        lost += not whole <= found
+        if not (gaps or whole <= found):
+            silent.append(hex(size))
+    assert lost > 10 and not silent
+
+
+def test_a_partly_read_section_table_is_a_gap():
+    data, info = built(sections=[SectionSpec('.text'), SectionSpec('.payload')])
+    struct.pack_into('<H', data, info['e_lfanew'] + 6, 200)           # more sections than are read
+    _found, gaps = pe_stream(bytes(data))
+    assert 'section table incomplete' in gaps
 
 
 # --- tool output --------------------------------------------------------------------------------------------
@@ -195,6 +282,91 @@ def test_a_stored_prefix_of_a_tool_string_is_counted_as_cut():
     port = Port(dict([pair('floss', 'newer', strings=[whole, cut, dots])]))
     found = {doc.text_title: doc.cut for doc in spec(port, 'tool:floss:newer').documents()}
     assert found == {whole.display_value: False, cut.display_value: True, dots.display_value: False}
+
+
+# --- advisories and CVE records -----------------------------------------------------------------------------
+
+def advisory(count: int, detail='10.0.{0}.1: update https://support.example.invalid/help/{0}'):
+    """One stored advisory with `count` remediations; the link of number `i` names KB `5000000 + i`."""
+    item = stored('synthetic-advisory-rev1.json')
+    first, *others = item.facts.vulnerabilities
+    fix = first.remediations[0]
+    fixes = tuple(fix.model_copy(update={
+        'details': detail.format(i), 'url': f'https://catalog.example.invalid/Search.aspx?q=KB{5000000 + i}'})
+        for i in range(count))
+    first = first.model_copy(update={'remediations': fixes})
+    item.facts = item.facts.model_copy(update={'vulnerabilities': (first, *others)})
+    return item
+
+
+def stored_text(tmp_path, items=(), warnings=(), records=()):
+    """`ask` and the exit code over a project with these advisories and CVE records."""
+    service = make_service(tmp_path / 'project')
+
+    def extra(_request):
+        return advisory_specs(Advisories(list(items), warnings), Snapshots(list(records)))
+    return lambda text: (*ask(service, tmp_path, text, extra_specs=extra),
+                         exit_code(service, tmp_path, text, extra))
+
+
+def test_a_cut_advisory_proves_no_absence_and_keeps_its_kb_numbers(tmp_path):
+    whole, long = stored_text(tmp_path / 'whole', [advisory(100)]), stored_text(tmp_path / 'long', [advisory(900)])
+    result, groups, code = whole('absentword kind:advisory')
+    assert (result.status, groups['adv'].status, code) == ('no-results', 'indexed', 4)
+    result, groups, code = long('KB5000899 kind:advisory')
+    assert (result.status, result.total, code) == ('partial', 0, 3)
+    assert groups['adv'].status == 'truncated' and groups['adv'].reason.startswith('text cut in 1 of ')
+    result, _groups, code = long('KB5000899 kind:kb')              # every KB number of the whole text is indexed
+    assert (result.total, code) == (1, 0) and result.hits[0].evidence[0].title == 'KB5000899'
+
+
+def test_a_cut_cve_record_proves_no_absence(tmp_path):
+    parts = [snapshot(text=f'{"x" * (MAX_TEXT_BYTES // 4)} part{i} {word}').descriptions[0]
+             for i, word in enumerate(('', '', '', 'endword'))]
+    long = snapshot().model_copy(update={'descriptions': tuple(parts)})
+    result, groups, code = stored_text(tmp_path, records=[long, snapshot(cve='CVE-2099-10002')])('endword kind:cve')
+    assert (result.status, result.total, code) == ('partial', 0, 3)
+    assert (groups['cve'].status, groups['cve'].reason) == ('truncated', 'text cut in 1 of 2 documents')
+
+
+def test_an_advisory_that_was_not_read_proves_no_absence(tmp_path):
+    result, groups, code = stored_text(tmp_path, [advisory(1)], ['broken row'])('absentword kind:advisory')
+    assert (result.status, result.total, code) == ('partial', 0, 3)
+    assert groups['adv'].status == 'truncated' and '1 advisory file(s)' in groups['adv'].reason
+    digests = {advisory_specs(Advisories([advisory(1)], warnings), None)[0].digest16
+               for warnings in ((), ['a'], ['a', 'b'])}
+    assert len(digests) == 3                                       # a result kept for the whole set is not reused
+
+
+@pytest.mark.parametrize(('text', 'words'), [
+    ('Versions < 1.5.7 and > 0.9 are affected', '"1.5.7 and"'),
+    ('See <https://support.example.invalid/help/5012345> for details', '"help/5012345"'),
+    ('Install <KB5012345> now', 'KB5012345'), ('Contact <security@example.invalid>', 'security'),
+    ('The path C:\\Users\\<username>\\AppData is written', 'username'),
+    ('Update <vendor product> to the fixed build', '"vendor product"'),
+    ('Reached when if (len<size && buf>0) holds', '"size buf"'),
+    ('A std::vector<AccessToken> is used after free', 'AccessToken'),
+    ('Reached when if (a<b && limit>0) holds', 'limit'),
+    ('A List<Object> is read through http://<address>/path and <data>', '"address path and data"'),
+    ('A List<Object> is read', 'object'),
+    ('The browser mishandles a crafted <iframe> element', 'iframe'),
+    ('Injection through the <script> tag', 'script'), ('Injection through <IMG> or <svg/>', '"img or svg"'),
+    ('A stray </title> tag ends the parser state', '"stray title tag"'),
+    ('Run copy <dir> first', '"copy dir first"')])
+def test_text_between_angle_brackets_that_is_no_markup_stays_searchable(tmp_path, text, words):
+    search = stored_text(tmp_path, [advisory(1, detail=text)], records=[snapshot(text=text)])
+    assert search(f'{words} kind:advisory')[0].total == 1
+    assert search(f'{words} kind:cve')[0].total == 1
+
+
+def test_markup_is_still_removed():
+    text = ('a<p class="x">b</p>c<br/>d<!-- e -->f<?xml version="1.0"?>g<h1>h</h1>i<IMG SRC=x onerror=alert(1)>j'
+            '<svg/onload=alert(1)>k<o:p>l</o:p>m<!DOCTYPE html>n')
+    assert ''.join(plain(text).split()) == 'abcdfghijklmn'
+    known = 'a<title>b</title >c<A HREF="x">d</A><label for=e>e<Table>f</table>'
+    assert plain(known).split() == list('abcdef')
+    quoted = 'A <script> tag in <b>bold <b> </b>text</b> and <script>code</script>'
+    assert plain(quoted).split() == 'A <script> tag in bold text and code'.split()
 
 
 # --- the segment and the panel ------------------------------------------------------------------------------

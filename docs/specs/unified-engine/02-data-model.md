@@ -98,6 +98,10 @@ Only a completed decompile stage with text for every requested pair and a succes
 a same-id replacement. A skipped,
 failed or partial decompile must preserve any previously committed result and its code part; differing content
 is refused as `result-drift`, as for a refresh with decompilation disabled.
+Why an attempt did not decompile is no content (2026-12-25): when neither the stored result nor the new one was
+completed by a decompile, a difference in the limitations `decompile-skipped:*` and `decompile-part-skipped:*`, or in
+the text of one side that an attempt got before it failed, is no drift. The stored directory stays byte for byte, and
+the report of the run names the reason of this attempt. Rows, facts and every other field must still be equal.
 Before replacing it, the owner moves the prior directory to a sibling
 `prev-<result_id[:16]>-<previous_manifest_sha256[:16]>`; installation or pointer failures restore it.
 If the process stops before rollback, readers may use only that exact sibling after verifying its full manifest hash,

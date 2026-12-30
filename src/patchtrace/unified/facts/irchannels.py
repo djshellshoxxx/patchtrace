@@ -101,7 +101,7 @@ def _same_callee(a: CallTarget, b: CallTarget, targets: TargetMap, voter: Voter 
         return a.value == b.value
     if a.kind == b.kind == 'fn':
         return (targets.function_state(a.value, b.value, voter) == MAPPED
-                or targets.rests_on(a.value, b.value, voter))
+                or targets.undecided(a.value, b.value, voter))
     if a.kind == 'imp':
         return targets.import_key('newer', b.value) == a.value
     return targets.import_key('older', a.value) == b.value
@@ -143,12 +143,11 @@ def callee_leftovers(old: FnView, new: FnView, targets: TargetMap, voter: Voter 
     return only_old, [b for (b, _total), left in zip(distinct_new, remaining, strict=True) for _ in range(left)]
 
 
-def _circular(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None) -> bool:
-    """A callee of the older function has its partner among the newer callees only through a pair that this
-    very row produced: whether the callees are equal is unknown."""
-    newer = {b.value for b in _targets_of(new) if b.kind == 'fn'}
-    pairs = ((a.value, targets.pair_old.get(a.value)) for a in _targets_of(old) if a.kind == 'fn')
-    return any(u in newer and targets.rests_on(t, u, voter) for t, u in pairs)
+def _undecided(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None) -> bool:
+    """A callee of the older function has a counterpart among the newer callees only because nothing says that it
+    changed: whether the callees are equal is unknown."""
+    olds, news = ({t.value for t in _targets_of(view) if t.kind == 'fn'} for view in (old, new))
+    return targets.any_undecided(olds, news, voter)
 
 
 def _text_of(target: CallTarget) -> str:
@@ -348,7 +347,7 @@ class IrFacts:
         deltas = [*operands.deltas, *cfg.deltas]
         only_old, only_new = callee_leftovers(old, new, self.targets, voter, self.budget)
         states['C4'] = 'differs' if only_old or only_new else \
-            'unavailable' if _circular(old, new, self.targets, voter) else 'equal'
+            'unavailable' if _undecided(old, new, self.targets, voter) else 'equal'
         deltas += _call_deltas(old, new, only_old, only_new, _explained_calls(deltas))
         residue = _constant_residue(old, new, deltas)
         deltas += residue

@@ -101,7 +101,9 @@ class State:
         self.stats: Counter[str] = Counter()
         self.pass_start_seq = 0           # pairs with seq below this existed before the current pass began
         self._pass_data: dict[str, PassData] = {}
-        self._open_exact: tuple[Counter, Counter] | None = None   # exact key -> open functions per side
+        # exact key -> how many open functions carry it and the sum of their fids, per side
+        self._open_exact: tuple[tuple[Counter, Counter], tuple[Counter, Counter]] | None = None
+        self._moved_bodies: set[int] | None = None
         self.icf_a, self.icf_b = icf_suspects(a, b)
         self._icf_fids_a = [f for f, flag in enumerate(self.icf_a) if flag]
         self._icf_fids_b = [f for f, flag in enumerate(self.icf_b) if flag]
@@ -143,23 +145,54 @@ class State:
     def _count_exact(self, x: int, y: int, step: int) -> None:
         if self._open_exact is not None:
             data = self.pass_data(self.pass_by_id[EXACT_PASS])
-            self._open_exact[0][data.keys_a[x]] += step
-            self._open_exact[1][data.keys_b[y]] += step
+            keys = data.keys_a[x], data.keys_b[y]
+            for (count, fids), key, fid in zip(self._open_exact, keys, (x, y), strict=True):
+                count[key] += step
+                fids[key] += step * fid
 
-    def exact_partner_elsewhere(self, x: int, y: int) -> bool:
-        """x or y has an exact-bytes key that exactly one unmatched function per side carries, and it is not
-        the key of the other one: the global exact pass would pair it elsewhere, so no weaker relation may
-        pair x with y (04 s5)."""
+    def _exact_pair(self, key: int | None) -> tuple[int, int] | None:
+        """The two open functions that carry this exact-bytes key when each side has exactly one: the pair of
+        the global exact pass."""
+        if key is None or self._open_exact is None:
+            return None
+        (count_a, fids_a), (count_b, fids_b) = self._open_exact
+        return (fids_a[key], fids_b[key]) if count_a[key] == 1 == count_b[key] else None
+
+    def exact_partners_elsewhere(self, x: int, y: int) -> list[tuple[int, int]]:
+        """The pairs (x, other) and (other, y) that the global exact pass would accept from here: at most
+        two."""
         spec = self.pass_by_id.get(EXACT_PASS)
         if spec is None:
-            return False
+            return []
         data = self.pass_data(spec)
         if self._open_exact is None:
-            self._open_exact = tuple(Counter(k for k, mate in zip(keys, mates, strict=True) if mate < 0) for
-                                     keys, mates in ((data.keys_a, self.mate_a), (data.keys_b, self.mate_b)))
+            found = []
+            for keys, mates in ((data.keys_a, self.mate_a), (data.keys_b, self.mate_b)):
+                count: Counter = Counter()
+                fids: Counter = Counter()
+                for fid, (key, mate) in enumerate(zip(keys, mates, strict=True)):
+                    if key is not None and mate < 0:
+                        count[key] += 1
+                        fids[key] += fid
+                found.append((count, fids))
+            self._open_exact = (found[0], found[1])
         kx, ky = data.keys_a[x], data.keys_b[y]
-        open_a, open_b = self._open_exact
-        return kx != ky and any(k is not None and open_a[k] == 1 == open_b[k] for k in (kx, ky))
+        pairs = [self._exact_pair(key) for key in (kx, ky)] if kx != ky else []
+        return [pair for pair in pairs if pair is not None]
+
+    def in_place(self, x: int, y: int) -> bool:
+        return self.a.rva[x] == self.b.rva[y]
+
+    def whole_family(self, x: int, y: int) -> bool:
+        """Every function with the masked body of x and y has a byte-identical counterpart on the other side.
+        A table of look-alikes that moved against its data never has: the bytes of its ends have no
+        counterpart."""
+        if self._moved_bodies is None:
+            self.budget.tick(self.a.n + self.b.n)
+            older, newer = (Counter(zip(side.h1, side.h0, strict=True)) for side in (self.a, self.b))
+            self._moved_bodies = {h1 for h1, _h0 in (older - newer) + (newer - older)}
+        h1 = self.a.h1[x]
+        return h1 is not None and h1 == self.b.h1[y] and h1 not in self._moved_bodies
 
     # ---- soft (tier C) candidates --------------------------------------------------------------------------------------
     def add_soft(self, cand: SoftCand) -> None:

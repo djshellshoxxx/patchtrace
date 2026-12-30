@@ -1,8 +1,8 @@
 """Group `pe:<side>`: imports, exports and build facts of one verified artifact copy (WB1 section 7).
 
 Everything read from the file is untrusted text: it is escaped by the segment builder, and the COFF timestamp is
-labelled untrusted because the build can forge or randomise it. A table that is there but was not read, or not
-read to its end, is a gap of the group: its names are unknown, not absent.
+labelled untrusted because the build can forge or randomise it. A table that is there but was not read, not read
+to its end, or read with a name missing, is a gap of the group: its names are unknown, not absent.
 """
 from __future__ import annotations
 
@@ -20,7 +20,8 @@ from patchtrace.search.sources.base import SourceSpec, name_fields
 
 KINDS = ('import', 'export', 'build')
 TABLE_SETS = ('name', 'text')
-PE_INPUTS_VERSION = 2  # 2: unread tables are gaps of the segment
+PE_INPUTS_VERSION = 2  # 2: unread tables, names and file ends are gaps of the segment
+TABLES = ('Import', 'Export', 'Debug')  # the directories whose text this group indexes
 
 
 class PeLoader:
@@ -78,6 +79,13 @@ def _entries(overview: PeOverview) -> list[tuple[str, str, str]]:
     return sorted(set(rows))
 
 
+def _ends_early(overview: PeOverview) -> bool:
+    """The file ends before the section data that its headers declare, and a table with names is in it. The parser
+    returns a name that runs to the end of a file without a warning, so the last name may be half of one."""
+    return (any(s.raw_size and s.raw_offset + s.raw_size > overview.size for s in overview.sections or ())
+            and any(d.present and d.name in TABLES for d in overview.data_directories or ()))
+
+
 def _gaps(overview: PeOverview) -> Iterable[SegmentGap]:
     """The parts of the file whose text this group should hold and does not."""
     codes = {w.code for w in overview.warnings}
@@ -85,17 +93,21 @@ def _gaps(overview: PeOverview) -> Iterable[SegmentGap]:
         yield SegmentGap('file headers not read')
     elif overview.sections is None:
         yield SegmentGap('section table not read')
+    elif codes & {'section_table_truncated', 'section_count_over_cap'}:
+        yield SegmentGap('section table incomplete')
     for title, name, found in (('import', 'Import', overview.imports),
                                ('export', 'Export', overview.exports)):
         directory = overview.directory(name)
         if found is None and directory is not None and directory.present:
             yield SegmentGap(f'{title} table not read')
-        elif found is not None and found.truncated:
+        elif found is not None and (found.truncated or f'{title}_rva_out_of_file' in codes):
             yield SegmentGap(f'{title} table incomplete')
     if codes & {'debug_unparseable', 'internal_error_debug'}:
         yield SegmentGap('debug directory not read')
     if 'name_truncated' in codes:
         yield SegmentGap('a name is cut')
+    if _ends_early(overview):
+        yield SegmentGap('the file ends inside its section data')
 
 
 def _documents(loader: PeLoader, side: str) -> Iterable[SegmentDoc | SegmentGap]:

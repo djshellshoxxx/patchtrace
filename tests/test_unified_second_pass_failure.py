@@ -138,3 +138,89 @@ def test_a_failed_second_pass_replaces_no_committed_decompile(project, tmp_path,
         pipeline.run_unified(project, options(tmp_path, texts=SHOWN, refresh=True))
     assert error.value.reason == 'result-drift' and keep_same(project)[2].verdict == 'material'
     assert {p.name: p.read_bytes() for p in done.directory.iterdir()} == committed
+
+
+# --- a refresh of a result whose decompile did not run ------------------------------------------------------
+
+class Attempts:
+    """Runs whose decompile ends in one chosen way. `run` gives the report and the reason it must name."""
+
+    def __init__(self, service, tmp_path, monkeypatch):
+        self.service, self.tmp_path, self.patch = service, tmp_path, monkeypatch
+        self.first_pass, self.decompile = pipeline.run_request, pipeline.decompile_side
+
+    def second_pass_raises(self, error):
+        def run(request_path, result_dir, **kwargs):
+            if request_path.name == 'request.json':
+                return self.first_pass(request_path, result_dir, **kwargs)
+            raise error
+        self.patch.setattr(pipeline, 'run_request', run)
+
+    def side_raises(self, side):
+        def run(job, *args, **kwargs):
+            if job.side == side:
+                raise pipeline.fail('PT-UNIFIED-LIMIT', f'{side}-failed')
+            return self.decompile(job, *args, **kwargs)
+        self.patch.setattr(pipeline, 'decompile_side', run)
+
+    def run(self, kind: str):
+        self.patch.setattr(pipeline, 'run_request', self.first_pass)
+        self.patch.setattr(pipeline, 'decompile_side', self.decompile)
+        chosen, reason = {'texts': SHOWN}, kind
+        if kind == 'disabled':
+            chosen, reason = {'decompile': False}, None
+        elif kind == 'no-backend':
+            chosen = {}
+        elif kind == 'worker-oom':
+            self.second_pass_raises(MemoryError())
+        elif kind == 'timeout':
+            self.second_pass_raises(BudgetExhausted('PT-UNIFIED-TIMEOUT', 'The deadline passed'))
+        elif kind in ('older-failed', 'newer-failed'):
+            self.side_raises(kind.partition('-')[0])       # `newer-failed`: the text of the older side is stored
+        elif kind == 'done':
+            reason = None
+        report = pipeline.run_unified(self.service, options(self.tmp_path, refresh=True, **chosen))
+        return report, [] if reason is None else [f'decompile-skipped:{reason}']
+
+
+UNFINISHED = ('disabled', 'no-backend', 'worker-oom', 'timeout', 'older-failed', 'newer-failed')
+
+
+@pytest.mark.parametrize('stored', UNFINISHED)
+def test_a_refresh_that_fails_for_another_reason_is_no_drift(project, tmp_path, monkeypatch, stored):  # noqa: F811
+    """The rows and facts are the same; only why the optional step did not run differs. The stored result stays as it
+    is, the run says what happened this time, and a later run that decompiles replaces the result."""
+    place_gzfs(project)
+    attempts = Attempts(project, tmp_path, monkeypatch)
+    first, noted = attempts.run(stored)
+    assert [x for x in first.limitations if 'decompile' in x] == noted
+    kept = {p.name: p.read_bytes() for p in first.directory.iterdir()}
+    assert (store.DECOMP in kept) == (stored == 'newer-failed')
+    for kind in UNFINISHED:
+        report, noted = attempts.run(kind)
+        assert (report.status, report.result_id) == ('ok', first.result_id), kind
+        assert [x for x in report.limitations if 'decompile' in x] == noted, kind
+        assert {p.name: p.read_bytes() for p in report.directory.iterdir()} == kept, kind
+        assert keep_same(project)[2].verdict == 'review' and staged_dirs(project) == []
+    report, _none = attempts.run('done')
+    assert stage(report, 'decompile').status == 'ok' and keep_same(project)[2].verdict == 'material'
+    assert not [x for x in keep_same(project)[0].limitations if 'decompile' in x]
+
+
+def test_every_other_difference_is_still_drift(project, tmp_path, monkeypatch):  # noqa: F811
+    place_gzfs(project)
+    attempts = Attempts(project, tmp_path, monkeypatch)
+    manifest = store.verify_result_dir(attempts.run('newer-failed')[0].directory)
+    parts = {p.name: p for p in manifest.parts}
+    text = parts.pop(store.DECOMP)
+    changed = {'limitations': (*manifest.limitations, 'ir-not-extracted'), 'status': 'partial'}
+    for part in parts.values():
+        other = part.model_copy(update={'sha256': '0' * 64})
+        changed_parts = tuple(other if p.name == part.name else p for p in manifest.parts)
+        assert not store._same_result(manifest, manifest.model_copy(update={'parts': changed_parts}))
+    for field, value in changed.items():
+        assert not store._same_result(manifest, manifest.model_copy(update={field: value})), field
+    done = manifest.model_copy(update={'limitations': ()})              # a decompile completed this one
+    assert not store._same_result(done, manifest.model_copy(update={'parts': tuple(parts.values())}))
+    assert not store._same_result(done, done.model_copy(update={
+        'parts': (text.model_copy(update={'sha256': '0' * 64}), *parts.values())}))
