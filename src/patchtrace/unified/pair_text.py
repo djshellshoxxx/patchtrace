@@ -41,14 +41,13 @@ from .ir.reader import IrReader
 from .limits import UnifiedError
 from .pair_targets import (
     Functions,
+    References,
     Targets,
     callee_text,
     is_call,
     known,
     line_targets,
     listed_callees,
-    listed_calls,
-    other_targets,
     same_place,
     shared_data,
 )
@@ -76,6 +75,8 @@ NOT_SHOWN_EQUAL = 'no line is marked, but the change facts do not show this row 
 SAME_TEXT = 'lines marked although both sides read the same, because the change facts list a change there: {count}'
 NOT_KNOWN = ('lines marked although both sides read the same, because nothing shows that they refer to the '
              'same code or data: {count}')
+NOT_CONFIRMED = ('lines not marked that refer to a function, although nothing confirms that it is the same one '
+                 'in both builds: {count}')
 OMITTED = 'entries of the change facts that are not stored, so a line that reads the same can be unmarked: {count}'
 NOT_AT_A_LINE = 'listed in the change facts, but at no marked line: {classes}'
 READS_THE_SAME = ('listed as added or removed in the change facts, although every line of it reads the same on both sides: '
@@ -406,7 +407,7 @@ def _listed(views: tuple[FnView, FnView], deltas: Iterable[Delta],
     an empty string), and the strings that changed, by digest. Two lines that stand side by side are changed when one
     delta is about both. A line with a partner was neither added nor removed, whatever a delta about it alone says:
     facts that could not pair a block (L-27) list it as added and removed. C4 deltas lie at the entry of the function
-    (`listed_calls` finds their lines) and C5 deltas at the first use of a value: neither names an instruction that
+    (`References` finds their lines) and C5 deltas at the first use of a value: neither names an instruction that
     changed."""
     said: tuple[dict[int, str], ...] = ({}, {})
     strings: tuple[set[str], ...] = (set(), set())
@@ -774,14 +775,12 @@ class RowCodeSource:
             return joined(align_pair(older.lines, newer.lines, ir_opcodes(older.keys, newer.keys, pairs)))
         views, deltas = (old, new), facts.deltas if facts is not None else ()
         targets = tuple([line_targets(view, k, functions) for k in range(len(view.insns))] for view in views)
-        anchors, unclear, compared = (cls._anchors(views, parts, targets, facts, notes) if aligned
-                                      else (_by_position(*parts), [], set()))
+        anchors, unclear = cls._anchors(views, parts, targets, facts, notes) if aligned else (_by_position(*parts), [])
         said, strings = _listed(views, deltas, anchors)
-        calls = listed_calls(views, anchors, deltas, functions)
-        callees = other_targets(targets, anchors, functions, compared)
+        references = References(views, anchors, deltas, functions)
         texts = _string_names(views, anchors, strings)
-        names = [{**callee, **call, **{k: note for k, note in table.items() if note}, **text}
-                 for callee, call, table, text in zip(callees, calls.names, said, texts, strict=True)]
+        names = [{**known, **{k: note for k, note in table.items() if note}, **text}
+                 for known, table, text in zip(references.names, said, texts, strict=True)]
         shown = [side.named(own) for side, own in zip((older, newer), names, strict=True)]
         changed = tuple(table.keys() | own.keys() for table, own in zip(said, names, strict=True))
         silent = {(i, j) for i, j in anchors if shown[0].keys[i] == shown[1].keys[j]}
@@ -795,7 +794,10 @@ class RowCodeSource:
         ranges = [change for operation, *change in opcodes if operation != 'equal']
         marked = (_Marked(old, {k for a, b, _, _ in ranges for k in range(a, b)}, older.cut),
                   _Marked(new, {k for _, _, c, d in ranges for k in range(c, d)}, newer.cut))
-        unmarked = [found for (i, _), found in calls.pairs.items() if i not in marked[0].lines]
+        unmarked = [found for (i, _), found in references.calls.items() if i not in marked[0].lines]
+        unknown = sum(i not in marked[0].lines for i, _ in references.unknown)
+        if unknown:
+            notes.append(NOT_CONFIRMED.format(count=unknown))
         missed = _not_at_a_line(*marked, deltas, unmarked)
         for note, missing in zip((READS_THE_SAME, NOT_AT_A_LINE), missed, strict=True):
             if ranges and missing:
@@ -809,21 +811,19 @@ class RowCodeSource:
     @staticmethod
     def _anchors(views: tuple[FnView, FnView], texts: tuple[Sequence[str], Sequence[str]],
                  targets: tuple[Sequence[Targets], ...], facts: ChangeFacts | None,
-                 notes: list[str]) -> tuple[_Pairs, _Pairs, set[tuple[int, int]]]:
-        """The line pairs of two functions that are shown whole; those of them that read the same and are not
-        known to refer to the same, among the ones that the alignment does not have; and those that the facts
-        compared without a finding (none when they did not compare all lines, or a part of what they found is
-        not stored). The alignment keeps the branches that end its blocks apart from the other
-        instructions."""
+                 notes: list[str]) -> tuple[_Pairs, _Pairs]:
+        """The line pairs of two functions that are shown whole, and those of them that read the same and are not
+        known to refer to the same, among the ones that the alignment does not have. The alignment keeps the
+        branches that end its blocks apart from the other instructions."""
+        if texts[0] == texts[1]:    # these belong together, also when the builds split them into other blocks
+            return _by_position(*texts), []
         alignment = align(*views)
         ends = [pair for pair in alignment.terminators.values() if None not in pair]
         aligned = [*alignment.instruction_map.items(), *ends]
-        compared: set[tuple[int, int]] = set()
+        compared: set[tuple[int, int]] = set()      # without a finding: none when the facts are not complete
         if (facts is not None and dict(facts.channels)['C2'] in ('equal', 'differs')
                 and not facts.deltas_omitted and 'align-cap' not in facts.limits_hit):
             compared = set(aligned) - {_lines_of(views, d) for d in facts.deltas if d.channel == 'C2'}
-        if texts[0] == texts[1]:    # these belong together, also when the builds split them into other blocks
-            return _by_position(*texts), [], compared
         data = shared_data(targets, compared)
         tokens = [_tokens(*side, data) for side in zip(views, texts, targets, strict=True)]
         found = LinePairs(*tokens, aligned)
@@ -831,4 +831,4 @@ class RowCodeSource:
             notes.append('alignment capped (L-27): instructions beyond the cap are shown unmatched')
         partner = dict(found.pairs)
         return found.pairs, [(i, j) for i, j in found.by_line if texts[0][i] == texts[1][j]
-                             and not (found.same(i, j) and same_place(views, i, j, partner))], compared
+                             and not (found.same(i, j) and same_place(views, i, j, partner))]

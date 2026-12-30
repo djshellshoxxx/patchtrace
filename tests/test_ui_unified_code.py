@@ -216,6 +216,7 @@ def test_every_note_about_the_alignment_fits_in_the_status_line(code):
     """The notes say what the marks do not, so a cut status line would hide the last ones."""
     notes = (pair_text.NOT_ALIGNED, pair_text.SAME_TEXT.format(count=64),
              pair_text.NOT_KNOWN.format(count=4_000),
+             pair_text.NOT_CONFIRMED.format(count=4_000),
              pair_text.READS_THE_SAME.format(classes='20 block-added, 20 block-removed, 2 call-removed, 10 unknown'),
              pair_text.NOT_AT_A_LINE.format(classes='20 block-added, 20 block-removed, 4 callee, 3 cfg, 10 constant, 4 string'),
              pair_text.FACTS_CAPPED, pair_text.OMITTED.format(count=99_999))

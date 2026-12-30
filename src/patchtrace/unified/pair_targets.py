@@ -2,10 +2,11 @@
 Qt-free.
 
 An address in an instruction text is a number and names nothing: one new import moves every later import slot,
-and the old slot of one import is then the slot of its neighbour. So a call is known by its callee, and any
-other address by what stands there: an import by its key, a function by the matched row that pairs it, a
-string by its content. What has none of these is unknown, and nothing that is unknown may be called the same
-on both sides. Which calls the change facts of the row mean, that list callees and no lines, is found here too.
+and the old slot of one import is then the slot of its neighbour. So a reference is known by what it leads to,
+and a call by its callee: an import by its key, a function by the matched row that pairs it, a string by its
+content. What has none of these is unknown, and nothing that is unknown may be called the same on both sides.
+`References` has the one rule for calls and for the addresses that a line takes: which thing the address
+stands for in each build, and whether the two are known to be different.
 """
 from __future__ import annotations
 
@@ -14,9 +15,10 @@ from collections.abc import Iterable, Mapping, Sequence, Set
 from functools import cached_property
 from typing import NamedTuple
 
-from .contracts import Delta, strip_unsafe
+from .contracts import Delta
+from .facts.datamap import KIND_THUNK, MAX_THUNK_DEPTH
 from .facts.fnview import Call, FnView
-from .facts.operands import NOTE, NOTE_LIMIT, landing, short, string_row, target_notes
+from .facts.operands import NO_COUNTERPART, NOTE, landing, name_notes, short, string_row, target_notes
 from .ir import schema
 from .ir.features import F_CALL, F_COMPUTED, NULL_KEY
 from .ir.operands import VK_ADDRESS
@@ -25,6 +27,7 @@ from .read_model import FunctionPairs
 
 IMPORT, FUNCTION, STRING, DATUM = 'import', 'function', 'string', 'datum'
 _REAL_NAMES = schema.NAME_SRC_CODES['IMPORTED'], schema.NAME_SRC_CODES['USER_DEFINED']
+_SIDES = 'older', 'newer'
 
 
 class Target(NamedTuple):
@@ -34,6 +37,7 @@ class Target(NamedTuple):
     value: object
 
 
+Value = int | str | None                # an address or an import key, None for a callee that is not known
 Targets = tuple[Target | None, ...]     # what one line refers to outside of its function, None where unknown
 
 
@@ -57,8 +61,14 @@ class Functions:
         keys = [table.h1[table.rva_to_fid[rva]] for table, rva in zip(tables, pair, strict=True)]
         return any(key == NULL_KEY or count[key] > 1 for key, count in zip(keys, self._bodies, strict=True))
 
-    def is_entry(self, side: str, rva: int) -> bool:
-        return rva in self._tables[side].rva_to_fid
+    def _get(self, side: str, column: str, value: Value) -> int | None:
+        """One fact about the function at an address, None also when no function starts there."""
+        table = self._tables[side]
+        fid = table.rva_to_fid.get(value)
+        return None if fid is None else table.get(column, fid)
+
+    def is_entry(self, side: str, value: Value) -> bool:
+        return value in self._tables[side].rva_to_fid
 
     def _pair(self, side: str, rva: int) -> tuple[int, int] | None:
         if rva == self._shown[side == 'newer']:
@@ -69,34 +79,103 @@ class Functions:
             return None
         return old, new
 
-    def target(self, side: str, value: int | str | None) -> Target | None:
-        """What an import key or the address of a function stands for, None when nothing says it."""
-        if value is None or isinstance(value, int) and not self.is_entry(side, value):
-            return None
+    def _import_key(self, side: str, value: Value) -> str | None:
+        if isinstance(value, str) or not self.is_entry(side, value):
+            return value if isinstance(value, str) else None
         table = self._tables[side]
-        key = value if isinstance(value, str) else table.import_key[table.rva_to_fid[value]]
+        return table.import_key[table.rva_to_fid[value]]
+
+    def _own(self, side: str, value: Value) -> Target | None:
+        """The import at an address, or the function with the row that pairs it."""
+        key = self._import_key(side, value)
         if key is not None:
             return Target(IMPORT, key)
-        pair = self._pair(side, value)
+        pair = self._pair(side, value) if self.is_entry(side, value) else None
         return None if pair is None else Target(FUNCTION, pair)
+
+    def _next(self, side: str, value: Value) -> int | None:
+        """The function that a thunk leads to. An import stub is the end of a chain."""
+        if self._get(side, 'kind', value) != KIND_THUNK or self._import_key(side, value) is not None:
+            return None
+        return self._get(side, 'thunk_target', value)
+
+    def _end(self, side: str, value: Value) -> Value:
+        for _ in range(MAX_THUNK_DEPTH):
+            following = self._next(side, value)
+            if following is None:
+                break
+            value = following
+        return value
+
+    def target(self, side: str, value: Value) -> Target | None:
+        """What an import key or the address of a function stands for, None when nothing says it. A thunk
+        stands for the function that it leads to (05 s2.7)."""
+        own, depth = self._own(side, value), 0
+        while own is None and depth < MAX_THUNK_DEPTH and (value := self._next(side, value)) is not None:
+            own, depth = self._own(side, value), depth + 1
+        if own is None or own.kind == IMPORT:
+            return own
+        ends = {self._own(build, self._end(build, rva)) for build, rva in zip(_SIDES, own.value, strict=True)}
+        return ends.pop() if len(ends) == 1 and None not in ends else own
+
+    def same(self, old: Value, new: Value, *, listed: bool = False) -> bool | None:
+        """Whether two references lead to one import or function, None when nothing shows it. They do not when
+        both are known and differ, when something else stands in place of the one that is known, or when both
+        functions have a real name and the names differ. A name that one build does not have says nothing. The
+        same code at both places is no difference in itself, whatever its names, unless the facts have it
+        `listed` as two callees."""
+        if old is None or new is None:
+            return None
+        found = self.target('older', old), self.target('newer', new)
+        if None not in found:
+            return found[0] == found[1]
+        ends = self._end('older', old), self._end('newer', new)
+        if any(self._pairs.newer_of.get(x) == y for x, y in ((old, new), ends)):
+            return True                                         # look-alikes: not proven, and not denied
+        if self._tables['older'] is self._tables['newer'] and old == new:
+            return True
+        if self._is_replaced(found[0], old, 'newer', new) or self._is_replaced(found[1], new, 'older', old):
+            return False
+        names = [self.target_name(side, 'fn', end) for side, end in zip(_SIDES, ends, strict=True)]
+        body = self._get('older', 'h0', ends[0])
+        alike = body is not None and body == self._get('newer', 'h0', ends[1])
+        if None not in names and names[0] != names[1] and (listed or not alike):
+            return False
+        return True if not listed and (alike or None not in names and names[0] == names[1]) else None
+
+    def _is_replaced(self, target: Target | None, own: Value, side: str, other: Value) -> bool:
+        """Whether `other` is something else than the `target` of `own` in the other build, although no row and
+        no key says what it is. The counterpart of a function stands elsewhere then, as it does for the facts.
+        An import was replaced by a function of the image, but not by a thunk that leads nowhere and can be its
+        stub, or, where the line has the slot itself (`own` is a key), by what is no slot."""
+        if target is None or target.kind == FUNCTION:
+            return target is not None
+        if not self.is_entry(side, other):
+            return isinstance(own, str)
+        end = self._end(side, other)
+        return self.is_entry(side, end) and self._get(side, 'kind', end) != KIND_THUNK
 
     # What `target_notes` asks, so that a pane and a change fact name two targets in the same words.
 
-    def target_name(self, side: str, _cls: str, value: int | str) -> str | None:
-        if isinstance(value, str):
-            return value
+    def target_name(self, side: str, _cls: str, value: Value) -> str | None:
+        key = self._import_key(side, value)
+        if key is not None or self._get(side, 'name_src', value) not in _REAL_NAMES:
+            return key
         table = self._tables[side]
-        fid = table.rva_to_fid[value]
-        return table.import_key[fid] or (table.name[fid] if table.get('name_src', fid) in _REAL_NAMES else None)
+        return table.name[table.rva_to_fid[value]]
 
-    def counterpart(self, side: str, _cls: str, value: int | str) -> int | None:
-        pair = None if isinstance(value, str) else self._pair(side, value)
+    def counterpart(self, side: str, _cls: str, value: Value) -> int | None:
+        pair = self._pair(side, value) if isinstance(value, int) else None
         return None if pair is None else pair[side == 'older']
 
-    def names(self, old: Target, new: Target) -> tuple[str, str]:
-        """What tells two targets apart, in the words of the change facts."""
-        return target_notes(self, 'fn', *(target.value if target.kind == IMPORT else target.value[side]
-                                          for side, target in enumerate((old, new))))
+    def names(self, old: Value, new: Value) -> tuple[str, str] | None:
+        """What tells two references apart, in the words of the change facts. Two thunks that read the same have
+        the words for the functions that they lead to."""
+        for pair in ((old, new), (self._end('older', old), self._end('newer', new))):
+            notes = target_notes(self, 'fn', *pair)
+            if notes[0] != notes[1]:
+                return notes
+        return None
 
 
 def is_call(view: FnView, index: int) -> bool:
@@ -105,20 +184,26 @@ def is_call(view: FnView, index: int) -> bool:
     return bool(insn.flags & F_CALL) or insn.rva in view.calls_at
 
 
-def line_targets(view: FnView, index: int, functions: Functions) -> Targets:
-    """What one line refers to. A call has exactly one callee, or an unknown one: the text of an indirect call
-    does not say what it reaches."""
+def line_values(view: FnView, index: int) -> tuple[Value, ...]:
+    """The import keys and the addresses outside of the function that one line refers to. For a call that is
+    its callee, None when it is unknown: the text of an indirect call does not say what it reaches. Empty for a
+    site with several callees, of which none is meant alone."""
     insn = view.insns[index]
+    if not is_call(view, index):
+        return tuple(op.value for op in insn.ops if op.vkind == VK_ADDRESS and op.value not in view.index_of)
+    calls = view.calls_at.get(insn.rva, ())
+    return tuple(call.rva if call.key is None else call.key for call in calls) if len(calls) == 1 else ()
+
+
+def line_targets(view: FnView, index: int, functions: Functions) -> Targets:
+    """What one line refers to. A call has exactly one callee, or an unknown one."""
     if is_call(view, index):
-        calls = view.calls_at.get(insn.rva, ())
-        if len(calls) != 1:
-            return (None,)
-        return (functions.target(view.side, calls[0].rva if calls[0].key is None else calls[0].key),)
+        return tuple(functions.target(view.side, value) for value in line_values(view, index)) or (None,)
     row = string_row(view, index)
     if row is not None:
         return (Target(STRING, row.sha),)
     out: list[Target | None] = []
-    for opi, op in enumerate(insn.ops):
+    for opi, op in enumerate(view.insns[index].ops):
         if op.vkind != VK_ADDRESS or op.value in view.index_of:
             continue                                            # a place in the function itself: `same_place`
         kinds = {ref.kind for ref in view.refs.get((index, opi), ()) if ref.target == op.value}
@@ -155,112 +240,140 @@ def same_place(views: tuple[FnView, FnView], i: int, j: int, partner: Mapping[in
         x is not None and partner.get(x) == y for x, y in zip(old, new, strict=True))
 
 
-def other_targets(targets: Sequence[Sequence[Targets]], pairs: Iterable[tuple[int, int]],
-                  functions: Functions,
-                  compared: Set[tuple[int, int]]) -> tuple[dict[int, str], dict[int, str]]:
-    """Names of the two imports or functions that the lines of a pair refer to, by line, when both are known
-    and not the same. `compared`: the pairs that the facts compared without a finding. They decide about two
-    functions there: they see through a thunk, and know two copies of the same code."""
-    names: tuple[dict[int, str], dict[int, str]] = {}, {}
-    for i, j in pairs:
-        for x, y in zip(targets[0][i], targets[1][j], strict=False):
-            if x is None or y is None or x == y or x.kind != y.kind or x.kind not in (IMPORT, FUNCTION):
-                continue
-            if x.kind == IMPORT or (i, j) not in compared:
-                names[0][i], names[1][j] = functions.names(x, y)
-    return names
+def value_text(value: Value) -> str:
+    """A callee in the words of a C4 delta, without a note."""
+    return 'indirect call' if value is None else f'0x{value:x}' if isinstance(value, int) else short(value)
 
 
 def callee_text(call: Call) -> str:
-    """The callee of a call in the words of a C4 delta, without a note."""
-    if call.rva is not None:
-        return f'0x{call.rva:x}'
-    return 'indirect call' if call.key is None else short(call.key)
+    return value_text(call.key if call.rva is None else call.rva)
 
 
 def listed_callees(delta: Delta) -> tuple[str | None, str | None]:
-    """The older and the newer callee that a C4 delta names, without the note behind an address. A key has no note,
-    and the name in it can hold the separator."""
+    """The older and the newer callee that a C4 delta names, without the note behind an address. A key has no
+    note, and the name in it can hold the separator."""
     heads = (text and text.partition(NOTE)[0] for text in (delta.old, delta.new))
     return tuple(text if head and '!' in head else head
                  for text, head in zip((delta.old, delta.new), heads, strict=True))
 
 
-class ListedCalls(NamedTuple):
-    """What the C4 deltas say of the calls. `names`: a note by line, for each side. `pairs`: the pairs of lines
-    with a callee that the facts list as gone on the older side and one that they list as new on the newer
-    side, each with these callees in the words of `callee_text`."""
-    names: tuple[dict[int, str], dict[int, str]]
-    pairs: dict[tuple[int, int], tuple[tuple[str, ...], tuple[str, ...]]]
+class References:
+    """What the lines of two functions refer to, compared by one rule for calls and for the addresses that a line
+    takes or reads. Two lines that stand side by side and read the same refer to different things when
+    `Functions.same` denies it. Two calls through one slot do so also when the C4 deltas list the callee of the
+    older line as gone and that of the newer one as new, because their text does not show that the addresses
+    differ. A C4 delta lies at the entry of the function and lists the callees that are left over in the order of
+    their addresses, so one delta need not name the two callees of one line. Two lines that read otherwise are
+    named when both things are known.
 
+    `names`: a note by line, for each side. A line without a partner has one too when it refers to an address
+    that both functions refer to and that stands for two things. `calls`: the pairs of calls with a callee that
+    C4 lists as gone and one that it lists as new, in the words of `callee_text`. `unknown`: the other pairs that
+    read the same and refer to a function, while nothing says that it is the same one or another one."""
 
-def listed_calls(views: tuple[FnView, FnView], pairs: Iterable[tuple[int, int]], deltas: Iterable[Delta],
-                 functions: Functions) -> ListedCalls:
-    """A C4 delta lies at the entry of the function and says which callees have no counterpart on the other
-    side, the older and the newer ones in the order of their addresses. So one delta need not name the two
-    callees of one line, but two lines that stand side by side, each with a listed callee, do not call the same.
-    They are named when something tells the two callees apart. So is a call without a partner that reaches one of
-    two listed functions at one address. A site with several callees is not named: which of them the facts mean is
-    not known."""
-    out = ListedCalls(({}, {}), {})
-    listed: tuple[set[str], set[str]] = set(), set()
-    notes: dict[str, tuple[str, str]] = {}                      # of two functions at one address
-    for delta in deltas:
-        if delta.channel != 'C4':
-            continue
+    def __init__(self, views: tuple[FnView, FnView], pairs: Iterable[tuple[int, int]], deltas: Iterable[Delta],
+                 functions: Functions) -> None:
+        self.names: tuple[dict[int, str], dict[int, str]] = {}, {}
+        self.calls: dict[tuple[int, int], tuple[tuple[str, ...], tuple[str, ...]]] = {}
+        self.unknown: set[tuple[int, int]] = set()
+        self._functions = functions
+        self._listed: tuple[set[str], set[str]] = set(), set()
+        self._stored: dict[str, tuple[str, str]] = {}           # the notes of two callees at one address
+        self._at_one: dict[int, tuple[str | None, str | None] | None] = {}
+        for delta in deltas:
+            if delta.channel == 'C4':
+                self._list(delta)
+        values = [[line_values(view, k) for k in range(len(view.insns))] for view in views]
+        paired: tuple[set[int], set[int]] = set(), set()
+        for i, j in pairs:
+            paired[0].add(i)
+            paired[1].add(j)
+            self._compare(views, (i, j), (values[0][i], values[1][j]))
+        self._name_the_others(values, paired)
+
+    def _list(self, delta: Delta) -> None:
         callees = listed_callees(delta)
-        for own, callee in zip(listed, callees, strict=True):
+        for own, callee in zip(self._listed, callees, strict=True):
             if callee is not None:
                 own.add(callee)
         if callees[0] == callees[1] and callees[0] not in (delta.old, delta.new):
-            notes[callees[0]] = tuple(text[len(callees[0] + NOTE):] for text in (delta.old, delta.new))
-    if not all(listed):
-        return out
-    calls = [[view.calls_at.get(insn.rva, ()) for insn in view.insns] for view in views]
-    at_both = set.intersection(*({call.rva for call in view.calls if call.rva is not None} for view in views))
-    for rva in at_both:                                         # listed beside others, or without a note
-        text = f'0x{rva:x}'
-        if text in listed[0] and text in listed[1] and text not in notes:
-            notes[text] = target_notes(functions, 'fn', rva, rva)
-    notes = {callee: two for callee, two in notes.items() if two[0] != two[1]}
-    paired: tuple[set[int], set[int]] = set(), set()
-    for i, j in pairs:
-        paired[0].add(i)
-        paired[1].add(j)
-        here = calls[0][i], calls[1][j]
-        old, new = (tuple(text for text in map(callee_text, side) if text in own)
-                    for side, own in zip(here, listed, strict=True))
-        if not old or not new:
-            continue
-        out.pairs[i, j] = old, new
-        if len(here[0]) != 1 or len(here[1]) != 1:
-            continue
-        told = None
-        if old == new:
-            told = notes.get(old[0])
-        elif views[0].text(i) == views[1].text(j):              # else the lines show the difference
-            told = _callee_names(views, (i, j), functions)
-        if told is not None:
-            out.names[0][i], out.names[1][j] = told
-    for side, lines in enumerate(calls):
-        for index, here in enumerate(lines):
-            if len(here) == 1 and index not in paired[side] and callee_text(here[0]) in notes:
-                out.names[side][index] = notes[callee_text(here[0])][side]
-    return out
+            notes = tuple(text[len(callees[0] + NOTE):] for text in (delta.old, delta.new))
+            if notes[0] != notes[1]:
+                self._stored[callees[0]] = notes
 
+    def _both_listed(self, old: Value, new: Value) -> bool:
+        return value_text(old) in self._listed[0] and value_text(new) in self._listed[1]
 
-def _callee_names(views: tuple[FnView, FnView], lines: tuple[int, int],
-                  functions: Functions) -> tuple[str, str] | None:
-    """What two calls reach that read the same, because they go through one slot: the import key or the real
-    symbol, else the words of the facts. None when a direct call reaches no function: nothing says what stands
-    there."""
-    words, names = [], []
-    for view, index in zip(views, lines, strict=True):
-        (call,) = view.calls_at[view.insns[index].rva]
-        value = call.key if call.rva is None else call.rva
-        if value is None and not view.insns[index].flags & F_COMPUTED:
+    def _compare(self, views: tuple[FnView, FnView], lines: tuple[int, int],
+                 values: tuple[tuple[Value, ...], tuple[Value, ...]]) -> None:
+        call = all(is_call(view, index) for view, index in zip(views, lines, strict=True))
+        if call:
+            found = tuple(tuple(text for text in map(callee_text, view.calls_at.get(view.insns[index].rva, ()))
+                                if text in own) for view, index, own in zip(views, lines, self._listed, strict=True))
+            if all(found):
+                self.calls[lines] = found
+        alike = views[0].text(lines[0]) == views[1].text(lines[1])
+        for old, new in zip(*values, strict=False):
+            if not alike:
+                told = self._known_apart(old, new)
+            elif old == new:
+                told = self._apart_at(old)
+                if (told is None and self._functions.same(old, new) is not True
+                        and any(self._functions.is_entry(side, old) for side in _SIDES)
+                        and not (call and self._both_listed(old, new))):
+                    self.unknown.add(lines)
+            elif not call:
+                told = self._named(old, new) if self._functions.same(old, new) is False else None
+            elif None in (old, new) and any(value is None and not view.insns[index].flags & F_COMPUTED
+                                            for view, index, value in zip(views, lines, (old, new), strict=True)):
+                told = None                                     # nothing stands where a direct call leads
+            else:
+                told = self._through_a_slot(old, new)
+            for own, index, note in zip(self.names, lines, told or (None, None), strict=True):
+                if note is not None:
+                    own[index] = note
+
+    def _known_apart(self, old: Value, new: Value) -> tuple[str, str] | None:
+        """The text of the two lines shows a change, so only what is known on both sides says more."""
+        found = self._functions.target('older', old), self._functions.target('newer', new)
+        return None if None in found or found[0] == found[1] else self._functions.names(old, new)
+
+    def _apart_at(self, value: Value) -> tuple[str, str] | None:
+        """The names of the two functions or imports that stand at one address. The words of a stored delta count
+        also for a counterpart that only the facts know."""
+        if value not in self._at_one:
+            stored = self._stored.get(value_text(value))
+            same = self._functions.same(value, value, listed=self._both_listed(value, value))
+            apart = same is False or same is None and stored is not None and any(
+                note != NO_COUNTERPART and self._functions.target_name(side, 'fn', value) is None
+                for side, note in zip(_SIDES, stored, strict=True))         # it is no name, so a counterpart
+            self._at_one[value] = (stored or self._functions.names(value, value)) if apart else None
+        return self._at_one[value]
+
+    def _named(self, old: Value, new: Value) -> tuple[str | None, str | None] | None:
+        """Two import slots, or a slot that is one in one build only: nothing names the other side then."""
+        if isinstance(old, str) and isinstance(new, str):
+            return self._functions.names(old, new)
+        return name_notes(*(value if isinstance(value, str) else None for value in (old, new)))
+
+    def _through_a_slot(self, old: Value, new: Value) -> tuple[str, str] | None:
+        """The two callees by import key or real symbol, else in the words of the facts."""
+        listed = self._both_listed(old, new)
+        same = self._functions.same(old, new, listed=listed)
+        if same or same is None and not listed:
             return None
-        words.append(callee_text(call))
-        name = None if value is None else functions.target_name(view.side, 'fn', value)
-        names.append(strip_unsafe(name, replacement='?')[:NOTE_LIMIT] if name else words[-1])
-    return tuple(names if names[0] != names[1] else words)
+        words = value_text(old), value_text(new)
+        names = name_notes(*(self._functions.target_name(side, 'fn', value)
+                             for side, value in zip(_SIDES, (old, new), strict=True)))
+        names = tuple(name or word for name, word in zip(names, words, strict=True))
+        return names if names[0] != names[1] else words if words[0] != words[1] else None
+
+    def _name_the_others(self, values: Sequence[Sequence[tuple[Value, ...]]],
+                         paired: tuple[Set[int], Set[int]]) -> None:
+        at_both = set.intersection(*({value for line in side for value in line if isinstance(value, int)}
+                                     for side in values))
+        for side, lines in enumerate(values):
+            for index, line in enumerate(lines):
+                for value in line if index not in paired[side] else ():
+                    if value in at_both and (told := self._apart_at(value)) is not None:
+                        self.names[side][index] = told[side]

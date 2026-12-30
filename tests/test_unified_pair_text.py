@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 import gzip
+import hashlib
 import json
 import re
 import subprocess
@@ -707,13 +708,23 @@ def import_stub(name):
                     imp={'dll': 'msvcrt.dll', 'name': name, 'ordinal': None})
 
 
+LONG_NAMES = f'{LONG[13:]}@A', f'{LONG[13:]}@B'
+
+
+def cut_with_digest(name):
+    """The words of the facts for one of two names that read the same up to the 77 characters of a note."""
+    digest = f' sha256 {hashlib.sha256(name.encode()).hexdigest()[:12]}'
+    return name[:77 - len(digest)] + digest
+
+
 HOSTILE_NAMES = 'x ; RET" \\ no confirmed counterpart <b>', 'x ; RET" \\ 0x1a00'
 REPLACED = {        # (function of the older build, the one at its address in the newer build, their names)
     'function': (legacy(), signed(), 'check_legacy', 'check_signature'),
     'import-by-function': (import_stub('strcpy'), signed(), 'msvcrt.dll!strcpy', 'check_signature'),
     'function-by-import': (legacy(), import_stub('strncpy'), 'check_legacy', 'msvcrt.dll!strncpy'),
-    'one-name': (legacy(), nameless(signed), 'check_legacy', 'no confirmed counterpart'),
-    'hostile': (legacy(name=HOSTILE_NAMES[0]), signed(name=HOSTILE_NAMES[1]), *HOSTILE_NAMES)}
+    'import-by-nameless': (import_stub('strcpy'), nameless(signed), 'msvcrt.dll!strcpy', 'no confirmed counterpart'),
+    'hostile': (legacy(name=HOSTILE_NAMES[0]), signed(name=HOSTILE_NAMES[1]), *HOSTILE_NAMES),
+    'long': (legacy(name=LONG_NAMES[0]), signed(name=LONG_NAMES[1]), *map(cut_with_digest, LONG_NAMES))}
 CALLERS = {         # the older and the newer code, and the changes beside the call
     'aligned': ([('call', 0x1a00), ('push', 'RSI'), ('pop', 'RSI'), ('ret',)],) * 2 + ([],),
     'jump': ([('push', 'RSI'), ('pop', 'RSI'), ('tail_call', 0x1a00)],) * 2 + ([],),
@@ -732,6 +743,23 @@ def test_a_callee_replaced_at_its_address_is_marked_and_both_are_named(publish, 
     assert marked(channel.pair) == [[tuple(f'{call} ; {name}' for name in names)], *others]
     assert not any(note.startswith((pair_text.SAME_TEXT[:80], pair_text.NOT_KNOWN[:80])) or 'callee' in note
                    for note in channel.notes)
+
+
+@pytest.mark.parametrize('caller', CALLERS)
+@pytest.mark.parametrize('names', [('older',), ('newer',), ()], ids=['older-name', 'newer-name', 'no-name'])
+def test_a_name_that_one_build_does_not_have_tells_no_two_callees_apart(publish, caller, names):
+    """One build has no symbols: this can be one function that changed. The facts list it, and the pane counts it."""
+    before, after = (build() if side in names else nameless(build) for side, build in (('older', legacy), ('newer', signed)))
+    old, new, others = CALLERS[caller]
+    vm, source = publish([('mov_ri', 'ECX', 1), *old], [('mov_ri', 'ECX', 2), *new], old_more=(before,), new_more=(after,))
+    assert len(callees_of(vm)) == 1
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    first, *more = marked(channel.pair)
+    assert first == [('MOV ECX,0x1', 'MOV ECX,0x2')] and not any(' ; ' in line for rows in more for row in rows for line in row)
+    if caller == 'without-a-counterpart':
+        assert more == [[('CALL 0x180001a00',) * 2], EDIT] and pair_text.NOT_KNOWN.format(count=1) in channel.notes
+    else:
+        assert more == others == [] and channel.notes == (pair_text.NOT_AT_A_LINE.format(classes='1 callee'),)
 
 
 def callees_of(vm, name='stay'):
@@ -782,6 +810,109 @@ def test_a_replaced_callee_is_named_at_a_call_that_stands_in_another_place(publi
     lines = [[line for line in side if 'CALL' in line] for side in zip(*sum(marked(channel.pair), []), strict=True)]
     assert lines == [[REPLACED_CALL[0]], [REPLACED_CALL[1]]]
     assert not any('callee' in note for note in channel.notes)
+
+
+def takes(*more, at=0x1a00):
+    """A function that gives the address `at` to a call."""
+    return [('lea_g', 'RCX', at), ('push', 'RSI'), ('call', 0x1a80), ('pop', 'RSI'), *more, ('ret',)]
+
+
+def callback(name=''):
+    return f'LEA RCX,[0x180001a00]{name and " ; "}{name}'
+
+
+@pytest.mark.parametrize('called', [False, True], ids=['address', 'address-and-call'])
+@pytest.mark.parametrize('replaced', REPLACED)
+def test_the_address_of_a_function_replaced_at_its_place_is_marked_and_both_are_named(publish, replaced, called):
+    """A callback is what its address stands for in each build, whether the function also calls it or not."""
+    before, after, *names = REPLACED[replaced]
+    items = takes(*[('call', 0x1a00)] * called)
+    vm, source = publish(items, items, old_more=(before, HANDLER), new_more=(after, HANDLER))
+    assert callees_of(vm) == [tuple(f'0x1a00 ; {name}' for name in names)] * called
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [
+        [tuple(f'{text} ; {name}' for name in names)] for text in [callback(), *['CALL 0x180001a00'] * called]]
+    assert channel.notes == ()
+
+
+HANDLER = function(0x1a80, [('mov_ri', 'EDX', 0x77), ('ret',)], name='install')
+
+
+@pytest.mark.parametrize('names', [('older',), ('newer',), ()], ids=['older-name', 'newer-name', 'no-name'])
+def test_the_address_of_a_function_that_nothing_tells_apart_is_counted(publish, names):
+    before, after = (build() if side in names else nameless(build) for side, build in (('older', legacy), ('newer', signed)))
+    channel = pane_of(publish, takes(added(1)), takes(added(2)), old_more=(before, HANDLER), new_more=(after, HANDLER))
+    assert marked(channel.pair) == [EDIT] and channel.notes == (pair_text.NOT_CONFIRMED.format(count=1),)
+    channel = pane_of(publish, takes(), takes(), old_more=(before, HANDLER), new_more=(after, HANDLER))
+    assert channel.pair.hunks == () and channel.notes == (pair_text.NOT_CONFIRMED.format(count=1), pair_text.NOT_SHOWN_EQUAL)
+
+
+def test_the_address_of_a_place_where_one_build_has_no_function_is_counted(publish):
+    channel = pane_of(publish, takes(added(1)), takes(added(2)), old_more=(legacy(), HANDLER), new_more=(HANDLER,))
+    assert marked(channel.pair) == [EDIT] and channel.notes == (pair_text.NOT_CONFIRMED.format(count=1),)
+
+
+@pytest.mark.parametrize('more', [
+    (legacy(name='on_msg'), legacy(name='on_message')),                         # the same bytes under a new name
+    (legacy(), legacy()), (nameless(legacy), nameless(legacy)), (legacy(), nameless(legacy))],
+    ids=['renamed', 'same', 'no-names', 'one-name'])
+def test_the_address_of_the_same_function_is_neither_marked_nor_counted(publish, more):
+    channel = pane_of(publish, takes(added(1)), takes(added(2)), old_more=(more[0], HANDLER), new_more=(more[1], HANDLER))
+    assert marked(channel.pair) == [EDIT] and channel.notes == ()
+
+
+def test_the_address_of_a_function_that_went_elsewhere_is_named_where_the_facts_compared_nothing(publish, monkeypatch):
+    """The older function stands at another place now, and what took its place has no name and no counterpart."""
+    monkeypatch.setattr(pair_text, 'MAX_LINES', 4)
+    channel = pane_of(publish, takes(), takes(), old_more=(legacy(), HANDLER),
+                      new_more=(nameless(signed), legacy(0x1a20), HANDLER))
+    assert marked(channel.pair) == [[(callback('check_legacy'), callback('no confirmed counterpart'))]]
+
+
+@pytest.mark.parametrize('code', ['aligned', 'without-a-counterpart'])
+@pytest.mark.parametrize('item', [('call', 0x1a00), ('lea_g', 'RCX', 0x1a00)], ids=['call', 'address'])
+def test_a_thunk_stands_for_the_function_that_it_leads_to(publish, item, code):
+    """The new build goes through a jump that it did not have. The rows pair the function with the one behind it."""
+    jump = function(0x1a00, [('tail_call', 0x1a40)], name='jump_to_it', kind='thunk', thunk_target=0x1a40)
+    old, new = ([item, ('push', 'RSI'), added(1), ('ret',)], [item, ('push', 'RSI'), added(2), ('ret',)]) \
+        if code == 'aligned' else one_edit([item], direct(0x1900), direct(0x1900, ('push', 'RSI')))
+    channel = pane_of(publish, old, new, old_more=(legacy(),), new_more=(jump, legacy(0x1a40)))
+    assert marked(channel.pair) == [EDIT]
+    assert not any(note.startswith((pair_text.NOT_KNOWN[:80], pair_text.NOT_CONFIRMED[:60])) for note in channel.notes)
+
+
+@pytest.mark.parametrize('called', [False, True], ids=['address', 'call'])
+def test_a_thunk_that_leads_nowhere_can_be_the_stub_of_the_import_that_stood_there(publish, called):
+    thunk = function(0x1a00, [('call_reg', 'RAX'), ('ret',)], name='FUN_180001a00', name_src='DEFAULT', kind='thunk')
+    items = [('call', 0x1a00), added(1), ('ret',)] if called else takes(added(1))
+    vm, source = publish(items, [*items[:-2], added(2), items[-1]], old_more=(import_stub('strcpy'), HANDLER),
+                         new_more=(thunk, HANDLER))
+    channel = source(vm, row_named(vm, 'stay')).disassembly
+    assert marked(channel.pair) == [EDIT]
+    assert channel.notes == ((pair_text.NOT_AT_A_LINE.format(classes='1 callee') if called
+                              else pair_text.NOT_CONFIRMED.format(count=1)),)
+
+
+def test_a_call_that_nothing_tells_apart_is_counted_without_facts_too(publish, monkeypatch):
+    old, new = ([('call', 0x1a00), added(value), ('ret',)] for value in (1, 2))
+    vm, source = publish(old, new, old_more=(nameless(legacy),), new_more=(nameless(signed),))
+    row = row_named(vm, 'stay')
+    bare = SimpleNamespace(match=records_for(vm, [row])[row.row_id].match, facts=None)
+    monkeypatch.setattr(pair_text, 'records_for', lambda _vm, _rows: {row.row_id: bare})
+    channel = source(vm, row).disassembly
+    assert marked(channel.pair) == [EDIT] and channel.notes == (pair_text.NOT_CONFIRMED.format(count=1),)
+
+
+@pytest.mark.parametrize('turned', [False, True], ids=['gone', 'new'])
+def test_a_slot_that_only_one_build_imports_through_is_named_on_that_side(publish, turned):
+    """The address of the import is loaded and not called, so no list of callees has it."""
+    fn = function(0x1b00, [('load_g', 'EAX', 0xe00), ('push', 'RSI'), ('pop', 'RSI'), ('ret',)], name='through')
+    imports = json.loads(json.dumps(fn).replace('"rva:3584"', '"ext:kernel32.dll!lstrcpyA"'))
+    old, new = (fn, imports) if turned else (imports, fn)
+    vm, source = publish([('ret',)], [('ret',)], old_more=(old,), new_more=(new,))
+    text = 'MOV EAX,dword ptr [0x180000e00]'
+    row = f'{text} ; kernel32.dll!lstrcpyA', text
+    assert marked(source(vm, row_named(vm, 'through')).disassembly.pair) == [[row[::-1] if turned else row]]
 
 
 def crossed(older, newer):
