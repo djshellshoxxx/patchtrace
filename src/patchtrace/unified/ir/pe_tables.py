@@ -24,6 +24,7 @@ RUNTIME_FUNCTION_SIZE = 12
 MAX_RUNTIME_FUNCTIONS = 1_000_000
 MAX_RELOCATIONS = 4_000_000
 MAX_EH_BYTES = 4096
+MAX_LSDA_BYTES = 64 * 1024
 MAX_SCOPES = 64
 MAX_CHAIN_HOPS = 16
 MAX_OUTWARD_CALLS = 64        # calls and jumps out of a function that are stored for its uncovered code
@@ -469,8 +470,9 @@ def _resolve_chains(rva_reader: _Rva, entries: list[tuple[int, int, int]], table
         primary.chunks.append((by_begin[begin][0], by_begin[begin][1]))
 
 
-def _eh_signature(rva_reader: _Rva, primary: Primary) -> str | None:
-    """Normalised UNWIND_INFO of a primary entry (03 s12.6); scope begin/end/target are function-relative."""
+def _eh_signature(rva_reader: _Rva, primary: Primary, ends: Sequence[int] = ()) -> str | None:
+    """Normalised UNWIND_INFO of a primary entry (03 s12.6); scope begin/end/target are function-relative. `ends`
+    are the sorted RVAs at which handler data must stop: the unwind records and the ends of the sections."""
     header = _unwind_header(rva_reader, primary.unwind)
     if header is None:
         return EH_UNAVAILABLE
@@ -504,6 +506,15 @@ def _eh_signature(rva_reader: _Rva, primary: Primary) -> str | None:
                     document['scopes'] = [[begin - primary.begin, end - primary.begin, filt,
                                            target - primary.begin if target else 0]
                                           for begin, end, filt, target in struct.iter_unpack('<IIII', table)]
+        if document['scopes'] is None and rva_reader.read(tail + 4, 1) == b'\xff':
+            # An exception table of GCC or LLVM (no base for its landing pads). Its call-site table says which code
+            # of the function leads to which landing pad. It is compared as a whole, never read.
+            index = bisect_right(ends, tail + 4)
+            length = ends[index] - tail - 4 if index < len(ends) else 0
+            table = rva_reader.read(tail + 4, length) if 0 < length <= MAX_LSDA_BYTES else None
+            if table is None:
+                return EH_UNAVAILABLE
+            document['lsda'] = hashlib.sha256(table).hexdigest()[:32]
     text = json.dumps(document, sort_keys=True, separators=(',', ':'))
     return text if len(text) <= MAX_EH_BYTES else EH_UNAVAILABLE
 
@@ -580,7 +591,8 @@ def read_pe_tables(reader: VerifiedArtifactReader) -> PeTables:
     entries = _read_runtime_functions(rva_reader, overview.directory('Exception'), sections, tables)
     if entries:
         _resolve_chains(rva_reader, entries, tables)
-        tables.eh_loader = lambda primary: _eh_signature(rva_reader, primary)
+        ends = sorted({unwind for _begin, _end, unwind in entries} | {section.end for section in sections})
+        tables.eh_loader = lambda primary: _eh_signature(rva_reader, primary, ends)
         tables.code_loader = rva_reader.read
         tables.slot_loader = lambda: _import_slots(reader, overview)
     _read_relocations(rva_reader, overview.directory('BaseReloc'), overview.size_of_image, tables)

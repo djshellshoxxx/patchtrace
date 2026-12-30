@@ -4,9 +4,11 @@ SEH scope tables and other `.pdata` unwind data are invisible to bytes and to th
 proof needs EH-EQ: both functions without unwind data, or equal normalised UNWIND_INFO (version, flags, prolog size,
 frame register and offset, unwind codes), the same handler (mapped, or the same import) and the same handler-data
 length; `__C_specific_handler` scope records equal after the function start was subtracted (done by the PE tables) and
-the filters were mapped. States: `absent`, `equal`, `differs`, `unavailable` (a truncated or unreadable signature,
-or a handler that cannot be mapped: never `equal` by absence of evidence). EH-EQ says nothing about the handler blocks
-themselves: `uncovered_state` compares the code of the .pdata range that is no part of the analysed body.
+the filters were mapped; the bytes of a GCC/LLVM exception table equal. The data of any other handler (the FuncInfo of
+`__CxxFrameHandler3`) are not compared. States: `absent`, `equal`, `differs`, `unavailable` (a truncated or unreadable
+signature, another GCC/LLVM table, or a handler that cannot be mapped: never `equal` by absence of evidence). EH-EQ
+says nothing about the handler blocks themselves: `uncovered_state` compares the code of the .pdata range that is no
+part of the analysed body.
 """
 from __future__ import annotations
 
@@ -133,7 +135,8 @@ def eh_state(old: FnView, new: FnView, targets: TargetMap, voter: Voter | None =
     for key in ('ver', 'fl', 'prolog', 'frame', 'codes', 'hlen'):
         if doc_old.get(key) != doc_new.get(key):
             return 'differs'
-    pending = None
+    # The type entries of a GCC exception table move with the data: other bytes are no proof of another table.
+    pending = None if doc_old.get('lsda') == doc_new.get('lsda') else 'unavailable'
     handler_old, handler_new = doc_old.get('handler'), doc_new.get('handler')
     if (handler_old is None) != (handler_new is None):
         return 'differs'

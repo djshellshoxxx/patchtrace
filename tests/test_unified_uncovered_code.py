@@ -41,6 +41,11 @@ def scope_unwind(begin: int, scopes: list[tuple[int, int, int, int]], codes: byt
     return body + b''.join(struct.pack('<IIII', begin + a, begin + b, f, begin + t) for a, b, f, t in scopes)
 
 
+def data_unwind(data: bytes) -> bytes:
+    """UNWIND_INFO with a handler whose data are no C scope table (__gxx_personality_seh0, __GSHandlerCheck)."""
+    return bytes([1 | (3 << 3), 10, len(CODES) // 2, 0x25]) + CODES + struct.pack('<I', HANDLER) + data
+
+
 CODES = bytes.fromhex('0a03053201500000')
 
 
@@ -49,7 +54,7 @@ class Side:
 
     def __init__(self, tmp_path, label: str, body: list, rest: bytes, *, scopes=None, end: int | None = None,
                  begin: int = TEXT, pad: bytes = b'', stamp: int = 1, imports: dict | None = None,
-                 others: tuple = (), data: bytes = b'', virtual: int = 0):
+                 others: tuple = (), data: bytes = b'', virtual: int = 0, unwind: bytes = b''):
         code_size = len(function(begin, body, sym={'slot': SLOT, 'table': 0})['raw']) // 2
         record = function(begin, body, name='parse', sym={'slot': SLOT, 'table': begin + code_size})
         handler = function(HANDLER, [('jmp_iat', SLOT + 8, SEH_HANDLER)], name='__C_specific_handler', kind='thunk',
@@ -60,8 +65,8 @@ class Side:
         text = b'\xcc' * (begin - TEXT) + code + rest + pad
         for other in others:                                # further functions, ascending
             text = text.ljust(other['rva'] - TEXT, b'\xcc') + bytes.fromhex(other['raw'])
-        unwind = (scope_unwind(begin, scopes, CODES) if scopes is not None
-                  else bytes([1, 4, 1, 0]) + b'\x04\x42\0\0')
+        unwind = unwind or (scope_unwind(begin, scopes, CODES) if scopes is not None
+                            else bytes([1, 4, 1, 0]) + b'\x04\x42\0\0')
         path = tmp_path / f'{label}.dll'
         path.write_bytes(build_pe(PeSpec(kind='dll', image_base=BASE, timestamp=stamp, imports=imports or {}, sections=[
             SectionSpec('.text', text.ljust(HANDLER - TEXT, b'\xcc') + bytes.fromhex(handler['raw']), CODE,
@@ -433,6 +438,40 @@ def test_a_relocation_of_any_type_in_the_bytes_is_an_absolute_address(tmp_path, 
         extra_directories={3: (PDATA, 12), 5: (DATA_RVA, len(relocs))})))
     with VerifiedArtifactReader.open_path(path) as reader:
         assert read_pe_tables(reader).uncovered(TEXT, [(TEXT, 6)]).calls == ([] if known else None)
+
+
+@pytest.mark.parametrize(('before', 'after', 'eh'), [
+    ('ff0019010c000a00000a061601101a00', 'ff0019010c000a00000a061601101a00', 'equal'),
+    ('ff0019010c000a00000a061601101a00', 'ff00150108040c1601101a0000010000', 'unavailable'),
+    ('30000000', '30000000', 'equal')], ids=['same', 'wider-try', 'stack-cookie'])
+def test_the_exception_table_of_a_gcc_handler_must_be_equal(tmp_path, before, after, eh):
+    """`safe(); try { risky(); } catch (...) { return -5; }` and `try { safe(); risky(); } ..` have the same code
+    (clang 18, x86_64-w64-windows-gnu). Only the call-site table says which calls reach the landing pad."""
+    old, new = (Side(tmp_path, name, RET, bytes.fromhex('b8fbffffffc3'), stamp=stamp, unwind=data_unwind(bytes.fromhex(data)))
+                for name, stamp, data in (('old', 0, before), ('new', 1, after)))
+    assert old.eh['handler'] == HANDLER and old.eh['scopes'] is None and ('lsda' in old.eh) is before.startswith('ff')
+    r = compare(tmp_path, old, new)
+    assert (r.facts.eh, r.facts.proof) == (eh, 'UNCH/1' if eh == 'equal' else None)
+    assert is_collapsed(r.row.decision, r.row.materiality, r.facts.proof) is (eh == 'equal')
+
+
+def test_an_exception_table_ends_where_the_next_unwind_record_begins(tmp_path):
+    """What lies behind the table belongs to another function. A table that cannot be read whole is never equal."""
+    from patchtrace.unified.ir.pe_tables import EH_UNAVAILABLE, MAX_LSDA_BYTES
+    records, tables = 0x3000, 0x2000
+    def signature(data, second=records + 0x20, size=None):
+        path = tmp_path / 'x.dll'
+        path.write_bytes(build_pe(PeSpec(kind='dll', image_base=BASE, sections=[
+            SectionSpec('.text', bytes(0x100), CODE),
+            SectionSpec('.pdata', struct.pack('<6I', TEXT, TEXT + 16, records, TEXT + 16, TEXT + 32, second), RDATA),
+            SectionSpec('.xdata', data, RDATA, virtual_size=size)], extra_directories={3: (tables, 24)})))
+        with VerifiedArtifactReader.open_path(path) as reader:
+            return read_pe_tables(reader).eh_for(TEXT)
+    table, tail = data_unwind(b'\xff\x00\x01\x02').ljust(0x20, b'\0'), bytes([1, 0, 0, 0])
+    assert signature(table + tail + b'a') == signature(table + tail + b'b')
+    assert json.loads(signature(table + tail))['lsda'] != json.loads(signature(table[:-1] + b'c' + tail))['lsda']
+    assert signature(table + tail, second=records, size=0x800) == EH_UNAVAILABLE      # the file does not hold the end
+    assert signature(table.ljust(MAX_LSDA_BYTES + 0x20, b'\0') + tail, second=records) == EH_UNAVAILABLE
 
 
 def test_more_calls_than_are_listed_block_the_proof(tmp_path):
