@@ -87,7 +87,8 @@ def _register(op: RawOp) -> tuple[str, int] | None:
 
 
 def destination(insn: RawInsn) -> tuple[str, int] | None:
-    return _register(insn.ops[0]) if insn.ops and insn.mnem not in _WRITES_NOTHING | {'PUSH'} else None
+    reads = _WRITES_NOTHING | {'PUSH', 'JMP', 'CALL'}
+    return _register(insn.ops[0]) if insn.ops and insn.mnem not in reads else None
 
 
 def _is_vector(op: RawOp) -> bool:

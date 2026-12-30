@@ -174,6 +174,22 @@ def test_the_target_can_be_loaded_in_another_block():
     assert complete and [read.at for read in reads] == [2, 4]
 
 
+def test_a_jump_back_over_another_computed_jump_ends_at_its_read():
+    """An extractor that reads the table of block 1 too far takes the jump of block 4 for one more target. `JMP RAX`
+    counted as a write to RAX, so the walk passed the read and ran on until it was cut off."""
+    front = ['MOV R8,R9'] * MAX_STEPS
+    blocks = [
+        ([*front, 'CMP ECX,5', 'JA'], {'fall': 1, 'cond': 2}),
+        (['MOVSXD RAX,[RBX + RCX*4]', 'ADD RAX,RBX', 'JMP RAX'], {'switch': 4}),
+        (['NOP'], {'fall': 3}),
+        (['MOVSXD RAX,[RDX + RCX*4]'], {'fall': 4}),
+        (['ADD RAX,RDX', 'JMP RAX'], {}),
+    ]
+    walk, size = walk_of(*blocks)
+    reads, complete = walk.table_reads(size - 1)
+    assert complete and [read.at - len(front) for read in reads] == [2, 6]
+
+
 @pytest.mark.parametrize(
     'code',
     [
