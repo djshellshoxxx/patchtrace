@@ -101,6 +101,7 @@ class ListRows:
 
     def _apply(self, rows: list, edits: RowEdits, current: str | None) -> None:
         items, model, chooser = self.items, self.items.model(), self.items.selectionModel()
+        flags = QItemSelectionModel.SelectionFlag
         if items.currentRow() in edits.removed:
             chooser.clearCurrentIndex()  # else each removal chooses a neighbour and scrolls to it
         selected = {items.item(index).data(ID) for index in edits.removed if items.item(index).isSelected()}
@@ -110,11 +111,17 @@ class ListRows:
             items.insertItem(index, self._item(rows[index]))
         self._change(rows, edits.changed, relayout=bool(edits.removed or edits.inserted))
         # Last, because the view answers both with the layout that is due by now.
+        selection = chooser.selection()
         for index in edits.inserted:  # those that only changed places
+            place = model.index(index, 0)
             if rows[index][0] in selected:
-                chooser.select(model.index(index, 0), QItemSelectionModel.SelectionFlag.Select)
+                selection.select(place, place)
             if rows[index][0] == current:
-                chooser.setCurrentIndex(model.index(index, 0), QItemSelectionModel.SelectionFlag.NoUpdate)
+                chooser.setCurrentIndex(place, flags.NoUpdate)
+        # As one selection, like that of a list built again: the next current row replaces it. Without this it
+        # would replace only what was selected last, or nothing, because each row that comes or goes makes Qt
+        # close the selection.
+        chooser.select(selection, flags.ClearAndSelect)
 
     def _change(self, rows: list, changed: list[int], relayout: bool) -> None:
         """The view answers each changed row with a new layout of all rows, 0.16 s for 10,000 of them. It is

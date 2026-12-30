@@ -5,9 +5,11 @@ from __future__ import annotations
 import html
 import itertools
 import random
+from uuid import UUID
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QSettings, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
@@ -29,15 +31,18 @@ from qt_support import (  # noqa: F401
     task_threads,
 )
 
-from patchtrace import ui
+from patchtrace import models, ui
 from patchtrace.enrichment import pipeline
 from patchtrace.enrichment.storage import EnrichmentStore
 from patchtrace.evidence import build_context
+from patchtrace.gui.qt import list_rows
 from patchtrace.gui.qt.list_rows import MAX_MOVES, ListRows, row_edits
 from patchtrace.gui.registry import SELECTION_DEBOUNCE_MS
 from patchtrace.models import Finding, FunctionMatch, FunctionRecord, Hypothesis, InterpretationRun
+from patchtrace.service import ProjectService
 
 ID = Qt.ItemDataRole.UserRole
+SHIFT, CONTROL = Qt.KeyboardModifier.ShiftModifier, Qt.KeyboardModifier.ControlModifier
 REVIEWS = ['unreviewed', 'accepted', 'rejected', 'needs-review']
 NAMES = [*HOSTILE, 'two\nlines', 'f', 'a' * 120, 'FUN_180001000', 'caf\u00e9', '']
 
@@ -62,17 +67,44 @@ class Answer:
 
 
 @pytest.fixture
-def window(main_window, monkeypatch):  # noqa: F811
+def answered(monkeypatch):
+    """No dialog waits for an answer, and no edit fails."""
     monkeypatch.setattr(ui, 'CorrectMatchDialog', Answer)
     monkeypatch.setattr(Answer, 'pair', ())
     monkeypatch.setattr(QMessageBox, 'question', lambda *_args, **_kw: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(ui, 'text_dialog', lambda *_args: None)
     failures = []
     monkeypatch.setattr(ui.MainWindow, 'show_error', lambda _self, message: failures.append(message))
-    main_window.navigator.setMinimumHeight(400)
-    main_window.show()
-    QApplication.processEvents()
-    yield main_window
+    yield
     assert not failures
+
+
+def show(window):
+    window.navigator.setMinimumHeight(400)
+    window.show()
+    QApplication.processEvents()
+    return window
+
+
+@pytest.fixture
+def window(answered, main_window):  # noqa: F811
+    return show(main_window)
+
+
+def interpretable(project) -> list[FunctionMatch]:
+    return [m for m in project.matches if m.older and m.newer and m.older[0].code and m.newer[0].code]
+
+
+def interpretation(project, matches: list[FunctionMatch]) -> InterpretationRun:
+    """One finding for each of `matches`, with evidence in its older function."""
+    context = build_context(project, [m.id for m in matches])
+    findings = [Finding(context_id=context.id, match_ids=[m.id], summary=f'Finding {n}',
+                        fix_purpose='none', category='unknown',
+                        hypothesis=Hypothesis(explanation='none', supporting=[
+                            e.id for e in context.evidence if e.function_id == m.older[0].id][:1]))
+                for n, m in enumerate(matches)]
+    return InterpretationRun(context=context, provider='authored', model='none', status='completed',
+                             findings=findings)
 
 
 def fill(window, pairs: int, seed: int = 0) -> None:
@@ -94,16 +126,8 @@ def fill(window, pairs: int, seed: int = 0) -> None:
                                      older=functions('older', old), newer=functions('newer', new),
                                      review=rnd.choice(REVIEWS)))
     filled = project.model_copy(update={'matches': matches, 'interpretations': [], 'annotations': []})
-    coded = [m for m in matches if m.older and m.newer and m.older[0].code and m.newer[0].code][:3]
-    if coded:
-        context = build_context(filled, [m.id for m in coded])
-        findings = [Finding(context_id=context.id, match_ids=[m.id], summary=f'Finding {n}',
-                            fix_purpose='none', category='unknown',
-                            hypothesis=Hypothesis(explanation='none', supporting=[
-                                e.id for e in context.evidence if e.function_id == m.older[0].id][:1]))
-                    for n, m in enumerate(coded)]
-        filled = filled.model_copy(update={'interpretations': [InterpretationRun(
-            context=context, provider='authored', model='none', status='completed', findings=findings)]})
+    if coded := interpretable(filled)[:3]:
+        filled = filled.model_copy(update={'interpretations': [interpretation(filled, coded)]})
     window.service._commit(filled)
     window.refresh()
 
@@ -271,6 +295,61 @@ def test_no_annotations_of_a_match_that_left_an_empty_list(window):
     assert window.finding_detail.toPlainText().startswith('Select a finding or function match')
 
 
+# ---- where the analyst goes after an edit ----
+
+def click(items, row: int, modifier=Qt.KeyboardModifier.NoModifier) -> None:
+    items.scrollToItem(items.item(row))
+    QApplication.processEvents()
+    QTest.mouseClick(items.viewport(), Qt.MouseButton.LeftButton, modifier,
+                     QPoint(5, items.visualItemRect(items.item(row)).center().y()))
+
+
+def asked(window, monkeypatch) -> list[str]:
+    """The matches whose code 'Interpret selected matches' would put into the context."""
+    found = []
+    with monkeypatch.context() as patch:
+        patch.setattr(ui, 'build_context', lambda _project, ids, **_kw: found.extend(ids))
+        window.preview_interpretation()
+    return sorted(found)
+
+
+@pytest.mark.parametrize('edit', ['correct', 'undo', 'review'])
+def test_the_match_that_the_analyst_goes_to_after_an_edit_is_the_only_selected_one(window, monkeypatch, edit):
+    """A list built again held its selection as one, which the next match replaces."""
+    fill(window, 40)
+    items = window.navigator
+    first, second = [n for n, m in enumerate(window.project.matches) if m.category == 'modified'][:2]
+    monkeypatch.setattr(Answer, 'pair', (window.project.matches[first], window.project.matches[second]))
+    if edit == 'undo':
+        click(items, first)
+        window.correct_match()
+        click(items, 15)
+        window.undo_match_correction()
+        assert len(items.selectedItems()) == 1
+    else:
+        click(items, 15)
+        click(items, first, CONTROL)
+        if edit == 'correct':
+            window.correct_match()
+        else:
+            window.match_review.setCurrentText(next(r for r in REVIEWS if r != window.current_match().review))
+        assert len(items.selectedItems()) == 2
+
+    def alone():
+        current = window.current_match().id
+        assert [item.data(ID) for item in items.selectedItems()] == [current]
+        assert asked(window, monkeypatch) == [current]
+    if edit == 'correct':  # that match is the last one now
+        assert window.panels.port.select_match(items.item(20).data(ID))
+        assert items.currentRow() == 20
+        alone()
+    for _ in range(3):
+        start = items.currentRow()
+        while items.currentRow() == start:  # a function can have more than one difference
+            window.navigate_hunk(1)
+        alone()
+
+
 # ---- the same result as a full refresh ----
 
 def rank(window) -> None:
@@ -278,9 +357,13 @@ def rank(window) -> None:
     window.refresh()
 
 
-def act(window, rnd: random.Random) -> str:
-    kind = rnd.choice(['review'] * 5 + ['correct'] * 4 + ['undo'] * 4 + ['note', 'finding', 'swap', 'rank'] +
-                      ['select'] * 3 + ['filter'] * 3)
+EDITS = [*['review'] * 5, *['correct'] * 4, *['undo'] * 4, 'note', 'finding', 'swap', 'rank',
+         *['select'] * 3, *['filter'] * 3]
+GOING = [*['next'] * 5, *['go'] * 3, *['evidence'] * 2, *['click'] * 5, *['ctrl click'] * 3]
+
+
+def act(window, rnd: random.Random, kinds: list[str]) -> str:
+    kind = rnd.choice(kinds)
     items, count = window.navigator, window.navigator.count()
     if kind == 'select' and count:
         items.setCurrentRow(rnd.randrange(count))
@@ -323,6 +406,19 @@ def act(window, rnd: random.Random) -> str:
         window.finding_review.setCurrentText(rnd.choice(REVIEWS))
         window.conclusion.setPlainText(f'conclusion {rnd.random()}')
         window.review_finding()
+    elif kind == 'next':
+        window.navigate_hunk(rnd.choice([1, 1, -1]))
+    elif kind == 'go':
+        window.panels.port.select_match(rnd.choice(window.project.matches).id, rnd.random() < .5)
+    elif kind == 'evidence' and interpretable(window.project):  # of an interpretation that has just come in
+        match = rnd.choice(interpretable(window.project))
+        window.service.add_interpretation(interpretation(window.project, [match]))
+        window.refresh()
+        window.findings_list.setCurrentRow(window.findings_list.count() - 1)
+        window.jump_evidence(window.evidence_list.item(0))
+        assert window.current_match().id == match.id
+    elif kind.endswith('click') and count:
+        click(items, rnd.randrange(count), CONTROL if kind == 'ctrl click' else Qt.KeyboardModifier.NoModifier)
     return kind
 
 
@@ -333,7 +429,7 @@ def test_random_edits_show_what_a_full_refresh_shows(window, seed):
     counts, edits = touches(window), 0
     for step in range(30):
         counts.update(reset=0)
-        kind = act(window, rnd)
+        kind = act(window, rnd, EDITS)
         edits += kind in {'review', 'correct', 'undo'} and not counts['reset']
         got = shown(window)
         assert [row[:3] for row in got['rows']] == expected_rows(window), (step, kind)
@@ -343,6 +439,38 @@ def test_random_edits_show_what_a_full_refresh_shows(window, seed):
         wanted = shown(window)
         assert got == wanted, (step, kind, [key for key in wanted if got.get(key) != wanted[key]])
     assert edits > 5  # the edits that this is about did not simply build the list again
+
+
+def played(qtbot, monkeypatch, root, seed: int) -> list[tuple]:
+    """What the list shows after each of 40 steps of an analyst in a new window. Nothing is refreshed in
+    between, so each step meets what the steps before it left behind."""
+    ids, rnd = random.Random(seed), random.Random(seed)
+    monkeypatch.setattr(models, 'uuid4', lambda: UUID(int=ids.getrandbits(128), version=4))
+    service = ProjectService.sample(root / 'case')
+    window = ui.MainWindow(service, QSettings(str(root / 'ui.ini'), QSettings.Format.IniFormat), root / 'profiles')
+    qtbot.addWidget(window)
+    seen = []
+    try:
+        fill(show(window), 25, seed)
+        for _ in range(40):
+            kind = act(window, rnd, EDITS + GOING)
+            seen.append((kind, [row[:4] for row in rows(window)], window.navigator.currentRow(),
+                         asked(window, monkeypatch), window.match_label.text(), window._hunks,
+                         window._hunk_index, window._finding.id if window._finding else None))
+    finally:
+        window.close()
+        service.close()
+    return seen
+
+
+@pytest.mark.parametrize('seed', range(8))
+def test_steps_after_an_edit_lead_where_they_lead_in_a_list_built_again(answered, qtbot, tmp_path, monkeypatch,
+                                                                        seed):
+    changed = played(qtbot, monkeypatch, tmp_path / 'changed', seed)
+    monkeypatch.setattr(list_rows, 'row_edits', lambda _old, _new: None)
+    built = played(qtbot, monkeypatch, tmp_path / 'built', seed)
+    for step, (got, wanted) in enumerate(zip(changed, built, strict=True)):
+        assert got == wanted, (step, [each[0] for each in built[:step + 1]])
 
 
 def settle(window, qtbot) -> None:
@@ -423,6 +551,50 @@ def test_a_list_changed_in_place_looks_like_a_new_one(qtbot, change, current):
     held.show(new, 'all')
     other.show(new, 'another scope')
     assert look(changed) == look(built) and not resets
+
+
+def press(items, key, modifier=Qt.KeyboardModifier.NoModifier) -> None:
+    QTest.keyClick(items, key, modifier)
+
+
+@pytest.mark.parametrize('then', [
+    lambda items: items.setCurrentRow(5),
+    lambda items: (items.setCurrentRow(5), items.setCurrentRow(6)),
+    lambda items: items.setCurrentItem(items.item(1)),
+    lambda items: click(items, 5),
+    lambda items: click(items, 5, CONTROL),
+    lambda items: (click(items, 5, CONTROL), items.setCurrentRow(6)),
+    lambda items: click(items, 5, SHIFT),
+    lambda items: press(items, Qt.Key.Key_Down),
+    lambda items: press(items, Qt.Key.Key_Down, SHIFT),
+    lambda items: (press(items, Qt.Key.Key_Down, CONTROL), press(items, Qt.Key.Key_Space, CONTROL)),
+], ids=['row', 'two rows', 'item', 'click', 'ctrl', 'ctrl, row', 'shift', 'down', 'shift down', 'ctrl space'])
+@pytest.mark.parametrize('name', ['other text', 'no change', 'move', 'come', 'go', 'current goes'])
+def test_the_next_selection_in_a_list_changed_in_place_is_that_of_a_new_one(qtbot, name, then):
+    rows = [(f'r{n}', f'row {n}', 'tip') for n in range(12)]
+    new = {'other text': [*rows[:4], ('r4', 'text', 'tip'), *rows[5:]], 'no change': list(rows),
+           'move': [*rows[:2], *rows[3:], rows[2]], 'come': [('new', 'row', ''), *rows],
+           'go': [*rows[:7], *rows[8:]], 'current goes': [*rows[:8], *rows[9:]]}[name]
+    for chosen in ([], [2, 3], [2, 6]):
+        (changed, held), (built, other) = (fresh_list(qtbot, rows, chosen, 8) for _ in range(2))
+        held.show(new, 'all')
+        other.show(new, 'another scope')
+        assert look(changed) == look(built)
+        then(changed)
+        then(built)
+        assert look(changed) == look(built), chosen
+
+
+def test_a_shift_selection_grows_after_an_edit_as_it_does_without_one(qtbot):
+    rows = [(f'r{n}', f'row {n}', 'tip') for n in range(12)]
+    items, held = fresh_list(qtbot, rows)
+    for new in [rows, [*rows[:9], ('r9', 'text', 'tip'), *rows[10:]], [*rows[:9], *rows[10:]]]:
+        held.show(rows, 'all')
+        click(items, 3)
+        click(items, 5, SHIFT)
+        held.show(new, 'all')
+        click(items, 7, SHIFT)
+        assert [item.data(ID) for item in items.selectedItems()] == ['r3', 'r4', 'r5', 'r6', 'r7']
 
 
 # ---- the plan ----

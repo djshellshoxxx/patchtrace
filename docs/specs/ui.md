@@ -80,7 +80,9 @@ What remained then was the validation and the write of the whole project and, fo
 A refresh used to build all rows of the match list again and to read the stored ranking again, also when one match had changed.
 
 - The match list (`gui/qt/list_rows.py`, rows from `match_rows.py`) is built again for another project, filter or order. Otherwise only the rows that differ are changed, put in, taken out or moved. When that takes more than 64 removals and insertions (a moved row counts as both), the list is built again.
-- Rows, texts, tips, order, current row, selection, widths and heights are those of a list built again. One thing differs: the list stays where the analyst scrolled it as long as the current row is in view. A rebuild put that row at the lower edge.
+- Rows, texts, tips, order, current row, selection, widths and heights are those of a list built again.
+- What the analyst does next also has the same result. After an edit the selection is one selection again, so the next current row (Next difference, go to match, an evidence link) replaces all of it. Qt closes a selection whenever a row comes or goes. A closed selection stays when another row becomes current, and Interpret selected matches would send the code of matches that the analyst had left.
+- Two things differ. The list stays where the analyst scrolled it as long as the current row is in view; a rebuild put that row at the lower edge. A Shift click or Shift arrow after an earlier Shift selection starts at the row where that selection began, as it does when there was no edit; a rebuild made it start at the current row. It still does when the edit moved or removed the row where the selection began.
 - The view lays out all rows again only when a row comes, goes, moves or takes another size, or when more than 16 rows change their text or tip.
 - When the last listed match leaves the list and no finding is selected, the annotations of that match go too. They used to stay until the next selection.
 - What is kept of the stored ranking between two edits: [SPEC-07](enrichment.md), section 10.
