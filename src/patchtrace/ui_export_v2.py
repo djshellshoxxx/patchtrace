@@ -8,6 +8,7 @@ existing tooltip and test surface stays the same.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from itertools import pairwise
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import export_job, reports
+from .gc_pause import gc_paused
 from .gui.qt.labels import PlainLabel
 from .report2 import export_vm
 from .tooltips import apply_tooltips
@@ -31,12 +33,15 @@ from .tooltips import apply_tooltips
 FIRST_ROW = 2   # directly after the Format and Destination rows
 DEBOUNCE_MS = 150
 POLL_MS = 30
+SECTIONS_CHANNEL = 'export.sections'
+READING = 'Reading stored results…'
 
 
 def attach(dialog: QDialog, form: QFormLayout, project, sections, refresh: Callable[[], None]) -> None:
     """Add the report v2 rows to `form` and bind them to a new view-model stored as `dialog.vm`. `refresh` re-renders
     the preview after every choice; it runs once more at the end of the dialog's own constructor."""
-    dialog.vm = export_vm.ExportViewModel(project, sections)
+    dialog.pending = sections if isinstance(sections, PendingSections) else None
+    dialog.vm = export_vm.ExportViewModel(project, None if dialog.pending else sections)
     dialog.contract, dialog.profile = QComboBox(), QComboBox()
     dialog.contract.addItems(export_vm.CONTRACTS)
     dialog.profile.addItems(export_vm.PROFILES)
@@ -78,7 +83,13 @@ def show(dialog: QDialog, notice: str | None = None) -> None:
     dialog.contract.setCurrentIndex(dialog.vm.contract_index)
     dialog.profile.setCurrentIndex(dialog.vm.profile_index)
     dialog.sections_list.clear()
-    for row in dialog.vm.section_rows():
+    waiting = waits_for_sections(dialog)
+    if waiting:   # no count before there is one to state
+        item = QListWidgetItem(READING)
+        item.setFlags(item.flags() & ~(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable))
+        dialog.sections_list.addItem(item)
+        dialog.pending.start(dialog)
+    for row in () if waiting else dialog.vm.section_rows():
         item = QListWidgetItem(f'{row.label} ({row.count})' if row.enabled else f'{row.label}: {row.reason}')
         item.setData(Qt.ItemDataRole.UserRole, row.key)
         item.setFlags((item.flags() | Qt.ItemFlag.ItemIsUserCheckable) if row.enabled
@@ -133,11 +144,49 @@ def _configure_keyboard(dialog: QDialog) -> None:
         QWidget.setTabOrder(before, after)
 
 
-def report_sections(service, log: Callable[[str], None]):
-    """Report v2 sections read from the stored producers on the owner thread; a failure only leaves v2 bare."""
+def waits_for_sections(dialog: QDialog) -> bool:
+    """Whether the chosen report needs sections that have not arrived. Report v1 has none."""
+    return dialog.pending is not None and dialog.vm.report_version == 2
+
+
+class PendingSections:
+    """The half of the report v2 sections that reads files. It is run once, on a worker, when a dialog first shows
+    report v2; a dialog that stays with report v1 reads nothing."""
+
+    def __init__(self, finish: Callable, tasks, log: Callable[[str], None]):
+        self.finish, self.tasks, self.log, self.started = finish, tasks, log, False
+
+    def start(self, dialog: QDialog) -> None:
+        if self.started:
+            return
+        self.started = True
+        finish = self.finish
+
+        def work(token, _report):
+            with gc_paused():
+                return finish(token)
+
+        def failed(failure):
+            self.log(f'Export sections unavailable: {failure.exception_class}')
+            arrived(dialog, None)
+
+        self.tasks.submit(SECTIONS_CHANNEL, work, partial(arrived, dialog), failed)
+        dialog.finished.connect(lambda _result: self.tasks.cancel(SECTIONS_CHANNEL))
+
+
+def arrived(dialog: QDialog, sections) -> None:
+    dialog.pending = None
+    dialog.vm.set_sections(sections)
+    show(dialog)
+    dialog.preview_state.request()
+
+
+def report_sections(service, log: Callable[[str], None], tasks) -> PendingSections | None:
+    """Report v2 sections: the stored rows are read here, on the owner thread, and the files by `PendingSections`.
+    A failure only leaves v2 bare."""
     try:
-        from .report2.adapters import collect_from_service
-        return collect_from_service(service)
+        from .report2.adapters import capture_from_service
+        return PendingSections(capture_from_service(service), tasks, log)
     except Exception as exc:  # noqa: BLE001 - the dialog still opens and report v1 is unaffected
         log(f'Export sections unavailable: {type(exc).__name__}')
         return None
@@ -163,7 +212,7 @@ class Preview(QObject):
 
     @property
     def settled(self) -> bool:
-        return self.built is not None and self.built[0] == self.wanted
+        return self.wanted is not None and self.built is not None and self.built[0] == self.wanted
 
     def key(self) -> tuple:
         dialog = self.dialog
@@ -181,8 +230,9 @@ class Preview(QObject):
         return lambda: reports.render_report(project, format, **options)
 
     def request(self) -> None:
-        key = self.key()
-        if key == self.wanted:
+        waiting = waits_for_sections(self.dialog)   # there is nothing to build until the sections have arrived
+        key = None if waiting else self.key()
+        if key is not None and key == self.wanted:
             return
         self.wanted, self.built = key, None
         self.dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
@@ -190,7 +240,11 @@ class Preview(QObject):
         self.dialog.preview.setPlaceholderText('Building preview…')
         self.dialog.error.clear()
         self.builds.cancel()
-        self.debounce.start()
+        if waiting:
+            self.debounce.stop()
+            self.poll.stop()
+        else:
+            self.debounce.start()
 
     def stop(self, *_) -> None:
         self.debounce.stop()
@@ -230,7 +284,8 @@ def export_report(window, dialog_class: type[QDialog]) -> None:
         return
     project, snapshot = opened
     dialog = dialog_class(project, window.service.root, selected, window,
-                          report_sections(window.service, window.logs.appendPlainText), window._enrichment_export())
+                          report_sections(window.service, window.logs.appendPlainText, window.panels.tasks),
+                          window._enrichment_export())
     accepted = dialog.exec() == QDialog.DialogCode.Accepted
     dialog.deleteLater()
     if not accepted:

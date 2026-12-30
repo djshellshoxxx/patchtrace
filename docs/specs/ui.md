@@ -140,6 +140,19 @@ A match review (2026-12-30) used to tell no panel anything, so the Calls panel k
 
 The longest time without an answer is the save, as before. 10,000 function pairs with the Calls panel shown, three rounds of the same three reviews with old and new code in turn, same machine under other load (about 9): 0.7 to 0.9 s before and 0.7 to 1.0 s after. A rejection, or taking one back, is in the panel 3.3 to 4.0 s after the choice; before, not until the next load. Another review is done after 1.1 s, as before. Not measured on Windows.
 
+### Export dialog (2026-12-30)
+
+Opening the dialog took about 2.7 s at 10,000 pairs. It collected the report v2 sections on the window thread: both input files were read and parsed for the build facts, and hashed again to find the plan of the stored unified result, which was then resolved. Report v1, the default, uses none of it. The window thread now reads only the project store, and a worker reads the files when Report v2 is chosen ([SPEC-50](report-export-contract-v2.md), amendment A-16).
+
+10,000 function pairs with a stored unified result, from the Export action until the dialog is painted, on the same machine (load about 5), old and new code:
+
+| Inputs | Before | Now, first opening | Now, later openings |
+|---|---|---|---|
+| two files of 60 MB | 2.3 to 2.9 s | 0.45 s | 0.04 s |
+| two files of 1 KB | 1.3 s first, then 0.4 s | 0.4 s | 0.05 s |
+
+What it costs: choosing Report v2 used to show the sections at once. It now says that it is reading for 0.3 to 0.4 s (1 KB files) or 2.5 s (60 MB files), with the window answering (longest gap under 0.1 s), and then builds the preview, which takes about 5 s at this size as before. The preview of Report v1 is ready after 7 to 8 s, against 8 to 10 s before. Not measured on Windows.
+
 ### Cancel desktop project creation
 
 After the New wizard is accepted, the worker passes its cancellation event to the ordinary creation

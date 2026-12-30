@@ -97,6 +97,33 @@ class UnifiedReferencePort:
             plan = None
         return pipeline.load_current(self._service, plan)
 
+    def capture(self) -> Callable[[object], object]:
+        """`load` in two halves. Owner thread: the store rows. The returned function reads, verifies and lays out
+        the files, on any thread; `token` is None or the cancel token of the task that runs it."""
+        from ..unified import pipeline, store
+        from ..unified.limits import Budget, BudgetExhausted, UnifiedError
+        from ..unified.read_model import capture_candidates, read_capture, resolve_best
+        try:
+            captured = capture_candidates(self._service, read_files=False)
+        except UnifiedError:
+            captured = None
+        stored = pipeline.capture_results(self._service)
+        unmatched = pipeline.result_guard(self._service, None)
+
+        def load(token=None):
+            plan = None
+            if captured is not None:
+                budget = Budget(cancel=token)
+                try:
+                    plan = resolve_best(read_capture(captured, budget=budget), budget=budget)
+                except BudgetExhausted:
+                    raise
+                except UnifiedError:
+                    plan = None
+            return store.open_results(stored, unmatched if plan is None else plan.guard())
+
+        return load
+
 
 def _pair(project) -> tuple[str, str] | None:
     sides = {a.side: a.sha256 for a in project.artifacts}
@@ -179,14 +206,14 @@ def _with_kb_context(advisories: _Rows | None, kb_rows: tuple[AdvisoryRecord, ..
     return _Rows((*(advisories.rows if advisories else ()), *kb_rows))
 
 
-def _pe_facts(artifact, root, unknowns: _Unknowns) -> list[FactRecord]:
+def _pe_facts(artifact, root, unknowns: _Unknowns, cancel=None) -> list[FactRecord]:
     from ..artifact_bytes import ArtifactBytesError, VerifiedArtifactReader
     from ..intelligence.csaf.identity import read_version_info
     from ..pe_overview import inspect_pe
     side, facts = artifact.side, []
     try:
-        with VerifiedArtifactReader.open_artifact(artifact, root) as reader:
-            overview = inspect_pe(reader)
+        with VerifiedArtifactReader.open_artifact(artifact, root, cancel) as reader:
+            overview = inspect_pe(reader, cancel=cancel)
             if overview.status in ('not_pe', 'cancelled'):
                 return facts
             version = read_version_info(reader, overview)
@@ -209,11 +236,11 @@ def _pe_facts(artifact, root, unknowns: _Unknowns) -> list[FactRecord]:
     return facts
 
 
-def _build_facts(service, unknowns: _Unknowns) -> _Rows | None:
+def _build_facts(artifacts, root, unknowns: _Unknowns, cancel=None) -> _Rows | None:
     records = []
-    for artifact in sorted(service.project.artifacts, key=lambda a: a.side):
+    for artifact in sorted(artifacts, key=lambda a: a.side):
         if artifact.side in ('older', 'newer'):
-            records.extend(_pe_facts(artifact, service.root, unknowns))
+            records.extend(_pe_facts(artifact, root, unknowns, cancel))
     if not records:
         return None
     unknowns.about('build_facts', FACTS_NOT_PARSED)
@@ -266,20 +293,36 @@ def _leads(service, unknowns: _Unknowns) -> _Rows | None:
     return _Rows(tuple(records)) if records else None
 
 
+def capture_from_service(service, *, read_files: bool = False) -> Callable[..., SectionInputs]:
+    """Owner thread: run the producers that read the project store. The returned function reads the files (the build
+    facts of both inputs, the stored unified result) and assembles the sections; it opens no database, so it runs on
+    any thread. `token`, when given, is the cancel token of its task: it stops the reads between two chunks, and what
+    it returns after that is for nobody. With `read_files=True` the function runs on the owner thread only."""
+    before, facts_notes, after = _Unknowns(), _Unknowns(), _Unknowns()   # joined in the order of the sections
+    evidence = before.attempt('engine_evidence', lambda: _evidence(service, before))
+    advisories = before.attempt('advisories', lambda: _advisories(service, before), 'its CSAF-store records are omitted')
+    advisories = _with_kb_context(advisories, before.attempt(
+        'advisories (KB context)', lambda: _kb_context(service, before), 'its kb and cve records are omitted'))
+    artifacts, root = tuple(a.model_copy() for a in service.project.artifacts), service.root
+    leads = after.attempt('leads', lambda: _leads(service, after))
+    port = UnifiedReferencePort(service)
+    load = (lambda _token=None: port.load()) if read_files else after.attempt('unified_result', port.capture)
+    unified_notes = _Unknowns()
+
+    def finish(token=None) -> SectionInputs:
+        cancel = None if token is None else token.checkpoint
+        facts = facts_notes.attempt('build_facts', lambda: _build_facts(artifacts, root, facts_notes, cancel))
+        unified = None if load is None else unified_notes.attempt('unified_result', lambda: load(token))
+        sections = collect(evidence=evidence, unified=_Loaded(unified), build_facts=facts,
+                           advisories=advisories, leads=leads)
+        return _with_unknowns(sections, _Unknowns((*before, *facts_notes, *after, *unified_notes)))
+
+    return finish
+
+
 def collect_from_service(service) -> SectionInputs:
     """Every optional section a stored producer can supply, plus `unknowns` for what could not be read."""
-    unknowns = _Unknowns()
-    evidence = unknowns.attempt('engine_evidence', lambda: _evidence(service, unknowns))
-    advisories = unknowns.attempt('advisories', lambda: _advisories(service, unknowns),
-                                  'its CSAF-store records are omitted')
-    advisories = _with_kb_context(advisories, unknowns.attempt(
-        'advisories (KB context)', lambda: _kb_context(service, unknowns), 'its kb and cve records are omitted'))
-    facts = unknowns.attempt('build_facts', lambda: _build_facts(service, unknowns))
-    leads = unknowns.attempt('leads', lambda: _leads(service, unknowns))
-    unified = unknowns.attempt('unified_result', UnifiedReferencePort(service).load)
-    sections = collect(evidence=evidence, unified=_Loaded(unified), build_facts=facts,
-                       advisories=advisories, leads=leads)
-    return _with_unknowns(sections, unknowns)
+    return capture_from_service(service, read_files=True)()
 
 
 def _with_unknowns(sections: SectionInputs, unknowns: _Unknowns) -> SectionInputs:

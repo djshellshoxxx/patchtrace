@@ -177,6 +177,7 @@ def test_main_window_collects_sections_when_the_dialog_opens(qtbot, window, monk
 
     def inspect(self):
         self.contract.setCurrentIndex(1)
+        qtbot.waitUntil(lambda: self.preview_state.settled)   # the sections arrive from a worker
         seen.update(items(self))
         return QDialog.DialogCode.Rejected
     monkeypatch.setattr(ExportDialog, 'exec', inspect)
@@ -187,9 +188,14 @@ def test_main_window_collects_sections_when_the_dialog_opens(qtbot, window, monk
 def test_main_window_survives_a_failing_collection(qtbot, window, monkeypatch):
     def boom(service):
         raise RuntimeError('collect failed')
-    monkeypatch.setattr('patchtrace.report2.adapters.collect_from_service', boom)
+    monkeypatch.setattr('patchtrace.report2.adapters.capture_from_service', boom)
     seen = {}
-    monkeypatch.setattr(ExportDialog, 'exec', lambda self: seen.update(items(self)) or QDialog.DialogCode.Rejected)
+
+    def inspect(dialog):
+        dialog.contract.setCurrentIndex(1)
+        seen.update(items(dialog))
+        return QDialog.DialogCode.Rejected
+    monkeypatch.setattr(ExportDialog, 'exec', inspect)
     window.export_report()
     assert set(seen) == set(export_vm.SECTION_LABELS)
 

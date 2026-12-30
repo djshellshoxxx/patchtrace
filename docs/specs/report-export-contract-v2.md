@@ -510,3 +510,7 @@ report schema or layout changes.
 - Writing is a cancellable job. Cancel before the replace step removes the staging file and leaves the destination as
   it was. `render_report` and `write_report` in `reports.py` are the two halves of `export_project`; report content,
   redaction and the CLI are unchanged.
+
+### A-16: the Export dialog reads no project file on the GUI thread (2026-12-30)
+
+Opening the dialog takes on the owner thread only what needs the project store: the section producers that read it and, for the unified result, the captured plan inputs and pointer rows (`adapters.capture_from_service`). The files (the build facts of both inputs; the input files, raw output and stored parts behind the unified result) are read by the function that it returns, on a worker, with the same verified reader, refusals and notes. It runs once, when the dialog first shows Report v2; Report v1 has no sections and reads nothing. Until it has arrived, Report v2 shows one disabled row `Reading stored results…` in place of the sections, no count and no preview, and Write is disabled. Closing the dialog cancels the read between two chunks. If it fails as a whole, the log names the class of the error and Report v2 has no stored sections, as when the collection failed before. `collect_from_service` (the command line) reads in one call and returns the same sections.

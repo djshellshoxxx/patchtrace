@@ -71,9 +71,13 @@ class ExportViewModel:
         self.profile_index = 0
         self._warned = False
         self._unchecked: set[str] = set()
+        self.set_sections(sections)
+
+    def set_sections(self, sections: SectionInputs | None) -> None:
+        """The sections of this project, also ones that arrive after the choices were made."""
         sections = sections or SectionInputs()
         if sections.symbols is None:
-            built = build_symbols(_LatestRun(project))
+            built = build_symbols(_LatestRun(self.project))
             sections = replace(sections, symbols=None if built is None else built.value)
         self._sections = sections
 
