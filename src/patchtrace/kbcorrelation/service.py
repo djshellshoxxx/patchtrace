@@ -138,6 +138,8 @@ def _plan_text(plan: Sequence[PlannedRepair]) -> str:
     lines += [f'  would stop: {reason}' for reason in blocked]
     if any(p.replaces_rows() for p in plan):
         lines.append('A verified backup of the project database is written before any row is replaced.')
+    if any(c.target == 'row' and c.action == 'add' for c in changes):
+        lines.append('If the project holds no stored result yet, a verified backup of its database is written first.')
     if any(c.action == 'conflict' for c in changes):
         lines.append('A conflict stops the repair at that item; it is not replaced.')
     lines.append('Nothing is deleted: a differing source sidecar is kept aside under a ".replaced-" name.')
@@ -1210,8 +1212,9 @@ class KbService:
     @staticmethod
     def _beyond_repair(port: ProjectAccess, plan: Sequence[PlannedRepair]) -> list[str]:
         """What to say about stored kb rows that cannot be read and that the plan does not touch: a row with a
-        damaged id, for example, is not the row that the repair writes."""
-        planned = {change.name for step in plan for change in step.changes if change.target == 'row'}
+        damaged id, for example, is not the row that the repair writes, also when its id reads the same."""
+        planned = {change.name for step in plan for change in step.changes
+                   if change.target == 'row' and change.action in ('replace', 'conflict')}
         projects = dict.fromkeys(step.project_id for step in plan if step.project_id and step.changes)
         kinds = {kind for project_id in projects for kind, row_id in port.unreadable_rows(project_id)
                  if row_id not in planned}

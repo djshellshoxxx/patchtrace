@@ -278,6 +278,7 @@ def test_a_preview_and_explain_leave_an_unfinished_run_as_it_was_saved(tmp_path,
     store.close()
     assert kb('attach', str(project), '--investigation', inv)[0] == 3
     kb('explain', str(project))
+    kb('leads', str(project))
     store = ProjectStore(project)
     try:
         assert store.snapshot_sha256() == digest
@@ -330,6 +331,18 @@ def test_an_unreadable_row_that_the_repair_cannot_replace_is_named_before_and_af
     assert texts[0] == texts[1]
     code, doc, _ = kb('explain', str(project))
     assert code == (3 if kind == 'kb-context' else 0)
+
+
+def test_an_unreadable_row_that_spells_the_same_id_is_named_too(tmp_path, capsys):
+    """An id that became a BLOB reads like the planned one, but it is another row: the repair adds the right one."""
+    kb, inv, project = unfinished(tmp_path, capsys)
+    db = sqlite3.connect(project / 'project.sqlite3')
+    with db:
+        db.execute("UPDATE enrichment_entries SET id=CAST(id AS BLOB) WHERE kind='kb-context'")
+    db.close()
+    for flags in ((), ('--repair',)):
+        (warning,) = kb('attach', str(project), '--investigation', inv, *flags)[1]['warnings']
+        assert warning.startswith('PT-KBC-VERIFY: ') and 'kb explain' in warning
 
 
 def test_the_text_answer_names_the_unreadable_row_too(tmp_path, capsys):

@@ -465,8 +465,10 @@ returns the links and `repair_plan`, one entry per unfinished or context-pending
 `blocked`. Sidecar names are relative to the project and include the acquisition and replay-source files. There is no
 delete action, and nothing makes room by deletion: rows that would take the project over its enrichment limits (128
 MiB in all, 32 MiB for one row) are refused as `PT-KBC-LIMIT` (`details.cause` `PT-ENRICH-LIMIT`) before the first
-sidecar is written, and no stored result is evicted. The preview of a project that exists makes the same check and
-shows the step as `blocked`. `keep` for the project means a database is already there from a create the journal never
+sidecar is written, and no stored result is evicted. A project whose stored results a newer PatchTrace wrote is refused
+at the same point as `PT-KBC-STORAGE` (`details.cause` `PT-ENRICH-STALE`). The preview of a project that exists makes the
+same checks and shows the step as `blocked`. The first stored row of a project is preceded by a verified backup of the
+database, taken before the tables exist (`enrichment.md` section 10); the text of the preview says so. `keep` for the project means a database is already there from a create the journal never
 recorded; it holds the verified pair, and any other pair is `blocked`. An acquisition row or file that differs is a
 `conflict`, as is a differing investigation sidecar. A stored row that fails its integrity hash, holds text that is
 not UTF-8 or is not valid JSON differs: `replace` (backed up first), or `conflict` for acquisition evidence. Such a
@@ -474,10 +476,10 @@ row is that row's integrity failure and never makes the project unavailable. A r
 that the repair writes: the repair adds the right one, and no `kb` command removes the damaged one. When a plan with
 changes does not name an unreadable kb row, the preview and the repair therefore report that row in `warnings` and in
 the text (`PT-KBC-VERIFY`); while it is a `kb-context` row, `kb explain` and `kb export` refuse the project. Opening
-the project (`kb explain`, this preview, the backup, a row write) saves no recovery of an interrupted run. A backup or
+the project (`kb explain`, `kb leads`, this preview, the backup, a row write) saves no recovery of an interrupted run. A backup or
 row write that fails after the project was read is reported as that failure (`PT-KBC-STORAGE`), not as a project that
 cannot be opened. `blocked` is the `PT-KBC-*` code and message of a check the preview's own reads already failed (a
-changed input file, an exhausted source budget or enrichment limit, a stale investigation); the list is what the
+changed input file, an exhausted source budget or enrichment limit, results of a newer PatchTrace, a stale investigation); the list is what the
 repair is set to write, not a promise that every write succeeds. A project whose links are all attached needs no plan:
 without `--repair` the index is not read and `repair_plan` is empty. If the plan cannot be built at all (including a
 project that is open elsewhere, damaged or moved: `PT-KBC-STORAGE`), the preview still returns the links, with an

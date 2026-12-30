@@ -118,6 +118,7 @@ def test_attach_without_repair_previews_the_changes_and_changes_nothing(tmp_path
     code, text, _ = kb('attach', str(project), '--investigation', inv, as_json=False)
     assert code == 3 and '"kb attach --repair" would' in text and 'add row kb-context:' in text
     assert 'keep ' not in text and 'Nothing is deleted' in text and str(tmp_path) not in text
+    assert 'holds no stored result yet, a verified backup of its database is written first' in text
 
 
 def test_repair_follows_the_preview_and_needs_no_backup_when_it_only_adds(tmp_path, capsys):

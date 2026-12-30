@@ -87,6 +87,25 @@ def test_a_full_project_refuses_the_context_and_keeps_every_result(tmp_path, cap
     assert before[0].keys() <= stored(project).keys() and kb('explain', str(project))[0] == 0
 
 
+@pytest.mark.parametrize('stopped', [pending, differing, unrecorded])
+def test_a_project_of_a_newer_patchtrace_is_refused_before_anything_is_written(tmp_path, capsys, stopped):
+    kb, inv, project = stopped(tmp_path, capsys)
+    analysed(project)
+    db = sqlite3.connect(project / 'project.sqlite3')
+    with db:
+        db.execute("UPDATE enrichment_meta SET value=? WHERE key='extension_version'",
+                   (str(storage.EXTENSION_VERSION + 1),))
+    db.close()
+    before = (stored(project), tree(project), sorted((project / 'backups').iterdir()))
+    (step,) = kb('attach', str(project), '--investigation', inv)[1]['result']['repair_plan']
+    assert step['changes'] == [] and 'newer PatchTrace' in step['blocked']
+    code, doc, _ = kb('attach', str(project), '--investigation', inv, '--repair')
+    (issue,) = doc['result']['issues']
+    assert code == 3 and issue['code'] == 'PT-KBC-STORAGE' and issue['details'] == {'cause': 'PT-ENRICH-STALE'}
+    assert 'newer PatchTrace' in issue['message'] and doc['result']['backups'] == []
+    assert (stored(project), tree(project), sorted((project / 'backups').iterdir())) == before
+
+
 @pytest.mark.parametrize('spare', [0, -1])
 def test_the_preview_and_the_repair_agree_at_the_last_byte(tmp_path, capsys, monkeypatch, spare):
     sizes = []

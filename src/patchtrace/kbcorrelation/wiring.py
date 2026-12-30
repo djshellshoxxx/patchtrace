@@ -588,7 +588,8 @@ class RealProjectPort:
                     'newer': {**manifest.newer.model_dump(mode='json'), 'pointer': manifest.newer.pointer}}
 
     def check_room(self, directory: str, rows: Sequence[tuple[str, str, bytes]]) -> None:
-        """Refuse rows that would take the project over its storage limits, before anything is written."""
+        """Refuse, before anything is written, rows that would take the project over its storage limits or that a
+        project of a newer PatchTrace does not take."""
         from ..enrichment.contracts import EnrichmentError
         from ..enrichment.storage import EnrichmentStore
         with self._opened(Path(directory)) as service:
@@ -681,6 +682,9 @@ def _refused_row(exc) -> KbcStoreError:
         return KbcStoreError('PT-KBC-LIMIT', 'an advisory context row does not fit the storage limits of the '
                              'project (128 MiB for all stored results, 32 MiB for one); no stored result was '
                              'removed to make room', details=details)
+    if exc.code == 'PT-ENRICH-STALE':
+        return KbcStoreError('PT-KBC-STORAGE', 'a newer PatchTrace wrote the stored results of the project, so this '
+                             'one only reads them', details=details)
     return KbcStoreError('PT-KBC-STORAGE', 'a project row could not be written', details=details)
 
 

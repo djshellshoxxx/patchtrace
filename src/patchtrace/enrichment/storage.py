@@ -139,6 +139,10 @@ def _over_total() -> EnrichmentError:
                            recoverable=True)
 
 
+def _newer() -> EnrichmentError:
+    return EnrichmentError('PT-ENRICH-STALE', 'project enrichment data was written by a newer PatchTrace')
+
+
 def _write_backup(root, db: sqlite3.Connection, label: str) -> None:
     """Verified SQLite backup of `db` into `<root>/backups` (`verified_backup.write_verified_backup`): written
     under a `.part` name, closed, re-opened read-only, integrity-checked and compared with the live database
@@ -258,13 +262,16 @@ class EnrichmentStore:
                 ("INSERT INTO enrichment_meta(key, value) VALUES('extension_version', ?)",
                  (str(BASE_EXTENSION_VERSION),)),
             ])
+        # A newer client's rows are kept verbatim; this client only reads its own kinds.
+        self.read_only = self._stored_version() > EXTENSION_VERSION
+        self._ready = True
+
+    def _stored_version(self) -> int:
         row = self._db.execute("SELECT value FROM enrichment_meta WHERE key='extension_version'").fetchone()
         version = int(row[0]) if row and row[0].isdigit() else 0
         if version < 1:
             raise EnrichmentError('PT-ENRICH-INPUT', 'enrichment metadata is malformed')
-        # A newer client's rows are kept verbatim; this client only reads its own kinds.
-        self.read_only = version > EXTENSION_VERSION
-        self._ready = True
+        return version
 
     @staticmethod
     def _row_text(body: dict) -> tuple[str, int]:
@@ -279,9 +286,12 @@ class EnrichmentStore:
         return text, size
 
     def check_room(self, rows: Iterable[tuple[str, dict]]) -> None:
-        """Raise the size error that `publish(..., evict=False)` of these (row id, body) pairs, each id once,
-        would raise. Reads only."""
-        stored = 'enrichment_entries' in self._tables()
+        """Raise the error that `publish(..., evict=False)` of these (row id, body) pairs, each id once, would
+        raise: the project is too full, or a newer PatchTrace wrote its rows. Reads only."""
+        tables = self._tables()
+        if 'enrichment_meta' in tables and self._stored_version() > EXTENSION_VERSION:
+            raise _newer()
+        stored = 'enrichment_entries' in tables
         used = self._db.execute('SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))),0) FROM enrichment_entries'
                                 ).fetchone()[0] if stored else 0
         for entry_id, body in rows:
@@ -302,7 +312,7 @@ class EnrichmentStore:
             raise EnrichmentError('PT-ENRICH-INPUT', f'unknown enrichment kind {kind!r}')
         self.ensure()
         if self.read_only:
-            raise EnrichmentError('PT-ENRICH-STALE', 'project enrichment data was written by a newer PatchTrace')
+            raise _newer()
         text, size = self._row_text(body)
         used = self._db.execute('SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))),0) FROM enrichment_entries '
                                 'WHERE id IS NOT ?', (entry_id,)).fetchone()[0]
