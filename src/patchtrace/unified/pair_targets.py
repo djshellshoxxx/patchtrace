@@ -20,7 +20,7 @@ from .facts.datamap import KIND_THUNK, MAX_THUNK_DEPTH
 from .facts.fnview import Call, FnView
 from .facts.operands import NO_COUNTERPART, NOTE, landing, name_notes, short, string_row, target_notes
 from .ir import schema
-from .ir.features import F_CALL, F_COMPUTED, NULL_KEY
+from .ir.features import F_CALL, F_COMPUTED, NULL_KEY, is_direct_branch
 from .ir.operands import VK_ADDRESS
 from .ir.reader import IrReader
 from .read_model import FunctionPairs
@@ -190,6 +190,12 @@ def is_call(view: FnView, index: int) -> bool:
     return bool(insn.flags & F_CALL) or insn.rva in view.calls_at
 
 
+def is_place(view: FnView, index: int, value: Value) -> bool:
+    """Whether an address of a line is a place in the function itself. Its entry stands for the function, unless a
+    branch goes there."""
+    return value in view.index_of and (value != view.rva or is_direct_branch(view.insns[index].flow))
+
+
 def callees(view: FnView, index: int) -> tuple[Value, ...]:
     """The callees of a call, by key or address. None is an unknown one: the text of an indirect call does not say
     what it reaches, and no function starts where a direct one leads."""
@@ -202,7 +208,7 @@ def line_values(view: FnView, index: int) -> tuple[Value, ...]:
     if is_call(view, index):
         found = callees(view, index)
         return found if len(found) == 1 else ()
-    return tuple(None if op.value in view.index_of else op.value
+    return tuple(None if is_place(view, index, op.value) else op.value
                  for op in view.insns[index].ops if op.vkind == VK_ADDRESS)
 
 
@@ -215,7 +221,7 @@ def line_targets(view: FnView, index: int, functions: Functions) -> Targets:
         return (Target(STRING, row.sha),)
     out: list[Target | None] = []
     for opi, op in enumerate(view.insns[index].ops):
-        if op.vkind != VK_ADDRESS or op.value in view.index_of:
+        if op.vkind != VK_ADDRESS or is_place(view, index, op.value):
             continue                                            # a place in the function itself: `same_place`
         kinds = {ref.kind for ref in view.refs.get((index, opi), ()) if ref.target == op.value}
         if isinstance(op.value, int) and 'code' not in kinds and not functions.is_entry(view.side, op.value):
@@ -245,7 +251,7 @@ def same_place(views: tuple[FnView, FnView], i: int, j: int, partner: Mapping[in
     def places(view: FnView, index: int) -> list[int | None]:
         return [] if is_call(view, index) else [
             landing(view, op.value) for op in view.insns[index].ops
-            if op.vkind == VK_ADDRESS and op.value in view.index_of]
+            if op.vkind == VK_ADDRESS and is_place(view, index, op.value)]
     old, new = places(views[0], i), places(views[1], j)
     return len(old) == len(new) and all(
         x is not None and partner.get(x) == y for x, y in zip(old, new, strict=True))

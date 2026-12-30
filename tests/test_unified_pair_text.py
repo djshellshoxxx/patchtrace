@@ -570,6 +570,29 @@ def test_a_function_that_calls_itself_is_the_same_callee_when_its_first_line_is_
     assert marked(pane_of(publish, old, [('push', 'RSI'), *new]).pair) == [[('', 'PUSH RSI')], EDIT]
 
 
+def test_the_address_of_the_function_itself_is_the_same_when_its_first_line_is_new(publish):
+    """It is a function and no place in one: a callback that installs itself again."""
+    old, new = one_edit([('lea_g', 'RCX', 0x1900), READ[1]], READ)
+    channel = pane_of(publish, old, [('push', 'RSI'), *new])
+    assert marked(channel.pair) == [[('', 'PUSH RSI')], EDIT]
+    assert not any(note.startswith((pair_text.NOT_KNOWN[:80], pair_text.NOT_CONFIRMED[:60])) for note in channel.notes)
+
+
+@pytest.mark.parametrize('there', [(), (function(0x1b00, [('mov_ri', 'EAX', 0x31), ('ret',)], name='do_open'),)],
+                         ids=['nothing', 'another-function'])
+@pytest.mark.parametrize('turned', [False, True], ids=['gone', 'new'])
+def test_the_address_of_the_function_itself_is_named_when_it_stands_elsewhere_now(publish, there, turned):
+    here, moved = (function(at, [('lea_g', 'RCX', 0x1b00), ('push', 'RSI'), ('pop', 'RDI'), ('ret',)], name='again')
+                   for at in (0x1b00, 0x1c00))
+    sides = [(here,), (*there, moved)]
+    old, new = sides[::-1] if turned else sides
+    vm, source = publish([('ret',)], [('ret',)], old_more=old, new_more=new)
+    channel = source(vm, row_named(vm, 'again')).disassembly
+    names = 'again', 'do_open' if there else 'no confirmed counterpart'
+    assert marked(channel.pair) == [[tuple(f'LEA RCX,[0x180001b00] ; {name}' for name in names[::-1 if turned else 1])]]
+    assert channel.notes == ()
+
+
 def test_a_branch_to_another_line_is_not_called_equal(publish):
     """In the second case the branch goes over one instruction, and another one takes the address of its
     target."""
