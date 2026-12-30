@@ -48,3 +48,41 @@ def test_a_word_after_a_written_escape_in_code_or_a_floss_string_is_found(tmp_pa
         snippets = [snippet for _, snippet, _ in shown(result)]
         assert any(expected in s for s in snippets), (query, snippets)
         assert not any(c in s for s in snippets for c in '\x1c\x1d\x1e'), query
+
+
+BODY = ('int FormatLine(int v) {\n    if (v == 0) {\n        puts("\\nFailureText");\n        return -1;\n'
+        + '    }\n' + '    v = v + 1;\n' * 30
+        + '    if (IsAdmin(v)) {\n        puts("\\tGranted");\n    }\n    return v;\n}')
+
+
+@pytest.mark.parametrize('query, expected', [
+    ('FailureText', r'…puts("\nFailureText");…'), ('Granted', r'…puts("\tGranted");…'),
+    ('puts FailureText', r'…puts("\nFailureText");…'),
+])
+def test_a_snippet_shows_code_only_in_the_order_of_the_source(tmp_path, query, expected):
+    service = make_service(tmp_path / 'project')
+    service.project.matches[0].newer[0].code = BODY
+    result, _ = ask(service, tmp_path, query)
+    [snippet] = [e.snippet for hit in result.hits for e in hit.evidence if e.kind == 'code']
+    assert snippet == expected
+
+
+def test_a_word_after_an_escape_in_a_note_is_shown_with_the_text_around_it(tmp_path):
+    service = make_service(tmp_path / 'project')
+    text = ('The check was removed.\n' + 'filler words here\n' * 9
+            + 'The fix is \\nReverted in build 7\nend of the note')
+    service.project.annotations.append(AnalystAnnotation(target_id='m-mod', kind='note', text=text))
+    result, _ = ask(service, tmp_path, 'Reverted')
+    [(_, snippet, spans)] = shown(result)
+    assert snippet == r'…words here\nfiller words here\nThe fix is \nReverted in build 7\nend of the note'
+    assert [snippet[a:b] for a, b in spans] == ['Reverted']
+
+
+@pytest.mark.parametrize('query', ['"the note The check"', '"the note Reverted"', '"here Reverted"',
+                                   '"note See"'])
+def test_a_phrase_that_the_text_does_not_hold_is_not_found(tmp_path, query):
+    service = make_service(tmp_path / 'project')
+    text = 'The check is gone\\nReverted here\nSee C:\\new\\log.txt\tfor it\nend of the note'
+    service.project.annotations.append(AnalystAnnotation(target_id='m-mod', kind='note', text=text))
+    result, _ = ask(service, tmp_path, query)
+    assert result.status == 'no-results'

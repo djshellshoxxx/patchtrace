@@ -33,11 +33,18 @@ from patchtrace.search.limits import (
     SEGMENT_USER_VERSION,
     SearchLimits,
 )
-from patchtrace.search.normalize import escaped_word_copy, sanitize_bounded, sanitize_text
+from patchtrace.search.normalize import (
+    COPY_BREAK,
+    code_copies,
+    sanitize_bounded,
+    sanitize_text,
+    text_copies,
+)
 
-# 2: a segment records which text was cut or not read (`gaps`). 3: a word after a tab, a carriage return or a written
-# escape of one is indexed as a word
-BUILDER_VERSION = 4
+# 2: a segment records which text was cut or not read (`gaps`). 3: a word after a tab, a carriage return or a
+# written escape of one is indexed as a word. 4: and after any other control character. 5: other readings of a
+# text have a column of their own
+BUILDER_VERSION = 5
 NORM_VERSION = 1
 CODE_CHARS = 2 * MIB  # decompiled body cap per function (section 7 'Index sources')
 SUBJECT_CHARS, DISPLAY_CHARS, EXTRA_CHARS, GAP_CHARS = 64, 200, 4096, 160
@@ -52,8 +59,10 @@ _DDL = {
     'doc_value_sha': 'CREATE INDEX doc_value_sha ON doc(value_sha)',
     'fts_name': "CREATE VIRTUAL TABLE fts_name USING fts5(raw, words, tokenize='unicode61 remove_diacritics 2')",
     'tri_name': "CREATE VIRTUAL TABLE tri_name USING fts5(name, tokenize='trigram', detail=full)",
-    'fts_code': "CREATE VIRTUAL TABLE fts_code USING fts5(body, idents, tokenize='unicode61', detail=full)",
-    'fts_text': "CREATE VIRTUAL TABLE fts_text USING fts5(title, body, tokenize='unicode61', detail=full)",
+    'fts_code': ("CREATE VIRTUAL TABLE fts_code USING fts5(body, copies, idents, "
+                 "tokenize='unicode61', detail=full)"),
+    'fts_text': ("CREATE VIRTUAL TABLE fts_text USING fts5(title, body, copies, "
+                 "tokenize='unicode61', detail=full)"),
 }
 _FTS_TABLES = ('fts_name', 'tri_name', 'fts_code', 'fts_text')
 _SHADOW = re.compile(r'^(?:fts_name|tri_name|fts_code|fts_text)_(?:data|idx|content|docsize|config)$')
@@ -167,10 +176,8 @@ def _clean_field(text: str, limit: int, *, separators: bool = True) -> tuple[str
     return sanitize_bounded(text, limit, multiline=True, separators=separators)
 
 
-def _with_word_copy(body: tuple[str, bool], *also: str) -> tuple[str, bool]:
-    """The body column plus the word copy of its lines, and of the lines of `also`, which hold written escapes."""
-    copies = [copy for text in (*also, body[0]) if (copy := escaped_word_copy(text))]
-    return '\n'.join((body[0], *copies)) if copies else body[0], body[1]
+def _copies(copies: Iterable[str]) -> tuple[str, bool]:
+    return COPY_BREAK.join(copies), False
 
 
 def _valid(doc: SegmentDoc) -> None:
@@ -207,11 +214,13 @@ def _rows(chunk: tuple[SegmentDoc, ...], first_id: int, sets: tuple[str, ...],
             lost |= add('fts_name', doc_id, raw, _clean_field(doc.name_words, field))
             add('tri_name', doc_id, raw)
         if doc.code_body is not None:
-            lost |= add('fts_code', doc_id, _with_word_copy(_clean_field(doc.code_body, CODE_CHARS)),
+            body = _clean_field(doc.code_body, CODE_CHARS)
+            lost |= add('fts_code', doc_id, body, _copies(code_copies(body[0])),
                         _clean_field(doc.code_idents, field))
         if doc.text_title is not None:
-            title = _clean_field(doc.text_title, field)
-            lost |= add('fts_text', doc_id, title, _with_word_copy(_clean_field(doc.text_body, field), title[0]))
+            title, body = _clean_field(doc.text_title, field), _clean_field(doc.text_body, field)
+            lost |= add('fts_text', doc_id, title, body,
+                        _copies([*text_copies(title[0]), *text_copies(body[0])]))
         cut += lost
     return rows, cut
 
@@ -239,7 +248,8 @@ def _create_schema(db: sqlite3.Connection, table_sets: tuple[str, ...]) -> None:
 def _insert(db: sqlite3.Connection, rows: dict[str, list]) -> None:
     db.executemany('INSERT INTO doc(id, kind, side, subject, display, extra, ref, rva, flags, value_sha) '
                    'VALUES (?,?,?,?,?,?,?,?,?,?)', rows['doc'])
-    columns = {'fts_name': 'raw, words', 'tri_name': 'name', 'fts_code': 'body, idents', 'fts_text': 'title, body'}
+    columns = {'fts_name': 'raw, words', 'tri_name': 'name', 'fts_code': 'body, copies, idents',
+               'fts_text': 'title, body, copies'}
     for table, values in rows.items():
         if table != 'doc' and values:
             marks = ','.join('?' * (len(values[0]) - 1))

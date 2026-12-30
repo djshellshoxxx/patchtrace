@@ -43,8 +43,6 @@ _HEX = re.compile(r'0[xX]([0-9a-fA-F]{1,16})')
 _BARE_HEX = re.compile(r'(?=[0-9a-fA-F]*[0-9])[0-9a-fA-F]{5,16}')
 _DECIMAL = re.compile(r'[0-9]{1,20}')
 _DIGITS_ADDRESS = re.compile(r'[0-9]{5,16}')  # no prefix, no letter: PatchTrace shows addresses like this
-# The escaped form in which a control or format character is shown; the text tables hold such a character as a gap.
-_ESCAPE = re.compile(r'\\(?:[ntr]|x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})')
 
 
 def _searchable(text: str) -> bool:
@@ -198,17 +196,11 @@ def _quoted(text: str) -> str:
     return '"' + text.replace('"', '""') + '"'
 
 
-def _forms(value: str, alternates: tuple[str, ...] = (), prefix: bool = False) -> str | None:
-    """One word or phrase, in any of its spellings: as typed, and with shown escapes as gaps, so that text copied from
-    a result is found again. None for a word of escapes only: the index holds them as gaps, so it asks for nothing."""
-    spaced = _ESCAPE.sub(' ', value)
-    spellings = [value, *alternates]
-    if spaced != value:
-        if not _searchable(spaced):
-            return None
-        spellings.append(spaced)
-    quoted = [_quoted(spelling) + (' *' if prefix else '') for spelling in spellings]
-    return quoted[0] if len(quoted) == 1 else '(' + ' OR '.join(quoted) + ')'
+def _term_expression(term: Term, *, folded: bool, prefix: bool) -> str:
+    base = _quoted(term.fold if folded else term.nfc) + (' *' if prefix else '')
+    if not term.alt:
+        return base
+    return '(' + ' OR '.join([base, *(_quoted(alt) for alt in term.alt)]) + ')'
 
 
 def match_words(plan: QueryPlan, table: str, columns: tuple[str, ...] | None = None) -> str | None:
@@ -217,21 +209,14 @@ def match_words(plan: QueryPlan, table: str, columns: tuple[str, ...] | None = N
     if table not in TABLE_COLUMNS or table == 'tri_name':
         raise ValueError(f'not a word table: {table!r}')
     folded = table == 'fts_name'
-    values = [(t.fold if folded else t.nfc, t.alt, t.prefix or (plan.last_prefix and i == len(plan.terms) - 1))
-              for i, t in enumerate(plan.terms)]
-    values += [(fold(p) if folded else p, (), False) for p in plan.phrases]
-    if not values:
+    parts = [_term_expression(term, folded=folded, prefix=term.prefix or (plan.last_prefix and i == len(plan.terms) - 1))
+             for i, term in enumerate(plan.terms)]
+    parts += [_quoted(fold(p) if folded else p) for p in plan.phrases]
+    if not parts:
         return None
-    parts = []
-    for value, alternates, prefix in values:
-        if (form := _forms(value, alternates, prefix)) is not None:
-            parts.append(form)
-    if not parts:  # nothing but escapes: they are all there is to ask for
-        parts = [_quoted(value) for value, _, _ in values]
     expression = ' AND '.join(parts)  # juxtaposition cannot precede a parenthesised group
     if plan.excludes:
-        excluded = [fold(e) if folded else e for e in plan.excludes]
-        expression = f'({expression}) NOT ({" OR ".join(_forms(e) or _quoted(e) for e in excluded)})'
+        expression = f'({expression}) NOT ({" OR ".join(_quoted(fold(e) if folded else e) for e in plan.excludes)})'
     return _restrict(expression, table, columns)
 
 

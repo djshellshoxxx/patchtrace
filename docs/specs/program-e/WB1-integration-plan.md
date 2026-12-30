@@ -134,16 +134,28 @@ migrates: builder version 2, raw reader 3, PE inputs 2, tool inputs 2, advisory 
 (whether the code was cut is part of the inputs) give new file names, and an older release keeps using its own
 files. `search/1` is unchanged: the status `truncated` and the reason exist since the first version.
 
-## Words after tabs, control characters and written escapes (2026-12-30, builder version 4)
+## Words after tabs, control characters and written escapes (2026-12-30, builder version 5)
 
 A control or format character was indexed as its escape, so `<TAB>Show` was the word `tShow` and `Show` was reported
 as absent. In the full-text tables only, such a character (a newline kept in multi-line text excepted) is now a run of
 control characters that holds its code point: it separates words, and titles and snippets get the escaped form back.
 Names and signatures keep the escape. A written `\n`, `\t`, `\r`, `\xNN`, `\uNNNN` or `\UNNNNNNNN` (FLOSS display
-values, string literals in decompiled code) stays as it is, and a copy of such lines with separators is indexed beside
-it, because a path such as `C:\new` is written the same way. In the query, a word or phrase that holds such an escape
-is also tried with a gap in its place, so text copied from a result finds the result again; `search-query/1` is
-unchanged.
+values, string literals in decompiled code) stays as it is, because a path such as `C:\new` is written the same way.
+
+Other readings of the same text stand in a column of their own, `copies`, of `fts_text` and `fts_code`:
+
+- the text as a result shows it, with real control characters written as escapes, so shown text is found as it stands;
+- the text with written escapes as separators, so the word after one is found. A string or a note is copied whole; of
+  code only the lines with such an escape are copied, each marked with `…` where the code goes on.
+
+A token that no text and no query can hold stands between two copies. So a phrase is found only where the text has it,
+and a snippet is cut there: it is one run of the text in its own order. A result shows a line break in code as a space
+and in other text as `\n`.
+
+The query has one reading: an escape in it is the characters that were typed. `\temp` looks for the word `temp`, never
+for `emp`, and an exclusion removes only what was typed. A title or a snippet that shows a text from its start and is
+not cut inside a word finds its result again when it is pasted in quotes. A piece from the middle of a text is not
+found when it starts directly after an escape and holds another one. `search-query/1` is unchanged.
 
 ## Addresses of digits only (2026-12-30)
 
@@ -417,8 +429,8 @@ SavedSearch 'search-saved/1' (enrichment kind, append-only rows): saved_id; op c
 |---|---|---|---|
 | `fts_name.raw` / `.words` | folded name (NFKC + casefold); words of raw + demangled + MSVC-light `Class::method` (flag `derived`, never shown as the name) | `unicode61 remove_diacritics 2` | splits `_ @ ? :` [F8]; CamelCase and digits split at index time |
 | `tri_name.name` | folded name | `trigram`, `detail=full` | mid-word fragments >=3 chars; quoted-phrase `MATCH` is literal [F7] |
-| `fts_code.body` / `.idents` | sanitized original decompiled text (NFC, case kept so `snippet()` shows real text); deduped split identifier words | `unicode61`, `detail=full` | `probe` finds `ProbeForRead`; constants stay whole tokens |
-| `fts_text.title` / `.body` | strings, notes, advisories (tags stripped), build facts, sanitized original | `unicode61`, `detail=full` | phrases keep adjacency; GUID/path tokens split on punctuation |
+| `fts_code.body` / `.copies` / `.idents` | sanitized original decompiled text (NFC, case kept so `snippet()` shows real text); deduped split identifier words | `unicode61`, `detail=full` | `probe` finds `ProbeForRead`; constants stay whole tokens |
+| `fts_text.title` / `.body` / `.copies` | strings, notes, advisories (tags stripped), build facts, sanitized original | `unicode61`, `detail=full` | phrases keep adjacency; GUID/path tokens split on punctuation |
 Compat-form folding (full-width, ligatures) applies to names only. Highlight spans for names come from a Python case-insensitive scan of the display text (no highlight when folding changes length, never a wrong one); code/text spans come from `snippet(..., char(2), char(3), ...)`. Optional ports extend `words` without changing the contract: a `DemangleProvider` (WBQ QW8) adds its display form to `fn.words`; `pe_overview/version_resources.py` (WBQ QW4) adds VERSIONINFO/manifest fields to the `pe` group as `build` documents.
 
 **Index sources** (every text is capped; display via `sanitize_text`):

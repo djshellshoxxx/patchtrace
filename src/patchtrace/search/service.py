@@ -39,7 +39,7 @@ from patchtrace.search.contracts import (
 )
 from patchtrace.search.errors import SearchError
 from patchtrace.search.limits import DEFAULT_LIMITS, SearchLimits
-from patchtrace.search.normalize import fold, restore_separators, sanitize_text
+from patchtrace.search.normalize import fold, hit_part, restore_separators, sanitize_text
 from patchtrace.search.query import address_readings, match_substring, match_words
 from patchtrace.search.rank import Candidate, Lead
 from patchtrace.search.segment import Flag, Segment, try_open
@@ -283,7 +283,7 @@ class _Reader:
 def parse_snippet(raw: str) -> tuple[str, tuple[tuple[int, int], ...]]:
     """Plain text and integer highlight spans from an FTS5 snippet with STX/ETX markers."""
     text, spans, start, size = [], [], None, 0
-    for part in _MARKS.split(raw):
+    for part in _MARKS.split(hit_part(raw)):
         if part == '\x02':
             start = size
         elif part == '\x03':
@@ -645,7 +645,8 @@ def _locator(run: _Run, c: Candidate) -> Locator:
 
 
 def _evidence(run: _Run, c: Candidate, plan: QueryPlan, lead: Lead) -> Evidence:
-    snippet, spans = parse_snippet(c.snippet) if c.snippet else (c.display, name_spans(c.display, plan))
+    raw = c.snippet.replace('\n', ' ') if c.table == 'fts_code' else c.snippet  # code is shown on one line
+    snippet, spans = parse_snippet(raw) if raw else (c.display, name_spans(c.display, plan))
     reasons = [Reason(code=c.reason, field=c.field, detail=c.detail)] if c.reason else []
     if c.group == 'raw' and c.kind == 'string':
         reasons.append(Reason(code='delta', field='string', detail='added' if c.side == 'newer' else 'deleted'))

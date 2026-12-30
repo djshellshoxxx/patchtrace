@@ -22,6 +22,10 @@ _DIGIT = 0x0e  # the hex digits 0..15 of a code point are the characters 0x0e..0
 _MARKED = re.compile('\x1f([\x0e-\x1d]+)\x1f')
 # An escape that is written as such in the text (FLOSS display values, string literals in decompiled code).
 _WRITTEN = re.compile(r'\\(?:[ntr]|x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})')
+# Between two copies of one text (`text_copies`, `code_copies`): a token of a private-use character. Indexed
+# text and queries never hold one, so no phrase crosses it, and `hit_part` cuts a snippet there.
+COPY_BREAK = '\x1e\ue000\x1e'
+_BREAK = re.compile('[\x1e\ue000]+')
 _AUTO_NAME = re.compile(r'(?:thunk_)?(?:FUN|LAB|DAT|PTR|SUB|sub|loc|off|unk)_[0-9a-fA-F]{4,}')
 
 
@@ -91,13 +95,32 @@ def _written_mark(match: re.Match[str]) -> str:
     return _mark(code) if code <= 0x10FFFF and sanitize_text(chr(code), 16) == written else written
 
 
-def escaped_word_copy(text: str) -> str:
-    '''The lines of sanitised `text` that hold a written escape, with each such escape as a separator; '' when there
-    is none. It is indexed beside the text, never instead of it: a path like `C:\new` is written the same way.'''
-    if '\\' not in text:
-        return ''
-    copies = ((line, _WRITTEN.sub(_written_mark, line)) for line in text.split('\n'))
-    return '\n'.join(copy for line, copy in copies if copy != line)
+def _as_words(text: str) -> str:
+    return _WRITTEN.sub(_written_mark, text) if '\\' in text else text
+
+
+def text_copies(text: str) -> list[str]:
+    '''Other readings of a sanitised string or note, each a whole copy where it differs from `text`: as a
+    result shows it, so that shown text is found as it stands, and with each written escape as a separator, so
+    that the word after it is found. They stand beside the text, never in place of it: `C:\new` is a path.'''
+    shown = restore_separators(text).replace('\n', '\\n')
+    return [copy for copy in (shown, _as_words(text)) if copy != text]
+
+
+def code_copies(text: str) -> list[str]:
+    '''`text_copies` for code, which is long: only the lines that hold a written escape are copied for their
+    words, marked as cut from more text. A line break stays itself: a result shows it as a space.'''
+    shown, lines = restore_separators(text), text.split('\n') if '\\' in text else []
+    copies = [shown] if shown != text else []
+    for i, line in enumerate(lines):
+        if (copy := _as_words(line)) != line:
+            copies.append(('…' if i else '') + copy.strip(' ') + ('…' if i < len(lines) - 1 else ''))
+    return copies
+
+
+def hit_part(snippet: str) -> str:
+    '''The part of a raw snippet that comes from one copy: the first with the most highlights.'''
+    return max(_BREAK.split(snippet), key=lambda part: part.count('\x02'))
 
 
 def query_error(message: str) -> SearchError:
