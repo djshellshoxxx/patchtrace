@@ -12,14 +12,14 @@ from collections.abc import Collection, Sequence
 from .contracts import Cue, StringChange, StringLink
 
 REASONS = ('pair-modified', 'pair-added', 'pair-removed', 'relocated', 'representation', 'lookalike', 'format-spec',
-           'emulation', 'noise', 'resource', 'api', 'not-established', 'other-difference')
+           'emulation', 'noise', 'resource', 'api', 'not-established', 'other-difference', 'inside-longer')
 _WORDING = frozenset({'message', 'format', 'advisory-text'})
 _API_LIKE = frozenset({'api-name', 'dynamic-api', 'path', 'registry', 'url', 'guid', 'dll-name', 'advisory-api'})
 _OLDER_TEXT = frozenset({'message', 'format', 'path', 'registry'})
 
 
 def review_tier(status: str, cues: Collection[Cue], links: Sequence[StringLink], *, emulation: bool = False,
-                lookalike: bool = False, format_spec: bool = False) -> tuple[int, tuple[str, ...]]:
+                lookalike: bool = False, format_spec: bool = False, inside_longer: bool = False) -> tuple[int, tuple[str, ...]]:
     """`(tier, reasons)` for a change that is not an unchanged string. Reasons are ids from `REASONS`."""
     if status == 'both':
         return 7, ('relocated',)  # a moved string carries no reading priority; it is listed for its links
@@ -36,7 +36,7 @@ def review_tier(status: str, cues: Collection[Cue], links: Sequence[StringLink],
     if 'resource' in cues:
         return 7, ('resource', *reasons)
     if status == 'indeterminate':
-        return 5, ('not-established',)
+        return 5, (('inside-longer', *reasons) if inside_longer else ('not-established',))
     cue_set = set(cues)
     newer_side = status in ('only-newer', 'edited')
     if newer_side and cue_set & _WORDING and 'modified' in pairs:
@@ -52,5 +52,6 @@ def review_tier(status: str, cues: Collection[Cue], links: Sequence[StringLink],
 
 def sort_key(change: StringChange) -> tuple:
     """Tier, then known function RVA first, then casefolded text, then id."""
-    rvas = [link.function.rva for link in change.links if link.function.rva is not None]
+    functions = [link.function for link in change.links] + list(change.unlisted_functions)
+    rvas = [function.rva for function in functions if function.rva is not None]
     return (change.review_tier, not rvas, min(rvas, default=0), change.display.casefold(), change.id)

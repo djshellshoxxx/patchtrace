@@ -31,6 +31,7 @@ _TIER_ORDER = {'L1': 1, 'L2': 2, 'L3': 3, 'L4': 4, 'L5': 5, 'L6': 6}
 _STATIC_TYPES = frozenset(TYPES.index(t) for t in ('static', 'language'))
 _FRAME_TYPES = frozenset(TYPES.index(t) for t in ('stack', 'tight'))
 _WIDE = ENCODINGS.index('UTF-16LE')
+_INTEREST = {'added': 0, 'removed': 0, 'modified': 1}
 
 LinkKey = tuple[str, bytes]  # (side, value sha256)
 
@@ -55,8 +56,13 @@ class GhidriffStrings:
 
 @dataclass(frozen=True)
 class LinkResult:
-    links: dict[LinkKey, tuple[StringLink, ...]]
+    links: dict[LinkKey, tuple[StringLink, ...]]  # at most `MAX_CHANGE_LINKS` each, for listing
     notes: tuple[str, ...] = ()
+    every: dict[LinkKey, tuple[StringLink, ...]] | None = None  # uncapped (None: `links` is complete)
+
+    def complete(self, key: LinkKey) -> tuple[StringLink, ...]:
+        """All links of one string: what pairing, ranking and filters read."""
+        return (self.links if self.every is None else self.every).get(key, ())
 
 
 def ghidriff_strings(raw: bytes, *, expected_raw_sha256: str, image_bases: Mapping[str, int],
@@ -176,14 +182,47 @@ def link_strings(tables: Mapping[str, StringTable], *, pairing: FunctionPairing,
             _link_frames(side, table, side_functions, pairing, found)
     capped = sum(1 for items in found.values() if len(set(items)) > MAX_CHANGE_LINKS)
     if capped:
-        notes.append(f'{capped} strings have more than {MAX_CHANGE_LINKS} links; the strongest are kept')
-    links = {key: tuple(sorted(set(items), key=_order)[:MAX_CHANGE_LINKS]) for key, items in found.items()}
-    return LinkResult(links, tuple(notes))
+        notes.append(f'{capped} strings have more than {MAX_CHANGE_LINKS} links; the strongest are listed')
+    every = {key: tuple(sorted(set(items), key=_order)) for key, items in found.items()}
+    links = {key: items[:MAX_CHANGE_LINKS] for key, items in every.items()}
+    return LinkResult(links, tuple(notes), every)
 
 
 def _order(link: StringLink) -> tuple:
     fn = link.function
     return (_TIER_ORDER[link.tier], fn.rva is None, fn.rva or 0, fn.name or '', link.line or 0, link.evidence_ref)
+
+
+def _side_function(ref: FunctionRef) -> tuple:
+    return ref.project_function_id or ref.name, ref.rva
+
+
+def display_links(older: Iterable[StringLink], newer: Iterable[StringLink],
+                  limit: int = MAX_CHANGE_LINKS) -> tuple[tuple[StringLink, ...], tuple[FunctionRef, ...]]:
+    """`(links to list, functions with no listed link)` of one change. One link per function comes first, both builds
+    share the room, and added or removed functions go before modified ones; further lines fill what is left."""
+    sides = [tuple(dict.fromkeys(items)) for items in (older, newer)]
+    if len(sides[0]) + len(sides[1]) <= limit:
+        return (*sides[0], *sides[1]), ()
+    firsts, extras = [], []
+    for items in sides:
+        best: dict[tuple, StringLink] = {}
+        for link in sorted(items, key=_order):
+            best.setdefault(_side_function(link.function), link)
+        chosen = {id(link) for link in best.values()}
+        firsts.append(sorted(best.values(), key=lambda link: (_INTEREST.get(link.pair_status, 2), _order(link))))
+        extras.append([link for link in items if id(link) not in chosen])
+    room = [min(len(found), limit // 2) for found in firsts]
+    for side in (0, 1):
+        room[side] += min(len(firsts[side]) - room[side], limit - sum(room))
+    spare = limit - sum(room)
+    shown: list[StringLink] = []
+    for side in (0, 1):
+        more = extras[side][:spare]
+        spare -= len(more)
+        shown += sorted([*firsts[side][:room[side]], *more], key=_order)
+    unlisted = tuple(link.function for side in (0, 1) for link in firsts[side][room[side]:])
+    return tuple(shown), unlisted
 
 
 def _ref(side: Side, record: FunctionRecord, functions: SideFunctions) -> FunctionRef:
@@ -381,4 +420,5 @@ def _link_frames(side: Side, table: StringTable, functions: SideFunctions, pairi
             evidence_ref=f'fn:0x{row.fn_rva:x}'))
 
 
-__all__ = ['GhidriffString', 'GhidriffStrings', 'LinkResult', 'SideFunctions', 'ghidriff_strings', 'link_strings']
+__all__ = ['GhidriffString', 'GhidriffStrings', 'LinkResult', 'SideFunctions', 'display_links', 'ghidriff_strings',
+           'link_strings']

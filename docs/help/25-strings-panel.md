@@ -14,6 +14,8 @@ Select a row to see its details. The row shows the function it links to, or *No 
 - **Open in hex** opens the string's bytes in the hex view.
 - **Copy escaped** copies the selected strings with escaped characters.
 
+A row lists at most 8 links; when a string is used by more functions the details say how many are not listed, and the function filter still includes them. **Not established** means the comparison cannot say that only one build has the string, for example because the other build holds the same text at the end of a longer string.
+
 A string in a file is not proof that a function uses it, and an unlinked string is not proof that none does. Secret-looking text is handled as data. Copy only what you need.
 
 Run and configure FLOSS separately with [`patchtrace intel-tools`](62-cli-intel-tools.md), then use its stored results here. Stored results retain their original extraction settings and provenance, including cache hits. An incomplete extraction cannot establish a missing string, and incompatible emulation settings are not compared. The command-line equivalent is [`patchtrace strings`](73-cli-strings.md).

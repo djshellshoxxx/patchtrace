@@ -7,6 +7,7 @@ from `links.py` and are attached, never inferred here; ranking is `rank.py`; edi
 """
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -29,12 +30,13 @@ from .contracts import (
 from .cues import CueContext, cues_for, secret_kind
 from .edits import Candidate, EditPair, pair_edits
 from .limits import MAX_CHANGE_LINKS, MAX_CHANGE_OFFSETS, MAX_DELTA_ROWS, NONE_U32
-from .links import LinkResult
+from .links import LinkResult, display_links
 from .regions import region_for_rva
 from .table import ENCODINGS, FLAG_SECRET, TYPES, StringRow, StringTable
 
 EMULATION_NOTE = 'Found by emulation only: emulation can miss strings, so absence is not evidence.'
 _EMULATION = frozenset(TYPES.index(t) for t in EMULATION_TYPES)
+_STATIC = frozenset(TYPES.index(t) for t in ('static', 'language'))
 
 Groups = dict[bytes, list[StringRow]]
 
@@ -47,6 +49,7 @@ class _Entry:
     status: ChangeStatus
     relocated: bool = False
     edit_of: EditPair | None = None
+    inside_longer: bool = False
 
 
 def _group(table: StringTable, verdict: BasisVerdict) -> tuple[Groups, int]:
@@ -78,13 +81,12 @@ def _classify(sha: bytes, older: list[StringRow], newer: list[StringRow], verdic
     return _Entry(sha, older, newer, 'indeterminate' if unsure else side)
 
 
-def _function_keys(rows: Sequence[StringRow], links: Mapping[tuple[str, bytes], tuple[StringLink, ...]],
-                   side: Side) -> frozenset[str]:
-    found = links.get((side, rows[0].value_sha256), ())
+def _function_keys(rows: Sequence[StringRow], links: LinkResult, side: Side) -> frozenset[str]:
+    found = links.complete((side, rows[0].value_sha256))
     return frozenset(link.function.match_id for link in found if link.function.match_id)
 
 
-def _pair_edits(entries: Sequence[_Entry], links: Mapping) -> tuple[dict[bytes, _Entry], tuple[str, ...]]:
+def _pair_edits(entries: Sequence[_Entry], links: LinkResult) -> tuple[dict[bytes, _Entry], tuple[str, ...]]:
     """Merge each only-older/only-newer edit pair into one `edited` entry keyed by the newer value hash."""
     olds = [Candidate(e.sha, e.older[0].display, _function_keys(e.older, links, 'older'))
             for e in entries if e.status == 'only-older']
@@ -118,13 +120,46 @@ def _display(row: StringRow) -> str:
     return row.display
 
 
-def _links(entry: _Entry, links: Mapping) -> tuple[StringLink, ...]:
+def _links(entry: _Entry, links: LinkResult) -> tuple[tuple[StringLink, ...], tuple[StringLink, ...]]:
+    """The complete (older, newer) links of one entry."""
     older_sha = entry.edit_of.older if entry.edit_of else entry.sha
-    found = [*links.get(('older', older_sha), ()), *links.get(('newer', entry.sha), ())]
-    return tuple(dict.fromkeys(found))[:MAX_CHANGE_LINKS]
+    return links.complete(('older', older_sha)), links.complete(('newer', entry.sha))
 
 
-def _change(entry: _Entry, links: Mapping, contexts: Mapping[Side, CueContext],
+def _mark_tails(entries: Sequence[_Entry], groups: Mapping[str, Groups]) -> None:
+    """A one-sided static string that the other build holds as the end of a longer one (tail merging by the linker,
+    which leaves no string of its own to find there) is not claimed for one side."""
+    ends: dict[tuple[str, int], list[str]] = {}
+    for entry in entries:
+        if entry.status not in ('only-older', 'only-newer'):
+            continue
+        rows = entry.older or entry.newer
+        other = 'newer' if entry.older else 'older'
+        for row in rows:
+            if row.type not in _STATIC or len(row.display) < row.length:  # a cut display has lost its end
+                continue
+            key = other, row.encoding
+            if key not in ends:
+                ends[key] = sorted(r.display[::-1] for found in groups[other].values() for r in found
+                                   if r.encoding == row.encoding and r.type in _STATIC and len(r.display) >= r.length)
+            if _ends_one_of(row.display, ends[key]):
+                entry.status, entry.inside_longer = 'indeterminate', True
+                break
+
+
+def _ends_one_of(text: str, reversed_others: Sequence[str]) -> bool:
+    """True when `text` is the tail of a longer string at a word boundary, or has a space itself. A name that merely
+    ends a longer name (`GetValue` in `TlsGetValue`) is ordinary and keeps its one-sided claim."""
+    needle = text[::-1]
+    at = bisect_right(reversed_others, needle)
+    while at < len(reversed_others) and reversed_others[at].startswith(needle):
+        if ' ' in text or not reversed_others[at][len(needle)].isalnum():
+            return True
+        at += 1
+    return False
+
+
+def _change(entry: _Entry, links: LinkResult, contexts: Mapping[Side, CueContext],
             region_of: Callable[[Side, int], str | None]) -> StringChange:
     rows = entry.newer or entry.older
     pair = entry.edit_of
@@ -136,16 +171,22 @@ def _change(entry: _Entry, links: Mapping, contexts: Mapping[Side, CueContext],
     display = _display(rows[0])
     lookalike = bool(pair and pair.lookalike)
     cues = cues_for(rows[0].display, context, lookalike=lookalike)
-    found = _links(entry, links)
+    before, after = _links(entry, links)
+    found = (*before, *after)
+    listed, unlisted = display_links(before, after)
     emulation = any(r.type in _EMULATION for r in rows) and entry.status != 'both'
     tier, reasons = rank.review_tier(entry.status, cues, found, emulation=emulation, lookalike=lookalike,
-                                     format_spec=bool(pair and pair.format_spec))
+                                     format_spec=bool(pair and pair.format_spec), inside_longer=entry.inside_longer)
     notes = [EMULATION_NOTE] if emulation else []
+    if entry.inside_longer:
+        this, other = ('newer', 'older') if entry.newer else ('older', 'newer')
+        notes.append(f'The {other} build holds this text as the end of a longer string, so it is not established '
+                     f'that only the {this} build has it.')
     edit = EditRef(of=pair.older.hex(), kind=pair.kind) if pair else None
     ident = domain_id('strings.change', 1, {'value': entry.sha.hex(), 'of': pair.older.hex() if pair else None})
     return StringChange(
         id=ident, value_sha256=entry.sha.hex(), display=display, length=rows[0].length, status=entry.status,
-        older=older, newer=newer, links=found, cues=cues, review_tier=tier, reasons=reasons, notes=tuple(notes),
+        older=older, newer=newer, links=listed, unlisted_functions=unlisted, cues=cues, review_tier=tier, reasons=reasons, notes=tuple(notes),
         edit=edit, lookalike_of=pair.older.hex() if lookalike else None)
 
 
@@ -156,25 +197,31 @@ def compute_delta(older: StringTable, newer: StringTable, *, pairing: FunctionPa
     imports and the project's anchors for the cues; `sections` give the region of a string's RVA."""
     verdict = compare_bases(older.basis, newer.basis)
     digests = {'older_basis_digest': older.basis.digest(), 'newer_basis_digest': newer.basis.digest()}
-    pairing_info = PairingInfo(available=pairing.available,
-                               notes=tuple(n[:256] for n in (*pairing.notes, *(links.notes if links else ()))))
+    link_map = links or LinkResult({})
+    pairing_notes = [*pairing.notes, *link_map.notes]
+    pairing_info = PairingInfo(available=pairing.available, notes=tuple(n[:256] for n in pairing_notes))
     if not verdict.comparable:
         return StringsDelta(**digests, comparable=False, basis_notes=verdict.block_reasons, pairing=pairing_info)
-    link_map = links.links if links else {}
     old_groups, old_left = _group(older, verdict)
     new_groups, new_left = _group(newer, verdict)
     entries = [_classify(sha, old_groups.get(sha, []), new_groups.get(sha, []), verdict)
                for sha in sorted(old_groups.keys() | new_groups.keys())]
     merged, edit_notes = _pair_edits(entries, link_map)
+    _mark_tails([e for e in entries if e.sha not in merged], {'older': old_groups, 'newer': new_groups})
     final = [e for e in entries if e.sha not in merged]
     final += {id(e): e for e in merged.values()}.values()
 
     def region_of(side: Side, rva: int) -> str | None:
         return region_for_rva(rva, sections[side]) if sections and side in sections else None
     changes = [_change(e, link_map, contexts or {}, region_of) for e in final
-               if e.status != 'both' or (e.relocated and _links(e, link_map))]
+               if e.status != 'both' or (e.relocated and any(_links(e, link_map)))]
     changes.sort(key=rank.sort_key)
     counts = _counts(final, old_left + new_left)
+    over = sum(1 for change in changes if change.unlisted_functions)
+    if over:
+        note = (f'{over} strings are used by more functions than the {MAX_CHANGE_LINKS} links listed per row; '
+                'review order and the function filter use all of them')
+        pairing_info = PairingInfo(available=pairing.available, notes=(*pairing_info.notes, note))
     return StringsDelta(
         **digests, comparable=True, harmonized=verdict.harmonized,
         basis_notes=tuple(n[:256] for n in (*verdict.notes, *edit_notes)), counts=counts,

@@ -119,8 +119,8 @@ def _dump(change, reveal: dict[str, str] | None) -> dict:
 
 
 def _functions(change) -> set[str]:
-    return {x for link in change.links for x in (link.function.project_function_id, link.function.match_id,
-                                                 link.function.name) if x}
+    functions = [link.function for link in change.links] + list(change.unlisted_functions)
+    return {x for f in functions for x in (f.project_function_id, f.match_id, f.name) if x}
 
 
 def _keep(change, args) -> bool:

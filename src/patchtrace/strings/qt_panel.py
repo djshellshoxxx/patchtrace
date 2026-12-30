@@ -545,7 +545,7 @@ class StringsController(ControllerBase):
         links = [f'Link {link.tier}: {sanitize_text(link.function.name or "unnamed function", 80)} '
                  f'({PAIR_CELL[link.pair_status]}); evidence {sanitize_text(link.evidence_ref, 80)}'
                  for link in (change.links if change else ())][:8]
-        return '\n'.join((row.sentence, row.description, f'Function: {row.function_cell}', *links,
+        return '\n'.join((row.sentence, row.description, f'Function: {row.function_cell}', *links, *filter(None, (row.unlisted_note,)),
                           f'Older offsets: {row.older}', f'Newer offsets: {row.newer}',
                           f'Value SHA-256: {row.value_sha256}', f'String: {row.text}'))
 

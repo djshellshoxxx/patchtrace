@@ -346,6 +346,25 @@ Native Windows screen-reader acceptance remains separate.
 **Offscreen tests**: `QT_QPA_PLATFORM=offscreen`, the pytest-qt MainWindow fixture of `test_ui_engine_setup.py`; every state above; hostile strings; 100k-row `data()` call counters and a `tracemalloc` peak; thread join on dock close; tooltip audit; contrast test for any fill; 20 repeats in one session without abort.
 **Navigation**: Open function = `WindowPort.select_match(match_id)` plus a line reveal for L4; Open in hex needs `MainWindow.show_raw_offset(side, offset)` (A5). The raw view shares one page for both panes, so the caption says "Offset {offset} is in the {side} file; the other pane shows the same offset of its own file, which is a different place."
 
+### Accuracy of string claims (amendment, 2026-12-30)
+
+- **Complete function sets.** Edit pairing, review tier, reasons, sort order, the function filter (dock and
+  `--function`), search rows, the CSV `functions` column and Open function read every link of both builds.
+  Only the listing is capped: `StringChange.links` holds at most 8, one per function before further lines,
+  shared between the builds, added and removed functions first. The additive field `unlisted_functions`
+  (default empty) holds the functions that have no listed link, and the row and the delta notes say so.
+- **A string at the end of a longer one.** A linker may store a string as the tail of a longer one (lld-link
+  does by default), and the scan then finds no string of its own. A static or language value that is otherwise
+  only-older or only-newer, and that ends a longer string of the same encoding in the other build (with a space
+  in it, or starting at a non-alphanumeric boundary there), is `indeterminate` with reason `inside-longer`,
+  tier R5 and a note. Edited pairs are decided first. A tail that starts inside a word and has no space
+  (`GetValue` in `TlsGetValue`) is not treated this way, so a tail-merged identifier can still show as
+  one-sided. A longer string beyond the 256-character display is not seen.
+- **Look-alikes and edits.** A difference of letter case alone is not a look-alike; it is an ordinary edit and
+  pairs only inside a matched function. Two values that are both linked and share no matched function are
+  never paired, look-alike or not. `%%` is not a format specifier.
+- Deltas are recomputed and never stored; `DELTA_VERSION` is 2.
+
 ## 9. Slice plan (each merges alone; exclusive files; no Opus: no demonstrated hard blocker, and the security-sensitive process code already exists)
 | slice | scope and exclusive files | needs | tier and why | size | gate | fallback |
 |---|---|---|---|---|---|---|
