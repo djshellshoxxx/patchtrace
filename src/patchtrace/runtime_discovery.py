@@ -166,7 +166,12 @@ def require_bundle_ok(config, cancel=None) -> None:
         return
     if error := getattr(config, 'bundle_policy_error', ''):
         raise ValueError(error)
-    status = check_bundle(Path(config.ghidra_dir).resolve().parents[2], cancel=cancel)
+    try:
+        exe_dir = Path(config.ghidra_dir).resolve().parents[2]   # config.ghidra_dir is <exe dir>/backend/payload/ghidra
+    except (OSError, RuntimeError, IndexError):
+        status = None
+    else:
+        status = check_bundle(exe_dir, cancel=cancel)
     if status is None or not status.ok:
         raise ValueError(status.line() if status else f'PT-BUNDLE-MISSING: no bundled runtime - {EXTRACT_AGAIN}')
 

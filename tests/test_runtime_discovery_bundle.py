@@ -280,6 +280,13 @@ def test_require_blocks_with_pt_bundle_line(exe, tmp_path):
         require_bundle_ok(config)
 
 
+@pytest.mark.parametrize('ghidra', ['/ghidra', '/a/ghidra', '/a/payload/ghidra'])
+def test_require_names_the_missing_bundle_for_a_path_without_a_bundle_above_it(ghidra):
+    """A path with fewer than three folders above it has no bundle root to look at."""
+    with pytest.raises(ValueError, match=r'^PT-BUNDLE-MISSING: .*extract the complete ZIP again'):
+        require_bundle_ok(BackendConfig('/p', ghidra, java_home='/j', bundle=True))
+
+
 # ---- backend.diagnose line ---------------------------------------------------------------
 
 @pytest.fixture
