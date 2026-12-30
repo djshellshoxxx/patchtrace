@@ -161,11 +161,12 @@ def test_an_added_call_that_only_c4_sees_has_the_address_of_the_call(tmp_path):
     assert 0x1000 in places and 0x1005 not in places         # one of two calls: which one is not known
 
 
-def test_an_added_call_of_one_of_several_look_alikes_has_the_address_of_the_function(tmp_path):
-    """`second` has the code of `callee`, so the call that is listed may as well be the one that was there."""
+def test_an_added_call_of_a_look_alike_has_the_address_of_the_call_that_it_names(tmp_path):
+    """`second` has the code of `callee`, and only a tentative row says which of the two was there before. The delta
+    names `second`, so it leads to the call of `second`."""
     first = [CALLER[0], ('call', 'second'), ('call', 'callee'), ('ret',)]
-    c4, said, at = added(tmp_path, first, BODY)
-    assert (c4, said) == ('differs', ('call-added', 'C4')) and at == 0x1000
+    c4, said, at = added(tmp_path, first, BODY, rows=[loose(CALLEE, 'tentative')])
+    assert (c4, said) == ('differs', ('call-added', 'C4')) and at == 0x1005
 
 
 def test_a_callee_that_a_row_proves_is_equal_beside_any_look_alikes(tmp_path):
