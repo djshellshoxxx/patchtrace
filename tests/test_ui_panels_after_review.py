@@ -4,6 +4,9 @@ A real MainWindow over an authored project, offscreen. A review changes which pa
 status that a Search lead names; nothing else is told about it."""
 from __future__ import annotations
 
+import dataclasses
+import threading
+
 import pytest
 from PySide6.QtWidgets import QApplication
 from qt_support import join_gui_threads, settings  # noqa: F401
@@ -18,6 +21,7 @@ from test_ui_panels_after_edit import (  # noqa: F401
     window,
 )
 
+from patchtrace.callgraph.panel_qt import NO_EDGE_TEXT, TREE_ROLE
 from patchtrace.nway import series
 
 SEED, OTHER = 'FUN_140001800', 'FUN_140001c00'   # the two pairs of the fixture that have a lead
@@ -149,3 +153,132 @@ def test_a_review_while_the_calls_panel_still_reads_is_in_what_it_shows(qtbot, w
     settle(qtbot, window)
     graph = window.panels.controller('graph')  # noqa: F811
     assert chosen.id not in lead_ids(graph)
+
+
+def unfold(graph) -> list:  # noqa: F811
+    """The tree of the panel with its last callee selected and open: what is open and what is current."""
+    tree = graph.panel.tree
+    graph.panel.tabs.setCurrentIndex(2)
+    root = tree.topLevelItem(0)
+    child = root.child(root.childCount() - 1)
+    tree.expandItem(child)
+    tree.setCurrentItem(child)
+    tree.setFocus()
+    QApplication.processEvents()
+    return tree_state(graph)
+
+
+def tree_state(graph) -> list:  # noqa: F811
+    tree, found = graph.panel.tree, []
+
+    def walk(item):
+        data = item.data(0, TREE_ROLE)
+        found.append((data and data[1], item.isExpanded(), item is tree.currentItem()))
+        for i in range(item.childCount()):
+            walk(item.child(i))
+
+    for i in range(tree.topLevelItemCount()):
+        walk(tree.topLevelItem(i))
+    return found
+
+
+@pytest.mark.parametrize('status', ['rejected', 'needs-review'])
+def test_a_review_keeps_the_tree_and_the_zoom_of_the_shown_pair(qtbot, window, graph, status):  # noqa: F811
+    window.activateWindow()
+    select(qtbot, window, SEED)
+    before = unfold(graph)
+    canvas = graph.panel.canvas
+    canvas.set_zoom(canvas.zoom * 1.7)
+    zoom = canvas.zoom
+    review(qtbot, window, status)
+    assert tree_state(graph) == before and QApplication.focusWidget() is graph.panel.tree
+    assert canvas.zoom == zoom
+    assert graph.panel.buttons['focus'].isEnabled()
+
+
+def test_a_review_keeps_the_selected_call_and_its_call_sites(qtbot, window, graph):  # noqa: F811
+    window.activateWindow()
+    select(qtbot, window, SEED)
+    panel = graph.panel
+    panel.tabs.setCurrentIndex(4)
+    panel.edges.selectRow(0)
+    graph.show_call_site()
+    settle(qtbot, window)
+    panel.edges.setFocus()
+
+    def calls():
+        return (panel.edges.current_key(), panel.site_note.full_text(), panel.sites.table_model.rowCount(),
+                QApplication.focusWidget())
+
+    before = calls()
+    assert before[0] and before[1] != NO_EDGE_TEXT
+    review(qtbot, window, 'rejected')
+    assert calls() == before
+
+
+def test_a_view_that_a_review_changes_keeps_the_open_branches_and_the_zoom(qtbot, window, graph):  # noqa: F811
+    """The same function and options with another graph: the tree and the diagram are filled again, in place."""
+    select(qtbot, window, SEED)
+    unfold(graph)
+    graph.panel.tree.topLevelItem(0).setExpanded(False)   # not as a new tree is filled
+    before = tree_state(graph)
+    canvas = graph.panel.canvas
+    canvas.set_zoom(canvas.zoom * 1.7)
+    zoom, found = canvas.zoom, graph.found
+    renamed = found.view.model_copy(update={'nodes': (
+        found.view.nodes[0].model_copy(update={'reason': 'authored difference'}), *found.view.nodes[1:])})
+    graph.found = dataclasses.replace(found, view=renamed)   # what is on screen differs from the next answer
+    graph._query()
+    settle(qtbot, window)
+    assert graph.found == found and tree_state(graph) == before and canvas.zoom == zoom
+
+
+def held(graph):  # noqa: F811
+    gate, load = threading.Event(), graph._load
+
+    def wait(*args):
+        gate.wait(10)
+        return load(*args)
+
+    graph.loader = wait
+    return gate
+
+
+@pytest.mark.parametrize('how', ['cancelled', 'failed'])
+def test_leads_of_an_earlier_review_say_so_until_a_read_succeeds(qtbot, window, graph, how):  # noqa: F811
+    chosen = select(qtbot, window, SEED)
+    if how == 'cancelled':
+        gate = held(graph)
+        window.match_review.setCurrentText('rejected')
+        qtbot.waitUntil(lambda: graph.loading)
+        graph.cancel()
+        gate.set()
+    else:
+        def boom(*_args):
+            raise MemoryError()
+        graph.loader = boom
+        window.match_review.setCurrentText('rejected')
+    settle(qtbot, window)
+    graph.loader = None
+    select(qtbot, window, OTHER)
+    status = graph.panel.state.status_label().full_text()
+    assert chosen.id in lead_ids(graph) and 'match review' in status
+    graph.reload()
+    settle(qtbot, window)
+    assert chosen.id not in lead_ids(graph) and 'match review' not in graph.panel.state.status_label().full_text()
+
+
+@pytest.mark.parametrize('next_status', ['unreviewed', 'accepted'])
+def test_a_review_after_a_cancelled_read_is_compared_with_what_was_read(qtbot, window, graph, next_status):  # noqa: F811
+    """Taken back: what is shown is right again, without a read. Another status: the pair is read for it."""
+    chosen = select(qtbot, window, SEED)
+    gate = held(graph)
+    window.match_review.setCurrentText('rejected')
+    qtbot.waitUntil(lambda: graph.loading)
+    graph.cancel()
+    gate.set()
+    settle(qtbot, window)
+    graph.loader = None
+    review(qtbot, window, next_status)
+    assert chosen.id in lead_ids(graph)
+    assert apart_from_detail(shown(graph)) == apart_from_detail(fresh(qtbot, window))

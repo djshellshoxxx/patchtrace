@@ -361,7 +361,10 @@ class CallsController(ControllerBase):
         self.stale_reason = ''
         self.tree_index: TreeIndex | None = None
         self.loading = False
-        self.reviewed: tuple[pd.Neighbourhood | None, bool] | None = None  # what was shown when a review asked to read
+        self.reading = False  # a read of the stored data is in flight
+        self.read_reviews: dict | None = None  # the match reviews that `data` was read with
+        self.behind = False  # a read for a later review was cancelled or failed: `data` is of an earlier one
+        self.too_large = False  # the diagram on screen was refused for its size
         self._wire()
         self._diagram_metrics = MetricsWatcher(panel.canvas)
         self._diagram_metrics.changed.connect(self._rescale_diagram)
@@ -402,7 +405,7 @@ class CallsController(ControllerBase):
         self.wanted = (self.seed or self.wanted) if same else None
         if not same:
             self.told, self.history, self.kept_raw = None, [], KeptRaw()
-        self.reviewed = None
+        self.reading, self.read_reviews, self.behind = False, None, False
         self.epoch += 1
         for channel in CHANNELS:
             self.tasks.cancel(channel)
@@ -421,17 +424,21 @@ class CallsController(ControllerBase):
         project = self.port.project()
         if project is None or self.project_copy is None:
             return  # nothing is read, or the panel is about to read: that reads the review of now
-        changed = _graph_reviews(self.project_copy) != _graph_reviews(project)
+        # the reviews of the read in flight; else those of the data shown, also after a read that did not finish
+        last = _graph_reviews(self.project_copy) if self.reading or self.data is None else self.read_reviews
+        now = _graph_reviews(project)
         self.project_copy = shared_copy(project)
-        if not changed:
+        if now == last:
+            if self.behind:  # the later review was taken back: what is shown holds again
+                self.behind = False
+                self.flags.discard('cancelled')
+                self._render()
             return
         if self.data is None:  # the first read is in flight or failed, with the earlier review
             return self.project_changed(self.key)
-        reviewed = self.reviewed or (self.found, 'too-large' in self.flags)
         self.epoch += 1
         for channel in CHANNELS:
             self.tasks.cancel(channel)
-        self.found, self.reviewed = self.found or reviewed[0], reviewed
         self.reload()
 
     def selection_changed(self, match_id: str | None) -> None:
@@ -455,7 +462,14 @@ class CallsController(ControllerBase):
             self.tasks.cancel(channel)
         self.loading = False
         self.flags.add('cancelled')
+        if self.reading:
+            self._read_stopped()
         self._render()
+
+    def _read_stopped(self) -> None:
+        """A read ended without data: say so for as long as what is shown is of an earlier match review."""
+        self.reading = False
+        self.behind = self.data is not None and _graph_reviews(self.project_copy) != self.read_reviews
 
     def shutdown(self) -> None:
         self.epoch += 1
@@ -481,11 +495,13 @@ class CallsController(ControllerBase):
         root = Path(service.root) if service is not None and getattr(service, 'root', None) is not None else None
         copy, epoch, loader, key = shared_copy(project), self.epoch, self.loader or self._load, self.key
         self.project_copy = copy
+        self.reading, self.behind = True, False
         self.loading, self.error, self.stale_reason = True, ('', ''), ''
         self.flags.discard('cancelled')
         self._render()
         self.tasks.submit('graph-load', lambda token, _report: loader(copy, root, token),
-                          lambda result, e=epoch, k=key: self._loaded(result, e, k), lambda f, e=epoch: self._failed(f, e))
+                          lambda result, e=epoch, k=key: self._loaded(result, e, k),
+                          lambda f, e=epoch: self._load_failed(f, e))
 
     def _load(self, project, root: Path | None, token) -> object:
         """Worker: gives way to the window thread wherever the readers look for a cancellation."""
@@ -498,13 +514,15 @@ class CallsController(ControllerBase):
         if not self._current(epoch):
             return
         self.loading = False
+        if self.port.key() != key or isinstance(result, pd.Failure):
+            self._read_stopped()
         if self.port.key() != key:
             self.stale_reason = 'the project changed while the call lists were read'
             return self._render()
         if isinstance(result, pd.Failure):
             self.error = (result.code, result.message)
             return self._render()
-        self.data = result
+        self.data, self.read_reviews, self.reading = result, _graph_reviews(self.project_copy), False
         self.flags = {'raw-missing'} if result.raw_missing else set()
         if result.raw_absent:
             self.flags.add('raw-absent')
@@ -527,6 +545,11 @@ class CallsController(ControllerBase):
         if told is not None and self.history[-1:] == [told]:
             self.history.pop()  # Back would lead to the function that is shown
         return told
+
+    def _load_failed(self, failure, epoch: int) -> None:
+        if self._current(epoch):
+            self._read_stopped()
+            self._failed(failure, epoch)
 
     def _failed(self, failure, epoch: int) -> None:
         if not self._current(epoch):
@@ -608,7 +631,7 @@ class CallsController(ControllerBase):
         if isinstance(result, pd.Failure) and result.code == 'PT-GRAPH-CANCEL':
             self.flags.add('cancelled')
             return self._render()
-        reviewed, self.reviewed = self.reviewed, None
+        shown = self.found  # what the views hold now
         self.found, self.error = None, ('', '')
         if isinstance(result, pd.Failure):
             self.error = (result.code, result.message)
@@ -616,10 +639,10 @@ class CallsController(ControllerBase):
             self.flags.add(result or 'not-in-set')
         else:
             self.found = result
-            if reviewed is None:
-                self._apply_found(result)
+            if shown is not None and shown.spec == result.spec:
+                self._update_found(result, shown)
             else:
-                self._apply_reviewed(result, *reviewed)
+                self._apply_found(result)
             if result.empty:
                 self.flags.add(result.empty)
         if self.found is None:
@@ -627,24 +650,74 @@ class CallsController(ControllerBase):
         self._update_capped()
         self._render()
 
-    def _apply_reviewed(self, found: pd.Neighbourhood, before: pd.Neighbourhood | None, too_large: bool) -> None:
-        """The answer after a review. An unchanged neighbourhood is left as it is on screen, with the rows, the tree
-        and the diagram that the analyst uses; the detail is written again from what was read."""
-        if found != before:
-            edge = self.panel.edges.current_key()
-            self._apply_found(found)
-            if (row := self.current_neighbour()) is not None:
-                self._refresh_edges(row.node_id)
-            if edge and (position := self.panel.edges.table_model.view_row_of(edge)) >= 0:
-                self.panel.edges.selectRow(position)
-        elif too_large:
+    def _update_found(self, found: pd.Neighbourhood, shown: pd.Neighbourhood) -> None:
+        """A new answer for the function and options on screen, as after a review: only the parts that differ are
+        filled again, each with what the analyst did in it. The detail is written again from what was read."""
+        panel = self.panel
+        node_of = lambda: row.node_id if (row := self.current_neighbour()) is not None else found.focus_id  # noqa: E731
+        node_before = node_of()
+        if found.rows != shown.rows:
+            self._swap(panel.neighbours, prepare_table(NEIGHBOUR_SPEC, NEIGHBOUR_COLS, found.rows))
+        if ((found.view, found.focus_id, found.diagram, pd.diagram_notice(found))
+                != (shown.view, shown.focus_id, shown.diagram, pd.diagram_notice(shown))):
+            self._refill_tree(found)
+            zoom, centre = panel.canvas.zoom, panel.canvas.mapToScene(panel.canvas.viewport().rect().center())
+            self._fill_diagram(found)
+            panel.canvas.set_zoom(zoom)
+            panel.canvas.centerOn(centre)
+        elif self.too_large:
             self.flags.add('too-large')
+        rows = edge_rows(found.view, node_of())[0]
+        if node_of() != node_before or rows != edge_rows(shown.view, node_before)[0]:
+            edge = self.current_edge()
+            self._swap(panel.edges, prepare_table(EDGE_SPEC, EDGE_COLS, rows))
+            if edge is None or self.current_edge() != edge:
+                self._clear_sites(NO_EDGE_TEXT)
         if (row := self.current_neighbour()) is not None:
             self._show_node_detail(row.node_id)
         elif any(d.match_id == found.spec.match_id for d in self.data.deltas):
             self._show_change_detail(with_view=False)  # as after a read of the whole project
         else:
             self._show_node_detail(found.focus_id)
+
+    @staticmethod
+    def _swap(table, prepared) -> None:
+        """New rows under the same selection: the current row that returns is not a choice of the analyst."""
+        table.selectionModel().blockSignals(True)
+        table.set_prepared(prepared)
+        table.selectionModel().blockSignals(False)
+        table.viewport().update()
+
+    def _refill_tree(self, found: pd.Neighbourhood) -> None:
+        """Fill the tree again with the same branches open and the same item current, found by their paths."""
+        tree = self.panel.tree
+        opened, current, scroll = set(), None, tree.verticalScrollBar().value()
+        items = [tree.topLevelItem(i) for i in range(tree.topLevelItemCount())]
+        while items:
+            item = items.pop()
+            items += [item.child(i) for i in range(item.childCount())]
+            if (data := item.data(0, TREE_ROLE)) is not None:
+                if item.isExpanded():
+                    opened.add(data[1])
+                if item is tree.currentItem():
+                    current = data[1]
+        self._fill_tree(found)
+        items, chosen, closed = [tree.topLevelItem(0)], None, []
+        while items:
+            item = items.pop()
+            if (data := item.data(0, TREE_ROLE)) is None:
+                continue
+            if data[1] in opened:
+                item.setExpanded(True)  # an opened item reads its children at once
+            else:
+                closed.append(item)
+            chosen = item if data[1] == current else chosen
+            items += [item.child(i) for i in range(item.childCount())]
+        if chosen is not None:
+            tree.setCurrentItem(chosen)  # opens what hides it, which is closed again below
+        for item in closed:
+            item.setExpanded(False)
+        tree.verticalScrollBar().setValue(scroll)
 
     def _update_capped(self) -> None:
         """'capped' follows both current results; either may arrive last."""
@@ -694,6 +767,7 @@ class CallsController(ControllerBase):
         panel = self.panel
         from .view_model import STATE_TEXT
         self.flags.discard('too-large')
+        self.too_large = False
         panel.diagram_note.setText(pd.diagram_notice(found))
         diagram = found.diagram
         if isinstance(diagram, pd.Failure):
@@ -715,6 +789,7 @@ class CallsController(ControllerBase):
                 panel.canvas.set_graph([], [])
                 panel.minimap.clear()
                 panel.diagram_note.setText(STATE_TEXT['E11'].format(n=f'{len(nodes):,}'))
+                self.too_large = True
                 self.flags.add('too-large')
         panel.diagram_note.setVisible(bool(panel.diagram_note.full_text()))
         self._sync_minimap()
@@ -1000,6 +1075,10 @@ class CallsController(ControllerBase):
             return StateModel('error', lines[0], lines[0], ('retry', 'copy'))
         if self.stale_reason:
             lines = status_lines(PanelState(frozenset({'stale'}), reason=self.stale_reason))
+            return StateModel('stale', lines[0], '', ('refresh',))
+        if self.behind and not self.loading:
+            reason = 'a match review changed after the call lists were read'
+            lines = status_lines(PanelState(frozenset({'stale'}), reason=reason))
             return StateModel('stale', lines[0], '', ('refresh',))
         if 'cancelled' in self.flags:
             return StateModel('cancelled', STATE_TEXT['E8'])
