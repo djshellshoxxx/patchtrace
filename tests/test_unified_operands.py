@@ -3,6 +3,7 @@ unmatched instructions, the consistency counters, the C4/C5 bookkeeping and the 
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 
 import pytest
 from test_unified_ir_facts import image
@@ -12,7 +13,8 @@ from patchtrace.unified.facts.align import align
 from patchtrace.unified.facts.datamap import TargetMap
 from patchtrace.unified.facts.fnview import load_view
 from patchtrace.unified.facts.irchannels import IrFacts, IrSides
-from patchtrace.unified.facts.operands import operand_deltas
+from patchtrace.unified.facts.operands import TEXT_LIMIT, operand_deltas, string_notes, with_note
+from patchtrace.unified.ir.reader import StringRow
 from patchtrace.unified.limits import DEFAULT_LIMITS, Budget, BudgetExhausted
 
 SYM = {'helper': 0x1200, 'other': 0x1300, 'g_a': 0x3000}
@@ -40,6 +42,96 @@ def test_every_operand_kind_has_its_class(tmp_path):
 def test_a_base_register_change_inside_a_memory_operand_is_register_only(tmp_path):
     found, _ = deltas_of(tmp_path, [('load_m', 'EAX', 'RBX', 8), ('ret',)], [('load_m', 'EAX', 'RSI', 8), ('ret',)])
     assert [cls for cls, _o, _n in found] == ['register-only']
+
+
+# --- a changed target that the instruction text does not show -------------------------------------------------------------
+
+def texts(facts, cls):
+    return [(d.channel, d.old, d.new) for d in facts.deltas if d.cls == cls]
+
+
+def test_a_string_delta_names_both_strings(tmp_path):
+    body = lambda text: image([('lea_g', 'RCX', 0x2000, text), ('call', 'helper'), ('ret',)])  # noqa: E731
+    facts = run_facts(tmp_path, body('too long'), body('bad "size"')).facts('f')
+    assert texts(facts, 'string') == [
+        ('C2', 'LEA RCX,[0x180002000] ; "too long"', 'LEA RCX,[0x180002000] ; "bad \\"size\\""')]
+
+
+SWAPPED = [('mov_ri', 'EAX', 1), ('ret',)], [('xor_rr', 'EDX', 'ESI'), ('push', 'RDI'), ('ret',)]
+
+
+@pytest.mark.parametrize(('source', 'old', 'new'), [
+    ('USER_DEFINED', 'helper', 'other'),
+    ('DEFAULT', 'newer counterpart at RVA 0x1300', 'older counterpart at RVA 0x1300')], ids=['symbols', 'addresses'])
+@pytest.mark.parametrize(('item', 'text'), [('call', 'CALL 0x180001200'), ('tail_call', 'JMP 0x180001200')])
+def test_a_callee_delta_tells_two_functions_at_one_address_apart(tmp_path, source, old, new, item, text):
+    one, two = SWAPPED
+    caller = function(0x1000, [('mov_ri', 'ECX', 4), (item, 0x1200), *([('ret',)] if item == 'call' else [])], name='f')
+    build = lambda at_1200, at_1300, names: [caller, *(function(rva, items, name=name, name_src=source)  # noqa: E731
+                                             for rva, items, name in zip((0x1200, 0x1300), (at_1200, at_1300), names, strict=True))]
+    facts = run_facts(tmp_path, build(one, two, ('helper', 'other')), build(two, one, ('other', 'helper'))).facts('f')
+    assert texts(facts, 'callee') == [('C2', f'{text} ; {old}', f'{text} ; {new}')]
+
+
+def test_two_imports_with_the_same_long_start_are_told_apart_by_their_digests(tmp_path):
+    """The slot is the same, and the C++ names differ behind the length that a note may have."""
+    start = 'msvcp140.dll!??0?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAA@PEAV?$basic_streambuf@DU'
+    old, new = (image([('call_iat', 0x2000, f'{start}@{end}'), ('ret',)]) for end in 'AB')
+    ((channel, before, after),) = texts(run_facts(tmp_path, old, new).facts('f'), 'callee')
+    assert channel == 'C2' and before != after and max(len(before), len(after)) <= 120
+    for text in (before, after):
+        assert text.startswith('CALL qword ptr [0x180002000] ; msvcp140.dll!??0?$basic') and ' sha256 ' in text
+
+
+def test_two_functions_with_the_same_long_start_are_told_apart_by_their_digests(tmp_path):
+    """The one function took the place of the other, and their mangled names differ behind the length of a note."""
+    names = [f'?parse@?$reader@{"D" * 80}@@{end}' for end in 'AB']
+    old, new = (image([('mov_ri', 'EAX', 1), ('call', 0x1500), ('ret',)]) + [
+        function(0x1500, items, name=name)] for name, items in zip(names, SWAPPED, strict=True))
+    ((channel, *notes),) = texts(run_facts(tmp_path, old, new).facts('f'), 'callee')
+    assert channel == 'C4' and notes == [
+        f'0x1500 ; {name[:57]} sha256 {hashlib.sha256(name.encode()).hexdigest()[:12]}' for name in names]
+
+
+def test_a_data_delta_names_the_counterpart_that_the_other_functions_know(tmp_path):
+    """The four users read `g_a` at 0x3000 and then at 0x3040; `f` reads 0x3000 in both builds."""
+    users = lambda g_a: [function(0x1400 + 0x40 * k, [('load_g', reg, g_a), ('ret',)], name=f'u{k}')  # noqa: E731
+                         for k, reg in enumerate(('EAX', 'ECX', 'EDX', 'EBX'))]
+    f = function(0x1000, [('load_g', 'EAX', 0x3000), ('ret',)], name='f')
+    facts = run_facts(tmp_path, [f, *users(0x3000)], [f, *users(0x3040)]).facts('f')
+    assert texts(facts, 'data-ref') == [('C2', 'MOV EAX,dword ptr [0x180003000] ; newer counterpart at RVA 0x3040',
+                                         'MOV EAX,dword ptr [0x180003000] ; no confirmed counterpart')]
+
+
+def test_a_callee_without_a_known_counterpart_says_so_on_both_sides(tmp_path):
+    """The row of the callee is tentative, so it maps nothing: the address alone would read as no change at all."""
+    caller = function(0x1000, [('mov_ri', 'EAX', 1), ('call', 0x1200), ('ret',)], name='f')
+    old, new = (function(0x1200, [('mov_ri', 'EAX', value), ('ret',)], name='helper') for value in (1, 2))
+    facts = run_facts(tmp_path, [caller, old], [caller, new], tentative=('helper',)).facts('f')
+    note = '0x1200 ; no confirmed counterpart'
+    assert texts(facts, 'callee') == [('C4', note, note)]
+
+
+def test_two_strings_with_the_same_stored_start_are_told_apart_by_their_digests(tmp_path):
+    """C5 lists the strings that no instruction pair explains; only 64 characters of a string are stored."""
+    start = 'A' * 70
+    old = image([('mov_ri', 'EDX', 5), ('load_g', 'ECX', 0x2000, start + 'x'), ('ret',)])
+    new = image([('mov_ri', 'EDX', 5), ('lea_g', 'RCX', 0x2000, start + 'y'), ('ret',)])
+    ((channel, before, after),) = texts(run_facts(tmp_path, old, new).facts('f'), 'string')
+    assert channel == 'C5' and before != after and before.startswith('"AAAA') and after.startswith('"AAAA')
+
+
+@pytest.mark.parametrize('prefix', ['x', '"' * 64, '\\' * 64, 'A' * 64, '\u202e\x00\n\u2028', '', None],
+                         ids=['short', 'quotes', 'backslashes', 'full', 'unsafe', 'empty', 'none'])
+def test_a_string_note_is_one_bounded_literal_and_never_reads_like_another_string(prefix):
+    rows = [StringRow(0x1000, digest * 64, 90, prefix) for digest in 'ab']
+    notes, (alone, nothing) = string_notes(*rows), string_notes(rows[0], None)
+    assert notes[0].endswith(' sha256 ' + 'a' * 12) and notes[1].endswith(' sha256 ' + 'b' * 12) and nothing is None
+    for note in (*notes, alone):
+        assert note.startswith('"') and note.isprintable() and len(note) <= 77
+        for text in ('LEA RCX,[0x180002000]', 'MOV ' + 'Q' * 300):
+            line = with_note(text, note)
+            assert line.endswith(f' ; {note}') and len(line) <= TEXT_LIMIT and line[:21] == text[:21]
 
 
 def test_unmatched_instructions_are_calls_or_unknown(tmp_path):

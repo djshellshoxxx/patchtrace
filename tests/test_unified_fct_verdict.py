@@ -78,7 +78,9 @@ def test_the_rule_versions_changed_by_the_fct_audit_move_the_result_key():
     # 2026-12-24: C2 3, datamap 4; 2026-12-25: datamap 5; 2026-12-30: C2 4 (RBP is not always a frame register),
     # C2 5 (the cases of a switch, and a jump that only changed its length), datamap 6 (the parts of a function,
     # its .pdata range, and the cases of a switch in look-alikes)
+    # C2 5 / C4 3 / C5 2 (a delta names the strings and targets that its instruction text cannot tell apart)
     assert (channels['C1'], channels['C2'], channels['datamap'], channels['align']) == (2, 5, 6, 2)
+    assert (channels['C4'], channels['C5']) == (3, 2)
     # R8 / R3-PC01 (2026-11-18, ported from PR #144): canon 2 keeps literal types; COS-PSEUDO/1 3 also needs EH-EQ;
     # 2026-12-30: uncovered code blocks every proof (4, 4), and so do handler data that nothing read (5, 5) and
     # the cases of a switch that are not known (6, 6)
