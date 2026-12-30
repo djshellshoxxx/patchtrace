@@ -896,6 +896,25 @@ def test_a_correction_of_a_rejected_relation_names_the_review_that_ends(project,
     assert manual(copy) == manual(project)
 
 
+@pytest.mark.parametrize(('stored', 'in_document', 'refusal'), [
+    ('needs-review', None, ''), ('rejected', None, ''),
+    ('accepted', None, "'accepted' in this project, but a correction of the document replaces it"),
+    ('rejected', 'accepted', "'rejected' in this project, 'accepted' in the document"),
+    ('accepted', 'accepted', '')])
+def test_a_correction_of_the_same_functions(project, copy, tmp_path, capsys, stored, in_document, refusal):
+    """The document corrects the category only: it says nothing about the review unless it names one."""
+    corrected(project, [(['read_item'], ['read_item'], 'unchanged', 'only the register differs')])
+    set_reviews(project, in_document, None)
+    export(capsys, project, tmp_path / 'a.json', '--include-review')
+    set_reviews(copy, stored, None)
+    code, out, err = run(capsys, 'corrections', 'import', copy, tmp_path / 'a.json')
+    assert (code, refusal in err) == (2 if refusal else 0, True)
+    if not refusal and stored != in_document:
+        assert (f'review of relation read_item -> read_item: {stored} -> unreviewed, a correction replaces '
+                'the relation') in out
+    assert reviews(copy)[0] == (stored if refusal or in_document else 'unreviewed')
+
+
 def test_many_conflicts_are_named_up_to_a_bound(project, copy, monkeypatch, tmp_path, capsys):
     from patchtrace import corrections_exchange as exchange
     path = reviews_file(capsys, project, tmp_path / 'a.json', 'accepted', 'accepted', 'yes')

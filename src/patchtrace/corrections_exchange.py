@@ -393,7 +393,7 @@ def _name(match: FunctionMatch, function_id: str) -> str:
 
 
 def _functions(match: FunctionMatch) -> tuple[frozenset[str], frozenset[str]]:
-    """What a relation is about; a correction can give the same functions another relation ID."""
+    """What a relation is about."""
     return frozenset(f.id for f in match.older), frozenset(f.id for f in match.newer)
 
 
@@ -422,24 +422,26 @@ def _apply_match_reviews(scratch, entries: list[ReviewedMatch], resolved, cancel
 
 def _relation_changes(before: ComparisonProject, after: ComparisonProject) -> list[dict]:
     """Every relation review that differs afterwards. `replaces`: a state that an analyst set gives way to the
-    document. A relation that is rejected or left open is what a correction is for: its end is listed only."""
+    document. `correction`: the review ends because a correction of the document replaces the relation; that
+    is what a correction of a rejected or open relation is for, and a conflict only for an accepted one."""
     left = {_functions(match): match for match in after.matches}
     changes = []
     for match in before.matches:
         now = left.pop(_functions(match), None)
-        if now is None:  # a correction of the document took the relation apart
-            if analyst_reviewed(match):
-                changes.append(_relation_change(match, match.review, None, match.review == 'accepted'))
-        elif now.review != match.review:
-            changes.append(_relation_change(match, match.review, now.review, analyst_reviewed(match)))
-    return changes + [_relation_change(match, None, match.review, False)
+        review = None if now is None else now.review
+        if review == match.review or now is None and not analyst_reviewed(match):
+            continue
+        ends = now is None or now.manual and not match.manual and review == 'unreviewed'
+        replaces = analyst_reviewed(match) and (not ends or match.review == 'accepted')
+        changes.append(_relation_change(match, match.review, review, correction=ends, replaces=replaces))
+    return changes + [_relation_change(match, None, match.review, correction=False, replaces=False)
                       for match in left.values() if match.review != 'unreviewed']
 
 
-def _relation_change(match: FunctionMatch, old: str | None, new: str | None, replaces: bool) -> dict:
+def _relation_change(match: FunctionMatch, old: str | None, new: str | None, **flags: bool) -> dict:
     return {'kind': 'relation', 'older': [f.name[:MAX_NAME] for f in match.older],
-            'newer': [f.name[:MAX_NAME] for f in match.newer], 'status': {'before': old, 'after': new},
-            'replaces': replaces}
+            'newer': [f.name[:MAX_NAME] for f in match.newer],
+            'status': {'before': old, 'after': new}, **flags}
 
 
 def _apply_finding_reviews(scratch, entries: list[ReviewedFinding], cancelled) -> tuple[Counts, list[dict]]:
@@ -488,8 +490,10 @@ def _relation_name(change: dict) -> str:
 def _conflict_text(change: dict) -> str:
     old, new = (change['status'][key] for key in ('before', 'after'))
     if change['kind'] == 'relation':
-        return f'relation {_relation_name(change)}: {old!r} in this project, ' + (
-            'but a correction of the document replaces it' if new is None else f'{new!r} in the document')
+        other = f'{new!r} in the document'
+        if change['correction']:
+            other = 'but a correction of the document replaces it'
+        return f'relation {_relation_name(change)}: {old!r} in this project, {other}'
     own, other = ('no conclusion' if not text else f'conclusion {_shown(text)}'
                   for text in (change['conclusion']['before'], change['conclusion']['document']))
     return (f'finding {_shown(change["summary"])}: {old!r} with {own} in this project, '

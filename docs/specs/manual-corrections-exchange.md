@@ -105,15 +105,16 @@ the project unchanged.
    - conflict (2026-12-30): the project already has an analyst's state that the document has differently. That is a
      relation review that an analyst set (the `needs-review` that normalization puts on the relations of an
      abstention group is no analyst state, section 9), a finding review other than `unreviewed`, or a stored
-     analyst conclusion. A relation that an analyst accepted and that a correction of the document takes apart is a
+     analyst conclusion. A relation that an analyst accepted and that a correction of the document replaces is a
      conflict too. `PT-CORR-CONFLICT` refuses the whole document and names each relation and finding with the
      stored and the document's value (the first 20, then a count): the earlier rule replaced the later decision of
      the analyst and only counted it.
    - `--replace-reviews` lets the document win, for a deliberate restore. A stored conclusion is still kept when the
      document's conclusion is empty, and a warning names it: an empty field erases nothing.
    - The other way to import is a copy of the document without the conflicting entries of `review`.
-   - The end of a review as rejected or needs-review on a relation that a correction takes apart is no conflict,
-     because correcting such a relation is what the review asks for. It is listed with the other changes.
+   - The end of a review as rejected or needs-review on a relation that a correction replaces is no conflict,
+     because correcting such a relation is what the review asks for. It is listed with the other changes. When the
+     document also names a state for the corrected relation, the rule above compares the two states.
 
 Guarantee (all or nothing). The service has no batch operation and commits once per call, so rule 6 and 7 run
 against an in-memory candidate: a second `ProjectService` over a copy of the project whose store validates exactly
@@ -169,7 +170,8 @@ JSON results (the `result` of the `enrichment-cli/1` envelope):
   `apply` or `already-present`, `category`, `older`, `newer` names), `review_changes[]`, `revision` (`before`,
   `after`). `review_changes[]` holds every review state that the import changes, and nothing for a state already
   present: `kind` `relation` (`older`, `newer` names) or `finding` (`id`, `summary`), `status` (`before`, `after`;
-  `after` is null when a correction takes the relation apart), for a finding `conclusion` (`before`, `after`, and
+  `after` is null when a correction takes the relation apart) with `correction` (the review ends because a
+  correction replaces the relation), for a finding `conclusion` (`before`, `after`, and
   `document`, the text of the document), and `replaces` (an analyst's state gives way; true only with
   `--replace-reviews`). Text output has one line for each. A dry run reports the same list.
 - `undo`: `annotation_id`, `match_id`, `restored_relations`, `revision`.

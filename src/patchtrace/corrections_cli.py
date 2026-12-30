@@ -189,7 +189,7 @@ def _review_row(change: dict) -> str:
     replaced = ' (replaced)' if change['replaces'] else ''
     if change['kind'] == 'relation':
         name = ' -> '.join(_cell(', '.join(change[side]) or '-', 60) for side in exchange.SIDES)
-        how = ', a correction replaces the relation' if change['status']['after'] is None else ''
+        how = ', a correction replaces the relation' if change['correction'] else ''
         return f'  review of relation {name}: {states}{how}{replaced}'
     was, now = (_cell(repr(change['conclusion'][key]), 120) if change['conclusion'][key] else 'none'
                 for key in ('before', 'after'))
