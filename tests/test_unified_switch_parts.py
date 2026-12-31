@@ -18,7 +18,10 @@ from test_unified_switch_tables import NAMES, READERS, TAIL
 from test_unified_uncovered_code import DATA_RVA, TEXT, Side, compare
 from unified_facts_builder import BASE, assemble, function
 
+from patchtrace.unified.ir.labels import CODE, FOREIGN, OWN
+from patchtrace.unified.ir.labels import PART as MAY_BE
 from patchtrace.unified.ir.operands import stack_frame
+from patchtrace.unified.ir.parts import Parts
 
 COLD = TEXT + 0x300  # behind the two readers
 FIRST = 5  # the entry with which the table of the cold code begins
@@ -132,6 +135,91 @@ def test_the_end_of_an_array_is_no_table_of_this_function(tmp_path, order):
         for stamp, names in enumerate((NAMES, order))
     )  # fmt: skip
     assert outcome(compare(tmp_path, old, new)) == PROVED
+
+
+# --- which functions are parts of one -------------------------------------------------------------------------
+
+HOT, OWN_COLD, NEXT, NEXT_COLD, FLAT = 0x1000, 0x2000, 0x3000, 0x4000, 0x5000  # 0x100 bytes each
+
+
+def eh(prologue: int, codes: str = '0442', handler: int | None = None) -> str:
+    return json.dumps({'prolog': prologue, 'codes': codes, 'handler': handler})
+
+
+def known_parts(**changed) -> Parts:
+    """Two functions and two cold parts with one frame, and `FLAT` without any frame."""
+    frames = {HOT: eh(4), OWN_COLD: eh(0, '0042'), NEXT: eh(4), NEXT_COLD: eh(0, '0042'), FLAT: eh(0, '')}
+    frames |= {globals()[name]: text for name, text in changed.items()}
+    return Parts(lambda rva: rva & ~0xFF if rva & ~0xFF in frames else None, frames.get, True)
+
+
+def test_a_direct_jump_makes_two_functions_parts_of_one():
+    parts = known_parts()
+    assert parts.related(HOT, OWN_COLD) is None and parts.related(HOT, NEXT) is False
+    parts.link(HOT + 8, OWN_COLD)
+    parts.link(NEXT_COLD + 8, NEXT + 0x20)  # either part can hold the jump
+    assert parts.related(HOT, OWN_COLD) is True and parts.related(NEXT, NEXT_COLD) is True
+    assert parts.related(HOT, NEXT_COLD) is False and parts.related(OWN_COLD, NEXT) is False
+
+
+@pytest.mark.parametrize('target', [NEXT, FLAT, 0x9000])
+def test_a_jump_to_the_beginning_of_a_function_tells_nothing(target):
+    """It can be a tail call. The code at 0x9000 has no `.pdata`."""
+    parts = known_parts()
+    parts.link(HOT + 8, target)
+    assert not parts.links
+
+
+def test_a_function_has_one_cold_part():
+    parts = known_parts()
+    parts.link(HOT + 8, OWN_COLD)
+    assert parts.related(HOT, NEXT_COLD) is False and parts.related(NEXT, NEXT_COLD) is None
+
+
+def test_one_question_does_not_look_at_all_jumps(monkeypatch):
+    """A function can jump into thousands of others, and every label of it asks."""
+    parts = known_parts()
+    parts.links[HOT] = set(range(0x10000, 0x20000, 0x100))
+    parts.reach(HOT, [])
+    asked, frame, eh_for = [], parts.frame, parts.eh_for
+    monkeypatch.setattr(parts, 'frame', lambda home: asked.append(home) or frame(home))
+    assert parts.related(HOT, NEXT_COLD) is False
+    assert len(asked) < 20
+    monkeypatch.setattr(parts, 'eh_for', lambda home: asked.append(home) or eh_for(home))
+    asked.clear()
+    assert parts.handles(HOT) is parts.handles(HOT) is False and not asked  # read once
+
+
+@pytest.mark.parametrize(('reached', 'changed', 'expected'), [
+    ([], {}, None),  # the extractor has no such function
+    ([[]], {}, False),
+    ([[NEXT_COLD + 4]], {}, None),
+    ([None], {}, None),  # a jump that is not read
+    ([[], None, []], {}, None),  # the extractor made several functions of it
+    ([[]], {'HOT': eh(4, handler=0x7000)}, None),  # an exception can lead there
+    ([[]], {'HOT': '{"trunc":true,"v":1}'}, None),
+    ([None], {'NEXT_COLD': '{"trunc":true,"v":1}'}, None),
+    ([None], {'NEXT_COLD': eh(0, '0062')}, False),
+    ([None], {'NEXT_COLD': eh(4)}, False),
+])  # fmt: skip
+def test_a_cold_part_without_a_direct_jump_is_reached_by_a_computed_one(reached, changed, expected):
+    parts = known_parts(**changed)
+    for rvas in reached:
+        parts.reach(HOT, rvas)
+    assert parts.related(HOT, NEXT_COLD) is parts.related(NEXT_COLD, HOT) is expected
+
+
+def test_functions_without_unwind_data_are_no_parts_of_those_with_them():
+    parts = known_parts()
+    assert parts.related(None, None) is None and parts.related(HOT, None) is parts.related(None, HOT) is False
+
+
+def test_what_an_address_is_for_a_function():
+    parts = known_parts()
+    parts.link(HOT + 8, OWN_COLD)
+    kinds = [parts.kind(HOT, rva) for rva in (HOT + 4, HOT, OWN_COLD + 4, OWN_COLD, NEXT_COLD + 4, NEXT, NEXT + 4, 0x9000)]
+    assert kinds == [OWN, CODE, OWN, OWN, FOREIGN, CODE, FOREIGN, None]
+    assert parts.kind(HOT, NEXT_COLD + 4, final=False) == MAY_BE  # the direct jumps are not all known yet
 
 
 # --- the frame of a function ----------------------------------------------------------------------------------

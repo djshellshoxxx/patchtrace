@@ -79,8 +79,8 @@ def _uncovered(text: str | None) -> _Uncovered:
 
 
 def uncovered_spans(text: str | None) -> tuple[tuple[int, int], ...]:
-    """(offset from the function entry, its end) of the .pdata bytes that the body of a function with a jump
-    table or with labels (03 s12.10) leaves out."""
+    """(offset from the function entry, its end) of the .pdata bytes that the body of a function leaves out. The cases
+    and labels that lead there (03 s12.10) are compared by their place in them."""
     return _uncovered(text).spans
 
 

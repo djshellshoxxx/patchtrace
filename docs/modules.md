@@ -11,8 +11,12 @@
 - `unified/ir/switches.py` (new, pure): the jump tables of computed jumps, read from the image with evidence from the analysed code
   (`Switch.tables`, `Switch.sure`, `settle`); `unified/ir/index_bound.py` (new, pure): how many cases the code in front of the jump
   allows (`Walk`). `BlockRow.tables` and `BlockRow.sure` hold them, and `facts/layout.py` compares them entry by entry. A table is
-  not cut at one that a part of the same function can read (`ingest._parts`, `operands.stack_frame`), and a choice between
-  constants has no table (`BlockRow.chosen`). `03-extraction.md` s12.10; ingest revision 10. `tests/test_unified_switch_*.py`.
+  not cut at one that a part of the same function can read, and a choice between constants has no table (`BlockRow.chosen`).
+  `03-extraction.md` s12.10; ingest revision 10. `tests/test_unified_switch_*.py`.
+- `unified/ir/parts.py` (new, pure): which functions of the `.pdata` are parts of one, such as `f` and its `f.cold`, by the direct jumps
+  between them, their stack frames (`operands.stack_frame`) and where their computed jumps can lead (`switches.reached`). The labels
+  that one part names count for the rows of the others (`ingest._labels_of_parts`). `03-extraction.md` s12.10, *Parts of a function*;
+  `tests/test_unified_switch_parts.py`, `tests/test_unified_switch_cold.py`, `tests/test_unified_switch_last_look.py`.
 - `datamap.references` returns `Leads`: the references of a function and, by the jump, where each entry of its jump tables leads
   (`paired_rows`, `paired_cases`). Two look-alike functions that differ only in the order of their cases are not taken for the same
   code (`05-fusion-and-noise.md` s2.5, s2.7 rule 5). `tests/test_unified_look_alike_switch.py`,

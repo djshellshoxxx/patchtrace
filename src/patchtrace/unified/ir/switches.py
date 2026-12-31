@@ -33,7 +33,8 @@ from .index_bound import (
     registers,
     scale,
 )
-from .labels import CODE, FOREIGN, MAYBE, OWN, label_runs
+from .labels import CODE, MAYBE, OWN, WIDTH, label_runs
+from .parts import Parts
 from .records import FnRec, RawInsn, RawOp
 
 MAX_ENTRIES = 4096  # of one table; a longer one counts as not read
@@ -43,6 +44,7 @@ MAX_WORK = 1 << 18
 MAX_IMAGE_WORK = 1 << 23
 MAX_LEADS = 8  # entries of a table that are looked at to tell cases from an array of functions
 SIGHT = 256  # entries behind the last case that are looked at for another one when the code gives no number
+READERS = 8  # functions that are remembered for one place
 CHUNK = 256  # bytes read at once, and the longest step from one case to the next
 # The second one is a jump that Ghidra shows as a tail call.
 JUMP_FLOWS = ('COMPUTED_JUMP', 'COMPUTED_CALL_TERMINATOR')
@@ -76,6 +78,24 @@ class Lead(NamedTuple):
     rvas: tuple[int, ...]
 
 
+class Labels(NamedTuple):
+    """An array that a function names and that can hold addresses of its code. `entries`: as in `Switch.tables`, None
+    also for one that is compared for a jump; there are none when the array could not be read. `unsure`: it counts
+    only when an entry leads into the function by what is known after the last function."""
+
+    start: int
+    form: int
+    entries: Sequence[int | None]
+    own: int  # as in `End`
+    unsure: bool
+    compared: frozenset[int] = frozenset()  # the places of the entries that a jump has
+
+    @property
+    def end(self) -> End:
+        width = (*WIDTHS, 1)[self.form]
+        return End(self.start, width, len(self.entries), 0, MAX_ENTRIES + 1, 0, 0, self.own, self.form)
+
+
 class Switch(NamedTuple):
     """The computed jump at the end of block `ord`. `tables` holds the cases of every jump table it uses, in
     table order: the ordinal of a block of the function, or the negated RVA of a target outside it or inside a
@@ -86,9 +106,8 @@ class Switch(NamedTuple):
     form of each table.
     `leads`: for a jump without known targets that reads its target from a table, where the tables of the
     function lead; None when that could not be told.
-    `labels`: these are no tables of the jump, but arrays that the function names and of which nothing tells
-    what reads them (`_Finder.labels`). An empty table then means that they are not known. `unsure` says for
-    each of them whether it counts only when an entry leads to code between the function and the next one.
+    `labels`: this item is about no jump, but about arrays that the function names and of which nothing tells
+    what reads them (`_Finder.labels`). `loose` belongs to it: a jump can read all that stands in them.
     `chosen`: the jump has no table, the code itself chooses between constants (`_Finder.chooses`)."""
 
     ord: int
@@ -97,8 +116,8 @@ class Switch(NamedTuple):
     leads: tuple[Lead, ...] | None = ()
     ends: tuple[End, ...] = ()
     starts: tuple[tuple[int, int], ...] = ()
-    labels: bool = False
-    unsure: tuple[bool, ...] = ()
+    labels: tuple[Labels, ...] = ()
+    loose: bool = False
     chosen: bool = False
 
 
@@ -191,16 +210,10 @@ class _Cases(NamedTuple):
     whole: bool  # the limit of the entries was not reached
 
 
-class _Labels(NamedTuple):
-    start: int
-    form: int
-    rvas: list[int | None]  # empty: too many
-    own: int  # as in `End`
-    unsure: bool  # as in `Switch`
-
-
-def _jumps(record: FnRec, rvas: Sequence[int]) -> Iterator[_Jump]:
+def computed_jumps(record: FnRec, rvas: Sequence[int]) -> Iterator[_Jump]:
     """The computed jumps at the end of a block, except those through an import slot."""
+    if sum(block.n_insn for block in record.blocks) != len(record.insns):
+        return  # ingest refuses such a record by name
     outward: dict[int, set[int]] = {}
     imported = set()
     for site, target, key, _kind in record.calls:
@@ -234,11 +247,11 @@ class _Finder:
         is_code: Callable[[int], bool],
         own: Callable[[int], bool],
         work: Work,
-        function_at: Callable[[int], int | None] = lambda _rva: None,
+        parts: Parts,
     ):
         self.record, self.read, self.image_base = record, read, image_base
         self.in_section, self.is_code, self.own, self.work = in_section, is_code, own, work
-        self.function_at, self.home = function_at, function_at(record.rva)
+        self.parts, self.home = parts, parts.function_at(record.rva)
         self.walk = Walk(record, work.spend)
         self.known: dict[tuple, _Table] = {}
         self.read_cases: dict[tuple, _Cases] = {}
@@ -843,19 +856,26 @@ class _Finder:
         rva = self.entry(array, place)
         return rva in jump.targets or self.inside(rva)
 
+    def parted(self, rvas: Sequence[int]) -> bool:
+        """Whether a jump can lead into another part of the function, which can use an address that this one has
+        loaded. GCC makes such parts, and it describes every function in the `.pdata`."""
+        if self.home is None and self.parts.described:
+            return False
+        jumps = {rva for rva, insn in zip(rvas, self.record.insns, strict=True) if insn.mnem.startswith('J')}
+        away = {target for site, target, _key, _kind in self.record.calls if site in jumps and target is not None}
+        return any(self.parts.alike(self.home, self.parts.function_at(rva)) for rva in away if not self.own(rva))
+
     def kind(self, rva: int) -> str | None:
         """What an address is for `labels`. By the `.pdata`, too: the extractor can make a function of a
         block."""
         if not self.is_code(rva):
             return None
-        function = self.function_at(rva)
-        if self.inside(rva) or function is not None and rva != function == self.home:
+        if self.inside(rva):
             return OWN
-        if function is None:
-            return MAYBE if self.home is None and rva > self.record.rva else CODE
-        return CODE if function == rva else FOREIGN
+        found = self.parts.kind(self.home, rva, final=False)
+        return found or (MAYBE if self.home is None and rva > self.record.rva else CODE)
 
-    def labels(self, starts: Collection[int], loose: bool) -> list[_Labels]:
+    def labels(self, starts: Collection[int], loose: bool) -> list[Labels]:
         """The arrays behind the `starts` with a label that is compared for no jump. `loose`: a jump of the
         function can read more entries than those that lead into it."""
         compared, out = self.stored.get((ADDRESSES, 0), ()), []
@@ -863,7 +883,9 @@ class _Finder:
             self.taken.update(item.at for item in run.addresses)
             if run.left(compared, loose):
                 rvas, own = ([], 0) if run.cut else run.table(compared)
-                out.append(_Labels(run.addresses[0].at, ADDRESSES, rvas, own, run.unsure and not run.cut))
+                first = run.addresses[0].at
+                taken = frozenset((item.at - first) // WIDTH for item in run.addresses if item.at in compared)
+                out.append(Labels(first, ADDRESSES, rvas, own, run.unsure and not run.cut, taken))
         return out
 
     @cached_property
@@ -875,7 +897,7 @@ class _Finder:
             out.setdefault(array.kind, set()).update(places)
         return out
 
-    def short_labels(self) -> Iterator[_Labels]:
+    def short_labels(self) -> Iterator[Labels]:
         """`labels` for tables with 4 bytes for each entry. One of the first entries has to lead into the
         function: a number can look like an offset or an RVA, too. What stands behind the entries of a known
         jump counts only when the code does not say how many there are, because offsets from another table
@@ -898,9 +920,9 @@ class _Finder:
             if any(rva is not None for rva in rvas):
                 own = max((place + 1 for place, rva in enumerate(found) if self.kind(rva) == OWN), default=0)
                 cut = len(rvas) > MAX_ENTRIES
-                yield _Labels(start, form, [] if cut else rvas, own, not own and not cut)
+                yield Labels(start, form, [] if cut else rvas, own, not own and not cut)
 
-    def numbered(self, jump: _Jump) -> Iterator[_Labels]:
+    def numbered(self, jump: _Jump) -> Iterator[Labels]:
         """The entries that a jump without known targets can read, as far as the code tells the table and the
         number, and no other jump has them. Addresses are looked at in any case."""
         use = self.use(jump)
@@ -914,7 +936,7 @@ class _Finder:
             rvas = [rva if rva is not None and self.is_code(rva) else None for rva in rvas]
             if any(rva is not None for rva in rvas):
                 own = max((place + 1 for place, rva in enumerate(rvas) if self.inside(rva)), default=0)
-                yield _Labels(array.start, array.kind[0], [] if len(rvas) > MAX_ENTRIES else rvas, own, False)
+                yield Labels(array.start, array.kind[0], [] if len(rvas) > MAX_ENTRIES else rvas, own, False)
 
     def inside(self, rva: int | None) -> bool:
         """Whether an entry leads into the function, but not to its beginning."""
@@ -1033,12 +1055,17 @@ def settle(end: End, starts: Sequence[int], alone: bool) -> tuple[int, int | Non
 
 class Tables:
     """The tables of an image that are compared for a jump: (start, function, form). `parts` tells whether two
-    functions can be parts of one that the compiler put in two places."""
+    functions can be parts of one that the compiler put in two places. Thousands of functions can read one
+    table, so the steps are counted."""
 
     def __init__(self, tables: Iterable[tuple[int, int, int]],
-                 parts: Callable[[int, int], bool] = lambda _one, _other: False):
-        self.tables, self.parts = sorted(tables), parts
-        self.starts = [start for start, _function, _form in self.tables]
+                 parts: Callable[[int, int], bool] = lambda _one, _other: False,
+                 spend: Callable[[int], None] = lambda _units: None):
+        readers: dict[tuple[int, int], list[int]] = {}
+        for start, function, form in sorted(tables):
+            remember(readers.setdefault((start, form), []), function)
+        self.tables = [(start, form, functions) for (start, form), functions in readers.items()]
+        self.starts, self.parts, self.spend = [start for start, _form, _functions in self.tables], parts, spend
 
     def settle(self, end: End, function: int, alone: bool) -> tuple[int, int | None]:
         """`settle` for a table of a function. The function itself has looked at its other tables. A table of another
@@ -1047,14 +1074,27 @@ class Tables:
         is kept, but it is not certain."""
         low = bisect_right(self.starts, end.start)
         high = bisect_right(self.starts, end.start + end.cases * (end.step or end.width))
-        others = [item for item in self.tables[low:high] if item[1] != function]
-        apart = [start for start, _function, form in others if form != end.form or form in (OFFSETS, BYTES)]
-        strange = [start for start, other, _form in others if not self.parts(function, other)]
+        others, apart, strange = [], [], []
+        self.spend(1)
+        for start, form, functions in self.tables[low:high]:
+            self.spend(len(functions))
+            readers = [other for other in functions if other != function]
+            if readers:
+                others.append(start)
+                apart += [start] * (form != end.form or form in (OFFSETS, BYTES))
+                strange += [start] * (not all(self.parts(function, other) for other in readers))
         step, own = end.step or end.width, end.own
         if len(strange) < len(others):
             own = max(own, min(end.cases, room(strange, end.start, end.width, step)))
         own = min(own, room(apart, end.start, end.width, step))
-        return settle(end._replace(own=own), [start for start, _function, _form in others], alone)
+        return settle(end._replace(own=own), others, alone)
+
+
+def remember(functions: list[int], function: int) -> None:
+    """Add one that names a place. When there are many, a few tell what has to be known: whether there is another one
+    than the function in question, and whether one of them is no part of it."""
+    if len(functions) < READERS and function not in functions:
+        functions.append(function)
 
 
 def cover(entries: Sequence[int | None], needed: set[int]) -> int:
@@ -1077,7 +1117,7 @@ def switches(
     own: Callable[[int], bool] = lambda _rva: False,
     work: Work | None = None,
     *,
-    function_at: Callable[[int], int | None] = lambda _rva: None,
+    parts: Parts | None = None,
     hidden: bool = False,
     near: Collection[int] = (),
 ) -> list[Switch]:
@@ -1086,19 +1126,18 @@ def switches(
     listed when it reads its target from a table and a table of the function leads to code; all others are
     indirect tail calls. One known target can be that of a single case, whose number Ghidra knew.
 
-    The last item can be that of `Switch.labels`, at the first block. `function_at` gives the entry of the
-    `.pdata` function that contains an address. `hidden`: the extractor left out code of this function, so a
-    jump can be missing. `near`: the addresses behind which labels are looked for when there is no jump at
-    all."""
-    if sum(block.n_insn for block in record.blocks) != len(record.insns):
-        return []  # ingest refuses such a record by name
-    jumps = list(_jumps(record, rvas))
-    whole = function_at(record.rva) == record.rva and not hidden  # the function has no other code
+    The last item can be that of `Switch.labels`, at the first block. `parts` knows the functions of the `.pdata`.
+    `hidden`: the extractor left out code of this function, so a jump can be missing. `near`: the addresses
+    behind which labels are looked for when no jump of the body can read them. Another part of the function
+    can."""
+    jumps = list(computed_jumps(record, rvas))
+    parts = parts or Parts(lambda _rva: None, lambda _entry: None)
+    whole = parts.function_at(record.rva) == record.rva and not hidden  # the function has no other code here
     if not record.blocks or whole and not (jumps or near):
         return []
     work = work or Work()
     work.function = MAX_WORK
-    finder = _Finder(record, read, image_base, in_section, is_code, own, work, function_at)
+    finder = _Finder(record, read, image_base, in_section, is_code, own, work, parts)
     hidden = hidden or finder.home not in (None, record.rva)  # a block of another function
     counted, chosen = False, set()
     try:
@@ -1109,8 +1148,9 @@ def switches(
         found, used, chosen = [Switch(jump.ord, ()) for jump in jumps if len(jump.targets) > 1], set(), set()
     known = {item.ord for item in found}
     unknown = [jump for jump in jumps if jump.ord not in known]
-    if jumps and counted and not unknown and not hidden:
-        return found  # no jump can read any other entry
+    complete = bool(jumps) and counted and not unknown and not hidden  # no jump here reads another entry
+    if complete and not finder.parted(rvas):
+        return found
     try:
         reading = [jump for jump in unknown if finder.reads_table(jump) and not finder.covered(jump)]
         leads = finder.leads(used, reading) if reading else ()
@@ -1118,38 +1158,42 @@ def switches(
         reading, leads, chosen = unknown, None, set()
     found += [Switch(jump.ord, (), (), leads) for jump in reading if leads != ()]
     pointers = [Switch(number, (), chosen=True) for number in sorted(chosen)]
+    loose = hidden or bool(reading) or bool(jumps) and not counted
     try:
-        if jumps or hidden:
-            loose = hidden or not counted or bool(reading)
+        if complete or not jumps and not hidden:
+            labels = finder.labels(near, loose)
+            if finder.home is None and not jumps:  # nothing says that the function has no more code
+                labels += finder.short_labels()
+        else:
             labels = finder.labels({start for start, _form, _rva in finder.first}, loose)
             labels += finder.short_labels()
             labels += [item for jump in reading for item in finder.numbered(jump)]
-        else:
-            labels = finder.labels(near, False)
-            if finder.home is None:  # nothing says that the function has no more code
-                labels += finder.short_labels()
-        work.spend(sum(len(item.rvas) for item in labels))
+        work.spend(sum(len(item.entries) for item in labels))
     except TooMuch:
         if found:
             # one unknown jump says it for the function
             return [Switch(found[0].ord, ()), *found[1:], *pointers]
-        labels = [_Labels(0, ADDRESSES, [], 0, False)]
-    return found + pointers + _labels(record, labels)
-
-
-def _labels(record: FnRec, labels: list[_Labels]) -> list[Switch]:
-    if not labels:
-        return []
+        labels = [Labels(0, ADDRESSES, (), 0, False)]
     ordinal = {block.rva: number for number, block in enumerate(record.blocks)}
-    tables = tuple(_places(ordinal, item.rvas) for item in labels)
-    ends = tuple(
-        End(item.start, width, len(item.rvas), 0, MAX_ENTRIES + 1, 0, 0, item.own, item.form)
-        for item in labels
-        for width in ((*WIDTHS, 1)[item.form],)
-    )
-    starts = {(item.start, item.form) for item in labels if item.rvas}
-    unsure = tuple(item.unsure for item in labels)
-    return [Switch(0, tables, (0,) * len(tables), (), ends, tuple(sorted(starts)), True, unsure)]
+    placed = tuple(item._replace(entries=_places(ordinal, item.entries)) for item in labels)
+    return found + pointers + ([Switch(0, (), labels=placed, loose=loose)] if placed else [])
+
+
+def reached(record: FnRec, rvas: Sequence[int], found: Sequence[Switch]) -> list[int] | None:
+    """The blocks of a function and the places outside to which its computed jumps can lead, by the result of
+    `switches`. None when one can lead elsewhere: a table is not known, or not certain from the first case on, or no
+    jump is known for labels of the function."""
+    known = {item.ord for item in found if item.tables and all(item.tables) and 0 not in item.sure}
+    labels = [array for item in found for array in item.labels]
+    if any(jump.ord not in known for jump in computed_jumps(record, rvas)):
+        return None
+    if any(not array.entries or array.own and not array.compared for array in labels):
+        return None
+    # A jump without a known number of cases can go on behind the last one that is compared.
+    tables = [table for item in found for table in item.tables]
+    tables += [array.entries for array in labels if array.compared]
+    outside = [-case for table in tables for case in table if case is not None and case < 0]
+    return [*(block.rva for block in record.blocks), *outside]
 
 
 def _places(ordinal: dict[int, int], table: Iterable[int | None]) -> tuple[int | None, ...]:

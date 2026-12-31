@@ -181,14 +181,15 @@ S1_ALLOWED = {
     'ir/ingest': {'patchtrace.unified', 'patchtrace.unified.contracts', 'patchtrace.unified.ir',
                   'patchtrace.unified.ir.cfg', 'patchtrace.unified.ir.features', 'patchtrace.unified.ir.ins',
                   'patchtrace.unified.ir.labels', 'patchtrace.unified.ir.mdindex',
-                  'patchtrace.unified.ir.operands', 'patchtrace.unified.ir.records',
-                  'patchtrace.unified.ir.switches', 'patchtrace.unified.limits'},
+                  'patchtrace.unified.ir.operands', 'patchtrace.unified.ir.parts',
+                  'patchtrace.unified.ir.records', 'patchtrace.unified.ir.switches', 'patchtrace.unified.limits'},
     'ir/index_bound': {'patchtrace.unified.ir.operands', 'patchtrace.unified.ir.records'},
     'ir/ins': {'patchtrace.unified.ir.schema'},
     'ir/ladder_port': {'patchtrace.unified.ir', 'patchtrace.unified.ir.features', 'patchtrace.unified.ir.reader',
                        'patchtrace.unified.ir.schema', 'patchtrace.unified.ladder.ports',
                        'patchtrace.unified.limits'},                        # S3/S5: the IrReader as the ladder's IrSide
     'ir/labels': set(), 'ir/lsda': set(),
+    'ir/parts': {'patchtrace.unified.ir.labels', 'patchtrace.unified.ir.operands'},
     'ir/cxxeh': {'patchtrace.unified.ir.lsda'},
     'ir/pe_tables': {'patchtrace.artifact_bytes', 'patchtrace.pe_overview', 'patchtrace.unified.ir.cxxeh',
                      'patchtrace.unified.ir.lsda', 'patchtrace.unified.limits'},
@@ -199,7 +200,7 @@ S1_ALLOWED = {
     'ir/records': {'patchtrace.unified.contracts', 'patchtrace.unified.limits'},
     'ir/schema': {'patchtrace.unified.limits'},
     'ir/switches': {'patchtrace.unified.ir.index_bound', 'patchtrace.unified.ir.labels',
-                    'patchtrace.unified.ir.records'},
+                    'patchtrace.unified.ir.parts', 'patchtrace.unified.ir.records'},
 }
 FORBIDDEN = {'PySide6', 'urllib', 'http', 'socket', 'ssl', 'subprocess', 'ctypes', 'ghidriff', 'pyghidra', 'jpype',
              'multiprocessing', 'ftplib', 'smtplib', 'requests'}

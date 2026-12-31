@@ -22,7 +22,18 @@ from unified_facts_builder import BASE, assemble, function
 from patchtrace.unified import read_text
 from patchtrace.unified.ir import labels, schema, switches
 from patchtrace.unified.ir.ingest import _near_labels
-from patchtrace.unified.ir.labels import CODE, FOREIGN, GAP, MAX_RUN, MAYBE, OWN, REACH, label_runs
+from patchtrace.unified.ir.labels import (
+    CODE,
+    FOREIGN,
+    GAP,
+    MAX_RUN,
+    MAYBE,
+    OWN,
+    PART,
+    REACH,
+    label_runs,
+    pieces,
+)
 from patchtrace.unified.ir.pe_tables import PeTables, Primary
 from patchtrace.unified.ir.reader import IrReader
 from patchtrace.unified.ir.switches import MAX_LEADS
@@ -272,7 +283,7 @@ def found(values: list, starts: list, kinds: dict[int, str], *, read=None) -> tu
     return label_runs(starts, read, BASE, kinds.get, spent.append), sum(spent)
 
 
-OWN_CODE = {0x1010: OWN, 0x1020: OWN, 0x3000: CODE, 0x3100: FOREIGN, 0x1200: MAYBE}
+OWN_CODE = {0x1010: OWN, 0x1020: OWN, 0x3000: CODE, 0x3100: FOREIGN, 0x3200: PART, 0x1200: MAYBE}
 
 
 def places(runs: list) -> list[list[int]]:
@@ -304,11 +315,36 @@ def test_labels_are_looked_for_so_far_behind_a_named_address(distance):
     assert bool(runs) == (distance < REACH // 8)
 
 
-def test_a_place_in_another_function_counts_at_a_named_address_only():
-    """That is a table of the other function when it stands further behind."""
-    assert places(found([0x3100, 0x3000, 0], [0x4000], OWN_CODE)[0]) == [[0, 1]]
+def test_a_place_in_another_function_counts_when_that_can_be_a_part_of_this_one():
+    """Else it is a label of the other function, and what stands with it on this side ends there."""
+    assert places(found([0x3200, 0x3000, 0], [0x4000], OWN_CODE)[0]) == [[0, 1]]
+    assert places(found([7, 0x3200, 8, 0x3200], [0x4000], OWN_CODE)[0]) == [[1, 3]]
+    assert places(found([0x1010, 0x3000, 0x3100, 0x3000, 0x1020], [0x4000], OWN_CODE)[0]) == [[0, 1], [3, 4]]
+    assert found([0x3100, 0x3000, 0], [0x4000], OWN_CODE)[0] == []
     assert found([7, 0x3100, 0x3000], [0x4000], OWN_CODE)[0] == []
     assert found([0x3000, 0x3000], [0x4000], OWN_CODE)[0] == []
+
+
+@pytest.mark.parametrize(('names', 'loose', 'expected'), [
+    ('own code own code', False, [(0, 3, 3, 3)]),  # an entry of another function behind the last label is none
+    ('own code own code', True, [(0, 4, 3, 3)]),
+    ('own part code', False, [(0, 2, 1, 2)]),
+    ('part part', False, [(0, 2, 0, 2)]),
+    ('code code', True, []),
+    ('maybe code', True, []),  # nothing surely leads into the function or a part of it
+    ('own foreign none none part', False, [(0, 1, 1, 1), (4, 1, 0, 1)]),
+    ('foreign foreign', True, []),
+    ('compared compared', True, []),  # there is nothing left to compare
+    ('compared code', False, []),
+    ('compared code', True, [(0, 2, 1, 1)]),
+])  # fmt: skip
+def test_the_pieces_of_an_array_between_the_labels_of_others(names, loose, expected):
+    names = names.split()
+    compared = {place for place, name in enumerate(names) if name == 'compared'}
+    kinds = [None if name in ('none', 'compared') else name for name in names]
+    table = [None if kind is None else 7 for kind in kinds]
+    assert [(piece.first, len(piece.entries), piece.own, piece.labels)
+            for piece in pieces(table, kinds, compared, loose)] == expected  # fmt: skip
 
 
 def test_a_place_that_may_be_inside_is_unsure_alone_only():

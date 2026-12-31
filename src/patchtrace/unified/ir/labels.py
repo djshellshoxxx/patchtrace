@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import struct
 from bisect import bisect_left
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from itertools import count
 from typing import NamedTuple
 
@@ -18,9 +18,11 @@ REACH = 256 * WIDTH  # bytes behind a named address or a label that are looked a
 GAP = 32  # other values between two addresses of one array: the longest struct that a jump can step over
 MAX_RUN = 4096 * WIDTH  # bytes of one array
 LAST = 0xFFFFFFFF  # the last RVA of an image
-# What an address of code can be: a place inside the function, one that may be (nothing tells yet where the
-# function ends), one inside another function, or anything else, mostly the entry of a function.
-OWN, MAYBE, FOREIGN, CODE = 'own', 'maybe', 'foreign', 'code'
+# What an address of code can be: a place inside the function; one that may be, because nothing tells yet where
+# the function ends; one inside a function that can be another part of this one; one inside a function that is
+# none; or anything else, mostly the entry of a function.
+OWN, MAYBE, PART, FOREIGN, CODE = 'own', 'maybe', 'part', 'foreign', 'code'
+LABELS = frozenset((OWN, MAYBE, PART))
 
 
 class Address(NamedTuple):
@@ -48,16 +50,13 @@ class Run(NamedTuple):
     @property
     def unsure(self) -> bool:
         """Whether nothing is known to be a label yet."""
-        kinds = {item.kind for item in self.addresses}
-        return MAYBE in kinds and OWN not in kinds
+        return OWN not in {item.kind for item in self.addresses}
 
     def left(self, compared: Collection[int], loose: bool) -> bool:
-        """Whether an address can be a case that is compared for no jump. With `loose` a jump of the function
-        can read more than the entries that lead into it: compilers move single cases into another part of the
-        code. Without it, addresses that all lead into other functions are the table of one of them. This
-        function names that place as the end of its own data, which stand in front of it."""
+        """Whether an address can be a case that is compared for no jump. With `loose` a jump of the function can
+        read every address that stands with its labels, whatever code it leads to."""
         kinds = {item.kind for item in self.addresses if item.at not in compared}
-        return bool(kinds if loose else kinds & {OWN, MAYBE})
+        return bool(kinds if loose else kinds & LABELS)
 
 
 def label_runs(
@@ -67,9 +66,9 @@ def label_runs(
     kind: Callable[[int], str | None],
     spend: Callable[[int], None],
 ) -> list[Run]:
-    """The runs that hold a label: an address inside the function, up to `REACH` behind one of the `starts` or
-    behind another label, or one inside another function when the run begins at a start. `kind` is None for
-    data."""
+    """The runs that hold a label, up to `REACH` behind one of the `starts` or behind another label: an address
+    inside the function or a possible part of it. One inside another function belongs to an array of that one,
+    so it ends the run. `kind` is None for data."""
     out = []
     for rest in range(WIDTH):
         if found := sorted({start for start in starts if start % WIDTH == rest}):
@@ -87,8 +86,7 @@ class _Search:
         self.out: list[Run] = []
         self.addresses: list[Address] = []  # of the run
         self.label = False  # it has one
-        self.first = False  # nothing but empty values stand between a start and the run
-        self.others = GAP  # other values since the last address of the run, or since the last start
+        self.others = 0  # other values since the last address of the run
         self.stop = 0
 
     def runs(self) -> list[Run]:
@@ -130,7 +128,7 @@ class _Search:
         """Another object begins, or a part of this one. Labels in front of it can say that it is a part."""
         self.stop = max(self.stop, start + REACH)
         if not self.label:
-            self.addresses, self.others = [], 0
+            self.addresses = []
 
     def add(self, at: int, rva: int) -> None:
         kind = self.kind(rva) if 0 < rva <= LAST else None
@@ -138,13 +136,13 @@ class _Search:
             self.others += 1
             return
         self.spend(1)
-        if self.addresses and (self.others >= GAP or at - self.addresses[-1].at > REACH):
+        if self.addresses and (kind == FOREIGN or self.others >= GAP or at - self.addresses[-1].at > REACH):
             self.close()
-        if not self.addresses:
-            self.first = not self.others
+        if kind == FOREIGN:
+            return
         self.addresses.append(Address(at, rva, kind))
         self.others = 0
-        if kind in (OWN, MAYBE) or kind == FOREIGN and self.first:
+        if kind in LABELS:
             self.label = True
             self.stop = max(self.stop, at + WIDTH + REACH)
 
@@ -152,4 +150,31 @@ class _Search:
         if self.label:
             first, last = self.addresses[0].at, self.addresses[-1].at
             self.out.append(Run(self.addresses, last + WIDTH >= self.stop or last - first >= MAX_RUN))
-        self.addresses, self.label, self.others = [], False, GAP
+        self.addresses, self.label = [], False
+
+
+class Piece(NamedTuple):
+    """A part of an array that can hold labels of the function."""
+
+    first: int  # the place of its first entry in the array
+    entries: list[int | None]
+    own: int  # how many of them end with the last one that surely leads into the function
+    labels: int  # the same with the last one that can
+
+
+def pieces(
+    table: Sequence[int | None], kinds: Sequence[str | None], compared: Collection[int], loose: bool
+) -> Iterator[Piece]:
+    """The pieces of an array between the entries that belong to another function, now that the `kinds` of all
+    are known. `compared`: the places of the entries that another jump has. What stands behind the last label
+    counts only with `loose` (as in `Run.left`)."""
+    begin = 0
+    for end in (*(place for place, kind in enumerate(kinds) if kind == FOREIGN), len(kinds)):
+        first = next((at for at in range(begin, end) if kinds[at] or at in compared), end)
+        begin = end + 1
+        sure = [at for at in range(first, end) if kinds[at] == OWN or at in compared]
+        both = [at for at in range(first, end) if kinds[at] in LABELS or at in compared]
+        rest = {kinds[at] for at in range(first, end) if table[at] is not None}
+        if rest and (sure or PART in rest) and (loose or rest & LABELS):
+            own, labels = (places[-1] + 1 - first if places else 0 for places in (sure, both))
+            yield Piece(first, list(table[first : end if loose else first + labels]), own, labels)
