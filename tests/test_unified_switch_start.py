@@ -340,15 +340,17 @@ def test_a_missed_target_does_not_hide_the_table(tmp_path, form, case, classes):
 
 @pytest.mark.parametrize('form', FORMS)
 def test_a_target_that_the_table_does_not_have_does_not_hide_it(tmp_path, form):
-    """Ghidra read the table too far, or took a way that is none. The table did not lead to all targets then, and
-    counted as not read."""
+    """Ghidra read the table too far, or took a way that is none. The table does not lead to all targets then. The
+    cases are compared all the same, and a change among them is named. The same table proves nothing: another one that
+    was not read can lead to that target."""
     body = loop(form, targets=(*NAMES, 'again'))
     old = side_of(tmp_path, 'old', form, body)
-    assert tables(old) == [[list(ORDER)]]
+    assert tables(old) == [[list(ORDER), []]]
     r = compare(tmp_path, old, side_of(tmp_path, 'new', form, body, SWAPPED, stamp=1))
-    assert outcome(r) == ('review', None, ('cfg',), ())
+    assert outcome(r) == ('review', None, ('cfg',), ('switch-not-compared',))
     (tmp_path / 'result').rename(tmp_path / 'first')
-    assert outcome(compare(tmp_path, old, side_of(tmp_path, 'same', form, body, stamp=2))) == PROVED
+    r = compare(tmp_path, old, side_of(tmp_path, 'same', form, body, stamp=2))
+    assert outcome(r) == ('review', None, (), ('switch-not-compared',))
 
 
 # --- which instruction gave a register its value --------------------------------------------------------------

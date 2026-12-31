@@ -168,6 +168,19 @@ def one_empty_array(count: int) -> Code:
     return insns, blocks, bytes(8 * (2 * count + 4096))
 
 
+def parts_of_one_array(count: int, empty: int) -> Code:
+    """`count` jumps without a check, each of which reads one array from another entry on. Behind every two labels
+    stand `empty` null pointers."""
+    insns, blocks, table = [], [], b''
+    targets = (TEXT + 10 * count - 10, TEXT + 10 * count)
+    for at in range(count):
+        insns += [load(DATA + 8 * (2 + empty) * at), jump()]
+        blocks.append(Block(TEXT + 10 * at, 10, 2, targets, ('switch', 'switch')))
+        table += addresses(*targets) + bytes(8 * empty)
+    blocks.append(Block(targets[1], 1, 1, (), ()))
+    return [*insns, insn(1, 'RET', flow='TERMINATOR')], blocks, table + bytes(8)
+
+
 SHAPES = {
     'far-loads': lambda size: far_loads(4000 * size),
     'plain-switches': lambda size: plain_switches(3000 * size),
@@ -179,6 +192,7 @@ SHAPES = {
     'open-tables': lambda size: open_tables(150 * size),
     'tables-with-few-cases': lambda size: open_tables(30 * size, 2000),
     'empty-array': lambda size: one_empty_array(400 * size),
+    'parts-behind-empty-entries': lambda size: parts_of_one_array(400 * size, 30),
 }
 
 

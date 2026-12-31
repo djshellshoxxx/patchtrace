@@ -211,8 +211,9 @@ _UNCOVERED_TEXT = {
                          'the same code and data in both builds.',
     'uncovered-differs': 'They differ between the builds.',
     'uncovered-unread': 'They could not be read in full, so they were not compared.'}
-_SWITCH_TEXT = ('This function has an indirect jump, such as a switch, whose targets could not all be '
-                'compared. It may lead to other code in the newer build.')
+# "may have": the jump can lie in code that the analysis did not add to the body, which only names its table
+_SWITCH_TEXT = ('This function has or may have an indirect jump, such as a switch, whose targets could not '
+                'all be compared. It may lead to other code in the newer build.')
 
 
 # Why it is unknown whether the exception data are equal, in the order of `facts.eh.REASONS`.

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 from test_unified_ir_facts import SYM, image
-from unified_facts_builder import run_facts, sites
+from unified_facts_builder import function, run_facts, sites
 
 SAFE = ('material', 'review')
 
@@ -125,3 +125,18 @@ def test_a_change_that_counts_is_not_mixed_with_the_length_of_a_jump(tmp_path):
     builds = image(twins()), image(twins('jmp_near', value=3))
     facts = run_facts(tmp_path, *builds).facts('f')
     assert facts.verdict in SAFE and 'layout-only' not in {d.cls for d in facts.deltas} and facts.deltas
+
+
+def test_a_jump_to_a_function_and_into_the_middle_of_another_one_is_compared(tmp_path):
+    """GCC moves two cases into `f.cold`, and the first one falls through into the second: Ghidra lists the entry of
+    `f.cold` and an address inside it for one jump. The indirect tail call makes the comparison look at the call rows
+    of each computed jump. `'<' not supported between 'int' and 'NoneType'` ended the whole comparison."""
+    cold = function(0x1200, [('mov_ri', 'EAX', 7), ('add_ri', 'EAX', 9), ('ret',)], name='f.cold', sym={})
+    body = [('cmp_ri', 'ECX', 6), ('jcc', 'Z', 'next'), ('switch_jmp', 'RAX', (0x1200, sites(cold)[1])),
+            ('label', 'next'), ('switch_jmp', 'RDX', ())]
+    f = function(0x1100, body, sym={})
+    assert [row[1:3] for row in f['calls']] == [[0x1200, None], [sites(cold)[1], None]]
+    # Two known places and no table that says which case leads where: nothing is proved, and nothing is claimed.
+    facts = run_facts(tmp_path, [f, cold], [f, cold]).facts('f')
+    assert (facts.verdict, facts.proof, facts.deltas) == ('review', None, ())
+    assert facts.limits_hit == ('switch-not-compared',)

@@ -43,6 +43,9 @@ class BlockRow(NamedTuple):
     # when ingest could not read them, None when it recorded nothing about them.
     tables: tuple[tuple[int | None, ...], ...] | None = None
     sure: tuple[int | None, ...] = ()
+    # Only at the first block: the arrays of the function with addresses of its code that are compared for no
+    # jump (`switches.Switch.labels`). An empty one could not be read.
+    labels: tuple[tuple[int | None, ...], ...] = ()
 
 
 class CallRow(NamedTuple):
@@ -203,20 +206,22 @@ class IrReader:
         with _corruption_is_store():
             for ord_, rva, size, n_insn, h1, hms, succ in self._db.execute(
                     'SELECT ord, rva, size, n_insn, h1, hms, succ FROM bb WHERE fid=? ORDER BY ord', (fid,)):
-                edges, tables, sure = json.loads(succ), None, ()
+                edges, tables, sure, labels = json.loads(succ), None, (), ()
                 if edges and type(edges[-1]) is dict:
                     item = edges.pop()
-                    tables, sure = tuple(tuple(table) for table in item['tables']), tuple(item['sure'])
+                    labels = tuple(tuple(table) for table in item.get('labels', ()))
+                    if 'tables' in item or not labels:
+                        tables, sure = tuple(tuple(table) for table in item['tables']), tuple(item['sure'])
                     if any(count is not None and (type(count) is not int or not 0 <= count <= len(table))
-                           for table, count in zip(tables, sure, strict=True)):
+                           for table, count in zip(tables or (), sure, strict=True)):
                         raise ValueError('jump table')
                 if any(not 0 <= kind < len(EDGE_KIND_NAMES) for _target, kind in edges):
                     raise ValueError('edge kind')
                 out.append(BlockRow(ord_, rva, size, n_insn, h1, hms,
                                     tuple((target, EDGE_KIND_NAMES[kind]) for target, kind in edges), tables,
-                                    sure))
+                                    sure, labels))
             if any(case is not None and (type(case) is not int or case >= len(out)) for block in out
-                   for table in block.tables or () for case in table):
+                   for table in (*(block.tables or ()), *block.labels) for case in table):
                 raise ValueError('jump table')
         return out
 

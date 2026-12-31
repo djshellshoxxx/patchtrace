@@ -159,6 +159,28 @@ def _case_delta(old: FnView, new: FnView, bo: int, bn: int, mapping: dict[int, i
     return delta, DeltaInfo()
 
 
+def _case_state(before: int | None, after: int | None, mapping: dict[int, int],
+                destination: Callable[[int, int], str]) -> str:
+    """Whether two entries of a table lead to the same place (the states of 05 s2.7)."""
+    if before is None or after is None:
+        return MAPPED if before is after else UNMAPPED
+    if before < 0 and after < 0:
+        return destination(-before, -after)
+    return MAPPED if mapping.get(before) == after else CONFLICT
+
+
+def _check_labels(old: FnView, new: FnView, mapping: dict[int, int], destination: Callable[[int, int], str],
+                  out: CfgResult) -> None:
+    """The arrays with addresses of the function's code that no known jump reads (03 s12.10). What uses them
+    is not known, so a difference is not named as a change, but nothing is proved either."""
+    both = [[table for block in view.blocks for table in block.labels] for view in (old, new)]
+    if [len(table) for table in both[0]] != [len(table) for table in both[1]] or not all(
+            table and all(_case_state(before, after, mapping, destination) == MAPPED
+                          for before, after in zip(table, counterpart, strict=True))
+            for table, counterpart in zip(*both, strict=True)):
+        out.layout_ok = out.switches_ok = False
+
+
 def _check_switch(old: FnView, new: FnView, bo: int, bn: int, mapping: dict[int, int],
                   destination: Callable[[int, int], str], out: CfgResult) -> None:
     """Every case of a `switch` leads to the paired block (03 s12.10). What follows the certain cases of a
@@ -172,18 +194,15 @@ def _check_switch(old: FnView, new: FnView, bo: int, bn: int, mapping: dict[int,
         out.layout_ok = out.switches_ok = False
         return
     for (table_old, sure_old), (table_new, sure_new) in zip(tables_old, tables_new, strict=True):
+        if not table_old or not table_new:  # not all cases were read
+            out.layout_ok = out.switches_ok = False
         certain = min(len(table) if sure is None else sure
                       for table, sure in ((table_old, sure_old), (table_new, sure_new)))
         if len(table_old) != len(table_new):
             out.layout_ok = False
             out.switches_ok &= sure_old is None and sure_new is None
         for place, (before, after) in enumerate(zip(table_old, table_new, strict=False)):
-            if before is None or after is None:
-                state = MAPPED if before is after else UNMAPPED
-            elif before < 0 and after < 0:
-                state = destination(-before, -after)
-            else:
-                state = MAPPED if mapping.get(before) == after else CONFLICT
+            state = _case_state(before, after, mapping, destination)
             if state == MAPPED:
                 continue
             out.layout_ok = False
@@ -286,6 +305,8 @@ def compare_cfg(old: FnView, new: FnView, align: Alignment, targets: TargetMap, 
     mapping = align.block_map
     if not align.capped:                # a capped alignment pairs no block: nothing is known about the entry
         _check_entry(old, new, mapping, out)
+        if not targets.identical:
+            _check_labels(old, new, mapping, destination, out)
     for (bo, bn), (to, tn) in align.terminators.items():
         _check_block(old, new, bo, bn, to, tn, mapping, targets, voter, destination, out)
     for ordinal in align.old_blocks_only:

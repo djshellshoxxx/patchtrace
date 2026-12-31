@@ -120,7 +120,8 @@ class FnView:
 
     @cached_property
     def calls_at(self) -> dict[int, tuple[Call, ...]]:
-        """The call rows of every call site, sorted (one lookup per call instead of a scan of all calls)."""
+        """The call rows of every call site, sorted (one lookup per call instead of a scan of all calls). A computed
+        jump can have several, some of them to an address that is the entry of no function."""
         out: dict[int, list[Call]] = {}
         for call in self.calls:
             out.setdefault(call.site, []).append(call)
