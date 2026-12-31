@@ -170,8 +170,9 @@ The query has one meaning: an escape in it is the characters that were typed. `\
 for a shown `\temp`, never for the word `emp`. An exclusion removes a text that holds, or is shown with, what was
 typed. Letter case does not matter, also where a path part stands beside a shown escape (2026-12-30):
 `key:\tsystem\netdriver` finds the tab and `\NetDriver`, and `\u000e0041` finds the eight-digit `\U000e0041`. For
-this, each escape in a word or phrase is looked up both as an escape and as plain text. A word or phrase with more
-than four of them is looked up only as a result writes it, so there the letter case of an escape and of a path part
+this, each escape in a word or phrase is looked up both as an escape and as plain text, and one that can be the
+eight-digit form also as the four-digit one in front of a word: a text can hold `\u000aAdded` as such. A word or
+phrase with more than 16 readings (four escapes) is looked up only as a result writes it, so there the letter case of an escape and of a path part
 that begins like one matters. An `\x`, `\u` or `\U` at the end of a word that is completed may be an escape typed in
 part or a path part (`\uac`); both are looked up. Any piece of a title or a snippet that holds a word, has no `"` and
 is not cut inside a word or an escape finds its result again when it is pasted in quotes. Here the start of a path

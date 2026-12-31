@@ -19,7 +19,7 @@ from patchtrace.search.contracts import (
     SearchResult,
 )
 from patchtrace.search.limits import DEFAULT_LIMITS
-from patchtrace.search.normalize import only_whole, sanitize_text
+from patchtrace.search.normalize import ONLY_WHOLE, sanitize_text
 
 ROW_CAP = 5000
 COPY_LIMIT = 16 * 1024
@@ -66,10 +66,10 @@ def _echo(query: str) -> str:
     return sanitize_text(query, QUERY_ECHO)
 
 
-def _star_hint(result: SearchResult, query: str) -> str:
+def _star_hint(result: SearchResult) -> str:
     """The `*` that would find more, where the search itself says so."""
-    hint = only_whole(query.split()[-1]) if query.strip() else ''
-    return f' {hint[0].upper()}{hint[1:]}.' if hint and hint in result.interpreted_as else ''
+    hint = ONLY_WHOLE.search(result.interpreted_as)
+    return f' I{hint[0][1:]}.' if hint else ''
 
 
 def _count(result: SearchResult) -> str:
@@ -155,11 +155,11 @@ def _result_state(result: SearchResult, query: str, shown: int, stale_what: str,
                           'from the binary.')
     if status == 'partial' and missing_text(result) == NOTHING_MISSING and cut_text(result):
         return PanelState('Q6', f"No results for '{query}', but the index is incomplete: {cut_text(result)}."
-                          f'{_star_hint(result, query)} This does not show the text is absent from the binary.')
+                          f' This does not show the text is absent from the binary.{_star_hint(result)}')
     if status == 'partial':
-        return PanelState('Q6', f'No results yet, but the index is partial: {missing_text(result)}.')
+        return PanelState('Q6', f'No results yet, but the index is partial: {missing_text(result)}.{_star_hint(result)}')
     return PanelState('Q5', f"No results for '{query}' in what is indexed ({coverage_text(result)})."
-                      f'{_star_hint(result, query)} This does not show the text is absent from the binary.')
+                      f' This does not show the text is absent from the binary.{_star_hint(result)}')
 
 
 # --------------------------------------------------------------------------------------------- rows

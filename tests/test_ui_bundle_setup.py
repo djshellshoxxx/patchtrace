@@ -293,6 +293,19 @@ def test_compare_without_a_path_names_the_bundle_that_cannot_be_used(window, exe
         'extract the complete ZIP again' in error) is bool(code)
 
 
+@pytest.mark.parametrize('own', ['python', 'ghidra'])
+def test_compare_with_one_own_path_asks_for_the_other_one(window, exe, tmp_path, monkeypatch, own):
+    """The bundle would not be used beside an own path, so it is not the reason, damaged or not."""
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
+    (exe / 'backend' / 'manifest.json').write_text('{', encoding='utf-8')
+    window.settings.setValue(f'backend/{own}', str(tmp_path / 'own'))
+    errors = []
+    monkeypatch.setattr(window, 'setup', lambda: None)
+    monkeypatch.setattr(window, 'show_error', errors.append)
+    window.run_analysis()
+    assert errors == ['Configure the external Python executable and Ghidra directory in Setup.']
+
+
 def test_run_is_blocked_by_a_failing_fast_check(qtbot, window, exe, monkeypatch):
     monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(exe))
     (exe / 'backend' / 'payload' / 'surprise.txt').write_bytes(b'x')

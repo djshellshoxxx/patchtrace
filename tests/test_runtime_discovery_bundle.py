@@ -17,6 +17,7 @@ from patchtrace.backend import BackendConfig, diagnose
 from patchtrace.backend_bundle import find_bundled_runtime
 from patchtrace.runtime_discovery import (
     RuntimeCandidates,
+    _plain_form,
     bundle_config,
     bundle_work_dir,
     check_bundle,
@@ -475,6 +476,46 @@ def test_a_relative_bundle_directory_gives_absolute_runtime_paths(exe, tmp_path,
     assert find_bundled_runtime(host=HOST) == absolute == find_bundled_runtime(Path(exe.name), host=HOST)
     config = bundle_config(saved_bundle_paths(exe), work_dir=tmp_path / 'work')
     assert config.bundle and Path(config.python_executable).is_absolute()
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='Windows takes x/.. out of a path as text, whatever x is')
+def test_the_checked_bundle_is_the_one_that_starts_behind_a_link(exe, tmp_path, monkeypatch):
+    """`link/../app` is the folder beside the target of the link, not the one beside the link."""
+    real, near = tmp_path / 'real' / 'app', tmp_path / 'near' / 'app'
+    (tmp_path / 'real' / 'inner').mkdir(parents=True)
+    exe.rename(real)
+    near.mkdir(parents=True)
+    make_bundle(near, HOST)
+    symlink_or_skip(near.parent / 'link', tmp_path / 'real' / 'inner')
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', f'{near.parent / "link"}/../app')
+    config = bundle_config(BackendConfig('', ''), work_dir=tmp_path / 'work')
+    assert config.bundle
+    require_bundle_ok(config)
+    cut_file(near)
+    require_bundle_ok(config)
+    cut_file(real)
+    with pytest.raises(ValueError, match='^PT-BUNDLE-SIZE: '):
+        require_bundle_ok(config)
+
+
+@pytest.mark.parametrize(('written', 'plain'), [
+    ('\\\\?\\C:\\PatchTrace\\backend', 'C:\\PatchTrace\\backend'), ('\\\\?\\unc\\host\\share\\x', '\\\\host\\share\\x'),
+    ('\\\\host\\share\\x', '\\\\host\\share\\x'), ('C:\\x', 'C:\\x'), ('/opt/x', '/opt/x')])
+def test_the_extended_length_form_names_the_same_path(written, plain):
+    assert _plain_form(written) == plain
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='the extended-length form exists on Windows only')
+@pytest.mark.parametrize('extended', ['paths', 'folder'])
+def test_a_bundle_path_in_the_extended_length_form_is_the_bundles(exe, monkeypatch, extended):
+    saved = saved_bundle_paths(exe)
+    if extended == 'paths':
+        saved = dataclasses.replace(saved, python_executable=f'\\\\?\\{saved.python_executable}',
+                                    ghidra_dir=f'\\\\?\\{saved.ghidra_dir}', java_home='')
+    monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', f'\\\\?\\{exe}' if extended == 'folder' else str(exe))
+    cut_file(exe)
+    with pytest.raises(ValueError, match='^PT-BUNDLE-SIZE: '):
+        require_bundle_ok(saved)
 
 
 # ---- backend.diagnose line ---------------------------------------------------------------

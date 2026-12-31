@@ -404,12 +404,13 @@ def _lines_of(views: tuple[FnView, FnView], delta: Delta) -> tuple[int | None, .
 def _listed(views: tuple[FnView, FnView], deltas: Iterable[Delta],
             anchors: Iterable[tuple[int, int]]) -> tuple[tuple[dict[int, str], ...], tuple[set[str], ...]]:
     """What the deltas say about the lines, per side: each line that C2 calls changed with the note behind its text (or
-    an empty string), and the strings that changed, by digest. Two lines that stand side by side are changed when one
+    an empty string), and the strings that changed, by digest. Several deltas can be about one jump: one for each of its
+    tables that changed. Two lines that stand side by side are changed when one
     delta is about both. A line with a partner was neither added nor removed, whatever a delta about it alone says:
     facts that could not pair a block (L-27) list it as added and removed. C4 deltas lie at the entry of the function
     (`References` finds their lines) and C5 deltas at the first use of a value: neither names an instruction that
     changed."""
-    said: tuple[dict[int, str], ...] = ({}, {})
+    said: tuple[dict[int, list[str]], ...] = ({}, {})
     strings: tuple[set[str], ...] = (set(), set())
     partner = dict(anchors)
     paired = partner.keys(), set(partner.values())
@@ -422,8 +423,15 @@ def _listed(views: tuple[FnView, FnView], deltas: Iterable[Delta],
         for side, (view, index, text) in enumerate(zip(views, lines, (delta.old, delta.new), strict=True)):
             if index is not None and delta.channel == 'C2' and (together or index not in paired[side]):
                 plain = short(view.text(index)) + NOTE
-                said[side][index] = text[len(plain):] if text and text.startswith(plain) else said[side].get(index, '')
-    return said, strings
+                notes = said[side].setdefault(index, [])
+                if text and text.startswith(plain) and text[len(plain):] not in notes:
+                    notes.append(text[len(plain):])
+    return tuple({index: _joined(notes) for index, notes in lines.items()} for lines in said), strings
+
+
+def _joined(notes: list[str]) -> str:
+    more = f', and {len(notes) - 2} more' if len(notes) > 2 else ''
+    return ', '.join(notes[:2]) + more
 
 
 class _Marked:
