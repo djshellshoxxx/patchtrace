@@ -644,6 +644,53 @@ def test_other_indirect_tail_calls_keep_the_proof(tmp_path, load):
     assert cases(old) == [] and (r.facts.proof, r.facts.limits_hit) == ('UNCH/1', ())
 
 
+def choice(tmp_path, label: str, one, two, *, begin: int = TEXT, stamp: int = 0, loads: bool = True) -> Side:
+    """`return (x ? one : two)(y);`, for which the extractor lists both. Without `loads` the pointer is an
+    argument."""
+    load = [('lea_g', 'RAX', one), ('lea_g', 'RDX', two), ('test_rr', 'ECX', 'ECX'), ('cmov64', 'Z', 'RAX', 'RDX')]
+    body = [*(load if loads else [('mov_rr64', 'RAX', 'RCX')]), ('switch_jmp', 'RAX', (one, two)), *TAIL]
+    return Side(tmp_path, label, body, b'', begin=begin, stamp=stamp, others=READERS)
+
+
+CHOICES = {'functions': tuple(fn['rva'] for fn in READERS), 'labels': ('one', 'two')}
+
+
+@pytest.mark.parametrize(('between', 'begin', 'proof'), [
+    ('functions', TEXT, 'UNCH/1'), ('functions', TEXT + 0x40, 'COS-ADDR/1'),
+    ('labels', TEXT, 'UNCH/1'), ('labels', TEXT + 0x40, 'UNCH/1'),  # with the same distances
+])  # fmt: skip
+def test_a_choice_between_constants_has_no_table(tmp_path, between, begin, proof):
+    """The targets of the jump were known, and no table was found: the jump counted as one whose table was not
+    read, and equal code lost its proof."""
+    targets = CHOICES[between]
+    old, new = choice(tmp_path, 'old', *targets), choice(tmp_path, 'new', *targets, begin=begin, stamp=1)
+    r = compare(tmp_path, old, new)
+    assert (r.facts.proof, r.facts.limits_hit) == (proof, ())
+
+
+@pytest.mark.parametrize('targets', CHOICES.values(), ids=CHOICES)
+def test_another_choice_between_constants_is_seen_in_the_operands(tmp_path, targets):
+    r = compare(tmp_path, choice(tmp_path, 'old', *targets), choice(tmp_path, 'new', *targets[::-1], stamp=1))
+    assert r.facts.verdict == 'review' and r.facts.proof is None and r.facts.deltas
+
+
+def test_targets_that_the_code_does_not_load_are_not_compared(tmp_path):
+    """The pointer comes from somewhere else, so nothing in the function tells which target belongs to which
+    value."""
+    old, new = (
+        choice(tmp_path, f'side{stamp}', *CHOICES['functions'], stamp=stamp, loads=False) for stamp in (0, 1)
+    )
+    r = compare(tmp_path, old, new)
+    assert r.facts.proof is None and 'switch-not-compared' in r.facts.limits_hit
+
+
+def test_a_choice_that_takes_too_much_work_is_not_known(tmp_path, monkeypatch):
+    monkeypatch.setattr(switches, 'MAX_WORK', 0)
+    old, new = (choice(tmp_path, f'side{stamp}', *CHOICES['functions'], stamp=stamp) for stamp in (0, 1))
+    r = compare(tmp_path, old, new)
+    assert r.facts.proof is None and 'switch-not-compared' in r.facts.limits_hit
+
+
 def test_a_tail_call_to_an_import_is_no_switch(tmp_path):
     """`f(table[i])`: what is read by index in front of the jump is the argument, even if it looks like an
     address."""

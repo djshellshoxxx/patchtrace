@@ -415,7 +415,8 @@ def _blocks(record: FnRec, fid: int, rvas: list[int], l1_chunks, skipped, cases:
         mnemonics = [record.insns[k].mnem for k in indexes if not skipped[k]]
         successors: list = [[t, schema.EDGE_KIND_CODES[kind]] for t, kind in pairs]
         if i in cases:
-            successors.append({'tables': cases[i].tables, 'sure': cases[i].sure})
+            successors.append({'tables': cases[i].tables, 'sure': cases[i].sure}
+                              | ({'chosen': True} if cases[i].chosen else {}))
         succ_json = json.dumps(successors, separators=(',', ':'))
         tables.bb.append((fid, i, block.rva, block.length, block.n_insn, stream.value() if body else None,
                           multiset_key(mnemonics) if mnemonics else None, succ_json))

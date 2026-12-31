@@ -181,6 +181,16 @@ def parts_of_one_array(count: int, empty: int) -> Code:
     return [*insns, insn(1, 'RET', flow='TERMINATOR')], blocks, table + bytes(8)
 
 
+def choices(count: int) -> Code:
+    """`count` jumps, each to one of two blocks whose addresses the code has loaded."""
+    insns, blocks = [], []
+    for at in range(count):
+        targets = TEXT + 16 * (at // 2), TEXT + 16 * (at + 1 if at + 1 < count else at)
+        insns += [load(targets[0]), load(targets[1]), insn(2, 'JMP', register('RDX'), flow='COMPUTED_JUMP')]
+        blocks.append(Block(TEXT + 16 * at, 16, 3, tuple(sorted(set(targets))), ('switch',) * len(set(targets))))
+    return insns, blocks, b''
+
+
 SHAPES = {
     'far-loads': lambda size: far_loads(4000 * size),
     'plain-switches': lambda size: plain_switches(3000 * size),
@@ -193,6 +203,7 @@ SHAPES = {
     'tables-with-few-cases': lambda size: open_tables(30 * size, 2000),
     'empty-array': lambda size: one_empty_array(400 * size),
     'parts-behind-empty-entries': lambda size: parts_of_one_array(400 * size, 30),
+    'choices': lambda size: choices(4000 * size),
 }
 
 
