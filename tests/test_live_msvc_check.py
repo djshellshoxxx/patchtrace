@@ -1,0 +1,203 @@
+"""The live check with cl.exe (tools/live_msvc_check.py) without a compiler and without Ghidra: the expectation table
+against the sources, the judgement of the stored rows, the build plan and the options of the tool."""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'tools')]
+import live_msvc_check as tool  # noqa: E402
+
+from tools.unified import msvc_build, msvc_expect, msvc_record  # noqa: E402
+from tools.unified.msvc_expect import Function, Row  # noqa: E402
+
+MSVC = ROOT / 'tests' / 'fixtures' / 'unified' / 'msvc'
+
+
+# --- the expectation table --------------------------------------------------------------------------------------------
+
+def exported(source: str) -> list[str]:
+    """The functions that a source exports, from its text: `API type name(` or a macro with the name first."""
+    text = (MSVC / f'{source}_forms.h').read_text(encoding='utf-8')
+    macros = re.findall(r'^#define (\w+)\([^)]*\) \\\n +API ', text, re.MULTILINE)
+    names = re.findall(rf'^(?:API [\w ]*?|(?:{"|".join(macros)})\()(\w+)[(,]', text, re.MULTILINE)
+    return sorted(set(names) - {'name'})
+
+
+@pytest.mark.parametrize('source', ('c', 'cpp'))
+def test_the_table_names_every_exported_function(source):
+    table = [function for function in msvc_expect.load() if function.source == source]
+    assert sorted(function.name for function in table) == exported(source)
+    # the name says it too, so that a list of functions in a log can be read without the table
+    assert all(function.name.endswith('_' + function.expect) for function in table)
+    # a form without its unchanged function would not show whether the rule can tell the two apart
+    stems = {function.name.rpartition('_')[0] for function in table if function.expect == 'same'}
+    alone = {function.name for function in table if function.expect == 'changed'
+             and function.name.rpartition('_')[0] not in stems}
+    assert alone <= {f'{source}_grow_changed', 'seh_filter_kind_changed', 'sw_more_inside_changed',
+                     'sw_more_behind_changed', 'call_getter_changed'}
+
+
+@pytest.mark.parametrize('source', ('c', 'cpp'))
+def test_the_two_builds_differ_where_the_table_says(source):
+    """Every use of a form with PICK, NEW_CASE or NEW_BUILD belongs to a function marked `changed`."""
+    text = (MSVC / f'{source}_forms.h').read_text(encoding='utf-8')
+    marked = {name for name, rest in re.findall(r'^[A-Z_]+\((\w+_(?:same|changed))(.*)$', text, re.MULTILINE)
+              if 'PICK(' in rest or 'NEW_CASE(' in rest}
+    twice = [name for name in re.findall(r'^[A-Z_]+\((\w+)', text, re.MULTILINE)]
+    marked |= {name for name in twice if twice.count(name) == 2}            # one use for each build
+    changed = {function.name for function in msvc_expect.load()
+               if function.source == source and function.expect == 'changed'}
+    assert marked == changed - {f'{source}_grow_changed'}
+
+
+@pytest.mark.parametrize('change, reason', [
+    ({'expect': 'maybe'}, 'expect'), ({'name': 'x y'}, 'name'), ({'words': []}, 'words'), ({'more': 1}, 'more'),
+    ({'words': ['colour']}, 'colour'),
+])
+def test_a_table_with_a_mistake_is_refused(tmp_path, change, reason):
+    row = {'name': 'f_changed', 'source': 'c', 'expect': 'changed', 'change': 'x', 'words': ['eh']}
+    path = tmp_path / 'expected.json'
+    path.write_text(json.dumps({'contract': 'msvc-forms/1', 'words': '', 'functions': [row]}), encoding='utf-8')
+    assert msvc_expect.load(path) == [Function('f_changed', 'c', 'changed', 'x', ('eh',), False)]
+    path.write_text(json.dumps({'contract': 'msvc-forms/1', 'words': '', 'functions': [{**row, **change}]}),
+                    encoding='utf-8')
+    with pytest.raises(ValueError, match=reason):
+        msvc_expect.load(path)
+
+
+# --- the judgement ----------------------------------------------------------------------------------------------------
+
+SAME, CHANGED = Function('f_same', 'c', 'same'), Function('f_changed', 'c', 'changed', 'x', ('eh', 'uncovered'))
+PLACES = {'f_same': (0x1000, 0x1010), 'f_changed': (0x1100, 0x1120), 'c_grow_changed': (0x1200, 0x1200)}
+
+
+def row(old, new, verdict='unchanged', proof='UNCH-IR/1', classes=(), limits=(), decision='matched') -> Row:
+    return Row(() if old is None else (old,), () if new is None else (new,), decision, verdict, proof, tuple(classes), tuple(limits))
+
+
+@pytest.mark.parametrize('rows, state, reason', [
+    ([row(0x1000, 0x1010)], 'proved', ''),
+    ([row(0x1000, 0x1010, 'cosmetic', 'COS-IR/1')], 'proved', ''),
+    ([row(0x1000, 0x1010, 'unknown', None, ['cfg'], ['switch-not-compared'])], 'open', 'unknown cfg switch-not-compared'),
+    ([row(0x1000, 0x1120)], 'unpaired', ''),
+    ([row(0x1000, None, 'review', None), row(None, 0x1010, 'review', None)], 'unpaired', ''),
+    ([], 'unpaired', ''),
+])
+def test_an_unchanged_function(rows, state, reason):
+    outcome = msvc_expect.judge(SAME, PLACES, rows)
+    assert outcome.state == state and reason in outcome.text
+
+
+@pytest.mark.parametrize('rows, state', [
+    ([row(0x1100, 0x1120, 'material', None, ['eh'])], 'told'),
+    ([row(0x1100, 0x1120, 'review', None, [], ['uncovered-newer-3'])], 'told'),
+    ([row(0x1100, 0x1120, 'review', None, ['size-only'])], 'shown'),            # by another word than expected
+    ([row(0x1100, None, 'review', None), row(None, 0x1120, 'review', None)], 'unpaired'),
+    ([row(0x1100, 0x1120)], 'hidden'),
+    ([row(0x1100, 0x1120, 'cosmetic', None)], 'hidden'),
+    ([row(0x1100, 0x1120, 'review', 'COS-PSEUDO/1')], 'hidden'),                 # any proof
+    ([row(0x1100, 0x1110)], 'hidden'),                                          # with another function
+    ([row(0x1100, 0x1120, 'material', None, ['eh']), row(0x1080, 0x1120)], 'hidden'),
+    ([], 'lost'),                                                               # no row says anything
+])
+def test_a_changed_function(rows, state):
+    outcome = msvc_expect.judge(CHANGED, PLACES, rows)
+    assert outcome.state == state
+    assert outcome.wrong == (state in ('hidden', 'lost'))
+
+
+def test_a_function_that_the_map_does_not_name_is_wrong():
+    assert msvc_expect.judge(CHANGED, {}, []).state == 'no-place' and msvc_expect.judge(CHANGED, {}, []).wrong
+    assert msvc_expect.judge(SAME, {}, []).wrong
+
+
+def test_the_floor_is_half_of_the_unchanged_functions():
+    """A comparison that proves nothing has no wrong proof either."""
+    proved = msvc_expect.judge(SAME, PLACES, [row(0x1000, 0x1010)])
+    bare = msvc_expect.judge(SAME, PLACES, [row(0x1000, 0x1010, 'unknown', None)])
+    assert msvc_expect.enough([proved, bare]) and not msvc_expect.enough([proved, bare, bare])
+    assert not msvc_expect.enough([])
+
+
+# --- the build --------------------------------------------------------------------------------------------------------
+
+def test_the_variants_cover_the_matrix():
+    options = {variant.name: ' '.join((*variant.cl, *variant.link)) for variant in msvc_build.VARIANTS}
+    for source, wanted in (('c', ('/O2', '/O1', '/guard:cf', '/INCREMENTAL', '/jumptablerdata')),
+                           ('cpp', ('/O2', '/O1', '/EHsc', '/EHa', '/d2FH4-', '/guard:cf'))):
+        texts = [options[variant.name] for variant in msvc_build.VARIANTS if variant.source == source]
+        assert all(any(option in text.split() for text in texts) for option in wanted), source
+    assert any('/d2FH4-' not in text for name, text in options.items() if name.startswith('cpp'))
+
+
+def test_cl_gets_a_listing_a_map_and_no_program_database():
+    for variant in msvc_build.VARIANTS:
+        command = msvc_build.cl_command(variant, 'old', variant.name + '_old')
+        assert command[0] == 'cl' and '/FAcs' in command and '/GS' in command and f'/MAP:{variant.name}_old.map' in command
+        assert not any(word.lower().startswith(('/zi', '/z7', '/debug', '/pdb')) for word in command)
+        # two builds of one source must differ in the source alone
+        other = msvc_build.cl_command(variant, 'new', variant.name + '_new')
+        assert [word.replace('_new', '_old') for word in other] == command
+
+
+@pytest.mark.skipif(shutil.which('clang') is None or shutil.which('lld-link') is None
+                    or shutil.which('llvm-dlltool') is None, reason='needs clang, lld-link and llvm-dlltool')
+def test_clang_builds_pairs_with_readable_listings(tmp_path):
+    from tools.unified import msvc_listing
+    document = msvc_build.build('clang', tmp_path)
+    tables = {function.name for function in msvc_expect.load() if function.table}
+    for pair in document['pairs']:
+        for side in msvc_build.SIDES:
+            stem = tmp_path / f'{pair["name"]}_{side}'
+            symbols = msvc_listing.read_map(Path(f'{stem}.map').read_text(encoding='utf-8'))
+            found = msvc_listing.read_listing(Path(f'{stem}.lst').read_text(encoding='utf-8')).resolve(symbols)
+            assert found.unread == ()
+            names = {name for name, rva in symbols.items() if rva in found.tables}
+            assert names & tables, pair
+
+
+# --- the tool ---------------------------------------------------------------------------------------------------------
+
+def test_the_tool_turns_a_block_back_into_files(tmp_path, capsys):
+    log = tmp_path / 'job.log'
+    log.write_text('PASS x\n' + msvc_record.pack('c-o2', {'c-o2.json': '{}\n'}), encoding='utf-8')
+    assert tool.main(['--unpack', str(log), '--out', str(tmp_path / 'files')]) == 0
+    assert (tmp_path / 'files' / 'c-o2.json').read_text(encoding='utf-8') == '{}\n'
+    assert 'c-o2.json' in capsys.readouterr().out
+    log.write_text('PASS x\n', encoding='utf-8')
+    assert tool.main(['--unpack', str(log), '--out', str(tmp_path / 'more')]) == 1
+    assert not (tmp_path / 'more').exists()
+
+
+def test_a_listing_without_tables_fails():
+    """The truth comes from a text in a form that cannot be tested here."""
+    from live_unified_check import Checks
+
+    from tools.unified.msvc_listing import Table, Tables
+    lines: list[str] = []
+    for truth, ok in ((Tables({}, ()), False), (Tables({}, ('f: no place is known',)), False),
+                      (Tables({0x1000: (Table(None, (1,), (1,), None),)}, ('nothing reads x',)), False),
+                      (Tables({0x1000: (Table(None, (1,), (1,), None),)}, ()), True)):
+        checks = Checks(lines.append)
+        tool.check_listing(checks, 'c-o2 old', truth)
+        assert bool(checks.failures) != ok
+
+
+def test_the_results_of_two_systems():
+    from live_unified_check import Checks
+
+    def results(digest: str, state: str) -> dict:
+        side = {'artifact_sha256': 'a' * 64, 'content_digest': digest}
+        return {'os': 'Windows', 'pairs': {'c-o2': {'sides': {'older': side, 'newer': side}, 'rows': {'f_same': state}}}}
+    for other, ok in ((results('d' * 64, 'proved'), True), (results('e' * 64, 'proved'), False),
+                      (results('d' * 64, 'open'), False), ({'os': 'Windows', 'pairs': {}}, False)):
+        checks = Checks(lambda _line: None)
+        tool.check_other(checks, results('d' * 64, 'proved'), other)
+        assert bool(checks.failures) != ok

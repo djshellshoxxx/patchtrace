@@ -26,7 +26,7 @@ HELPER void release(int value) { g_log[value & 15] = g_state; g_state--; }
 HELPER void discard(int value) { g_log[(value + 1) & 15] = value; g_state -= 2; }
 
 /* The code that grows. Everything behind it moves. */
-API int c_grow(int value) {
+API int c_grow_changed(int value) {
     int sum = touch(value);
     sum += stir(value + 1);
 #if NEW_BUILD
@@ -380,7 +380,7 @@ handler_t volatile g_handler = tail_a;
 API int call_pointer_same(int value) { return g_handler(value + 0x351) - 1; }
 
 /* Every helper is there in both builds, whoever calls it. */
-API unsigned long c_keep(int value) {
+API unsigned long c_keep_same(int value) {
     release(value);
     discard(value + 1);
     return wrap_tick() + wrap_thread() * 3 + wrap_process() * 5 + get_red() + get_green() + get_blue() + get_gray()

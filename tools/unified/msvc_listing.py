@@ -255,3 +255,20 @@ def judge(stored: Iterable[Stored], truth: Sequence[Table]) -> list[Finding]:
         finding.state == 'complete' for finding in found))
     return found + [Finding('missing', f'no jump has the table of {len(table.cases)} cases')
                     for table in left[max(spare, 0):]]
+
+
+def text_of(text: str, name: str) -> list[str]:
+    """The lines of a listing about one function without places and bytes: its code and the tables that carry its name."""
+    found, block, wanted = [], [], False
+    for line in [*text.splitlines(), '_TEXT ENDS']:
+        begins = re.match(r'^\S+\s+SEGMENT\b', line) or line.lstrip().startswith('.section')
+        if begins or re.match(r'^\S+\s+ENDS\b', line):
+            found += block if wanted else []
+            block, wanted = [], False
+            continue
+        code = _CODE.match(line)
+        line = (code[3] or '' if code else line).split(';')[0].split(' # ')[0].strip()
+        if line and not _MORE.match('\t' + line):
+            block.append(line)
+            wanted = wanted or re.search(rf'(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])', line) is not None
+    return found

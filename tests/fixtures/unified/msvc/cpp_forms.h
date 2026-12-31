@@ -41,7 +41,7 @@ struct OtherGuard {
 };
 
 // The code that grows. Everything behind it moves.
-API int cpp_grow(int value) {
+API int cpp_grow_changed(int value) {
     int sum = touch(value);
     sum += stir(value + 1);
 #if NEW_BUILD
@@ -74,7 +74,7 @@ CATCH_TYPE(cpp_type_changed, 0x402, PICK(ErrSize, ErrType))
 TRY_RANGE(cpp_range_same, 0x411, seen = risky(value), (void)0)
 TRY_RANGE(cpp_range_changed, 0x412, PICK(seen = risky(value), (void)0), PICK((void)0, seen = risky(value)))
 
-// Two blocks, one in the other. The handler of int belongs to the inner or to the outer one.
+// Two blocks, one in the other. ErrSize is caught by the inner or by the outer one.
 #define TRY_STATE(name, number, inner, outer) \
     API int name(int value) { \
         int seen = 0; \
@@ -200,7 +200,7 @@ NO_THROW(cpp_noexcept_same, 0x4b1, noexcept)
 NO_THROW(cpp_noexcept_changed, 0x4b2, PICK(NOTHING, noexcept))
 
 // Both guards are there in both builds, whoever uses them.
-API int cpp_keep(int value) {
+API int cpp_keep_same(int value) {
     Guard first(value);
     OtherGuard second(value + 1);
     try { return risky(value); } catch (const ErrType &) { return 1; } catch (int) { return 2; }
