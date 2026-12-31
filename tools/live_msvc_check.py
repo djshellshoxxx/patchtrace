@@ -58,7 +58,7 @@ from tools.unified.msvc_listing import Stored, Tables  # noqa: E402
 
 SIDES = {'old': 'older', 'new': 'newer'}
 HEAP_MB = 3000
-SECONDS_PER_DLL = 300
+SECONDS_PER_DLL = 90            # 5 to 10 here, and 30 for the first one; a JVM that hangs must not use up the job
 MAX_BLOCK = 150_000             # characters of the text that --record prints
 MAX_EXAMPLE = 120               # lines of a listing that the parser did not understand
 

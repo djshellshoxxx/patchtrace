@@ -63,6 +63,8 @@ def test_another_imported_handler_is_a_change(tmp_path):
     through(IAT + 0x100),                                                       # a slot of no import
     b'\x90' * 4 + through(IAT, at=HANDLER + 4),                                 # code in front of the jump
     b'\xeb\xfe',
+    jump(-0x7000), through(-0x7000), jump(0x7fffff00),                          # places outside the image
+    b'\xe9\x00', b'\xff',                                                       # cut off
     jump(HANDLER),                                                              # a circle
     b''.join(jump(HANDLER + 5 * n + 5, HANDLER + 5 * n) for n in range(40)) + through(IAT, at=HANDLER + 200),
 ])
