@@ -7,13 +7,19 @@ usage: python tools/live_msvc_check.py --build DIR --ghidra-dir DIR --out DIR [-
 DIR is what tools/unified/msvc_build.py wrote: pairs of DLLs with the map file and the listing of the compiler. All of
 them are extracted by the product's extractor in one Ghidra JVM, ingested and compared. Each check prints PASS or
 FAIL, any FAIL exits 1; INFO lines never do. The results go to OUT/live-msvc-<os>.json.
-  M1  the listing of the compiler could be read, and its jump tables are the ones in the DLL
-  M2  every jump table that ingest calls complete is a table of the listing, and so are the entries that it calls
-      certain (SPEC-31 03 s12.10); a table that was not read is an INFO line
-  M3  no function in which something changed (tests/fixtures/unified/msvc/expected.json) has a proof or is shown as
-      unchanged; when the change is told by another word than the expected ones, an INFO line says so
-  M4  at least a quarter of the functions that only moved have a proof; an INFO line for each one that has none
+  M1  the listing of the compiler could be read: its jump tables are the ones in the DLL, and it shows the filters,
+      handlers and cleanups that hold a change
+  M2  every jump table that ingest calls complete is the one that this jump reads by the listing, and so are the
+      entries that it calls certain (SPEC-31 03 s12.10); half of the tables of a DLL are read in full, and an INFO
+      line names each other one
+  M3  no function in which something changed (tests/fixtures/unified/msvc/expected.json), and no filter, handler or
+      cleanup with other code, has a proof or is shown as unchanged, and no such row joins two different functions;
+      when the change is told by another word than the expected ones, an INFO line says so
+  M4  at least a quarter of the functions that only moved have a proof, in C one with a jump table among them; an INFO
+      line for each one that has none
   M5  (with --other-results, the results of the other system for the SAME DLLs) equal content digests and rows
+  M6  (with --record) the record of the pair gives the same content again
+  M7  the image has the form for which the pair was built (tools/unified/msvc_image.py)
 With --record the extractor records and the parsed PE tables of one pair are printed between two marks as text. --unpack
 turns such a text back into files, so that the pair can become a fixture although only the log of the job is there."""
 from __future__ import annotations
@@ -52,8 +58,8 @@ from patchtrace.unified.ir.pe_tables import read_pe_tables  # noqa: E402
 from patchtrace.unified.ir.reader import IrReader  # noqa: E402
 from patchtrace.unified.limits import DEFAULT_LIMITS  # noqa: E402
 from patchtrace.unified.sources import GhidriffRun, RawGhidriff, SourceInputs  # noqa: E402
-from tools.unified import msvc_expect, msvc_listing, msvc_record  # noqa: E402
-from tools.unified.msvc_expect import Function, Outcome, Row  # noqa: E402
+from tools.unified import msvc_expect, msvc_image, msvc_listing, msvc_record  # noqa: E402
+from tools.unified.msvc_expect import Code, Function, Outcome, Row  # noqa: E402
 from tools.unified.msvc_listing import Stored, Tables  # noqa: E402
 
 SIDES = {'old': 'older', 'new': 'newer'}
@@ -86,10 +92,13 @@ class Dll:
         self.work = work / stem.name
         self.reader = VerifiedArtifactReader.open_path(self.path)
         self.pe = read_pe_tables(self.reader)
+        read = self.pe.prefix_loader            # without the recorder: the record holds what ingest reads
         self.recorder = msvc_record.Recorder(self.pe)
         listing = msvc_listing.read_listing(self.listing)
-        self.symbols = listing.settled(self.symbols, self.pe.prefix_loader)
+        self.symbols = listing.settled(self.symbols, read)
         self.truth = listing.resolve(self.symbols)
+        self.code = Code(self.symbols, listing.code())
+        self.image = msvc_image.Image(read, self.pe.sections, self.pe.import_slots(), self.pe.primaries, self.symbols)
         self.ir: IrReader | None = None
 
     def request(self) -> Path:
@@ -121,9 +130,12 @@ class Dll:
             for block in blocks:
                 if block.tables is None or block.chosen:
                     continue
+                # the jump is the last instruction of its block
+                jump = max(each.rva for each in self.ir.instructions(fid)
+                           if block.rva <= each.rva < block.rva + block.size)
                 cases = (tuple(None if case is None else blocks[case].rva if case >= 0 else -case for case in table)
                          for table in block.tables)
-                found.setdefault(rva, []).append(Stored(block.rva, tuple(zip(cases, block.sure, strict=True))))
+                found.setdefault(rva, []).append(Stored(block.rva, tuple(zip(cases, block.sure, strict=True)), jump))
         return found
 
     def close(self) -> None:
@@ -181,14 +193,21 @@ def check_listing(checks: Checks, label: str, truth: Tables, listing: str, examp
 
 
 def check_places(checks: Checks, dll: Dll) -> None:
-    """The entries that the listing gives are in the DLL, so the RVAs were put together correctly. clang does not say
-    where its tables are."""
-    placed = [table for tables in dll.truth.tables.values() for table in tables if table.at is not None]
-    wrong = [f'{table.at:#x}' for table in placed if dll.pe.prefix_loader(table.at, 4 * len(table.places))
-             != b''.join(place.to_bytes(4, 'little') for place in table.places)]
-    if placed:
-        checks.check(f'M1 {dll.label}: {len(placed)} tables of the listing are in the DLL at their place', not wrong,
-                     'other bytes at ' + ', '.join(wrong))
+    """The entries that the listing gives are in the DLL, so the RVAs were put together correctly."""
+    tables = [(rva, table) for rva, found in dll.truth.tables.items() for table in found]
+    names = {rva: name for name, rva in dll.symbols.items()}
+    lost = [f'{names.get(rva, hex(rva))}: {len(table.places)} entries' for rva, table in tables
+            if dll.image.find(table) is None]
+    checks.check(f'M1 {dll.label}: {len(tables) - len(lost)} of {len(tables)} tables of the listing are in the DLL',
+                 not lost, '; '.join(lost))
+
+
+def check_forms(checks: Checks, pair: Mapping, functions: Sequence[Function], dll: Dll) -> None:
+    tables = [table for found in dll.truth.tables.values() for table in found]
+    for form in pair['forms']:
+        ok, text = msvc_image.form_of(form, dll.image, tables, [function.name for function in functions])
+        checks.check(f'M7 {dll.label}: the image has the form {form} ({text})', ok,
+                     f'this pair says nothing about {pair["options"]}')
 
 
 def check_tables(checks: Checks, dll: Dll) -> dict[str, int]:
@@ -208,6 +227,13 @@ def check_tables(checks: Checks, dll: Dll) -> dict[str, int]:
     checks.check(f'M2 {dll.label}: no stored table contradicts the listing ('
                  + ', '.join(f'{number} {state}' for state, number in sorted(count.items())) + ')',
                  not wrong, ' | '.join(wrong))
+    # Reading them is the purpose of the check, and a table that is not read is never wrong. The DLLs of clang have 22 of
+    # 24, 20 of 22 and 3 of 3; the two that are missing have no comparison in front of the jump. The sources have some
+    # ten forms of `switch`, one or two functions each. So half allows that a few forms of a compiler are not
+    # understood, and fails when it is the common one.
+    total = sum(map(len, dll.truth.tables.values()))
+    checks.check(f'M2 {dll.label}: {count["complete"]} of {total} jump tables are read in full',
+                 0 < total <= 2 * count['complete'], 'fewer than half')
     return dict(count)
 
 
@@ -219,8 +245,16 @@ def check_rows(checks: Checks, pair: str, functions: Sequence[Function], old: Dl
     wrong = [outcome for outcome in outcomes if outcome.wrong]
     changed = [outcome for outcome in outcomes if outcome.function.expect == 'changed']
     same = [outcome for outcome in outcomes if outcome.function.expect == 'same']
-    checks.check(f'M3 {pair}: none of {len(changed)} changed functions is hidden', not wrong,
-                 '; '.join(f'{outcome.function.name}: {outcome.state}, {outcome.text}' for outcome in wrong))
+    parts = check_parts(checks, pair, functions, old, new, rows)
+    joined = msvc_expect.joined([function.name for function in functions], old.code, new.code, rows)
+    checks.check(f'M3 {pair}: none of {_count(len(changed), "changed function")} and '
+                 f'{_count(parts, "changed handler")} is hidden, and no proof joins two functions',
+                 not wrong and not any(each.wrong for each in joined),
+                 '; '.join([f'{outcome.function.name}: {outcome.state}, {outcome.text}' for outcome in wrong]
+                           + [each.text for each in joined if each.wrong]))
+    for each in joined:
+        if not each.wrong:
+            checks.info(f'M3 {pair}: a proof joins two functions with the same code', each.text)
     for outcome in wrong:
         # The compiler may have made the same code of both. Only the listing can show that to the reader of a log.
         texts = [msvc_listing.text_of(dll.listing, outcome.function.name) for dll in (old, new)]
@@ -238,13 +272,44 @@ def check_rows(checks: Checks, pair: str, functions: Sequence[Function], old: Dl
     proved = [outcome for outcome in moved if outcome.state == 'proved']
     checks.check(f'M4 {pair}: {len(proved)} of {len(moved)} unchanged functions that moved have a proof',
                  msvc_expect.enough(moved), 'fewer than a quarter')
+    if any(function.source == 'c' and function.table for function in functions):
+        checks.check(f'M4 {pair}: an unchanged function with a jump table has a proof',
+                     msvc_expect.has_switch_proof(moved), 'without one, M3 says nothing about the tables')
     for outcome in same:
         if outcome.state != 'proved':
             checks.info(f'M4 {pair}: {outcome.function.name} is {outcome.state}', outcome.text)
     return outcomes
 
 
-def check_other(checks: Checks, own: Mapping, other: Mapping) -> None:
+def check_parts(checks: Checks, pair: str, functions: Sequence[Function], old: Dll, new: Dll,
+                rows: Sequence[Row]) -> int:
+    """How many filters, handlers and cleanups have code that the other build does not have. In some forms they hold the
+    only change, so a listing without them has names that the parser does not know."""
+    found = msvc_expect.changed_parts(old.code, new.code)
+    sides = {'old': (old.symbols, [row.older for row in rows]), 'new': (new.symbols, [row.newer for row in rows])}
+    parts = [(side, name) for owner in found.values() for side, name in owner]
+    count = len({name for _side, name in parts})
+    lost = [f'{side} {name}' for side, name in parts if name not in sides[side][0]]
+    bare = [function.name for function in functions if function.part and function.name not in found]
+    if any(function.part for function in functions):
+        checks.check(f'M1 {pair}: the listings show the code of {_count(count, "changed handler")}',
+                     not bare and not lost,
+                     f'none for {" ".join(bare) or "-"}; not in the map: {" ".join(lost) or "-"}')
+    without = [f'{side} {name}' for side, name in parts
+               if not any(sides[side][0].get(name) in rvas for rvas in sides[side][1])]
+    if without:
+        checks.info(f'M3 {pair}: no row has these changed handlers', ' '.join(without))
+    return count
+
+
+def _count(number: int, what: str) -> str:
+    return f'{number} {what}{"" if number == 1 else "s"}'
+
+
+def check_other(checks: Checks, own: Mapping, path: Path) -> None:
+    if not checks.check('M5 there are results of the other system', path.is_file(), f'no {path.name}'):
+        return
+    other = json.loads(path.read_text(encoding='utf-8'))
     for name, pair in own['pairs'].items():
         theirs = other.get('pairs', {}).get(name, {})
         problems = compare_with_other(pair, {**theirs, 'os': other.get('os')})
@@ -318,6 +383,7 @@ def check_pair(checks: Checks, pair: Mapping, functions: Sequence[Function], old
                    and not dll.truth.tables.get(dll.symbols.get(function.name, -1))]
         check_listing(checks, dll.label, dll.truth, dll.listing, (without or [own[0].name])[0])
         check_places(checks, dll)
+        check_forms(checks, pair, own, dll)
         dll.ingest()
         manifest = dll.ir.manifest
         if manifest.limits_hit or manifest.warnings:
@@ -367,7 +433,7 @@ def run(args: argparse.Namespace, checks: Checks, work: Path) -> dict:
                         ' '.join(sorted(never)))
         print_table(outcomes)
         if args.other_results:
-            check_other(checks, results, json.loads(args.other_results.read_text(encoding='utf-8')))
+            check_other(checks, results, args.other_results)
         return results
     finally:
         for dll in dlls:

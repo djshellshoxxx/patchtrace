@@ -249,6 +249,57 @@ def test_the_tool_turns_a_block_back_into_files(tmp_path, capsys):
     assert not (tmp_path / 'more').exists()
 
 
+def dll(code: msvc_expect.Code, **more):
+    from types import SimpleNamespace
+    return SimpleNamespace(symbols=code.places, code=code, listing='', **more)
+
+
+def checked(call) -> tuple[list[str], list[str]]:
+    """(the failed checks, all lines)"""
+    from live_unified_check import Checks
+    lines: list[str] = []
+    checks = Checks(lines.append)
+    call(checks)
+    return checks.failures, lines
+
+
+GOOD = [row(0x1000, 0x1040), row(0x1100, 0x1140, 'review', None, ['eh']), row(0x3000, 0x3040, 'review', None),
+        row(None, 0x3440, 'review', None)]
+
+
+@pytest.mark.parametrize('rows, failed', [
+    (GOOD, []),
+    ([row(0x1000, 0x1140), *GOOD[1:]], ['M3', 'M4']),       # the proof of an unchanged function with another one
+    ([*GOOD[:2], row(0x3000, 0x3040), GOOD[3]], ['M3']),    # the proof of the handler that holds the only change
+    ([row(0x2000, 0x2140), *GOOD], ['M3']),                 # the proof of one helper with another one
+    ([GOOD[0], row(0x1100, 0x1140), *GOOD[2:]], ['M3']),
+])
+def test_the_check_of_the_rows(rows, failed):
+    functions = [SAME, CHANGED._replace(part=True)]
+    failures, lines = checked(lambda checks: tool.check_rows(checks, 'c-o2', functions, dll(OLD), dll(NEW), rows))
+    assert [text[:2] for text in failures] == failed
+    assert any('1 changed function' in line and '2 changed handlers' in line for line in lines), lines
+
+
+def test_a_changed_handler_that_the_listing_does_not_show_fails():
+    """Otherwise a form of the names that the parser does not know would leave these handlers without a check."""
+    functions = [SAME, CHANGED._replace(part=True)]
+    plain = msvc_expect.Code(OLD.places, {**OLD.texts, 'f_changed$fin$0': ('54',)})
+    moved = msvc_expect.Code({name: rva + 0x40 for name, rva in OLD.places.items()}, plain.texts)
+    failures, _lines = checked(lambda checks: tool.check_rows(checks, 'c-o2', functions, dll(plain), dll(moved), GOOD))
+    assert [text[:2] for text in failures] == ['M1'] and 'f_changed' in failures[0]
+    # one that the map does not name cannot have a row
+    lost = NEW._replace(places={name: rva for name, rva in NEW.places.items() if '$' not in name})
+    failures, _lines = checked(lambda checks: tool.check_rows(checks, 'c-o2', functions, dll(OLD), dll(lost), GOOD))
+    assert 'M1' in [text[:2] for text in failures]
+
+
+def test_a_changed_handler_without_a_row_is_told():
+    functions = [SAME, CHANGED._replace(part=True)]
+    failures, lines = checked(lambda checks: tool.check_rows(checks, 'c-o2', functions, dll(OLD), dll(NEW), GOOD[:2]))
+    assert not failures and any('no row' in line and 'f_changed$filt$0' in line for line in lines)
+
+
 def test_a_listing_without_tables_fails():
     """The truth comes from a text in a form that cannot be tested here."""
     from live_unified_check import Checks
@@ -266,34 +317,91 @@ def test_a_listing_without_tables_fails():
         assert ('  00000\tff e1\t jmp\t rcx' in '\n'.join(lines)) != ok
 
 
-def test_the_floor_counts_only_functions_that_moved():
-    """A function that stayed where it was says nothing about code that moved."""
+@pytest.mark.parametrize('states, ok', [
+    (['complete'] * 22 + ['not-read'] * 2, True), (['complete'] * 3, True),
+    (['complete'] * 12 + ['not-read'] * 12, True),
+    (['complete'] * 11 + ['not-read'] * 13, False), (['not-read'] * 24, False), (['open'] * 24, False),
+])
+def test_half_of_the_tables_are_read(states, ok):
+    """No stored table is wrong where none is read, so the check of the tables needs a floor of its own."""
     from types import SimpleNamespace
 
+    from tools.unified.msvc_listing import Stored, Table, Tables
+    table, stored = Table(None, (1, 2), (1, 2), None), {'complete': ((1, 2), None), 'open': ((1, 2), 1)}
+    given = SimpleNamespace(label='c-o2 old', symbols={}, listing='', truth=Tables(
+        {0x1000 + at: (table,) for at in range(len(states))}, ()), stored=lambda: {
+            0x1000 + at: [Stored(0x1000 + at, (stored[state],) if state in stored else ())]
+            for at, state in enumerate(states)})
+    failures, lines = checked(lambda checks: tool.check_tables(checks, given))
+    assert bool(failures) != ok
+    assert any(f'{states.count("complete")} of {len(states)} jump tables are read in full' in line for line in lines)
+
+
+@pytest.mark.parametrize('source, proved, failed', [
+    ('c', ('a', 'b'), False), ('c', ('b', 'c'), True), ('cpp', ('b', 'c'), False)])
+def test_a_function_with_a_table_has_a_proof(source, proved, failed):
+    functions = [Function(name, source, 'same', table=name == 'a') for name in 'abc']
+    old = msvc_expect.Code({name: 0x1000 + 16 * at for at, name in enumerate('abc')}, {})
+    new = old._replace(places={name: rva + 0x100 for name, rva in old.places.items()})
+    rows = [row(old.places[name], new.places[name], *(() if name in proved else ('review', None))) for name in 'abc']
+    failures, _lines = checked(lambda checks: tool.check_rows(checks, 'x', functions, dll(old), dll(new), rows))
+    assert [('jump table' in text) for text in failures] == [True] * failed
+
+
+def test_the_tables_of_the_listing_are_looked_for_in_the_dll():
+    from types import SimpleNamespace
+
+    from tools.unified.msvc_listing import Table, Tables
+    truth = Tables({0x1000: (Table(0x1080, (1,), (1,), None), Table(None, (2,), (2,), None))}, ())
+    for places, ok in (({1: 0x1080, 2: 0x3000}, True), ({1: 0x1080}, False)):
+        image = SimpleNamespace(find=lambda table, places=places: places.get(table.cases[0]))
+        given = SimpleNamespace(label='c-o2 old', symbols={'sw_x': 0x1000}, truth=truth, image=image)
+        failures, _lines = checked(lambda checks, given=given: tool.check_places(checks, given))
+        assert bool(failures) != ok and (ok or 'sw_x' in failures[0])
+
+
+def test_a_pair_without_its_form_fails():
+    """A copy of another pair, under the name of this one."""
+    from types import SimpleNamespace
+
+    from tools.unified.msvc_image import Image
+    from tools.unified.msvc_listing import Tables
+    empty = Image(lambda _rva, _length: b'', (), {}, {}, {})
+    given = SimpleNamespace(label='c-o1-cfg old', truth=Tables({}, ()), image=empty)
+    pair = {'forms': ['tables-in-code', 'guard-calls'], 'options': '/O1 /guard:cf'}
+    failures, _lines = checked(lambda checks: tool.check_forms(checks, pair, [SAME], given))
+    assert [text[:2] for text in failures] == ['M7', 'M7'] and all('/O1 /guard:cf' in text for text in failures)
+
+
+def test_the_floor_counts_only_functions_that_moved():
+    """A function that stayed where it was says nothing about code that moved."""
     from live_unified_check import Checks
     functions = [Function(name, 'c', 'same', '', (), False) for name in 'abcde']
-    dll = SimpleNamespace(symbols={name: 0x1000 + 16 * at for at, name in enumerate('abcde')}, listing='')
-    moved = SimpleNamespace(symbols={**{name: rva + 0x100 for name, rva in dll.symbols.items()}, 'a': 0x1000}, listing='')
+    code = msvc_expect.Code({name: 0x1000 + 16 * at for at, name in enumerate('abcde')}, {})
+    still = dll(code)
+    moved = dll(code._replace(places={**{name: rva + 0x100 for name, rva in code.places.items()}, 'a': 0x1000}))
     lines: list[str] = []
     for proved, ok in (('b', True), ('a', False)):
         checks = Checks(lines.append)
-        rows = [row(dll.symbols[name], moved.symbols[name], *(() if name == proved else ('review', None)))
+        rows = [row(still.symbols[name], moved.symbols[name], *(() if name == proved else ('review', None)))
                 for name in 'abcde']
-        outcomes = tool.check_rows(checks, 'c-o2', functions, dll, moved, rows)
+        outcomes = tool.check_rows(checks, 'c-o2', functions, still, moved, rows)
         assert len(outcomes) == 5 and bool(checks.failures) != ok
         assert any('did not move' in line and line.rstrip().endswith(' a') for line in lines)
 
 
-def test_the_results_of_two_systems():
+def test_the_results_of_two_systems(tmp_path):
     from live_unified_check import Checks
 
     def results(digest: str, state: str) -> dict:
         side = {'artifact_sha256': 'a' * 64, 'content_digest': digest}
         return {'os': 'Windows', 'pairs': {'c-o2': {'sides': {'older': side, 'newer': side}, 'rows': {'f_same': state}}}}
+    path = tmp_path / 'other.json'
     for other, ok in ((results('d' * 64, 'proved'), True), (results('e' * 64, 'proved'), False),
                       (results('d' * 64, 'open'), False), ({'os': 'Windows', 'pairs': {}}, False)):
         checks = Checks(lambda _line: None)
-        tool.check_other(checks, results('d' * 64, 'proved'), other)
+        path.write_text(json.dumps(other), encoding='utf-8')
+        tool.check_other(checks, results('d' * 64, 'proved'), path)
         assert bool(checks.failures) != ok
 
 
