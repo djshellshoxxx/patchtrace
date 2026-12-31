@@ -78,7 +78,7 @@ Generated IR at 10k / 60k / 250k functions with realistic degree distributions (
 | Workflow | Runs | Counts as |
 |---|---|---|
 | `qa-windows.yml` (existing; Linux + Windows) | all unit tests, ruff, schema drift, frozen smoke incl. `unified --help` and `unified _worker --self-check` | automated evidence |
-| `live-unified.yml` (new, dispatch + path filter) | extraction on the CI fixture DLL pair with Ghidra 12.0.4 (Windows + Linux), determinism across OSes, parity vs Ghidriff | live evidence (qa.md table) |
+| `live-unified.yml` (new, dispatch + path filter) | extraction on the CI fixture DLL pair with Ghidra 12.0.4 (Windows + Linux), determinism across OSes, parity vs Ghidriff; since 2026-12-31 also jump tables, exception tables and proofs on pairs that cl.exe builds, against its own listings (03 s12.7) | live evidence (qa.md table) |
 | `unified-corpus.yml` (new, dispatch/nightly) | Tier R builds, A/A, planted mutations, G-U1..G-U7 report | corpus evidence (report SHA in qa.md) |
 | `unified-live-gates.yml` (dispatch only, advisory) | the whole pipeline on Tier R, A/A and every mutant class on Linux and Windows over the same image bytes, bench and G-U8 tests of both systems, then `gates_u --inputs` | live evidence: `gate-report/1` SHA and run URL in qa.md |
 | `live-bindiff.yml` (existing) | adds MD dumps for G-U3 when a pinned BinDiff is provisioned | blocked until the pin exists (qa.md) |
