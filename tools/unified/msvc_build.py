@@ -28,26 +28,36 @@ IMPORTS = {'kernel32': ('kernel32.dll', ('GetTickCount', 'GetCurrentThreadId', '
 
 class Variant(NamedTuple):
     """One pair. The options are chosen so that every form of the tables occurs; `clang` is None when it has no such
-    form."""
+    form. `forms` are the ones for which the pair exists: the checker asks the image for them (`msvc_image.form_of`),
+    because a compiler or a linker that does not take an option goes on without it. clang makes other forms."""
     name: str
     source: str                     # c | cpp
     cl: tuple[str, ...]
+    forms: tuple[str, ...]
     link: tuple[str, ...] = ()
-    clang: tuple[str, ...] | None = ()
+    clang: tuple[str, ...] | None = None
+    clang_forms: tuple[str, ...] = ()
 
 
+# /EHs and not /EHsc for C++. Every form is an extern "C" function, so that the map and the listing have a short name,
+# and c in /EHsc says that such a function never throws. The forms do throw, so cl could leave out their cleanups.
 VARIANTS = (
-    Variant('c-o2', 'c', ('/O2',), clang=('-O2',)),
+    Variant('c-o2', 'c', ('/O2',), ('tables-in-code',), clang=('-O2',), clang_forms=('tables-in-data',)),
     # /guard:cf turns the calls through pointers into calls through a dispatch slot
-    Variant('c-o1-cfg', 'c', ('/O1', '/guard:cf'), ('/guard:cf',), ('-Oz', '-Xclang', '-cfguard')),
+    Variant('c-o1-cfg', 'c', ('/O1', '/guard:cf'), ('tables-in-code', 'guard-calls'), ('/guard:cf',),
+            ('-Oz', '-Xclang', '-cfguard'), ('tables-in-data', 'guard-calls')),
     # The tables lie in .rdata instead of behind the code. A cl that does not know the option warns and goes on.
-    Variant('c-o2-rdata', 'c', ('/O2', '/guard:cf', '/jumptablerdata'), ('/guard:cf',), None),
+    Variant('c-o2-rdata', 'c', ('/O2', '/guard:cf', '/jumptablerdata'), ('tables-in-data', 'guard-calls'),
+            ('/guard:cf',)),
     # Every call goes through a jump of the incremental link table.
-    Variant('c-o2-ilt', 'c', ('/O2',), ('/INCREMENTAL',), None),
-    Variant('cpp-o2-fh4', 'cpp', ('/O2', '/EHsc', '/d2FH4'), clang=None),
-    Variant('cpp-o2-fh3', 'cpp', ('/O2', '/EHsc', '/d2FH4-'), clang=('-O2', '-fexceptions', '-fcxx-exceptions')),
-    Variant('cpp-o1-eha', 'cpp', ('/O1', '/EHa', '/guard:cf'), ('/guard:cf',),
-            ('-Oz', '-fexceptions', '-fcxx-exceptions', '-Xclang', '-cfguard')),
+    Variant('c-o2-ilt', 'c', ('/O2',), ('link-table',), ('/INCREMENTAL',)),
+    Variant('cpp-o2-fh4', 'cpp', ('/O2', '/EHs', '/d2FH4'), ('frame-handler-4', 'synchronous', 'cleanup')),
+    Variant('cpp-o2-fh3', 'cpp', ('/O2', '/EHs', '/d2FH4-'), ('frame-handler-3', 'synchronous', 'cleanup'), (),
+            ('-O2', '-fexceptions', '-fcxx-exceptions'), ('frame-handler-3', 'synchronous', 'cleanup')),
+    # /EHa: handlers and cleanups also run for a fault of the processor. clang has no such mode.
+    Variant('cpp-o1-eha', 'cpp', ('/O1', '/EHa', '/guard:cf'), ('asynchronous', 'cleanup', 'guard-calls'),
+            ('/guard:cf',), ('-Oz', '-fexceptions', '-fcxx-exceptions', '-Xclang', '-cfguard'),
+            ('cleanup', 'guard-calls')),
 )
 
 
@@ -120,8 +130,9 @@ def build(compiler: str, directory: Path) -> dict:
             stem = f'{variant.name}_{side}'
             make(variant, side, stem, directory)
         options = variant.clang if compiler == 'clang' else (*variant.cl, *variant.link)
-        pairs.append({'name': variant.name, 'source': variant.source, 'options': ' '.join(options or ())})
-    document = {'contract': 'msvc-pairs/1', 'compiler': compiler_of(directory, compiler, stem), 'pairs': pairs}
+        pairs.append({'name': variant.name, 'source': variant.source, 'options': ' '.join(options or ()),
+                      'forms': variant.clang_forms if compiler == 'clang' else variant.forms})
+    document = {'contract': 'msvc-pairs/2', 'compiler': compiler_of(directory, compiler, stem), 'pairs': pairs}
     (directory / 'build.json').write_text(json.dumps(document, indent=1) + '\n', encoding='utf-8', newline='\n')
     return document
 

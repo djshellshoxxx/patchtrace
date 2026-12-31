@@ -340,7 +340,7 @@ def check_pair(checks: Checks, pair: Mapping, functions: Sequence[Function], old
 
 def run(args: argparse.Namespace, checks: Checks, work: Path) -> dict:
     build = json.loads((args.build / 'build.json').read_text(encoding='utf-8'))
-    if build.get('contract') != 'msvc-pairs/1' or not build['pairs']:
+    if build.get('contract') != 'msvc-pairs/2' or not build['pairs']:
         raise SystemExit(f'{args.build} has no pairs')
     print(f'built with {build["compiler"]}: ' + ', '.join(f'{p["name"]} ({p["options"]})' for p in build['pairs']))
     results = {'os': platform.system(), 'python': platform.python_version(), 'compiler': build['compiler'],

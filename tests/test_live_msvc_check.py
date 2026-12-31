@@ -131,10 +131,12 @@ def test_the_floor_is_a_quarter_of_the_unchanged_functions():
 def test_the_variants_cover_the_matrix():
     options = {variant.name: ' '.join((*variant.cl, *variant.link)) for variant in msvc_build.VARIANTS}
     for source, wanted in (('c', ('/O2', '/O1', '/guard:cf', '/INCREMENTAL', '/jumptablerdata')),
-                           ('cpp', ('/O2', '/O1', '/EHsc', '/EHa', '/d2FH4-', '/guard:cf'))):
+                           ('cpp', ('/O2', '/O1', '/EHs', '/EHa', '/d2FH4-', '/guard:cf'))):
         texts = [options[variant.name] for variant in msvc_build.VARIANTS if variant.source == source]
         assert all(any(option in text.split() for text in texts) for option in wanted), source
     assert any('/d2FH4-' not in text for name, text in options.items() if name.startswith('cpp'))
+    # c in /EHsc says that an extern "C" function never throws, and every form is one and throws
+    assert not any('/EHsc' in text.split() for text in options.values())
 
 
 def test_cl_gets_a_listing_a_map_and_no_program_database():
