@@ -51,7 +51,8 @@ def pieces(shown):
 
 def test_each_piece_of_a_shown_text_that_holds_an_escape_finds_it(tmp_path):
     """Also a piece that starts directly after an escape."""
-    lines = ('one\nName:\tValue', 'a\tb x41\tc\r\nd', r'-q\tQuiet x1b\r\nTrail\ner', 'C:\\new\\t\x1b[0m\tend', '\u200b\x0cGap\nend')
+    lines = ('one\nName:\tValue', 'a\tb x41\tc\r\nd', r'-q\tQuiet x1b\r\nTrail\ner', 'C:\\new\\t\x1b[0m\tend', '\u200b\x0cGap\nend',
+             'Log:\t%s\\u000aAdded by')
     service = raw_service(tmp_path, *lines)
     service.project.matches[0].newer[0].code = (
         'int FormatLine(int v) {\n    puts("\\nOddWord\\tdone\\n");\n    return PlainWord(v);\n}')
@@ -251,6 +252,24 @@ def test_a_word_after_a_written_escape_is_ranked_by_that_reading(tmp_path):
     assert result.total == 7 and r'%s\nready now' in titles(result)
 
 
+def test_other_readings_of_code_do_not_make_it_rank_as_longer_code(tmp_path):
+    """The code with escapes is the shorter one, but with its readings the index holds more words of it."""
+    service = make_service(tmp_path / 'project')
+    printed = 'puts("' + ''.join(f'\\nword{n}\\tis' for n in range(12)) + '"); return OddWord(v);'
+    plain = ' '.join(f'step{n}(v);' for n in range(15)) + ' return OddWord(v);'
+    service.project.matches[0].newer[0].code, service.project.matches[0].older[0].code = printed, plain
+    search = SearchService(service, tmp_path / 'cache')
+    search.build()
+    run = search._run(search.build_request(), None)
+    try:
+        reader = service_module._Reader(run.segment('fn'), parse_query('OddWord'),
+                                        expand.PairIndex.build(service.project, None), search.limits)
+        found = {c.side: c.bm25 for c in reader.candidates() if c.table == 'fts_code'}
+    finally:
+        run.close()
+    assert found['newer'] < found['older'] < 0           # the smaller value is the better one
+
+
 # --- a path part that starts like an escape, beside texts that only show the escape ----------------------
 
 NOTE = 'Reviewed on Windows.\nThe return value changed.\n\tEmployee names are checked.'
@@ -275,8 +294,14 @@ def test_a_star_the_whole_word_or_four_letters_find_the_text_after_a_shown_line_
     assert (result.status, result.hits) == ('no-results', ())
     assert (r'also matches as a prefix; in text where \n is shown for a real line break, type "\nth*" to find longer words'
             in result.interpreted_as)
-    assert (r'. In text where \n is shown for a real line break, type "\nth*" to find longer words. This does not show'
-            in panel_state(has_project=True, query=r'\nth', result=result).text)
+    way_out = r'In text where \n is shown for a real line break, type "\nth*" to find longer words.'
+    for query in (r'\nth', r'\nth kind:note', r'\nth side:newer', r'\nth -foo', f'{"z" * 85} \\nth'):
+        result, _ = ask(service, tmp_path, query)
+        text = panel_state(has_project=True, query=query, result=result).text
+        assert not result.hits and text.endswith(f'absent from the binary. {way_out}'), query
+    partial = result.model_copy(update={'status': 'partial', 'coverage': (
+        result.coverage[0].model_copy(update={'status': 'building'}), *result.coverage[1:])})
+    assert panel_state(has_project=True, query=query, result=partial).text.endswith(f' is building. {way_out}')
     other, _ = ask(service, tmp_path, r'zz \nthx9 \zz')
     assert other.status == 'no-results' and 'type' not in panel_state(has_project=True, query=r'zz', result=other).text
     for query, title in ((r'\nThis', sanitize_text(locked, 200)), (r'\nth*', sanitize_text(locked, 200)),
@@ -291,7 +316,7 @@ def test_a_star_the_whole_word_or_four_letters_find_the_text_after_a_shown_line_
 
 MIXED = ('Policy:\tSystem\\uac\\level', 'Profile:\tC:\\Users\\Public', 'Root:\t%SystemRoot%\\xcopy.exe',
          'Key:\tSYSTEM\\Setup\\Upgrade\\NetDriver', 'Drive:\tD:\\u', 'List:\r\n\tC:\\new\\Temp\\run.log',
-         'reset\x1b[0m now', 'NT\U000e0041Up')
+         'reset\x1b[0m now', 'NT\U000e0041Up now', 'Log:\t%s\\u000aAdded by', 'end\U0010fffd')
 
 
 @pytest.mark.parametrize('query, mode, row', [
@@ -306,6 +331,8 @@ MIXED = ('Policy:\tSystem\\uac\\level', 'Profile:\tC:\\Users\\Public', 'Root:\t%
     (r'"C:\New\temp\Run.log"', 'auto', 5), (r'List:\r\n\tC:\new\Temp\run.log', 'auto', 5),
     (r'reset\x', 'auto', 6), (r'reset\x1', 'auto', 6), (r'reset\x1b[0', 'auto', 6), ('X1B', 'auto', 6),
     (r'NT\U000e0041Up', 'auto', 7), (r'NT\U000E0041Up', 'auto', 7), (r'"nt\u000e0041up"', 'auto', 7),
+    (r'NT\U000E00', 'auto', 7), (r'NT\u000e0', 'auto', 7), (r'nt\u000e004', 'prefix', 7), (r'end\U0010FF', 'auto', 9),
+    (r'"Log:\t%s\u000aAdded by"', 'auto', 8), (r'Log:\t%s\u000aAdd', 'auto', 8), (r'LOG:\T%S\U000AADDED', 'auto', 8),
 ])
 def test_a_path_part_beside_a_shown_escape_is_found_as_typed(tmp_path, query, mode, row):
     service = raw_service(tmp_path, *MIXED)
