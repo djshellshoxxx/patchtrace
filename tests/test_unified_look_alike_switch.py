@@ -3,8 +3,10 @@ one of the two has a reference, is no proof that they are the same function. It 
 the two apart. Through the real pipeline over hand-assembled x86-64. Synthetic: never live evidence."""
 from __future__ import annotations
 
+import json
 import struct
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -24,8 +26,12 @@ from unified_facts_builder import (  # noqa: E402
 from unified_s0_fixtures import make_project  # noqa: E402
 
 from patchtrace.unified import pipeline, store  # noqa: E402
-from patchtrace.unified.facts.datamap import MAPPED, UNMAPPED, TargetMap  # noqa: E402
+from patchtrace.unified.facts import irchannels  # noqa: E402
+from patchtrace.unified.facts.datamap import CONFLICT, MAPPED, UNMAPPED, TargetMap  # noqa: E402
+from patchtrace.unified.facts.fnview import load_view  # noqa: E402
 from patchtrace.unified.ir.pe_tables import PeTables, Section  # noqa: E402
+from patchtrace.unified.ir.reader import IrReader  # noqa: E402
+from patchtrace.unified.limits import Budget  # noqa: E402
 from patchtrace.unified.pipeline import UnifiedOptions  # noqa: E402
 
 STEP = 0x30                                         # distance of two objects, strings, import slots or tables
@@ -161,30 +167,44 @@ def test_nor_does_anything_else_that_is_not_known(judged, unknown, kind):
     assert len(users(rows)) == 2 and not any(map(hidden, users(rows)))
 
 
-def dispatcher(order, *, moved=0):
+def listing(functions, listed):
+    """Ghidra lists the first `listed` targets of each `switch` only. The cases in the image stay the same."""
+    for made in functions:
+        for block in made['blocks']:
+            edges = list(zip(block[3], block[4], strict=True))
+            left = [to for to, kind in edges if kind == 'switch'][:listed]
+            edges = [(to, kind) for to, kind in edges if kind != 'switch' or to in left]
+            block[3], block[4] = [to for to, _ in edges], [kind for _, kind in edges]
+
+
+def dispatcher(order, *, moved=0, listed=2):
     """`JMP [table + n * 8]` in front of two cases, too small for a row of its own. `via` calls it, and `user` calls
     `via`. `order` are the cases in the table (None: the file does not hold it)."""
     small, at, via = 0x1000 + moved, DATA + moved, 0x1200 + moved          # equal bytes, also when all moved
     unnamed = [{'name': f'FUN_{BASE + rva:x}', 'name_src': 'DEFAULT'} for rva in (small, via)]
     functions = [
         function(small, [('lea_g', 'RDX', at), ('switch_mem', 'RDX', 'RCX', ['one', 'two']), ('label', 'one'),
-                         ('mov_ri', 'EAX', 1), ('label', 'two'), ('ret',)], **unnamed[0]),
+                         ('mov_ri', 'EAX', 1), ('ret',), ('label', 'two'), ('ret',)], **unnamed[0]),
         function(via, [('call', small), ('ret',)], **unnamed[1]),
         function(0x1400, [('mov_ri', 'EAX', 100), ('add_ri', 'EAX', 5), ('mov_ri', 'ECX', 7), ('call', via),
                           ('xor_rr', 'EBX', 'EBX'), ('add_ri', 'EAX', 3), ('ret',)], name='user')]
     cases = sorted({to for block in functions[0]['blocks'] for to, edge in zip(block[3], block[4], strict=True)
                     if edge == 'switch'})
+    listing(functions, listed)
     entries = struct.pack(f'<{len(order or ())}Q', *(BASE + cases[case] for case in order or ()))
     names = dict(zip((made['rva'] for made in functions), ('small', 'via', 'user'), strict=True))
     return functions, names, {at + place: byte for place, byte in enumerate(entries)}
 
 
+@pytest.mark.parametrize('listed', [2, 1, 0])
 @pytest.mark.parametrize('new,same', [((0, 1, 0, 1), True), ((1, 0, 0, 1), False), ((0, 1, 0), False), (None, False)],
                          ids=['same', 'other-order', 'shorter', 'unread'])
-def test_equal_bytes_in_front_of_another_table_are_no_proof_for_a_caller(judged, new, same):
-    """Nothing pairs the two dispatchers, so no other row could show that the cases changed."""
-    rows = judged(dispatcher((0, 1, 0, 1)), dispatcher(new))
-    assert rows.keys() == {'via', 'user'} and hidden(rows['via']) is same
+def test_equal_bytes_in_front_of_another_table_are_no_proof_for_a_caller(judged, new, same, listed):
+    """Nothing pairs the two dispatchers, so no other row could show that the cases changed. That holds
+    however many targets of the jump Ghidra lists: with one the table is read all the same, with none it
+    counts as not read (03 s12.10)."""
+    rows = judged(dispatcher((0, 1, 0, 1), listed=listed), dispatcher(new, listed=listed))
+    assert rows.keys() == {'via', 'user'} and hidden(rows['via']) is (same and listed > 0)
     assert not rows['via'][2].deltas                                       # nor is it said that the callee changed
 
 
@@ -206,3 +226,171 @@ def test_callers_that_agree_do_not_hide_another_function_two_calls_away(tmp_path
             for block in read(fid)])
     targets = TargetMap(*readers, [wrappers, *users], call_pairs={wrappers: None})
     assert targets.function_state(*wrappers, users[0]) == (MAPPED if known else UNMAPPED)
+
+
+def callers(orders, called, *, moved=0, apart=0):
+    """Dispatchers without a row (`A` in front of `B`) with equal bytes and their own tables with the cases
+    `orders`, and a function for each item of `called`: name -> the dispatchers that it calls. All of them
+    `moved`, tables too, and the callers by `apart` more, so that the bytes of their calls differ."""
+    at = {name: 0x1000 + moved + 0x40 * i for i, name in enumerate('AB')}
+    tables = {name: DATA + moved + 0x40 * i for i, name in enumerate('AB')}
+    functions, memory = [], {}
+    for name in orders:
+        made = function(at[name], [
+            ('lea_g', 'RDX', tables[name]), ('switch_mem', 'RDX', 'RCX', ['one', 'two']),
+            ('label', 'one'), ('mov_ri', 'EAX', 1), ('label', 'two'), ('ret',)],
+            name=f'FUN_{BASE + at[name]:x}', name_src='DEFAULT')
+        cases = sorted({to for block in made['blocks'] for to, edge in zip(block[3], block[4], strict=True)
+                        if edge == 'switch'})
+        entries = struct.pack(f'<{len(orders[name])}Q', *(BASE + cases[case] for case in orders[name]))
+        memory |= {tables[name] + place: byte for place, byte in enumerate(entries)}
+        functions.append(made)
+    names = {at[name]: name for name in orders}
+    for i, (name, targets) in enumerate(called.items()):
+        rva = 0x1200 + moved + apart + 0x40 * i
+        names[rva] = name
+        functions.append(function(rva, [
+            ('mov_ri', 'EAX', 100 + i), ('add_ri', 'EAX', 5), ('mov_ri', 'ECX', 7),
+            *(('call', at[target]) for target in targets),
+            ('xor_rr', 'EBX', 'EBX'), ('add_ri', 'EAX', 3), ('ret',)], name=name))
+    return functions, names, memory
+
+
+def callee_deltas(found):
+    return [(delta.old, delta.new) for delta in found[2].deltas if delta.cls == 'callee']
+
+
+@pytest.mark.parametrize('swapped', ['A', 'B'])
+@pytest.mark.parametrize('moved', [0, 0x100])
+def test_a_call_that_went_to_another_dispatcher_is_shown_and_no_other_one(judged, swapped, moved):
+    """Two cases changed places in one of the two dispatchers. `other` called A twice and now B once. `same`
+    calls both of them in both builds, so it must not get that claim, least of all with the two crossed."""
+    steady = {f'steady{i}': name for i, name in enumerate('AABB')}     # they say where the two went
+    before, after = {'A': (0, 1), 'B': (0, 1)}, {'A': (0, 1), 'B': (0, 1)} | {swapped: (1, 0)}
+    rows = judged(callers(before, {'other': 'AA', 'same': 'AB', **steady}),
+                  callers(after, {'other': 'AB', 'same': 'AB', **steady}, moved=moved))
+    a, b = (f'0x{0x1000 + moved * side + 0x40 * i:x}' for side, i in ((0, 0), (1, 1)))
+    assert callee_deltas(rows['other']) == [(a, b)]
+    assert not callee_deltas(rows['same']) and not hidden(rows['same'])
+
+
+def test_two_dispatchers_that_stayed_are_not_paired_crosswise(judged):
+    """The same without other callers: `other` alone says where A went, so `same` has no confirmed counterpart
+    for the two. Each of them is then shown with itself (05 s2.2), as without a `switch` in them."""
+    rows = judged(callers({'A': (0, 1), 'B': (0, 1)}, {'other': 'AA', 'same': 'AB'}),
+                  callers({'A': (0, 1), 'B': (1, 0)}, {'other': 'AB', 'same': 'AB'}))
+    assert callee_deltas(rows['other']) == [('0x1000', '0x1040')]
+    assert [[text.split()[0] for text in delta] for delta in callee_deltas(rows['same'])] \
+        == [['0x1000', '0x1000'], ['0x1040', '0x1040']]
+
+
+@pytest.mark.parametrize('second', [(0, 1), (1, 0)], ids=['equal', 'other'])
+def test_nor_are_two_that_moved_and_that_nobody_else_calls(judged, second):
+    """That A and the moved B have other cases is no sign that A may be the moved B."""
+    orders = {'A': (0, 1), 'B': second}
+    rows = judged(callers(orders, {'user': 'AB'}), callers(orders, {'user': 'AB'}, moved=0x100, apart=0x20))
+    assert callee_deltas(rows['user']) == [('0x1000', '0x1100'), ('0x1040', '0x1140')]
+
+
+def test_a_callee_that_stayed_is_paired_with_itself_first(judged):
+    """The newer build has one more dispatcher, and `user` calls it too. The cases of the one that both builds
+    call changed, so nothing is known of that call, but it is not the added one."""
+    rows = judged(callers({'B': (0, 1)}, {'user': 'B'}), callers({'A': (1, 1), 'B': (1, 0)}, {'user': 'BA'}))
+    added = [delta.new for delta in rows['user'][2].deltas if delta.cls.startswith('call')]
+    assert len(added) == 1 and '1000' in added[0]
+
+
+@pytest.mark.parametrize('moved,apart', [(0, 0), (0x100, 0), (0x100, 0x20)],
+                         ids=['in-place', 'moved', 'moved-apart'])
+def test_two_dispatchers_with_other_cases_cost_their_callers_no_proof(judged, moved, apart):
+    """Each caller calls both of them, and the callers agree where each of the two went. That their cases
+    differ from each other says nothing about the calls."""
+    orders, called = {'A': (0, 1), 'B': (1, 0)}, {f'user{i}': 'AB' for i in range(3)}
+    rows = judged(callers(orders, called), callers(orders, called, moved=moved, apart=apart))
+    assert len(users(rows)) == 3 and all(map(hidden, users(rows)))
+    assert all(dict(found[2].channels)['C4'] == 'equal' for found in users(rows))
+
+
+LEAF = [('cmp_ri', 'ECX', 3, True), ('jcc', 'A', 'two'), ('mov_ri', 'EAX', 1), ('ret',), ('label', 'two'),
+        ('mov_ri', 'EAX', 2), ('ret',)]
+SWITCH = [('lea_g', 'RAX', 0x200), ('switch_jmp', 'RAX', ['one', 'two']), ('label', 'one'), *LEAF[2:]]
+
+
+def compared_calls(tmp_path, monkeypatch, count, body, *, moved=0, tables=lambda number, build: None):
+    """A function calls `count` functions with equal bytes and no row, with `tables(number, build)` in front
+    of their cases, as far from the code as in the others. Returns the number of callees without a counterpart
+    in each build, whether one is not known, how often each function was decoded for that, and the counted
+    work."""
+    readers, at = [], (0x1800, 0x1800 + moved)
+    for build, (label, sha) in enumerate((('old', OLD_SHA), ('new', NEW_SHA))):
+        callees = [0x1000 + at[build] - at[0] + 0x40 * number for number in range(count)]
+        reader = build_reader(tmp_path, f'{label}{count}', [
+            *(function(rva, [('lea_g', 'RAX', rva - 0xe00) if item[0] == 'lea_g' else item for item in body])
+              for rva in callees),
+            function(at[build], [*(('call', rva) for rva in callees), ('ret',)])], sha=sha)
+        monkeypatch.setattr(reader, 'blocks', lambda fid, read=reader.blocks, build=build: [
+            block._replace(tables=tables(fid, build) if block.ord == 0 and fid < count else None)
+            for block in read(fid)])
+        readers.append(reader)
+    views = [load_view(reader, side, count) for side, reader in zip(('older', 'newer'), readers, strict=True)]
+    decoded: Counter = Counter()
+    with monkeypatch.context() as patch:
+        patch.setattr(IrReader, 'instructions', lambda self, fid, plain=IrReader.instructions, **how: (
+            decoded.update([(self is readers[0], fid)]), plain(self, fid, **how))[1])
+        budget = Budget()
+        targets = TargetMap(*readers, [at], budget=budget)
+        only = irchannels.callee_leftovers(*views, targets, at, budget)
+        unknown = irchannels._undecided(*views, targets, at)
+    return [len(side) for side in only], unknown, decoded, budget.used
+
+
+def rotated(number, build):
+    """Other cases in each function, and in each build."""
+    return (tuple(1 + (number + build + place) // 2 % 2 for place in range(4)),)
+
+
+@pytest.mark.parametrize('moved', [0, 0x300])
+@pytest.mark.parametrize('body,tables', [(LEAF, lambda *_: None), (SWITCH, lambda *_: ((1, 2, 1),)),
+                                         (SWITCH, lambda *_: ()), (SWITCH, rotated)],
+                         ids=['no-switch', 'equal', 'unread', 'other-cases'])
+def test_equal_callees_without_a_row_are_decoded_once_each(tmp_path, monkeypatch, body, tables, moved):
+    """And not once for each two of them: with 400 of them that took half a minute for one caller."""
+    _, _, decoded, _ = compared_calls(tmp_path, monkeypatch, 12, body, moved=moved, tables=tables)
+    assert max(decoded.values(), default=0) <= (body is SWITCH)
+
+
+@pytest.mark.parametrize('body,tables', [(LEAF, lambda *_: None), (SWITCH, lambda *_: ((1, 2) * 40,)),
+                                         (SWITCH, lambda number, _build: ((1 + number % 2, 2) * 40,))],
+                         ids=['no-switch', 'equal', 'other-cases'])
+def test_the_work_for_callees_that_stayed_grows_with_their_number_only(tmp_path, monkeypatch, body, tables):
+    work = []
+    for count in (8, 16, 32):
+        only, unknown, _decoded, used = compared_calls(tmp_path, monkeypatch, count, body, tables=tables)
+        assert (only, unknown) == ([0, 0], False)
+        work.append(used)
+    assert work[2] - work[1] <= 2.1 * (work[1] - work[0])
+
+
+PARTS = [[0, 0x20], [0x200, 0x10]]
+
+
+@pytest.mark.parametrize('leads,parts,state', [
+    ((0x204, 0x204), PARTS, MAPPED), ((0x204, 0x104), PARTS, CONFLICT), ((0x204, 0x20c), PARTS, CONFLICT),
+    ((0x204, 0x104), [PARTS[0], [0x100, 0x18], PARTS[1]], UNMAPPED),
+    ((0x204, 0x204), [PARTS[0], [0x100, 0x18], PARTS[1]], UNMAPPED)],
+    ids=['same', 'behind-a-part', 'other-place', 'part-in-front', 'part-between'])
+def test_a_case_in_another_part_is_no_proof_when_parts_changed(tmp_path, monkeypatch, leads, parts, state):
+    """A place is the number of its .pdata part and the offset in that. One more part in front of it changes
+    the number, so another part can seem to be the same place; nothing is claimed about it either."""
+    readers = []
+    for label, sha, lead, own in (('old', OLD_SHA, leads[0], PARTS), ('new', NEW_SHA, leads[1], parts)):
+        reader = build_reader(tmp_path, label, [
+            function(0x1000, SWITCH), function(0x1400, [('call', 0x1000), ('ret',)])], sha=sha)
+        reader.functions.eh[0] = json.dumps({'v': 1, 'parts': own})
+        monkeypatch.setattr(reader, 'blocks', lambda fid, read=reader.blocks, lead=lead: [
+            block._replace(tables=((1, 2, -(0x1000 + lead)),) if fid == block.ord == 0 else None)
+            for block in read(fid)])
+        readers.append(reader)
+    targets = TargetMap(*readers, [(0x1400, 0x1400)])
+    assert targets._cases(0x1000, 0x1000)[1] == state
+    assert targets.function_state(0x1000, 0x1000) == (MAPPED if state == MAPPED else UNMAPPED)

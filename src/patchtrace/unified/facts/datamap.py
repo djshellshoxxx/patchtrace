@@ -320,6 +320,7 @@ class TargetMap:
         self._uncalled: Set[Voter] = frozenset()                # only other look-alikes call them
         self._claims: set[Voter] = set()                        # what callers call instead of one of them
         self._same_code_cache: dict[Voter, bool] = {}
+        self._cases_read: dict[tuple[str, int], tuple[Leads, Places | None]] = {}
         self._cases_cache: dict[Voter, tuple[frozenset[Voter], str]] = {}
         self._leads_cache: dict[tuple[str, int], tuple[Leads, Places]] = {}
         self._followers: dict[Voter, set[Voter]] = {}           # look-alike pair -> its matched callers
@@ -760,10 +761,23 @@ class TargetMap:
     def undecided(self, t: int, u: int, voter: Voter | None) -> bool:
         """Whether t became u is unknown to `voter`, neither equal nor changed: their matched pair is no
         evidence for it, or they are look-alikes and the pair of one of them says nothing about others
-        (`_no_rival`), or no more is known than that their bytes are equal (`_cases_open`); and no other rule
+        (`_no_rival`), or no more is known than that their bytes are equal (`_may_be_one`); and no other rule
         decides."""
-        return ((self._leaves_open(t, u, voter) or self._cases_open(t, u))
+        return ((self._leaves_open(t, u, voter) or self._may_be_one(t, u, voter))
                 and self.function_state(t, u, voter) == UNMAPPED)
+
+    def _may_be_one(self, t: int, u: int, voter: Voter | None) -> bool:
+        """Two functions with equal bytes and no matched row that rule 5(iv) would map, if their cases did not
+        say that t is not u, or leave open whether it is (`_cases_open`)."""
+        return self._meant(t, u, voter) and self._cases_open(t, u)
+
+    def _meant(self, t: int, u: int, voter: Voter | None) -> bool:
+        """Of two functions without a matched row, u is the one that stands where t stood, or that the callers
+        other than `voter` call instead of t."""
+        if t == u:
+            return not self._called_elsewhere(t, voter)
+        # A function that still stands where it stood can be the one that is meant.
+        return not self._in_place(t) and not self._in_place(u) and self._bidirectional('fn', t, u, voter)
 
     def _leaves_open(self, t: int, u: int, voter: Voter | None, checking: bool = False) -> bool:
         """The rows of the two, or of the functions that they jump to, do not say whether t became u."""
@@ -778,18 +792,15 @@ class TargetMap:
         return {row for row in rows if None not in row}
 
     def any_undecided(self, olds: Set[int], news: Set[int], voter: Voter | None) -> bool:
-        """Some function of `olds` is `undecided` against one of `news`; only the few look-alikes, and functions
-        with the same bytes and no matched row, are compared."""
+        """Some function of `olds` is `undecided` against one of `news`. Only the few look-alikes are
+        compared, and a function without a matched row with the few that can be meant by it (`_meant`)."""
         if self.identical:
             return False
         left, right = olds & self._doubtful[0], news & self._doubtful[1]
-        bodies = defaultdict(list)
-        for u in sorted(news - self.pair_new.keys()):
-            bodies[self._h0('newer', u)].append(u)
         return any(self.undecided(t, u, voter) for some_old, some_new in ((left, news), (olds, right))
                    for t in sorted(some_old) for u in sorted(some_new)) or any(
             self.undecided(t, u, voter) for t in sorted(olds - self.pair_old.keys())
-            for u in bodies.get(self._h0('older', t), ()))
+            for u in sorted(news & {t, *self._partners('o', 'fn', t)}))
 
     def _same_h1(self, t: int, u: int) -> bool:
         fo, fn = self._function('older', t), self._function('newer', u)
@@ -1106,12 +1117,8 @@ class TargetMap:
         h0 = self._h0('older', t)
         if h0 is None or h0 != self._h0('newer', u):
             return UNMAPPED
-        if t == u:
-            same = not self._called_elsewhere(t, voter)
-        else:                                                    # the one that is meant may still stand there
-            same = (not self._in_place(t) and not self._in_place(u)
-                    and self._bidirectional('fn', t, u, voter))   # the callers other than `voter` agree
-        return MAPPED if same and not self._refer_to_others(t, u, _depth, checking) else UNMAPPED
+        same = self._meant(t, u, voter) and not self._refer_to_others(t, u, _depth, checking)
+        return MAPPED if same else UNMAPPED
 
     def _jump_to(self, t: int, u: int) -> list[Voter]:
         """A pure jump thunk stands for its target: what t and u stand for, one jump farther each time (an
@@ -1152,21 +1159,40 @@ class TargetMap:
         """The functions that the same entries of the jump tables of two functions lead to, and what the other
         entries say: that the two are not the same (`conflict`), or that this is not known (05 s2.5)."""
         if (t, u) not in self._cases_cache:
-            sides = (self.older, 'older', t), (self.newer, 'newer', u)
-            if all((reader.functions.get('n_edge', self._function(side, rva)) or 0)
-                   + (reader.functions.get('n_call', self._function(side, rva)) or 0) < 2 for reader, side, rva in sides):
-                return frozenset(), MAPPED                       # no jump that has several targets
-            (old, at_old), (new, at_new) = (self._leads(side, rva) for _, side, rva in sides)
+            (old, at_old), (new, at_new) = self._cases_of('older', t), self._cases_of('newer', u)
             places, whole = paired_cases(old, new)
             self.budget.tick(1 + len(places))
-            led = frozenset((x, y) for x, y in places if (x, y) != (t, u)
-                            and self.is_entry('older', x) and self.is_entry('newer', y))
-            same = all(pair in led or self.same_place(at_old, at_new, *pair) for pair in places)
-            self._cases_cache[t, u] = led, CONFLICT if not same else MAPPED if whole else UNMAPPED
-            if (t, u) not in self._derived:
-                for _, side, rva in sides:                       # read for this only, and as long as the code
-                    del self._leads_cache[side, rva]
+            led, states = set(), {MAPPED if whole else UNMAPPED}
+            for a, b in places:
+                entries = self.is_entry('older', a), self.is_entry('newer', b)
+                if all(entries) and (a, b) != (t, u):
+                    led.add((a, b))
+                elif at_old.sizes != at_new.sizes and not any(entries):
+                    states.add(UNMAPPED)                         # the numbers of their parts say nothing
+                elif not self.same_place(at_old, at_new, a, b):
+                    states.add(CONFLICT)
+            self._cases_cache[t, u] = frozenset(led), next(
+                state for state in (CONFLICT, UNMAPPED, MAPPED) if state in states)
         return self._cases_cache[t, u]
+
+    def _cases_of(self, side: str, rva: int) -> tuple[Leads, Places | None]:
+        """What the IR holds about the cases of a function, read once. How many targets Ghidra listed for a
+        jump does not say whether it has any (03 s12.10)."""
+        if (side, rva) not in self._cases_read:
+            reader, fid = self.older if side == 'older' else self.newer, self._function(side, rva)
+            blocks, calls = reader.blocks(fid), reader.calls(fid)
+            self.budget.tick(1 + len(blocks) + len(calls))
+            found = Leads([], True, {}, True), None              # no jump that has a table or several targets
+            if len({call.site for call in calls}) < len(calls) or any(
+                    block.tables is not None or any(kind == 'switch' for _, kind in block.succ)
+                    for block in blocks):
+                kept = (side, rva) in self._leads_cache
+                leads, places = self._leads(side, rva)
+                found = leads._replace(rows=[]), places
+                if not kept:                                     # as long as the code, and read for this only
+                    del self._leads_cache[side, rva]
+            self._cases_read[side, rva] = found
+        return self._cases_read[side, rva]
 
     def _cases_open(self, t: int, u: int, depth: int = 0) -> bool:
         """Two functions with the same bytes and no matched row: a case leads to another place, or is not known to
