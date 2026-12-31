@@ -435,7 +435,7 @@ def check_pair(checks: Checks, pair: Mapping, functions: Sequence[Function], old
     # What a wrong proof stands on is in no other line of the log, and the next run may have another compiler.
     if args.record == name or any(text.startswith(f'M3 {name}: none of') for text in checks.failures):
         private = (args.build, args.out, work, Path.home(), ROOT, args.ghidra_dir)
-        record(checks, pair, old, new, private, work / 'record')
+        record(checks, pair, old, new, private, work / 'record' / name)
     return outcomes
 
 

@@ -327,6 +327,8 @@ def test_a_listing_without_tables_fails():
     ('', True, (), False),                      # but this pair exists for its tables
     ('', False, ('nothing reads x',), False),
     (' jmp\t rcx', False, (), False),           # a jump whose table the parser did not find
+    (' jmp\t r10', False, (), False),
+    (' jmp\t release', False, (), True),        # the last call of a function, as cl /O1 writes it
 ])
 def test_a_compiler_may_make_comparisons_of_every_switch(jump, wanted, unread, ok):
     """cl decides that by the number of cases and by the option for the size, and nothing is wrong or missed then."""
@@ -335,7 +337,7 @@ def test_a_compiler_may_make_comparisons_of_every_switch(jump, wanted, unread, o
     from tools.unified import msvc_listing
     text = f'_TEXT\tSEGMENT\nsw_x PROC\n  00000\tff e1\t{jump or " sub ecx, 1"}\nsw_x ENDP\n'
     truth = msvc_listing.read_listing(text).resolve({'sw_x': 0x1000})
-    assert truth.tables == {} and truth.jumps == bool(jump)
+    assert truth.tables == {} and truth.jumps == (jump.split()[-1:] in (['rcx'], ['r10']))
     truth = truth._replace(unread=unread)
     given = SimpleNamespace(label='cpp-o1-eha old', symbols={'sw_x': 0x1000}, listing=text, truth=truth, stored=dict,
                             code=msvc_expect.Code({'sw_x': 0x1000}, {'sw_x': ()}))
@@ -475,7 +477,7 @@ def test_a_wrong_proof_comes_with_its_record(monkeypatch, tmp_path, asked, faile
         monkeypatch.setattr(tool, name, lambda *_args, **_options: None)
     monkeypatch.setattr(tool, 'check_tables', lambda *_args, **_options: {})
     monkeypatch.setattr(tool, 'check_rows', lambda checks, *_args: failed and checks.check(failed, False) or [])
-    monkeypatch.setattr(tool, 'record', lambda _checks, pair, *_args: made.append(pair['name']))
+    monkeypatch.setattr(tool, 'record', lambda _checks, _pair, _old, _new, _private, work: made.append(work))
     given = dll(OLD)
     given.label, given.side, given.ingest = 'c-o2 old', 'old', lambda: None
     given.reader = SimpleNamespace(sha256='a' * 64)
@@ -483,7 +485,8 @@ def test_a_wrong_proof_comes_with_its_record(monkeypatch, tmp_path, asked, faile
     args = SimpleNamespace(record=asked, build=tmp_path, out=tmp_path, ghidra_dir=tmp_path)
     pair = {'name': 'c-o2', 'source': 'c', 'forms': [], 'options': '/O2'}
     checked(lambda checks: tool.check_pair(checks, pair, [SAME], given, given, args, tmp_path, {'pairs': {}}))
-    assert made == ['c-o2'] * recorded
+    # the records of two pairs have a directory each: the second one ended the run with a FileExistsError
+    assert made == [tmp_path / 'record' / 'c-o2'] * recorded
 
 
 def test_missing_results_of_the_other_system_fail(tmp_path):
