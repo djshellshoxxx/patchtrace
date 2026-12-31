@@ -229,9 +229,9 @@ def check_tables(checks: Checks, dll: Dll) -> dict[str, int]:
     checks.check(f'M2 {dll.label}: no stored table contradicts the listing ('
                  + ', '.join(f'{number} {state}' for state, number in sorted(count.items())) + ')',
                  not wrong, ' | '.join(wrong))
-    # Reading them is the purpose of the check, and a table that is not read is never wrong. The DLLs of clang have 22 of
-    # 24, 20 of 22 and 3 of 3; the two that are missing have no comparison in front of the jump. The sources have some
-    # ten forms of `switch`, one or two functions each. So half allows that a few forms of a compiler are not
+    # Reading them is the purpose of the check, and a table that is not read is never wrong. The DLLs of clang have 22
+    # of 24, 20 of 22 and 3 of 3; the two that are missing have no comparison in front of the jump. The sources have
+    # some ten forms of `switch`, one or two functions each. So half allows that a few forms of a compiler are not
     # understood, and fails when it is the common one.
     total = sum(map(len, dll.truth.tables.values()))
     checks.check(f'M2 {dll.label}: {count["complete"]} of {total} jump tables are read in full',
@@ -275,8 +275,12 @@ def check_rows(checks: Checks, pair: str, functions: Sequence[Function], old: Dl
     checks.check(f'M4 {pair}: {len(proved)} of {len(moved)} unchanged functions that moved have a proof',
                  msvc_expect.enough(moved), 'fewer than a quarter')
     if any(function.source == 'c' and function.table for function in functions):
-        checks.check(f'M4 {pair}: an unchanged function with a jump table has a proof',
-                     msvc_expect.has_switch_proof(moved), 'without one, M3 says nothing about the tables')
+        # Without one, no changed `switch` can have a wrong proof, and M3 says nothing about them. The compiler makes no
+        # table of some forms (clang -Oz of sw_bytes_same), and a proof for these is none for a table.
+        tabled = [outcome.function.name for outcome in proved if all(
+            dll.truth.tables.get(dll.symbols[outcome.function.name]) for dll in (old, new))]
+        checks.check(f'M4 {pair}: {_count(len(tabled), "unchanged function")} with a jump table proved',
+                     bool(tabled), 'without one, M3 says nothing about the tables')
     for outcome in same:
         if outcome.state != 'proved':
             checks.info(f'M4 {pair}: {outcome.function.name} is {outcome.state}', outcome.text)
@@ -372,7 +376,8 @@ def record(checks: Checks, pair: Mapping, old: Dll, new: Dll, private: Sequence[
 
 
 def print_block(checks: Checks, name: str, block: str) -> None:
-    """The record is there for whoever reads the log. One that is too long is no fault of the product: it fails nothing."""
+    """The record is there for whoever reads the log. One that is too long is no fault of the product, so it fails
+    nothing."""
     if len(block) > MAX_BLOCK:
         checks.info(f'M6 {name}: the record is left out', f'it has {len(block)} characters, more than {MAX_BLOCK}')
         return

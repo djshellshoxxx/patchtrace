@@ -174,13 +174,6 @@ def joined(table: Collection[str], old: Code, new: Code, rows: Iterable[Row]) ->
     return found
 
 
-def has_switch_proof(outcomes: Sequence[Outcome]) -> bool:
-    """Whether one unchanged function with a jump table has a proof. Without any, the check of the changed ones says
-    nothing about the tables: they have no proof because none is given for a `switch`."""
-    return any(outcome.function.table and outcome.function.expect == 'same' and outcome.state == 'proved'
-               for outcome in outcomes)
-
-
 def enough(outcomes: Sequence[Outcome]) -> bool:
     """Whether at least a quarter of the unchanged functions have a proof. No changed function has a wrong proof where
     nothing is proved at all, so the check of the changed ones needs a floor. The pairs of clang 18 are at 61 to 93

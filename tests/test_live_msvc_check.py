@@ -249,9 +249,13 @@ def test_the_tool_turns_a_block_back_into_files(tmp_path, capsys):
     assert not (tmp_path / 'more').exists()
 
 
-def dll(code: msvc_expect.Code, **more):
+def dll(code: msvc_expect.Code, tables: tuple[str, ...] = ()):
+    """`tables` are the functions for which the listing has a jump table."""
     from types import SimpleNamespace
-    return SimpleNamespace(symbols=code.places, code=code, listing='', **more)
+
+    from tools.unified.msvc_listing import Table, Tables
+    truth = Tables({code.places[name]: (Table(None, (1,), (1,), None),) for name in tables}, ())
+    return SimpleNamespace(symbols=code.places, code=code, listing='', truth=truth)
 
 
 def checked(call) -> tuple[list[str], list[str]]:
@@ -338,13 +342,15 @@ def test_half_of_the_tables_are_read(states, ok):
 
 
 @pytest.mark.parametrize('source, proved, failed', [
-    ('c', ('a', 'b'), False), ('c', ('b', 'c'), True), ('cpp', ('b', 'c'), False)])
+    ('c', 'ac', False), ('c', 'bc', True), ('cpp', 'bc', False)])
 def test_a_function_with_a_table_has_a_proof(source, proved, failed):
-    functions = [Function(name, source, 'same', table=name == 'a') for name in 'abc']
+    """`b` is written as a `switch` too, but this compiler made no table of it: its proof says nothing about tables."""
+    functions = [Function(name, source, 'same', table=name in 'ab') for name in 'abc']
     old = msvc_expect.Code({name: 0x1000 + 16 * at for at, name in enumerate('abc')}, {})
     new = old._replace(places={name: rva + 0x100 for name, rva in old.places.items()})
     rows = [row(old.places[name], new.places[name], *(() if name in proved else ('review', None))) for name in 'abc']
-    failures, _lines = checked(lambda checks: tool.check_rows(checks, 'x', functions, dll(old), dll(new), rows))
+    failures, _lines = checked(lambda checks: tool.check_rows(checks, 'x', functions, dll(old, ('a',)),
+                                                                    dll(new, ('a',)), rows))
     assert [('jump table' in text) for text in failures] == [True] * failed
 
 
