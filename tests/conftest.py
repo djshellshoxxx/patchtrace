@@ -84,17 +84,13 @@ def pytest_collection_finish():
 
 
 def pytest_addoption(parser):
-    parser.addoption('--suite-slice', metavar='K/N', help='run slice K of N of the test files (CI deals the suite)')
     parser.addoption('--listed-files-only', action='store_true',
                      help='do not look at test files that are no argument (faster with many file arguments)')
 
 
 def pytest_configure(config):
     config.stash[LIVE_STATUS_KEY] = []
-    try:
-        config.stash[LEFT_OUT_KEY] = left_out(config)
-    except ValueError as exc:
-        raise pytest.UsageError(str(exc)) from None
+    config.stash[LEFT_OUT_KEY] = left_out(config)
 
 
 def pytest_ignore_collect(collection_path, config):

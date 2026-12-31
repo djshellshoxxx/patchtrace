@@ -55,7 +55,7 @@ jobs:
           tests/test_research_qualification_winpairs_publication.py
           --junitxml=pair-publication-results.xml
       # One job does not have the time for the whole suite; qa-windows-suite and qa-linux-suite run the other slices.
-      - run: python -m pytest -q --suite-slice 1/3 --junitxml=qa-results.xml
+      - run: python tools/suite_gate.py --slice 1/3 --processes 3 --junitxml qa-results.xml
       - run: python -m ruff check src tests tools
       - name: BinExport worker memory cap measurement (SPEC-10b U7, non-gating)
         if: runner.os == 'Windows'
@@ -123,7 +123,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: "python -m pip install --only-binary=:all: -e '.[dev,search,rules]'"
-      - run: python -m pytest -q --suite-slice ${{ matrix.slice }} --junitxml=qa-results.xml
+      - run: python tools/suite_gate.py --slice ${{ matrix.slice }} --processes 3 --junitxml qa-results.xml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -147,7 +147,7 @@ jobs:
           python-version: '3.12'
       - run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libgl1
       - run: "python -m pip install --only-binary=:all: -e '.[dev,search,rules]'"
-      - run: python -m pytest -q --suite-slice ${{ matrix.slice }} --junitxml=qa-results.xml
+      - run: python tools/suite_gate.py --slice ${{ matrix.slice }} --processes 3 --junitxml qa-results.xml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -215,26 +215,21 @@ jobs:
       fail-fast: false
       matrix:
         # One pass of the GUI files takes about 11 minutes on a runner, so 20 repeats of all of them overrun any sane
-        # timeout; the repeat counts stay 20 and 5, but the files are dealt over six Linux and two Windows legs.
+        # timeout; the repeat counts stay 20 and 5, but the files are dealt over four Linux and two Windows legs with
+        # two sessions each. A session keeps one core busy and a runner has four.
         include:
           - os: ubuntu-latest
             repeat: 20
-            shard: 1/6
+            shard: 1/4
           - os: ubuntu-latest
             repeat: 20
-            shard: 2/6
+            shard: 2/4
           - os: ubuntu-latest
             repeat: 20
-            shard: 3/6
+            shard: 3/4
           - os: ubuntu-latest
             repeat: 20
-            shard: 4/6
-          - os: ubuntu-latest
-            repeat: 20
-            shard: 5/6
-          - os: ubuntu-latest
-            repeat: 20
-            shard: 6/6
+            shard: 4/4
           - os: windows-latest
             repeat: 5
             shard: 1/2
@@ -255,7 +250,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libgl1
       - run: "python -m pip install --only-binary=:all: -e '.[dev,search,rules]'"
-      - run: python tools/qt_gate.py --repeat ${{ matrix.repeat }} --shard ${{ matrix.shard }}
+      - run: python tools/qt_gate.py --repeat ${{ matrix.repeat }} --shard ${{ matrix.shard }} --processes 2
   linux-package:
     needs: [qa, qa-linux-suite, qt-gate]
     runs-on: ubuntu-22.04
