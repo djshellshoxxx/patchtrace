@@ -194,6 +194,8 @@ PASSES: tuple[PassSpec, ...] = (
 # range, not only over its analysed body. Two look-alikes with an address that has no reference, or with a
 # function in a gap of their bodies, are compared there too. So are the cases of a `switch`, here and in eh-eq 3, also
 # in two functions with equal bytes and no row; cases that are not known prove nothing, and hide no other difference.
+# Such two functions are no longer the same one either when they use another import, string or computed callee, or when
+# a case leads to two functions of which only the bytes are equal (2026-12-31); their callers were proved `unchanged`.
 # C2 4 (2026-12-30, XIR-2): a displacement from RBP is a frame offset only where RBP is the frame register.
 # C2 5 / UNCH/1 5 / COS-ADDR/1 5 / COS-LAYOUT/1 6 / COS-PSEUDO/1 6 (2026-12-30, RM4-1): the cases of a
 # `switch` are compared in table order, and nothing is proved while they are not known. Only the set of the
