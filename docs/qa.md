@@ -11,6 +11,10 @@ never run.
   a refused connection that this container does not give; it fails on `main` here too. The unified and documentation tests
   (6,146) ran on the final code, the other two parts one fix earlier (`facts/samecode.py`, labels of functions that only look
   alike).
+- **First hosted run of this change** (`3dd52b17`): the native Ghidriff, live Ghidra, rizin, capability tool and Tier R jobs
+  passed. Seven tests failed on Windows and one of them on Linux too, all through the tests: the stand-in for a backend start
+  replaced `Popen`, which Windows does not use, so a placeholder `python.exe` was handed to the system; a helper was imported
+  from the wrong `conftest.py`; and a link of the kind for folders was made to `java.exe`. No program code changed for this.
 - **Microsoft C++ exception tables** (`__CxxFrameHandler3`/`4`, scope records and filters): about 5,260 random call graphs of
   look-alike functions gave no false proof and no answer that depends on the order. 13 clang pairs for the MSVC target
   without symbols kept 1,884 of 1,885 proofs, and the lost one says why. Two released pairs of MSVC libraries lost 17 of 715
