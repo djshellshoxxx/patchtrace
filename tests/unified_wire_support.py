@@ -160,6 +160,20 @@ def bundle_next_to(app: Path):
     return ref
 
 
+def record_starts(monkeypatch) -> list[tuple[str, str | None]]:
+    """What a backend run would start and with which Java. Nothing starts, on either system: Windows does not go
+    through `Popen`."""
+    from patchtrace import jobs
+    started = []
+
+    def refuse(argv, cwd=None, env=None, *_args, **_options):
+        started.append((argv[0], env.get('JAVA_HOME_OVERRIDE')))
+        raise OSError('no process in this test')
+    monkeypatch.setattr(jobs.subprocess, 'Popen', refuse)
+    monkeypatch.setattr(jobs, '_windows_process', refuse)
+    return started
+
+
 def bundled_java(ref) -> Path:
     return ref.java_home / 'bin' / ('java.exe' if os.name == 'nt' else 'java')
 

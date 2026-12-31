@@ -19,9 +19,9 @@ from pathlib import Path
 import pytest
 from test_jobs import fake_runtime, write_backend  # noqa: F401  (fixture reuse: never real Ghidra)
 from test_nway_series import FAKE_GHIDRIFF
-from unified_wire_support import DAMAGE, bundle_next_to, damage_bundle, lead_to_bundled_java
+from unified_wire_support import DAMAGE, bundle_next_to, damage_bundle, lead_to_bundled_java, record_starts
 
-from patchtrace import backend, cli, jobs, runtime_discovery, series_run
+from patchtrace import backend, cli, runtime_discovery, series_run
 from patchtrace.backend_bundle import BundleCancelled
 from patchtrace.cli_commands import discover
 from patchtrace.sample import synthetic_pe
@@ -731,13 +731,7 @@ def bundled(tmp_path, monkeypatch):
     """The bundle, the flags that name it, and what was started with which Java (nothing really starts)."""
     ref = bundle_next_to(tmp_path / 'app')
     monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(tmp_path / 'app'))
-    started = []
-
-    def popen(argv, **kwargs):
-        started.append((argv[0], kwargs['env'].get('JAVA_HOME_OVERRIDE')))
-        raise OSError('no process in this test')
-    monkeypatch.setattr(jobs.subprocess, 'Popen', popen)
-    return ref, ['--python', ref.python, '--ghidra-dir', ref.ghidra], started
+    return ref, ['--python', ref.python, '--ghidra-dir', ref.ghidra], record_starts(monkeypatch)
 
 
 def series_create_run(tmp_path, flags, capsys):

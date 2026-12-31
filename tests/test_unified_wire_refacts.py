@@ -20,9 +20,10 @@ from unified_wire_support import (
     lead_to_bundled_java,
     place_gzfs,
     place_pair,
+    record_starts,
 )
 
-from patchtrace import cli, jobs
+from patchtrace import cli
 from patchtrace.backend import BackendConfig
 from patchtrace.runtime_discovery import bundle_config
 from patchtrace.unified import exchange, pipeline, store
@@ -33,7 +34,6 @@ from patchtrace.unified.sources.ghidriff import GhidriffAdapter
 from patchtrace.unified.sources.manual import ManualAdapter
 from patchtrace.unified.sources.secondary import SecondaryAdapter
 
-POPEN = jobs.subprocess.Popen
 KEEP_SAME = {'older': 0x1300, 'newer': 0x1380}
 SHOWN = {'older': keep_same_text('0x77'), 'newer': keep_same_text('0x78')}
 
@@ -307,22 +307,20 @@ def test_a_runtime_check_that_fails_itself_costs_the_decompile_only(project, tmp
 
 @pytest.fixture
 def command_line(project, tmp_path, monkeypatch, capsys):
-    """The real `unified run` with the bundle's own paths as flags. A start is recorded, nothing starts."""
+    """The real `unified run` with the bundle's own paths as flags. A start is recorded, and nothing
+    starts unless a call asks for it."""
     place_gzfs(project)
     ref = bundle_next_to(tmp_path / 'app')
     monkeypatch.setenv('PATCHTRACE_BUNDLE_DIR', str(tmp_path / 'app'))
     project.close()
     started = []
 
-    def popen(argv, **kwargs):
-        started.append((argv[0], kwargs['env'].get('JAVA_HOME_OVERRIDE')))
-        raise OSError('no process in this test')
-
-    def run(*flags, python=ref.python, ghidra=ref.ghidra, popen=popen):
-        started.clear()
-        monkeypatch.setattr(jobs.subprocess, 'Popen', popen)
-        code = cli.main(['unified', 'run', str(project.root), '--in-process', '--python', str(python),
-                         '--ghidra-dir', str(ghidra), *flags])
+    def run(*flags, python=ref.python, ghidra=ref.ghidra, real=False):
+        with monkeypatch.context() as patch:
+            seen = [] if real else record_starts(patch)
+            code = cli.main(['unified', 'run', str(project.root), '--in-process', '--python', str(python),
+                             '--ghidra-dir', str(ghidra), *flags])
+        started[:] = seen
         return code, *capsys.readouterr()
     return ref, run, started
 
@@ -363,7 +361,7 @@ def test_the_command_line_says_how_to_decompile_after_the_bundle_was_repaired(co
     run()
     library.write_bytes(whole)
     works = fake_backend(tmp_path, {s: {KEEP_SAME[s]: t} for s, t in SHOWN.items()})
-    real = {'python': works.python_executable, 'ghidra': works.ghidra_dir, 'popen': POPEN}
+    real = {'python': works.python_executable, 'ghidra': works.ghidra_dir, 'real': True}
     code, out, err = run(**real)
     assert code == 0 and 'stored result reused' in out and '--refresh' in err and 'pt-bundle-size' in err
     assert '--refresh' not in run('--no-decompile', **real)[2]

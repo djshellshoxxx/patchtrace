@@ -239,3 +239,11 @@ def _paint_counting_data(model: QAbstractItemModel, calls_per_cell: int) -> tupl
     view.hide()
     view.deleteLater()
     return count, ceiling
+
+
+def stop_export_previews() -> None:
+    """An Export dialog that a test never showed has no end that stops it: its timer started a build, and a thread, in
+    whichever Qt test of the process came next. The end of every Qt test calls this (`conftest`)."""
+    for widget in QApplication.allWidgets():
+        if preview := getattr(widget, 'preview_state', None):
+            preview.stop()

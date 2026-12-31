@@ -14,6 +14,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QDialog, QDialogButtonBox
+from qt_support import stop_export_previews
 
 from patchtrace import export_job, persistence, reports
 from patchtrace.report2 import export_vm
@@ -427,9 +428,8 @@ def test_a_stop_that_python_swallows_is_sent_again():
 
 
 def test_a_preview_that_a_test_left_waiting_starts_no_build_in_the_next_one(window):
-    from conftest import _stop_export_previews
     dialog = ExportDialog(window.project, window.service.root, [], window)
     dialog.close()   # never shown, so it does not finish and nothing stops its timer
     assert dialog.preview_state.debounce.isActive()
-    _stop_export_previews()
+    stop_export_previews()
     assert not dialog.preview_state.debounce.isActive()
