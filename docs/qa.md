@@ -19,7 +19,12 @@ never run.
   `tests/test_unified_switch_cost.py` copied the rest of the data for each of 25,379 short reads (6.3 s of a 4 s limit).
 - **Time of the hosted suite:** pytest used one of the four cores of a runner. Slowest jobs of `ee2ae2ca`: `qa` Windows 59
   minutes, `qa-windows-suite` 54 and 49, `qt-gate` 47. `tools/suite_gate.py` now runs three processes per job, dealt by
-  recorded seconds, and the Qt repeats run two sessions per job. The times after this are not measured yet.
+  recorded seconds, and the Qt repeats run two sessions per job. In the next run (`df440c22`) the slowest jobs took 27
+  minutes: `qt-gate` 27, `qa-windows-suite` 27 and 21, `qa` Windows 18 (one of its three processes had ended early).
+- **Third hosted run** (`df440c22`): all six Qt legs passed. Three faults, all in the tests. One test looked for the old
+  command of the full suite. A helper listed all widgets while the collector ended the window of an earlier test, and the
+  process died with an access violation (the same happened on Linux in 9 of 11 tries, and in none after the fix). And a test
+  for leaks counted one step of 3.8 MB in which the interpreter's own table of strings grew.
 - **Microsoft C++ exception tables** (`__CxxFrameHandler3`/`4`, scope records and filters): about 5,260 random call graphs of
   look-alike functions gave no false proof and no answer that depends on the order. 13 clang pairs for the MSVC target
   without symbols kept 1,884 of 1,885 proofs, and the lost one says why. Two released pairs of MSVC libraries lost 17 of 715
