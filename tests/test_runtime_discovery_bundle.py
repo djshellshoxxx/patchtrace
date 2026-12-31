@@ -49,8 +49,8 @@ def env_for(exe: Path, **extra) -> dict:
 
 
 def symlink_or_skip(link: Path, target: Path):
-    try:
-        os.symlink(target, link, target_is_directory=True)
+    try:                                        # on Windows a link of the other kind leads nowhere
+        os.symlink(target, link, target_is_directory=target.is_dir())
     except (OSError, NotImplementedError):
         pytest.skip('symlinks unavailable on this platform or account')
 
