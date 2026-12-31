@@ -70,6 +70,7 @@ def judge(row_id: str, decision: str, ev: Evidence, limits: UnifiedLimits = DEFA
             verdict = 'material'
         elif (semantic or ev.targets[1] or ev.targets[2] or deltas or ev.change_signal or ev.eh == 'differs'
               or ev.uncovered in ('differs', 'unread')
+              or ev.ir is not None and states.get('C2') == 'equal' and states.get('C4') == 'unavailable'
               or {'align-cap', SWITCH_NOT_COMPARED} & set(ev.limits_hit)
               or any(states.get(c) == 'differs' for c in CHANNELS)):
             verdict = 'review'
@@ -110,7 +111,7 @@ def _ir_proof(ev: Evidence, states, classes: set[str], semantic: list, targets_o
     ir = ev.ir
     structural_ok = targets_ok and ev.eh in ('equal', 'absent')
     uncapped = not omitted and 'align-cap' not in ev.limits_hit
-    if states.get('C0') == 'equal' and structural_ok and uncapped and not classes:
+    if states.get('C0') == states.get('C4') == 'equal' and structural_ok and uncapped and not classes:
         return 'UNCH/1'
     if semantic or not uncapped or states.get('C4') != 'equal' or states.get('C5') != 'equal':
         return None
