@@ -78,10 +78,33 @@ Generated IR at 10k / 60k / 250k functions with realistic degree distributions (
 | Workflow | Runs | Counts as |
 |---|---|---|
 | `qa-windows.yml` (existing; Linux + Windows) | all unit tests, ruff, schema drift, frozen smoke incl. `unified --help` and `unified _worker --self-check` | automated evidence |
-| `live-unified.yml` (new, dispatch + path filter) | extraction on the CI fixture DLL pair with Ghidra 12.0.4 (Windows + Linux), determinism across OSes, parity vs Ghidriff | live evidence (qa.md table) |
+| `live-unified.yml` (new, dispatch + path filter) | extraction on the CI fixture DLL pair with Ghidra 12.0.4 (Windows + Linux), determinism across OSes, parity vs Ghidriff; since 2026-12-31 also, in two jobs that no other job needs, jump tables, exception tables and proofs on pairs that cl.exe builds, against its own listings (s7.1) | live evidence (qa.md table) |
 | `unified-corpus.yml` (new, dispatch/nightly) | Tier R builds, A/A, planted mutations, G-U1..G-U7 report | corpus evidence (report SHA in qa.md) |
 | `unified-live-gates.yml` (dispatch only, advisory) | the whole pipeline on Tier R, A/A and every mutant class on Linux and Windows over the same image bytes, bench and G-U8 tests of both systems, then `gates_u --inputs` | live evidence: `gate-report/1` SHA and run URL in qa.md |
 | `live-bindiff.yml` (existing) | adds MD dumps for G-U3 when a pinned BinDiff is provisioned | blocked until the pin exists (qa.md) |
+
+### 7.1 The compiler check (`tools/live_msvc_check.py`)
+Two sources give an old and a new build. In each exported function exactly one thing changed, or nothing did and it only moved (`tests/fixtures/unified/msvc/expected.json`). The listing and the map file of the compiler are the truth, not the product. An INFO line never fails the run.
+
+| Check | Fails when |
+|---|---|
+| M0 | the one Ghidra JVM gave no records for a DLL |
+| M1 | the listing has a computed jump and no table (or none of both, in a pair that is there for its tables), or a table that is not understood or not in the DLL; the listings do not show the changed code of a function whose change stands in its filter, handler or cleanup (`part` in expected.json) |
+| M2 | a stored jump claims a complete table, or certain entries, that are not in the table which this jump reads by the listing; fewer than half of the tables of a DLL are read in full |
+| M3 | a changed function has a proof or is hidden, or has no row; so has a filter, handler, cleanup or helper with other code; a row with a proof, or a hidden one, joins two different functions, also when neither of them changed |
+| M4 | fewer than a quarter of the unchanged functions that moved have a proof; in a C pair, none with a jump table has one |
+| M5 | the results of the other system for the same DLLs differ, or there are none |
+| M6 | the printed record holds a path of the machine, or gives other content when it is read again |
+| M7 | the image does not have the form for which the pair was built |
+
+- The floor of M2 is there because a table that was not read is never wrong: without it, a run in which nothing was read passed. The DLLs of clang have 22 of 24, 20 of 22 and 3 of 3. The two that are missing have no comparison in front of the jump. Half allows that a few forms of a compiler are not understood, and fails when it is the common one. A listing with neither a table nor a computed jump has nothing to read: the compiler made comparisons of every `switch`, and an INFO line says so. The second part of M4 is there for M3: without a proof for any unchanged `switch`, the changed ones prove nothing.
+- A compiler or a linker that does not take an option goes on without it, and the pair is a second copy of another one then. So each pair names its forms (`forms` in build.json, contract `msvc-pairs/2`), and `tools/unified/msvc_image.py` asks the bytes of the image: jump tables in the code or in a data section, calls through the dispatch slot of `/guard:cf`, the jumps of an incremental link, `__CxxFrameHandler3` or `4`, the flag of `/EHs` or its absence for `/EHa`, a cleanup in `cpp_cleanup_same`.
+- The C++ pairs use `/EHs` and not `/EHsc`. Every form is an `extern "C"` function and throws, or lets an exception pass. `c` tells cl that such a function never does, and cl could leave out what the check looks at.
+- A label of cl holds ten characters of the name of its function, and its numbers start again in each one. The names of two functions with a jump table differ in their first ten characters; a test asks this for each source.
+- Two proofs of functions with the same code that trade places (two equal cleanups) hide nothing. They are an INFO line, unless the code of one of them changed.
+- A record of more than 300,000 characters is left out with an INFO line. Its size is no fault of the product.
+- The jobs `msvc-windows` and `msvc-linux` stand apart from `windows` and `linux`: GitHub skips a job when one that it needs has failed, and a fault of this check must not take the older checks away. `msvc-linux` runs as soon as the DLLs are built, also after a check that failed on Windows. Each job has a machine of its own and downloads Ghidra; on Windows that comes after the build.
+- A run with clang tests the checker and not the product on cl. FH4, `/EHa`, tables behind the code and the link table of an incremental link only occur in the hosted run.
 
 ## 8. Dev-only artifacts of the evaluation tools (slice S6a)
 Strict pydantic models, deterministic JSON (sorted keys, LF, no timestamps), never shipped, never read by `src/`. Corpus building reuses the SPEC-32 factory (`../known-answer-corpus.md`); these contracts are the SPEC-31 view on top of it.

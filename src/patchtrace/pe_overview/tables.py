@@ -14,6 +14,7 @@ part from the whole.
 """
 from __future__ import annotations
 
+import re
 import struct
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
@@ -32,6 +33,7 @@ UNW_FLAG_CHAININFO = 0x4
 MAX_CHAIN_HOPS = 32
 NO_PARENT = -1             # a chained entry whose parent entry cannot be read
 MACHINE_AMD64 = 0x8664
+_LIKE_ORDINAL = re.compile('#[0-9]+')
 
 
 class PeTableError(ValueError):
@@ -312,7 +314,7 @@ class PeTables:
         `exact_imports` spells them. The n-th descriptor owns the n-th DLL of the overview and its FirstThunk
         array is the table the loader fills, so the slot of the j-th import is `FirstThunk + j * entry size`.
         An import table that is missing, cut short or partly unreadable gives no slots (a wrong slot would pin
-        a call to the wrong API)."""
+        a call to the wrong API). An import by a name that is spelled like an ordinal has none either."""
         info = self.overview.imports
         found = self._directory('Import')
         if info is None or found is None or info.truncated or any(dll.truncated for dll in info.dlls):
@@ -322,10 +324,13 @@ class PeTables:
         raw = self.read_rva(found[0], 20 * len(info.dlls))
         slots: dict[int, tuple[str, str]] = {}
         for index, dll in enumerate(info.dlls):
-            (first_thunk,) = struct.unpack_from('<I', raw, 20 * index + 16)
+            original, first_thunk = struct.unpack_from('<I12xI', raw, 20 * index)
             if not first_thunk or _placeholder(dll.name):
                 continue
+            numbered = [position for position, name in enumerate(dll.functions) if _LIKE_ORDINAL.fullmatch(name)]
+            thunks = self.read_rva(original or first_thunk, entry * len(dll.functions)) if numbered else b''
+            named = {position for position in numbered if not thunks[(position + 1) * entry - 1] & 0x80}
             for position, name in enumerate(dll.functions):
-                if not _placeholder(name):
+                if not _placeholder(name) and position not in named:
                     slots[first_thunk + position * entry] = (dll.name, name)
         return slots
