@@ -89,7 +89,7 @@ Two sources give an old and a new build. In each exported function exactly one t
 | Check | Fails when |
 |---|---|
 | M0 | the one Ghidra JVM gave no records for a DLL |
-| M1 | the listing has no table, or one that is not understood or not in the DLL; the listings do not show the changed code of a function whose change stands in its filter, handler or cleanup (`part` in expected.json) |
+| M1 | the listing has a computed jump and no table (or none of both, in a pair that is there for its tables), or a table that is not understood or not in the DLL; the listings do not show the changed code of a function whose change stands in its filter, handler or cleanup (`part` in expected.json) |
 | M2 | a stored jump claims a complete table, or certain entries, that are not in the table which this jump reads by the listing; fewer than half of the tables of a DLL are read in full |
 | M3 | a changed function has a proof or is hidden, or has no row; so has a filter, handler, cleanup or helper with other code; a row with a proof, or a hidden one, joins two different functions, also when neither of them changed |
 | M4 | fewer than a quarter of the unchanged functions that moved have a proof; in a C pair, none with a jump table has one |
@@ -97,7 +97,7 @@ Two sources give an old and a new build. In each exported function exactly one t
 | M6 | the printed record holds a path of the machine, or gives other content when it is read again |
 | M7 | the image does not have the form for which the pair was built |
 
-- The floor of M2 is there because a table that was not read is never wrong: without it, a run in which nothing was read passed. The DLLs of clang have 22 of 24, 20 of 22 and 3 of 3. The two that are missing have no comparison in front of the jump. Half allows that a few forms of a compiler are not understood, and fails when it is the common one. The second part of M4 is there for M3: without a proof for any unchanged `switch`, the changed ones prove nothing.
+- The floor of M2 is there because a table that was not read is never wrong: without it, a run in which nothing was read passed. The DLLs of clang have 22 of 24, 20 of 22 and 3 of 3. The two that are missing have no comparison in front of the jump. Half allows that a few forms of a compiler are not understood, and fails when it is the common one. A listing with neither a table nor a computed jump has nothing to read: the compiler made comparisons of every `switch`, and an INFO line says so. The second part of M4 is there for M3: without a proof for any unchanged `switch`, the changed ones prove nothing.
 - A compiler or a linker that does not take an option goes on without it, and the pair is a second copy of another one then. So each pair names its forms (`forms` in build.json, contract `msvc-pairs/2`), and `tools/unified/msvc_image.py` asks the bytes of the image: jump tables in the code or in a data section, calls through the dispatch slot of `/guard:cf`, the jumps of an incremental link, `__CxxFrameHandler3` or `4`, the flag of `/EHs` or its absence for `/EHa`, a cleanup in `cpp_cleanup_same`.
 - The C++ pairs use `/EHs` and not `/EHsc`. Every form is an `extern "C"` function and throws, or lets an exception pass. `c` tells cl that such a function never does, and cl could leave out what the check looks at.
 - A label of cl holds ten characters of the name of its function, and its numbers start again in each one. The names of two functions with a jump table differ in their first ten characters; a test asks this for each source.

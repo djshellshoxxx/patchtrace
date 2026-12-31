@@ -184,9 +184,18 @@ def compare(old: Dll, new: Dll, work: Path) -> list[Row]:
 
 # --- the checks -------------------------------------------------------------------------------------------------------
 
-def check_listing(checks: Checks, label: str, truth: Tables, listing: str, example: str) -> None:
-    """Every fixture source has switches, so a listing without a table is one that the parser does not understand. Then
-    the text of one function with a switch goes to the log, because its reader cannot open the file."""
+def only_comparisons(truth: Tables, wanted: bool) -> bool:
+    """The compiler made comparisons of every switch, which is right output: no jump of the listing could read a table.
+    Not where the pair is there for its tables (`wanted`)."""
+    return not (wanted or truth.tables or truth.unread or truth.jumps)
+
+
+def check_listing(checks: Checks, label: str, truth: Tables, listing: str, example: str, *, wanted: bool) -> None:
+    """Every fixture source has switches, so a listing with a computed jump and no table is one that the parser does not
+    understand. Then the text of one function with a switch goes to the log, because its reader cannot open the file."""
+    if only_comparisons(truth, wanted):
+        checks.info(f'M1 {label}: the listing has no jump table and no jump that could read one')
+        return
     count = sum(map(len, truth.tables.values()))
     if not checks.check(f'M1 {label}: the listing of the compiler has {count} jump tables, all of them understood',
                         count > 0 and not truth.unread, '; '.join(truth.unread) or 'no jump table was found in it'):
@@ -212,7 +221,7 @@ def check_forms(checks: Checks, pair: Mapping, functions: Sequence[Function], dl
                      f'this pair says nothing about {pair["options"]}')
 
 
-def check_tables(checks: Checks, dll: Dll) -> dict[str, int]:
+def check_tables(checks: Checks, dll: Dll, *, wanted: bool) -> dict[str, int]:
     names = {rva: name for name, rva in dll.symbols.items()}
     stored, count, wrong = dll.stored(), Counter(), []
     for rva in sorted(set(stored) | set(dll.truth.tables)):
@@ -233,6 +242,8 @@ def check_tables(checks: Checks, dll: Dll) -> dict[str, int]:
     # of 24, 20 of 22 and 3 of 3; the two that are missing have no comparison in front of the jump. The sources have
     # some ten forms of `switch`, one or two functions each. So half allows that a few forms of a compiler are not
     # understood, and fails when it is the common one.
+    if only_comparisons(dll.truth, wanted):
+        return dict(count)
     total = sum(map(len, dll.truth.tables.values()))
     checks.check(f'M2 {dll.label}: {count["complete"]} of {total} jump tables are read in full',
                  0 < total <= 2 * count['complete'], 'fewer than half')
@@ -392,17 +403,19 @@ def check_pair(checks: Checks, pair: Mapping, functions: Sequence[Function], old
     name = pair['name']
     tables = {}
     own = [function for function in functions if function.source == pair['source']]
+    wanted = any(form.startswith('tables-') for form in pair['forms'])
     for dll in (old, new):
         without = [function.name for function in own if function.table
                    and not dll.truth.tables.get(dll.symbols.get(function.name, -1))]
-        check_listing(checks, dll.label, dll.truth, dll.listing, (without or [own[0].name])[0])
+        check_listing(checks, dll.label, dll.truth, dll.listing, (without or [own[0].name])[0],
+                      wanted=wanted)
         check_places(checks, dll)
         check_forms(checks, pair, own, dll)
         dll.ingest()
         manifest = dll.ir.manifest
         if manifest.limits_hit or manifest.warnings:
             checks.info(f'{dll.label}: ingest', ' '.join((*manifest.limits_hit, *manifest.warnings)))
-        tables[SIDES[dll.side]] = check_tables(checks, dll)
+        tables[SIDES[dll.side]] = check_tables(checks, dll, wanted=wanted)
     bare = [function.name for function in own if function.table and not (old.truth.tables.get(
         old.symbols.get(function.name, -1)) and new.truth.tables.get(new.symbols.get(function.name, -1)))]
     if bare:

@@ -154,7 +154,8 @@ CLEANUP_RANGE(cpp_live_changed, 0x472, PICK(seen = risky(value), (void)0), PICK(
 CATCH_COOKIE(cpp_cookie_same, 0x61, ErrSize)
 CATCH_COOKIE(cpp_cookie_changed, 0x62, PICK(ErrSize, ErrType))
 
-// A jump table and exception tables in one function. The first ten characters of the names differ (see c_forms.h).
+// A jump table and exception tables in one function. The first ten characters of the names differ (see c_forms.h). It has
+// many cases because a compiler that makes small code (/O1) makes comparisons of a few.
 #define SWITCH_TRY(name, number, second, third) \
     API int name(int key, int value) { \
         try { \
@@ -166,6 +167,16 @@ CATCH_COOKIE(cpp_cookie_changed, 0x62, PICK(ErrSize, ErrType))
             case 4: g_log[3] = g_state; break; \
             case 5: g_state = touch(27) - stir(28); break; \
             case 6: g_log[4] = -value; break; \
+            case 7: g_state += 0x71; break; \
+            case 8: g_log[5] = risky(value - 31); break; \
+            case 9: g_state = value * 33; break; \
+            case 10: g_log[6] ^= touch(34); break; \
+            case 11: g_state = g_log[7]; break; \
+            case 12: g_log[8] = stir(value + 35); break; \
+            case 13: g_state >>= 3; break; \
+            case 14: g_log[9] = value | 0x100; break; \
+            case 15: g_state = risky(36) + touch(37); break; \
+            case 16: g_log[10] = g_log[11] + 38; break; \
             } \
         } catch (const ErrSize &error) { return error.code; } \
         return g_state; \

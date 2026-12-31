@@ -315,10 +315,36 @@ def test_a_listing_without_tables_fails():
                       (Tables({0x1000: (Table(None, (1,), (1,), None),)}, ()), True)):
         checks = Checks(lines.append)
         lines.clear()
-        tool.check_listing(checks, 'c-o2 old', truth, '_TEXT\tSEGMENT\nsw_x PROC\n  00000\tff e1\t jmp\t rcx\nsw_x ENDP\n', 'sw_x')
+        tool.check_listing(checks, 'c-o2 old', truth._replace(jumps=1), '_TEXT\tSEGMENT\nsw_x PROC\n  00000\tff e1\t jmp\t rcx\nsw_x ENDP\n', 'sw_x',
+                           wanted=False)
         assert bool(checks.failures) != ok
         # the reader of the log cannot open the listing, so its text is there as it is
         assert ('  00000\tff e1\t jmp\t rcx' in '\n'.join(lines)) != ok
+
+
+@pytest.mark.parametrize('jump, wanted, unread, ok', [
+    ('', False, (), True),                      # comparisons in place of a table are right output
+    ('', True, (), False),                      # but this pair exists for its tables
+    ('', False, ('nothing reads x',), False),
+    (' jmp\t rcx', False, (), False),           # a jump whose table the parser did not find
+])
+def test_a_compiler_may_make_comparisons_of_every_switch(jump, wanted, unread, ok):
+    """cl decides that by the number of cases and by the option for the size, and nothing is wrong or missed then."""
+    from types import SimpleNamespace
+
+    from tools.unified import msvc_listing
+    text = f'_TEXT\tSEGMENT\nsw_x PROC\n  00000\tff e1\t{jump or " sub ecx, 1"}\nsw_x ENDP\n'
+    truth = msvc_listing.read_listing(text).resolve({'sw_x': 0x1000})
+    assert truth.tables == {} and truth.jumps == bool(jump)
+    truth = truth._replace(unread=unread)
+    given = SimpleNamespace(label='cpp-o1-eha old', symbols={'sw_x': 0x1000}, listing=text, truth=truth, stored=dict)
+
+    def both(checks):
+        tool.check_listing(checks, given.label, truth, text, 'sw_x', wanted=wanted)
+        tool.check_tables(checks, given, wanted=wanted)
+    failures, lines = checked(both)
+    assert {failure[:2] for failure in failures} == (set() if ok else {'M1', 'M2'})
+    assert any('no jump table and no jump that could read one' in line for line in lines) == ok
 
 
 @pytest.mark.parametrize('states, ok', [
@@ -336,7 +362,7 @@ def test_half_of_the_tables_are_read(states, ok):
         {0x1000 + at: (table,) for at in range(len(states))}, ()), stored=lambda: {
             0x1000 + at: [Stored(0x1000 + at, (stored[state],) if state in stored else ())]
             for at, state in enumerate(states)})
-    failures, lines = checked(lambda checks: tool.check_tables(checks, given))
+    failures, lines = checked(lambda checks: tool.check_tables(checks, given, wanted=True))
     assert bool(failures) != ok
     assert any(f'{states.count("complete")} of {len(states)} jump tables are read in full' in line for line in lines)
 

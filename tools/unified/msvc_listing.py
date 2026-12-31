@@ -57,6 +57,7 @@ class Table(NamedTuple):
 class Tables(NamedTuple):
     tables: dict[int, tuple[Table, ...]]    # by the RVA of the function
     unread: tuple[str, ...]
+    jumps: int = 0                          # the computed jumps of the listing, each of which can read a table
 
 
 class Stored(NamedTuple):
@@ -129,7 +130,7 @@ class Listing:
                 tables[symbols[function.name]] = tuple(dict.fromkeys(found))
         unread += [f'nothing reads the table {array.label}' for array in self.arrays
                    if array.width == 'D' and _JUMP_TABLE.match(array.label) and array not in used]
-        return Tables(tables, tuple(unread))
+        return Tables(tables, tuple(unread), sum(len(function.jumps) for function in self.functions))
 
     def code(self) -> dict[str, tuple[str, ...]]:
         """The code of each function. Equal code has equal lines, wherever it stands and however the compiler numbers
