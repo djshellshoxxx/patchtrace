@@ -12,7 +12,7 @@ import hashlib
 import json
 import os
 from bisect import bisect_right
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from operator import itemgetter
@@ -69,6 +69,7 @@ from .switches import (
     Tables,
     TooMuch,
     Work,
+    computed_jumps,
     reached,
     remember,
     switches,
@@ -185,6 +186,8 @@ class _Tables:
         self.table_starts: set[tuple[int, int, int]] = set()  # (rva, fid, form)
         self.arrays: dict[int, list[int]] = {}  # where an address of code stands -> the functions that name it
         self.parts = Parts(pe.function_at, pe.eh_for, bool(pe.primaries))
+        # `.pdata` function -> the functions there with a computed jump, or with code that was left out
+        self.jumping: dict[int, list[int]] = {}
         self.table_work = Work()
         self.mnemonics: set[str] = set()
         self.rva_to_fid: dict[int, int] = {}
@@ -402,6 +405,8 @@ def _switches(record: FnRec, fid: int, rvas: list[int], pe: PeView, tables: _Tab
     for rva, insn in zip(rvas, record.insns, strict=True):
         if rva in outward and insn.mnem.startswith('J') and 'COMPUTED' not in insn.flow:
             parts.link(rva, outward[rva])
+    if home is not None and record.blocks and (hidden or any(computed_jumps(record, rvas))):
+        tables.jumping.setdefault(home, []).append(fid)
     if pe.prefix_loader is None:
         return []
     near = _near_labels(pe, data)
@@ -560,15 +565,20 @@ def _check_footer(footer, tables: _Tables) -> None:
                            reason='footer-mismatch')
 
 
-def _settled_tables(tables: _Tables, known: Tables
+def _settled_tables(tables: _Tables, known: Tables, read: dict[int, list[range]]
                     ) -> Iterator[tuple[int, int, list[tuple[int, int | None]] | None]]:
     """(fid, block, `settle` for each of its tables) of the switches whose tables end earlier, or are certain for
-    longer, now that the tables of all functions are known (03 s12.10). None: that took too much work."""
+    longer, now that the tables of all functions are known (03 s12.10). None: that took too much work. `read` gets
+    the places of the entries that are compared for the jumps of each function."""
     for fid, number, ends, alone in tables.table_ends:
         try:
             settled = [known.settle(end, fid, alone) for end in ends]
         except TooMuch:
             settled = None
+        else:
+            read.setdefault(fid, []).extend(
+                range(end.start, end.start + cases * (end.step or end.width), end.step or end.width)
+                for end, (cases, _sure) in zip(ends, settled, strict=True))
         if settled != [(end.cases, end.sure) for end in ends]:
             yield fid, number, settled
 
@@ -667,9 +677,10 @@ def _store_switches(connection, tables: _Tables, pe: PeView, budget: Budget) -> 
     def parts(one: int, other: int) -> bool:
         return tables.parts.related(pe.function_at(fids[one]), pe.function_at(fids[other])) is not False
 
-    labels = list(_known_labels(tables, pe, budget))
+    labels = [(fid, items) for fid, _number, items in _known_labels(tables, pe, budget)]  # at the first block
     known = Tables(tables.table_starts, parts, spend)
-    for *place, settled in _settled_tables(tables, known):
+    read: dict[int, list[range]] = {}
+    for *place, settled in _settled_tables(tables, known, read):
         edges, found = _successors(connection, place)
         if settled is None:
             _store_tables(connection, place, edges, {'tables': [], 'sure': []})
@@ -683,18 +694,75 @@ def _store_switches(connection, tables: _Tables, pe: PeView, budget: Budget) -> 
         _store_tables(connection, place, edges, {'tables': cases + missing, 'sure': sure})
     for place in _unrecovered_switches(tables, pe):
         _store_tables(connection, place, _successors(connection, place)[0], {'tables': [], 'sure': []})
-    for *place, items in labels:
+    named: dict[int, list[tuple[End, list[int | None]]]] = {}
+    for fid, items in labels:
         # An empty one stands for labels that are not known. One that is empty now held those of another
         # function.
         try:
-            kept = [trimmed(table[:known.settle(end, place[0], False)[0]]) for end, table in items]
-            kept = [table for table, (_end, whole) in zip(kept, items, strict=True) if table or not whole]
+            kept = [(end, trimmed(table[:known.settle(end, fid, False)[0]])) for end, table in items]
+            kept = [item for item, (_end, whole) in zip(kept, items, strict=True) if item[1] or not whole]
         except TooMuch:
-            kept = [[]]
+            kept = [(items[0][0], [])]
         if kept:
-            edges, found = _successors(connection, place)
-            _store_tables(connection, place, edges, {**found, 'labels': kept})
+            named[fid] = kept
+    shared = _labels_of_parts(connection, tables, named, read, spend)
+    for fid in sorted({*named, *shared}):
+        arrays = [table for _end, table in named.get(fid, ())] + shared.get(fid, [])
+        edges, found = _successors(connection, (fid, 0))
+        _store_tables(connection, (fid, 0), edges, {**found, 'labels': arrays})
     tables.table_work.exceeded |= work.exceeded
+
+
+def _labels_of_parts(connection, tables: _Tables, named: dict[int, list[tuple[End, list[int | None]]]],
+                     read: dict[int, list[range]], spend: Callable[[int], None]) -> dict[int, list[list[int | None]]]:
+    """fid -> the labels that another part of the function names. The jump that reads them can be in this one, so its
+    row must not say that nothing has changed (03 s12.10, "Parts of a function"). What is compared for a jump of
+    this part is left out."""
+    parts, fids = tables.parts, list(tables.rva_to_fid)
+    found: dict[int, list[tuple[End, list[int | None]]]] = {}
+    out: dict[int, list[list[int | None]]] = {}
+
+    def blocks(fid: int) -> list[int]:
+        rows = connection.execute('SELECT rva FROM bb WHERE fid=? ORDER BY ord', (fid,)).fetchall()
+        spend(len(rows))
+        return [rva for rva, in rows]
+
+    try:
+        for fid, arrays in named.items():
+            home = parts.function_at(fids[fid])
+            if home is None:
+                continue
+            here, placed = blocks(fid), []
+            leads: dict[int, list[int]] = {}  # function -> the arrays with an address in it
+            for number, (end, table) in enumerate(arrays):
+                spend(len(table))
+                placed.append((end, [case if case is None else here[case] if case >= 0 else -case for case in table]))
+                for other in {parts.function_at(rva) for rva in placed[-1][1] if rva is not None} - {None}:
+                    leads.setdefault(other, []).append(number)
+            for other in sorted({home, *parts.links.get(home, ()), *leads}):
+                spend(1)
+                same = parts.related(home, other)
+                if same is None and (parts.headless(home) or parts.headless(other)):
+                    numbers = leads.get(other, ())  # the frame allows it, and one of them is a cold part
+                else:
+                    numbers = range(len(placed)) if same else ()
+                for reader in tables.jumping.get(other, ()) if numbers else ():
+                    if reader != fid:
+                        spend(len(numbers))
+                        found.setdefault(reader, []).extend(placed[number] for number in numbers)
+        for fid, arrays in found.items():
+            ordinal = {rva: number for number, rva in enumerate(blocks(fid))}
+            spend(sum(map(len, read.get(fid, ()))))
+            compared = {place for places in read.get(fid, ()) for place in places}
+            for end, table in arrays:
+                spend(1 + len(table))
+                rest = [None if rva is None or end.start + place * end.width in compared else ordinal.get(rva, -rva)
+                        for place, rva in enumerate(table)]
+                if not table or (rest := trimmed(rest)):
+                    out.setdefault(fid, []).append(rest)
+    except TooMuch:
+        return {fid: [[]] for readers in tables.jumping.values() for fid in readers}
+    return out
 
 
 def _finish(connection, db_path: Path, header, expect: ExpectedSide, tables: _Tables, limits: UnifiedLimits,

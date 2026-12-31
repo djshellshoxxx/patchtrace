@@ -22,8 +22,10 @@ class Parts:
                  described: bool = False):
         self.function_at, self.eh_for, self.described = function_at, eh_for, described
         self.links: dict[int, set[int]] = {}
+        self.split: set[int] = set()  # the functions with a direct jump from or to one without prologue
         self.reached: dict[int, set[int | None] | None] = {}
         self.frames: dict[int, tuple[int, int, frozenset[int]] | None] = {}
+        self.handlers: dict[int, bool] = {}
 
     def frame(self, home: int) -> tuple[int, int, frozenset[int]] | None:
         if home not in self.frames:
@@ -43,8 +45,10 @@ class Parts:
         one, other = self.function_at(site), self.function_at(target)
         if one is None or other is None or one == other or target == other and not self.headless(other):
             return
-        self.links.setdefault(one, set()).add(other)
-        self.links.setdefault(other, set()).add(one)
+        for home, part in ((one, other), (other, one)):
+            self.links.setdefault(home, set()).add(part)
+            if self.bare(part):
+                self.split.add(home)
 
     def reach(self, home: int | None, rvas: Iterable[int] | None) -> None:
         """All places outside to which the computed jumps of a function can lead, None when these are not known."""
@@ -78,13 +82,16 @@ class Parts:
         jump to another function, the function has no other one, and a computed jump or an exception leads there."""
         if self.frame(cold) is not None and not self.bare(cold):
             return False
-        if self.bare(cold) and cold in self.links or any(map(self.bare, self.links.get(home, ()))):
+        if self.bare(cold) and cold in self.links or home in self.split:
             return False
         known = self.reached.get(home)
         return known is None or cold in known or self.frame(home) is None or self.handles(home)
 
     def handles(self, home: int) -> bool:
-        return json.loads(self.eh_for(home) or '{}').get('handler') is not None
+        """Whether an exception can lead from the function to another place."""
+        if home not in self.handlers:
+            self.handlers[home] = json.loads(self.eh_for(home) or '{}').get('handler') is not None
+        return self.handlers[home]
 
     def kind(self, home: int | None, rva: int, final: bool = True) -> str | None:
         """What an address of code is for the function at `home`, as in `labels`. None: it has no `.pdata`. `final`:

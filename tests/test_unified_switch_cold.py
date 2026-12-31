@@ -88,8 +88,9 @@ def test_labels_that_all_stand_in_the_cold_part_are_compared(tmp_path, way):
         side(tmp_path, stamp, body, [(COLD, COLD_JUMP, PART)], array(there, names).ljust(0x100, b'\0') + cases)
         for stamp, names in enumerate((COLD_LABELS, COLD_LABELS, exchanged(COLD_LABELS, 1, 2)))
     )
-    assert row(tmp_path, old, new) == NOT_COMPARED
-    assert row(tmp_path, old, same) == PROVED
+    for rva in (TEXT, COLD):  # the part that names the array and the one whose jump reads it
+        assert row(tmp_path, old, new, rva) == NOT_COMPARED
+        assert row(tmp_path, old, same, rva) == PROVED
 
 
 def test_labels_of_the_hot_part_that_the_cold_one_loads_are_compared(tmp_path):
@@ -101,8 +102,74 @@ def test_labels_of_the_hot_part_that_the_cold_one_loads_are_compared(tmp_path):
         side(tmp_path, stamp, TAIL, others, array(here, names), jump + 0x10)
         for stamp, names in enumerate((NAMES, NAMES, exchanged(NAMES, 1, 2)))
     )
+    for rva in (jump, COLD):
+        assert row(tmp_path, old, new, rva) == NOT_COMPARED
+        assert row(tmp_path, old, same, rva) == PROVED
+    # Some code between the two is in no body, and a jump can be there.
+    assert row(tmp_path, old, new)[1] is None and 'switch-not-compared' in row(tmp_path, old, new)[3]
+    assert row(tmp_path, old, same)[1] == PROVED[1]
+
+
+def test_a_part_without_a_jump_and_a_leaf_function_keep_the_proof(tmp_path):
+    """The labels are those of the hot part. The cold one has no computed jump. The third function has one, but its
+    unwind data describe no frame, so any function without one could be a part of it."""
+    body = [*load_label(DATA_RVA), ('jcc_near', 'Z', 'cold'), ('switch_jmp', 'RAX', ()), *TAIL, ('label', 'cold'), ('tail_call', COLD)]
+    here = places(TEXT, body)
+    leaf = [('inc', 'ECX'), ('switch_jmp', 'RAX', ())]
+    old, new = (
+        side(tmp_path, stamp, body, [(COLD, [('inc', 'EAX'), ('ret',)], PART), (SECOND, leaf, unwind(0, ''))], array(here, names))
+        for stamp, names in enumerate((NAMES, exchanged(NAMES, 1, 2)))
+    )
+    assert row(tmp_path, old, new) == NOT_COMPARED
+    assert row(tmp_path, old, new, COLD) == PROVED
+    assert row(tmp_path, old, new, SECOND) == PROVED
+
+
+def test_labels_that_two_leaf_functions_could_share_count_for_the_one_that_names_them(tmp_path):
+    """Neither function has a frame or a direct jump to the other one. That is no reason to call both parts of one."""
+    leaf = unwind(0, '')
+    first = [('switch_jmp', 'RAX', ()), *TAIL]
+    second = [*load_label(DATA_RVA), ('switch_jmp', 'RAX', ()), *TAIL]
+    old, new = (
+        side(tmp_path, stamp, [('ret',)], [(SECOND, first, leaf), (OTHER_COLD, second, leaf)], array(places(SECOND, first), names))
+        for stamp, names in enumerate((NAMES, exchanged(NAMES, 1, 2)))
+    )
+    assert row(tmp_path, old, new, OTHER_COLD) == NOT_COMPARED
+    assert row(tmp_path, old, new, SECOND) == PROVED
+
+
+GO = [*LOAD, ('and_ri', 'ECX', 3), ('load_x64', 'RAX', 'RBX', 'RCX'), ('label', 'go'), ('switch_jmp', 'RAX', NAMES), *TAIL]
+
+
+def back_to_go(table: int) -> list:
+    """`p = labels[i & 3]; goto go;`"""
+    return [*load_label(table), ('tail_call', places(TEXT, GO)['go'])]
+
+
+@pytest.mark.parametrize('order', [(COLD, SECOND), (SECOND, COLD)], ids=['one-place', 'other-place'])
+def test_a_jump_whose_table_is_read_can_get_a_label_from_the_cold_part(tmp_path, order):
+    """`p = L[i & 3]` in the hot part and `p = G[i & 3]` in the cold one, which goes back to the `goto *p` there. All
+    cases in `L` are compared for the jump. The cold part can stand elsewhere in the other build."""
+    here = places(TEXT, GO)
+    old, same, new = (
+        side(tmp_path, stamp, GO, [(place, back_to_go(DATA_RVA + 32), PART)], array(here, (*NAMES, *names)))
+        for stamp, (place, names) in enumerate(zip((COLD, *order), (NAMES, NAMES, exchanged(NAMES, 1, 2)), strict=True))
+    )
+    assert row(tmp_path, old, new) == NOT_COMPARED
+    assert row(tmp_path, old, same)[1:] == PROVED[1:]
+    (labels,) = old.reader.blocks(0)[0].labels
+    assert min(labels) >= 0  # the blocks of the part that has the jump
+
+
+def test_a_case_that_is_compared_for_the_jump_is_not_said_to_be_missing(tmp_path):
+    """Both parts read the same array. The row of the hot part names the change, so it has no word beside it."""
+    here = places(TEXT, GO)
+    old, new = (
+        side(tmp_path, stamp, GO, [(COLD, back_to_go(DATA_RVA), PART)], array(here, names))
+        for stamp, names in enumerate((NAMES, exchanged(NAMES, 1, 2)))
+    )
+    assert row(tmp_path, old, new) == ('review', None, ('cfg',), ())
     assert row(tmp_path, old, new, COLD) == NOT_COMPARED
-    assert row(tmp_path, old, same, COLD) == PROVED
 
 
 def test_a_switch_that_is_read_does_not_hide_the_labels_of_the_cold_part(tmp_path):
@@ -116,8 +183,9 @@ def test_a_switch_that_is_read_does_not_hide_the_labels_of_the_cold_part(tmp_pat
         side(tmp_path, stamp, body, [(COLD, COLD_JUMP, PART)], array(there, names).ljust(0x100, b'\0') + array(here, NAMES))
         for stamp, names in enumerate((COLD_LABELS, COLD_LABELS, exchanged(COLD_LABELS, 1, 2)))
     )
-    assert row(tmp_path, old, new) == NOT_COMPARED
-    assert row(tmp_path, old, same) == PROVED
+    for rva in (TEXT, COLD):
+        assert row(tmp_path, old, new, rva) == NOT_COMPARED
+        assert row(tmp_path, old, same, rva) == PROVED
 
 
 # --- the labels of another function --------------------------------------------------------------------------

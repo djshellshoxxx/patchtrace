@@ -176,6 +176,20 @@ def test_a_function_has_one_cold_part():
     assert parts.related(HOT, NEXT_COLD) is False and parts.related(NEXT, NEXT_COLD) is None
 
 
+def test_one_question_does_not_look_at_all_jumps(monkeypatch):
+    """A function can jump into thousands of others, and every label of it asks."""
+    parts = known_parts()
+    parts.links[HOT] = set(range(0x10000, 0x20000, 0x100))
+    parts.reach(HOT, [])
+    asked, frame, eh_for = [], parts.frame, parts.eh_for
+    monkeypatch.setattr(parts, 'frame', lambda home: asked.append(home) or frame(home))
+    assert parts.related(HOT, NEXT_COLD) is False
+    assert len(asked) < 20
+    monkeypatch.setattr(parts, 'eh_for', lambda home: asked.append(home) or eh_for(home))
+    asked.clear()
+    assert parts.handles(HOT) is parts.handles(HOT) is False and not asked  # read once
+
+
 @pytest.mark.parametrize(('reached', 'changed', 'expected'), [
     ([], {}, None),  # the extractor has no such function
     ([[]], {}, False),
