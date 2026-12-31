@@ -1451,9 +1451,13 @@ class TargetMap:
     def _cases_open(self, t: int, u: int, depth: int = 0) -> bool:
         """Two functions with the same bytes and no matched row: what the bytes do not say (`_cases`) is
         another thing, or is not known to be the same one, in these two or in two such functions that they
-        call."""
+        call. So is what a row says that leaves it open, and a jump that lies too deep to be followed."""
         h0 = self._h0('older', t)
-        if depth >= MAX_THUNK_DEPTH or h0 is None or h0 != self._h0('newer', u) or self._rows(t, u):
+        if self._rows(t, u):
+            return False
+        if depth >= MAX_THUNK_DEPTH:
+            return bool(self._jump_to(t, u))
+        if h0 is None or h0 != self._h0('newer', u):
             return False
         key = (t, u, depth)
         if key not in self._open_cache:
@@ -1461,7 +1465,7 @@ class TargetMap:
             self._open_cache[key] = (
                 state != MAPPED
                 or any(self.function_state(x, y, None, depth + 1) != MAPPED for x, y in sorted(led))
-                or any(kind != 'data' and self._cases_open(x, y, depth + 1)
+                or any(kind != 'data' and (self._leaves_open(x, y, None) or self._cases_open(x, y, depth + 1))
                        for kind, x, y in self._shared_references(t, u)))
         return self._open_cache[key]
 

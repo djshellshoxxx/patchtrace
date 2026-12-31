@@ -85,16 +85,62 @@ def test_nor_do_callers_that_agree_hide_it_two_calls_away(tmp_path, kind, second
     assert targets.function_state(*wrappers, callers[0]) == (MAPPED if known else UNMAPPED)
 
 
-def test_what_lies_too_deep_to_be_known_is_no_claim_either(tmp_path):
-    """`user` calls three wrappers in a row, and the last of them calls a function whose own callee comes from
-    a register: that is a jump to `far`, which moved. Behind that many calls the jump is not followed any
-    more. So nothing is proved about the call of `user`, and it must not seem to be another call."""
+def chain(to, *, moved=0):
+    """`user0..2` -> `via` -> `mid` -> `leaf`, and only `leaf` uses the thing that is called `to`. `twin` has the code of
+    `mid` and calls another function, `rest`. Only `leaf`, `rest` and `via` are too small for a row."""
+    kind, what = to
+    at = {name: 0x1000 + moved + 0x40 * i for i, name in enumerate(('leaf', 'rest', 'mid', 'twin', 'via', 'A', 'B'))}
+    around = [('mov_ri', 'EAX', 1), ('add_ri', 'EAX', 5), ('mov_ri', 'ECX', 7)], [('xor_rr', 'EBX', 'EBX'), ('sub_ri', 'EAX', 3)]
+    body = {'leaf': BODIES[kind](what, moved), 'rest': [('call_iat', SLOT + 0x80 + moved, 'kernel32.dll!Rest')],
+            'mid': [*around[0], ('call', at['leaf']), *around[1]], 'twin': [*around[0], ('call', at['rest']), *around[1]],
+            'via': [('call', at['mid'])], **{name: [('load_g', 'EAX', at[name] + DATA - 0x1000)] for name in 'AB'}}
+    functions = [function(at[name], [*code, ('ret',)], name=f'FUN_{BASE + at[name]:x}', name_src='DEFAULT')
+                 for name, code in body.items()]
+    if kind == 'call':
+        functions[0]['calls'][0][1] = at[what]
+    for i in range(3):
+        at[f'user{i}'] = 0x1200 + moved + 0x40 * i
+        functions.append(function(at[f'user{i}'], [
+            ('mov_ri', 'EAX', 100 + i), ('add_ri', 'EAX', 5), ('mov_ri', 'ECX', 7), ('call', at['via']),
+            ('xor_rr', 'EBX', 'EBX'), ('add_ri', 'EAX', 3), ('ret',)], name=f'user{i}'))
+    return sorted(functions, key=lambda made: made['rva']), {rva: name for name, rva in at.items()}, {}
+
+
+@pytest.mark.parametrize('kind', ['import', 'text', 'call'])
+@pytest.mark.parametrize('moved', [0, 0x40])
+@pytest.mark.parametrize('new', ['A', 'B'])
+def test_a_row_that_proves_nothing_is_no_claim_for_the_callers_above_it(judged, new, moved, kind):  # noqa: F811
+    """`mid` has a row, but what it calls may be another function now, so the row does not say that `via` still leads
+    to the same one. Nor does anything say that the callers of `via` call another one."""
+    rows = judged(chain((kind, 'A')), chain((kind, new), moved=moved))
+    assert len(users(rows)) == 3 and not any(facts.deltas for _name, _row, facts in users(rows))
+    assert {dict(facts.channels)['C4'] for *_, facts in users(rows)} == {'equal' if new == 'A' else 'unavailable'}
+
+
+@pytest.mark.parametrize('kind', ['import', 'text', 'call'])
+@pytest.mark.parametrize('new', ['A', 'B'])
+def test_nor_is_such_a_row_a_sign_that_the_callee_above_it_changed(tmp_path, new, kind):
+    """The same without the row of `via` that the ladder suggests."""
+    sides = [build_reader(tmp_path, label, chain((kind, to))[0], sha=sha)
+             for label, sha, to in (('old', OLD_SHA, 'A'), ('new', NEW_SHA, new))]
+    mid, twin, via, user = ((rva, rva) for rva in (0x1080, 0x10c0, 0x1100, 0x1200))
+    targets = TargetMap(*sides, [mid, twin, user], call_pairs={mid: None, twin: None})
+    assert targets.function_state(*via, user) == (MAPPED if new == 'A' else UNMAPPED)
+    assert targets.undecided(*via, user) is (new == 'B')
+
+
+@pytest.mark.parametrize('last', ['register', 'direct'])
+def test_what_lies_too_deep_to_be_known_is_no_claim_either(tmp_path, last):
+    """`user` calls three wrappers in a row, and the last of them calls a function whose own callee is a jump to
+    `far`, which moved. That callee comes from a register or stands in the bytes. Behind that many calls the jump
+    is not followed any more. So nothing is proved about the call of `user`, and it must not seem to be another
+    call."""
     far, stub, computed, user = 0x1800, 0x1700, 0x1100, 0x1400
     readers = []
     for by, (label, sha) in zip((0, 0x40), (('old', OLD_SHA), ('new', NEW_SHA)), strict=True):
         functions = [
             *(function(at, [('call', at + 0x40), ('ret',)]) for at in (0x1040, 0x1080, 0x10c0)),
-            function(computed, [('call_reg', 'RAX'), ('ret',)]),
+            function(computed, [('call_reg', 'RAX') if last == 'register' else ('call', stub), ('ret',)]),
             function(user, [('call', 0x1040), ('ret',)]),
             function(stub, [('jmp', far + by)], kind='thunk', thunk_target=far + by),
             function(far + by, [('mov_ri', 'EAX', 1), ('ret',)])]
