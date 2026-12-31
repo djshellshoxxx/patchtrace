@@ -640,15 +640,16 @@ def test_a_row_of_the_two_functions_shows_what_changed_in_them(tmp_path):
 
 def test_equal_bytes_without_a_row_are_no_evidence(tmp_path):
     """They stand at the same address, and only what they lead to can have changed: the target map sees a
-    function with other bytes there (05 s2.7 rule 5(iv)), but no other import. A row of two jumps to them says
-    nothing about that either. In one run of the same file nothing can have changed."""
+    function with other bytes there, and another import (05 s2.7 rule 5(iv), corrected 2026-12-31), but claims
+    nothing. A row of two jumps to them says nothing about that either. In one run of the same file nothing
+    can have changed."""
     def image(last):
         return [function(0x1000, calls(0x1040)), function(0x1040, last),
                 function(0x1080, [('jmp', 0x1000)], kind='thunk', thunk_target=0x1000)]
     close, abort = (['call_iat', SLOTS, f'a.dll!{name}'] for name in ('close', 'abort'))
     for label, first, last, identical, known, state in (
             ('same', FREE, FREE, False, MAPPED, MAPPED), ('other', FREE, OTHER, False, UNMAPPED, UNMAPPED),
-            ('import', [close, ('ret',)], [abort, ('ret',)], False, MAPPED, CONFLICT),
+            ('import', [close, ('ret',)], [abort, ('ret',)], False, UNMAPPED, CONFLICT),
             ('one-file', FREE, FREE, True, MAPPED, MAPPED)):
         (tmp_path / label).mkdir()
         same = rule(tmp_path / label, image(first), image(last), pairs=[(0x1080, 0x1080)], identical=identical)

@@ -11,12 +11,13 @@ no evidence for the row under judgment, see `undecided`), (ii) two imports with 
 (iii) thunks that lead to mapped targets: a thunk stands for its target, and rule (iv) never answers for it
 what the matched rows of the targets leave open, (iv) two bodies with equal `h0` that sit at the same RVA or
 are the consensus of the call operands of other matched pairs, unless a look-alike pair of one of them is not
-known to be right or the two refer to different functions or data, or not every case of a `switch` is known to
-lead to the same place (`_refer_to_others`). Data targets are mapped by (a) two defined strings with equal SHA-256, unique per side, (b) the bidirectional consensus of the
-data operands of OTHER matched pairs with equal `h1`, unless what the look-alikes that are not known to be
-right say contradicts it (`_contradicted`), (c) a region shift: a
-single-use datum between neighbours that moved by the same displacement within one section, (d) the PE header
-region, which does not shift. A consensus that points elsewhere is a `conflict`: the patched function of a
+known to be right or the two refer to different functions or data, or name different imports or strings, or
+not every case of a `switch` and every computed call is known to lead to the same place (`_refer_to_others`).
+Data targets are mapped by (a) two defined strings with equal SHA-256, unique per side, (b) the bidirectional
+consensus of the data operands of OTHER matched pairs with equal `h1`, unless what the look-alikes that are
+not known to be right say contradicts it (`_contradicted`), (c) a region shift: a single-use datum between
+neighbours that moved by the same displacement within one section, (d) the PE header region, which does not
+shift. A consensus that points elsewhere is a `conflict`: the patched function of a
 swapped global is a dissenter, the innocent ones keep their mapping.
 Identical artifacts (X vs X) map every address to itself.
 
@@ -50,8 +51,9 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence, Set
+from collections.abc import Collection, Iterable, Mapping, Sequence, Set
 from copy import copy
+from itertools import zip_longest
 from typing import NamedTuple
 
 from ..ir import schema
@@ -69,6 +71,7 @@ MAX_THUNK_DEPTH = 4
 MAX_SAME_CODE_ROUNDS = 8     # look-alike pairs proven through look-alike callees, one call level per round
 
 Voter = tuple[int, int]
+Callee = int | str | None    # where a call leads: a function, an import, or not known
 Section = tuple[int, int]
 
 
@@ -89,11 +92,12 @@ def string_sha(view: FnView, index: int) -> str | None:
 class Leads(NamedTuple):
     """Where the code of a function leads. `rows`: its `ref` rows, and one more for every address that has none.
     `located`: ingest found every address in the bytes, so `h1` leaves them all out. `tables`: where each entry of
-    the jump tables leads (None: to no code), by the number of the instruction that jumps. `known`: these are all
-    tables."""
+    the jump tables leads (None: to no code), by the number of the instruction that jumps. `certain`: how many
+    entries of each table are certain. `known`: these are all tables."""
     rows: list[RefRow]
     located: bool
     tables: dict[int, tuple[tuple[int | None, ...], ...]]
+    certain: dict[int, tuple[int, ...]]
     known: bool
 
     @property
@@ -101,25 +105,28 @@ class Leads(NamedTuple):
         return len(self.rows) + sum(len(table) for tables in self.tables.values() for table in tables)
 
 
-def _tables(insns: Sequence[Insn], blocks: Sequence[BlockRow],
-            outward: Mapping[int, int]) -> tuple[dict[int, tuple[tuple[int | None, ...], ...]], bool]:
-    """`tables` and `known` of `Leads` (03 s12.10). `outward` counts the calls by site. A table is missing when a
-    jump has several targets and nothing says which case leads where: another function with the same edges can
-    use them for other cases."""
+def _tables(insns: Sequence[Insn], blocks: Sequence[BlockRow], outward: Mapping[int, int]) -> tuple[
+        dict[int, tuple[tuple[int | None, ...], ...]], dict[int, tuple[int, ...]], bool]:
+    """`tables`, `certain` and `known` of `Leads` (03 s12.10). `outward` counts the calls by site. A table is
+    missing when a jump has several targets and nothing says which case leads where: another function with the
+    same edges can use them for other cases."""
     jumps = {number for number, insn in enumerate(insns) if insn.flags & F_COMPUTED and insn.flags & F_JUMP}
     ends = {insn.rva + len(insn.raw): number for number, insn in enumerate(insns)}
-    tables, known = {}, True
+    tables, certain, known = {}, {}, True
     for block in blocks:
         number = ends.get(block.rva + block.size)
         if block.tables and number is not None:
             tables[number] = tables.get(number, ()) + tuple(tuple(
                 None if case is None else -case if case < 0 else blocks[case].rva for case in table)
                 for table in block.tables)
+            certain[number] = certain.get(number, ()) + tuple(
+                len(table) if count is None else count
+                for table, count in zip_longest(block.tables, block.sure[:len(block.tables)]))
         elif block.tables is not None or number in jumps and outward.get(
                 insns[number].rva, 0) + sum(kind == 'switch' for _, kind in block.succ) > 1:
             known = False
         jumps.discard(number)
-    return tables, known and not jumps
+    return tables, certain, known and not jumps
 
 
 def references(reader: IrReader, fid: int, insns: Sequence[Insn], blocks: Sequence[BlockRow]) -> Leads:
@@ -164,18 +171,28 @@ def paired_rows(old: Leads, new: Leads) -> tuple[list[tuple[RefRow, RefRow]], bo
             for pair in zip(rows, found[1][key], strict=True)], False
 
 
-def paired_cases(old: Leads, new: Leads) -> tuple[list[tuple[int, int]], bool]:
-    """The two places that entries with the same number lead to, each two of them once, and whether that is all
-    there is to compare: both lead to code or both do not, and no table has more entries than the other."""
+def paired_cases(old: Leads, new: Leads) -> tuple[dict[tuple[int, int], bool], bool]:
+    """The two places that entries with the same number lead to, each two of them once and in order, with
+    whether such an entry is certain in both tables. And whether that is all there is to compare: both lead to
+    code or both do not, and no table has more entries than the other."""
     lengths = [{jump: [*map(len, tables)] for jump, tables in side.tables.items()} for side in (old, new)]
-    places = set()
+    places: set[tuple] = set()
+    certain: set[tuple] = set()
     for jump, tables in old.tables.items():
         others = new.tables.get(jump, ())
         if len(tables) == len(others):
-            for one, other in zip(tables, others, strict=True):
-                places.update(zip(one, other, strict=False))
+            for one, other, *counts in zip(tables, others, old.certain[jump], new.certain[jump], strict=True):
+                pairs = [*zip(one, other, strict=False)]
+                places.update(pairs)
+                certain.update(pairs[:min(counts)])
     whole = old.known and new.known and lengths[0] == lengths[1] and all((a is None) == (b is None) for a, b in places)
-    return sorted(pair for pair in places if None not in pair), whole
+    return {pair: pair in certain for pair in sorted(pair for pair in places if None not in pair)}, whole
+
+
+def one_to_one(pairs: Collection[tuple[int, int]]) -> bool:
+    """Whether no two places have become one, and none two: else one of the pairs is wrong, whatever its two
+    addresses say."""
+    return len({a for a, _ in pairs}) == len(pairs) == len({b for _, b in pairs})
 
 
 class _Votes:
@@ -329,7 +346,7 @@ class TargetMap:
         self._claims: set[Voter] = set()                        # what callers call instead of one of them
         self._went: dict[Voter, set[Voter]] = defaultdict(set)  # call from one look-alike to another -> its callers
         self._same_code_cache: dict[Voter, bool] = {}
-        self._cases_read: dict[tuple[str, int], tuple[Leads, Places | None]] = {}
+        self._cases_read: dict[tuple[str, int], tuple[Leads, Places | None, tuple[Callee, ...]]] = {}
         self._cases_cache: dict[Voter, tuple[frozenset[Voter], str]] = {}
         self._leads_cache: dict[tuple[str, int], tuple[Leads, Places]] = {}
         self._followers: dict[Voter, set[Voter]] = {}           # look-alike pair -> its matched callers
@@ -589,8 +606,9 @@ class TargetMap:
 
     def _calls_without_row(self) -> tuple[dict[Voter, set[Voter]], set[Voter]]:
         """The calls that the look-alike pairs that are not proven make through pairs of functions without a
-        matched row: the callers of each pair that is reached, and the pairs without a row that read or call
-        two different things, or whose cases lead to two different places. Each pair is looked at once."""
+        matched row: the callers of each pair that is reached, and the pairs without a row that read, call or
+        name two different things, or whose cases lead to two different places. Each pair is looked at
+        once."""
         callers: dict[Voter, set[Voter]] = defaultdict(set)
         others: set[Voter] = set()
         level = sorted(self._derived.keys() - self._proven)
@@ -601,8 +619,11 @@ class TargetMap:
                 if pair not in self._derived and self._cases(*pair)[1] == CONFLICT:
                     others.add(pair)
                 for kind, t, u in self._shared_references(*pair):
-                    rows = self._rows(t, u) if kind == 'code' else set()
-                    if kind == 'code' and not rows and self._same_h1(t, u):
+                    rows = self._rows(t, u) if kind != 'data' else set()
+                    if (kind == 'case' and pair not in self._derived and (t, u) not in rows
+                            and self._leads_elsewhere(t, u, pair[1] - pair[0], 1, True)):
+                        others.add(pair)
+                    if kind != 'data' and not rows and self._same_h1(t, u):
                         callers[(t, u)].add(pair)
                         found.add((t, u))
                     elif pair in self._derived:
@@ -617,11 +638,11 @@ class TargetMap:
         return callers, others
 
     def _shared_references(self, t: int, u: int) -> list[tuple[str, int, int]]:
-        """The data and the functions, other than themselves, that two functions refer to at the same place, or
-        in the same entry of a jump table."""
+        """The data and the functions, other than themselves, that two functions refer to at the same place,
+        and those that the same entry of a jump table or the same computed call leads to (`case`)."""
         refs = self.older.refs(self._function('older', t)), self.newer.refs(self._function('newer', u))
         self.budget.tick(1 + sum(map(len, refs)))
-        return sorted({('code', *pair) for pair in self._cases(t, u)[0]} | {
+        return sorted({('case', *pair) for pair in self._cases(t, u)[0]} | {
                        (a.kind, a.target, b.target) for a, b in zip(*refs, strict=False)
                        if a.kind == b.kind and None not in (a.target, b.target) and (
                            a.kind == 'data' or a.kind == 'code' and (a.target, b.target) != (t, u)
@@ -666,7 +687,8 @@ class TargetMap:
 
     def _reference_states(self, t: int, u: int) -> set[str]:
         """What is not known is no proof, and it takes nothing away from what tells the two apart: one import,
-        text, object or callee is enough for two functions."""
+        text, object or callee is enough for two functions. So is a certain case of a `switch`. An entry
+        behind those can be other data (05 s2.5), so it is no proof and no difference."""
         if not self._same_h1(t, u):
             return {UNMAPPED}
         if self._names_say_others(self._function('older', t), self._function('newer', u)):
@@ -675,8 +697,10 @@ class TargetMap:
         (rows, all_rows), (cases, all_cases) = paired_rows(old, new), paired_cases(old, new)
         self.budget.tick(len(old.rows) + len(new.rows) + len(cases))
         states = {self._reference_state(at_old, at_new, a, b) for a, b in rows}
-        states |= {self._code_state(at_old, at_new, a, b) for a, b in cases}
-        return states if all_rows and all_cases else states | {UNMAPPED}
+        for (a, b), certain in cases.items():
+            state = self._code_state(at_old, at_new, a, b)
+            states.add(state if certain or state != CONFLICT else UNMAPPED)
+        return states if all_rows and all_cases and one_to_one(cases) else states | {UNMAPPED}
 
     def _reference_state(self, old: Places, new: Places, a: RefRow, b: RefRow) -> str:
         t, u = old.entry, new.entry
@@ -909,8 +933,8 @@ class TargetMap:
                 and self.function_state(t, u, voter) == UNMAPPED)
 
     def _may_be_one(self, t: int, u: int, voter: Voter | None) -> bool:
-        """Two functions with equal bytes and no matched row that rule 5(iv) would map, if their cases did not
-        say that t is not u, or leave open whether it is (`_cases_open`)."""
+        """Two functions with equal bytes and no matched row that rule 5(iv) would map, if what their bytes do
+        not say did not tell that t is not u, or leave open whether it is (`_cases_open`)."""
         return self._meant(t, u, voter) and self._cases_open(t, u)
 
     def _meant(self, t: int, u: int, voter: Voter | None) -> bool:
@@ -1308,27 +1332,39 @@ class TargetMap:
 
     def _refer_to_others(self, t: int, u: int, depth: int, checking: bool) -> bool:
         """Two functions with the same bytes and no matched row are not known to be the same function when
-        they read or call two different things, or look-alikes of which it is not known whether they are the
-        same, or when a case of a `switch` is not known to lead to the same place. Computed once per depth and
-        state of the votes, so many callers of large functions cost no more."""
+        they read, call or name two different things, or look-alikes of which it is not known whether they are
+        the same, or when a case of a `switch` or a computed call is not known to lead to the same place
+        (`_leads_elsewhere` when that is a function). Computed once per depth and state of the votes, so many
+        callers of large functions cost no more."""
         if depth >= MAX_THUNK_DEPTH:
             return False
         key = (t, u, depth, checking)
         if key not in self._others_cache:
             self._others_cache[key] = self._cases(t, u)[1] != MAPPED or any(
                 self.data_state(x, y) == CONFLICT if kind == 'data'
-                else self._calls_others(x, y, depth + 1, checking)
+                else kind == 'case' and self._leads_elsewhere(x, y, u - t, depth + 1, checking)
+                or self._calls_others(x, y, depth + 1, checking)
                 for kind, x, y in self._shared_references(t, u))
         return self._others_cache[key]
 
+    def _leads_elsewhere(self, t: int, u: int, moved: int, depth: int, checking: bool) -> bool:
+        """The same case of a `switch`, or the same computed call, in two functions, of which the second one
+        stands `moved` behind the first one, leads to two functions that are not known to be the same. Equal
+        bytes say that what a function calls by address moved just as far as the function. Where a case leads
+        is not in its bytes, so this has to be seen."""
+        return u - t != moved and self.function_state(t, u, None, depth, checking) != MAPPED
+
     def _cases(self, t: int, u: int) -> tuple[frozenset[Voter], str]:
-        """The functions that the same entries of the jump tables of two functions lead to, and what the other
-        entries say: that the two are not the same (`conflict`), or that this is not known (05 s2.5)."""
+        """What two functions with the same code lead to, as far as their bytes do not say it. The functions
+        that the same entries of their jump tables, or the same computed calls, lead to, and what everything
+        else says: that the two are not the same (`conflict`), or that this is not known (05 s2.5)."""
         if (t, u) not in self._cases_cache:
-            (old, at_old), (new, at_new) = self._cases_of('older', t), self._cases_of('newer', u)
+            old, at_old, calls_old = self._cases_of('older', t)
+            new, at_new, calls_new = self._cases_of('newer', u)
             places, whole = paired_cases(old, new)
-            self.budget.tick(1 + len(places))
-            led, states = set(), {MAPPED if whole else UNMAPPED}
+            self.budget.tick(1 + len(places) + len(calls_old) + len(calls_new))
+            led, states = self._computed_calls(t, u, calls_old, calls_new)
+            states |= {MAPPED if whole else UNMAPPED, self._names_state(t, u)}
             for a, b in places:
                 entries = self.is_entry('older', a), self.is_entry('newer', b)
                 if all(entries) and (a, b) != (t, u):
@@ -1337,32 +1373,66 @@ class TargetMap:
                     states.add(UNMAPPED)                         # the numbers of their parts say nothing
                 elif not self.same_place(at_old, at_new, a, b):
                     states.add(CONFLICT)
+            if not one_to_one(led):
+                states.add(CONFLICT)
             self._cases_cache[t, u] = frozenset(led), next(
                 state for state in (CONFLICT, UNMAPPED, MAPPED) if state in states)
         return self._cases_cache[t, u]
 
-    def _cases_of(self, side: str, rva: int) -> tuple[Leads, Places | None]:
-        """What the IR holds about the cases of a function, read once. How many targets Ghidra listed for a
-        jump does not say whether it has any (03 s12.10)."""
+    def _computed_calls(self, t: int, u: int, old: Sequence[Callee],
+                        new: Sequence[Callee]) -> tuple[set[Voter], set[str]]:
+        """The pairs of functions that the same calls of two functions with the same code lead to, without
+        those that stand in the code, and what the other calls say. `old` and `new` are those of
+        `_cases_of`."""
+        if len(old) != len(new):
+            return set(), {UNMAPPED}                             # one build alone knows where a jump goes
+        led = {(a, b) for a, b in zip(old, new, strict=True) if isinstance(a, int) and isinstance(b, int)}
+        states = {CONFLICT if isinstance(a, str) and isinstance(b, str) else UNMAPPED
+                  for a, b in zip(old, new, strict=True) if a != b and (a, b) not in led}
+        if led:
+            refs = self.older.refs(self._function('older', t)), self.newer.refs(self._function('newer', u))
+            self.budget.tick(sum(map(len, refs)))
+            led -= {(a.target, b.target) for a, b in zip(*refs, strict=False) if a.kind == b.kind == 'code'}
+            led.discard((t, u))
+        return led, states
+
+    def _names_state(self, t: int, u: int) -> str:
+        """What the imports and the strings say that two functions with the same code use at the same place.
+        An import that one build alone knows is not known; a string that Ghidra defined in one build alone
+        says nothing."""
+        old = self._names('older', self._function('older', t))
+        new = self._names('newer', self._function('newer', u))
+        if any(old[operand] != new[operand] for operand in old.keys() & new.keys()):
+            return CONFLICT
+        return UNMAPPED if any(opi >= 0 for _, opi in old.keys() ^ new.keys()) else MAPPED
+
+    def _cases_of(self, side: str, rva: int) -> tuple[Leads, Places | None, tuple[Callee, ...]]:
+        """What the IR holds about the cases of a function, and where its calls lead, in order. A jump that
+        has a table is no call. Read once. How many targets Ghidra listed for a jump does not say whether it
+        has any (03 s12.10)."""
         if (side, rva) not in self._cases_read:
             reader, fid = self.older if side == 'older' else self.newer, self._function(side, rva)
             blocks, calls = reader.blocks(fid), reader.calls(fid)
             self.budget.tick(1 + len(blocks) + len(calls))
-            found = Leads([], True, {}, True), None              # no jump that has a table or several targets
+            leads, places = Leads([], True, {}, {}, True), None  # no jump that has a table or several targets
             if len({call.site for call in calls}) < len(calls) or any(
                     block.tables is not None or any(kind == 'switch' for _, kind in block.succ)
                     for block in blocks):
                 kept = (side, rva) in self._leads_cache
                 leads, places = self._leads(side, rva)
-                found = leads._replace(rows=[]), places
+                leads = leads._replace(rows=[])
                 if not kept:                                     # as long as the code, and read for this only
                     del self._leads_cache[side, rva]
-            self._cases_read[side, rva] = found
+            switches = [range(b.rva, b.rva + b.size) for b in blocks if b.tables is not None]
+            self._cases_read[side, rva] = leads, places, tuple(
+                call.import_key if call.callee is None else reader.functions.get('rva', call.callee)
+                for call in calls if call.kind == 'call' or not any(call.site in block for block in switches))
         return self._cases_read[side, rva]
 
     def _cases_open(self, t: int, u: int, depth: int = 0) -> bool:
-        """Two functions with the same bytes and no matched row: a case leads to another place, or is not known to
-        lead to the same one, in these two or in two such functions that they call."""
+        """Two functions with the same bytes and no matched row: what the bytes do not say (`_cases`) is
+        another thing, or is not known to be the same one, in these two or in two such functions that they
+        call."""
         h0 = self._h0('older', t)
         if depth >= MAX_THUNK_DEPTH or h0 is None or h0 != self._h0('newer', u) or self._rows(t, u):
             return False
@@ -1370,8 +1440,9 @@ class TargetMap:
         if key not in self._open_cache:
             led, state = self._cases(t, u)
             self._open_cache[key] = (
-                state != MAPPED or any(self.function_state(x, y) != MAPPED for x, y in sorted(led))
-                or any(kind == 'code' and self._cases_open(x, y, depth + 1)
+                state != MAPPED
+                or any(self.function_state(x, y, None, depth + 1) != MAPPED for x, y in sorted(led))
+                or any(kind != 'data' and self._cases_open(x, y, depth + 1)
                        for kind, x, y in self._shared_references(t, u)))
         return self._open_cache[key]
 
