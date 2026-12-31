@@ -54,10 +54,10 @@ class Run(NamedTuple):
     def left(self, compared: Collection[int], loose: bool) -> bool:
         """Whether an address can be a case that is compared for no jump. With `loose` a jump of the function
         can read more than the entries that lead into it: compilers move single cases into another part of the
-        code."""
+        code. Without it, addresses that all lead into other functions are the table of one of them. This
+        function names that place as the end of its own data, which stand in front of it."""
         kinds = {item.kind for item in self.addresses if item.at not in compared}
-        inside = any(item.kind in (OWN, MAYBE) for item in self.addresses)
-        return bool(kinds & {OWN, MAYBE}) or FOREIGN in kinds and not inside or loose and bool(kinds)
+        return bool(kinds if loose else kinds & {OWN, MAYBE})
 
 
 def label_runs(

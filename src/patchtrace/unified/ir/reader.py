@@ -46,6 +46,8 @@ class BlockRow(NamedTuple):
     # Only at the first block: the arrays of the function with addresses of its code that are compared for no
     # jump (`switches.Switch.labels`). An empty one could not be read.
     labels: tuple[tuple[int | None, ...], ...] = ()
+    # The computed jump has no table: the code chooses between constants (`switches.Switch.chosen`).
+    chosen: bool = False
 
 
 class CallRow(NamedTuple):
@@ -206,10 +208,11 @@ class IrReader:
         with _corruption_is_store():
             for ord_, rva, size, n_insn, h1, hms, succ in self._db.execute(
                     'SELECT ord, rva, size, n_insn, h1, hms, succ FROM bb WHERE fid=? ORDER BY ord', (fid,)):
-                edges, tables, sure, labels = json.loads(succ), None, (), ()
+                edges, tables, sure, labels, chosen = json.loads(succ), None, (), (), False
                 if edges and type(edges[-1]) is dict:
                     item = edges.pop()
                     labels = tuple(tuple(table) for table in item.get('labels', ()))
+                    chosen = item.get('chosen') is True
                     if 'tables' in item or not labels:
                         tables, sure = tuple(tuple(table) for table in item['tables']), tuple(item['sure'])
                     if any(count is not None and (type(count) is not int or not 0 <= count <= len(table))
@@ -219,7 +222,7 @@ class IrReader:
                     raise ValueError('edge kind')
                 out.append(BlockRow(ord_, rva, size, n_insn, h1, hms,
                                     tuple((target, EDGE_KIND_NAMES[kind]) for target, kind in edges), tables,
-                                    sure, labels))
+                                    sure, labels, chosen))
             if any(case is not None and (type(case) is not int or case >= len(out)) for block in out
                    for table in (*(block.tables or ()), *block.labels) for case in table):
                 raise ValueError('jump table')

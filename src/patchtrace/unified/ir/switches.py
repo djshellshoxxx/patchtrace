@@ -88,7 +88,8 @@ class Switch(NamedTuple):
     function lead; None when that could not be told.
     `labels`: these are no tables of the jump, but arrays that the function names and of which nothing tells
     what reads them (`_Finder.labels`). An empty table then means that they are not known. `unsure` says for
-    each of them whether it counts only when an entry leads to code between the function and the next one."""
+    each of them whether it counts only when an entry leads to code between the function and the next one.
+    `chosen`: the jump has no table, the code itself chooses between constants (`_Finder.chooses`)."""
 
     ord: int
     tables: tuple[tuple[int | None, ...], ...]
@@ -98,6 +99,7 @@ class Switch(NamedTuple):
     starts: tuple[tuple[int, int], ...] = ()
     labels: bool = False
     unsure: tuple[bool, ...] = ()
+    chosen: bool = False
 
 
 class TooMuch(Exception):
@@ -543,6 +545,16 @@ class _Finder:
         empty = self.target(start, form, 0)
         filled = (rva for rva in islice(self.entries(start, form, step), SIGHT) if rva != empty)
         return takewhile(self.is_code, islice(filled, MAX_LEADS))
+
+    @cached_property
+    def loaded(self) -> set[int | None]:
+        """The addresses that the code loads into a register as constants."""
+        return {self.address(insn) for insn in self.record.insns}
+
+    def chooses(self, jump: _Jump) -> bool:
+        """Whether the code itself chooses between the targets, without a table: `return (x ? f : g)(y)`. Each
+        of them is a constant that it loads, so another choice is seen in the operands."""
+        return jump.targets <= self.loaded and self.walk.table_reads(jump.last) == ([], True)
 
     def reads_table(self, jump: _Jump) -> bool:
         """Whether the jump gets its target through an operand with an index register. True when the walk was
@@ -1020,20 +1032,28 @@ def settle(end: End, starts: Sequence[int], alone: bool) -> tuple[int, int | Non
 
 
 class Tables:
-    """The tables of an image that are compared for a jump: (start, function, form)."""
+    """The tables of an image that are compared for a jump: (start, function, form). `parts` tells whether two
+    functions can be parts of one that the compiler put in two places."""
 
-    def __init__(self, tables: Iterable[tuple[int, int, int]]):
-        self.tables = sorted(tables)
+    def __init__(self, tables: Iterable[tuple[int, int, int]],
+                 parts: Callable[[int, int], bool] = lambda _one, _other: False):
+        self.tables, self.parts = sorted(tables), parts
         self.starts = [start for start, _function, _form in self.tables]
 
     def settle(self, end: End, function: int, alone: bool) -> tuple[int, int | None]:
         """`settle` for a table of a function. The function itself has looked at its other tables. A table of another
-        form ends this one in any case, and so does any table when the entries are offsets from this one or bytes."""
+        form ends this one in any case, and so does any table when the entries are offsets from this one or
+        bytes. Else one that another part of the same function can read may be the rest of this one: what follows
+        is kept, but it is not certain."""
         low = bisect_right(self.starts, end.start)
         high = bisect_right(self.starts, end.start + end.cases * (end.step or end.width))
         others = [item for item in self.tables[low:high] if item[1] != function]
         apart = [start for start, _function, form in others if form != end.form or form in (OFFSETS, BYTES)]
-        own = min(end.own, room(apart, end.start, end.width, end.step or end.width))
+        strange = [start for start, other, _form in others if not self.parts(function, other)]
+        step, own = end.step or end.width, end.own
+        if len(strange) < len(others):
+            own = max(own, min(end.cases, room(strange, end.start, end.width, step)))
+        own = min(own, room(apart, end.start, end.width, step))
         return settle(end._replace(own=own), [start for start, _function, _form in others], alone)
 
 
@@ -1080,11 +1100,13 @@ def switches(
     work.function = MAX_WORK
     finder = _Finder(record, read, image_base, in_section, is_code, own, work, function_at)
     hidden = hidden or finder.home not in (None, record.rva)  # a block of another function
-    counted = False
+    counted, chosen = False, set()
     try:
-        found, used, counted = _recovered(finder, [jump for jump in jumps if jump.targets])
+        chosen = {jump.ord for jump in jumps if len(jump.targets) > 1 and finder.chooses(jump)}
+        others = [jump for jump in jumps if jump.targets and jump.ord not in chosen]
+        found, used, counted = _recovered(finder, others)
     except TooMuch:
-        found, used = [Switch(jump.ord, ()) for jump in jumps if len(jump.targets) > 1], set()
+        found, used, chosen = [Switch(jump.ord, ()) for jump in jumps if len(jump.targets) > 1], set(), set()
     known = {item.ord for item in found}
     unknown = [jump for jump in jumps if jump.ord not in known]
     if jumps and counted and not unknown and not hidden:
@@ -1093,8 +1115,9 @@ def switches(
         reading = [jump for jump in unknown if finder.reads_table(jump) and not finder.covered(jump)]
         leads = finder.leads(used, reading) if reading else ()
     except TooMuch:
-        reading, leads = unknown, None
+        reading, leads, chosen = unknown, None, set()
     found += [Switch(jump.ord, (), (), leads) for jump in reading if leads != ()]
+    pointers = [Switch(number, (), chosen=True) for number in sorted(chosen)]
     try:
         if jumps or hidden:
             loose = hidden or not counted or bool(reading)
@@ -1108,9 +1131,10 @@ def switches(
         work.spend(sum(len(item.rvas) for item in labels))
     except TooMuch:
         if found:
-            return [Switch(found[0].ord, ()), *found[1:]]  # one unknown jump says it for the function
+            # one unknown jump says it for the function
+            return [Switch(found[0].ord, ()), *found[1:], *pointers]
         labels = [_Labels(0, ADDRESSES, [], 0, False)]
-    return found + _labels(record, labels)
+    return found + pointers + _labels(record, labels)
 
 
 def _labels(record: FnRec, labels: list[_Labels]) -> list[Switch]:

@@ -12,9 +12,10 @@ import hashlib
 import json
 import os
 from bisect import bisect_right
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import cache
 from operator import itemgetter
 from pathlib import Path
 from typing import Protocol
@@ -48,6 +49,7 @@ from .operands import (
     base_pointer_is_frame,
     classify_operand,
     mask_instruction,
+    stack_frame,
 )
 from .records import (
     FnRec,
@@ -413,7 +415,8 @@ def _blocks(record: FnRec, fid: int, rvas: list[int], l1_chunks, skipped, cases:
         mnemonics = [record.insns[k].mnem for k in indexes if not skipped[k]]
         successors: list = [[t, schema.EDGE_KIND_CODES[kind]] for t, kind in pairs]
         if i in cases:
-            successors.append({'tables': cases[i].tables, 'sure': cases[i].sure})
+            successors.append({'tables': cases[i].tables, 'sure': cases[i].sure}
+                              | ({'chosen': True} if cases[i].chosen else {}))
         succ_json = json.dumps(successors, separators=(',', ':'))
         tables.bb.append((fid, i, block.rva, block.length, block.n_insn, stream.value() if body else None,
                           multiset_key(mnemonics) if mnemonics else None, succ_json))
@@ -586,10 +589,34 @@ def _store_tables(connection, place: Sequence[int], edges: list, item: dict) -> 
     connection.execute('UPDATE bb SET succ=? WHERE fid=? AND ord=?', (succ, *place))
 
 
+def _parts(tables: _Tables, pe: PeView) -> Callable[[int, int], bool]:
+    """Whether two functions (fid) can be parts of one. GCC puts the cold code of a function in another place,
+    with an entry of its own in the `.pdata`. That code runs in the frame of the function, so its unwind data
+    describe the same frame, but no prologue. Unwind data that cannot be read, or none for both, exclude
+    nothing."""
+    entries = list(tables.rva_to_fid)
+
+    @cache
+    def frame(fid: int) -> tuple[int | None, tuple | None]:
+        home = pe.function_at(entries[fid])
+        return home, None if home is None else stack_frame(pe.eh_for(home))
+
+    def parts(one: int, other: int) -> bool:
+        (home, frame_a), (away, frame_b) = frame(one), frame(other)
+        if home == away or home is None or away is None:
+            return home == away
+        if frame_a is None or frame_b is None:
+            return True
+        return 0 in (frame_a[0], frame_b[0]) and frame_a[1:] == frame_b[1:]
+
+    return parts
+
+
 def _store_switches(connection, tables: _Tables, pe: PeView) -> None:
     """What `bb.succ` says about jump tables and depends on the other functions (03 s12.10)."""
     labels = list(_known_labels(tables, pe))
-    for *place, settled in _settled_tables(tables, Tables(tables.table_starts)):
+    parts = _parts(tables, pe)
+    for *place, settled in _settled_tables(tables, Tables(tables.table_starts, parts)):
         edges, found = _successors(connection, place)
         cases, sure = [], []
         for table, (length, count) in zip(found['tables'], settled, strict=False):
@@ -603,7 +630,7 @@ def _store_switches(connection, tables: _Tables, pe: PeView) -> None:
     # That labels begin somewhere is no proof that a table of another jump ends there, but it ends other
     # labels.
     starts = {(end.start, fid, end.form) for fid, _number, items in labels for end, table in items if table}
-    known = Tables(tables.table_starts | starts)
+    known = Tables(tables.table_starts | starts, parts)
     for *place, items in labels:
         kept = [trimmed(table[:known.settle(end, place[0], False)[0]]) for end, table in items]
         # An empty one stands for labels that are not known. One that is empty now held those of another

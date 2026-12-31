@@ -131,9 +131,11 @@ def _fall_through_jump_ok(old: FnView, new: FnView, bo: int, bn: int, to: int | 
 
 def _tables(view: FnView, number: int) -> tuple[tuple[tuple[int | None, ...], int | None], ...] | None:
     """The jump tables of the computed jump that ends the block, each with its number of certain cases (None:
-    the cases are complete); () when they are not known, None when the jump goes to no more than one known
-    place, or when the block has none."""
+    the cases are complete); () when they are not known. None when the jump has no table: it goes to no more
+    than one known place, or to constants that the code loads. The same when the block has no such jump."""
     block, last = view.blocks[number], view.block_kept[number][-1:]
+    if block.chosen:
+        return None
     if block.tables is not None:
         return tuple(zip(block.tables, block.sure, strict=False))
     if not last or not (view.insns[last[0]].flags & F_COMPUTED and view.insns[last[0]].flags & F_JUMP):

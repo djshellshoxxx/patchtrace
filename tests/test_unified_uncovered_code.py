@@ -69,12 +69,13 @@ def with_hole(record: dict, hole: bytes) -> tuple[dict, bytes]:
 
 class Side:
     """One image: `body` are the instructions flow reaches, `rest` the bytes behind them inside the .pdata
-    range. The NOPs of the body stand for `hole`, if any."""
+    range. The NOPs of the body stand for `hole`, if any. `entries` are those of `others` that have a `.pdata`
+    entry of their own: (place in `others`, unwind data)."""
 
     def __init__(self, tmp_path, label: str, body: list, rest: bytes, *, scopes=None, end: int | None = None,
                  begin: int = TEXT, pad: bytes = b'', stamp: int = 1, imports: dict | None = None,
                  others: tuple = (), data: bytes = b'', virtual: int = 0, unwind: bytes = b'',
-                 hole: bytes = b''):
+                 hole: bytes = b'', entries: tuple[tuple[int, bytes], ...] = ()):
         code_size = len(function(begin, body, sym={'slot': SLOT, 'table': 0})['raw']) // 2
         record = function(begin, body, name='parse', sym={'slot': SLOT, 'table': begin + code_size})
         handler = function(HANDLER, [('jmp_iat', SLOT + 8, SEH_HANDLER)], name='__C_specific_handler', kind='thunk',
@@ -89,13 +90,18 @@ class Side:
             text = text.ljust(other['rva'] - TEXT, b'\xcc') + bytes.fromhex(other['raw'])
         unwind = unwind or (scope_unwind(begin, scopes, CODES) if scopes is not None
                             else bytes([1, 4, 1, 0]) + b'\x04\x42\0\0')
+        pdata = struct.pack('<III', begin, end, XDATA)
+        for place, info in entries:
+            first, size = others[place]['rva'], len(others[place]['raw']) // 2
+            pdata += struct.pack('<III', first, first + size, XDATA + len(unwind))
+            unwind += info
         path = tmp_path / f'{label}.dll'
         path.write_bytes(build_pe(PeSpec(kind='dll', image_base=BASE, timestamp=stamp, imports=imports or {}, sections=[
             SectionSpec('.text', text.ljust(HANDLER - TEXT, b'\xcc') + bytes.fromhex(handler['raw']), CODE,
                         virtual_size=0x1000),
             SectionSpec('.xdata', unwind, RDATA),
-            SectionSpec('.pdata', struct.pack('<III', begin, end, XDATA), RDATA),
-            SectionSpec('.data', data.ljust(0x900, b'\0'), DATA, virtual_size=virtual or None)], extra_directories={3: (PDATA, 12)})))
+            SectionSpec('.pdata', pdata, RDATA),
+            SectionSpec('.data', data.ljust(0x900, b'\0'), DATA, virtual_size=virtual or None)], extra_directories={3: (PDATA, len(pdata))})))
         work = tmp_path / label
         (work / 'ir').mkdir(parents=True)
         with VerifiedArtifactReader.open_path(path) as reader:
