@@ -10,8 +10,9 @@
   `05-fusion-and-noise.md` s2.5; `tests/test_unified_same_code.py`.
 - `unified/ir/switches.py` (new, pure): the jump tables of computed jumps, read from the image with evidence from the analysed code
   (`Switch.tables`, `Switch.sure`, `settle`); `unified/ir/index_bound.py` (new, pure): how many cases the code in front of the jump
-  allows (`Walk`). `BlockRow.tables` and `BlockRow.sure` hold them, and `facts/layout.py` compares them entry by entry.
-  `03-extraction.md` s12.10; ingest revision 9. `tests/test_unified_switch_*.py`.
+  allows (`Walk`). `BlockRow.tables` and `BlockRow.sure` hold them, and `facts/layout.py` compares them entry by entry. A table is
+  not cut at one that a part of the same function can read (`ingest._parts`, `operands.stack_frame`), and a choice between
+  constants has no table (`BlockRow.chosen`). `03-extraction.md` s12.10; ingest revision 10. `tests/test_unified_switch_*.py`.
 - `datamap.references` returns `Leads`: the references of a function and, by the jump, where each entry of its jump tables leads
   (`paired_rows`, `paired_cases`). Two look-alike functions that differ only in the order of their cases are not taken for the same
   code (`05-fusion-and-noise.md` s2.5, s2.7 rule 5). `tests/test_unified_look_alike_switch.py`,
