@@ -12,8 +12,22 @@
   (`Switch.tables`, `Switch.sure`, `settle`); `unified/ir/index_bound.py` (new, pure): how many cases the code in front of the jump
   allows (`Walk`). `BlockRow.tables` and `BlockRow.sure` hold them, and `facts/layout.py` compares them entry by entry.
   `03-extraction.md` s12.10; ingest revision 9. `tests/test_unified_switch_*.py`.
-- `datamap.references` lists the entries of the jump tables too, so two look-alike functions that differ only in the order of their
-  cases are not taken for the same code (`05-fusion-and-noise.md` s2.5, s2.7).
+- `datamap.references` returns `Leads`: the references of a function and, by the jump, where each entry of its jump tables leads
+  (`paired_rows`, `paired_cases`). Two look-alike functions that differ only in the order of their cases are not taken for the same
+  code (`05-fusion-and-noise.md` s2.5, s2.7 rule 5). `tests/test_unified_look_alike_switch.py`,
+  `tests/test_unified_look_alike_own_jumps.py`, `tests/test_unified_unpaired_callee.py`.
+- `unified/ir/labels.py` (new, pure): arrays that hold addresses of a function's own code and that no known jump reads. They are
+  compared entry by entry, and a difference is `switch-not-compared`, never a claim (`03-extraction.md` s12.10,
+  `05-fusion-and-noise.md` s2.5). `tests/test_unified_switch_labels.py`.
+- Which function a call reaches (C4, `facts/irchannels.py`): `SAME`, `NAMED`, `ROW`, `LOOK_ALIKE`, `OTHER`, the surest answer first.
+  A callee that nobody knows is left open and claims no change. `TargetMap.names_tell_apart` and `refer_to_the_same` read what
+  look-alike wrappers refer to, `unpaired_look_alikes` and `undecided` say that nothing decides, and `has_row` knows a matched row
+  that maps nothing. A jump thunk without a row has one vote for what it leads to, and the functions that call it only contradict
+  (`_add_votes_of_jumps`, `_called_elsewhere`). `channels.loose_pairs` lists the rows that map nothing with the one pair they rest on.
+  `05-fusion-and-noise.md` s7, "Calls", "Open callees" and "Names decide"; `tests/test_unified_named_callees.py`,
+  `tests/test_unified_callee_claims.py`, `tests/test_unified_call_deltas.py`.
+- `unified/ladder/lookalikes.py` (new, pure): `calls_fit_another` keeps two look-alikes apart that call another import or function
+  while an open look-alike fits (`ladder/8`). `04-matching-pipeline.md` s5.
 - `unified/pair_targets.py` (new, pure): what the addresses in the disassembly of a pair stand for (`Functions.target`, `same`, `names`;
   `line_values`, `line_targets`; `References` with `names`, `calls`, `unknown`). `unified/pair_text.py` marks a line pair that reads the
   same and refers to different things, and the status line counts what nothing confirms (`NOT_CONFIRMED`). `facts/operands.py`
@@ -563,7 +577,7 @@ S2 notes (for S0b, S1, S5 and the integration owner):
 | unified fusion | src/patchtrace/unified/fusion/{components,arbiter}.py | independence components (union-find over D-tags), evidence classes, claims, contests, groups, deterministic row order; one-sided rows carry `one-sided-by:<source>` from their own observations (never a contest); no averaging, no numbers | registry, sources | tests/test_unified_fusion.py, tests/test_unified_fus_orientation.py |
 | unified S0 facts | src/patchtrace/unified/facts/{__init__,pseudo,channels,verdict}.py | canon/1 pseudo-code, channels C4n/C5t/C6/C8, COS-PSEUDO/1 and anchored-second-channel verdicts | fusion, sources | tests/test_unified_facts.py |
 | unified IR facts: alignment | src/patchtrace/unified/facts/{align,layout}.py | positional / unique-key / CFG-position block pairing, patience + bounded LCS instruction alignment, COS-ADDR/1 and COS-LAYOUT/1 CFG proofs; tie-breaks deterministic AND orientation-symmetric (`align(newer, older)` mirrors `align(older, newer)`, A-31, `align` version 2) | fnview, operands | tests/test_unified_facts_align.py, tests/test_unified_fct_layout.py, tests/test_unified_followup_align.py (mirror property) |
-| unified IR facts: DATA-MAP/1 | src/patchtrace/unified/facts/datamap.py | `TargetMap`: data/function target consistency from the votes of equal-`h1` matched pairs; raw consensus (strict majority, >= 2 voters) plus the A-30 competing-claim block (a coordinated retarget to an existing global never maps), leave-one-out per judged row (r never tips its own majority), symmetric call-operand voting and region shift (p11), `datamap-cap`; `datamap` version 3 | ir.reader, fnview | tests/test_unified_datamap.py, tests/test_unified_fct_datamap.py, tests/test_unified_followup_datamap.py (mirror property) |
+| unified IR facts: DATA-MAP/1 | src/patchtrace/unified/facts/datamap.py | `TargetMap`: data/function target consistency from the votes of equal-`h1` matched pairs; raw consensus (strict majority, >= 2 voters) plus the A-30 competing-claim block (a coordinated retarget to an existing global never maps), leave-one-out per judged row (r never tips its own majority), symmetric call-operand voting and region shift (p11), `datamap-cap`; the look-alike rules and the votes of jump thunks (05 s2.7 rules 2 and 5); `datamap` version 6 | ir.reader, fnview | tests/test_unified_datamap.py, tests/test_unified_fct_datamap.py, tests/test_unified_followup_datamap.py (mirror property) |
 | unified exchange / compute | src/patchtrace/unified/{exchange,compute}.py | worker request/report models and file helpers; `plan_identity` (result id BEFORE the run), `compute_result`, `run_request` (pure, no project DB) | facts, fusion, sources, store | tests/test_unified_worker.py |
 | unified pipeline | src/patchtrace/unified/pipeline.py | owner capture (`capture_plan`/`capture_request`), budgeted task identity resolution (`resolve_plan`/`resolve_request`), synchronous `make_plan`/`prepare`, `cached`/`execute`/`publish`/`run_unified`; worker child through `jobs.run_process` + C3 `worker_argv`/`worker_env`/OOM rule, L-42 cap; `unified-run` rows; read helpers | compute, exchange, store, jobs, secondary.binexport_run | tests/test_unified_pipeline.py, tests/test_unified_plan_capture_20261101.py, tests/test_unified_owner_identity_20261101.py |
 | unified worker / CLI | src/patchtrace/unified/{worker,cli}.py | hidden `unified _worker` (exit codes, `--self-check`); `unified run/show/explain/status`, registered by 4 lines in `patchtrace/cli.py` | compute, exchange, pipeline | tests/test_unified_worker.py, tests/test_unified_cli.py, tests/test_unified_import_dag.py |
