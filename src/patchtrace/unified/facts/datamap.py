@@ -196,7 +196,8 @@ def one_to_one(pairs: Collection[tuple[int, int]]) -> bool:
 
 
 class _Votes:
-    """Distinct voters per (old datum, new datum), per class ('data' or 'fn'). Per datum only `kept + 1` voters are
+    """Distinct voters per (old datum, new datum), per class ('data', 'fn', or 'jump' for the callers that reach a
+    function through a jump and have no vote for it, see `_add_votes_of_jumps`). Per datum only `kept + 1` voters are
     remembered (L-40): enough to know whether anybody other than the function under judgment voted for it. Beyond
     `cap_pairs` distinct pairs a new pair is dropped and both of its data are `incomplete`: a majority over the votes
     that were kept could contradict the full one, so an incomplete datum has no consensus and no region shift."""
@@ -204,12 +205,12 @@ class _Votes:
     def __init__(self, cap_pairs: int, kept: int):
         self.cap_pairs, self.remembered = cap_pairs, kept + 1
         self.count: dict[tuple, int] = {}
-        self.by_old: dict[str, dict[int, dict[int, int]]] = {'data': {}, 'fn': {}}
-        self.by_new: dict[str, dict[int, dict[int, int]]] = {'data': {}, 'fn': {}}
+        self.by_old: dict[str, dict[int, dict[int, int]]] = {'data': {}, 'fn': {}, 'jump': {}}
+        self.by_new: dict[str, dict[int, dict[int, int]]] = {'data': {}, 'fn': {}, 'jump': {}}
         self.voters_old: dict[tuple, set[Voter]] = {}
         self.voters_new: dict[tuple, set[Voter]] = {}
-        self.incomplete_old: dict[str, set[int]] = {'data': set(), 'fn': set()}
-        self.incomplete_new: dict[str, set[int]] = {'data': set(), 'fn': set()}
+        self.incomplete_old: dict[str, set[int]] = {'data': set(), 'fn': set(), 'jump': set()}
+        self.incomplete_new: dict[str, set[int]] = {'data': set(), 'fn': set(), 'jump': set()}
         self.of: dict[Voter, set[tuple]] = {}             # the kept votes of each voter, for leave-one-out (O(votes))
         self.capped = False
 
@@ -358,6 +359,7 @@ class TargetMap:
         self._between: dict[frozenset[Voter], Set[Voter]] = {}     # some of these pairs -> all their callers
         self._told: dict[int, _Told] = {}
         self._beside: _Layout | None = None                     # how far the rows moved that no look-alike has
+        self._callers_of_jump: dict[Voter, set[Voter]] = {}     # a thunk that votes itself -> the voters that call it
         self._derived = {} if identical else self._look_alikes(call_pairs or {})
         self._resting = {pair: anchor for pair, anchor in self._derived.items() if anchor is not None}
         self._use(_Votes(limits.l40_data_pairs, limits.l40_votes_kept))
@@ -388,7 +390,7 @@ class TargetMap:
         self._own_index: dict[Voter, dict[tuple, Counter[int]]] = {}
         self._others_cache: dict[tuple, bool] = {}
         self._open_cache: dict[tuple, bool] = {}
-        self._elsewhere: dict[tuple[str, int], int] = {}        # votes of a function for look-alikes elsewhere
+        self._elsewhere: dict[tuple[str, str, int], int] = {}   # votes of a function for look-alikes elsewhere
         self._confirmed: tuple[list[tuple[int, int]], list[int], list[tuple[int, int]], list[int]] | None = None
         if everybody is not None:
             self._all = copy(self)
@@ -515,7 +517,7 @@ class TargetMap:
         def found_with(votes: _Votes, silent: set[Voter]) -> dict[Voter, set[str]]:
             nonlocal everybody, muted
             dissent = {pair for pair in self._derived.keys() - proven - rejected if pair in everything.of}
-            before, muted = muted, silent - dissent              # `dissent` is a part of `silent`
+            before, muted = muted, self._and_jumps(silent - dissent)     # `dissent` is a part of `silent`
             if everybody is None or not muted <= before:
                 everybody = everything.without(muted)
             else:
@@ -525,12 +527,13 @@ class TargetMap:
             return {pair: self._reference_states(*pair) for pair in left}
 
         self.budget.tick(4 * (1 + MAX_SAME_CODE_ROUNDS) * len(everything.of))
-        silent = unproven()
+        silent = self._and_jumps(unproven())
         states = found_with(everything.without(silent), silent)
         self._different = {pair for pair, found in states.items() if CONFLICT in found}
         denied = {pair for pair, found in states.items() if DENIED in found}
         for _ in range(MAX_SAME_CODE_ROUNDS):
-            silent, before = unproven().union(*map(self._callers_of, self._derived.keys() - proven)), silent
+            silent, before = self._and_jumps(
+                unproven().union(*map(self._callers_of, self._derived.keys() - proven))), silent
             if judges is None:
                 judges = everything.without(silent)
             else:
@@ -554,13 +557,14 @@ class TargetMap:
             pairs = {(t, self.pair_old.get(t)), (self.pair_new.get(u), u)} & self._derived.keys()
             if not pairs <= proven and (t, u) not in everything.of:
                 claimed += [(*vote, (t, u)) for vote in self._votes_of(t, u)]
-        if not claimed and not self._refuted & everything.of.keys():
-            self._use(everything, self._refuted)
+        silent = self._and_jumps(self._refuted)
+        if not claimed and not silent & everything.of.keys():
+            self._use(everything, silent)
             return
-        votes = everything.without(self._refuted)
+        votes = everything.without(silent)
         for vote in claimed:
             everything.add(*vote)
-        self._use(votes, self._refuted, everything)
+        self._use(votes, silent, everything)
 
     def _spread_doubt(self) -> None:
         """What hangs on a pair that is not known.
@@ -991,11 +995,11 @@ class TargetMap:
     def _is_a_third(self, side: str, rva: int, other: int, voter: Voter | None) -> bool:
         """Whether rule 5(iv) maps the function at `rva` to another one than `other`: the one at its own address, or
         the consensus of all callers. That is one function at most, so the votes need no walk for each caller."""
-        if rva != other and self._in_place(rva):
-            return self._meant(rva, rva, voter)
-        mate = None if voter in self._unsupported else self._consensus(side[0], 'fn', rva)
-        return (mate not in (None, rva, other)
-                and self._meant(*((rva, mate) if side == 'older' else (mate, rva)), None))
+        mate = rva
+        if rva == other or not self._in_place(rva):
+            mate, voter = self._consensus(side[0], 'fn', rva), None
+        return (mate not in (None, other)
+                and self.function_state(*((rva, mate) if side == 'older' else (mate, rva)), voter) == MAPPED)
 
     def _moved_along(self, t: int, u: int) -> bool:
         """u stands as far behind t as one of the functions beside them moved."""
@@ -1039,16 +1043,56 @@ class TargetMap:
         """Rule 2: matched pairs with equal `h1` are aligned by their reference lists; each aligned data or call
         reference votes for the pair of its targets."""
         calls: dict[Voter, set[Voter]] = {}
+        jumps: dict[Voter, set[Voter]] = defaultdict(set)
         for o, n in sorted(self.pair_old.items()):
             budget.tick()
             for cls, t, u in self._votes_of(o, n, calls):
                 self._votes.add(cls, t, u, (o, n))
                 if cls == 'fn':
                     self._remember_call(t, u, (o, n))
+                    jumps[(t, u)].add((o, n))
+        self._add_votes_of_jumps(jumps)
         for caller, targets in calls.items():
             for t, u in targets:
                 self._remember_call(t, u, caller)
         self._weigh_callers(calls)
+
+    def _add_votes_of_jumps(self, called: Mapping[Voter, set[Voter]]) -> None:
+        """A pure jump thunk without a matched row votes for what it leads to like one with a row: once, however many
+        functions call it, or one changed jump would be a majority. `called`: the function pairs that got votes, with
+        their voters. The vote of a thunk that one function alone calls is that function's own. All its callers
+        together only contradict (`_called_elsewhere`)."""
+        reached = dict(called)
+        for _ in range(MAX_THUNK_DEPTH):
+            farther: dict[Voter, set[Voter]] = defaultdict(set)
+            behind: dict[Voter, set[Voter]] = defaultdict(set)
+            for thunk, voters in sorted(called.items()):
+                self.budget.tick(1 + len(reached[thunk]))
+                for pair in self._jump_to(*thunk)[:1]:
+                    if pair[0] in self.pair_old or pair[1] in self.pair_new:
+                        continue
+                    voter = thunk if len(voters) > 1 else min(voters)
+                    if voter is thunk:
+                        self._callers_of_jump[thunk] = voters
+                    farther[pair].add(voter)
+                    behind[pair] |= reached[thunk]
+                    if ('fn', *pair) not in self._votes.of.get(voter, ()):
+                        self._votes.add('fn', *pair, voter)
+            for pair, callers in sorted(behind.items()):
+                for caller in sorted(callers):
+                    if not {('fn', *pair), ('jump', *pair)} & self._votes.of.get(caller, set()):
+                        self._votes.add('jump', *pair, caller)
+            called, reached = farther, behind
+
+    def _and_jumps(self, voters: Set[Voter]) -> set[Voter]:
+        """These voters and the thunks that nobody else calls."""
+        out = set(voters)
+        for _ in range(MAX_THUNK_DEPTH):
+            more = {thunk for thunk, callers in self._callers_of_jump.items() if thunk not in out and callers <= out}
+            if not more:
+                break
+            out |= more
+        return out
 
     def _votes_of(self, o: int, n: int,
                   calls: dict[Voter, set[Voter]] | None = None) -> list[tuple[str, int, int]]:
@@ -1068,9 +1112,7 @@ class TargetMap:
                 seen.add(('data', a.target, b.target))
             elif a.kind == 'code' and a.target in old_rvas and b.target in new_rvas and \
                     a.target not in self.pair_old and b.target not in self.pair_new:
-                # Rule 2: neither target is in a pair (A-30, p11). A call of a thunk is one of its target too.
-                seen.update(('fn', x, y) for x, y in self.stands_for(a.target, b.target)
-                            if x not in self.pair_old and y not in self.pair_new)
+                seen.add(('fn', a.target, b.target))        # rule 2: neither target is in a pair (A-30, p11)
             elif a.kind == 'code' and calls is not None:
                 calls.setdefault((o, n), set()).add((a.target, b.target))
         return sorted(seen)
@@ -1480,15 +1522,19 @@ class TargetMap:
     def _called_elsewhere(self, rva: int, voter: Voter | None) -> bool:
         """Of the matched callers other than `voter` that call this address on one of the two sides, at least
         as many call a look-alike of it on the other side as call the same address: another function may stand
-        there now."""
+        there now. A jump thunk is one of these callers. It is enough when that holds with the functions behind it
+        counted too: the thunk stayed, and it may be the direct calls that were changed."""
         for side in 'on':
-            partners, own = self._partners(side, 'fn', rva), self._own_partners(voter, side, 'fn', rva)
-            if (side, rva) not in self._elsewhere:
-                self.budget.tick(1 + len(partners))
-                self._elsewhere[side, rva] = self._votes_elsewhere(side, rva, partners)
-            elsewhere = self._elsewhere[side, rva] - self._votes_elsewhere(side, rva, own)
-            if elsewhere and elsewhere >= partners.get(rva, 0) - own.get(rva, 0):
-                return True
+            elsewhere = here = 0
+            for cls in ('fn', 'jump'):
+                partners, own = self._partners(side, cls, rva), self._own_partners(voter, side, cls, rva)
+                if (side, cls, rva) not in self._elsewhere:
+                    self.budget.tick(1 + len(partners))
+                    self._elsewhere[side, cls, rva] = self._votes_elsewhere(side, rva, partners)
+                elsewhere += self._elsewhere[side, cls, rva] - self._votes_elsewhere(side, rva, own)
+                here += partners.get(rva, 0) - own.get(rva, 0)
+                if elsewhere and elsewhere >= here:
+                    return True
         return False
 
     def _votes_elsewhere(self, side: str, rva: int, partners: Mapping[int, int]) -> int:
