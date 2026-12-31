@@ -218,7 +218,7 @@ class Image:
     `frames` gives functions another frame: the bytes of the unwind record from the prolog size on.
     `unnamed` functions have the name that Ghidra gives one without a symbol, and `bare` ones no .pdata entry.
     `cases` names jump tables of up to 4 entries: (function, the label or function that each leads to), as offsets
-    from the table."""
+    from the table, or with `pointers` as addresses."""
 
     def __init__(self, tmp_path, label: str, tables: Callable[[Place], Mapping[str, Table | bytes]], *,
                  form: int = 3, types: Mapping[str, bytes] | None = None, shift: int = 0, data_shift: int = 0,
@@ -230,7 +230,7 @@ class Image:
                  parts: Mapping[str, str] | None = None, ahead: Mapping[str, int] | None = None,
                  goes_on: int = END, frames: Mapping[str, bytes] | None = None,
                  unnamed: tuple[str, ...] = (), bare: tuple[str, ...] = (),
-                 cases: Mapping[str, tuple[str, tuple[str, ...]]] | None = None) -> None:
+                 cases: Mapping[str, tuple[str, tuple[str, ...]]] | None = None, pointers: bool = False) -> None:
         types = {'int': b'.H'} if types is None else dict(types)
         bodies, parts, ahead = {**BODIES, **(extra or {})}, parts or {}, ahead or {}
         self.at: dict[str, int] = {'handler': TEXT + 0x7f0, 'cookie': DATA_RVA + data_shift,
@@ -241,11 +241,13 @@ class Image:
             place += ahead.get(name, 0)
             self.at[name], place = place, place + 0x40
         self.at['goes_on'] = self.at['parse'] + goes_on
-        self.at |= {name: DATA_RVA + data_shift + 0x20 + 0x10 * number for number, name in enumerate(cases or {})}
+        size = 0x20 if pointers else 0x10
+        self.at |= {name: DATA_RVA + data_shift + 0x20 + size * number for number, name in enumerate(cases or {})}
         data, data_at = bytearray(0x1000), DATA_RVA + 0x100 + data_shift
         for name, (owner, order) in (cases or {}).items():
             labels, table = self.at | assemble(self.at[owner], bodies[owner], self.at)[1], self.at[name]
-            struct.pack_into(f'<{len(order)}i', data, table - DATA_RVA, *(labels[case] - table for case in order))
+            places = [labels[case] + BASE if pointers else labels[case] - table for case in order]
+            struct.pack_into(f'<{len(order)}{"Q" if pointers else "i"}', data, table - DATA_RVA, *places)
         for name, text in types.items():
             self.at[name] = data_at
             struct.pack_into('<QQ', data, data_at - DATA_RVA, BASE + 0x500, 0)

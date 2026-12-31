@@ -5,9 +5,9 @@ unpaired or pairs them crosswise, above all in an image without symbols. `SameCo
 functions themselves, also when they are equal to the last byte. No other row shows a change behind them, so
 the comparison is as strict as COS-ADDR/1: the same code (`h1`) with every instruction at the same place, the
 same edges, the same entry, the same strings, everything that it refers to corresponds, case by case in the
-tables of a `switch`, and EH-EQ holds. What it calls, and what its own exception data name, corresponds when
-the matched rows say so, or when it passes this same comparison, at most `MAX_NESTED` steps below the function
-that is asked about: a longer chain, or a cycle, is no proof."""
+tables of a `switch` and in arrays of labels, and EH-EQ holds. What it calls, and what its own exception data
+name, corresponds when the matched rows say so, or when it passes this same comparison, at most `MAX_NESTED`
+steps below the function that is asked about: a longer chain, or a cycle, is no proof."""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
@@ -283,6 +283,11 @@ class SameCode:
         reader, fid = self._row(name, rva)
         insns, blocks, strings = reader.instructions(fid), reader.blocks(fid), reader.strings(fid)
         leads = references(reader, fid, insns, blocks)
+        if labels := [table for block in blocks for table in block.labels]:     # no known jump reads them
+            tables = tuple(tuple(None if case is None else -case if case < 0 else blocks[case].rva for case in table)
+                           for table in labels)
+            leads = leads._replace(tables={**leads.tables, -1: tables}, known=leads.known and all(tables),
+                                   certain={**leads.certain, -1: (0,) * len(tables)})
         self._spend(len(insns) + sum(1 + len(block.succ) for block in blocks) + len(strings) + leads.size)
         side = self._side(name, rva, insns)
         at = side.places.at

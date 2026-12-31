@@ -196,6 +196,14 @@ def tabled(tmp_path, monkeypatch, old, new, *, flow: str = 'COMPUTED_JUMP',
     return same
 
 
+def labelled(monkeypatch, same: SameCode, old: tuple, new: tuple) -> None:
+    """Gives the first function of each build arrays of labels."""
+    for reader, labels in ((same.targets.older, old), (same.targets.newer, new)):
+        def blocks(fid, read=reader.blocks, labels=labels):
+            return [block._replace(labels=labels) if block.ord == fid == 0 else block for block in read(fid)]
+        monkeypatch.setattr(reader, 'blocks', blocks)
+
+
 @pytest.mark.parametrize('new,state', [
     (((1, 2, 1),), MAPPED), (((2, 1, 1),), UNMAPPED), (((1, 2),), UNMAPPED), (((1, 2, None),), UNMAPPED),
     (((1, 2), (1,)), UNMAPPED), ((), UNMAPPED), (None, UNMAPPED)],
@@ -211,6 +219,54 @@ def test_every_entry_of_a_jump_table_counts(tmp_path, monkeypatch, new, state, f
 def test_an_entry_without_code_is_the_same_in_both(tmp_path, monkeypatch):
     same = tabled(tmp_path, monkeypatch, ((1, None, 2),), ((1, None, 2),))
     assert ask(same, 0x1000, 0x1100) == MAPPED and same.targets._same_code(0x1000, 0x1100)
+
+
+@pytest.mark.parametrize('new,state', [
+    (((1, 2, 1),), MAPPED), (((2, 1, 1),), UNMAPPED), (((1, 2),), UNMAPPED), (((1, 2, None),), UNMAPPED),
+    (((1, 2, 1), (1,)), UNMAPPED), (((1, 2, -0x1140),), UNMAPPED), (((),), UNMAPPED), ((), UNMAPPED)],
+    ids=['same', 'swapped', 'shorter', 'gap', 'two-arrays', 'outside', 'unread', 'nothing'])
+def test_every_entry_of_an_array_of_labels_counts(tmp_path, monkeypatch, new, state):
+    """The array that the code names and that no known jump reads (`BlockRow.labels`)."""
+    code = [('lea_g', 'RAX', 0x200), ('jcc', 'Z', 'two'), ('mov_ri', 'EAX', 1), ('ret',), ('label', 'two'),
+            ('mov_ri', 'EAX', 2), ('ret',)]
+    same = rule(tmp_path, [function(0x1000, code)], [function(0x1100, code)])
+    labelled(monkeypatch, same, ((1, 2, 1),), new)
+    assert ask(same, 0x1000, 0x1100) == state
+
+
+def test_an_array_of_labels_that_was_read_in_neither_build_is_no_proof(tmp_path, monkeypatch):
+    same = rule(tmp_path, [function(0x1000, FREE)], [function(0x1100, FREE)])
+    labelled(monkeypatch, same, ((),), ((),))
+    assert ask(same, 0x1000, 0x1100) == UNMAPPED
+
+
+@pytest.mark.parametrize('to,state', [(0x1140, MAPPED), (0x1180, UNMAPPED)], ids=['same', 'other'])
+def test_a_label_in_another_function_leads_to_the_counterpart(tmp_path, monkeypatch, to, state):
+    old, new = ([function(at + place, code) for place, code in ((0, FREE), (NEXT, FREE), (LAST, OTHER))]
+                for at in (0x1000, 0x1100))
+    same = rule(tmp_path, old, new, pairs=[(0x1040, 0x1140), (0x1080, 0x1180)])
+    labelled(monkeypatch, same, ((0, -0x1040),), ((0, -to),))
+    assert ask(same, 0x1000, 0x1100) == state
+
+
+@pytest.mark.parametrize('order', CASES['order'], ids=['same', 'other'])
+def test_a_filter_with_other_labels_is_seen(tmp_path, order):
+    """`goto *labels[n]` whose jump stands in the cold part. The two filters have equal bytes and no row, and only the
+    order in their arrays changes."""
+    cold = [('inc', 'ECX'), ('switch_jmp', 'RAX', ())]
+    code = {f'{side}0': [('cmp_ri', 'ECX', 9), ('jcc', 'Z', 'one'), ('cmp_ri', 'ECX', 3), ('jcc', 'A', 'two'),
+                         ('lea_g', 'RDX', f'cases_{side}'), ('load_x64', 'RAX', 'RDX', 'RCX'),
+                         ('tail_call', f'cold_{side}'), ('label', 'one'), ('mov_ri', 'EAX', 1), ('ret',),
+                         ('label', 'two'), ('mov_ri', 'EAX', 2), ('ret',)] for side in 'ab'}
+    code |= {'cold_a': cold, 'cold_b': cold, **users(111, 'cases_a'), **users(121, 'cases_b')}
+    old, new = (Image(tmp_path, name, lambda at: {'parse': scopes(at['parse'], at['a0'], at['b0'])}, extra=code,
+                      stamp=stamp, shift=shift, unnamed=('a0', 'b0', 'cold_a', 'cold_b'),
+                      pointers=True, cases={f'cases_{side}': (f'{side}0', cases) for side in 'ab'},
+                      frames={f'cold_{side}': bytes.fromhex('0001000042') for side in 'ab'})
+                for name, stamp, shift, cases in (('old', 0, 0, CASES['order'][0]), ('new', 1, 0x40, order)))
+    r = compare(tmp_path, old, new)
+    assert not {old.at['a0'], old.at['b0']} & {begin for begin, _ in r.pairs}       # no row shows a change
+    (assert_proved if order == CASES['order'][0] else assert_open)(r)
 
 
 @pytest.mark.parametrize('to,state', [(0x1140, MAPPED), (0x1180, UNMAPPED)], ids=['same', 'other'])
