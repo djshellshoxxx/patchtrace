@@ -5,14 +5,19 @@ else, or whose code differs from the other one without any row between them, sta
 Hand-assembled x86-64 through the real ingest; synthetic, never live evidence."""
 from __future__ import annotations
 
+from collections import Counter
+from dataclasses import replace
+
 import pytest
+from test_unified_followup_datamap import StubReader
 from unified_facts_builder import build_pair, decided, function, run_facts
 
 from patchtrace.unified.contracts import Atom, Support, ladder_ref
 from patchtrace.unified.facts.channels import loose_pairs
 from patchtrace.unified.facts.datamap import UNMAPPED, TargetMap
 from patchtrace.unified.fusion.arbiter import Decided
-from patchtrace.unified.limits import Budget
+from patchtrace.unified.ir.reader import RefRow
+from patchtrace.unified.limits import DEFAULT_LIMITS, Budget
 
 OLD = {'callee': 0x1200, 'second': 0x1240, 'jump': 0x1300, 'g': 0x3000}
 NEW = {'callee': 0x1280, 'second': 0x12c0, 'jump': 0x1340, 'g': 0x3000}
@@ -203,9 +208,9 @@ def test_a_callee_that_only_the_call_record_names_can_be_open(tmp_path, to):
 
 def table(calls, stubs, *, moved=0, jumps=(), imports=False, objects=False):
     """`u<i>` calls the stub `calls[i]`, or several. The `stubs` stand one behind the other and have the same bytes, or each calls an
-    import of its name, or each reads an object of its own that two functions `w` write. `jumps`: every call goes through
-    a jump, or only the calls in upper case, through the jump of that name to the stub or the other jump that is given. All
-    functions stand `moved` farther."""
+    import of its name, or each reads an object of its own that two functions `w` write, or nobody when `objects` is
+    'unwritten'. `jumps`: every call goes through a jump, or only the calls in upper case, through the jump of that name to
+    the stub or the other jump that is given. All functions stand `moved` farther."""
     calls, jumps = (calls.upper(), {name: name for name in stubs}) if jumps is True else (calls, dict(jumps))
     at = {name: 0x1400 + moved + 0x10 * i for i, name in enumerate(stubs)}
     jump = {name.upper(): 0x1600 + moved + 0x10 * i for i, name in enumerate(jumps)}
@@ -219,7 +224,7 @@ def table(calls, stubs, *, moved=0, jumps=(), imports=False, objects=False):
         out.append(function(rva, body, name=f's{rva:x}'))
         out += [function(0x1800 + moved + 0x20 * (2 * (ord(name) % 32) + k), [
             ('mov_ri', 'EDX', 2 * ord(name) + k), ('store_g', item[name], 'EDX'), ('ret',)], name=f'w{name}{k}')
-            for k in (0, 1) if objects]
+            for k in (0, 1) if objects is True]
     out += [function(jump[name.upper()], [('tail_call', sym[to])], name=f'j{name}', kind='thunk', thunk_target=sym[to])
             for name, to in jumps.items()]
     return sorted(out, key=lambda fn: fn['rva'])
@@ -248,7 +253,8 @@ def test_the_callers_of_a_stub_count_also_when_they_reach_it_through_a_jump(tmp_
     assert said_of(tmp_path, old, table('bbbb', 'bc', jumps=jumps)) == [UNKNOWN] * 4
 
 
-@pytest.mark.parametrize('jumps', [{'c': 'b'}, {'c': 'D', 'd': 'b'}], ids=['one-jump', 'two-jumps'])
+@pytest.mark.parametrize('jumps', [{'c': 'b'}, {'c': 'D', 'd': 'b'}, {'c': 'D', 'd': 'E', 'e': 'F', 'f': 'b'}],
+                         ids=['one-jump', 'two-jumps', 'four-jumps'])
 def test_nor_do_direct_callers_hide_what_the_callers_of_a_jump_say(tmp_path, jumps):
     """The same, but only the calls of `b` that nobody touched go through a jump. The three others call the same address
     in both builds and may have been switched together."""
@@ -339,11 +345,105 @@ def test_jumps_that_only_unproven_look_alikes_call_prove_nothing(tmp_path):
     assert [targets.function_state(*pair, f) for pair in (first, second)] == [UNMAPPED] * 2
 
 
-def test_a_jump_to_the_same_address_may_have_been_changed(tmp_path):
-    """`a` was dropped, so `b` stands where it stood, and the jump that led to `a` leads there. One function called `b` and
-    still does. The callers of the jump, however many, do not outvote it."""
-    old, new = table('AAAb', 'ab', jumps={'a': 'a'}), table('AAAb', 'b', jumps={'a': 'b'})
-    assert said_of(tmp_path, old, new)[:3] == [UNKNOWN] * 3
+def test_an_untouched_caller_does_not_outvote_a_changed_one_by_itself(tmp_path):
+    """One of three callers of `a` calls `b` now. For each of the two others that is one against one."""
+    assert said_of(tmp_path, table('aaa', 'ab'), table('aab', 'ab'))[:2] == [UNKNOWN] * 2
+    assert said_of(tmp_path, table('aaaa', 'ab'), table('aaab', 'ab'))[:3] == [KEPT] * 3
+
+
+def test_a_caller_that_went_to_other_code_says_nothing_about_look_alikes(tmp_path):
+    """`g` calls a function with other code instead of the callee, which stands where it stood."""
+    at = {'callee': 0x1200, 'second': 0x1240}
+    old, new = (side(at, BODY, second=EDITED, other=[('mov_ri', 'EAX', 6), ('call', name), ('ret',)]) for name in at)
+    assert judged(tmp_path, old, new, [decided(*G)]) == ('equal', 'unchanged', [])
+
+
+@pytest.mark.parametrize('last', 'bB')
+def test_a_jump_to_the_same_address_may_have_been_changed(tmp_path, last):
+    """`a` was dropped, so `b` stands where it stood, and the jump that led to `a` leads there. One function called `b`,
+    directly or through its own jump, and still does. The callers of the changed jump, however many, do not outvote it."""
+    old = table('AAA' + last, 'ab', jumps={'a': 'a', 'b': 'b'})
+    assert said_of(tmp_path, old, table('AAA' + last, 'b', jumps={'a': 'b', 'b': 'b'}))[:3] == [UNKNOWN] * 3
+
+
+@pytest.mark.parametrize('objects', [False, 'unwritten'])
+def test_two_callers_of_a_changed_jump_do_not_confirm_each_other(tmp_path, objects):
+    """`x` was added in front of `a`, and the jump that led to `a` leads to `x` now, at the same address. The function that
+    calls `a` through another jump is the only one that shows it."""
+    old = table('AAK', 'ab', jumps={'a': 'a', 'k': 'a'}, objects=objects)
+    new = table('AAK', 'xab', jumps={'a': 'x', 'k': 'a'}, objects=objects)
+    assert said_of(tmp_path, old, new)[:2] == [UNKNOWN] * 2
+
+
+@pytest.mark.parametrize('objects', [False, 'unwritten'])
+@pytest.mark.parametrize('calls', ['AA', 'AAAA', 'AAAAaa', 'AAaaaa'])
+def test_a_jump_whose_target_is_not_known_is_not_known_by_its_callers(tmp_path, calls, objects):
+    """All code moved, and the jump that led to `a` leads to `x` now, which was added in front of it. So its bytes are the
+    same, and all its callers agree that it is still this jump. Where it leads is another question. Those that call `a`
+    directly are right that it is still `a`."""
+    old = table(calls, 'ab', jumps={'a': 'a'}, objects=objects)
+    new = table(calls, 'xab', jumps={'a': 'x'}, moved=0x100, objects=objects)
+    found = said_of(tmp_path, old, new, also=['ja'])
+    assert [said for said, call in zip(found, calls + 'J', strict=True) if call.isupper()] == [UNKNOWN] * (calls.count('A') + 1)
+
+
+@pytest.mark.parametrize('call', ['b', 'K'], ids=['direct', 'jump'])
+def test_a_caller_that_supports_nothing_still_contradicts(tmp_path, call):
+    """`a` was dropped and `b` stands where it stood. `v` calls `b` in both builds, `f` called `a` and calls `b` now. That `v` is
+    still `v` rests on the calls of `g`, and `h` says otherwise, so `v` confirms nothing. It may be right all the same."""
+    def image(new):
+        at = {'f': 0x1000, 'g': 0x1040, 'h': 0x1080, 'v': 0x1100, 'w': 0x1140, 'a': 0x1400, 'b': 0x1410, 'K': 0x1600}
+        if new:
+            del at['a']
+            at |= {'b': 0x1400, 'K': 0x1640}
+        body = {'f': [('mov_ri', 'EAX', 9), ('call', 'b' if new else 'a'), ('ret',)],
+                'g': [('mov_ri', 'EAX', 10), ('call', 'v'), ('ret',)],
+                'h': [('mov_ri', 'ECX', 11), ('call', 'w' if new else 'v'), ('ret',)],
+                **dict.fromkeys('vw', [('mov_ri', 'EDX', 1), ('call', call), ('ret',)]),
+                **dict.fromkeys('ab', BODY), 'K': [('tail_call', 'b')]}
+        return sorted((function(rva, body[name], name=name, sym=at, **(
+            {'kind': 'thunk', 'thunk_target': at['b']} if name == 'K' else {})) for name, rva in at.items()), key=lambda fn: fn['rva'])
+
+    readers = build_pair(tmp_path, image(False), image(True))
+    pairs, (f, g, _h, v) = [(rva, rva) for rva in (0x1000, 0x1040, 0x1080, 0x1100)], [(rva, rva) for rva in (0x1000, 0x1040, 0x1080, 0x1100)]
+    for call_pairs in ({}, {v: g}):
+        targets = TargetMap(*readers, pairs, call_pairs=call_pairs)
+        assert bool(targets._refuted) == bool(call_pairs)
+        assert targets.function_state(0x1400, 0x1400, f) == UNMAPPED
+
+
+@pytest.mark.parametrize('jumps', [(), True], ids=['direct', 'jumps'])
+@pytest.mark.parametrize('cap', [1, 2, 3, 10])
+def test_votes_that_were_dropped_may_have_contradicted(tmp_path, jumps, cap):
+    """The first world of this section again: with room for a few pairs of data only, the votes against the call are lost."""
+    old, new = table('bbba', 'abc', jumps=jumps), table('bbbb', 'bc', jumps=jumps)
+    rva = {fn['name']: fn['rva'] for fn in new}
+    facts = run_facts(tmp_path, old, new, rows=[decided(fn['rva'], rva[fn['name']]) for fn in old if fn['name'][0] == 'u'],
+                      limits=replace(DEFAULT_LIMITS, l40_data_pairs=cap))
+    assert not any(facts.facts(f'u{i}').proof for i in range(4))
+
+
+def test_what_the_other_callers_say_is_counted_once_for_each_function(monkeypatch):
+    """C4 asks for each pair of the calls of a function. Each jump here leads to one stub in the older build."""
+    count, asked, inner = 24, [], TargetMap._votes_elsewhere
+    monkeypatch.setattr(TargetMap, '_votes_elsewhere', lambda self, *key: asked.append(key) or inner(self, *key))
+
+    def image(new):
+        leads = [0x9000 + (0x10 * i if new and i % 2 else 0) for i in range(count)]
+        rows = [{'rva': 0x1000, 'h1': 1, 'h0': 1, 'refs': [RefRow(i, 0, 'code', 0x5000 + 0x10 * i, None) for i in range(count)]},
+                *({'rva': rva, 'h1': 2, 'h0': 2, 'refs': []} for rva in sorted({0x9000, *leads}))]
+        rows += [{'rva': 0x5000 + 0x10 * i, 'h1': 3, 'h0': 10 + i + (count if to != 0x9000 else 0), 'thunk_target': to,
+                  'refs': [RefRow(0, 0, 'code', to, None)]} for i, to in enumerate(leads)]
+        return StubReader(sorted(({'kind': int('thunk_target' in row), 'size': 0x10, **row} for row in rows), key=lambda row: row['rva']))
+
+    budget = Budget()
+    targets = TargetMap(image(False), image(True), [F], budget=budget)
+    built = budget.used
+    for t in range(count):
+        for u in range(count):
+            targets.function_state(0x5000 + 0x10 * t, 0x5000 + 0x10 * u, F)
+    assert asked and max(Counter(asked).values()) == 1
+    assert budget.used - built > count
 
 
 def test_a_function_does_not_prove_itself_by_a_jump(tmp_path):
@@ -353,12 +453,19 @@ def test_a_function_does_not_prove_itself_by_a_jump(tmp_path):
     assert said_of(tmp_path, old, new) == [UNKNOWN]
 
 
+@pytest.mark.parametrize('went', ['ab', 'ba'])
 @pytest.mark.parametrize('known,last', [((), UNKNOWN), (('s1400',), KEPT)], ids=['no-row', 'row'])
-def test_a_changed_jump_away_from_a_function_with_a_row_says_nothing_about_others(tmp_path, known, last):
-    """The jump that led to `a` leads to `b` now, and another function calls `b` in both builds. A row says that `a` is
-    still `a`, so the jump does not speak against `b`, like a call of `a` that went to `b`."""
-    old, new = (table('AAb', 'ab', jumps={'a': to}) for to in 'ab')
+def test_a_changed_jump_between_a_function_with_a_row_and_another_says_nothing_about_that(tmp_path, known, last, went):
+    """The jump that led to `a` leads to `b` now, or the other way round, and another function calls `b` in both builds. A
+    row says that `a` is still `a`, so the jump does not speak against `b`, like a call that went from `a` to `b`."""
+    old, new = (table('AAb', 'ab', jumps={'a': to}) for to in went)
     assert said_of(tmp_path, old, new, known=known) == [OTHER if known else UNKNOWN] * 2 + [last]
+
+
+def test_a_function_that_reaches_another_one_by_two_ways_contradicts_once(tmp_path):
+    """One function calls the jump to `b`, which leads to `a` now, and a jump to that jump. Two others call `a`."""
+    old, new = (table(['BD', *'aaa'], 'ab', jumps={'b': to, 'd': 'B'}) for to in 'ba')
+    assert said_of(tmp_path, old, new)[1:] == [KEPT] * 3
 
 
 def test_a_stub_that_moved_with_the_code_around_it_is_no_changed_callee(tmp_path):
