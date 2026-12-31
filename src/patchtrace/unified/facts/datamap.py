@@ -389,7 +389,8 @@ class TargetMap:
         self._own_index: dict[Voter, dict[tuple, Counter[int]]] = {}
         self._others_cache: dict[tuple, bool] = {}
         self._open_cache: dict[tuple, bool] = {}
-        self._elsewhere: dict[tuple[str, str, int], int] = {}   # votes of a function for look-alikes elsewhere
+        self._elsewhere: dict[tuple[str, int], int | None] = {}     # votes of a function for look-alikes elsewhere
+        self._called_cache: dict[tuple, bool] = {}
         self._confirmed: tuple[list[tuple[int, int]], list[int], list[tuple[int, int]], list[int]] | None = None
         if everybody is not None:
             self._all = copy(self)
@@ -1346,7 +1347,8 @@ class TargetMap:
         h0 = self._h0('older', t)
         if h0 is None or h0 != self._h0('newer', u):
             return UNMAPPED
-        same = self._meant(t, u, voter) and not self._refer_to_others(t, u, _depth, checking)
+        # The callers of a jump do not say where it leads (`_add_votes_of_jumps`), and here that is not known.
+        same = not ends and self._meant(t, u, voter) and not self._refer_to_others(t, u, _depth, checking)
         return MAPPED if same else UNMAPPED
 
     def _jump_to(self, t: int, u: int) -> list[Voter]:
@@ -1500,25 +1502,33 @@ class TargetMap:
     def _called_elsewhere(self, rva: int, voter: Voter | None) -> bool:
         """Of the matched callers other than `voter` that call this address on one of the two sides, at least
         as many call a look-alike of it on the other side as call the same address: another function may stand
-        there now. It is enough when that holds for the direct calls, or when the callers that reach it through jump
-        thunks are counted too (`_add_votes_of_jumps`): either may be the calls that were changed."""
-        for side in 'on':
-            elsewhere = here = 0
-            for cls in ('fn', 'jump'):
-                partners, own = self._partners(side, cls, rva), self._own_partners(voter, side, cls, rva)
-                if (side, cls, rva) not in self._elsewhere:
-                    self.budget.tick(1 + len(partners))
-                    self._elsewhere[side, cls, rva] = self._votes_elsewhere(side, rva, partners)
-                elsewhere += self._elsewhere[side, cls, rva] - self._votes_elsewhere(side, rva, own)
-                here += partners.get(rva, 0) - own.get(rva, 0)
-                if elsewhere and elsewhere >= here:
-                    return True
-        return False
+        there now. The callers that reach it only through jump thunks (`_add_votes_of_jumps`) and those whose votes
+        support nothing (`_all`) count for the look-alikes alone. Votes that were dropped may be such votes."""
+        key = rva, self._top.get(voter, voter)
+        if key not in self._called_cache:
+            everybody = self._all or self
+            self._called_cache[key] = False
+            for side in 'on':
+                elsewhere = everybody._votes_elsewhere(side, rva, voter)
+                here = self._partners(side, 'fn', rva).get(rva, 0) - self._own_partners(voter, side, 'fn', rva).get(rva, 0)
+                if elsewhere is None or elsewhere and elsewhere >= here:
+                    self._called_cache[key] = True
+        return self._called_cache[key]
 
-    def _votes_elsewhere(self, side: str, rva: int, partners: Mapping[int, int]) -> int:
-        """How many of these votes go to a look-alike at another address."""
-        return sum(count for p, count in partners.items()
-                   if p != rva and self._same_h1(*((rva, p) if side == 'o' else (p, rva))))
+    def _votes_elsewhere(self, side: str, rva: int, voter: Voter | None) -> int | None:
+        """How many callers other than `voter` go from here to a look-alike at another address, directly or
+        through jump thunks. None when votes for this one were dropped."""
+        def count(partners: Mapping[int, int]) -> int:
+            self.budget.tick(1 + len(partners))
+            return sum(votes for p, votes in partners.items()
+                       if p != rva and self._same_h1(*((rva, p) if side == 'o' else (p, rva))))
+
+        if (side, rva) not in self._elsewhere:
+            dropped = any(self._incomplete(side, cls, rva) for cls in ('fn', 'jump'))
+            self._elsewhere[side, rva] = None if dropped else \
+                sum(count(self._partners(side, cls, rva)) for cls in ('fn', 'jump'))
+        everybody = self._elsewhere[side, rva]
+        return everybody and everybody - sum(count(self._own_partners(voter, side, cls, rva)) for cls in ('fn', 'jump'))
 
     # --- data targets -------------------------------------------------------------------------------------------------------
 
