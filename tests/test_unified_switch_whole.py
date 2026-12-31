@@ -77,7 +77,7 @@ def test_a_table_ends_at_another_one_that_holds_all_the_rest(tmp_path):
     body = inner([('and_ri', 'ECX', 7), ('switch_mem', 'RBX', 'RCX', NAMES, (), 64)])
     first = side(tmp_path, 'first', body, WHOLE, stamp=9)
     assert [len(names) for names, _sure in stored(first)] == [8, 8]
-    check(tmp_path, body, WHOLE, exchanged(WHOLE, 9, 11), CHANGED, '(entry 1 of its jump table: ')
+    check(tmp_path, body, WHOLE, exchanged(WHOLE, 9, 11), CHANGED, ' ; entry 1 of its jump table: ')
 
 
 def test_the_part_can_lie_in_another_field(tmp_path):
@@ -458,7 +458,7 @@ def test_a_listed_target_that_no_entry_leads_to_proves_nothing(tmp_path, front):
                       for stamp, table in enumerate((OPS, SWAPPED, OPS)))  # fmt: skip
     changed = compare(tmp_path, old, new)
     if front == 'check':
-        assert outcome(changed) == BOTH and '(entry 4 of ' in changed.facts.deltas[0].old
+        assert outcome(changed) == BOTH and ' ; entry 4 of ' in changed.facts.deltas[0].old
     else:
         assert_not_compared(changed)
     (tmp_path / 'result').rename(tmp_path / 'before')
@@ -474,7 +474,7 @@ def test_a_target_that_ghidra_read_from_the_next_table_is_explained(tmp_path):
     old = ['zero', 'one', 'two', 'zero', 'two', 'other', 'two', 'two']
     first = stored(side(tmp_path, 'first', body, old, stamp=9))
     assert [len(names) for names, _sure in first] == [4, 4]
-    check(tmp_path, body, old, exchanged(old, 0, 1), CHANGED, '(entry 0 of ')
+    check(tmp_path, body, old, exchanged(old, 0, 1), CHANGED, ' ; entry 0 of ')
 
 
 # --- an index below 0 ---------------------------------------------------------------------------------------
