@@ -1,0 +1,137 @@
+"""A jump table that two parts of one function read (SPEC-31 03 s12.10, "The next table"; 05 s2.5).
+
+GCC puts the cold code of a function in another place, with an entry of its own in the `.pdata`. When that code
+reads the same array from a later entry on, its table was taken for that of the next function: it ended the table
+of the hot code, and the cases behind that place were compared for nobody. The shapes are those of mingw-w64 GCC
+-O2 in records of real Ghidra 12.0.4. The code and the records here are hand-built."""
+
+from __future__ import annotations
+
+import json
+import struct
+
+import pytest
+from test_unified_switch_ends import PROVED, outcome
+from test_unified_switch_gaps import LOAD
+from test_unified_switch_labels import MOVED, exchanged
+from test_unified_switch_tables import NAMES, READERS, TAIL
+from test_unified_uncovered_code import DATA_RVA, TEXT, Side, compare
+from unified_facts_builder import BASE, assemble, function
+
+from patchtrace.unified.ir.operands import stack_frame
+
+COLD = TEXT + 0x300  # behind the two readers
+FIRST = 5  # the entry with which the table of the cold code begins
+TABLE = (*NAMES, 'one', 'cold0', 'cold1', 'cold2')
+COLD_CODE = [
+    ('lea_g', 'RBX', DATA_RVA + 8 * FIRST),
+    ('and_ri', 'ECX', 3),
+    ('switch_mem', 'RBX', 'RCX', ('cold0', 'cold1', 'cold2')),
+    ('label', 'cold0'), ('mov_ri', 'EAX', 3), ('ret',),
+    ('label', 'cold1'), ('mov_ri', 'EAX', 5), ('ret',),
+    ('label', 'cold2'), ('inc', 'EAX'), ('ret',),
+]  # fmt: skip
+
+
+def unwind(prologue: int, codes: str) -> bytes:
+    raw = bytes.fromhex(codes)
+    return bytes([1, prologue, len(raw) // 2, 0]) + raw.ljust((len(raw) + 3) // 4 * 4, b'\0')
+
+
+# `Side` gives the function at `TEXT` a prologue of 4 bytes with `SUB RSP,0x28`.
+PART = unwind(0, '0042')
+OTHERS = {'a-prologue': unwind(4, '0442'), 'another-frame': unwind(0, '0062')}
+FRONTS = {
+    'table': [*LOAD, ('and_ri', 'ECX', 7), ('switch_mem', 'RBX', 'RCX', NAMES)],
+    # The extractor has no jump for the array. Other branches lead to the blocks.
+    'labels': [*LOAD, ('load_m64', 'RAX', 'RBX', 0), *(
+        item for number, name in enumerate(NAMES[:3]) for item in (('cmp_ri', 'EDX', number), ('jcc', 'Z', name))
+    ), ('jmp', 'other')],
+}  # fmt: skip
+
+
+def image(tmp_path, label: str, front: str, table: tuple, *, info: bytes = PART, move: int = 0,
+          cold: tuple = COLD_CODE, stamp: int = 0) -> Side:  # fmt: skip
+    body = [*FRONTS[front], *TAIL]
+    places = {**assemble(TEXT + move, body, {})[1], **assemble(COLD + move, cold, {})[1]}
+    part = function(COLD + move, cold, name='parse.cold', sym={})
+    return Side(
+        tmp_path, label, body, b'', begin=TEXT + move, stamp=stamp, others=(*READERS, part), entries=((2, info),),
+        data=struct.pack(f'<{len(table)}Q', *(BASE + places[name] for name in table)),
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize('front', sorted(FRONTS))
+def test_the_cases_that_the_cold_part_reads_too_are_compared(tmp_path, front):
+    """`goto *L[k & 7]` in the hot part and `goto *L[(k & 3) + 5]` in the cold one. Which of the two parts reads a
+    case is not certain, so another case names no change."""
+    old = image(tmp_path, 'old', front, TABLE)
+    new = image(tmp_path, 'new', front, exchanged(TABLE, 6, 7), stamp=1)
+    assert outcome(compare(tmp_path, old, new)) == ('review', None, (), ('switch-not-compared',))
+
+
+@pytest.mark.parametrize(('move', 'proof'), [(0, PROVED), (0x40, MOVED)], ids=['in-place', 'moved'])
+@pytest.mark.parametrize('front', sorted(FRONTS))
+def test_equal_cases_in_the_cold_part_keep_the_proof(tmp_path, front, move, proof):
+    """When the code moved, the cold part names the array with another displacement, so its bytes differ."""
+    old = image(tmp_path, 'old', front, TABLE)
+    new = image(tmp_path, 'new', front, TABLE, move=move, stamp=1)
+    assert outcome(compare(tmp_path, old, new)) == proof
+
+
+def test_a_case_in_a_cold_part_with_other_code_proves_nothing(tmp_path):
+    """The places cannot be told to be the same ones when more than the addresses of its operands differ."""
+    changed = [('mov_ri', 'EAX', 4) if item == ('mov_ri', 'EAX', 3) else item for item in COLD_CODE]
+    old = image(tmp_path, 'old', 'table', TABLE)
+    r = compare(tmp_path, old, image(tmp_path, 'new', 'table', TABLE, cold=changed, move=0x40, stamp=1))
+    assert r.facts.proof is None and 'switch-not-compared' in r.facts.limits_hit
+
+
+@pytest.mark.parametrize('info', sorted(OTHERS))
+@pytest.mark.parametrize('front', sorted(FRONTS))
+def test_the_table_of_another_function_still_ends_this_one(tmp_path, front, info):
+    """`k & 7` allows more numbers than the table has cases. A function with a prologue or with another frame is
+    no part of this one, and a case of its table is none of this one."""
+    old = image(tmp_path, 'old', front, TABLE, info=OTHERS[info])
+    new = image(tmp_path, 'new', front, exchanged(TABLE, 6, 7), info=OTHERS[info], stamp=1)
+    assert outcome(compare(tmp_path, old, new)) == PROVED
+
+
+@pytest.mark.parametrize('front', sorted(FRONTS))
+def test_without_pdata_every_function_can_be_a_part(tmp_path, front):
+    """GCC writes none with `-fno-asynchronous-unwind-tables`. Nothing tells then whether the other function has
+    the same frame."""
+    begin = TEXT + 0x100
+    body = [*FRONTS[front], *TAIL]
+    places = {**assemble(begin, body, {})[1], **assemble(COLD, COLD_CODE, {})[1]}
+    both = function(begin, body, name='hot', sym={}), function(COLD, COLD_CODE, name='cold', sym={})
+    old, new = (
+        Side(tmp_path, f'side{stamp}', [('ret',)], b'', stamp=stamp, others=both,
+             data=struct.pack('<8Q', *(BASE + places[name] for name in table)))
+        for stamp, table in enumerate((TABLE, exchanged(TABLE, 6, 7)))
+    )  # fmt: skip
+    old.begin = begin  # the row to look at
+    r = compare(tmp_path, old, new)
+    assert r.facts.proof is None and 'switch-not-compared' in r.facts.limits_hit
+
+
+# --- the frame of a function ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(('codes', 'size', 'saved'), [
+    ('', 0, ()),
+    ('0442', 0x28, ()),
+    ('0532013004600370', 0x38, (3, 6, 7)),  # 0x20 bytes, and 8 for each of RBX, RSI and RDI
+    ('07011100', 0x88, ()),
+    ('071100000100', 0x10000, ()),
+    ('0a5405000b680200', 0, (5, 22)),
+    ('0a5505000000' '0b6902000000', 0, (5, 22)),
+    ('0403', 0, ()),  # the frame register takes no bytes
+])  # fmt: skip
+def test_the_frame_by_the_unwind_codes(codes, size, saved):
+    assert stack_frame(json.dumps({'prolog': 5, 'codes': codes})) == (5, size, frozenset(saved))
+
+
+@pytest.mark.parametrize('eh', [None, '', '{"trunc":true,"v":1}', '{', '[]', '{"prolog":4,"codes":"zz"}'])
+def test_a_frame_that_is_not_known(eh):
+    assert stack_frame(eh) is None

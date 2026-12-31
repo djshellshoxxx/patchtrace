@@ -1020,20 +1020,28 @@ def settle(end: End, starts: Sequence[int], alone: bool) -> tuple[int, int | Non
 
 
 class Tables:
-    """The tables of an image that are compared for a jump: (start, function, form)."""
+    """The tables of an image that are compared for a jump: (start, function, form). `parts` tells whether two
+    functions can be parts of one that the compiler put in two places."""
 
-    def __init__(self, tables: Iterable[tuple[int, int, int]]):
-        self.tables = sorted(tables)
+    def __init__(self, tables: Iterable[tuple[int, int, int]],
+                 parts: Callable[[int, int], bool] = lambda _one, _other: False):
+        self.tables, self.parts = sorted(tables), parts
         self.starts = [start for start, _function, _form in self.tables]
 
     def settle(self, end: End, function: int, alone: bool) -> tuple[int, int | None]:
         """`settle` for a table of a function. The function itself has looked at its other tables. A table of another
-        form ends this one in any case, and so does any table when the entries are offsets from this one or bytes."""
+        form ends this one in any case, and so does any table when the entries are offsets from this one or
+        bytes. Else one that another part of the same function can read may be the rest of this one: what follows
+        is kept, but it is not certain."""
         low = bisect_right(self.starts, end.start)
         high = bisect_right(self.starts, end.start + end.cases * (end.step or end.width))
         others = [item for item in self.tables[low:high] if item[1] != function]
         apart = [start for start, _function, form in others if form != end.form or form in (OFFSETS, BYTES)]
-        own = min(end.own, room(apart, end.start, end.width, end.step or end.width))
+        strange = [start for start, other, _form in others if not self.parts(function, other)]
+        step, own = end.step or end.width, end.own
+        if len(strange) < len(others):
+            own = max(own, min(end.cases, room(strange, end.start, end.width, step)))
+        own = min(own, room(apart, end.start, end.width, step))
         return settle(end._replace(own=own), [start for start, _function, _form in others], alone)
 
 

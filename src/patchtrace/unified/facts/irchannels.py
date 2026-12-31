@@ -287,11 +287,12 @@ class IrFacts:
         self.unreadable = tuple(
             any('pdata-unreadable' in warning for warning in (reader.manifest.warnings if reader.manifest else ()))
             for reader in (sides.older, sides.newer))
-        self._spans: dict[tuple[int, int], list[tuple[int, int]]] = {}
+        self._spans: dict[tuple[int, int], tuple[bool, list[tuple[int, int]]]] = {}
 
-    def _same_destination(self, t: int, u: int, voter: Voter) -> bool:
+    def _same_destination(self, t: int, u: int, voter: Voter, *, moved: bool = False) -> bool:
         """Whether a jump to `t` of the older build and one to `u` of the newer build reach the same code: two mapped
-        functions, or one place inside two mapped functions that have the same bytes."""
+        functions, or one place inside two mapped functions that have the same bytes. With `moved` the bytes
+        can differ in the addresses of operands when the place is the beginning of a block."""
         if self.targets.function_state(t, u, voter) == MAPPED:
             return True
         rvas = self.sides.older.functions.rva, self.sides.newer.functions.rva
@@ -301,9 +302,9 @@ class IrFacts:
             return False
         if (f, g) not in self._spans:
             self._spans[f, g] = self._equal_spans(f, g)
-        spans, offset = self._spans[f, g], t - rvas[0][f]
+        (same, spans), offset = self._spans[f, g], t - rvas[0][f]
         index = bisect_right(spans, offset, key=lambda span: span[0]) - 1
-        return index >= 0 and offset < spans[index][1]
+        return index >= 0 and (offset < spans[index][1] if same else moved and offset == spans[index][0])
 
     def _destination(self, t: int, u: int, voter: Voter, equal: Sequence[tuple[int, int]] = ()) -> str:
         """The state (05 s2.7) of two places outside the functions, which need not be function entries.
@@ -313,19 +314,22 @@ class IrFacts:
         if offset == u - voter[1] and any(low <= offset < high for low, high in equal):
             return MAPPED
         state = self.targets.function_state(t, u, voter)
-        return MAPPED if state == UNMAPPED and self._same_destination(t, u, voter) else state
+        return MAPPED if state == UNMAPPED and self._same_destination(t, u, voter, moved=True) else state
 
-    def _equal_spans(self, f: int, g: int) -> list[tuple[int, int]]:
-        """(begin, end) offsets of the blocks when both functions hold the same bytes at the same offsets, else none."""
+    def _equal_spans(self, f: int, g: int) -> tuple[bool, list[tuple[int, int]]]:
+        """(whether both functions hold the same bytes, the (begin, end) offsets of their blocks). There are
+        none when these differ, or when the bytes differ in more than the addresses of operands."""
         older, newer = self.sides.older, self.sides.newer
-        if _equal(older.functions.get('h0', f), newer.functions.get('h0', g)) != 'equal':
-            return []
+        same, masked = (_equal(older.functions.get(key, f), newer.functions.get(key, g)) == 'equal'
+                        for key in ('h0', 'h1'))
+        if not same and not masked:
+            return False, []
         spans = []
         for reader, fid in ((older, f), (newer, g)):
             start = reader.functions.rva[fid]
             spans.append(sorted((b.rva - start, b.rva - start + b.size) for b in reader.blocks(fid)))
             self.budget.tick(len(spans[-1]))
-        return spans[0] if spans[0] == spans[1] else []
+        return same, spans[0] if spans[0] == spans[1] else []
 
     def analyze(self, older_rva: int, newer_rva: int) -> IrPair | None:
         """The IR channels of the chosen pair, or None when either function is not in its IR."""
